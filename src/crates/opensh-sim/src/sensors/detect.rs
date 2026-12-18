@@ -237,27 +237,39 @@ pub fn crew_base_rate(sweep_period: f64, sweep_arc: f64, prob_inside: f64, secto
     sectors.max(0.0) / sweep_arc * prob_inside.max(0.0) / sweep_period
 }
 
+/// How much faster than its sweep a beam the player turns by hand moves
+/// (answers_round7_weapons_detect r5detect AI 2.5 (A)).
+pub const HAND_TURN: f64 = 3.0;
+
 /// A sweeping crew set's beam (2.5, the player's crew (A); answers_round5_detect AI 2.5
 /// (A)): its place along the set's bearing sectors laid end to end, from the first
-/// sector's lower limit (stock's hydrophones: the bow), how far it moved this tick and the
-/// bearing it is ordered onto. Not saved: a boat set up (the mission's start, a loaded
-/// save) has its beams at the start.
+/// sector's lower limit (stock's hydrophones: the bow), how far it moved this tick, the
+/// bearing the player at the set orders and, while he has it, the true bearing it points
+/// at. Not saved: a boat set up (the mission's start, a loaded save) has its beams at the
+/// start.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Beam {
     along: f64,
     moved: f64,
     aim: Option<f64>,
+    /// The true relative bearing while the player has the set (radians; may lie in a dead
+    /// arc).
+    at: Option<f64>,
 }
 
 impl Beam {
-    /// Orders the beam onto relative bearing `bearing` (radians clockwise from the bow;
-    /// following a contact), or back to searching (`None`).
+    /// The player at the set orders the beam onto relative bearing `bearing` (radians
+    /// clockwise from the bow; the sweep stops), or hands it back to the sound man's sweep
+    /// (`None`; answers_round7_weapons_detect r5detect AI 2.5 (A)).
     pub fn aim(&mut self, bearing: Option<f64>) {
         self.aim = bearing.filter(|b| b.is_finite());
     }
 
     /// Where the beam points now (radians clockwise from the bow) over `sectors`.
     pub fn bearing(&self, sectors: &[(f64, f64)]) -> Option<f64> {
+        if let Some(at) = self.at {
+            return Some(at.rem_euclid(std::f64::consts::TAU));
+        }
         let mut left = self.along;
         for (i, &(start, width)) in sectors.iter().enumerate() {
             let w = width.max(0.0);
@@ -271,33 +283,54 @@ impl Beam {
     }
 
     /// One tick of `dt` s over `sectors` (`(start, width)`, clockwise from the bow,
-    /// radians) at the total width ÷ `period` per second. Searching it turns clockwise only
-    /// and jumps a dead arc (one round of the sectors takes `period`); ordered onto a
-    /// bearing it turns there the shorter way along the sectors (*ours*: the dead arc
-    /// counted as no width, A? "the shorter way") and rests, a bearing in a dead arc taken
-    /// at the nearest sector edge. It stands still while not `turning` (the station
-    /// unmanned or its part damaged 60 % or more, A? for the crew).
+    /// radians) at the total width ÷ `period` per second. Under the sound man it turns
+    /// clockwise only and jumps a dead arc (one round of the sectors takes `period`); no
+    /// order rests it. With the player at the set and a bearing ordered
+    /// (answers_round7_weapons_detect r5detect AI 2.5 (A)) it turns there the shorter way
+    /// by the true angle, straight through a dead arc, at [`HAND_TURN`] times that rate,
+    /// and rests, a bearing inside a dead arc kept; handed back it sweeps on from the
+    /// nearest sector place. It stands still while not `turning` (the station unmanned or
+    /// its part damaged 60 % or more, A? for the crew).
     pub fn turn(&mut self, period: f64, sectors: &[(f64, f64)], dt: f64, turning: bool) {
+        use std::f64::consts::{PI, TAU};
         self.moved = 0.0;
         let total: f64 = sectors.iter().map(|s| s.1.max(0.0)).sum();
-        if total <= 0.0 || period <= 0.0 || !turning {
+        if total <= 0.0 || period <= 0.0 {
+            return;
+        }
+        if self.aim.is_none()
+            && let Some(at) = self.at.take()
+        {
+            self.along = nearest_along(sectors, at);
+        }
+        if !turning {
             return;
         }
         let step = total / period * dt;
-        let d = match self.aim {
-            Some(b) => {
-                let goal = nearest_along(sectors, b);
-                let ahead = (goal - self.along).rem_euclid(total);
-                if ahead <= total - ahead {
-                    ahead.min(step)
-                } else {
-                    -(total - ahead).min(step)
-                }
-            }
-            None => step,
-        };
-        self.along = (self.along + d).rem_euclid(total);
-        self.moved = d;
+        if let Some(goal) = self.aim {
+            let from = match self.at {
+                Some(at) => at,
+                None => self.bearing(sectors).unwrap_or(0.0),
+            };
+            let diff = (goal - from + PI).rem_euclid(TAU) - PI;
+            let d = diff.clamp(-HAND_TURN * step, HAND_TURN * step);
+            self.at = Some((from + d).rem_euclid(TAU));
+            self.moved = d;
+            return;
+        }
+        self.along = (self.along + step).rem_euclid(total);
+        self.moved = step;
+    }
+
+    /// Whether relative bearing `b` lies in the window of a beam the player holds: from
+    /// where it was a tick ago, over the way it turned, to `arc` ahead of it.
+    fn covers_bearing(&self, at: f64, b: f64, arc: f64) -> bool {
+        use std::f64::consts::TAU;
+        if self.moved >= 0.0 {
+            (b - (at - self.moved)).rem_euclid(TAU) <= self.moved + arc
+        } else {
+            (b - at).rem_euclid(TAU) <= -self.moved + arc
+        }
     }
 
     /// Whether place `u` along the sectors (total width `total`) lies in the window: from
@@ -371,7 +404,13 @@ pub fn in_sweep_window(
     let Some(u) = along_of(sectors, bearing) else {
         return false;
     };
-    period <= 0.0 || arc <= 0.0 || beam.covers(u, total, arc)
+    if period <= 0.0 || arc <= 0.0 {
+        return true;
+    }
+    match beam.at {
+        Some(at) => beam.covers_bearing(at, bearing, arc),
+        None => beam.covers(u, total, arc),
+    }
 }
 
 /// The values of a crew set's own record the crew's rule reads (2.5, the player's crew
@@ -589,6 +628,13 @@ pub const HYDROPHONE: u64 = 2;
 pub const SONAR: u64 = 3;
 /// See [`VISUAL`].
 pub const RADAR: u64 = 4;
+/// See [`VISUAL`]: the enemy sonar's slip (2.6 (A)).
+pub const SLIP: u64 = 5;
+
+/// An enemy contact whose sensors all drop keeps its grade this long (s;
+/// twoteam/ai_escorts_spec_two_team.md 2.8 (A)): the enemy sonar keeps a contact this long
+/// after its last echo (its `Lose time` is the slip's, 2.6 (A)).
+pub const CONTACT_GRACE: f64 = 3.0;
 
 /// The even draw (0..1) of `observer`'s sensor `kind` on `target` at `tick`: one per
 /// pair, sensor and tick, whatever the order of the passes.
@@ -852,18 +898,35 @@ mod tests {
         h.turn(30.0, &hydro, 15.0 + 1e-9, true);
         assert!((h.bearing(&hydro).unwrap() - deg(190.0)).abs() < 1e-6);
         assert!(!in_sweep_window(&h, 30.0, deg(16.0), &hydro, deg(180.0)));
-        // Ordered onto 100° from 190°: it turns back the shorter way and rests there; a
-        // bearing astern in the dead arc is taken at the nearest edge.
+        // The player at the set orders 100° from 190° (answers_round7_weapons_detect
+        // r5detect AI 2.5 (A)): it turns back the shorter way at three times the sweep's
+        // 340°/30 s, 34° a second, and rests there.
         h.aim(Some(deg(100.0)));
-        for _ in 0..40 {
+        h.turn(30.0, &hydro, 1.0, true);
+        assert!((h.bearing(&hydro).unwrap() - deg(156.0)).abs() < 1e-6);
+        for _ in 0..5 {
             h.turn(30.0, &hydro, 1.0, true);
         }
         assert!((h.bearing(&hydro).unwrap() - deg(100.0)).abs() < 1e-6);
-        h.aim(Some(deg(185.0)));
-        for _ in 0..40 {
+        // 100° to 200°: straight through the dead arc, the true angle the shorter way; a
+        // bearing astern in the dead arc is kept, and covers nothing there.
+        h.aim(Some(deg(200.0)));
+        for _ in 0..3 {
             h.turn(30.0, &hydro, 1.0, true);
         }
-        assert!((h.bearing(&hydro).unwrap() - deg(190.0)).abs() < 1e-6);
+        assert!((h.bearing(&hydro).unwrap() - deg(200.0)).abs() < 1e-6);
+        h.aim(Some(deg(180.0)));
+        h.turn(30.0, &hydro, 1.0, true);
+        assert!((h.bearing(&hydro).unwrap() - deg(180.0)).abs() < 1e-6);
+        assert!(!in_sweep_window(&h, 30.0, deg(16.0), &hydro, deg(180.0)));
+        // Handed back to the sound man it sweeps on clockwise from the nearest edge.
+        h.aim(None);
+        h.turn(30.0, &hydro, 1.0, true);
+        let b = h.bearing(&hydro).unwrap();
+        assert!(
+            (b - deg(170.0)).abs() < 1e-6 || (b - deg(201.333_333)).abs() < 1e-3,
+            "{b}"
+        );
     }
 
     #[test]

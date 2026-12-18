@@ -1,4 +1,4 @@
-//! Sea tests: wave motion of hulls, speed loss in waves, periscope dipping, determinism and
+//! Sea tests: wave motion of hulls, the wind's cut of orders (GWX), periscope dipping, determinism and
 //! cost (`documentation/simulation/sea.md`, "Sea"). Synthetic classes from the stock Type VIIC
 //! and the stock C2 cargo ship's numbers (`notes/formats/sim/README.md`); the real-data check
 //! `real_sea_slice_classes` loads them from `OPENSH_DATA`.
@@ -259,11 +259,11 @@ fn waves_amplitude_does_not_damp_the_hull() {
 }
 
 #[test]
-fn head_seas_slow_a_ship_down() {
+fn no_rule_slows_a_ship_in_waves() {
+    // Stock: no speed loss in waves at any heading (twoteam/behaviour_spec_two_team.md 1.12
+    // (A)); only the hull's own motion could cost way.
     let steady = |towards: f64| {
         let mut state = sea_state(15.0, towards, 2);
-        // The player's: no master eases her down (`ships_ease_down_in_a_heavy_sea`), so
-        // only the waves' own loss shows.
         let c = state.add_class(class("test", ClassParams::Ship(c2())));
         let id = state.spawn("u", UnitKind::Ship, Side::Allies, c, true, at(0.0, 0.0));
         let order = Order {
@@ -281,8 +281,9 @@ fn head_seas_slow_a_ship_down() {
     let speeds = opensh_testkit::par_map(&[180.0, 0.0, 90.0], |&towards| steady(towards));
     let (head, following, beam) = (speeds[0], speeds[1], speeds[2]);
     eprintln!("C2 flank in 15 m/s: head {head:.3}, beam {beam:.3}, following {following:.3}");
-    assert!(head < beam && beam < following && following < 1.0);
-    assert!(head > 0.75 && head < 0.9, "{head}");
+    for s in [head, beam, following] {
+        assert!(s > 0.95 && s <= 1.0 + 1e-9, "{head} {beam} {following}");
+    }
 }
 
 #[test]
@@ -598,9 +599,10 @@ fn the_waterplane_share_falls_as_the_boat_goes_under() {
 }
 
 /// Flank speed share an AI C2 makes after 15 minutes heading east in a sea of `wind` m/s
-/// running east (following), and her storm limit.
-fn eased_c2(wind: f64) -> (f64, Option<f64>, SimState, UnitId) {
+/// running east (following), and her wind cut (`gwx`: the set's rule on).
+fn eased_c2(wind: f64, gwx: bool) -> (f64, Option<f64>, SimState, UnitId) {
     let mut state = sea_state(wind, 90.0, 4);
+    state.tuning.wind_cuts_orders = gwx;
     let id = spawn(
         &mut state,
         ClassParams::Ship(c2()),
@@ -623,18 +625,19 @@ fn eased_c2(wind: f64) -> (f64, Option<f64>, SimState, UnitId) {
 }
 
 #[test]
-fn ships_ease_down_in_a_heavy_sea() {
-    // A moderate sea: no limit.
-    let (calm, cap, ..) = eased_c2(7.0);
+fn only_gwx_cuts_a_ships_order_in_the_wind() {
+    // Stock and OAE: no rule slows her in a gale (twoteam/behaviour_spec_two_team.md 1.12
+    // (A)).
+    let (calm, cap, ..) = eased_c2(7.0, false);
     assert_eq!(cap, None);
-    // A gale: the master holds her to the limit (following sea: the waves themselves take
-    // little), the telegraph order stands.
-    let (share, cap, state, id) = eased_c2(17.0);
-    let cap = cap.expect("limited in a gale");
-    eprintln!("C2 flank: 7 m/s {calm:.3}, 17 m/s {share:.3} (limit {cap:.2})");
-    assert!((opensh_sim::physics::heavy_weather::MIN_SHARE..0.9).contains(&cap));
-    assert!(share <= cap + 0.02 && share > cap - 0.1, "{share} vs {cap}");
-    assert!(calm > share + 0.05);
+    let (gale, cap, ..) = eased_c2(17.0, false);
+    assert_eq!(cap, None);
+    // GWX: from 14 m/s the order is cut to 0.70; the telegraph order stands.
+    let (share, cap, state, id) = eased_c2(17.0, true);
+    assert_eq!(cap, Some(opensh_sim::physics::heavy_weather::CUT_STRONG));
+    eprintln!("C2 flank: 7 m/s {calm:.3}, 17 m/s {gale:.3}, GWX {share:.3}");
+    assert!(gale > 0.9 && calm > 0.9, "{calm} {gale}");
+    assert!((share - 0.70).abs() < 0.03, "{share}");
     let helm = state.physics.helm(id);
     assert_eq!(helm.telegraph, EngineOrder::Flank, "the order stands");
     assert_eq!(helm.ordered_speed, None);

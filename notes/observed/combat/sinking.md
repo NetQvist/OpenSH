@@ -77,6 +77,16 @@ with the same British C2 and the boat surfaced and stopped, heading north:
   gun's source is not known (OpenSH's real-data test gives a stock C2 the stock Liberty's
   guns).
 - The merchant's speed between 60 s and its top speed (only 7 kn at 60 s and about 200 m run in 85 s are known).
+
+Specification used (confB, 2026-12-18): ships now gather way by twoteam/
+behaviour_spec_two_team.md 1.13 (A for the law): no ramp, the screws follow the order in
+about a second, a constant-power push over the speed, capped only by a non-zero `.sim`
+`max_force` (none in any set's ships). OpenSH's stock C2 now makes 10.8 kn 60 s after the
+alarm and runs about 376 m in 85 s (`real_shelling_merchant_gets_under_way`; before: 6.9 kn
+and about 200 m with a static-thrust fit and a merchants' power ramp tuned to this
+observation and to the observer's rule of thumb, both removed). The observation above stays
+recorded; the spec suggests a cap explains it, but no data set holds one: a question for the
+analysis team.
 - Hit rate and damage per hit of the merchant's gun; the dialog's effect on compression.
 
 # Torpedo hits, break-up and sinking (2026-12-12)

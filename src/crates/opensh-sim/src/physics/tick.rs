@@ -43,8 +43,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     }
                     let body = &mut state.bodies[i];
                     let row = &mut state.physics.rows[i];
-                    let factor = state.damage.speed_factor(id).clamp(0.0, 1.0)
-                        * sea.speed_factor(p, body, row.sea_scale);
+                    let factor = state.damage.speed_factor(id).clamp(0.0, 1.0);
                     body.vertical_speed = 0.0;
                     let dt = kinematic::FAR_TICKS as f64 * crate::time::DT;
                     kinematic::step_ship_far(p, row, body, factor, keel, dt);
@@ -63,10 +62,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let scale = row.sea_scale;
         match &class.params {
             ClassParams::Ship(p) => {
-                let hurt = Hurt {
-                    speed_factor: hurt.speed_factor * sea.speed_factor(p, body, scale),
-                    ..hurt
-                };
                 if rests {
                     step_ship_unless_at_rest(p, row, body, hurt, &mut scratch.rest, i);
                 } else {
@@ -80,14 +75,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 ride_waves(row, i, tick, mode, &mut scratch.due);
             }
             ClassParams::Submarine(p) => {
-                let hurt = if SubmarineParams::surfaced(body) {
-                    Hurt {
-                        speed_factor: hurt.speed_factor * sea.speed_factor(&p.ship, body, scale),
-                        ..hurt
-                    }
-                } else {
-                    hurt
-                };
                 step_submarine(p, row, body, hurt);
                 let mode = if hurt.sinking {
                     waves::Mode::Off

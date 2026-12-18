@@ -63,34 +63,34 @@ compressor rate or an air cost (`Basic.cfg`, the boat `.cfg`/`.sim`/`.upc` and t
 settings files searched in all three sets: only the realism switch `LimitedCompressedAir`
 and the `Compressor` equipment slot), so the amounts above stay ours (`open-values.md`).
 
-**Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`, ADR 0019
-step 3, no data). Submerged and not snorkelling the crew fouls the air at a rate `load` =
-(men aboard / 50) / (submerged mass / 865 t) (the crew uses it, the hull's volume holds it;
-the reference is the stock VIIC with 50 men, *guess*; a boat without a crew model counts
-as the reference crew), × 1.25 while torpedoes are reloaded, × 1.25 while the crew repairs
-or fights flooding, × 0.75 under silent running (*guesses*; the packs' documents give the
-directions only). Surfaced or on the snorkel the boat is vented in 15 min (*guess*; mod-pack
-documentation, clean-room rewrite, `gwx/stock-1.4-readme`: the stock patch made the snorkel renew
-the air).
-- **Stock (CO2)**: the CO2 level rises to 1 (the limit) in 40 h × `1/load` (mod-pack
-  documentation, clean-room rewrite, `gwx/kc-manual`, about the stock game; to observe). The
-  type-39 dial (`Dials.cfg` "CO2 level", 0..1) shows the level.
-- **OAE and GWX (oxygen)**: 21 % falls to 17 % in 6 h × the renewable factor × `1/load`
-  (the documents' "about 5–7 h" at factor 1), then the engineer opens the bottles, which
-  hold 17 % for 50 h × the bottled factor × `1/load` (the documents: 30–100 h by boat type;
-  50 h for the VIIC a *guess*) and are never refilled at sea; then the oxygen falls on at
-  the renewable rate (floor 8 %). Factors (profile `[AIR]`): OAE 3.5 / 1 (21 h, 50 h), GWX
-  2 / 2.5 (12 h, 125 h). Surfacing restores 21 %, not the bottles. The type-39 dial shows
-  the bottled oxygen used (0 = full; GWX names it "O2 level" and runs it backwards,
-  `RealVal=1,0`; *Likely*).
-- **Effects** (*guesses*, `open-values.md`): distress 0 → 1 from CO2 0.75 → 1 or oxygen
-  17 % → 13 %: every man aboard tires faster by 0.5 × distress of his fatigue span per hour
-  (efficiency falls with fatigue, "Crew"); from distress 1 each man collapses with 2 % ×
-  distress per hour, a collapse costing a quarter of his hit points (four kill).
+**Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`, ADR 0019;
+twoteam/crew_spec_two_team.md 7.7, 7.8 (A)). The air is used in steps of 10 minutes of game
+time while the boat does not count as surfaced (on the snorkel she counts as surfaced) and
+the realism option is on; surfaced, on the snorkel or with the option off each step is a
+reset instead, so the air comes back at the next 10-minute step, not gradually.
+- **Stock**: one fixed time per boat type, by the crew layout's type: Type II 30 h, VII 36 h,
+  IX 40 h, XXI 46 h (A; A? for the rows; other boats the VII's). The men aboard, the hull's
+  size, silent running, reloading and repairs change nothing. A reset clears it. The
+  type-39 dial (`Dials.cfg` "CO2 level", 0..1) shows the share used.
+- **OAE and GWX (oxygen)**: a step uses the type's rate times the men aboard over the
+  type's reference crew (II 25, VII 37, IX 44, XXI 50; a boat without a crew model counts
+  as the reference crew), times a load: 1.5 while the crew repairs or fights flooding, else
+  1.3 while torpedoes are reloaded, else 0.7 under silent running, else 1. The renewable
+  air, shown as the oxygen falling from 21 % to 17 %, lasts the type's 5½ / 6¼ / 7 / 7¾ h
+  times the renewable factor, then the bottles the type's 35½ / 44 / 49 / 98 h times the
+  bottled factor; they are never refilled at sea. Factors (profile `[AIR]`): OAE 3.5 / 1
+  (Type VII with 37 men 21.9 h and 44 h), GWX 2 / 2.5 (12.5 h and 110 h). A reset restores
+  21 %, not the bottles. The type-39 dial shows the bottles used (0 = full; GWX names it "O2
+  level" and runs it backwards, `RealVal=1,0`; *Likely*).
+- **The end**: when the air is spent (stock: the type's hours; the packs: the bottles
+  empty) every man aboard is lost at once (`SimEventKind::AirSpent`; the log line is the
+  data's string 1950, stock and GWX "No more oxygen!", OAE "Can't breathe!"). Nothing harms
+  the men before that moment (7.8 (A)); what follows the loss of the whole crew (the boat
+  lost, the career's end) is the crew's and the career's (A?).
 
 Views: `PlayerView::supplies` (`SuppliesView`: fuel, HP air share, the air model and the
-air (CO2, oxygen percent, bottles left), the type-39 dial value, distress, the range left
-at the current output, the reported air reserve `oxygen_reserve` (stock 1 − CO2, the packs
+air (the share used, oxygen percent, bottles left), the type-39 dial value, the range left
+at the current output, the reported air reserve `oxygen_reserve` (stock 1 − the share used, the packs
 the bottles left), `on_bottles` (the packs' breathing apparatus in use), the fuel tank's and
 the compressor's health). The HUD's fuel (type 34),
 compressed-air (type 35, the share on the dial's own kg/cm² scale: stock and OAE 0–200,
@@ -100,10 +100,11 @@ GWX 0–205) and type-39 dials and the command room's gauges show them
 Tests: `supplies` unit tests (fuel law, timelines, breathing rate, torpedo air);
 `tests/it/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
 and without air, compressor refill surfaced and snorkelling, the refill at the compressor's
-health (half at half, none wrecked) and an empty bank blown again once refilled, diesel start, stock CO2, the
-packs' timelines, foul-air fatigue and losses); real data `real_supplies_viic_fuel_range`
+health (half at half, none wrecked) and an empty bank blown again once refilled, diesel start, stock air by
+type and its reset, the packs' timelines, the whole crew lost when the air is spent); real data `real_supplies_viic_fuel_range`
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
-VIIC's roster crew).
+VIIC's roster crew: stock 42 men, spent after 36.0 h; OAE 34 men, 17 % after 23.8 h, then the
+bottles 47.9 h; GWX 42 men, 11.0 h and 96.9 h).
 
 **Engineer's reports** (`opensh-gamesound`: `events.rs`, `speech.rs`; text only, the data has no
 voice lines for them). Unasked, the chief reports fuel, HP air and the air reserve passing

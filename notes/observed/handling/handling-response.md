@@ -95,6 +95,16 @@ for the data's submerged range (behaviour_spec 1.3 (A), round 6): half after 2.1
 after 3.84 h, full after 5.51 h (the observer: about 2, 4 and 5½ h; the fitted curve before
 gave 2.0 / 3.8 / 5.5 h), the same at any speed.
 
+### Specification used (2026-12-18, conformance review, confB)
+- The battery drains per screw ½·P_e·r³(1 + r) with the revolutions of the submerged hull's
+  law (behaviour_spec 1.2 (A)); the fitted exponent 3.1 is gone. Stock VIIC per telegraph
+  step: one-third 16.2 h, standard 5.7 h, flank 2.8 h, 4 kt 20.0 h (observed about 16 h, 5½ h,
+  2¾ h, kept).
+- No rule takes way in waves (behaviour_spec 1.12 (A)): the guessed wave speed loss that met
+  the seaway run of `orders.md` (observed 14–16 kt, mean 15.1, against 17 kt calm) is gone, and
+  the model holds 16.8 kt there. The observation stays recorded; the disagreement is a
+  question for the analysis team.
+
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.
 - Heel in a hard turn; the rudder and the telegraph with a thinned crew.

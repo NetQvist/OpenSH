@@ -8,12 +8,14 @@
 //!
 //! Broad phase by horizontal distance; then the bound of each hull's boxes (separating
 //! axes on the two rectangles plus the vertical overlap); only a pair whose bounds touch
-//! tests its boxes. Response: the bodies are pushed apart along the axis of least overlap
-//! of the deepest pair of boxes (by inverse mass; ships never heave, so a vertical contact
-//! moves the submarine), their velocities exchange an inelastic impulse (restitution
-//! [`RESTITUTION`]) and both take damage from the impact energy `½·μ·v_n²` (μ the reduced
-//! mass, v_n the closing speed) at the contact point through the damage model, and on the
-//! zones whose boxes touch the other hull (`damage::collision_hit`).
+//! tests its boxes. Response (twoteam/behaviour_spec_two_team.md 6.18 (A)): the bodies are
+//! pushed apart along the axis of least overlap of the deepest pair of boxes (by inverse
+//! mass; ships never heave, so a vertical contact moves the submarine); they exchange a
+//! bounce along it (the lower `Rebound`) and a friction push along their slide, at the
+//! contact point, so each also turns; the energy of motion lost × the set's `Collision
+//! Factor` ÷ each hull's own mass is its damage figure, taken at the contact point through
+//! the damage model and on the zones whose boxes touch the other hull
+//! (`damage::hull_collision_hit`).
 
 pub mod hull;
 mod save;
@@ -34,25 +36,33 @@ use hull::{HullBox, HullData, HullShape, Hulls};
 /// `ColisionableObject` `Rebound` (`hull::HullData::rebound`). *Guess* (ship collisions
 /// are almost fully inelastic).
 pub const RESTITUTION: f64 = 0.1;
-/// Impacts below this energy (J) only push (fenders, a touch). *Guess.*
+/// The friction push along the slide is at most this share of the bounce
+/// (twoteam/behaviour_spec_two_team.md 6.18 (A): 0.4) ...
+pub const FRICTION_SHARE: f64 = 0.4;
+/// ... and at most this share of the push that would stop the slide at once (6.18 (A): a
+/// tenth).
+pub const FRICTION_STOP: f64 = 0.1;
+/// `Zones.cfg` `[Global Params]` `Collision Factor` where a set has no such line (no set has
+/// it: stock, OAE and GWX; twoteam/behaviour_spec_two_team.md 6.18 (D, A): 10).
+pub const COLLISION_FACTOR: f64 = 10.0;
+/// A hull takes damage only when its figure (energy lost × factor ÷ its mass, J/kg) exceeds
+/// this (6.18 (A): 0.1; A? the item leaves the figure's unit open, read here as J/kg).
+pub const DAMAGE_FLOOR: f64 = 0.1;
+/// The damage model's charge per unit of a hull's figure. *Ours*, calibrated so an 800 t
+/// boat takes the charge of the earlier `energy / 10 kJ` (a 14 000 t merchant ramming a
+/// surfaced Type VIIC beam-on at 12 kt breaks her; history: rammed boats were mostly lost,
+/// `notes/manual/enemy-threats.md`): 800 000 kg ÷ (10 × 10 kJ). The item says to calibrate by
+/// damage, not joules (6.18 (A?)).
+pub const CHARGE_PER_FIGURE: f64 = 8.0;
+/// A net's impact below this energy (J) only holds the hull (`hazards`). *Guess.*
 pub const MIN_ENERGY: f64 = 50.0e3;
-/// Impact energy per unit of the damage model's charge (J): a 6000-15 000 t merchant
-/// ramming a surfaced Type VIIC beam-on at 12 kt (about 14 MJ) breaks its hull (about
-/// 1000 hit points, `damage`), at 4 kt (1.5 MJ) it holes it. *Guess* calibrated to
-/// history (rammed boats were mostly lost; `notes/manual/enemy-threats.md`: the mass
-/// difference decides).
+/// A net's impact energy per unit of the damage model's charge (J; `hazards`, with its own
+/// share). *Guess*, the earlier hull-on-hull calibration.
 pub const ENERGY_PER_CHARGE: f64 = 10.0e3;
-/// Share of the impact damage a bow takes (crumple zone ahead of the collision bulkhead);
-/// a side takes all of it. *Guess*: escorts that rammed came home with crumpled bows, and a
-/// 2100 t destroyer ramming a dived-down Type VIIC at 25 kt (about 50 MJ) survives.
-pub const BOW_SHARE: f64 = 0.1;
-/// A hull meets the other bow-on when its heading is within this cosine of the contact
-/// normal (45°) and the contact is forward of its midships. *Guess.*
-pub const BOW_ON: f64 = 0.7;
 
 /// Pairs of hulls in contact last tick (a collision event and damage come once per
 /// contact, the push every tick), and the classes' hulls.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Contacts {
     /// In id order (lower id first in a pair, pairs sorted), as [`update`] finds them.
@@ -60,6 +70,24 @@ pub struct Contacts {
     /// The classes' collision hulls (data; not saved).
     #[serde(skip)]
     pub hulls: Hulls,
+    /// The data set's `Collision Factor` (`Zones.cfg` `[Global Params]`, else
+    /// [`COLLISION_FACTOR`]; read with the hulls, not saved).
+    #[serde(skip, default = "default_factor")]
+    pub factor: f64,
+}
+
+fn default_factor() -> f64 {
+    COLLISION_FACTOR
+}
+
+impl Default for Contacts {
+    fn default() -> Self {
+        Self {
+            pairs: Vec::new(),
+            hulls: Hulls::default(),
+            factor: COLLISION_FACTOR,
+        }
+    }
 }
 
 impl Contacts {
@@ -597,33 +625,63 @@ fn resolve(
     state.bodies[a.id.index()].position -= n * sa;
     state.bodies[b.id.index()].position += n * sb;
 
-    // Inelastic impulse on the closing speed.
+    // The bounce along the normal, with friction along the slide
+    // (twoteam/behaviour_spec_two_team.md 6.18 (A)).
     let (va, vb) = (velocity(state, a.id), velocity(state, b.id));
-    let closing = (vb - va).dot(n);
+    let rel = vb - va;
+    let closing = rel.dot(n);
     if closing >= 0.0 {
         return;
     }
     let mu = 1.0 / (ia + ib);
-    // The pair's restitution: the smaller of the hulls' (*ours*).
+    // The pair's restitution: the lower of the hulls' `Rebound`.
     let e = match (a.rebound, b.rebound) {
         (Some(x), Some(y)) => x.min(y),
         (Some(x), None) | (None, Some(x)) => x,
         (None, None) => RESTITUTION,
     };
     let j = (1.0 + e) * mu * -closing;
-    for (id, dv) in [(a.id, -n * j * ia), (b.id, n * j * ib)] {
-        let body = &mut state.bodies[id.index()];
+    let slide = rel - n * closing;
+    let slide_speed = slide.length();
+    // At most FRICTION_SHARE of the bounce, and at most FRICTION_STOP of what would stop the
+    // slide at once.
+    let jt = (FRICTION_SHARE * j).min(FRICTION_STOP * mu * slide_speed);
+    let t = if slide_speed > 1e-9 {
+        slide / slide_speed
+    } else {
+        DVec3::ZERO
+    };
+    // The push on b (a takes the opposite): the bounce away from a, the friction against
+    // b's slide.
+    let push = n * j - t * jt;
+    let point = c.point();
+    for (s, impulse) in [(a, -push), (b, push)] {
+        let body = &mut state.bodies[s.id.index()];
+        let dv = impulse / s.mass;
+        // No sway state: the part along the heading changes the speed, the rest is lost.
         body.speed += dv.dot(body.forward());
-        if sub_vertical && state.units[id.index()].kind == UnitKind::Submarine {
+        if sub_vertical && s.submarine {
             body.vertical_speed += dv.y;
+        }
+        // The push at the contact point turns the hull by its own inertia (a box of its
+        // length and beam about the vertical); + turn rate = to starboard (about −Y).
+        let lever = point - body.position;
+        let inertia =
+            s.mass * ((2.0 * s.half_length).powi(2) + (2.0 * s.bound.half.y).powi(2)) / 12.0;
+        if inertia > 0.0 {
+            body.turn_rate -= lever.cross(impulse).y / inertia;
         }
     }
     if !new {
         return;
     }
     let speed = -closing;
-    // The energy the impact takes out of the motion (the rest goes into the rebound).
-    let energy = 0.5 * mu * closing * closing * (1.0 - e * e);
+    // The energy of motion the pair loses in the bounce and the slide (relative motion,
+    // reduced mass).
+    let after_n = -e * closing;
+    let after_t = slide_speed - jt / mu;
+    let energy = 0.5 * mu * (closing * closing + slide_speed * slide_speed)
+        - 0.5 * mu * (after_n * after_n + after_t * after_t);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Collision {
@@ -632,25 +690,13 @@ fn resolve(
             speed,
         },
     });
-    if energy < MIN_ENERGY {
-        return;
-    }
-    let point = c.point();
-    let charge = energy / ENERGY_PER_CHARGE;
-    // A bow takes a share (the hull meets the other end-on, forward of its midships); a
-    // side or a stern takes it all.
-    let share = |s: &Shape, towards: DVec3| {
-        let t = DVec2::new(towards.x, towards.z);
-        let along = (DVec2::new(point.x, point.z) - s.origin).dot(s.forward);
-        if s.forward.dot(t).abs() > BOW_ON && along > 0.0 {
-            BOW_SHARE
-        } else {
-            1.0
-        }
-    };
+    // Each hull's damage figure: the energy × the collision factor ÷ its own mass, the
+    // lighter taking the larger share (6.18 (A)); damage above `DAMAGE_FLOOR` only.
+    let factor_of_set = state.collisions.factor;
+    let figure = |me: &Shape| energy.max(0.0) * factor_of_set / me.mass;
     // A boat in a collision with a ship takes the data set's factor on its hull damage
     // (`Tuning::boat_collision_factor`; the packs' patch settings file (data)).
-    let factor = |me: &Shape, other: &Shape| {
+    let boat_factor = |me: &Shape, other: &Shape| {
         if me.submarine && !other.submarine {
             state.tuning.boat_collision_factor.max(0.0)
         } else {
@@ -660,17 +706,23 @@ fn resolve(
     let hits = [
         (
             a.id,
-            charge * share(a, n) * factor(a, b),
+            figure(a),
+            boat_factor(a, b),
             struck_zones(a, &c.struck_a),
         ),
         (
             b.id,
-            charge * share(b, -n) * factor(b, a),
+            figure(b),
+            boat_factor(b, a),
             struck_zones(b, &c.struck_b),
         ),
     ];
-    for (k, (id, c, zones)) in hits.into_iter().enumerate() {
-        damage::hull_collision_hit(state, id, point, c, &zones, k as u64, events);
+    for (k, (id, figure, boat, zones)) in hits.into_iter().enumerate() {
+        if figure <= DAMAGE_FLOOR {
+            continue;
+        }
+        let charge = figure * CHARGE_PER_FIGURE * boat;
+        damage::hull_collision_hit(state, id, point, charge, &zones, k as u64, events);
     }
 }
 

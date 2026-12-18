@@ -311,6 +311,25 @@ impl Crew {
         Some(Health::Dead)
     }
 
+    /// Every man aboard is lost at once, the healthy and the wounded alike: each is taken off
+    /// the crew as dead and his place is freed (the air spent, twoteam/crew_spec_two_team.md
+    /// 7.8 (A)). Returns the men lost.
+    pub fn lose_all(&mut self) -> u32 {
+        let mut lost = 0;
+        for k in 0..self.members.len() {
+            if !self.members[k].alive() || self.members[k].compartment.is_none() {
+                continue;
+            }
+            if let Ok(i) = u16::try_from(k) {
+                self.kill(i);
+                self.members[k].compartment = None;
+                lost += 1;
+            }
+        }
+        self.recompute();
+        lost
+    }
+
     /// Damage to compartment `c` (`share`: the part of its hit points it lost) hits the men
     /// in it: each is hit with the chance `share` times the compartment's exposure
     /// (`[DAMAGE]`: the share of his compartment's damage that reaches a man), so a room

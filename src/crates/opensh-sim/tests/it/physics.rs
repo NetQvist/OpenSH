@@ -652,23 +652,53 @@ fn battery_drains_submerged() {
         3600.0,
     );
     let charge = s.physics.battery(id);
-    // 80 nm at 4 kt = 20 h; at 7.6 kt the drain is (7.6/4)^3.1 ≈ 7.3 times faster: ~2.7 h.
+    // 80 nm at 4 kt = 20 h; at flank the drain is r³(1 + r) = 2 against 0.269 at 4 kt
+    // (twoteam/behaviour_spec_two_team.md 1.2 (A)): ~2.7 h.
     println!("battery after 1 h submerged at flank: {charge:.2}");
     assert!((0.55..0.75).contains(&charge), "{charge}");
 }
 
-/// The observer's endurance (2026-12-12): the data's 80 nm at 4 kt (20 h) exactly, about 2¾ h
-/// at flank, nothing with the motors stopped; recharge from empty: half in 2 h, 80 % in
-/// about 4 h, full in about 5½ h (the charge law gives 2.2 / 3.8 / 5.5 h). (Simulated per telegraph step in `tests/battery.rs`.)
+/// The drain law (twoteam/behaviour_spec_two_team.md 1.2 (A; A? for the figures)): the
+/// data's 80 nm at 4 kt (20 h) exactly, about 2.7 h at flank, about 310 h at 1½ kt in stock
+/// and about 112 h there with the packs' 22 kW floor (the spec's A? figures, about 480 h and
+/// 100 h, take the revolutions in proportion to the speed; ours hold the speed against the
+/// submerged hull's `k·u·(1 + u)`, as `battery_energy` does), nothing with the motors stopped;
+/// recharge from empty: half in 2 h, 80 % in about 4 h, full in about 5½ h (the charge law
+/// gives 2.2 / 3.8 / 5.5 h). (Simulated per telegraph step in `tests/battery.rs`.)
 #[test]
 fn battery_endurance_and_recharge() {
     let p = viic_at(5.8, 4.8);
-    let hours = |kt: f64| {
-        1.0 / model::battery_drain(&p.range_submerged, p.electric.max_speed, kt * KNOT) / 3600.0
+    let hours_with = |kt: f64, floor: f64| {
+        let top = p.electric.max_speed;
+        let r = model::motor_revolutions(kt * KNOT, top);
+        let drain = model::battery_drain(
+            &p.range_submerged,
+            p.electric.power,
+            top,
+            p.screw_count,
+            r,
+            floor,
+        );
+        1.0 / drain / 3600.0
     };
-    for kt in [0.0, 1.0, 2.0, 3.0, 4.0, 7.6] {
-        println!("battery at {kt} kt: {:.1} h", hours(kt));
+    let hours = |kt: f64| hours_with(kt, 0.0);
+    for kt in [0.0, 1.0, 1.5, 2.0, 3.0, 4.0, 7.6] {
+        println!(
+            "battery at {kt} kt: {:.1} h, with 22 kW {:.1} h",
+            hours(kt),
+            hours_with(kt, 22_000.0)
+        );
     }
+    assert!((280.0..340.0).contains(&hours(1.5)), "{}", hours(1.5));
+    assert!(
+        (100.0..125.0).contains(&hours_with(1.5, 22_000.0)),
+        "{}",
+        hours_with(1.5, 22_000.0)
+    );
+    assert!(
+        (hours_with(4.0, 22_000.0) - 20.0).abs() < 0.01,
+        "the floor does not bite at 4 kt"
+    );
     // The charge law at r₀ = ∛(P_d / P_e) over the battery's energy (twoteam/
     // behaviour_spec_two_team.md 1.3 (A), round 6: about 24½ % in the first hour, half after
     // 2.2 h, 80 % after 3.8 h, full after 5.5 h).
@@ -1294,8 +1324,11 @@ fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol:
 /// telegraph answered by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt, 13 kt at
 /// 16.5 s, and 14-16 kt (mean 15.1) from 47 s on, the depth gauge swinging 4-6 m. The same
 /// boat in a calm sea is 1-2 kt faster from 6 s on and makes the data's 17 kt
-/// ([`observed_flank_from_rest_calm`]), so the run has a head sea ([`SEAWAY_WIND`]) in
-/// which the model's steady flank is the observed mean.
+/// ([`observed_flank_from_rest_calm`]). No rule takes way in waves
+/// (twoteam/behaviour_spec_two_team.md 1.12 (A)): only the hull's own motion and the screws
+/// out of the water do, so the model in the head sea ([`SEAWAY_WIND`]) runs up to 2 kt
+/// faster than this observation (kept, a question for the analysis team); the series is
+/// printed and checked one way: never slower than observed.
 #[test]
 fn observed_flank_acceleration_surfaced() {
     let (mut s, id) = sub_world(Body {
@@ -1341,7 +1374,7 @@ fn observed_flank_acceleration_surfaced() {
             s.bodies[id.index()].speed / KNOT
         },
     );
-    check_series("flank surfaced, kt", &times, &observed, &model, 1.5);
+    check_not_slower("flank surfaced, kt", &times, &observed, &model, 1.0);
     // The ordered telegraph shows flank from the key; the engine room answers between
     // 2.2 and 3.2 s (observed).
     assert!(telegraph.iter().all(|t| t.0 == EngineOrder::Flank));
@@ -1354,12 +1387,20 @@ fn observed_flank_acceleration_surfaced() {
     ];
     let later = sample_at(&mut s, &[], &times, |s| s.bodies[id.index()].speed / KNOT);
     let shown: Vec<f64> = times.iter().map(|t| t + 16.5).collect();
-    check_series("flank in a seaway, kt", &shown, &observed, &later, 1.5);
+    check_not_slower("flank in a seaway, kt", &shown, &observed, &later, 1.0);
+    assert!(later.iter().all(|&v| v <= 17.0 + 1e-9));
 }
 
-/// Wind (m/s) of the head sea in [`observed_flank_acceleration_surfaced`]: our wave speed
-/// loss ([`model::wave_speed_factor`]) keeps 0.89 of the flank in it (15.2 kt; observed
-/// mean 15.1).
+/// Prints observed against modelled and checks the model is never more than `tol` slower.
+fn check_not_slower(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol: f64) {
+    for ((t, o), m) in times.iter().zip(observed).zip(model) {
+        println!("{name}: t {t:6.1} s observed {o:6.1} model {m:6.2}");
+        assert!(*m >= o - tol, "{name} at {t} s: observed {o}, model {m:.2}");
+    }
+}
+
+/// Wind (m/s) of the head sea in [`observed_flank_acceleration_surfaced`] (once fitted to a
+/// wave speed loss of our own, since removed).
 const SEAWAY_WIND: f64 = 11.2;
 
 /// Ahead flank from a complete standstill, surfaced in a calm sea (`notes/observed/handling/orders.md`): 0 kt to

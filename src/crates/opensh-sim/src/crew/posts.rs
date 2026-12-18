@@ -225,8 +225,8 @@ pub fn refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
 /// The chief engineer's orders the player's boat cannot carry out where she is (the stock
 /// manual, p. 28): recharge mode only surfaced or snorkelling ("We have to surface,
 /// sir!", 4408, *ours*); the snorkel only on a boat that has one and at its depth, the
-/// keel at most [`crate::physics::vertical::SNORKEL_DEPTH_MARGIN`] below the class's
-/// `SnorkelDepth` (the manual's "10 m or shallower"; "Snorkel not available!", 4417).
+/// keel no deeper than the snorkel head's line (`SubmarineParams::snorkel_line`; the
+/// manual's "10 m or shallower"; "Snorkel not available!", 4417).
 /// Lowering a raised snorkel always works.
 fn engineer_refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
     let unit = order.unit;
@@ -244,10 +244,7 @@ fn engineer_refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
             Some(CrewRefusal::RechargeSubmerged)
         }
         Command::Snorkel(up)
-            if !state.snorkel_fitted(unit)
-                || (up
-                    && p.keel_depth(body)
-                        > p.depths.snorkel + crate::physics::vertical::SNORKEL_DEPTH_MARGIN) =>
+            if !state.snorkel_fitted(unit) || (up && p.keel_depth(body) > p.snorkel_line()) =>
         {
             Some(CrewRefusal::SnorkelNotAvailable)
         }

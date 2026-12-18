@@ -36,6 +36,9 @@ pub mod id {
     pub const TORPEDO_MISSED: u32 = 711;
     /// "Not enough crew in %s compartment, sir!" (the diesel or electric room).
     pub const CREW_SHORT: u32 = 716;
+    /// The breathing air spent, the crew lost ("Can't breathe!"; stock and GWX word it "No
+    /// more oxygen!").
+    pub const AIR_SPENT: u32 = 1950;
     /// Tube fired (tube number).
     pub const FIRING_TUBE: u32 = 650;
     /// Hull hit report.

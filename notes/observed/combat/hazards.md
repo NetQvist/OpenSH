@@ -212,6 +212,28 @@ catches up" with a hull left at about a fifth). Test `damage_control.rs`
 blow and flank at once, surfaces after 112 s from 60 m (never deeper than 60.6 m), the diesel
 room 37 % flooded, the electric room leaking slowly (2 %), the boat 0.19 of her reserve heavy.
 
+Specification used (2026-12-18, round 7): twoteam/behaviour_spec_two_team.md 6.5 (A) "The
+distance for a zone" takes each compartment's distance to the nearest point of its own box,
+not the middle of its length. OpenSH now follows it (confA2): a stock charge 4.5 m abeam the
+middle of a compartment reaches the neighbours' boxes at about 6 m and holes them 0.55-0.75
+instead of the observed light leaks, and one such charge loses a boat at 30 m within ten
+minutes in the test (`depth_charges_by_distance`; three rooms holed). This disagrees with the
+account above (one close charge does not sink her, the neighbours take a smaller share); the
+account stays as recorded and the disagreement is on the analysis team's question list
+(confA2).
+
+### A close charge's jolt (the observer, 2026-12-12)
+
+- When a charge goes off close to the dived boat she **lurches**, then gets **a couple of
+  smaller kicks a moment later**.
+
+Specification used (2026-12-18): twoteam/behaviour_spec_two_team.md 2.17 (A) gives the push
+as the charge's `explosion_impulse` × (1 − distance ÷ `explosion_range`) at the hull's
+nearest point, then a push 1.5 times as large the other way 0.3–0.5 s later and another 1.5
+times back 0.6–0.8 s after the blast. OpenSH now follows the item (`asw::jolt_boats`,
+`JOLT_AFTER`); the observed "smaller" later kicks disagree with its larger ones and are on the
+analysis team's question list (confA2).
+
 ## Harbour nets
 
 - **Anti-submarine nets block harbour entrances at depth.**
@@ -238,6 +260,14 @@ about 2 min), and a hull at half strength fails at about half the depth
 the rule with the loss at about 0.27 of `CrashSpeed` (no source for the factor found). With
 it a stock VIIC held at 300 m keel is lost in about 218 s and at 350 m in about 146 s
 (fixround, 2026-12-17, from the rule; not yet measured in a real-data run).
+
+The conformance review of 2026-12-18 withdrew that factor (twoteam/diving_spec_two_team.md
+8.3 (A), corrected: the wear reaches the full `CrashSpeed` share at the crush depth, no
+factor). From 2026-12-18 (confB) OpenSH follows it: a healthy stock VIIC held at 300 m keel
+is lost in about 59 s, at 350 m in about 39 s (from the rule; the spec's 57 s and 39 s);
+the stand-in class of the pressure tests (crush depth 300 m) in about 41 s and 30 s. The
+observed 3½–4 min and about 2 min above stay recorded; the disagreement is with the
+analysis team.
 
 The mine depth band now follows twoteam/behaviour_spec_two_team.md 11.2 (A): centred on
 `HeightIntervalMin`, OAE's `#23` and `#26` lie 10–20 m down. Measured (finaltest,

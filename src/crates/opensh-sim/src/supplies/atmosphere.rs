@@ -1,230 +1,245 @@
-//! The air the crew breathes submerged (`documentation/simulation/supplies.md`, "Supplies").
+//! The air the crew breathes submerged (`documentation/simulation/supplies.md`, "Breathing
+//! air"; twoteam/crew_spec_two_team.md 7.7, 7.8 (A)).
 //!
-//! Two models, chosen per data set by the executable (`Tuning::air`, ADR 0019 step 3):
-//! - [`AirModel::Co2`] (stock): CO2 builds up while submerged and is vented on the
-//!   surface or on the snorkel; the CO2 gauge (`Dials.cfg` type 39, "CO2 level", 0..1)
-//!   shows it. Mod-pack documentation (clean-room rewrite, `gwx/kc-manual`) says the
-//!   stock air lasts about 40 h dived and is fully renewed on surfacing; the stock manual
-//!   (`gwx/stock-manual`) that the air is replenished on the surface; the stock patch
-//!   notes (`gwx/stock-1.4-readme`) that the snorkel renews it as well.
-//! - [`AirModel::Oxygen`] (the OAE and GWX packs' executable patches; mod-pack
-//!   documentation, clean-room rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`): oxygen
-//!   falls from 21 % to 17 % in about 5–7 h at a duration factor of 1, then the engineer
-//!   adds bottled oxygen (about 30–100 h by boat type at 1, never refilled at sea) and
-//!   holds 17 %; surfacing restores 21 %. Consumption rises with the crew, repairs,
-//!   flooding work and reloading and falls under silent running. The former CO2 gauge
-//!   shows the bottled supply (GWX's `Dials.cfg` names the type-39 dial "O2 level").
+//! The air is used in steps of [`AIR_STEP`] (10 minutes of game time) while the boat does not
+//! count as surfaced (snorkelling counts as surfaced) and the realism option `LimitedO2` is
+//! on; surfaced, snorkelling or with the option off the step is a reset instead. Two models,
+//! chosen per data set (`Tuning::air`):
+//! - [`AirModel::Stock`]: one fixed time per boat type ([`STOCK_AIR_HOURS`]); nothing else
+//!   changes it (not the men aboard, the hull's size, silent running, reloading or repairs).
+//!   A reset clears it.
+//! - [`AirModel::Oxygen`] (the OAE and GWX packs' executable patches): a step uses a per-type
+//!   rate times the men aboard over a per-type reference crew ([`PACK_REFERENCE_CREW`]),
+//!   times a load factor ([`load`]). The renewable air runs first (shown as the oxygen
+//!   falling from 21 % to 17 %), then the bottles; a reset restores only the renewable part,
+//!   the bottles used stay used.
 //!
-//! Effects of foul air ([`Atmosphere::distress`]) are OpenSH's guesses
-//! (`documentation/open-values.md`): extra fatigue first, then losses.
+//! When the air reaches its end (stock: the type's hours; the packs: the bottles' end) every
+//! man aboard is lost at once (7.8 (A)); nothing harms the men before that moment.
 
 /// Normal oxygen content of the air (percent).
 pub const O2_NORMAL: f64 = 21.0;
-/// Oxygen content (percent) at which the engineer starts the bottled oxygen (packs).
+/// Oxygen content (percent) at the end of the renewable air, where the packs' bottles take
+/// over (the chief's "Oxygen limit", `Menu/en_menu.txt` 4817).
 pub const O2_BOTTLED: f64 = 17.0;
-/// Below this oxygen content (percent) men start to collapse. *Guess.*
-pub const O2_LOSSES: f64 = 13.0;
-/// Lowest oxygen content (percent) the model goes to.
-pub const O2_FLOOR: f64 = 8.0;
-/// Highest CO2 level (share of the limit) the model goes to.
-pub const CO2_CEILING: f64 = 2.0;
-/// From this CO2 level (share of the limit) the crew tires faster. *Guess.*
-pub const CO2_PENALTY: f64 = 0.75;
 
-/// Stock: hours submerged until the CO2 reaches the limit (level 1) for the reference boat
-/// and crew ([`REF_SUBMERGED_MASS`], [`REF_CREW`]). Mod-pack documentation (clean-room
-/// rewrite, `gwx/kc-manual`: "after 40 h dived" in the stock game); a statement about stock
-/// to be checked against observation (`documentation/open-values.md`).
-pub const STOCK_CO2_HOURS: f64 = 40.0;
-/// Packs: hours from 21 % to 17 % at a duration factor of 1 (mod-pack documentation,
-/// clean-room rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`: "about 5–7 hours"; the
-/// middle).
-pub const OXYGEN_RENEWABLE_HOURS: f64 = 6.0;
-/// Packs: hours the bottled oxygen lasts at a duration factor of 1 for the reference boat
-/// (same documents: "about 30–100 hours depending on boat type"). *Guess* within that range
-/// for the Type VIIC; other boats scale with their volume and crew ([`breathing`]).
-pub const OXYGEN_BOTTLED_HOURS: f64 = 50.0;
+/// The air is used (or reset) once per this many seconds of game time (twoteam/
+/// crew_spec_two_team.md 7.7 (A)).
+pub const AIR_STEP: f64 = 600.0;
 
-/// Time (s) to vent foul air on the surface or the snorkel: from the CO2 limit to fresh,
-/// or from 17 % to 21 % oxygen. *Guess* (the documents: surfacing restores the air).
-pub const VENT_TIME: f64 = 900.0;
-
-/// Reference boat for the breathing rate: the stock Type VIIC's submerged mass (kg; its
-/// `.sim`, data).
-pub const REF_SUBMERGED_MASS: f64 = 865.0e3;
-/// Reference crew for the breathing rate (men aboard). *Guess* (a Type VIIC carried 44–56).
-pub const REF_CREW: f64 = 50.0;
-/// Consumption × (1 + this) while torpedoes are reloaded. *Guess* (the documents say only
-/// "more").
-pub const RELOAD_LOAD: f64 = 0.25;
-/// Consumption × (1 + this) while the crew repairs or fights flooding. *Guess.*
-pub const REPAIR_LOAD: f64 = 0.25;
-/// Consumption × this under silent running (the crew rests). *Guess.*
-pub const SILENT_LOAD: f64 = 0.75;
-
-/// Extra fatigue per hour at full distress, as a share of each man's fatigue span
-/// (`FatigueMax − FatigueMin`). *Guess.*
-pub const DISTRESS_FATIGUE: f64 = 0.5;
-/// Chance per hour that a man collapses at distress 1 (it grows with the distress past 1).
-/// *Guess.*
-pub const LOSS_RATE: f64 = 0.02;
-/// Hit points a collapse costs, as a share of the man's rank hit points. *Guess* (four
-/// collapses kill).
-pub const LOSS_DAMAGE: f64 = 0.25;
+/// Stock: hours of air from the last surfacing, by boat type (II, VII, IX, XXI; the crew
+/// layout's type). twoteam/crew_spec_two_team.md 7.7 (A; A? which row is which type, read as
+/// the career's order II, VII, IX, XXI).
+pub const STOCK_AIR_HOURS: [f64; 4] = [30.0, 36.0, 40.0, 46.0];
+/// The packs: hours of renewable air at the reference crew and a factor of 1, by boat type
+/// (II, VII, IX, XXI); the set's `RenewableFactor` stretches them (OAE 3.5: about 19 / 22 /
+/// 24½ / 27 h; GWX 2: about 11 / 12½ / 14 / 15½ h). twoteam/crew_spec_two_team.md 7.7 (A;
+/// values fixed in the packs' patch, no data key; A? for the type rows).
+pub const PACK_RENEWABLE_HOURS: [f64; 4] = [5.5, 6.25, 7.0, 7.75];
+/// The packs: hours of bottles at the reference crew and a factor of 1, by boat type; the
+/// set's `BottledFactor` stretches them (OAE 1: about 35 / 44 / 49 / 98 h; GWX 2.5: about
+/// 89 / 110 / 122 / 245 h; 7.7 (A), as [`PACK_RENEWABLE_HOURS`]).
+pub const PACK_BOTTLED_HOURS: [f64; 4] = [35.5, 44.0, 49.0, 98.0];
+/// The packs: the reference crew of each boat type (men aboard) the hours above hold at;
+/// more men shorten both in proportion (7.7 (A), as [`PACK_RENEWABLE_HOURS`]).
+pub const PACK_REFERENCE_CREW: [f64; 4] = [25.0, 37.0, 44.0, 50.0];
+/// The packs' load factor while repairs are under way (7.7 (A)).
+pub const REPAIR_LOAD: f64 = 1.5;
+/// ... while torpedoes are reloaded inside the boat (7.7 (A)).
+pub const RELOAD_LOAD: f64 = 1.3;
+/// ... rigged for silent running with nothing heavier going on (7.7 (A; A? that it needs
+/// silent running and nothing else)).
+pub const SILENT_LOAD: f64 = 0.7;
 
 /// Which air model the data set expects.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum AirModel {
-    /// CO2 builds up submerged and reaches the limit after `hours` (reference boat, normal
-    /// work).
-    Co2 {
-        /// Hours to the limit.
-        hours: f64,
-    },
-    /// Oxygen falls from 21 % to 17 % in `renewable_hours`, then the bottles hold 17 % for
-    /// `bottled_hours` (never refilled at sea), then it falls further.
+    /// Stock: fixed hours per boat type ([`STOCK_AIR_HOURS`]).
+    #[default]
+    Stock,
+    /// The packs: renewable air, then the bottles, by type, crew and load.
     Oxygen {
-        /// Hours of renewable air (21 % → 17 %).
-        renewable_hours: f64,
-        /// Hours of bottled oxygen.
-        bottled_hours: f64,
+        /// The set's factor on the renewable hours ([`PACK_RENEWABLE_HOURS`]).
+        renewable_factor: f64,
+        /// The set's factor on the bottles' hours ([`PACK_BOTTLED_HOURS`]).
+        bottled_factor: f64,
     },
-}
-
-impl Default for AirModel {
-    /// Stock: the CO2 model.
-    fn default() -> Self {
-        AirModel::Co2 {
-            hours: STOCK_CO2_HOURS,
-        }
-    }
 }
 
 impl AirModel {
-    /// The packs' oxygen model with their duration factors on the renewable air and the
-    /// bottles (OAE 3.5 and 1, GWX 2 and 2.5; `opensh-app/profiles/<id>.ini`).
+    /// The packs' oxygen model with their factors on the renewable air and the bottles (OAE
+    /// 3.5 and 1, GWX 2 and 2.5; `opensh-app/profiles/<id>.ini`).
     pub fn oxygen(renewable_factor: f64, bottled_factor: f64) -> Self {
         AirModel::Oxygen {
-            renewable_hours: OXYGEN_RENEWABLE_HOURS * renewable_factor.max(0.0),
-            bottled_hours: OXYGEN_BOTTLED_HOURS * bottled_factor.max(0.0),
+            renewable_factor: renewable_factor.max(0.0),
+            bottled_factor: bottled_factor.max(0.0),
         }
     }
+
+    /// Stock: the hours of air of boat type `t` (0..3: II, VII, IX, XXI; others the VII).
+    pub fn stock_hours(t: usize) -> f64 {
+        STOCK_AIR_HOURS[type_row(t)]
+    }
+
+    /// The packs: hours of renewable air and of bottles of boat type `t` at its reference
+    /// crew and a load of 1; `None` in stock.
+    pub fn pack_hours(&self, t: usize) -> Option<(f64, f64)> {
+        match *self {
+            AirModel::Stock => None,
+            AirModel::Oxygen {
+                renewable_factor,
+                bottled_factor,
+            } => {
+                let t = type_row(t);
+                Some((
+                    PACK_RENEWABLE_HOURS[t] * renewable_factor,
+                    PACK_BOTTLED_HOURS[t] * bottled_factor,
+                ))
+            }
+        }
+    }
+}
+
+/// The table row of boat type `t` (0..3), the VII for any other.
+fn type_row(t: usize) -> usize {
+    if t < 4 { t } else { 1 }
+}
+
+/// What a boat breathes with in a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Breathing {
+    /// The boat type (0..3: II, VII, IX, XXI; the crew layout's).
+    pub type_index: usize,
+    /// Men aboard (alive); `None` for a boat without a crew model (the type's reference
+    /// crew).
+    pub men: Option<f64>,
+    /// The packs' load factor ([`load`]).
+    pub load: f64,
 }
 
 /// The air in one boat.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Atmosphere {
-    /// CO2 as a share of the limit (CO2 model; 0 = fresh, 1 = the limit).
-    pub co2: f64,
-    /// Oxygen content in percent (oxygen model; 21 = fresh).
+    /// Stock: the share of the type's hours used (0 = fresh, 1 = spent).
+    #[serde(alias = "co2")]
+    pub used: f64,
+    /// The packs: the renewable air as the oxygen content in percent (21 fresh, 17 used up).
     pub oxygen: f64,
-    /// Bottled oxygen left, 0..1 (oxygen model).
+    /// The packs: bottles left, 0..1.
     pub bottled: f64,
+    /// Seconds into the current [`AIR_STEP`].
+    pub clock: f64,
 }
 
 impl Default for Atmosphere {
     fn default() -> Self {
         Atmosphere {
-            co2: 0.0,
+            used: 0.0,
             oxygen: O2_NORMAL,
             bottled: 1.0,
+            clock: 0.0,
         }
     }
 }
 
 impl Atmosphere {
-    /// Breathes for `dt` seconds at the breathing rate `load` (1 = the reference boat at
-    /// normal work, [`breathing`]).
-    pub fn breathe(&mut self, model: AirModel, load: f64, dt: f64) {
-        let load = load.max(0.0);
-        match model {
-            AirModel::Co2 { hours } => {
-                if hours > 0.0 {
-                    self.co2 = (self.co2 + load * dt / (hours * 3600.0)).min(CO2_CEILING);
-                }
-            }
-            AirModel::Oxygen {
-                renewable_hours,
-                bottled_hours,
-            } => {
-                if renewable_hours <= 0.0 {
-                    return;
-                }
-                let drop = (O2_NORMAL - O2_BOTTLED) * load * dt / (renewable_hours * 3600.0);
-                let above = (self.oxygen - O2_BOTTLED).max(0.0);
-                if drop <= 0.0 || drop < above {
-                    self.oxygen -= drop.max(0.0);
-                    return;
-                }
-                // At 17 % the bottles hold the air while they last.
-                self.oxygen -= above;
-                let below = drop - above;
-                let share = below / drop;
-                let used = if bottled_hours > 0.0 {
-                    load * dt * share / (bottled_hours * 3600.0)
-                } else {
-                    f64::INFINITY
-                };
-                if self.bottled >= used {
-                    self.bottled -= used;
-                } else {
-                    // Bottles empty part-way: the rest of the step falls below 17 %.
-                    let left = if used.is_finite() && used > 0.0 {
-                        1.0 - self.bottled / used
-                    } else {
-                        1.0
-                    };
-                    self.bottled = 0.0;
-                    self.oxygen = (self.oxygen - below * left).max(O2_FLOOR);
-                }
+    /// Runs the step clock for `dt` seconds; at each full [`AIR_STEP`] the air is used one
+    /// step (`using`: submerged with `LimitedO2` on) or reset. Returns true when the air
+    /// reached its end in this call.
+    pub fn tick(&mut self, model: AirModel, b: &Breathing, using: bool, dt: f64) -> bool {
+        self.clock += dt.max(0.0);
+        let mut spent = false;
+        while self.clock >= AIR_STEP {
+            self.clock -= AIR_STEP;
+            if using {
+                let before = self.spent(model);
+                self.use_step(model, b);
+                spent |= !before && self.spent(model);
+            } else {
+                self.reset();
             }
         }
+        spent
     }
 
-    /// Vents the boat for `dt` seconds (surfaced or on the snorkel): CO2 falls and oxygen
-    /// rises back to normal in [`VENT_TIME`]; the bottles are not refilled.
-    pub fn vent(&mut self, dt: f64) {
-        self.co2 = (self.co2 - dt / VENT_TIME).max(0.0);
-        self.oxygen = (self.oxygen + (O2_NORMAL - O2_BOTTLED) * dt / VENT_TIME).min(O2_NORMAL);
-    }
-
-    /// How bad the air is: 0 = no effect; 0..1 the crew tires faster; from 1 men collapse
-    /// (CO2 model: 0 below [`CO2_PENALTY`] of the limit, 1 at the limit; oxygen model: 0 at
-    /// 17 % and above, 1 at [`O2_LOSSES`]). *Guesses.*
-    pub fn distress(&self, model: AirModel) -> f64 {
+    /// One step of air used.
+    pub fn use_step(&mut self, model: AirModel, b: &Breathing) {
         match model {
-            AirModel::Co2 { .. } => ((self.co2 - CO2_PENALTY) / (1.0 - CO2_PENALTY)).max(0.0),
+            AirModel::Stock => {
+                let hours = AirModel::stock_hours(b.type_index);
+                self.used = (self.used + AIR_STEP / (hours * 3600.0)).min(1.0);
+            }
             AirModel::Oxygen { .. } => {
-                ((O2_BOTTLED - self.oxygen) / (O2_BOTTLED - O2_LOSSES)).max(0.0)
+                let Some((renewable, bottles)) = model.pack_hours(b.type_index) else {
+                    return;
+                };
+                let t = type_row(b.type_index);
+                let crew = b.men.map_or(1.0, |m| m.max(0.0) / PACK_REFERENCE_CREW[t]);
+                let amount = crew * b.load.max(0.0) * AIR_STEP / 3600.0;
+                if amount <= 0.0 {
+                    return;
+                }
+                // The renewable air first, then the bottles for the rest of the step.
+                let mut hours = amount;
+                if renewable > 0.0 {
+                    let left = (self.oxygen - O2_BOTTLED).max(0.0) / (O2_NORMAL - O2_BOTTLED);
+                    let take = (hours / renewable).min(left);
+                    self.oxygen -= take * (O2_NORMAL - O2_BOTTLED);
+                    hours -= take * renewable;
+                } else {
+                    self.oxygen = O2_BOTTLED;
+                }
+                if hours > 1e-12 {
+                    self.oxygen = O2_BOTTLED;
+                    self.bottled = if bottles > 0.0 {
+                        (self.bottled - hours / bottles).max(0.0)
+                    } else {
+                        0.0
+                    };
+                }
             }
         }
     }
 
-    /// The level the type-39 dial shows, 0..1: the CO2 level (CO2 model) or the bottled
-    /// oxygen used (oxygen model; 0 = full bottles). *Likely*: the packs' gauge rises as the
-    /// bottles empty, as the stock CO2 needle does (GWX's dial runs backwards, `RealVal=1,0`,
+    /// A reset step (surfaced, snorkelling or `LimitedO2` off): stock clears the air, the
+    /// packs restore the renewable part (21 %) but not the bottles.
+    pub fn reset(&mut self) {
+        self.used = 0.0;
+        self.oxygen = O2_NORMAL;
+    }
+
+    /// The air is at its end (stock: the type's hours used; the packs: the bottles empty).
+    pub fn spent(&self, model: AirModel) -> bool {
+        match model {
+            AirModel::Stock => self.used >= 1.0 - 1e-12,
+            AirModel::Oxygen { .. } => self.bottled <= 0.0 && self.oxygen <= O2_BOTTLED + 1e-9,
+        }
+    }
+
+    /// The level the type-39 dial shows, 0..1: the air used (stock, its "CO2 level" face) or
+    /// the bottles used (the packs; 0 = full bottles). *Likely*: the packs' gauge rises as
+    /// the bottles empty, as the stock needle does (GWX's dial runs backwards, `RealVal=1,0`,
     /// so its oxygen face reads full at the start of its sweep).
     pub fn gauge(&self, model: AirModel) -> f64 {
         match model {
-            AirModel::Co2 { .. } => self.co2.clamp(0.0, 1.0),
+            AirModel::Stock => self.used.clamp(0.0, 1.0),
             AirModel::Oxygen { .. } => (1.0 - self.bottled).clamp(0.0, 1.0),
         }
     }
 
     /// The air left as the chief reports it, 0..1 (the data's "Oxygen down to %d%%" and
     /// "Oxygen reserve %d%%"; OAE words the first "Resource balance of breathing
-    /// cartridges"): stock 1 − the CO2 level, the packs the bottled oxygen left. *Our
-    /// reading.*
+    /// cartridges"): stock 1 − the air used, the packs the bottles left. *Our reading.*
     pub fn reserve(&self, model: AirModel) -> f64 {
         match model {
-            AirModel::Co2 { .. } => (1.0 - self.co2).clamp(0.0, 1.0),
+            AirModel::Stock => (1.0 - self.used).clamp(0.0, 1.0),
             AirModel::Oxygen { .. } => self.bottled.clamp(0.0, 1.0),
         }
     }
 
-    /// The packs' breathing apparatus is in use: the oxygen is down to 17 % and bottles are
-    /// left (OAE: "the engineer asks for breathing apparatus"); never in the CO2 model.
+    /// The packs' bottles are in use: the renewable air is spent (17 %) and bottles are
+    /// left; never in stock.
     pub fn on_bottles(&self, model: AirModel) -> bool {
         matches!(model, AirModel::Oxygen { .. })
             && self.oxygen <= O2_BOTTLED + 1e-9
@@ -232,44 +247,31 @@ impl Atmosphere {
     }
 }
 
-/// What raises or lowers the breathing rate.
+/// What raises or lowers the packs' use of air.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Work {
-    /// Men aboard (alive); `None` for a boat without a crew model (the reference crew,
-    /// scaled with the boat's volume).
-    pub men: Option<f64>,
-    /// The boat's submerged mass (kg; its volume).
-    pub submerged_mass: f64,
-    /// Torpedoes are being reloaded.
+    /// Torpedoes are being reloaded inside the boat.
     pub reloading: bool,
-    /// The crew repairs or fights flooding.
+    /// Repairs are under way.
     pub repairing: bool,
     /// Rigged for silent running.
     pub silent: bool,
 }
 
-/// Breathing rate relative to the reference boat at normal work: crew / [`REF_CREW`] over
-/// volume / [`REF_SUBMERGED_MASS`] (more men use the air faster, a bigger hull holds more
-/// of it; the documents: consumption by crew number, bottles by boat type), × the work
-/// loads ([`RELOAD_LOAD`], [`REPAIR_LOAD`], [`SILENT_LOAD`]).
-pub fn breathing(w: &Work) -> f64 {
-    let volume = if w.submerged_mass > 0.0 {
-        w.submerged_mass / REF_SUBMERGED_MASS
+/// The packs' load factor: the highest that applies of repairs [`REPAIR_LOAD`], an inside
+/// reload [`RELOAD_LOAD`] and normal 1; [`SILENT_LOAD`] rigged for silent running with
+/// neither (twoteam/crew_spec_two_team.md 7.7 (A; A? that ×0.7 needs silent running and
+/// nothing else)). Stock has no load factor.
+pub fn load(w: &Work) -> f64 {
+    if w.repairing {
+        REPAIR_LOAD
+    } else if w.reloading {
+        RELOAD_LOAD
+    } else if w.silent {
+        SILENT_LOAD
     } else {
         1.0
-    };
-    let crew = w.men.map_or(volume, |m| m / REF_CREW);
-    let mut load = crew / volume;
-    if w.reloading {
-        load *= 1.0 + RELOAD_LOAD;
     }
-    if w.repairing {
-        load *= 1.0 + REPAIR_LOAD;
-    }
-    if w.silent {
-        load *= SILENT_LOAD;
-    }
-    load
 }
 
 #[cfg(test)]
@@ -278,102 +280,88 @@ mod tests {
 
     const HOUR: f64 = 3600.0;
 
-    /// Hours until `done` holds, breathing at `load` in 60 s steps.
-    fn hours_until(
-        model: AirModel,
-        load: f64,
-        mut a: Atmosphere,
-        done: impl Fn(&Atmosphere) -> bool,
-    ) -> f64 {
-        let mut t = 0.0;
-        while !done(&a) && t < 1000.0 * HOUR {
-            a.breathe(model, load, 60.0);
-            t += 60.0;
+    fn vii(men: Option<f64>, load: f64) -> Breathing {
+        Breathing {
+            type_index: 1,
+            men,
+            load,
         }
-        t / HOUR
+    }
+
+    /// Hours submerged until the air is spent, stepped a minute at a time.
+    fn hours_to_end(model: AirModel, b: &Breathing, mut a: Atmosphere) -> f64 {
+        let mut t = 0.0;
+        while t < 2000.0 * HOUR {
+            t += 60.0;
+            if a.tick(model, b, true, 60.0) {
+                return t / HOUR;
+            }
+        }
+        f64::INFINITY
     }
 
     #[test]
-    fn stock_co2_reaches_the_limit_in_40_hours() {
-        let m = AirModel::default();
-        let h = hours_until(m, 1.0, Atmosphere::default(), |a| a.co2 >= 1.0);
-        assert!((h - 40.0).abs() < 0.05, "{h}");
-        let mut a = Atmosphere::default();
-        a.breathe(m, 1.0, 40.0 * HOUR);
-        assert!((a.gauge(m) - 1.0).abs() < 1e-9 && (a.distress(m) - 1.0).abs() < 1e-9);
-        a.co2 = 0.5;
-        assert_eq!(a.distress(m), 0.0);
-        // Venting on the surface clears the limit in VENT_TIME.
-        a.co2 = 1.0;
-        a.vent(VENT_TIME);
-        assert_eq!(a.co2, 0.0);
+    fn stock_lasts_the_types_hours_whatever_the_crew() {
+        let m = AirModel::Stock;
+        let h = hours_to_end(m, &vii(Some(52.0), 1.0), Atmosphere::default());
+        assert!((h - 36.0).abs() < 1e-6, "{h}");
+        let ii = Breathing {
+            type_index: 0,
+            men: Some(10.0),
+            load: 1.5,
+        };
+        assert!((hours_to_end(m, &ii, Atmosphere::default()) - 30.0).abs() < 1e-6);
+        // A reset clears it at the next step, not gradually.
+        let mut a = Atmosphere {
+            used: 0.9,
+            ..Atmosphere::default()
+        };
+        assert!(!a.tick(m, &vii(None, 1.0), false, 599.0));
+        assert_eq!(a.used, 0.9);
+        a.tick(m, &vii(None, 1.0), false, 1.0);
+        assert_eq!(a.used, 0.0);
     }
 
     #[test]
-    fn oxygen_timeline_renewable_then_bottled() {
-        // GWX factors 2 and 2.5: 12 h to 17 %, then 125 h of bottles.
-        let m = AirModel::oxygen(2.0, 2.5);
-        let to17 = hours_until(m, 1.0, Atmosphere::default(), |a| a.oxygen <= O2_BOTTLED);
-        assert!((to17 - 12.0).abs() < 0.05, "{to17}");
-        let empty = hours_until(m, 1.0, Atmosphere::default(), |a| a.bottled <= 0.0);
-        assert!((empty - 137.0).abs() < 0.1, "{empty}");
-        // Bottles hold 17 % until empty, the gauge rises as they empty.
-        let mut a = Atmosphere::default();
-        a.breathe(m, 1.0, 74.5 * HOUR);
-        assert!((a.oxygen - O2_BOTTLED).abs() < 1e-9 && (a.bottled - 0.5).abs() < 1e-3);
-        assert!((a.gauge(m) - 0.5).abs() < 1e-3);
-        assert_eq!(a.distress(m), 0.0);
-        // Then the oxygen falls on at the renewable rate: 13 % (distress 1) 12 h later.
-        let mut b = Atmosphere { bottled: 0.0, ..a };
-        b.oxygen = O2_BOTTLED;
-        b.breathe(m, 1.0, 12.0 * HOUR);
-        assert!((b.oxygen - O2_LOSSES).abs() < 1e-6, "{}", b.oxygen);
-        assert!((b.distress(m) - 1.0).abs() < 1e-6);
-        // Surfacing restores 21 % but not the bottles.
-        b.vent(2.0 * VENT_TIME);
-        assert_eq!(b.oxygen, O2_NORMAL);
-        assert_eq!(b.bottled, 0.0);
-    }
-
-    #[test]
-    fn oae_renewable_factor() {
+    fn packs_renewable_then_bottles_by_crew_and_load() {
+        // OAE, a Type VII at its reference crew: about 22 h renewable, then 44 h of bottles.
         let m = AirModel::oxygen(3.5, 1.0);
-        let to17 = hours_until(m, 1.0, Atmosphere::default(), |a| a.oxygen <= O2_BOTTLED);
-        assert!((to17 - 21.0).abs() < 0.05, "{to17}");
-        let bottles = hours_until(m, 1.0, Atmosphere::default(), |a| a.bottled <= 0.0) - to17;
-        assert!((bottles - 50.0).abs() < 0.1, "{bottles}");
+        let b = vii(Some(37.0), 1.0);
+        let mut a = Atmosphere::default();
+        let mut t = 0.0;
+        while !a.on_bottles(m) {
+            a.tick(m, &b, true, 600.0);
+            t += 600.0;
+        }
+        assert!((t / HOUR - 6.25 * 3.5).abs() < 0.2, "{}", t / HOUR);
+        let h = hours_to_end(m, &b, Atmosphere::default());
+        assert!((h - (6.25 * 3.5 + 44.0)).abs() < 0.2, "{h}");
+        // 50 men: about 16 h and 32½ h.
+        let h50 = hours_to_end(m, &vii(Some(50.0), 1.0), Atmosphere::default());
+        assert!(
+            (h50 - (6.25 * 3.5 + 44.0) * 37.0 / 50.0).abs() < 0.2,
+            "{h50}"
+        );
+        // Surfacing restores the renewable air, not the bottles.
+        let mut a = Atmosphere {
+            oxygen: O2_BOTTLED,
+            bottled: 0.4,
+            ..Atmosphere::default()
+        };
+        a.tick(m, &b, false, 600.0);
+        assert_eq!((a.oxygen, a.bottled), (O2_NORMAL, 0.4));
     }
 
     #[test]
-    fn work_changes_the_rate() {
-        let base = Work {
-            men: Some(REF_CREW),
-            submerged_mass: REF_SUBMERGED_MASS,
-            ..Work::default()
+    fn the_load_takes_the_highest_factor() {
+        let w = |reloading, repairing, silent| Work {
+            reloading,
+            repairing,
+            silent,
         };
-        assert!((breathing(&base) - 1.0).abs() < 1e-12);
-        let busy = Work {
-            reloading: true,
-            repairing: true,
-            ..base
-        };
-        assert!(breathing(&busy) > 1.5);
-        let silent = Work {
-            silent: true,
-            ..base
-        };
-        assert!(breathing(&silent) < 1.0);
-        // Twice the volume, the same crew: half the rate; no crew model: the reference.
-        let big = Work {
-            submerged_mass: 2.0 * REF_SUBMERGED_MASS,
-            ..base
-        };
-        assert!((breathing(&big) - 0.5).abs() < 1e-12);
-        let ai = Work {
-            men: None,
-            submerged_mass: 2.0 * REF_SUBMERGED_MASS,
-            ..Work::default()
-        };
-        assert!((breathing(&ai) - 1.0).abs() < 1e-12);
+        assert_eq!(load(&w(false, false, false)), 1.0);
+        assert_eq!(load(&w(true, true, true)), REPAIR_LOAD);
+        assert_eq!(load(&w(true, false, true)), RELOAD_LOAD);
+        assert_eq!(load(&w(false, false, true)), SILENT_LOAD);
     }
 }

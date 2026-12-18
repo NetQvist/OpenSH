@@ -2,9 +2,11 @@
 //! is 10 m plus the rest of the hull's own crush depth (the `.zon`'s, here the stand-in
 //! class's `MaxDepth` 300 m) times the hull's remaining strength; the hull wears from seven
 //! tenths of it at the centre of mass, in a straight line to the `CrashSpeed` share at the
-//! crush depth (`documentation/simulation/damage.md`, "Crush depth"). The observer's
-//! figures (stock VIIC: safe to about 240 m, 3½–4 min at 300 m, about 2 min at 350 m) are
-//! printed beside ours, not asserted.
+//! crush depth with no further factor (`documentation/simulation/damage.md`, "Crush depth";
+//! the stand-in is lost in about 41 s at 300 m and 30 s at 350 m, the stock VIIC with its
+//! 346 m about 59 s and 39 s, the spec's 57 and 39). The observed figures (stock VIIC: safe
+//! to about 240 m, 3½–4 min at 300 m, about 2 min at 350 m) disagree; they are printed
+//! beside ours, not asserted (a question for the analysis team).
 
 use crate::common::boat_class;
 use glam::DVec3;
@@ -87,6 +89,8 @@ fn time_to_loss_at_300_and_350_m() {
          game: about 210-240 s and 120 s)"
     );
     assert!(t350 < t300, "{t350} {t300}");
+    assert!((35.0..48.0).contains(&t300), "{t300}");
+    assert!((25.0..35.0).contains(&t350), "{t350}");
     // The crew hears the hull: a crush-depth warning every 10 s while it wears.
     let warnings = events
         .iter()
@@ -98,11 +102,11 @@ fn time_to_loss_at_300_and_350_m() {
 #[test]
 fn wear_grows_as_the_hull_weakens() {
     let (mut s, id) = boat();
-    hold(&mut s, id, 300.0, 30.0);
+    hold(&mut s, id, 300.0, 15.0);
     let a = 1.0 - s.damage.integrity(id);
-    hold(&mut s, id, 300.0, 30.0);
+    hold(&mut s, id, 300.0, 15.0);
     let b = 1.0 - s.damage.integrity(id) - a;
-    println!("hull lost at 300 m: first 30 s {a:.4}, next 30 s {b:.4}");
+    println!("hull lost at 300 m: first 15 s {a:.4}, next 15 s {b:.4}");
     assert!(b > a, "{a} {b}");
     assert!(s.units[id.index()].alive);
 }
@@ -113,10 +117,11 @@ fn a_damaged_hull_is_hurt_shallower() {
     // Half strength: about half the depth (spec 8.2).
     assert!((crush(0.5) - 155.0).abs() < 1e-9);
     let (mut s, id) = boat();
-    hold(&mut s, id, 300.0, 90.0);
+    hold(&mut s, id, 300.0, 20.0);
     let hull = s.damage.integrity(id);
+    assert!(hull > 0.2 && hull < 0.9, "{hull}");
     let now = s.damage.crush_depth(id).unwrap();
-    println!("after 90 s at 300 m: hull {hull:.3}, crush depth {now:.1} m");
+    println!("after 20 s at 300 m: hull {hull:.3}, crush depth {now:.1} m");
     assert!((now - crush(hull)).abs() < 0.5, "{now} vs {}", crush(hull));
     // Above the start of the wear it stops.
     let before = s.damage.integrity(id);

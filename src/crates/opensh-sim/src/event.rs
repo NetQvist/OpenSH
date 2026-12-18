@@ -64,8 +64,9 @@ pub enum SimEventKind {
         /// The unit above it.
         target: UnitId,
     },
-    /// A torpedo's gyro failed: it runs in circles until it hits something or its range
-    /// is spent (it can hit the boat that fired it once armed).
+    /// A torpedo's gyro failed and it runs in circles. Never sent now: torpedoes have no
+    /// circular runs (twoteam/behaviour_spec_two_team.md 2.20 (A?)); kept for the report's
+    /// line and older saves.
     TorpedoCircling {
         /// The torpedo.
         torpedo: UnitId,
@@ -145,6 +146,15 @@ pub enum SimEventKind {
         unit: UnitId,
         /// The room.
         compartment: crate::crew::Compartment,
+    },
+    /// The breathing air is spent and every man aboard is lost at once ("Can't breathe!",
+    /// `Menu/en_menu.txt` 1950, into the message log; `supplies`, twoteam/crew_spec_two_team.md
+    /// 7.8 (A)).
+    AirSpent {
+        /// The boat.
+        unit: UnitId,
+        /// The men lost.
+        men: u32,
     },
     /// An order the crew cannot carry out was dropped (an officer off his post, a gun not
     /// crewed; `crew::posts`).

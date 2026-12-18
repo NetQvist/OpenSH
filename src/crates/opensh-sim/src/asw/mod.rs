@@ -14,6 +14,7 @@
 pub mod data;
 pub mod doctrine;
 pub mod escort;
+pub mod neutral;
 pub mod radar;
 mod save;
 mod slice;
@@ -30,6 +31,7 @@ pub use data::{
 };
 pub use doctrine::{Doctrine, Skill};
 pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS};
+pub use neutral::hostile_units;
 
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
@@ -47,15 +49,11 @@ use crate::time::{DT, Tick};
 pub struct AswConfig {
     /// How long a lost contact is remembered (s). *Data*: `Sim.cfg [AI detection] Lost
     /// contact time` (15 min stock, 30 OAE and GWX; twoteam/ai_escorts_spec_two_team.md
-    /// 2.9 (D)); with the crew's persistence also how long a search lasts (`escorts.md`,
-    /// Give up).
+    /// 2.9 (D)): a hunt ends once its contact goes this long without a detection (3.8 (A)).
     pub lost_contact_time: f64,
     /// Distance past the lead point before turning for the next run (m). *Guess* (a pure
     /// pursuit circles a point inside its turning circle).
     pub open_distance: f64,
-    /// A fix older than this does not start a new attack run: the contact counts as
-    /// remembered and the escort searches its datum (s). *Guess.*
-    pub attack_fix_age: f64,
     /// The listening speed of the hydrophone and sonar share kept (`listening_speed`);
     /// not used by the escorts' steering any more (twoteam/ai_escorts_spec_two_team.md
     /// 4.3 (A) gives their speeds), kept for the acoustic checks. *Guess*: 0.9.
@@ -67,7 +65,6 @@ impl Default for AswConfig {
         Self {
             lost_contact_time: 15.0 * 60.0,
             open_distance: 800.0,
-            attack_fix_age: 120.0,
             listening_reach: 0.9,
         }
     }
@@ -291,15 +288,21 @@ pub struct Flare {
 /// original stock game (`notes/observed/combat/night-escorts.md`); the data gives no burn
 /// time.
 pub const FLARE_TIME: f64 = 32.0;
-/// Radius it lights (m). *Guess.*
+/// Radius it lights (m), from where it burns. *Guess.*
 pub const FLARE_RADIUS: f64 = 1500.0;
-/// The light it adds to a target within [`FLARE_RADIUS`] (luminance × intensity, undimmed
-/// inside the radius, none beyond: twoteam/ai_escorts_spec_two_team.md 2.4 "The light on
-/// the target" (A); the value a *guess*).
+/// The height a star shell burns at above its sea-level point (m), for the light's distance
+/// to a target ([`FLARE_LIGHT`]). *Guess*: neither the data nor an allowed source gives it.
+pub const FLARE_HEIGHT: f64 = 300.0;
+/// The light it adds to a target within [`FLARE_RADIUS`] (luminance × intensity × d ÷
+/// (d + 20 m), d from where it burns ([`FLARE_HEIGHT`]) to the target's centre, none from
+/// the radius on:
+/// twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A);
+/// answers_round7_weapons_detect r5detect AI 2.4 (A); the value a *guess*).
 pub const FLARE_LIGHT: f64 = 0.7;
-/// Contact bombs deeper than this are gone without effect (m). *Guess* (the data's
-/// 2500 m detonation depth reads as "never").
-const CONTACT_MAX_DEPTH: f64 = 400.0;
+/// A charge (a depth charge or a contact bomb) that sinks below this is removed without
+/// exploding (m; twoteam/behaviour_spec_two_team.md 2.4, 2.17 (A): about 300 m), so deeper
+/// settings never go off.
+pub const LOST_DEPTH: f64 = 300.0;
 
 /// ASW table: one row per unit plus the charges in the water.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -333,9 +336,17 @@ pub struct AswState {
     #[serde(skip)]
     pub(crate) floats: std::collections::HashMap<String, std::sync::Arc<Vec<FloatBox>>>,
     /// The top of each ship's and boat's main model above its origin (the waterline, m) by
-    /// model path, for the aircraft's aim height (`air`; read with the boxes, not saved).
+    /// model path, for the aircraft's aim height (`air`) and a ship's seen hull height
+    /// (`sensors::sight`; read with the boxes, not saved).
     #[serde(skip)]
     pub(crate) tops: std::collections::HashMap<String, f64>,
+    /// The main model's box, the `.sim` draught and a boat's tower box by model path
+    /// ([`ModelBox`]; for the seen area, `sensors::sight`; read with the boxes, not saved).
+    #[serde(skip)]
+    pub(crate) boxes: std::collections::HashMap<String, ModelBox>,
+    /// Units that hit a neutral, hostile to every neutral until the tick given
+    /// ([`neutral`]; twoteam/ai_escorts_spec_two_team.md 1.3 (A)).
+    pub(crate) offenders: Vec<(UnitId, Tick)>,
 }
 
 /// A charge that went off this tick: where, its rolled damage effect and its record, its
@@ -370,30 +381,34 @@ struct Kick {
     strength: f64,
 }
 
-/// Roll a charge's lurch gives a boat at full jolt (rad; about 4°). *Guess.*
+/// Roll a charge's lurch gives a boat at full jolt (rad; about 4°). *Guess* (the item gives
+/// the push in the data's `explosion_impulse`, not its effect in degrees).
 pub const JOLT_ROLL: f64 = 0.07;
 /// Pitch of the lurch at full jolt (rad; about 2°). *Guess.*
 pub const JOLT_PITCH: f64 = 0.035;
 /// Vertical speed of the lurch at full jolt (m/s). *Guess.*
 pub const JOLT_HEAVE: f64 = 0.6;
-/// The kicks after the lurch: delay (s) and share of the lurch. The observer, 2026-12-12: the
-/// boat lurches when a charge goes off nearby, then a couple of smaller kicks a moment
-/// later. Delays and shares *guesses*.
-pub const JOLT_AFTER: [(f64, f64); 2] = [(0.6, 0.4), (1.5, 0.2)];
+/// The pushes after the first: the span of the delay after the blast (s) and the size as a
+/// share of the first push (negative: the other way). twoteam/behaviour_spec_two_team.md
+/// 2.17 (A): a second push 1.5 times as large the other way 0.3–0.5 s after the blast, a
+/// third 1.5 times back the first way 0.6–0.8 s after it; the three add up to the first.
+pub const JOLT_AFTER: [((f64, f64), f64); 2] = [((0.3, 0.5), -1.5), ((0.6, 0.8), 1.5)];
 /// Seconds over which a kick fades in [`AswState::jolt`]. *Guess.*
 pub const JOLT_FADE: f64 = 1.0;
 /// Speed at which a near charge's push (`Tuning::charge_push`) carries the boat off her
 /// depth (m/s). *Guess.*
 pub const PUSH_SPEED: f64 = 1.5;
 
-/// Strength (0..1+) of a charge's jolt on a boat `distance` m from its hull: impulse /
-/// 1000 (stock 1, OAE 0.5, GWX 0.75–1; *data*) × (1 − distance / range)², nothing beyond
-/// the charge's `explosion_range` (*data*). The shape is a *guess*.
+/// Strength (0..1+) of a charge's push on a boat `distance` m from the nearest point of her
+/// hull: `explosion_impulse` × (1 − distance ÷ `explosion_range`), a straight line, nothing
+/// beyond the range (twoteam/behaviour_spec_two_team.md 2.17 (A); *data* for both keys),
+/// in units of 1000 of the impulse (stock 1, OAE 0.5, GWX 0.75–1; *ours*: the item leaves
+/// the push's effect in degrees open).
 pub fn jolt_strength(impulse: f64, distance: f64, range: f64) -> f64 {
     if range <= 0.0 || distance >= range {
         return 0.0;
     }
-    impulse.max(0.0) / 1000.0 * (1.0 - distance.max(0.0) / range).powi(2)
+    impulse.max(0.0) / 1000.0 * (1.0 - distance.max(0.0) / range)
 }
 
 impl AswState {
@@ -462,14 +477,16 @@ impl AswState {
         &self.flares
     }
 
-    /// Light from star shells at `position`: [`FLARE_LIGHT`] from each burning shell within
-    /// [`FLARE_RADIUS`] (each adds its own; 2.4 (A)).
+    /// Light from star shells at `position`: [`FLARE_LIGHT`] × its distance term
+    /// (`sensors::light_by_distance`) from each burning shell nearer than [`FLARE_RADIUS`]
+    /// (each adds its own; 2.4 (A)).
     pub fn illumination(&self, position: DVec3, tick: Tick) -> f64 {
         self.flares
             .iter()
             .filter(|f| f.until > tick)
-            .filter(|f| (f.position - position).x.hypot((f.position - position).z) <= FLARE_RADIUS)
-            .map(|_| FLARE_LIGHT)
+            .map(|f| (f.position + DVec3::Y * FLARE_HEIGHT - position).length())
+            .filter(|&d| d < FLARE_RADIUS)
+            .map(|d| FLARE_LIGHT * crate::sensors::light_by_distance(d))
             .sum()
     }
 
@@ -567,26 +584,129 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
 /// root takes every drawn node. `None` without a model or when the top is not above the
 /// waterline.
 fn model_top(vfs: &Vfs, model: &str) -> Option<f64> {
+    let b = main_box(vfs, model)?;
+    (b.max.y > 0.0).then_some(f64::from(b.max.y))
+}
+
+/// The box of a unit's main model object ([`model_top`]'s object) in the model's frame.
+fn main_box(vfs: &Vfs, model: &str) -> Option<opensh_core::bounds::Aabb> {
     let scene = opensh_assets::shared::unit_scene(vfs, model).ok()?;
     let main = scene.nodes.iter().find(|n| {
         n.visible
             && n.parent == opensh_formats::container::ObjectId::NONE
             && scene.mesh(n.mesh).is_some()
     });
-    let top = scene
+    let mut lo = glam::Vec3::splat(f32::INFINITY);
+    let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+    for n in scene
         .nodes
         .iter()
         .filter(|n| n.visible && main.is_none_or(|m| m.id == n.id))
-        .filter_map(|n| {
-            let mesh = scene.mesh(n.mesh)?;
-            let place = crate::fire::data::node_transform(&scene, n.id)?;
-            mesh.positions
-                .iter()
-                .map(|&p| place.transform_point3(opensh_assets::frame::point(p)).y)
-                .reduce(f32::max)
-        })
-        .reduce(f32::max)?;
-    (top > 0.0).then_some(f64::from(top))
+    {
+        let (Some(mesh), Some(place)) = (
+            scene.mesh(n.mesh),
+            crate::fire::data::node_transform(&scene, n.id),
+        ) else {
+            continue;
+        };
+        for &p in &mesh.positions {
+            let q = place.transform_point3(opensh_assets::frame::point(p));
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+    }
+    (lo.x <= hi.x).then_some(opensh_core::bounds::Aabb { min: lo, max: hi })
+}
+
+/// What the enemy's eyes and radar count of a ship's or boat's model
+/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", "Which model parts" (A; A? what
+/// each model's box holds); answers_round7_weapons_detect r5detect AI 2.4 (A)): the main
+/// model object's box (m, the origin the waterline), the `.sim` surfaced `draught` (0 when
+/// unset) and, for a boat, the conning tower's own box (height, breadth).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ModelBox {
+    /// Fore-and-aft length and breadth of the main box.
+    pub length: f64,
+    pub breadth: f64,
+    /// Its bottom and top above the origin (m).
+    pub bottom: f64,
+    pub top: f64,
+    /// The `.sim` `draught` (m; 0: none).
+    pub draught: f64,
+    /// A boat's tower box: height and breadth (m).
+    pub tower: Option<(f64, f64)>,
+}
+
+impl ModelBox {
+    /// The draught line above the origin: the box's bottom plus `draught`; with `draught`
+    /// 0 the box's full height (the original's reading: no superstructure term).
+    pub fn draught_line(&self) -> f64 {
+        if self.draught > 0.0 {
+            self.bottom + self.draught
+        } else {
+            self.top
+        }
+    }
+}
+
+/// The conning tower's own box (height, breadth; m) of a boat's assembled model: the parts
+/// under the node that carries the periscopes, the masts left out (as `data`'s tower top).
+fn tower_box(vfs: &Vfs, model: &str) -> Option<(f64, f64)> {
+    let m = crate::data::boat_model(vfs, model)?;
+    let masts = opensh_assets::masts::periscope_masts(&m);
+    let tower = m.nodes.get(masts.first()?.node)?.parent?;
+    let mut lo = glam::Vec3::splat(f32::INFINITY);
+    let mut hi = glam::Vec3::splat(f32::NEG_INFINITY);
+    for p in m.parts.iter().filter(|p| {
+        m.is_descendant(p.node, tower) && !masts.iter().any(|g| g.nodes.contains(&p.node))
+    }) {
+        let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
+        for q in [
+            p.transform.transform_point3(a),
+            p.transform.transform_point3(b),
+        ] {
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+    }
+    let (h, w) = (f64::from(hi.y - lo.y), f64::from((hi.x - lo.x).abs()));
+    (h > 0.0 && w > 0.0).then_some((h, w))
+}
+
+/// [`ModelBox`] of a unit's class (`None` without a model).
+fn model_box(vfs: &Vfs, state: &SimState, id: UnitId, model: &str) -> Option<ModelBox> {
+    let b = main_box(vfs, model)?;
+    let size = b.max - b.min;
+    let (draught, tower) = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => (p.sim_surfaced_draught, tower_box(vfs, model)),
+        _ => (
+            crate::data::read_unit_tree(vfs, &opensh_vfs::sibling(model, "sim"))
+                .and_then(|t| t.number("obj_Hydro.Surfaced.draught"))
+                .filter(|d| d.is_finite() && *d > 0.0)
+                .unwrap_or(0.0),
+            None,
+        ),
+    };
+    Some(ModelBox {
+        length: f64::from(size.z.abs()),
+        breadth: f64::from(size.x.abs()),
+        bottom: f64::from(b.min.y),
+        top: f64::from(b.max.y),
+        draught,
+        tower,
+    })
+}
+
+/// Unit `id`'s [`ModelBox`], once read for its class (`None` without a model or before
+/// [`equip`]).
+pub fn model_box_of(state: &SimState, id: UnitId) -> Option<&ModelBox> {
+    state.asw.boxes.get(&state.class_of(id).model)
+}
+
+/// The top of unit `id`'s main model object above its origin, the waterline (m;
+/// [`model_top`]), once read for its class (`None` without a model or before [`equip`]).
+pub fn model_top_of(state: &SimState, id: UnitId) -> Option<f64> {
+    state.asw.tops.get(&state.class_of(id).model).copied()
 }
 
 /// Reads the `Flotability` boxes and the model top of a unit's class once.
@@ -602,6 +722,11 @@ fn load_floats(vfs: &Vfs, state: &mut SimState, id: UnitId) {
         && let Some(top) = model_top(vfs, &model)
     {
         state.asw.tops.insert(model.clone(), top);
+    }
+    if !state.asw.boxes.contains_key(&model)
+        && let Some(b) = model_box(vfs, state, id, &model)
+    {
+        state.asw.boxes.insert(model.clone(), b);
     }
     if state.units[id.index()].kind == UnitKind::Ship && !state.asw.floats.contains_key(&model) {
         let boxes = std::sync::Arc::new(float_boxes(vfs, &model));
@@ -640,9 +765,9 @@ pub(crate) struct AswScratch {
     hits: Vec<escort::Attacked>,
     /// One escort's charges to launch: position, launcher (`escort::run_patterns`).
     launches: Vec<(DVec3, usize)>,
-    /// The live boats (body, length, beam), the charges going off, the boats a charge may
-    /// jolt ([`update`]).
-    boats: Vec<(Body, f64, f64)>,
+    /// The live hulls (unit, body, length, beam, a boat), the charges going off, the boats a
+    /// charge may jolt ([`update`]).
+    boats: Vec<(UnitId, Body, f64, f64, bool)>,
     exploded: Vec<Blast>,
     jolted: Vec<UnitId>,
     /// One escort radar sweep's echoes: boat, time to hold it, position, velocity

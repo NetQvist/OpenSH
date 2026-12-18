@@ -218,8 +218,8 @@ impl PhysicsState {
             .is_some_and(|r| r.standard_propulsion)
     }
 
-    /// The master's heavy-weather speed limit (share of the flank speed;
-    /// [`heavy_weather`]), if any.
+    /// The wind's cut of the unit's ordered speed (the share kept; [`heavy_weather`], GWX),
+    /// if any.
     pub fn storm_cap(&self, id: UnitId) -> Option<f64> {
         self.rows.get(id.index()).and_then(|r| r.storm_cap)
     }

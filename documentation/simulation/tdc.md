@@ -72,7 +72,7 @@ catch the target; firing then goes along the bearing.
 
 **Settings and fire.** Depth dial 0–25 m (starting at the `depth` of the torpedo class the boat carries most, set at
 spawn once the boat's torpedoes load: 4 m in every set; `DEFAULT_DEPTH` 4 m without torpedoes;
-the torpedo runs at ≥ 3 m), speed setting, pistol I/M (see Weapons, "Pistols and
+the torpedo runs at ≥ 1 m, `weapons.md` "Fire"), speed setting, pistol I/M (see Weapons, "Pistols and
 failures"),
 single tube or salvo (tube bit mask; `Salvo(true)` with no salvo tubes takes the boat's
 first `[Salvo]` preset, else the single tube; `TdcView::salvo_presets` and

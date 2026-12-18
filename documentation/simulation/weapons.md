@@ -137,24 +137,42 @@ at the set speed. The gyro angle (course − launch heading; for a stern tube me
 the reversed heading, so a stern shot at a target ahead needs nearly 180° and ends on the
 reversed heading ± the limit) is wrapped to ±180° and clamped to the dated limit (below;
 the data's `max_turn_angle` is read but replaced by it);
-the depth setting to 3..25 m (manual: 3 m minimum running depth, 0-25 m dial). Events:
+the depth setting to 1..25 m (`MIN_RUNNING_DEPTH`, `MAX_RUNNING_DEPTH`;
+twoteam/behaviour_spec_two_team.md 2.20 (A): any setting from 1 m is run, one under 1 m runs at
+1 m; the dial 0–25 m, *data* `Menu/cfg/Dials.cfg` `Torp_Depth` in every set; the manual's 3 m
+minimum is not the run's; A? whether the fire control refuses shallow settings). Events:
 `TorpedoFired`.
 
-**Run.** Per tick in 4 fixed sub-steps: turn toward the gyro course at `speed / 95 m`
-*(twoteam/behaviour_spec_two_team.md 2.8 (A): a fixed turning circle of about 95 m radius
-for every type, no data key; the observed turn, a 75° gyro angle within about 3 s at 30 kn,
-at most about 35 m, `notes/observed/combat/torpedo-camera.md`, disagrees and is asked of
-the analysis team)*,
-change depth at most along `max_dive_angle`, move along the
-heading; the last step is shortened so the run ends exactly at the setting's range
-(`TorpedoRanOut`, `alive = false`; run time = range / speed, e.g. 12 500 m at 30 kn =
-810 s).
+**Run** (`run::advance`; twoteam/behaviour_spec_two_team.md 2.20 (A)). Per tick in 4 fixed
+sub-steps. The torpedo leaves the tube with the boat's speed and gains 5 m/s every second
+(`run::ACCELERATION`) up to its setting (about 3 s to 30 kt). After 10 m of run
+(`GYRO_TURN_AFTER`) it turns toward the gyro course at the set speed ÷ 95 m, a rate fixed by the
+setting (about 9.3°/s at 30 kt, 13.6°/s at 44 kt), so the path is a little tighter while it still
+gathers speed and a 75° turn at 30 kt takes about 8 s *(2.8 (A), round 7: a fixed 95 m for every
+type, no data key; the observed turn, a 75° gyro angle within about 3 s at 30 kn, at most about
+35 m, `notes/observed/combat/torpedo-camera.md`, disagrees; the analysis team keeps the rule,
+A? how the observation was judged)*. Test `gyro_turn_to_course`: at 30 kt a 90° turn ends about
+3 m inside the plain 10 m + 95 m arc. It
+holds depth by pitch: the nose aims at `max_dive_angle` (data; 20° when unset) × the depth
+error ÷ 10 m (the full angle from 10 m off, `DEPTH_FULL_ANGLE`), the pitch changing at most
+5°/s (`PITCH_RATE`), and it moves along its pitched heading, so it eases onto its depth and
+can overshoot by a metre or two. The last step is shortened so the run ends exactly at the
+setting's range (`TorpedoRanOut`, `alive = false`; run time about range / speed, e.g.
+12 500 m at 30 kn = 810 s). In the original a spent torpedo stops, loses its pistol and sinks
+harmlessly; OpenSH removes it at once (the same for any ship it would meet).
 
-**Hits.** Each sub-step's swept segment is tested against every live ship and submarine
-as an oriented box around its reference point (waterline centre): ±length/2, ±beam/2,
-from `draught` below to `draught` above *(guess)*; target pitch and roll are ignored. A
-torpedo set deeper than the draught passes under the impact pistol (see "Pistols and
-failures" for the magnetic pistol).
+**Hits.** Each sub-step's swept segment is tested against every live ship and submarine's
+collision shape (twoteam/behaviour_spec_two_team.md 2.20 (A)): within 100 m of a hull's half
+length (`flight::PART_REACH`) a class with `.zon` boxes (`collision::hull`, the same upright
+boxes the hull collisions use) is tested box by box, so tapered bows and sterns are struck
+where their boxes are; farther off, and for a class without boxes, an oriented box around its
+reference point (waterline centre): ±length/2, ±beam/2, from `draught` below to `draught`
+above *(guess)*; target pitch and roll are ignored. The angle off square (below) is taken to
+the face of the box struck. A torpedo set deeper than the hull passes under the impact
+pistol (see "Pistols and failures" for the magnetic pistol). Not built: the hit's shove on
+the struck hull (2.20 (A): the torpedo's `impulse` at the point, again about 1 s later, and a
+vertical kick at 0.3 s; the ship's body has no sway state, and the later pushes' sizes are
+A?).
 The earliest contact counts. Before the dated arming distance ("Pistols and failures": 150–400 m by type and date,
 twoteam/behaviour_spec_two_team.md 2.5 (A)) the shooter cannot be hit and any other contact is a `TorpedoDud`. An armed
 contact is a `TorpedoDud` with the dated chance of "Pistols and failures" below (the data
@@ -164,13 +182,16 @@ point.
 
 **Programmes** (`weapons::pattern`, chosen at launch by `weapons::program` from the class's
 guidance and the shooter's TDC pattern dials, `PatternSettings`; also for plain
-`Command::Fire` orders). After the gyro turn the torpedo steers by its programme; turns use
-the gyro circle (`TURN_RADIUS`, 95 m, B 2.8 (A)) in the programmed direction.
+`Command::Fire` orders). After the gyro turn the torpedo steers by its programme. A
+pattern's turns between legs (FaT and LuT) use a circle of 105 m (`run::PATTERN_TURN_RADIUS`;
+twoteam/behaviour_spec_two_team.md 2.20 (A)), not the 95 m gyro circle; the first leg after
+the straight run is half the set leg, the later ones whole (2.20 (A)).
 - *Straight* (`amun_Torpedo`): hold the gyro course.
 - *Ladder* (FaT, `amun_FaTorpedo`; manual p. 52): straight run, then a 180° turn to the
   chosen side, a leg, a 180° turn to the other side, and so on until the range is spent. The
-  rungs lie along the gyro course and the ladder advances one turn diameter (190 m) per turn
-  to the side of the first turn. Leg = the data's `Ladder[].leg_length` nearest the
+  rungs lie along the gyro course and the ladder advances one turn diameter (210 m) per turn
+  to the side of the first turn; with the half first leg the rungs lie about the point half a
+  leg short of the straight run's end. Leg = the data's `Ladder[].leg_length` nearest the
   setting (stock/OAE 800 or 1600 m, GWX 870 or 1570 m; default the first). The data gives
   the FaT II the same ladder; the manual describes a circle for it *(data wins; to observe)*.
 - *Zig-zag* (LuT, `amun_LuTorpedo`; our model of the manual's dials Straight Run, Second
@@ -180,20 +201,27 @@ the gyro circle (`TURN_RADIUS`, 95 m, B 2.8 (A)) in the programmed direction.
   turns between legs go through `base`. Angle 90° gives a ladder across `base`. Defaults:
   leg 800 m *(guess: the FaT data's short leg; the LuT data has no leg)*, angle 90° *(guess)*,
   second gyro 0.
-- *Homing* (`amun_AcousticTorpedo`; manual p. 52): after the class's `straight_run`
-  (data: 300 m in every set) the seeker steers straight at the target it hears best. A ship
-  is heard within a 30° half-angle cone *(guess)* around the heading, out to 500 m *(guess)*
-  × min(1, speed / 12 kt) (manual: practical only against targets doing 12–15 kt; noise
-  modelled by speed alone, so a stopped ship is silent); best = largest ratio of that range
-  to the distance. The shooter counts once the torpedo is armed (manual: the seeker may
-  acquire the firing boat). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
+- *Homing* (`amun_AcousticTorpedo`; twoteam/behaviour_spec_two_team.md 2.19 (A)): homing
+  starts after the larger of the class's `straight_run` (data: 300 m in every set) and 400 m
+  (`pattern::HOMING_START`); before that it runs straight. Every 2 s (`LISTEN_INTERVAL`) it
+  picks the loudest ship (`pattern::listen`): no cone and no fixed range; each ship and boat
+  afloat scores her loudness (her speed over her top speed on her present plant, a stopped
+  ship silent: A? for the measure) ÷ (1 + (distance ÷ 233 m)²), the distance taken to a point
+  a fifth of her length aft of her centre (A?), × a weight from 1 with the torpedo right
+  astern of her to 0.2 right ahead of her, × a weight from 1 for a ship dead ahead of the
+  torpedo to 0.1 right astern of it (smooth half-cosines); the best above 0.1 is chosen. It
+  does not steer at her: until the next listen it turns at its full rate (the 95 m circle)
+  towards the side she lies on; dead ahead (within 0.1°, *ours*) or none chosen leaves its
+  heading. So it weaves onto the loudest ship's stern quarter. The firing boat counts once the
+  torpedo is armed (2.19: nothing excludes her). No decoys yet. The acoustic classes are 1943+ in `Basic.cfg`
   (`notes/content/rules/boats.md`), outside the 1940 slice; implemented behind the class
   type.
 - Straight run (FaT, LuT): the TDC dial; automatic (dial unset) = the TDC solution's run
   distance, so the pattern starts where the torpedo would have met the target (manual: the
   run is set to carry the torpedo into the convoy); without a solution or for plain fire
-  orders the class's `straight_run` (LuT data: 2500 m) or 1000 m *(guess)*. Clamped to the
-  speed setting's range.
+  orders the class's `straight_run` (LuT data: 2500 m; a LuT whose data leave it unset 2500 m,
+  `LUT_STRAIGHT_RUN`, 2.20 (A?)) or, for a FaT, 1000 m *(guess)*. Clamped to the speed
+  setting's range.
 
 **Tube doors.** Each tube has an outer door (`weapons::Door { open, travel, hold, shot }`,
 saved with the tube): `travel` 0 shut .. 1 open moves at 1 / `DOOR_SECONDS` (5 s, *data*:
@@ -244,8 +272,7 @@ voiced clip. Shutting is always allowed; a torpedo's
 running depth is its own setting.
 
 **To measure black-box in the original:** dud and premature rates with `DudTorpedoes`
-per year and pistol, the magnetic sensing depth below the keel and the under-keel damage,
-whether torpedoes run deep, circular runners, how far away AI ships see a wake and how
+per year and pistol, the under-keel damage, how far away AI ships see a wake and how
 they evade; torpedo speed and run time per setting (check
 that range/speed holds), gyro turn radius, arming distance (shortest range that still
 detonates), tube reload time per boat (and with `RealisticReload` off), transfer time from
@@ -259,14 +286,23 @@ a target must make to be heard, and whether the seeker can acquire the firing bo
 `notes/history/torpedoes.md`). The TDC's pistol setting (`Pistol::Impact` / `Magnetic`,
 now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
 (`Shot::pistol`, `TorpedoRun::pistol`; plain `Command::Fire` takes the TDC's).
-- *Magnetic + impact*: once armed, a working magnetic pistol fires when the torpedo ends a
-  sub-step under a hull box, at most `MAGNETIC_RANGE` = 2.5 m below the keel *(guess;
-  manual: set draught + 1–2 m, too deep and the field is not sensed)*: `TorpedoHit` +
+- *Magnetic + impact* (twoteam/behaviour_spec_two_team.md 2.18 (A)): from its arming
+  distance the pistol feels the nearest surface within 2 m of the torpedo's centre, all round
+  (`MAGNETIC_REACH`, the same for every type, set and date): the boxes the torpedo is tested
+  against and, 2.18 (A?), the sea bed. Its reading is how steep that surface's direction is
+  (1 straight overhead) when it lies within 45° of straight above or below
+  (`MAGNETIC_CONE`), else 0 (`run::magnetic_reading`). It fires as soon as the reading falls
+  a twentieth below the highest it has had on the run (`MAGNETIC_FALL`,
+  `TorpedoRun::magnetic_peak`): passing within 2 m under a flat bottom it fires near the
+  bottom's far side, under a narrow one soon after the keel; one more than 2 m under a hull,
+  or passing alongside, never fires. Under a hull: `TorpedoHit` +
   `TorpedoUnderKeel` + `Explosion { impulse × UNDER_KEEL_FACTOR }` (3 *(guess; manual: an
   under-keel hit vents the whole blast and can sink a battleship)*; the damage model takes
   the explosion's charge, so it breaks ships up to about 32 000 t, and a ship with keel data
-  by her keel: 450 effect units at the keel box, `damage::keel`). A contact still fires
-  the impact part.
+  by her keel: 450 effect units at the keel box, `damage::keel`); at the sea bed a
+  `TorpedoPremature` and `Explosion` with no target. A contact still fires the impact part.
+  There is no chance of failing to sense (2.18 (A)); the only random failures are the
+  premature of 2.6 and, in OAE, the packs' failure at firing below.
 - *Failures* with a mission date (`WeaponsConfig::date`, `YYYYMMDD`; `None` = no dated
   failures). The stock data has the `DudTorpedoes` switch but no rates. The torpedo types
   fall into three groups by the data's `type` (`TorpedoFamily::of_type`: the index of
@@ -275,8 +311,8 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   `T_II`), middle (the `T_III` family; the `T_I` family from 1943-07-01) and late (`T_IV`,
   `T_V`, `T_XI`, `T_VII`); that date is the only one. The date is the running date of the
   mission clock when the torpedo enters its tube (B 2.5, 2.6 (A), round 4; only the year and
-  month count), not the moment of firing: its pistol, dud chances, magnetic rating, depth
-  error, arming distance, gyro limit and the packs' failure rate are those of that day,
+  month count), not the moment of firing: its pistol, dud chances, magnetic rating,
+  arming distance, gyro limit and the packs' failure rate are those of that day,
   including tubes loaded at the start and on a save load. Each loaded tube is stamped at the
   next tick after the torpedo enters it (the start, a finished reload, a move from a store; the
   stamp is saved with the tube, a save without one stamps anew; `flight::stamp_tubes`, `Tube::loaded_on`) with
@@ -291,7 +327,7 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   `max_turn_angle` (GWX's 90° has no effect on the run; A? whether any dial reads the key);
   the launch and the TDC's plot clamp the gyro angle to it. With the switch **off** every chance
   is a quarter (`OPTION_OFF_SCALE`, `Reliability::scaled`), except a graze past 90 degrees,
-  which always fails; depth error and circular runs are unchanged. Rolled at launch from
+  which always fails. Rolled at launch from
   the seed, the tick and the torpedo (`launch_faults`, `Faults`;
   `reliability::reliability(date, family, propulsion)`):
 
@@ -303,10 +339,10 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   | Impact, 85 to 90 degrees | always | always | 50 % | 2.7 (A) |
   | Impact, past 90 degrees (running along or away from the face) | always | always | always | 2.7 (A) |
   | Magnetic premature: rating | 0.5 | 0.15 | 0.05 | 2.6 (A) |
-  | Magnetic fails to sense | 10 % before 1943-07-01, then 5 % | | | *guess* |
-  | Depth error | +1.8 m: electric to 1942-02-09, steam to 1940-08-01 | | | history [C], [W] |
+  | Magnetic fails to sense | none | none | none | 2.18 (A) |
+  | Depth error, circular runs | none | none | none | 2.20 (A?) |
 
-  The angle off square is taken to the face of the target's hull box the torpedo strikes
+  The angle off square is taken to the face of the box the torpedo strikes
   (`run::off_square`: the side or the end nearest the contact point; 0 square on, past 90
   degrees when a faster ship's bow overtakes the torpedo); `Reliability::impact_dud`,
   `IMPACT_BANDS`. A magnetic premature is a hazard per second of sea state × rating ×
@@ -315,10 +351,10 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   launch into `Faults::premature_at`): a full run carries about 1.9 × sea state × rating;
   none in a calm. The sea state is the modelled sea's WMO figure (the enemy's wave figure,
   `launch::sea_state`). It detonates as `TorpedoPremature` + `Explosion` at the torpedo,
-  which still damages a ship close by. The depth error adds to the set depth (so a G7e set
-  at draught + 1.5 m passes under the magnetic range until 1942: the historical "running
-  deep"). A circular runner (0.5 % per shot *(guess)*) turns at its full rate from 75 m of
-  run (`TorpedoCircling`) and can hit the boat that fired it once armed.
+  which still damages a ship close by. No torpedo runs deeper than set or in circles
+  (2.20 (A?): nothing was found that makes it, apart from the packs' failure at firing, 25 m);
+  the historical G7e depth fault and circular runners (`notes/history/torpedoes.md`) are not
+  modelled, and `TorpedoCircling` is never sent.
   `WeaponsConfig::dud_chance` adds a flat dud chance on top (tests, mods). A dud on an
   armed pistol that is only a soft graze runs on (B 2.7 (A); A? for the exact speed): the
   torpedo's speed into the struck face, relative to the target, is below 0.4 m/s

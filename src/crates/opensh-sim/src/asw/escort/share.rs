@@ -1,0 +1,363 @@
+//! How a contact reaches the escorts (part of [`super`]): torpedo attacks and the side's
+//! ordinary detections are offered to the group's leader, which plans a hunt, and spread
+//! one unit a detection round over the side (twoteam/ai_escorts_spec_two_team.md 2.11, 3.2,
+//! 3.4, 6.1, 6.3 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)).
+
+use super::*;
+
+/// A contact as the side learns of it: a torpedo attack (the ship, where the torpedo
+/// struck or was seen, the remembered contact on the attacker, the escort commander's rough
+/// fix, the boat that fired, and whether it struck) or a unit's own new detection of a
+/// hostile boat (`found`: the unit, its fix, the boat).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Attacked {
+    victim: UnitId,
+    position: DVec3,
+    fix: DVec3,
+    shooter: Option<UnitId>,
+    hit: bool,
+    found: bool,
+}
+
+/// The torpedoes ships see for the first time this tick (`weapons::wake`, 6.2 (A)), each
+/// with the remembered contact it gives a ship that holds no contacts: back along the
+/// torpedo's track [`FIX_DISTANCE`] from where it was seen
+/// (twoteam/ai_escorts_spec_two_team.md 6.3 (A)).
+fn sightings(state: &SimState, out: &mut Vec<Attacked>) {
+    let tick = state.tick;
+    for s in state.live_ids() {
+        let u = &state.units[s.index()];
+        if !u.alive || u.player || u.kind != UnitKind::Ship {
+            continue;
+        }
+        for w in crate::weapons::wake::sighted_torpedoes(state, s) {
+            if !w.first || crate::asw::busy_with_contacts(state, s) {
+                continue;
+            }
+            let shooter = state.weapons.run(w.torpedo).map(|r| r.shooter);
+            if shooter
+                .and_then(|b| state.units.get(b.index()))
+                .is_some_and(|b| !hostile(u.side, b.side))
+            {
+                continue;
+            }
+            let r = roll(state, tick, s, 0x7E_0000 + u64::from(w.torpedo.0));
+            let at = flat(w.position);
+            out.push(Attacked {
+                victim: s,
+                position: at,
+                fix: at - heading_vector(w.heading) * fix_distance(r),
+                shooter,
+                hit: false,
+                found: false,
+            });
+        }
+    }
+}
+
+/// Torpedo attacks reach the escorts (twoteam/ai_escorts_spec_two_team.md 6.1, 6.3, 2.11,
+/// 3.4 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)): a hit (a dud's strike too, *our
+/// choice*) on a ship that does not hold its attacker, or a torpedo a ship sees for the
+/// first time while it holds no contacts, gives a remembered contact at the rough fix. The
+/// victim offers it to its group's leader at once: the group's nearest free escort
+/// searches it in the same tick (an escort alone searches itself). The contact then
+/// spreads ([`spread`]): every holder passes it to one more unit at each of its detection
+/// rounds (`sensors::detect::Rounds`); another group's leader that takes it plans a search at once, its
+/// nearest free escort running to the fix. A group already hunting that boat only keeps
+/// its hunt. At night the hit ship fires a star shell over the fix if her guns carry one.
+pub(crate) fn alarms(
+    state: &mut SimState,
+    events: &mut Vec<SimEvent>,
+    scratch: &mut crate::asw::AswScratch,
+) {
+    let tick = state.tick;
+    let crate::asw::AswScratch { hits, .. } = scratch;
+    hits.clear();
+    let n = state.units.len();
+    for e in events.iter().filter(|e| e.tick == tick) {
+        let (torpedo, victim, position, hit) = match e.kind {
+            SimEventKind::TorpedoHit {
+                torpedo,
+                target,
+                position,
+            } => (torpedo, target, position, true),
+            SimEventKind::TorpedoDud { torpedo, target } if torpedo.index() < n => (
+                torpedo,
+                target,
+                state.bodies[torpedo.index()].position,
+                false,
+            ),
+            _ => continue,
+        };
+        if victim.index() >= n || torpedo.index() >= n {
+            continue;
+        }
+        let shooter = state.weapons.run(torpedo).map(|r| r.shooter);
+        // A ship that already holds her attacker needs no fix.
+        if shooter.is_some_and(|b| state.sensors.holds(victim, b)) {
+            continue;
+        }
+        hits.push(Attacked {
+            victim,
+            position,
+            fix: hit_fix(state, torpedo, victim),
+            shooter,
+            hit,
+            found: false,
+        });
+    }
+    sightings(state, hits);
+    detections(state, hits);
+    let night = state.sensors.environment.daylight < NIGHT;
+    let mut flares: Vec<(UnitId, DVec3)> = Vec::new();
+    for (k, a) in hits.iter().enumerate() {
+        // The victim's own group: its leader plans at once (an escort that found the boat
+        // itself plans its attack in `think`).
+        let own = group_of(state, a.victim);
+        let mut plans: Vec<(Tick, Group, GroupPlan)> = Vec::new();
+        if !(a.found && is_escort(state, a.victim.index()))
+            && let Some(p) = group_plan(state, own, a, k as u64)
+        {
+            plans.push((tick, own, p));
+        }
+        // The spread: other groups' leaders that take the contact plan a hunt.
+        for (due, leader) in spread(state, a.victim) {
+            let group = group_of(state, leader);
+            if group == own {
+                continue;
+            }
+            if let Some(p) = group_plan(state, group, a, k as u64) {
+                plans.push((due, group, p));
+            }
+        }
+        for (due, group, plan) in plans {
+            match (plan, group) {
+                (GroupPlan::Search(u), _) => {
+                    let r = &mut state.asw.rows[u.index()];
+                    if r.queued_alarm.is_none_or(|(d, _)| due < d) {
+                        r.queued_alarm = Some((due, a.fix));
+                    }
+                }
+                // The sweep starts at once (*ours*: not held to the leader's round).
+                (GroupPlan::Sweep(escorts), Group::Convoy(c)) => {
+                    start_sweep(state, c, &escorts, a.fix, a.shooter);
+                }
+                (GroupPlan::Sweep(_), Group::Alone(_)) => {}
+            }
+        }
+        // 6.1 (A): at night the hit ship fires an illumination round over the fix.
+        if a.hit
+            && night
+            && star_stock(state, a.victim) > state.asw.rows[a.victim.index()].stars_fired
+        {
+            state.asw.rows[a.victim.index()].stars_fired += 1;
+            flares.push((a.victim, a.fix));
+        }
+    }
+    for (ship, at) in flares {
+        crate::asw::fire_star_shell(state, ship, at, events);
+    }
+    // Alarms due arrive (the victim's group's in the tick of the attack).
+    for i in state.live_ids().map(|id| id.index()) {
+        let r = &mut state.asw.rows[i];
+        if let Some((due, fix)) = r.queued_alarm
+            && due <= tick
+        {
+            r.queued_alarm = None;
+            r.alarm = Some(fix);
+        }
+    }
+}
+
+/// A unit's group: its convoy, or the unit alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Group {
+    Convoy(crate::convoy::ConvoyId),
+    Alone(UnitId),
+}
+
+fn group_of(state: &SimState, id: UnitId) -> Group {
+    state
+        .convoy
+        .convoy_of(id)
+        .map_or(Group::Alone(id), Group::Convoy)
+}
+
+/// The leader of a group (a unit alone leads itself).
+fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
+    match g {
+        Group::Convoy(c) => state.convoy.leader(c),
+        Group::Alone(u) => Some(u),
+    }
+}
+
+/// What a group's leader sends at contact `a`'s fix, a remembered contact for it (3.4, 3.5,
+/// 3.6 (A); [`remembered_plan`]): the group's nearest free escort to the victim to search
+/// it, or at night the sweep; none when one of the group already hunts the attacker (that
+/// hunt is only refreshed, 3.2 (A)). `salt` keys the plan's draw.
+fn group_plan(state: &SimState, g: Group, a: &Attacked, salt: u64) -> Option<GroupPlan> {
+    let at = state.bodies[a.victim.index()].position;
+    let members = match g {
+        Group::Convoy(c) => state.convoy.members(c),
+        Group::Alone(u) => vec![u],
+    };
+    let hunted = members.iter().any(|&u| {
+        let r = &state.asw.rows[u.index()];
+        r.mode != EscortMode::Patrol && a.shooter.is_some() && r.target == a.shooter
+    });
+    if hunted {
+        return None;
+    }
+    let free: Vec<UnitId> = match g {
+        Group::Convoy(c) => free_escorts(state, c, None),
+        Group::Alone(u) => {
+            let r = &state.asw.rows[u.index()];
+            (is_escort(state, u.index())
+                && r.mode == EscortMode::Patrol
+                && r.queued_alarm.is_none())
+            .then_some(u)
+            .into_iter()
+            .collect()
+        }
+    };
+    let salt = salt * 64 + u64::from(a.victim.0 % 64);
+    remembered_plan(state, g, free, at, a.fix, salt)
+}
+
+/// The side's ordinary detections (2.11, 3.2 (A)): a live AI unit whose own sensors now
+/// hold a hostile boat (a fix within [`FRESH`]) and held none at the last tick offers it to
+/// its group's leader and passes it on ([`spread`]) like an alarm, the boat's position as
+/// its fix. Merchants and aircraft pass it like any unit.
+fn detections(state: &mut SimState, out: &mut Vec<Attacked>) {
+    let tick = state.tick;
+    let boats: Vec<UnitId> = state
+        .live_ids()
+        .filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine
+        })
+        .collect();
+    let ids: Vec<UnitId> = state.live_ids().collect();
+    for id in ids {
+        let i = id.index();
+        let u = &state.units[i];
+        let looks = u.alive
+            && !u.player
+            && matches!(
+                u.kind,
+                UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+            )
+            && state.detail.full(id);
+        let now = if looks {
+            boats
+                .iter()
+                .filter(|&&t| t != id && crate::asw::hostile_units(state, id, t))
+                .find_map(|&t| {
+                    own_fix(state, id, t)
+                        .filter(|(_, f, _)| age(tick, f.at) <= FRESH)
+                        .map(|(t, f, _)| (t, f.position))
+                })
+        } else {
+            None
+        };
+        let Some(row) = state.asw.rows.get_mut(i) else {
+            continue;
+        };
+        let was = row.holding;
+        row.holding = now.map(|(t, _)| t);
+        if let (None, Some((t, at))) = (was, now) {
+            out.push(Attacked {
+                victim: id,
+                position: flat(state.bodies[i].position),
+                fix: flat(at),
+                shooter: Some(t),
+                hit: false,
+                found: true,
+            });
+        }
+    }
+}
+
+/// How a contact first held by `first` spreads over its side
+/// (twoteam/ai_escorts_spec_two_team.md 2.11 (A)): at each of its detection rounds after it
+/// took the contact (2.1 (A): 0.7–1.3 s apart, 7–13 s in slow rounds; `sensors::detect::
+/// Rounds::ahead`, each holder in the rounds it runs now) every holder passes it to **one**
+/// unit of its side that holds none, the first suitable one in unit order (not the
+/// nearest), of any kind: a unit of the holder's own group at any distance; for a unit of
+/// another group (or one alone), that group's leader instead, if it lies within
+/// [`SHARE_RANGE`] of the holder, is no merchant and holds no contacts. Returns the tick
+/// each unit took it at, in the order they took it; the positions are those of the moment
+/// of the attack.
+fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId)> {
+    let side = state.units[first.index()].side;
+    let units: Vec<UnitId> = state
+        .live_ids()
+        .filter(|&u| {
+            let info = &state.units[u.index()];
+            info.alive
+                && !info.player
+                && info.side == side
+                && matches!(
+                    info.kind,
+                    UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+                )
+        })
+        .collect();
+    let mut held = vec![false; state.units.len()];
+    held[first.index()] = true;
+    // Units already busy with contacts of their own take none.
+    for &u in &units {
+        if u != first && crate::asw::busy_with_contacts(state, u) {
+            held[u.index()] = true;
+        }
+    }
+    let merchant = |u: UnitId| {
+        matches!(&state.class_of(u).params,
+            crate::state::ClassParams::Ship(p) if p.is_merchant())
+    };
+    let (seed, rounds) = (state.seed, &state.sensors.rounds);
+    // A holder's first pass: its first round after the tick it took the contact.
+    let pass_after = |h: UnitId, after: Tick| {
+        rounds
+            .ahead(seed, h, Tick(after.0 + 1), rounds.slow(h))
+            .next()
+            .unwrap_or(Tick(after.0 + 1))
+    };
+    // The passes due, earliest first (then by holder id, for a fixed order).
+    let mut due = std::collections::BinaryHeap::new();
+    due.push(std::cmp::Reverse((pass_after(first, state.tick), first.0)));
+    let mut out = Vec::new();
+    while let Some(std::cmp::Reverse((when, hid))) = due.pop() {
+        let h = UnitId(hid);
+        {
+            let gh = group_of(state, h);
+            let at = state.bodies[h.index()].position;
+            let pick = units.iter().find_map(|&u| {
+                let gu = group_of(state, u);
+                let to = if gu == gh && matches!(gh, Group::Convoy(_)) {
+                    u
+                } else {
+                    let l = leader_of(state, gu)?;
+                    if !state.units.get(l.index()).is_some_and(|i| i.alive) {
+                        return None;
+                    }
+                    let near =
+                        horizontal_hypot(state.bodies[l.index()].position - at) <= SHARE_RANGE;
+                    if !near || merchant(l) {
+                        return None;
+                    }
+                    l
+                };
+                (!held[to.index()]).then_some(to)
+            });
+            // A holder that finds no one never will (the holders only grow): it stops.
+            if let Some(to) = pick {
+                held[to.index()] = true;
+                out.push((when, to));
+                due.push(std::cmp::Reverse((pass_after(to, when), to.0)));
+                due.push(std::cmp::Reverse((pass_after(h, when), h.0)));
+            }
+        }
+    }
+    out
+}

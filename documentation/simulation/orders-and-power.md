@@ -60,28 +60,30 @@ health at full charge about 0.62 of rated, none at health 0; twoteam/behaviour_s
 1.1, 1.2 (A), twoteam/diving_spec_two_team.md 11.2 (A)). Without limited batteries the
 charge counts as full. The snorkel and diesels are unaffected.
 
-**Battery.** `dSoC/dt = −(u/u_ref)^3.1 / t_ref` while the motors drive, `u` = |throttle| ×
-the electric flank speed (the motors' output, so nothing at stop, even while the boat
-coasts) and `t_ref`, `u_ref` the endurance of `Ranges.Submerged` *(data)*, which comes out
-exactly: the battery's capacity is not stored, it is set so that the boat covers the
-`.sim`'s submerged `miles` at its `knots` on a full battery (twoteam/behaviour_spec_two_team.md
-1.2 (A)). The exponent 3.1 (power ∝ u³, nearly no Peukert loss) is fitted to observed play
-(stock VIIC); the specification's "roughly the cube, a little more at the top end" agrees.
+**Battery.** While the motors drive, each screw draws its share of the motors' rated power
+`P_e` (the `.sim`'s `E_propulsion` `eng_power`) times `r³(1 + r)`, `r` the screws' revolution
+share, so two screws at full revolutions draw twice the rated power (twoteam/
+behaviour_spec_two_team.md 1.2 (A); `model::battery_drain`, `model::motor_revolutions`). The
+revolutions are those that hold the speed against the submerged hull's `k·u·(1 + u)`
+(`r³ = u²(1 + u) / (u_top²(1 + u_top))`), so nothing at stop, even while the boat coasts. The
+battery's capacity is not stored: it is set so that the boat covers the `.sim`'s submerged
+`miles` at its `knots` on a full battery (1.2 (A)), which comes out exactly. A `.sim` without
+a screw list counts as two screws.
 **Electric floor** (`Tuning::electric_floor_kw`, profile `[BATTERY] ElectricFloorKw`: 0 in
-stock, 22 in OAE and GWX; twoteam/behaviour_spec_two_team.md 1.2 (A), fixed in the packs'
-patch, no data key): while the electric screws turn at all, the first screw draws at least
-22 kW and the others their own need, so with the `.sim`'s two screws (`Propulsion.Propellers`,
-`SubmarineParams::screw_count`) the drain is `max(floor, m/2) + m/2` for the motors' drain
-`m` (`model::electric_floor_drain`). Nothing while the screws stand or the diesels drive
-(surfaced, or on the snorkel), so a surfaced boat with her diesels stopped draws nothing, in
-every set. As a share of the battery the floor is `kW / P_e · drain(flank)`: the motors' rated
-power `P_e` (the `.sim`'s `E_propulsion` `eng_power`) at the electric flank speed drains the
-battery at its flank rate, which the capacity above sets. At a creep the packs' battery runs
-down at about 22 kW; once the screws draw more themselves the floor no longer matters, and a
-slow range is shorter than the stated one. VIIC
-simulated per telegraph step (`tests/it/battery.rs`): Slow 48.3 h / 145 nm, One-third
-15.6 h / 68 nm (observed about 16 h / 68 nm), Standard 5.5 h / 33 nm (about 5½ h), Full 3.3 h /
-24 nm, Flank 2.7 h / 21 nm (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
+stock, 22 in OAE and GWX; 1.2 (A), fixed in the packs' patch, no data key): while the
+electric screws turn at all, the first screw draws at least 22 kW and the others their own
+need, in the same units as the screws' draw (watts against `P_e`), so with the `.sim`'s two
+screws (`Propulsion.Propellers`, `SubmarineParams::screw_count`) the draw is
+`max(22 kW, s) + s` for each screw's need `s`. Nothing while the screws stand or the diesels
+drive (surfaced, or on the snorkel), so a surfaced boat with her diesels stopped draws
+nothing, in every set. At a creep the packs' battery runs down at about 22 kW; once the
+screws draw more themselves the floor no longer matters. A stock-valued VIIC (750 hp, 7.6 kt,
+80 nm at 4 kt) lasts about 2.7 h at flank, 20 h at 4 kt and about 310 h at 1½ kt in stock,
+about 112 h there with the packs' 22 kW (the spec's own figures, about 480 h and 100 h, take
+the revolutions in proportion to the speed; A?, a question). VIIC simulated per telegraph
+step (`tests/it/battery.rs`): Slow 46.0 h / 139 nm, One-third 16.2 h / 70 nm (observed about
+16 h / 68 nm), Standard 5.7 h / 34 nm (about 5½ h), Full 3.4 h / 24 nm, Flank 2.8 h / 21 nm
+(about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
 while the diesels run (surfaced on diesels, or on the snorkel; `PhysicsState::diesels_running`):
 with both diesels whole one screw is declutched and its diesel charges at full revolutions
 while the other drives, so the charge does not depend on the speed and the drive has half

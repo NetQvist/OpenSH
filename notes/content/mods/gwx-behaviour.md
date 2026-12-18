@@ -48,7 +48,7 @@ of the original decides (`documentation/open-values.md`).
 ## Air, battery
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | `Dials.cfg` names the type-39 dial "O2 level" (`RealVal=1,0`) (D) | **profile** `[AIR] OxygenModel=true`, `RenewableFactor=2`, `BottledFactor=2.5` (`supplies`: 17 % after 12 h, bottles 125 h for the VIIC with 50 men; `../rules/supplies.md`) | S, D |
+| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | `Dials.cfg` names the type-39 dial "O2 level" (`RealVal=1,0`) (D) | **profile** `[AIR] OxygenModel=true`, `RenewableFactor=2`, `BottledFactor=2.5` (`supplies`, per type by twoteam/crew_spec_two_team.md 7.7 (A) since 2026-12-18: 17 % after 12.5 h, bottles 110 h for the VIIC with its reference 37 men; `../rules/supplies.md`) | S, D |
 | Batteries drain fully and the boat stops | KC | – | done (OpenSH's battery runs down to empty; the stock residue is not modelled) | S |
 
 ## Repair and damage
@@ -84,7 +84,8 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Snorkelling limited by the wind | – | the packs' patch settings file (data) `Val20`/`Val21` (see `notes/formats/patch-settings.md`) | done from the data: `Tuning::snorkel_wind` (above the first wind at most Ahead Slow while snorkelling, above the second no snorkel) | D |
-| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the packs' patch settings file (data) `Val22`/`Val23`: fog 3, storm 5 intervals | yes (`opensh_sim::weather`: fog and storms cut after `Tuning::bad_weather` intervals; the first change at a random point of the first interval) | S, D |
+| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the packs' patch settings file (data) `Val22`/`Val23`: fog 3, storm 5 intervals | yes, by twoteam/behaviour_spec_two_team.md 5.1 (A) since 2026-12-18 (confB): stock's seasonal intervals with the first one's clock at a random point, a wind walk past 15 m/s folded twice within 72 h of a storm's start, then 3 m/s and light fog, no wind under 3 m/s (**profile** `[WEATHER] RandomFirstChange`, `WindPastMax=Fold`, `LeastWind=3`); `Val22`/`Val23` read but used by no rule (5.1 (A?)) | S, D |
+| Computer-controlled ships' and boats' ordered speed cut by the wind: 0.85 from 10 m/s, 0.70 from 14 m/s | – | – | done from twoteam/behaviour_spec_two_team.md 1.12 (A; A? for sparing the player): **profile** `[WEATHER] WindCutsOrders=true` (`physics::heavy_weather`) | S |
 
 ## Renown and campaign
 | Behaviour | Ed. | Data | OpenSH | Conf. |

@@ -2,7 +2,7 @@
 //! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) look for a surfaced
 //! boat, or a raised periscope head, at their detection rounds with the enemy's rule
 //! (`sensors::detect`; `Sim.cfg [Radar]`; twoteam/ai_escorts_spec_two_team.md 2.1–2.6 (A))
-//! within the set's range, its smallest echo and the radar horizon. Model in
+//! within the set's range and its smallest echo (no radar horizon: 2.2 (A)). Model in
 //! `documentation/simulation/escorts.md`, "Escorts and depth charges".
 
 use glam::DVec3;
@@ -12,11 +12,7 @@ use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// Visible height of a surfaced boat (m; as `sensors` and `air`).
-const BOAT_HEIGHT: f64 = 2.5;
-/// Radar horizon per square root of height (m per √m, 4/3 earth radius; as `air`).
-const RADAR_HORIZON: f64 = 4120.0;
-/// Aerial height as a share of the mast height. *Guess.*
+/// Aerial height as a share of the mast height, for the weather's clutter. *Guess.*
 const AERIAL_SHARE: f64 = 0.8;
 /// Aerial height without a mast in the data (m). *Guess.*
 const DEFAULT_AERIAL: f64 = 15.0;
@@ -33,32 +29,31 @@ pub(crate) struct RadarTrack {
     pub(crate) velocity: DVec3,
 }
 
-/// Echo area (m²) and height (m) of a boat above the water seen from `from`, if any: a
-/// surfaced boat her length × [`BOAT_HEIGHT`]; a dived one her raised masts (and a tower
-/// breaking the waves) by the seen area of the eyes' rule (`sensors::seen_area`;
-/// twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A): the radar's band
-/// starts at the surface).
-fn echo(state: &SimState, t: UnitId, from: DVec3) -> Option<(f64, f64)> {
+/// Echo area (m²) of a boat above the water seen from `from` by a set whose band starts
+/// `low` m above the sea, if any: surfaced or dived, the seen area of the eyes' rule
+/// (`sensors::seen_area`: hull side, end and deck by the angle off her bow, the tower
+/// stacked from her draught line, the raised masts, each inside the band;
+/// twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A);
+/// answers_round7_weapons_detect r5detect AI 2.14 (A): bow-on she shows her breadth only).
+fn echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
     let ClassParams::Submarine(p) = &state.class_of(t).params else {
         return None;
     };
     let body = &state.bodies[t.index()];
-    if crate::physics::SubmarineParams::surfaced(body) {
-        Some((p.ship.hull.length * BOAT_HEIGHT, BOAT_HEIGHT))
-    } else if p.keel_depth(body) <= p.depths.periscope
-        && let Some((_, _, top)) = crate::sensors::periscope::exposure(state, t)
-    {
-        let area = crate::sensors::seen_area(state, t, from, 0.0);
-        (area > 0.0).then_some((area, top))
-    } else {
-        None
+    let shows = crate::physics::SubmarineParams::surfaced(body)
+        || (p.keel_depth(body) <= p.depths.periscope
+            && crate::sensors::periscope::exposure(state, t).is_some());
+    if !shows {
+        return None;
     }
+    let area = crate::sensors::seen_area(state, t, from, low);
+    (area > 0.0).then_some(area)
 }
 
-/// Radar range of `set` on an aerial `aerial` m high against an echo (area, height).
-pub fn ship_radar_range(set: &RadarSet, aerial: f64, area: f64, height: f64) -> f64 {
-    let horizon = RADAR_HORIZON * (aerial.max(0.0).sqrt() + height.max(0.0).sqrt());
-    radar_range(set, area).min(horizon)
+/// Radar range of `set` against an echo of `area` m²: no radar horizon limits it
+/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+pub fn ship_radar_range(set: &RadarSet, area: f64) -> f64 {
+    radar_range(set, area)
 }
 
 /// Sweeps the escorts' radars at their detection rounds (before they decide).
@@ -101,6 +96,13 @@ pub(crate) fn sweep(state: &mut SimState) {
             state.sea.config().amplitude,
         );
         let band = crate::sensors::warning::Band::of_enemy_set(&set);
+        // The set's own band's lower edge (`MinHeight`; r5detect AI 2.14 (A)).
+        let low = state
+            .asw
+            .library
+            .as_ref()
+            .and_then(|l| l.radar_low.get(&set.name.to_ascii_lowercase()).copied())
+            .unwrap_or(0.0);
         let mut seen = std::mem::take(&mut state.scratch.asw.seen);
         seen.clear();
         for t in state.live_ids() {
@@ -108,17 +110,16 @@ pub(crate) fn sweep(state: &mut SimState) {
             if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
                 continue;
             }
-            let Some((area, height)) = echo(state, t, from) else {
+            let Some(area) = echo(state, t, from, low) else {
                 continue;
             };
             let b = &state.bodies[t.index()];
             let d = b.position - from;
             let range = d.x.hypot(d.z);
             let area = clutter.through(band, area, range, aerial);
-            // The limits (2.2 (A)): the set's range, the horizon; only the area beyond its
+            // The limits (2.2 (A)): the set's range, no horizon; only the area beyond its
             // smallest echo counts, and one not exceeding it gives no chance (2.4 (A)).
-            let horizon = RADAR_HORIZON * (aerial.max(0.0).sqrt() + height.max(0.0).sqrt());
-            if range > set.max_range.min(horizon) || area <= set.min_surface {
+            if range > set.max_range || area <= set.min_surface {
                 continue;
             }
             let look = crate::sensors::detect::AiLook {
@@ -139,6 +140,17 @@ pub(crate) fn sweep(state: &mut SimState) {
                 s,
                 keys.detection_time,
             );
+            // A boat the set does not hold is found faster near where the hunt reckons it
+            // is (2.6 (A), "Regaining near the old spot").
+            let held = state.asw.rows[i]
+                .radar_tracks
+                .iter()
+                .any(|k| k.target == t && k.held);
+            let rate = if held {
+                rate
+            } else {
+                rate * super::escort::regain_factor(state, me, t)
+            };
             // Another sensor of the ship holding the boat helps (2.6 (A)).
             let a = &state.sensors.acoustic;
             let helped = a.hears(me, t) || a.sonar_fix(me, t).is_some();
@@ -202,21 +214,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn horizon_and_echo_limit_the_range() {
+    fn the_echo_limits_the_range_and_no_horizon_does() {
         let set = RadarSet {
             name: "Type271".into(),
             max_range: 10_000.0,
             min_surface: 0.3,
         };
-        // A surfaced boat (67 m × 2.5 m): full range, capped by the horizon.
-        let surfaced = ship_radar_range(&set, 16.0, 167.0, 2.5);
+        // A surfaced boat (67 m × 2.5 m): the full range, whatever the aerial's height
+        // (2.2 (A): no horizon).
+        let surfaced = ship_radar_range(&set, 167.0);
         assert!((surfaced - 10_000.0).abs() < 1.0, "{surfaced}");
-        let low = ship_radar_range(&set, 1.0, 167.0, 0.0);
-        assert!((low - 4120.0).abs() < 1.0, "{low}");
         // A periscope head is below this set's smallest echo.
-        assert_eq!(
-            ship_radar_range(&set, 16.0, crate::air::PERISCOPE_ECHO, 1.0),
-            0.0
-        );
+        assert_eq!(ship_radar_range(&set, crate::air::PERISCOPE_ECHO), 0.0);
     }
 }

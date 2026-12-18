@@ -45,6 +45,7 @@ Notes:
 Use in OpenSH: `Val1` (equipment repair factor: on equipment repairs only, never on compartment
 structure or flooding work, the observer, 2026-12-12), `Val3`..`Val8` (failure periods) and `Val24`
 (storm reload depth) feed `load_tuning` now, as do `Val9`..`Val16` (`Tuning::diesel_overload`),
-`Val17` (`Tuning::boat_collision_factor`), `Val20`/`Val21` (`Tuning::snorkel_wind`) and `Val22`/`Val23` (`Tuning::bad_weather`, read by the weather's
-changes, `opensh_sim::weather`); the other keys are read into `PatchSettings` for the systems
+`Val17` (`Tuning::boat_collision_factor`) and `Val20`/`Val21` (`Tuning::snorkel_wind`); `Val22`/`Val23` (fog and storm
+intervals) are read but used by no rule since 2026-12-18 (twoteam/behaviour_spec_two_team.md 5.1 (A?): the packs'
+weather rules are fixed in their patches, the profile's `[WEATHER]` keys carry them); the other keys are read into `PatchSettings` for the systems
 that need them (night visibility, periscope speeds). The profile files `oae.ini` and `gwx.ini` no longer hold these values.

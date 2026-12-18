@@ -12,9 +12,12 @@ pub(super) fn class_hull(class: &UnitClass) -> Option<Hull> {
     }
 }
 
-/// GUESS: straight run of a pattern torpedo in metres when neither the player nor the TDC
-/// sets one (the data has none for FaT; the TDC normally sets the solution's run distance).
+/// GUESS: straight run of a FaT in metres when neither the player nor the TDC sets one (the
+/// data has none for FaT; the TDC normally sets the solution's run distance).
 pub const DEFAULT_STRAIGHT_RUN: f64 = 1000.0;
+/// A LuT's straight run when none is set and its data leave `straight_run` unset (m;
+/// twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+pub const LUT_STRAIGHT_RUN: f64 = 2500.0;
 /// GUESS: LuT leg length in metres when none is set (the data has none for LuT; the FaT
 /// data's short leg).
 pub const DEFAULT_LEG: f64 = 800.0;
@@ -88,14 +91,19 @@ pub fn program(
             }
         }
         Guidance::Programmed { straight_run } => Program::Zigzag {
-            straight_run: straight(Some(*straight_run)),
+            straight_run: straight(Some(if *straight_run > 0.0 {
+                *straight_run
+            } else {
+                LUT_STRAIGHT_RUN
+            })),
             base: opensh_core::angle::wrap_pi(launch_heading + settings.second_gyro),
             leg: settings.leg.unwrap_or(DEFAULT_LEG).max(1.0),
             angle: settings.angle.clamp(0.0, std::f64::consts::PI),
             starboard: settings.starboard,
         },
+        // Homing after the larger of the data's straight run and 400 m (2.19 (A)).
         Guidance::Acoustic { straight_run } => Program::Homing {
-            straight_run: straight_run.max(0.0),
+            straight_run: straight_run.max(pattern::HOMING_START),
         },
     }
 }
@@ -334,6 +342,8 @@ pub fn fire(
         faults: Faults::NONE,
         ejecting: eject,
         dated: entered,
+        magnetic_peak: 0.0,
+        magnetic_on: None,
     };
     let class_id = torpedo_class_id(state, &class);
     let side = state.units[shooter.index()].side;

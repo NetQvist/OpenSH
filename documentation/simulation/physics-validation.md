@@ -19,8 +19,9 @@ key; the gauges show whole units; after the refit to observed runs, whose figure
 precedence, several tolerances were widened): ahead flank from rest surfaced in a calm sea within 0.72 kt (tolerance
 1.0) of the observed series to 203 s (1 kt at 3.2 s, 10 kt at 8.5 s, 15 kt at 18.1 s, 17 kt
 from 41.5 s; the telegraph answered between 2.2 and 3.2 s); ahead flank from 1 kt in a seaway
-within 1.02 kt to 16.5 s and 1.20 kt to 243 s (tolerance 1.5; the test gives a head sea of
-11.2 m/s wind in which the guessed wave speed loss leaves 15.2 kt, the observed mean 15.1); rudder hard to port and back within 1.1° (the series shifted by the observed 4 s helm delay);
+never more than 1 kt slower to 243 s (the model up to 2 kt faster: no rule takes way in waves,
+twoteam/behaviour_spec_two_team.md 1.12 (A), so the observed 15.1 kt mean in the head sea of
+11.2 m/s is not reached; the model holds 16.8 kt; a question for the analysis team); rudder hard to port and back within 1.1° (the series shifted by the observed 4 s helm delay);
 surfacing from periscope depth stopped within 2.3 m (tolerance 2.5); surfacing and ahead
 full from 12 m within 2.0 m (2.5; back within 0.5 m of her trim by 40 s, test
 `surfacing_back_at_trim_within_forty_seconds`, `notes/observed/handling/surfacing.md`);

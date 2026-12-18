@@ -1,0 +1,159 @@
+//! Hulls block the enemy's eyes (twoteam/ai_escorts_spec_two_team.md 2.7 (A; A? where
+//! marked)): another hull standing between an enemy eye and the boat blanks that eye's look
+//! for the round when it screens the whole sight corridor across the line of sight and its
+//! top stands above the line from just over the observer's top to the boat's top. Radar,
+//! hydrophone and sonar are not blocked. Part of [`super`]; model in
+//! `documentation/simulation/sensors.md`, "Hulls block sight".
+
+use super::*;
+
+/// The corridor is this much wider than the observer's own seen length at its end (m;
+/// 2.7 (A)).
+pub const CORRIDOR_MARGIN: f64 = 50.0;
+/// The line of sight starts this far above the observer's top (m; 2.7 (A): "about 2 m").
+pub const SIGHT_ABOVE_TOP: f64 = 2.0;
+/// A hull nearer the observer than this along the line does not count (m; 2.7 (A): "more
+/// than about 1 m out").
+pub const BLOCK_NEAR: f64 = 1.0;
+
+/// One hull for the blocking test: where it is (horizontal), its heading, length, breadth
+/// and the height of its top above the sea (m).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockHull {
+    pub x: f64,
+    pub z: f64,
+    pub heading: f64,
+    pub length: f64,
+    pub beam: f64,
+    pub top: f64,
+}
+
+impl BlockHull {
+    /// The hull's length seen across a line of sight on compass bearing `los`: length ×
+    /// |sine of the angle between its heading and the line|, at least its breadth (2.7 (A?)).
+    pub fn seen_length(&self, los: f64) -> f64 {
+        (self.length * (self.heading - los).sin().abs()).max(self.beam)
+    }
+}
+
+/// Whether `blocker` blanks the look from `observer` to `target` (2.7 (A)): it lies along
+/// the line more than [`BLOCK_NEAR`] out from the observer and short of the target; across
+/// the line it covers the whole sight corridor where it stands, the corridor running from
+/// the observer's seen length plus [`CORRIDOR_MARGIN`] at its end evenly to the target's
+/// seen length at the target's end, the blocker's own seen length about its offset from the
+/// line (*our reading*, A?: its half-width less its offset at least the corridor's
+/// half-width); and its top stands above the straight line from [`SIGHT_ABOVE_TOP`] over
+/// the observer's top to the target's top at its distance.
+pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull) -> bool {
+    let (dx, dz) = (target.x - observer.x, target.z - observer.z);
+    let distance = dx.hypot(dz);
+    if distance <= BLOCK_NEAR {
+        return false;
+    }
+    let (ux, uz) = (dx / distance, dz / distance);
+    let (bx, bz) = (blocker.x - observer.x, blocker.z - observer.z);
+    let along = bx * ux + bz * uz;
+    if along <= BLOCK_NEAR || along >= distance {
+        return false;
+    }
+    let offset = (bx * uz - bz * ux).abs();
+    let los = dx.atan2(-dz);
+    let k = along / distance;
+    let near = observer.seen_length(los) + CORRIDOR_MARGIN;
+    let corridor = near + (target.seen_length(los) - near) * k;
+    if 0.5 * blocker.seen_length(los) - offset < 0.5 * corridor {
+        return false;
+    }
+    let from = observer.top + SIGHT_ABOVE_TOP;
+    blocker.top > from + (target.top - from) * k
+}
+
+/// A unit's hull for [`blocks`] (`None` without a hull profile): its top the model's
+/// highest point above the waterline (`HullProfile::height`) where its body now floats.
+pub(super) fn hull_of(state: &SimState, id: UnitId) -> Option<BlockHull> {
+    let dims = state.damage.hull(id)?;
+    let b = &state.bodies[id.index()];
+    Some(BlockHull {
+        x: b.position.x,
+        z: b.position.z,
+        heading: b.heading,
+        length: dims.length,
+        beam: dims.beam,
+        top: dims.height + b.position.y,
+    })
+}
+
+/// Whether any other shown hull blocks enemy eye `observer`'s look at boat `target` whose
+/// top shows `target_top` m above the sea (2.7 (A)): the hulls near the line from the
+/// broad phase's index.
+pub(super) fn blocked(
+    state: &SimState,
+    index: &SweepIndex,
+    observer: UnitId,
+    target: UnitId,
+    target_top: f64,
+) -> bool {
+    let (Some(o), Some(mut t)) = (hull_of(state, observer), hull_of(state, target)) else {
+        return false;
+    };
+    t.top = target_top;
+    let (mx, mz) = (0.5 * (o.x + t.x), 0.5 * (o.z + t.z));
+    let half = 0.5 * (t.x - o.x).hypot(t.z - o.z);
+    let mut hit = false;
+    index.query(mx, mz, half, |b| {
+        let b = UnitId(b);
+        if hit || b == observer || b == target {
+            return;
+        }
+        let info = &state.units[b.index()];
+        if !info.alive || info.removed || !matches!(info.kind, UnitKind::Ship | UnitKind::Submarine)
+        {
+            return;
+        }
+        if let Some(h) = hull_of(state, b) {
+            hit = blocks(&o, &t, &h);
+        }
+    });
+    hit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hull(x: f64, z: f64, heading_deg: f64, length: f64, beam: f64, top: f64) -> BlockHull {
+        BlockHull {
+            x,
+            z,
+            heading: heading_deg.to_radians(),
+            length,
+            beam,
+            top,
+        }
+    }
+
+    #[test]
+    fn a_broadside_merchant_near_the_boat_blocks_and_an_end_on_one_does_not() {
+        // An escort 2 km south of a bow-on boat looking north (the line runs north, -z);
+        // a 140 m merchant 100 m short of the boat, beam-on to the line, 20 m tall.
+        let observer = hull(0.0, 0.0, 0.0, 90.0, 10.0, 15.0);
+        let boat = hull(0.0, -2000.0, 0.0, 67.0, 6.0, 5.0);
+        let merchant = hull(0.0, -1900.0, 90.0, 140.0, 18.0, 20.0);
+        assert!(blocks(&observer, &boat, &merchant));
+        // Near the escort the corridor is her seen length plus 50 m wide (60 m here): beam-on
+        // the merchant still covers it, end-on (18 m) it does not.
+        let near_beam = hull(0.0, -200.0, 90.0, 140.0, 18.0, 20.0);
+        assert!(blocks(&observer, &boat, &near_beam));
+        let near_end = hull(0.0, -200.0, 0.0, 140.0, 18.0, 20.0);
+        assert!(!blocks(&observer, &boat, &near_end));
+        // Well to the side it does not screen the corridor.
+        let aside = hull(70.0, -1900.0, 90.0, 140.0, 18.0, 20.0);
+        assert!(!blocks(&observer, &boat, &aside));
+        // Too low: under the line from 2 m over the escort's top to the boat's top.
+        let low = hull(0.0, -1900.0, 90.0, 140.0, 18.0, 5.0);
+        assert!(!blocks(&observer, &boat, &low));
+        // Beyond the boat it hides nothing.
+        let beyond = hull(0.0, -2100.0, 90.0, 140.0, 18.0, 20.0);
+        assert!(!blocks(&observer, &boat, &beyond));
+    }
+}

@@ -55,6 +55,7 @@ impl Report {
             Self::SecureSilent => m.text(id::SECURE_SILENT).into(),
             Self::Refusal(r) => m.refusal(r),
             Self::CrewShort(c) => m.line(id::CREW_SHORT, &[m.compartment(c)]),
+            Self::AirSpent => m.text(id::AIR_SPENT).into(),
             _ => unreachable!("{self:?} is in another family"),
         }
     }

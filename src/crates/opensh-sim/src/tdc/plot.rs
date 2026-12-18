@@ -184,7 +184,7 @@ pub fn torpedo_path(
         launch.range,
     );
     let body = Body {
-        position: DVec3::new(launch.origin.x, 0.0, -launch.origin.y),
+        position: DVec3::new(launch.origin.x, -params.default_depth, -launch.origin.y),
         heading: opensh_core::angle::wrap_pi(launch.heading),
         speed: launch.speed,
         ..Body::default()
@@ -202,6 +202,8 @@ pub fn torpedo_path(
         faults: Faults::NONE,
         ejecting: 0.0,
         dated: 0,
+        magnetic_peak: 0.0,
+        magnetic_on: None,
     };
     predict(params, body, r)
 }
@@ -214,7 +216,7 @@ fn predict(params: &TorpedoParams, mut body: Body, mut r: TorpedoRun) -> Vec<DVe
     }
     let steps = ((r.range - r.travelled).max(0.0) / (r.speed * PATH_STEP)).ceil() as usize + 2;
     for _ in 0..steps {
-        let outcome = run::advance(&mut body, &mut r, params, &[], PATH_STEP, 4);
+        let outcome = run::advance(&mut body, &mut r, params, &[], None, (PATH_STEP, 4));
         let p = plane(body.position);
         let last = *out.last().unwrap_or(&p);
         let done = !matches!(outcome, run::Outcome::Running);
@@ -251,11 +253,15 @@ mod tests {
         let p = TorpedoParams::default();
         let path = torpedo_path(&p, &launch(), FRAC_PI_2, &Default::default(), None);
         let end = *path.last().unwrap();
-        // Quarter turn of the torpedo's turn radius, then east for the rest (a few metres
-        // go into the dive to running depth and the stepped turn).
+        // 10 m straight, a quarter turn of the torpedo's turn radius, then east for the rest
+        // (a few metres go into the dive to running depth and the stepped turn).
         let r = p.turn_radius;
-        assert!((end.y - r).abs() < 5.0, "{end}");
-        assert!((end.x - (r + 3000.0 - r * FRAC_PI_2)).abs() < 5.0, "{end}");
+        let straight = crate::weapons::GYRO_TURN_AFTER;
+        assert!((end.y - (r + straight)).abs() < 5.0, "{end}");
+        assert!(
+            (end.x - (r + 3000.0 - r * FRAC_PI_2 - straight)).abs() < 5.0,
+            "{end}"
+        );
         assert!(
             path.windows(2)
                 .all(|w| w[0].distance(w[1]) <= PATH_SPACING + 16.0)
@@ -273,14 +279,22 @@ mod tests {
         let path = torpedo_path(&p, &launch(), 0.0, &Default::default(), Some(1000.0));
         let far = path.iter().map(|q| q.y).fold(f64::MIN, f64::max);
         let end = *path.last().unwrap();
-        // The 180° turn after the straight run reaches one turn radius further.
+        // After the straight run a 180° turn, half a leg back (400 m), a turn, a whole leg
+        // out (800 m): the third turn reaches half a leg and one pattern turn radius past the
+        // straight run (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+        let r = crate::weapons::run::PATTERN_TURN_RADIUS;
         assert!(
-            (far - (1000.0 + p.turn_radius)).abs() < 10.0,
-            "first turn after the straight run: {far}"
+            (far - (1000.0 + 400.0 + r)).abs() < 10.0,
+            "the ladder's far end: {far}"
         );
+        // Back along the gyro course: the second turn's low point, half a leg and one radius
+        // short of the straight run's end; the run ends in the third turn.
+        let first = path.iter().position(|q| q.y > 1000.0).unwrap_or(0);
+        let back = path[first..].iter().map(|q| q.y).fold(f64::MAX, f64::min);
         assert!(
-            end.y < far - 100.0,
-            "turned back along the gyro course: {end}"
+            (back - (600.0 - r)).abs() < 10.0,
+            "turned back along the gyro course: {back}"
         );
+        assert!(end.y > 1000.0, "{end}");
     }
 }

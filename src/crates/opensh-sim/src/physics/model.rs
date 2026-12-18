@@ -123,12 +123,6 @@ pub const MAX_SHIP_HEEL: f64 = 20.0 * PI / 180.0;
 /// still to come (*naval architecture, guess*: about −0.2 φ for a few seconds).
 pub const INWARD_HEEL: f64 = 0.2;
 
-/// Exponent of the battery drain on the motors' output: the drain grows as
-/// `(u / u_ref)^3.1` (`u` = motor throttle × the electric flank speed). Fitted to the observer,
-/// 2026-12-12 (stock Type VIIC, rated 80 nm at 4 kn: one-third about 16 h / 68 nm,
-/// standard about 5½ h, flank about 2¾ h / 20 nm): power ∝ u³ and nearly no Peukert loss
-/// (was 3 × 1.25 with a hotel load, historical; the observer's input wins).
-pub const ENDURANCE_EXPONENT: f64 = 3.1;
 /// The battery's usable power as a share of the motors' rating at charge `c` (0..1) and
 /// battery health `health` (0..1): `health · (2 − c) · c`, full at a full undamaged battery.
 /// twoteam/behaviour_spec_two_team.md 1.1 (A): the usable power is about `2·(2 − c)·c` and
@@ -211,74 +205,54 @@ pub fn charge_power(power: f64, r: f64, c: f64) -> f64 {
     (0.5 * power * r * (r - c * c)).max(0.0)
 }
 
-/// Battery drain (share per second) with the motors driving at the speed equivalent `v`
-/// (m/s; the motor throttle × the electric flank speed): `(v / u_ref)^`
-/// [`ENDURANCE_EXPONENT`] `/ t_ref`, the data's endurance (`Ranges.Submerged`: range at
-/// `u_ref`) coming out exactly. Nothing with the motors stopped; 0 without endurance data.
-/// `v` is capped at 1.5 × `v_max`.
-pub fn battery_drain(e: &super::params::Endurance, v_max: f64, v: f64) -> f64 {
-    if e.range <= 0.0 || e.speed <= 0.0 {
+/// The motors' revolution share (0..) that holds the speed `u` (m/s) against the submerged
+/// hull's `k·u·(1 + u)` when full revolutions hold `top`: `r³ = u²(1 + u) / (top²(1 + top))`
+/// (the law [`battery_energy`] and `step::surge` use); 0 at rest or without a top speed.
+pub fn motor_revolutions(u: f64, top: f64) -> f64 {
+    if top <= 0.0 || u == 0.0 {
         return 0.0;
     }
-    let v_max = if v_max > 0.0 { v_max } else { e.speed };
-    let v = v.abs().min(1.5 * v_max);
-    let t_ref = e.range / e.speed;
-    (v / e.speed).powf(ENDURANCE_EXPONENT) / t_ref
+    let u = u.abs();
+    (u * u * (1.0 + u) / (top * top * (1.0 + top))).cbrt()
 }
 
-/// The motors' drain with a data set's electric floor (share per second): while the electric
-/// screws turn at all (`motors` > 0, [`battery_drain`]), the first screw draws at least
-/// `watts`, the others their own need, so with `screws` screws turning equally the drain is
-/// `max(floor, motors / n) + motors · (n − 1) / n`; nothing while they stand.
-/// twoteam/behaviour_spec_two_team.md 1.2 (A): the packs' patch raises the drain to at least
-/// about 22 kW whenever the electric screws turn, with two screws 22 kW plus the second
-/// screw's own need; stock has no floor. The floor's share comes from the battery's
-/// capacity, which the data's submerged range sets ([`battery_drain`]): the motors' rated
-/// power (`Propulsion::power`, the data's `E_propulsion` `eng_power`) at the electric flank
-/// speed drains [`battery_drain`] of the battery per second, so `watts` drain
-/// `watts / power` of that. Without power or endurance data, or `watts` 0: `motors`.
-pub fn electric_floor_drain(
+/// Battery drain (share of the full battery per second) with the motors' screws at the
+/// revolution share `r`: per screw its share of the motors' rated power `power` (W) times r³
+/// times (1 + r), so with two screws at full revolutions twice the rated power; with a data
+/// set's electric floor `floor_watts` the first screw draws at least that while the screws
+/// turn (r > 0), the others their own need. Over the battery's energy
+/// ([`battery_energy`], the data's submerged range at its speed). twoteam/
+/// behaviour_spec_two_team.md 1.2 (A; A? for the figures): a stock-valued VIIC (750 hp,
+/// 7.6 kt, 80 nm at 4 kt) lasts about 2.7 h at flank, 20 h at 4 kt and about 310 h at 1½ kt
+/// in stock, about 112 h there with the packs' 22 kW (the spec's figures, about 480 h and
+/// 100 h, take the revolutions in proportion to the speed). `screws` 0 (no list in the `.sim`)
+/// counts as two (the original assumes two). Without power data the range alone sets the
+/// drain (no floor); without range data, nothing.
+pub fn battery_drain(
     e: &super::params::Endurance,
-    electric_power: f64,
-    v_max: f64,
+    power: f64,
+    top: f64,
     screws: u32,
-    motors: f64,
-    watts: f64,
+    r: f64,
+    floor_watts: f64,
 ) -> f64 {
-    if motors <= 0.0 || watts <= 0.0 || electric_power <= 0.0 || v_max <= 0.0 {
-        return motors.max(0.0);
+    if e.range <= 0.0 || e.speed <= 0.0 || r <= 0.0 {
+        return 0.0;
     }
-    let floor = watts / electric_power * battery_drain(e, v_max, v_max);
-    let n = f64::from(screws.max(1));
-    let each = motors / n;
-    floor.max(each) + each * (n - 1.0)
-}
-
-/// Involuntary speed loss in waves: share of the maximum speed lost per `H_s²/L` (m) in
-/// head seas. *Guess*, chosen so that in the strongest mission wind (15 m/s, `H_s` 5 m) a
-/// Type VIIC (67 m) loses about a third of its speed head to sea and a 140 m freighter
-/// about a sixth (the added resistance of waves grows with the wave height squared and
-/// falls with the length).
-pub const WAVE_SPEED_LOSS: f64 = 0.9;
-/// Largest speed loss in waves (share of the maximum speed).
-pub const MAX_WAVE_SPEED_LOSS: f64 = 0.6;
-/// Share of the head-sea speed loss left in following seas (beam seas: halfway).
-pub const FOLLOWING_SEA_LOSS: f64 = 0.1;
-
-/// Share of the maximum speed a surface hull of `length` keeps heading `heading` (compass
-/// radians) in a sea of significant height `hs` (m) whose waves travel along `waves`
-/// (world `(x, z)` unit vector; zero = no direction, treated as beam seas):
-/// `1 − c·f·H_s²/L` with the heading weight `f` = 1 head to sea, 0.55 abeam, 0.1 running
-/// before it ([`WAVE_SPEED_LOSS`]).
-pub fn wave_speed_factor(hs: f64, length: f64, heading: f64, waves: glam::DVec2) -> f64 {
-    if hs <= 0.0 {
-        return 1.0;
-    }
-    let forward = glam::DVec2::new(heading.sin(), -heading.cos());
-    let head = (1.0 - forward.dot(waves)) / 2.0;
-    let weight = FOLLOWING_SEA_LOSS + (1.0 - FOLLOWING_SEA_LOSS) * head.clamp(0.0, 1.0);
-    let loss = WAVE_SPEED_LOSS * weight * hs * hs / length.max(1.0);
-    1.0 - loss.min(MAX_WAVE_SPEED_LOSS)
+    let top = if top > 0.0 { top } else { e.speed };
+    let r_ref = motor_revolutions(e.speed, top);
+    let t_ref = e.range / e.speed;
+    let need = |r: f64| r * r * r * (1.0 + r);
+    let n = f64::from(if screws == 0 { 2 } else { screws });
+    let each = need(r) / n;
+    // In units of the motors' rated power.
+    let floor = if power > 0.0 {
+        floor_watts.max(0.0) / power
+    } else {
+        0.0
+    };
+    let draw = floor.max(each) + each * (n - 1.0);
+    draw / (need(r_ref) * t_ref)
 }
 
 /// Longitudinal dynamics of one plant: per-mass drag `κ·v|v| + λ·v`.

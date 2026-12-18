@@ -50,6 +50,9 @@ pub(super) struct Hearing<'a> {
     amplitude: f64,
     /// Each unit's enemy detection round this tick (`detect::Rounds::round`).
     rounds: &'a [Option<f64>],
+    /// Each hunting unit's memory of its boat (`asw::escort::memory`), for regaining it
+    /// near the old spot (twoteam/ai_escorts_spec_two_team.md 2.6 (A)).
+    memory: &'a [Option<crate::asw::escort::Memory>],
 }
 
 /// The acoustic sensors' per-unit buffers, refilled every tick (`scratch`; read through
@@ -69,6 +72,8 @@ pub(crate) struct AcousticScratch {
     shares: Vec<f64>,
     /// Each unit's enemy detection round this tick (its length, s; `detect::Rounds`).
     rounds: Vec<Option<f64>>,
+    /// Each hunting unit's memory of its boat (`asw::escort::memory`).
+    memory: Vec<Option<crate::asw::escort::Memory>>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
     /// The targets by position (broad phase) and the ones a pass visits.
@@ -150,6 +155,9 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     buf.rounds.clear();
     buf.rounds
         .extend((0..n).map(|i| state.sensors.rounds.round(UnitId(i as u32), tick)));
+    buf.memory.clear();
+    buf.memory
+        .extend((0..n).map(|i| crate::asw::escort::memory(state, UnitId(i as u32))));
     Hearing {
         tick,
         n,
@@ -173,6 +181,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         shares: &buf.shares,
         amplitude: state.sea.config().amplitude,
         rounds: &buf.rounds,
+        memory: &buf.memory,
     }
 }
 
@@ -646,6 +655,8 @@ pub(super) fn hydrophone_pass(
             round: h.rounds[o],
             crew: &crew,
             decay: cfg.hydrophone_decay,
+            regain: regain(h, o, t),
+            slip: None,
         };
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -813,11 +824,31 @@ pub(super) fn sonar_pass(
             kind: crate::sensors::detect::SONAR,
             round: h.rounds[o],
             crew: &crew,
-            decay: cfg.sonar_decay,
+            // The enemy's `Lose time` is the slip's, not a decay (2.6 (A)): its sonar keeps
+            // a contact the 3 s grace of 2.8 (A) after its last echo; the crew's set keeps
+            // the decay it had.
+            decay: if h.ai[o] {
+                crate::sensors::detect::CONTACT_GRACE
+            } else {
+                cfg.sonar_decay
+            },
+            regain: regain(h, o, t),
+            slip: h.ai[o].then_some(cfg.sonar_decay),
         };
         step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
         });
+    }
+}
+
+/// The factor on listener `o`'s rate for target `t` from its hunt's memory (2.6 (A),
+/// "Regaining near the old spot"): only for a boat, only for the enemy.
+fn regain(h: &Hearing, o: usize, t: usize) -> f64 {
+    match (h.memory[o], h.targets[t]) {
+        (Some(m), Some((tb, ..))) if h.ai[o] && h.boats[t] => {
+            m.factor(UnitId(t as u32), tb.position)
+        }
+        _ => 1.0,
     }
 }
 
@@ -849,6 +880,12 @@ pub(super) struct StepLook<'a> {
     pub(super) round: Option<f64>,
     pub(super) crew: &'a crate::sensors::detect::CrewKeys,
     pub(super) decay: f64,
+    /// The factor on the enemy's rate for a boat it is regaining near the old spot
+    /// (2.6 (A); 1 otherwise).
+    pub(super) regain: f64,
+    /// The enemy sonar's `Lose time` (s; `Sim.cfg [Sonar]`): a held contact slips back to
+    /// the normal rate for a round with the chance round length ÷ it (2.6 (A)).
+    pub(super) slip: Option<f64>,
 }
 
 /// Advances one track with a look (rate per second, position, velocity; `None` outside
@@ -874,15 +911,29 @@ pub(super) fn track_step(
     // The enemy: a contact the set holds itself works ×200, at least 50/s (2.6 (A)). The
     // crew: a contact within the decay time (2.5, the player's crew (A)): the held value
     // × a sweeping set's rate, else in place of the base rate (at least 1 per second).
-    let known = if track.held {
+    // The enemy's sonar can slip: in each round a held contact falls back to its normal
+    // rate with the chance round length ÷ `Lose time` (2.6 (A)).
+    let slipped = match (look.slip, look.round) {
+        (Some(lose), Some(length)) if track.held && lose > 0.0 => {
+            detect::draw(look.seed, tick, look.observer, look.target, detect::SLIP) < length / lose
+        }
+        _ => false,
+    };
+    let known = if track.held && !slipped {
         detect::Known::Own
     } else {
         detect::Known::No
+    };
+    let regain = if known == detect::Known::Own {
+        1.0
+    } else {
+        look.regain
     };
     let held = (look.round.is_none() && (track.held || track.lost_at.is_some()))
         .then(|| detect::crew_held(look.crew, unseen))
         .flatten();
     let chance = det.map_or(0.0, |(rate, ..)| {
+        let rate = rate * regain;
         let rate = match held {
             Some(h) if look.crew.sweeping => rate * h,
             Some(h) if look.crew.base_rate > 0.0 => rate / look.crew.base_rate * h.max(1.0),

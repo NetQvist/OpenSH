@@ -34,16 +34,21 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   `seabed::depth_under_keel(state, id)`.
 - *Impact speed*: boats submerged `hypot(sink rate + way × rise of the floor ahead, 0.3 ×
   way)`; aground or against a wall `hypot(sink rate, 0.4 × way)`; ships their way.
-- *Damage* (once per contact, above 0.5 m/s): boats `67 × (v − 0.5)² × (t/1000)^(2/3)`
-  charge units on the hull and, shared, the touching compartments' structure (not the gear
-  inside), `damage::seabed_hit`; above 1.0 m/s also `67 × (v − 1.0)² × (t/1000)^(2/3)` on the
+- *Damage* (once per contact; twoteam/behaviour_spec_two_team.md 6.18 (A), the sea bed and
+  land): the hull's figure is the energy it loses × the set's `Collision Factor` ÷ its own
+  mass, `½·v²·10` whatever the hull (`seabed::impact_figure`; `collisions.md`), and it is
+  damaged only above 0.1 (`collision::DAMAGE_FLOOR`: from about 0.14 m/s); the charge is 5 ×
+  the figure (`SEABED_CHARGE_PER_FIGURE`, `25 v²`), piercing (the hull's armour never stops
+  it). Boats take it on the hull and, shared, the touching compartments' structure (not the
+  gear inside), `damage::seabed_hit`; above 1.0 m/s also `67 × (v − 1.0)² × (t/1000)^(2/3)` on the
   planes, rudder and screws at the touching end (stern: stern planes, rudder, screws; bow:
   bow planes) and a leak of 0.02 m³/s per m/s over; above 2.0 m/s a breach of 0.05 m³/s per
-  m/s over (at 50 m). Ships `12 × (v − 0.5)² × (t/1000)^(2/3)` as contact hits at the keel
-  stations (`damage::collision_hit`: hit points and a hole). The boats' 67 is *tuning* to
-  the recorded settle onto 58 m at standard (97 % hull integrity; ours touches at 1.2 m/s)
-  and crash dive at flank onto 39 m (93 %; ours 1.6 m/s); the rest *guesses*
-  (`open-values.md`). A leak line comes only for a compartment that was dry.
+  m/s over (at 50 m). Ships take it as contact hits at the keel stations
+  (`damage::collision_hit`: hit points and a hole). The 5 is *ours*, calibrated by damage as
+  the item asks (6.18 (A?): the figure's unit is open) to the recorded settle onto 58 m at
+  standard (97 % hull integrity; ours touches at 1.2 m/s, now about 96 %) and crash dive at
+  flank onto 39 m (93 %; ours 1.6 m/s, now about 93 %); the outside gear's 67 is *tuning* to
+  the same records, the rest *guesses* (`open-values.md`). A leak line comes only for a compartment that was dry.
 - *Pounding*: a submarine aground (her way stopped by the floor) takes a hit every 5 s of
   0.037 of her hull's hit points, shared by the touching compartments (`POUND_INTERVAL`,
   `POUND_SHARE`, *tuning* to the recorded beaching at 10 kn: lost 130-140 s after the

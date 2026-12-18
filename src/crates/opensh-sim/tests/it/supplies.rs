@@ -248,18 +248,22 @@ fn dived(model: AirModel, limited: bool, start: Atmosphere, hours: f64) -> Atmos
 }
 
 #[test]
-fn stock_co2_builds_up_and_is_vented() {
+fn stock_air_is_used_by_the_type_and_reset_on_the_surface() {
+    // The Type VII's 36 hours (twoteam/crew_spec_two_team.md 7.7 (A)): six steps in an hour.
     let a = dived(AirModel::default(), true, Atmosphere::default(), 1.0);
-    // The reference boat without a crew model: the limit after 40 h.
-    assert!((a.co2 - 1.0 / 40.0).abs() < 1e-4, "{}", a.co2);
+    assert!(
+        (a.used - 1.0 / AirModel::stock_hours(1)).abs() < 1e-9,
+        "{}",
+        a.used
+    );
     let off = dived(AirModel::default(), false, Atmosphere::default(), 1.0);
-    assert_eq!(off.co2, 0.0);
-    // Surfaced the air is vented.
+    assert_eq!(off.used, 0.0);
+    // Surfaced the next step resets it.
     let (mut s, id) = boat(0.0, 0.0);
     s.supplies.set_atmosphere(
         id,
         Atmosphere {
-            co2: 1.0,
+            used: 0.9,
             ..Atmosphere::default()
         },
     );
@@ -268,14 +272,16 @@ fn stock_co2_builds_up_and_is_vented() {
         &[order(id, Command::Telegraph(EngineOrder::Stop))],
         900.0,
     );
-    assert!(s.supplies.atmosphere(id).co2 < 0.01);
+    assert_eq!(s.supplies.atmosphere(id).used, 0.0);
 }
 
 #[test]
 fn pack_oxygen_timelines() {
+    // The Type VII's 6¼ h renewable and 44 h of bottles times the packs' factors
+    // (twoteam/crew_spec_two_team.md 7.7 (A)).
     let packs = [
-        ("oae", AirModel::oxygen(3.5, 1.0), 21.0, 50.0),
-        ("gwx", AirModel::oxygen(2.0, 2.5), 12.0, 125.0),
+        ("oae", AirModel::oxygen(3.5, 1.0), 21.875, 44.0),
+        ("gwx", AirModel::oxygen(2.0, 2.5), 12.5, 110.0),
     ];
     // One pack per thread: each needs two dived hours.
     let runs = opensh_testkit::par_map(&packs, |&(_, model, _, _)| {
@@ -334,43 +340,31 @@ fn crew_of_50() -> Crew {
     Crew::new(rules, BoatLayout::full(1), roster)
 }
 
-/// Mean fatigue and men hurt after `hours` dived with the oxygen at `oxygen` % and no
-/// bottles.
-fn foul(oxygen: f64, hours: f64) -> (f64, usize) {
+/// The men alive after `seconds` dived with the stock air used to `used`.
+fn alive_after(used: f64, seconds: f64) -> usize {
     let (mut s, id) = boat(50.0, 0.0);
     s.crew.assign(id, crew_of_50());
-    s.tuning.air = AirModel::oxygen(2.0, 2.5);
     s.supplies.set_atmosphere(
         id,
         Atmosphere {
-            oxygen,
-            bottled: 0.0,
-            co2: 0.0,
+            used,
+            ..Atmosphere::default()
         },
     );
-    run(&mut s, &[order(id, Command::Depth(50.0))], hours * 3600.0);
+    run(&mut s, &[order(id, Command::Depth(50.0))], seconds);
     let crew = s.crew.get(id).unwrap();
-    let men: Vec<_> = crew.members.iter().filter(|m| m.alive()).collect();
-    let fatigue = men.iter().map(|m| m.fatigue).sum::<f64>() / men.len() as f64;
-    let hurt = crew
-        .members
-        .iter()
-        .filter(|m| m.health != opensh_sim::crew::Health::Healthy)
-        .count();
-    (fatigue, hurt)
+    crew.members.iter().filter(|m| m.alive()).count()
 }
 
 #[test]
-fn foul_air_tires_and_then_costs_men() {
-    let runs = opensh_testkit::par_map(&[(O2_NORMAL, 1.0), (15.0, 1.0), (9.0, 1.0)], |&(o, h)| {
-        foul(o, h)
+fn spent_air_costs_the_whole_crew_at_once() {
+    // Nothing harms the men before the end; at the end every man aboard is lost
+    // (twoteam/crew_spec_two_team.md 7.8 (A)).
+    let runs = opensh_testkit::par_map(&[(0.5, 3600.0), (0.999, 700.0)], |&(u, t)| {
+        alive_after(u, t)
     });
-    let ((fresh_fatigue, fresh_hurt), (tired, tired_hurt), (_, hurt)) = (runs[0], runs[1], runs[2]);
-    println!("fatigue fresh {fresh_fatigue:.3}, at 15 % {tired:.3}");
-    assert!(tired > fresh_fatigue + 0.1, "{tired} vs {fresh_fatigue}");
-    assert_eq!((fresh_hurt, tired_hurt), (0, 0));
-    println!("at 9 % for 1 h: {hurt} men hurt");
-    assert!(hurt > 0);
+    assert_eq!(runs[0], 50);
+    assert_eq!(runs[1], 0);
 }
 
 /// The compressors refill the bank at the compressor's health (`Basic.cfg` slot

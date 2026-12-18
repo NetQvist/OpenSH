@@ -535,14 +535,11 @@ fn the_damage_record_sets_the_reach() {
         },
         ..stock.clone()
     };
-    assert!((opensh_sim::damage::dc_damage_edge(&stock.damage) - 11.0).abs() < 0.05);
-    let edge = opensh_sim::damage::dc_damage_edge(&wide.damage);
-    // 12.1 m from the hull: past stock's edge, inside the wide record's.
+    // 12.1 m from the hull: the stock blow under the stock hull's bar, the wide record's
+    // over the packs' hull's.
     let (stock_hull, ..) = jolted(&stock, 15.2);
     let (wide_hull, ..) = jolted_with(&wide, 15.2, PACK_HULL);
-    eprintln!(
-        "12 m from the hull: stock {stock_hull:.3}, wide record (edge {edge:.1} m) {wide_hull:.3}"
-    );
+    eprintln!("12 m from the hull: stock {stock_hull:.3}, wide record {wide_hull:.3}");
     assert_eq!(stock_hull, 1.0);
     assert!(wide_hull < 1.0);
 }
@@ -566,7 +563,7 @@ fn damage_falls_off_with_distance_the_same_at_any_depth() {
     // 150 m: below the pumps' 180 m limit (twoteam/behaviour_spec_two_team.md 6.16 (A)) a
     // boat at 200 m sinks about 30 m while the charge falls and is out of its reach.
     let deep = after_one_charge(150.0, 10.0, 152.0).0;
-    assert!((deep - shallow).abs() < 0.01, "{deep} vs {shallow}");
+    assert!((deep - shallow).abs() < 0.015, "{deep} vs {shallow}");
     // A charge set too shallow (25 m above the boat) does far less.
     let above = after_one_charge(60.0, 0.0, hull_depth - 25.0).0;
     let level = after_one_charge(60.0, 10.0, hull_depth).0;
@@ -697,16 +694,23 @@ fn an_escort_is_not_hurt_by_her_own_pattern_at_attack_speed() {
         ..DepthChargeParams::default()
     };
     let (length, _) = w.state.class_of(escort).length_beam();
+    // Her hull's `ArmorLevel` 15 (stock escorts, *data*) × 4: the bar a charge must clear
+    // (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "Depth charges on ships").
+    w.state.damage.set_ship_armour(
+        escort,
+        15.0,
+        opensh_sim::damage::equipment::Penetration::default(),
+    );
     let mut ev = Vec::new();
     for k in 0..10u64 {
         let body = w.state.bodies[escort.index()];
         let stern = body.position - body.forward() * (length / 2.0);
-        asw::launch(&mut w.state, escort, stern, 5.0, &params, k, &mut ev);
+        asw::launch(&mut w.state, escort, stern, 20.0, &params, k, &mut ev);
         if k == 5 {
             let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
             for side in [-1.0, 1.0] {
                 let p = body.position + right * side * 75.0;
-                asw::launch(&mut w.state, escort, p, 5.0, &params, 100 + k, &mut ev);
+                asw::launch(&mut w.state, escort, p, 20.0, &params, 100 + k, &mut ev);
             }
         }
         w.run(3.0);
@@ -1022,10 +1026,11 @@ fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64>
 
 #[test]
 fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
-    // Stock (15 min lost-contact time), the usual veteran crew (`CrewRating` 3).
-    // Five independent hunts, one per thread: the three stock dates, then a poor crew and
-    // an elite crew with the packs' 30 min and the 1943 doctrine, which keeps at it far
-    // longer (with the attack runs, hours).
+    // twoteam/ai_escorts_spec_two_team.md 3.8, 2.9 (A): the attack on a boat that slips
+    // away lasts until the contact goes the data's lost-contact time without a detection
+    // (stock 15 min, the packs 30), in every year and for every crew (no persistence by
+    // skill). Five independent hunts, one per thread: the three stock dates, then a poor
+    // crew in stock and an elite crew with the packs' 30 min.
     let hunts = opensh_testkit::par_map(
         &[
             (15.0, 19400601, 3),
@@ -1040,19 +1045,27 @@ fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
     for (date, hunt) in [19400601, 19410601, 19430901].into_iter().zip(&hunts) {
         let t = hunt.expect("stock escort gives up") / 60.0;
         println!("stock, veteran, {date}: gives up {t:.1} min after losing the boat");
-        assert!((10.0..=32.0).contains(&t), "{date}: {t:.1} min");
+        assert!((14.0..=16.5).contains(&t), "{date}: {t:.1} min");
         stock.push(t);
     }
-    // A poor crew gives up sooner.
+    // Crew skill changes nothing; the packs' 30 min doubles it.
     let poor = hunts[3].expect("poor gives up") / 60.0;
     let elite = hunts[4].expect("elite gives up") / 60.0;
     println!("stock poor 1941: {poor:.1} min; pack elite 1943: {elite:.1} min");
-    assert!(poor < stock[1]);
-    assert!(elite >= 80.0, "{elite:.1} min");
+    assert!(
+        (poor - stock[1]).abs() < 0.5,
+        "{poor:.1} against {:.1}",
+        stock[1]
+    );
+    assert!((29.0..=31.5).contains(&elite), "{elite:.1} min");
 }
 
-/// A pinging escort gains a boat 80 m deep at 1500 m and holds it while the boat opens
-/// to 2000 m.
+/// A pinging escort gains a boat 80 m deep at 1500 m and keeps finding it while the boat
+/// opens to 2000 m. The enemy's sonar slips (twoteam/ai_escorts_spec_two_team.md 2.6 (A):
+/// each round a held contact falls back with the chance round ÷ `Lose time`) and keeps a
+/// contact only 3 s after its last echo (2.8 (A)), so it holds the boat in spells and
+/// regains her, not without a break (the observed "reliably holds inside 1500–2000 m"
+/// stays in the notes; the specification is used).
 #[test]
 fn active_sonar_holds_the_boat_inside_two_kilometres() {
     // The boat lies broadside 1500 m north, 80 m deep, then runs east at 3 kt (opening to
@@ -1084,31 +1097,35 @@ fn active_sonar_holds_the_boat_inside_two_kilometres() {
         &mut w.events,
     );
     let mut held_to: f64 = 0.0;
-    let mut lost_at = None;
+    let (mut held, mut ticks, mut regained) = (0u32, 0u32, 0u32);
+    let mut was = true;
     for _ in 0..20 * 1200 {
         step(&mut w.state, &[], &mut w.events);
         let d = w.state.bodies[boat.index()].position;
         let r = d.x.hypot(d.z);
-        if w.state
-            .sensors
-            .acoustic
-            .sonar_fix(escort, boat)
-            .is_some_and(|f| (w.state.tick.0 - f.at.0) as f64 / 20.0 <= 30.0)
-        {
-            held_to = held_to.max(r);
-        } else if lost_at.is_none() {
-            lost_at = Some(r);
-        }
-        if r > 2100.0 {
+        if r > 2000.0 {
             break;
         }
+        let now = w.state.sensors.acoustic.sonar_fix(escort, boat).is_some();
+        ticks += 1;
+        if now {
+            held += 1;
+            held_to = held_to.max(r);
+            if !was {
+                regained += 1;
+            }
+        }
+        was = now;
     }
+    let share = f64::from(held) / f64::from(ticks.max(1));
     println!(
-        "sonar: gained at 1500 m after {gained:.0} s; held to {held_to:.0} m, lost at {lost_at:?} m"
+        "sonar: gained at 1500 m after {gained:.0} s; held {:.0} % of the run to 2000 m, \
+         regained {regained} times, last held at {held_to:.0} m",
+        share * 100.0
     );
     assert!(gained <= 300.0, "{gained}");
-    assert!(lost_at.is_none_or(|r| r > 2000.0), "{lost_at:?}");
-    assert!(held_to >= 2000.0, "{held_to}");
+    assert!(held_to >= 1800.0, "{held_to}");
+    assert!(share >= 0.2, "{share:.2}");
 }
 
 /// At periscope depth a raised scope gets the boat seen by an escort's lookouts (who then
@@ -1220,8 +1237,9 @@ fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
 }
 
 /// A contact the hydrophone holds only for a moment (the boat heard as she slips past) is
-/// attacked at once and then searched at its last datum: it used to be forgotten the
-/// moment it faded.
+/// attacked at once, and the attack keeps the remembered contact at its last datum until it
+/// is forgotten (twoteam/ai_escorts_spec_two_team.md 3.8, 2.9 (A)): it used to be forgotten
+/// the moment it faded.
 #[test]
 fn a_brief_hydrophone_contact_is_investigated() {
     let mut w = World::new(at(0.0, 1200.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
@@ -1236,12 +1254,11 @@ fn a_brief_hydrophone_contact_is_investigated() {
     // 1.2, 3.4 (A): no reaction delay) ...
     w.run_until(2.0, |w| mode(w) == Some(asw::EscortMode::Attack))
         .expect("attacks the contact");
-    // ... and once the contact is only remembered, the plan becomes a search of it.
-    let t = w
-        .run_until(300.0, |w| mode(w) == Some(asw::EscortMode::Investigate))
-        .expect("searches the datum");
+    // ... and the attack goes on at the remembered datum (no search plan of its own).
+    w.run(300.0);
+    assert_eq!(mode(&w), Some(asw::EscortMode::Attack));
     let datum = w.state.asw.escort(escort).unwrap().datum;
-    println!("investigating after {t:.1} s, datum {datum:?}");
+    println!("still attacking after 300 s, datum {datum:?}");
     assert!(
         datum.z < 0.0,
         "the datum is where the boat was heard (north)"

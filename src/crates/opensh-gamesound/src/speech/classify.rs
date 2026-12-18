@@ -124,7 +124,7 @@ impl Report {
                 }
             },
             Self::Refusal(r) => return refusal_role(*r),
-            Self::CrewShort(_) => return None,
+            Self::CrewShort(_) | Self::AirSpent => return None,
             Self::BoatDestroyed => return None,
         })
     }
@@ -214,7 +214,8 @@ impl Report {
             | Self::RigSilent
             | Self::SecureSilent
             | Self::Refusal(..)
-            | Self::CrewShort(_) => Orders,
+            | Self::CrewShort(_)
+            | Self::AirSpent => Orders,
             Self::FiringTube(..)
             | Self::TorpedoRunning
             | Self::TorpedoImpact

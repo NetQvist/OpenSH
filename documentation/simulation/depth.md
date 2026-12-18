@@ -356,8 +356,15 @@ well as the crest.
   saved) until the next depth order; a deeper order and a crash dive go through. Stock and
   GWX: no creep (tests `tests/it/tuning.rs`, `silent_creep_*`).
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
-  boat submerged and the keel at most the class's `SnorkelDepth` + 1.5 m, the snorkel head
-  still above the calm sea (*data*; twoteam/diving_spec_two_team.md 6.1 (A)),
+  boat submerged and the snorkel head still above the calm sea (twoteam/diving_spec_two_team.md
+  6.1 (A)): the keel no deeper than the head's line (`SubmarineParams::snorkel_line`), the
+  gauge's datum plus the head's height above the surfaced waterline from the boat's model
+  (the snorkel's extensible part, its top plus its travel; `SubmarineParams::snorkel_head`;
+  stock XXI 10.97 m, so a line at 17.3 m against the former `SnorkelDepth` + 1.5 m = 15.5 m;
+  OAE XXI 10.52 m, GWX XXI 10.35 m). Boats whose own model carries no snorkel (the Type VII
+  and IX fit theirs as equipment) keep `SnorkelDepth` + 1.5 m (A?: the spec takes the head
+  from the model and mast; the equipment's model is not read for it). The chief's refusal
+  ("Snorkel not available!") uses the same line,
   the diesels drive submerged at any speed: stock has no snorkel speed limit and the
   diesels give their full power (twoteam/diving_spec_two_team.md 6.2 (A)), so flank on the
   snorkel is the diesels' power against the submerged resistance `k·u·(1 + u)` the motors'

@@ -37,6 +37,8 @@ pub(crate) struct Reach {
     /// The longest range of its hydrophone, active sonar (as heard: a ping betrays the
     /// pinger farther than it reaches), radar and radar warning receiver (m).
     sets: f64,
+    /// An enemy unit: its eyes have no horizon (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+    ai: bool,
 }
 
 /// The ranges of a unit's sensors from the data (m; 0 where it has none): for the
@@ -171,6 +173,7 @@ impl Reach {
                 .max(escort_radar)
                 .max(aircraft_radar)
                 .max(receiver),
+            ai: !info.player,
         }
     }
 
@@ -180,7 +183,8 @@ impl Reach {
     }
 
     /// The farthest this observer could see target `t` now (m; 0 for a target that shows
-    /// nothing): the visual pass's bound for the pair (its eye's band and the horizon).
+    /// nothing): the visual pass's bound for the pair (its eye's band, and the horizon for
+    /// the player's watch).
     pub(crate) fn visual_to(&self, state: &SimState, look: &ReachLook, t: UnitId) -> f64 {
         if self.eye.is_none() {
             return 0.0;
@@ -200,6 +204,7 @@ impl Reach {
             flare: state
                 .asw
                 .illumination(state.bodies[ti].position, state.tick),
+            flash: state.sensors.gun_flash(t, state.tick),
             visibility: None,
             moonlit: look.moonlit,
         };
@@ -222,7 +227,11 @@ impl Reach {
         if self.lookouts.is_nan() || self.lookouts <= 0.0 {
             return 0.0;
         }
-        let b = self.cap.min(horizon(eye.root, top_root));
+        let b = if self.ai {
+            self.cap
+        } else {
+            self.cap.min(horizon(eye.root, top_root))
+        };
         b * (1.0 + CULL_MARGIN) + CULL_MARGIN
     }
 }

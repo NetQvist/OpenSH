@@ -189,8 +189,9 @@ fn stress_convoy_keeps_formation_through_a_turn() {
 
 #[test]
 #[ignore = "slow: an hour in a gale"]
-fn stress_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
+fn stress_convoy_keeps_station_in_a_gale_under_gwx_wind_cut() {
     let mut c = convoy(2, 2, 2, 9.0, 19_410_601, 8);
+    c.state.tuning.wind_cuts_orders = true;
     c.state.sea = opensh_sim::sea::Sea::new(
         opensh_ocean::SeaState::wind(17.0, opensh_sim::sea::wind_direction(0.0)),
         8,
@@ -208,19 +209,18 @@ fn stress_convoy_keeps_station_at_its_slowest_ship_in_a_gale() {
             }
         }
     });
-    let slowest = merchants
+    let cut = merchants
         .iter()
-        .map(|&m| c.state.physics.storm_cap(m).expect("limited in a gale") * 11.0 * KNOT)
-        .fold(f64::INFINITY, f64::min);
+        .map(|&m| c.state.physics.storm_cap(m).expect("cut in a gale"))
+        .fold(1.0, f64::min);
     let v = c.state.convoy.view(c.id).unwrap();
     eprintln!(
-        "gale: convoy {:.1} kt, slowest merchant's limit {:.1} kt, worst station error {worst:.0} m",
+        "gale: convoy {:.1} kt, the wind's cut {cut:.2}, worst station error {worst:.0} m",
         v.speed / KNOT,
-        slowest / KNOT
     );
     assert!(
-        v.speed <= slowest - 0.9 * KNOT,
-        "the convoy runs below its slowest ship"
+        v.speed <= 9.0 * KNOT * cut + 1e-6,
+        "the convoy's speed of advance is cut as its ships' orders"
     );
     assert_eq!(v.on_station.0, 4, "no stragglers");
     assert!(worst < 600.0, "worst station error {worst:.0} m");

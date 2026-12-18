@@ -47,12 +47,22 @@ fn every_mission_changes_at_seasonal_intervals() {
     assert!(r.changes() && r.drift == Drift::Mission);
     assert!(!WeatherRules::default().changes());
     assert!(WeatherRules::patrol().changes());
-    // About four days in mid-winter, about nine hours in mid-summer, never under five.
-    assert!((interval_hours(Some(1)) - 96.0).abs() < 1e-9);
-    assert!((interval_hours(Some(7)) - 9.0).abs() < 1e-9);
-    assert!((1..=12).all(|m| interval_hours(Some(m)) >= MIN_INTERVAL_H));
-    assert!(interval_hours(Some(1)) > interval_hours(Some(4)));
-    assert!(interval_hours(Some(4)) > interval_hours(Some(7)));
+    // 96 h on 1 January, about 48 h in early April and October, 9 h in midsummer
+    // (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+    let north = Some(50.0);
+    assert_eq!(interval_hours(season_day(1, 1, 0.0), north), 96.0);
+    assert_eq!(interval_hours(season_day(4, 1, 0.0), north), 48.0);
+    assert!((47.0..=49.0).contains(&interval_hours(season_day(10, 1, 0.0), north)));
+    assert_eq!(interval_hours(season_day(6, 20, 0.0), north), 9.0);
+    assert_eq!(interval_hours(season_day(7, 2, 0.0), north), 9.0);
+    // Mirrored in the south; 9 h all year on the equator; half way between at 10°.
+    assert_eq!(interval_hours(season_day(7, 1, 0.0), Some(-40.0)), 96.0);
+    assert_eq!(interval_hours(season_day(1, 1, 0.0), Some(-40.0)), 9.0);
+    assert_eq!(interval_hours(season_day(1, 1, 0.0), Some(0.0)), 9.0);
+    assert_eq!(interval_hours(season_day(1, 1, 0.0), Some(10.0)), 48.0);
+    for m in 1..=12 {
+        assert!(interval_hours(season_day(m, 15, 0.0), north) >= 9.0);
+    }
 }
 
 #[test]
@@ -70,20 +80,23 @@ fn conditions_move_at_bounded_rates() {
         assert!((c.precip_intensity - before.precip_intensity).abs() <= PRECIP_RATE * dt + 1e-12);
         let dln = (c.fog_visibility_m.ln() - before.fog_visibility_m.ln()).abs();
         assert!(dln <= FOG_RATE * dt + 1e-9);
-        // The sea lags the wind and never overshoots it.
         assert!(c.sea_wind_speed <= c.wind_speed + 1e-9);
     }
-    // Ten hours on: everything but the sea has arrived; the sea close behind.
     assert_eq!(c.wind_speed, 15.0);
     assert_eq!(c.cloud_cover, storm.cloud_cover);
     assert!((c.fog_visibility_m - visibility::fog_level_visibility(3)).abs() < 1e-6);
-    assert!(c.sea_wind_speed > 12.0 && c.sea_wind_speed < 15.0, "{c:?}");
-    // The wind arrives within minutes (13 m/s in 260 s), the sea hours later.
+    // The wind follows at 1 m/s a second (0 to 15 in about 15 s), the sea within minutes
+    // (5.1 (A)).
     let mut c = calm;
-    c.advance(&storm, 300.0);
+    for _ in 0..13 {
+        c.advance(&storm, 1.0);
+    }
     assert_eq!(c.wind_speed, 15.0);
-    assert!(c.sea_wind_speed < 3.0);
-    // Headings turn the short way round.
+    for _ in 0..300 {
+        c.advance(&storm, 1.0);
+    }
+    assert!(c.sea_wind_speed > 14.0, "{}", c.sea_wind_speed);
+    // Headings turn the short way round, a degree a second.
     let mut c = Conditions::settled(&Levels {
         wind_heading_deg: 350.0,
         ..levels(0, 0, 0, 5.0)
@@ -92,7 +105,7 @@ fn conditions_move_at_bounded_rates() {
         wind_heading_deg: 10.0,
         ..levels(0, 0, 0, 5.0)
     });
-    c.advance(&target, 10.0);
+    c.advance(&target, 6.0);
     assert!(
         (c.wind_heading_deg - 356.0).abs() < 1e-9,
         "{}",
@@ -101,38 +114,60 @@ fn conditions_move_at_bounded_rates() {
 }
 
 #[test]
-fn changes_are_large_and_the_fog_follows_the_sky() {
-    let (mut winds, mut clouds, mut heads) = (Vec::new(), [false; 3], Vec::new());
-    for n in 1..400 {
+fn changes_walk_and_rain_needs_overcast() {
+    let rule = WeatherRule::default();
+    let mut from = levels(0, 1, 0, 8.0);
+    let mut walk = Walk::default();
+    let (mut winds, mut steps, mut heads) = (Vec::new(), Vec::new(), Vec::new());
+    for n in 1..2000 {
         let r = |salt: u64| roll(3, n, salt);
-        let l = change::free_step(WIND_FLOOR, &r);
-        assert!((WIND_FLOOR..=MAX_WIND).contains(&l.wind_speed));
-        clouds[l.clouds as usize] = true;
-        winds.push(l.wind_speed);
-        heads.push(l.wind_heading_deg as i64 / 30);
-        // Fog by the sky: rain 3, overcast 1-3, otherwise 0-1.
+        let (l, w) = change::walk_step(&from, walk, &rule, WIND_FLOOR, Tick(n), &r);
+        assert!((WIND_FLOOR..=MAX_WIND).contains(&l.wind_speed), "{l:?}");
+        // Rain only under overcast; the weather level by the sky (5.2).
         match (l.precip, l.clouds) {
-            (p, _) if p > 0 => assert_eq!(l.fog, 3),
-            (_, 2) => assert!((1..=3).contains(&l.fog)),
-            _ => assert!((0..=1).contains(&l.fog)),
+            (p, c) if p > 0 => assert!(c == 2 && l.fog == 3, "{l:?}"),
+            (_, 2) => assert!((1..=2).contains(&l.fog), "{l:?}"),
+            _ => assert!((0..=1).contains(&l.fog), "{l:?}"),
         }
-        assert!(l.precip <= l.clouds);
+        // Never three rises in a row.
+        assert!(w.rises <= RISES_IN_A_ROW, "{w:?}");
+        winds.push(l.wind_speed);
+        steps.push((l.clouds - from.clouds).abs());
+        heads.push(change::signed_angle(
+            from.wind_heading_deg,
+            l.wind_heading_deg,
+        ));
+        (from, walk) = (l, w);
     }
-    assert!(clouds.iter().all(|&c| c));
-    assert!(winds.iter().any(|&w| w < 2.0) && winds.iter().any(|&w| w > 13.0));
+    assert!(winds.iter().any(|&w| w < 2.0) && winds.iter().any(|&w| w >= MAX_WIND));
+    // The cloud level often stays, often moves.
+    let stays = steps.iter().filter(|&&s| s == 0).count() as f64 / steps.len() as f64;
+    assert!((0.25..0.7).contains(&stays), "{stays}");
+    assert!(heads.iter().all(|h| h.abs() <= HEADING_WALK + 1e-9));
+    // The level steps: none a quarter of the time, else -3..3 alike.
+    let counts = (0..10_000).fold([0u32; 7], |mut c, k| {
+        c[(change::level_step(k as f64 / 10_000.0) + 3) as usize] += 1;
+        c
+    });
+    let near = |n: u32, want: i64| (i64::from(n) - want).abs() <= 1;
+    assert!(near(counts[3], 2500), "{counts:?}");
     assert!(
-        heads
+        counts
             .iter()
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
-            >= 10
+            .enumerate()
+            .all(|(i, &n)| i == 3 || near(n, 1250)),
+        "{counts:?}"
     );
-    // The far north's floor.
-    let r = |salt: u64| roll(9, 1, salt);
-    let floor = wind_floor(Some(visibility::ARCTIC_SEA_TYPE), 7.5);
-    assert_eq!(floor, 7.5);
-    assert!(change::free_step(floor, &r).wind_speed >= 7.5);
-    assert_eq!(wind_floor(Some(0), 7.5), WIND_FLOOR);
+    // The floor: far north 7.5 (OAE 5), GWX 3 everywhere.
+    assert_eq!(wind_floor(Some(65.0), None, 7.5, None), 7.5);
+    assert_eq!(wind_floor(Some(-61.0), None, 5.0, None), 5.0);
+    assert_eq!(wind_floor(Some(50.0), None, 7.5, None), WIND_FLOOR);
+    assert_eq!(wind_floor(Some(70.0), None, 7.5, Some(3.0)), 3.0);
+    assert_eq!(wind_floor(Some(10.0), None, 7.5, Some(3.0)), 3.0);
+    assert_eq!(
+        wind_floor(None, Some(visibility::ARCTIC_SEA_TYPE), 7.5, None),
+        7.5
+    );
 }
 
 #[test]
@@ -162,66 +197,89 @@ fn fixed_weather_never_changes_nor_overrides() {
 }
 
 #[test]
-fn the_sea_follows_the_wind_in_whole_steps() {
+fn the_sea_follows_the_wind_within_minutes() {
     let mut w = DynamicWeather::new(levels(0, 0, 0, 3.0), WeatherRules::default());
     w.force(Tick(0), levels(0, 2, 1, 14.0));
     let mut s = state(5, w);
-    let mut last = s.sea.sea_state().unwrap().wind.speed;
-    let mut rebuilds = 0;
     let mut events_seen = 0;
-    run(&mut s, 12.0, 10, |s, events| {
+    let mut grown = None;
+    run(&mut s, 0.5, 10, |s, events| {
         events_seen += events.len();
         let now = s.sea.sea_state().unwrap().wind.speed;
-        assert!(now >= last - 1e-12, "the sea only grows here");
-        let step = now - last;
-        assert!(
-            step == 0.0 || (step - SEA_STEP).abs() < 1e-9,
-            "{last} -> {now}"
-        );
-        if now != last {
-            rebuilds += 1;
-        }
-        last = now;
         let c = s.weather.as_ref().unwrap().conditions();
         assert!(c.sea_wind_speed <= c.wind_speed + 1e-9);
+        if grown.is_none() && now > 13.0 {
+            grown = Some(s.tick.seconds());
+        }
     });
-    assert!(last > 12.0 && last < 14.0, "{last}");
-    assert!(rebuilds >= 30, "{rebuilds}");
+    let grown = grown.expect("the sea grew");
+    assert!(grown < 600.0, "{grown}");
     assert_eq!(events_seen, 1, "one worse-weather report");
     // The sensors' visibility follows: rain and spray now.
     assert!(s.sensors.environment.visibility < 13_000.0);
 }
 
 #[test]
-fn the_packs_cut_fog_and_storms_short() {
-    let limit = BadWeatherLimit {
-        fog_intervals: 1,
-        storm_intervals: 3,
+fn the_packs_change_on_their_own_rules() {
+    // OAE: every 19 hours in mid-winter as in summer, the first change within the first
+    // interval.
+    let oae = WeatherRule {
+        fixed_interval_h: Some(18.0),
+        random_first: true,
+        past_max: WindPastMax::Redraw,
+        storm_end: true,
+        least_wind: None,
     };
-    for seed in 0..12 {
-        let w = DynamicWeather::new(levels(1, 1, 0, 13.0), WeatherRules::patrol())
-            .with_region(Some(150), Some(1));
-        let mut s = state_no_sea(seed, w);
-        s.tuning.bad_weather = Some(limit);
-        let (mut fog, mut storm, mut changes) = (1u32, 1u32, 0u64);
-        let mut first = None;
-        run(&mut s, 24.0 * 60.0, 600, |s, _| {
-            let w = s.weather.as_ref().unwrap();
-            first = first.or(w.next_change());
-            if w.changes() == changes {
-                return;
-            }
-            changes = w.changes();
-            let l = w.levels();
-            fog = if l.fog > 0 { fog + 1 } else { 0 };
-            storm = if is_storm(l) { storm + 1 } else { 0 };
-            assert!(fog <= limit.fog_intervals, "seed {seed}: fog {fog}");
-            assert!(storm <= limit.storm_intervals, "seed {seed}: storm {storm}");
-            assert!((0.0..=MAX_WIND).contains(&l.wind_speed));
-        });
-        // The timer starts within the first interval.
-        assert!(first.unwrap().seconds() <= interval_hours(Some(1)) * 3600.0);
+    let w = DynamicWeather::new(levels(0, 1, 0, 8.0), WeatherRules::patrol())
+        .with_region(Some(0), Some(1));
+    let mut s = state_no_sea(4, w);
+    s.tuning.weather = oae;
+    let mut changes = Vec::new();
+    run(&mut s, 24.0 * 20.0, 600, |s, _| {
+        let w = s.weather.as_ref().unwrap();
+        if w.changes() as usize != changes.len() {
+            changes.push(s.tick.seconds() / 3600.0);
+        }
+    });
+    assert!(changes[0] <= 19.0 + 1e-9, "{changes:?}");
+    for d in changes.windows(2) {
+        assert!((d[1] - d[0] - 19.0).abs() < 0.2, "{changes:?}");
     }
+    // GWX: no wind under 3 m/s, whatever the walk.
+    let gwx = WeatherRule {
+        random_first: true,
+        past_max: WindPastMax::Fold,
+        least_wind: Some(3.0),
+        ..WeatherRule::default()
+    };
+    let mut from = levels(0, 2, 1, 14.0);
+    let mut walk = Walk {
+        storm_start: Some(Tick(0)),
+        ..Walk::default()
+    };
+    let mut folded = 0;
+    for n in 1..3000 {
+        let r = |salt: u64| roll(8, n, salt);
+        let now = Tick(n * 3600 * u64::from(TICKS_PER_SECOND));
+        let (l, w) = change::walk_step(&from, walk, &gwx, 3.0, now, &r);
+        assert!(l.wind_speed >= 3.0 && l.wind_speed <= MAX_WIND, "{l:?}");
+        folded += u32::from(w.folds > walk.folds);
+        assert!(w.folds <= STORM_FOLDS);
+        (from, walk) = (l, w);
+    }
+    assert!(folded > 0);
+    // OAE's storm end: the second change at the rain level starts calm and clear.
+    let mut walk = Walk::default();
+    let storm = levels(3, 2, 2, 15.0);
+    let r = |salt: u64| roll(1, 1, salt);
+    let (_, w) = change::walk_step(&storm, walk, &oae, WIND_FLOOR, Tick(0), &r);
+    assert_eq!(w.rain_changes, 1);
+    walk = w;
+    let (l, w) = change::walk_step(&storm, walk, &oae, WIND_FLOOR, Tick(0), &r);
+    assert_eq!(w.rain_changes, 2);
+    // From a clear sky the clouds step at most three levels, so rain may not come back
+    // until overcast again; the walk starts from 0..3 m/s.
+    assert!(l.wind_speed <= STORM_END_WIND + WIND_WALK + OVERCAST_WIND + 1e-9);
 }
 
 #[test]
@@ -242,11 +300,11 @@ fn patrols_wander_and_are_deterministic() {
     let a = history(9);
     assert_eq!(a, history(9));
     assert_ne!(a, history(10));
-    // A year of December weather: an interval of about 3.5 days.
-    assert!((80..=130).contains(&a.len()), "{}", a.len());
+    // A year of December weather (no sky clock: the region's month): an interval of 87 h.
+    assert!((90..=110).contains(&a.len()), "{}", a.len());
     let mean = a.iter().map(|l| l.wind_speed).sum::<f64>() / a.len() as f64;
-    // Winds drawn over the whole range.
-    assert!((5.5..9.5).contains(&mean), "{mean}");
+    // Winds walked over the whole range.
+    assert!((4.0..12.0).contains(&mean), "{mean}");
     let headings: std::collections::BTreeSet<i64> =
         a.iter().map(|l| l.wind_heading_deg as i64).collect();
     assert!(headings.len() > 20);

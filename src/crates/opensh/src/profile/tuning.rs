@@ -301,10 +301,13 @@ fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&P
     }
 }
 
-/// The patch settings file's snorkel, diesel and bad-weather limits.
+/// The patch settings file's snorkel and diesel limits. Its `Val22` / `Val23` (fog and
+/// storm intervals) are read but not used: no rule of the original reads them
+/// (twoteam/behaviour_spec_two_team.md 5.1 (A?)); the packs' weather rules are the
+/// profile's `[WEATHER]` ([`load_random_options`]).
 fn tuning_patch_limits(t: &mut Tuning, patch: Option<&PatchSettings>) {
-    // Snorkel wind limits, diesel overload and bad-weather lengths: the packs' patch settings file
-    // (data) only; stock has none of them.
+    // Snorkel wind limits and diesel overload: the packs' patch settings file (data) only;
+    // stock has none of them.
     if let Some(h) = patch {
         if let (Some(slow), Some(max)) = (h.snorkel_slow_wind, h.snorkel_max_wind) {
             log_value("SnorkelSlowWind", &from_patch(slow));
@@ -318,14 +321,6 @@ fn tuning_patch_limits(t: &mut Tuning, patch: Option<&PatchSettings>) {
                 factor: d.factors,
                 exponent: d.exponents,
                 floor: d.threshold,
-            });
-        }
-        if let (Some(fog), Some(storm)) = (h.max_fog_intervals, h.max_storm_intervals) {
-            log_value("MaxFogIntervals", &from_patch(fog));
-            log_value("MaxStormIntervals", &from_patch(storm));
-            t.bad_weather = Some(BadWeatherLimit {
-                fog_intervals: fog.max(0.0).round() as u32,
-                storm_intervals: storm.max(0.0).round() as u32,
             });
         }
     }
@@ -456,9 +451,53 @@ pub(super) fn load_combat_rules(
     }
 }
 
+/// The packs' weather rules (`opensh_sim::tuning::WeatherRule`) and GWX's wind cut of
+/// computer-controlled ships' orders (`Tuning::wind_cuts_orders`): fixed in their patches
+/// with no data key, so the profile's `[WEATHER]` keys; absent keys keep stock's.
+fn load_weather_rule(t: &mut Tuning, settings: &ProfileSettings) {
+    use opensh_sim::tuning::WindPastMax;
+    let w = &mut t.weather;
+    if let Some(r) = settings
+        .get_f64("WEATHER", "FixedIntervalHours")
+        .filter(|r| r.value > 0.0)
+    {
+        log_value("FixedIntervalHours", &r);
+        w.fixed_interval_h = Some(r.value);
+    }
+    if let Some(r) = settings.get_bool("WEATHER", "RandomFirstChange") {
+        log_value("RandomFirstChange", &r);
+        w.random_first = r.value;
+    }
+    if let Some(r) = settings.get("WEATHER", "WindPastMax") {
+        log_value("WindPastMax", &r);
+        w.past_max = match r.value.trim().to_ascii_lowercase().as_str() {
+            "redraw" => WindPastMax::Redraw,
+            "fold" => WindPastMax::Fold,
+            _ => WindPastMax::Clamp,
+        };
+    }
+    if let Some(r) = settings.get_bool("WEATHER", "StormEnd") {
+        log_value("StormEnd", &r);
+        w.storm_end = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("WEATHER", "LeastWind")
+        .filter(|r| r.value >= 0.0)
+    {
+        log_value("LeastWind", &r);
+        w.least_wind = Some(r.value.min(opensh_sim::weather::MAX_WIND));
+    }
+    if let Some(r) = settings.get_bool("WEATHER", "WindCutsOrders") {
+        log_value("WindCutsOrders", &r);
+        t.wind_cuts_orders = r.value;
+    }
+}
+
 /// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
-/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the wind floor in far northern
-/// waters (`[WEATHER] PolarWindFloor`, twoteam/behaviour_spec_two_team.md 5.1 (A)), the enemy's
+/// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the weather's
+/// rules (`[WEATHER] PolarWindFloor`, `FixedIntervalHours`, `RandomFirstChange`,
+/// `WindPastMax`, `StormEnd`, `LeastWind`: the packs' patch, twoteam/behaviour_spec_two_team.md
+/// 5.1 (A)), the enemy's
 /// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
 /// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.
 pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
@@ -470,6 +509,7 @@ pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
         log_value("PolarWindFloor", &r);
         t.polar_wind_floor = r.value.clamp(0.0, opensh_sim::weather::MAX_WIND);
     }
+    load_weather_rule(t, settings);
     if let Some(r) = settings.get_f64("SENSORS", "RandomSonar") {
         log_value("RandomSonar", &r);
         t.sensor_factors.random_sonar = r.value.clamp(0.0, 0.9);

@@ -37,7 +37,7 @@ use opensh_core::angle::wrap_pi;
 
 pub use solve::{Launch, Solution, Track};
 
-/// Deepest depth dial value in metres (manual: dial 0–25 m; the torpedo runs at 3 m or
+/// Deepest depth dial value in metres (manual: dial 0–25 m; the torpedo runs at 1 m or
 /// deeper, `weapons::MIN_RUNNING_DEPTH`).
 pub const MAX_DEPTH: f64 = weapons::MAX_RUNNING_DEPTH;
 /// Fallback depth setting in metres for a boat without torpedo classes (a set whose

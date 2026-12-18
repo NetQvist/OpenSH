@@ -21,7 +21,7 @@ use opensh_sim::sensors::factors::{
 };
 use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{
-    BadWeatherLimit, DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
+    DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
 };
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};

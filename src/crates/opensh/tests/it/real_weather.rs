@@ -1,8 +1,8 @@
 //! Dynamic weather on the real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
-//! `OPENSH_DATA_GWX` set together): a campaign patrol's weather changes at the seasonal
-//! intervals and stays within the data's limits (wind at most
-//! 15 m/s, the packs' fog and storm lengths from the patch settings file). Run with
-//! `python tools/test.py area weather -p opensh`.
+//! `OPENSH_DATA_GWX` set together): a campaign patrol's weather changes at the set's
+//! intervals (stock and GWX seasonal, OAE every 19 h) and keeps the set's rules (wind at
+//! most 15 m/s, GWX never under 3 m/s; twoteam/behaviour_spec_two_team.md 5.1 (A)). Run
+//! with `python tools/test.py area weather -p opensh`.
 
 use opensh::campaign::{PatrolStart, patrol_scenario};
 use opensh::profile::{CompressionLimits, load_tuning};
@@ -22,61 +22,59 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         let start = PatrolStart::parse("1942-12-01T12:00", "57N,25W", "SSTypeVIIC", 20.0).unwrap();
         let (scenario, _) = patrol_scenario(vfs, &start, 7, Default::default()).unwrap();
         let w = scenario.state.weather.expect("a patrol has weather");
-        // Changing freely at the seasonal intervals (about three days in December).
+        // Changing freely at the set's intervals (stock and GWX: 87 h in mid-December
+        // without the sky clock; OAE every 19 h).
         assert_eq!(w.rules().drift, Drift::Patrol, "{set}");
-        let limit = tuning.bad_weather;
+        let rule = tuning.weather;
         let mut s = SimState::new(7);
         s.set_tuning(tuning);
         s.set_weather(Some(w.with_region(Some(0), Some(12))));
         let step = 60 * 20;
         let end = 30 * 24 * 3600 * 20;
         let mut events = Vec::new();
-        let (mut changes, mut fog_run, mut storm_run) = (0u64, 0u32, 0u32);
-        let (mut longest_fog, mut longest_storm, mut storms, mut fogs) = (0, 0, 0, 0);
+        let mut changes = 0u64;
+        let (mut storms, mut fogs) = (0, 0);
         // The sea from the first update on: OAE draws the patrol's random start weather
         // there (`weather::start`), which the sea takes at once.
         weather::update(&mut s, &mut events);
-        let mut sea = s.sea.sea_state().unwrap().wind.speed;
         let mut reports = 0;
         while s.tick.0 < end {
             weather::update(&mut s, &mut events);
             let w = s.weather.as_ref().unwrap();
             let now = s.sea.sea_state().unwrap().wind.speed;
-            // The built sea moves in whole steps (`weather::update`).
-            let moved = (now - sea).abs();
+            // The built sea keeps within a step of the sea's wind, which follows the wind
+            // within minutes (`weather::update`; a minute's step may take several at once).
+            let follows = w.conditions().sea_wind_speed;
             assert!(
-                moved < 1e-9 || (moved - SEA_STEP).abs() < 1e-9,
-                "{set}: sea {sea} -> {now} at tick {}",
+                (now - follows).abs() < SEA_STEP + 1e-9,
+                "{set}: sea {now} against {follows} at tick {}",
                 s.tick.0
             );
-            sea = now;
             if w.changes() != changes {
                 changes = w.changes();
                 let l = w.levels();
                 assert!((0.0..=MAX_WIND).contains(&l.wind_speed), "{set}: {l:?}");
-                fog_run = if l.fog > 0 { fog_run + 1 } else { 0 };
-                storm_run = if is_storm(l) { storm_run + 1 } else { 0 };
+                if let Some(least) = rule.least_wind {
+                    assert!(l.wind_speed >= least - 1e-9, "{set}: {l:?}");
+                }
+                // Rain only under overcast.
+                assert!(!is_storm(l) || l.clouds == 2, "{set}: {l:?}");
                 fogs += u32::from(l.fog > 0);
                 storms += u32::from(is_storm(l));
-                longest_fog = longest_fog.max(fog_run);
-                longest_storm = longest_storm.max(storm_run);
-                if let Some(limit) = limit {
-                    assert!(fog_run <= limit.fog_intervals, "{set}: fog {fog_run}");
-                    assert!(
-                        storm_run <= limit.storm_intervals,
-                        "{set}: storm {storm_run}"
-                    );
-                }
             }
             s.tick = Tick(s.tick.0 + step);
         }
         reports += events.len();
         println!(
-            "{set}: {changes} changes, {reports} navigator reports, fog in {fogs} \
-             (longest {longest_fog}), storm in {storms} (longest {longest_storm}), \
-             limits {limit:?}"
+            "{set}: {changes} changes, {reports} navigator reports, fog in {fogs}, rain in \
+             {storms}, rule {rule:?}"
         );
-        assert!((6..=12).contains(&changes), "{set}: {changes}");
+        let expected = if rule.fixed_interval_h.is_some() {
+            35..=39
+        } else {
+            7..=10
+        };
+        assert!(expected.contains(&changes), "{set}: {changes}");
         let _ = (storms, reports);
         (set, changes)
     });

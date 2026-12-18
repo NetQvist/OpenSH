@@ -505,6 +505,9 @@ pub enum Report {
     /// "Not enough crew in %s compartment, sir!" (716) for the diesel or electric room: the
     /// message log only, no speaker and no voice line.
     CrewShort(Compartment),
+    /// The breathing air is spent and the crew lost (1950): the message log only, no speaker
+    /// (twoteam/crew_spec_two_team.md 7.8 (A)).
+    AirSpent,
     /// The minutes to wait before a dive (strings 4823, with the alarm 4822; the packs): a
     /// dive refused while torpedoes come in from the deck containers.
     DiveWait {

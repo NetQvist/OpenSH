@@ -162,25 +162,6 @@ pub const PUMP_RATE: f64 = 0.025;
 /// OpenSH's size rule gives it about 1000 hit points, so 4. A boat whose data is loaded
 /// gets `Hit_Points` × 4 ([`DamageState::set_hull_armour`]; OAE and GWX VIIC 500 → 2000).
 pub const HULL_POINT_HIT_POINTS: f64 = 4.0;
-/// Where a depth charge's damage on a boat ends, as a share of the way from its
-/// full-effect radius (`MinRadius`) to its outer radius (`MaxRadius`): the effect falls
-/// linearly from the one to the hull-damage edge `MinRadius + share × (MaxRadius −
-/// MinRadius)`. Fitted to the observer, 2026-12-12, on the stock charge (4.5 m and 40 m): at
-/// about 8–10 m it barely gets through the plating (two at 8 m leave the boat alive, three
-/// finish it), beyond about 11 m nothing (a dozen at 20 m leave it untouched); the same at
-/// any depth. This gives 11.0 m on stock; the packs follow from their own radii (OAE
-/// `MinRadius` 6–8, `MaxRadius` 40–50: 12.2–15.7 m). Past the edge, out to the outer
-/// radius and the charge's `explosion_range`, the blast only jolts the boat
-/// (`asw::Detonation`).
-pub const DC_DAMAGE_EDGE: f64 = 0.183;
-
-/// Distance (m) beyond which a depth charge with the record `damage` no longer damages a
-/// boat's hull ([`DC_DAMAGE_EDGE`]).
-pub fn dc_damage_edge(damage: &crate::guns::data::AmmoDamage) -> f64 {
-    let r0 = damage.min_radius.max(0.0);
-    r0 + DC_DAMAGE_EDGE * (damage.max_radius - r0).max(0.0)
-}
-
 /// Hull damage (hit points) a depth charge (or mine) of `effect` (rolled within the record's
 /// `MinEF`..`MaxEF`) with the record `damage` does to a boat `distance` m from its hull:
 /// `effect` × [`HULL_POINT_HIT_POINTS`] × the blast fall-off [`hull_blast_fall`]
@@ -236,21 +217,6 @@ pub fn hull_bar(level: f64, piercing: f64, rule: &equipment::Penetration, u: f64
     (level - piercing.max(0.0) * spread) * rule.factor
 }
 
-/// Share of a depth charge's (or mine's) effect at `distance` m: 1 within `MinRadius`,
-/// falling linearly to nothing at [`dc_damage_edge`] (the same taper for the hull and each
-/// compartment).
-pub fn depth_charge_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) -> f64 {
-    let r0 = damage.min_radius.max(0.0);
-    let edge = dc_damage_edge(damage);
-    if distance <= r0 {
-        1.0
-    } else if edge > r0 {
-        ((edge - distance) / (edge - r0)).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
 /// Charge (damage-model units) a mine's blast of `effect` does to a ship `distance` m from
 /// its hull: the effect on the torpedo scale ([`EffectScale::charge`], as
 /// shells) with the explosion falloff, nothing beyond `range` (the
@@ -267,20 +233,39 @@ pub fn ship_depth_charge_effect(
 
 /// Charge (damage-model units) a depth charge of `effect` with the record `damage` does to
 /// a ship `distance` m from her hull: the effect on the torpedo scale (as
-/// [`ship_depth_charge_effect`]) × the record's taper [`depth_charge_fall`], the same law
-/// as on a boat (full within `MinRadius`, nothing past [`dc_damage_edge`]: 11.0 m on the
-/// stock charge). *Our reading*: the record is the charge's only damage data and names no
-/// kind of hull. The torpedo falloff out to `explosion_range` it replaced reached 40 m
-/// (a stock charge 12 m off did about 80 % of a corvette's hit points), so an escort
-/// running over her own shallow pattern broke herself; under the record she clears it at
-/// attack speed, as escorts do in the original.
+/// [`ship_depth_charge_effect`]) × the blast fall-off [`hull_blast_fall`], the same share as
+/// any hull's (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "Depth charges on ships":
+/// no lesser share, no exception for the ship that dropped it). The hull's armour bar is met
+/// by the caller ([`ship_charge_clears`]).
 pub fn ship_depth_charge_damage(
     scale: &EffectScale,
     effect: f64,
     damage: &crate::guns::data::AmmoDamage,
     distance: f64,
 ) -> f64 {
-    scale.charge(effect.max(0.0)) * depth_charge_fall(damage, distance)
+    scale.charge(effect.max(0.0)) * hull_blast_fall(damage, distance)
+}
+
+/// Whether a depth charge's blow `effect` × the fall-off at `distance` m clears a ship's hull
+/// armour bar (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7): (her hull's `ArmorLevel`
+/// − the charge's `AP` × the drawn factor, `u`) × `Armor Level Factor` ([`hull_bar`]); a
+/// blow below it does nothing to her hull. `armour` is the row's level × factor (0: no
+/// armour data, every blow lands). Stock: a charge 16 m under an `ArmorLevel` 15 hull
+/// (bar 60) does 44–59, nothing.
+pub fn ship_charge_clears(
+    armour: f64,
+    rule: &equipment::Penetration,
+    effect: f64,
+    damage: &crate::guns::data::AmmoDamage,
+    distance: f64,
+    u: f64,
+) -> bool {
+    if armour <= 0.0 {
+        return true;
+    }
+    let level = armour / rule.factor.max(1e-9);
+    effect.max(0.0) * hull_blast_fall(damage, distance)
+        >= hull_bar(level, damage.penetration, rule, u)
 }
 
 /// Depth (m) the effective crush depth never falls below: it is this plus the rest of the
@@ -296,9 +281,5 @@ pub const CRUSH_START: f64 = 0.7;
 /// share of the hull's hit points a second: the stock VIIC's `CrashSpeed` 2 over her hull
 /// object's 250 `Hit_Points` (*data*, standing in).
 pub const CRUSH_SPEED_SHARE: f64 = 0.008;
-/// The hull loses this share of `CrashSpeed` (twoteam/diving_spec_two_team.md 8.3 (A?):
-/// both observations, 3½–4 min at 300 m and about 2 min at 350 m for a stock VIIC, fit the
-/// rule with the loss at about 0.27 of `CrashSpeed`; no source for the factor was found).
-pub const CRUSH_LOSS_SHARE: f64 = 0.27;
 /// Interval of the crush-depth warning event (s).
 pub(super) const CRUSH_WARNING_INTERVAL: f64 = 10.0;

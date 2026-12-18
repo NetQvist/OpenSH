@@ -1,7 +1,8 @@
 //! The breathing-air model of each data set on the real data (`opensh::profile::air_model`,
-//! ADR 0019; `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Supplies"): stock's CO2
-//! build-up, the OAE and GWX oxygen timelines (renewable air to 17 %, then the bottles) for
-//! the data's Type VIIC with its roster crew. `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
+//! ADR 0019; `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Breathing air"):
+//! stock's fixed 36 hours for the Type VII, the OAE and GWX oxygen timelines (renewable air
+//! to 17 %, then the bottles, by the men aboard over the type's reference crew) for the
+//! data's Type VIIC with its roster crew (twoteam/crew_spec_two_team.md 7.7 (A)). `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots against `src/`). Run with
 //! `cargo test -p opensh --release --test real_supplies -- --ignored --nocapture`.
 
@@ -13,7 +14,7 @@ use opensh::profile::{CompressionLimits, load_tuning};
 use opensh_app::profile::{self, ProfileId, ProfileSettings};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::supplies::atmosphere::{
-    O2_BOTTLED, O2_NORMAL, OXYGEN_BOTTLED_HOURS, OXYGEN_RENEWABLE_HOURS, REF_CREW, STOCK_CO2_HOURS,
+    O2_BOTTLED, O2_NORMAL, PACK_BOTTLED_HOURS, PACK_REFERENCE_CREW, PACK_RENEWABLE_HOURS,
 };
 use opensh_sim::supplies::{AirModel, Atmosphere};
 use opensh_sim::{
@@ -35,6 +36,9 @@ fn run(s: &mut SimState, orders: &[Order], seconds: f64) {
     }
 }
 
+/// The Type VII's row in the per-type tables.
+const VII: usize = 1;
+
 /// The data set's VIIC with its crew at 50 m keel, stopped, with the set's tuning; the air
 /// after an hour from `start`, and the men aboard.
 fn hour_dived(vfs: &Vfs, model: AirModel, start: Atmosphere) -> (Atmosphere, f64) {
@@ -54,7 +58,7 @@ fn hour_dived(vfs: &Vfs, model: AirModel, start: Atmosphere) -> (Atmosphere, f64
         },
     );
     opensh_sim::crew::load_player_crew(vfs, &mut s, 0).expect("crew");
-    let men = s.crew.get(id).map_or(REF_CREW, |c| {
+    let men = s.crew.get(id).map_or(PACK_REFERENCE_CREW[VII], |c| {
         c.members
             .iter()
             .filter(|m| m.alive() && m.compartment.is_some())
@@ -84,15 +88,14 @@ fn check(var: &str, expected: ProfileId) {
     let limits = CompressionLimits::load(&vfs, &settings);
     let model = load_tuning(&vfs, &settings, &limits).air;
     println!("{var}: {model:?}");
-    // The VIIC's volume is the reference's in all three sets; the rate scales with the crew.
+    // Stock: the type's hours whatever the crew; the packs: by the men aboard.
     let (a, men) = hour_dived(&vfs, model, Atmosphere::default());
-    let crew = men / REF_CREW;
+    let crew = men / PACK_REFERENCE_CREW[VII];
     match (expected, model) {
-        (ProfileId::Stock, AirModel::Co2 { hours }) => {
-            assert_eq!(hours, STOCK_CO2_HOURS);
-            let to_limit = 1.0 / a.co2;
-            println!("{var}: {men} men, CO2 limit after {to_limit:.1} h");
-            let want = STOCK_CO2_HOURS / crew;
+        (ProfileId::Stock, AirModel::Stock) => {
+            let to_limit = 1.0 / a.used;
+            println!("{var}: {men} men, air spent after {to_limit:.1} h");
+            let want = AirModel::stock_hours(VII);
             assert!(
                 (to_limit - want).abs() < 0.01 * want,
                 "{to_limit} vs {want}"
@@ -115,8 +118,8 @@ fn check(var: &str, expected: ProfileId) {
             );
             let bottles = 1.0 / (1.0 - b.bottled);
             println!("{var}: {men} men, 17 % after {to17:.1} h, then bottles {bottles:.1} h");
-            let want17 = OXYGEN_RENEWABLE_HOURS * renewable / crew;
-            let want_bottles = OXYGEN_BOTTLED_HOURS * bottled / crew;
+            let want17 = PACK_RENEWABLE_HOURS[VII] * renewable / crew;
+            let want_bottles = PACK_BOTTLED_HOURS[VII] * bottled / crew;
             assert!((to17 - want17).abs() < 0.01 * want17, "{to17} vs {want17}");
             assert!(
                 (bottles - want_bottles).abs() < 0.01 * want_bottles,
@@ -129,7 +132,7 @@ fn check(var: &str, expected: ProfileId) {
 
 #[test]
 #[ignore = "needs OPENSH_DATA"]
-fn real_supplies_stock_co2() {
+fn real_supplies_stock_air() {
     check("OPENSH_DATA", ProfileId::Stock);
 }
 

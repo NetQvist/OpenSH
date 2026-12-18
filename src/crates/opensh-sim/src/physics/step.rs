@@ -7,24 +7,15 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
     init_row(row, body, &p.telegraph, p.max_speed(), 0.0);
     let handling = Handling::for_ship(p);
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
-    dynamics.astern = handling.machinery.astern_factor();
     dynamics.turn_drag = handling.turn_drag;
-    let ratio = handling.machinery.static_thrust_ratio();
-    if ratio > 1.0 {
-        dynamics.bollard = dynamics.max_speed / ratio;
-    }
     dynamics.max_speed *= hurt.speed_factor * hurt.plant;
-    // The master's heavy-weather limit (`heavy_weather`); the order itself stands.
+    // GWX's wind cut of the order (`heavy_weather`); the order itself stands.
     let held = super::heavy_weather::limit_order(&p.telegraph, p.max_speed(), row);
-    step_engine(
+    step_ship_engine(
         &p.telegraph,
         &dynamics,
-        Plant {
-            machinery: handling.machinery,
-            power_ramp: handling::power_ramp(p),
-            step_share: 1.0,
-        },
         p.max_speed(),
+        p.max_force,
         p.hull.length,
         row,
         body,
@@ -98,6 +89,13 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
             row.helm.ordered_speed = None;
         }
     }
+    // GWX's wind cut of a computer-controlled boat's order (`heavy_weather`; set only for
+    // them); the order stands.
+    if row.telegraph_ordered
+        && let Some(held) = super::heavy_weather::limit_order(&ship.telegraph, max_speed, row)
+    {
+        capped.get_or_insert(held);
+    }
     // A data set's snorkel rule (`Tuning::snorkel_wind`; OAE, twoteam/diving_spec_two_team.md
     // 6.3 (A)): settled on the snorkel's diesels the engine room holds the telegraph to a
     // share of flank, lower in wind, nothing above the second wind; the order stands.
@@ -122,8 +120,6 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     follow_telegraph(
         &ship.telegraph,
         Plant {
-            machinery: Machinery::Submarine,
-            power_ramp: None,
             step_share: model::STEADY_SPEED_SHARE,
         },
         max_speed,
@@ -165,6 +161,7 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
             capacity: hurt.boost.battery,
             cap: model::battery_cap(hurt.battery_health),
             charge_revs: charge_revolutions(p, row, hurt.diesels_whole, cap),
+            revs: motor_revs(p, row, cap),
         },
     );
     // Both screws' push of the step before drives the stern planes' wash (3.1 (A), round 6).
@@ -502,6 +499,22 @@ pub fn snorkel_top_speed(p: &SubmarineParams) -> f64 {
     }
 }
 
+/// The motors' screws' revolution share for the battery's drain (twoteam/
+/// behaviour_spec_two_team.md 1.2 (A)): the revolutions that hold the ordered speed (the
+/// throttle's share of the motors' top speed, astern [`handling::SUBMARINE_ASTERN_SPEED`]
+/// of it) against the submerged hull's law, within the revolutions' cap `cap`, as `surge`
+/// turns them.
+fn motor_revs(p: &SubmarineParams, row: &Row, cap: f64) -> f64 {
+    let t = row.throttle.clamp(-1.0, 1.0);
+    let astern = if t < 0.0 {
+        handling::SUBMARINE_ASTERN_SPEED
+    } else {
+        1.0
+    };
+    let top = p.electric.max_speed;
+    model::motor_revolutions(t.abs() * top * astern, top).min(cap)
+}
+
 /// The charging diesel's revolutions over the motors' rated ones (r of the charge law,
 /// [`model::charge_power`]): the motors' rated revolutions are the diesels' × ∛(P_e/P_d), so
 /// a diesel at full revolutions gives r₀ = ∛(P_d/P_e) (both diesels whole: the declutched
@@ -550,8 +563,8 @@ fn on_diesels_charging(row: &Row, hurt: &Hurt) -> bool {
 }
 
 /// The snorkel: up when ordered, the boat counts as surfaced and her diesels run while
-/// the snorkel head stands above the calm sea, the keel at most
-/// [`vertical::SNORKEL_DEPTH_MARGIN`] below the class's snorkel depth; the waves at the
+/// the snorkel head stands above the calm sea, the keel no deeper than the head's line
+/// ([`SubmarineParams::snorkel_line`]); the waves at the
 /// head play no part, there is no head valve and no cut-out (twoteam/diving_spec_two_team.md
 /// 6.1 (A, A? for the waves)); no speed limit (6.2 (A); a data set's rule caps the
 /// telegraph instead, [`vertical::snorkel_cap`]). The time on the snorkel's diesels with
@@ -568,10 +581,7 @@ pub(super) fn step_snorkel(
 ) {
     let keel = p.keel_depth(body);
     row.valve_shut = 0.0;
-    row.snorkelling = row.snorkel_ordered
-        && !no_fuel
-        && !surfaced
-        && keel <= p.depths.snorkel + vertical::SNORKEL_DEPTH_MARGIN;
+    row.snorkelling = row.snorkel_ordered && !no_fuel && !surfaced && keel <= p.snorkel_line();
     if !row.snorkelling {
         row.snorkel_time = 0.0;
         return;

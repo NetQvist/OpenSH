@@ -132,6 +132,31 @@ radars, as read by the analysis team). The light table is chosen once per missio
 `SeaType` through `Env.cfg` `[EnvColors]` (`SeaType00`/`80`/`150` → `EnvColors_Atl`/`_Med`/
 `_Arct.dat` in all three sets, read by us), not by position (AI 2.6 (D, A)).
 
+Conformance round (twoteam/ai_escorts_spec_two_team.md 2.2, 2.6, 2.7, 2.8 (A), 2026-12-18):
+the enemy's eyes and the escorts' radar have no horizon (before: 3570 m × (√eye + √top) and
+4120 m × (√aerial + √top)); hulls between an enemy eye and the boat block the look; the enemy's
+sonar keeps a contact 3 s and slips at round ÷ `Lose time` (before: kept 30 s); a hunting
+escort regains a lost boat faster near its reckoned position. The detection model's
+decision stands: the specification wins over the earlier fitted values (the precedence rule,
+`instructions/sources.md`); the observations stay in `../observed/combat/night-escorts.md`.
+`active_sonar_holds_the_boat_inside_two_kilometres` (observed rule of thumb: active sonar
+reliably holds the boat inside about 1500–2000 m): before, gained at 1500 m in 270 s and held
+to 2100 m (the test counted a fix up to 30 s old); now gained in 48 s and held 33 % of the run
+from 1500 to 2000 m, regained 7 times, last at 1852 m; the test now asserts the spells.
+
+Round 7 (twoteam/answers_round7_weapons_detect.md r5detect AI 2.4, 2.5, 2.14 (A), 2026-12-18):
+other lights fall off as d ÷ (d + 20 m) from the light to the target's centre and weigh ½
+by their own upright axis (before: flat inside the radius); a fire aboard is no term of its
+own (we take its lights 40 m from her centre, × 0.67; before × 1); a ship's or boat's gun
+with a muzzle effect lights her 1, falling 0.1 a second; the seen area takes the main model's
+box, a ship's superstructure again from the `.sim` draught line and a boat's tower box
+stacked from her draught line (before: the silhouette's height, 2.5 m for a surfaced boat);
+the escorts' radar sees a surfaced boat by that same area in its own band (before: length ×
+2.5 m); the player's hand on the hydrophone turns it through a dead arc at 3× the sweep's rate
+(before: along the sectors, a dead-arc bearing at the nearest edge). The star shell's burst
+height (300 m) is our guess, needed by the distance term. The observations stay as recorded
+in `../observed/combat/night-escorts.md`.
+
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.
 - Whether `range factor` multiplies a per-sensor max range stored in unit `.sns` files (`notes/formats/sns.md`).

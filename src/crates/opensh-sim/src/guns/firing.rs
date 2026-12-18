@@ -459,8 +459,12 @@ pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64
 /// round's drop, with the crew's angular error and lead error (the old hit chance's σ:
 /// [`ballistics::AIR_ANGULAR_SIGMA`], the sea's share, [`ballistics::AIR_LEAD_ERROR`] of the
 /// crossing travel, ÷ the crew factor) drawn across the line of fire; a time-fused round
-/// (AA) set to burst at that time of flight ([`FUSE_ERROR`]). Its planned fate (where it
-/// bursts or falls if it meets nothing) and its flight. `None`: out of range.
+/// (AA) set to burst at that time of flight ([`FUSE_ERROR`]). An AI ship's gun instead
+/// (twoteam/ai_escorts_spec_two_team.md 5.1, 5.2 (A)) lays with an error up to ± `Max error
+/// angle` × (1 − skill) in training and in elevation (uniform), the sea's share on top, and
+/// sets the fuse to the predicted distance, at least [`AI_FUSE_MIN`], spread evenly by up to
+/// ± [`AI_FUSE_SPREAD`] × (1 − skill). Its planned fate (where it bursts or falls if it meets
+/// nothing) and its flight. `None`: out of range.
 fn air_round(state: &SimState, r: &Round) -> Option<(Fate, Flight)> {
     let (gun, tb, tv, rnd) = (&r.gun, &r.tb, r.tv, |k| r.rnd(k));
     let d = tb.position - r.origin;
@@ -486,14 +490,33 @@ fn air_round(state: &SimState, r: &Round) -> Option<(Fate, Flight)> {
     let aim = (to + DVec3::Y * 0.5 * ballistics::G * time * time).normalize_or(los);
     let side = aim.cross(DVec3::Y).normalize_or(DVec3::X);
     let up = side.cross(aim);
-    let dir =
-        (aim + side * (normal(rnd(1), rnd(2)) * sigma) + up * (normal(rnd(3), rnd(4)) * sigma))
-            .normalize_or(aim);
+    let ai_skill = r
+        .ai_class
+        .map(|c| (c, skill_error_factor(crate::asw::crew_skill(state, r.id))));
+    let (across, over) = match ai_skill {
+        Some((c, share)) => {
+            let max = (c.max_error_deg * share).to_radians().tan();
+            let sea = ballistics::SEA_ANGULAR_SIGMA * r.sea.max(0.0);
+            (
+                (2.0 * rnd(1) - 1.0) * max + normal(rnd(2), rnd(6)) * sea,
+                (2.0 * rnd(3) - 1.0) * max + normal(rnd(4), rnd(6)) * sea,
+            )
+        }
+        None => (
+            normal(rnd(1), rnd(2)) * sigma,
+            normal(rnd(3), rnd(4)) * sigma,
+        ),
+    };
+    let dir = (aim + side * across + up * over).normalize_or(aim);
     let fused = matches!(r.kind, AmmoKind::AntiAircraft) && r.has_shell;
-    let fuse = if fused {
-        (time * (1.0 + FUSE_ERROR * normal(rnd(5), rnd(6)))).max(DT)
-    } else {
-        NO_FUSE
+    let fuse = match ai_skill {
+        _ if !fused => NO_FUSE,
+        Some((_, share)) => {
+            let set =
+                range.max(AI_FUSE_MIN) * (1.0 + AI_FUSE_SPREAD * share * (2.0 * rnd(5) - 1.0));
+            gun.table.time_to(set).max(DT)
+        }
+        None => (time * (1.0 + FUSE_ERROR * normal(rnd(5), rnd(6)))).max(DT),
     };
     let shooter = state.bodies[r.id.index()];
     let carried = if r.from_air {

@@ -4,32 +4,48 @@
 //! - [`Program::Straight`]: hold the gyro course.
 //! - [`Program::Ladder`] (FaT, `amun_FaTorpedo`): after the straight run a 180° turn to the
 //!   chosen side, then legs of `leg` metres, each followed by a 180° turn to the other side
-//!   (manual p. 52: "rungs of a ladder").
+//!   (manual p. 52: "rungs of a ladder"). The first leg after the straight run is half the
+//!   set leg, the later ones whole, and the turns between legs run on a circle of
+//!   `run::PATTERN_TURN_RADIUS` (twoteam/behaviour_spec_two_team.md 2.20 (A)); the same for
+//!   the LuT.
 //! - [`Program::Zigzag`] (LuT, `amun_LuTorpedo`): after the straight run, legs of `leg`
 //!   metres alternating between `base ± angle`, so the pattern advances along `base` (the
 //!   second gyro course); `angle` = 90° is a ladder across `base`. Our model of the manual's
 //!   four LuT dials (p. 20); the manual gives no geometry.
-//! - [`Program::Homing`] (acoustic, `amun_AcousticTorpedo`): after the straight run, steer at
-//!   the loudest ship in the seeker's cone.
+//! - [`Program::Homing`] (acoustic, `amun_AcousticTorpedo`): after the straight run (at
+//!   least [`HOMING_START`]) it listens every [`LISTEN_INTERVAL`] for the loudest ship
+//!   ([`listen`]) and turns at its full rate towards that ship's side until the next listen
+//!   (twoteam/behaviour_spec_two_team.md 2.19 (A)).
 
 use std::f64::consts::PI;
 
 use glam::DVec3;
 
-use super::KNOT;
 use super::run::Target;
 use crate::state::{Body, UnitId};
 use opensh_core::angle::wrap_pi;
 
-/// GUESS: acquisition range of the acoustic seeker in metres for a target at or above
-/// [`NOISY_SPEED`] (no figure in the data, the manual or our history notes). To be measured.
-pub const SEEKER_RANGE: f64 = 500.0;
-/// GUESS: half width of the seeker's cone around the torpedo's heading, radians.
-pub const SEEKER_HALF_ANGLE: f64 = 30.0 * PI / 180.0;
-/// Target speed at which the seeker hears a ship at full range (manual p. 52: practical only
-/// against targets doing 12–15 kt or more; the lower figure). Slower ships are heard at
-/// proportionally shorter range; a stopped ship not at all.
-pub const NOISY_SPEED: f64 = 12.0 * KNOT;
+/// Homing starts after the larger of the torpedo's `straight_run` and this run distance (m;
+/// twoteam/behaviour_spec_two_team.md 2.19 (A); the data hold 300 m in every set, so this
+/// applies, A? as read).
+pub const HOMING_START: f64 = 400.0;
+/// The seeker listens this often (s; 2.19 (A)).
+pub const LISTEN_INTERVAL: f64 = 2.0;
+/// The distance at which a ship's loudness has fallen to half (m; 2.19 (A): the loudness ÷
+/// (1 + (distance ÷ about 233 m)²)).
+pub const HEARING_HALF: f64 = 233.0;
+/// The distance is taken to a point this share of the ship's length aft of her centre
+/// (2.19 (A?): about a fifth).
+pub const SCREW_AFT: f64 = 0.2;
+/// The aspect weight when the torpedo is right ahead of the ship (1 right astern; 2.19 (A)).
+pub const AHEAD_OF_SHIP_WEIGHT: f64 = 0.2;
+/// The bearing weight of a ship right astern of the torpedo (1 dead ahead; 2.19 (A)).
+pub const ASTERN_OF_TORPEDO_WEIGHT: f64 = 0.1;
+/// A ship is chosen only when its score exceeds this (2.19 (A)).
+pub const LISTEN_THRESHOLD: f64 = 0.1;
+/// A chosen ship within this angle of dead ahead leaves the heading as it is (rad; *ours*:
+/// the item's "dead ahead" taken as a tenth of a degree).
+pub const DEAD_AHEAD: f64 = 0.1 * PI / 180.0;
 
 /// The steering programme of one torpedo, fixed at launch. Distances in metres, angles in
 /// radians (compass).
@@ -77,6 +93,12 @@ pub struct Steering {
     pub next_turn_at: f64,
     /// Unit the seeker is steering at.
     pub homing_on: Option<UnitId>,
+    /// Seconds to the seeker's next listen.
+    #[serde(default)]
+    pub listen_in: f64,
+    /// The side the seeker turns to until its next listen (+1 starboard, −1 port, 0 none).
+    #[serde(default)]
+    pub homing_side: f64,
 }
 
 impl Steering {
@@ -87,6 +109,8 @@ impl Steering {
             forced: 0.0,
             next_turn_at: program.first_turn(),
             homing_on: None,
+            listen_in: 0.0,
+            homing_side: 0.0,
         }
     }
 }
@@ -130,9 +154,12 @@ impl Program {
         }
     }
 
-    /// Leg length after a turn.
-    fn leg(&self) -> f64 {
+    /// Leg length after programmed turn number `turns` (counted from 1): the first leg after
+    /// the straight run is half the set leg, the later ones whole
+    /// (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+    fn leg(&self, turns: u32) -> f64 {
         match *self {
+            Program::Ladder { leg, .. } | Program::Zigzag { leg, .. } if turns <= 1 => leg / 2.0,
             Program::Ladder { leg, .. } | Program::Zigzag { leg, .. } => leg,
             _ => f64::INFINITY,
         }
@@ -152,10 +179,15 @@ pub struct Step<'a> {
     pub armed: bool,
     /// The units the seeker can home on.
     pub targets: &'a [Target],
+    /// Seconds of the sub-step.
+    pub dt: f64,
+    /// The most a pattern's turn between legs may turn in the sub-step (rad;
+    /// `run::PATTERN_TURN_RADIUS`).
+    pub pattern_limit: f64,
 }
 
-/// The heading change of one sub-step of at most `limit` radians, updating the held
-/// `course` and the programme state.
+/// The heading change of one sub-step of at most `limit` radians (a pattern's turns at most
+/// `step.pattern_limit`), updating the held `course` and the programme state.
 pub fn steer(
     program: &Program,
     steering: &mut Steering,
@@ -169,6 +201,8 @@ pub fn steer(
         travelled,
         armed,
         targets,
+        dt,
+        pattern_limit,
     } = *step;
     if steering.forced == 0.0 && travelled >= steering.next_turn_at {
         let (to, turn) = program.turn(steering.turns, *course);
@@ -176,59 +210,84 @@ pub fn steer(
         steering.forced = turn;
         *course = to;
         if turn == 0.0 {
-            steering.next_turn_at = travelled + program.leg();
+            steering.next_turn_at = travelled + program.leg(steering.turns);
         }
     }
     if steering.forced != 0.0 {
-        let turn = steering.forced.clamp(-limit, limit);
+        let turn = steering.forced.clamp(-pattern_limit, pattern_limit);
         steering.forced -= turn;
         if steering.forced.abs() < 1e-12 {
             steering.forced = 0.0;
-            steering.next_turn_at = travelled + program.leg();
+            steering.next_turn_at = travelled + program.leg(steering.turns);
         }
         return turn;
     }
     if let Program::Homing { straight_run } = *program
         && travelled >= straight_run
     {
-        steering.homing_on = seek(body, shooter, armed, targets).map(|(id, bearing)| {
-            *course = bearing;
-            id
-        });
+        steering.listen_in -= dt;
+        if steering.listen_in <= 1e-9 {
+            steering.listen_in += LISTEN_INTERVAL;
+            steering.homing_on = listen(body, shooter, armed, targets);
+            steering.homing_side = steering.homing_on.map_or(0.0, |id| {
+                let t = targets
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| screw_point(&t.body, &t.hull));
+                let rel = t.map_or(0.0, |p| {
+                    let d = p - body.position;
+                    wrap_pi(d.x.atan2(-d.z) - body.heading)
+                });
+                if rel.abs() < DEAD_AHEAD {
+                    0.0
+                } else {
+                    rel.signum()
+                }
+            });
+        }
+        // Full rate towards the chosen ship's side; the gyro course follows the heading.
+        let turn = steering.homing_side * limit;
+        *course = wrap_pi(body.heading + turn);
+        return turn;
     }
     wrap_pi(*course - body.heading).clamp(-limit, limit)
 }
 
-/// The loudest target the seeker hears: (unit, compass bearing). Heard if within the cone
-/// and closer than `SEEKER_RANGE × min(1, speed / NOISY_SPEED)`; the best has the largest
-/// ratio of that range to its distance. The shooter counts once the torpedo is armed.
-pub fn seek(
-    body: &Body,
-    shooter: UnitId,
-    armed: bool,
-    targets: &[Target],
-) -> Option<(UnitId, f64)> {
-    let mut best: Option<(f64, UnitId, f64)> = None;
+/// The point a seeker takes a ship's distance to: [`SCREW_AFT`] of her length aft of her
+/// centre.
+fn screw_point(body: &Body, hull: &super::run::Hull) -> DVec3 {
+    body.position - body.forward() * (SCREW_AFT * hull.length)
+}
+
+/// The ship an acoustic seeker on `body` picks at a listen (twoteam/behaviour_spec_two_team.md
+/// 2.19 (A)): the best score of loudness ÷ (1 + (distance ÷ [`HEARING_HALF`])²) × a weight from
+/// 1 with the torpedo right astern of the ship to [`AHEAD_OF_SHIP_WEIGHT`] right ahead of her ×
+/// a weight from 1 for a ship dead ahead of the torpedo to [`ASTERN_OF_TORPEDO_WEIGHT`] right
+/// astern of it (both smooth half-cosines), if it exceeds [`LISTEN_THRESHOLD`]. No cone and no
+/// fixed range; a stopped ship is silent. The shooter counts once the torpedo is armed.
+pub fn listen(body: &Body, shooter: UnitId, armed: bool, targets: &[Target]) -> Option<UnitId> {
+    let mut best: Option<(f64, UnitId)> = None;
     for t in targets {
         if t.id == shooter && !armed {
             continue;
         }
-        let heard = SEEKER_RANGE * (t.body.speed.abs() / NOISY_SPEED).min(1.0);
-        let d: DVec3 = t.body.position - body.position;
-        let dist = (d.x * d.x + d.z * d.z).sqrt();
-        if heard <= 0.0 || dist > heard {
-            continue;
-        }
-        let bearing = d.x.atan2(-d.z);
-        if dist > 1e-6 && wrap_pi(bearing - body.heading).abs() > SEEKER_HALF_ANGLE {
-            continue;
-        }
-        let score = heard / dist.max(1e-6);
-        if best.is_none_or(|(s, _, _)| score > s) {
-            best = Some((score, t.id, bearing));
+        let d = screw_point(&t.body, &t.hull) - body.position;
+        let dist = d.x.hypot(d.z);
+        let fall = 1.0 / (1.0 + (dist / HEARING_HALF).powi(2));
+        // The torpedo as the ship sees it: 0 right ahead of her, π right astern.
+        let from_ship = wrap_pi((-d.x).atan2(d.z) - t.body.heading).abs();
+        let aspect =
+            AHEAD_OF_SHIP_WEIGHT + (1.0 - AHEAD_OF_SHIP_WEIGHT) * (1.0 - from_ship.cos()) / 2.0;
+        // The ship as the torpedo sees it: 0 dead ahead, π right astern.
+        let off_bow = wrap_pi(d.x.atan2(-d.z) - body.heading).abs();
+        let bearing = ASTERN_OF_TORPEDO_WEIGHT
+            + (1.0 - ASTERN_OF_TORPEDO_WEIGHT) * (1.0 + off_bow.cos()) / 2.0;
+        let score = t.loudness.max(0.0) * fall * aspect * bearing;
+        if score > LISTEN_THRESHOLD && best.is_none_or(|(s, _)| score > s) {
+            best = Some((score, t.id));
         }
     }
-    best.map(|(_, id, bearing)| (id, bearing))
+    best.map(|(_, id)| id)
 }
 
 #[cfg(test)]
@@ -266,13 +325,13 @@ mod tests {
     }
 
     #[test]
-    fn seeker_hears_fast_ships_in_its_cone() {
+    fn seeker_picks_the_loud_ship_by_distance_and_aspect() {
         let torpedo = Body::default();
-        let ship = |id, x: f64, z: f64, kn: f64| Target {
+        let ship = |id, x: f64, z: f64, heading: f64, loudness: f64| Target {
             id: UnitId(id),
             body: Body {
                 position: DVec3::new(x, 0.0, z),
-                speed: kn * KNOT,
+                heading,
                 ..Body::default()
             },
             hull: super::super::run::Hull {
@@ -281,17 +340,46 @@ mod tests {
                 draught: 5.0,
                 freeboard: 5.0,
             },
+            loudness,
+            part: None,
         };
-        // Ahead at 400 m, 12 kt: heard. Abeam: outside the cone. Ahead at 400 m, 4 kt:
-        // heard only within 167 m.
-        let ahead = [ship(1, 50.0, -400.0, 12.0)];
+        // Dead ahead 300 m, heading away (the torpedo astern of her): heard at full engines.
+        let away = ship(1, 0.0, -320.0, 0.0, 1.0);
+        assert_eq!(listen(&torpedo, UnitId(0), true, &[away]), Some(UnitId(1)));
+        // The same ship stopped is silent; far off (2 km) she is too faint.
         assert_eq!(
-            seek(&torpedo, UnitId(0), true, &ahead).map(|s| s.0),
+            listen(&torpedo, UnitId(0), true, &[ship(1, 0.0, -320.0, 0.0, 0.0)]),
+            None
+        );
+        assert_eq!(
+            listen(
+                &torpedo,
+                UnitId(0),
+                true,
+                &[ship(1, 0.0, -2000.0, 0.0, 1.0)]
+            ),
+            None
+        );
+        // Abeam is heard too (no cone), but a ship astern of the torpedo scores less.
+        let abeam = ship(2, 300.0, 20.0, PI / 2.0, 1.0);
+        assert_eq!(listen(&torpedo, UnitId(0), true, &[abeam]), Some(UnitId(2)));
+        let behind = ship(3, 0.0, 300.0, PI, 1.0);
+        assert_eq!(
+            listen(&torpedo, UnitId(0), true, &[behind, away]),
             Some(UnitId(1))
         );
-        assert!(seek(&torpedo, UnitId(0), true, &[ship(1, 400.0, 0.0, 15.0)]).is_none());
-        assert!(seek(&torpedo, UnitId(0), true, &[ship(1, 0.0, -400.0, 4.0)]).is_none());
         // The shooter only once armed.
-        assert!(seek(&torpedo, UnitId(1), false, &ahead).is_none());
+        assert_eq!(listen(&torpedo, UnitId(1), false, &[away]), None);
+    }
+
+    #[test]
+    fn first_leg_is_half() {
+        let p = Program::Ladder {
+            straight_run: 1000.0,
+            leg: 800.0,
+            starboard: true,
+        };
+        assert_eq!(p.leg(1), 400.0);
+        assert_eq!(p.leg(2), 800.0);
     }
 }

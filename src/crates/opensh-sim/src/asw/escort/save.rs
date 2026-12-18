@@ -3,7 +3,8 @@
 //! phase, runs started, the last course and speed, partner, the lead, the hedgehog clock
 //! and salvos, star shells, any pending salvo, the alarm point and an alarm on its way, the
 //! radar tracks, the launchers (ammunition) with the K-guns' reloads, whether the ship has
-//! been damaged, and the crew skill.
+//! been damaged, the crew skill, the plan's clock, the night sweep's points and the boat its
+//! own sensors held at the last tick.
 //!
 //! Left out: the radar set and the eyes (`Escort::radar`, `Escort::eye`, from the data)
 //! and the spiral's last rudder (ordered again). The launchers load as saved, whatever the

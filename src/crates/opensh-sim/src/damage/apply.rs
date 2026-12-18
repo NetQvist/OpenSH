@@ -4,7 +4,7 @@
 use super::*;
 
 /// Salt of the hull armour bar's draw within the hit stream ([`hull_bar`]).
-const HULL_BAR_SALT: u64 = 0x4855_4C4C;
+pub(super) const HULL_BAR_SALT: u64 = 0x4855_4C4C;
 
 /// A cargo explosion inside `source` (`fire`): an `Explosion` event and its hits on every
 /// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]; with
@@ -256,7 +256,7 @@ pub(super) fn keel_of(row: &Row, body: &Body) -> f64 {
 
 /// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
 /// points): damages the hull and every compartment by the charge's record at the distance
-/// to the middle of its length ([`compartment_distances`]), with their systems; holes them; destroys compartments past their
+/// to the nearest point of its own box ([`compartment_distances`]), with their systems; holes them; destroys compartments past their
 /// hit points. Close charges add up: the hull is not restored at sea.
 pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
     let i = hit.unit.index();
@@ -295,9 +295,9 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     if cleared {
         row.damage += charge;
     }
-    // Every compartment takes the record's effect at the distance to the middle of its
-    // length (the observer, 2026-12-13: the compartment abeam a close charge badly holed, the
-    // neighbours 8–15 m away a smaller share, the far ends lightly), with the blast fall-off
+    // Every compartment takes the record's effect at the distance to the nearest point of its
+    // own box (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "The distance for a
+    // zone"; nil inside it), with the blast fall-off
     // of every record ([`hull_blast_fall`], twoteam/behaviour_spec_two_team.md 6.5 (A), round
     // 5), against its own `HitPoints`: share effect × fall / `HitPoints` ×
     // [`SHOCK_ZONE_SHARE`] of its strength. A zone meets a bar too (6.5 (A), round 5, "The

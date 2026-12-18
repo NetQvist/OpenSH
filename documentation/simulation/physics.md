@@ -50,31 +50,26 @@ an agent playing the original stock game, kept): ahead flank from a standstill 3
 law meets the coast without a fit; the start is quicker in the first seconds (the push
 over a low speed). The turn's speed loss `TURN_SPEED_LOSS` × the resistance coefficient ×
 (turn rate × length)² is *ours*.
-Surface ships use the constant-power law (`n` = 1) with `u_b = v_max / r`, `r` the
-machinery's static thrust ratio (thrust at rest over thrust at the ordered speed,
-`Machinery::static_thrust_ratio`): 2.0 for steam plants and turbo-electric drives, 1 (no
-gain, the rpm² law) for diesels. Steam: *tuning* to the observation (in
-the original stock game, `notes/observed/combat/sinking.md`) of an alerted stock C2
-that made 7 kt 60 s after starting from a stop (OpenSH 6.9 kt on stock, 6.7 kt on OAE and
-GWX, test `real_shelling_merchant_gets_under_way`; the rpm² law alone gave 3.5 kt); the
-turbines and turbo-electric drives keep it, the diesels' 1 is a *guess* (torque-limited
-plants). A cargo ship (140 m, 14 225 t, 10 000 hp) reaches 90 % of 16.5 kt in 198 s (was
-369 s).
-Merchants (cfg `UnitType` 100–105) also raise their power slowly when they speed up
-(`handling::MERCHANT_POWER_RAMP`, `power_at_once`): the throttle's power (∝ rpm³) rises at
-most 1/240 per second, but at speed v the plant gives `1 − v/v_max` of full power at once
-(slow, the steam already raised gives the full torque; the last knots need the full power)
-*(tuning to the observed rule of thumb: a convoy visibly
-picks up within 1–2 min but reaches full speed only after 3–5 min, longer for big tankers;
-7 to 10 kn in 30 s looked wrong; the static thrust ratio above was checked against it: it
-only shapes the start from low speed and stays, the C2's 6.9 kn at 60 s from a stop is
-unchanged)*. Warships are not limited. Table `real_merchants_acceleration_table` (cruise =
-⅔ of top speed, "full" = within 0.5 kn): stock small and medium merchants of 2000–4000 t
-(KSS, KSQ, LST) 156–177 s from cruise to full (KSS 7 to 10 kn was about 40 s before), 4000–15 000 t 233–328 s
-(median 302 s), +1 kn after 42–88 s (median 70 s); big tankers 406–625 s; the medians on
-OAE 265 s and GWX 302 s. A few pack entries reach full only after 20 min or more (their data
-power is low for their top speed and mass: OAE `HSL`, `KLCSC2SB1`, `KMCSAkita`, `PTL`, GWX
-`LTMS`, `OTMS`).
+Surface ships (`engine::step_ship_engine`; twoteam/behaviour_spec_two_team.md 1.13 (A; A?
+for the times)): the screws' revolution share follows the order within about a second
+(`SHIP_SCREW_RATE`), with no slow raising of steam or power, no rate per machinery, no wait
+when reversing and no separate rule for merchants. The push is constant power: the power
+that holds the revolutions' steady speed `v_t = r·v_max` (the resistance there times `v_t`)
+over the speed through the water (at least 0.1 m/s), astern 0.9 of it (`SHIP_ASTERN`), held
+to the `.sim`'s `Propulsion.max_force` × the weight where that is not 0 (no stock, OAE or GWX
+ship holds one: all 0, so no cap). So a ship from rest gathers way quickly at first and then
+more slowly, and settles at the ordered speed. A computer-controlled ship's speed order asks
+for the share its present speed needs plus one unit of throttle per m/s of error
+(`SHIP_SPEED_GAIN`), so a large change is taken at full revolutions until the speed comes
+near. A cargo ship (140 m, 14 225 t, 10 000 hp, with the hull's added mass) reaches 90 % of
+16.5 kt in 160 s (the spec's A? estimate without added mass about 90 s). Stock merchants
+(`real_merchants_acceleration_table`, cruise = ⅔ of top speed, "full" = within 0.5 kn):
++1 kn after 5–39 s (median of 3 000–15 000 t 18 s), full after 27–546 s (median 229 s), and
+from a stop the C2 (`KLS`) makes 10.8 kt after 60 s. The observation of an alerted stock C2
+that made 7 kt 60 s after a stop and the observer's rule of thumb (a convoy visibly picks up
+within 1–2 min but reaches full speed only after 3–5 min) stay recorded in
+`notes/observed/combat/sinking.md`; the spec's law is followed and the disagreement is with
+the analysis team (the spec suggests a cap at work, but no data set holds one).
 Submarines use the diesels on the surface and the motors below; their mass is the `.sim`'s
 plus the water they carry (no free-flooding or added mass, twoteam/diving_spec_two_team.md
 9.5 (A), round 6); a flat battery gives no push.
@@ -87,24 +82,19 @@ speed. The VIIC's c = 8 and T′ = 0.5 are *fit* to an observed hard turn
 over, 14 kn after 10 s, 12 kn from 20 s on; model 14.9 / 12.4 / 12.1 kn, test
 `hard_turn_at_flank_loses_speed`); the turning circle itself not yet measured.
 
-**Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value).
-The throttle follows the telegraph at a per-machinery rate; reversing passes through stop
-and waits there the reversing time; astern thrust is a share of ahead *(guess /
-naval-architecture, `simulation/physics-review-ships.md`)*:
-
-| Machinery | Types | Throttle /s | Reverse wait | Astern | Static thrust |
-|---|---|---:|---:|---:|---:|
-| Triple-expansion steam | corvette, frigate, minesweeper/-layer, cargo and others | 0.10 | 10 s | 0.8 | 2.0 *(fit to the C2 observed in the original stock game)* |
-| Geared turbines | destroyer (escort), cruisers, carriers, battleships, liners, auxiliary cruiser | 0.05 | 30 s | 0.5 | 2.0 |
-| Turbo-electric | tanker | 0.08 | 15 s | 0.7 | 2.0 |
-| Diesel | patrol craft | 0.08 | 20 s | 0.7 | 1.0 |
-| Submarine diesel-electric | all boats | 2.00 *(observed in the original stock game)* | 0 | by speed: 0.82 of the data's speed at the fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to the recorded Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from 2 kn ahead; test `real_handling_response_stop_and_astern`) | own law (above) |
+**Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value). The
+type (triple-expansion steam, geared turbines, turbo-electric, diesel, submarine) now sets
+only the turning (below); surface ships' engines follow the one law above. A submarine's
+throttle follows the telegraph at 2.0 of flank a second *(observed in the original stock
+game)*, reversing through stop at once; astern by speed: 0.82 of the data's speed at the
+fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to the recorded
+Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from
+2 kn ahead; test `real_handling_response_stop_and_astern`).
 
 A unit spawned under way keeps its engines running even when an order arrives before its
 first update. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
-106 m destroyer from 36 kt 154 s, 1096 m (10.3 L); 140 m cargo ship from 16.5 kt 546 s,
-1719 m (12.3 L) (the static thrust ratio also strengthens the astern thrust while the
-ship still runs ahead).
+106 m destroyer from 36 kt 60 s, 574 m (5.4 L); 140 m cargo ship from 16.5 kt 331 s,
+1441 m (10.3 L).
 
 **Steering.** Nomoto first order, `T·ṙ + r = r_s(δ)`, `T = T′·L/max(|u|, 0.5)`, with the
 steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.

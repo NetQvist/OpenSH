@@ -147,7 +147,27 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                     boat_depth_charge_damage(effect, &record, distance)
                 }
                 Some((effect, record, _)) if charge_blast => {
-                    ship_depth_charge_damage(&scale, effect, &record, distance)
+                    // A ship as any hull, the dropper included, against her hull's armour
+                    // bar (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7).
+                    let row = &state.damage.rows[id.index()];
+                    let u = unit_random(
+                        state.seed,
+                        state.tick,
+                        id,
+                        Stream::HitKeel.salt() + super::apply::HULL_BAR_SALT,
+                    );
+                    if ship_charge_clears(
+                        row.armour,
+                        &row.penetration,
+                        effect,
+                        &record,
+                        distance,
+                        u,
+                    ) {
+                        ship_depth_charge_damage(&scale, effect, &record, distance)
+                    } else {
+                        0.0
+                    }
                 }
                 Some((effect, _, range)) => {
                     ship_depth_charge_effect(&scale, effect, distance, range)
@@ -191,10 +211,10 @@ pub(super) fn shock_record(
 
 /// Distance (m) from `point` to each boat compartment (`spans`: where each lies along the
 /// hull, metres forward of midships, [`Row::compartment_at`]; infinite for one the boat
-/// lacks): to the middle of the compartment's length, on the hull's side (beam and height
-/// of the box of [`hull_relation`]). A charge abeam a compartment's middle is at its own
-/// distance from it and about a compartment's length from its neighbours; one abeam a
-/// bulkhead is half a compartment along from both.
+/// lacks): to the nearest point of the compartment's box, its span along the hull with the
+/// beam and height of the box of [`hull_relation`]; nil inside it
+/// (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "The distance for a zone"). A charge
+/// abeam a bulkhead is at the same distance from both compartments.
 pub(super) fn compartment_distances(
     body: &Body,
     dims: &HullProfile,
@@ -212,7 +232,7 @@ pub(super) fn compartment_distances(
                 return f64::INFINITY;
             };
             let clamped = DVec3::new(
-                (lo + hi) / 2.0,
+                local.x.clamp(lo.min(hi), hi.max(lo)),
                 local.y.clamp(-dims.draft, dims.freeboard()),
                 local.z.clamp(-dims.beam / 2.0, dims.beam / 2.0),
             );

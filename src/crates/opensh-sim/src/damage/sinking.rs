@@ -173,3 +173,17 @@ pub(crate) fn distance_to_hull(state: &SimState, unit: UnitId, point: DVec3) -> 
     let hull = state.damage.rows.get(unit.index())?.hull?;
     Some(hull_relation(&state.bodies[unit.index()], &hull.dims, point).0)
 }
+
+/// The point of a unit's hull box nearest to `point` (mission frame; `point` itself inside
+/// it), as [`distance_to_hull`] measures; `None` for a unit without a hull.
+pub(crate) fn nearest_on_hull(state: &SimState, unit: UnitId, point: DVec3) -> Option<DVec3> {
+    let dims = state.damage.rows.get(unit.index())?.hull?.dims;
+    let body = &state.bodies[unit.index()];
+    let fwd = body.forward();
+    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let rel = point - body.position;
+    let x = rel.dot(fwd).clamp(-dims.length / 2.0, dims.length / 2.0);
+    let y = rel.y.clamp(-dims.draft, dims.freeboard());
+    let z = rel.dot(right).clamp(-dims.beam / 2.0, dims.beam / 2.0);
+    Some(body.position + fwd * x + DVec3::Y * y + right * z)
+}

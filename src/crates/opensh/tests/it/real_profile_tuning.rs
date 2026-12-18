@@ -61,7 +61,7 @@ fn real_profile_tuning_oae() {
         // The global tuning file's random crush depth (twoteam/diving_spec_two_team.md 8.5).
         assert_eq!(t.crush_depth_spread, Some(0.05));
         assert!(t.crash_tank_fix);
-        // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels), Val22/23 (bad weather).
+        // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels).
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 13.0));
         let d = t.diesel_overload.expect("diesel overload");
@@ -70,8 +70,14 @@ fn real_profile_tuning_oae() {
             (d.factor, d.exponent),
             ([1.0, 4.0, 8.0], [200.0, 20.0, 10.0])
         );
-        let b = t.bad_weather.expect("bad weather limits");
-        assert_eq!((b.fog_intervals, b.storm_intervals), (1, 3));
+        // The pack's weather rules (profile `[WEATHER]`; twoteam/behaviour_spec_two_team.md
+        // 5.1 (A)); the patch settings file's Val22/23 are not used.
+        let w = t.weather;
+        assert_eq!(w.fixed_interval_h, Some(18.0));
+        assert!(w.random_first && w.storm_end);
+        assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Redraw);
+        assert_eq!(w.least_wind, None);
+        assert!(!t.wind_cuts_orders);
         // Main.cfg's caps.
         assert_eq!(t.attention.enemy_detected, 8);
         assert_eq!(t.attention.order_completed, 8);
@@ -125,8 +131,12 @@ fn real_profile_tuning_gwx() {
             (d.factor, d.exponent),
             ([1.0, 4.0, 8.0], [200.0, 20.0, 10.0])
         );
-        let b = t.bad_weather.expect("bad weather limits");
-        assert_eq!((b.fog_intervals, b.storm_intervals), (3, 5));
+        let w = t.weather;
+        assert_eq!(w.fixed_interval_h, None);
+        assert!(w.random_first && !w.storm_end);
+        assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Fold);
+        assert_eq!(w.least_wind, Some(3.0));
+        assert!(t.wind_cuts_orders);
         // No global tuning file: no moon multiplier, no night fog distances.
         assert!(t.sensor_factors.is_empty());
     }

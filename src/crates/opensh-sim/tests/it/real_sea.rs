@@ -377,10 +377,10 @@ fn real_sea_heavy_motion() {
     }
 }
 
-/// Ships easing down in heavy weather (`physics::heavy_weather`, a rule of our own): stock
-/// ships ordered flank in the game's observed sea at 10, 15 and 18 m/s (the data's strongest
-/// mission wind, and the fronts' +3 m/s over it), head to sea: each one's limit and the
-/// share of flank speed she makes after ten minutes.
+/// The wind's cut of the order (`physics::heavy_weather`, GWX's rule, twoteam/
+/// behaviour_spec_two_team.md 1.12 (A)) on stock ships ordered flank in the game's observed
+/// sea at 10, 15 and 18 m/s, head to sea: each one's cut and the share of flank speed she
+/// makes after ten minutes.
 #[test]
 #[ignore]
 fn real_sea_storm_slowing() {
@@ -396,6 +396,7 @@ fn real_sea_storm_slowing() {
     for wind in [10.0, 15.0, 18.0] {
         let seed = 5;
         let mut state = SimState::new(seed);
+        state.tuning.wind_cuts_orders = true;
         state.sea = Sea::new(
             SeaState::observed(wind, wind_direction(180.0)),
             seed,
@@ -431,16 +432,20 @@ fn real_sea_storm_slowing() {
             let cap = state.physics.storm_cap(id).unwrap_or(1.0);
             let share = state.bodies[id.index()].speed / p.max_speed();
             eprintln!(
-                "{wind} m/s (Hs {hs:.1} m): {} ({:.0} m): limit {cap:.2}, makes {share:.2} of flank",
+                "{wind} m/s (Hs {hs:.1} m): {} ({:.0} m): cut {cap:.2}, makes {share:.2} of flank",
                 class.name, p.hull.length
             );
             assert!(
                 cap <= last[k] + 1e-9,
-                "{}: a rougher sea, a higher limit",
+                "{}: a stronger wind, a smaller cut",
                 class.name
             );
-            assert!(cap >= opensh_sim::physics::heavy_weather::MIN_SHARE);
-            assert!(share <= cap + 0.03, "{}: faster than her limit", class.name);
+            assert!(cap >= opensh_sim::physics::heavy_weather::CUT_STRONG);
+            assert!(
+                share <= cap + 0.03,
+                "{}: faster than her cut order",
+                class.name
+            );
             last[k] = cap;
         }
     }

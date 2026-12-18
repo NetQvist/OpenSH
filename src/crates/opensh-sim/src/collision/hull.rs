@@ -145,8 +145,20 @@ impl Hulls {
 
 /// Gives every ship and submarine class in play the hull of its model (cached per model).
 pub fn equip(vfs: &Vfs, state: &mut SimState) {
+    state.collisions.factor = collision_factor(vfs);
     let ids: Vec<UnitId> = state.ids().collect();
     equip_units(vfs, state, &ids);
+}
+
+/// `Zones.cfg` `[Global Params]` `Collision Factor`, else [`super::COLLISION_FACTOR`] (no set
+/// has the line; twoteam/behaviour_spec_two_team.md 6.18 (D)).
+pub fn collision_factor(vfs: &Vfs) -> f64 {
+    let bytes = vfs.read(crate::fire::data::ZONES_CFG).unwrap_or_default();
+    opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline)
+        .section("Global Params")
+        .and_then(|g| g.get_f64("Collision Factor"))
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(super::COLLISION_FACTOR)
 }
 
 /// [`equip`] for the classes of some units (groups added later, a restore).

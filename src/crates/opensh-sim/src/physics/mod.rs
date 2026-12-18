@@ -209,8 +209,8 @@ struct Row {
     /// surfaces on recharge (the OAE documentation: the boat goes into recharge mode on
     /// surfacing).
     standard_propulsion: bool,
-    /// The master's speed limit in heavy weather, a share of the flank speed
-    /// ([`heavy_weather`]; AI surface ships only); `None`: none.
+    /// The wind's cut of the ordered speed, the share kept ([`heavy_weather`]; GWX,
+    /// computer-controlled ships and boats); `None`: none.
     storm_cap: Option<f64>,
     /// The wave field's height scale where the unit is (`weather::local_sea`; 1: one sea
     /// everywhere), reviewed each simulated second with the storm cap.
@@ -377,7 +377,6 @@ struct WaveSea {
     waves: bool,
     hs: f64,
     peak_period: Option<f64>,
-    direction: glam::DVec2,
     config: crate::sea::WaveConfig,
     /// Each player boat's position (a detail range centre; several in multiplayer, ADR
     /// 0025) with its sight: hulls farther than that from every boat are out of sight (m),
@@ -421,7 +420,7 @@ struct Hurt {
     battery_drain: bool,
     /// A data set's electric floor in watts while the electric screws turn
     /// (`Tuning::electric_floor_kw`; 0: none, stock, or without limited batteries;
-    /// `model::electric_floor_drain`).
+    /// `model::battery_drain`).
     electric_floor: f64,
     /// Health of the batteries, 0..1: scales their usable power and their capacity
     /// (`model::battery_power_share`, `model::battery_cap`).

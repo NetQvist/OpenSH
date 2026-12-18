@@ -14,10 +14,11 @@
 //!   compressor loses air ([`AIR_LEAK_RATE`]). Physics blows the main tanks and the dive
 //!   (negative) tank with it; out of air neither can be blown. Realism
 //!   `LimitedCompressedAir` off: nothing is used.
-//! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock CO2,
-//!   the packs' oxygen with bottles), foul while submerged, vented surfaced or on the
-//!   snorkel; foul air tires the crew and finally costs men. Realism `LimitedO2` off: the
-//!   air never fouls.
+//! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock's fixed
+//!   hours per boat type, the packs' renewable air and bottles), used in 10-minute steps
+//!   while submerged, reset surfaced or on the snorkel; when it is spent every man aboard
+//!   is lost at once (`SimEventKind::AirSpent`). Realism `LimitedO2` off: every step is a
+//!   reset.
 //!
 //! Everything starts full ([`replenish`] fills it again, as a base or a supply ship does).
 
@@ -32,7 +33,6 @@ use crate::damage::BoatSystem;
 use crate::damage::equipment::EquipmentDef;
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::{Endurance, Propulsion, SubmarineParams};
-use crate::rng::{Stream, unit_random};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::DT;
 
@@ -203,15 +203,13 @@ pub struct SuppliesView {
     pub model: AirModel,
     /// The air aboard.
     pub atmosphere: Atmosphere,
-    /// What the type-39 dial shows, 0..1 ([`Atmosphere::gauge`]: stock the CO2 level, the
-    /// packs the bottled oxygen used).
+    /// What the type-39 dial shows, 0..1 ([`Atmosphere::gauge`]: stock the air used, the
+    /// packs the bottles used).
     pub air_gauge: f64,
-    /// How bad the air is ([`Atmosphere::distress`]: 0 none, 1 men collapse).
-    pub distress: f64,
     /// Range left at the current engine output on the diesels (m), if known.
     pub range: Option<f64>,
     /// The breathing air left, 0..1, as the chief reports it ([`Atmosphere::reserve`]:
-    /// stock 1 − the CO2 level, the packs the bottled oxygen left).
+    /// stock 1 − the air used, the packs the bottles left).
     pub oxygen_reserve: f64,
     /// The packs' breathing apparatus is in use: the oxygen is down to 17 % and the
     /// bottles hold it ([`Atmosphere::on_bottles`]; always false in stock).
@@ -237,7 +235,6 @@ pub fn view(state: &SimState, id: UnitId) -> Option<SuppliesView> {
         model,
         atmosphere: row.air,
         air_gauge: row.air.gauge(model),
-        distress: row.air.distress(model),
         range,
         oxygen_reserve: row.air.reserve(model),
         on_bottles: row.air.on_bottles(model),
@@ -342,13 +339,6 @@ pub fn top_up(state: &mut SimState, id: UnitId, fuel: f64, torpedoes: usize, rep
     state.weapons.restock_tanker(id, torpedoes)
 }
 
-/// The per-tick buffers of [`update`] (`crate::scratch`).
-#[derive(Debug, Default)]
-pub(crate) struct SupplyScratch {
-    /// The men collapsing from foul air this tick: (crew index, damage).
-    losses: Vec<(usize, f64)>,
-}
-
 /// What the tick needs of a boat's class (copied, so the state stays borrowable without
 /// cloning the class).
 #[derive(Debug, Clone, Copy)]
@@ -359,8 +349,6 @@ struct Plant {
     electric: Propulsion,
     /// The surfaced range point (`Ranges.Surfaced`).
     range: Endurance,
-    /// Submerged mass (kg).
-    submerged_mass: f64,
     /// The snorkel's top speed (m/s; `physics::snorkel_top_speed`).
     snorkel: f64,
 }
@@ -371,7 +359,6 @@ impl Plant {
             diesel: p.ship.propulsion,
             electric: p.electric,
             range: p.range_surfaced,
-            submerged_mass: p.submerged_mass,
             snorkel: crate::physics::snorkel_top_speed(p),
         }
     }
@@ -379,10 +366,9 @@ impl Plant {
 
 /// One tick for every live submarine (after the crew moved; reads the tick's events from
 /// `first` on): fuel burnt and leaked, HP air for torpedo launches, diesel starts and a
-/// damaged compressor, the air breathed or vented and its effects on the crew.
-pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
-    let tick_events = events.get(first..).unwrap_or(&[]);
-    let mut scratch = std::mem::take(&mut state.scratch.supplies);
+/// damaged compressor, and the air breathed or reset (the crew lost when it is spent).
+pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
+    let mut spent = Vec::new();
     for id in state.live_ids() {
         let info = &state.units[id.index()];
         if !info.alive || info.kind != UnitKind::Submarine {
@@ -395,10 +381,18 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &[SimEvent]) {
         find_items(state, id);
         burn_fuel(state, id, &plant);
         leak(state, id);
-        use_air(state, id, tick_events);
-        breathe(state, id, &plant, &mut scratch);
+        use_air(state, id, events.get(first..).unwrap_or(&[]));
+        if breathe(state, id) {
+            spent.push(id);
+        }
     }
-    state.scratch.supplies = scratch;
+    for id in spent {
+        let men = state.crew.get_mut(id).map_or(0, |c| c.lose_all());
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::AirSpent { unit: id, men },
+        });
+    }
 }
 
 /// Fuel: the diesels' propulsion by the range table, plus a charging diesel.
@@ -471,33 +465,31 @@ fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
     }
 }
 
-/// The air: vented surfaced or on the snorkel, breathed submerged; distress tires the crew
-/// and finally costs men.
-fn breathe(state: &mut SimState, id: UnitId, p: &Plant, scratch: &mut SupplyScratch) {
+/// The air: used one step every 10 minutes submerged with `LimitedO2` on, else reset
+/// (twoteam/crew_spec_two_team.md 7.7 (A)). Returns true when it was spent this tick.
+fn breathe(state: &mut SimState, id: UnitId) -> bool {
     let model = state.tuning.air;
     let body = &state.bodies[id.index()];
     let fresh = SubmarineParams::surfaced(body) || state.physics.snorkelling(id);
+    let using = !fresh && state.realism.limited_o2;
+    let breathing = atmosphere::Breathing {
+        type_index: state.crew.get(id).map_or(1, |c| c.layout.type_index),
+        men: state.crew.get(id).map(|c| {
+            c.members
+                .iter()
+                .filter(|m| m.alive() && m.compartment.is_some())
+                .count() as f64
+        }),
+        load: atmosphere::load(&work(state, id)),
+    };
     let mut air = state.supplies.row(id).air;
-    if fresh {
-        air.vent(DT);
-    } else if state.realism.limited_o2 {
-        air.breathe(model, atmosphere::breathing(&work(state, id, p)), DT);
-    }
+    let spent = air.tick(model, &breathing, using, DT);
     state.supplies.row_mut(id).air = air;
-    let distress = air.distress(model);
-    if distress > 0.0 {
-        crew_distress(state, id, distress, &mut scratch.losses);
-    }
+    spent
 }
 
-/// What the crew is doing, for the breathing rate.
-fn work(state: &SimState, id: UnitId, p: &Plant) -> atmosphere::Work {
-    let men = state.crew.get(id).map(|c| {
-        c.members
-            .iter()
-            .filter(|m| m.alive() && m.compartment.is_some())
-            .count() as f64
-    });
+/// What the crew is doing, for the packs' load factor.
+fn work(state: &SimState, id: UnitId) -> atmosphere::Work {
     let reloading = state
         .weapons
         .tubes(id)
@@ -508,46 +500,9 @@ fn work(state: &SimState, id: UnitId, p: &Plant) -> atmosphere::Work {
             .iter()
             .any(|&s| state.damage.system_health(id, s) < 1.0);
     atmosphere::Work {
-        men,
-        submerged_mass: p.submerged_mass,
         reloading,
         repairing,
         silent: state.sensors.acoustic.silent_running(id),
-    }
-}
-
-/// Foul air: every man aboard tires faster ([`atmosphere::DISTRESS_FATIGUE`] × the
-/// distress up to 1); from distress 1 men collapse ([`atmosphere::LOSS_RATE`] per hour ×
-/// the distress, each collapse [`atmosphere::LOSS_DAMAGE`] of his hit points).
-fn crew_distress(state: &mut SimState, id: UnitId, distress: f64, losses: &mut Vec<(usize, f64)>) {
-    let (seed, tick) = (state.seed, state.tick);
-    let Some(crew) = state.crew.get_mut(id) else {
-        return;
-    };
-    let tire = atmosphere::DISTRESS_FATIGUE * distress.min(1.0) * DT / 3600.0;
-    let collapse = if distress >= 1.0 {
-        atmosphere::LOSS_RATE * distress * DT / 3600.0
-    } else {
-        0.0
-    };
-    losses.clear();
-    for (k, m) in crew.members.iter_mut().enumerate() {
-        if !m.alive() || m.compartment.is_none() {
-            continue;
-        }
-        let rank = crew.rules.rank(m.grade);
-        let span = (rank.fatigue_max - rank.fatigue_min).max(0.0);
-        m.fatigue = (m.fatigue + tire * span).min(rank.fatigue_max.max(rank.fatigue_min));
-        if collapse > 0.0
-            && unit_random(seed, tick, id, Stream::Collapse.salt() ^ k as u64) < collapse
-        {
-            losses.push((k, atmosphere::LOSS_DAMAGE * rank.hit_points));
-        }
-    }
-    for &(k, damage) in losses.iter() {
-        if let Ok(k) = u16::try_from(k) {
-            crew.wound(k, damage);
-        }
     }
 }
 
@@ -592,12 +547,13 @@ mod tests {
                 tube,
             },
         };
-        let events = [fired(0), fired(1)];
+        let events = vec![fired(0), fired(1)];
         s.realism.limited_compressed_air = false;
-        update(&mut s, 0, &events);
+        update(&mut s, 0, &mut events.clone());
         assert_eq!(s.physics.air(id), 1.0);
         s.realism.limited_compressed_air = true;
-        update(&mut s, 0, &events);
+        let mut events = events;
+        update(&mut s, 0, &mut events);
         assert!((s.physics.air(id) - (1.0 - 2.0 * TORPEDO_AIR)).abs() < 1e-12);
         replenish(&mut s, id);
         assert_eq!(s.physics.air(id), 1.0);
@@ -608,7 +564,7 @@ mod tests {
         s.damage.set_equipment_health(id, 8, 0.0);
         s.damage.set_equipment_health(id, 13, 0.0);
         assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
-        update(&mut s, 0, &[]);
+        update(&mut s, 0, &mut Vec::new());
         assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
     }
 
@@ -635,7 +591,7 @@ mod tests {
         s.damage.set_equipment_health(id, 8, 0.25);
         assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
         for _ in 0..20_000 {
-            update(&mut s, 0, &[]);
+            update(&mut s, 0, &mut Vec::new());
         }
         assert!(
             (s.supplies.fuel(id) - 0.25).abs() < 1e-3,

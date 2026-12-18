@@ -175,8 +175,13 @@ fn run_time_and_range_per_setting() {
             .iter()
             .find(|e| matches!(e.kind, SimEventKind::TorpedoRanOut { torpedo } if torpedo == t))
             .expect("ran out");
-        // The run starts when the torpedo is out of its tube, after the eject time.
-        let expected = range / (kn * KNOT) + opensh_sim::weapons::EJECT_SECONDS;
+        // The run starts when the torpedo is out of its tube, after the eject time, and
+        // builds from the boat's speed (here none) at `ACCELERATION`
+        // (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+        let v = kn * KNOT;
+        let expected = range / v
+            + v / (2.0 * opensh_sim::weapons::ACCELERATION)
+            + opensh_sim::weapons::EJECT_SECONDS;
         let seconds = end.tick.seconds();
         assert!(
             (seconds - expected).abs() <= 0.06,
@@ -251,15 +256,19 @@ fn gyro_turn_to_course() {
     }
     let b = state.bodies[t.index()];
     assert!((b.heading - PI / 2.0).abs() < 1e-9, "{}", b.heading);
-    // A quarter circle of the gyro turn radius, then straight east.
+    // 10 m straight, a quarter circle of the gyro turn radius, then straight east; the turn's
+    // rate is fixed by the set speed, so the path is a little tighter while the torpedo
+    // gathers speed (twoteam/behaviour_spec_two_team.md 2.8 (A), round 7).
     let r = opensh_sim::weapons::TURN_RADIUS;
+    let wide = -33.5 - HALF_TORPEDO - opensh_sim::weapons::GYRO_TURN_AFTER - r;
     assert!(
-        (b.position.z - (-33.5 - HALF_TORPEDO - r)).abs() < 1.0,
+        b.position.z > wide - 0.5 && b.position.z < wide + 5.0,
         "{}",
         b.position
     );
     assert!(b.position.x > r);
-    assert!((b.depth() - 4.0).abs() < 1e-9);
+    // Held by the pitch toward the set depth (2.20 (A)), not exactly on it.
+    assert!((b.depth() - 4.0).abs() < 0.3, "{}", b.depth());
 }
 
 #[test]
@@ -327,8 +336,15 @@ fn hit_on_stationary_broadside_target() {
     assert!((hit.2.z - (-1000.0 + 8.0)).abs() < 1e-6, "{}", hit.2);
     assert!(hit.2.x.abs() < 1e-6);
     let distance = 1000.0 - 8.0 - 33.5 - HALF_TORPEDO;
-    let expected = distance / (40.0 * KNOT) + opensh_sim::weapons::EJECT_SECONDS;
-    assert!((hit.0.seconds() - expected).abs() <= 0.06);
+    let v = 40.0 * KNOT;
+    let expected = distance / v
+        + v / (2.0 * opensh_sim::weapons::ACCELERATION)
+        + opensh_sim::weapons::EJECT_SECONDS;
+    assert!(
+        (hit.0.seconds() - expected).abs() <= 0.06,
+        "{} vs {expected}",
+        hit.0.seconds()
+    );
     assert!(events.iter().any(|e| matches!(
         e.kind,
         SimEventKind::Explosion { strength, .. } if strength == 0.0
@@ -599,8 +615,10 @@ fn heading_deg(b: &Body) -> f64 {
 #[test]
 fn fat_ladder_follows_its_dials() {
     use opensh_sim::TdcCommand::{PatternLeg, PatternStarboard, StraightRun};
-    let radius = opensh_sim::weapons::TURN_RADIUS;
-    let turn = PI * radius; // a 180° turn on the gyro circle
+    // The pattern's turns on their own 105 m circle, the first leg half the set leg
+    // (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+    let radius = opensh_sim::weapons::PATTERN_TURN_RADIUS;
+    let turn = PI * radius; // a 180° turn on the pattern's circle
     for starboard in [true, false] {
         let (mut state, boat, _) = scenario_with(fit_of(fat()), None);
         let t = launch(
@@ -623,7 +641,7 @@ fn fat_ladder_follows_its_dials() {
         let b = body_at(&mut state, t, 999.0);
         assert!(heading_deg(&b) < 1e-6 && b.position.x.abs() < 1e-6);
         // First rung: back along the track, one turn diameter to the chosen side.
-        let b = body_at(&mut state, t, 1000.0 + turn + 400.0);
+        let b = body_at(&mut state, t, 1000.0 + turn + 200.0);
         assert!(
             (heading_deg(&b) - 180.0).abs() < 1e-6,
             "{}",
@@ -634,11 +652,12 @@ fn fat_ladder_follows_its_dials() {
             "{}",
             b.position.x
         );
-        // The rung is 800 m long: the second turn starts 800 m after the first ends.
-        let b = body_at(&mut state, t, 1000.0 + turn + 799.0);
+        // The first rung is half the 800 m leg: the second turn starts 400 m after the
+        // first ends.
+        let b = body_at(&mut state, t, 1000.0 + turn + 399.0);
         assert!((heading_deg(&b) - 180.0).abs() < 1e-6);
         // Second rung: forward again, another diameter further to the same side.
-        let b = body_at(&mut state, t, 1000.0 + 2.0 * turn + 1200.0);
+        let b = body_at(&mut state, t, 1000.0 + 2.0 * turn + 400.0 + 400.0);
         assert!(heading_deg(&b) < 1e-6 || heading_deg(&b) > 360.0 - 1e-6);
         assert!(
             (b.position.x - side * 4.0 * radius).abs() < 1.0,
@@ -950,13 +969,14 @@ fn stress_weapons_dated_failures_follow_the_period_and_the_switch() {
 }
 
 #[test]
-fn electric_torpedoes_ran_deep_until_1942() {
+fn electric_torpedoes_run_at_their_set_depth_at_any_date() {
     let electric = class_with("G7e_TII", Guidance::Straight, &[(30.0, 5000.0)]);
     let mut electric = electric;
     if let ClassParams::Torpedo(p) = &mut electric.params {
         p.propulsion = opensh_sim::weapons::Propulsion::Electric;
     }
-    for (date, want) in [(19410601, 5.8), (19420601, 4.0)] {
+    // No depth error (twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+    for (date, want) in [(19410601, 4.0), (19420601, 4.0)] {
         let (mut state, boat, _) = scenario_with(fit_of(electric.clone()), None);
         state.realism.dud_torpedoes = true;
         state.weapons.config.date = Some(date);

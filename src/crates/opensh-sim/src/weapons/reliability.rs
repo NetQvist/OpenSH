@@ -1,6 +1,5 @@
-//! Torpedo reliability (pure functions): pistols, duds, premature detonations, depth-keeping
-//! errors and circular runs, and the drive (steam or electric) that decides whether a
-//! torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
+//! Torpedo reliability (pure functions): pistols, duds and premature detonations, and the
+//! drive (steam or electric) that decides whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
 //! "Weapons" (Pistols and failures); history: `notes/history/torpedoes.md`.
 //!
 //! The data has the realism switch `DudTorpedoes` but no rates. The torpedo types fall
@@ -11,6 +10,9 @@
 //! ([`Reliability::premature_hazard`]); none in a calm. The impact pistol duds by the angle
 //! off square and the group (2.7 (A), [`impact_dud_chance`]). With `DudTorpedoes` off the
 //! chances are a quarter ([`OPTION_OFF_SCALE`]); a graze beyond 90 degrees always fails.
+//! A working magnetic pistol never fails to sense a hull in its reach, and no torpedo runs
+//! in circles or deeper than set (2.18 (A), 2.20 (A?)): the packs' failure at firing
+//! (`tuning::TorpedoTuning`) is the only other failure.
 
 use std::f64::consts::PI;
 
@@ -22,8 +24,8 @@ pub enum Pistol {
     /// Impact only.
     #[default]
     Impact,
-    /// Magnetic plus impact: detonates under the keel when the torpedo passes beneath a
-    /// hull close enough to sense it; a contact still fires the impact pistol.
+    /// Magnetic plus impact: detonates under a hull it passes beneath within its reach
+    /// ([`MAGNETIC_REACH`]); a contact still fires the impact pistol.
     Magnetic,
 }
 
@@ -136,7 +138,7 @@ impl TypeGroup {
     }
 }
 
-/// Failure chances of one torpedo and its depth-keeping error.
+/// Failure chances of one torpedo.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reliability {
     /// The type's failure group on the firing date.
@@ -144,20 +146,13 @@ pub struct Reliability {
     /// Share of the chances that remain (1, or [`OPTION_OFF_SCALE`] with `DudTorpedoes`
     /// off).
     pub scale: f64,
-    /// A magnetic pistol fails to sense a hull it passes under (*guess*).
-    pub magnetic_failure: f64,
-    /// The torpedo runs this many metres deeper than set.
-    pub depth_error: f64,
-    /// The gyro fails after the turn and the torpedo runs in circles.
-    pub circular: f64,
 }
 
 impl Reliability {
-    /// The failure chances times `f` (depth error and circular runs unchanged).
+    /// The failure chances times `f`.
     pub fn scaled(self, f: f64) -> Reliability {
         Reliability {
             scale: self.scale * f,
-            magnetic_failure: self.magnetic_failure * f,
             ..self
         }
     }
@@ -203,42 +198,27 @@ pub const IMPACT_BANDS: [(f64, [f64; 3]); 4] = [
     (90.0, [1.0, 1.0, 0.5]),
 ];
 
-/// HISTORICAL: the G7e ran about 6 ft (1.8 m) deeper than set until the cause was found in
-/// January 1942 (`notes/history/torpedoes.md` \[C\]).
-pub const DEPTH_ERROR: f64 = 1.8;
-/// GUESS: depth below the keel within which the magnetic pistol senses a hull (manual p. 41:
-/// set draught + 1–2 m; too deep and the field is not sensed). To be measured.
-pub const MAGNETIC_RANGE: f64 = 2.5;
+/// The magnetic pistol feels any surface within this distance (m) of the torpedo's centre,
+/// all round, for every type, set and date (twoteam/behaviour_spec_two_team.md 2.18 (A); no
+/// data key).
+pub const MAGNETIC_REACH: f64 = 2.0;
+/// A surface counts as above or below the torpedo within this angle of the vertical (rad;
+/// 2.18 (A): about 45 degrees); beside it the pistol reads 0.
+pub const MAGNETIC_CONE: f64 = std::f64::consts::FRAC_PI_4;
+/// The pistol fires once its reading falls this share below the highest it has had on the
+/// run (2.18 (A): a twentieth).
+pub const MAGNETIC_FALL: f64 = 1.0 / 20.0;
 /// GUESS: an under-keel detonation acts as this many warheads on the hull (manual p. 41:
 /// it vents the whole blast into the ship; one such hit can sink a battleship). With the
 /// damage model's hit points three warheads break ships up to about 32 000 t.
 pub const UNDER_KEEL_FACTOR: f64 = 3.0;
-/// GUESS: per-shot chance of a circular run (no figure found in our sources).
-pub const CIRCULAR_CHANCE: f64 = 0.005;
-
-/// HISTORICAL: date the G7e depth fault counts as fixed: found 1942-01-30, summarised in a
-/// memorandum of 1942-02-09 (\[C\]); from the next day on.
-pub const DEPTH_FIX: u32 = 19420210;
-/// HISTORICAL: the steam torpedoes' depth fault counts as solved from this date ([W]).
-const STEAM_DEPTH_FIX: u32 = 19400801;
-
-/// The reliability of a torpedo of `family` with `propulsion` fired on `date`
-/// (`YYYYMMDD`), the `DudTorpedoes` switch on.
-pub fn reliability(date: u32, family: TorpedoFamily, propulsion: Propulsion) -> Reliability {
-    let early = date < IMPROVED_FROM;
-    let depth_error = match propulsion {
-        Propulsion::Electric if date < DEPTH_FIX => DEPTH_ERROR,
-        Propulsion::Electric => 0.0,
-        _ if date < STEAM_DEPTH_FIX => DEPTH_ERROR,
-        _ => 0.0,
-    };
+/// The reliability of a torpedo of `family` fired on `date` (`YYYYMMDD`), the
+/// `DudTorpedoes` switch on. The drive plays no part in it (no depth error and no circular
+/// runs, twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+pub fn reliability(date: u32, family: TorpedoFamily, _propulsion: Propulsion) -> Reliability {
     Reliability {
         group: family.group(date),
         scale: 1.0,
-        // GUESS: no source gives a figure for a magnetic pistol that fails to sense.
-        magnetic_failure: if early { 0.10 } else { 0.05 },
-        depth_error,
-        circular: CIRCULAR_CHANCE,
     }
 }
 
@@ -259,15 +239,10 @@ pub struct Faults {
     /// Run distance at which a magnetic pistol fires early, if it will (it fires only if the
     /// torpedo runs that far; a run ending first never reaches it).
     pub premature_at: Option<f64>,
-    /// Run distance after which the torpedo circles (the gyro fails), if it will.
-    pub circular_at: Option<f64>,
-    /// The circle turns to starboard (else port).
-    pub circle_starboard: bool,
-    /// The magnetic pistol works (senses a hull it passes under).
-    pub magnetic_works: bool,
     /// Uniform roll for the impact pistol at contact (dud if below the contact's chance).
     pub impact_roll: f64,
-    /// Metres the torpedo runs deeper than set.
+    /// Metres the torpedo runs deeper than set (only the packs' failure at firing,
+    /// `launch::wave_depth_fault_on`).
     pub depth_error: f64,
 }
 
@@ -275,9 +250,6 @@ impl Faults {
     /// A torpedo without faults.
     pub const NONE: Faults = Faults {
         premature_at: None,
-        circular_at: None,
-        circle_starboard: true,
-        magnetic_works: true,
         impact_roll: 1.0,
         depth_error: 0.0,
     };
@@ -286,18 +258,15 @@ impl Faults {
     /// `pistol` as set, `hazard` the premature hazard per metre past arming
     /// ([`Reliability::premature_hazard`]) and `arming` the arming distance. A magnetic
     /// pistol fires early at a distance past arming drawn from that constant hazard, so a
-    /// longer run is likelier to meet it (`u[0]`; `u[1]` is spare).
-    pub fn roll(r: &Reliability, pistol: Pistol, hazard: f64, arming: f64, u: [f64; 6]) -> Faults {
+    /// longer run is likelier to meet it (`u[0]`); `u[5]` is the impact pistol's roll
+    /// (`u[1..5]` are spare, kept so the rolls stay where they were).
+    pub fn roll(_r: &Reliability, pistol: Pistol, hazard: f64, arming: f64, u: [f64; 6]) -> Faults {
         let magnetic = pistol == Pistol::Magnetic;
         let premature_at = (magnetic && hazard > 0.0).then(|| arming - (1.0 - u[0]).ln() / hazard);
-        let circular_at = (u[2] < r.circular).then_some(arming * 0.5);
         Faults {
             premature_at,
-            circular_at,
-            circle_starboard: u[3] < 0.5,
-            magnetic_works: !(magnetic && u[4] < r.magnetic_failure),
             impact_roll: u[5],
-            depth_error: r.depth_error,
+            depth_error: 0.0,
         }
     }
 }
@@ -372,10 +341,10 @@ mod tests {
         );
         let want = 150.0 - (0.9f64).ln() / hazard;
         assert!((f.premature_at.unwrap() - want).abs() < 1e-9);
-        assert!(f.circular_at.is_none() && f.magnetic_works && f.circle_starboard);
+        assert_eq!(f.depth_error, 0.0);
         let impact = Faults::roll(&r, Pistol::Impact, hazard, 150.0, [0.0; 6]);
-        assert!(impact.premature_at.is_none() && impact.magnetic_works);
-        assert_eq!(impact.circular_at, Some(75.0));
+        assert!(impact.premature_at.is_none());
+        assert_eq!(impact.impact_roll, 0.0);
         let calm = Faults::roll(&r, Pistol::Magnetic, 0.0, 150.0, [0.5; 6]);
         assert!(calm.premature_at.is_none());
     }

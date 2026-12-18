@@ -47,7 +47,7 @@ pub use load::{
 };
 pub use pattern::{Program, Steering};
 pub use reliability::{Faults, Pistol, Propulsion, Reliability, TorpedoFamily, TypeGroup};
-pub use run::{Hull, TorpedoRun};
+pub use run::{ACCELERATION, GYRO_TURN_AFTER, Hull, PATTERN_TURN_RADIUS, TorpedoRun};
 pub use stores::{
     DECK_WORK_ENEMY_RANGE, Store, StorePlace, TransferView, WeaponsCommand, move_torpedo,
     set_auto_loading,
@@ -59,9 +59,12 @@ pub use flight::*;
 pub use launch::*;
 pub use transfer::*;
 
-/// Shallowest running depth in metres (manual: "actual minimum running depth is 3 m").
-pub const MIN_RUNNING_DEPTH: f64 = 3.0;
-/// Deepest depth setting in metres (manual: the TDC depth dial reads 0-25 m).
+/// Shallowest running depth in metres: any setting from 1 m is run, one under 1 m runs at 1 m
+/// (twoteam/behaviour_spec_two_team.md 2.20 (A); the manual's "minimum running depth is 3 m"
+/// is not the run's; A? whether the fire control refuses shallow settings).
+pub const MIN_RUNNING_DEPTH: f64 = 1.0;
+/// Deepest depth setting in metres (manual: the TDC depth dial reads 0-25 m; *data*
+/// `Menu/cfg/Dials.cfg` `Torp_Depth` `RealVal=0,25` in every set).
 pub const MAX_RUNNING_DEPTH: f64 = 25.0;
 /// HISTORICAL: run distance in metres before the pistol is armed: 150 m, the arming
 /// impeller issued to U-boats (`notes/history/torpedoes.md`; the data and the manual give

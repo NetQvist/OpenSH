@@ -50,6 +50,8 @@ impl EventLog {
             SimEventKind::CrewShort { unit, compartment } if player(*unit) => {
                 one(Report::CrewShort(*compartment))
             }
+            // The air spent, the crew lost (string 1950; the message log only).
+            SimEventKind::AirSpent { unit, .. } if player(*unit) => one(Report::AirSpent),
             // An order the crew cannot carry out (`opensh_sim::crew::posts`).
             SimEventKind::OrderRefused { unit, reason } if player(*unit) => {
                 one(Report::Refusal(*reason))

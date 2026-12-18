@@ -51,6 +51,8 @@ impl TorpedoRun {
             faults: Faults::NONE,
             ejecting: 0.0,
             dated: 0,
+            magnetic_peak: 0.0,
+            magnetic_on: None,
         }
     }
 }
@@ -138,6 +140,8 @@ mod tests {
                     forced: -0.3,
                     next_turn_at: f64::INFINITY,
                     homing_on: Some(UnitId(1)),
+                    listen_in: 1.5,
+                    homing_side: -1.0,
                 },
                 program,
                 pistol: Pistol::Magnetic,
@@ -147,6 +151,8 @@ mod tests {
                 },
                 ejecting: 0.5,
                 dated: 19430701,
+                magnetic_peak: 0.0,
+                magnetic_on: None,
             }),
         ];
         let mut b = WeaponsState {

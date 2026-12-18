@@ -5,33 +5,49 @@ use super::*;
 /// One tick of the weather: forced and scheduled changes, then (once per simulated second)
 /// the conditions and what follows them (sensors' visibility, the sky's cover, the sea).
 /// Runs first in the tick (`step`). Without weather ([`SimState::weather`] `None`) it does
-/// nothing.
+/// nothing. The interval is re-read every second from the date and the latitude
+/// ([`season_place`]; twoteam/behaviour_spec_two_team.md 5.1 (A)) and counts from the last
+/// change.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let seed = state.seed;
-    let limit = state.tuning.bad_weather;
+    let rule = state.tuning.weather;
     let random_start = state.tuning.random_start_weather;
     let polar_wind_floor = state.tuning.polar_wind_floor;
+    let second = tick.0.is_multiple_of(u64::from(TICKS_PER_SECOND));
+    let place = match state.weather.as_ref() {
+        Some(w) if second || w.next_change.is_none() => Some(season_place(state, w.month)),
+        Some(_) => None,
+        None => return,
+    };
     let Some(w) = state.weather.as_mut() else {
         return;
     };
-    // Seasonal intervals (`interval_hours`), at the region's month.
-    let interval = Tick::from_seconds(interval_hours(w.month) * 3600.0)
-        .0
-        .max(1);
     if w.next_change.is_none() && w.rules.drift == Drift::Patrol && random_start && w.changes == 0 {
         // OAE: a patrol starts in a random weather of its region (`start`).
         let c = climate(w.sea_type, w.month);
         w.restart(start::random_start(seed, c));
     }
-    if w.next_change.is_none() && w.rules.changes() {
-        // The packs' weather timer starts at a random point of the first interval
-        // (documentation, *Likely*); stock waits a whole interval.
-        let first = match limit {
-            Some(_) => 1 + (roll(seed, 0, 99) * interval as f64) as u64,
-            None => interval,
+    if let Some((day, lat)) = place
+        && w.rules.changes()
+    {
+        let hours = match rule.fixed_interval_h {
+            // OAE: as soon as the clock is more than that many whole hours past the change.
+            Some(h) => h.max(0.0).floor() + 1.0,
+            None => interval_hours(day, lat),
         };
-        w.next_change = Some(Tick(tick.0 + first));
+        let interval = Tick::from_seconds(hours * 3600.0).0.max(1);
+        let last = *w.last_change.get_or_insert_with(|| {
+            // OAE and GWX start the first interval's clock at a random point of it; stock at
+            // its beginning.
+            let into = if rule.random_first {
+                (roll(seed, 0, 99) * interval as f64) as u64
+            } else {
+                0
+            };
+            Tick(tick.0.saturating_sub(into))
+        });
+        w.next_change = Some(Tick(last.0 + interval));
     }
     // Natural changes go on under held weather, unreported (`held`).
     let mut unheard = Vec::new();
@@ -45,19 +61,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             break;
         }
         w.forced.remove(0);
-        w.fog_run = u32::from(levels.fog > 0);
-        w.storm_run = u32::from(is_storm(&levels));
         w.retarget(levels, tick, events);
     }
     if let Some(next) = w.next_change
         && tick >= next
     {
         w.changes += 1;
-        let (levels, fog_run, storm_run) = w.draw(seed, w.changes, limit, polar_wind_floor);
-        w.fog_run = fog_run;
-        w.storm_run = storm_run;
+        let lat = place.and_then(|p| p.1);
+        let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
+        let (levels, walk) = w.draw(seed, w.changes, &rule, floor, tick);
+        w.walk = walk;
         w.retarget(levels, tick, events);
-        w.next_change = Some(Tick(next.0 + interval));
+        w.last_change = Some(tick);
+        w.next_change = None;
+    }
+    if !second {
+        return;
     }
     if !tick.0.is_multiple_of(u64::from(TICKS_PER_SECOND)) {
         return;
@@ -103,6 +122,40 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         state.sea = sea::Sea::new(sea_state, seed, state.sea.config());
     }
+}
+
+/// The day of the year (as [`season_share`] counts it) and the latitude (degrees, + north)
+/// the weather's interval is read at: the mission's sky clock now, at the mean position of
+/// the computer-controlled ships and boats when there are any, else the player's boat
+/// (twoteam/behaviour_spec_two_team.md 5.1 (A; A? for the place)). Without a sky clock: the
+/// middle of the region's `month` (unknown: April), no latitude.
+pub fn season_place(state: &SimState, month: Option<u32>) -> (f64, Option<f64>) {
+    let Some(clock) = state.sensors.sky else {
+        return (season_day(month.unwrap_or(4), 15, 0.0), None);
+    };
+    let seconds = state.tick.0 / u64::from(TICKS_PER_SECOND);
+    let u = clock.time_at(seconds).to_utc();
+    let hours = f64::from(u.hour) + f64::from(u.minute) / 60.0;
+    let day = season_day(u32::from(u.month), u32::from(u.day), hours);
+    let (mut sum, mut n) = (glam::DVec3::ZERO, 0.0);
+    for (i, unit) in state.units.iter().enumerate() {
+        let moving = matches!(
+            unit.kind,
+            crate::state::UnitKind::Ship | crate::state::UnitKind::Submarine
+        );
+        if unit.alive && !unit.player && moving {
+            sum += state.bodies[i].position;
+            n += 1.0;
+        }
+    }
+    let at = if n > 0.0 {
+        Some(sum / n)
+    } else {
+        state.player().map(|p| state.bodies[p.index()].position)
+    };
+    // Map metres north of the equator (the world position's z points south).
+    let lat = at.map(|p| -clock.origin.offset(p).0.z / opensh_core::coords::METRES_PER_DEGREE);
+    (day, lat)
 }
 
 /// The weather's conditions at world position `p` (`None` without a dynamic weather).

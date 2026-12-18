@@ -136,7 +136,9 @@ fn visual_terms(
             }
         }
     }
-    // A burning unit lights itself (`fire::FIRE_NIGHT_LIGHT`).
+    // This tick's gun flashes (2.4 "The gun flash" (A)).
+    super::SensorState::note_flashes(state, events, tick);
+    // A burning unit's fire lights (`fire::FIRE_NIGHT_LIGHT`).
     fill_live(glow, n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
@@ -194,6 +196,7 @@ fn visual_terms(
                 masts: scopes[t].unwrap_or_default(),
                 glow: glow.get(t).copied().unwrap_or(0.0),
                 flare: flare.get(t).copied().unwrap_or(0.0),
+                flash: state.sensors.gun_flash(UnitId(t as u32), tick),
                 visibility: local_visibility.get(t).copied(),
                 moonlit,
             },
@@ -426,7 +429,14 @@ pub(super) fn shown_target(
         let dims = state.damage.hull(target)?;
         let wave = state.physics.waves(target);
         let (shape, top, _) = silhouette(info.kind, tb, &dims, &wave, lit.scope)?;
-        seen = SeenParts::of(info.kind, tb, &dims, &wave, lit.masts);
+        seen = SeenParts::of(
+            info.kind,
+            tb,
+            &dims,
+            &wave,
+            lit.masts,
+            crate::asw::model_box_of(state, target),
+        );
         (shape, top)
     };
     let (lit_by, flared) = (lit.glow, lit.flare);
@@ -439,8 +449,12 @@ pub(super) fn shown_target(
     // twoteam/ai_escorts_spec_two_team.md 2.6 (A)), with the clock alone the sky's light
     // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
-    // Each fire or star shell adds its own light (2.4 (A)).
-    let lamp = crate::fire::FIRE_NIGHT_LIGHT * lit_by.max(0.0) + flared.max(0.0);
+    // Each fire or star shell adds its own light by its distance (2.4 (A); the fire's
+    // lights taken `FIRE_LIGHT_OFFSET` from her centre, A?).
+    let lamp = crate::fire::FIRE_NIGHT_LIGHT
+        * lit_by.max(0.0)
+        * super::light_by_distance(super::FIRE_LIGHT_OFFSET)
+        + flared.max(0.0);
     let mut light = TargetLight {
         ambient: env.daylight,
         sun: 0.0,
@@ -448,6 +462,7 @@ pub(super) fn shown_target(
         sun_altitude: 0.0,
         moonlit: None,
         lamp,
+        flash: lit.flash,
     };
     if let Some(p) = place {
         light.moonlit = lit.moonlit;

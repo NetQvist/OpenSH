@@ -52,7 +52,7 @@ pub(super) fn drive(
         return;
     }
     let any_merchant = live.iter().any(|l| l.2);
-    let storm = storm_limit(state, live, any_merchant, state.convoy.convoys[ci].axis);
+    let storm = storm_limit(state, live);
     let seed = state.seed;
     let c = &mut state.convoy.convoys[ci];
     follow_route(c, seed, tick);
@@ -138,43 +138,16 @@ pub(super) fn follow_route(c: &mut Convoy, seed: u64, tick: Tick) {
     }
 }
 
-/// The speed (m/s) the convoy's slowest ship on station makes in the sea where she is,
-/// less the convoy's speed margin: the merchants' (every member's without merchants), each
-/// her master's heavy-weather limit (`physics::heavy_weather`) of her flank speed less what
-/// the waves take on the convoy's course (`physics::model::wave_speed_factor`) and what
-/// flooding leaves; infinite in a calm or unmodelled sea.
-pub(super) fn storm_limit(
-    state: &SimState,
-    live: &[(usize, UnitId, bool)],
-    any_merchant: bool,
-    axis: f64,
-) -> f64 {
-    let hs = state.sea.significant_height();
-    if hs <= 0.0 {
-        return f64::INFINITY;
-    }
-    let waves = state.sea.wave_direction();
-    let slowest = live
-        .iter()
-        .filter(|l| l.2 || !any_merchant)
-        .filter_map(|&(_, u, _)| {
-            let ClassParams::Ship(p) = &state.class_of(u).params else {
-                return None;
-            };
-            let cap = state.physics.storm_cap(u).unwrap_or(1.0);
-            let lost = crate::physics::model::wave_speed_factor(
-                hs * state.physics.sea_scale(u),
-                p.hull.length,
-                axis,
-                waves,
-            );
-            Some(cap * lost * max_speed(state, u) * speed_share(state, u))
-        })
-        .fold(f64::INFINITY, f64::min);
-    (slowest - state.convoy.config.speed_margin).max(0.0)
+/// The share of the convoy's speed of advance its ships keep in the wind: the smallest of
+/// their wind cuts (`physics::heavy_weather`, GWX only; twoteam/behaviour_spec_two_team.md
+/// 1.12 (A)), 1 without one. No sea slows a convoy otherwise (1.12).
+pub(super) fn storm_limit(state: &SimState, live: &[(usize, UnitId, bool)]) -> f64 {
+    live.iter()
+        .filter_map(|&(_, u, _)| state.physics.storm_cap(u))
+        .fold(1.0, f64::min)
 }
 
-/// Wheels the convoy's axis towards the next waypoint, sets the speed of advance (at most
+/// Wheels the convoy's axis towards the next waypoint, sets the speed of advance (cut by
 /// `storm`, [`storm_limit`]) and the zigzag, and moves the guide; returns the zigzag's
 /// course offset this tick.
 pub(super) fn advance_guide(
@@ -185,6 +158,7 @@ pub(super) fn advance_guide(
     storm: f64,
     tick: Tick,
 ) -> f64 {
+    // `storm`: the wind's cut of the order ([`storm_limit`]).
     let count = c.route.len();
     let base = if !c.finished && c.next < count {
         bearing_of(flat(c.route[c.next].position) - c.guide)
@@ -203,8 +177,16 @@ pub(super) fn advance_guide(
     c.axis = (c.axis + turn).rem_euclid(std::f64::consts::TAU);
 
     // Speed of advance: the leg speed below the slowest ship, slowed while the
-    // merchants lag.
-    let soa = c.leg_speed.min(c.pace_limit).min(storm).max(0.0);
+    // merchants lag, cut by the wind as the ships' own orders.
+    let soa = c.leg_speed.min(c.pace_limit).max(0.0);
+    let soa = if (crate::physics::heavy_weather::ORDER_MIN
+        ..=crate::physics::heavy_weather::ORDER_MAX)
+        .contains(&soa)
+    {
+        soa * storm
+    } else {
+        soa
+    };
     c.zigzag = (soa >= cfg.zigzag_speed - 1e-9).then(convoy_zigzag);
     if let Reaction::EmergencyTurn { until, .. } = c.reaction
         && tick >= until

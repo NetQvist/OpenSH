@@ -17,6 +17,12 @@ pub const NO_FUSE: f64 = 1.0e9;
 /// flight set). *Guess* (a fuse set by the range estimate bursts a few per cent early or
 /// late).
 pub const FUSE_ERROR: f64 = 0.05;
+/// An AI gun's fuse is set to the predicted distance, at least this (m;
+/// twoteam/ai_escorts_spec_two_team.md 5.1 (A)).
+pub const AI_FUSE_MIN: f64 = 200.0;
+/// ... spread evenly by up to ± this share × (1 − skill) (5.1 (A): ±30 %; green ±24 %,
+/// veteran ±6 %, elite none).
+pub const AI_FUSE_SPREAD: f64 = 0.3;
 
 /// A round in flight at aircraft.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]

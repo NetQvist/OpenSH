@@ -97,8 +97,6 @@ pub(crate) enum Stream {
     Intercept,
     /// Whether a radar beam paints a target (combined with the set's unit id by xor).
     RadarBeam,
-    /// A man collapsing in bad air (combined with his index by xor).
-    Collapse,
     /// The length of an enemy unit's next detection round (`sensors::detect::Rounds`).
     DetectionRound,
     /// A sensor's detection draw (combined with the target and the sensor kind by xor).
@@ -110,7 +108,7 @@ pub(crate) enum Stream {
 impl Stream {
     /// Every stream (for the collision check).
     #[cfg(test)]
-    const ALL: [Stream; 42] = [
+    const ALL: [Stream; 41] = [
         Stream::AircraftJump,
         Stream::BombRun,
         Stream::AircraftCharge,
@@ -149,7 +147,6 @@ impl Stream {
         Stream::ThermalLayer,
         Stream::Intercept,
         Stream::RadarBeam,
-        Stream::Collapse,
         Stream::DetectionRound,
         Stream::Detection,
         Stream::CrushSpread,
@@ -196,7 +193,6 @@ impl Stream {
             Stream::ThermalLayer => 0x5448_4552_4d00_0000,
             Stream::Intercept => 0x494E_5445_5200_0000,
             Stream::RadarBeam => 0x5241_4441_0000_0000,
-            Stream::Collapse => 0xA1F0_0000,
             Stream::DetectionRound => 0x524F_554E_4400_0000,
             Stream::Detection => 0x4445_5445_4300_0000,
             Stream::CrushSpread => 0x4352_5553_4800_0000,

@@ -19,7 +19,9 @@
 //!   towards the shallower end is stopped (she can still back off).
 //!
 //! A new contact (after being clear of the floor by [`CLEAR_MARGIN`]) sends
-//! `SeabedContact` and, above [`GENTLE_SPEED`] of impact speed, damages: a boat's hull and
+//! `SeabedContact` and, when its damage figure (the energy it loses × the collision factor ÷
+//! its mass, twoteam/behaviour_spec_two_team.md 6.18 (A); [`impact_figure`]) exceeds
+//! `collision::DAMAGE_FLOOR`, damages: a boat's hull and
 //! the compartments that touch, each holed as much as it is damaged (a small blast at the
 //! contact point below the waterline: it leaks by the ordinary rule and the crew mends it,
 //! twoteam/damage_control_spec_two_team.md 3.1a (A)), then (harder) the planes, rudder and
@@ -77,10 +79,13 @@ impl SeabedSource for SlopedSeabed {
     }
 }
 
-/// Impact speed up to which a contact does no damage (m/s): a boat settling on the bottom
-/// trimmed slightly heavy or sliding at a knot or two. *Guess* (bottoming was a normal
-/// tactic in shallow water).
-pub const GENTLE_SPEED: f64 = 0.5;
+/// The damage figure of a hull striking the sea bed at `impact` m/s (stopped along the
+/// floor's normal): the energy it loses (½·m·v²) × the set's collision factor ÷ its own
+/// mass (twoteam/behaviour_spec_two_team.md 6.18 (A): the sea bed and land), so ½·v² ×
+/// factor whatever the hull; it damages above `collision::DAMAGE_FLOOR` only.
+pub fn impact_figure(impact: f64, factor: f64) -> f64 {
+    0.5 * impact * impact * factor.max(0.0)
+}
 /// Impact speed above which a boat's planes, rudder and screws at the touching end are hit
 /// (m/s). *Guess.*
 pub const HARD_SPEED: f64 = 1.0;
@@ -97,18 +102,18 @@ pub const GROUNDING_SHARE: f64 = 0.4;
 /// submarine: her way into it stops and counts as impact speed (× [`GROUNDING_SHARE`];
 /// about 14°). *Guess.*
 pub const STEEP_SLOPE: f64 = 0.25;
-/// Charge units per (m/s above [`GENTLE_SPEED`])² per (1000 t)^(2/3) of a submarine's
-/// mass, against the hull and the touching compartments (and per (m/s above
-/// [`HARD_SPEED`])² against the outside gear). *Tuning* to the two bottom contacts observed
-/// by an agent playing the original stock game (2026-12-12,
-/// `notes/observed/handling/sea-floor.md`): a VIIC settling onto 58 m at ahead standard kept 97 %
-/// hull integrity (ours touches at about 1.2 m/s), one crash-diving from flank onto 39 m
-/// 93 % (about 1.6 m/s); was a 150 *guess*.
+/// Charge units per (m/s above [`HARD_SPEED`])² per (1000 t)^(2/3) of a submarine's mass
+/// against the outside gear at the touching end (planes, rudder, screws). *Tuning* to the
+/// two bottom contacts observed by an agent playing the original stock game (2026-12-12,
+/// `notes/observed/handling/sea-floor.md`).
 pub const SUB_CHARGE: f64 = 67.0;
-/// The same for surface ships (their hit points are half a boat's per surface; a
-/// grounding spreads over the bottom plating). *Guess*: a 10 000 t merchant grounding at
-/// 10 kt loses about 40 % of her hit points and is holed; at 4 kt about 5 %.
-pub const SHIP_CHARGE: f64 = 12.0;
+/// Charge units per unit of a hull's damage figure ([`impact_figure`]) against the hull (a
+/// boat's touching compartments, a ship's keel). *Ours*, calibrated by damage as
+/// twoteam/behaviour_spec_two_team.md 6.18 (A?) asks: fitted to the two bottom contacts
+/// observed by an agent playing the original stock game (2026-12-12,
+/// `notes/observed/handling/sea-floor.md`; a VIIC settling at about 1.2 m/s kept 97 % hull
+/// integrity, one at about 1.6 m/s 93 %): here about 96 % and 93 %.
+pub const SEABED_CHARGE_PER_FIGURE: f64 = 5.0;
 /// Time constant in which a hull on the floor loses its way by friction (s); the engines
 /// still push against it. *Tuning* to the boats creeping along the bottom observed by an
 /// agent playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`):
@@ -440,7 +445,8 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     if !new {
         return;
     }
-    let damaged = impact > GENTLE_SPEED && !touching.is_empty();
+    let figure = impact_figure(impact, state.collisions.factor);
+    let damaged = figure > crate::collision::DAMAGE_FLOOR && !touching.is_empty();
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::SeabedContact {
@@ -545,8 +551,9 @@ fn station_compartment(state: &SimState, id: UnitId, k: usize, compartments: usi
         })
 }
 
-/// Damage of a new contact at `impact` m/s (above [`GENTLE_SPEED`]) on the `touching`
-/// stations.
+/// Damage of a new contact at `impact` m/s (its figure above `collision::DAMAGE_FLOOR`) on
+/// the `touching` stations: [`SEABED_CHARGE_PER_FIGURE`] × its figure, piercing (the hull's
+/// armour never stops it), shared by the stations.
 fn strike(
     state: &mut SimState,
     id: UnitId,
@@ -555,12 +562,11 @@ fn strike(
     touching: &[usize],
     events: &mut Vec<SimEvent>,
 ) {
-    let excess = impact - GENTLE_SPEED;
     let scale = (h.tonnes / 1000.0).max(0.0).powf(2.0 / 3.0);
     let n = touching.len() as f64;
     let body = state.bodies[id.index()];
+    let charge = SEABED_CHARGE_PER_FIGURE * impact_figure(impact, state.collisions.factor);
     if h.submarine {
-        let charge = SUB_CHARGE * excess * excess * scale;
         let hard = (impact - HARD_SPEED).max(0.0);
         let compartments = damage::BOAT_COMPARTMENTS.len();
         for &k in touching {
@@ -590,7 +596,6 @@ fn strike(
             },
         });
     } else {
-        let charge = SHIP_CHARGE * excess * excess * scale;
         for (j, &k) in touching.iter().enumerate() {
             let p = station(&body, h.length, k);
             let point = glam::DVec3::new(p.x, -keel_at(&body, h, k), p.y);

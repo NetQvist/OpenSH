@@ -310,6 +310,7 @@ impl Report {
             Self::AirReserve(90),
             Self::BoatDestroyed,
             Self::CrewShort(Compartment::DieselEngines),
+            Self::AirSpent,
             Self::Refusal(CrewRefusal::NoCrewAvailable),
             Self::Refusal(CrewRefusal::DeckGunRoughSea),
             Self::Equipment {

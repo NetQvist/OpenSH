@@ -2,8 +2,7 @@
 //!
 //! The data gives each boat one point of its surfaced range table, `Ranges.Surfaced`
 //! (`miles` at `knots`, the `.sim`'s `unit_Submarine`; stock Type VIIC 6500 nm at 12 kt).
-//! The burn follows the battery model's form ([`crate::physics::model::battery_drain`]): a
-//! share of the tank per second of `(u / u_ref)^3 / t_ref`, `t_ref` = range / speed, so the
+//! The burn is a share of the tank per second of `(u / u_ref)^3 / t_ref`, `t_ref` = range / speed, so the
 //! data's range at its speed comes out exactly and the range at speed `u` is
 //! `R_ref · (u / u_ref)^(−2)`; a running diesel never burns below [`IDLE_BURN`] of its rated
 //! burn, the burn at full revolutions (twoteam/behaviour_spec_two_team.md 1.8 (A)).

@@ -118,7 +118,9 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     let candidates = || {
         state.sensors.held_by(id).filter(move |&t| {
             let u = &state.units[t.index()];
-            t != id && u.alive && hostile(side, u.side)
+            // A neutral also fires on a unit that hit a neutral (`asw::neutral`,
+            // twoteam/ai_escorts_spec_two_team.md 1.3 (A)).
+            t != id && u.alive && crate::asw::hostile_units(state, id, t)
         })
     };
     let (wanted, range) = match (m.gun.role, player_side) {

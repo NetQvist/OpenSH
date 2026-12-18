@@ -54,7 +54,7 @@ pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 pub use constants::*;
 pub use crew_ai::CrewGunnery;
 pub use firing::*;
-pub use flak::{FUSE_ERROR, Flight, MAX_FLIGHT, NO_FUSE};
+pub use flak::{AI_FUSE_MIN, AI_FUSE_SPREAD, FUSE_ERROR, Flight, MAX_FLIGHT, NO_FUSE};
 pub use hand::{GunLay, MountPose, TRIGGER_HOLD, train_towards};
 pub(crate) use shells::ShellScratch;
 use shells::*;

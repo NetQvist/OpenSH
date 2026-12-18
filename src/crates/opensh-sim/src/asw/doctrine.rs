@@ -31,9 +31,10 @@ impl Default for Doctrine {
 }
 
 /// How well a unit's crew fights (0.2 green .. 1 elite): one skill per unit drives its gun
-/// crews' aim and pause (`guns`), its escorts' lead on the boat and offset approach
-/// (twoteam/ai_escorts_spec_two_team.md 1.2, 4.1, 4.2 (A); never the charges' depth) and,
-/// fitted to the observer's rule of thumb, how long a lost contact is searched.
+/// crews' aim and pause (`guns`) and its escorts' lead on the boat and offset approach
+/// (twoteam/ai_escorts_spec_two_team.md 1.2, 4.1, 4.2 (A); never the charges' depth). It
+/// changes no hunt's length: an attack lasts at most an hour, a search 20 minutes, in every
+/// year and for every crew (3.8 (A)).
 ///
 /// From the unit's `CrewRating` 0..4 (`notes/formats/mis/README.md`; default 3) in even fifths,
 /// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the observer, 2026-12-13,
@@ -41,27 +42,10 @@ impl Default for Doctrine {
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skill(pub f64);
 
-/// Exponent of [`Skill::persistence`] (*fit* to the stock veteran's give-up times).
-pub const PERSISTENCE_EXPONENT: f64 = 4.2;
-/// Scale of [`Skill::persistence`] (*fit*: the elite factor 2.6, which held the observed
-/// "hours" when the earlier dated doctrine multiplied the elite 2 by 1.3 in 1943).
-pub const PERSISTENCE_SCALE: f64 = 2.35;
-
 impl Skill {
     /// The skill of a `CrewRating` (clamped to 0..4).
     pub fn from_rating(rating: i64) -> Self {
         Self((rating.clamp(0, 4) + 1) as f64 / 5.0)
-    }
-
-    /// Factor on the search time: 0.25 + 2.35 × skill^4.2 (green 0.25, 0.4: 0.31, 0.6: 0.53,
-    /// veteran 1.17, elite 2.6), the same in every year. *Guess* fitted to the observer's
-    /// rule of thumb (2026-12-12, from play): stock escorts (mostly veteran, `CrewRating`
-    /// 3) give up 10–30 min after losing the boat, elite crews keep at it far longer (with
-    /// the packs' 30 min lost-contact time an elite crew searches 78 min). The specification's crews differ
-    /// only in how they aim (twoteam/ai_escorts_spec_two_team.md 3.8 (A)); the observation
-    /// ranks above it, so this factor stays until measured.
-    pub fn persistence(self) -> f64 {
-        0.25 + PERSISTENCE_SCALE * self.0.powf(PERSISTENCE_EXPONENT)
     }
 }
 
@@ -89,12 +73,5 @@ mod tests {
         for (r, k) in [(0, 0.2), (1, 0.4), (2, 0.6), (3, 0.8), (4, 1.0)] {
             assert!((Skill::from_rating(r).0 - k).abs() < 1e-12, "{r}");
         }
-        // Search persistence rises with every step; the elite factor is 2.6.
-        assert!((Skill::from_rating(4).persistence() - 2.6).abs() < 1e-12);
-        assert!(
-            (0..4)
-                .all(|r| Skill::from_rating(r).persistence()
-                    < Skill::from_rating(r + 1).persistence())
-        );
     }
 }

@@ -142,16 +142,9 @@ impl WaveSea {
             waves: state.sea.has_waves(),
             hs: state.sea.significant_height(),
             peak_period: state.sea.peak_period(),
-            direction: state.sea.wave_direction(),
             config,
             viewers,
         }
-    }
-
-    /// Share of the maximum speed kept in this sea (surface hulls; `scale`: the field's
-    /// height scale where the hull is, `weather::local_sea`).
-    pub(super) fn speed_factor(&self, p: &ShipParams, body: &Body, scale: f64) -> f64 {
-        model::wave_speed_factor(self.hs * scale, p.hull.length, body.heading, self.direction)
     }
 
     /// How the floating hull at `body` rides: it follows the drawn sea in full (the

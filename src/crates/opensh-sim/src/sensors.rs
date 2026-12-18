@@ -16,6 +16,7 @@
 //! tower breaks the surface.
 
 pub mod acoustic;
+pub mod blocking;
 pub mod clutter;
 pub mod daylight;
 pub mod decoy;
@@ -301,6 +302,73 @@ pub struct SensorState {
     /// Per unit its watch's sweeping beam (`detect::Beam`, the player's boats; not saved: a
     /// boat set up from a save starts it at the bow, answers_round5_detect AI 2.5 (A)).
     watch_beams: Vec<detect::Beam>,
+    /// The ships and boats whose gun last fired a round with a firing effect, and when (the
+    /// gun flash, [`GUN_FLASH_FADE`]; not saved: gone within 10 s).
+    flashes: Vec<(UnitId, Tick)>,
+}
+
+/// A gun flash's light on its own ship or boat: 1 as the round leaves, falling by this
+/// much a second, added whole (no weight by direction or distance;
+/// twoteam/ai_escorts_spec_two_team.md 2.4 "The gun flash" (A; A? which guns);
+/// answers_round7_weapons_detect r5detect AI 2.4 (A)).
+pub const GUN_FLASH_FADE: f64 = 0.1;
+
+/// A light's distance term: luminance × intensity × d ÷ (d + this) for a target d m from
+/// the light, nothing from its range on (2.4 "The light on the target", Distance (A);
+/// r5detect AI 2.4 (A)).
+pub const LIGHT_NEAR: f64 = 20.0;
+
+/// Where a burning ship's fire lights stand from her centre (m): the fire effects' light
+/// objects are not read (*ours*, A?: the answer's "30–50 m from her centre"), so a fire
+/// aboard adds its light × 40 ÷ 60.
+pub const FIRE_LIGHT_OFFSET: f64 = 40.0;
+
+/// The distance term of a light `d` m from the target ([`LIGHT_NEAR`]).
+pub fn light_by_distance(d: f64) -> f64 {
+    let d = d.max(0.0);
+    d / (d + LIGHT_NEAR)
+}
+
+impl SensorState {
+    /// Records this tick's gun flashes from `events` (the last ones, at `tick`): a ship's or
+    /// boat's gun firing a round whose gun links a muzzle effect (`GunParams::muzzle_effect`).
+    pub(crate) fn note_flashes(state: &mut SimState, events: &[SimEvent], tick: Tick) {
+        let mut fired = Vec::new();
+        for e in events.iter().rev().take_while(|e| e.tick == tick) {
+            if let crate::event::SimEventKind::GunFired { unit, mount, .. } = e.kind
+                && matches!(
+                    state.units.get(unit.index()).map(|u| u.kind),
+                    Some(UnitKind::Ship | UnitKind::Submarine)
+                )
+                && state
+                    .guns
+                    .mounts(unit)
+                    .get(usize::from(mount))
+                    .is_some_and(|m| m.gun.muzzle_effect.is_some())
+            {
+                fired.push(unit);
+            }
+        }
+        let flashes = &mut state.sensors.flashes;
+        let gone = (1.0 / GUN_FLASH_FADE / crate::time::DT).ceil() as u64;
+        flashes.retain(|&(u, at)| tick.0.saturating_sub(at.0) < gone && !fired.contains(&u));
+        for u in fired {
+            if !flashes.iter().any(|&(f, _)| f == u) {
+                flashes.push((u, tick));
+            }
+        }
+    }
+
+    /// The gun flash's light on unit `id` at `tick` (0..1, [`GUN_FLASH_FADE`]).
+    pub fn gun_flash(&self, id: UnitId, tick: Tick) -> f64 {
+        self.flashes
+            .iter()
+            .find(|&&(u, _)| u == id)
+            .map_or(0.0, |&(_, at)| {
+                let age = tick.0.saturating_sub(at.0) as f64 * crate::time::DT;
+                (1.0 - GUN_FLASH_FADE * age).max(0.0)
+            })
+    }
 }
 
 impl SensorState {
@@ -483,14 +551,17 @@ struct TargetLight {
     sun_altitude: f64,
     /// The data set's moonlight factor (`pass::as_seen`).
     moonlit: Option<(factors::Moonlight, f64)>,
-    /// The fires' and star shells' light on the target (luminance × intensity, before
-    /// [`LAMP_WEIGHT`]).
+    /// The fires' and star shells' light on the target (luminance × intensity × the
+    /// distance term, before [`LAMP_WEIGHT`]).
     lamp: f64,
+    /// Her own gun flash ([`GUN_FLASH_FADE`]), added whole.
+    flash: f64,
 }
 
-/// The half-cosine weight of a light on the target itself or above it (a fire aboard, a
-/// star shell overhead): its elevation near 90° gives ½ from any bearing
-/// (`envlight::half_cosine`; *ours*: the lights' positions are not followed).
+/// The half-cosine weight of another light: the angle between the light object's own axis
+/// and the line of sight, the light's place playing no part; an upright axis and a level
+/// line give ½ (2.4 "The light on the target", Direction (A; A? for any model that turns its
+/// light; *ours*: no light model's axis is read, all taken upright)).
 const LAMP_WEIGHT: f64 = 0.5;
 
 impl TargetLight {
@@ -501,7 +572,9 @@ impl TargetLight {
         } else {
             0.0
         };
-        pass::as_seen(self.ambient + self.sun * w, self.moonlit) + self.lamp * LAMP_WEIGHT
+        pass::as_seen(self.ambient + self.sun * w, self.moonlit)
+            + self.lamp * LAMP_WEIGHT
+            + self.flash
     }
 }
 
@@ -533,6 +606,8 @@ struct Lit {
     masts: [Option<periscope::RaisedMast>; 2],
     glow: f64,
     flare: f64,
+    /// Her own gun flash ([`SensorState::gun_flash`]).
+    flash: f64,
     visibility: Option<f64>,
     /// The data set's moonlight and the moon's weight ([`moonlit`]).
     moonlit: Option<(factors::Moonlight, f64)>,

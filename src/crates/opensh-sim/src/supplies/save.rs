@@ -1,5 +1,5 @@
-//! Save of the supplies table (`sim.supplies`): per unit the fuel, the air aboard (CO2,
-//! oxygen, bottled oxygen) and the two diesel flags. Nothing is left out. The table's
+//! Save of the supplies table (`sim.supplies`): per unit the fuel, the air aboard (air used,
+//! oxygen, bottles, the step clock) and the two diesel flags. Nothing is left out. The table's
 //! length is saved too (rows are made on first use; a unit without a row is full).
 
 #[cfg(test)]
@@ -16,9 +16,10 @@ mod tests {
         a.set_atmosphere(
             UnitId(1),
             Atmosphere {
-                co2: 0.25,
+                used: 0.25,
                 oxygen: 19.5,
                 bottled: 0.4,
+                clock: 120.0,
             },
         );
         a.row_mut(UnitId(1)).seen = true;

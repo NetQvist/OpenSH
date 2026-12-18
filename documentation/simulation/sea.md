@@ -160,11 +160,10 @@ At 10 m/s the waves' period (6.5 s) is near the VIIC's heave and pitch periods (
 she rides the crests and now and then shows her keel. Synthetic classes in a fully developed
 sea (`motion_grows_with_wind_and_long_ships_pitch_less`) show the same trends.
 
-**Speed loss in waves** (surface ships and surfaced boats; statistical, every unit and tick,
-no point queries): the engines' maximum speed × `1 − 0.9·f·H_s²/L` (at most 60 % loss), `f` =
-1 head to sea, 0.55 abeam, 0.1 running before it *(guess: added resistance grows with the
-wave height squared and falls with the length)*. Stock C2 at flank in 15 m/s: 0.84 of flank
-head to sea, 0.91 abeam, 0.98 before the sea; the VIIC loses about a third head to sea.
+**No speed loss in waves**: no rule slows a ship or a boat in waves (twoteam/
+behaviour_spec_two_team.md 1.12 (A)); only the hull's own motion and a screw out of the water
+cost way. A stock C2 at flank in 15 m/s makes her full flank at any heading to the sea
+(test `no_rule_slows_a_ship_in_waves`).
 
 **Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the weather has no
 fronts (`simulation/sensors-light-weather.md`, "Weather", Position), so the scene's one wave
@@ -193,19 +192,20 @@ simulated second (4 lattice corners), 7 µs per snapshot (144 corners). The sens
 reviewed scales, not the fronts: the 321-unit sensors tick (stock convoy copies, patrol fronts)
 is unchanged by it, 316–358 µs median against 334–360 µs reading one sea.
 
-**Heavy weather** (`physics::heavy_weather`; a rule of our own, *guesses*, `open-values.md`:
-no set's data has one and it was not observed): the master of an AI surface ship eases her
-down in a heavy sea. Where she is, once `H_s` passes 2.5 m (the top of sea state 4), her
-revolutions are limited to `1 − k·(H_s − 2.5)/√L` of flank (`k` 1.2 merchants, 0.9 warships;
-at least 0.3), reviewed each simulated second in steps of 0.05 with a dead band of a step
-(`Row::storm_cap`, saved), applied to the ordered speed while the order itself stands (as the
-snorkel's wind limit). The waves' own loss comes on top. The player's boat is never limited.
-Stock ships at flank head to sea (`real_sea_storm_slowing`): at 15 m/s (`H_s` 5 m) a Flower
-corvette is limited to 0.70 and makes 0.44 of flank, a Clemson 0.75 / 0.57, a 140 m merchant
-0.75 / 0.62, a battleship 0.85 / 0.77; at 18 m/s (the strongest mission wind with a front's
-+3 m/s) 0.55 / 0.22, 0.65 / 0.39, 0.60 / 0.35, 0.75 / 0.63; at 10 m/s at most 0.95. Convoys
-keep station at their slowest ship ("Convoys", Guide). Tests `ships_ease_down_in_a_heavy_sea`,
-`a_convoy_keeps_station_at_its_slowest_ship_in_a_gale`, `heavy_weather::tests`.
+**Heavy weather** (`physics::heavy_weather`; twoteam/behaviour_spec_two_team.md 1.12 (A)).
+Stock and OAE: no rule slows a ship or a boat in wind or waves; a convoy in a gale keeps its
+ordered speed, and only the hull's own motion in the waves and a screw out of the water cost
+way. GWX only (`Tuning::wind_cuts_orders`, profile `[WEATHER] WindCutsOrders`; fixed in the
+pack's patch, no data key): the ordered speed of every computer-controlled ship and boat is
+cut by the wind where she is, to 0.85 of the order from 10 m/s and to 0.70 from 14 m/s (the
+wind in whole metres a second: 13.9 counts as 13), for orders ahead between 1.5 and 40 m/s.
+It cuts the order (a speed order, or the telegraph step's speed), so the screws turn for the
+lower speed and she settles there, at any heading and whatever her length; the order itself
+stands. Reviewed each simulated second (`Row::storm_cap`, the share kept). The player's boat
+is spared (A?). A convoy's speed of advance is cut the same way, so its ships keep station
+("Convoys", Guide). A C2 at flank in a 17 m/s gale: stock 1.00 of flank, GWX 0.70. Tests
+`only_gwx_cuts_a_ships_order_in_the_wind`, `real_sea_storm_slowing` (GWX's cut on stock
+ships), `stress_convoy_keeps_station_in_a_gale_under_gwx_wind_cut`, `heavy_weather::tests`.
 
 **Sensors** (`sensors.rs`; with a modelled sea only):
 - Sea state for the sensors' sea terms = the WMO (Douglas) code of `H_s` (interpolated:

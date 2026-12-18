@@ -383,16 +383,24 @@ impl Shape {
     }
 }
 
-/// What a target shows the enemy's eyes, part by part, before the eye's band cuts it
-/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area" (A); answers_round5_detect AI
-/// 2.14 (A)): the hull and the raised masts. Each part counts only the height it has inside
-/// the eye's band, which starts at its `MinHeight` above the sea ([`SeenParts::area`]).
+/// What a target shows the enemy's eyes and radar, part by part, before the sensor's band
+/// cuts it (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", "Which model parts"
+/// (A); answers_round5_detect AI 2.14 (A); answers_round7_weapons_detect r5detect AI 2.4,
+/// 2.14 (A)): the hull, the superstructure or a boat's tower, and the raised masts. Each
+/// part counts only the height it has inside the band, which starts at its `MinHeight`
+/// above the sea ([`SeenParts::area`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct SeenParts {
-    /// The hull above the water: length, breadth and height (m). The superstructure and a
-    /// boat's tower are not told apart from it (*ours*: no reader of those parts' sizes),
-    /// so their height is the silhouette's ([`silhouette`]).
-    hull: Option<(f64, f64, f64)>,
+    /// The hull: length, breadth, and its bottom and top above the sea (m). With a model
+    /// the main object's box as it lies (`asw::ModelBox`); without one the silhouette's
+    /// height from the sea up ([`silhouette`]: ships 0.4 × the mast, a surfaced boat 2.5 m,
+    /// a dived boat's tower as far as it breaks the waves; *guesses*).
+    hull: Option<(f64, f64, f64, f64)>,
+    /// A ship's superstructure or a boat's tower, seen as a block twice as long as broad:
+    /// breadth, bottom and top above the sea (m). A ship's is her main box again from the
+    /// draught line (box bottom + the `.sim` `draught`) to its top, none with `draught`
+    /// unset; a boat's the tower's own box stacked from her draught line.
+    block: Option<(f64, f64, f64)>,
     /// The raised masts above the water (`periscope::masts`).
     masts: [Option<super::periscope::RaisedMast>; 2],
     /// The tower's top above the water (m; ≤ 0 under it): the masts count above it.
@@ -410,17 +418,46 @@ impl SeenParts {
         }
     }
 
-    /// A ship's or a boat's at `body` (calm-water pose; `wave` the waves at the hull): the
-    /// hull above the water by its silhouette's height ([`silhouette`]: ships 0.4 × the
-    /// mast, a surfaced boat 2.5 m, a submerged boat's tower as far as it breaks the
-    /// waves), and the raised masts `masts`.
+    /// A ship's or a boat's at `body` (calm-water pose; `wave` the waves at the hull): with
+    /// its model's boxes (`boxes`, `asw::ModelBox`) the main box as it lies, the
+    /// superstructure or tower block and the masts above the block's top; without them the
+    /// hull by its silhouette's height ([`silhouette`]) and the masts above the tower's
+    /// top; and the raised masts `masts`.
     pub(super) fn of(
         kind: UnitKind,
         body: &Body,
         dims: &crate::damage::HullProfile,
         wave: &WaveView,
         masts: [Option<super::periscope::RaisedMast>; 2],
+        boxes: Option<&crate::asw::ModelBox>,
     ) -> Self {
+        // How far the hull's origin stands above the water at the hull.
+        let lift = body.position.y
+            + if kind == UnitKind::Submarine && wave.active {
+                wave.pose.heave - wave.surface
+            } else {
+                0.0
+            };
+        if let Some(b) = boxes.filter(|b| b.length > 0.0 && b.breadth > 0.0) {
+            let line = b.draught_line() + lift;
+            let (block, tower_top) = match (kind, b.tower) {
+                (UnitKind::Submarine, Some((height, breadth))) => {
+                    (Some((breadth, line, line + height)), line + height)
+                }
+                (UnitKind::Submarine, None) => (None, tower_exposure(body, dims.height, wave)),
+                _ => (
+                    (b.draught > 0.0).then_some((b.breadth, line, b.top + lift)),
+                    0.0,
+                ),
+            };
+            return Self {
+                hull: Some((b.length, b.breadth, b.bottom + lift, b.top + lift)),
+                block,
+                masts,
+                tower_top,
+                fixed: 0.0,
+            };
+        }
         let hull_height = match kind {
             UnitKind::Ship => SHIP_SILHOUETTE * dims.height,
             UnitKind::Submarine if body.depth() <= SURFACED_MAX_DEPTH => SUBMARINE_SILHOUETTE,
@@ -435,7 +472,8 @@ impl SeenParts {
             _ => 0.0,
         };
         Self {
-            hull: (hull_height > 0.0).then_some((dims.length, dims.beam, hull_height)),
+            hull: (hull_height > 0.0).then_some((dims.length, dims.beam, 0.0, hull_height)),
+            block: None,
             masts,
             tower_top,
             fixed: 0.0,
@@ -447,6 +485,8 @@ impl SeenParts {
     /// weight `1 − |cos θ|` and the end weight `1 − |sin θ|`:
     /// - the hull: its height in the band × (length × side weight + breadth × end weight),
     ///   plus the deck, length × breadth × both weights; nothing without height in the band;
+    /// - the superstructure or tower block: its height in the band × its breadth ×
+    ///   (2 × side weight + end weight);
     /// - each mast: (its box's length × side weight + breadth × end weight) × the height its
     ///   tip stands above the higher of the band's lower edge and the tower's top.
     pub(super) fn area(&self, body: &Body, from: DVec3, band_low: f64) -> f64 {
@@ -456,10 +496,16 @@ impl SeenParts {
         let end = 1.0 - off.sin().abs();
         let low = band_low.max(0.0);
         let mut area = self.fixed;
-        if let Some((length, breadth, height)) = self.hull {
-            let h = height - low;
+        if let Some((length, breadth, bottom, top)) = self.hull {
+            let h = top - low.max(bottom);
             if h > 0.0 {
                 area += h * (length * side + breadth * end) + length * breadth * side * end;
+            }
+        }
+        if let Some((breadth, bottom, top)) = self.block {
+            let h = top - low.max(bottom);
+            if h > 0.0 {
+                area += h * breadth * (2.0 * side + end);
             }
         }
         let floor = low.max(self.tower_top);
@@ -482,8 +528,15 @@ pub(crate) fn seen_area(state: &SimState, id: UnitId, from: DVec3, band_low: f64
         .then(|| super::periscope::masts(state, id))
         .flatten()
         .unwrap_or_default();
-    SeenParts::of(info.kind, body, &dims, &state.physics.waves(id), masts)
-        .area(body, from, band_low)
+    SeenParts::of(
+        info.kind,
+        body,
+        &dims,
+        &state.physics.waves(id),
+        masts,
+        crate::asw::model_box_of(state, id),
+    )
+    .area(body, from, band_low)
 }
 
 impl EyeTerms {
@@ -696,7 +749,7 @@ mod tests {
         assert!((towered.area(&b, beam, 0.0) - 2.0).abs() < 1e-9);
         // A surfaced hull 67 × 6.2 m, 2.5 m out: beam-on its side, at 45° side, end and deck.
         let hull = SeenParts {
-            hull: Some((67.0, 6.2, 2.5)),
+            hull: Some((67.0, 6.2, 0.0, 2.5)),
             ..SeenParts::default()
         };
         assert!((hull.area(&b, beam, 0.0) - 167.5).abs() < 1e-6);
@@ -704,5 +757,15 @@ mod tests {
         assert!((hull.area(&b, oblique, 0.0) - expect).abs() < 1e-6);
         // Nothing of the hull in a band starting above it.
         assert_eq!(hull.area(&b, beam, 3.0), 0.0);
+        // A tower block 3.5 m broad from 1 m to 6 m (r5detect AI 2.4 (A)): beam-on twice its
+        // breadth, bow-on once, above the band's edge; the masts count above its top.
+        let towered = SeenParts {
+            block: Some((3.5, 1.0, 6.0)),
+            ..hull
+        };
+        assert!((towered.area(&b, beam, 0.0) - (167.5 + 5.0 * 3.5 * 2.0)).abs() < 1e-6);
+        let (b, bow) = at(0.0);
+        assert!((towered.area(&b, bow, 0.0) - (2.5 * 6.2 + 5.0 * 3.5)).abs() < 1e-6);
+        assert!((towered.area(&b, bow, 2.0) - (0.5 * 6.2 + 4.0 * 3.5)).abs() < 1e-6);
     }
 }

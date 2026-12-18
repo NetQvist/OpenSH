@@ -223,7 +223,7 @@ fn ordered_up_she_lifts_off_the_floor() {
 }
 
 #[test]
-fn slow_settle_does_no_damage() {
+fn slow_settle_does_little_damage() {
     // At 70 m and 2 kt, ordered to 90 m: the planes take her down at a few cm/s onto the
     // floor at 80 m.
     let (mut s, id) = boat(70.0, 1.0, FlatSeabed(80.0));
@@ -244,12 +244,11 @@ fn slow_settle_does_no_damage() {
         s.damage.integrity(id)
     );
     assert_eq!(c.len(), 1, "{c:?}");
-    assert!(!c[0].1 && c[0].0 < 0.5, "{c:?}");
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e.kind, SimEventKind::Damaged { unit, .. } if unit == id))
-    );
+    // twoteam/behaviour_spec_two_team.md 6.18 (A): the figure ½·v² × 10 passes 0.1 from
+    // about 0.14 m/s, so even a slow settle marks the hull, but only by a few charge units.
+    assert!(c[0].0 < 0.5, "{c:?}");
+    assert_eq!(c[0].1, c[0].0 > 0.15, "{c:?}");
+    assert!(s.damage.integrity(id) > 0.99);
     assert!((keel(&s, id) - 80.0).abs() < 1.0);
 }
 

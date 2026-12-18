@@ -84,14 +84,12 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     {
         // Straight-line wear from the start to the `.zon`'s `CrashSpeed` at the effective
         // crush depth and on beyond it; the wear lowers the crush depth, so she wears
-        // faster and faster (twoteam/diving_spec_two_team.md 8.3 (A)). `CrashSpeed` is in
-        // the `.zon` hull's own hit points; the loss runs at [`CRUSH_LOSS_SHARE`] of it
-        // (8.3 (A?): the observed times).
+        // faster and faster (twoteam/diving_spec_two_team.md 8.3 (A), corrected: no
+        // further factor). `CrashSpeed` is in the `.zon` hull's own hit points.
         let start = CRUSH_START * crush;
         let share = row
             .hull_crush
-            .map_or(CRUSH_SPEED_SHARE, |c| c.speed / c.hit_points)
-            * CRUSH_LOSS_SHARE;
+            .map_or(CRUSH_SPEED_SHARE, |c| c.speed / c.hit_points);
         row.damage += hull.hit_points * share * (centre - start) / (crush - start).max(1.0) * DT;
         let warn = row
             .crush_warned

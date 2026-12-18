@@ -1,106 +1,84 @@
-//! Ships slowing in heavy weather (`documentation/simulation/sea.md`, "Heavy weather"): a
-//! rule of our own. No data set has one and it was not observed
-//! (`documentation/open-values.md`); every constant here is a *guess*.
+//! The wind's cut of the ordered speed (`documentation/simulation/sea.md`, "Heavy weather";
+//! twoteam/behaviour_spec_two_team.md 1.12 (A; A? for sparing the player)).
 //!
-//! Besides the speed the waves take from every hull ([`super::model::wave_speed_factor`],
-//! involuntary), the master of an AI surface ship eases her down in a heavy sea to spare
-//! hull and cargo: once the significant wave height where she is passes [`FREE_HS`], her
-//! speed is limited to a share of her flank speed that falls with the height over it and
-//! rises with the square root of her length (a long hull bridges the waves), more for a
-//! merchant (laden, low freeboard) than for a warship. The limit is reviewed each simulated
-//! second in steps of [`STEP`] with a dead band, saved with the physics, and applied to the
-//! ordered speed (the order itself stands, as the snorkel's wind limit); the waves' own
-//! loss comes on top. Convoys keep station at their slowest merchant's speed in the sea
-//! (`convoy::drive::storm_limit`).
+//! Stock and OAE have no such rule: a ship or boat keeps her ordered speed in any wind; only
+//! her own motion in the waves and a screw out of the water cost way. GWX's patch cuts the
+//! ordered speed of every computer-controlled ship and boat by the wind: to
+//! [`CUT_STRONG`] of the order from a wind of [`WIND_STRONG`] m/s, to [`CUT_FRESH`] from
+//! [`WIND_FRESH`] (the wind in whole metres a second), for orders ahead between
+//! [`ORDER_MIN`] and [`ORDER_MAX`] m/s. It cuts the order, so the screws turn for the lower
+//! speed and she settles there, at any heading and whatever her length. The player's boat
+//! is spared (A?). The cut is reviewed each simulated second (`Row::storm_cap`, the factor)
+//! and applied to the order for the engine's step; the order itself stands.
 
 use super::{ClassParams, Row, SimState};
 use crate::time::TICKS_PER_SECOND;
 
-/// Significant wave height (m) up to which nobody slows (the top of sea state 4, "moderate").
-pub const FREE_HS: f64 = 2.5;
-/// Share of the flank speed given up per metre of wave height over [`FREE_HS`] per
-/// 1/√(length in m): merchants.
-pub const MERCHANT_SLOWING: f64 = 1.2;
-/// The same for warships (built and manned to be driven harder).
-pub const WARSHIP_SLOWING: f64 = 0.9;
-/// The limit never goes below this share of the flank speed (steerage way and headway
-/// into the sea).
-pub const MIN_SHARE: f64 = 0.3;
-/// The limit moves in steps of this share, and only once the rule is more than a step
-/// away from it (no hunting about a step).
-pub const STEP: f64 = 0.05;
+/// From this whole wind (m/s) the order is cut to [`CUT_FRESH`].
+pub const WIND_FRESH: f64 = 10.0;
+/// The share of the order kept from [`WIND_FRESH`].
+pub const CUT_FRESH: f64 = 0.85;
+/// From this whole wind (m/s) the order is cut to [`CUT_STRONG`].
+pub const WIND_STRONG: f64 = 14.0;
+/// The share of the order kept from [`WIND_STRONG`].
+pub const CUT_STRONG: f64 = 0.70;
+/// Orders ahead below this (m/s) keep their value.
+pub const ORDER_MIN: f64 = 1.5;
+/// Orders ahead above this (m/s) keep their value.
+pub const ORDER_MAX: f64 = 40.0;
 
-/// Share of the flank speed a master keeps in a sea of significant height `hs` (m), for a
-/// hull of `length` (m): `1 − k·(H_s − FREE_HS)/√L`, at least [`MIN_SHARE`].
-pub fn storm_share(hs: f64, length: f64, merchant: bool) -> f64 {
-    let over = (hs - FREE_HS).max(0.0);
-    if over == 0.0 || !over.is_finite() {
-        return 1.0;
-    }
-    let k = if merchant {
-        MERCHANT_SLOWING
+/// The share of an order kept in a wind of `wind` m/s (`None`: no cut), taken in whole
+/// metres a second (13.9 counts as 13).
+pub fn wind_cut(wind: f64) -> Option<f64> {
+    let w = wind.floor();
+    if !w.is_finite() || w < WIND_FRESH {
+        None
+    } else if w < WIND_STRONG {
+        Some(CUT_FRESH)
     } else {
-        WARSHIP_SLOWING
-    };
-    (1.0 - k * over / length.max(1.0).sqrt()).clamp(MIN_SHARE, 1.0)
-}
-
-/// The next limit from the current one and the rule's share now (dead band [`STEP`]).
-pub fn next_cap(current: Option<f64>, share: f64) -> Option<f64> {
-    let now = current.unwrap_or(1.0);
-    if (share - now).abs() <= STEP {
-        return current;
+        Some(CUT_STRONG)
     }
-    // Whole steps as a quotient, so a step reads exactly (0.7, not 14 × 0.05).
-    let stepped = ((share / STEP).round() / (1.0 / STEP).round()).clamp(MIN_SHARE, 1.0);
-    (stepped < 1.0).then_some(stepped)
 }
 
-/// Reviews every hull's sea scale (`Row::sea_scale`) and every AI surface ship's limit,
-/// once per simulated second (start of `physics`).
+/// Reviews every hull's sea scale (`Row::sea_scale`) and every computer-controlled ship's
+/// and boat's cut, once per simulated second (start of `physics`); without the set's rule
+/// (`Tuning::wind_cuts_orders`, GWX) nobody is cut.
 pub(super) fn update(state: &mut SimState) {
     if !state.tick.0.is_multiple_of(u64::from(TICKS_PER_SECOND)) {
         return;
     }
-    let field_hs = state.sea.significant_height();
+    let rule = state.tuning.wind_cuts_orders;
     for i in 0..state.units.len().min(state.physics.rows.len()) {
         let u = &state.units[i];
-        let row = &mut state.physics.rows[i];
         let params = &state.classes[u.class.0 as usize].params;
-        if !u.alive || matches!(params, ClassParams::Torpedo(_)) {
-            row.storm_cap = None;
-            continue;
-        }
+        let hull = matches!(params, ClassParams::Ship(_) | ClassParams::Submarine(_));
+        let cut = if rule && u.alive && hull && !u.player {
+            crate::weather::wind_at(state, state.bodies[i].position).and_then(wind_cut)
+        } else {
+            None
+        };
+        let row = &mut state.physics.rows[i];
         // Aircraft too: the sea under them, for their lookouts' waves term (`sensors`).
         row.sea_scale = 1.0;
-        row.storm_cap = match params {
-            ClassParams::Ship(p) if !u.player => {
-                let hs = field_hs * row.sea_scale;
-                next_cap(
-                    row.storm_cap,
-                    storm_share(hs, p.hull.length, p.is_merchant()),
-                )
-            }
-            _ => None,
-        };
+        row.storm_cap = cut;
     }
 }
 
-/// Limits `row`'s ahead order to its storm cap of `max_speed` (m/s); returns the order to
-/// put back after the engine's step (`None`: not limited).
+/// Cuts `row`'s ahead order (a speed, or the telegraph's step of `max_speed` m/s) by its
+/// wind cut; returns the order to put back after the engine's step (`None`: not cut).
 pub(super) fn limit_order(
     telegraph: &super::Telegraph,
     max_speed: f64,
     row: &mut Row,
 ) -> Option<(super::EngineOrder, Option<f64>)> {
-    let cap = row.storm_cap? * max_speed;
+    let cut = row.storm_cap?;
     let wanted = match row.helm.ordered_speed {
         Some(v) => v,
         None => telegraph.fraction(row.helm.telegraph) * max_speed,
     };
-    (wanted > cap + 1e-9).then(|| {
+    (ORDER_MIN..=ORDER_MAX).contains(&wanted).then(|| {
         let held = (row.helm.telegraph, row.helm.ordered_speed);
-        row.helm.ordered_speed = Some(cap);
+        row.helm.ordered_speed = Some(wanted * cut);
         held
     })
 }
@@ -110,29 +88,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_hulls_and_merchants_slow_first_and_calm_seas_slow_nobody() {
-        assert_eq!(storm_share(2.0, 30.0, true), 1.0);
-        let trawler = storm_share(5.0, 30.0, true);
-        let freighter = storm_share(5.0, 140.0, true);
-        let destroyer = storm_share(5.0, 100.0, false);
-        assert!(
-            trawler < freighter && freighter < 1.0,
-            "{trawler} {freighter}"
-        );
-        assert!(destroyer > storm_share(5.0, 100.0, true));
-        assert!(storm_share(20.0, 10.0, true) >= MIN_SHARE);
-        // Rougher: slower.
-        assert!(storm_share(7.0, 140.0, true) < freighter);
-    }
-
-    #[test]
-    fn the_cap_moves_in_steps_with_a_dead_band() {
-        assert_eq!(next_cap(None, 0.98), None);
-        assert_eq!(next_cap(None, 0.8), Some(0.8));
-        // Within a step: kept.
-        assert_eq!(next_cap(Some(0.8), 0.84), Some(0.8));
-        assert_eq!(next_cap(Some(0.8), 0.7), Some(0.7));
-        // Back to calm: lifted.
-        assert_eq!(next_cap(Some(0.7), 1.0), None);
+    fn the_cut_steps_at_whole_winds() {
+        assert_eq!(wind_cut(9.99), None);
+        assert_eq!(wind_cut(10.0), Some(CUT_FRESH));
+        assert_eq!(wind_cut(13.9), Some(CUT_FRESH));
+        assert_eq!(wind_cut(14.0), Some(CUT_STRONG));
+        assert_eq!(wind_cut(15.0), Some(CUT_STRONG));
+        assert_eq!(wind_cut(f64::NAN), None);
     }
 }

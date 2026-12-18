@@ -26,92 +26,18 @@ pub enum Machinery {
     Submarine,
 }
 
-impl Machinery {
-    /// Rate at which the throttle follows the telegraph (fraction of flank per second).
-    /// *Guess / naval architecture* (`documentation/simulation/physics-review-ships.md`, machinery table); the
-    /// submarine's is observed ([`model::THROTTLE_RATE`], 2026-12-12).
-    pub fn throttle_rate(self) -> f64 {
-        match self {
-            Machinery::TripleExpansion => 0.10,
-            Machinery::Turbine => 0.05,
-            Machinery::TurboElectric | Machinery::Diesel => 0.08,
-            Machinery::Submarine => model::THROTTLE_RATE,
-        }
-    }
-
-    /// Thrust at rest as a multiple of the thrust at the ordered speed, for the same
-    /// throttle (surface ships; the static or bollard thrust ratio). Below the ordered
-    /// speed the thrust follows the constant-power law of
-    /// [`SpeedDynamics::thrust_at`](super::model::SpeedDynamics::thrust_at) with the
-    /// bollard speed `max_speed / ratio`; 1 = thrust ∝ rpm² only. Steam plants: *tuning*
-    /// to the observation (by an agent playing the original stock game, 2026-12-12,
-    /// `notes/observed/combat/sinking.md`) of an alerted stock C2 that made 7 kn 60 s after
-    /// starting from a stop (2.0 gives 6.9 kn; the rpm² law alone 3.5 kn); turbines and
-    /// turbo-electric drives keep the same (*guess*: both give high torque at low rpm).
-    /// Diesels 1 (*guess*: torque-limited, no gain at low speed). Submarines push by the
-    /// screws' power over the speed (`step::surge`).
-    pub fn static_thrust_ratio(self) -> f64 {
-        match self {
-            Machinery::TripleExpansion | Machinery::Turbine | Machinery::TurboElectric => 2.0,
-            Machinery::Diesel | Machinery::Submarine => 1.0,
-        }
-    }
-
-    /// Dead time (s) at stop when the engines reverse. *Guess* (turbines: history, 90 s
-    /// to half astern from 14 kt on a cruiser); electric motors reverse at once.
-    pub fn reverse_time(self) -> f64 {
-        match self {
-            Machinery::TripleExpansion => 10.0,
-            Machinery::Turbine => 30.0,
-            Machinery::TurboElectric => 15.0,
-            Machinery::Diesel => 20.0,
-            Machinery::Submarine => 0.0,
-        }
-    }
-}
-
-/// Seconds a merchant's plant takes to go from no power to full power when it speeds up
-/// (the boilers' firing and steam pressure follow the order; the engine room opens up
-/// gradually): the throttle's power (∝ rpm³) may rise by at most 1 / this per second.
-/// *Tuning* to the observer's rule of thumb (the observer, 2026-12-12, from play: a convoy
-/// visibly picks up within 1–2 min but reaches full speed only after 3–5 min, longer for
-/// big tankers; 7 to 10 kn in 30 s looks wrong) and the observation (by an agent playing
-/// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`) of an alerted stock
-/// C2 that made 7 kn 60 s after a stop. Low powers come quickly (from a stop the rpm
-/// follows the machinery's own rate at first), the last knots slowly. Warships are not
-/// limited (their plants were built to manoeuvre).
-pub const MERCHANT_POWER_RAMP: f64 = 240.0;
-/// Share of full power a merchant's plant gives at once at `speed` (top speed
-/// `max_speed`): `1 − speed / max_speed`. Slow, the engine needs little power for its full
-/// torque (the steam already raised gives it, the static thrust law limits it); towards
-/// top speed it needs the full power, which follows [`MERCHANT_POWER_RAMP`]. *Tuning*, as
-/// the ramp (keeps the observed C2 start from a stop).
-pub fn power_at_once(speed: f64, max_speed: f64) -> f64 {
-    if max_speed <= 0.0 {
-        return 1.0;
-    }
-    (1.0 - speed.abs() / max_speed).clamp(0.0, 1.0)
-}
-
-/// The power ramp of a surface ship's plant ([`MERCHANT_POWER_RAMP`] for merchants, cfg
-/// `UnitType` 100–105; `None` for the rest).
-pub fn power_ramp(p: &ShipParams) -> Option<f64> {
-    p.is_merchant().then_some(MERCHANT_POWER_RAMP)
-}
-
-impl Machinery {
-    /// Astern thrust as a share of the ahead thrust at the same rpm fraction. *Guess*
-    /// (turbines weak astern: history); the submarine's astern is set by speed instead
-    /// ([`SUBMARINE_ASTERN_SPEED`]).
-    pub fn astern_factor(self) -> f64 {
-        match self {
-            Machinery::TripleExpansion => 0.8,
-            Machinery::Turbine => 0.5,
-            Machinery::TurboElectric | Machinery::Diesel => 0.7,
-            Machinery::Submarine => 1.0,
-        }
-    }
-}
+/// How fast a surface ship's screws follow the order (revolution share per second): the
+/// whole range in about a second, with no slow raising of steam or power and no rule per
+/// machinery or for merchants (twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the
+/// second)).
+pub const SHIP_SCREW_RATE: f64 = 1.0;
+/// A surface ship's screws push astern with this share of the push ahead at the same
+/// revolutions (twoteam/behaviour_spec_two_team.md 1.13 (A)).
+pub const SHIP_ASTERN: f64 = 0.9;
+/// A computer-controlled ship's throttle per m/s of error between the wanted and the
+/// actual speed, on top of the share the present speed needs (twoteam/
+/// behaviour_spec_two_team.md 1.13 (A): about one unit per m/s).
+pub const SHIP_SPEED_GAIN: f64 = 1.0;
 
 /// A submarine's steady astern speed as a share of the data's speed at the telegraph
 /// fraction (`SpeedDynamics::astern_speed`). *Tuning* to the recorded runs on the stock

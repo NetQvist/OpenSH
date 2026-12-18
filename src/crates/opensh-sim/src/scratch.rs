@@ -9,8 +9,7 @@
 
 use crate::command::Order;
 use crate::{
-    ai, air, asw, avoid, collision, convoy, damage, guns, hazards, physics, sensors, supplies,
-    weapons,
+    ai, air, asw, avoid, collision, convoy, damage, guns, hazards, physics, sensors, weapons,
 };
 
 /// The per-tick buffers of every system.
@@ -48,8 +47,6 @@ pub(crate) struct Scratch {
     pub(crate) air: air::AirScratch,
     /// The radar emitters heard (`sensors::intercept::update`).
     pub(crate) intercept: sensors::intercept::InterceptScratch,
-    /// The men collapsing from foul air (`supplies::update`).
-    pub(crate) supplies: supplies::SupplyScratch,
     /// Every pairwise query tests every pair instead of using the broad phase
     /// (`crate::broad`): the reference the broad phase is compared with in tests
     /// ([`SimState::set_brute_force_pairs`](crate::state::SimState::set_brute_force_pairs)).

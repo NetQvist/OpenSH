@@ -53,6 +53,7 @@ pub fn orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<Si
 /// Runs the patterns, sinks and detonates the charges (after weapons, before damage).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.asw);
+    neutral::update(state, events);
     escort::alarms(state, events, &mut scratch);
     escort::run_patterns(state, &mut scratch.launches, events);
     let tick = state.tick;
@@ -63,11 +64,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .ids()
             .filter(|&t| {
                 let u = &state.units[t.index()];
-                u.alive && u.kind == UnitKind::Submarine
+                u.alive && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship)
             })
             .map(|t| {
                 let (l, b) = state.class_of(t).length_beam();
-                (state.bodies[t.index()], l, b)
+                let boat = state.units[t.index()].kind == UnitKind::Submarine;
+                (t, state.bodies[t.index()], l, b, boat)
             }),
     );
     apply_kicks(state);
@@ -78,34 +80,43 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         ..
     } = &mut scratch;
     exploded.clear();
+    // Every charge goes off at once on striking a hull (not its own ship's) or the sea bed,
+    // a depth charge at its set depth, and none below `LOST_DEPTH`
+    // (twoteam/behaviour_spec_two_team.md 2.4, 2.17 (A)).
     for c in &mut state.asw.charges {
         c.position.y -= c.params.fall_speed * DT;
-        if c.contact {
-            if boats.iter().any(|(b, l, w)| on_hull(c.position, b, *l, *w)) {
-                exploded.push((
-                    (
-                        c.position,
-                        c.escort,
-                        c.params.impulse,
-                        c.params.explosion_range,
-                    ),
-                    c.params.damage,
-                ));
-                c.detonation_depth = 0.0;
-            } else if -c.position.y >= c.detonation_depth.min(CONTACT_MAX_DEPTH) {
-                c.detonation_depth = 0.0;
-            }
-        } else if -c.position.y >= c.detonation_depth {
+        let depth = -c.position.y;
+        let struck = boats.iter().any(|&(id, ref b, l, w, boat)| {
+            id != c.escort
+                && if boat {
+                    on_hull(c.position, b, l, w)
+                } else {
+                    on_ship(c.position, b, state.weapons.hull(id))
+                }
+        });
+        let bottom = state
+            .seabed
+            .depth_at(c.position.x, c.position.z)
+            .is_some_and(|floor| depth >= floor);
+        let blast = (
+            (
+                c.position,
+                c.escort,
+                c.params.impulse,
+                c.params.explosion_range,
+            ),
+            c.params.damage,
+        );
+        if struck || bottom {
+            exploded.push(blast);
+            c.detonation_depth = 0.0;
+        } else if !c.contact && depth >= c.detonation_depth && c.detonation_depth < LOST_DEPTH {
             c.position.y = -c.detonation_depth;
-            exploded.push((
-                (
-                    c.position,
-                    c.escort,
-                    c.params.impulse,
-                    c.params.explosion_range,
-                ),
-                c.params.damage,
-            ));
+            exploded.push(((c.position, blast.0.1, blast.0.2, blast.0.3), blast.1));
+        } else if depth >= c.detonation_depth.min(LOST_DEPTH) {
+            // A contact bomb past its depth, or a charge set or sunk below the depth where
+            // charges are lost: gone without effect.
+            c.detonation_depth = 0.0;
         }
     }
     state
@@ -175,6 +186,14 @@ pub(super) fn jolt_boats(
         let sign = |v: f64| if v >= 0.0 { 1.0 } else { -1.0 };
         // A blast to port heels her to starboard; one astern lifts the stern (bow down);
         // one below lifts her.
+        // The push acts at the hull's nearest point: its direction sets the roll, pitch and
+        // heave (the point's lever is ours: a fixed lurch per unit of push).
+        let near = crate::damage::nearest_on_hull(state, unit, position).unwrap_or(b.position);
+        let away = if (near - position).length_squared() > 1e-6 {
+            near - position
+        } else {
+            away
+        };
         let roll = JOLT_ROLL * s * sign(away.dot(right));
         let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
         let heave = JOLT_HEAVE * s * sign(away.y);
@@ -193,15 +212,22 @@ pub(super) fn jolt_boats(
             push,
             strength: s,
         });
-        for (delay, share) in JOLT_AFTER {
+        for (k, ((early, late), share)) in JOLT_AFTER.into_iter().enumerate() {
+            let r = super::roll(
+                state,
+                tick,
+                unit,
+                Stream::ChargeEffect.salt() + 0x4B1C_0000 + k as u64,
+            );
+            let delay = early + (late - early) * r;
             state.asw.kicks.push(Kick {
-                at: Tick(tick.0 + (delay / DT).round() as u64),
+                at: Tick(tick.0 + (delay / DT).round().max(1.0) as u64),
                 unit,
                 roll: roll * share,
                 pitch: pitch * share,
                 heave: heave * share,
                 push: push * share,
-                strength: s * share,
+                strength: s * share.abs(),
             });
         }
     }
@@ -250,6 +276,19 @@ pub(super) fn on_hull(p: DVec3, b: &Body, l: f64, w: f64) -> bool {
     d.dot(fwd).abs() <= 0.5 * l
         && d.dot(right).abs() <= 0.5 * w + 0.5
         && (-8.0..=3.0).contains(&d.y)
+}
+
+/// True if `p` lies inside a ship's hull box (`hull`, from `weapons`: length × beam, keel to
+/// the box's top); a ship without one is never struck.
+pub(super) fn on_ship(p: DVec3, b: &Body, hull: Option<crate::weapons::run::Hull>) -> bool {
+    let Some(h) = hull else {
+        return false;
+    };
+    let d = p - b.position;
+    let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
+    d.dot(b.forward()).abs() <= 0.5 * h.length
+        && d.dot(right).abs() <= 0.5 * h.beam
+        && (-h.draught..=h.freeboard).contains(&d.y)
 }
 
 /// Puts one contact-fused bomb (hedgehog) in the water at `position`.

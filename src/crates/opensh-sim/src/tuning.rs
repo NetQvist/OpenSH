@@ -267,16 +267,40 @@ impl DieselOverload {
     }
 }
 
-/// Bad weather limited in length (the packs' patch settings file (data), `Val22`/`Val23`: fog at most
-/// OAE 1 / GWX 3 weather intervals, a storm at most OAE 3 / GWX 5; the patch's own defaults
-/// 3 and 5). The weather's changes cut fog and storms after that many intervals in a row
-/// (`crate::weather`). Stock has none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BadWeatherLimit {
-    /// Longest fog, in weather intervals.
-    pub fog_intervals: u32,
-    /// Longest storm, in weather intervals.
-    pub storm_intervals: u32,
+/// What a weather change's wind walk does past [`crate::weather::MAX_WIND`]
+/// (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindPastMax {
+    /// Held at the most (stock).
+    #[default]
+    Clamp,
+    /// A fresh whole value from 0 to the most (OAE).
+    Redraw,
+    /// GWX's storm window: the excess over the most is kept the first two times within
+    /// 72 hours of a storm's start, otherwise the wind falls to 3 m/s and a storm turns to
+    /// the lightest bad-weather level (`crate::weather`).
+    Fold,
+}
+
+/// A data set's weather rules beyond stock's (twoteam/behaviour_spec_two_team.md 5.1 (A);
+/// fixed in the packs' patch, no data key: the profile's `[WEATHER]`). `Default` is stock.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WeatherRule {
+    /// A change comes once the game clock is more than this many whole hours past the last
+    /// change, whatever the season and latitude (OAE 18); `None`: the seasonal interval
+    /// (stock, GWX).
+    pub fixed_interval_h: Option<f64>,
+    /// The first interval's clock starts at a random point of it (OAE, GWX); stock at its
+    /// beginning.
+    pub random_first: bool,
+    /// The wind walk past the most.
+    pub past_max: WindPastMax,
+    /// OAE's storm end: the second change at the rain level (the count starting again after
+    /// five) starts from a calm, clear sky.
+    pub storm_end: bool,
+    /// The least wind everywhere, the far north and south included (m/s; GWX 3); `None`:
+    /// the latitude's floor.
+    pub least_wind: Option<f64>,
 }
 
 /// A range rounded to steps that grow with the distance (the packs' officers; stock: none).
@@ -346,8 +370,8 @@ pub struct Tuning {
     pub snorkel_wind: Option<SnorkelWind>,
     /// Diesels damaged by running hard (`None`: never, stock).
     pub diesel_overload: Option<DieselOverload>,
-    /// Fog and storms limited in length (`None`: never, stock; not used yet).
-    pub bad_weather: Option<BadWeatherLimit>,
+    /// The data set's weather rules (`crate::weather`; stock: the default).
+    pub weather: WeatherRule,
     /// A boat's hull damage in a collision with a ship × this (1 = stock; the pack's
     /// the patch settings file (data), `Val17`: OAE 16, GWX 8).
     pub boat_collision_factor: f64,
@@ -393,9 +417,13 @@ pub struct Tuning {
     /// A campaign patrol starts in a random weather of its region instead of the campaign
     /// layer's (OAE; `weather::start`; stock false).
     pub random_start_weather: bool,
-    /// Lowest wind (m/s) of a weather change in far northern waters (twoteam/behaviour_spec_two_team.md
-    /// 5.1 (A): about 7.5 stock and GWX, about 5 OAE; `weather::wind_floor`).
+    /// Lowest wind (m/s) of a weather change beyond 60° north or south (twoteam/
+    /// behaviour_spec_two_team.md 5.1 (A): 7.5 stock and GWX, 5 OAE; `weather::wind_floor`).
     pub polar_wind_floor: f64,
+    /// The wind cuts the ordered speed of computer-controlled ships and boats (GWX's patch,
+    /// the profile's `[WEATHER] WindCutsOrders`; twoteam/behaviour_spec_two_team.md 1.12
+    /// (A); stock and OAE: never, `physics::heavy_weather`).
+    pub wind_cuts_orders: bool,
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
     pub radar_resumes_after_waves: bool,
@@ -431,7 +459,7 @@ impl Default for Tuning {
             electric_floor_kw: 0.0,
             snorkel_wind: None,
             diesel_overload: None,
-            bad_weather: None,
+            weather: WeatherRule::default(),
             boat_collision_factor: 1.0,
             air: crate::supplies::AirModel::default(),
             dive_waits_for_transfer: false,
@@ -450,6 +478,7 @@ impl Default for Tuning {
             estimate_range: RangeRounding::default(),
             random_start_weather: false,
             polar_wind_floor: crate::weather::POLAR_WIND_FLOOR,
+            wind_cuts_orders: false,
         }
     }
 }
@@ -517,7 +546,7 @@ mod tests {
         assert_eq!(d.chance(0.0, 2), 0.0);
         assert!(Tuning::default().snorkel_wind.is_none());
         assert!(Tuning::default().diesel_overload.is_none());
-        assert!(Tuning::default().bad_weather.is_none());
+        assert_eq!(Tuning::default().weather, WeatherRule::default());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use glam::DVec3;
 
 use super::TorpedoParams;
 use super::pattern::{self, Program, Steering};
-use super::reliability::{Faults, MAGNETIC_RANGE, Pistol};
+use super::reliability::{Faults, MAGNETIC_CONE, MAGNETIC_FALL, MAGNETIC_REACH, Pistol};
 use crate::physics::HullDims;
 use crate::state::{Body, UnitId};
 
@@ -72,6 +72,10 @@ pub struct TorpedoRun {
     /// The game date (`YYYYMMDD`) its tube was loaded on, which sets its pistol, dud
     /// chances and arming (twoteam/behaviour_spec_two_team.md B 2.6 (A)); 0: the mission's.
     pub dated: u32,
+    /// The highest reading the magnetic pistol has had on this run (0..1; 2.18 (A)).
+    pub magnetic_peak: f64,
+    /// The hull (or `None`: the sea bed) the magnetic pistol last felt within its reach.
+    pub magnetic_on: Option<UnitId>,
 }
 
 /// A unit a torpedo can hit.
@@ -83,6 +87,22 @@ pub struct Target {
     pub body: Body,
     /// Its hull box.
     pub hull: Hull,
+    /// How hard her screws drive her against her engines' rating (0 stopped .. 1 full), what
+    /// an acoustic seeker hears (`pattern::listen`; twoteam/behaviour_spec_two_team.md 2.19
+    /// (A?) for the measure: her speed over her top speed).
+    pub loudness: f64,
+    /// One box of her collision shape (its own pose and box), what a torpedo strikes and its
+    /// pistol feels; `None`: the hull box `body`, `hull` itself
+    /// (twoteam/behaviour_spec_two_team.md 2.20 (A): the strike is tested against the
+    /// target's own collision shape, its `.zon`; a unit is listed once per box).
+    pub part: Option<(Body, Hull)>,
+}
+
+impl Target {
+    /// The pose and box a torpedo strikes: the part, else the hull box.
+    pub fn struck(&self) -> (Body, Hull) {
+        self.part.unwrap_or((self.body, self.hull))
+    }
 }
 
 /// What happened to a torpedo in one step.
@@ -100,6 +120,8 @@ pub enum Outcome {
         position: DVec3,
         /// The pistol was armed (run distance at contact ≥ arming distance).
         armed: bool,
+        /// The box struck (pose and box): its face gives the angle of the hit.
+        part: (Body, Hull),
     },
     /// An armed magnetic pistol sensed a hull above it and fired under the keel.
     UnderKeel {
@@ -117,84 +139,109 @@ pub enum Outcome {
 
 use opensh_core::angle::wrap_pi;
 
-/// Advances a torpedo by `dt` seconds in `substeps` equal steps: turn as its programme
-/// steers (toward the gyro course, pattern turns, homing; [`pattern::steer`]) at most at
-/// `speed / turn_radius` (a circular runner turns at that rate for good once past
-/// [`Faults::circular_at`]), change depth at most at `max_dive_angle`, move along the
-/// heading and test the swept segment against every target box (the earliest contact
-/// wins; the shooter is ignored until the torpedo is armed). An armed magnetic pistol that
-/// works fires when the torpedo ends a step under a hull within [`MAGNETIC_RANGE`] below
-/// its keel; a premature fires at [`Faults::premature_at`]. The last step is shortened so
-/// the run ends exactly at the range.
+/// The circle of a pattern's turns between legs (m; twoteam/behaviour_spec_two_team.md 2.20
+/// (A): about 105 m, not the gyro's 95 m), for every type, with no data key.
+pub const PATTERN_TURN_RADIUS: f64 = 105.0;
+/// A torpedo gains speed at this rate after leaving the tube (m/s per s; 2.20 (A): about 5,
+/// so about 3 s to 30 kt).
+pub const ACCELERATION: f64 = 5.0;
+/// The depth error (m) from which the nose takes its full `max_dive_angle` (2.20 (A): 10 m;
+/// less error, a proportional share).
+pub const DEPTH_FULL_ANGLE: f64 = 10.0;
+/// The fastest the pitch changes while holding depth (rad/s; 2.20 (A): 5 degrees a second).
+pub const PITCH_RATE: f64 = 5.0 * PI / 180.0;
+/// The run (m) before the gyro turn starts (twoteam/behaviour_spec_two_team.md 2.8 (A), round
+/// 7, "How the turn runs": about 10 m from where the torpedo leaves the tube).
+pub const GYRO_TURN_AFTER: f64 = 10.0;
+
+/// Advances a torpedo by `dt` seconds in `substeps` equal steps
+/// (twoteam/behaviour_spec_two_team.md 2.20 (A)): it gains speed at [`ACCELERATION`] up to
+/// its setting, turns as its programme steers (toward the gyro course and homing at most at
+/// the set speed ÷ `turn_radius`, a pattern's turns at the set speed ÷
+/// [`PATTERN_TURN_RADIUS`]; [`pattern::steer`]; a rate fixed by the setting, so the path is
+/// tighter while the torpedo still gathers speed, 2.8 (A), round 7; no turn before
+/// [`GYRO_TURN_AFTER`]), aims its nose up or down at `max_dive_angle` × the depth error ÷
+/// [`DEPTH_FULL_ANGLE`] (the full angle beyond) with the pitch changing at most
+/// [`PITCH_RATE`], moves along its pitched heading and tests the swept segment against every
+/// target box (the earliest contact wins; the shooter is ignored until the torpedo is
+/// armed). An armed magnetic pistol fires as its reading of the nearest surface in reach
+/// falls ([`magnetic_reading`], 2.18 (A)), under a hull or, `floor` being the sea bed's depth
+/// under it, at the bottom (2.18 (A?)); a premature fires at [`Faults::premature_at`]. The
+/// last step is shortened so the run ends exactly at the range.
 pub fn advance(
     body: &mut Body,
     run: &mut TorpedoRun,
     params: &TorpedoParams,
     targets: &[Target],
-    dt: f64,
-    substeps: u32,
+    floor: Option<f64>,
+    (dt, substeps): (f64, u32),
 ) -> Outcome {
     let h = dt / substeps as f64;
-    let max_turn = if params.turn_radius > 0.0 {
-        run.speed / params.turn_radius * h
-    } else {
-        PI
-    };
     for _ in 0..substeps {
-        let step = (run.speed * h).min(run.range - run.travelled);
-        if step <= 0.0 {
-            return Outcome::RanOut;
+        body.speed = (body.speed + ACCELERATION * h).min(run.speed).max(0.0);
+        let full = body.speed * h;
+        let step = full.min(run.range - run.travelled);
+        if step <= 0.0 || full <= 0.0 {
+            return if run.travelled >= run.range {
+                Outcome::RanOut
+            } else {
+                Outcome::Running
+            };
         }
-        let fraction = step / (run.speed * h);
-        let limit = max_turn * fraction;
+        let fraction = step / full;
+        let rate = |radius: f64| {
+            if run.travelled < GYRO_TURN_AFTER {
+                0.0
+            } else if radius > 0.0 {
+                run.speed / radius * h * fraction
+            } else {
+                PI
+            }
+        };
+        let (limit, pattern_limit) = (rate(params.turn_radius), rate(PATTERN_TURN_RADIUS));
         let armed = run.travelled >= params.arming_on(run.dated);
         if run.faults.premature_at.is_some_and(|d| run.travelled >= d) && armed {
             return Outcome::Premature {
                 position: body.position,
             };
         }
-        let turn = if run.faults.circular_at.is_some_and(|d| run.travelled >= d) {
-            let side = if run.faults.circle_starboard {
-                1.0
-            } else {
-                -1.0
-            };
-            run.course = wrap_pi(body.heading + side * limit);
-            side * limit
-        } else {
-            let at = pattern::Step {
-                body,
-                shooter: run.shooter,
-                travelled: run.travelled,
-                armed,
-                targets,
-            };
-            pattern::steer(&run.program, &mut run.steering, &mut run.course, &at, limit)
+        let at = pattern::Step {
+            body,
+            shooter: run.shooter,
+            travelled: run.travelled,
+            armed,
+            targets,
+            dt: h,
+            pattern_limit,
         };
+        let turn = pattern::steer(&run.program, &mut run.steering, &mut run.course, &at, limit);
         body.heading = wrap_pi(body.heading + turn);
         body.turn_rate = turn / h;
-        let max_dz = step * params.max_dive_angle.sin();
-        let dz = (run.depth - body.depth()).clamp(-max_dz, max_dz);
-        let horizontal = (step * step - dz * dz).max(0.0).sqrt();
+        // Depth keeping: + pitch = nose up; a torpedo too shallow (error > 0) noses down.
+        let error = run.depth - body.depth();
+        let want = -params.max_dive_angle * (error / DEPTH_FULL_ANGLE).clamp(-1.0, 1.0);
+        let dp = PITCH_RATE * h;
+        body.pitch += (want - body.pitch).clamp(-dp, dp);
+        let (rise, horizontal) = (step * body.pitch.sin(), step * body.pitch.cos());
         let start = body.position;
-        let end = start + body.forward() * horizontal - DVec3::Y * dz;
-        body.pitch = (-dz).atan2(horizontal);
-        body.vertical_speed = -dz / h;
+        let end = start + body.forward() * horizontal + DVec3::Y * rise;
+        body.vertical_speed = rise / h;
         let armed_at = params.arming_on(run.dated);
-        let mut best: Option<(f64, UnitId)> = None;
+        let mut best: Option<(f64, UnitId, (Body, Hull))> = None;
         for t in targets {
-            let Some(s) = segment_box(start, end, &t.body, &t.hull) else {
+            let part = t.struck();
+            let Some(s) = segment_box(start, end, &part.0, &part.1) else {
                 continue;
             };
             // The shooter cannot be hit before the torpedo is armed.
             if t.id == run.shooter && run.travelled + step * s < armed_at {
                 continue;
             }
-            if best.is_none_or(|(b, _)| s < b) {
-                best = Some((s, t.id));
+            if best.is_none_or(|(b, ..)| s < b) {
+                best = Some((s, t.id, part));
             }
         }
-        if let Some((s, target)) = best {
+        if let Some((s, target, part)) = best {
             let position = start + (end - start) * s;
             let at = run.travelled + step * s;
             body.position = position;
@@ -203,19 +250,26 @@ pub fn advance(
                 target,
                 position,
                 armed: at >= armed_at,
+                part,
             };
         }
         body.position = end;
         run.travelled += step;
-        if run.pistol == Pistol::Magnetic
-            && run.faults.magnetic_works
-            && run.travelled >= armed_at
-            && let Some(target) = targets.iter().find(|t| under_keel(end, t))
-        {
-            return Outcome::UnderKeel {
-                target: target.id,
-                position: end,
-            };
+        if run.pistol == Pistol::Magnetic && run.travelled >= armed_at {
+            let (reading, on) = magnetic_reading(end, targets, floor);
+            if run.magnetic_peak > 0.0 && reading < run.magnetic_peak * (1.0 - MAGNETIC_FALL) {
+                return match run.magnetic_on {
+                    Some(target) => Outcome::UnderKeel {
+                        target,
+                        position: end,
+                    },
+                    None => Outcome::Premature { position: end },
+                };
+            }
+            if reading > run.magnetic_peak {
+                run.magnetic_peak = reading;
+                run.magnetic_on = on.flatten();
+            }
         }
     }
     if run.travelled >= run.range {
@@ -225,15 +279,55 @@ pub fn advance(
     }
 }
 
-/// The point lies under a target's hull box, within [`MAGNETIC_RANGE`] below its keel.
-pub fn under_keel(p: DVec3, t: &Target) -> bool {
-    let forward = t.body.forward();
-    let starboard = DVec3::new(t.body.heading.cos(), 0.0, t.body.heading.sin());
-    let d = p - t.body.position;
-    let below = -t.hull.draught - d.y;
-    d.dot(starboard).abs() <= t.hull.beam / 2.0
-        && d.dot(forward).abs() <= t.hull.length / 2.0
-        && (0.0..=MAGNETIC_RANGE).contains(&below)
+/// What the magnetic pistol at `p` reads (twoteam/behaviour_spec_two_team.md 2.18 (A)): the
+/// nearest surface within [`MAGNETIC_REACH`] of it, among the targets' hull boxes and, at
+/// `floor` m deep, the sea bed (2.18 (A?)); when that surface lies within [`MAGNETIC_CONE`]
+/// of straight above or below, how steep its direction is (1 straight overhead), else 0.
+/// With the reading the surface felt: `Some(Some(unit))` a hull, `Some(None)` the sea bed,
+/// `None` nothing in reach.
+pub fn magnetic_reading(
+    p: DVec3,
+    targets: &[Target],
+    floor: Option<f64>,
+) -> (f64, Option<Option<UnitId>>) {
+    let mut nearest: Option<(f64, f64, Option<UnitId>)> = None;
+    for t in targets {
+        let (b, h) = t.struck();
+        let d = nearest_on_box(p, &b, &h) - p;
+        let dist = d.length();
+        if dist <= MAGNETIC_REACH && nearest.is_none_or(|(n, ..)| dist < n) {
+            let steep = if dist > 1e-9 { d.y.abs() / dist } else { 1.0 };
+            nearest = Some((dist, steep, Some(t.id)));
+        }
+    }
+    if let Some(floor) = floor {
+        let dist = (floor + p.y).abs();
+        if dist <= MAGNETIC_REACH && nearest.is_none_or(|(n, ..)| dist < n) {
+            nearest = Some((dist, 1.0, None));
+        }
+    }
+    match nearest {
+        Some((_, steep, on)) => {
+            let reading = if steep >= MAGNETIC_CONE.cos() {
+                steep
+            } else {
+                0.0
+            };
+            (reading, Some(on))
+        }
+        None => (0.0, None),
+    }
+}
+
+/// The point of a target's hull box nearest to `p` (`p` itself inside it).
+fn nearest_on_box(p: DVec3, body: &Body, hull: &Hull) -> DVec3 {
+    let forward = body.forward();
+    let starboard = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+    let d = p - body.position;
+    let x = d.dot(starboard).clamp(-hull.beam / 2.0, hull.beam / 2.0);
+    let z = d.dot(forward).clamp(-hull.length / 2.0, hull.length / 2.0);
+    let y = d.y.clamp(-hull.draught, hull.freeboard);
+    body.position + starboard * x + forward * z + DVec3::Y * y
 }
 
 /// How far (radians, 0..π) a torpedo running on `heading` (compass) strikes off square to
@@ -430,6 +524,8 @@ mod tests {
             faults: Faults::NONE,
             ejecting: 0.0,
             dated: 0,
+            magnetic_peak: 0.0,
+            magnetic_on: None,
         };
         // The nose 0.2 m into the port side: set back onto the face, heading north and a
         // little out, at 0.3 of the 0.35 m/s it came in with.
@@ -444,6 +540,84 @@ mod tests {
         // Moving off the face from it, the next step does not strike again.
         let next = body.position + DVec3::new(body.heading.sin(), 0.0, -body.heading.cos());
         assert!(segment_box(body.position, next, &t, &hull).is_none());
+    }
+
+    #[test]
+    fn magnetic_pistol_fires_under_the_far_side_of_a_flat_bottom() {
+        let hull = Hull {
+            length: 100.0,
+            beam: 10.0,
+            draught: 6.0,
+            freeboard: 5.0,
+        };
+        let ship = Target {
+            id: UnitId(1),
+            body: body_at(0.0, 0.0, 0.0),
+            hull,
+            loudness: 0.0,
+            part: None,
+        };
+        let params = TorpedoParams {
+            speeds: vec![(15.0, 5000.0)],
+            ..TorpedoParams::default()
+        };
+        let run_at = |depth: f64| {
+            let mut body = Body {
+                position: DVec3::new(-40.0, -depth, 0.0),
+                heading: PI / 2.0,
+                speed: 15.0,
+                ..Body::default()
+            };
+            let mut run = TorpedoRun {
+                shooter: UnitId(0),
+                course: PI / 2.0,
+                depth,
+                speed: 15.0,
+                range: 5000.0,
+                travelled: 1000.0,
+                program: Program::Straight,
+                steering: Steering::start(&Program::Straight),
+                pistol: Pistol::Magnetic,
+                faults: Faults::NONE,
+                ejecting: 0.0,
+                dated: 0,
+                magnetic_peak: 0.0,
+                magnetic_on: None,
+            };
+            for _ in 0..100 {
+                match advance(&mut body, &mut run, &params, &[ship], None, (0.1, 4)) {
+                    Outcome::Running => {}
+                    other => return Some((other, body.position.x)),
+                }
+            }
+            None
+        };
+        // 1 m under the keel: fires as the bottom falls away past the far (east) side.
+        let (outcome, x) = run_at(7.0).expect("fires");
+        assert!(matches!(
+            outcome,
+            Outcome::UnderKeel {
+                target: UnitId(1),
+                ..
+            }
+        ));
+        assert!((5.0..6.0).contains(&x), "{x}");
+        // 3 m under it: out of reach, passes under.
+        assert!(run_at(9.0).is_none());
+        // Reading: straight overhead 1, beside the hull 0, nothing out of reach.
+        let below = magnetic_reading(DVec3::new(0.0, -7.0, 0.0), &[ship], None);
+        assert_eq!(below, (1.0, Some(Some(UnitId(1)))));
+        let beside = magnetic_reading(DVec3::new(6.5, -3.0, 0.0), &[ship], None);
+        assert_eq!(beside.0, 0.0);
+        assert_eq!(
+            magnetic_reading(DVec3::new(0.0, -9.0, 0.0), &[ship], None).1,
+            None
+        );
+        // The sea bed 1.5 m under it reads straight below.
+        assert_eq!(
+            magnetic_reading(DVec3::new(500.0, -20.0, 0.0), &[ship], Some(21.5)),
+            (1.0, Some(None))
+        );
     }
 
     #[test]

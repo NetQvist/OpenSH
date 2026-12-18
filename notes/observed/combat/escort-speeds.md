@@ -40,6 +40,18 @@
   the datum runs out or its boat is gone, with no leash to the convoy, and goes back to its
   station at 95 % of flank.
 
+Conformance round (twoteam/ai_escorts_spec_two_team.md 3.8, 2.9, 3.4 (A), 2026-12-18): the
+specification is used over the observer's rule of thumb (`instructions/sources.md`); the
+observation stays as recorded above and goes to the analysis team. An attack now lasts at
+most an hour, a search 20 minutes, and every hunt ends once its contact goes the data's
+lost-contact time undetected, for every crew and year (no persistence by skill). Test
+`escorts_give_up_a_lost_hunt_by_data_date_and_crew` (the boat lost 2.5 km off by day): before,
+stock veteran 23.0 min in every year, a green crew 9.1 min, an elite crew with the packs'
+30 min 83.4 min (fitted to "10–30 min, elite crews for hours"); now the attack ends at the
+lost-contact time: 15.1 min in stock for every date and crew, 30.1 min with the packs' value. The hedgehog's "slows sharply" (before 5 kt for
+15 s, our guess) is now the order 0.5 m/s less the present speed, astern, while the salvo is
+out (4.5 (A)).
+
 ## Still to observe
 
 - Speeds of a hunting escort in the original by phase (the speed class in the sonar

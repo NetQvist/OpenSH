@@ -293,6 +293,10 @@ pub struct AswLibrary {
     pub charges: BTreeMap<u64, DepthChargeParams>,
     /// Radars (`obj_Sensor` `Type` 1) by lower-case node name.
     pub radars: BTreeMap<String, RadarSet>,
+    /// The radars' `MinHeight` (m, at least 0): the lower edge of the band their seen area
+    /// counts in (answers_round7_weapons_detect r5detect AI 2.14 (A)), by lower-case node
+    /// name.
+    pub radar_low: BTreeMap<String, f64>,
     /// Visual records (`obj_Sensor` `Type` 0) of every AI sensor library by lower-case
     /// node name ([`AI_SENSOR_LIBRARIES`]; the first library holding a name wins).
     pub eyes: BTreeMap<String, AiEye>,
@@ -526,6 +530,10 @@ impl AswLibrary {
                 } else if t.get("Type").and_then(Value::as_i32) == Some(1)
                     && let Some(max_range) = t.number("MaxRange").filter(|r| *r > 0.0)
                 {
+                    lib.radar_low.insert(
+                        name.to_ascii_lowercase(),
+                        t.number("MinHeight").unwrap_or(0.0).max(0.0),
+                    );
                     lib.radars.insert(
                         name.to_ascii_lowercase(),
                         RadarSet {

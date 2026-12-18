@@ -36,35 +36,44 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   gives the normal, the depth and the contact point (halfway between the two boxes'
   nearest points, at the middle of their vertical overlap); the struck zones of each hull
   are its boxes touching any box of the other.
-- *Response*: the bodies are pushed apart along that pair's axis of least overlap, by
-  inverse mass (a vertical contact moves only the submarine: ships never heave). The
-  closing velocity along that axis exchanges an impulse with restitution `e`: the smaller
-  of the two hulls' `ColisionableObject` `Rebound` *(data: 0.45 on nearly every hull of
-  every set that has one; read as the restitution, Likely by its name)*, 0.1 for a hull
-  without one *(guess)*; applied to each body's speed along its heading (no sway state:
-  the lateral part is lost).
+- *Response* (twoteam/behaviour_spec_two_team.md 6.18 (A)): the bodies are pushed apart along
+  that pair's axis of least overlap, by inverse mass (a vertical contact moves only the
+  submarine: ships never heave). The closing velocity along that axis exchanges a bounce with
+  restitution `e`, the lower of the two hulls' `ColisionableObject` `Rebound` *(data: 0.45 on
+  nearly every hull of every set that has one; read as the restitution, Likely by its name)*,
+  0.1 for a hull without one *(guess)*; a second push along the hulls' slide opposes it, at
+  most 0.4 times the bounce and at most a tenth of what would stop the slide at once
+  (`FRICTION_SHARE`, `FRICTION_STOP`). Both act at the contact point: each hull's turn rate
+  changes by the push's moment over its own inertia (a box of its length and beam about the
+  vertical, *ours*), so a glancing blow drags and turns both hulls. The part of each push
+  along the heading changes the speed; there is no sway state, so the sideways part is lost
+  (the item keeps it: not built).
 - *Damage*, once per contact (`state.collisions` keeps the pairs in contact; the push runs
-  every tick): the energy the impact takes out of the motion, `½·μ·v_n²·(1 − e²)` (μ the
-  reduced mass), as a non-explosive charge `E / 10 kJ` at the contact point
+  every tick): the energy of motion the pair loses in the bounce and the slide (relative
+  motion, reduced mass) × the set's `Collision Factor` (`Zones.cfg` `[Global Params]`; no set
+  has the line, so 10, `COLLISION_FACTOR`, read by `hull::collision_factor`) ÷ each hull's own
+  mass is that hull's figure (J/kg): both share one energy, the lighter takes the larger
+  damage, with no reduced mass, no bow-on discount and no energy floor (6.18 (A)). A hull is
+  damaged only when its figure exceeds 0.1 (`DAMAGE_FLOOR`; A? the unit). Its charge is 8 ×
+  the figure (`CHARGE_PER_FIGURE`, *ours*, calibrated by damage as the item asks: an 800 t
+  boat takes the charge of the earlier `E / 10 kJ`, so a 14 000 t merchant ramming a
+  surfaced VIIC beam-on at 12 kt still breaks her, while the merchant now takes about a
+  seventeenth of the boat's), a non-explosive charge at the contact point
   (`damage::hull_collision_hit`): the hull's hit points and a hole there, no critical roll.
-  A hull meeting the other bow-on (heading within 45° of the normal and the contact
-  forward of its midships) takes 10 % of it (crumple zone), a side or a stern all of it
-  *(guess)*. The struck zones share the hull's charge, one equal share per zone id
+  The struck zones share the hull's charge, one equal share per zone id
   *(ours)*: a ship's keel zones (`Category=Keel`) load her keel with their shares (a ram
   amidships can break her back, "Keel" in `damage.md`), and each struck zone's share
   reaches the burn zones at its box (`fire::hit`: a ram can start a fire); a boat's
   compartment zones (`Zones.cfg` ids 24–42, `BOAT_COMPARTMENTS`) take their shares on the
   compartment's structure, equipment zones (an item's zone id: bow planes, tubes,
   periscopes, screws…) on those items, any other box on the compartment under it. A
-  hull without boxes takes the charge at the contact point only, as before. Calibration
-  *(guess vs history)*: a 14 000 t merchant ramming a surfaced VIIC beam-on at 12 kt (6.2
-  m/s closing, 14 MJ) breaks it; at 4 kt the boat loses 21 % integrity (cfg boxes,
-  restitution 0.1). Impacts below 50 kJ only push. A boat in a collision with a ship
-  takes its hull damage × `Tuning::boat_collision_factor` (*data*: the packs' patch
+  hull without boxes takes the charge at the contact point only. A boat in a collision with
+  a ship takes its hull damage × `Tuning::boat_collision_factor` (*data*: the packs' patch
   settings file `Val17`, OAE 16, GWX 8; stock 1; `opensh::profile` reads it, with the
   profile key `[REPAIR] BoatCollisionFactor` as the stand-in when the file is missing);
-  the ship's damage is unchanged. Test `the_collision_factor_scales_the_boats_damage_only`
-  (2 kt ram: the boat loses 0.038 at factor 1, 0.307 at 8).
+  the ship's damage is unchanged. Not built: the item's "small blast" radii (A?: about 1 m and
+  5 m) and the rule that the first hull of a pair is damaged only when the second's figure
+  also exceeds 0.1 (A?, which hull is first not settled).
 - *Event*: `SimEventKind::Collision { a, b, speed }` (closing speed, m/s) once per contact;
   `Damaged` for each unit damaged; attention `Collision { other }` for the player.
 - *Sea floor*: see "Sea floor" (`seabed`).

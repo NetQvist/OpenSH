@@ -53,9 +53,20 @@ bow lifts onto the sand); new damage reported every few seconds; 27 % hull integ
 100 s after the impact the crew calls "Medic!" and "Men down on the deck!"; "U-Boat
 destroyed by collision." 130-140 s after it.
 
+## Specification used (2026-12-18)
+
+The damage of a bottom contact now follows twoteam/behaviour_spec_two_team.md 6.18 (A) (the
+sea bed and land): the energy the hull loses × the collision factor (10) ÷ its own mass, so
+½·v² × 10 whatever the hull, damaging above 0.1 (from about 0.14 m/s instead of our earlier
+0.5 m/s guess). The item leaves the figure's unit open and asks to calibrate by damage, so the
+charge per unit of figure (5, `SEABED_CHARGE_PER_FIGURE`) is fitted to the two records above:
+at our 1.2 m/s settle about 96 % hull integrity (recorded 97 %), at our 1.6 m/s crash dive
+about 93 % (recorded 93 %); computed from the rule (confA2, 2026-12-18), not yet measured in
+a real-data run. The records stay as they are; no disagreement with the item.
+
 ## OpenSH use
-`src/crates/opensh-sim/src/seabed.rs` (`SUB_CHARGE`, `FRICTION_TIME`, `POUND_INTERVAL`,
-`POUND_SHARE`), `damage/hits.rs` (`seabed_hit`), `physics/dive.rs` (`ordinary_tank_wanted`:
+`src/crates/opensh-sim/src/seabed.rs` (`impact_figure`, `SEABED_CHARGE_PER_FIGURE`,
+`SUB_CHARGE` for the outside gear, `FRICTION_TIME`, `POUND_INTERVAL`, `POUND_SHARE`), `damage/hits.rs` (`seabed_hit`), `physics/dive.rs` (`ordinary_tank_wanted`:
 the slow dive's rate below periscope depth, the specification's depth keeping; the slow dive
 reaches 26.3 / 44.3 m at 78 / 156 s against the recorded 16 / 32 m, on the analysis team's
 question list, dive2), the gamesound reports

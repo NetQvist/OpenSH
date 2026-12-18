@@ -19,9 +19,9 @@ impl DynamicWeather {
             sea_type: None,
             month: None,
             next_change: None,
+            last_change: None,
             changes: 0,
-            fog_run: u32::from(start.fog > 0),
-            storm_run: u32::from(is_storm(&start)),
+            walk: Walk::default(),
             forced: Vec::new(),
             sea_built: (now.sea_wind_speed, now.sea_wind_heading_deg),
             applied: (f64::NAN, f64::NAN),
@@ -173,7 +173,8 @@ impl DynamicWeather {
             now: self.now,
             next_change: self.next_change.map(|t| t.0),
             changes: self.changes,
-            runs: (self.fog_run, self.storm_run),
+            walk: self.walk,
+            last_change: self.last_change.map(|t| t.0),
             region: (self.sea_type, self.month),
             last_update: self.last_update.map(|t| t.0),
         }
@@ -186,7 +187,8 @@ impl DynamicWeather {
         w.now = s.now;
         w.next_change = s.next_change.map(Tick);
         w.changes = s.changes;
-        (w.fog_run, w.storm_run) = s.runs;
+        w.walk = s.walk;
+        w.last_change = s.last_change.map(Tick);
         w.last_update = s.last_update.map(Tick);
         w.sea_built = (f64::NAN, f64::NAN);
         w.applied = (f64::NAN, f64::NAN);
@@ -214,35 +216,20 @@ impl DynamicWeather {
         Conditions::settled(&self.target)
     }
 
-    /// Draws the target of change number `n` (1 = the first).
+    /// Walks to the target of change number `n` (1 = the first) at `now` under `rule`, with
+    /// the place's least wind `floor` ([`walk_step`]).
     pub(super) fn draw(
         &self,
         seed: u64,
         n: u64,
-        limit: Option<BadWeatherLimit>,
-        polar_wind_floor: f64,
-    ) -> (Levels, u32, u32) {
+        rule: &WeatherRule,
+        floor: f64,
+        now: Tick,
+    ) -> (Levels, Walk) {
         let r = |salt: u64| roll(seed, n, salt);
-        let mut next = free_step(wind_floor(self.sea_type, polar_wind_floor), &r);
+        let (mut next, walk) = walk_step(&self.target, self.walk, rule, floor, now, &r);
         next.wind_speed = (clean_wind(next.wind_speed) * 10.0).round() / 10.0;
-        let mut fog_run = if next.fog > 0 { self.fog_run + 1 } else { 0 };
-        let mut storm_run = if is_storm(&next) {
-            self.storm_run + 1
-        } else {
-            0
-        };
-        if let Some(limit) = limit {
-            if fog_run > limit.fog_intervals.max(1) {
-                next.fog = 0;
-                fog_run = 0;
-            }
-            if storm_run > limit.storm_intervals.max(1) {
-                next.wind_speed = next.wind_speed.min(STORM_BREAK_WIND);
-                next.precip = next.precip.min(1);
-                storm_run = 0;
-            }
-        }
-        (next, fog_run, storm_run)
+        (next, walk)
     }
 
     /// Takes `levels` as the new target; an event when the weather turns noticeably.

@@ -153,6 +153,9 @@ pub struct ShipParams {
     /// without a `.sim`). The detection rules' speed terms and the enemy's noise read it
     /// (twoteam/ai_escorts_spec_two_team.md 2.5, 2.10 (A)).
     pub propellers: Option<u32>,
+    /// The `.sim`'s `Propulsion.max_force`: where it is not 0 each screw's push is held to
+    /// it times the hull's weight (0: no cap; twoteam/behaviour_spec_two_team.md 1.13 (A)).
+    pub max_force: f64,
 }
 
 impl Default for ShipParams {
@@ -180,6 +183,7 @@ impl Default for ShipParams {
             unit_type: -1,
             contact: true,
             propellers: None,
+            max_force: 0.0,
         }
     }
 }
@@ -332,11 +336,11 @@ pub struct SubmarineParams {
     pub range_surfaced: Endurance,
     /// Submerged endurance (battery), e.g. VIIC 80 nm at 4 kt. The battery's capacity is
     /// set by it: the boat covers this range at this speed on a full battery
-    /// (twoteam/behaviour_spec_two_team.md 1.2 (A); `model::battery_drain`).
+    /// (twoteam/behaviour_spec_two_team.md 1.2 (A); `model::battery_energy`).
     pub range_submerged: Endurance,
     /// Number of screws: the `.sim`'s `Propulsion.Propellers` list (0 without the list).
-    /// The packs' electric floor counts the first screw only
-    /// (`model::electric_floor_drain`).
+    /// The battery's drain is shared by the screws and the packs' electric floor counts the
+    /// first screw only (`model::battery_drain`; 0 counts as two).
     pub screw_count: u32,
     /// The `.sim`'s submerged draught (`obj_Hydro.Submerged.draught`, m; 0 when the file
     /// gives none). Use [`SubmarineParams::engines_line`].
@@ -371,6 +375,11 @@ pub struct SubmarineParams {
     /// model (`data::load_unit_class`; stock VIIC 5.72); `None`: [`TOWER_HEIGHT`]. Use
     /// [`SubmarineParams::tower_height`].
     pub tower_top: Option<f64>,
+    /// Height of the raised snorkel's head above the surfaced waterline (m), from the boat's
+    /// model (`data::load_unit_class`: the snorkel's extensible part, its top plus its
+    /// travel); `None` where the boat's own model carries no snorkel (the stock Type VII and
+    /// IX fit theirs as equipment). Use [`SubmarineParams::snorkel_line`].
+    pub snorkel_head: Option<f64>,
     /// The screws' hub from the boat's model (`data::load_unit_class`): metres aft of the
     /// model's origin (midships at the surfaced waterline) and height above the surfaced
     /// waterline (negative: below), the mean of the screws; `None` without propeller nodes.
@@ -415,6 +424,20 @@ pub struct HullCrush {
 pub const ENGINES_LINE_MARGIN: f64 = 1.5;
 
 impl SubmarineParams {
+    /// The deepest keel depth (the gauge) at which the snorkel works: its head still above
+    /// the calm sea. With the model's head ([`SubmarineParams::snorkel_head`]) the gauge's
+    /// datum plus the head's height, never shallower than the normal line (the surfaced
+    /// datum); without, the cfg's `SnorkelDepth` plus
+    /// [`super::vertical::SNORKEL_DEPTH_MARGIN`] (twoteam/diving_spec_two_team.md 6.1 (A;
+    /// A? for the fallback: the spec takes the head from the model and mast, the cfg's
+    /// `SnorkelDepth` does not set the line)).
+    pub fn snorkel_line(&self) -> f64 {
+        match self.snorkel_head {
+            Some(head) => self.depths.datum() + head.max(0.0),
+            None => self.depths.snorkel + super::vertical::SNORKEL_DEPTH_MARGIN,
+        }
+    }
+
     /// Height of the tower's top above the surfaced waterline (m): the model's
     /// ([`SubmarineParams::tower_top`]), else [`TOWER_HEIGHT`]. Collisions (the boat's box
     /// reaches up to it), shell hits on the tower and the boat's silhouette and eye height

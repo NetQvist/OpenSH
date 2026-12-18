@@ -43,8 +43,13 @@ fn stamp_tubes(state: &mut SimState) {
 /// date ([`WeaponsConfig::date`]) moved on by the whole days run; `None` without a mission
 /// date.
 pub fn running_date(state: &SimState) -> Option<u32> {
+    running_date_at(state, state.tick)
+}
+
+/// [`running_date`] at `tick` (for example the tick a unit was set up in play).
+pub fn running_date_at(state: &SimState, tick: crate::time::Tick) -> Option<u32> {
     let start = state.weapons.config.date?;
-    let seconds = state.tick.seconds().max(0.0);
+    let seconds = tick.seconds().max(0.0);
     if let Some(clock) = state.sensors.sky {
         let u = clock.time_at(seconds as u64).to_utc();
         if let Ok(year) = u32::try_from(u.year) {
@@ -166,33 +171,25 @@ fn advance_torpedo(
             .max(DT);
         body.position += heading_vector(body.heading) * (params.length * DT / total);
         torpedo.ejecting -= DT;
-        body.speed = if torpedo.ejecting > 1e-9 {
-            boat.speed
-        } else {
+        // It leaves with the boat's motion and gains speed on its run (`run::advance`).
+        body.speed = boat.speed.max(0.0);
+        if torpedo.ejecting <= 1e-9 {
             torpedo.ejecting = 0.0;
-            torpedo.speed
-        };
+        }
         state.bodies[i] = body;
         state.weapons.runs[i] = Some(torpedo);
         return;
     }
     fill_targets(state, id, targets);
-    let was_circling = torpedo
-        .faults
-        .circular_at
-        .is_some_and(|d| torpedo.travelled >= d);
-    let outcome = run::advance(&mut body, &mut torpedo, params, targets, DT, SUBSTEPS);
-    if !was_circling
-        && torpedo
-            .faults
-            .circular_at
-            .is_some_and(|d| torpedo.travelled >= d)
-    {
-        events.push(SimEvent {
-            tick: state.tick,
-            kind: SimEventKind::TorpedoCircling { torpedo: id },
-        });
-    }
+    let floor = state.seabed.depth_at(body.position.x, body.position.z);
+    let outcome = run::advance(
+        &mut body,
+        &mut torpedo,
+        params,
+        targets,
+        floor,
+        (DT, SUBSTEPS),
+    );
     let warhead = Warhead {
         impulse: params.impulse,
         propulsion: params.propulsion,
@@ -295,21 +292,19 @@ fn resolve(
             target,
             position,
             armed,
+            part: (part_body, part_hull),
         } => {
             let date = if dated_on != 0 {
                 Some(dated_on)
             } else {
                 state.weapons.config.date
             };
-            let mut face = DVec3::ZERO;
+            // The angle is taken to the face of the box struck (2.20 (A)).
+            let face = run::face_outward(position, &part_body, &part_hull);
             let dated = match date {
                 Some(date) => {
                     let r = dated_reliability(state, date, params.family, params.propulsion);
-                    let off = state.weapons.hulls[target.index()].map_or(0.0, |hull| {
-                        face = run::face_outward(position, &state.bodies[target.index()], &hull);
-                        run::off_square(position, heading, &state.bodies[target.index()], &hull)
-                    });
-                    r.impact_dud(off)
+                    r.impact_dud(run::off_square(position, heading, &part_body, &part_hull))
                 }
                 _ => 0.0,
             };
@@ -328,12 +323,8 @@ fn resolve(
                     face,
                 ) < run::SOFT_GRAZE_SPEED
             {
-                let target_body = state.bodies[target.index()];
-                if let (Some(torpedo), Some(hull)) = (
-                    state.weapons.runs[i].as_mut(),
-                    state.weapons.hulls[target.index()],
-                ) {
-                    run::graze(&mut state.bodies[i], torpedo, face, &target_body, &hull);
+                if let Some(torpedo) = state.weapons.runs[i].as_mut() {
+                    run::graze(&mut state.bodies[i], torpedo, face, &part_body, &part_hull);
                 }
                 return;
             }
@@ -370,22 +361,81 @@ fn resolve(
 }
 
 /// Live ships and submarines with a hull, in id order, except the torpedo itself, into
-/// `out` (cleared first).
+/// `out` (cleared first). A unit whose class has a collision shape (`collision::hull`, its
+/// `.zon` boxes) and lies within [`PART_REACH`] of its hull box from the torpedo is listed
+/// once per box (twoteam/behaviour_spec_two_team.md 2.20 (A)); others once with the hull box.
 fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
-    crate::scratch::refill(
-        out,
-        state.live_ids().filter(|&t| t != torpedo).filter_map(|t| {
-            let u = &state.units[t.index()];
-            if !u.alive || u.kind == UnitKind::Torpedo {
-                return None;
-            }
-            Some(run::Target {
-                id: t,
-                body: state.bodies[t.index()],
-                hull: state.weapons.hulls[t.index()]?,
-            })
-        }),
-    );
+    out.clear();
+    let at = state.bodies[torpedo.index()].position;
+    for t in state.live_ids().filter(|&t| t != torpedo) {
+        let u = &state.units[t.index()];
+        if !u.alive || u.kind == UnitKind::Torpedo {
+            continue;
+        }
+        let Some(hull) = state.weapons.hulls[t.index()] else {
+            continue;
+        };
+        let body = state.bodies[t.index()];
+        let target = run::Target {
+            id: t,
+            body,
+            hull,
+            loudness: loudness(state, t, &body),
+            part: None,
+        };
+        let near = (at - body.position).length() <= hull.length / 2.0 + PART_REACH;
+        let shape = near
+            .then(|| state.collisions.hulls.of_class(u.class))
+            .flatten()
+            .and_then(|d| d.shape.as_ref());
+        let Some(shape) = shape else {
+            out.push(target);
+            continue;
+        };
+        let forward = body.forward();
+        let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
+        for b in &shape.boxes {
+            // Model space: x to starboard, y up, z aft (`collision::Shape::place`).
+            let part_body = crate::state::Body {
+                position: body.position + right * b.centre.x + DVec3::Y * b.centre.y
+                    - forward * b.centre.z,
+                ..body
+            };
+            let part_hull = run::Hull {
+                length: 2.0 * b.half.z,
+                beam: 2.0 * b.half.x,
+                draught: b.half.y,
+                freeboard: b.half.y,
+            };
+            out.push(run::Target {
+                part: Some((part_body, part_hull)),
+                ..target
+            });
+        }
+    }
+}
+
+/// A unit is tested box by box when the torpedo lies within this of her hull box's half
+/// length from her centre (m; *ours*: a torpedo runs well under this in a tick).
+pub const PART_REACH: f64 = 100.0;
+
+/// How hard a unit's screws drive her (0..1), what an acoustic seeker hears: her speed over
+/// her top speed on her present plant (diesels surfaced, electric submerged)
+/// (twoteam/behaviour_spec_two_team.md 2.19 (A?): the item leaves the exact measure open).
+fn loudness(state: &SimState, unit: UnitId, body: &crate::state::Body) -> f64 {
+    let top = match &state.class_of(unit).params {
+        ClassParams::Ship(p) => p.max_speed(),
+        ClassParams::Submarine(p) if crate::physics::SubmarineParams::surfaced(body) => {
+            p.ship.max_speed()
+        }
+        ClassParams::Submarine(p) => p.electric.max_speed,
+        ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
+    };
+    if top > 0.0 {
+        (body.speed.abs() / top).min(1.0)
+    } else {
+        0.0
+    }
 }
 
 /// A uniform number in [0, 1) from the scenario seed, the tick and the unit (no call-order

@@ -404,9 +404,11 @@ impl AcousticState {
         }
     }
 
-    /// Orders a unit's hydrophone beam onto relative bearing `bearing` (radians clockwise
-    /// from the bow; the sound man following a contact), or back to its sweep (`None`):
-    /// it turns there the shorter way and rests (answers_round5_detect AI 2.5 (A)).
+    /// The player at the hydrophone orders its beam onto relative bearing `bearing`
+    /// (radians clockwise from the bow; the sweep stops), or hands it back to the sound
+    /// man's sweep (`None`): it turns there the shorter way by the true angle, through a
+    /// dead arc, at three times the sweep's rate and rests (answers_round7_weapons_detect
+    /// r5detect AI 2.5 (A); the sound man's own orders never rest it).
     pub fn aim_hydrophone(&mut self, id: UnitId, bearing: Option<f64>) {
         if let Some(b) = self.beams.get_mut(id.index()) {
             b[0].aim(bearing);

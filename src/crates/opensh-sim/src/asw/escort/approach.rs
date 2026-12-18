@@ -82,8 +82,9 @@ pub(super) fn attack_steer(
         run.aim = aim;
     }
 
-    // The hedgehog (4.5 (A)): the point within its window ahead.
-    let mut slowed = false;
+    // The hedgehog (4.5 (A)): the point within its window ahead. While its salvo is out the
+    // escort holds its course and brakes (`HEDGEHOG_BRAKE`).
+    let slowed = s.salvo_out;
     if let Some(h) = row.hedgehog().cloned() {
         let throw = h.throw_range();
         let fired = row.run.is_some_and(|r| r.hedgehog);
@@ -102,13 +103,11 @@ pub(super) fn attack_steer(
             }
             row.hedgehog_ready = Tick(tick.0 + (h.reload / DT) as u64);
             row.hedgehog_salvos += 1;
-            row.pending_salvo = Some((aim, h.clone()));
+            row.pending_salvo = Some((aim, h));
             if let Some(r) = &mut row.run {
                 r.hedgehog = true;
             }
         }
-        let since_salvo = h.reload - (row.hedgehog_ready.0.saturating_sub(tick.0) as f64 * DT);
-        slowed = row.hedgehog_salvos > 0 && since_salvo < HEDGEHOG_SLOW_TIME;
     }
 
     // Speed (4.3 (A)).
@@ -116,7 +115,8 @@ pub(super) fn attack_steer(
     let speed = if wait {
         0.0
     } else if slowed {
-        HEDGEHOG_SLOW_SPEED.min(s.max_speed)
+        // Astern from any fair speed: as hard as the engines brake (4.5 (A)).
+        HEDGEHOG_BRAKE - body.speed
     } else if over || seen || d > FULL_SPEED_BEYOND {
         full
     } else {

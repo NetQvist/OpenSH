@@ -50,7 +50,7 @@ pub(super) fn step_ship_far(
     }
     let handling = Handling::for_ship(p);
     let mut dynamics = SpeedDynamics::new(&p.propulsion, p.mass);
-    dynamics.astern = handling.machinery.astern_factor();
+    dynamics.astern = crate::physics::handling::SHIP_ASTERN;
     dynamics.turn_drag = handling.turn_drag;
     dynamics.max_speed *= speed_factor;
     row.throttle = wanted;

@@ -205,7 +205,13 @@ fn visit_targets(look: &Look, ob: &Observer, busy: &IdSet, visit: &mut IdSet) {
         return;
     }
     if let Some(eye) = ob.eye_terms {
-        let radius = ob.cap.min(horizon(eye.root, widest_top_root)) * (1.0 + CULL_MARGIN);
+        // The enemy's eyes have no horizon (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+        let reach = if ob.ai_observer {
+            ob.cap
+        } else {
+            ob.cap.min(horizon(eye.root, widest_top_root))
+        };
+        let radius = reach * (1.0 + CULL_MARGIN);
         let p = ob.body.position;
         index.query(p.x, p.z, radius, |t| visit.insert(t as usize));
     }
@@ -227,7 +233,14 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     }
     let d = tb.position - ob.body.position;
     let d2 = d.x * d.x + d.z * d.z;
-    let reach = ob.cap.min(horizon(eye.root, s.top_root));
+    // The enemy's eyes have no horizon: the band, the arcs, the height band and the
+    // strength are their only limits (twoteam/ai_escorts_spec_two_team.md 2.2 (A)); the
+    // player's watch keeps the earth's curvature.
+    let reach = if ob.ai_observer {
+        ob.cap
+    } else {
+        ob.cap.min(horizon(eye.root, s.top_root))
+    };
     if !(reach > 0.0 && d2 <= reach * reach) {
         return None;
     }
@@ -235,6 +248,14 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     let band = (if ob.ai_observer { ob.min_range } else { 0.0 }, ob.cap);
     if distance < band.0 {
         return None;
+    }
+    // Another hull standing between blanks an enemy eye's look at a boat for this round
+    // (twoteam/ai_escorts_spec_two_team.md 2.7 (A)).
+    if ob.ai_observer
+        && look.state.units[t].kind == UnitKind::Submarine
+        && super::blocking::blocked(look.state, look.index, ob.observer, UnitId(t as u32), s.top)
+    {
+        return Some(0.0);
     }
     // The weather at the observer too (the thicker of the two places; the sea the
     // observer's), the light on the target with the data set's night factor.
@@ -353,7 +374,15 @@ fn follow(
         (track.held || track.lost_at.is_some()).then_some(unseen)
     };
     let held = since.and_then(|t| detect::crew_held(&crew, t));
+    // The enemy: a lost boat near where the ship reckons it is found faster
+    // (2.6 (A), "Regaining near the old spot"; `asw::escort::regain_factor`).
+    let regain = if round.is_some() && known != detect::Known::Own {
+        crate::asw::escort::regain_factor(state, observer, target)
+    } else {
+        1.0
+    };
     let chance = in_sight.map_or(0.0, |rate| {
+        let rate = rate * regain;
         let rate = match (round, held) {
             (None, Some(h)) if crew.sweeping => rate * h,
             (None, Some(h)) if crew.base_rate > 0.0 => rate / crew.base_rate * h.max(1.0),

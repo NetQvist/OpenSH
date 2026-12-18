@@ -312,6 +312,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 params.model_keel = model_keel(&m, params.ship.hull.length);
                 params.plane_places = plane_places(&m, tree.as_ref());
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
+                params.snorkel_head = model_snorkel_head(&m, params.ship.hull.length);
                 if let Some((hub, reach)) = model_screws(&m) {
                     params.screws = Some(hub);
                     params.screw_radius = Some(reach);
@@ -358,7 +359,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
 
 /// The `unit_Ship` or `unit_Submarine` tree of a `.sim`; `None` (logged) if the file is
 /// missing, unreadable or has none.
-fn read_unit_tree(vfs: &Vfs, path: &str) -> Option<PropertyTree> {
+pub(crate) fn read_unit_tree(vfs: &Vfs, path: &str) -> Option<PropertyTree> {
     let bytes = vfs.read(path).ok()?;
     let scene = match Scene::parse(&bytes) {
         Ok(s) => s,
@@ -537,6 +538,30 @@ fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
     (top >= MODEL_TOWER_SHARE.0 * length && top <= MODEL_TOWER_SHARE.1 * length).then_some(top)
 }
 
+/// Height of the raised snorkel's head above the surfaced waterline from a boat's model
+/// (m): the highest point of the snorkel's extensible part (an `obj_Snorkel`, or an
+/// extensible of the snorkel's kind 5) and its subtree, plus its full travel (twoteam/
+/// diving_spec_two_team.md 6.1 (A): the head's height from the model and mast). `None`
+/// without one in the model, or when implausible against `length`
+/// ([`MODEL_TOWER_SHARE`]'s upper bound).
+fn model_snorkel_head(m: &opensh_assets::Model, length: f64) -> Option<f64> {
+    let e = m.extensibles.iter().find(|e| e.snorkel || e.kind == 5)?;
+    let top = m
+        .parts
+        .iter()
+        .filter(|p| p.node == e.node || m.is_descendant(p.node, e.node))
+        .map(|p| {
+            let opensh_core::bounds::Aabb { min: a, max: b } = p.mesh.bounds;
+            p.transform
+                .transform_point3(a)
+                .y
+                .max(p.transform.transform_point3(b).y)
+        })
+        .reduce(f32::max)?;
+    let head = f64::from(top) + f64::from(e.max_height.max(0.0));
+    (head > 0.0 && head <= MODEL_TOWER_SHARE.1 * length).then_some(head)
+}
+
 /// A positive cfg float; tolerates a decimal comma (one mod cfg) and inline comments.
 fn cfg_f(section: &Section, key: &str) -> Option<f64> {
     let x = opensh_formats::ini::parse_f64_comma(section.get(key)?)?;
@@ -588,6 +613,7 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
         gc_height: sim
             .and_then(|s| s.tree.number(&format!("{}obj_Hydro.gc_height", s.prefix)))
             .unwrap_or(0.0),
+        max_force: f("Propulsion.max_force").unwrap_or(0.0),
         unit_type: unit
             .get_i64("UnitType")
             .and_then(|t| i32::try_from(t).ok())
@@ -751,6 +777,7 @@ fn submarine_params(
         handling: Box::default(),
         masts: Box::default(),
         tower_top: None,
+        snorkel_head: None,
         screws: None,
         screw_radius: None,
         fittings: Default::default(),
