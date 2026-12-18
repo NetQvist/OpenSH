@@ -149,6 +149,11 @@ pub struct PatrolBoard {
     /// How headquarters' radio lines are laid out on the radio messages page and in the
     /// message log ([`opensh_campaign::world::RadioFormat`]).
     pub radio_format: opensh_campaign::world::RadioFormat,
+    /// The radio contact plot for the navigation map: one entry per reported group still
+    /// standing (`opensh_campaign::world::radio_plot`), with the game time it was heard.
+    pub radio_plot: Arc<[opensh_map::contacts::RadioReport]>,
+    /// Counts changes of [`Self::radio_plot`] (the window compares it).
+    pub radio_plot_revision: u64,
 }
 
 /// The board shared between the simulation thread and the window.
@@ -448,6 +453,14 @@ impl CareerRun {
         self.tracker.radio_log.extend(lines.iter().cloned());
         self.world_objectives = objectives;
         self.post();
+    }
+
+    /// The radio contact plot changed: the navigation map shows `plot` from now on.
+    pub fn set_radio_plot(&self, plot: Vec<opensh_map::contacts::RadioReport>) {
+        if let Ok(mut b) = self.board.lock() {
+            b.radio_plot = Arc::from(plot);
+            b.radio_plot_revision += 1;
+        }
     }
 
     fn post(&self) {

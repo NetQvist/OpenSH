@@ -41,7 +41,7 @@ pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
     HELD_NEWS_IGNORED_S, HeldGroups, RadioContacts, ReportScan, Reporter, nearest_contact_line,
-    nearest_radio_contact, plot_holds,
+    nearest_radio_contact, plot_holds, radio_plot,
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,

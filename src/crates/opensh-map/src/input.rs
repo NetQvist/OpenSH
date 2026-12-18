@@ -611,6 +611,26 @@ impl MapState {
         self.radio = contacts;
     }
 
+    /// Sets the radio contacts from the campaign's reports: each placed on the map's plane
+    /// at its reported latitude and longitude ([`Self::set_radio_contacts`]).
+    pub fn set_radio_reports(&mut self, reports: &[crate::contacts::RadioReport]) {
+        let contacts = reports
+            .iter()
+            .map(|r| crate::contacts::RadioContact {
+                pos: self.frame.plane(r.at),
+                heard_at: r.heard_at,
+                important: r.important,
+                ships: r.ships,
+            })
+            .collect();
+        self.set_radio_contacts(contacts);
+    }
+
+    /// The radio contacts the navigation map shows (on its plane).
+    pub fn radio_contacts(&self) -> &[crate::contacts::RadioContact] {
+        &self.radio
+    }
+
     /// The attack plot to draw on the attack map (`crate::combat::CombatView::attack`).
     pub fn set_attack_plot(&mut self, plot: Option<opensh_sim::tdc::plot::AttackPlot>) {
         self.plot = plot;

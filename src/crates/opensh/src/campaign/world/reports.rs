@@ -8,6 +8,7 @@ impl WorldRun {
         self.stats.reports += 1;
         self.note_radio_report(report, WorldPos::from_geo(centre));
         self.heard.push(report.clone());
+        self.heard_revision += 1;
         let line = report.text(&self.texts);
         self.say(t, line);
         let friends = self.friends.clone();

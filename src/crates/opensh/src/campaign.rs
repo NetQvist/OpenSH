@@ -149,6 +149,9 @@ pub struct PatrolStreamer {
     world: world::WorldRun,
     /// World messages already passed to the career run.
     world_seen: usize,
+    /// The world's radio contact plot revision last posted to the career board
+    /// ([`world::WorldRun::heard_revision`]).
+    plot_seen: u64,
     /// World messages already taken by [`Self::take_news`].
     news_seen: usize,
     seed: u64,
@@ -236,7 +239,31 @@ impl PatrolStreamer {
                 self.world_seen = self.world.log.len();
             }
         }
+        if self.plot_seen != self.world.heard_revision() {
+            self.plot_seen = self.world.heard_revision();
+            let plot = self.radio_plot(state);
+            if let Some(run) = self.career.as_ref() {
+                run.set_radio_plot(plot);
+            }
+        }
         radio
+    }
+
+    /// The radio contact plot now, for the navigation map: each standing report at its
+    /// reported position, heard at the simulation time of its campaign time
+    /// ([`Self::time_at`] the other way round).
+    fn radio_plot(&self, state: &SimState) -> Vec<opensh_map::contacts::RadioReport> {
+        let t = self.time_at(state.tick.seconds());
+        self.world
+            .radio_plot(t)
+            .into_iter()
+            .map(|r| opensh_map::contacts::RadioReport {
+                at: r.position.to_geo(),
+                heard_at: (r.at.0 - self.start.time.0) as f64 * 60.0,
+                important: r.warship,
+                ships: r.ships,
+            })
+            .collect()
     }
 
     /// Whether a radio contact report about something within 100 km of the boat came in
@@ -710,5 +737,50 @@ mod tests {
             (h.year, h.month, h.day, h.hour, h.minute),
             (1941, 6, 1, 12, 0)
         );
+    }
+
+    /// A radio contact report posted to the career board reaches the navigation map once,
+    /// at its reported position.
+    #[test]
+    fn a_radio_report_on_the_board_reaches_the_map() {
+        use opensh_map::contacts::RadioReport;
+        let board = career::SharedBoard::default();
+        let mut reader = career::BoardReader::new(std::sync::Arc::clone(&board));
+        let info = opensh_sim::mission_info::MissionInfo {
+            start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
+        };
+        let mut map = opensh_map::MapState::new(
+            &info,
+            None,
+            opensh_player::messages::Messages::showing_ids(),
+        );
+        // A fresh reader takes the (empty) plot once.
+        assert_eq!(reader.take_radio_plot().map(|p| p.len()), Some(0));
+        let at = GeoPos::new(-20.0, 50.5, 0.0);
+        {
+            let mut b = board.lock().unwrap();
+            b.radio_plot = vec![RadioReport {
+                at,
+                heard_at: 30.0,
+                important: false,
+                ships: 9,
+            }]
+            .into();
+            b.radio_plot_revision += 1;
+        }
+        let plot = reader.take_radio_plot().expect("changed");
+        map.set_radio_reports(&plot);
+        assert!(reader.take_radio_plot().is_none(), "taken once");
+        let r = map.radio_contacts();
+        assert_eq!(r.len(), 1);
+        // Half a degree north of the origin: about 55 km up the plane (+y north).
+        assert!(
+            r[0].pos.x.abs() < 1.0 && r[0].pos.y > 50_000.0,
+            "{:?}",
+            r[0].pos
+        );
+        assert_eq!((r[0].heard_at, r[0].ships), (30.0, 9));
     }
 }

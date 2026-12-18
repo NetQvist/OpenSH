@@ -22,6 +22,8 @@ pub struct BoardReader {
     pub(super) end_seen: bool,
     /// The port the dock prompt was last shown for.
     pub(super) port_seen: Option<String>,
+    /// The radio plot revision the window has taken ([`Self::take_radio_plot`]).
+    pub(super) radio_plot_seen: u64,
     /// Where requests go ([`Self::send_requests_to`]).
     pub(super) requests: Option<std::sync::mpsc::Sender<crate::sim_thread::SimControl>>,
 }
@@ -35,6 +37,7 @@ impl BoardReader {
             radio_seen: 0,
             end_seen: false,
             port_seen: None,
+            radio_plot_seen: u64::MAX,
             requests: None,
         }
     }
@@ -107,6 +110,17 @@ impl BoardReader {
     /// The requests and outcomes this data set offers.
     pub fn switches(&self) -> CareerSwitches {
         self.board.lock().map(|b| b.switches).unwrap_or_default()
+    }
+
+    /// The radio contact plot when it changed since the last call (the navigation map's
+    /// radio contacts, `MapState::set_radio_reports`).
+    pub fn take_radio_plot(&mut self) -> Option<Arc<[opensh_map::contacts::RadioReport]>> {
+        let b = self.board.lock().ok()?;
+        if b.radio_plot_revision == self.radio_plot_seen {
+            return None;
+        }
+        self.radio_plot_seen = b.radio_plot_revision;
+        Some(Arc::clone(&b.radio_plot))
     }
 
     /// The patrol grid square (marked on the navigation map).

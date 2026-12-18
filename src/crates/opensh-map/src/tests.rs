@@ -274,6 +274,33 @@ fn radio_contacts_fade_evenly_over_their_decay_time_within_the_display_range() {
     assert!(!r.in_range(DVec2::new(s.opportunity_range_m * 2.0, 0.0), &s));
 }
 
+/// A report handed over by latitude and longitude lands on the map's plane where it was
+/// reported and is drawn there while it stands.
+#[test]
+fn a_radio_report_reaches_the_navigation_map() {
+    use crate::contacts::RadioReport;
+    let mut m = MapState::new(&info(), None, Messages::showing_ids());
+    m.update(&snapshot(0));
+    let at = m.frame.geo(DVec2::new(20_000.0, -5_000.0));
+    m.set_radio_reports(&[RadioReport {
+        at,
+        heard_at: 0.0,
+        important: true,
+        ships: 4,
+    }]);
+    let r = m.radio_contacts();
+    assert_eq!(r.len(), 1);
+    assert!(
+        (r[0].pos - DVec2::new(20_000.0, -5_000.0)).length() < 1.0,
+        "{:?}",
+        r[0].pos
+    );
+    assert!(r[0].important && r[0].ships == 4);
+    let settings = m.contacts.settings();
+    assert!(r[0].alpha(m.time, settings) > 0.99);
+    assert!(r[0].in_range(DVec2::ZERO, settings));
+}
+
 #[test]
 fn measurements_go_to_the_tdc() {
     let mut m = MapState::new(&info(), None, Messages::showing_ids());

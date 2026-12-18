@@ -108,12 +108,23 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   nearest naval base within 0.3° in the campaign's land layer (`Campaign_LND.mis`,
   `Class=NavalBase`) active at the mission's start has side 0 (British, American, ...;
   German bases are side 2). Observed: Southend and Dover red.
-- **Radio contacts** (`MapState::set_radio_contacts`, `contacts::RadioContact`): a report
-  heard shows on the navigation map as a symbol at the reported position within the
-  data's `Display Range To Important / Opportunity Radio Contacts` of the boat, fading
-  evenly over `Decay Time For Important / Opportunity Radio Contacts`; they show also with
-  "No map contact update" (8.8, A). The map crate has the drawing; the window does not feed
-  it yet.
+- **Radio contacts** (`MapState::set_radio_reports`, `contacts::RadioReport`,
+  `contacts::RadioContact`): a report heard shows on the navigation map as a symbol at the
+  reported position within the data's `Display Range To Important / Opportunity Radio
+  Contacts` of the boat, fading evenly over `Decay Time For Important / Opportunity Radio
+  Contacts` from when it was heard; warships (a single warship, a task force) are the
+  important ones, the rest of opportunity (twoteam/crew_reports_spec_two_team.md 2.2, 8.4
+  (A)); its symbol is sized by the group's ship count (the data's contact sizes) and a
+  group of several carries the count. They show also with "No map contact update" (8.8,
+  A). The plot holds one entry per reported group: a later report of it moves the entry
+  to the newly reported position and starts its fading again (2.6 (A);
+  `opensh_campaign::world::radio_plot`). Only in a career patrol (8.1, A?): the living
+  world's reports heard (`WorldRun::radio_plot`, headquarters' and the other boats') go to
+  the career board whenever they change (`PatrolBoard::radio_plot`, set by
+  `PatrolStreamer::after_tick`, heard times as simulation seconds), and the window hands a
+  changed plot to the map each frame (`BoardReader::take_radio_plot` in `window/frame.rs`).
+  Reports heard before a save are not saved: a loaded patrol's map starts with none, as
+  the radio man's "Report contacts" does.
 - **Scale bar** at the chart's lower left (27, 51 layout pixels from the corner): always
   250 layout pixels in five parts (one major square of the net), labelled in whole units,
   metres below a 10 km bar, else km (string 2698): `0 25 50 75 100 125 KM` at 500,

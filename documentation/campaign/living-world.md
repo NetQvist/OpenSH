@@ -85,7 +85,8 @@ entry. Radio news of an entry whose sensor mark (sight, radar, hydrophone, sonar
 90 s old is ignored: not logged, not heard, no order. A ship's mark follows its sensors; a group's
 stays from the sighting that made its entry (A?; `HeldGroups`; twoteam/crew_reports_spec_two_team.md 2.4
 (A)). A radio report cuts the time compression only when it creates a new entry of the radio plot
-(2.6 (A)). Stock has no friendly boats at
+(2.6 (A)). The plot (one entry per group, its latest standing report: `world::radio_plot`) is
+drawn on the navigation map in a career patrol (`game/maps.md`, "Radio contacts"). Stock has no friendly boats at
 sea: every report is headquarters'.
 
 **Orders and wolfpacks** (the packs only: `InterceptOrders`, `Wolfpacks`; observed; texts

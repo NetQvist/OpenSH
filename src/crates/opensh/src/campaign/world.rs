@@ -182,6 +182,8 @@ pub struct WorldRun {
     /// The contact reports heard while they stand (the data's decay times), for stock's
     /// "Report contacts" (not saved: a loaded patrol starts with none).
     heard: Vec<world::ContactReport>,
+    /// Counts changes of `heard` (the radio contact plot is posted when it moves).
+    heard_revision: u64,
     /// The groups the boat's own sensors held lately: radio news of them is ignored
     /// ([`world::HeldGroups`], twoteam/crew_reports_spec_two_team.md 2.4 (A)).
     held: world::HeldGroups,
@@ -281,6 +283,7 @@ impl WorldRun {
             port_foreign: false,
             friends: Vec::new(),
             heard: Vec::new(),
+            heard_revision: 0,
             held: world::HeldGroups::default(),
             radio_cut: false,
             pack_spawned: Vec::new(),
@@ -398,6 +401,17 @@ impl WorldRun {
         }
     }
 
+    /// The radio contact plot at `t`: the latest standing report of each group heard
+    /// (`world::radio_plot`), for the navigation map.
+    pub fn radio_plot(&self, t: CampaignTime) -> Vec<&world::ContactReport> {
+        world::radio_plot(&self.heard, t, &self.reports.contacts)
+    }
+
+    /// Counts the changes of the reports heard ([`Self::radio_plot`] moves with it).
+    pub fn heard_revision(&self) -> u64 {
+        self.heard_revision
+    }
+
     /// Whether a radio contact report came in near the boat since the last call (the
     /// simulation thread then cuts the compression to `RadioReport`, once).
     pub fn take_radio_cut(&mut self) -> bool {
@@ -489,7 +503,11 @@ impl WorldRun {
             self.held.filter(&mut scan.reports, now);
             let c = self.reports.contacts;
             let keep = c.important_decay_min.max(c.opportunity_decay_min);
+            let before = self.heard.len();
             self.heard.retain(|r| ((t.0 - r.at.0) as f64) <= keep);
+            if self.heard.len() != before || !scan.reports.is_empty() {
+                self.heard_revision += 1;
+            }
             for r in &scan.reports {
                 self.stats.reports += 1;
                 self.note_radio_report(r, boat);

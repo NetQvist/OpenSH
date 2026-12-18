@@ -120,6 +120,35 @@ fn the_nearest_standing_radio_contact() {
     assert!(nearest_contact_line(&pack, None).is_none());
 }
 
+/// The plot keeps one entry a group, refreshed by its latest report, until it decays by the
+/// group's kind (warships the important decay, others the opportunity decay).
+#[test]
+fn the_radio_plot_keeps_the_latest_standing_report_of_each_group() {
+    let t0 = CampaignTime::parse("1941-03-01T00:00").unwrap();
+    let report = |group: u64, x: f64, minutes: i64, warship: bool| ContactReport {
+        group,
+        at: CampaignTime(t0.0 + minutes),
+        position: WorldPos::new(x, 0.0, 0.0),
+        warship,
+        ..ContactReport::default()
+    };
+    let heard = vec![
+        report(1, 0.0, 0, false),
+        report(2, 1_000.0, 0, true),
+        report(1, 5_000.0, 100, false),
+    ];
+    let rc = RadioContacts::default();
+    let plot = radio_plot(&heard, CampaignTime(t0.0 + 200), &rc);
+    assert_eq!(plot.len(), 2);
+    assert_eq!((plot[0].group, plot[0].position.0.x), (1, 5_000.0));
+    assert_eq!(plot[1].group, 2);
+    // Past the opportunity decay (540 min) of the refreshed merchant entry: only the
+    // warship's (2880 min) stands.
+    let late = radio_plot(&heard, CampaignTime(t0.0 + 700), &rc);
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].group, 2);
+}
+
 #[test]
 fn groups_are_sized_and_named_by_the_data() {
     let stock = ContactSizes::default();

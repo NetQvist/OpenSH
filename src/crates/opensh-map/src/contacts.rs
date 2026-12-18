@@ -248,6 +248,21 @@ impl RadioContact {
     }
 }
 
+/// A radio contact report as the campaign hands it over (`PatrolBoard::radio_plot`): the
+/// reported latitude and longitude, the game time it was heard, its kind and size. The map
+/// places it on its plane ([`crate::MapState::set_radio_reports`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioReport {
+    /// Reported position.
+    pub at: opensh_core::coords::GeoPos,
+    /// Game time (seconds) the report was heard.
+    pub heard_at: f64,
+    /// Warships ([`RadioContact::important`]).
+    pub important: bool,
+    /// Ships in the reported group.
+    pub ships: usize,
+}
+
 /// A symbol on the map: one contact or a group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {

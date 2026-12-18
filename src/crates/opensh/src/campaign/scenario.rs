@@ -194,6 +194,7 @@ pub fn patrol_scenario_with(
         career: None,
         world: world::WorldRun::new(vfs, &campaign_arc, seed, "en", rules),
         world_seen: 0,
+        plot_seen: 0,
         news_seen: 0,
         seed,
     };

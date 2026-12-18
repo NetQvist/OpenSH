@@ -51,6 +51,11 @@ impl Game {
             .advance(vfs, &snap, &mut poses, clock, scene_sound);
         self.map
             .set_attack_plot(self.scene.combat_view.attack.clone());
+        // The career's radio contact plot, when it changed: the reported contacts on the
+        // navigation map (`documentation/game/maps.md`, "Radio contacts").
+        if let Some(plot) = self.board.as_mut().and_then(|b| b.take_radio_plot()) {
+            self.map.set_radio_reports(&plot);
+        }
         // The navigator follows the plotted course whether or not a map is shown.
         let out = self.map.update(&snap);
         self.apply_map(out);

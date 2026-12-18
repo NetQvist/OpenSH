@@ -431,6 +431,36 @@ pub fn plot_holds(
     })
 }
 
+/// The radio contact plot at `t` from the reports `heard` (oldest first): one entry per
+/// group, the latest report of it whose decay time ([`RadioContacts`]: important for
+/// warships, opportunity for the rest) has not run out. A later report of a group refreshes
+/// its entry: the reported position and the time it was heard
+/// (twoteam/crew_reports_spec_two_team.md 2.2, 2.6 (A)). In the order the entries were
+/// first heard. What the navigation map shows (`documentation/game/maps.md`).
+pub fn radio_plot<'a>(
+    heard: &'a [ContactReport],
+    t: CampaignTime,
+    contacts: &RadioContacts,
+) -> Vec<&'a ContactReport> {
+    let mut out: Vec<&ContactReport> = Vec::new();
+    for r in heard {
+        let decay = if r.warship {
+            contacts.important_decay_min
+        } else {
+            contacts.opportunity_decay_min
+        };
+        if !(0.0..=decay).contains(&((t.0 - r.at.0) as f64)) {
+            continue;
+        }
+        match out.iter_mut().find(|e| e.group == r.group) {
+            Some(e) if r.at >= e.at => *e = r,
+            Some(_) => {}
+            None => out.push(r),
+        }
+    }
+    out
+}
+
 /// The radio man's answer to the report-contacts order: the nearest radio contact's
 /// bearing and range in km (4809) or no radio traffic (4810), stock's lines;
 /// `None` where the set has no such line (the packs reuse 4809 for abandoning ship).
