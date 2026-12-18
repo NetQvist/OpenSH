@@ -202,8 +202,20 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   mission, `PreparedModel`) and the main thread uploads one per frame; the sea's first
   grids are not waited for. The units carry the mission's smoke, wakes and hull washes
   (`EffectsTracker`) and the surfaced boat its bridge watch (`Crews`).
+  The 3D view is drawn at the output's own size under the whole page (`modes::view_camera`:
+  the orbit's target on the area's centre, its field of view over the area's height, a
+  turned symmetric frustum, so the orbit's top ray lands up to a seventh of the area above
+  its edge); the render origin follows the unit the camera follows (`set_view_origin`, for
+  the temporal history). Each museum frame first clears what a game's view leaves on the
+  renderer and the museum has none of (`modes::clear_game_views`: the periscope's scene
+  blur, a map page's hidden world, the event camera's inset, the interior, the launches,
+  the storm's lightning and lens drops); a game paused under the menu sets its own again
+  with its next frame.
   Headless stills: `--menu-script "click:6; row:0x0C00000A:6; shot:<file>"` (the
-  `shot:` step draws the museum's model, `modes::Modes::front_image`).
+  `shot:` step draws the museum's model, `modes::Modes::front_image`: 60 frames at a steady
+  60 frames per second before the one kept, so the turntable, the scene and the temporal
+  history run as on the live page; the graphics of `--config`, TAA included, as the window
+  applies them).
 - **Career** (`screens/career.rs`, `menu.rs` `career_of`/`patrol_of`; flow observed in the
   original stock game, `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
   name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and

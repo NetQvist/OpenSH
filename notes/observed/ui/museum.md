@@ -150,3 +150,23 @@ No descriptive prose is shown; Info is purely a short stat block.
 - Remaining nationalities after Norway and whether Italian/Japan/etc. have U-Boat-like
   categories.
 - Whether the ship wake is an animated model movement or a camera trick.
+
+## OpenSH's museum blurred (the observer, 2026-12-18)
+- **What was seen** (OpenSH, OAE, a very wide window, TAA on, motion blur off; the observer's
+  screenshot, not kept in the repo): the museum's 3D view of a fleet tanker was soft all over,
+  hull, masts, horizon and clouds alike, as if blurred by several pixels; the page's text was
+  sharp. Patrols had been played earlier in the same session.
+- **Cause** (our note, from the code, reproduced headless): the periscope's scene blur
+  (`Renderer::set_scene_blur`, 4 px at 768 lines when the boat is above the set's blur speed,
+  2 px while the scope travels) is set by the game's view every frame and nothing cleared it
+  when the game was left or paused under the menu, so the museum's scene was drawn through it.
+  With that blur left on the renderer the museum's stills (OAE, TAA) have a gradient energy of
+  5.0 / 4.4 / 6.1 at 1920×1080 / 2560×1080 / 2000×700 against 52.2 / 42.4 / 48.3 once the
+  museum clears it (`tools/local/game/look/museumblur/`, local only). The museum now clears
+  every per-view state a game leaves (`documentation/game/front-end.md`, "Museum").
+- **Not the cause**: the render size (the museum draws at the output's own pixels, render
+  scale 100 %), the view's area (the 3D view and the bottom panel keep the frame's border
+  between them, about 20 px at that size, as in the headless stills of every set; the black
+  at the right of the screenshot lies outside the page). TAA itself softens the moving museum against MSAA
+  (OAE 1920×1080, the camera turning: gradient energy about 41-61 with TAA by frame rate
+  30-480 fps, 108 with 4× MSAA): the usual temporal softness, not this report.

@@ -14,6 +14,10 @@
 - Gameplay visibility (fog/night/weather detection) is decided by the simulation, not the
   renderer; visuals must match it.
 - Keep render code separate from parsing (`code-conventions.md`, "Layering and boundaries").
+- **Per-view renderer state:** a state one view sets on the renderer every frame (the
+  periscope's scene blur, a hidden world, the event camera's inset, the interior) stays set
+  for the next view drawn; every other view that draws the main frame (the museum) clears
+  what it has none of, or it inherits the game's blur (`modes::clear_game_views`).
 - Every visual tool has a headless mode: deterministic frame (fixed size/camera/time),
   offscreen render, PNG output. Use it to verify rendering by screenshot. Keep surface/window
   code separate from drawing so both targets share one code path (ADR 0006).

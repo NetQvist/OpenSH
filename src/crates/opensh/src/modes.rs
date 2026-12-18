@@ -161,6 +161,10 @@ const IDLE_RESUME_S: f32 = 3.0;
 /// Height of an aircraft's still model over the sea in the scene (shown while the unit under
 /// way has no model yet), metres above its own size (*ours*).
 const AIR_CLEARANCE_M: f64 = 20.0;
+/// Frames a headless still of the museum runs before the one it keeps, and their step in
+/// seconds (a steady 60 frames per second; *ours*).
+const STILL_FRAMES: u32 = 60;
+const STILL_STEP_S: f32 = 1.0 / 60.0;
 
 /// A model request to the loader thread: the model path and equipment date.
 type ModelRequest = (String, u32);
@@ -450,34 +454,14 @@ impl MuseumView {
         (width, height): (u32, u32),
         dt: f32,
     ) -> FrameDesc<'_> {
-        let (w, h) = (width.max(1) as f32, height.max(1) as f32);
         if self.drag.is_none() {
             self.idle += dt;
             if self.idle >= IDLE_RESUME_S {
                 self.orbit.rotate(TURN_SPEED * dt, 0.0);
             }
         }
-        let rect_h = rect.h.clamp(1.0, h);
-        // The whole screen's field of view so that the view area spans the orbit's.
-        let tan_view = (self.orbit.fov_y * 0.5).tan();
-        let tan_full = tan_view * h / rect_h;
-        let fov_full = 2.0 * tan_full.atan();
-        // Where the area's centre is in normalised device coordinates.
-        let ndc_x = 2.0 * (rect.x + rect.w * 0.5) / w - 1.0;
-        let ndc_y = 1.0 - 2.0 * (rect.y + rect.h * 0.5) / h;
-        let tan_x = tan_full * w / h;
-        let mut camera = self.orbit.camera(self.radius);
-        let base = Camera::look_at(
-            self.orbit.eye(),
-            self.orbit.target,
-            fov_full,
-            camera.near,
-            camera.far,
-        );
-        camera.rotation = base.rotation
-            * Quat::from_rotation_y((ndc_x * tan_x).atan())
-            * Quat::from_rotation_x(-(ndc_y * tan_full).atan());
-        camera.fov_y = fov_full;
+        let mut camera = view_camera(&self.orbit, self.radius, rect, (width, height));
+        clear_game_views(renderer);
         self.instances.clear();
         let shown = self.scene.as_ref().map(|(s, _)| s.category);
         // The page's own model is drawn (no scene, or the shown unit not drawn yet).
@@ -503,6 +487,9 @@ impl MuseumView {
                 });
                 camera.far = crate::view::FAR;
                 let frame = MuseumWorld::frame(camera, origin);
+                // The camera follows the unit: the motion vectors take the moving origin
+                // as a move of everything drawn (`documentation/rendering/temporal.md`).
+                renderer.set_view_origin(origin);
                 world.draw(renderer, vfs, &frame, &mut self.instances)
             }
             None => Lighting {
@@ -530,6 +517,52 @@ impl MuseumView {
             w.release(renderer);
         }
     }
+}
+
+/// The camera of the museum's view drawn into `rect` of a `width`×`height` output (the
+/// 3D image covers the whole output, the page lies over it with the area open): the
+/// orbit's view of the model centred in `rect` and spanning about its height (a symmetric
+/// frustum turned towards the area, not shifted: the orbit's top ray lands up to a seventh
+/// of the area above its edge), its pixels the output's own (no scaling).
+pub(crate) fn view_camera(
+    orbit: &Orbit,
+    radius: f32,
+    rect: Rect,
+    (width, height): (u32, u32),
+) -> Camera {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    let rect_h = rect.h.clamp(1.0, h);
+    // The whole screen's field of view so that the view area spans the orbit's.
+    let tan_view = (orbit.fov_y * 0.5).tan();
+    let tan_full = tan_view * h / rect_h;
+    let fov_full = 2.0 * tan_full.atan();
+    // Where the area's centre is in normalised device coordinates.
+    let ndc_x = 2.0 * (rect.x + rect.w * 0.5) / w - 1.0;
+    let ndc_y = 1.0 - 2.0 * (rect.y + rect.h * 0.5) / h;
+    let tan_x = tan_full * w / h;
+    let mut camera = orbit.camera(radius);
+    let base = Camera::look_at(orbit.eye(), orbit.target, fov_full, camera.near, camera.far);
+    camera.rotation = base.rotation
+        * Quat::from_rotation_y((ndc_x * tan_x).atan())
+        * Quat::from_rotation_x(-(ndc_y * tan_full).atan());
+    camera.fov_y = fov_full;
+    camera
+}
+
+/// Clears what a game's view leaves on the renderer and the museum has none of: the
+/// periscope's scene blur, the hidden world of a map page, the event camera's inset, the
+/// interior, the launches and the storm's lightning and lens drops. A game paused under
+/// the menu sets its own again with its next frame; one that ended left them as they were.
+fn clear_game_views(renderer: &mut Renderer) {
+    renderer.set_scene_blur(0.0);
+    renderer.set_world_hidden(false);
+    if let Err(e) = renderer.set_secondary_view(None) {
+        tracing::warn!("museum: event camera: {e}");
+    }
+    renderer.set_interior(None);
+    renderer.set_launches(None);
+    renderer.set_lightning(None);
+    renderer.set_lens_droplets(None);
 }
 
 impl Modes {
@@ -595,12 +628,14 @@ impl Modes {
         let image =
             match self.museum_view(renderer, vfs, shown, aspect, Some(Duration::from_secs(30))) {
                 Some(v) => {
-                    // A still: let the exposure settle on the scene.
-                    for _ in 0..8 {
-                        let frame = v.frame(renderer, vfs, rect, (w, h), 0.0);
+                    // A still as the live page shows it: the scene, the turntable and the
+                    // temporal history run for a while at a steady frame rate (the
+                    // exposure settles meanwhile).
+                    for _ in 0..STILL_FRAMES {
+                        let frame = v.frame(renderer, vfs, rect, (w, h), STILL_STEP_S);
                         renderer.render_image(&frame, w, h)?;
                     }
-                    let frame = v.frame(renderer, vfs, rect, (w, h), 0.0);
+                    let frame = v.frame(renderer, vfs, rect, (w, h), STILL_STEP_S);
                     renderer.render_image(&frame, w, h)?
                 }
                 None => renderer.render_image(&opensh_render::ui2d::blank_frame(), w, h)?,
@@ -754,5 +789,79 @@ mod tests {
         assert_eq!(worse.grade, Grade::NotSatisfactory);
         assert_eq!(s.academy.of("Cadet").0[0], Some(first));
         assert!(!s.academy.of("Cadet").graduated());
+    }
+
+    /// The museum's view is drawn at the output's own pixels into its on-screen area: the
+    /// orbit's target lands on the area's centre and the orbit's field of view spans the
+    /// area's height in pixels, at 16:9, 21:9 and a very wide screen.
+    #[test]
+    fn the_museum_view_fills_its_area_in_screen_pixels() {
+        let bounds = opensh_render::Aabb {
+            min: glam::Vec3::new(-8.0, -4.0, -70.0),
+            max: glam::Vec3::new(8.0, 20.0, 70.0),
+        };
+        for ((w, h), rect) in [
+            (
+                (1920, 1080),
+                Rect {
+                    x: 257.0,
+                    y: 12.0,
+                    w: 1406.0,
+                    h: 645.0,
+                },
+            ),
+            (
+                (2560, 1080),
+                Rect {
+                    x: 577.0,
+                    y: 12.0,
+                    w: 1406.0,
+                    h: 645.0,
+                },
+            ),
+            (
+                (2000, 700),
+                Rect {
+                    x: 392.0,
+                    y: 8.0,
+                    w: 1216.0,
+                    h: 417.0,
+                },
+            ),
+        ] {
+            let orbit = Orbit::frame(bounds, 0.8, 0.2, DEFAULT_FOV_Y, rect.w / rect.h);
+            let camera = view_camera(&orbit, bounds.radius(), rect, (w, h));
+            let vp = camera.view_projection(w as f32 / h as f32);
+            let pixel = |p: Vec3| {
+                let c = vp * p.extend(1.0);
+                let ndc = c.truncate() / c.w;
+                (
+                    (ndc.x * 0.5 + 0.5) * w as f32,
+                    (0.5 - ndc.y * 0.5) * h as f32,
+                )
+            };
+            let (cx, cy) = pixel(orbit.target);
+            assert!(
+                (cx - (rect.x + rect.w * 0.5)).abs() < 1.0
+                    && (cy - (rect.y + rect.h * 0.5)).abs() < 1.0,
+                "{w}x{h}: target at ({cx}, {cy}) for {rect:?}"
+            );
+            // The orbit's own field of view spans the area's height on the screen's own
+            // pixels: its top and bottom rays meet the area's edges, within the shift the
+            // camera's turn towards an off-centre area gives (a symmetric frustum turned,
+            // not shifted: under a seventh of the area's height for these layouts).
+            let own = orbit.camera(bounds.radius());
+            let eye = orbit.eye();
+            let tan = (orbit.fov_y * 0.5).tan();
+            let (_, top) = pixel(eye + own.rotation * Vec3::new(0.0, tan, -1.0) * orbit.distance);
+            let (_, bottom) =
+                pixel(eye + own.rotation * Vec3::new(0.0, -tan, -1.0) * orbit.distance);
+            assert!(
+                (top - rect.y).abs() < rect.h / 7.0
+                    && (bottom - (rect.y + rect.h)).abs() < rect.h / 7.0
+                    && ((bottom - top) / rect.h - 1.0).abs() < 0.15,
+                "{w}x{h}: the orbit's view spans {top}..{bottom}, the area {rect:?}"
+            );
+        }
     }
 }
