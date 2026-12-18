@@ -209,7 +209,13 @@ fn submerged_depth_rate_from_the_planes() {
             speed: kt * KNOT,
             ..Body::default()
         });
-        run(&mut s, &[order(id, Command::Depth(250.0))], 60.0);
+        // The engines hold the spawn speed exactly (a boat's engines otherwise answer the
+        // nearest telegraph step, `stop_at_spawn_coasts_to_rest`).
+        let orders = [
+            order(id, Command::Speed(kt * KNOT)),
+            order(id, Command::Depth(250.0)),
+        ];
+        run(&mut s, &orders, 60.0);
         let b = &s.bodies[id.index()];
         (-b.vertical_speed, b.pitch.to_degrees(), b.speed / KNOT)
     };
@@ -656,6 +662,39 @@ fn spawn_state_is_kept() {
     let (mut s, id) = sub_world(body);
     run(&mut s, &[], 300.0);
     assert!((viic_at(5.8, 4.8).keel_depth(&s.bodies[id.index()]) - 30.0).abs() < 1e-6);
+}
+
+/// A boat spawned dived at 1 kt (the GWX academy's torpedo course, `Speed=1`) shows the
+/// nearest step, Stop, and her engines answer it: the screws stand and she coasts to rest
+/// against the resistance ahead alone, `m·du/dt = −k·u·(1 + u)` (twoteam/diving_spec_two_team.md
+/// 4.1, 9.4 (A), round 6), so from `u₀` to `u₁` she takes `(m/k)·ln[(u₀/(1+u₀))/(u₁/(1+u₁))]`.
+/// A boat at rest at Stop stays at rest and reads 0 kt.
+#[test]
+fn stop_at_spawn_coasts_to_rest() {
+    let p = viic_at(5.8, 4.8);
+    let mut body = Body {
+        speed: 1.0 * KNOT,
+        ..Body::default()
+    };
+    body.position.y = -p.depths.reference_depth(30.0);
+    let (mut s, id) = sub_world(body);
+    let k = vertical::ahead_coefficients(&p)[1];
+    let m = vertical::moving_mass(&p, p.reserve());
+    let law = |u0: f64, u1: f64| m / k * ((u0 / (1.0 + u0)) / (u1 / (1.0 + u1))).ln();
+    let readout_zero = law(KNOT, 0.5 * KNOT);
+    let rest = law(KNOT, model::REST_SPEED);
+    run(&mut s, &[], 1.0);
+    assert_eq!(s.physics.helm(id).telegraph, EngineOrder::Stop);
+    assert_eq!(s.physics.shaft_rpm(id), 0.0);
+    run(&mut s, &[], readout_zero * 1.05);
+    let v = s.bodies[id.index()].speed / KNOT;
+    println!("1 kt at Stop: reads 0 kt by the law's {readout_zero:.0} s, at rest by {rest:.0} s");
+    assert!(v < 0.5, "{v:.3} kt after {readout_zero:.0} s");
+    run(&mut s, &[], rest * 1.05 - readout_zero * 1.05);
+    assert_eq!(s.bodies[id.index()].speed, 0.0);
+    run(&mut s, &[], 60.0);
+    assert_eq!(s.bodies[id.index()].speed, 0.0);
+    assert_eq!(s.physics.shaft_rpm(id), 0.0);
 }
 
 #[test]

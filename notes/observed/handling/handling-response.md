@@ -130,6 +130,16 @@ side-by-side sections. Re-measured on the stock data (`real_handling_response`, 
 - The hard turn at flank: 12.8 / 12.1 / 12.1 kn at 10 / 20 / 60 s (observed 14 / 12 / 12,
   `notes/observed/presentation/wake.md`).
 
+## A mission started under way, in OpenSH (the observer, 2026-12-18)
+- Observed in OpenSH, not the original: the GWX naval academy's torpedo course (the
+  player's VIIB `Speed=1`, `Height=-12` in the mission file) started dived with the engine
+  telegraph at Stop, the readout at 1 kt and a cloud of bubbles at the screws. (our note)
+  OpenSH then held her spawn speed as a hidden engine order while the telegraph showed the
+  nearest step; now the engines answer the step shown, so at Stop the screws stand and she
+  coasts to rest on the resistance ahead (`documentation/simulation/physics.md`,
+  "Telegraph"). The specification does not say what a mission's start speed orders the engines;
+  a question for the analysis team.
+
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.
 - Heel in a hard turn; the rudder and the telegraph with a thinned crew.

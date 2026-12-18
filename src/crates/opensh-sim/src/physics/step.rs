@@ -61,7 +61,17 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         max_speed,
         ..
     } = drive;
+    let fresh = !row.ready;
     init_row(row, body, &ship.telegraph, max_speed, p.keel_depth(body));
+    // A boat spawned under way keeps the data's way, but her engines answer the telegraph
+    // step it shows (the nearest one), not a hidden exact speed: at Stop her screws stand
+    // and she coasts against the resistance ahead (twoteam/diving_spec_two_team.md 4.1,
+    // 9.4 (A); the start's engine order is open, our reading; the observer, 2026-12-18:
+    // the telegraph at Stop and 1 kt held with the screws turning).
+    if fresh && max_speed > 0.0 {
+        row.telegraph_ordered = true;
+        row.throttle = ship.telegraph.fraction(row.helm.telegraph) * model::STEADY_SPEED_SHARE;
+    }
 
     // Engines: diesels on the surface, electric motors below (no push on a flat battery);
     // on the snorkel the diesels drive (the submerged hull's resistance).
@@ -137,6 +147,10 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
     let shaft_power = if cap > 0.0 { drive.power } else { 0.0 };
     let target = row.throttle.clamp(-1.0, 1.0) * shaft_power * rated;
     row.shaft_rpm = model::lag(row.shaft_rpm, target, dive::SHAFT_TAU, DT);
+    // Run down, the shafts stand (no endless crawl of the revolutions, so no screw wash).
+    if target == 0.0 && row.shaft_rpm.abs() < REST_RPM {
+        row.shaft_rpm = 0.0;
+    }
     row.declutched = drive.charge_half;
     // Fully submerged the boat goes back to recharge mode, so she surfaces on it.
     if !surfaced && !row.snorkelling {
@@ -191,6 +205,10 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
 /// The screws' push is divided by the speed through the water, taken as no less than this
 /// (m/s; twoteam/diving_spec_two_team.md 3.1 (A), round 6).
 pub const MIN_PUSH_SPEED: f64 = 0.1;
+
+/// Shaft revolutions (rpm) below which run-down shafts stand still (*ours*: the lag of
+/// [`dive::SHAFT_TAU`] alone never reaches 0).
+const REST_RPM: f64 = 0.01;
 
 /// The share of the engaged plant's revolutions the screws can reach (0..): the crew and
 /// damage (`Hurt::plant`, `Hurt::speed_factor`), on the motors the battery's charge and

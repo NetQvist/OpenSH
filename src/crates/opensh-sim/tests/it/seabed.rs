@@ -303,7 +303,13 @@ fn shoal() -> SlopedSeabed {
 fn surfaced_boat_runs_aground_on_a_slope() {
     let (mut s, id) = boat(5.8, 8.0 * KNOT, shoal());
     let mut events = Vec::new();
-    run(&mut s, &[], 120.0, &mut events);
+    // The engines hold the spawn speed (they otherwise answer the nearest telegraph step).
+    run(
+        &mut s,
+        &[order(id, Command::Speed(8.0 * KNOT))],
+        120.0,
+        &mut events,
+    );
     let b = s.bodies[id.index()];
     let c = contacts(&events, id);
     println!(
