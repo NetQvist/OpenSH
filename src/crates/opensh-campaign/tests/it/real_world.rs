@@ -460,7 +460,7 @@ fn real_world_reports_and_orders() {
                             first_boat.get_or_insert_with(|| r.text(&texts));
                         }
                     }
-                    let ev = orders.on_report(r, at, &scan.friends, &texts);
+                    let ev = orders.on_report(r, at, &texts);
                     if !ev.is_empty() {
                         println!("  {label} {t}: {}", r.text(&texts));
                         println!("  {label} {t}: {ev:?}");
@@ -469,22 +469,9 @@ fn real_world_reports_and_orders() {
                 // The reported group stays where it was reported (out of the boat's sight):
                 // an order stands until it lapses.
                 let last = orders.open().map(|o| WorldPos(o.last_known));
-                let assembled: Vec<String> = opensh_campaign::world::text_ids::PACK_ASSEMBLED
-                    .filter_map(|i| texts.get(i))
-                    .collect();
-                let calm = Default::default();
-                for e in orders.update(t, WorldPos::from_geo(at), |_| last, calm, &texts) {
-                    // Headquarters' other pack lines may come late; the attack order only
-                    // in the dark.
-                    if matches!(&e, opensh_campaign::world::OrderEvent::Pack(s) if assembled.contains(s))
-                    {
-                        let o = orders.orders.last().unwrap();
-                        assert!(
-                            opensh_campaign::air::is_night(t, WorldPos(o.last_known).to_geo()),
-                            "{label} {t}: the pack's attack ordered by day"
-                        );
-                    }
-                }
+                // Packs form only on the player's own reports (no player here), so the
+                // update only carries the orders.
+                let _ = orders.update(t, WorldPos::from_geo(at), |_| last, &texts);
             }
             if t0.ymd_hm().0 < 1940 {
                 assert!(

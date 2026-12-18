@@ -29,7 +29,7 @@ rudder 2.7-2.8 s and of the telegraph needle 2.2-3.2 s after the key; depth and 
 messages within 5 s; the depth rate changes only about 9-10 s after a depth order (were
 guesses of 1.5 / 3 / 2 / 1 s). Once acknowledged, the machinery's own rates do the rest:
 the throttle follows at 2.0 of flank per second and the rudder at 9.7°/s (both *observed in
-the same play*) × crew × rudder health, the path at 2°/s × plane authority, the tanks at
+the same play*) × crew × rudder health, the planes at 3°/s with their force × plane health × diving crew, the tanks at
 their flood and blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
 off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
 `physics::orders` unit tests.
@@ -83,17 +83,27 @@ simulated per telegraph step (`tests/it/battery.rs`): Slow 46.8 h / 142 nm, One-
 15.6 h / 68 nm (observed about 16 h / 68 nm), Standard 5.5 h / 33 nm (about 5½ h), Full 3.3 h /
 24 nm, Flank 2.7 h / 21 nm (about 2¾ h / 20 nm), 4 kt 20.0 h / 80 nm (the data). Charge
 while the diesels run (surfaced on diesels, or on the snorkel; `PhysicsState::diesels_running`):
-one diesel charges flat out while the other drives, so the charge does not depend on the
-speed; with both diesels whole the drive has only half their power while a charge runs
-(the battery short of what it holds), the same hull at ∛½ of the speed: a stock VIIC about
-13½ kt surfaced instead of 17 and 9.8 kt on the snorkel instead of 12.3, rising in a step
-once the battery is full (`physics::step` `Drive::charge_half`, `CHARGING_POWER_SHARE`;
-twoteam/behaviour_spec_two_team.md 1.3 and diving_spec 6.2 (A?), built over the observer's
-report that charging does not slow the boat, kept in `notes/observed/handling/`); with the
-diesels damaged the charging one drives too and no speed is lost (how the charge rate then
-depends on the speed is not built); 25 %/h to half, then the rate falls with
+with both diesels whole one screw is declutched and its diesel charges at full revolutions
+while the other drives, so the charge does not depend on the speed and the drive has half
+their power: the speed half the power holds against the resistance `k·u·(1 + u)`
+(`step::speed_at_power`), a stock VIIC about 13½ kt surfaced instead of 17 and 9.9 kt on
+the snorkel instead of 12.7 (`physics::step` `Drive::charge_half`, `CHARGING_POWER_SHARE`;
+twoteam/behaviour_spec_two_team.md 1.3, diving_spec 6.2 (A), round 4). The step back to full
+power comes at the battery's full nominal capacity (`CHARGE_FULL_MARGIN`), not at a
+damaged battery's cap: a damaged battery never reaches it, so the charge and the slowdown
+run on until the stop order or a dive (the observer's report that charging does not slow
+the boat fits an unlimited or a full battery, A?, kept in `notes/observed/handling/`).
+With one diesel at half damage or more (`Hurt::diesels_charge`: the two diesels' health
+above a quarter) the other charges and drives: the charge takes its power first, half
+the motors' rated power × `r·(r − c²)` (`r` the screw's revolutions over the motors'
+rated, `c` the charge), and its rate follows that screw's revolutions against the
+both-whole rate at `r₀ = ∛(P_d/P_e)` (`step::charge_by_revolutions`,
+`charge_power_share`; nothing at stop, more the faster the telegraph). Charging starts by
+itself on changing to the diesels with the battery short of full; the crew's charge order
+is taken below 99 % (`orders::CHARGE_ORDER_BELOW`). The charge: 25 %/h to half, then the rate falls with
 the charge still missing (floor 0.47 of it): half after 2.0 h, 80 % after 3.8 h, full after
-5.5 h (observed: about 2, 4 and 5½ h). On the snorkel exactly as surfaced. **Propulsion
+5.5 h (observed: about 2, 4 and 5½ h; the healthy rate's law in the specification,
+`0.5·P_e·r(r − c²)`, is not built: the observed curve stays). On the snorkel exactly as surfaced. **Propulsion
 mode** (`Command::Propulsion`, the chief's "Recharge" / "Standard" menu entries, the data's
 `Propulsion_recharge` / `Propulsion_standard`, OAE Shift+E / Ctrl+E): the charge runs only
 in recharge mode; on standard propulsion the diesels run but none charges, and no fuel goes

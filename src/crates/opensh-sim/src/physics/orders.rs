@@ -11,7 +11,7 @@
 //! (`PhysicsState::answered`). Once carried out an order works at the machinery's own
 //! rates, which the physics already limits: rudder put over at the steering rate, engines
 //! following the telegraph at the throttle rate (the motors' power ramp), planes turning the
-//! hull at [`super::vertical::PITCH_RATE`], vents and tanks at their flood and blow times.
+//! hull under their forces (`vertical_step`), vents and tanks at their flood and blow times.
 //! AI units act at once (their own reaction time is the AI's business).
 //!
 //! No data key gives these delays (the `.sim` and `.cfg` have no response or delay
@@ -86,6 +86,10 @@ pub const EFFICIENCY_FLOOR: f64 = 0.25;
 /// ... and no higher than this (a well-rested, skilled crew answers a fifth quicker).
 /// *Guess* (the crew model's best factor).
 pub const EFFICIENCY_CEIL: f64 = 1.25;
+
+/// The crew's charge order is carried out only with the battery below this share of its
+/// full charge (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
+pub const CHARGE_ORDER_BELOW: f64 = 0.99;
 
 /// The station that carries out an order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -441,9 +445,11 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.blowing = true;
                 row.maintain = false;
                 // The emergency's fast blow at the store's full pressure: to 0.9 flooded,
-                // or to empty when she is lighter already; the dive tank only lowered
-                // (twoteam/diving_spec_two_team.md 2.4, 5.2 (A)).
-                row.fast_blow = Some(if row.flood > vertical::EMERGENCY_FAST_SHARE {
+                // or to empty when she is lighter already, so a second emergency order
+                // after the first tenth blows on to empty (at exactly 0.9 it stops again at
+                // once, A?); the dive tank only lowered (twoteam/diving_spec_two_team.md
+                // 2.4, 5.2 (A), round 4).
+                row.fast_blow = Some(if row.flood >= vertical::EMERGENCY_FAST_SHARE {
                     vertical::EMERGENCY_FAST_SHARE
                 } else {
                     0.0
@@ -479,7 +485,15 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         }
         // A boat whose fit has no snorkel cannot raise one (`SimState::fit`).
         Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some() && snorkel_fitted,
-        Command::Propulsion { recharge } => row.standard_propulsion = sub.is_some() && !recharge,
+        // The charge order is taken below 99 % of the battery's full charge; the stop order
+        // ends a charge (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
+        Command::Propulsion { recharge } => {
+            if !recharge {
+                row.standard_propulsion = sub.is_some();
+            } else if row.battery < CHARGE_ORDER_BELOW {
+                row.standard_propulsion = false;
+            }
+        }
         Command::Fire { .. }
         | Command::Tdc(_)
         | Command::SilentRunning(_)

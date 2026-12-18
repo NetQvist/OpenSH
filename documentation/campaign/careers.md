@@ -324,7 +324,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (`Career::decorate`, logged), the three further awards of the patrols' counts (`Career::further_awards`,
   twoteam/behaviour_spec_two_team.md 4.10 (A): U-boat badge 1988 after 3 completed patrols and one patrol (completed or not; a lost boat's tonnage counts too) of
   10 000 t; front clasp 1989 and German Cross 1990 after 2 / 4 completed patrols with the hull whole and, apart,
-  with no man killed; a patrol is completed (`PatrolRecord::completed`) when it ended normally with the boat afloat and a friendly base within about 25 km (the dock page), whatever its tonnage, hull or losses, never when the boat was lost or the career ended (the award test also runs at the lost patrol's end); `PatrolRecord::deaths`, decoration indices 7 to 9, pictures `M1` to `M3`), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
+  with no man killed; a patrol is completed (`PatrolRecord::completed`) when it ended normally with the boat afloat and a friendly base within about 25 km (the dock page), whatever its tonnage, hull or losses and whichever order brought the boat home (a radio message neither ends a patrol nor sets the mark, twoteam 4.10 (A)), never when the boat was lost or the career ended (the award test also runs at the lost patrol's end); `PatrolRecord::deaths`, decoration indices 7 to 9, pictures `M1` to `M3`), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
   `standings(date, captain, tonnage)` lists the 15 boats with the most tonnage to the date, then
   the captain's own line last, with 0 when he has no tonnage (`ACES_SHOWN`; the 15 are the data's aces
   only, the entries dated before the date; twoteam/behaviour_spec_two_team.md 4.16 (A))).

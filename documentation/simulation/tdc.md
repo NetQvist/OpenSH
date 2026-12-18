@@ -66,7 +66,8 @@ astern for a stern tube) on the launch heading, turns on the gyro circle (`TURN_
 and speed is found by fixed-point iteration (straight-line intercept from the end of the
 turn, then the turn for the new course; converges in a few iterations). The solution has
 the gyro angle, run distance and time, the predicted hit point, and flags for the gyro
-limit (`max_turn_angle`) and the speed setting's range. No solution if the torpedo cannot
+limit (the loaded torpedo's dated limit, `LoadedTube::max_gyro`: 95° before 1941-05-01,
+135° from then, never past the class's `max_turn_angle`; `weapons.md`) and the speed setting's range. No solution if the torpedo cannot
 catch the target; firing then goes along the bearing.
 
 **Settings and fire.** Depth dial 0–25 m (starting at the `depth` of the torpedo class the boat carries most, set at

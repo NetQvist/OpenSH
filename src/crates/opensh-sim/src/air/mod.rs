@@ -9,9 +9,10 @@
 //! gravity; on the water a bomb that strikes a hull explodes there, everything else goes
 //! into the water as a charge of `asw` (sinks at its `fall_speed`, explodes at its depth
 //! ± precision: `DepthChargeLaunched`, `DepthChargeDetonated`, `Explosion`), so the
-//! damage model's shock path applies. A torpedo (`T` pylon, [`data::AirTorpedo`]) is
-//! dropped low on its own run and enters the water: a straight one runs at the ship or
-//! surfaced boat it was aimed at ([`torpedo`]), a homing one hunts its boat ([`homing`]).
+//! damage model's shock path applies. An aerial torpedo (`T` pylon) is a bomb-type store
+//! when it is a store (GWX's `AirTorpedo`) and a gun when the gun library mounts it (GWX's
+//! racks); none runs in the water ([`torpedo`] keeps saved runs). A data set's homing rule
+//! drops a homing torpedo with the first stick on a boat ([`homing`]).
 
 mod attack;
 pub mod data;
@@ -70,8 +71,9 @@ pub const BREAKAWAY_REACHES: f64 = 1.1;
 /// about 15 degrees).
 pub const PULL_OUT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Lowest height held in an attack (m; twoteam/behaviour_spec_two_team.md 11.5 (A)); the
-/// data's `min_height` is kept where it is higher. Aerial torpedoes are dropped under the
-/// same floor (no aircraft is a torpedo bomber).
+/// data's `min_height` is kept where it is higher. It acts on the aircraft (its pull-up,
+/// `tick`), never on the dive's aim point; once the last store has gone the floor is
+/// `min_height` alone. No aircraft is a torpedo bomber.
 pub const ATTACK_HEIGHT_FLOOR: f64 = 50.0;
 /// Half-width of the release window (m) is this minus [`RELEASE_WINDOW_PER_SKILL`] times the
 /// crew's skill (`asw::Skill`: 0.2 green .. 1 elite): 410 m green to 50 m elite

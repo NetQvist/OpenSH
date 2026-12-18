@@ -93,30 +93,39 @@ impl AirLibrary {
         lib
     }
 
-    /// The torpedo store of a `T` pylon's link (`loadout`: the loadout's name, which may
-    /// name a homing torpedo); an unknown link a straight-running torpedo with the stock
-    /// air depth charge's damage record (logged).
+    /// The store of an aerial torpedo's link (a `T` pylon that is not a gun mount): a
+    /// bomb-type store (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read): GWX's
+    /// `AirTorpedo` sits among the bombs; the release lets go only stores that behave as
+    /// bombs, and a dropped torpedo does not run): released in the bomb window, falling with
+    /// the aircraft's velocity and striking on contact, with the torpedo's own damage record
+    /// ([`Self::torpedoes`]) and the fall of the smallest bomb (the record has no `amun_Bomb`
+    /// of its own); an unknown link the stock air depth charge's record (logged). `loadout`
+    /// is kept for the homing name, which no longer changes what the store does.
     pub fn torpedo_store(&self, link: &str, loadout: &str) -> StoreParams {
         let link = clean_link(link);
-        let mut torpedo = self
+        let damage = self
             .torpedoes
             .get(&link.to_ascii_lowercase())
-            .copied()
+            .map(|t| t.damage)
             .unwrap_or_else(|| {
-                tracing::debug!(link, "aircraft torpedo not in the library; a stand-in used");
-                AirTorpedo {
-                    damage: STOCK_AIR_DEPTH_CHARGE_DAMAGE,
-                    homing: false,
-                    range: AIR_TORPEDO_RANGE,
-                }
+                tracing::debug!(
+                    link,
+                    loadout,
+                    "aerial torpedo not in the library; a stand-in used"
+                );
+                STOCK_AIR_DEPTH_CHARGE_DAMAGE
             });
-        torpedo.homing |= names_homing(&link) || names_homing(loadout);
+        let bomb = self.store(&link);
         StoreParams {
-            name: link,
-            contact_fuse: false,
-            damage: Some(torpedo.damage),
-            torpedo: Some(torpedo),
-            ..StoreParams::stock_air_depth_charge()
+            name: link.clone(),
+            contact_fuse: true,
+            damage: Some(damage),
+            charge: DepthChargeParams {
+                name: link,
+                damage,
+                ..bomb.charge
+            },
+            torpedo: None,
         }
     }
 

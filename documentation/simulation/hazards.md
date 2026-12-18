@@ -181,9 +181,9 @@ square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models wit
 lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (counts in
 `notes/formats/mis/README.md`); the slice boat at 3 m/s and 28 m keel into a field of density 1875 (as dense as the
 data's 75 read as a share of squares)
-sets off a mine after 211-217 s: integrity stock 0.36, OAE 0.66, GWX 0.67; running on
-at 28 m without orders, three minutes later, after a second mine, stock is lost, OAE (0.35)
-is at 58 m and GWX (0.17) at 23 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
+sets off a mine after 215-217 s: integrity stock 0.30, OAE 0.61, GWX 0.65 (the hull
+under the 6.5 fall-off and the 8.2 armour bar); running on at 28 m without orders, three
+minutes later, after a second mine, stock is lost, OAE (0.24) and GWX (0.26) are at 23 m; into a net it is held 466 m north, speed 0, integrity 0.96-0.98; a sunk
 merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock; a stopped ship of its
 class and side put beside the first takes 2 of them aboard within 5 s, counted (4 put out, 2
 aboard, 2 adrift); stock counts nothing.

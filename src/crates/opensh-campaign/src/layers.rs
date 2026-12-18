@@ -118,7 +118,7 @@ pub const DEFAULT_ENTRY: CampaignTime = CampaignTime(0);
 pub struct Window {
     /// First minute the unit or group exists.
     pub entry: CampaignTime,
-    /// First minute it no longer exists.
+    /// First minute it no longer exists: the minute after its exit date and time.
     pub exit: CampaignTime,
 }
 
@@ -133,7 +133,11 @@ impl Window {
         Window {
             entry: CampaignTime::from_codes(code("GameEntryDate"), code("GameEntryTime").max(0))
                 .unwrap_or(DEFAULT_ENTRY),
+            // It stays while the clock reads up to its exit date and time, inclusive, and goes
+            // from the next minute on (twoteam/behaviour_spec_two_team.md 9.4 (A)); no time
+            // reads midnight, so it is gone from 00:01 of its exit date.
             exit: CampaignTime::from_codes(code("GameExitDate"), code("GameExitTime").max(0))
+                .map(|t| t.plus_minutes(1.0))
                 .unwrap_or(CampaignTime(i64::MAX)),
         }
     }

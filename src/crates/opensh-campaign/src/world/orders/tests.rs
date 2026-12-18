@@ -10,13 +10,6 @@ fn reliable() -> WorldOrders {
     o
 }
 
-fn fog(level: i64) -> AtBoat {
-    AtBoat {
-        fog_level: level,
-        wind: 5.0,
-    }
-}
-
 /// The pack lines in our own words (the packs' ids); other lines show their id.
 fn pack_texts() -> WorldTexts {
     WorldTexts::from_table(StringTable::parse(
@@ -44,137 +37,6 @@ fn report(at: CampaignTime, east_km: f64, kind: ContactKind) -> ContactReport {
     }
 }
 
-#[test]
-fn an_order_is_given_carried_out_and_the_pack_assembles() {
-    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let r = report(t0, 100.0, ContactKind::Convoy);
-    let friend = FriendlyBoat {
-        group: 7,
-        name: "U-99".into(),
-        class: "SSTypeVIIC".into(),
-        position: r.position.offset(glam::DVec3::new(0.0, 0.0, 44_448.0)),
-    };
-    let texts = pack_texts();
-    let mut o = reliable();
-    // Here the convoy is held throughout (the contact rule has its own test).
-    o.rules.contact_lost_min = f64::INFINITY;
-    let ev = o.on_report(&r, boat, std::slice::from_ref(&friend), &texts);
-    assert!(matches!(&ev[0], OrderEvent::Issued(s) if s.contains("convoy")));
-    assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("U-99")));
-    assert_eq!(
-        o.objectives(&texts),
-        vec![(
-            "Intercept the convoy reported in grid AN 1234".into(),
-            false
-        )]
-    );
-    // A second report while the order is open gives no new one.
-    assert!(o.on_report(&r, boat, &[], &texts).is_empty());
-    // 24 nautical miles at 12 kn: there after 2 hours; headquarters orders the attack
-    // in the dark without fog (the June night at 50 N falls after 21:30 UTC).
-    let p = r.position;
-    let far = WorldPos::from_geo(boat);
-    assert!(
-        o.update(t0.plus_minutes(60.0), far, |_| Some(p), fog(0), &texts)
-            .is_empty()
-    );
-    assert!(
-        o.update(t0.plus_minutes(121.0), far, |_| Some(p), fog(0), &texts)
-            .is_empty(),
-        "no attack order by day"
-    );
-    assert!(super::super::attacks::pack_at(&o, t0.plus_minutes(121.0)).is_empty());
-    assert!(
-        o.update(t0.plus_minutes(660.0), far, |_| Some(p), fog(2), &texts)
-            .is_empty(),
-        "no attack order in fog"
-    );
-    let ev = o.update(t0.plus_minutes(661.0), far, |_| Some(p), fog(0), &texts);
-    assert!(matches!(&ev[0], OrderEvent::Pack(_)), "{ev:?}");
-    assert_eq!(
-        super::super::attacks::pack_at(&o, t0.plus_minutes(661.0)).len(),
-        1
-    );
-    let ev = o.update(t0.plus_minutes(700.0), p, |_| Some(p), fog(0), &texts);
-    assert!(matches!(&ev[0], OrderEvent::Done(_)));
-    assert!(o.open().is_none() && o.objectives(&texts)[0].1);
-}
-
-#[test]
-fn far_or_small_contacts_get_no_order_and_orders_lapse() {
-    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let texts = pack_texts();
-    let mut o = reliable();
-    assert!(
-        o.on_report(&report(t0, 900.0, ContactKind::Convoy), boat, &[], &texts)
-            .is_empty()
-    );
-    assert!(
-        o.on_report(&report(t0, 10.0, ContactKind::Ships), boat, &[], &texts)
-            .is_empty()
-    );
-    let ev = o.on_report(
-        &report(t0, 100.0, ContactKind::TaskForce),
-        boat,
-        &[],
-        &texts,
-    );
-    assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("Alone")));
-    // It stands as long as the contact: stock's 48 h, again from a new report of it.
-    assert_eq!(o.orders[0].expires, t0.plus_minutes(2880.0));
-    let again = report(t0.plus_minutes(60.0), 120.0, ContactKind::TaskForce);
-    assert!(o.on_report(&again, boat, &[], &texts).is_empty());
-    assert_eq!(o.orders[0].expires, t0.plus_minutes(2940.0));
-    assert_eq!(o.orders.len(), 1);
-    let far = WorldPos::from_geo(boat);
-    let p = far.offset(glam::DVec3::new(300_000.0, 0.0, 0.0));
-    let ev = o.update(
-        t0.plus_minutes(49.0 * 60.0),
-        far,
-        |_| Some(p),
-        fog(0),
-        &texts,
-    );
-    assert!(matches!(&ev[0], OrderEvent::Failed(_)));
-    assert!(o.open().is_none() && !o.objectives(&texts)[0].1);
-}
-
-#[test]
-fn switched_off_there_are_no_orders_or_pack_lines() {
-    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let r = report(t0, 100.0, ContactKind::Convoy);
-    let texts = pack_texts();
-    let mut o = reliable();
-    o.intercept = false;
-    assert!(o.on_report(&r, boat, &[], &texts).is_empty());
-    assert!(o.orders.is_empty());
-    let mut o = reliable();
-    o.packs = false;
-    let ev = o.on_report(&r, boat, &[], &texts);
-    assert_eq!(ev.len(), 1, "{ev:?}");
-    assert!(o.orders[0].pack.boats.is_empty());
-}
-
-#[test]
-fn there_are_no_pack_boats_in_1939() {
-    let t0 = CampaignTime::from_codes(19391101, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let r = report(t0, 100.0, ContactKind::Convoy);
-    let friend = FriendlyBoat {
-        group: 7,
-        name: "U-99".into(),
-        class: "SSTypeVIIC".into(),
-        position: r.position,
-    };
-    let mut o = reliable();
-    let ev = o.on_report(&r, boat, &[friend], &pack_texts());
-    assert!(o.orders[0].pack.boats.is_empty());
-    assert!(matches!(&ev[1], OrderEvent::Pack(s) if s.contains("Alone")));
-}
-
 fn friend_at(r: &ContactReport, name: &str, north_m: f64) -> FriendlyBoat {
     FriendlyBoat {
         group: 7,
@@ -193,168 +55,238 @@ fn pack_lines(ev: &[OrderEvent]) -> Vec<String> {
         .collect()
 }
 
+/// A pack episode that opens (the gate's chance made certain by a seed search) and takes
+/// `needed` reports, never failing at the end, never called off.
+fn certain_episode(o: &mut WorldOrders, t: CampaignTime, needed: u32) {
+    o.episode = Some(super::super::pack_episode::Episode {
+        last_report: t,
+        reports: 1,
+        needed,
+        will_fail: false,
+    });
+}
+
 #[test]
-fn the_contact_holder_reports_hourly_or_the_pack_loses_the_convoy() {
+fn an_order_is_given_and_carried_out_without_a_pack_for_other_reporters() {
+    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let r = report(t0, 100.0, ContactKind::Convoy);
+    let texts = pack_texts();
+    let mut o = reliable();
+    let ev = o.on_report(&r, boat, &texts);
+    assert!(matches!(&ev[0], OrderEvent::Issued(s) if s.contains("convoy")));
+    assert_eq!(
+        ev.len(),
+        1,
+        "only the player's reports bring a pack: {ev:?}"
+    );
+    assert_eq!(
+        o.objectives(&texts),
+        vec![(
+            "Intercept the convoy reported in grid AN 1234".into(),
+            false
+        )]
+    );
+    // A second report while the order is open gives no new one.
+    assert!(o.on_report(&r, boat, &texts).is_empty());
+    let p = r.position;
+    let far = WorldPos::from_geo(boat);
+    assert!(
+        o.update(t0.plus_minutes(60.0), far, |_| Some(p), &texts)
+            .is_empty()
+    );
+    let ev = o.update(t0.plus_minutes(700.0), p, |_| Some(p), &texts);
+    assert!(matches!(&ev[0], OrderEvent::Done(_)));
+    assert!(o.open().is_none() && o.objectives(&texts)[0].1);
+}
+
+#[test]
+fn far_or_small_contacts_get_no_order_and_orders_lapse() {
+    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let texts = pack_texts();
+    let mut o = reliable();
+    assert!(
+        o.on_report(&report(t0, 900.0, ContactKind::Convoy), boat, &texts)
+            .is_empty()
+    );
+    assert!(
+        o.on_report(&report(t0, 10.0, ContactKind::Ships), boat, &texts)
+            .is_empty()
+    );
+    let ev = o.on_report(&report(t0, 100.0, ContactKind::TaskForce), boat, &texts);
+    assert!(matches!(&ev[0], OrderEvent::Issued(_)));
+    // It stands as long as the contact: stock's 48 h, again from a new report of it.
+    assert_eq!(o.orders[0].expires, t0.plus_minutes(2880.0));
+    let again = report(t0.plus_minutes(60.0), 120.0, ContactKind::TaskForce);
+    assert!(o.on_report(&again, boat, &texts).is_empty());
+    assert_eq!(o.orders[0].expires, t0.plus_minutes(2940.0));
+    assert_eq!(o.orders.len(), 1);
+    let far = WorldPos::from_geo(boat);
+    let p = far.offset(glam::DVec3::new(300_000.0, 0.0, 0.0));
+    let ev = o.update(t0.plus_minutes(49.0 * 60.0), far, |_| Some(p), &texts);
+    assert!(matches!(&ev[0], OrderEvent::Failed(_)));
+    assert!(o.open().is_none() && !o.objectives(&texts)[0].1);
+}
+
+#[test]
+fn switched_off_there_are_no_orders_or_pack_lines() {
+    let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let r = report(t0, 100.0, ContactKind::Convoy);
+    let texts = pack_texts();
+    let mut o = reliable();
+    o.intercept = false;
+    assert!(o.on_report(&r, boat, &texts).is_empty());
+    assert!(o.orders.is_empty());
+    let mut o = reliable();
+    o.packs = false;
+    let ev = o.on_player_report(&r, boat, &[], &texts);
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert!(o.orders[0].pack.boats.is_empty() && o.episode.is_none());
+}
+
+#[test]
+fn a_pack_forms_whole_over_several_reports_and_places_every_waiting_boat() {
     let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let f = friend_at(&r, "U-99", 200_000.0);
-    let mut o = reliable();
-    let ev = o.on_player_report(&r, boat, std::slice::from_ref(&f), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Hold on. (U-99)".to_string()]);
-    assert!(o.orders[0].player_holds);
-    // An hour later her next report: headquarters asks her to keep transmitting.
-    let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
-    let ev = o.on_player_report(&r2, boat, &[f], &texts);
-    assert_eq!(ev[0], OrderEvent::Answered);
-    assert_eq!(pack_lines(&ev), vec!["Keep sending.".to_string()]);
-    let p = r2.position;
-    let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    assert!(
-        pack_lines(&o.update(t0.plus_minutes(200.0), far, |_| Some(p), fog(0), &texts)).is_empty()
-    );
-    // Three hours without a report: the pack loses the convoy; the order stands.
-    let ev = o.update(t0.plus_minutes(241.0), far, |_| Some(p), fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Contact lost.".to_string()]);
-    assert!(o.orders[0].pack.failed && o.orders[0].open());
-    let ev = o.update(t0.plus_minutes(900.0), far, |_| Some(p), fog(0), &texts);
-    assert!(
-        pack_lines(&ev).is_empty(),
-        "no assembly after the pack failed"
-    );
-    assert!(super::super::attacks::pack_at(&o, t0.plus_minutes(900.0)).is_empty());
-}
-
-#[test]
-fn pack_boats_lost_on_the_way_never_come() {
-    let t0 = CampaignTime::from_codes(19430601, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let texts = pack_texts();
-    let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
-    o.rules.loss_share = [0.0, 1.0, 1.0];
-    o.rules.contact_lost_min = f64::INFINITY;
-    o.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
-    assert!(o.orders[0].pack.boats[0].lost);
-    let p = r.position;
-    let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    // No travel (twoteam/behaviour_spec_two_team.md 4.14 (A)): the boat would stand at its
-    // place at once, so the loss is known at the first update.
-    let ev = o.update(t0.plus_minutes(60.0), far, |_| Some(p), fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Unreachable.".to_string()]);
-    // The year's shares: few before 1943, more after.
-    let d = PackRules::default();
-    assert!(d.loss_in(1941) < d.loss_in(1943) && d.loss_in(1943) < d.loss_in(1944));
-}
-
-#[test]
-fn a_pack_losing_half_its_boats_reports_enemy_activity() {
-    let t0 = CampaignTime::from_codes(19430601, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let texts = pack_texts();
-    let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
-    o.rules.contact_lost_min = f64::INFINITY;
     let friends = [
+        friend_at(&r, "U-97", 10_000.0),
         friend_at(&r, "U-98", 22_224.0),
         friend_at(&r, "U-99", 44_448.0),
     ];
-    o.on_report(&r, boat, &friends, &texts);
-    // One boat is sunk, the other comes; with no travel (twoteam/behaviour_spec_two_team.md
-    // 4.14 (A)) the loss is known at the first update.
-    o.orders[0].pack.boats[0].lost = true;
-    let p = r.position;
-    let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    let ev = o.update(t0.plus_minutes(30.0), far, |_| Some(p), fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Enemy activity.".to_string()]);
-    assert!(o.orders[0].pack.failed && o.orders[0].open());
-    // A smaller loss keeps the pack together.
     let mut o = reliable();
-    o.rules.contact_lost_min = f64::INFINITY;
-    o.rules.enemy_activity_share = 0.75;
-    o.on_report(&r, boat, &friends, &texts);
-    o.orders[0].pack.boats[0].lost = true;
-    let ev = o.update(t0.plus_minutes(61.0), far, |_| Some(p), fog(0), &texts);
-    assert!(pack_lines(&ev).is_empty());
-    assert!(o.orders[0].pack.gathering());
-}
-
-#[test]
-fn a_pack_at_its_place_gathers_at_night_not_by_day() {
-    // 22:00 in June at 50 N, 0 E: dark at the contact. The pack's boats stand at their
-    // places at once (no travel, twoteam/behaviour_spec_two_team.md 4.14 (A)), so even a
-    // boat 300 km off is there and nothing is left for "tomorrow".
-    let t0 = CampaignTime::from_codes(19420601, 2200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let texts = pack_texts();
-    let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
-    o.rules.contact_lost_min = f64::INFINITY;
-    o.rules.reinforce_after_min = 600.0;
-    o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
-    let p = r.position;
-    let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    let ev = o.update(t0.plus_minutes(10.0), far, |_| Some(p), fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Gathered.".to_string()]);
-    // By day the pack keeps gathering.
-    let t1 = CampaignTime::from_codes(19420601, 1200).unwrap();
-    let r = report(t1, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
-    o.rules.contact_lost_min = f64::INFINITY;
-    o.rules.reinforce_after_min = 600.0;
-    o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
-    let ev = o.update(t1.plus_minutes(10.0), far, |_| Some(p), fog(0), &texts);
-    assert!(pack_lines(&ev).is_empty());
-}
-
-#[test]
-fn no_pack_forms_in_a_storm_and_a_later_storm_does_not_hold_it() {
-    let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
-    let boat = GeoPos::new(0.0, 50.0, 0.0);
-    let texts = pack_texts();
-    let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
-    o.rules.contact_lost_min = f64::INFINITY;
-    // The contact stands longer than the pack waits.
-    o.contacts.important_decay_min = 6000.0;
-    // A storm at the boat when the report goes out: no pack (twoteam/
-    // behaviour_spec_two_team.md 4.14 (A)).
-    let mut stormy = reliable();
-    stormy.conditions.wind = 20.0;
-    stormy.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
-    assert!(stormy.orders[0].pack.boats.is_empty());
-    o.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
-    // No travel: the boat stands at its place at once (4.14 (A)).
-    assert_eq!(o.orders[0].pack.boats[0].arrives, t0);
-    let storm = AtBoat {
-        fog_level: 0,
-        wind: 20.0,
+    // The opening report gives the order (and the opening roll, here forced to be won).
+    o.on_report(&r, boat, &texts);
+    certain_episode(&mut o, t0, 3);
+    // A second report: "keep shadowing", the order's contact held by the player; no boats yet.
+    let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
+    let ev = o.on_player_report(&r2, boat, &friends, &texts);
+    assert_eq!(
+        ev,
+        vec![
+            OrderEvent::Answered,
+            OrderEvent::Pack("Keep sending.".into())
+        ]
+    );
+    assert!(o.orders[0].pack.boats.is_empty() && o.orders[0].player_holds);
+    // The third reaches the number: every waiting boat is placed at once, with no loss.
+    let mut o2 = o.clone();
+    let calm = |o: &mut WorldOrders| {
+        let r3 = report(t0.plus_minutes(120.0), 14.0, ContactKind::Convoy);
+        o.on_player_report(&r3, boat, &friends, &texts)
     };
-    let p = r.position;
-    let far = WorldPos::from_geo(boat).offset(glam::DVec3::new(0.0, 0.0, -100_000.0));
-    // A storm after the pack formed does not hold it: it gathers at the first dark.
-    let mut t = t0.plus_minutes(60.0);
-    let mut lines = Vec::new();
-    while t < t0.plus_minutes(2900.0) {
-        t = t.plus_minutes(60.0);
-        lines.extend(pack_lines(&o.update(t, far, |_| Some(p), storm, &texts)));
+    // (A call-off at 2 % is possible for a seed: the seeded draws are searched.)
+    let mut placed = None;
+    for seed in 0..40u64 {
+        let mut c = o.clone();
+        c.seed = seed;
+        let ev = calm(&mut c);
+        if !pack_lines(&ev).contains(&"Gathered.".to_string()) {
+            continue;
+        }
+        placed = Some((c, ev));
+        break;
     }
-    assert_eq!(lines, vec!["Gathered.".to_string()]);
+    let (c, _) = placed.expect("a seed that is not called off");
+    assert_eq!(c.orders[0].pack.boats.len(), 3);
+    assert!(c.orders[0].pack.assembled && c.episode.is_none());
+    assert!(c.episode_end.is_some(), "the three-day wait starts");
+    assert_eq!(
+        super::super::attacks::pack_at(&c, t0.plus_minutes(120.0)).len(),
+        3
+    );
+    // In a storm the episode goes on instead.
+    o2.conditions.wind = 20.0;
+    let ev = calm(&mut o2);
+    assert!(o2.orders[0].pack.boats.is_empty());
+    assert!(pack_lines(&ev).iter().all(|l| l != "Gathered."));
 }
 
 #[test]
-fn a_lapsing_contact_disbands_the_pack() {
+fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
+    let f = [friend_at(&r, "U-99", 44_448.0)];
+    // Marked to fail: at the number the "disbanded" family answers and no boat is placed.
     let mut o = reliable();
-    o.on_report(&r, boat, &[friend_at(&r, "U-99", 300_000.0)], &texts);
-    let far = WorldPos::from_geo(boat);
-    let ev = o.update(t0.plus_minutes(30.0), far, |_| None, fog(0), &texts);
-    assert_eq!(pack_lines(&ev), vec!["Disbanded.".to_string()]);
-    assert!(ev.iter().any(|e| matches!(e, OrderEvent::Failed(_))));
+    o.on_report(&r, boat, &texts);
+    certain_episode(&mut o, t0, 2);
+    o.episode.as_mut().unwrap().will_fail = true;
+    let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
+    let mut ended = None;
+    for seed in 0..40u64 {
+        let mut c = o.clone();
+        c.seed = seed;
+        let ev = c.on_player_report(&r2, boat, &f, &texts);
+        if pack_lines(&ev).iter().any(|l| {
+            l == "Reinforcements."
+                || l == "Disbanded."
+                || l == "Enemy activity."
+                || l == "Contact lost."
+        }) {
+            ended = Some(c);
+            break;
+        }
+    }
+    let c = ended.expect("a failing pack answers");
+    assert!(c.orders[0].pack.boats.is_empty() && c.episode.is_none());
+    assert!(c.episode_end.is_some());
+    // A long gap makes a call-off nearly certain (80 points and more): the episode ends with
+    // one of the call-off lines.
+    let mut o = reliable();
+    o.on_report(&r, boat, &texts);
+    certain_episode(&mut o, t0, 9);
+    let late = report(t0.plus_minutes(13.0 * 60.0), 12.0, ContactKind::Convoy);
+    let called = (0..40u64).any(|seed| {
+        let mut c = o.clone();
+        c.seed = seed;
+        let ev = c.on_player_report(&late, boat, &f, &texts);
+        c.episode.is_none()
+            && pack_lines(&ev)
+                .iter()
+                .any(|l| ["No fuel.", "Fog.", "Storm.", "Unreachable."].contains(&l.as_str()))
+    });
+    assert!(called);
+}
+
+#[test]
+fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
+    let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let texts = pack_texts();
+    // A convoy estimated faster than 13 kt: nothing starts, no wait, ordinary answer.
+    let mut fast = report(t0, 10.0, ContactKind::Convoy);
+    fast.speed_kn = 14.0;
+    let mut o = reliable();
+    let ev = o.on_player_report(&fast, boat, &[], &texts);
+    assert!(pack_lines(&ev).is_empty() && !ev.contains(&OrderEvent::Answered));
+    assert!(o.episode.is_none() && o.episode_end.is_none());
+    // A storm at the boat: the same.
+    let r = report(t0, 10.0, ContactKind::Convoy);
+    let mut o = reliable();
+    o.conditions.wind = 20.0;
+    let ev = o.on_player_report(&r, boat, &[], &texts);
+    assert!(!ev.contains(&OrderEvent::Answered) && o.episode_end.is_none());
+    // Before the window opens the roll cannot be won: the "attack alone" line, and the
+    // three-day wait starts; a report inside it starts nothing.
+    let early = CampaignTime::from_codes(19400101, 1200).unwrap();
+    let r = report(early, 10.0, ContactKind::Convoy);
+    let mut o = reliable();
+    let ev = o.on_player_report(&r, boat, &[], &texts);
+    assert!(ev.contains(&OrderEvent::Answered));
+    assert_eq!(o.episode_end, Some(early));
+    assert!(o.episode.is_none());
+    let next = report(early.plus_minutes(60.0), 11.0, ContactKind::Convoy);
+    let ev = o.on_player_report(&next, boat, &[], &texts);
+    assert!(
+        !ev.contains(&OrderEvent::Answered),
+        "within the wait: {ev:?}"
+    );
 }
 
 #[test]
@@ -363,23 +295,33 @@ fn headquarters_messages_come_late_or_not_at_all_and_deterministically() {
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let f = friend_at(&r, "U-99", 44_448.0);
     let mut o = reliable();
     o.rules.late_max_min = 30.0;
-    let ev = o.on_report(&r, boat, std::slice::from_ref(&f), &texts);
-    let due = o.pending.first().map(|l| l.due);
-    assert_eq!(pack_lines(&ev).len() + o.pending.len(), 1);
-    if let Some(due) = due {
-        assert!(due > t0 && due <= t0.plus_minutes(30.0));
-        assert_eq!(
-            pack_lines(&o.due(due)),
-            vec!["Boats coming. (U-99)".to_string()]
-        );
-    }
+    o.on_report(&r, boat, &texts);
+    certain_episode(&mut o, t0, 5);
+    let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
+    let mut c = o.clone();
+    c.seed = (0..64u64)
+        .find(|&s| {
+            let mut t = o.clone();
+            t.seed = s;
+            !t.on_player_report(&r2, boat, &[], &texts)
+                .iter()
+                .any(|e| matches!(e, OrderEvent::Pack(_)))
+                && t.episode.is_some()
+        })
+        .unwrap();
+    let ev = c.on_player_report(&r2, boat, &[], &texts);
+    assert_eq!(ev, vec![OrderEvent::Answered], "queued, not yet due");
+    let due = c.pending.first().map(|l| l.due).unwrap();
+    assert!(due > r2.at && due <= r2.at.plus_minutes(30.0));
+    assert_eq!(pack_lines(&c.due(due)), vec!["Keep sending.".to_string()]);
     // All lost: no line at all.
     let mut o = reliable();
     o.rules.lost_share = 1.0;
-    let ev = o.on_report(&r, boat, &[f], &texts);
+    o.on_report(&r, boat, &texts);
+    certain_episode(&mut o, t0, 5);
+    let ev = o.on_player_report(&r2, boat, &[], &texts);
     assert!(pack_lines(&ev).is_empty() && o.pending.is_empty());
     assert!(o.report_lost(t0));
     o.packs = false;
@@ -416,7 +358,7 @@ fn packs_gather_only_in_the_open_sea() {
     assert!(sea.is_open(r.position, 30_000.0));
     let mut o = reliable();
     o.sea = sea;
-    let ev = o.on_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
-    assert!(o.orders[0].pack.boats.is_empty());
-    assert_eq!(pack_lines(&ev), vec!["Alone.".to_string()]);
+    let ev = o.on_player_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
+    assert!(o.episode.is_none() && o.orders[0].pack.boats.is_empty());
+    assert_eq!(pack_lines(&ev).len() + o.pending.len(), 1);
 }

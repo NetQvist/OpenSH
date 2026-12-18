@@ -19,6 +19,7 @@
 pub mod attacks;
 pub mod land;
 pub mod orders;
+pub mod pack_episode;
 pub mod pack_gate;
 pub mod reports;
 pub mod resupply;
@@ -34,14 +35,12 @@ use crate::spawn::GroupKey;
 pub use attacks::{AttackRules, Attackers, BoatAttack, BoatAttacks, PackAttacker, SunkShip};
 pub use land::site_specs;
 pub(crate) use orders::line as roll_line;
-pub use orders::{
-    AtBoat, InterceptOrder, OpenSea, OrderEvent, Pack, PackRules, RadioLine, WorldOrders,
-};
+pub use orders::{InterceptOrder, OpenSea, OrderEvent, Pack, PackRules, RadioLine, WorldOrders};
 pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
     HELD_NEWS_IGNORED_S, HeldGroups, RadioContacts, ReportScan, Reporter, nearest_contact_line,
-    nearest_radio_contact, plot_holds, radio_plot,
+    nearest_radio_contact, plot_holds, radio_decay_min, radio_plot,
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
@@ -172,6 +171,12 @@ pub mod text_ids {
     /// Packs: the pack is on the way, to a boat that did not report the contact itself
     /// (4879..=4880).
     pub const PACK_COMING: std::ops::RangeInclusive<u32> = 4879..=4880;
+    /// Packs: the pack is called off at a report ("low on fuel", "local fog", ...:
+    /// 4885..=4888; twoteam/behaviour_spec_two_team.md 4.14 (A)).
+    pub const PACK_CALL_OFF: std::ops::RangeInclusive<u32> = 4885..=4888;
+    /// Packs: a pack marked to fail ends with one of these when the number of reports is
+    /// reached (4889..=4892).
+    pub const PACK_FAILS: std::ops::RangeInclusive<u32> = 4889..=4892;
     /// Packs: the pack gives up after waiting too long ("low on fuel").
     pub const PACK_LOW_FUEL: u32 = 4885;
     /// Packs: the pack gives up in fog ("local fog", solo attack).

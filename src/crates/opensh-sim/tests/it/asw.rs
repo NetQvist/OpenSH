@@ -177,7 +177,8 @@ fn hydrophone_range_grows_with_boat_speed() {
 
 #[test]
 fn surfaced_boat_is_not_heard_by_ai_hydrophone() {
-    // The AI sets only hear targets whose keel is 10 m or more below the sea.
+    // The AI sets hear only a target with some part of its body inside their height band,
+    // −300 to −10 m in stock (2.2 (A)): a surfaced boat's keel is a few metres down.
     let mut w = World::new(at(0.0, 300.0, 0.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
     asw::set_fit(&mut w.state, w.escort, hydrophone_only());
     w.run(60.0);
@@ -208,10 +209,11 @@ fn sonar_time(range: f64) -> Option<f64> {
 #[test]
 fn sonar_ranges_and_close_range_blind_spot() {
     // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A), stock `Detection
-    // time` 20 s): 500 m about 30 s, 1000 m about 48 s, 2000 m 160 s, 3000 m 306 s (was
-    // 1000 m about 187 s).
+    // time` 20 s), the echo area the hull's width across × its height inside the band
+    // (2.2 (A)): 500 m and 1000 m about 30 s, 2000 m 48 s, 3000 m 250 s (before the band's
+    // area, 2026-12-18: 500 m about 30 s, 1000 m about 48 s, 2000 m 160 s, 3000 m 306 s).
     let t = sonar_time(1000.0).expect("gained at 1000 m");
-    assert!((30.0..90.0).contains(&t), "{t}");
+    assert!((20.0..90.0).contains(&t), "{t}");
     // Under the beam: 56 m below at 200 m is 15.6° down, the beam reaches 10°.
     assert!(sonar_time(200.0).is_none());
     // Out of range.
@@ -353,6 +355,7 @@ fn a_torpedo_hit_spreads_to_the_escorts_one_round_at_a_time() {
 /// `charge_depth` m, `offset` m to the side.
 fn after_one_charge(depth: f64, offset: f64, charge_depth: f64) -> (f64, Vec<SimEvent>) {
     let mut w = World::new(at(0.0, 0.0, depth), 0.0, 0.0, 0.0, Side::Neutral);
+    hull_of(&mut w, STOCK_HULL);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     // The stock charge with its mean effect (200) every time, so only the distance and
     // depth differ between runs.
@@ -432,8 +435,28 @@ fn a_charge_goes_off_at_its_set_depth_after_sinking_there() {
 
 /// Integrity, the strongest jolt and the largest roll of a boat at 60 m after one charge
 /// of `params` (precision 0) at its keel depth, `offset` m to the side.
+/// The stock VIIC's hull record (*data*: `ArmorLevel` 25, `Hit_Points` 250; the packs' 10
+/// and 500), whose armour is the bar a charge's blow must reach
+/// (twoteam/diving_spec_two_team.md 8.2 (A)).
+const STOCK_HULL: (f64, f64) = (25.0, 250.0);
+const PACK_HULL: (f64, f64) = (10.0, 500.0);
+
+fn hull_of(w: &mut World, (level, hit_points): (f64, f64)) {
+    let armour = opensh_sim::damage::equipment::HullArmour {
+        level,
+        factor: 4.0,
+        hit_points,
+    };
+    w.state.damage.set_hull_armour(w.boat, armour);
+}
+
 fn jolted(params: &DepthChargeParams, offset: f64) -> (f64, f64, f64) {
+    jolted_with(params, offset, STOCK_HULL)
+}
+
+fn jolted_with(params: &DepthChargeParams, offset: f64, hull: (f64, f64)) -> (f64, f64, f64) {
     let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
+    hull_of(&mut w, hull);
     w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
     let boat = w.state.bodies[w.boat.index()].position;
     let mut ev = Vec::new();
@@ -456,8 +479,9 @@ fn jolted(params: &DepthChargeParams, offset: f64) -> (f64, f64, f64) {
 }
 
 /// The impulse only jolts the boat (the observer, 2026-12-12): half the impulse, the same
-/// damage and half the lurch; past the damage edge (11 m from the hull on stock) the blast
-/// still shakes her but does no damage.
+/// damage and half the lurch; past the damage edge (a stock charge's blow falls under the
+/// stock hull's armour bar by about 8–10 m from the hull) the blast still shakes her but
+/// does no damage.
 #[test]
 fn the_impulse_only_jolts() {
     let stock = DepthChargeParams {
@@ -493,7 +517,7 @@ fn the_impulse_only_jolts() {
 
 /// A charge's damage comes from its own record: a wider full-effect radius (the OAE
 /// charges, `MinRadius` 6–8 m, `MaxRadius` 40–50 m) reaches further, with about the same
-/// effect as stock.
+/// effect as stock (each against its own set's hull: stock armour 25, the packs' 10).
 #[test]
 fn the_damage_record_sets_the_reach() {
     let stock = DepthChargeParams {
@@ -515,7 +539,7 @@ fn the_damage_record_sets_the_reach() {
     let edge = opensh_sim::damage::dc_damage_edge(&wide.damage);
     // 12.1 m from the hull: past stock's edge, inside the wide record's.
     let (stock_hull, ..) = jolted(&stock, 15.2);
-    let (wide_hull, ..) = jolted(&wide, 15.2);
+    let (wide_hull, ..) = jolted_with(&wide, 15.2, PACK_HULL);
     eprintln!(
         "12 m from the hull: stock {stock_hull:.3}, wide record (edge {edge:.1} m) {wide_hull:.3}"
     );
@@ -529,12 +553,13 @@ fn damage_falls_off_with_distance_the_same_at_any_depth() {
     // the side, so an offset of x m is x − 3.1 m from the hull.
     let hull_depth = 62.0;
     let near = after_one_charge(60.0, 7.0, hull_depth).0;
-    let mid = after_one_charge(60.0, 10.0, hull_depth).0;
-    let far = after_one_charge(60.0, 13.0, hull_depth).0;
+    let mid = after_one_charge(60.0, 9.0, hull_depth).0;
+    let far = after_one_charge(60.0, 10.5, hull_depth).0;
     let out = after_one_charge(60.0, 16.0, hull_depth).0;
-    eprintln!("integrity after one charge at 7/10/13/16 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
+    eprintln!("integrity after one charge at 7/9/10.5/16 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
     assert!(near < mid && mid < far && far < 1.0);
-    // The observer, 2026-12-12: beyond about 11 m from the hull nothing, however loud.
+    // The observer, 2026-12-12: beyond about 11 m from the hull nothing, however loud: the
+    // blow falls under the hull's armour bar (twoteam/diving_spec_two_team.md 8.2 (A)).
     assert_eq!(out, 1.0);
     // Only the distance matters, not the depth (the observer, 2026-12-12).
     let shallow = after_one_charge(30.0, 10.0, 32.0).0;

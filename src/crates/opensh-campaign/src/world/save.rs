@@ -43,7 +43,6 @@ mod tests {
                     boats: vec![PackBoat {
                         name: "U-99".into(),
                         arrives: t,
-                        lost: true,
                         place: glam::DVec3::new(5.0, 0.0, -7.0),
                     }],
                     assembled: true,

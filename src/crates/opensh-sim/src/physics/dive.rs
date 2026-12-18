@@ -29,27 +29,6 @@ pub const STERN_PLANE_RATE: f64 = 3.0 * DEG;
 /// every boat (twoteam/diving_spec_two_team.md 3.1, 3.3 (A); was 6°/s, *tuning* to the
 /// observed maintain-depth overshoot and dive dead time, `notes/observed/handling/`).
 pub const BOW_PLANE_RATE: f64 = 3.0 * DEG;
-/// Way lost to the planes put hard over: the planes give the same lift at every speed
-/// (their angle ∝ 1/v²), so their drag is about constant and takes this speed off in the
-/// square, `v_d² = v² − deflection·u²` (m/s), but no more than [`PLANE_DRAG_FLOOR`] of the
-/// speed. *Tuning* to the dives observed by an agent playing the original stock game
-/// (2026-12-12, `notes/observed/handling/diving.md`; whole knots): a VIIC at ahead standard
-/// makes 6 kn level and 5 diving (0.85 m/s down), at flank 8 level and 7 diving (1.2 m/s
-/// down), at slow 3 level and 2 diving (see [`PLANE_DRAG_FLOOR`]); crash dives 6 kn under.
-/// Here standard 5.2 kn diving (0.89 m/s at [`super::vertical::PATH_CAP`]), flank 6.8.
-pub const PLANE_DRAG: f64 = 3.25 * KNOT;
-/// The least share of the speed the planes leave (see [`PLANE_DRAG`]). *Tuning*: ahead slow
-/// 3 kn level, 2 kn diving on the gauge (2.5 here), and the slow dive's 16 m at 78 s and
-/// 32 m at 156 s (2/3 sinks too slowly: 25 m at 156 s; ours still about half the record's rate, open).
-pub const PLANE_DRAG_FLOOR: f64 = 0.83;
-
-/// Steady speed through the water with the planes at `deflection` (0..1 of hard over) for a
-/// steady speed `v` with them level (m/s; see [`PLANE_DRAG`]).
-pub fn plane_drag_speed(v: f64, deflection: f64) -> f64 {
-    let k = deflection.clamp(0.0, 1.0);
-    let squared = (v * v - k * PLANE_DRAG * PLANE_DRAG).max(0.0).sqrt();
-    squared.max(v * (1.0 - k * (1.0 - PLANE_DRAG_FLOOR)))
-}
 /// Time to rig the bow planes out from flat against the hull, or to fold them (s). The
 /// observer, 2026-12-13: they unfold at about 10°/s and "take about 8 s to come into play".
 pub const BOW_UNFOLD_TIME: f64 = 8.0;
@@ -113,34 +92,45 @@ pub fn step_changeover(clock: &mut f64, motors: &mut bool, wait: &mut f64, below
 /// tank's swing ([`super::vertical::Vertical::negative_weight`]), empty light by as much
 /// (twoteam/diving_spec_two_team.md 2.1 (A)).
 pub const DIVE_TANK_TRIM: f64 = 0.5;
-/// The depth keeping's signal is full at this depth error (m) ... (twoteam/diving_spec_two_team.md
-/// 4.4 (A) for the crash dive's fast dive tank; the ordinary depth keeping, 3.5 (A), names
-/// no figure: *our reading*, the same law)
+/// The crash dive's fast depth keeping is full at this depth error (m) ...
+/// (twoteam/diving_spec_two_team.md 4.4 (A))
 pub const KEEPING_FULL_ERROR: f64 = 20.0;
 /// ... and against this vertical speed (m/s).
 pub const KEEPING_FULL_RATE: f64 = 1.0;
-/// In ordinary depth keeping a signal within this (a twentieth of its range) leaves the
-/// dive tank's wanted fill as it is (twoteam/diving_spec_two_team.md 3.5 (A)) ...
+/// The ordinary depth keeping's signal: the depth error over this (m) ...
+/// (twoteam/diving_spec_two_team.md 3.5 (A), round 4: not the crash dive's)
+pub const ORDINARY_ERROR: f64 = 12.0;
+/// ... plus the vertical speed (+ = up) at this much per knot of it (about 5.1 m/s for
+/// full) ...
+pub const ORDINARY_RATE_PER_KNOT: f64 = 0.1;
+/// ... times 10 m over the keel depth deeper than this (m).
+pub const ORDINARY_DEPTH: f64 = 10.0;
+/// In ordinary depth keeping a result within this counts as nothing: the wanted fill is
+/// exactly half (twoteam/diving_spec_two_team.md 2.4, 3.5 (A), round 4) ...
 pub const KEEPING_DEAD_BAND: f64 = 0.05;
 /// ... in the fast mode within this (a tenth; 4.4 (A)).
 pub const FAST_DEAD_BAND: f64 = 0.1;
 /// "Maintain current depth" brings the dive tank back to half fast when it is more than
 /// this share of its range away (twoteam/diving_spec_two_team.md 3.6 (A?)).
 pub const MAINTAIN_FAST_SHARE: f64 = 0.2;
-/// "Maintain current depth" is an order to the depth she is at, within this (m; *our
-/// reading* of "exactly": the gauge's reading when the key is pressed, a tick before).
+/// "Maintain current depth" is an order to the depth she is at, within this (m): the
+/// specification's comparison is exact, the keel depth as read when the order is given;
+/// a fraction of a metre is its "fair stand-in" for a boat holding depth, never wider
+/// (twoteam/diving_spec_two_team.md 3.6 (A; A? whether the hull moves meanwhile)).
 pub const MAINTAIN_MATCH: f64 = 0.25;
 
-/// The depth keeping's signal (−1..1, + = heavier) for a depth error `error` (m, + = the
-/// ordered depth deeper) at vertical speed `w` (m/s, + = up): `error / 20 m + w / 1 m/s`
-/// ([`KEEPING_FULL_ERROR`], [`KEEPING_FULL_RATE`]).
+/// The crash dive's depth keeping signal (−1..1, + = heavier) for a depth error `error`
+/// (m, + = the ordered depth deeper) at vertical speed `w` (m/s, + = up): `error / 20 m + w /
+/// 1 m/s` ([`KEEPING_FULL_ERROR`], [`KEEPING_FULL_RATE`]; twoteam/diving_spec_two_team.md
+/// 4.4 (A)).
 pub fn keeping_signal(error: f64, w: f64) -> f64 {
     (error / KEEPING_FULL_ERROR + w / KEEPING_FULL_RATE).clamp(-1.0, 1.0)
 }
 
-/// The ordinary depth keeping's weight by speed `speed` (m/s): `1 / (1 + 2·kt)`, a fifth
-/// at 2 kt, a ninth at 4 kt, a fifteenth at 7 kt of the stopped value
-/// (twoteam/diving_spec_two_team.md 3.5 (A); the law through the three figures is ours).
+/// The ordinary depth keeping's divisor by speed `speed` (m/s, the hull's own speed along
+/// her axis, ahead or astern; through the water, A?): `1 + 2·kt`, a fifth at 2 kt, a
+/// ninth at 4 kt, a fifteenth at 7 kt of the stopped value (twoteam/diving_spec_two_team.md
+/// 3.5 (A)).
 pub fn keeping_speed_factor(speed: f64) -> f64 {
     1.0 / (1.0 + 2.0 * speed.abs() / KNOT)
 }
@@ -148,20 +138,27 @@ pub fn keeping_speed_factor(speed: f64) -> f64 {
 /// The ordinary depth keeping's weight by keel depth `keel` (m): full to 10 m, then 10 m
 /// over the depth (twoteam/diving_spec_two_team.md 3.5 (A)).
 pub fn keeping_depth_factor(keel: f64) -> f64 {
-    if keel > 10.0 { 10.0 / keel } else { 1.0 }
+    if keel > ORDINARY_DEPTH {
+        ORDINARY_DEPTH / keel
+    } else {
+        1.0
+    }
 }
 
-/// The dive tank's wanted fill (0..1) in ordinary depth keeping, from the last `wanted`:
-/// it moves with the depth error and the vertical speed ([`keeping_signal`]), half
-/// ([`DIVE_TANK_TRIM`]) plus half the signal times the weights by speed and depth; a
-/// signal within [`KEEPING_DEAD_BAND`] leaves it (twoteam/diving_spec_two_team.md 3.5 (A)).
-/// The order itself set it full (deeper) or empty (shallower) (2.4 (A)).
-pub fn ordinary_tank_wanted(wanted: f64, error: f64, w: f64, speed: f64, keel: f64) -> f64 {
-    let c = keeping_signal(error, w);
-    if c.abs() <= KEEPING_DEAD_BAND {
-        return wanted;
+/// The dive tank's wanted fill (0..1) in ordinary depth keeping, set afresh every step
+/// (twoteam/diving_spec_two_team.md 2.4, 3.5 (A), round 4): the depth error over 12 m plus
+/// the vertical speed at 0.1 a knot ([`ORDINARY_ERROR`], [`ORDINARY_RATE_PER_KNOT`]), times
+/// [`keeping_depth_factor`], kept within ±1, then times [`keeping_speed_factor`]; within
+/// [`KEEPING_DEAD_BAND`] nothing; half ([`DIVE_TANK_TRIM`]) plus half the result. A 1 m
+/// deeper order wants about 0.54 of the tank stopped at 10 m or shallower, half at 4 kt.
+pub fn ordinary_tank_wanted(error: f64, w: f64, speed: f64, keel: f64) -> f64 {
+    let signal =
+        (error / ORDINARY_ERROR + ORDINARY_RATE_PER_KNOT * w / KNOT) * keeping_depth_factor(keel);
+    let c = signal.clamp(-1.0, 1.0) * keeping_speed_factor(speed);
+    if c.abs() < KEEPING_DEAD_BAND {
+        return DIVE_TANK_TRIM;
     }
-    DIVE_TANK_TRIM + 0.5 * c * keeping_speed_factor(speed) * keeping_depth_factor(keel)
+    DIVE_TANK_TRIM + 0.5 * c
 }
 
 /// The fast mode's flow (−1..1 of the vent's or the air's full rate, + = flood) for a
@@ -200,16 +197,6 @@ pub fn dive_tank_weight(fill: f64, weight: f64) -> f64 {
 /// dive from the surface at flank, deepest about 9 m further after about 20 s.
 pub const TOWER_OUT_DELAY_SHARE: f64 = 0.5;
 
-/// Lag of the boat's path behind the angle the planes set (s). *Tuning* (was the 3 s pitch
-/// lag behind the planes' order, `model::PITCH_TAU`, before the planes had their own
-/// rate): keeps the observed start of a dive from periscope depth (12.5 s) and the
-/// overshoots after "maintain depth" (`notes/observed/handling/handling-response.md`). 2.75 s
-/// since the path follows the bow planes and the hull's angle of
-/// twoteam/diving_spec_two_team.md 3.2, 3.3 (was 1.5 s behind the helmsman's path): the
-/// recorded dive from periscope depth, the rise from 145 m and the planes level near the
-/// crash depth.
-pub const PATH_TAU: f64 = 2.75;
-
 /// One plane angle after `dt` towards `target` at `rate` (rad, rad/s), within
 /// ±[`super::MAX_PLANE_ANGLE`].
 pub fn slew(angle: f64, target: f64, rate: f64, dt: f64) -> f64 {
@@ -223,20 +210,6 @@ pub fn slew(angle: f64, target: f64, rate: f64, dt: f64) -> f64 {
 /// force; from folded about 8 s).
 pub fn bow_force(bow_out: f64) -> f64 {
     if bow_out >= 1.0 { 1.0 } else { 0.0 }
-}
-
-/// The planes' deflection as a share of their stop (−1..1, + = rise), weighted by the lift
-/// each set gives: `flows` `[bow, stern]` from
-/// [`SubmarineHandling::plane_flows`](super::handling::SubmarineHandling::plane_flows),
-/// the bow planes' share only once rigged out ([`bow_force`]). 0 with no flow.
-pub fn deflection(planes: [f64; 2], flows: [f64; 2], bow_out: f64) -> f64 {
-    let wb = flows[0].max(0.0) * bow_force(bow_out);
-    let ws = flows[1].max(0.0);
-    let total = wb + ws;
-    if total <= 0.0 {
-        return 0.0;
-    }
-    ((wb * planes[0] + ws * planes[1]) / (total * super::MAX_PLANE_ANGLE)).clamp(-1.0, 1.0)
 }
 
 /// The bow planes' rigging after `dt`: towards out (1) when `wanted` or the main ballast
@@ -358,19 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn deflection_weights_the_planes_by_their_flow() {
-        let full = MAX_PLANE_ANGLE;
-        // Folded bow planes: the stern planes alone.
-        assert_eq!(deflection([0.0, -full], [1.0, 1.0], 0.0), -1.0);
-        // Partly rigged out: still no force from them (spec 3.7 (A)).
-        assert_eq!(deflection([0.0, -full], [1.0, 1.0], 0.9), -1.0);
-        // Out and level: half the authority from the stern planes at full.
-        assert!((deflection([0.0, -full], [1.0, 1.0], 1.0) + 0.5).abs() < 1e-12);
-        assert_eq!(deflection([full, full], [1.0, 1.0], 1.0), 1.0);
-        assert_eq!(deflection([full, full], [0.0, 0.0], 1.0), 0.0);
-    }
-
-    #[test]
     fn flooding_quickens_as_she_settles() {
         // The observer's estimates on a VIIC (draught 4.5 m): surfaced, periscope depth (12 m),
         // 30 m, deeper.
@@ -383,18 +343,27 @@ mod tests {
 
     #[test]
     fn dive_tank_depth_keeping() {
-        // Stopped and shallow: the whole signal; full 20 m short, half at the depth.
-        assert_eq!(ordinary_tank_wanted(0.5, 20.0, 0.0, 0.0, 5.0), 1.0);
-        assert_eq!(ordinary_tank_wanted(0.5, -20.0, 0.0, 0.0, 5.0), 0.0);
-        // A small signal leaves it where the order put it.
-        assert_eq!(ordinary_tank_wanted(1.0, 0.5, 0.0, 0.0, 5.0), 1.0);
-        // Sinking at 1 m/s 20 m short: no change of weight wanted.
-        assert_eq!(ordinary_tank_wanted(0.7, 20.0, -1.0, 0.0, 5.0), 0.7);
-        // Weaker with speed (a fifth at 2 kt, a ninth at 4, a fifteenth at 7) and depth.
+        // Stopped and shallow: the whole signal; full 12 m short, half at the depth.
+        assert_eq!(ordinary_tank_wanted(12.0, 0.0, 0.0, 5.0), 1.0);
+        assert_eq!(ordinary_tank_wanted(-12.0, 0.0, 0.0, 5.0), 0.0);
+        // A 1 m deeper order: about 0.54 stopped at 10 m, half (the band) at 4 kt.
+        assert!((ordinary_tank_wanted(1.0, 0.0, 0.0, 10.0) - 0.5417).abs() < 1e-3);
+        assert_eq!(
+            ordinary_tank_wanted(1.0, 0.0, 4.0 * KNOT, 10.0),
+            DIVE_TANK_TRIM
+        );
+        // A small signal sets exactly half, whatever the order set.
+        assert_eq!(ordinary_tank_wanted(0.5, 0.0, 0.0, 5.0), DIVE_TANK_TRIM);
+        // Sinking at 0.1 kt-equivalent per m of error: rising asks for water, sinking less.
+        assert!(ordinary_tank_wanted(0.0, 2.0, 0.0, 5.0) > 0.5);
+        assert!(ordinary_tank_wanted(0.0, -2.0, 0.0, 5.0) < 0.5);
+        // Weaker with speed (a fifth at 2 kt, a ninth at 4, a fifteenth at 7) and depth;
+        // the speed divides after the clamp.
         assert!((keeping_speed_factor(2.0 * KNOT) - 0.2).abs() < 1e-12);
         assert!((keeping_speed_factor(4.0 * KNOT) - 1.0 / 9.0).abs() < 1e-12);
         assert!((keeping_speed_factor(7.0 * KNOT) - 1.0 / 15.0).abs() < 1e-12);
-        assert!((ordinary_tank_wanted(0.5, 40.0, 0.0, 0.0, 40.0) - 0.625).abs() < 1e-12);
+        assert!((ordinary_tank_wanted(120.0, 0.0, 2.0 * KNOT, 5.0) - 0.6).abs() < 1e-12);
+        assert!((ordinary_tank_wanted(24.0, 0.0, 0.0, 40.0) - 0.75).abs() < 1e-12);
         // The fast mode: nothing within a tenth, full at 20 m to go.
         assert_eq!(fast_tank_flow(1.0, 0.0), 0.0);
         assert_eq!(fast_tank_flow(30.0, 0.0), 1.0);

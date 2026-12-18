@@ -142,6 +142,10 @@ pub struct ShipParams {
     /// (collisions, drawing) but no sensor holds them
     /// (`documentation/game/periscope-and-tdc.md`, "Recognition manual").
     pub contact: bool,
+    /// Number of screws: the entries of the `.sim`'s `Propulsion.Propellers` list (`None`
+    /// without a `.sim`). The detection rules' speed terms and the enemy's noise read it
+    /// (twoteam/ai_escorts_spec_two_team.md 2.5, 2.10 (A)).
+    pub propellers: Option<u32>,
 }
 
 impl Default for ShipParams {
@@ -168,6 +172,7 @@ impl Default for ShipParams {
             gc_height: 0.0,
             unit_type: -1,
             contact: true,
+            propellers: None,
         }
     }
 }
@@ -421,18 +426,26 @@ impl SubmarineParams {
         ((ordered - surfaced) / span).clamp(0.0, 1.0)
     }
 
-    /// An order at or shallower than the submerged draught counts as "surface" once the
-    /// keel is that shallow (`keel`, m): the depth order no longer steers, the planes go to
-    /// level and the dive tank back to half (twoteam/diving_spec_two_team.md 1.5 (A)).
-    pub fn at_hull_order(&self, ordered: f64, keel: f64) -> bool {
+    /// An order at or shallower than the submerged draught is dropped once the keel's
+    /// highest point (the keel depth `keel` less 0.4 of the length times the sine of the
+    /// pitch `pitch`, rad, + = bow up) is shallower than the submerged draught: the depth
+    /// order no longer steers, the planes go to level, the dive tank back to half and no
+    /// depth keeping runs; the main ballast keeps the order's share
+    /// (twoteam/diving_spec_two_team.md 1.5 (A), round 4).
+    pub fn at_hull_order(&self, ordered: f64, keel: f64, pitch: f64) -> bool {
         let line = self.submerged_depth();
-        ordered <= line && keel <= line
+        let highest = keel - HULL_HIGH_POINT * self.ship.hull.length * pitch.sin();
+        ordered <= line && highest < line
     }
 }
 
 /// The span of the main ballast's ordered share: 1.2 × the gap between the two draughts
 /// ([`SubmarineParams::ballast_share`]; twoteam/diving_spec_two_team.md 2.3 (A)).
 pub const BALLAST_SHARE_SPAN: f64 = 1.2;
+
+/// The keel's highest point lies this share of the length from midships for a pitched
+/// hull ([`SubmarineParams::at_hull_order`]; twoteam/diving_spec_two_team.md 1.5 (A)).
+pub const HULL_HIGH_POINT: f64 = 0.4;
 
 #[cfg(test)]
 mod tests {

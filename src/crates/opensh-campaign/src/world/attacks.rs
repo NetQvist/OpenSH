@@ -334,7 +334,7 @@ pub fn pack_at(orders: &super::WorldOrders, t: CampaignTime) -> Vec<PackAttacker
             o.pack
                 .boats
                 .iter()
-                .filter(|b| b.arrives <= t && !b.lost)
+                .filter(|b| b.arrives <= t)
                 .map(|b| PackAttacker {
                     name: b.name.clone(),
                     group: o.group,

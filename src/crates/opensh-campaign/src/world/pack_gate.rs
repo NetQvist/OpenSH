@@ -5,8 +5,8 @@
 //! - never before 20 August 1940 or from 30 September 1943, and only half as likely before
 //!   14 July 1942 and from 30 April 1943 (steps, not a fade);
 //! - never when the convoy speed the player estimated and reported is above 13 kt (the
-//!   boat's own speed does not count), within three days of the last pack, or in a storm
-//!   (the wind of [`super::PackRules::storm_wind`]);
+//!   boat's own speed does not count), within three days of the end of the last episode, or in
+//!   a storm (the wind of [`super::PackRules::storm_wind`]);
 //! - at most four boats, which appear about 25 km from the convoy.
 //!
 //! The chance by sea area, in steps: 80 % in about 42 to 67 degrees north and 12 to 50 degrees
@@ -114,30 +114,58 @@ pub fn window_chance(t: CampaignTime) -> f64 {
     }
 }
 
-/// Whether a pack may form on the report at `t`: `last_pack` is when the previous pack
-/// formed, `estimated_kn` the convoy speed the player's report carries (`None`: another
-/// boat's report, no speed rule; the whole knots as sent), `roll_id` identifies the order
-/// for the chance (the window's times the sea area's).
-pub fn may_form(
-    seed: u64,
+/// Whether one of the never-rules refuses a pack at the report at `t`: the convoy speed the
+/// player estimated and reported above [`MAX_SPEED_KN`], a storm at the boat, or the last
+/// episode ended less than [`COOLDOWN_MIN`] ago (`last_end`; twoteam/
+/// behaviour_spec_two_team.md 4.14 (A)). Such a report starts nothing, and does not start the
+/// wait.
+pub fn refused(
     t: CampaignTime,
-    last_pack: Option<CampaignTime>,
+    last_end: Option<CampaignTime>,
     now: PackConditions,
     storm_wind: f64,
-    estimated_kn: Option<f64>,
-    roll_id: u64,
+    estimated_kn: f64,
 ) -> bool {
-    if estimated_kn.is_some_and(|kn| kn.trunc() > MAX_SPEED_KN) {
-        return false;
+    estimated_kn.trunc() > MAX_SPEED_KN
+        || now.wind >= storm_wind
+        || last_end.is_some_and(|p| (t.minutes_since(p) as f64) < COOLDOWN_MIN)
+}
+
+/// The opening roll of an episode (`roll_id`: its number): true with the window's chance times
+/// the sea area's (80 % / 40 % by area, halved in the window's early and late parts).
+pub fn opens(seed: u64, roll_id: u64, t: CampaignTime, at: GeoPos) -> bool {
+    Roll::new(seed, Purpose::PackWindow, &[roll_id]).unit(0) < window_chance(t) * zone_chance(at)
+}
+
+/// The fewest and the most reports an episode takes before the pack is placed (twoteam/
+/// behaviour_spec_two_team.md 4.14 (A): 2 to 24; the packs' "less contact reports" option, 2 to
+/// 12, is not known to be on in either pack, A?).
+pub const REPORTS: (u32, u32) = (2, 24);
+/// A report later than this after the previous one opens a new episode (minutes).
+pub const NEW_EPISODE_AFTER_MIN: f64 = 24.0 * 60.0;
+
+/// The chance (0..=1) that a pack will fail to gather at the end, by the date: 5 % before 15
+/// January 1943, 40 % to 15 June 1943, 80 % after (the packs count 30-day months; twoteam/
+/// behaviour_spec_two_team.md 4.14 (A)).
+pub fn will_fail_chance(t: CampaignTime) -> f64 {
+    let day = |m: u32, d: u32| CampaignTime::from_ymd_hm(1943, m, d, 0, 0);
+    match (day(1, 15), day(6, 15)) {
+        (Some(a), _) if t < a => 0.05,
+        (_, Some(b)) if t < b => 0.40,
+        _ => 0.80,
     }
-    if now.wind >= storm_wind {
-        return false;
-    }
-    if last_pack.is_some_and(|p| (t.minutes_since(p) as f64) < COOLDOWN_MIN) {
-        return false;
-    }
-    Roll::new(seed, Purpose::PackWindow, &[roll_id]).unit(0)
-        < window_chance(t) * zone_chance(now.at)
+}
+
+/// The chance (0..=1) that the pack is called off at a report: 2 % plus 1 point for each of
+/// the wind values above 9, 12 and 14 (m/s), plus 20 points for each gap since the previous
+/// report longer than 3, 5, 8 and 12 hours (twoteam/behaviour_spec_two_team.md 4.14 (A)).
+pub fn call_off_chance(wind: f64, gap_min: f64) -> f64 {
+    let wind_points = [9.0, 12.0, 14.0].iter().filter(|&&w| wind > w).count() as f64;
+    let gap_points = [3.0, 5.0, 8.0, 12.0]
+        .iter()
+        .filter(|&&h| gap_min > h * 60.0)
+        .count() as f64;
+    (2.0 + wind_points + 20.0 * gap_points) / 100.0
 }
 
 #[cfg(test)]
@@ -162,27 +190,31 @@ mod tests {
             at: GeoPos::new(-30.0, 50.0, 0.0),
         };
         let t = day(1942, 12, 1);
-        assert!(may_form(1, t, None, calm, 13.9, Some(9.0), 0));
-        assert!(
-            may_form(1, t, None, calm, 13.9, Some(13.9), 0),
-            "13 kt as sent"
-        );
-        assert!(!may_form(1, t, None, calm, 13.9, Some(14.0), 0));
-        assert!(may_form(1, t, None, calm, 13.9, None, 0));
+        assert!(!refused(t, None, calm, 13.9, 9.0));
+        assert!(!refused(t, None, calm, 13.9, 13.9), "13 kt as sent");
+        assert!(refused(t, None, calm, 13.9, 14.0));
         let storm = PackConditions { wind: 20.0, ..calm };
-        assert!(!may_form(1, t, None, storm, 13.9, Some(9.0), 0));
-        let last = Some(day(1942, 11, 29));
-        assert!(!may_form(1, t, last, calm, 13.9, Some(9.0), 0));
-        assert!(may_form(
-            1,
-            t,
-            Some(day(1942, 11, 27)),
-            calm,
-            13.9,
-            Some(9.0),
-            0
-        ));
+        assert!(refused(t, None, storm, 13.9, 9.0));
+        assert!(refused(t, Some(day(1942, 11, 29)), calm, 13.9, 9.0));
+        assert!(!refused(t, Some(day(1942, 11, 27)), calm, 13.9, 9.0));
         assert_eq!(MAX_BOATS, 4);
+    }
+
+    #[test]
+    fn the_episode_chances() {
+        assert_eq!(will_fail_chance(day(1942, 6, 1)), 0.05);
+        assert_eq!(will_fail_chance(day(1943, 3, 1)), 0.40);
+        assert_eq!(will_fail_chance(day(1943, 7, 1)), 0.80);
+        assert!((call_off_chance(5.0, 30.0) - 0.02).abs() < 1e-12);
+        assert!(
+            (call_off_chance(13.0, 30.0) - 0.04).abs() < 1e-12,
+            "9 and 12 passed"
+        );
+        assert!(
+            (call_off_chance(15.0, 4.0 * 60.0) - 0.25).abs() < 1e-12,
+            "3 wind, 1 gap"
+        );
+        assert!((call_off_chance(5.0, 13.0 * 60.0) - 0.82).abs() < 1e-12);
     }
 
     #[test]
@@ -200,7 +232,7 @@ mod tests {
             at: at(18.0, 58.0),
         };
         let t = day(1942, 12, 1);
-        assert!((0..50).all(|n| !may_form(1, t, None, baltic, 13.9, Some(9.0), n)));
+        assert!((0..50).all(|n| !opens(1, n, t, baltic.at)));
         // Four places 25 km from the boat, 12 and 37 degrees either side of the course.
         let boat = WorldPos::from_geo(at(-30.0, 50.0));
         let p = places(boat, 90.0);

@@ -41,7 +41,7 @@ pub(crate) struct Reach {
 
 /// The ranges of a unit's sensors from the data (m; 0 where it has none): for the
 /// navigation map's sensor circles (twoteam/behaviour_spec_two_team.md 8.9 (A)).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SensorRanges {
     /// The end of the eye's band: an AI lookout's `AI_Visual` set, an aircraft's, the
     /// watch's or the periscope's.
@@ -53,6 +53,29 @@ pub struct SensorRanges {
     /// The longest radar's range (a boat's set with its family's range factor, an escort's
     /// or an aircraft's set).
     pub radar: f64,
+    /// The bearing limits (radians off the bow, the same on both sides; `MinBearing`,
+    /// `MaxBearing`) of the eyes, the hydrophone and the sonar; (0, π) all round. The radar
+    /// is drawn all round (its records' limits are not read).
+    pub visual_arc: (f64, f64),
+    pub hydrophone_arc: (f64, f64),
+    pub sonar_arc: (f64, f64),
+}
+
+/// All round: bearing limits from the bow to the stern.
+pub const ALL_ROUND: (f64, f64) = (0.0, std::f64::consts::PI);
+
+impl Default for SensorRanges {
+    fn default() -> Self {
+        Self {
+            visual: 0.0,
+            hydrophone: 0.0,
+            sonar: 0.0,
+            radar: 0.0,
+            visual_arc: ALL_ROUND,
+            hydrophone_arc: ALL_ROUND,
+            sonar_arc: ALL_ROUND,
+        }
+    }
 }
 
 /// Unit `id`'s sensor ranges now (all 0 for a unit that is not alive and for a torpedo).
@@ -80,11 +103,19 @@ pub fn sensor_ranges(state: &SimState, id: UnitId) -> SensorRanges {
                 .map_or(0.0, |s| s.max_range),
         )
         .max(state.air.radar_range_of(id));
+    let eye_arc = if !info.player && info.kind != UnitKind::Aircraft {
+        ai_eye(state, id).map_or(ALL_ROUND, |e| e.bearings)
+    } else {
+        ALL_ROUND
+    };
     SensorRanges {
         visual: unit_eye_cap(state, id, through_periscope),
         hydrophone: a.hydrophone(id).map_or(0.0, |s| s.max_range),
         sonar: a.sonar_set(id).map_or(0.0, |s| s.max_range),
         radar,
+        visual_arc: eye_arc,
+        hydrophone_arc: a.hydrophone(id).map_or(ALL_ROUND, |s| s.bearings),
+        sonar_arc: a.sonar_set(id).map_or(ALL_ROUND, |s| s.bearings),
     }
 }
 
@@ -158,10 +189,7 @@ impl Reach {
             return 0.0;
         }
         let scope = (info.kind == UnitKind::Submarine)
-            .then(|| {
-                let sea = local_sea::unit_sea_state(state, t).unwrap_or(look.env.sea_state);
-                periscope::exposure(state, t, sea)
-            })
+            .then(|| periscope::exposure(state, t))
             .flatten();
         let lit = Lit {
             scope,

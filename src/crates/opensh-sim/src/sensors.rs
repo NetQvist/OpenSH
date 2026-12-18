@@ -49,8 +49,8 @@ use crate::scratch::fill_live;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
+pub use reach::{ALL_ROUND, SensorRanges, sensor_ranges};
 pub(crate) use reach::{Reach, ReachLook};
-pub use reach::{SensorRanges, sensor_ranges};
 use table::{TrackRow, TrackTable};
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
@@ -268,6 +268,10 @@ pub struct SensorState {
     pub(crate) places: daylight::place::PlaceLights,
     /// Visual constants (stock defaults; `VisualConfig::load` for a data set).
     pub visual: VisualConfig,
+    /// The light table of the sea region at the mission's origin (`daylight::envlight`;
+    /// `asw::equip`, not saved): with the sky clock it lights the targets for the
+    /// detection rules; `None` keeps the sky's illuminance (`daylight`).
+    pub env_light: Option<std::sync::Arc<daylight::envlight::EnvLight>>,
     tracks: TrackTable,
     positions: Vec<DVec3>,
     /// Hydrophone and active sonar.
@@ -428,7 +432,7 @@ pub(crate) struct VisualScratch {
     glow: Vec<f64>,
     local_visibility: Vec<f64>,
     scope_eyes: Vec<Option<f64>>,
-    scopes: Vec<Option<(f64, f64)>>,
+    scopes: Vec<Option<(f64, f64, f64)>>,
     flare: Vec<f64>,
     shown: Vec<Option<Shown>>,
     velocities: Vec<DVec3>,
@@ -447,8 +451,46 @@ struct Shown {
     /// Top height above the water (m) and its square root.
     top: f64,
     top_root: f64,
-    /// The environment by the light on the target (night, fire, star shells).
+    /// The environment where the target is (its `daylight` the light without the sun's
+    /// term: see `light`).
     env: SensorEnvironment,
+    /// The light on the target, by the direction it is seen from.
+    light: TargetLight,
+}
+
+/// The light on a target for the detection rules (`daylight::envlight`): the ambient
+/// light plus the sun's light weighted by the line of sight, then the data set's moonlight
+/// factor and the light of a fire or star shell on it.
+#[derive(Debug, Clone, Copy)]
+struct TargetLight {
+    /// Ambient luminance (or the sky's daylight without a light table).
+    ambient: f64,
+    /// Sun-light luminance (0 without a light table).
+    sun: f64,
+    /// The sun's azimuth and altitude (degrees).
+    sun_azimuth: f64,
+    sun_altitude: f64,
+    /// The data set's moonlight factor (`pass::as_seen`).
+    moonlit: Option<(factors::Moonlight, f64)>,
+    /// A fire's or star shell's share of the darkness taken away (0..1).
+    lamp: f64,
+}
+
+impl TargetLight {
+    /// The light on the target seen along compass bearing `bearing_deg`.
+    fn towards(&self, bearing_deg: f64) -> f64 {
+        let w = if self.sun > 0.0 {
+            daylight::envlight::sun_weight(bearing_deg, self.sun_azimuth, self.sun_altitude)
+        } else {
+            0.0
+        };
+        let raw = pass::as_seen(self.ambient + self.sun * w, self.moonlit);
+        if self.lamp > 0.0 {
+            raw + (1.0 - raw.clamp(0.0, 1.0)) * self.lamp
+        } else {
+            raw
+        }
+    }
 }
 
 /// Margin on the culling bound for the rounding of its different order of operations.
@@ -474,7 +516,7 @@ pub fn apply_electronics_order(
 /// visibility where it is (`None`: the environment's).
 #[derive(Debug, Clone, Copy)]
 struct Lit {
-    scope: Option<(f64, f64)>,
+    scope: Option<(f64, f64, f64)>,
     glow: f64,
     flare: f64,
     visibility: Option<f64>,

@@ -1,27 +1,28 @@
 //! The submarine's vertical plane per tick ([`step_vertical`]): order timing, ballast and
-//! the dive tank, trim and pumps, planes and pitch, and the vertical motion (part of
+//! the dive tank, trim and pumps, planes and the hull's motion under their forces (part of
 //! [`super`]; the model's pure functions are in [`super::vertical`]).
 
 use super::*;
 
 /// The vertical plane (`vertical`): ballast, the dive tank and compressed air, the planes
 /// (the bow planes steer the depth, [`vertical::bow_plane_share`]; the stern planes the
-/// hull's angle, [`vertical::stern_plane_share`]) and the buoyancy drift.
+/// hull's angle, [`vertical::stern_plane_share`]) and the hull's heave and pitch under the
+/// planes' forces, her weight and buoyancy and her own resistance ([`motion`]).
 ///
-/// `wash`: the screws' wash speed ([`model::wash_speed`]) for the stern planes
-/// ([`handling::SubmarineHandling::plane_flow`]).
+/// `thrust`: the screws' thrust (N, signed) for the stern planes' share of it
+/// (twoteam/diving_spec_two_team.md 3.1 (A), `prop_fact`).
 pub(super) fn step_vertical(
     p: &SubmarineParams,
     row: &mut Row,
     body: &mut Body,
     hurt: Hurt,
-    wash: f64,
+    thrust: f64,
 ) {
-    let s = setup(p, row, body, &hurt, wash);
+    let s = setup(p, row, body, &hurt);
     ballast(&s, row, &hurt);
-    let t = trim(&s, row, body, &hurt);
-    planes(&s, &t, row, body, &hurt);
-    motion(&s, &t, row, body);
+    let trim = trim(&s, row, &hurt);
+    planes(&s, row, body);
+    motion(&s, trim, row, body, &hurt, thrust);
 }
 
 /// What the phases of [`step_vertical`] share: the boat's constants and this tick's depth,
@@ -31,17 +32,17 @@ struct Phase<'a> {
     p: &'a SubmarineParams,
     vert: vertical::Vertical,
     depth: f64,
-    /// Water flow over the bow and stern planes, and their sum as rigged.
-    flows: [f64; 2],
-    plane_flow: f64,
     /// A new depth order has not yet reached the planes.
     holding: bool,
     /// The ordered keel depth (clamped) and the reference depth aimed at.
     to: f64,
     target: f64,
-    /// The order means the surface: shallower than the surfaced draught, or at or
-    /// shallower than the submerged draught with the keel that shallow
-    /// (twoteam/diving_spec_two_team.md 1.5, 5.1 (A)).
+    /// The order is dropped: at or shallower than the submerged draught with the keel's
+    /// highest point that shallow (1.5 (A), round 4): planes level, the dive tank to half,
+    /// no depth keeping; the main ballast keeps the order's share.
+    dropped: bool,
+    /// The order means the surface (shallower than the surfaced draught, 5.1 (A): the main
+    /// ballast is blown) or is dropped: the boat makes for the surface.
     surfacing: bool,
     /// The share of full the main ballast is ordered to (2.3 (A)).
     main: f64,
@@ -53,13 +54,7 @@ struct Phase<'a> {
 }
 
 /// Order timing, the silent-running creep, the target depth and the bow planes' rigging.
-fn setup<'a>(
-    p: &'a SubmarineParams,
-    row: &mut Row,
-    body: &Body,
-    hurt: &Hurt,
-    wash: f64,
-) -> Phase<'a> {
+fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) -> Phase<'a> {
     use vertical as v;
     let ship = &p.ship;
     let vert = v::Vertical::new(
@@ -70,9 +65,6 @@ fn setup<'a>(
     );
     let depth = body.depth();
     let keel = p.keel_depth(body);
-    // The stern planes in the screws' wash, the bow planes once rigged out.
-    let flows = p.handling.plane_flows(body.speed, wash);
-    let plane_flow = flows[1] + flows[0] * dive::bow_force(row.bow_out);
     // Until a new depth order reaches the planes they stay where they are (the dead time
     // of `orders::PLANES_DELAY`). Under water the vents and the air answer the order at
     // once; on the surface the dive itself (opening the vents) waits with the planes.
@@ -84,8 +76,9 @@ fn setup<'a>(
         row.blow_wait -= DT;
     }
     // A data set's silent-running creep: rigged for silent running with the gauge below
-    // the seepage depth, the ordered depth itself grows slowly by speed band, to 300 m
-    // (twoteam/diving_spec_two_team.md 11.5 (A?)).
+    // the seepage depth, the ordered depth itself grows slowly by the speed the boat makes,
+    // to 300 m, without a new order (the tanks' order settings are not redone;
+    // twoteam/diving_spec_two_team.md 11.5 (A?, round 4 (A) for the gauge and the speed)).
     if let Some(below) = hurt.creep_below
         && keel > below
         && !row.blowing
@@ -101,25 +94,26 @@ fn setup<'a>(
         row.helm.ordered_depth
     };
     let to = ordered.clamp(MIN_ORDER, p.depths.max);
-    let surfacing = to <= p.surfaced_draught() || p.at_hull_order(to, keel);
+    let surface_order = to <= p.surfaced_draught();
+    let dropped = p.at_hull_order(to, keel, body.pitch);
+    let surfacing = surface_order || dropped;
     let target = if surfacing {
         0.0
     } else {
         p.depths.reference_depth(to).max(0.0)
     };
     // "Maintain current depth" keeps the main ballast as it is shallower than the
-    // submerged draught and fills it below; any other order sets its share
-    // (twoteam/diving_spec_two_team.md 2.3 (A)); an order that counts as "surface" (1.5)
-    // empties it (*our reading*: a boat ordered between the two draughts does not ride
-    // low, so a boat spawned surfaced stays at her trim; 1.5's part-flooded ballast is A?).
-    let main = if surfacing && !row.maintain {
-        0.0
-    } else if row.maintain {
+    // submerged draught and fills it below; any other order sets its share, an order to
+    // the surface empties it (twoteam/diving_spec_two_team.md 2.3, 5.1 (A)); a dropped
+    // order between the draughts keeps its share (1.5 (A), round 4).
+    let main = if row.maintain {
         if keel < p.submerged_depth() {
             row.flood
         } else {
             1.0
         }
+    } else if surface_order {
+        0.0
     } else {
         p.ballast_share(to)
     };
@@ -138,11 +132,10 @@ fn setup<'a>(
         p,
         vert,
         depth,
-        flows,
-        plane_flow,
         holding,
         to,
         target,
+        dropped,
         surfacing,
         main,
         diving,
@@ -151,10 +144,6 @@ fn setup<'a>(
         speed: body.speed,
     }
 }
-
-/// The bow planes' share of the path angle, the hull's angle the rest ([`planes`]; *our
-/// reading* of twoteam/diving_spec_two_team.md 3.1 (A)).
-const PATH_BOW_SHARE: f64 = 0.5;
 
 /// A tank counts as exactly at its share within this (the blow lands on it).
 const TANK_AT_HALF: f64 = 1.0e-9;
@@ -189,6 +178,25 @@ fn pay_air(row: &mut Row, hurt: &Hurt, kg: f64, keel: f64, reserve: f64) -> f64 
     kg * share
 }
 
+/// The diesel-driven screws' ordered revolutions summed (0..the screw count): each at the
+/// telegraph's share (an ordered speed as its share of the diesels' flank; astern counts
+/// nothing, A?), a declutched charging diesel's at full (twoteam/diving_spec_two_team.md 5.1
+/// (A), round 4).
+fn exhaust_screws(p: &SubmarineParams, row: &Row) -> f64 {
+    let max = p.ship.max_speed();
+    let share = match row.helm.ordered_speed {
+        Some(v) if max > 0.0 => v / max,
+        _ => p.ship.telegraph.fraction(row.helm.telegraph),
+    }
+    .clamp(0.0, 1.0);
+    let screws = f64::from(p.screw_count.max(1));
+    if row.declutched {
+        1.0 + share * (screws - 1.0)
+    } else {
+        share * screws
+    }
+}
+
 /// Main ballast (flooding, the emergency's fast blow, the ordinary blow by air and the
 /// diesels' exhaust), the dive tank and the compressors.
 fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
@@ -219,12 +227,14 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
             let want = (rate * DT).min((row.flood - to.max(main)) * reserve);
             pay_air(row, hurt, want * diving.min(1.0), keel, reserve)
         } else {
-            // The ordinary blow (5.1 (A)): the diesels' exhaust once they run near the
-            // surface, in proportion to their throttle; compressed air at no more than
-            // 12 atm only within 2.5 × the submerged draught, and not while the exhaust
-            // gives more than 300 l/s.
-            let exhaust = if row.diesels && keel < v::EXHAUST_DEPTH {
-                v::EXHAUST_RATE * row.throttle.abs().min(1.0)
+            // The ordinary blow (5.1 (A)): the diesels' exhaust once the screws are on the
+            // diesels (fully surfaced, or on the snorkel) with the keel above 10.3 m, by
+            // each diesel screw's ordered revolutions over the sea pressure; compressed air
+            // at no more than 12 atm only within 2.5 × the submerged draught (the keel
+            // depth), and not while the exhaust gives more than 300 l/s.
+            let on_diesels = row.diesels && (row.under_clock <= 0.0 || row.snorkelling);
+            let exhaust = if on_diesels {
+                v::exhaust_rate(exhaust_screws(p, row), keel)
             } else {
                 0.0
             };
@@ -267,14 +277,7 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
 /// wanted fill (twoteam/diving_spec_two_team.md 2.4, 3.5, 4.4 (A)).
 fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
     use vertical as v;
-    let Phase {
-        vert,
-        holding,
-        to,
-        surfacing,
-        keel,
-        ..
-    } = *s;
+    let Phase { vert, to, keel, .. } = *s;
     let volume = vert.dive_tank_volume().max(1.0);
     let w = s.w;
     if row.fast_tank {
@@ -307,12 +310,13 @@ fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
         }
         return;
     }
-    if surfacing && keel <= s.p.submerged_depth() {
-        // At the surface the dive tank is set back to half (1.5 (A)); on the way up the
-        // surfacing order has it emptied by the pumps (5.1 (A)).
+    if s.dropped {
+        // A dropped order sets the dive tank back to half (1.5 (A)).
         row.tank_wanted = dive::DIVE_TANK_TRIM;
-    } else if !holding {
-        row.tank_wanted = dive::ordinary_tank_wanted(row.tank_wanted, to - keel, w, s.speed, keel);
+    } else {
+        // Set afresh every step from the signal (2.4, 3.5 (A), round 4): the order's full
+        // or empty lasts one step.
+        row.tank_wanted = dive::ordinary_tank_wanted(to - keel, w, s.speed, keel);
     }
     // The pumps fill and empty it, slowly; too deep for them it floods through its vent.
     let pumps = v::dive_pump_rate(keel) * hurt.pumps.clamp(0.0, 1.0);
@@ -323,13 +327,6 @@ fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
         let kg = v::DIVE_VENT_RATE * dive::flood_share(keel) * DT;
         row.negative = (row.negative + kg / volume).min(row.tank_wanted);
     }
-}
-
-/// The trim of [`trim`]: the pitch inertia, the out-of-trim weight and the buoyancy drift.
-struct Trim {
-    inertia: f64,
-    trim: f64,
-    drift: f64,
 }
 
 /// The reference depth the planes steer for: the crash dive's depth while an order that
@@ -347,21 +344,16 @@ fn aim(s: &Phase, row: &Row) -> f64 {
     }
 }
 
-/// The trim tanks and pumps against damage water, and the resulting drift.
-fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
+/// The trim tanks and pumps against damage water: the out-of-trim weight (kg, + = heavy).
+fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
     use vertical as v;
     let Phase {
-        p,
         vert,
         depth,
         target,
         surfacing,
         ..
     } = *s;
-    // A heavier hull pitches slower (yaw/pitch inertia; never quicker than the VIIC).
-    let inertia = p.handling.yaw_inertia.max(1.0);
-    // Which way the depth keeping wants her (+ = up): the bow planes' law.
-    let wanted = v::bow_plane_share(aim(s, row) - depth, body.vertical_speed);
     // No suction of the waves pulls her up near the surface and nobody trims for one
     // (twoteam/diving_spec_two_team.md 10.3 (A?)). The crew's pumps work against damage
     // water (not while running silent; the pumps lose rate with depth and with their
@@ -398,19 +390,8 @@ fn trim(s: &Phase, row: &mut Row, body: &Body, hurt: &Hurt) -> Trim {
         };
     }
     row.trimmed = true;
-    // Out of trim: the water carried (+ = heavy); the hull's and planes' lift carries it
-    // where it works against the depth keeping.
-    let mut trim =
-        damage_water + row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight());
-    if !surfacing && depth >= v::AWASH_DEPTH && (-trim).signum() != wanted.signum() {
-        trim = trim.signum() * (trim.abs() - vert.lift(body.speed)).max(0.0);
-    }
-    let drift = vert.drift(vert.buoyancy(depth, row.flood, trim));
-    Trim {
-        inertia,
-        trim,
-        drift,
-    }
+    // Out of trim: the water carried (+ = heavy); the planes carry it by their force.
+    damage_water + row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight())
 }
 
 /// A depth order has ended a crash dive but not yet reached the planes: the planesmen
@@ -419,21 +400,17 @@ fn crash_levelling(s: &Phase, row: &Row) -> bool {
     row.crash_hold && !row.crash && s.holding
 }
 
-/// The planes, the path angle and the hull's pitch: the bow planes steer the depth, the
-/// stern planes the hull's angle (twoteam/diving_spec_two_team.md 3.2, 3.3, 3.4 (A)).
-fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
+/// The planesmen: the bow planes steer the depth, the stern planes the hull's angle eased
+/// by the pitch rate (twoteam/diving_spec_two_team.md 3.2, 3.3, 3.4 (A)); both pairs turn at
+/// their one fixed rate (3.1 (A)).
+fn planes(s: &Phase, row: &mut Row, body: &Body) {
     use vertical as v;
     let Phase {
-        p,
         depth,
-        flows,
-        plane_flow,
         holding,
-        surfacing,
-        diving,
+        dropped,
         ..
     } = *s;
-    let Trim { inertia, drift, .. } = *t;
     // While a crash dive is on the planesmen keep steering for its depth until a new order
     // reaches them.
     if row.crash {
@@ -443,36 +420,20 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
     }
     let levelling = crash_levelling(s, row);
     let held = holding && !levelling;
-    let authority = hurt.planes * diving.min(1.0);
-    let (mut down, mut up) = v::path_limits(plane_flow, authority);
-    if depth < v::AWASH_DEPTH {
-        let afloat = v::afloat_pitch(row.flood);
-        down = down.min(afloat);
-        up = up.min(afloat);
-    }
     let error = aim(s, row) - depth;
-    // At the surface (the keel no deeper than the submerged draught) the planes go to
-    // level (1.5 (A)).
-    let at_surface = surfacing && s.keel <= p.submerged_depth();
-    let wanted_pitch = if at_surface {
-        0.0
-    } else {
-        v::ordered_pitch(error)
-    };
-    let (mut bow, mut stern) = if at_surface {
+    // A dropped order (at the surface, 1.5 (A)): the planes are ordered level.
+    let (mut bow, mut stern) = if dropped {
         (0.0, 0.0)
     } else {
         (
             v::bow_plane_share(error, body.vertical_speed),
-            v::stern_plane_share(wanted_pitch, body.pitch),
+            v::stern_plane_share(v::ordered_pitch(error), body.pitch, row.pitch_rate),
         )
     };
     // Going astern the pairs swap tasks, the senses reversed (3.4 (A)).
-    let astern = body.speed < 0.0;
-    if astern {
+    if body.speed < 0.0 {
         (bow, stern) = (-stern, -bow);
     }
-    let rate = authority.clamp(v::PITCH_RATE_FLOOR, 1.0);
     let bow = if row.bow_out < 1.0 {
         0.0
     } else if held {
@@ -486,72 +447,157 @@ fn planes(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body, hurt: &Hurt) {
         MAX_PLANE_ANGLE * stern
     };
     row.planes = [
-        dive::slew(row.planes[0], bow, dive::BOW_PLANE_RATE * rate, DT),
-        dive::slew(row.planes[1], stern, dive::STERN_PLANE_RATE * rate, DT),
+        dive::slew(row.planes[0], bow, dive::BOW_PLANE_RATE, DT),
+        dive::slew(row.planes[1], stern, dive::STERN_PLANE_RATE, DT),
     ];
-    // The path follows the bow planes and the hull's angle together (the two pairs act
-    // together, twoteam/diving_spec_two_team.md 3.1 (A); half each is *our reading*, so the
-    // bow planes come back to level while she still sinks on her angle, as observed near
-    // the crash depth); with the bow planes not yet rigged out the stern planes alone,
-    // astern the stern planes steer the depth (3.4 (A)).
-    let set = if plane_flow <= 0.0 {
-        0.0
-    } else if astern {
-        -row.planes[1] / MAX_PLANE_ANGLE
-    } else if row.bow_out >= 1.0 && flows[0] > 0.0 {
-        // The hull's share against the angle she settles at for a full order.
-        let settled = v::ORDERED_PITCH * v::hull_settle(flows[1] * authority);
-        PATH_BOW_SHARE * row.planes[0] / MAX_PLANE_ANGLE
-            + (1.0 - PATH_BOW_SHARE) * body.pitch / settled.max(v::AFLOAT_PITCH_MIN)
-    } else {
-        row.planes[1] / MAX_PLANE_ANGLE
-    }
-    .clamp(-1.0, 1.0);
-    let mut path_target = if set >= 0.0 { set * up } else { set * down };
-    // The planes take the out-of-trim drift off the angle so she changes depth no faster
-    // than the observed 1.2 m/s (`vertical::MAX_DEPTH_RATE`; the spec leaves the planes'
-    // power open, the recorded dives decide it).
-    let u = body.speed.abs();
-    if u > v::PLANE_MIN_SPEED {
-        let lo = ((-v::MAX_DIVE_RATE - drift) / u).clamp(-1.0, 1.0).asin();
-        let hi = ((v::MAX_DEPTH_RATE - drift) / u).clamp(-1.0, 1.0).asin();
-        path_target = path_target.clamp(lo.min(hi), hi.max(lo));
-    }
-    let pitching = authority / inertia;
-    row.path = v::pitch_step(row.path, path_target, pitching, dive::PATH_TAU, DT);
-    // The hull settles short of the stern planes' ordered angle: the shorter the slower
-    // she goes and the weaker her stern planes (3.3 (A)); held while the order waits.
-    let hull = if held {
-        body.pitch
-    } else {
-        wanted_pitch * v::hull_settle(flows[1] * authority)
-    };
-    // Near the surface she pitches about her stern: the bow goes down no further than
-    // keeps the screws under, in a seaway under the troughs (the observer, 2026-12-13: the
-    // stern never rears out while the bow is still up).
-    let mut stern_cap = v::stern_pitch_cap(depth, p.screws, hurt.sea.0);
-    // Hanging at the awash depth on her last reserve the waterplane keeps the hull within
-    // the afloat angle, though the path may dip under for a moment ([`v::afloat`]).
-    if v::afloat(depth, row.flood, surfacing) {
-        stern_cap = stern_cap.min(v::afloat_pitch(row.flood));
-    }
-    body.pitch = v::pitch_step(body.pitch, hull.max(-stern_cap), pitching, DT, DT);
 }
 
-/// The vertical speed and position, and the end of a blow or a crash dive.
-fn motion(s: &Phase, t: &Trim, row: &mut Row, body: &mut Body) {
+/// The `.sim`'s `UD` resistance lines (surfaced, submerged) where a boat's data gives none:
+/// the stock boats' 0.1 and 0.15 (*ours*: without them she would have no up-and-down
+/// resistance).
+const UD_FALLBACK: [f64; 2] = [0.1, 0.15];
+
+/// The `.sim`'s plane `drag` where a boat's data gives none: the stock boats' 0.025
+/// (*ours*: without it the planes would give nothing).
+const PLANE_DRAG_FALLBACK: f64 = 0.025;
+
+/// The hull's heave and pitch under the planes' forces, her weight and buoyancy, her
+/// righting and her own up-and-down resistance section by section; the planes' drag on her
+/// way; then the position, and the end of a blow or a crash dive
+/// (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.3, 9.4 (A), round 4). No cap on the path
+/// angle or the vertical speed: she settles where the resistance meets the forces.
+fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thrust: f64) {
     use vertical as v;
-    let Phase { p, vert, depth, .. } = *s;
-    let Trim { trim, drift, .. } = *t;
-    // Floating (deck not yet under): the planes only add their lift to the buoyancy (all
-    // of it at the largest afloat angle); under water the boat glides along its path.
-    let rate = if depth < v::AWASH_DEPTH {
-        let planes = vert.lift(body.speed) * row.path.sin() / v::AFLOAT_PITCH_MAX.sin();
-        vert.drift(vert.buoyancy(depth, row.flood, trim) + planes)
+    let Phase {
+        p,
+        vert,
+        depth,
+        surfacing,
+        ..
+    } = *s;
+    let length = vert.length;
+    // The resistance lines and the planes are scaled by the `.sim`'s mass (the surfaced
+    // displacement where it gives none; 9.4 (A)); she heaves and pitches with a share of
+    // her submerged mass ([`v::HEAVE_MASS_SHARE`], fitted).
+    let m_hydro = p.ship.mass.max(1.0);
+    let heave = v::HEAVE_MASS_SHARE * vert.mass.max(1.0);
+    let inertia = heave * length * length / 12.0;
+    let u = body.speed;
+    let (theta, q) = (body.pitch, row.pitch_rate);
+    let (sin, cos) = theta.sin_cos();
+    let cos = cos.max(0.1);
+    // Her speed across her own axis, from the vertical speed and the speed along it.
+    let wn = (body.vertical_speed - u * sin) / cos;
+    let (surfaced_draught, submerged_draught) = (p.surfaced_draught(), p.submerged_depth());
+    let ud = if p.ship.drag_submerged.ud > 0.0 {
+        [p.ship.drag_surfaced.ud, p.ship.drag_submerged.ud]
     } else {
-        v::plane_rate(body.speed, row.path) + drift
+        UD_FALLBACK
     };
-    body.vertical_speed = model::lag(body.vertical_speed, rate, model::VERTICAL_TAU, DT);
+    // The hull's up-and-down resistance and the reserve buoyancy's spread along her, each
+    // section by its own keel depth (4.1, 9.4).
+    let (mut force, mut moment) = (0.0, 0.0);
+    let section_mass = m_hydro / v::HULL_SECTIONS as f64;
+    let band = p.band_keel(body);
+    for i in 0..v::HULL_SECTIONS {
+        let x = v::section_place(i, length);
+        let (wet, under) = v::section_band(band - x * sin, surfaced_draught, submerged_draught);
+        let coeff = (ud[0] + (ud[1] - ud[0]) * under) * wet;
+        let f = v::section_resistance(wn + q * x, coeff, section_mass);
+        force += f;
+        moment += f * x;
+        // The reserve buoyancy over the same band (4.1 (A)): a section deeper than the
+        // others holds more of it. Its sum is the whole hull's ([`Vertical::buoyancy`],
+        // by the depth amidships); along the length it rights her near the surface.
+        moment += model::G * vert.reserve / v::HULL_SECTIONS as f64 * under * x * cos;
+    }
+    // The planes: each pair along its own normal, the cross-flow at its place; the stern
+    // planes add the screws' thrust × `prop_fact` × sin δ; × their health; a small share
+    // out of the water (3.1 (A)). The force's part along her axis is their drag (9.3).
+    let places = [v::BOW_PLANE_PLACE * length, -v::STERN_PLANE_PLACE * length];
+    // Their height above the reference point: the bow planes at the surfaced waterline,
+    // the stern planes by the screws (*ours*, A? as their places).
+    let heights = [0.0, p.screws.map_or(-0.5 * surfaced_draught, |s| s[1])];
+    let (mut planes_up, mut axial) = (0.0, 0.0);
+    for k in 0..2 {
+        // The planes' angles are + = rise; the stern planes rise by pushing the stern down
+        // (bow up), so their force acts the other way.
+        let x = places[k];
+        let delta = if k == 1 {
+            -row.planes[1]
+        } else {
+            row.planes[0]
+        };
+        let drag = Some(p.dive_plane_drag[k])
+            .filter(|d| *d > 0.0)
+            .unwrap_or(PLANE_DRAG_FALLBACK);
+        let mut f = v::plane_force(v::cross_flow(u, wn + q * x, delta), drag, m_hydro);
+        if k == 1 {
+            f += thrust * p.dive_plane_prop_fact[1] * delta.sin();
+        } else {
+            f *= dive::bow_force(row.bow_out);
+        }
+        let plane_depth = depth - x * sin - heights[k] * cos;
+        let wet = if plane_depth > 0.0 {
+            1.0
+        } else {
+            v::OUT_OF_WATER_SHARE
+        };
+        // The planesmen's manning scales it too, as before (*ours*: the crew model).
+        f *= hurt.planes.clamp(0.0, 1.0) * hurt.diving.clamp(0.0, 1.0) * wet;
+        let up = f * delta.cos();
+        planes_up += up;
+        force += up;
+        moment += up * x;
+        axial -= f * delta.sin();
+    }
+    // The hull's righting: buoyancy at half the submerged draught against the weight at
+    // the `.sim`'s centre of gravity (3.3 (A); stock boats hold half their surfaced
+    // draught, which stands in where the data gives none).
+    let gc = if p.ship.gc_height > 0.0 {
+        p.ship.gc_height
+    } else {
+        0.5 * surfaced_draught
+    };
+    moment += v::righting_moment(vert.mass, submerged_draught, gc, theta);
+    let weight = vert.buoyancy(depth, row.flood, trim);
+    let w = if depth < v::AWASH_DEPTH {
+        // Floating (deck not yet under): she settles on her waterplane, the planes adding
+        // their force to the buoyancy.
+        let rate = vert.drift(weight + planes_up / model::G);
+        model::lag(body.vertical_speed, rate, model::VERTICAL_TAU, DT)
+    } else {
+        let wn = wn + ((force + weight * model::G * cos) / heave - q * u) * DT;
+        u * sin + wn * cos
+    };
+    let mut q = q + moment / inertia * DT;
+    let mut pitch = theta + q * DT;
+    // Near the surface she pitches about her stern: the bow goes down no further than
+    // keeps the screws under, in a seaway under the troughs (the observer, 2026-12-13: the
+    // stern never rears out while the bow is still up). Hanging at the awash depth on her
+    // last reserve the waterplane keeps the hull within the afloat angle ([`v::afloat`]).
+    let mut down = v::stern_pitch_cap(depth, p.screws, hurt.sea.0);
+    let mut up = std::f64::consts::FRAC_PI_2;
+    if v::afloat(depth, row.flood, surfacing) {
+        let afloat = v::afloat_pitch(row.flood);
+        down = down.min(afloat);
+        up = afloat;
+    }
+    if pitch < -down {
+        pitch = -down;
+        q = q.max(0.0);
+    } else if pitch > up {
+        pitch = up;
+        q = q.min(0.0);
+    }
+    body.pitch = pitch;
+    row.pitch_rate = q;
+    body.vertical_speed = w;
+    // The planes' drag on her way (9.3): her speed's own mass, as the engines'.
+    let m_speed = p.submerged_mass.max(p.ship.mass).max(1.0)
+        * model::FREE_FLOODING_MASS
+        * (1.0 + model::ADDED_MASS);
+    body.speed += axial / m_speed * DT;
     advance(body, true);
     if body.position.y > v::AWASH_DEPTH {
         body.position.y = v::AWASH_DEPTH;

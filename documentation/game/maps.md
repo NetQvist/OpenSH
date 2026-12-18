@@ -110,14 +110,20 @@ paragraph, under "Navigator" and under "Tools" means that play; side-by-side com
   German bases are side 2). Observed: Southend and Dover red.
 - **Radio contacts** (`MapState::set_radio_reports`, `contacts::RadioReport`,
   `contacts::RadioContact`): a report heard shows on the navigation map as a symbol at the
-  reported position within the data's `Display Range To Important / Opportunity Radio
-  Contacts` of the boat, fading evenly over `Decay Time For Important / Opportunity Radio
+  reported position (a report was entered only from within the data's `Display Range To
+  Important / Opportunity Radio Contacts` of the boat, below), fading evenly over `Decay Time For Important / Opportunity Radio
   Contacts` from when it was heard; warships (a single warship, a task force) are the
   important ones, the rest of opportunity (twoteam/crew_reports_spec_two_team.md 2.2, 8.4
   (A)); its symbol is sized by the group's ship count (the data's contact sizes) and a
   group of several carries the count. They show also with "No map contact update" (8.8,
   A). The plot holds one entry per reported group: a later report of it moves the entry
-  to the newly reported position and starts its fading again (2.6 (A);
+  to the newly reported position and starts its full decay again, the decay chosen anew at
+  each update by the contact's kind (a warship or warship group important, all else
+  opportunity), never by the sender (2.2, 2.6 (A); the display range filters the incoming
+  reports, not the map: a report from beyond its kind's range is never entered, an entry made
+  stays until it decays, `ContactReports::scan`, 8.4 (A); the radioman's "Report contacts" reads the same
+  entries, `nearest_radio_contact`; the smoke report counts the groups in the plot, which
+  drop past their decay, 10.1 (A); whether the two older positions are drawn as a track A?;
   `opensh_campaign::world::radio_plot`). Only in a career patrol (8.1, A?): the living
   world's reports heard (`WorldRun::radio_plot`, headquarters' and the other boats') go to
   the career board whenever they change (`PatrolBoard::radio_plot`, set by
@@ -261,12 +267,20 @@ screen (both maps; twoteam/behaviour_spec_two_team.md 8.10, A; the step and spee
 `opensh-map/src/input.rs`); a click on a contact with no tool in hand (navigation map)
 picks it: a ring and a few lines beside it, what it is, its bearing and range from the boat
 and, while its fix is current, its speed and course (8.9, A), with her sensor ranges as
-faint grey circles round her symbol (`opensh-map/src/sensor_rings.rs`): the eye's solid, the
-hydrophone's, the active sonar's and the radar's dashed, one for each sensor she has, at the
-data's ranges (`UnitView::sensor_ranges`, `opensh_sim::sensors::sensor_ranges`: the eye's
-band end, the hydrophone's, sonar's and radar's `MaxRange`, the radar with its family's range
-factor). Only for a contact whose side the crew made out with a current fix, and none with
-"no map contact update"; the shade, the dashes and the width are *ours*; a click elsewhere
+faint grey shapes round her symbol (`opensh-map/src/sensor_rings.rs`; twoteam/
+behaviour_spec_two_team.md 8.9 (A)): one for each sensor she has, at the data's ranges
+(`UnitView::sensor_ranges`, `opensh_sim::sensors::sensor_ranges`: the eye's band end, the
+default eyes' 10 km for a ship without linked eyes, the hydrophone's, sonar's and radar's
+`MaxRange`, the radar with its family's range factor). The records' bearing limits are
+angles off the bow on both sides: 0–180° a full circle, a lower limit of 0 one arc over the
+bow (stock `AI_Hydrophone` ±135°, `AI_Sonar` ±90°), an upper limit of 180° one arc over the
+stern, otherwise two side arcs; they turn with her heading, drawn in 5° steps, thin grey 0.2
+lines at about 30 % opacity (the radar's limits are not read: a full circle). Only the eyes'
+shape unless the map's identification of her is her true class (8.9 (A?): the attack
+notepad's identified class of the TDC's locked target, `MapState::set_identification`, set by
+the game each frame). Only for a contact drawn as a ship symbol whose side the crew made out
+with a current fix (a sound bearing has no symbol to pick, A?), and none with "no map contact
+update"; a click elsewhere
 puts the pick down; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
 levels; right click cancels the drawing, then puts the tool down (with no tool it does
 nothing, as observed); Esc does the same and then closes the map; F5/F6 again closes it,

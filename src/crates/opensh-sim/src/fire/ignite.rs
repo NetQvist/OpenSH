@@ -41,7 +41,7 @@ pub(crate) fn break_fires(state: &mut SimState, id: UnitId, at: DVec3) {
         .collect();
     let mut fuel = false;
     for (k, what, near) in zones {
-        let oil = matches!(what, Holds::Oil | Holds::Bunker);
+        let oil = matches!(what, Holds::Oil | Holds::Bunker | Holds::Tank);
         fuel |= oil;
         if near {
             let fire = if oil { FireKind::Oil } else { FireKind::Big };
@@ -105,13 +105,15 @@ pub(super) fn holds(z: &BurnZone, cargo: Option<i64>, kind: Option<CargoKind>) -
         ZoneCargo::None => Holds::Nothing,
         ZoneCargo::Ammo => Holds::Ammo,
         ZoneCargo::Fuel => Holds::Bunker,
+        // The unit's mission cargo (twoteam/behaviour_spec_two_team.md 6.8 (A)): 1
+        // ammunition, 2 fuel, 3 custom; 0, -1 or none: no cargo, no blast.
         ZoneCargo::Custom => match cargo {
             Some(1) => Holds::Ammo,
             Some(2) => Holds::Oil,
-            Some(_) => Holds::Freight,
-            None if kind == Some(CargoKind::Tanker) => Holds::Oil,
-            None if kind == Some(CargoKind::Warship) => Holds::Nothing,
-            None => Holds::Freight,
+            Some(3) => Holds::Cargo,
+            _ if kind == Some(CargoKind::Tanker) => Holds::Tank,
+            _ if kind == Some(CargoKind::Warship) => Holds::Nothing,
+            _ => Holds::Freight,
         },
     }
 }
@@ -241,8 +243,12 @@ impl IgnitionZone<'_> {
         table: &ZoneTable,
         events: &mut Vec<SimEvent>,
     ) -> Option<(FireKind, f64)> {
-        if matches!(self.what, Holds::Ammo | Holds::Oil | Holds::Bunker)
-            && self.share >= 1.0
+        // A box explodes once, when its own damage reaches whole, and only with cargo
+        // (twoteam/behaviour_spec_two_team.md 6.8 (A)).
+        if matches!(
+            self.what,
+            Holds::Ammo | Holds::Oil | Holds::Bunker | Holds::Cargo
+        ) && self.share >= 1.0
             && !self.cooked
             && self.hit.is_some()
         {

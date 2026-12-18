@@ -42,22 +42,49 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let target_at = state.air.rows[i]
             .target
             .map(|t| horizontal(state.bodies[t.index()].position - state.bodies[i].position));
+        // The floor acts on the aircraft, never on the aim point (twoteam/behaviour_spec_two_team.md
+        // 11.5 (A), round 4): while it attacks the larger of 50 m and `min_height`, once it has
+        // left the attack (its last store gone) `min_height` alone.
+        let floor = if attacking {
+            p.min_height.max(super::ATTACK_HEIGHT_FLOOR)
+        } else {
+            p.min_height
+        };
         let body = &mut state.bodies[i];
         let before = body.position;
-        let climb = if breaking_away {
+        let mut climb = if breaking_away {
             (body.speed * PULL_OUT_ANGLE.tan()).max(flight::CLIMB_RATE)
         } else {
             flight::CLIMB_RATE
         };
-        let sink = if diving {
+        // Within half the reach the dive steers with the elevator, looking at the target
+        // (at most 3 km ahead; 11.5 (A)); an aircraft still in a steep dive (its last store
+        // gone) keeps steering with it until it has pulled out.
+        let in_dive = body.vertical_speed < -flight::DESCENT_RATE;
+        let sink = if diving || in_dive {
             body.speed.max(flight::DESCENT_RATE)
         } else {
             flight::DESCENT_RATE
         };
-        // Within half the reach the dive steers with the elevator, looking at the target
-        // (at most 3 km ahead; 11.5 (A?)).
-        let steering = diving && target_at.is_some_and(|d| d <= think::run_in(&p) / 2.0);
-        let look = target_at.unwrap_or(0.0);
+        let steering =
+            (diving && target_at.is_some_and(|d| d <= think::run_in(&p) / 2.0)) || in_dive;
+        let mut look = target_at.unwrap_or(flight::DIVE_LOOK_MAX);
+        let mut goal = goal;
+        // The pull-up (11.5 (A)): when its height less twice its sink rate falls below
+        // 1.1 x the floor it climbs to the floor, unless the aim lies higher; below 0.9 x
+        // the floor its look-ahead is capped, 100 m there growing to 1 km at sea level.
+        let ahead = body.position.y - 2.0 * (-body.vertical_speed).max(0.0);
+        if ahead < PULL_UP_SHARE * floor {
+            goal.height = goal.height.max(floor);
+            let low = LOOK_CAP_SHARE * floor;
+            if body.position.y < low && low > 0.0 {
+                let share = (body.position.y / low).clamp(0.0, 1.0);
+                look = look.min(LOOK_CAP_SEA - (LOOK_CAP_SEA - LOOK_CAP_LOW) * share);
+            }
+            // Climbs are weakened when slow: scaled down below 75 % of top speed, none at
+            // 45 % or less (11.5 (A)).
+            climb *= climb_share(body.speed, p.max_speed);
+        }
         let elevator = &mut state.air.rows[i].elevator;
         if !steering {
             *elevator = 0.0;
@@ -72,16 +99,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             dive,
             DT,
         );
-        // The dive aims at the point below the target's top; the aircraft itself never goes
-        // below the attack's floor (11.5 (A)): it levels off there, also when its last store
-        // has gone and it turns for home still in the dive.
-        let floor = p.min_height.max(super::ATTACK_HEIGHT_FLOOR);
-        let in_dive = diving || body.vertical_speed < -flight::DESCENT_RATE;
-        if in_dive && body.position.y < floor {
-            body.position.y = floor;
-            body.vertical_speed = body.vertical_speed.max(0.0);
-            body.pitch = body.pitch.max(0.0);
-        }
         let flown = (body.position - before).length();
         let burn = (body.speed / p.cruise_speed.max(1.0)).powi(2).max(1.0);
         let r = &mut state.air.rows[i];
@@ -105,6 +122,27 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     drop_stores(state, events);
     homing::update(state, events);
     torpedo::update(state, events);
+}
+
+/// The pull-up starts when the height two seconds ahead at the present sink rate falls below
+/// this share of the floor (twoteam/behaviour_spec_two_team.md 11.5 (A): 1.1).
+pub const PULL_UP_SHARE: f64 = 1.1;
+/// Below this share of the floor the look-ahead is capped (11.5 (A): 0.9).
+pub const LOOK_CAP_SHARE: f64 = 0.9;
+/// The capped look-ahead just below [`LOOK_CAP_SHARE`] of the floor (m; 11.5 (A): 100 m) ...
+pub const LOOK_CAP_LOW: f64 = 100.0;
+/// ... growing in a straight line to this at sea level (m; 11.5 (A): 1 km).
+pub const LOOK_CAP_SEA: f64 = 1000.0;
+/// A climb is scaled down below this share of the top speed (11.5 (A): 75 %) ...
+pub const CLIMB_FULL_SPEED: f64 = 0.75;
+/// ... and none is made at this share or less (11.5 (A): 45 %).
+pub const CLIMB_NONE_SPEED: f64 = 0.45;
+
+/// The share (0..1) of its climb an aircraft at `speed` with top speed `max_speed` makes
+/// (11.5 (A); the straight line between the two shares is *ours*).
+pub fn climb_share(speed: f64, max_speed: f64) -> f64 {
+    let v = speed / max_speed.max(1.0);
+    ((v - CLIMB_NONE_SPEED) / (CLIMB_FULL_SPEED - CLIMB_NONE_SPEED)).clamp(0.0, 1.0)
 }
 
 /// A carrier's aircraft: its base is where the carrier is now (kept where she was last

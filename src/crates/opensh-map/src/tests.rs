@@ -580,12 +580,15 @@ fn a_dragged_waypoint_is_selected_and_moves() {
 #[test]
 fn a_clicked_ship_shows_circles_of_the_data_sensor_ranges() {
     use crate::sensor_rings::{SensorKind, SensorRing};
-    use opensh_sim::sensors::SensorRanges;
+    use opensh_sim::sensors::{ALL_ROUND, SensorRanges};
+    let deg = f64::to_radians;
     let ranges = SensorRanges {
         visual: 8000.0,
         hydrophone: 6000.0,
         sonar: 0.0,
         radar: 12000.0,
+        hydrophone_arc: (0.0, deg(135.0)),
+        ..SensorRanges::default()
     };
     let mut snap = snapshot(0);
     snap.units[1].sensor_ranges = ranges;
@@ -597,15 +600,30 @@ fn a_clicked_ship_shows_circles_of_the_data_sensor_ranges() {
     assert!(m.selected_rings().is_empty(), "nothing picked yet");
     click_at(&mut m, DVec2::new(2000.0, 3000.0));
     assert_eq!(m.selected, Some(UnitId(1)));
-    let ring = |kind, range| SensorRing { kind, range };
+    let ring = |kind, range, arc| SensorRing { kind, range, arc };
+    assert_eq!(
+        m.selected_rings(),
+        [ring(SensorKind::Visual, 8000.0, ALL_ROUND)],
+        "only the eyes while she is not identified as her true class"
+    );
+    m.set_identification(UnitId(1), true);
     assert_eq!(
         m.selected_rings(),
         [
-            ring(SensorKind::Visual, 8000.0),
-            ring(SensorKind::Hydrophone, 6000.0),
-            ring(SensorKind::Radar, 12000.0),
+            ring(SensorKind::Visual, 8000.0, ALL_ROUND),
+            ring(SensorKind::Hydrophone, 6000.0, (0.0, deg(135.0))),
+            ring(SensorKind::Radar, 12000.0, ALL_ROUND),
         ],
-        "one circle per sensor the ship has, at the data's range"
+        "one shape per sensor the ship has, at the data's range"
+    );
+    // A full circle, one arc over the bow, one over the stern, two side arcs.
+    let arcs = |lo: f64, hi: f64| ring(SensorKind::Sonar, 1.0, (deg(lo), deg(hi))).arcs();
+    assert_eq!(arcs(0.0, 180.0), vec![(0.0, std::f64::consts::TAU)]);
+    assert_eq!(arcs(0.0, 90.0), vec![(-deg(90.0), deg(90.0))]);
+    assert_eq!(arcs(30.0, 180.0), vec![(deg(30.0), deg(330.0))]);
+    assert_eq!(
+        arcs(30.0, 150.0),
+        vec![(deg(30.0), deg(150.0)), (-deg(150.0), -deg(30.0))]
     );
     // A click elsewhere puts the pick, and with it the circles, down.
     click_at(&mut m, DVec2::new(-4000.0, 0.0));

@@ -499,9 +499,12 @@ fn real_combat_slice_man_the_deck_gun() {
 }
 
 /// The aircraft's own torpedoes: the `T` pylons of their loadouts (GWX's torpedo bombers;
-/// stock and OAE carry none), resolved to a data torpedo (the `AirTorpedo` record or a
-/// library rack's shell), dated racks chosen by the fit date; then each torpedo bomber of
-/// the data against a stopped merchant: it drops, the torpedo runs, and most runs strike.
+/// stock and OAE carry none). A link that is a gun mount (GWX's `AiR_torp_rack` and
+/// `_FIDO`, whose library file beside the `.sim` holds their `wpn_Cannon`) is a gun; any
+/// other (`AirTorpedo`) is a bomb-type store with the torpedo's record, the release dropping
+/// only bomb-type stores (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read)). Then each
+/// torpedo bomber of the data against a stopped merchant: no torpedo runs; the stores are
+/// let go as bombs and the racks are mounted as guns.
 #[test]
 #[ignore]
 fn real_combat_aircraft_torpedoes() {
@@ -517,7 +520,7 @@ fn real_combat_aircraft_torpedoes() {
         println!(
             "{label}: {} aircraft torpedoes {:?}; {} torpedo bombers {:?}",
             lib.torpedoes.len(),
-            lib.torpedoes,
+            lib.torpedoes.keys().collect::<Vec<_>>(),
             bombers.len(),
             bombers.iter().map(|(n, _)| n).collect::<Vec<_>>()
         );
@@ -526,22 +529,27 @@ fn real_combat_aircraft_torpedoes() {
             continue;
         }
         assert!(bombers.len() >= 4, "{label}: the torpedo bombers");
+        let (mut racks, mut stores) = (0, 0);
         for (name, p) in &bombers {
             for l in p.loadouts.iter().filter(|l| !l.torpedoes.is_empty()) {
                 for t in &l.torpedoes {
+                    if guns.is_gun(t) {
+                        racks += 1;
+                        continue;
+                    }
+                    stores += 1;
                     let store = lib.torpedo_store(t, &l.name);
-                    let torpedo = store.torpedo.expect("a torpedo store");
                     assert!(
-                        lib.torpedoes.contains_key(
-                            &opensh_sim::air::data::clean_link(t).to_ascii_lowercase()
-                        ),
-                        "{label} {name}: {t} not in the data"
+                        store.contact_fuse && store.torpedo.is_none(),
+                        "{label} {name}: {t} a bomb-type store"
                     );
-                    assert!(torpedo.damage.max_effect > 0.0 && torpedo.range > 1000.0);
+                    assert!(store.damage.is_some_and(|d| d.max_effect > 0.0));
                 }
             }
         }
-        let (mut dropped, mut hits, mut runs, mut homing) = (0, 0, 0, 0);
+        println!("  {label}: {racks} torpedo links are gun mounts, {stores} bomb-type stores");
+        assert!(racks > 0 && stores > 0, "{label}: both kinds");
+        let (mut attacks, mut released, mut struck, mut fired, mut runs) = (0, 0, 0, 0, 0);
         for (name, p) in &bombers {
             // The mission's loadout: the class's torpedo loadout.
             let torpedo_loadout = p
@@ -576,16 +584,12 @@ fn real_combat_aircraft_torpedoes() {
                     },
                 );
                 state.units[plane.index()].loadout = torpedo_loadout.clone();
+                guns::equip(&vfs, &mut state, 19430601);
                 air::equip(&vfs, &mut state, 19430601);
-                let fitted: Vec<_> = state
-                    .air
-                    .stores(plane)
-                    .iter()
-                    .filter_map(|s| s.torpedo)
-                    .collect();
-                assert!(!fitted.is_empty(), "{label} {name}: no torpedo fitted");
-                // A homing torpedo is kept for boats: none falls on the merchant.
-                let straight = fitted.iter().any(|t| !t.homing);
+                assert!(
+                    state.air.stores(plane).iter().all(|s| s.torpedo.is_none()),
+                    "{label} {name}: no running torpedo fitted"
+                );
                 let mut s = Scenario {
                     state,
                     boat: ship,
@@ -593,36 +597,33 @@ fn real_combat_aircraft_torpedoes() {
                     events: Vec::new(),
                 };
                 s.run_until(600.0, |_| false);
-                if !straight {
-                    homing += 1;
-                    assert_eq!(
-                        s.count(|k| matches!(
-                            k,
-                            SimEventKind::AirTorpedoDropped { .. }
-                                | SimEventKind::HomingTorpedoDropped { .. }
-                        )),
-                        0,
-                        "{label} {name}: a homing torpedo dropped on a ship"
-                    );
-                    continue;
-                }
-                runs += 1;
-                dropped += usize::from(
-                    s.count(|k| matches!(k, SimEventKind::AirTorpedoDropped { .. })) > 0,
+                attacks += 1;
+                released +=
+                    usize::from(s.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0);
+                struck += usize::from(
+                    s.count(
+                        |k| matches!(k, SimEventKind::StoreHit { target, .. } if *target == ship),
+                    ) > 0,
                 );
-                hits += usize::from(
-                    s.count(|k| matches!(k, SimEventKind::AirTorpedoHit { target, .. } if *target == ship))
+                fired += usize::from(
+                    s.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == plane))
                         > 0,
                 );
+                runs += s.count(|k| {
+                    matches!(
+                        k,
+                        SimEventKind::AirTorpedoDropped { .. }
+                            | SimEventKind::HomingTorpedoDropped { .. }
+                    )
+                });
             }
         }
         println!(
-            "  {label}: {runs} attacks on a stopped merchant: {dropped} drops, {hits} hits; \
-             {homing} homing fits kept aboard"
+            "  {label}: {attacks} attacks on a stopped merchant: {released} let stores go, \
+             {struck} struck her with one, {fired} fired a gun mount; {runs} torpedo runs"
         );
-        assert!(runs > 0, "{label}: a straight-running torpedo fit");
-        assert_eq!(dropped, runs, "{label}: every torpedo bomber drops");
-        assert!(hits * 2 > runs, "{label}: most runs strike ({hits}/{runs})");
+        assert_eq!(runs, 0, "{label}: no aircraft torpedo runs");
+        assert!(released > 0, "{label}: the bomb-type torpedoes are let go");
     }
 }
 

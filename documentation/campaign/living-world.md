@@ -12,7 +12,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Switches | `world::WorldRules`: the profile's per-set switches (below). |
 | Texts | `world::WorldTexts::load(vfs, lang)`: the menu string table's lines for reports, orders, packs and docking (`world::text_ids`; a line missing in a set falls back to ours). `fill(text, args)` fills its `%s`/`%d`/`%1.0f`. |
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
-| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &friends, &texts)`, `on_player_report(..)`, `report_lost(t)`, `update(t, boat, group_at, AtBoat { fog_level, wind }, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
+| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `report_lost(t)`, `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
@@ -95,72 +95,64 @@ convoy or task force report within 500 km (`INTERCEPT_RANGE_M`, *guess*) when no
 open gives an order "Intercept the convoy reported in grid ...". It stands as long as the
 reported contact: `Decay Time For Important Radio Contacts` (*data*), counted again from
 each new report of the group (our reading). It is done within the long contact range of the
-group (*data*) and failed when it lapses or the group is gone. The pack: friendly
-boats within 400 km (`JOIN_RANGE_M`, *guess*) of the convoy join, each set straight to its
-place 25 km from the player's boat when the pack forms, with no travel and no later arrival
-(`PackBoat::arrives` is the report's time; twoteam/behaviour_spec_two_team.md 4.14 (A); only
-the position changes, afterwards the boat follows its own unit entry's orders, A?); before 1940 there are none (`FIRST_PACK_YEAR`, documents: "no wolfpack boats in
-1939"); no pack gives the data's "attack alone" line (strings 4863–4889 in the packs: first
-report, homing signals, pack assembled, pack failed; picked by the seed). When the last
-boat is there, headquarters waits for the dark at the convoy (sun 6° under the horizon) and
-no fog at the boat (`ATTACK_FOG_LEVEL`; documents: "dark and no fog"), then says "Pack has
-assembled" and the boats attack ("Other boats attacking").
+group (*data*) and failed when it lapses or the group is gone. The order comes with any
+report of the group; the **pack** is the player's own shadowing episode
+(`world::pack_episode`, `world::pack_gate`; twoteam/behaviour_spec_two_team.md 4.14 (A); the
+numbers are the specification's, never observed, `open-values/audio-ui-campaign.md`; the packs'
+documents and the data carry none). It forms whole or fails whole: there is no roll per boat
+and no boat lost on the way.
+- *Never* (the report starts nothing, no answer of the packs, no wait): the convoy speed the
+  player's report carries (the estimate sent, whole knots) above 13 kt; wind of
+  `PackRules::storm_wind` at the boat; less than three days since an episode ended, a failed
+  opening roll included (`WorldOrders::episode_end`). `pack_gate::refused`.
+- *Opening roll* (a report with no episode running, or more than a day after the previous
+  report): 80 % in 42 to 67° N and 40 % in 27 to 42° N, both 12 to 50° W, none elsewhere
+  (`zone_chance`, the player boat's position, A?), times the window's: none before 20 August
+  1940 or from 30 September 1943, half from 20 August 1940 to 14 July 1942 and from 30 April
+  1943, full between (steps, not a fade); the open-sea rule (no land within 150 km of the
+  contact, `OpenSea`, *guess*) stays. A failed roll is answered with the data's "attack
+  alone" line (4863–4866) and starts the three-day wait.
+- *The episode*: a success draws the number of reports it takes (2 to 24, the first
+  included; the packs' fewer-reports option, 2 to 12, not built, A?) and whether the pack will
+  fail at the end (5 % before 15 January 1943, 40 % to 15 June 1943, 80 % after;
+  `Episode`, saved with the orders). The opening answer is a "keep shadowing" line
+  (4867–4870), each later report one of 4871–4878. At each later report the pack may be
+  called off: 2 % plus 1 point for each wind value above 9, 12 and 14 m/s plus 20 for each
+  gap since the previous report longer than 3, 5, 8 and 12 h (`call_off_chance`): the answer
+  is one of 4885–4888 ("low on fuel", "local fog", ...) and the episode ends.
+- *The end*: at the last report a pack marked to fail ends with one of 4889–4892 ("enemy
+  reinforcements will join convoy tomorrow", "pack has disbanded", "strong enemy activity",
+  "contact to pack lost") and places nothing. Otherwise, below a storm, the waiting boats
+  (*ours*: the friendly boats within 400 km, `JOIN_RANGE_M`, nearest first, at most 4) are
+  set straight to their places 25 km from the player's boat on the course the player
+  entered (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`,
+  `PackBoat::place`; A?) with no travel and no later arrival (`PackBoat::arrives` is the
+  report's time; only the position changes, afterwards the boat follows its own unit
+  entry's orders, A?), headquarters says "Pack has assembled" (4881–4884) and the boats
+  attack ("Other boats attacking"). In a storm the episode goes on, report by report, with
+  the call-off roll each time. With no waiting boat the answer is a call-off line. Every end
+  starts the three-day wait. The pack is attached to the open order of the reported group.
+  The wind and the boat's place are set by the game each update (`WorldOrders::conditions`,
+  not saved). The `Wolfpacks` switch is off in stock.
 
 **The packs' other wolfpack rules** (`world::PackRules`; the documents give the rules, the
-numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackLoss` /
-`PackRadio`, and saved with the orders):
-- *Open sea*: a pack gathers only on a contact with no land within 150 km
-  (`open_sea_m`), read from the set's `Map1` relief (`world::OpenSea`, loaded only where the
-  profile switches packs on); else headquarters' attack-alone line.
-- *The contact holder*: the first answer goes to the reporter: to the player "Maintain
-  contact. Homing signals every hour" and the like (4867–4870), to a contact another reported
-  "Pack is on the way" (4879–4880). The player's later reports of the group while the pack
-  gathers get "Continue hourly transmission" lines (4871–4878; `on_player_report`) instead
-  of the plain acknowledgement. Any report of the group (the player's, a shadowing boat's,
-  headquarters' own) keeps the pack on it; none for 3 h (`contact_lost_min`) and it loses
-  the convoy: "Contact to pack lost. Attack alone!" (4892).
-- *Losses*: each pack boat is lost with 5 % before 1943, 25 % in 1943, 40 % from 1944
-  (`loss_share`; documents: "from 1943 more lost"; with no travel there is no "way", the
-  roll stays as the packs' documented rule); a lost boat does not appear; when every boat
-  is lost: "Pack unable to reach operation area. Attack alone!" (4888).
-- *Weather*: in wind of 13.9 m/s or more at the boat (`storm_wind`) no pack forms, and a pack not
-  assembled 48 h after the order (`wait_max_min`) gives up: in fog "Pack reports local fog"
-  (4886), in a storm "Weather expected to deteriorate" (4887), else "Pack is low on fuel"
-  (4885). The contact lapsing or gone while the pack gathers: "Pack has disbanded" (4890).
-  A pack that gave up does not attack; the order stands for the boat alone.
+numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackEpisode` /
+`PackCallOff` / `PackRadio`, and saved with the orders):
+- *Open sea*: see above (`open_sea_m`, read from the set's `Map1` relief,
+  `world::OpenSea`, loaded only where the profile switches packs on).
 - *Late and lost messages*: each headquarters pack line comes 0–30 min late
   (`late_max_min`) and is lost with 5 % (`lost_share`); queued in `WorldOrders::pending`
   (saved). A player's contact report is lost with the same share
   (`WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
   message!" (4836) after the usual reply delay, nothing follows, and it does not count
   against the least interval between reports.
-- *Losses and reinforcements* (packs only; their authors file 4889–4892 under "Wolfpack
-  cannot reach operation area due to massive enemy activity"): a pack that has lost half its
-  boats or more (`enemy_activity_share`, *guess*) once the first loss is due gives up with
-  "Strong enemy activity" (4891); a pack whose last boat is due more than a day away
-  (`reinforce_after_min`, *guess*: "tomorrow") on a night at the contact gives up with
-  "Enemy reinforcements will join convoy tomorrow. Don't wait for others, attack tonight."
-  (4889), and the boats there attack alone. The order of
-  the checks: no boat left (4888), contact lost (4892), losses (4891), reinforcements (4889),
-  the 48 h wait (4885–4887). The triggers are ours (the data gives only the lines).
-- The data's lines speak of no meeting grid, so the pack gathers at the contact, not at a
+- Dropped by twoteam/answers_round4_misc.md (B 4.14): the per-boat loss roll
+  (5 / 25 / 40 %), the pack losing the convoy after 3 h, the 48 h wait, the half-lost
+  "strong enemy activity" and the "tomorrow" reinforcements triggers, the wait for the dark
+  and for no fog, and no pack boats in 1939 (the window starts on 20 August 1940). The
+  contact lapsing while a pack is placed does not disband it.
+- The data's lines speak of no meeting grid, so the pack stands at its places, not at a
   grid.
-- *When a pack forms* (`world::pack_gate`; numbers from the two-team specification
-  4.14 (A), not observed, `open-values/audio-ui-campaign.md`; the packs' documents and the
-  data carry none): none before 20 August 1940 or from 30 September 1943; in steps, not a
-  fade: half the chance from 20 August 1940 to 14 July 1942 and from 30 April 1943, full in
-  between; none while the convoy speed the player's report carries (the estimate sent,
-  whole knots) is above 13 kt (the boat's own speed does not count; such a report starts
-  nothing and does not restart the wait), within 3 days of the last pack that formed, or in
-  wind of `PackRules::storm_wind`; at most 4 boats (the nearest by arrival), which come into
-  the bubble at their places: 25 km from the player's boat (A?) on the course the player entered
-  in the targeting data (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`, `PackBoat::place`;
-  the merchant report's course and speed are those entries when the profile has wolfpacks). The chance
-  is also by sea area, in steps: 80 % in 42 to 67° N and 40 % in 27 to 42° N, both 12 to 50° W, none
-  elsewhere (`zone_chance`, the player boat's position, A?), multiplied with the window's; the open-sea
-  rule stays. A refused pack is
-  the "attack alone" case. The wind and the boat's place are set by the game each update
-  (`WorldOrders::conditions`, not saved).
 
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
@@ -175,7 +167,7 @@ after the last (stock 12 h, twoteam/crew_reports_spec_two_team.md 9.2 (A); docum
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
-(`wolfpack-oae.jpg`; before the dark rule).
+(`wolfpack-oae.jpg`; observed before the episode rule: a pack assembled 4 min after the second message, which the episode's two to 24 reports and the call-off do not reproduce for every run).
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio

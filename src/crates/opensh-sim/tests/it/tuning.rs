@@ -207,8 +207,13 @@ fn silent_running_deep_seeps_water_with_the_tuning() {
     );
     assert_eq!(dry, 0.0);
     assert!(wet > 0.0);
-    // She sinks until the crew pumps anyway (20 m past the ordered depth, `physics`).
-    assert!(tuned_depth > stock_depth + 10.0);
+    // She sinks until the crew pumps anyway (20 m past the ordered depth, `physics`); her
+    // planes hold her against part of the water (twoteam/diving_spec_two_team.md 3.1 (A),
+    // round 4: about 9 m deeper after 30 min).
+    assert!(
+        tuned_depth > stock_depth + 5.0,
+        "{tuned_depth} {stock_depth}"
+    );
 }
 
 /// A boat at 120 m keel rigged for silent running, under OAE's depth creep (`Some`) or

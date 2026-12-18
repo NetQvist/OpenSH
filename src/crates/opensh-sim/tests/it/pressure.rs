@@ -125,22 +125,30 @@ fn a_damaged_hull_is_hurt_shallower() {
 }
 
 /// OAE spreads the player boat's own crush depth once per mission by up to
-/// `Tuning::crush_depth_spread` either way (twoteam/diving_spec_two_team.md 8.5 (A)): the
-/// spread is fixed for the scenario's seed and stays within the share.
+/// `Tuning::crush_depth_spread` either way (twoteam/diving_spec_two_team.md 8.5 (A), round
+/// 4): drawn once from the clock's hour and minute when the boat is set up, so it stays the
+/// same all mission, depends on nothing else (not the seed) and stays within the share.
 #[test]
 fn crush_depth_spread_is_fixed_per_mission_and_within_its_share() {
-    let mut seen = Vec::new();
-    for seed in 0..8 {
+    let spread = |minute: u64, seed: u64| {
         let (mut s, id) = boat();
         s.seed = seed;
+        s.tick = opensh_sim::Tick(minute * 60 * opensh_sim::TICKS_PER_SECOND as u64);
         s.tuning.crush_depth_spread = Some(0.05);
         let mut events = Vec::new();
         step(&mut s, &[], &mut events);
         let first = s.damage.crush_depth(id).unwrap();
-        for _ in 0..10 {
+        // A minute on, the clock reads differently: the draw stays.
+        for _ in 0..(61 * opensh_sim::TICKS_PER_SECOND as usize) {
             step(&mut s, &[], &mut events);
         }
         assert_eq!(s.damage.crush_depth(id).unwrap(), first);
+        first
+    };
+    let mut seen = Vec::new();
+    for minute in 0..8 {
+        let first = spread(minute, 3);
+        assert_eq!(spread(minute, 11), first, "the seed plays no part");
         let own = CRUSH_FLOOR_DEPTH + (300.0 - CRUSH_FLOOR_DEPTH);
         assert!((first - own).abs() <= 0.05 * 300.0 + 1e-9, "{first}");
         seen.push(first);

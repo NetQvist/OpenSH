@@ -229,6 +229,10 @@ pub struct CrewMember {
     /// Grade: index of the `[CREW_n]` rank row.
     pub grade: u8,
     qualifications: u16,
+    /// The order the qualifications were stored in (roster `Qualification0..`, then those
+    /// gained, added at the end; twoteam/crew_spec_two_team.md 3.2 (A)): ids as numbers. A
+    /// save without it lists them in id order.
+    qualification_order: Vec<u8>,
     /// Experience points.
     pub experience: f64,
     /// Renown (career).
@@ -253,9 +257,13 @@ pub struct CrewMember {
     /// His voice: the roster's `VoiceIdx`, the numbered speech folder his reports are said
     /// in (0: none given).
     pub voice: u8,
-    /// His fatigue ceiling lies this far below the rank's `FatigueMax` (decorations:
-    /// `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax` per medal, *data*).
+    /// His fatigue ceiling is the rank's `FatigueMax` × (1 − this): a share (the Wound
+    /// Badge's `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax`, *data*; twoteam/
+    /// crew_spec_two_team.md 5.3 (A)).
     pub fatigue_ceiling_cut: f64,
+    /// His morale floor is the rank's `MoraleMin` × (1 + this): a share (the U-Boat War
+    /// Badge's `IncreaseMoraleMin`, *data*; 5.3 (A)); morale found below it is raised to it.
+    pub morale_floor_raise: f64,
     /// He holds the German Cross or the Knight's Cross: fatigue 0 and morale 1.0 whatever
     /// his rank (twoteam/crew_spec_two_team.md 5.3 (A)).
     pub fatigue_immune: bool,
@@ -269,6 +277,7 @@ impl CrewMember {
             crew_type,
             grade,
             qualifications: 0,
+            qualification_order: Vec::new(),
             experience: rank.experience,
             renown: 0.0,
             patrols: 0,
@@ -281,12 +290,16 @@ impl CrewMember {
             roster_slot: 0,
             voice: 0,
             fatigue_ceiling_cut: 0.0,
+            morale_floor_raise: 0.0,
             fatigue_immune: false,
         }
     }
 
     /// Adds a qualification.
     pub fn add_qualification(&mut self, q: Qualification) {
+        if !self.has(q) {
+            self.qualification_order.push(q as u8);
+        }
         self.qualifications |= q.bit();
     }
 
@@ -295,12 +308,21 @@ impl CrewMember {
         self.qualifications & q.bit() != 0
     }
 
-    /// His qualifications in id order.
+    /// His qualifications as his own list stores them, the first entry first (a save that
+    /// lacks the order gives them in id order).
     pub fn qualifications(&self) -> Vec<Qualification> {
-        Qualification::ALL
-            .into_iter()
+        let mut out: Vec<Qualification> = self
+            .qualification_order
+            .iter()
+            .filter_map(|&i| Qualification::from_id(i64::from(i)))
             .filter(|q| self.has(*q))
-            .collect()
+            .collect();
+        for q in Qualification::ALL {
+            if self.has(q) && !out.contains(&q) {
+                out.push(q);
+            }
+        }
+        out
     }
 
     /// Alive (wounded or healthy).

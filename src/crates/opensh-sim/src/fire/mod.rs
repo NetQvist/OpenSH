@@ -10,10 +10,11 @@
 //! line; the fire's size follows how far the damage is past the line it has reached (the
 //! highest line reached takes over); there is no dice roll, no growth on a clock, no
 //! spread to neighbours and no burn-out (twoteam/behaviour_spec_two_team.md 6.6, 6.7
-//! (A)). An ammunition or fuel zone a hit takes past its hit points explodes
-//! (`AmmoForceMultiplyer`, `FuelForceMultiplyer` × hit points; reach
-//! `CargoExplosionRange` × the force factor; the cargo's own explosion effect is raised
-//! as an event, 6.8 (A)). A boat never burns (twoteam/damage_control_spec_two_team.md 2.1
+//! (A)). A box that carries cargo explodes once, when its own damage reaches whole: `Ammo`
+//! and `Fuel` boxes always, `Custom` ones only with the unit's mission cargo (`CargoInt`
+//! 1–3); strength half its own volume × the cargo factor, reach `CargoExplosionRange` × the
+//! factor; the blast strikes its own ship and her other boxes too, so blasts chain; the
+//! cargo's own explosion effect is raised as an event (6.8 (A)). A boat never burns (twoteam/damage_control_spec_two_team.md 2.1
 //! (A)): her compartments only play their data effects (bubbles, an oil trace) by the
 //! room's damage. Fires damage the hull girder. Burning oil zones hit below the waterline,
 //! or going under, spill burning oil on the sea; it is a sight only, harming no boat and no
@@ -537,15 +538,22 @@ pub fn model_position(body: &Body, world: DVec3) -> DVec3 {
     model_rotation(body).inverse() * (world - body.position)
 }
 
-/// What a zone holds on this unit: `Custom` from the mission's `CargoInt` (0 freight, 1
-/// ammunition, 2 oil), without one oil on tankers and freight on other merchants.
+/// What a zone holds on this unit: `Custom` from the mission's `CargoInt` (1 ammunition, 2
+/// fuel, 3 custom cargo; twoteam/behaviour_spec_two_team.md 6.8 (A)); a unit with
+/// `CargoInt` 0, −1 or none carries no cargo: its `Custom` zones burn (oil on tankers,
+/// freight on other merchants: *ours*) but never explode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
     Nothing,
+    /// No mission cargo: burns as freight, never explodes.
     Freight,
     Ammo,
     Oil,
     Bunker,
+    /// Mission cargo 3 (custom): explodes at the custom factor, burns as freight.
+    Cargo,
+    /// A tanker's tank without mission cargo: burns as oil, never explodes.
+    Tank,
 }
 
 /// What one zone's ignition check works from: the zone, what it holds, how damaged it is,

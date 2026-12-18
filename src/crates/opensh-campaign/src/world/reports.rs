@@ -379,28 +379,19 @@ impl ContactReport {
     }
 }
 
-/// The nearest radio contact still standing at `t` among the reports `heard` (stock's
-/// "Report contacts", menu string 2905): a report stands for the data's decay time of its
-/// kind (headquarters' the important contacts', a boat's the opportunity contacts';
-/// [`RadioContacts`]). Returns the true bearing from `boat` (degrees, 0 north, clockwise)
-/// and the range (km) to the reported position (*ours*: the position as reported, not
-/// moved on by its course and speed).
+/// The nearest radio contact still standing at `t` among the reports `heard`: stock's
+/// "Report contacts" (menu string 2905) reads the same plot entries with the same decay as
+/// the map ([`radio_plot`]; twoteam/crew_reports_spec_two_team.md 2.2 (A)). Returns the true
+/// bearing from `boat` (degrees, 0 north, clockwise) and the range (km) to the reported
+/// position (*ours*: the position as reported, not moved on by its course and speed).
 pub fn nearest_radio_contact(
     heard: &[ContactReport],
     t: CampaignTime,
     boat: WorldPos,
     contacts: &RadioContacts,
 ) -> Option<(f64, f64)> {
-    heard
-        .iter()
-        .filter(|r| {
-            let decay = match r.reporter {
-                Reporter::Headquarters => contacts.important_decay_min,
-                Reporter::Boat(_) => contacts.opportunity_decay_min,
-            };
-            let age = (t.0 - r.at.0) as f64;
-            (0.0..=decay).contains(&age)
-        })
+    radio_plot(heard, t, contacts)
+        .into_iter()
         .map(|r| {
             let d = r.position.0 - boat.0;
             (d.x, d.z, d.x.hypot(d.z))
@@ -411,9 +402,8 @@ pub fn nearest_radio_contact(
 }
 
 /// Whether the radio contact plot holds an entry of `group` at `t` among the reports
-/// `heard`: one whose decay time ([`RadioContacts`]: important for warships, opportunity for
-/// the rest) has not run out. A report of such a group only refreshes its entry; a report of
-/// a group the plot does not hold creates one (twoteam/crew_reports_spec_two_team.md 2.6
+/// `heard` ([`radio_plot`]). A report of such a group only renews its entry; a report of a
+/// group the plot does not hold creates one (twoteam/crew_reports_spec_two_team.md 2.2, 2.6
 /// (A)).
 pub fn plot_holds(
     heard: &[ContactReport],
@@ -421,22 +411,31 @@ pub fn plot_holds(
     t: CampaignTime,
     contacts: &RadioContacts,
 ) -> bool {
-    heard.iter().any(|r| {
-        let decay = if r.warship {
-            contacts.important_decay_min
-        } else {
-            contacts.opportunity_decay_min
-        };
-        r.group == group && (0.0..=decay).contains(&((t.0 - r.at.0) as f64))
-    })
+    radio_plot(heard, t, contacts)
+        .iter()
+        .any(|r| r.group == group)
 }
 
-/// The radio contact plot at `t` from the reports `heard` (oldest first): one entry per
-/// group, the latest report of it whose decay time ([`RadioContacts`]: important for
-/// warships, opportunity for the rest) has not run out. A later report of a group refreshes
-/// its entry: the reported position and the time it was heard
-/// (twoteam/crew_reports_spec_two_team.md 2.2, 2.6 (A)). In the order the entries were
-/// first heard. What the navigation map shows (`documentation/game/maps.md`).
+/// How long a radio entry stands after its latest update (minutes): by the contact's kind,
+/// chosen anew at each update and never by the sender: the important contacts' decay for a
+/// warship or warship group, the opportunity contacts' for every other kind (twoteam/
+/// crew_reports_spec_two_team.md 2.2 (A)).
+pub fn radio_decay_min(warship: bool, contacts: &RadioContacts) -> f64 {
+    if warship {
+        contacts.important_decay_min
+    } else {
+        contacts.opportunity_decay_min
+    }
+}
+
+/// The radio contact plot at `t` from the reports `heard` (oldest first): one entry per ship
+/// or group, renewed in place: a later report moves the one entry to the newly reported
+/// position and restarts its full decay ([`radio_decay_min`] of that report's kind); the
+/// entry is gone once that decay has run out (twoteam/crew_reports_spec_two_team.md 2.2,
+/// 2.6 (A)). Everything that reads the plot (the map, the smoke report, the contact report,
+/// the radioman's nearest contact) sees these entries. A report from beyond the display range
+/// of its kind was never entered ([`ContactReports::scan`]), and an entry once made stays
+/// without a range test. In the order the entries were first heard.
 pub fn radio_plot<'a>(
     heard: &'a [ContactReport],
     t: CampaignTime,
@@ -444,20 +443,13 @@ pub fn radio_plot<'a>(
 ) -> Vec<&'a ContactReport> {
     let mut out: Vec<&ContactReport> = Vec::new();
     for r in heard {
-        let decay = if r.warship {
-            contacts.important_decay_min
-        } else {
-            contacts.opportunity_decay_min
-        };
-        if !(0.0..=decay).contains(&((t.0 - r.at.0) as f64)) {
-            continue;
-        }
         match out.iter_mut().find(|e| e.group == r.group) {
             Some(e) if r.at >= e.at => *e = r,
             Some(_) => {}
             None => out.push(r),
         }
     }
+    out.retain(|r| (0.0..=radio_decay_min(r.warship, contacts)).contains(&((t.0 - r.at.0) as f64)));
     out
 }
 

@@ -19,9 +19,9 @@
 //! ([`eye`]): in a seaway a wave over the head, or one coming within [`WASH_RUN_UP`] × `H_s`
 //! of it (run-up on the tube and spray), washes the optic, which then streams for
 //! [`WASH_CLEAR_TIME`] after the water falls away. The enemy
-//! sees the raised heads and, while the boat moves, their feather of spray and wake
-//! ([`exposure`]); the visual sensor accumulates detection over the exposure time
-//! (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
+//! sees only the raised masts above the water, by their model box's width ([`exposure`];
+//! twoteam/ai_escorts_spec_two_team.md 2.14 (A)); the visual sensor accumulates detection
+//! over the exposure time (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
 //! [`AUTO_LOWER_SUBMERGENCE`] under and she is still going down ([`AUTO_LOWER_SINK_RATE`]);
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
 //! water); a damaged periscope cannot be raised.
@@ -64,6 +64,9 @@ pub struct MastSpec {
     /// model's tube at rest. `None`: unknown (no model), the head then stands
     /// [`PERISCOPE_EYE_HEIGHT`] above the water fully raised at periscope depth.
     pub housed_head: Option<f64>,
+    /// The mast's box across and along the boat (m: its breadth and length, the model's
+    /// tube and head); `None` without a model ([`HEAD_WIDTH`]).
+    pub section: Option<(f64, f64)>,
 }
 
 impl MastSpec {
@@ -72,6 +75,7 @@ impl MastSpec {
         travel: FALLBACK_TRAVEL,
         ext_time: FALLBACK_EXT_TIME,
         housed_head: None,
+        section: None,
     };
 
     /// Height of the head above the reference point (m) raised `extension`, at a
@@ -109,6 +113,10 @@ pub fn masts_of(m: &opensh_assets::Model) -> [Option<MastSpec>; 2] {
                 travel: f64::from(g.travel),
                 ext_time: f64::from(g.ext_time),
                 housed_head: Some(f64::from(g.head.y)),
+                section: m.subtree_bounds(g.node).map(|b| {
+                    let size = b.max - b.min;
+                    (f64::from(size.x.abs()), f64::from(size.z.abs()))
+                }),
             });
         }
     }
@@ -130,21 +138,10 @@ pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
 /// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.*
 pub const RAISE_SPEED_FACTOR: f64 = 1.3;
 
-/// Seen area of the attack periscope per metre of head out of the water (m²/m): the visual
-/// model's equivalent silhouette of the head, its standard and the swirl round it, not its
-/// geometric size. *Guess*, set by the observer's rule of thumb (2026-12-12, from play; not
-/// data): by day in a calm sea an alert escort spots a scope left up longer than a quick
-/// look inside about 1000–1500 m; the manual: the attack head is small, hard to see
-/// (`notes/manual/attack-stations.md`).
-pub const ATTACK_HEAD_AREA: f64 = 6.0;
-/// The same for the observation periscope (m²/m). *Guess*; the manual: a large head.
-pub const OBSERVATION_HEAD_AREA: f64 = 12.0;
-/// Seen area of a raised periscope's feather (spray and wake) per (m/s)² of boat speed
-/// (m²). *Guess*, same rule of thumb: above 3–4 kn the feather gets the scope seen sooner.
-pub const FEATHER_AREA: f64 = 2.5;
-/// Sea state at which the feather is lost among the white caps (none from here up; linear
-/// below). *Guess.*
-pub const FEATHER_SEA_LIMIT: f64 = 6.0;
+/// Width (m) of a periscope's head seen from any side where the model gives no mast box.
+/// *Guess* (a tube of about this breadth; the answers' "half a square metre" of a short
+/// look).
+pub const HEAD_WIDTH: f64 = 0.3;
 /// A raised periscope whose head is this far under the water (m) is lowered: the boat is
 /// diving. *Guess.*
 pub const AUTO_LOWER_SUBMERGENCE: f64 = 2.0;
@@ -191,14 +188,6 @@ impl Scope {
         match self {
             Scope::Attack => 0,
             Scope::Observation => 1,
-        }
-    }
-
-    /// Seen area per metre of head out of the water (m²/m).
-    pub fn head_area(self) -> f64 {
-        match self {
-            Scope::Attack => ATTACK_HEAD_AREA,
-            Scope::Observation => OBSERVATION_HEAD_AREA,
         }
     }
 }
@@ -373,41 +362,38 @@ pub fn eye(state: &SimState, id: UnitId) -> Option<f64> {
         .reduce(f64::max)
 }
 
-/// What the enemy can see of a submerged boat's periscopes: (area m², head height m above
-/// the local water), or `None` with no head above the water. Area: each raised head's
-/// [`Scope::head_area`] × its height out of the water, plus the feather `FEATHER_AREA × speed²` (m/s),
-/// fading out towards [`FEATHER_SEA_LIMIT`].
-pub fn exposure(state: &SimState, id: UnitId, sea_state: f64) -> Option<(f64, f64)> {
+/// What the enemy can see of a submerged boat's periscopes: the area (m²) of the raised
+/// masts above the local water seen side on and end on, and the highest head's height (m),
+/// or `None` with no head above the water. Only the masts above the surface count, each its
+/// height out of the water × its model box's length (side on) or breadth (end on), at least
+/// [`HEAD_WIDTH`] where the model gives none (twoteam/ai_escorts_spec_two_team.md 2.14 (A for
+/// the rule; A? for the figures)): no wake or spray round the head adds to it.
+pub fn exposure(state: &SimState, id: UnitId) -> Option<(f64, f64, f64)> {
     let p = &state.sensors.periscopes;
     let body = &state.bodies[id.index()];
     let wave = state.physics.waves(id);
-    let mut area = 0.0;
+    let (mut side, mut end) = (0.0, 0.0);
     let mut top: Option<f64> = None;
     for s in Scope::ALL {
         let m = p.mast(id, s)?;
         if m.extension <= 0.0 {
             continue;
         }
-        let h = head_clearance(body, p.limit(id), &p.spec(id, s), m.extension, &wave);
+        let spec = p.spec(id, s);
+        let h = head_clearance(body, p.limit(id), &spec, m.extension, &wave);
         if h > 0.0 {
-            area += s.head_area() * h;
+            let (across, along) = spec.section.unwrap_or((HEAD_WIDTH, HEAD_WIDTH));
+            side += along.max(0.0) * h;
+            end += across.max(0.0) * h;
             top = Some(top.map_or(h, |t: f64| t.max(h)));
         }
     }
-    let top = top?;
-    let feather = FEATHER_AREA * body.speed * body.speed * feather_visibility(sea_state);
-    Some((area + feather, top))
-}
-
-/// Share of the feather that stands out against the sea: 1 in a calm sea, 0 from
-/// [`FEATHER_SEA_LIMIT`].
-pub fn feather_visibility(sea_state: f64) -> f64 {
-    (1.0 - sea_state / FEATHER_SEA_LIMIT).clamp(0.0, 1.0)
+    Some((side, end, top?))
 }
 
 /// Whether a submarine shows a periscope head above the water (radar echo).
 pub fn head_exposed(state: &SimState, id: UnitId) -> bool {
-    exposure(state, id, 0.0).is_some()
+    exposure(state, id).is_some()
 }
 
 /// Takes a periscope order: `Command::Periscope { scope, extension }`. The rules that

@@ -110,10 +110,11 @@ impl Spawner {
     }
 
     /// Minutes after the start at which `unit` leaves the mission by its `GameExitDate`
-    /// and `GameExitTime`, when that falls during play: the exit time on the exit date, or
-    /// the end of the exit date without a time (the load keeps a unit in service all of
-    /// its exit date then, [`Self::admit`]). `None` without an exit date or when it lies
-    /// at or before the start (such a unit is not loaded).
+    /// and `GameExitTime`, when that falls during play: at the first minute later than the
+    /// exit date and time; with no exit time (0) midnight is the time, so the unit is gone
+    /// from 00:01 of its exit date, at the start of it (twoteam/behaviour_spec_two_team.md
+    /// 9.4 (A)). `None` without an exit date or when it lies at or before the start (such
+    /// a unit is not loaded, [`Self::admit`]).
     pub(super) fn exit_wait(&self, unit: &MisUnit) -> Option<i64> {
         if unit.exit_date <= 0 {
             return None;
@@ -126,13 +127,8 @@ impl Spawner {
             )
         };
         let minutes = |hhmm: i64| (hhmm / 100) * 60 + hhmm % 100;
-        let exit = if unit.exit_time > 0 {
-            minutes(unit.exit_time)
-        } else {
-            24 * 60
-        };
-        let wait =
-            (day(unit.exit_date) - day(self.date)) * 24 * 60 + exit - minutes(self.start_hhmm);
+        let wait = (day(unit.exit_date) - day(self.date)) * 24 * 60 + minutes(unit.exit_time) + 1
+            - minutes(self.start_hhmm);
         (wait > 0).then_some(wait)
     }
 
@@ -168,9 +164,7 @@ impl Spawner {
         };
         if (unit.entry_date > 0 && unit.entry_date > self.date)
             || (unit.exit_date > 0 && unit.exit_date < self.date)
-            || (unit.exit_date == self.date
-                && unit.exit_time > 0
-                && unit.exit_time <= self.start_hhmm)
+            || (unit.exit_date == self.date && self.start_hhmm > unit.exit_time)
         {
             report.out_of_service += 1;
             return None;

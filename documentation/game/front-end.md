@@ -79,21 +79,20 @@ game, all on one renderer and one sound output.
   screen page (4:3, centred, sides extended). The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
-  the stock position as fallback) and fills its inside dark red from the left (the loading
-  screens observed in screenshots of the original,
-  `notes/observed/ui/loading-screens.md`). An active `[Loading] Path=x,y ...` line of the
-  museum's `Media.cfg` is a route instead (`loading::route_spec`, `curve_dots`; twoteam/
-  behaviour_spec_two_team.md 10.5 (A)): a smooth curve through the points (a Catmull-Rom
-  spline, the bends *ours*), x from the left and y upwards from the bottom edge in the
-  1024x768 frame (scaled with the page), filled with one `Point.tga` dot per screen unit that
-  is revealed from the first point with the progress, tinted by the section's `Color`
-  (`r,g,b,a`, white when missing), with `EndZone.tga` centred at `EndZone=x,y` (none when
-  empty). The one active line in the data, GWX's, has y 1001, above the screen, so GWX's
-  museum loading shows no progress line (the intent of that A?). Without a `Path` the
-  observed fill inside the picture's frame stays: the specification's default route
-  `59,690 250,690 550,690` read with y from the bottom would lie 690 units above the bottom
-  edge, where no loading picture has a frame (the stock frame is at 690 from the top, the
-  OAE frame at 378), a question for the analysis team. Their one-bit alpha is clear everywhere,
+  the stock position as fallback) for the caption under the bar only. The progress is a
+  route (`loading::route_spec`, `curve_dots`; twoteam/behaviour_spec_two_team.md 10.5 (A)):
+  a smooth curve through the points (a Catmull-Rom spline, the bends *ours*), x from the
+  left and y **downwards from the top** of the 1024x768 frame (scaled with the page), filled
+  with one `Point.tga` dot per screen unit that is revealed from the first point with the
+  progress, each dot at its picture's size hanging down from the curve (its top-left corner
+  on the curve, A?), tinted by the section's `Color` (`r,g,b,a`, white when missing), with
+  `EndZone.tga` at `EndZone=x,y` (none when empty). The route is the museum `Media.cfg`'s
+  active `Path` (GWX's, y 1001) or, with none, the original's built-in default
+  (`loading::default_path`): stock and OAE `59,690 250,690 550,690`, which lies 690 down from
+  the top, on stock's painted frame, and is not tied to the picture (OAE's frame lies at 378,
+  the line still at 690); GWX's default is `59,999 250,999 550,999`, below the frame, so GWX
+  shows no line on any loading screen, as its museum `Path` does not either. Scaling at
+  other screen sizes: the page's scale (A?). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg` (see `notes/formats/cfg.md`): 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
@@ -128,10 +127,12 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; training and exam
   alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
   minute (`opensh_sim::mission::set_start_clock`; A?
-  which the course page's check box chooses); the crew is one fixed set-up for every course,
-  the boat type's roster of the course date's year (`menu::ACADEMY_DATE`, 1939: roster tier 1,
-  `crew::load_player_crew_for_date`), not of the course mission's own year (OAE dates two
-  courses 1942 and one 1941; 10.3 (A?), the fixed set-up's content not pinned down)), as
+  which the course page's check box chooses); the crew is one fixed set-up for every course: every course sets the boat family to the
+  Type VII and loads `data/Cfg/crew_config_VII_1.cfg` directly (`menu::ACADEMY_CREW_FAMILY`,
+  `ACADEMY_CREW_TIER`, `crew::load_player_crew_roster`), exactly that file's entries (ranks,
+  qualifications, experience, morale, fatigue, hit points), not the roster of the course
+  date's or the mission's year (OAE dates two courses 1942 and one 1941) nor the mission's boat; the dated fit is the Type VII
+  family's 1939 fit (which variant of the family A?; 10.3 (A))), as
   Training or Exam
   (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
   debriefing, after the boat's loss too) `modes::record_exam` scores it from the

@@ -10,19 +10,9 @@ impl WorldRun {
         group_at: impl Fn(u64) -> Option<WorldPos>,
     ) {
         let boat = WorldPos::from_geo(centre);
-        let events = self
-            .orders
-            .update(t, boat, &group_at, self.weather(), &self.texts);
+        let events = self.orders.update(t, boat, &group_at, &self.texts);
         for e in events {
             self.order_event(t, e);
-        }
-    }
-
-    /// The weather at the boat as the pack's rules read it.
-    pub(super) fn weather(&self) -> world::AtBoat {
-        world::AtBoat {
-            fog_level: self.fog,
-            wind: self.wind,
         }
     }
 

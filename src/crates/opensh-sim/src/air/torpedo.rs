@@ -1,12 +1,13 @@
-//! Aircraft torpedoes that run straight (the data's `T` pylons, [`super::data::AirTorpedo`]).
-//! No aircraft is a torpedo bomber (twoteam/behaviour_spec_two_team.md 11.5 (A)): an
-//! aerial torpedo is flown in and released exactly as a bomb (`attack::release`), under the
-//! same height floor, and falls with the aircraft's velocity. In the water it runs at
-//! [`AIR_TORPEDO_DEPTH`] and [`AIR_TORPEDO_SPEED`] on the aircraft's heading at the release
-//! for the torpedo's range; the first ship or surfaced boat whose hull it meets takes a
-//! contact explosion of its damage record's effect (rolled between `MinEF` and `MaxEF`, on
-//! the damage model's scale, `damage::EffectScale`). A homing torpedo enters the water as
-//! the homing runs of [`super::homing`]. Model: `documentation/simulation/aircraft.md`.
+//! Aircraft torpedoes that run in the water, kept for saved games only. No new run starts:
+//! the release lets go only stores that behave as bombs and a dropped torpedo has no rule
+//! that makes it run (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read), round 4):
+//! GWX's `AirTorpedo` is a bomb-type store ([`super::AirLibrary::torpedo_store`]) and its
+//! racks are gun mounts (`guns::data::GunLibrary::mounts`); stock and OAE aircraft carry no
+//! aerial torpedoes. A run loaded from a save goes on as before: at [`AIR_TORPEDO_DEPTH`]
+//! and [`AIR_TORPEDO_SPEED`] on its heading for its range; the first ship or surfaced boat
+//! whose hull it meets takes a contact explosion of its damage record's effect (rolled
+//! between `MinEF` and `MaxEF`, on the damage model's scale, `damage::EffectScale`). Model:
+//! `documentation/simulation/aircraft.md`.
 
 use glam::DVec3;
 use opensh_core::angle::heading_vector;

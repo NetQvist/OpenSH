@@ -551,7 +551,8 @@ impl DamageState {
         let row = self.rows.get(id.index())?;
         let (h, d) = (row.hull?, row.depths?);
         let left = (1.0 - row.damage / h.hit_points).clamp(0.0, 1.0);
-        let own = row.hull_crush.map_or(d.max, |c| c.depth) * (1.0 + row.crush_spread);
+        let own =
+            row.hull_crush.map_or(d.max, |c| c.depth) * (1.0 + row.crush_spread.0.unwrap_or(0.0));
         Some(CRUSH_FLOOR_DEPTH + (own - CRUSH_FLOOR_DEPTH).max(0.0) * left)
     }
 

@@ -754,7 +754,7 @@ impl Crew {
     /// - in every station but the quarters he tires by `SpecificFactor<c><k>`, whether the
     ///   station works or not; `RegularFactor` is not added; surfaced with the wind above
     ///   [`BAD_WEATHER_WIND`] `BadWeather<c>` on top; capped at his ceiling (the rank's
-    ///   `FatigueMax` less his decorations' cut) and floored at `FatigueMin`;
+    ///   `FatigueMax` × (1 − the Wound Badge's share)) and floored at `FatigueMin`;
     /// - only the quarters rest, in every data set (an idle engine room does not, 4.4 (A)):
     ///   there he recovers `FatigueStep`, and a healthy man regains `MoraleStep` of morale
     ///   up to `MoraleMax`;
@@ -810,6 +810,11 @@ impl Crew {
                 m.morale = 1.0;
                 continue;
             }
+            // The War Badge's floor: a share above the rank's, found below it, morale is
+            // raised to it (5.3 (A)).
+            if m.morale_floor_raise > 0.0 {
+                m.morale = m.morale.max(rank.morale_min * (1.0 + m.morale_floor_raise));
+            }
             if env.fatigue_held {
                 continue;
             }
@@ -826,7 +831,7 @@ impl Crew {
                 };
                 rates.specific(k) + weather
             };
-            let ceiling = (rank.fatigue_max - m.fatigue_ceiling_cut).max(rank.fatigue_min);
+            let ceiling = (rank.fatigue_max * (1.0 - m.fatigue_ceiling_cut)).max(rank.fatigue_min);
             m.fatigue = (m.fatigue + rate * units).clamp(rank.fatigue_min, ceiling);
         }
     }

@@ -5,11 +5,11 @@
 //! Forces are written as masses (kg-equivalent weight, + = up). The boat floats on its
 //! reserve buoyancy `R = m_sub − m_surf`: flooding the main ballast tanks removes `R·flood`
 //! and the boat settles until the reserve still above water matches what is left. Once
-//! under, a trimmed boat with flooded tanks is neutral: only the planes (which set the path
-//! angle γ, `w = u·sin γ`) or out-of-trim weight (damage flooding, the negative tank) move
-//! it. The hull's pitch is the stern planes' ordered angle, settled short of it
-//! ([`ordered_pitch`], [`hull_settle`]; twoteam/diving_spec_two_team.md 3.3 (A)): the
-//! observed depth rates (2026-12-12) need a path steeper than the hull.
+//! under, a trimmed boat with flooded tanks is neutral: the planes' forces
+//! ([`plane_force`]), out-of-trim weight (damage flooding, the dive tank) and the hull's
+//! own up-and-down resistance ([`section_resistance`]) move her, and the stern planes'
+//! moment meets the hull's righting ([`righting_moment`]); no limit on the path angle or
+//! the vertical speed (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A), round 4).
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -27,72 +27,34 @@ pub const AWASH_DEPTH: f64 = 1.3;
 /// Reserve buoyancy as a share of the surfaced mass when the class has no submerged mass.
 /// *Historical*: Type VIIC 104 t on 769 t.
 pub const RESERVE_SHARE: f64 = 0.135;
-/// Steepest path (glide) angle the depth helmsman orders, down and up, normal or crash dive
-/// (19.5°). Observed (2026-12-12): a stock Type VIIC at flank changes depth at about
-/// 1.2 m/s in a normal dive (7 kn shown, the planes' drag, [`super::dive::PLANE_DRAG`]), a
-/// crash dive and coming up, `u·sin γ` with γ about 19-20° (was 18° against the level
-/// 7.6 kn), while the hull in the external side view is pitched only 11-13°
-/// (`notes/observed/handling/diving.md`): the boat's path is steeper than her hull ([`ordered_pitch`]).
-pub const PATH_CAP: f64 = 19.5 * DEG;
-/// Steepest path coming up (rad). *Tuning* to the recorded rises at 7 kn shown (from 145 m
-/// and from 58 m, 6-7 m per 5.1 s, 1.22-1.25 m/s; `notes/observed/handling/diving.md`):
-/// the planes' drag leaves 6.8 kn, so 20.5° (the dive's [`PATH_CAP`] gives 1.17 m/s).
-pub const RISE_PATH_CAP: f64 = 20.5 * DEG;
-/// Fastest vertical speed the planes let her take (m/s), whatever the speed and the
-/// out-of-trim weight: a fast or heavy boat glides at a flatter path (the specification
-/// leaves the planes' power open; the recorded dives decide it). Observed (2026-12-12, `notes/observed/handling/diving.md`): 1.2-1.24 m/s
-/// in every dive, crash dive and rise of a stock Type VIIC; *tuning* above 7.6 kt, where
-/// nothing is observed, so that a dive from the surface still on the diesels (the observer,
-/// 2026-12-13, `notes/observed/handling/dive-sequence.md`) does not gather a faster rate than the
-/// observed curves allow (maintain depth pressed at 10 and 23 m in a dive from the surface
-/// at flank, `notes/observed/handling/handling-response.md`); 1.28 brings the agent's rise from 145 m within its
-/// observed series (`notes/observed/handling/diving.md`; 1.25 left it 3.3 m behind at 122 s, 2026-12-13).
-pub const MAX_DEPTH_RATE: f64 = 1.28;
-/// Fastest descent the planes let her take (m/s) with out-of-trim weight helping: the
-/// observed 1.1-1.2 m/s of the dives and crash dives of a stock VIIC
-/// (`notes/observed/handling/diving.md`; *tuning*: the crash dive from 10 kt and the dive
-/// from periscope depth; the dive tank's weight of
-/// twoteam/diving_spec_two_team.md 3.5 no longer adds to it: the planes' power is open in
-/// the specification). Rising, [`MAX_DEPTH_RATE`].
-pub const MAX_DIVE_RATE: f64 = 1.15;
-
 /// The steepest hull angle the stern planes order, bow down or up, in any depth change
 /// (crash dives and blows included): 14° at 20 m or more from the ordered depth, in
 /// proportion to the depth error below that ([`ordered_pitch`]; twoteam/diving_spec_two_team.md
-/// 3.3 (A)). The hull settles short of it ([`hull_settle`]).
+/// 3.3 (A)). The hull settles short of it, where the planes' force meets her righting
+/// ([`stern_plane_share`], [`righting_moment`]).
 pub const ORDERED_PITCH: f64 = 14.0 * DEG;
 /// Depth error (m) at which the stern planes order the full [`ORDERED_PITCH`]
 /// (twoteam/diving_spec_two_team.md 3.3 (A)).
 pub const ORDERED_PITCH_ERROR: f64 = 20.0;
-/// The stern planes are full over at this much hull angle off the ordered pitch (rad;
-/// twoteam/diving_spec_two_team.md 3.3 (A): about 4°).
-pub const STERN_FULL_GAP: f64 = 4.0 * DEG;
+/// The stern planes' order per unit of the angle gap's sine: about 13⅓, so full plane at
+/// about 4.3° of gap with the hull still (twoteam/diving_spec_two_team.md 3.3 (A), round 4) ...
+pub const STERN_GAP_GAIN: f64 = 40.0 / 3.0;
+/// ... eased by the pitch rate (rad/s) times this: a pitch rate counts as about 7½ s of
+/// gap (3.3 (A)).
+pub const STERN_RATE_GAIN: f64 = 100.0;
 /// The bow planes are full over at this depth error (m) with the boat not moving
 /// vertically (twoteam/diving_spec_two_team.md 3.2 (A)) ...
 pub const BOW_FULL_ERROR: f64 = 4.0;
 /// ... and back to level when she sinks or rises at the remaining error over this many
 /// seconds (3.2 (A): about a sixteenth of the error per second).
 pub const BOW_LEVEL_TIME: f64 = 16.0;
-/// The stern planes' squared flow (m²/s²) at which the hull reaches half the ordered pitch
-/// ([`hull_settle`]). *Tuning*: a stock VIIC's stern planes at the submerged flank (flow
-/// about 7.6) settle the hull at 12° of the ordered 14°, the observed 11-13° bow down in a
-/// flank dive and up rising (`notes/observed/handling/diving.md`; twoteam/diving_spec_two_team.md
-/// 3.3 (A): the hull settles short, less short at speed and with stronger stern planes).
-pub const HULL_SETTLE_FLOW: f64 = 1.27;
 
 /// The hull angle the stern planes order (rad, + = bow up) for a depth error `error` (m;
 /// positive with the ordered depth deeper): [`ORDERED_PITCH`] in proportion to the error, full at
-/// [`ORDERED_PITCH_ERROR`] (twoteam/diving_spec_two_team.md 3.3 (A)).
+/// [`ORDERED_PITCH_ERROR`] (twoteam/diving_spec_two_team.md 3.3 (A)). The hull settles short
+/// of it where the stern planes' moment meets the hull's righting ([`righting_moment`]).
 pub fn ordered_pitch(error: f64) -> f64 {
     -ORDERED_PITCH * (error / ORDERED_PITCH_ERROR).clamp(-1.0, 1.0)
-}
-
-/// Share of the ordered pitch the hull settles at with the stern planes' squared flow
-/// `flow`: `q / (q + q½)` ([`HULL_SETTLE_FLOW`]), where the planes' force at the remaining
-/// gap balances the hull's own righting (twoteam/diving_spec_two_team.md 3.3 (A)).
-pub fn hull_settle(flow: f64) -> f64 {
-    let q = flow.max(0.0);
-    q / (q + HULL_SETTLE_FLOW)
 }
 
 /// The bow planes' share of full over (−1..1, + = rise) for a depth error `error` (m, + =
@@ -104,11 +66,12 @@ pub fn bow_plane_share(error: f64, w: f64) -> f64 {
 }
 
 /// The stern planes' share of full over (−1..1, + = rise) holding the hull at `wanted`
-/// pitch (rad) at pitch `pitch`: full at [`STERN_FULL_GAP`] off
-/// (twoteam/diving_spec_two_team.md 3.3 (A); its easing by the pitch rate is left to the
-/// hull's own lag, `pitch_step`: *our reading*).
-pub fn stern_plane_share(wanted: f64, pitch: f64) -> f64 {
-    ((wanted - pitch) / STERN_FULL_GAP).clamp(-1.0, 1.0)
+/// pitch (rad) at pitch `pitch` turning at `rate` (rad/s, + = bow up): the gap's sine times
+/// [`STERN_GAP_GAIN`] less the pitch rate times [`STERN_RATE_GAIN`], within full plane
+/// (twoteam/diving_spec_two_team.md 3.3 (A), round 4: the easing is part of the rule). A
+/// rise (+) pitches the bow up.
+pub fn stern_plane_share(wanted: f64, pitch: f64, rate: f64) -> f64 {
+    (STERN_GAP_GAIN * (wanted - pitch).sin() - STERN_RATE_GAIN * rate).clamp(-1.0, 1.0)
 }
 
 /// While the boat still floats on its waterplane (deck not yet under) the angle grows from
@@ -120,25 +83,28 @@ pub const AFLOAT_PITCH_MAX: f64 = 10.0 * DEG;
 /// With the main tanks not yet full a boat's hull this far (m) below [`AWASH_DEPTH`] still
 /// hangs on her waterplane ([`afloat`]). *Tuning.*
 pub const AFLOAT_MARGIN: f64 = 0.5;
-/// Fastest change of the path angle with the planes hard over (rad/s, 2°/s), times the
-/// planes' authority (plane health × diving crew); the hull's pitch changes no faster.
-/// Observed (2026-12-12): once the planes answer, a VIIC going down at 1.2 m/s turns
-/// round to 1.2 m/s up in about 20 s, and the hull went from 11-12° down to 6° down
-/// within 5 s (`notes/observed/handling/diving.md`; was a 1.5°/s *guess*).
-pub const PITCH_RATE: f64 = 2.0 * DEG;
-/// The pitch rate never drops below this share of [`PITCH_RATE`] (a damaged plane or a
-/// thin crew is slow, not frozen). *Guess.*
-pub const PITCH_RATE_FLOOR: f64 = 0.25;
-/// Path angle the planes reach at [`PLANE_SPEED_REF`]; it grows with the square of the speed
-/// (plane lift ∝ u²). *Tuning* to the history's 0.46 m/s at about 4 kt and 12-15°. The
-/// review text gives 7° at 2 m/s, which yields only 0.25 m/s and contradicts its own
-/// validation table; the table wins.
-pub const PLANE_PITCH_REF: f64 = 13.0 * DEG;
-/// Speed of [`PLANE_PITCH_REF`] (4 kt).
-pub const PLANE_SPEED_REF: f64 = 4.0 * KNOT;
-/// Dynamic lift capacity of hull and planes per unit mass and u² (s²/m²): carries
-/// `c_L·u²·m_sub` of out-of-trim weight. *Tuning*: a Type VIIC holds 10 t heavy at 6 kt.
-pub const LIFT_COEFF: f64 = 0.0012;
+/// The planes' place along the hull as a share of the length from midships: the bow planes
+/// this far forward ... *Ours* (A?: the spec takes it from each boat's planes, a question for
+/// our own parser; twoteam/diving_spec_two_team.md 3.3). *Tuning* with [`HEAVE_MASS_SHARE`]
+/// to the observed VIIC dives (`notes/observed/handling/diving.md`, round 4): 0.2 rather
+/// than the bow's true place (about 0.42) keeps the rise from 62 m to periscope depth near
+/// the observed 12-13° bow up and the dive from periscope depth closest to the observed.
+pub const BOW_PLANE_PLACE: f64 = 0.2;
+/// ... the stern planes this far aft (by the screws).
+pub const STERN_PLANE_PLACE: f64 = 0.48;
+/// A plane or a hull section out of the water keeps this share of its force or resistance
+/// (twoteam/diving_spec_two_team.md 3.1, 9.4 (A): "a small share", about an eight-hundredth).
+pub const OUT_OF_WATER_SHARE: f64 = 1.0 / 800.0;
+/// The hull is taken as this many sections along its length for the up-and-down
+/// resistance and the resistance band (twoteam/diving_spec_two_team.md 4.1, 9.4 (A); the
+/// number is *ours*).
+pub const HULL_SECTIONS: usize = 8;
+/// The boat moves up and down and pitches (about a slender rod's inertia, length² / 12)
+/// with this share of her submerged mass. *Tuning* (the specification names no inertia):
+/// her own mass and the water carried with her (about 2) make every observed VIIC dive
+/// start late (`notes/observed/handling/diving.md`, round 4; a crash dive from 10 kt 12 m
+/// behind at 20 s with 2, 5-6 m with 0.5); a question for the analysis team.
+pub const HEAVE_MASS_SHARE: f64 = 0.5;
 /// Cross-flow drag coefficient for the vertical drift of an out-of-trim boat. *Tuning.*
 pub const CROSS_FLOW_DRAG: f64 = 1.0;
 /// The dive (negative) tank's volume as a share of the reserve buoyancy: one tenth, so
@@ -172,25 +138,48 @@ pub const BLOW_RATE_PER_ATM: f64 = 100.0;
 /// times the submerged draught (twoteam/diving_spec_two_team.md 5.1 (A?): about 20-25 m for
 /// a VIIC-sized hull).
 pub const AIR_BLOW_LINE: f64 = 2.5;
-/// The diesels' exhaust blows the main ballast with the keel shallower than this (m) ...
-pub const EXHAUST_DEPTH: f64 = 10.0;
-/// ... at up to this (kg/s) with both diesels at full, in proportion to the throttle ...
-pub const EXHAUST_RATE: f64 = 800.0;
+/// The diesels' exhaust blows the main ballast with the keel shallower than this (m, two
+/// atmospheres; twoteam/diving_spec_two_team.md 5.1 (A), round 4) ...
+pub const EXHAUST_DEPTH: f64 = 10.3;
+/// ... at this (l/s, kg/s) for each diesel-driven screw at full ordered revolutions, over
+/// the sea pressure in atmospheres (5.1 (A): about 1 200 l/s for both near the surface, 600
+/// at 10 m) ...
+pub const EXHAUST_PER_SCREW: f64 = 600.0;
 /// ... and while it gives more than this (kg/s) the compressed air stops
 /// (twoteam/diving_spec_two_team.md 5.1 (A)).
 pub const EXHAUST_AIR_STOP: f64 = 300.0;
 /// An emergency blow's fast blow at the store's full pressure stops once the main ballast
 /// passes this share on its way down (twoteam/diving_spec_two_team.md 5.2 (A)).
 pub const EMERGENCY_FAST_SHARE: f64 = 0.9;
-/// Blowing the whole main ballast at this sea pressure (atm) costs the whole store: the
-/// cost is in proportion to the volume and to the sea pressure (twoteam/diving_spec_two_team.md
-/// 5.3 (A): nearly the whole store at 80 m, 9 atm; 35-45 atm near the surface). *Our
-/// reading* of "nearly".
-pub const AIR_COST_PRESSURE: f64 = 9.5;
+/// The store is sized so that the whole main ballast blown at this keel depth (m) takes it
+/// from [`AIR_STORE_PRESSURE`] down to the sea pressure there (twoteam/diving_spec_two_team.md
+/// 5.3 (A), round 4: fixed for every boat, not data).
+pub const AIR_COST_DEPTH: f64 = 80.0;
+/// Keel depth (m) of one more atmosphere of sea pressure: 10.3 m, about 0.097 atm a metre
+/// (twoteam/diving_spec_two_team.md 5.1, 5.3 (A); the vents' [`super::dive::FLOOD_SHARE_DEPTH`]).
+pub const SEA_ATM_DEPTH: f64 = 10.3;
 
-/// The sea pressure (atm, absolute) at keel depth `keel` (m): 1 + d / 10.
+/// The sea pressure (atm, absolute) at keel depth `keel` (m): 1 + d / [`SEA_ATM_DEPTH`].
 pub fn sea_pressure(keel: f64) -> f64 {
-    1.0 + keel.max(0.0) / 10.0
+    1.0 + keel.max(0.0) / SEA_ATM_DEPTH
+}
+
+/// Atmospheres of the store the whole main ballast costs per atmosphere of sea pressure:
+/// (205 − p(80 m)) / p(80 m), about 22.4 (twoteam/diving_spec_two_team.md 5.3 (A): "about
+/// 22.5"; whole main ballast about 22 atm at the surface, 44 at 10 m, 196 at 80 m).
+pub fn air_cost_factor() -> f64 {
+    let p = sea_pressure(AIR_COST_DEPTH);
+    (AIR_STORE_PRESSURE - p) / p
+}
+
+/// The diesels' exhaust (kg/s) at keel depth `keel` with the diesel-driven screws at
+/// `screws` (the sum of their ordered revolution shares, 0..2): [`EXHAUST_PER_SCREW`] each
+/// over the sea pressure; none deeper than [`EXHAUST_DEPTH`] (5.1 (A)).
+pub fn exhaust_rate(screws: f64, keel: f64) -> f64 {
+    if keel >= EXHAUST_DEPTH {
+        return 0.0;
+    }
+    EXHAUST_PER_SCREW * screws.max(0.0) / sea_pressure(keel)
 }
 
 /// Litres (kg) a second air at `supply` atm blows against the sea at keel depth `keel`:
@@ -201,10 +190,11 @@ pub fn air_blow_rate(supply: f64, keel: f64) -> f64 {
 }
 
 /// The share of the store (0..1) that blowing `kg` of water costs at keel depth `keel` for
-/// a boat of reserve `reserve` (kg): in proportion to the volume and the sea pressure
-/// ([`AIR_COST_PRESSURE`]).
+/// a boat of reserve `reserve` (kg): its share of the main ballast times
+/// [`air_cost_factor`] times the sea pressure, in atmospheres of the store's 205
+/// (twoteam/diving_spec_two_team.md 5.3 (A), round 4).
 pub fn air_cost(kg: f64, keel: f64, reserve: f64) -> f64 {
-    kg / reserve.max(1.0) * sea_pressure(keel) / AIR_COST_PRESSURE
+    kg / reserve.max(1.0) * air_cost_factor() * sea_pressure(keel) / AIR_STORE_PRESSURE
 }
 
 /// Time to recharge the HP air from empty to full (s) for [`AIR_RECHARGE_RESERVE`] of
@@ -350,11 +340,6 @@ impl Vertical {
         self.reserve * (reserve_under(depth) - flood) - trim
     }
 
-    /// Dynamic lift capacity at speed `u` (kg-equivalent).
-    pub fn lift(&self, u: f64) -> f64 {
-        LIFT_COEFF * u * u * self.mass
-    }
-
     /// Steady vertical drift (m/s, + = up) of a net force `force` (kg-equivalent) against
     /// cross-flow drag: `±√(2·g·|F| / (ρ·C_D·L·B))`.
     pub fn drift(&self, force: f64) -> f64 {
@@ -399,24 +384,6 @@ pub fn pump_rate(depth: f64) -> f64 {
     PUMP_RATE * (1.0 - depth.max(0.0) / PUMP_DEPTH).max(0.0)
 }
 
-/// Steepest path the planes can hold (rad): `γ_ref·q/u_ref²` (plane lift ∝ the squared
-/// flow `q` over them, m²/s²), times `authority` (plane health × diving crew, 0..1). `q` is
-/// the boat's plane flow ([`SubmarineHandling::plane_flow`](super::handling::SubmarineHandling::plane_flow):
-/// stern planes in the screws' wash, bow planes in the hull's flow when rigged out), `u²`
-/// for the VIIC running steadily submerged.
-pub fn plane_authority(flow: f64, authority: f64) -> f64 {
-    PLANE_PITCH_REF * flow.max(0.0) / (PLANE_SPEED_REF * PLANE_SPEED_REF)
-        * authority.clamp(0.0, 1.0)
-}
-
-/// The depth helmsman's path limits `(down, up)` (rad, both ≥ 0) for the planes' squared
-/// flow `flow`: [`PATH_CAP`] down, [`RISE_PATH_CAP`] up, no more than the planes can hold
-/// ([`plane_authority`]).
-pub fn path_limits(flow: f64, authority: f64) -> (f64, f64) {
-    let planes = plane_authority(flow, authority);
-    (PATH_CAP.min(planes), RISE_PATH_CAP.min(planes))
-}
-
 /// The angle limit while the boat still floats (reference depth above [`AWASH_DEPTH`]):
 /// [`AFLOAT_PITCH_MIN`] rising to [`AFLOAT_PITCH_MAX`] as the main tanks `flood`.
 pub fn afloat_pitch(flood: f64) -> f64 {
@@ -430,14 +397,6 @@ pub fn afloat_pitch(flood: f64) -> f64 {
 /// (`surfacing`: the deck out only). The path keeps its own limit (by the deck alone).
 pub fn afloat(depth: f64, flood: f64, surfacing: bool) -> bool {
     depth < AWASH_DEPTH || (!surfacing && flood < 1.0 && depth < AWASH_DEPTH + AFLOAT_MARGIN)
-}
-
-/// The angle (path or hull) after one tick of `dt` towards `wanted`: a first-order lag of `tau`, no faster
-/// than [`PITCH_RATE`] × the planes' `authority` (at least [`PITCH_RATE_FLOOR`] of it).
-pub fn pitch_step(pitch: f64, wanted: f64, authority: f64, tau: f64, dt: f64) -> f64 {
-    let rate = PITCH_RATE * authority.clamp(PITCH_RATE_FLOOR, 1.0);
-    let lagged = pitch + (wanted - pitch) * (dt / tau).min(1.0);
-    pitch + (lagged - pitch).clamp(-rate * dt, rate * dt)
 }
 
 /// Water kept over the screws' hub as she pitches about her stern near the surface (m):
@@ -466,9 +425,78 @@ pub fn stern_pitch_cap(depth: f64, screws: Option<[f64; 2]>, sea: f64) -> f64 {
     }
 }
 
-/// Settled vertical speed from the planes at speed `u` and path angle `pitch`: `u·sin γ`.
-pub fn plane_rate(u: f64, pitch: f64) -> f64 {
-    u.abs() * pitch.sin()
+/// The force across one pair of planes (N, along the plane's normal, + = up on a level
+/// plane): the cross-flow `cross` (m/s) times one plus it, times the `.sim`'s plane `drag`
+/// times the boat's mass `mass` (kg; twoteam/diving_spec_two_team.md 3.1 (A), round 4).
+pub fn plane_force(cross: f64, drag: f64, mass: f64) -> f64 {
+    cross * (1.0 + cross.abs()) * drag * mass
+}
+
+/// The water's flow across a plane at `angle` (rad, + = rise, leading edge up) on a hull
+/// moving ahead at `u` (m/s) with the hull's normal speed `normal` at the plane (m/s, + =
+/// up in the hull's frame: her sinking or rising and pitching together): `u·sin δ −
+/// v·cos δ` (m/s; + pushes the plane up).
+pub fn cross_flow(u: f64, normal: f64, angle: f64) -> f64 {
+    u * angle.sin() - normal * angle.cos()
+}
+
+/// The hull's resistance at one section to its normal speed `v` (m/s) with the coefficient
+/// `coeff` (the `.sim`'s `drag` `UD` line, blended by the section's depth) over a section
+/// of `mass` (kg): `−c·m·v·(1 + |v|)` (N; twoteam/diving_spec_two_team.md 9.4 (A)).
+pub fn section_resistance(v: f64, coeff: f64, mass: f64) -> f64 {
+    -coeff * mass * v * (1.0 + v.abs())
+}
+
+/// The hull's righting moment (N·m, + = bow up) at pitch `pitch` (rad): the submerged
+/// buoyancy at half the submerged draught `draught` above the keel against the weight at
+/// the centre of gravity `gc` (m above the keel; the `.sim`'s `gc_height`), `−W·(T/2 −
+/// gc)·sin θ` for a boat of submerged mass `mass` (kg); nothing when the centre of gravity
+/// is no lower than the buoyancy's (twoteam/diving_spec_two_team.md 3.3 (A), the figure per
+/// boat A?).
+pub fn righting_moment(mass: f64, draught: f64, gc: f64, pitch: f64) -> f64 {
+    -mass * G * (0.5 * draught - gc).max(0.0) * pitch.sin()
+}
+
+/// A hull section's share of its surfaced and submerged values at the section's own keel
+/// depth `d` (m) between the surfaced draught `surfaced` and the submerged `submerged`:
+/// `(wet, under)`: `wet` rises from [`OUT_OF_WATER_SHARE`] out of the water to 1 at the
+/// surfaced draught, `under` from 0 there to 1 at the submerged draught
+/// (twoteam/diving_spec_two_team.md 4.1, 9.4 (A), round 4).
+pub fn section_band(d: f64, surfaced: f64, submerged: f64) -> (f64, f64) {
+    let wet = if surfaced > 0.0 {
+        (d / surfaced).clamp(OUT_OF_WATER_SHARE, 1.0)
+    } else if d > 0.0 {
+        1.0
+    } else {
+        OUT_OF_WATER_SHARE
+    };
+    let span = submerged - surfaced;
+    let under = if span > 0.0 {
+        ((d - surfaced) / span).clamp(0.0, 1.0)
+    } else if d > surfaced {
+        1.0
+    } else {
+        0.0
+    };
+    (wet, under)
+}
+
+/// Where section `i` of [`HULL_SECTIONS`] lies along a hull of `length` (m from midships, +
+/// forward).
+pub fn section_place(i: usize, length: f64) -> f64 {
+    length * ((i as f64 + 0.5) / HULL_SECTIONS as f64 - 0.5)
+}
+
+/// The hull's share of the submerged resistance ahead (0..1), the mean over its sections of
+/// [`section_band`]'s `under` with the keel at `keel` (m) amidships and the hull pitched
+/// `pitch` (rad, bow up shallower; twoteam/diving_spec_two_team.md 4.1 (A), round 4: full
+/// submerged resistance once every section's keel is at the submerged draught).
+pub fn submerged_share(keel: f64, pitch: f64, length: f64, surfaced: f64, submerged: f64) -> f64 {
+    let s = pitch.sin();
+    (0..HULL_SECTIONS)
+        .map(|i| section_band(keel - section_place(i, length) * s, surfaced, submerged).1)
+        .sum::<f64>()
+        / HULL_SECTIONS as f64
 }
 
 #[cfg(test)]
@@ -501,64 +529,74 @@ mod tests {
     }
 
     #[test]
-    fn planes_by_speed() {
-        let down = |u: f64| path_limits(u * u, 1.0).0;
-        for kt in [1.0, 2.0, 4.0, 6.0] {
-            let u = kt * KNOT;
-            println!(
-                "{kt} kt: pitch {:.1}°, w {:.2} m/s",
-                down(u) / DEG,
-                plane_rate(u, down(u))
-            );
-        }
-        let w4 = plane_rate(4.0 * KNOT, down(4.0 * KNOT));
-        let w2 = plane_rate(2.0 * KNOT, down(2.0 * KNOT));
-        assert!((0.40..0.55).contains(&w4) && w2 < 0.1, "{w4} {w2}");
-    }
-
-    #[test]
     fn plane_laws() {
-        let fast = 8.0 * KNOT;
-        assert_eq!(path_limits(fast * fast, 1.0), (PATH_CAP, RISE_PATH_CAP));
         // The bow planes: full dive at 4 m to go with no vertical speed, level sinking at a
         // sixteenth of the error a second, rise when sinking faster (spec 3.2).
         assert_eq!(bow_plane_share(4.0, 0.0), -1.0);
         assert!(bow_plane_share(20.0, -1.25).abs() < 1e-12);
         assert!(bow_plane_share(20.0, -1.5) > 0.0);
         assert_eq!(bow_plane_share(-30.0, 0.0), 1.0);
-        // The stern planes: 14° ordered at 20 m or more, in proportion below; full at 4° off.
+        // The stern planes: 14° ordered at 20 m or more, in proportion below; full at
+        // about 4.3° off with the hull still, eased by the pitch rate (3.3, round 4).
         assert_eq!(ordered_pitch(40.0), -ORDERED_PITCH);
         assert!((ordered_pitch(-10.0) - 0.5 * ORDERED_PITCH).abs() < 1e-12);
-        assert_eq!(stern_plane_share(-ORDERED_PITCH, 0.0), -1.0);
-        assert!((stern_plane_share(-2.0 * DEG, 0.0) + 0.5).abs() < 1e-12);
-        // The hull settles about 12° of the 14° at a VIIC's flank, less short faster.
-        let flank = 0.5 * (7.6 * KNOT).powi(2);
-        assert!((hull_settle(flank) * ORDERED_PITCH / DEG - 12.0).abs() < 0.1);
-        assert!(hull_settle(4.0 * flank) > hull_settle(flank));
+        assert_eq!(stern_plane_share(-ORDERED_PITCH, 0.0, 0.0), -1.0);
+        assert!(stern_plane_share(-4.0 * DEG, 0.0, 0.0) > -1.0);
+        assert_eq!(stern_plane_share(-4.4 * DEG, 0.0, 0.0), -1.0);
+        // Turning towards the angle at 1°/s takes off as much as 7½° of gap adds.
+        let eased = stern_plane_share(-7.5 * DEG, 0.0, -DEG);
+        assert!(eased.abs() < 0.01, "{eased}");
         assert!((afloat_pitch(0.0) - 2.0 * DEG).abs() < 1e-12);
         assert!((afloat_pitch(1.0) - 10.0 * DEG).abs() < 1e-12);
-        // Rate-limited: at most 2°/s whatever the lag asks.
-        let p = pitch_step(0.0, 15.0 * DEG, 1.0, 0.1, 1.0);
-        assert!((p - PITCH_RATE).abs() < 1e-12);
-        // Damaged planes are slow, not frozen.
-        assert!(pitch_step(0.0, 15.0 * DEG, 0.0, 0.1, 1.0) > 0.0);
+    }
+
+    #[test]
+    fn forces_of_planes_and_hull() {
+        // A VIIC's pair (`drag` 0.025, mass 761 t) at 30° and 7.6 kt: about 110 kN.
+        let u = 7.6 * KNOT;
+        let f = plane_force(cross_flow(u, 0.0, 30.0 * DEG), 0.025, 761.0e3);
+        assert!((100.0e3..120.0e3).contains(&f), "{f}");
+        // Rising at the plane takes off the cross-flow; astern the sense reverses.
+        assert!(cross_flow(u, 0.5, 30.0 * DEG) < cross_flow(u, 0.0, 30.0 * DEG));
+        assert!(cross_flow(-u, 0.0, 30.0 * DEG) < 0.0);
+        // The up-and-down resistance against the motion, `v·(1 + |v|)`.
+        assert_eq!(section_resistance(1.0, 0.15, 1000.0), -300.0);
+        assert_eq!(section_resistance(-1.0, 0.15, 1000.0), 300.0);
+        // Righting: buoyancy at half the submerged draught over the weight at `gc_height`;
+        // bow down, she is pushed bow up.
+        assert!(righting_moment(865.0e3, 6.4, 2.4, -0.2) > 0.0);
+        assert_eq!(righting_moment(865.0e3, 4.0, 2.4, -0.2), 0.0);
+        // The band: out of the water a small share, the surfaced value at the surfaced
+        // draught, the submerged one at the submerged draught.
+        assert_eq!(section_band(-1.0, 4.8, 6.4), (OUT_OF_WATER_SHARE, 0.0));
+        assert_eq!(section_band(4.8, 4.8, 6.4), (1.0, 0.0));
+        assert!((section_band(5.6, 4.8, 6.4).1 - 0.5).abs() < 1e-12);
+        assert_eq!(section_band(8.0, 4.8, 6.4), (1.0, 1.0));
+        assert!((submerged_share(5.6, 0.0, 67.0, 4.8, 6.4) - 0.5).abs() < 1e-12);
     }
 
     #[test]
     fn blowing_by_pressure() {
         // Ordinary 12 atm: about 700 l/s near the surface, 500 at 10 m, 300 at 20 m.
-        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 5.0) - 700.0).abs() < 1e-9);
-        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 10.0) - 500.0).abs() < 1e-9);
-        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 20.0) - 300.0).abs() < 1e-9);
+        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 5.0) - 700.0).abs() < 15.0);
+        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 10.0) - 500.0).abs() < 15.0);
+        assert!((air_blow_rate(ORDINARY_BLOW_PRESSURE, 20.0) - 300.0).abs() < 15.0);
         // A full store at 60 m: about 2 900 l/s; nothing below the sea's pressure.
         let deep = air_blow_rate(AIR_STORE_PRESSURE, 60.0);
         assert!((2800.0..3000.0).contains(&deep), "{deep}");
         assert_eq!(air_blow_rate(5.0, 60.0), 0.0);
-        // The whole main ballast: nearly the whole store at 80 m, 35-45 atm near the surface.
+        // The whole main ballast: about 196 atm at 80 m, 22 at the surface, 44 at 10 m
+        // (5.3, round 4).
         let r = 104.0e3;
-        assert!((0.9..1.0).contains(&air_cost(r, 80.0, r)));
-        let shallow = air_cost(r, 8.0, r) * AIR_STORE_PRESSURE;
-        assert!((35.0..45.0).contains(&shallow), "{shallow}");
+        let atm = |keel: f64| air_cost(r, keel, r) * AIR_STORE_PRESSURE;
+        assert!((atm(80.0) - 196.0).abs() < 1.0, "{}", atm(80.0));
+        assert!((atm(0.0) - 22.4).abs() < 0.5, "{}", atm(0.0));
+        assert!((atm(10.0) - 44.0).abs() < 1.0, "{}", atm(10.0));
+        // The exhaust: 600 l/s a screw at full over the sea pressure, none from 10.3 m.
+        assert!((exhaust_rate(2.0, 0.0) - 1200.0).abs() < 1e-9);
+        assert!((exhaust_rate(2.0, 4.0) - 864.0).abs() < 1.0);
+        assert_eq!(exhaust_rate(2.0, 10.3), 0.0);
+        assert_eq!(exhaust_rate(0.0, 0.0), 0.0);
         // The dive tank: a tenth of the reserve, a twentieth either side of the trim.
         let v = viic();
         assert!((v.negative_weight() - 0.05 * v.reserve).abs() < 1e-9);
@@ -569,12 +607,5 @@ mod tests {
         assert_eq!(creep_rate(1.0 * KNOT), CREEP_SLOW_RATE);
         assert_eq!(creep_rate(3.0 * KNOT), CREEP_RATE);
         assert_eq!(creep_rate(4.0 * KNOT), 0.0);
-    }
-
-    #[test]
-    fn lift_holds_ten_tonnes_at_six_knots() {
-        let v = viic();
-        assert!(v.lift(6.0 * KNOT) >= 9.9e3);
-        assert!(v.lift(2.0 * KNOT) < 2.0e3);
     }
 }

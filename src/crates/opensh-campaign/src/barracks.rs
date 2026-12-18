@@ -207,10 +207,10 @@ pub struct Crewman {
     /// Extra hit points from medals.
     #[serde(default)]
     pub hp_bonus: f64,
-    /// Morale floor raised by medals.
+    /// The U-boat war badge's share the morale floor is raised by (`IncreaseMoraleMin`).
     #[serde(default)]
     pub morale_bonus: f64,
-    /// Fatigue ceiling lowered by medals.
+    /// The wound badge's share the fatigue ceiling is lowered by (`DecreaseFatigueMax`).
     #[serde(default)]
     pub fatigue_bonus: f64,
     /// The career's patrol count when he was last qualified (one per patrol).
@@ -282,6 +282,7 @@ impl Crewman {
         };
         m.roster_slot = self.id;
         m.fatigue_ceiling_cut = self.fatigue_bonus.max(0.0);
+        m.morale_floor_raise = self.morale_bonus.max(0.0);
         RosterEntry {
             member: m,
             compartment: self.compartment,
@@ -712,7 +713,6 @@ impl Barracks {
                         man.qualifications.push(free.swap_remove(i));
                         n += 1;
                     }
-                    man.qualifications.sort_unstable();
                 }
                 self.recruits.push(man);
             }

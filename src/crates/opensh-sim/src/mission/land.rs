@@ -29,11 +29,13 @@ pub fn is_site_type(type_code: i64) -> bool {
 }
 
 /// Whether `unit` is in service on `date` (`YYYYMMDD`) at `hhmm`: the same window as the
-/// ships' (`GameEntryDate` .. `GameExitDate`, the exit time on the exit date).
+/// ships' (`GameEntryDate` .. `GameExitDate`): it stays while the clock reads up to its exit
+/// date and time, inclusive, and goes from the next minute on; no exit time reads midnight
+/// (twoteam/behaviour_spec_two_team.md 9.4 (A)).
 fn in_service(unit: &MisUnit, date: i64, hhmm: i64) -> bool {
     !((unit.entry_date > 0 && unit.entry_date > date)
         || (unit.exit_date > 0 && unit.exit_date < date)
-        || (unit.exit_date == date && unit.exit_time > 0 && unit.exit_time <= hhmm))
+        || (unit.exit_date == date && hhmm > unit.exit_time))
 }
 
 /// The land sites of `file` (placed by [`super::placement::scatter`]) in the mission

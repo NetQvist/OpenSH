@@ -110,9 +110,13 @@ struct Row {
     battery: f64,
     /// Main ballast tanks flooded, 0 (surfaced trim) ..1 (diving trim).
     flood: f64,
-    /// Path (glide) angle the planes hold, rad, + = up (submarines; the hull's pitch is the
-    /// stern planes' ordered angle, `vertical::ordered_pitch`).
-    path: f64,
+    /// The hull's pitch rate (rad/s, + = bow up; submarines): the moments of the planes, the
+    /// hull's righting and its up-and-down resistance turn her (`vertical_step`).
+    pitch_rate: f64,
+    /// A charge runs with both diesels whole: one screw is declutched and its diesel runs at
+    /// full revolutions charging only (twoteam/behaviour_spec_two_team.md 1.3 (A); its
+    /// exhaust counts as full, diving_spec 5.1 (A)).
+    declutched: bool,
     /// Depth the planesmen still steer for while a new depth order reaches the planes
     /// (`planes_wait` > 0; `orders::PLANES_DELAY`).
     planes_target: f64,
@@ -230,7 +234,8 @@ impl Default for Row {
             crash_vents: false,
             battery: 1.0,
             flood: 0.0,
-            path: 0.0,
+            pitch_rate: 0.0,
+            declutched: false,
             planes_target: 0.0,
             planes_wait: 0.0,
             blow_wait: 0.0,
@@ -302,6 +307,14 @@ impl SubmarineParams {
     /// `body` ([`Depths::keel_depth`]).
     pub fn keel_depth(&self, body: &Body) -> f64 {
         self.depths.keel_depth(body.depth())
+    }
+
+    /// The keel depth (m) a hull section's resistance band and buoyancy count from
+    /// (twoteam/diving_spec_two_team.md 4.1 (A)): the gauge's keel depth, less any part of
+    /// the keel datum below the hull's surfaced draught, so a boat at her surfaced trim
+    /// meets only the surfaced resistance whatever her data's datum (*ours*).
+    pub fn band_keel(&self, body: &Body) -> f64 {
+        self.keel_depth(body) - (self.depths.keel - self.surfaced_draught()).max(0.0)
     }
 
     /// Rated shaft revolutions per minute of the diesels (`diesels`) or the motors: the
@@ -433,4 +446,7 @@ struct Hurt {
     /// Both diesels are whole: a charge running then takes one of them off the screws
     /// (twoteam/behaviour_spec_two_team.md 1.3 (A?); diving_spec 6.2 (A?)).
     diesels_whole: bool,
+    /// A diesel is still fit to charge the battery (one at half damage or more never
+    /// charges; twoteam/behaviour_spec_two_team.md 1.3 (A)).
+    diesels_charge: bool,
 }

@@ -218,8 +218,8 @@ impl Crew {
     /// (twoteam/crew_spec_two_team.md 3.2 (A)); a sailor's `QualEffect` is 1, and an officer
     /// counts his plain worth: a qualified officer in a leader seat multiplies the whole
     /// room instead ([`Crew::seat_multiplier`], 3.3). A petty officer's multiplier looks at
-    /// the first qualification he holds only, in id order (3.2 (A?): a petty officer with two
-    /// counts double only in the station of his first).
+    /// the first qualification of his own list as stored, not the lowest id (3.2 (A): a petty
+    /// officer with two counts double only in the station of his first).
     pub fn effect(&self, m: &CrewMember, c: Compartment) -> f64 {
         let worth = self.worth(m);
         if m.crew_type == CrewType::PettyOfficer
@@ -405,5 +405,35 @@ mod tests {
         assert!((bar(Compartment::Flak) - 0.84 / 1.1).abs() < 1e-9);
         // The guns still need a man of their own (observed).
         assert_eq!(crew.status(Compartment::Flak).level, EfficiencyLevel::None);
+    }
+
+    /// A petty officer's `QualEffect` counts at the station of the first entry of his own
+    /// list as stored, not of the lowest id (twoteam/crew_spec_two_team.md 3.2 (A)).
+    #[test]
+    fn the_first_stored_qualification_counts() {
+        let petty = RankParams {
+            qual_effect: 3.0,
+            morale_min: 0.4,
+            morale_max: 0.9,
+            fatigue_max: 0.5,
+            ..RankParams::default()
+        };
+        let rules = CrewRules {
+            ranks: vec![petty; 6],
+            ..CrewRules::default()
+        };
+        let mut m = CrewMember::new("po", CrewType::PettyOfficer, 4, &rules.rank(4));
+        m.morale = 0.7;
+        m.add_qualification(Qualification::Radio);
+        m.add_qualification(Qualification::Watch);
+        assert_eq!(
+            m.qualifications(),
+            vec![Qualification::Radio, Qualification::Watch],
+            "stored order, not id order"
+        );
+        let crew = Crew::new(rules, BoatLayout::full(1), Vec::new());
+        let plain = crew.worth(&m);
+        assert!((crew.effect(&m, Compartment::RadioRoom) - 3.0 * plain).abs() < 1e-9);
+        assert!((crew.effect(&m, Compartment::Bridge) - plain).abs() < 1e-9);
     }
 }

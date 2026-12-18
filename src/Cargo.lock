@@ -1950,6 +1950,7 @@ dependencies = [
  "opensh-save",
  "opensh-testkit",
  "opensh-vfs",
+ "opensh-world",
  "serde",
  "thiserror 2.0.21",
  "tracing",

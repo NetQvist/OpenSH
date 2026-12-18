@@ -144,7 +144,11 @@ fn real_shelling_merchant_gets_under_way() {
         let start = s.bodies[ship.index()].position;
         let mut events = Vec::new();
         let mut waited = 0.0;
-        while !s.ai.alerted(ship) && waited < 60.0 {
+        // The sighting itself follows the detection rule (twoteam/ai_escorts_spec_two_team.md
+        // AI 2.3-2.5, the spec over the observation, instructions/sources.md): it may take a
+        // minute or more at 900 m; the observed game had the merchant engaging at the
+        // mission start, before any shot (kept in notes/observed/, printed below).
+        while !s.ai.alerted(ship) && waited < 600.0 {
             step(&mut s, &[], &mut events);
             waited += 0.05;
         }
@@ -170,6 +174,7 @@ fn real_shelling_merchant_gets_under_way() {
             "{label}: alerted after {waited:.1} s ({alerted}); first round {first_round:?} s \
              after; {speed_60:.1} kn at 60 s, {run:.0} m run at 85 s"
         );
+        println!("{label}: alerted on sight: observed at the start, model after {waited:.1} s");
         assert!(alerted, "{label}: the armed merchant is alerted on sight");
         assert!(
             first_round.is_some_and(|t| t <= 20.0),

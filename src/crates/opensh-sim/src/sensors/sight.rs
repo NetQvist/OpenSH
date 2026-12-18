@@ -183,19 +183,20 @@ impl VisualConfig {
     }
 }
 
-/// An enemy ship's or boat's eyes: band (m), lowest target top (m) and own sensitivity
-/// (0: `Sim.cfg`'s).
+/// An enemy ship's or boat's eyes: band (m), lowest target top (m), own sensitivity (0:
+/// `Sim.cfg`'s) and bearing limits (radians off the bow, both sides).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct AiEyeLimits {
     pub(super) band: (f64, f64),
     pub(super) min_height: f64,
     pub(super) sensitivity: f64,
+    pub(super) bearings: (f64, f64),
 }
 
 /// The eyes of enemy unit `id` (not an aircraft): the visual record its `.sns` links on
-/// the date (twoteam/ai_escorts_spec_two_team.md 2.13 (A): each class's own record, the
-/// packs' `WP_Visual` too), `AI_Visual`'s values without a fit, `None` when its `.sns`
-/// links no visual record (it sees nothing).
+/// the date, or the default eyes (twoteam/ai_escorts_spec_two_team.md 2.13 (A): each
+/// class's own record, the packs' `WP_Visual` too), `AI_Visual`'s values without a fit.
+/// Always some: a unit left without eyes gets the default ones.
 pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
     use crate::asw::data::EyeFit;
     let cfg = &state.sensors.visual;
@@ -204,12 +205,13 @@ pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
             band: e.band,
             min_height: e.min_height,
             sensitivity: e.sensitivity,
+            bearings: e.bearings,
         }),
-        Some(EyeFit::Blind) => None,
         _ => Some(AiEyeLimits {
             band: (cfg.ai_min_range, cfg.ai_range),
             min_height: cfg.ai_min_height,
             sensitivity: cfg.ai_sensitivity,
+            bearings: (0.0, std::f64::consts::PI),
         }),
     }
 }
@@ -318,14 +320,15 @@ pub fn tower_exposure(body: &Body, height: f64, wave: &WaveView) -> f64 {
 /// areas), top height (m) and visible height (m), or `None` if it is not visible at all
 /// (submerged submarine, torpedo, wreck under water). A boat below the surface is seen
 /// while its tower breaks the waves ([`tower_exposure`]; only where the waves are sampled)
-/// or by its raised periscopes (`scope`: [`periscope::exposure`], area and head height),
+/// or by its raised periscopes (`scope`: [`periscope::exposure`], side and end areas and
+/// head height),
 /// whichever shows more.
 pub(super) fn silhouette(
     kind: UnitKind,
     body: &Body,
     dims: &crate::damage::HullProfile,
     wave: &WaveView,
-    scope: Option<(f64, f64)>,
+    scope: Option<(f64, f64, f64)>,
 ) -> Option<(Shape, f64, f64)> {
     let tower = match kind {
         UnitKind::Submarine if body.depth() > SURFACED_MAX_DEPTH && wave.active => {
@@ -341,8 +344,8 @@ pub(super) fn silhouette(
         UnitKind::Submarine => {
             let tower_area = tower.map_or(0.0, |e| dims.length * e.min(SUBMARINE_SILHOUETTE));
             match (tower, scope) {
-                (_, Some((area, head))) if area >= tower_area => {
-                    return Some((Shape::Fixed(area), head, head));
+                (_, Some((side, end, head))) if side.max(end) >= tower_area => {
+                    return Some((Shape::Aspect { side, end }, head, head));
                 }
                 (Some(exposed), _) => (exposed.min(SUBMARINE_SILHOUETTE), exposed),
                 _ => return None,
@@ -424,20 +427,25 @@ pub(super) struct Sighting {
 }
 
 /// A unit's speed `speed` (m/s) as the crew's speed terms count it: knots ÷ (screws × top
-/// speed in m/s) (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)); a boat's
-/// screws from its `.sim` (two where it lists none), a ship's two (A?: the ships' screw
-/// counts are not read), the top speed the surfaced or ship plant's.
+/// speed in m/s) (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)). The
+/// screws are the entries of the `.sim`'s propeller list, the top speed its `max_speed`
+/// (answers_round4_detect.md AI 2.5 (A?)): a boat with none listed counts two; a ship
+/// without a `.sim` two (A?); a ship whose `.sim` lists no propeller has no top speed, so
+/// under way the term ends every chance (infinite share) and stopped it loses nothing.
 pub(super) fn speed_share(state: &SimState, id: UnitId, speed: f64) -> f64 {
     let (screws, top) = match &state.class_of(id).params {
         ClassParams::Submarine(p) => {
             let screws = if p.screw_count == 0 { 2 } else { p.screw_count };
             (screws, p.ship.max_speed())
         }
-        ClassParams::Ship(p) => (2, p.max_speed()),
+        ClassParams::Ship(p) => (p.propellers.unwrap_or(2), p.max_speed()),
         _ => return 0.0,
     };
-    if top > 0.0 {
-        (speed.abs() / KNOT) / (f64::from(screws) * top)
+    let knots = speed.abs() / KNOT;
+    if screws > 0 && top > 0.0 {
+        knots / (f64::from(screws) * top)
+    } else if knots > 0.0 && screws == 0 {
+        f64::INFINITY
     } else {
         0.0
     }

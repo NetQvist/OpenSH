@@ -31,7 +31,7 @@ const PATROLS: &str = "[INIT]\r\nPatrols=1\r\n\r\n[PATROL 000]\r\nPatrolNumber=0
 /// Two men: a wounded officer with a medal, a seaman not aboard.
 const CREW: &str = "[CREW_MEMBER_0]\r\nName=Otto Erster \r\nIndex=5\r\nNrComp=0\r\nType=2\r\n\
     Grad=7\r\nExperience=400.000000\r\nPatrols=3\r\nNrQual=1\r\nQualification0=1\r\n\
-    HealthStatus=0\r\nWasWounded=Yes\r\nMedalsInx0=0\r\nMedalsInx1=-1\r\nHeadIdx=2\r\n\
+    HealthStatus=0\r\nWasWounded=Yes\r\nMedalsInx0=7\r\nMedalsInx1=-1\r\nHeadIdx=2\r\n\
     Prom=Yes\r\n\r\n[CREW_MEMBER_1]\r\nName=\r\nType=0\r\n\r\n[CREW_MEMBER_2]\r\n\
     Name=Karl Zweiter\r\nNrComp=-1\r\nType=0\r\nGrad=1\r\nExperience=20\r\n";
 

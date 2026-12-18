@@ -32,6 +32,20 @@ pub fn load_player_crew_for_date(
     })
 }
 
+/// The player boats' crew from one named roster file: the boat family `family_class` (a class
+/// name of the family, "Type VII": its layout) and the roster tier `tier`, whatever the
+/// boat the scenario names and whatever its year. The naval academy's crew: every course
+/// loads `data/Cfg/crew_config_VII_1.cfg` directly (twoteam/behaviour_spec_two_team.md 10.3
+/// (A)), exactly that file's entries.
+pub fn load_player_crew_roster(
+    vfs: &Vfs,
+    state: &mut SimState,
+    family_class: &str,
+    tier: u8,
+) -> Result<Option<UnitId>, DataError> {
+    load_players(vfs, state, |vfs, _| load_crew(vfs, family_class, tier))
+}
+
 fn load_players(
     vfs: &Vfs,
     state: &mut SimState,
@@ -225,6 +239,16 @@ pub fn apply_command(
         _ => None,
     };
     let blocked = into.and_then(|c| crate::damage::repair::blocked(state, unit, c));
+    // Filling a room from its own box on the crew page has no flooding test: only a room 99 %
+    // damaged is refused (416); a room that is only flooded is not (twoteam/
+    // damage_control_spec_two_team.md 4.1 (A)).
+    let blocked = blocked.filter(|r| {
+        !(matches!(command, CrewCommand::Man(_) | CrewCommand::Station(_))
+            && matches!(
+                r,
+                CrewRefusal::CompartmentFlooded | CrewRefusal::QuartersFlooded
+            ))
+    });
     let Some(crew) = state.crew.get_mut(unit) else {
         return Err(CrewRefusal::NotAccessible);
     };

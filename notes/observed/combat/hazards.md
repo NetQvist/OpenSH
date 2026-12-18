@@ -110,6 +110,15 @@ data's 9.1 m swath).
   noticeably, the far ends lightly. Holes then depend on each compartment's `HitPoints`
   (stock mostly 200, the packs 400–450, batteries and fuel lower). GWX's ship charge, read
   from its data (2026-12-13): 170–230, 4.5 / 40 m, as stock.
+  *What OpenSH takes since round 4 (r4weap)*: for the boat's hull the analysis team's rule
+  wins (twoteam/behaviour_spec_two_team.md 6.5 (A), twoteam/diving_spec_two_team.md 8.2 (A);
+  precedence in `instructions/sources.md`): the fall-off is whole within `MinRadius`, about
+  two fifths at 11 m and a sixteenth at `MaxRadius`, and a blow under the hull's armour bar
+  ((`ArmorLevel` − `AP` × U(0.8–1.2)) × 4: stock 100) does nothing. This account's "tapering
+  steadily out to `MaxRadius`" and the earlier fit (linear to 11 m) are kept here as
+  observed. The bar keeps the observer's outcomes for stock: nothing past about 8–10 m, a
+  dozen at 20 m untouched, three at 8 m fatal; two at 8 m now leave 9 % of the hull, where
+  the observer's boat survived (open question in the questions file, r4weap).
 - **Flooding does not get faster with depth**: the inflow depends only on the hole's size
   and the compartment's `FloodingTime`.
 - **What does get worse with depth**: below the crush depth the hull takes damage itself,

@@ -3,12 +3,21 @@
 
 use super::*;
 
+/// Salt of the hull armour bar's draw within the hit stream ([`hull_bar`]).
+const HULL_BAR_SALT: u64 = 0x4855_4C4C;
+
 /// A cargo explosion inside `source` (`fire`): an `Explosion` event and its hits on every
 /// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]; with
 /// a `range`, none beyond it: the cargo explosion's reach),
-/// applied at once with a `Damaged` event per hull. The source takes the full charge
-/// against its girder with the critical roll (magazine) but no new hole: the blast vents
-/// through the decks, and the hit that set it off has already holed the hull.
+/// applied at once with a `Damaged` event per hull. The source is struck as by any blast
+/// (twoteam/behaviour_spec_two_team.md 6.8 (A; A? for the distance)): its girder takes the
+/// whole strength less the fall-off by the distance from the blast to the nearest part of
+/// its hull box (inside it: none), with the critical roll (magazine) but no new hole (the
+/// blast vents through the decks, and the hit that set it off has already holed the hull),
+/// stopped only by the hull's armour bar (6.5 (A): a blast pierces nothing, so the bar is
+/// the hull's armour × `Armor Level Factor`; ships carry none in OpenSH,
+/// [`DamageState::hull_armour`]). Its own burn zones take the blast by their distance from
+/// it, so a box it brings to whole explodes in turn (`fire::hit`).
 pub(crate) fn explode(
     state: &mut SimState,
     source: UnitId,
@@ -22,7 +31,18 @@ pub(crate) fn explode(
         && let Some(hull) = state.damage.rows[source.index()].hull
     {
         let body = state.bodies[source.index()];
-        let (_, along, _) = hull_relation(&body, &hull.dims, position);
+        let (d, along, _) = hull_relation(&body, &hull.dims, position);
+        let charge = match range {
+            Some(r) => depth_charge_effect(strength, d, r),
+            None => explosion_effect(strength, d),
+        };
+        let armour = state.damage.hull_armour(source);
+        let charge = if armour > 0.0 && state.damage.scale.effect(charge) < armour {
+            0.0
+        } else {
+            charge
+        };
+        crate::fire::hit(state, source, position, strength);
         let roll = unit_random(
             state.seed,
             state.tick,
@@ -31,10 +51,10 @@ pub(crate) fn explode(
         );
         // A ship with keel data breaks where the blast loads her keel past its hit points
         // (`keel`), not by the hull's hit points.
-        let keel = keel_load(state, source, &body, position, strength);
-        let critical = roll < critical_chance(state, source, position);
+        let keel = keel_load(state, source, &body, position, charge);
+        let critical = charge > 0.0 && roll < critical_chance(state, source, position);
         let row = &mut state.damage.rows[source.index()];
-        row.damage += strength;
+        row.damage += charge;
         let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
         if (critical || hull_gone || keel == Some(true)) && !row.broken {
             row.broken = true;
@@ -226,12 +246,31 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
     let record = shock_record(state, state.asw.detonations(), hit.position);
     // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
     let severity = vulnerability(state, hit.unit);
+    let bar_draw = unit_random(
+        state.seed,
+        state.tick,
+        hit.unit,
+        Stream::HitKeel.salt() + HULL_BAR_SALT,
+    );
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     // The hull's share from the distance alone (the same at any depth; `hit.charge`).
     let charge = hit.charge * severity;
     let share_of_hull = charge / hull.hit_points;
-    row.damage += charge;
+    // The hull's armour is a bar (twoteam/diving_spec_two_team.md 8.2 (A), round 4): a blow
+    // below (armour level - the charge's `AP` x 0.8-1.2) x 4 takes nothing from the hull;
+    // the rooms are judged on their own below.
+    let blow = hit.charge / HULL_POINT_HIT_POINTS;
+    let cleared = match record {
+        Some((_, damage, _)) if row.armour > 0.0 => {
+            let level = row.armour / row.penetration.factor.max(1e-9);
+            blow >= hull_bar(level, damage.penetration, &row.penetration, bar_draw)
+        }
+        _ => true,
+    };
+    if cleared {
+        row.damage += charge;
+    }
     // Every compartment takes the record's effect at the distance to the middle of its
     // length (the observer, 2026-12-13: the compartment abeam a close charge badly holed, the
     // neighbours 8–15 m away a smaller share, the far ends lightly), against its own

@@ -749,7 +749,8 @@ fn units_leave_on_their_exit_time_during_play() {
         id(&s.state, "Single"),
     );
     let alive = |st: &SimState, u: UnitId| st.units[u.index()].alive;
-    run(&mut s.state, 119.0);
+    // The first minute later than the exit time: 12:02 stays, 12:03 goes (9.4 (A)).
+    run(&mut s.state, 179.0);
     assert!(alive(&s.state, lead) && alive(&s.state, member) && alive(&s.state, single));
     let mut ev = Vec::new();
     for _ in 0..40 {
@@ -762,7 +763,7 @@ fn units_leave_on_their_exit_time_during_play() {
     );
     assert!(s.state.units[lead.index()].removed && s.state.units[member.index()].removed);
     assert!(alive(&s.state, single));
-    run(&mut s.state, 60.0);
+    run(&mut s.state, 62.0);
     assert!(!alive(&s.state, single) && s.state.units[single.index()].removed);
     assert!(script(&s.state).kills.is_empty(), "leaving is not a loss");
 }

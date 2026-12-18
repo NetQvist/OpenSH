@@ -21,10 +21,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// Stamps every loaded tube not yet stamped with the game's date (the tubes loaded at the
 /// start, on a save load and by a finished reload or a move: twoteam/behaviour_spec_two_team.md
 /// B 2.6 (A): the torpedo's pistol, dud chances, arming distance and gyro limit are those of
-/// the date it entered its tube). The simulation keeps one date, [`WeaponsConfig::date`]
-/// (the mission's, set by the game on every load); without it nothing is stamped.
+/// the date it entered its tube): the running date of the mission's clock ([`running_date`]);
+/// without a mission date ([`WeaponsConfig::date`]) nothing is stamped.
 fn stamp_tubes(state: &mut SimState) {
-    let Some(date) = state.weapons.config.date else {
+    let Some(date) = running_date(state) else {
         return;
     };
     for row in state.weapons.launchers.iter_mut().flatten() {
@@ -34,6 +34,31 @@ fn stamp_tubes(state: &mut SimState) {
             }
         }
     }
+}
+
+/// The running date (`YYYYMMDD`) of the mission's clock now: the date moves on with game
+/// time, across midnight and month ends (twoteam/behaviour_spec_two_team.md 2.6 (A), round 4:
+/// the date a torpedo enters its tube, not the start date; only its year and month count in
+/// the dated rules). The sky clock's date where the mission has one, else the mission's
+/// date ([`WeaponsConfig::date`]) moved on by the whole days run; `None` without a mission
+/// date.
+pub fn running_date(state: &SimState) -> Option<u32> {
+    let start = state.weapons.config.date?;
+    let seconds = state.tick.seconds().max(0.0);
+    if let Some(clock) = state.sensors.sky {
+        let u = clock.time_at(seconds as u64).to_utc();
+        if let Ok(year) = u32::try_from(u.year) {
+            return Some(year * 10_000 + u32::from(u.month) * 100 + u32::from(u.day));
+        }
+    }
+    let (y, m, d) = (start / 10_000, (start / 100) % 100, start % 100);
+    if !(1..=12).contains(&m) || d == 0 {
+        return Some(start);
+    }
+    let days = opensh_core::calendar::days_from_civil(i64::from(y), m, d)
+        + (seconds / 86_400.0).floor() as i64;
+    let (y, m, d) = opensh_core::calendar::civil_from_days(days);
+    Some(u32::try_from(y).map_or(start, |y| y * 10_000 + m * 100 + d))
 }
 
 /// The torpedoes' per-tick buffer (`scratch`): one torpedo's homing targets.
@@ -290,9 +315,9 @@ fn resolve(
             };
             let failed = impact_roll < dated
                 || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
-            // A soft graze of an armed pistol that fails runs on (B 2.7 (A)): turned along
-            // the hull, the pistol still armed, free to strike and fire again; a harder dud
-            // ends the run.
+            // A soft graze of an armed pistol that fails runs on (B 2.7 (A)): it bounces off
+            // the hull relative to the ship (`run::graze`), the pistol still armed, free to
+            // strike and fire again; a harder dud ends the run.
             if failed
                 && armed
                 && face != DVec3::ZERO
@@ -303,8 +328,12 @@ fn resolve(
                     face,
                 ) < run::SOFT_GRAZE_SPEED
             {
-                if let Some(torpedo) = state.weapons.runs[i].as_mut() {
-                    run::turn_along(&mut state.bodies[i], torpedo, face);
+                let target_body = state.bodies[target.index()];
+                if let (Some(torpedo), Some(hull)) = (
+                    state.weapons.runs[i].as_mut(),
+                    state.weapons.hulls[target.index()],
+                ) {
+                    run::graze(&mut state.bodies[i], torpedo, face, &target_body, &hull);
                 }
                 return;
             }

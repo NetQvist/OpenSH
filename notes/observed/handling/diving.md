@@ -112,14 +112,15 @@ is very sensitive to it: from 75 % the model follows the recorded dive within 2.
 - Depth rate at other speeds (slow, standard) and stopped.
 
 ## OpenSH use
-`src/crates/opensh-sim/src/physics/vertical.rs` (`PATH_CAP` 19.5°, `ORDERED_PITCH` 14° and
-`HULL_SETTLE_FLOW`, `MAX_DIVE_RATE` 1.15 m/s, `MAX_DEPTH_RATE` 1.28 m/s, `PITCH_RATE` 2°/s,
-`dive.rs` `PLANE_DRAG`, `PATH_TAU`, the blows in `surfacing.md`),
-`physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`), `physics/model.rs`
-(`SUBMERGED_DRAG`); regression tests `observed_*` in
+`src/crates/opensh-sim/src/physics/vertical.rs` (`ORDERED_PITCH` 14°, the stern planes'
+easing, the planes' force and places, the hull's sections and `HEAVE_MASS_SHARE`),
+`vertical_step.rs` (`motion`), `dive.rs` (the dive tank's depth keeping), the blows in
+`surfacing.md`, `physics/orders.rs` (`ACK_DEPTH`, `PLANES_DELAY` 6.5 s, `ACK_CRASH`),
+`physics/model.rs` (`SUBMERGED_DRAG`); regression tests `observed_*` in
 `src/crates/opensh-sim/tests/it/physics.rs`; the periscope-depth run from 58 m as the
 reference for `real_handling_response_crash_then_periscope` (P ordered during a crash dive;
-`tests/it/real_handling_response.rs`); `documentation/simulation/physics.md`, "Physics".
+`tests/it/real_handling_response.rs`); `documentation/simulation/depth.md`, "Planes and
+the hull's motion".
 
 ## Specification used (2026-12-17)
 
@@ -147,3 +148,44 @@ asserted). The bow planes at 41 / 57 / 60 m of a crash dive to 70 m: 30 / 3 / 1.
 at 20 s against the recorded 11; old build the same): the main ballast floods at a third of
 its rate at the surfaced draught (2.2), so she is under only after about 30 s. The
 disagreements are on the analysis team's question list (dive2).
+
+## Specification used (2026-12-18, round 4: the planes' force and the hull's resistance)
+
+The analysis team's round-4 answers (twoteam/answers_round4_dive.md, folded into
+twoteam/diving_spec_two_team.md 2.4, 3.1, 3.3, 3.5, 4.1, 5.1, 5.3, 9.3, 9.4 (A)) replace the
+fitted path caps (19.5° / 20.5°, 1.15 / 1.28 m/s, 2°/s pitch rate, the planes' drag rule)
+with forces: each pair of planes pushes with `c·(1 + c)·drag·mass` at its cross-flow, the
+stern planes add thrust × `prop_fact`, the hull's eight sections meet the `UD` resistance
+by their own keel depth, the buoyancy at half the submerged draught rights her against the
+weight at `gc_height`, and the stern planes ease by the pitch rate. The records above stay
+as observed; where they now disagree, the specification decides and the gap is on the
+analysis team's question list (`tools/local/twoteam/questions-for-analysis-team.md`, r4dive).
+What the specification leaves open was fitted to these records: the planes' places (bow
+0.2, stern 0.48 of the length from midships) and the heave and pitch inertia (half the
+submerged mass); the reserve buoyancy is spread along the hull over the resistance band
+(without it a crash dive from flank pitched past 30°).
+
+Stock VIIC, round 4 against the build before it (in brackets): the crash dive from 10 kt
+within 5.2 m, about 5 m behind at 20 s (2.5 m), and its replay within 5.9 m (1.0); the dive
+from periscope depth within 5.1 m, about 5 m behind at 80 s (2.75); the rise from 145 m
+turns about 6 s later and 5 m deeper and climbs at 1.18 against 1.24 m/s, ending 18.1 m
+behind (2.1); P after a crash dive within 8.4 m, about 6 s behind on the way up (1.8);
+"surface and ahead full" from 12 m within 1.4 m (2.8); surfacing from periscope depth within
+1.0 m. The hull settles at 13.2-13.3° in a crash dive (11.7-12.7°; observed 11-12°) and
+rises at 13.0° (observed 12-13°). The crash dive's way at 31-36 s is about 4 kn against the
+recorded 6 kn (within 1 kn before): the planes' drag, now part of their force, takes it off.
+The catch at 60 m after a crash dive goes 4.6 m past (under 2 m). The bow planes at 41 / 57
+/ 60 m of a crash dive to 70 m: 30 / 1.3 / -2.9° (observed 27.5 / - / 0).
+
+Real-data runs (`real_handling*`, ignored tests; the build before in brackets): the stock
+VIIC crash from flank keeps 13.4 kn at 20 s and 11.8 kn at 31 s (16.7 and 16.3; recorded 11
+and 6) and is at 6.1 m keel at 31 s (8.0; recorded 14); from standard 5.9 m at 30 s and
+37.8 m at 60 s (6.2 and 38.0; recorded 14 and 49). The IXC crash dive from flank: depth
+within 5.7 m (7.7), speed within 6.8 kn (10.7). The slow dive onto the floor: 10.4 m at 78 s
+and 26.9 m at 156 s (26.3 and 44.4; recorded 16 and 32). D from 13 m starts to change after
+18.2 s (recorded 12.5; within its tolerance before) and is at 134 m at 123.6 s (recorded
+139); P from 58 m reaches 13-14 m after 85 s (recorded 70); S from 43 m starts up after
+15.8 s and rises at 0.74 m/s (recorded 10 s and 1 m/s); S from 145 m sinks a further 21.7 m
+(recorded 15). P 20 s into a crash dive from flank is level at periscope depth only after
+117 s (the test's limit 80 s). The stock IID's motors engage 39.8 s after the dive order
+(35.5).

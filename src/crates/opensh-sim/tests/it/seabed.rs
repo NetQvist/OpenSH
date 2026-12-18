@@ -479,7 +479,10 @@ fn an_ai_ship_keeps_off_a_bank_on_her_route() {
 /// water than the 0.77 of the reserve she had when the blow emptied the tanks at any depth.
 #[test]
 fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
-    let (mut s, id) = boat(40.0, 0.0, FlatSeabed(47.5));
+    // The floor 6 m below: the damage control clears the water before she sinks much
+    // further against her up-and-down resistance (twoteam/diving_spec_two_team.md 9.4 (A),
+    // round 4; was 7.5 m).
+    let (mut s, id) = boat(40.0, 0.0, FlatSeabed(46.0));
     let reserve = s.damage.reserve_buoyancy(id);
     let last = s.damage.compartments(id).len() - 1;
     let mut events = Vec::new();

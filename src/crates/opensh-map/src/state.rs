@@ -92,6 +92,7 @@ impl MapState {
             own_track: Vec::new(),
             sites: Vec::new(),
             selected: None,
+            identified: std::collections::HashMap::new(),
             radio: Vec::new(),
             last_scroll: None,
             target_site: None,

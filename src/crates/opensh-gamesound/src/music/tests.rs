@@ -200,33 +200,29 @@ fn a_torpedo_run_then_a_miss_holds_battle_one_more_check() {
 }
 
 #[test]
-fn a_sinking_the_player_caused_is_joy_first_and_defeat_sticks() {
+fn any_sinking_enemy_held_by_the_boats_senses_is_joy_first_and_defeat_sticks() {
     let mut s = snap();
-    let mut torpedo = unit(3, UnitKind::Torpedo, Side::Axis, ShipCategory::Other);
-    torpedo.launcher = Some(UnitId(0));
-    torpedo.alive = false;
-    s.units.push(torpedo);
     let mut d = MusicDirector::new(20.0);
-    d.situation(&s, 0.0);
-    // Unit 1 sinks without a hit by the player: no joy.
-    d.on_events(&[at(100.0, SimEventKind::Sunk { unit: UnitId(1) })], &s);
-    assert_ne!(d.situation(&s, 101.0), Situation::Joy);
-    d.on_events(
-        &[
-            at(
-                300.0,
-                SimEventKind::TorpedoHit {
-                    torpedo: UnitId(3),
-                    target: UnitId(2),
-                    position: DVec3::ZERO,
-                },
-            ),
-            at(400.0, SimEventKind::Sunk { unit: UnitId(2) }),
-        ],
-        &s,
-    );
-    assert_eq!(d.situation(&s, 410.0), Situation::Joy);
-    assert_eq!(d.situation(&s, 420.0), Situation::Normal);
+    assert_ne!(d.situation(&s, 0.0), Situation::Joy);
+    // Enemy 1 sinks (no torpedo of the player's) but is not held: no joy.
+    s.units[1].alive = false;
+    assert_ne!(d.situation(&s, 10.0), Situation::Joy);
+    // Held by the boat's own senses: the count changed and is above 0.
+    s.contacts.push(opensh_sim::sensors::ContactView {
+        target: UnitId(1),
+        bearing: 0.0,
+        range: 1000.0,
+    });
+    assert_eq!(d.situation(&s, 20.0), Situation::Joy);
+    // The same count at the next check: no joy; a second ship starting to sink: joy again.
+    assert_ne!(d.situation(&s, 30.0), Situation::Joy);
+    s.units[2].alive = false;
+    s.contacts.push(opensh_sim::sensors::ContactView {
+        target: UnitId(2),
+        bearing: 0.0,
+        range: 1500.0,
+    });
+    assert_eq!(d.situation(&s, 40.0), Situation::Joy);
     d.on_events(&[at(1000.0, SimEventKind::Sunk { unit: UnitId(0) })], &s);
     assert_eq!(d.situation(&s, 1001.0), Situation::Defeat);
     assert_eq!(d.situation(&s, 9000.0), Situation::Defeat);

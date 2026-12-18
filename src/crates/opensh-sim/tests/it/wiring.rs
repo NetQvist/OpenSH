@@ -548,8 +548,11 @@ fn flooding_makes_the_boat_heavy() {
         "{dry} {dry_deepest}"
     );
     assert!((fast - 40.0).abs() < 3.0, "{fast}");
+    // Slower, the planes carry less (their force grows with the flow times one plus it,
+    // twoteam/diving_spec_two_team.md 3.1 (A), round 4: about 3.7 m deeper at Slow; was 5 m
+    // and more with the planes' squared flow).
     assert!(
-        slow_deepest > fast_deepest + 5.0,
+        slow_deepest > fast_deepest + 2.5,
         "{slow_deepest} {fast_deepest}"
     );
     // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.

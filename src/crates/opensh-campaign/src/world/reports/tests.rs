@@ -82,19 +82,21 @@ fn a_group_is_reported_once_per_slot_by_the_boat_near_it() {
 #[test]
 fn the_nearest_standing_radio_contact() {
     let t0 = CampaignTime::parse("1941-03-01T00:00").unwrap();
-    let report = |x: f64, z: f64, minutes: i64, reporter: Reporter| ContactReport {
+    let report = |group: u64, x: f64, z: f64, minutes: i64, warship: bool| ContactReport {
+        group,
         at: CampaignTime(t0.0 + minutes),
         position: WorldPos::new(x, 0.0, z),
-        reporter,
+        warship,
         ..ContactReport::default()
     };
     let heard = vec![
-        // 10 km north, by headquarters, still standing.
-        report(0.0, -10_000.0, 0, Reporter::Headquarters),
-        // 5 km east, by a boat, gone after the opportunity decay (540 min).
-        report(5_000.0, 0.0, 0, Reporter::Boat("U-1".into())),
+        // 10 km north, a warship group (the important decay, 2880 min): still standing,
+        // whoever sent it.
+        report(1, 0.0, -10_000.0, 0, true),
+        // 5 km east, a merchant group: gone after the opportunity decay (540 min).
+        report(2, 5_000.0, 0.0, 0, false),
         // 30 km east, just heard.
-        report(30_000.0, 0.0, 590, Reporter::Headquarters),
+        report(3, 30_000.0, 0.0, 590, false),
     ];
     let now = CampaignTime(t0.0 + 600);
     let rc = RadioContacts::default();

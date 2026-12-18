@@ -250,6 +250,7 @@ pub fn fire(
     let body = state.bodies[shooter.index()];
     let realistic_reload = state.realism.realistic_reload;
     let unlimited = state.weapons.unlimited_torpedoes && state.units[shooter.index()].player;
+    let today = super::flight::running_date(state).unwrap_or(0);
     let Some(Some(launcher)) = state.weapons.launchers.get_mut(shooter.index()) else {
         return None;
     };
@@ -259,8 +260,9 @@ pub fn fire(
         return None;
     };
     let class = launcher.kinds[kind].clone();
-    // The date the torpedo entered its tube sets its failures (B 2.6 (A)).
-    let entered = t.loaded_on;
+    // The date the torpedo entered its tube sets its failures, arming distance and gyro
+    // limit (B 2.6 (A)); a tube not yet stamped takes the running date.
+    let entered = if t.loaded_on != 0 { t.loaded_on } else { today };
     let ClassParams::Torpedo(params) = &class.params else {
         return None;
     };
@@ -294,8 +296,10 @@ pub fn fire(
     } else {
         body.heading
     };
-    let gyro = opensh_core::angle::wrap_pi(course - launch_heading)
-        .clamp(-params.max_gyro_angle, params.max_gyro_angle);
+    let gyro = opensh_core::angle::wrap_pi(course - launch_heading).clamp(
+        -params.gyro_limit_on(entered),
+        params.gyro_limit_on(entered),
+    );
     let dir = heading_vector(launch_heading);
     let (mut position, depth_below) = tube_start(state, shooter, &body, tube, stern, dir);
     // The torpedo lies in its tube with its nose at the muzzle; it slides out over the eject
@@ -432,7 +436,7 @@ pub fn launch_faults_on(
             torpedo,
         )
     });
-    Faults::roll(&r, pistol, hazard, params.arming_distance, u)
+    Faults::roll(&r, pistol, hazard, params.arming_on(date), u)
 }
 
 /// The sea state the pistols feel: the modelled sea's WMO figure, else the sensors'

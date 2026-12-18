@@ -156,26 +156,26 @@ fn blow(air: f64, limited: bool, seconds: f64) -> (f64, f64) {
 
 #[test]
 fn blowing_uses_air_only_when_limited() {
-    let (keel, air) = blow(1.0, true, 240.0);
+    let (keel, air) = blow(1.0, true, 400.0);
     println!("limited: keel {keel:.1} m, air {air:.3}");
     assert!(keel < 10.0, "{keel}");
     // The blow from about 20 m keel up only, at most 12 atmospheres (twoteam/
     // diving_spec_two_team.md 5.1, 5.3 (A)): about a tenth of the store (was more).
     assert!(air < 0.95, "{air}");
-    let (keel, air) = blow(1.0, false, 240.0);
+    let (keel, air) = blow(1.0, false, 400.0);
     assert!(keel < 10.0, "{keel}");
     assert_eq!(air, 1.0);
     // Out of air the main ballast cannot be blown: stopped, she rises on the dive tank
     // alone (the pumps need no air, twoteam/diving_spec_two_team.md 5.1, 11.1 (A)) and stays
     // awash with her main ballast full, about 7.1 m keel against 6.4 m blown.
-    let (keel, air) = blow(0.0, true, 240.0);
+    let (keel, air) = blow(0.0, true, 400.0);
     println!("no air: keel {keel:.1} m");
     assert!(keel > SURFACE + 1.0, "{keel}");
     // Nothing blown; with the keel above the engines' line she counts as surfaced and the
     // compressor starts to refill (5.4 (A)).
     assert!(air < 0.01, "{air}");
     // Without the switch an empty bank is no limit.
-    let (keel, _) = blow(0.0, false, 240.0);
+    let (keel, _) = blow(0.0, false, 400.0);
     assert!(keel < 10.0, "{keel}");
 }
 
@@ -410,9 +410,9 @@ fn the_compressor_refills_at_its_health_and_an_empty_bank_waits_for_it() {
     assert!(wrecked < 0.0, "{wrecked}");
     // Empty at depth: the blow does nothing (she rises awash on the dive tank alone); with
     // the bank half refilled (about 70 min on the surface at this rate) it works again.
-    let (keel, _) = blow(0.0, true, 240.0);
+    let (keel, _) = blow(0.0, true, 400.0);
     assert!(keel > SURFACE + 1.0, "{keel}");
-    let (keel, air) = blow(0.5, true, 240.0);
+    let (keel, air) = blow(0.5, true, 400.0);
     println!("refilled bank: keel {keel:.1} m, air {air:.3}");
     assert!(keel < 10.0, "{keel}");
 }

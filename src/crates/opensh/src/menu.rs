@@ -47,9 +47,14 @@ pub fn realism_model(vfs: &Vfs) -> RealismModel {
 }
 
 /// An academy course's date (year, month, day), every course, training or exam
-/// (twoteam/behaviour_spec_two_team.md 10.3 (A)): it sets the clock, the boat's dated fit
-/// and the crew's roster year.
+/// (twoteam/behaviour_spec_two_team.md 10.3 (A)): it sets the clock and the boat's dated fit
+/// (the Type VII family's 1939 fit; which variant of the family is A?).
 pub const ACADEMY_DATE: (i32, u32, u32) = (1939, 9, 1);
+/// The boat family every academy course sets (a Type VII class name for the layout) and the
+/// roster tier it loads, `crew_config_VII_1.cfg` (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+const ACADEMY_CREW_FAMILY: &str = "Type VII";
+/// The academy crew's roster tier.
+const ACADEMY_CREW_TIER: u8 = 1;
 
 /// The scenario a menu launch starts: the mission file with the chosen boat in place of
 /// the mission's (`session::load_scenario_as`) and the chosen realism switches.
@@ -70,14 +75,16 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
     // An academy course, training or exam: the course's guns and the date, 1 September
     // 1939 at a random hour and minute (twoteam/behaviour_spec_two_team.md 10.3 (A)).
     if let Some(course) = launch.course {
-        // The crew is one fixed set-up for every course, whatever year the course's mission
-        // carries: the boat type's roster of the course date's year (twoteam/
-        // behaviour_spec_two_team.md 10.3 (A?); crew_spec_two_team.md 1.4 (A)). Loaded
-        // before the fit, which places the men at its guns.
-        if let Err(e) = opensh_sim::crew::load_player_crew_for_date(
+        // Every course sets the boat family to the Type VII and loads the crew from the first
+        // tier's Type VII roster, `data/Cfg/crew_config_VII_1.cfg`, named directly: not the
+        // course year's roster, not the mission's boat (twoteam/behaviour_spec_two_team.md
+        // 10.3 (A)); the crew is exactly that file's entries. Loaded before the fit, which
+        // places the men at its guns.
+        if let Err(e) = opensh_sim::crew::load_player_crew_roster(
             vfs,
             &mut scenario.state,
-            ACADEMY_DATE.0 as u32 * 10_000 + ACADEMY_DATE.1 * 100 + ACADEMY_DATE.2,
+            ACADEMY_CREW_FAMILY,
+            ACADEMY_CREW_TIER,
         ) {
             tracing::warn!(error = %e, "academy crew not loaded; the mission's stays");
         }
@@ -439,6 +446,8 @@ pub struct FrontEnd {
     pub stack: ScreenStack,
     /// Shown instead of the menus while a mission loads.
     pub loading: Option<LoadingView>,
+    /// The running data set (the loading route's built-in default depends on it).
+    profile: opensh_app::profile::ProfileId,
 }
 
 impl FrontEnd {
@@ -502,6 +511,7 @@ impl FrontEnd {
             ui,
             stack,
             loading: None,
+            profile,
         })
     }
 
@@ -609,12 +619,13 @@ impl FrontEnd {
         match &mut self.loading {
             Some(l) => {
                 let ui = &mut self.ui;
+                let route = crate::loading::default_path(self.profile);
                 let texture = l
                     .texture
                     .get_or_insert_with(|| {
                         l.picture
                             .as_deref()
-                            .and_then(|p| crate::loading::load_picture(ui, p))
+                            .and_then(|p| crate::loading::load_picture(ui, p, route))
                     })
                     .as_ref();
                 let mut list = crate::loading::draw(ui, texture, l.progress, (w, h));

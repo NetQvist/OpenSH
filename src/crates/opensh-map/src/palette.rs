@@ -27,9 +27,9 @@ pub(super) const RADIO: Rgba = [90, 60, 150, 255];
 pub(super) const SIDE_ENEMY: Rgba = [190, 25, 25, 255];
 pub(super) const SIDE_OWN: Rgba = [30, 60, 190, 255];
 pub(super) const SIDE_NEUTRAL: Rgba = [40, 120, 50, 255];
-/// The faint grey circles round a clicked ship (twoteam/behaviour_spec_two_team.md 8.9 (A);
-/// the shade and the dashes are *ours*).
-pub(super) const SENSOR_RING: Rgba = [85, 85, 85, 175];
+/// The faint grey sensor shapes round a clicked ship: grey 0.2 at about 30 % opacity
+/// (twoteam/behaviour_spec_two_team.md 8.9 (A)).
+pub(super) const SENSOR_RING: Rgba = [51, 51, 51, 77];
 /// A contact whose side the crew does not know (grey; twoteam/behaviour_spec_two_team.md
 /// 8.8 (D): "unknown" colour; the shade is *ours*).
 pub(super) const SIDE_UNKNOWN: Rgba = [120, 120, 120, 255];

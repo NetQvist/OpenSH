@@ -138,8 +138,7 @@ steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`.
   |---|---|---|
   | Rudder gain (× K′, surfaced and submerged) | `Rudders.drag / 0.05` | *guess* |
   | Rudder and stern planes without wash | `prop_fact` (0.05 on every boat with data; 0 = no wash term) | data, Likely; observed: without wash about 20 × weaker |
-  | Plane gain (× the path angle the planes hold) | `(Front + Rear diveplane drag) / 0.05` | *guess* |
-  | Stern planes' share | `Rear / (Front + Rear)` drag (0.5 on every stock boat) | *guess* |
+  | Plane gain, stern planes' share (printed only; the depth model uses each pair's `drag` in its force, `depth.md` "Planes and the hull's motion") | `(Front + Rear diveplane drag) / 0.05`, `Rear / (Front + Rear)` | *guess* |
   | Bollard speeds of the thrust law | × flank / VIIC flank, surfaced and submerged | *guess* |
   | Submerged drag factor (6 on the VIIC) | × (`Submerged.drag.LR / Surfaced.drag.LR`) / (0.2/0.3), within 0.25-4 × | *guess* |
   | Yaw and pitch inertia (× T′, ÷ the planes' pitch rate, never quicker than the VIIC) | (mass / 761 t) × (67.4 m / L), within 0.25-4 | *guess* |

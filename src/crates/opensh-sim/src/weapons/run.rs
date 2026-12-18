@@ -147,7 +147,7 @@ pub fn advance(
         }
         let fraction = step / (run.speed * h);
         let limit = max_turn * fraction;
-        let armed = run.travelled >= params.arming_distance;
+        let armed = run.travelled >= params.arming_on(run.dated);
         if run.faults.premature_at.is_some_and(|d| run.travelled >= d) && armed {
             return Outcome::Premature {
                 position: body.position,
@@ -180,7 +180,7 @@ pub fn advance(
         let end = start + body.forward() * horizontal - DVec3::Y * dz;
         body.pitch = (-dz).atan2(horizontal);
         body.vertical_speed = -dz / h;
-        let armed_at = params.arming_distance;
+        let armed_at = params.arming_on(run.dated);
         let mut best: Option<(f64, UnitId)> = None;
         for t in targets {
             let Some(s) = segment_box(start, end, &t.body, &t.hull) else {
@@ -267,8 +267,9 @@ pub fn face_outward(p: DVec3, body: &Body, hull: &Hull) -> DVec3 {
 /// speed)): the torpedo's speed into the hull face, relative to the target, is below this
 /// (m/s).
 pub const SOFT_GRAZE_SPEED: f64 = 0.4;
-/// A struck torpedo that runs on is set this far off the face (m), clear of the hull box.
-pub const GRAZE_CLEARANCE: f64 = 0.5;
+/// Share of the speed into the struck face (relative to the ship) a soft graze keeps, moving
+/// off the face (twoteam/behaviour_spec_two_team.md 2.7 (A), round 4: 0.3).
+pub const GRAZE_BOUNCE: f64 = 0.3;
 
 /// The speed (m/s) at which a torpedo on `heading` at `speed` closes on the hull face with
 /// outward normal `outward` of a target moving with `target` (relative velocity into the
@@ -279,19 +280,40 @@ pub fn closing_speed(heading: f64, speed: f64, target: &Body, outward: DVec3) ->
     (own - theirs).dot(-outward)
 }
 
-/// Turns a torpedo that struck a face of normal `outward` along it: the heading becomes the
-/// track's part along the face (the way it was already going), the gyro course with it, and
-/// the torpedo is set [`GRAZE_CLEARANCE`] off the face. Straight on (no part along it) keeps
-/// the heading.
-pub fn turn_along(body: &mut Body, run: &mut TorpedoRun, outward: DVec3) {
-    let track = DVec3::new(body.heading.sin(), 0.0, -body.heading.cos());
-    let along = track - outward * track.dot(outward);
-    if along.length() > 1e-6 {
-        let a = along.normalize();
-        body.heading = wrap_pi(a.x.atan2(-a.z));
+/// A soft graze off the face of normal `outward` of `target` (hull box `hull`)
+/// (twoteam/behaviour_spec_two_team.md 2.7 (A), round 4): measured relative to the ship, the
+/// torpedo's motion into the face is reversed at [`GRAZE_BOUNCE`] of its size and its motion
+/// along the face kept; it is set back exactly onto the face by the depth its nose had gone
+/// in, square to the face (no clearance). The torpedo keeps its own running speed: its
+/// heading becomes that of the new motion over the ground, nearly along the face (the
+/// heading's small turn by the hit's geometry is A? in the item; along the face is its
+/// stand-in), and the gyro course with it.
+pub fn graze(body: &mut Body, run: &mut TorpedoRun, outward: DVec3, target: &Body, hull: &Hull) {
+    let n = DVec3::new(outward.x, 0.0, outward.z).normalize_or_zero();
+    let own = DVec3::new(body.heading.sin(), 0.0, -body.heading.cos()) * body.speed;
+    let theirs = target.forward() * target.speed;
+    let rel = own - theirs;
+    let into = rel.dot(-n).max(0.0);
+    let along = rel - n * rel.dot(n);
+    let ground = theirs + along + n * (GRAZE_BOUNCE * into);
+    if ground.length() > 1e-9 {
+        body.heading = wrap_pi(ground.x.atan2(-ground.z));
         run.course = body.heading;
     }
-    body.position += outward * GRAZE_CLEARANCE;
+    body.position += n * penetration(body.position, target, hull, n);
+}
+
+/// How far (m) point `p` lies inside the face of normal `n` of a hull box, square to the
+/// face (0 outside).
+fn penetration(p: DVec3, target: &Body, hull: &Hull, n: DVec3) -> f64 {
+    let forward = target.forward();
+    let starboard = DVec3::new(target.heading.cos(), 0.0, target.heading.sin());
+    let d = p - target.position;
+    if n.dot(forward).abs() > n.dot(starboard).abs() {
+        (hull.length / 2.0 - d.dot(forward).abs()).max(0.0)
+    } else {
+        (hull.beam / 2.0 - d.dot(starboard).abs()).max(0.0)
+    }
 }
 
 /// First parameter s in [0, 1] at which the segment `a → b` lies inside the hull box of a
@@ -325,6 +347,11 @@ pub fn segment_box(a: DVec3, b: DVec3, body: &Body, hull: &Hull) -> Option<f64> 
                 return None;
             }
         }
+    }
+    // A segment that only touches the box (a torpedo set back onto a face moving off it)
+    // is no contact.
+    if (t1 - t0) * d.length() < 1e-6 {
+        return None;
     }
     Some(t0)
 }
@@ -404,9 +431,19 @@ mod tests {
             ejecting: 0.0,
             dated: 0,
         };
-        turn_along(&mut body, &mut run, outward);
-        assert!(body.heading.abs() < 1e-9, "north, along the hull");
-        assert!((body.position.x + 5.5).abs() < 1e-9, "clear of the face");
+        // The nose 0.2 m into the port side: set back onto the face, heading north and a
+        // little out, at 0.3 of the 0.35 m/s it came in with.
+        body.position.x = -4.8;
+        let into = closing_speed(heading, 20.0, &t, outward);
+        graze(&mut body, &mut run, outward, &t, &hull);
+        assert!((body.position.x + 5.0).abs() < 1e-9, "on the face");
+        let out = -(20.0 * body.heading.sin());
+        assert!((out - GRAZE_BOUNCE * into).abs() < 1e-3, "{out}");
+        assert!(body.heading.abs() < 0.01, "about north, along the hull");
+        assert_eq!(run.course, body.heading);
+        // Moving off the face from it, the next step does not strike again.
+        let next = body.position + DVec3::new(body.heading.sin(), 0.0, -body.heading.cos());
+        assert!(segment_box(body.position, next, &t, &hull).is_none());
     }
 
     #[test]

@@ -11,8 +11,7 @@ impl WorldRun {
         self.heard_revision += 1;
         let line = report.text(&self.texts);
         self.say(t, line);
-        let friends = self.friends.clone();
-        for e in self.orders.on_report(report, centre, &friends, &self.texts) {
+        for e in self.orders.on_report(report, centre, &self.texts) {
             self.order_event(t, e);
         }
     }

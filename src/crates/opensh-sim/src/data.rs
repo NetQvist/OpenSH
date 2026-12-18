@@ -587,6 +587,12 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
             .get_i64("UnitType")
             .and_then(|t| i32::try_from(t).ok())
             .unwrap_or(-1),
+        propellers: sim.map(
+            |s| match s.tree.get(&format!("{}Propulsion.Propellers", s.prefix)) {
+                Some(controllers::Value::Array(v)) => v.len() as u32,
+                _ => 0,
+            },
+        ),
         ..ShipParams::default()
     }
 }

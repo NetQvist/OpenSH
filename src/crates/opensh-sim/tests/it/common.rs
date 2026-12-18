@@ -5,7 +5,8 @@
 use glam::DVec3;
 
 use opensh_sim::physics::{
-    Depths, Endurance, HullDims, KNOT, NAUTICAL_MILE, Propulsion, ShipParams, SubmarineParams,
+    Depths, Endurance, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
+    SubmarineParams,
 };
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimState, UnitClass, UnitId, UnitKind};
@@ -31,6 +32,10 @@ pub fn viic_hull() -> SubmarineParams {
                 power: 3200.0 * HP,
                 rpm: 480.0,
             },
+            // The stock VIIC `.sim`'s resistance lines and centre of gravity.
+            drag_surfaced: HydroDrag { lr: 0.3, ud: 0.1 },
+            drag_submerged: HydroDrag { lr: 0.2, ud: 0.15 },
+            gc_height: 2.4,
             ..ShipParams::default()
         },
         electric: Propulsion {
@@ -39,8 +44,12 @@ pub fn viic_hull() -> SubmarineParams {
             rpm: 290.0,
         },
         submerged_mass: 865.0e3,
-        // The stock VIIC `.sim`'s submerged draught (the engines' line at 7.9 m).
+        // The stock VIIC `.sim`'s submerged draught (the engines' line at 7.9 m), planes and
+        // screws.
         submerged_draught: 6.4,
+        dive_plane_drag: [0.025, 0.025],
+        dive_plane_prop_fact: [0.0, 0.05],
+        screw_count: 2,
         ..SubmarineParams::default()
     }
 }

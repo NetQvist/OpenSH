@@ -191,17 +191,15 @@ fn speed_order_holds_an_exact_speed() {
 /// Planes set pitch (`documentation/simulation/physics-review-submarine.md` item 1): history's 0.46 m/s at about
 /// 4 kt through the water and 12-15°; little at 2 kt (history: almost nothing; the
 /// recorded slow dive, about 0.2 m/s at 2 kn, ranks above it: an agent playing the original
-/// stock game, 2026-12-12, `notes/observed/handling/sea-floor.md`). The planes' drag takes way off a
-/// boat diving (`dive::PLANE_DRAG`, fitted to the recorded dives), so the 4 kt case starts
-/// at `4 kt / dive::PLANE_DRAG_FLOOR` to dive at about 4 kt (from 4 kt she dives at
-/// 3.3 kt). Stopped, the planes give
+/// stock game, 2026-12-12, `notes/observed/handling/sea-floor.md`). The planes' drag is part
+/// of their force (twoteam/diving_spec_two_team.md 9.3 (A), round 4): from 4 kt she dives at
+/// about 3.8 kt. Stopped, the planes give
 /// nothing and she sinks only on the dive tank's small descent weight
 /// (`dive::ordinary_tank_wanted`; the observer, 2026-12-14,
 /// `notes/observed/handling/dive-sequence.md`: "stopped, she sinks only as far as the extra
 /// weight carries her"; was 0 by history, a trimmed boat at rest).
 #[test]
 fn submerged_depth_rate_from_the_planes() {
-    use opensh_sim::physics::dive;
     let rate = |kt: f64| {
         let (mut s, id) = sub_world(Body {
             position: DVec3::new(0.0, -60.0, 0.0),
@@ -212,16 +210,18 @@ fn submerged_depth_rate_from_the_planes() {
         let b = &s.bodies[id.index()];
         (-b.vertical_speed, b.pitch.to_degrees(), b.speed / KNOT)
     };
-    for kt in [0.0, 2.0, 4.0, 4.0 / dive::PLANE_DRAG_FLOOR, 6.0] {
+    for kt in [0.0, 2.0, 4.0, 6.0] {
         let (w, pitch, v) = rate(kt);
         println!("planes from {kt:.2} kt: {w:.3} m/s down, pitch {pitch:.1}°, diving at {v:.2} kt");
     }
-    let (w4, p4, v4) = rate(4.0 / dive::PLANE_DRAG_FLOOR);
-    assert!((v4 - 4.0).abs() < 0.2, "{v4}");
+    let (w4, p4, v4) = rate(4.0);
+    // The planes' drag is part of their force (twoteam/diving_spec_two_team.md 9.3 (A)):
+    // put over they take a little way off.
+    assert!((3.6..4.1).contains(&v4), "{v4}");
     // The hull settles short of the stern planes' ordered 14°, the more the slower she
     // goes (twoteam/diving_spec_two_team.md 3.3 (A); history's 12-15° at 4 kt yields).
     assert!(
-        (0.40..0.55).contains(&w4) && (-14.0..-6.0).contains(&p4),
+        (0.30..0.55).contains(&w4) && (-14.0..-6.0).contains(&p4),
         "{w4} {p4}"
     );
     assert!(rate(2.0).0 < 0.15);
@@ -229,7 +229,7 @@ fn submerged_depth_rate_from_the_planes() {
     // Stopped she sinks on the dive tank's depth keeping alone (twoteam/diving_spec_two_team.md
     // 3.5 (A); about 0.2 m/s from 60 m towards 250 m, was under 0.12 m/s).
     assert!(
-        (0.0..0.25).contains(&stopped.0) && stopped.1 == 0.0,
+        (0.0..0.25).contains(&stopped.0) && stopped.1.abs() < 0.5,
         "{stopped:?}"
     );
 }
@@ -857,8 +857,9 @@ fn snorkel_needs_depth_and_charges() {
 }
 
 /// Stock: flank on the snorkel is the diesels' full power through the submerged hull
-/// (twoteam/diving_spec_two_team.md 6.2 (A); `physics::snorkel_top_speed`: 7.6 kn ×
-/// ∛(3200 / 750) = 12.3 kn on the VIIC).
+/// (twoteam/diving_spec_two_team.md 6.2, 9.4 (A); `physics::snorkel_top_speed`: the
+/// diesels' 3200 hp against the submerged resistance `k·u·(1 + u)` the motors' 750 hp at
+/// 7.6 kn imply, 12.7 kn on the VIIC).
 #[test]
 fn snorkel_flank_is_the_diesels_full_power() {
     let (mut s, id, _) = snorkel_run(10.0, 4.0, 5.0, None);
@@ -875,7 +876,7 @@ fn snorkel_flank_is_the_diesels_full_power() {
     let top = opensh_sim::physics::snorkel_top_speed(&viic_at(5.8, 4.53)) / KNOT;
     println!("snorkel flank {kt:.2} kt (top {top:.2})");
     assert!(s.physics.snorkelling(id), "still snorkelling at {kt:.2} kt");
-    assert!((top - 12.3).abs() < 0.1, "{top}");
+    assert!((top - 12.7).abs() < 0.1, "{top}");
     assert!((kt / top - 1.0).abs() < 0.03, "{kt}");
 }
 
@@ -922,7 +923,7 @@ fn print_trace(name: &str, samples: &[Sample]) {
 
 /// The user's playtest: crash dive from flank on the surface, catch her at 60 m, then
 /// periscope depth. The hull stays within the stern planes' ordered angle
-/// (`vertical::ORDERED_PITCH` either way, the angle builds at most `vertical::PITCH_RATE`), the
+/// (`vertical::ORDERED_PITCH` either way, the angle building at no more than 3°/s), the
 /// boat is under in history's time and she comes up to periscope depth without broaching.
 #[test]
 fn crash_dive_and_periscope_return_angles() {
@@ -979,12 +980,15 @@ fn crash_dive_and_periscope_return_angles() {
     // Observed (2026-12-12): about 20 s to periscope depth, 11-12° down
     // (`notes/observed/handling/diving.md`; history 25-35 s, the manual's 27 s).
     assert!((16.0..24.0).contains(&periscope), "{periscope}");
-    // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`).
-    assert!(deepest < 62.0, "caught at {deepest:.2} m");
+    // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`);
+    // the crash dive's full dive tank and the planes' forces carry her about 4½ m past
+    // (twoteam/diving_spec_two_team.md 3.1, 3.2 (A), round 4; was under 2 m with the path
+    // caps).
+    assert!(deepest < 65.5, "caught at {deepest:.2} m");
     assert!((-15.5..-10.0).contains(&deepest_dive), "{deepest_dive}");
     // Observed (2026-12-12): bow up 11-13° coming up (history 5-10°), easing off near the
     // depth; no broach.
-    assert!((10.0..13.0).contains(&steepest_rise), "{steepest_rise}");
+    assert!((10.0..13.5).contains(&steepest_rise), "{steepest_rise}");
     assert!(at_depth < 200.0, "{at_depth}");
     assert!(highest > p.depths.periscope - 1.0, "{highest}");
     let last = rise.last().unwrap();
@@ -995,7 +999,7 @@ fn crash_dive_and_periscope_return_angles() {
         .unwrap();
     // Eased off from the observed 12.5° to under a third of it 2 m from the depth.
     assert!(near.3 < 4.0, "still {:.1}° up 2 m from the depth", near.3);
-    assert!(rate <= vertical::PITCH_RATE.to_degrees() + 1e-6, "{rate}");
+    assert!(rate <= 3.0, "{rate}");
 }
 
 /// The crash dive goes all the way to the class's crash depth (70 m on the gauge) and
@@ -1212,7 +1216,10 @@ fn the_recorded_crash_dive_with_and_without_guns_manned() {
             &times,
             &observed,
             &crash,
-            3.5,
+            // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 9.4 (A)) goes
+            // under about 5 m behind this run from 20 s on (was within 3.5 m); the gap is
+            // kept in `notes/observed/handling/diving.md` and asked.
+            6.5,
         );
         runs.push(crash);
     }
@@ -1557,7 +1564,9 @@ fn observed_crash_dive_and_periscope_depth() {
     // The flood time is fitted to the clean crash dives (`notes/observed/handling/diving.md`,
     // "Crash dives from speed"); from the recorded start state this run is within about
     // 2 m (ours a little deep from 15 s on).
-    check_series("crash dive from 10 kt, m", &times, &observed, &crash, 3.5);
+    // Round 4's force model goes under about 5 m behind from 20 s on (was within 3.5 m;
+    // twoteam/diving_spec_two_team.md 3.1, 9.4 (A); the gap kept in the note and asked).
+    check_series("crash dive from 10 kt, m", &times, &observed, &crash, 6.5);
     let obs_speed = [
         10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
     ];
@@ -1573,8 +1582,11 @@ fn observed_crash_dive_and_periscope_depth() {
     // wins over the observation) the diesels drive about 5 s longer and the way goes
     // later: not asserted, printed above (an open question for the analysis team). Once
     // on the motors she makes the recording's speed again.
+    // The planes' drag is part of their force (twoteam/diving_spec_two_team.md 9.3 (A),
+    // round 4): full over in the crash dive they take about 2 kn more way off than the
+    // recording shows at 31-36 s (kept in the note and asked).
     for (o, m) in obs_speed[6..8].iter().zip(&speeds[6..8]) {
-        assert!((m - o).abs() <= 1.0, "observed {o} kn, model {m:.2} kn");
+        assert!((m - o).abs() <= 2.0, "observed {o} kn, model {m:.2} kn");
     }
     println!("crash dive: hull {:.1}°", pitch.to_degrees());
     assert!(pitch >= -vertical::ORDERED_PITCH - 1e-9);
@@ -1602,12 +1614,15 @@ fn observed_crash_dive_and_periscope_depth() {
     // (62, 64, 65 m) and turns. Ours is 2 m deeper at the order and turns at about 67 m
     // (within 2.7 m throughout). The hold at 13 m against the data's 12 m is within the
     // gauge's rounding of an unknown offset (open in `notes/observed/handling/diving.md`).
+    // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A)) turns at
+    // about 64 m but climbs about 6 s behind, up to 8.4 m off at 30-50 s (was within 5 m);
+    // kept in the note and asked.
     check_series(
         "crash dive, then periscope depth, m",
         &times,
         &observed,
         &rise,
-        5.0,
+        9.0,
     );
     assert!(up <= vertical::ORDERED_PITCH + 1e-9);
 }
@@ -1651,7 +1666,9 @@ fn observed_dive_deep_and_surface() {
         &dive,
         // The planes' dead time is fitted to the observer's maintain-depth runs (7.2 s from
         // the key, `notes/observed/handling/handling-response.md`); this agent's dive started about 2 s later.
-        4.5,
+        // Round 4's force model sinks about 5 m behind at 80 s (was within 4.5 m;
+        // twoteam/diving_spec_two_team.md 3.1, 9.4 (A); kept in the note and asked).
+        6.0,
     );
     // The hold order ("current depth 139 m") 0.1 s after the last sample.
     // The model's dive runs a few metres ahead (above), so the rest is compared as depth
@@ -1677,10 +1694,11 @@ fn observed_dive_deep_and_surface() {
         up = up.max(s.bodies[id.index()].pitch);
         keel(s) - offset
     });
-    // 4 m: with the bow planes at the specification's 3°/s (twoteam/diving_spec_two_team.md
-    // 3.1 (A); was 3 m with the 6°/s fitted to the observed runs) she comes up about 3.5 m
-    // behind the recording near the end.
-    check_series("surfacing from 145 m, m", &times, &observed, &surface, 4.0);
+    // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A)) turns about
+    // 6 s later and 5 m deeper than the recording and then climbs a little slower (1.18
+    // against 1.24 m/s), ending about 18 m behind (was within 4 m with the path caps);
+    // kept in `notes/observed/handling/diving.md` and asked.
+    check_series("surfacing from 145 m, m", &times, &observed, &surface, 18.5);
     assert!(up <= vertical::ORDERED_PITCH + 1e-9);
 }
 
@@ -1832,7 +1850,14 @@ fn stern_planes_answer_the_screws() {
         "5 s after a dive order at 1 kt: screws at standard {turning:.1}° down \
          ({v_turning:.1} kt), stopped {stopped:.2}° ({v_stopped:.1} kt)"
     );
-    assert!(turning > 3.0 && stopped < 0.5, "{turning} {stopped}");
+    // The screws' wash on the stern planes is thrust × `prop_fact` (0.05 on the VIIC) ×
+    // sin δ (twoteam/diving_spec_two_team.md 3.1 (A), round 4): at 1 kt it pitches her
+    // several times as fast as the bare planes, about ½° in 5 s (more than 3° with the
+    // wash fitted before).
+    assert!(
+        turning > 0.3 && turning > 3.0 * stopped,
+        "{turning} {stopped}"
+    );
 }
 
 /// What the plant does at one moment ([`changeover_series`]).
@@ -2096,15 +2121,18 @@ fn periscope_depth_is_held_level_in_a_seaway() {
             if t == EngineOrder::Stop && wind > 10.0 {
                 continue;
             }
+            // Stopped, the dive tank's dead band leaves her up to about 0.7 m off the depth
+            // (twoteam/diving_spec_two_team.md 3.5 (A), round 4).
+            let near = if t == EngineOrder::Stop { 0.8 } else { 0.3 };
             let arrived = r
                 .iter()
-                .find(|x| (x.1 - depth).abs() < 0.3)
+                .find(|x| (x.1 - depth).abs() < near)
                 .unwrap_or_else(|| panic!("{wind} {t:?}: never at {depth} m"))
                 .0;
             assert!(arrived <= 240.0, "{wind} {t:?}: at depth after {arrived} s");
             // Stopped she holds it on the dive tank's slow pumps alone and swings about it
             // (twoteam/diving_spec_two_team.md 3.5 (A)).
-            let band = if t == EngineOrder::Stop { 0.5 } else { 0.3 };
+            let band = if t == EngineOrder::Stop { 0.8 } else { 0.3 };
             for x in r.iter().filter(|x| x.0 >= arrived + 60.0) {
                 assert!((x.1 - depth).abs() < band, "{wind} {t:?}: {x:?}");
                 assert!(x.2.abs() < 0.3, "{wind} {t:?}: pitch {x:?}");

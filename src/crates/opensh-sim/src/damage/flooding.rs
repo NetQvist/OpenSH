@@ -40,7 +40,10 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     // the team (none while silent, manual, unless the boat must pump, `physics`).
     repair::upkeep(state, id, events);
     hurt_crew(state, id);
-    state.damage.rows[i].crush_spread = crush_spread(state, id);
+    // Drawn once for the mission, and again after a load (not saved; 8.5 (A?)).
+    if state.damage.rows[i].crush_spread.0.is_none() {
+        state.damage.rows[i].crush_spread = Redrawn(Some(crush_spread(state, id)));
+    }
     let crush = state.damage.crush_depth(id);
     let body = state.bodies[i];
     let tick = state.tick;

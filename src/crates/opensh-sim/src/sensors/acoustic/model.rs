@@ -112,10 +112,10 @@ impl AcousticFamily {
     /// The `Sensors.cfg` keys of the crew's rule for this family with the base rate of
     /// `set`'s record (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A):
     /// `detect::crew_base_rate` over the set's bearing sectors, both sides of the bow; no
-    /// `Detection time` fallback; stock hydrophone 340° ÷ 16° × 0.95 ÷ 30 s ≈ 0.67/s,
-    /// the answer's figure). The sweep's window is not turned for the acoustic sets: the
-    /// rate counts at every bearing they cover (A?: the answer gives the hydrophone's
-    /// figure as its average).
+    /// `Detection time` fallback; stock hydrophone 340° ÷ 16° × 0.95 ÷ 30 s ≈ 0.67/s, the
+    /// rate inside the sweep's window, [`in_sweep_window`]: on average one pass every
+    /// `SweepPeriod` worth about `ProbInsideArc` times the other terms, about 0.03/s;
+    /// answers_round4_detect.md AI 2.5 (A)).
     pub fn crew_keys(&self, set: &AcousticSet) -> crate::sensors::detect::CrewKeys {
         let sweeping = set.beam > 0.0;
         let sectors = (2.0 * (set.bearings.1 - set.bearings.0)).clamp(0.0, std::f64::consts::TAU);
@@ -189,11 +189,42 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
     }
 }
 
-/// Hull area a target presents to a sonar on bearing `los_bearing` (m²): length × beam
-/// side on, beam² end on (a submerged hull is about as high as it is wide).
-pub fn echo_area(dims: &HullProfile, heading: f64, los_bearing: f64) -> f64 {
+/// Whether `set` may detect a target at relative bearing `rel` (radians clockwise from the
+/// bow) at `time` (s) under `rule`: a sweeping crew set (a `SweepArc`) with "realistic
+/// sensors" on looks only inside the window its sweep covers then, the hydrophone and the
+/// sonar as the watch (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A);
+/// answers_round4_detect.md AI 2.5 (A)); the beam runs over the starboard sector, then the
+/// port one, once per `SweepPeriod`. Every other set and rule: always.
+pub fn in_sweep_window(set: &AcousticSet, rule: Rule, time: f64, rel: f64) -> bool {
+    if rule != (Rule::Crew { realistic: true }) || set.beam <= 0.0 {
+        return true;
+    }
+    let width = (set.bearings.1 - set.bearings.0).max(0.0);
+    let sectors = [
+        (set.bearings.0, width),
+        (std::f64::consts::TAU - set.bearings.1, width),
+    ];
+    crate::sensors::detect::in_sweep_window(time, set.sweep_period, set.beam, &sectors, rel)
+}
+
+/// Hull area a target presents to a sonar on bearing `los_bearing` (m²): its width across
+/// the line of sight (length side on, beam end on) × the height of its body inside the
+/// set's height band (`part`, [`band_part`]; twoteam/ai_escorts_spec_two_team.md 2.2 (A):
+/// the part inside the band sets the area).
+pub fn echo_area(dims: &HullProfile, heading: f64, los_bearing: f64, part: f64) -> f64 {
     let a = (los_bearing - heading).sin().abs();
-    dims.length * dims.beam * a + dims.beam * dims.beam * (1.0 - a)
+    (dims.length * a + dims.beam * (1.0 - a)) * part.max(0.0)
+}
+
+/// The height (m) of a target's body inside `set`'s height band: its body runs from the
+/// keel (`keel_depth` m below the sea) to `top` (m above the sea, negative below it), the
+/// band from `MinHeight` to `MaxHeight`, heights above the sea surface
+/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A); answers_round4_detect.md AI 2.6 (A)).
+/// 0 when no part lies inside: the set has no chance at all.
+pub fn band_part(set: &AcousticSet, keel_depth: f64, top: f64) -> f64 {
+    let (lo, hi) = set.target_heights;
+    let bottom = -keel_depth;
+    (top.min(hi) - bottom.max(lo)).max(0.0)
 }
 
 /// Where a target lies for a set: range (m), relative bearing and elevation checks.
@@ -223,11 +254,15 @@ pub(super) fn geometry(
     }
 }
 
-pub(super) fn covers(set: &AcousticSet, g: &Geometry, target_keel: f64) -> bool {
-    let h = -target_keel;
+/// Whether `set` covers a target at `g` whose body runs from `target_keel` m below the sea
+/// to `top` m above it: in range, some part of the body inside the height band
+/// ([`band_part`]), within the bearing and elevation arcs.
+pub(super) fn covers(set: &AcousticSet, g: &Geometry, target_keel: f64, top: f64) -> bool {
+    let (lo, hi) = set.target_heights;
     g.range >= set.min_range
-        && h >= set.target_heights.0
-        && h <= set.target_heights.1
+        && -target_keel <= hi
+        && top >= lo
+        && top.min(hi) > (-target_keel).max(lo)
         && g.rel >= set.bearings.0 - 1e-9
         && g.rel <= set.bearings.1 + 1e-9
         && g.elevation >= set.elevations.0 - 1e-9

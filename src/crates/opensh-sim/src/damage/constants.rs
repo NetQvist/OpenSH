@@ -181,17 +181,63 @@ pub fn dc_damage_edge(damage: &crate::guns::data::AmmoDamage) -> f64 {
     r0 + DC_DAMAGE_EDGE * (damage.max_radius - r0).max(0.0)
 }
 
-/// Hull damage (hit points) a depth charge of `effect` (rolled within the record's
+/// Hull damage (hit points) a depth charge (or mine) of `effect` (rolled within the record's
 /// `MinEF`..`MaxEF`) with the record `damage` does to a boat `distance` m from its hull:
-/// `effect` × [`HULL_POINT_HIT_POINTS`] within `MinRadius`, falling linearly to nothing at
-/// [`dc_damage_edge`]. The impulse plays no part (the observer, 2026-12-12: it is only the
-/// jolt).
+/// `effect` × [`HULL_POINT_HIT_POINTS`] × the blast fall-off [`hull_blast_fall`]
+/// (twoteam/diving_spec_two_team.md 8.2 (A), round 4: the whole drawn damage after the
+/// fall-off of behaviour_spec_two_team.md 6.5, nothing subtracted; the hull's armour is a bar,
+/// [`hull_bar`]). The impulse plays no part (the observer, 2026-12-12: it is only the jolt).
 pub fn boat_depth_charge_damage(
     effect: f64,
     damage: &crate::guns::data::AmmoDamage,
     distance: f64,
 ) -> f64 {
-    effect.max(0.0) * HULL_POINT_HIT_POINTS * depth_charge_fall(damage, distance)
+    effect.max(0.0) * HULL_POINT_HIT_POINTS * hull_blast_fall(damage, distance)
+}
+
+/// Where the blast fall-off of [`hull_blast_fall`] bends, as a share of the way from the
+/// inner to the outer radius in the logarithm of the distance, and the share of the damage
+/// left there: the stock charge's 11 m (`MinRadius` 4.5, `MaxRadius` 40), where it does
+/// about two fifths (twoteam/behaviour_spec_two_team.md 6.5 (A)).
+pub const BLAST_FALL_KNEE: (f64, f64) = (0.409_2, 0.4);
+/// The share of the damage left at the outer radius (6.5 (A): about a sixteenth).
+pub const BLAST_FALL_EDGE: f64 = 1.0 / 16.0;
+
+/// Share of a blast's damage at `distance` m from a hull by the record `damage`
+/// (twoteam/behaviour_spec_two_team.md 6.5 (A)): whole within `MinRadius`, falling quickly to
+/// about a sixteenth at `MaxRadius` and nothing past it. The curve between is *ours* (A?:
+/// the item gives two points): straight lines in the logarithm of the share against the
+/// logarithm of the distance through the two points the item gives for the stock charge
+/// (about two fifths at 11 m, [`BLAST_FALL_KNEE`]; [`BLAST_FALL_EDGE`] at 40 m), scaled to
+/// each record's radii; nearly the inner radius over the distance out to the knee.
+pub fn hull_blast_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) -> f64 {
+    let r0 = damage.min_radius.max(0.1);
+    let r1 = damage.max_radius;
+    if distance <= r0 {
+        return 1.0;
+    }
+    if r1 <= r0 || distance > r1 {
+        return 0.0;
+    }
+    let s = (distance / r0).ln() / (r1 / r0).ln();
+    let (knee, at_knee) = BLAST_FALL_KNEE;
+    let ln = if s <= knee {
+        at_knee.ln() * s / knee
+    } else {
+        at_knee.ln() + (BLAST_FALL_EDGE.ln() - at_knee.ln()) * (s - knee) / (1.0 - knee)
+    };
+    ln.exp()
+}
+
+/// The hull's armour bar (on the data's damage scale) against a blow of armour piercing
+/// `piercing` (the weapon's `AP`), with `u` a uniform draw in 0..1: (the hull's armour level
+/// − `piercing` × a factor between 1 − and 1 + the `Penetration Threshold`) × `Armor Level
+/// Factor` (twoteam/diving_spec_two_team.md 8.2 (A), behaviour_spec_two_team.md 6.5 (A), round
+/// 4; `Zones.cfg` `[Global Params]` 4 and 0.2 in all three sets). A blow below it does no
+/// hull damage; one that reaches it does its whole damage (a bar, never a subtraction).
+pub fn hull_bar(level: f64, piercing: f64, rule: &equipment::Penetration, u: f64) -> f64 {
+    let spread = 1.0 + rule.threshold * (2.0 * u.clamp(0.0, 1.0) - 1.0);
+    (level - piercing.max(0.0) * spread) * rule.factor
 }
 
 /// Share of a depth charge's (or mine's) effect at `distance` m: 1 within `MinRadius`,

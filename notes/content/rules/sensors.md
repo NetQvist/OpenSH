@@ -120,8 +120,11 @@ temporary test). Findings:
   are lowered above `Val19` kn (OAE 7.5, GWX 7.0); night visibility × `Val2` (0.5 both). The
   OAE documents give the patch defaults 4.5 and 7 kn (`../mods/oae-behaviour.md`).
 
-OpenSH's model and its guesses: `documentation/simulation/sensors-periscopes-acoustic.md`, "Periscopes"; calibrated by
-the observer's rule of thumb (2026-12-12, from play; not data).
+OpenSH's model and its guesses: `documentation/simulation/sensors-periscopes-acoustic.md`, "Periscopes". It was
+calibrated by the observer's rule of thumb (2026-12-12, from play; not data); the analysis
+team's rule (twoteam/answers_round4_detect.md, AI 2.14: only the masts above the water, by
+their box's width, no feather) replaced that calibration on 2026-12-18 (the precedence rule,
+`instructions/sources.md`); the rule of thumb stays in `../observed/combat/night-escorts.md`.
 
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.

@@ -425,6 +425,13 @@ pub struct GunLibrary {
     /// Particle-library effect node names by node id (`data/Library/particles.dat`; the
     /// guns' muzzle effects link to them).
     pub effects: BTreeMap<u64, String>,
+    /// Gun mounts by lower-case library root name whose guns sit on nodes below the root
+    /// (GWX's aircraft torpedo racks `AiR_torp_rack`, `AiR_torp_rack_FIDO`: a library `.dat`
+    /// beside a `.sim` holding the `wpn_Cannon` controllers itself), each with every gun of
+    /// its subtree in file order. An `.eqp` link naming such a root mounts them all
+    /// ([`Self::unit_guns`]; twoteam/behaviour_spec_two_team.md 11.5 (A?, as read): the rack
+    /// is a gun mount the aircraft's gunnery fires, not a store).
+    pub mounts: BTreeMap<String, Vec<Arc<GunParams>>>,
 }
 
 impl GunLibrary {
@@ -458,6 +465,14 @@ impl GunLibrary {
             })
             .map(|e| e.path.clone())
             .collect();
+        // Library `.dat` files beside a `.sim` that hold gun controllers themselves (GWX's
+        // aircraft torpedo racks): read after the rest, for their racks ([`Self::mounts`]),
+        // shells and damage records.
+        let rack_files: Vec<String> = entries
+            .iter()
+            .filter(|e| e.extension() == "dat" && sims.contains(&stem(&e.path)))
+            .map(|e| e.path.clone())
+            .collect();
         if let Some(p) = vfs
             .read("data/Library/particles.dat")
             .ok()
@@ -469,12 +484,22 @@ impl GunLibrary {
         // One read of the library for all its readers; only files that may hold the
         // classes are read again.
         let scan = LibraryScan::shared(vfs);
-        for path in &files {
-            if !scan.may_hold(path, &[Mark::Cannon, Mark::Shell, Mark::AmmoDamage]) {
+        let racks_from = files.len();
+        for (k, path) in files.iter().chain(rack_files.iter()).enumerate() {
+            let rack = k >= racks_from;
+            let marks: &[Mark] = if rack {
+                &[Mark::Cannon]
+            } else {
+                &[Mark::Cannon, Mark::Shell, Mark::AmmoDamage]
+            };
+            if !scan.may_hold(path, marks) {
                 continue;
             }
             let Ok(bytes) = vfs.read(path) else { continue };
             let has = |needle: &[u8]| opensh_formats::search::contains(&bytes, needle);
+            if rack && !has(b"wpn_Cannon") {
+                continue;
+            }
             if !(has(b"wpn_Cannon") || has(b"amun_Shell") || has(b"AmmoDamageInfo")) {
                 continue;
             }
@@ -533,7 +558,10 @@ impl GunLibrary {
         // The first controller of each name wins; the guns' range tables (a few
         // milliseconds each, hundreds of guns in the packs) are worked out on all cores.
         let mut trees: Vec<(String, PropertyTree)> = Vec::new();
-        for (_, sim, dat) in &scenes {
+        for (path, sim, dat) in &scenes {
+            if rack_files.contains(path) {
+                continue;
+            }
             for c in sim.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
                 let Some(t) = tree(c) else { continue };
                 let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
@@ -548,7 +576,41 @@ impl GunLibrary {
         for ((name, _), gun) in trees.iter().zip(guns) {
             lib.guns.insert(name.to_ascii_lowercase(), Arc::new(gun));
         }
+        for (path, scene, _) in &scenes {
+            if rack_files.contains(path) {
+                lib.add_mounts(scene);
+            }
+        }
         lib
+    }
+
+    /// The racks of a library `.dat` that holds its own gun controllers ([`Self::mounts`]):
+    /// every `wpn_Cannon` under a root whose name is not a gun already.
+    fn add_mounts(&mut self, scene: &Scene) {
+        let parent: std::collections::HashMap<_, _> =
+            scene.nodes.iter().map(|n| (n.id, n.parent)).collect();
+        let root_of = |mut id| {
+            while let Some(&p) = parent.get(&id) {
+                if p == opensh_formats::container::ObjectId::NONE {
+                    break;
+                }
+                id = p;
+            }
+            id
+        };
+        for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
+            let Some(t) = tree(c) else { continue };
+            let (Some(root), Some(name)) = (scene.name(root_of(c.target)), scene.name(c.target))
+            else {
+                continue;
+            };
+            let key = mount_key(root);
+            if self.guns.contains_key(&root.to_ascii_lowercase()) {
+                continue;
+            }
+            let gun = Arc::new(self.gun_from_tree(&t, name));
+            self.mounts.entry(key).or_default().push(gun);
+        }
     }
 
     /// [`Self::gun_from_tree`] for each `(name, tree)`, in order, spread over the cores.
@@ -699,8 +761,11 @@ impl GunLibrary {
                 ..Default::default()
             };
             for e in opensh_assets::unit::select_equipment(&bytes, &options) {
-                if let Some(g) = self.guns.get(&e.link.to_ascii_lowercase()) {
+                let key = e.link.to_ascii_lowercase();
+                if let Some(g) = self.guns.get(&key) {
                     out.push(g.clone());
+                } else if let Some(m) = self.mounts.get(&mount_key(&e.link)) {
+                    out.extend(m.iter().cloned());
                 }
             }
         }
@@ -724,9 +789,11 @@ impl GunLibrary {
     }
 
     /// Whether `link` (an `.eqp` link, case-insensitive) is a gun of the library: a mount
-    /// [`Self::unit_guns`] fits (OAE's aircraft rocket rails among them).
+    /// [`Self::unit_guns`] fits (OAE's aircraft rocket rails among them, and GWX's aircraft
+    /// torpedo racks, [`Self::mounts`]).
     pub fn is_gun(&self, link: &str) -> bool {
         self.guns.contains_key(&link.to_ascii_lowercase())
+            || self.mounts.contains_key(&mount_key(link))
     }
 
     /// The damage record of a library node by name (case-insensitive).
@@ -736,6 +803,17 @@ impl GunLibrary {
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, d)| *d)
     }
+}
+
+/// A rack's key in [`GunLibrary::mounts`]: the name lower-case without the control
+/// characters the data sometimes carries inside it (GWX: a `0x1F` in one rack's link and
+/// node name alike).
+fn mount_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_ascii_lowercase()
 }
 
 /// An `AmmoDamageInfo` record at `prefix` (empty or `AmmoDamageInfo.`).

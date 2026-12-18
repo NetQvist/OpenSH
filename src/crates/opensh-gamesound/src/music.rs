@@ -10,8 +10,9 @@
 //! The rules (twoteam/behaviour_spec_two_team.md 8.4 (A); each situation's recognition):
 //! the situation is re-judged about every [`CHECK_INTERVAL`] seconds and keeps its set
 //! between two checks; Defeat and Victory (the mission's goals met) cut in at once. At a
-//! check: Joy when a ship the player's torpedoes hit sank in the interval (before every other
-//! test); Battle while a torpedo of the player's runs (attacking), at the check that finds
+//! check: Joy when the number of sinking enemies the boat's own senses hold has changed since
+//! the last check and is above 0, whatever sank them (twoteam/behaviour_spec_two_team.md 8.4
+//! (A); before every other test); Battle while a torpedo of the player's runs (attacking), at the check that finds
 //! the run over without a sinking (the failed attack, "Torpedo missed") and at one more check;
 //! under attack, an opposed enemy having fired at the boat in the interval (a shell, an
 //! aircraft's bomb or torpedo, depth charges or a torpedo in the water near it) while an
@@ -23,8 +24,6 @@
 //! mission left from the menu is Victory with its goals met (a career patrol always), else
 //! Defeat ([`MusicDirector::left_from_menu`]). Pure and deterministic: times are simulation
 //! seconds.
-
-use std::collections::HashSet;
 
 use opensh_audio::music::Situation;
 use opensh_sim::mission::script::MissionStatus;
@@ -52,8 +51,9 @@ pub struct MusicDirector {
     next_check: f64,
     /// An opposed enemy fired at the boat since the last check.
     fired_since: bool,
-    /// A ship the player's torpedoes hit sank since the last check.
-    sunk_since: bool,
+    /// The sinking enemies held by the boat's own senses at the last check (the Joy test
+    /// compares the next count with it).
+    sinking_held: usize,
     /// A torpedo of the player's ran at the last check (the attack goes on).
     attacking: bool,
     /// Checks of Battle still to give after a failed attack.
@@ -63,8 +63,6 @@ pub struct MusicDirector {
     /// The boat has been out of harbour (a later harbour is no longer the patrol's start).
     been_at_sea: bool,
     defeat: bool,
-    /// Units the player's torpedoes hit (a later sinking is the player's).
-    hit_by_player: HashSet<UnitId>,
 }
 
 impl Default for MusicDirector {
@@ -84,13 +82,12 @@ impl MusicDirector {
             judged: Situation::Normal,
             next_check: f64::NEG_INFINITY,
             fired_since: false,
-            sunk_since: false,
+            sinking_held: 0,
             attacking: false,
             battle_checks: 0,
             victory: false,
             been_at_sea: false,
             defeat: false,
-            hit_by_player: HashSet::new(),
         }
     }
 
@@ -120,14 +117,6 @@ impl MusicDirector {
         for e in events {
             match &e.kind {
                 SimEventKind::Sunk { unit } if *unit == player => self.defeat = true,
-                SimEventKind::Sunk { unit } if self.hit_by_player.contains(unit) => {
-                    self.sunk_since = true;
-                }
-                SimEventKind::TorpedoHit {
-                    torpedo, target, ..
-                } if unit(*torpedo).and_then(|u| u.launcher) == Some(player) => {
-                    self.hit_by_player.insert(*target);
-                }
                 // Fire aimed at the boat by an opposed enemy.
                 SimEventKind::GunFired {
                     unit: shooter,
@@ -180,7 +169,6 @@ impl MusicDirector {
             self.next_check = time + CHECK_INTERVAL;
             self.judged = self.judge(snap);
             self.fired_since = false;
-            self.sunk_since = false;
         }
         self.judged
     }
@@ -200,8 +188,26 @@ impl MusicDirector {
                             .is_some_and(|b| (u.position - b.position).length() < CHARGE_RANGE))
             })
         };
-        // A successful attack, before every other test.
-        if self.sunk_since {
+        // A successful attack, before every other test: the count of sinking enemies the
+        // boat's own senses hold changed since the last check and is above 0, whatever sank
+        // them (twoteam/behaviour_spec_two_team.md 8.4 (A)). The contacts are the boat's own
+        // (lookouts, radar, hydrophone, sonar); radio-only and warning-receiver entries are
+        // not among them.
+        let sinking = match player {
+            Some(boat) => snap
+                .contacts
+                .iter()
+                .filter_map(|c| snap.unit(c.target))
+                .filter(|u| {
+                    !u.alive
+                        && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
+                        && hostile(u.side, boat.side)
+                })
+                .count(),
+            None => 0,
+        };
+        let changed = std::mem::replace(&mut self.sinking_held, sinking) != sinking;
+        if changed && sinking > 0 {
             self.attacking = false;
             self.battle_checks = 0;
             return Situation::Joy;

@@ -218,19 +218,27 @@ pub(super) fn init_row(
             row.helm.telegraph = nearest_step(telegraph, fraction);
         }
     }
+    // A boat spawned surfaced is on the surface order (her main ballast empty); one spawned
+    // under water holds her keel depth. Her keel datum can lie below the hull's draught, and
+    // an order between the draughts would flood part of the main ballast (1.5 (A), round 4).
+    let surfaced = body.depth() <= model::SURFACED_TOLERANCE;
     if !row.depth_ordered {
-        row.helm.ordered_depth = keel;
+        row.helm.ordered_depth = if surfaced { 0.0 } else { keel };
     }
-    if body.depth() > model::SURFACED_TOLERANCE {
+    if !surfaced {
         row.flood = 1.0;
         row.bow_out = 1.0;
     }
-    row.path = body.pitch;
+    row.pitch_rate = 0.0;
 }
 
 /// The diesels count as whole at this health or more (*ours*: the damage model has one
 /// health for both diesels).
 const DIESELS_WHOLE: f64 = 0.999;
+/// Above this health of the two diesels together one of them is still fit to charge: a
+/// diesel at half damage or more never charges (twoteam/behaviour_spec_two_team.md 1.3
+/// (A); *ours*: with one health for both, at a quarter both may be half gone).
+const DIESELS_CHARGE: f64 = 0.25;
 
 impl Hurt {
     /// Crew efficiency (`crew::efficiency`, 1.0 without a crew) and boat system health
@@ -285,6 +293,7 @@ impl Hurt {
                 (0.0, 0.0)
             },
             diesels_whole: health(BoatSystem::Diesels) >= DIESELS_WHOLE,
+            diesels_charge: health(BoatSystem::Diesels) > DIESELS_CHARGE,
             boost: if state.units[id.index()].player {
                 state.boost
             } else {

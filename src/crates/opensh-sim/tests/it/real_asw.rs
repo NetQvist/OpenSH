@@ -164,9 +164,16 @@ fn real_asw_night_surfaced_boat() {
         return;
     };
     const DATE: u32 = 19410115;
-    // The observed night: clear, no moon: the sky clock's 0.14 (`sensors::daylight`). The
-    // first runs print a scan over daylight.
-    const STARLIGHT: f64 = 0.14;
+    // The observed night: clear, no moon. The light on the boat from the stock light table
+    // (`sensors::daylight::envlight`; twoteam/ai_escorts_spec_two_team.md 2.6 (A)): the clear
+    // sky's lowest key, its ambient light alone (the sun's term looking towards the sun)
+    // and with the whole sun term (the sun behind the escort). The first runs print a scan
+    // over daylight.
+    let (ambient, sun) = opensh_sim::sensors::daylight::envlight::EnvLight::load(&vfs, 50.0, -20.0)
+        .and_then(|t| t.sample(0, -30.0))
+        .expect("stock light table");
+    println!("stock clear night: ambient {ambient:.3}, sun-light term up to {sun:.3}");
+    let nights = [ambient, ambient + sun];
     let catalog = UnitCatalog::build(&vfs);
     // The first destroyer class with a surface gun carrying star shells on the date.
     let mut chosen = None;
@@ -204,7 +211,9 @@ fn real_asw_night_surfaced_boat() {
 
     let mut tries = Vec::new();
     let mut runs: Vec<(f64, u64)> = [0.0, 0.2, 0.5, 0.7, 1.0].iter().map(|&d| (d, 1)).collect();
-    runs.extend((1..=3u64).map(|seed| (STARLIGHT, seed)));
+    for night in nights {
+        runs.extend((1..=3u64).map(|seed| (night, seed)));
+    }
     for (daylight, seed) in runs {
         let mut state = opensh_sim::mission::slice_scenario(&vfs, seed)
             .expect("slice scenario")
@@ -329,18 +338,19 @@ fn real_asw_night_surfaced_boat() {
              boat lost {lost:?} s, integrity {:.2}",
             state.damage.integrity(boat),
         );
-        if daylight == STARLIGHT {
-            tries.push((seen, star, fired, hit, lost));
+        if nights.contains(&daylight) {
+            tries.push((daylight, seen, star, fired, hit, lost));
         }
     }
     // The original's sequence (observed): a star shell at 64 s, "under attack" at 70–76 s,
     // hits from about 80 s, the boat lost after 190–240 s. The enemy's detection follows
     // the specification (twoteam/ai_escorts_spec_two_team.md 2.3–2.6 (A)), which wins over
     // these timings: printed for comparison, not asserted.
-    for (seen, star, fired, hit, lost) in tries {
+    for (light, seen, star, fired, hit, lost) in tries {
         println!(
-            "night try: seen {seen:?} s, star shell {star:?} s, gunfire {fired:?} s, first hit \
-             {hit:?} s, lost {lost:?} s (observed 64 / 70–76 / ~80 / 190–240 s)"
+            "night try at light {light:.3}: seen {seen:?} s, star shell {star:?} s, gunfire \
+             {fired:?} s, first hit {hit:?} s, lost {lost:?} s (observed 64 / 70–76 / ~80 / \
+             190–240 s)"
         );
     }
 }

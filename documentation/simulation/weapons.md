@@ -31,7 +31,8 @@ the unit `.cfg` `[Salvo]` rows (`1=1,3,2,4`: 1-based tube numbers) in key order
 without `wpn_SubTorpedoSys` get no fit. A boat no `[SUBMARINE_AMMOn]` lists (the OAE and GWX
 VIIF) has the `.sim`'s tubes and no load; when the class is added its stern tubes are those
 whose door lies aft of midships in the model (`SubmarineFit::split_by_model`: the VIIF 4 + 1,
-*data*, open question). The model's doors are numbered by side to match: the bow doors
+*data*; the VIIF is not playable, `HumanPlayable=NO`, so the split is *ours*, kept,
+twoteam/behaviour_spec_two_team.md 2.16 (A)). The model's doors are numbered by side to match: the bow doors
 first, then the stern doors, each in the `.sim` order (`opensh_assets::tube_doors`).
 
 **Tubes.** A fit is registered per submarine class name (`WeaponsState::register_fit`)
@@ -152,8 +153,8 @@ as an oriented box around its reference point (waterline centre): ±length/2, ±
 from `draught` below to `draught` above *(guess)*; target pitch and roll are ignored. A
 torpedo set deeper than the draught passes under the impact pistol (see "Pistols and
 failures" for the magnetic pistol).
-The earliest contact counts. Before 150 m of run *(historical: notes/history/torpedoes.md;
-arming impeller issued to U-boats; the data and manual give none)* the shooter cannot be hit and any other contact is a `TorpedoDud`. An armed
+The earliest contact counts. Before the dated arming distance ("Pistols and failures": 150–400 m by type and date,
+twoteam/behaviour_spec_two_team.md 2.5 (A)) the shooter cannot be hit and any other contact is a `TorpedoDud`. An armed
 contact is a `TorpedoDud` with the dated chance of "Pistols and failures" below (the data
 has the `DudTorpedoes` switch but no rate) or the flat `WeaponsConfig::dud_chance`
 (default 0), otherwise `TorpedoHit` plus `Explosion { strength: impulse }` at the contact
@@ -270,16 +271,22 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   `Basic.cfg` `[TORPEDO_TYPEn]`, whose comments name the types, *data*; `TypeGroup`,
   twoteam/behaviour_spec_two_team.md 2.6 (A)): early (the `T_I` family before 1943-07-01,
   `T_II`), middle (the `T_III` family; the `T_I` family from 1943-07-01) and late (`T_IV`,
-  `T_V`, `T_XI`, `T_VII`); that date is the only one. The date is the game's date when the
-  torpedo enters its tube (B 2.6 (A)), not the mission date and not the moment of firing: its
-  pistol, dud chances, magnetic rating, depth error and the packs' failure rate are those of
-  that day, including tubes loaded at the start and on a save load. Each loaded tube is
-  stamped with `WeaponsConfig::date` at the next tick after the torpedo enters it (the start,
-  a finished reload, a move from a store; a save load stamps anew; `flight::stamp_tubes`,
-  `Tube::loaded_on`), the fired torpedo carries it (`TorpedoRun::dated`). The simulation keeps
-  one date, so within a mission it is the mission's. The arming distance and the gyro limit
-  are the class's own data (the fit of the mission's year); no date-dependent change of them
-  is known. With the switch **off** every chance
+  `T_V`, `T_XI`, `T_VII`); that date is the only one. The date is the running date of the
+  mission clock when the torpedo enters its tube (B 2.5, 2.6 (A), round 4; only the year and
+  month count), not the moment of firing: its pistol, dud chances, magnetic rating, depth
+  error, arming distance, gyro limit and the packs' failure rate are those of that day,
+  including tubes loaded at the start and on a save load. Each loaded tube is stamped at the
+  next tick after the torpedo enters it (the start, a finished reload, a move from a store; a
+  save load stamps anew; `flight::stamp_tubes`, `Tube::loaded_on`) with
+  `flight::running_date`: the sky clock's UTC date at the present second, or without a sky
+  the start date (`WeaponsConfig::date`) plus the whole days run; the fired torpedo carries
+  it (`TorpedoRun::dated`). **Dated arming distance** (`TorpedoParams::arming_on`; B 2.5 (A)):
+  the `T_I` family (types 0, 1, 7) 250 m before 1943-07-01 and 150 m from then; `T_II` 250 m;
+  the `T_III` family, `T_XI` and `T_VII` (3, 4, 8, 9, 10) 150 m; `T_IV` 400 m; `T_V` 300 m;
+  without a date the class's data. **Dated gyro limit** (`TorpedoParams::gyro_limit_on`,
+  `LoadedTube::max_gyro`; B 2.6 (A)): 95° before 1941-05-01, 135° from then, never past the
+  class's own `max_turn_angle` (GWX 90°: the smaller wins, *ours*, A?); the launch and the
+  TDC's plot clamp the gyro angle to it. With the switch **off** every chance
   is a quarter (`OPTION_OFF_SCALE`, `Reliability::scaled`), except a graze past 90 degrees,
   which always fails; depth error and circular runs are unchanged. Rolled at launch from
   the seed, the tick and the torpedo (`launch_faults`, `Faults`;
@@ -313,8 +320,11 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   armed pistol that is only a soft graze runs on (B 2.7 (A); A? for the exact speed): the
   torpedo's speed into the struck face, relative to the target, is below 0.4 m/s
   (`run::SOFT_GRAZE_SPEED`, `run::closing_speed`: at 15-22 m/s within about 1-1.5 degrees of
-  parallel). Its course then turns along the hull (`run::turn_along`, set `GRAZE_CLEARANCE`
-  0.5 m off the face), the pistol stays armed, and it can strike again and fire (the same
+  parallel). It is put back exactly on the face (no clearance) and
+  bounces relative to the struck ship (`run::graze`, B 2.7 (A), round 4): its velocity into
+  the face, relative to her, comes back out at 0.3× (`GRAZE_BOUNCE`), the motion along the
+  face is kept, and its heading follows the new velocity over the ground (the stand-in for
+  "along the face"), the pistol stays armed, and it can strike again and fire (the same
   impact roll against the new angle). A harder dud ends the run (`TorpedoDud`: it stops and
   is gone), so nearly every dud does.
 - *The packs' failure at firing* (`Tuning::torpedo`, profile `[TORPEDOES]

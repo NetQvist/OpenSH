@@ -61,3 +61,22 @@ stopped surfaced boat at 400 m after 35 s (stock), 27 s (OAE), 168 s (GWX) and d
 her at 1000 m in 10 minutes (`real_gunfire_escort_searchlights`; with the earlier fitted night
 rule she was lit at 1500 m after 27–46 s). The observations stay recorded in
 `documentation/simulation/sensors-periscopes-acoustic.md` and here.
+
+Round 4 (twoteam/answers_round4_detect.md, AI 2.6 (A; A? for the reconciliation), 2.14 (A for
+the rules, A? for the figures)): the specification is used, the observations above stay as
+they are. The stock enemy hydrophones and sonars (height band −300 to −10 m, heights above
+the sea) never hear the surfaced boat; the light on her now comes from the stock light table
+(clear sky's lowest key: ambient 0.072, sun-light term up to 0.065 by bearing, so 0.072–0.137;
+the moon no light). `real_asw_night_surfaced_boat` (stock, 2026-12-18, three seeds): at 0.072
+not seen in 10 min, 453 s at 1428 m, 418 s at 1374 m; at 0.137 297 s at 1407 m, 183 s at
+1714 m, 418 s at 1374 m (before, at the sky clock's 0.14: 183, 297, 418 s at 1.4–1.7 km;
+observed: about 2.3 km within a minute). The analysis team leaves the observed minute to
+radar (stock escorts link it from mid-1941; this January 1941 destroyer has none) or extra
+light on the boat. The periscope now shows only its masts above the water, √(area ÷ `Enemy
+surface factor`), no feather (`tests/it/periscope.rs`, the synthetic boat's 0.3 m × 1 m head,
+2026-12-18): at 1200 m never seen (before: 17.2 s; observed rule of thumb 20–90 s), at 300 m
+7–193 s over 16 seeds (median 43 s), at 600 m median 111 s, at 1000 m 5 of 16 within 20 min;
+20 s looks seen at 300 m for 5 of 8 seeds, at 1200 m never (before: seen at 1200 m);
+at night (light 0.1) or in sea state 6 not even at 300 m (before: at night seen at 400 m);
+merchants see as escorts do (observed: much worse). The searchlight test sets the night's light by hand
+(0.14, no clock): stock still lit at 400 m after 34.5 s.

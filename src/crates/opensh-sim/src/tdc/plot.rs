@@ -175,7 +175,7 @@ pub fn torpedo_path(
     aim_run: Option<f64>,
 ) -> Vec<DVec2> {
     let gyro = opensh_core::angle::wrap_pi(course - launch.heading)
-        .clamp(-params.max_gyro_angle, params.max_gyro_angle);
+        .clamp(-launch.max_gyro, launch.max_gyro);
     let program = weapons::program(
         &params.guidance,
         pattern,

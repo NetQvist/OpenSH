@@ -237,7 +237,52 @@ impl TorpedoParams {
     pub fn family(&self) -> TorpedoFamily {
         TorpedoFamily::of_type(self.type_index)
     }
+
+    /// The arming distance (m) of this torpedo loaded into its tube on `date` (`YYYYMMDD`,
+    /// 0 = no date), by its data `type` (twoteam/behaviour_spec_two_team.md 2.5 (A), fixed in
+    /// the original, no data key): the `T_I` family 250 m before 1 July 1943 and 150 m from
+    /// then ([`reliability::IMPROVED_FROM`], the date of its rating), `T_II` 250, the `T_III`
+    /// family, `T_XI` and `T_VII` 150, `T_IV` 400, `T_V` 300. A type no set uses, and the
+    /// `T_I` family without a date, keep [`Self::arming_distance`].
+    pub fn arming_on(&self, date: u32) -> f64 {
+        match self.type_index {
+            0 | 1 | 7 if date == 0 => self.arming_distance,
+            0 | 1 | 7 if date < reliability::IMPROVED_FROM => 250.0,
+            0 | 1 | 7 => 150.0,
+            2 => 250.0,
+            3 | 4 | 8 | 9 | 10 => 150.0,
+            5 => 400.0,
+            6 => 300.0,
+            _ => self.arming_distance,
+        }
+    }
+
+    /// The largest gyro angle (rad) of this torpedo loaded on `date` (`YYYYMMDD`, 0 = no
+    /// date): the limit of the date, [`GYRO_LIMIT_EARLY`] before [`GYRO_LIMIT_FROM`] and
+    /// [`GYRO_LIMIT_LATE`] from then for every type (twoteam/behaviour_spec_two_team.md 2.6,
+    /// 2.8 (A)), never past the torpedo's own `max_turn_angle` (*data*; GWX 90°). (A?) Taking
+    /// the smaller of the two is our reading: the specification names no data key, and the
+    /// data's 90° and 135° are kept where they are tighter.
+    pub fn gyro_limit_on(&self, date: u32) -> f64 {
+        if date == 0 {
+            return self.max_gyro_angle;
+        }
+        let dated = if date < GYRO_LIMIT_FROM {
+            GYRO_LIMIT_EARLY
+        } else {
+            GYRO_LIMIT_LATE
+        };
+        self.max_gyro_angle.min(dated.to_radians())
+    }
 }
+
+/// The gyro limit moves from [`GYRO_LIMIT_EARLY`] to [`GYRO_LIMIT_LATE`] on this date
+/// (twoteam/behaviour_spec_two_team.md 2.8 (A): about May 1941; 2.6 (A), round 4: 1 May 1941).
+pub const GYRO_LIMIT_FROM: u32 = 19410501;
+/// The gyro limit before [`GYRO_LIMIT_FROM`] (degrees; 2.8 (A): about 95°).
+pub const GYRO_LIMIT_EARLY: f64 = 95.0;
+/// The gyro limit from [`GYRO_LIMIT_FROM`] on (degrees; 2.8 (A): 135°).
+pub const GYRO_LIMIT_LATE: f64 = 135.0;
 
 /// One tube as the player's instruments show it.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -326,6 +371,10 @@ pub struct LoadedTube<'a> {
     pub offset: f64,
     /// The loaded torpedo class.
     pub params: &'a TorpedoParams,
+    /// The largest gyro angle (rad) of the torpedo as loaded: the limit of the date it
+    /// entered its tube ([`TorpedoParams::gyro_limit_on`]; the mission's date while the tube
+    /// is not yet stamped).
+    pub max_gyro: f64,
 }
 
 /// Rules that come from the difficulty settings and the mission rather than the unit data.
@@ -715,6 +764,11 @@ impl WeaponsState {
                     |m| m[2].abs(),
                 ),
             params,
+            max_gyro: params.gyro_limit_on(if t.loaded_on != 0 {
+                t.loaded_on
+            } else {
+                self.config.date.unwrap_or(0)
+            }),
         })
     }
 

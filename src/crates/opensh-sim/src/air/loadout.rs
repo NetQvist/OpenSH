@@ -88,7 +88,10 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             }
             _ => stores_of(p, lib.as_deref(), wanted),
         };
-        // The loadout's torpedoes on the fit's date (`T` pylons; GWX's racks are dated).
+        // The loadout's aerial torpedoes on the fit's date (`T` pylons): a rack the gun
+        // library mounts (GWX's `AiR_torp_rack`) is a gun the aircraft's gunnery fires
+        // (`guns`), not a store; any other (GWX's `AirTorpedo`) is a bomb-type store, let go
+        // and falling as a bomb (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read)).
         if let (Some(l), Some(lib)) = (p.loadout_for(wanted), lib.as_deref())
             && !l.torpedoes.is_empty()
         {
@@ -96,7 +99,13 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
                 || l.torpedoes.clone(),
                 |b| data::torpedo_links(b, &l.name, Some(fit_date)),
             );
-            stores.extend(links.iter().map(|t| lib.torpedo_store(t, &l.name)));
+            let is_gun = |link: &str| guns.as_deref().is_some_and(|g| g.is_gun(link));
+            stores.extend(
+                links
+                    .iter()
+                    .filter(|t| !is_gun(t))
+                    .map(|t| lib.torpedo_store(t, &l.name)),
+            );
         }
         let radar = radar_of(p, lib.as_deref(), fit_date);
         if let Some(r) = state.air.rows.get_mut(id.index()) {

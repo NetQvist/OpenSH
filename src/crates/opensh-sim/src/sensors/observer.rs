@@ -239,7 +239,11 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         Some(v) if v < s.env.visibility => v,
         _ => s.env.visibility,
     };
-    let daylight = s.env.daylight.clamp(0.0, 1.0);
+    // The light on the target from the observer's direction (`daylight::envlight`).
+    let daylight = s
+        .light
+        .towards(d.x.atan2(-d.z).to_degrees())
+        .clamp(0.0, 1.0);
     let light = daylight * (1.0 - (1.0 - night_visibility) * (1.0 - daylight));
     let sight = Sighting {
         distance,

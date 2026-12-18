@@ -117,7 +117,6 @@ impl Career {
             return Err(CrewRefusal::OnePerPatrol);
         }
         m.qualifications.push(q_id);
-        m.qualifications.sort_unstable();
         m.qualified_at = Some(patrols);
         let name = m.name.clone();
         self.log(LogEvent::Qualified {

@@ -149,8 +149,7 @@ fn visual_terms(
         if !scoped(id) {
             return None;
         }
-        let sea = local_sea::unit_sea_state(state, id).unwrap_or(env.sea_state);
-        periscope::exposure(state, id, sea)
+        periscope::exposure(state, id)
     });
     // Star shells light the targets under them (`asw::AswState::illumination`).
     fill_live(flare, n, 0.0, play.iter().copied(), |id| {
@@ -414,24 +413,47 @@ pub(super) fn shown_target(
     if let Some(v) = lit.visibility {
         env.visibility = v;
     }
-    // The light where the target is (`daylight::place`; the environment's without a
-    // mission clock).
+    // The light where the target is: with the mission clock and the region's light table
+    // the table's ambient and sun light at the sun's altitude there (`daylight::envlight`;
+    // twoteam/ai_escorts_spec_two_team.md 2.6 (A)), with the clock alone the sky's light
+    // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
-    if let Some(p) = place {
-        env.daylight = as_seen(p.light.daylight, lit.moonlit);
-    }
-    let env = if lit_by > 0.0 || flared > 0.0 {
-        let mut e = env;
-        e.daylight += (1.0 - e.daylight.clamp(0.0, 1.0))
-            * (crate::fire::FIRE_NIGHT_LIGHT * lit_by).max(flared);
-        e
+    let lamp = if lit_by > 0.0 || flared > 0.0 {
+        (crate::fire::FIRE_NIGHT_LIGHT * lit_by).max(flared)
     } else {
-        env
+        0.0
     };
+    let mut light = TargetLight {
+        ambient: env.daylight,
+        sun: 0.0,
+        sun_azimuth: 0.0,
+        sun_altitude: 0.0,
+        moonlit: None,
+        lamp,
+    };
+    if let Some(p) = place {
+        light.moonlit = lit.moonlit;
+        let table = state.sensors.env_light.as_ref().and_then(|t| {
+            t.sample(
+                daylight::envlight::weather_type(p.cover),
+                p.light.sun_elevation_deg,
+            )
+        });
+        match table {
+            Some((ambient, sun)) => {
+                light.ambient = ambient;
+                light.sun = sun;
+                light.sun_azimuth = p.sun_azimuth_deg;
+                light.sun_altitude = p.light.sun_elevation_deg;
+            }
+            None => light.ambient = p.light.daylight,
+        }
+    }
     Some(Shown {
         shape,
         top,
         top_root: top.max(0.0).sqrt(),
         env,
+        light,
     })
 }

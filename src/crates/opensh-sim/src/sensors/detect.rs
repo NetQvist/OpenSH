@@ -719,9 +719,12 @@ mod tests {
     #[test]
     fn the_sweep_window_runs_over_the_sectors() {
         let deg = f64::to_radians;
-        // Stock bridge watch: one 360° sector, a 5° arc, 0.95, 15 s: 4.56 per second.
+        // One 360° sector, a 5° arc, 0.95, 15 s: 4.56 per second. Stock's `Visual` record has
+        // no arc (`SweepArc` 0): 1/15 s (twoteam/answers_round4_detect.md AI 2.5 (A)); the
+        // packs' watch (15° arc, `ProbInsideArc` 10 taken as the number): 16 per second.
         assert!((crew_base_rate(15.0, 5.0, 0.95, 360.0) - 4.56).abs() < 1e-9);
         assert!((crew_base_rate(15.0, 0.0, 0.95, 360.0) - 1.0 / 15.0).abs() < 1e-12);
+        assert!((crew_base_rate(15.0, 15.0, 10.0, 360.0) - 16.0).abs() < 1e-9);
         let all = [(0.0, deg(360.0))];
         // At t = 0 the beam is at the bow: 3° ahead is in, 90° is not.
         assert!(in_sweep_window(0.0, 15.0, deg(5.0), &all, deg(3.0)));

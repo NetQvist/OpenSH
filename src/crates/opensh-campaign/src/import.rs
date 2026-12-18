@@ -711,9 +711,26 @@ fn flotilla_since_of(cs: &Section, nb_flot: i64, started: CampaignTime) -> Campa
         .unwrap_or(started)
 }
 
+/// The decoration a roster's medal number names (twoteam/crew_spec_two_team.md 5.3 (A), texts
+/// D: menu strings 330-338): 0 Iron Cross second class, 1 first class, 2 German Cross in
+/// Gold, 3 Knight's Cross, 4 and 5 its Oak Leaves grades (no medal of ours), 6 U-Boat Front
+/// Clasp, 7 U-Boat War Badge, 8 Wound Badge.
+fn medal_of_index(index: i64) -> Option<Medal> {
+    Some(match index {
+        0 => Medal::IronCross2,
+        1 => Medal::IronCross1,
+        2 => Medal::GermanCross,
+        3 => Medal::KnightsCross,
+        6 => Medal::FrontClasp,
+        7 => Medal::Badge,
+        8 => Medal::Wound,
+        _ => return None,
+    })
+}
+
 /// The crew of the career's crew file (the data rosters' form, `[CREW_MEMBER_n]`),
-/// placed as a new career's crew; medals (`MedalsInx<k>`, *ours*: in the menu strings'
-/// order, [`Medal::from_code`]) and the last patrol's wounds carried over.
+/// placed as a new career's crew; medals (`MedalsInx<k>`: the award names' order, menu strings
+/// 330-338, [`medal_of_index`]) and the last patrol's wounds carried over.
 fn crew_of(
     data: &CareerData,
     ini: &Ini,
@@ -723,7 +740,6 @@ fn crew_of(
     report: &mut ImportReport,
 ) -> Barracks {
     let entries = parse_roster(ini, &data.crew.crew);
-    let mut guessed = false;
     let mut pending = 0u32;
     let b = Barracks::from_entries(&entries, &data.crew, boat_type, tier, |e, man| {
         let Some(s) = ini.section(&format!("CREW_MEMBER_{}", e.member.roster_slot)) else {
@@ -734,9 +750,8 @@ fn crew_of(
             let Some(v) = s.get_i64(&format!("MedalsInx{k}")).filter(|&v| v >= 0) else {
                 continue;
             };
-            if let Some(m) = u8::try_from(v).ok().and_then(Medal::from_code) {
+            if let Some(m) = medal_of_index(v) {
                 man.medals.push(m);
-                guessed = true;
             }
         }
         if yes(s, "WasWounded") || e.member.health == Health::Wounded {
@@ -750,9 +765,6 @@ fn crew_of(
                 })
                 .sum::<u32>();
     });
-    if guessed {
-        report.guess("crew MedalsInx<k> in the menu strings' medal order");
-    }
     if pending > 0 {
         report.skip(format!(
             "{pending} pending crew promotions, medals and qualifications"

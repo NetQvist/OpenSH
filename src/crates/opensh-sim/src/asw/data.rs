@@ -52,7 +52,28 @@ pub struct AiEye {
     pub min_height: f64,
     /// `Sensitivity` (0: `Sim.cfg`'s applies).
     pub sensitivity: f64,
+    /// `MinBearing` and `MaxBearing` (radians off the bow, the same on both sides; the
+    /// navigation map's shapes, twoteam/behaviour_spec_two_team.md 8.9 (A)).
+    pub bearings: (f64, f64),
 }
+
+impl AiEye {
+    /// The default eyes of a unit left without a visual record (twoteam/
+    /// ai_escorts_spec_two_team.md 2.13 (A)): range 0–10 000 m, height band from the
+    /// surface, full arcs, no minimum area, the `Sim.cfg` visual sensitivity.
+    pub fn default_eyes() -> Self {
+        Self {
+            name: "default".into(),
+            band: (0.0, DEFAULT_EYE_RANGE),
+            min_height: 0.0,
+            sensitivity: 0.0,
+            bearings: (0.0, std::f64::consts::PI),
+        }
+    }
+}
+
+/// The default eyes' range (m; 2.13 (A)).
+pub const DEFAULT_EYE_RANGE: f64 = 10_000.0;
 
 /// Which eyes a unit has (twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -60,10 +81,9 @@ pub enum EyeFit {
     /// No data read: the `AI_Visual` values of the visual configuration.
     #[default]
     Config,
-    /// The visual record its `.sns` links on the date.
+    /// The visual record its `.sns` links on the date, or the default eyes
+    /// ([`AiEye::default_eyes`]) when none of its links finds one.
     Own(AiEye),
-    /// Its `.sns` links no visual record on the date: it sees nothing.
-    Blind,
 }
 /// The boats' sensor library (`SensorData` bodies).
 pub const BOAT_SENSORS_DAT: &str = "data/Library/Sensors.dat";
@@ -535,6 +555,10 @@ impl AswLibrary {
                     band: (t.number("MinRange").unwrap_or(0.0).max(0.0), max_range),
                     min_height: t.number("MinHeight").unwrap_or(0.0).max(0.0),
                     sensitivity: t.number("Sensitivity").unwrap_or(0.0).max(0.0),
+                    bearings: (
+                        t.number("MinBearing").unwrap_or(0.0).to_radians(),
+                        t.number("MaxBearing").unwrap_or(180.0).to_radians(),
+                    ),
                 });
             }
         }
@@ -566,16 +590,23 @@ impl AswLibrary {
         if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "sns")) {
             fit.hydrophone = None;
             fit.sonar = None;
-            // The eyes: the first visual record linked on the date (one per kind; A? which
-            // wins when two are linked). Ships and AI boats only; aircraft keep theirs.
+            // The eyes: the last visual record linked on the date, in the `.sns` order (each
+            // takes its kind's one place as it is set up, so the last wins; A? the order);
+            // a class none of whose links finds a record (none linked, or a name no library
+            // holds, as OAE's `M_Visual`) gets the default eyes (2.13 (A; A? for links that
+            // find nothing); answers_round4_detect.md AI 2.13). Ships and AI boats only;
+            // aircraft keep theirs.
             if matches!(
                 class.params,
                 ClassParams::Ship(_) | ClassParams::Submarine(_)
             ) {
-                fit.eye = select_equipment(&bytes, &options)
+                let eye = select_equipment(&bytes, &options)
                     .iter()
+                    .rev()
                     .find_map(|e| self.eyes.get(&e.link.trim().to_ascii_lowercase()))
-                    .map_or(EyeFit::Blind, |e| EyeFit::Own(e.clone()));
+                    .cloned()
+                    .unwrap_or_else(AiEye::default_eyes);
+                fit.eye = EyeFit::Own(eye);
             }
             for e in select_equipment(&bytes, &options) {
                 let link = e.link.to_ascii_lowercase();

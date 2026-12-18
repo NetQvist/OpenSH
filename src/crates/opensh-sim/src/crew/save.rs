@@ -32,6 +32,7 @@ impl CrewMember {
             crew_type: CrewType::Sailor,
             grade: 0,
             qualifications: 0,
+            qualification_order: Vec::new(),
             experience: 0.0,
             renown: 0.0,
             patrols: 0,
@@ -44,6 +45,7 @@ impl CrewMember {
             roster_slot: 0,
             voice: 0,
             fatigue_ceiling_cut: 0.0,
+            morale_floor_raise: 0.0,
             fatigue_immune: false,
         }
     }

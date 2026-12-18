@@ -411,6 +411,18 @@ struct Sinking {
     rest_y: f64,
 }
 
+/// A value drawn again after a load rather than saved ([`Row::crush_spread`]): left out of
+/// the debug text, so a restored state compares equal to the saved one
+/// (`save::differences`) although the new draw may differ (8.5 (A?)).
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Redrawn(Option<f64>);
+
+impl std::fmt::Debug for Redrawn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("redrawn")
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Row {
@@ -457,9 +469,11 @@ struct Row {
     #[serde(skip)]
     hull_crush: Option<crate::physics::HullCrush>,
     /// Signed share added to the hull's own crush depth: the mission's random spread of the
-    /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise.
+    /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise. Drawn
+    /// once when the boat is set up and not saved: a loaded game draws again
+    /// (twoteam/diving_spec_two_team.md 8.5 (A?)); `None` until drawn.
     #[serde(skip)]
-    crush_spread: f64,
+    crush_spread: Redrawn,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
     broken: bool,
@@ -537,9 +551,9 @@ pub struct DamageState {
 /// caller queued before the step), flooding and sinking.
 /// The mission's spread of `id`'s hull crush depth, a signed share: on the player's boat in a
 /// data set with `Tuning::crush_depth_spread` (OAE 0.05) a uniform draw within plus or minus
-/// that share, else 0 (twoteam/diving_spec_two_team.md 8.5 (A)). The draw is a hash of the
-/// scenario seed and the unit alone, so it is the same all mission and after a load (the
-/// save keeps the seed).
+/// that share, else 0 (twoteam/diving_spec_two_team.md 8.5 (A), round 4). The draw depends
+/// only on the game clock's hour and minute when it is made ([`clock_minute`]): two starts
+/// at the same clock time give the same crush depth.
 pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
     let Some(share) = state.tuning.crush_depth_spread else {
         return 0.0;
@@ -547,8 +561,27 @@ pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
     if !state.units.get(id.index()).is_some_and(|u| u.player) {
         return 0.0;
     }
-    let u = unit_random(state.seed, Tick(0), id, Stream::CrushSpread.salt());
+    let u = unit_random(
+        clock_minute(state),
+        Tick(0),
+        UnitId(0),
+        Stream::CrushSpread.salt(),
+    );
     share * (2.0 * u - 1.0)
+}
+
+/// The game clock's hour and minute now as minutes of the day: the mission's sky clock
+/// (UT; the mission clock differs by whole hours, so its hour may differ, A?), else the
+/// mission's elapsed time from midnight.
+fn clock_minute(state: &SimState) -> u64 {
+    let seconds = state.tick.seconds().max(0.0) as u64;
+    match state.sensors.sky {
+        Some(clock) => {
+            let t = clock.time_at(seconds).to_utc();
+            u64::from(t.hour) * 60 + u64::from(t.minute)
+        }
+        None => (seconds / 60) % (24 * 60),
+    }
 }
 
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {

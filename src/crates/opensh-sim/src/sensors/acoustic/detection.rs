@@ -8,6 +8,10 @@ use crate::broad::{IdSet, SweepIndex};
 use crate::sensors::table::step;
 use crate::weather::local_sea;
 
+/// The height (m) a decoy's bubble cloud counts for the sets' height band (*ours*: the
+/// band test needs a body, and the cloud is a metre or so across).
+const DECOY_HEIGHT: f64 = 1.0;
+
 /// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
 /// per unit its contact class, operators, sensor factors and what it presents as a target
 /// (the per-unit lists borrowed from [`AcousticScratch`]).
@@ -545,7 +549,8 @@ pub(super) fn hydrophone_pass(
                 return None;
             }
             let g = geometry(&ob, okeel, &tb, tk);
-            if !covers(set, &g, tk) {
+            let top = tb.position.y + td.height;
+            if !covers(set, &g, tk, top) {
                 return None;
             }
             if h.shares[t] < set.rpm_level {
@@ -585,6 +590,11 @@ pub(super) fn hydrophone_pass(
                     reach: g.range / (1.0 - margin),
                 });
             }
+            // A sweeping crew set hears only inside its sweep's window (the signal above
+            // is what the set picks up, whatever the window).
+            let time = tick.0 as f64 * DT;
+            let open = in_sweep_window(set, rule, time, g.bearing - ob.heading);
+            let rate = if open { rate } else { 0.0 };
             let real = Some((rate, tb.position, h.velocities[t]));
             if !any_decoys {
                 return real;
@@ -595,11 +605,11 @@ pub(super) fn hydrophone_pass(
                 observer,
                 observer_position: ob.position,
                 target: UnitId(t as u32),
-                boat_echo: echo_area(&h.targets[t]?.1, tb.heading, g.bearing),
+                boat_echo: echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top)),
             };
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
-                covers(set, &dg, -d.position.y)
+                covers(set, &dg, -d.position.y, d.position.y + DECOY_HEIGHT)
                     .then(|| acoustic_rate(&cfg.hydrophone, set, rule, &heard(dg.range, noise)))
                     .filter(|r| *r > 0.0)
             });
@@ -717,7 +727,8 @@ pub(super) fn sonar_pass(
                 return None;
             }
             let g = geometry(&ob, okeel, &tb, tk);
-            if !covers(set, &g, tk) {
+            let top = tb.position.y + td.height;
+            if !covers(set, &g, tk, top) {
                 return None;
             }
             let (_, fs) = if l.unlimited {
@@ -738,8 +749,15 @@ pub(super) fn sonar_pass(
                 wave_height: l.waves(1.0),
                 health: shealth * fs,
             };
-            let area = echo_area(&td, tb.heading, g.bearing);
+            let area = echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top));
             let rate = acoustic_rate(&cfg.sonar, set, rule, &heard(g.range, area));
+            // A sweeping crew set finds only inside its sweep's window.
+            let time = tick.0 as f64 * DT;
+            let rate = if in_sweep_window(set, rule, time, g.bearing - ob.heading) {
+                rate
+            } else {
+                0.0
+            };
             let real = Some((rate, tb.position, h.velocities[t]));
             if !any_decoys {
                 return real;
@@ -754,7 +772,7 @@ pub(super) fn sonar_pass(
             };
             let lure = decoys.lure(&query, |d| {
                 let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
-                if !covers(set, &dg, -d.position.y) {
+                if !covers(set, &dg, -d.position.y, d.position.y + DECOY_HEIGHT) {
                     return None;
                 }
                 Some(acoustic_rate(

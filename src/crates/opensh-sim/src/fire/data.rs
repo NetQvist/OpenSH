@@ -11,7 +11,8 @@
 //!   paired `.dat` (`opensh_assets::frame`).
 //!
 //! A box becomes a [`BurnZone`] when its zone has a fire effect or holds fuel,
-//! ammunition or custom cargo. Boxes of one zone type that touch are merged.
+//! ammunition or custom cargo. Boxes of one zone type that touch are merged, except
+//! boxes that carry cargo: each of those is a zone of its own.
 //! Classes without such boxes get zones from their hull and cargo kind
 //! ([`fallback_zones`], *guesses*).
 
@@ -307,11 +308,11 @@ pub struct BurnZone {
     pub effects: Vec<ZoneEffect>,
     /// `Critical Chance` of a `Critical` zone ([`ZoneDef::critical_chance`]).
     pub critical_chance: f64,
-    /// Volume (m³) of the one box a cargo explosion of this zone sets off: the largest
-    /// `.zon` box merged into it (each box of the data is a zone of its own,
+    /// Volume (m³) of the box a cargo explosion of this zone sets off: its own `.zon` box
+    /// (cargo boxes are never merged: each box of the data is a zone of its own,
     /// twoteam/answers_round3_detect.md AI 8.2 (A); the blast is sized by its own box,
     /// behaviour_spec_two_team.md 6.8 (A)); a fallback zone's share of the hull
-    /// ([`fallback_zones`]).
+    /// ([`fallback_zones`], *guess*: a stand-in hull has nothing to explode in the original).
     pub blast_volume: f64,
 }
 
@@ -496,10 +497,16 @@ fn box_volume(lo: DVec3, hi: DVec3) -> f64 {
 }
 
 /// Merges boxes of one zone type that touch (within [`MERGE_GAP`]); order is kept by the
-/// first box of each group (deterministic). A merged zone's blast keeps its largest box.
+/// first box of each group (deterministic). Boxes that carry cargo are never merged: each
+/// takes its own damage and explodes on its own, sized by itself
+/// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4: no merged hold).
 fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
     let mut out: Vec<BurnZone> = Vec::new();
     for z in zones.drain(..) {
+        if z.cargo != ZoneCargo::None {
+            out.push(z);
+            continue;
+        }
         match out
             .iter_mut()
             .find(|o| o.zone == z.zone && o.gap(&z) <= MERGE_GAP)

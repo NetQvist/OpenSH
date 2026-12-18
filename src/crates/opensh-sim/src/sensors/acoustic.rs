@@ -53,6 +53,12 @@ pub const BOAT_NOISE_DIVISOR: f64 = 7.4;
 pub const BOAT_NOISE_EXTRA: f64 = 0.013;
 /// Every other ship's noise divisor (W; about 3000 hp; 2.10 (A)).
 pub const SHIP_NOISE_DIVISOR: f64 = 2.24e6;
+/// The engine power (W) of a ship whose `.sim` has no `eng_power`: 2000 bhp, about ×0.67
+/// of the divisor at full revolutions (twoteam/ai_escorts_spec_two_team.md 2.10 (A)).
+pub const DEFAULT_SHIP_POWER: f64 = 2000.0 * crate::physics::params::HORSEPOWER;
+/// The noise of a ship with no propeller entries: a vanishing constant, in practice silent
+/// (2.10 (A)).
+pub const SILENT_SHIP_NOISE: f64 = 1.0e-6;
 
 /// Noise of unit `id` as the enemy hears it, the cube law of twoteam/ai_escorts_spec_two_team.md
 /// 2.10 (A): its screws' share of their rated revolutions (`snapshot::shaft_share`)
@@ -87,11 +93,16 @@ pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
             running + extra
         }
         ClassParams::Ship(p) => {
-            // A ship without a power figure counts as the divisor's (A?).
+            // A class whose `.sim` lists no propeller is all but silent (answers_round4_detect.md
+            // AI 2.10 (A)).
+            if p.propellers == Some(0) {
+                return SILENT_SHIP_NOISE;
+            }
+            // A ship without an `eng_power` keeps the default 2000 bhp (AI 2.10 (A)).
             let power = if p.propulsion.power > 0.0 {
                 p.propulsion.power
             } else {
-                SHIP_NOISE_DIVISOR
+                DEFAULT_SHIP_POWER
             };
             cube * power / SHIP_NOISE_DIVISOR
         }
@@ -540,7 +551,12 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
         let heard = Heard {
             distance: g.range,
             noise: 1.0,
-            area: echo_area(&td, tb.heading, g.bearing),
+            area: echo_area(
+                &td,
+                tb.heading,
+                g.bearing,
+                band_part(&set, tk, tb.position.y + td.height),
+            ),
             own_speed: body.speed,
             own_share: super::sight::speed_share(state, UnitId(i as u32), body.speed),
             revs: 0.0,
@@ -552,7 +568,10 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             wave_height: detect::wave_figure(detect::significant_height_of(env.sea_state), 1.0),
             health,
         };
-        if in_beam && covers(&set, &g, tk) && acoustic_rate(&cfg.sonar, &set, rule, &heard) > 0.0 {
+        if in_beam
+            && covers(&set, &g, tk, tb.position.y + td.height)
+            && acoustic_rate(&cfg.sonar, &set, rule, &heard) > 0.0
+        {
             let target = UnitId(t as u32);
             let n = state
                 .sensors

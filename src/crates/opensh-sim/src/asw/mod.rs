@@ -103,8 +103,9 @@ pub const DROP_OUT_FLOTATION: f64 = 80.0;
 /// Without typed boxes (a class with no `.zon`, or none of its boxes typed): the share of
 /// the compartments holding water that stands in for the sum, *ours*.
 pub const DROP_OUT_FLOODED: f64 = 0.8;
-/// ... or when she lies more than this off upright (rad; 8.2 (A): 60°). Gun and rudder
-/// damage never cause a drop-out.
+/// ... or when her upright axis lies more than this off the vertical, by heel, trim or both,
+/// once she counts as damaged (rad; 8.2 (A): 60°, the hull's own attitude, not its boxes).
+/// Gun and rudder damage never cause a drop-out.
 pub const DROP_OUT_HEEL: f64 = 60.0 * std::f64::consts::PI / 180.0;
 
 /// A damage box of a class that carries `Flotability` (twoteam/ai_escorts_spec_two_team.md
@@ -163,12 +164,19 @@ pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
     {
         return false;
     }
-    // The flooded hull's list (the sea's rolling is not counted).
-    let heel = state.damage.posture(id).map_or(0.0, |p| p.list.abs());
-    if heel > DROP_OUT_HEEL {
+    let fill = state.damage.compartments(id);
+    // The hull's own attitude (the flooded hull's list and trim; the sea's rolling is not
+    // counted): her upright axis more than 60° off the vertical by heel, trim or both, on
+    // a ship that already counts as damaged (answers_round4_detect.md AI 8.2 (A)).
+    let damaged = state.damage.integrity(id) < 1.0 || fill.iter().any(|&f| f > 0.0);
+    if damaged
+        && state
+            .damage
+            .posture(id)
+            .is_some_and(|p| tilt(p.list, p.trim) > DROP_OUT_HEEL)
+    {
         return true;
     }
-    let fill = state.damage.compartments(id);
     match state.asw.floats.get(&state.class_of(id).model) {
         Some(boxes) if !boxes.is_empty() => {
             let length = state.damage.hull(id).map_or(0.0, |h| h.length);
@@ -176,6 +184,12 @@ pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
         }
         _ => flooded_share(&fill) >= DROP_OUT_FLOODED,
     }
+}
+
+/// The angle (rad) of a hull's upright axis from the vertical at heel `list` and trim
+/// `trim` (rad): `cos θ = cos list × cos trim`.
+pub fn tilt(list: f64, trim: f64) -> f64 {
+    (list.cos() * trim.cos()).clamp(-1.0, 1.0).acos()
 }
 
 /// The share of compartments holding any water (`fill`: how full each is, 0..1).
@@ -529,6 +543,11 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
+    // The light table of the sea region at the mission's origin (needs the sky clock).
+    state.sensors.env_light = state.sensors.sky.and_then(|c| {
+        let geo = c.origin.to_geo();
+        crate::sensors::daylight::envlight::EnvLight::load(vfs, geo.lat, geo.lon)
+    });
     state.asw.config = AswConfig::load(vfs);
     state.asw.date = date;
     for id in state.ids() {
@@ -538,19 +557,26 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     }
 }
 
-/// The highest point above its origin (m) of a unit's own model (the `.dat` file, the
-/// parsed scene the class's readers share, [`opensh_assets::shared::unit_scene`], which the
-/// patrol's read-ahead holds): every drawn node's mesh box placed through its node chain.
-/// Parts mounted from library files (guns, platforms) are not part of it
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A): the box of the target's own main model;
-/// (A?) whether masts are in it: those the unit's file draws are). `None` without a model or
-/// when the top is not above the waterline.
+/// The highest point above its origin (m) of a unit's main model object (the `.dat` file,
+/// the parsed scene the class's readers share, [`opensh_assets::shared::unit_scene`], which
+/// the patrol's read-ahead holds): the box of the first drawn root node's own mesh (the
+/// hull, named as the model), placed through its node transform. Its child objects (masts,
+/// superstructure parts the file holds as separate nodes) and parts mounted from library
+/// files are not part of it (twoteam/behaviour_spec_two_team.md 11.5 (A?), round 4: the box
+/// of the target's main model object alone, as the model stores it). A model without such a
+/// root takes every drawn node. `None` without a model or when the top is not above the
+/// waterline.
 fn model_top(vfs: &Vfs, model: &str) -> Option<f64> {
     let scene = opensh_assets::shared::unit_scene(vfs, model).ok()?;
+    let main = scene.nodes.iter().find(|n| {
+        n.visible
+            && n.parent == opensh_formats::container::ObjectId::NONE
+            && scene.mesh(n.mesh).is_some()
+    });
     let top = scene
         .nodes
         .iter()
-        .filter(|n| n.visible)
+        .filter(|n| n.visible && main.is_none_or(|m| m.id == n.id))
         .filter_map(|n| {
             let mesh = scene.mesh(n.mesh)?;
             let place = crate::fire::data::node_transform(&scene, n.id)?;

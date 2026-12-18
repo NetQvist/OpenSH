@@ -60,6 +60,23 @@ impl Game {
             self.log
                 .set_radio_groups(plot.iter().map(|r| r.ships).collect());
         }
+        // The attack notepad's identified class of the TDC's locked target is the map's
+        // identification of that contact (her sensor shapes, `opensh-map/src/sensor_rings.rs`).
+        if let Some(id) = snap
+            .player
+            .as_ref()
+            .and_then(|p| p.tdc)
+            .and_then(|t| t.tdc.lock)
+            && let Some(page) = self
+                .attack
+                .notepad
+                .ship
+                .and_then(|i| self.attack.book.get(i))
+            && let Some(u) = snap.unit(id)
+        {
+            let true_class = page.class.eq_ignore_ascii_case(&u.class);
+            self.map.set_identification(id, true_class);
+        }
         // The navigator follows the plotted course whether or not a map is shown.
         let out = self.map.update(&snap);
         self.apply_map(out);

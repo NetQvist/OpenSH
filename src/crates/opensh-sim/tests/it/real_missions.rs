@@ -1066,8 +1066,8 @@ fn real_missions_exit_time_during_play() {
         .expect("an exit during play");
     assert_eq!(
         exit.at.0,
-        14 * 3600 * u64::from(opensh_sim::TICKS_PER_SECOND),
-        "14 h after the start"
+        (14 * 3600 + 60) * u64::from(opensh_sim::TICKS_PER_SECOND),
+        "14 h after the start, and the minute after (the first minute later than 23:00)"
     );
     assert!(s.report.exit_in_play >= 1);
     assert!(

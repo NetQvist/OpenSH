@@ -152,11 +152,13 @@ pub fn draw(
 }
 
 /// The range (m) of the nearest echo under the beam right now that lies inside the scale
-/// `range`: the echoes whose bearing lies in the arc from where the beam stood a tick before
-/// to where it stands now, widened ahead (in the direction it moves) by the set's sweep arc,
-/// the beam width (at rest, by half of it to either side: the focused sector); `None` with
-/// none (twoteam/behaviour_spec_two_team.md 8.6 (A)). `heading` is the boat's compass
-/// heading.
+/// `range`: the echoes whose bearing lies in the frame's arc, from where the beam stood a
+/// frame before to where it stands now, widened ahead of the newer position by the set's
+/// sweep arc, the beam width; `None` with none. The widening is always clockwise (ahead is the
+/// normal sense of turn), so the arc is one-sided at rest as well: there is no centred
+/// window, and arcs of successive frames join without gaps (twoteam/
+/// behaviour_spec_two_team.md 8.6 (A), "The step and its clock", "No centred window").
+/// `heading` is the boat's compass heading.
 fn under_beam(
     radar: &opensh_sim::sensors::radar::RadarView,
     heading: f64,
@@ -164,20 +166,19 @@ fn under_beam(
 ) -> Option<f64> {
     use std::f64::consts::{PI, TAU};
     let wrap = |a: f64| (a + PI).rem_euclid(TAU) - PI;
-    // The arc, as offsets from the previous position along the way the beam went.
+    // The arc as offsets from its counter-clockwise end: the beam's two positions, the
+    // clockwise one widened by the beam width.
     let step = wrap(radar.beam - radar.previous_beam);
-    let (lo, hi) = if step.abs() < 1e-9 {
-        (-radar.beam_width * 0.5, radar.beam_width * 0.5)
-    } else if step > 0.0 {
-        (0.0, step + radar.beam_width)
+    let (start, lo, hi) = if step >= 0.0 {
+        (radar.previous_beam, 0.0, step + radar.beam_width)
     } else {
-        (step - radar.beam_width, 0.0)
+        (radar.beam, 0.0, -step + radar.beam_width)
     };
     radar
         .contacts
         .iter()
         .filter(|rc| {
-            let off = wrap(rc.bearing - heading - radar.previous_beam);
+            let off = (rc.bearing - heading - start).rem_euclid(TAU);
             (lo..=hi).contains(&off)
         })
         .map(|rc| rc.range)

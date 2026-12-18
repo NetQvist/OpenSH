@@ -351,7 +351,7 @@ pub fn launch(state: &SimState, unit: UnitId, tube: u8, speed_setting: u8) -> Op
         turn_radius: loaded.params.turn_radius,
         speed,
         range,
-        max_gyro: loaded.params.max_gyro_angle,
+        max_gyro: loaded.max_gyro,
     })
 }
 

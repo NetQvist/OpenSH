@@ -100,7 +100,7 @@ a neighbouring part of the topic only.
 
 - Academy grades and setup: [audio-ui-campaign.md](audio-ui-campaign.md) line 40.
 - The museum view: [audio-ui-campaign.md](audio-ui-campaign.md) line 41.
-- The loading bar: partly, [audio-ui-campaign.md](audio-ui-campaign.md) line 5 (caption); the bar's fill and position not listed. Position: the picture's own frame (observed); an active museum `Media.cfg` `Path` is a route of `Point.tga` dots with y from the bottom (twoteam/behaviour_spec_two_team.md 10.5 (A), A? that scaling holds at other sizes); GWX's line has y 1001, above the screen, so its museum loading shows no line (A?). The y axis disagrees with the observed frames at 690 / 378 from the top: a question for the analysis team (`game/front-end.md`).
+- The loading bar: partly, [audio-ui-campaign.md](audio-ui-campaign.md) line 5 (caption) and the loading route's built-in default (stock and OAE `59,690 250,690 550,690`, GWX `59,999 ...`, no data file carries it: twoteam/behaviour_spec_two_team.md 10.5 (A), as read; the dot's corner on the curve and the scaling at other sizes A?). The y axis counts from the top (twoteam 10.5, corrected); OAE's observed fill inside its own frame at 378 disagrees with the default's 690 (`notes/observed/ui/loading-screens.md`, a question for the analysis team).
 
 ## Searchlights, mines, nets, aircraft
 

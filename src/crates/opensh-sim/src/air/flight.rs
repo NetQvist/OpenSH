@@ -26,18 +26,25 @@ pub const CLIMB_RATE: f64 = 5.0;
 pub const DESCENT_RATE: f64 = 12.0;
 /// Largest change of the climb or sink rate (m/s²). *Guess.*
 pub const VERTICAL_ACCELERATION: f64 = 3.0;
-/// The elevator's largest deflection in an attack dive (rad; twoteam/behaviour_spec_two_team.md
-/// 11.5 (A?): about 10°).
+/// The elevator's largest deflection (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): 10°).
 pub const ELEVATOR_LIMIT: f64 = 10.0 * PI / 180.0;
-/// How fast the elevator moves (rad/s; 11.5 (A?): about 10°/s).
+/// How fast the elevator moves (rad/s; 11.5 (A): 10°/s).
 pub const ELEVATOR_RATE: f64 = 10.0 * PI / 180.0;
-/// The pitch rate (flight-path angle, 1/s) a deflection gives. *Ours* (11.5 (A?) gives no
-/// figure): full deflection pitches the path at 10°/s.
-pub const PITCH_PER_DEFLECTION: f64 = 1.0;
-/// The elevator's command per radian of path-angle error (11.5 (A?) "damped"; *ours*).
-pub const ELEVATOR_GAIN: f64 = 0.5;
-/// The damping: the error is taken as predicted this many seconds ahead (*ours*).
-pub const ELEVATOR_DAMPING: f64 = 0.5;
+/// The path-angle rate (rad/s) full deflection gives at top speed; it grows with the square
+/// of the airspeed (11.5 (A?): the original has no fixed rate, the elevator's force grows
+/// with the airspeed squared and a lift figure from the top speed; "a cap of about 10° a
+/// second of path angle at full deflection is an acceptable stand-in").
+pub const PITCH_RATE_FULL: f64 = 10.0 * PI / 180.0;
+/// The pitch command (in full deflections) per unit of the sine of the path error (11.5 (A):
+/// 20, full deflection at about 3° of error).
+pub const ELEVATOR_GAIN: f64 = 20.0;
+/// The command taken off per rad/s of pitch rate (11.5 (A): 15, cancelling full deflection
+/// at about 3.8°/s).
+pub const ELEVATOR_DAMPING: f64 = 15.0;
+/// The command added per unit of the size of the rudder command, a pull in turns (11.5
+/// (A): 6). Our aircraft have no rudder: the bank command's share of the full bank stands in
+/// (*ours*).
+pub const ELEVATOR_TURN_PULL: f64 = 6.0;
 /// The dive looks at the aim point at most this far ahead (m; 11.5 (A?): 3 km).
 pub const DIVE_LOOK_MAX: f64 = 3000.0;
 /// Time constant of the height keeping (s). *Guess.*
@@ -89,13 +96,31 @@ pub fn fly(body: &mut Body, goal: &Goal, min_speed: f64, max_speed: f64, dt: f64
     );
 }
 
+/// The elevator's command (in full deflections, within ±1) for a path error `error` (rad,
+/// wanted flight-path angle less the present one), a pitch rate `rate` (rad/s) and a rudder
+/// command of size `turn` (0..1): 20 × sin(error) − 15 × rate + 6 × turn
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+pub fn elevator_command(error: f64, rate: f64, turn: f64) -> f64 {
+    (ELEVATOR_GAIN * error.sin() - ELEVATOR_DAMPING * rate + ELEVATOR_TURN_PULL * turn.abs())
+        .clamp(-1.0, 1.0)
+}
+
+/// The path-angle rate (rad/s) an elevator at `elevator` (rad) gives at `speed` of an
+/// aircraft whose top speed is `max_speed` (m/s): [`PITCH_RATE_FULL`] at full deflection and
+/// top speed, with the square of the airspeed (A?).
+pub fn pitch_rate(elevator: f64, speed: f64, max_speed: f64) -> f64 {
+    let v = (speed / max_speed.max(1.0)).max(0.0);
+    PITCH_RATE_FULL * (elevator / ELEVATOR_LIMIT) * v * v
+}
+
 /// [`fly`] with the speed range `(min, max)` (m/s) and the largest climb and sink rates
 /// `(climb, sink)` (m/s) given: a pull-out climbs at an angle, not at the patrol rate, and an
 /// attack dive sinks faster than [`DESCENT_RATE`]. With `dive` = `Some((look, elevator))` the
-/// aircraft steers the path angle to `goal.height` at `look` m ahead (at most
-/// [`DIVE_LOOK_MAX`]) with the elevator (`elevator`: its present deflection, rad), rate
-/// limited, limited in deflection and damped (twoteam/behaviour_spec_two_team.md 11.5
-/// (A?)), instead of the height keeping.
+/// aircraft steers its flight path towards `goal.height` at `look` m ahead (at most
+/// [`DIVE_LOOK_MAX`]) with the elevator (`elevator`: its present deflection, rad) by the
+/// command law of [`elevator_command`], the surface moving at [`ELEVATOR_RATE`] to at most
+/// [`ELEVATOR_LIMIT`] (twoteam/behaviour_spec_two_team.md 11.5 (A)), instead of the height
+/// keeping.
 pub fn fly_with(
     body: &mut Body,
     goal: &Goal,
@@ -112,7 +137,8 @@ pub fn fly_with(
     body.speed = (body.speed + dv).max(min_speed.min(want)).max(1.0);
     // Bank and turn.
     let error = angle_to(body.heading, goal.heading);
-    let bank_wanted = goal.bank * (error / FULL_BANK_ERROR).clamp(-1.0, 1.0);
+    let turn = (error / FULL_BANK_ERROR).clamp(-1.0, 1.0);
+    let bank_wanted = goal.bank * turn;
     let dr = (bank_wanted - body.roll).clamp(-ROLL_RATE * dt, ROLL_RATE * dt);
     body.roll += dr;
     let mut rate = G * body.roll.tan() / body.speed;
@@ -125,11 +151,10 @@ pub fn fly_with(
     // Height.
     if let Some((look, elevator)) = dive {
         let wanted = (goal.height - body.position.y).atan2(look.clamp(1.0, DIVE_LOOK_MAX));
-        let rate = PITCH_PER_DEFLECTION * *elevator;
-        let command = (ELEVATOR_GAIN * (wanted - body.pitch - ELEVATOR_DAMPING * rate))
-            .clamp(-ELEVATOR_LIMIT, ELEVATOR_LIMIT);
+        let rate = pitch_rate(*elevator, body.speed, max_speed);
+        let command = elevator_command(wanted - body.pitch, rate, turn) * ELEVATOR_LIMIT;
         *elevator += (command - *elevator).clamp(-ELEVATOR_RATE * dt, ELEVATOR_RATE * dt);
-        let path = body.pitch + PITCH_PER_DEFLECTION * *elevator * dt;
+        let path = body.pitch + pitch_rate(*elevator, body.speed, max_speed) * dt;
         body.vertical_speed = (body.speed * path.tan()).clamp(-sink, climb);
     } else {
         let vs = ((goal.height - body.position.y) / HEIGHT_TAU).clamp(-sink, climb);
@@ -197,10 +222,24 @@ mod tests {
                 0.05,
             );
             assert!(elevator.abs() <= ELEVATOR_LIMIT + 1e-12);
-            assert!((b.pitch - last).abs() <= PITCH_PER_DEFLECTION * ELEVATOR_LIMIT * 0.05 + 1e-9);
+            assert!((b.pitch - last).abs() <= PITCH_RATE_FULL * 0.05 + 1e-9);
             last = b.pitch;
         }
         assert!(b.pitch < -0.05 && b.pitch > -0.5, "{}", b.pitch);
+    }
+
+    #[test]
+    fn the_elevator_law_is_full_at_three_degrees_and_damped_by_the_pitch_rate() {
+        // 11.5 (A): 20 sin(error) - 15 rate + 6 |rudder|, within +-1.
+        assert!((elevator_command(3f64.to_radians(), 0.0, 0.0) - 1.0).abs() < 0.05);
+        assert_eq!(elevator_command(0.5, 0.0, 0.0), 1.0);
+        assert!(elevator_command(0.0, 3.8f64.to_radians(), 0.0) < -0.99);
+        assert!((elevator_command(0.0, 0.0, 0.1) - 0.6).abs() < 1e-12);
+        assert_eq!(elevator_command(0.0, 0.0, -1.0), 1.0);
+        // Full deflection at top speed: 10 deg/s of path; at half speed a quarter.
+        let full = pitch_rate(ELEVATOR_LIMIT, 100.0, 100.0);
+        assert!((full - PITCH_RATE_FULL).abs() < 1e-12);
+        assert!((pitch_rate(ELEVATOR_LIMIT, 50.0, 100.0) - full / 4.0).abs() < 1e-12);
     }
 
     #[test]

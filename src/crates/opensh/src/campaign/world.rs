@@ -502,9 +502,12 @@ impl WorldRun {
             // News of a contact the boat's own sensors held in the last 90 s is ignored.
             self.held.filter(&mut scan.reports, now);
             let c = self.reports.contacts;
-            let keep = c.important_decay_min.max(c.opportunity_decay_min);
             let before = self.heard.len();
-            self.heard.retain(|r| ((t.0 - r.at.0) as f64) <= keep);
+            // A heard report stands for its own kind's decay (never the sender's): the
+            // plot's entries are gone once it has run out (twoteam/
+            // crew_reports_spec_two_team.md 2.2 (A)).
+            self.heard
+                .retain(|r| ((t.0 - r.at.0) as f64) <= world::radio_decay_min(r.warship, &c));
             if self.heard.len() != before || !scan.reports.is_empty() {
                 self.heard_revision += 1;
             }
@@ -513,7 +516,7 @@ impl WorldRun {
                 self.note_radio_report(r, boat);
                 let line = r.text(&self.texts);
                 self.say(t, line);
-                for e in self.orders.on_report(r, centre, &scan.friends, &self.texts) {
+                for e in self.orders.on_report(r, centre, &self.texts) {
                     self.order_event(t, e);
                 }
             }
@@ -630,7 +633,7 @@ fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::S
         };
         let off = (course - launch + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
             - std::f64::consts::PI;
-        if off.abs() > loaded.params.max_gyro_angle {
+        if off.abs() > loaded.max_gyro {
             continue;
         }
         return Some((
