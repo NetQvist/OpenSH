@@ -497,18 +497,20 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     // The hull's up-and-down resistance and the reserve buoyancy's spread along her, each
     // section by its own keel depth (4.1, 9.4).
     let (mut force, mut moment) = (0.0, 0.0);
+    let mut mean_under = 0.0;
     let section_mass = m_hydro / v::HULL_SECTIONS as f64;
     let band = p.band_keel(body);
     for i in 0..v::HULL_SECTIONS {
         let x = v::section_place(i, length);
         let (wet, under) = v::section_band(band - x * sin, surfaced_draught, submerged_draught);
+        mean_under += under / v::HULL_SECTIONS as f64;
         let coeff = (ud[0] + (ud[1] - ud[0]) * under) * wet;
         let f = v::section_resistance(wn + q * x, coeff, section_mass);
         force += f;
         moment += f * x;
         // The reserve buoyancy over the same band (4.1 (A)): a section deeper than the
-        // others holds more of it. Its sum is the whole hull's ([`Vertical::buoyancy`],
-        // by the depth amidships); along the length it rights her near the surface.
+        // others holds more of it. Its sum is the whole hull's (the weight below, the
+        // sections' mean share); along the length it rights her near the surface.
         moment += model::G * vert.reserve / v::HULL_SECTIONS as f64 * under * x * cos;
     }
     // The planes: each pair along its own normal, the cross-flow at its place; the stern
@@ -560,7 +562,13 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
         0.5 * surfaced_draught
     };
     moment += v::righting_moment(vert.mass, submerged_draught, gc, theta);
-    let weight = vert.buoyancy(depth, row.flood, trim);
+    // The reserve buoyancy over the band (4.1 (A)): the sections' mean share, the same
+    // the righting above counts; above her surfaced trim the hull out of the water.
+    let weight = if depth > 0.0 {
+        vert.reserve * (mean_under - row.flood) - trim
+    } else {
+        vert.buoyancy(depth, row.flood, trim)
+    };
     let w = if depth < v::AWASH_DEPTH {
         // Floating (deck not yet under): she settles on her waterplane, the planes adding
         // their force to the buoyancy.

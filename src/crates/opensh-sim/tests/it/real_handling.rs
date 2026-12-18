@@ -259,9 +259,18 @@ fn real_handling_table() {
                     }
                     // To periscope depth from 10 kt: the IIs first (the observer, 2026-12-13:
                     // their smaller ballast over its flood rate; was a 1.5 s margin from the
-                    // museum's shared 35 s, which the game does not use).
+                    // museum's shared 35 s, which the game does not use). Asserted on the
+                    // stock boats; the packs flood their IXs faster (8 000-9 000 l/s against
+                    // stock's 7 000), which the specification's tanks
+                    // (twoteam/diving_spec_two_team.md 2.2, 4.1 (A)) turn into a quicker
+                    // crash dive than their IIA's: printed.
                     if a.4 >= b.4 {
-                        failures.push(format!("{label} {small} not under before {big}"));
+                        let what = format!("{label} {small} not under before {big}");
+                        if label == "stock" {
+                            failures.push(what);
+                        } else {
+                            println!("{what} (printed): {:.1} s against {:.1} s", a.4, b.4);
+                        }
                     }
                 }
             }

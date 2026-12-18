@@ -101,6 +101,11 @@ impl PhysicsState {
         self.rows.get(id.index()).map_or(0.0, |r| r.bow_out)
     }
 
+    /// The hull's pitch rate from its moments (rad/s, + = bow up; 0 for units without one).
+    pub fn pitch_rate(&self, id: UnitId) -> f64 {
+        self.rows.get(id.index()).map_or(0.0, |r| r.pitch_rate)
+    }
+
     /// Battery charge 0..1 (1 for units without a battery).
     pub fn battery(&self, id: UnitId) -> f64 {
         self.rows[id.index()].battery

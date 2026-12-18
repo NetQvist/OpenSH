@@ -396,7 +396,8 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
     let ahead = pen[2].unwrap_or(f64::MIN) >= pen[0].unwrap_or(f64::MIN);
     // Ships and surfaced boats cannot rise off the floor: aground (they keep their trim).
     let surfaced = h.submarine && crate::physics::SubmarineParams::surfaced(&body);
-    let (aground, wall) = settle(&row, &mut body, h, &pen, (slope, u), surfaced);
+    let rate = state.physics.pitch_rate(id);
+    let (aground, wall) = settle(&row, &mut body, h, &pen, (slope, u, rate), surfaced);
     let stopped = aground || wall;
     if stopped {
         // No way towards the shallower end; she can back off.
@@ -455,14 +456,15 @@ fn contact(state: &mut SimState, id: UnitId, h: &Hull, events: &mut Vec<SimEvent
 
 /// [`contact`] for a hull touching the floor: a submerged boat settling pivots onto the
 /// floor's `slope` (rise per metre ahead; `u` her speed at the start of the tick) and is
-/// lifted onto it; a surfaced boat does not sink into it. Whether she is aground and
-/// whether she runs into a wall of the floor.
+/// lifted onto it, unless her own moments lift the bow from it (`rate`, the physics' pitch
+/// rate, rad/s, + = bow up); a surfaced boat does not sink into it. Whether she is aground
+/// and whether she runs into a wall of the floor.
 fn settle(
     row: &Row,
     body: &mut Body,
     h: &Hull,
     pen: &[Option<f64>; 3],
-    (slope, u): (f64, f64),
+    (slope, u, rate): (f64, f64, f64),
     surfaced: bool,
 ) -> (bool, bool) {
     let mut aground = !h.submarine || surfaced;
@@ -472,9 +474,14 @@ fn settle(
         // keel stays where it is), no steeper than her crash-dive angle. Rising off the
         // bottom (the planes or the tanks lifting her) she keeps the angle physics gives
         // her: pivoting her back onto the floor every tick would hold her down there
-        // (bow-up her stern is the end that touches). Then lift the keel onto the floor
-        // (not above the surface).
-        if body.vertical_speed <= 0.0 {
+        // (bow-up her stern is the end that touches). Nor does the floor hold her bow down
+        // while her own moments lift it (the floor only pushes up: a bow the planes raise
+        // pivots on the stern, and she can climb off a heavy start; *ours*). Then lift the
+        // keel onto the floor (not above the surface).
+        let steepest = crate::physics::vertical::ORDERED_PITCH;
+        let target = slope.atan().clamp(-steepest, steepest);
+        let bow_lifting = rate > 0.0 && body.pitch >= target;
+        if body.vertical_speed <= 0.0 && !bow_lifting {
             let pivot = (0..3)
                 .filter(|&k| pen[k].is_some())
                 .max_by(|&a, &b| {
@@ -484,8 +491,6 @@ fn settle(
                 })
                 .unwrap_or(1);
             let before = keel_at(body, h, pivot);
-            let steepest = crate::physics::vertical::ORDERED_PITCH;
-            let target = slope.atan().clamp(-steepest, steepest);
             let turn = PITCH_RATE.to_radians() * DT;
             body.pitch += (target - body.pitch).clamp(-turn, turn);
             body.position.y += keel_at(body, h, pivot) - before;

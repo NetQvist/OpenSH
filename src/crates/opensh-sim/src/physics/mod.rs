@@ -310,11 +310,13 @@ impl SubmarineParams {
     }
 
     /// The keel depth (m) a hull section's resistance band and buoyancy count from
-    /// (twoteam/diving_spec_two_team.md 4.1 (A)): the gauge's keel depth, less any part of
-    /// the keel datum below the hull's surfaced draught, so a boat at her surfaced trim
-    /// meets only the surfaced resistance whatever her data's datum (*ours*).
+    /// (twoteam/diving_spec_two_team.md 4.1 (A)): the gauge's keel depth moved by the gap
+    /// between the keel datum and the hull's surfaced draught, so the band starts at her
+    /// surfaced trim whatever her data's datum (*ours*): at the trim she meets only the
+    /// surfaced resistance and buoyancy, and any depth below it takes some of the reserve
+    /// under (a datum shallower than the draught left a dead span without buoyancy).
     pub fn band_keel(&self, body: &Body) -> f64 {
-        self.keel_depth(body) - (self.depths.keel - self.surfaced_draught()).max(0.0)
+        body.depth() + self.surfaced_draught()
     }
 
     /// Rated shaft revolutions per minute of the diesels (`diesels`) or the motors: the

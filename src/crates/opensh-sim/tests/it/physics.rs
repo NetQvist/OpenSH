@@ -1460,7 +1460,7 @@ fn surfacing_back_at_trim_within_forty_seconds() {
             ..Body::default()
         });
         s.physics.set_crew_orders(true);
-        let times: Vec<f64> = (1..=24).map(|i| 5.0 * i as f64).collect();
+        let times: Vec<f64> = (1..=26).map(|i| 5.0 * i as f64).collect();
         let run = sample_at(
             &mut s,
             &[
@@ -1497,11 +1497,12 @@ fn surfacing_back_at_trim_within_forty_seconds() {
         // The observer's 30-40 s back at the waterline yields to the specification's ordinary
         // blow (twoteam/diving_spec_two_team.md 5.1 (A): air at 12 atm, about 700 l/s near
         // the surface, stopped while the diesels' exhaust gives more than 300 l/s, which
-        // blows 800 l/s at their full throttle): she rides about 1 m low at 40 s at Full and
-        // is within 0.5 m of her waterline by about 100 s (recorded in
-        // `notes/observed/handling/surfacing.md`, "Specification used").
+        // blows 800 l/s at their full throttle) and the reserve's band (4.1 (A): she rides
+        // her tanks' share of the band between the two draughts, 1.6 m on a VIIC): she rides
+        // about 1 m low at 40 s at Full and is within 0.5 m of her waterline by about 120 s
+        // (recorded in `notes/observed/handling/surfacing.md`, "Specification used").
         for (t, (d, _, _)) in times.iter().zip(&run) {
-            if *t >= 110.0 {
+            if *t >= 125.0 {
                 assert!(*d <= 0.5, "{telegraph:?}: {d:.2} m low at {t} s");
             }
         }

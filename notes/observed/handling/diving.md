@@ -189,3 +189,39 @@ and 26.9 m at 156 s (26.3 and 44.4; recorded 16 and 32). D from 13 m starts to c
 (recorded 15). P 20 s into a crash dive from flank is level at periscope depth only after
 117 s (the test's limit 80 s). The stock IID's motors engage 39.8 s after the dive order
 (35.5).
+
+## Specification used (2026-12-18, round 4 follow-up: the reserve buoyancy over the band)
+
+The reserve buoyancy now follows twoteam/diving_spec_two_team.md 4.1 (A) as a force too:
+the sections' mean share of the band (surfaced to submerged draught, counted from the
+surfaced trim) is the reserve under water, where before only its spread along the hull
+(the righting) used the band and the whole buoyancy came under over a fixed 1.3 m from the
+trim. The two had disagreed: at full main ballast the force called her neutral with the
+keel 0.6 m short of the band's end, where the spread still held her level. The fitted
+values stay (planes 0.2 / 0.48 of the length, half the submerged mass): a heavier hull (1 to
+2) meets the observer's 40-60 s to periscope depth (55 s at 2) but takes the recorded
+maintain-depth catches at 23 and 42 m 5-9 m and 10-15 s further, and the true bow place
+(0.42) gives 16-17° crash dives.
+
+Stock VIIC against the records (round 4 in brackets): the crash dive from flank 14.1 /
+25.3 / 37.9 m at 31 / 41 / 51 s (6.1 / 14.7 / 26.4; recorded 14 / 25 / 36), its way 8.5 /
+6.8 / 7.3 kn (recorded 6 each); from standard 12.7 m at 30 s and 49.4 m at 60 s (5.9 and
+37.8; recorded 14 and 49), within 1.5 m every 5 s from 20 s on; the crash dive from 10 kt
+to periscope depth after 29.5 s (39.0; recorded 27-28; the museum figure 27); steepest 13.3°
+bow down (13.6). The ordinary dive to periscope depth at standard 68.2 s (73.6; the
+observer's 40-60 s), IID / IIA / VIIC / IXC 66.3 / 83.0 / 68.2 / 81.7 s (the observer's order
+IID, IIA, VIIC, IXC: the IIA's way falls to 2 kn while the diesels hand over); the slow
+dive onto the floor 6.1 / 16.8 / 33.7 m at 30 / 78 / 156 s (recorded 6 / 16 / 32); D from 13 m
+starts to change after 18.2 s (recorded 12.5); P from 58 m at 13-14 m after 85 s (recorded
+70); S from 43 m starts up after 15.8 s (recorded 10); S from 145 m sinks a further 21.7 m
+(recorded 15); the maintain-depth catches at 23 and 42 m go 17.4 and 18.0 m past
+(recorded 15 and 17). The packs' boats come down faster too (crash dive from 10 kt to
+periscope depth: OAE IXD2 61.3 s, 74.8 before; OAE XXIII to 50 m 90 s, 157.5 before).
+
+P ordered 20 s into a stock crash dive (the stock fault, 4.4 (A): the dive tank stays
+flooded and only the pumps empty it): she hangs at 12.8 m after 150 s and is level within
+a metre of 12 m after about 120 s, as the record's P from 58 m hung at 13-14 m; with the
+packs' fix (OAE, GWX) level at periscope depth 30-55 s after the order, 85-90 s from some
+45 m. A stopped boat ends within the dead band of her order, in every set 0.5-0.65 m off it (a
+signal under 0.05 of 12 m sets the dive tank to half, 2.4 (A); round 4 had stock 12.46 m
+for 12 and OAE 12.46 m for 13).

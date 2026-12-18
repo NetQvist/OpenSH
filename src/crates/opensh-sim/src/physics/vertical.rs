@@ -101,9 +101,11 @@ pub const OUT_OF_WATER_SHARE: f64 = 1.0 / 800.0;
 pub const HULL_SECTIONS: usize = 8;
 /// The boat moves up and down and pitches (about a slender rod's inertia, length² / 12)
 /// with this share of her submerged mass. *Tuning* (the specification names no inertia):
-/// her own mass and the water carried with her (about 2) make every observed VIIC dive
-/// start late (`notes/observed/handling/diving.md`, round 4; a crash dive from 10 kt 12 m
-/// behind at 20 s with 2, 5-6 m with 0.5); a question for the analysis team.
+/// with the reserve buoyancy over the band this meets the recorded VIIC crash dives and
+/// maintain-depth catches (`notes/observed/handling/diving.md`, round 4 follow-up); her own
+/// mass and the water carried with her (about 2) would meet the observer's 40-60 s to
+/// periscope depth but take the catches at 23 and 42 m 5-9 m further; a question for the
+/// analysis team.
 pub const HEAVE_MASS_SHARE: f64 = 0.5;
 /// Cross-flow drag coefficient for the vertical drift of an out-of-trim boat. *Tuning.*
 pub const CROSS_FLOW_DRAG: f64 = 1.0;

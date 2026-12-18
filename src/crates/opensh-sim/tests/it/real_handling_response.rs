@@ -1369,81 +1369,96 @@ fn real_handling_response_crash_and_blow_angles() {
 
 /// Periscope depth ordered during a crash dive (the observer's report, 2026-12-13, playing
 /// OpenSH: she hung bow-down at the surface with the screws out, then took ages to level;
-/// in shallow water she stuck on the bottom). Stock VIIC from flank and slow, P ordered 5,
-/// 10, 20 and 40 s after the crash dive, in deep water and over a flat floor at 25 m: never
-/// steeper than the crash dive's cap, the screws' hub at least most of
+/// in shallow water she stuck on the bottom). The VIIC of every set from flank and slow, P
+/// ordered 5, 10, 20 and 40 s after the crash dive, in deep water and over a flat floor at
+/// 25 m: never steeper than the crash dive's cap and the screws' hub at least most of
 /// [`vertical::SCREW_COVER`] under (the blades' tips under the calm surface) from the
-/// order on, and level (within 1°) at periscope depth (within 1 m) within 80 s of the
-/// order (*our limit*: no recorded run of this; the recorded boat ordered to periscope
-/// depth from 58 m was at 13-14 m about 70 s later, `notes/observed/handling/diving.md`).
+/// order on. Level (within 1°) at periscope depth (within 1 m): in the packs, whose fix sets
+/// the dive tank to half when the order ends the crash dive (twoteam/diving_spec_two_team.md
+/// 4.4 (A), `Tuning::crash_tank_fix`, set here as the packs' profiles set it), within 80 s
+/// of an order given up to 20 s into the dive (*our limit*: the recorded boat ordered to
+/// periscope depth from 58 m was at 13-14 m about 70 s later,
+/// `notes/observed/handling/diving.md`) and within 120 s from deeper (40 s into the dive,
+/// some 40 m down), off the floor too. In stock the order ends the fast mode with the dive
+/// tank still flooded and only the pumps empty it (4.4 (A), "the stock fault"): she hangs
+/// a metre or two deep, as the recorded boat did at 13-14 m; printed, and asserted only to
+/// be within 2.5 m of the depth after 150 s.
 #[test]
 #[ignore = "needs real data"]
 fn real_handling_response_crash_then_periscope() {
-    let Some(vfs) = stock() else { return };
-    let (class, p) = boat(&vfs, "SSTypeVIIC").expect("VIIC");
-    let [aft, height] = p.screws.expect("screws in the model");
-    println!(
-        "| floor | speed | P after (s) | steepest bow down (°) | screws' hub highest (m) | deepest keel (m) | level at P after (s) |"
-    );
-    println!("|---|---|---:|---:|---:|---:|---:|");
     let mut slow = Vec::new();
-    for floor in [None, Some(25.0)] {
-        for order in [EngineOrder::Flank, EngineOrder::Slow] {
-            for wait in [5.0, 10.0, 20.0, 40.0] {
-                let kt = p.ship.telegraph.fraction(order) * p.ship.max_speed() / KNOT;
-                let mut r = Run::new(&class, &p, p.depths.surface, kt);
-                if let Some(f) = floor {
-                    r.s.set_seabed(Some(std::sync::Arc::new(opensh_sim::seabed::FlatSeabed(f))));
-                }
-                r.order(Command::Telegraph(order));
-                r.to(1.0);
-                r.order(Command::CrashDive);
-                let (mut steepest, mut hub, mut deepest) = (0.0f64, f64::MIN, 0.0f64);
-                let mut watch = |r: &Run| {
-                    let b = r.body();
-                    deepest = deepest.max(r.keel());
-                    steepest = steepest.max(-b.pitch);
-                    hub = hub.max(b.position.y + height * b.pitch.cos() - aft * b.pitch.sin());
-                };
-                while r.t < wait {
-                    r.tick();
-                    watch(&r);
-                }
-                r.order(Command::Depth(p.depths.periscope));
-                let mut level = f64::NAN;
-                while r.t < 150.0 {
-                    r.tick();
-                    watch(&r);
-                    let b = r.body();
-                    if b.pitch.abs() < 1f64.to_radians()
-                        && (r.keel() - p.depths.periscope).abs() < 1.0
-                    {
-                        if level.is_nan() {
-                            level = r.t;
-                        }
-                    } else {
-                        level = f64::NAN;
+    for (label, vfs) in sets() {
+        let (class, p) = boat(&vfs, "SSTypeVIIC").expect("VIIC");
+        let fix = label != "stock";
+        let [aft, height] = p.screws.expect("screws in the model");
+        println!(
+            "| set | floor | speed | P after (s) | steepest bow down (°) | screws' hub highest (m) | deepest keel (m) | keel at 150 s (m) | level at P after (s) |"
+        );
+        println!("|---|---|---|---:|---:|---:|---:|---:|---:|");
+        for floor in [None, Some(25.0)] {
+            for order in [EngineOrder::Flank, EngineOrder::Slow] {
+                for wait in [5.0, 10.0, 20.0, 40.0] {
+                    let kt = p.ship.telegraph.fraction(order) * p.ship.max_speed() / KNOT;
+                    let mut r = Run::new(&class, &p, p.depths.surface, kt);
+                    r.s.tuning.crash_tank_fix = fix;
+                    if let Some(f) = floor {
+                        r.s.set_seabed(Some(Arc::new(FlatSeabed(f))));
                     }
-                }
-                let at = floor.map_or("deep".to_string(), |f| format!("{f} m"));
-                println!(
-                    "| {at} | {order:?} | {wait} | {:.1} | {hub:+.2} | {deepest:.1} | {level:.1} |",
-                    steepest.to_degrees()
-                );
-                let what = format!("{at}, {order:?}, P after {wait} s");
-                assert!(
-                    steepest <= vertical::ORDERED_PITCH + 1e-6,
-                    "{what}: {:.1}° bow down",
-                    steepest.to_degrees()
-                );
-                assert!(
-                    hub <= -0.8 * vertical::SCREW_COVER,
-                    "{what}: the screws' hub up to {hub:+.2} m"
-                );
-                if level.is_nan() || level > 80.0 {
-                    slow.push(format!(
-                        "{what}: level at periscope depth after {level:.1} s"
-                    ));
+                    r.order(Command::Telegraph(order));
+                    r.to(1.0);
+                    r.order(Command::CrashDive);
+                    let (mut steepest, mut hub, mut deepest) = (0.0f64, f64::MIN, 0.0f64);
+                    let mut watch = |r: &Run| {
+                        let b = r.body();
+                        deepest = deepest.max(r.keel());
+                        steepest = steepest.max(-b.pitch);
+                        hub = hub.max(b.position.y + height * b.pitch.cos() - aft * b.pitch.sin());
+                    };
+                    while r.t < wait {
+                        r.tick();
+                        watch(&r);
+                    }
+                    r.order(Command::Depth(p.depths.periscope));
+                    let mut level = f64::NAN;
+                    while r.t < 150.0 {
+                        r.tick();
+                        watch(&r);
+                        let b = r.body();
+                        if b.pitch.abs() < 1f64.to_radians()
+                            && (r.keel() - p.depths.periscope).abs() < 1.0
+                        {
+                            if level.is_nan() {
+                                level = r.t;
+                            }
+                        } else {
+                            level = f64::NAN;
+                        }
+                    }
+                    let end = r.keel();
+                    let at = floor.map_or("deep".to_string(), |f| format!("{f} m"));
+                    println!(
+                        "| {label} | {at} | {order:?} | {wait} | {:.1} | {hub:+.2} | {deepest:.1} | {end:.1} | {level:.1} |",
+                        steepest.to_degrees()
+                    );
+                    let what = format!("{label}, {at}, {order:?}, P after {wait} s");
+                    assert!(
+                        steepest <= vertical::ORDERED_PITCH + 1e-6,
+                        "{what}: {:.1}° bow down",
+                        steepest.to_degrees()
+                    );
+                    assert!(
+                        hub <= -0.8 * vertical::SCREW_COVER,
+                        "{what}: the screws' hub up to {hub:+.2} m"
+                    );
+                    let limit = if wait > 20.0 { 120.0 } else { 80.0 };
+                    if fix && (level.is_nan() || level > limit) {
+                        slow.push(format!(
+                            "{what}: level at periscope depth after {level:.1} s"
+                        ));
+                    }
+                    if !fix && (end - p.depths.periscope).abs() > 2.5 {
+                        slow.push(format!("{what}: keel {end:.1} m after 150 s"));
+                    }
                 }
             }
         }

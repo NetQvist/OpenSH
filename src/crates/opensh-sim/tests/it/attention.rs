@@ -63,6 +63,10 @@ fn world() -> World {
     sub.ship.propulsion.max_speed = 17.0 * KNOT;
     sub.electric.max_speed = 7.6 * KNOT;
     sub.submerged_mass = 1.14 * sub.ship.mass;
+    // A VIIC's submerged draught: without one the hull's full height stands in and the
+    // reserve's band reaches the tower top, so a surfacing boat rides low far longer
+    // (twoteam/diving_spec_two_team.md 1.5, 4.1 (A)).
+    sub.submerged_draught = 6.4;
     sub.range_submerged = Endurance {
         range: 80.0 * NAUTICAL_MILE,
         speed: 4.0 * KNOT,

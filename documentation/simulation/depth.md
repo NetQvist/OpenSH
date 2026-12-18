@@ -75,14 +75,25 @@ well as the crest.
   `STERN_PLANE_PLACE`, *tuning* to the observed rises at 12-13°). Their part along her
   axis is their drag (9.3 (A)): it takes way off, `−f·sin δ` over her speed's mass.
   **The hull** heaves and pitches as a body: its normal speed and pitch rate change by the
-  planes' forces, the weight and buoyancy (`Vertical::buoyancy`), the righting
+  planes' forces, the weight and the reserve buoyancy, the righting
   `−W·(T_sub/2 − gc)·sin θ` (`T_sub` the `.sim`'s submerged draught, `gc` its `gc_height`;
   stock VIIC 0.8 m × 865 t, 3.3 (A)) and the up-and-down resistance of eight sections
   (`HULL_SECTIONS`), each `−c·m/8·v(1 + |v|)` at its own normal speed, `c` the `.sim`'s
   `UD` line blended from surfaced (0.1) to submerged (0.15) by the section's keel depth
-  between the two draughts (4.1, 9.4 (A); 0.1 / 0.15 where the data gives none). Her heave
+  between the two draughts (4.1, 9.4 (A); 0.1 / 0.15 where the data gives none). The
+  **reserve buoyancy** follows the same band (4.1 (A)): each section holds its share of
+  the reserve as its keel goes from the surfaced to the submerged draught, the sections'
+  mean share is the reserve under water (the main ballast's share against it gives the
+  weight; she is neutral full and level once the whole keel is past the submerged
+  draught, a VIIC's 1.6 m band), and the sections' spread along the length rights her
+  near the surface. The band counts from her surfaced trim
+  (`SubmarineParams::band_keel`: the reference depth plus the surfaced draught, whatever
+  the data's keel datum; *ours*). Above her surfaced trim the hull out of the water pushes
+  her down (`Vertical::buoyancy`). Her heave
   and pitch inertia is half her submerged mass (`HEAVE_MASS_SHARE`, pitch `m·L²/12`,
-  *tuning* to the observed dives, the specification naming none). **No cap on the path
+  *tuning* to the recorded maintain-depth catches and crash dives, the specification naming
+  none; her mass with the water she carries, about 2, takes the ordinary dive to periscope
+  depth to the observed 40-60 s but the catches 5-9 m past the recorded ones). **No cap on the path
   angle or the vertical speed**: a VIIC settles at about 1.2-1.3 m/s at 13° in a deep dive
   at flank on the motors. While the deck is not yet under the waterplane holds her nearly
   level: 2° rising to 10° as the tanks flood *(historical)*, kept down to 0.5 m below the
@@ -137,9 +148,12 @@ well as the crest.
     (`MAINTAIN_FAST_SHARE`). **The crash dive's fault** (stock): an ordinary order given
     before the fast mode ends ends it at once with the tank as it is, and the pumps need
     minutes to empty it (up to 5 t at 25 kg/s), so the boat hangs heavy past the new
-    order. **The packs' fix** (`Tuning::crash_tank_fix`, profile `[DIVING]
-    CrashDiveTankFix`, on in OAE and GWX as shipped; 4.4 (A)): the tank is set to half at
-    once. At the surface and at the end of an emergency blow it is ordered to half (the
+    order: a stock VIIC ordered to periscope depth 20 s into a crash dive (some 20 m down)
+    hangs 1-2 m deep for about two minutes, level within a metre of the depth only after
+    some 120 s, as the recorded boat hung at 13-14 m for 12 m. **The packs' fix**
+    (`Tuning::crash_tank_fix`, profile `[DIVING] CrashDiveTankFix`, on in OAE and GWX as
+    shipped; 4.4 (A)): the tank is set to half at once (level at periscope depth 30-55 s
+    after an order up to 20 s into the dive, 85-90 s from some 45 m). At the surface and at the end of an emergency blow it is ordered to half (the
     emergency only lowers it).
   - *Main ballast*: ordered to a share of full for a depth order: (ordered − surfaced
     draught) / (1.2 × (submerged − surfaced draught)), between empty and full

@@ -16,9 +16,14 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   reference depth + cfg `Draft` *(data)*, each station ∓ 0.4 L · sin(pitch).
 - *Contact* (a station's keel within 5 cm of the floor): a submerged boat that is not
   rising pivots on the deepest station onto the floor's slope at up to 5°/s (faster than
-  the planes pitch her; no steeper than the crash dive's 12°); one rising (ordered up, the
-  planes or the tanks lifting her) keeps the angle physics gives her, the stern the last to
-  leave the floor (pivoting her back each tick would hold her on the bottom). Either way
+  the planes pitch her; no steeper than the crash dive's 12°), unless her own moments
+  are lifting the bow from the slope (the physics' pitch rate bow up,
+  `PhysicsState::pitch_rate`): the floor only pushes up, so a bow the planes raise pivots
+  on the stern and a heavy boat climbs off the bottom on her planes (held flat, a VIIC
+  heavy by a crash dive's flooded dive tank lay some 95 s on a 25 m floor at 6 kn with the
+  planes at full rise; *ours*); one rising (ordered up, the planes or the tanks lifting
+  her) keeps the angle physics gives her, the stern the last to leave the floor (pivoting
+  her back each tick would hold her on the bottom). Either way
   she is lifted onto the floor, stops sinking and loses way with a 20 s time constant
   (`FRICTION_TIME`; her engines still push: 4 kn along the bottom at standard, 5 at
   flank, *tuning* to the recorded runs): she rests on the bottom ("bottoming"). A floor that would lift her

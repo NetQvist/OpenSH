@@ -371,3 +371,16 @@ account's "the dive tank floods at once and is pumped back to half at the depth"
 recorded; in our build an ordinary order orders it full or empty for the pumps (25 l/s), so
 it changes the weight slowly. The hull's rising resistance (4.1) now takes the way off in a
 dive while the diesels still push. Figures against the records: `notes/observed/handling/diving.md`.
+
+## Specification used (2026-12-18, round 4 follow-up)
+
+With the reserve buoyancy over the band (twoteam/diving_spec_two_team.md 4.1 (A); figures in
+`diving.md`, "Specification used (2026-12-18, round 4 follow-up)") the stock VIIC from the
+surface at standard has her deck under after 21.4 s (this account: 20-30 s) and reaches
+periscope depth after 68.2 s (this account: 40-60 s; 73.6 s before), at flank after 59.7 s,
+with no overshoot (this account: about 1 m). The specification's bow planes level her at
+a sixteenth of the remaining error a second (3.2 (A)) and at standard the dive tank's
+signal falls inside its dead band (2.4, 3.5 (A)), so the last metres take some 40 s; the
+disagreement is on the analysis team's question list (r4divefix). The order IID, IIA, VIIC,
+IXC is not met: the IIA (83 s) loses her way to about 2 kn while the diesels hand over to
+the motors (4.1 (A)).
