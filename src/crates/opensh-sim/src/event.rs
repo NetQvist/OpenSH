@@ -203,12 +203,14 @@ pub enum SimEventKind {
         contact: crate::sensors::acoustic::SoundContactView,
     },
     /// One ping of an enemy active sonar heard by the player's boat (every ping: the
-    /// sound; [`SimEventKind::Pinged`] is the report).
+    /// sound; [`SimEventKind::Pinged`] is the report; `sensors::acoustic::ping_sounds`).
     PingHeard {
         /// The pinging unit.
         by: UnitId,
         /// The boat that hears it.
         target: UnitId,
+        /// Its loudness, 0–100 (`sensors::acoustic::ping_loudness`).
+        loudness: f64,
     },
     /// An enemy active sonar is pinging the player's boat ("Enemy is pinging us"): the
     /// report, at most every `sensors::acoustic::PING_REPORT_INTERVAL`, with a heard ping.

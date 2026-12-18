@@ -217,6 +217,7 @@ fn torpedo_and_damage_events() {
     let ping = ev(SimEventKind::PingHeard {
         by: UnitId(1),
         target: UnitId(0),
+        loudness: 90.0,
     });
     assert_eq!(
         names(&event_cues(&ping, &s, &c)),

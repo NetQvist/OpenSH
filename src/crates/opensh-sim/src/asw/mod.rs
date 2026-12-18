@@ -510,6 +510,13 @@ impl AswState {
         self.rows.get(id.index()).map(escort::Escort::view)
     }
 
+    /// True while unit `id`'s surface-search radar holds `target` (`radar`).
+    pub fn radar_holds(&self, id: UnitId, target: UnitId) -> bool {
+        self.rows
+            .get(id.index())
+            .is_some_and(|r| r.radar_tracks.iter().any(|k| k.target == target && k.held))
+    }
+
     /// True while an escort has an alarm (a datum) waiting.
     pub fn alarmed(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.alarm.is_some())

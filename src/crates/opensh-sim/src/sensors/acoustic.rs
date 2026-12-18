@@ -11,6 +11,7 @@
 mod config;
 mod detection;
 mod model;
+mod ping;
 mod save;
 
 use std::collections::BTreeMap;
@@ -30,6 +31,7 @@ use crate::time::{DT, Tick};
 pub use config::*;
 pub use detection::*;
 pub use model::*;
+pub use ping::ping_sounds;
 
 /// Radiated noise of a stopped unit (auxiliary machinery), relative to a unit at the
 /// hydrophone reference speed. *Guess.*
@@ -117,15 +119,50 @@ pub const OWN_SPEED_EXPONENT: f64 = 1.5;
 /// Sea state up to which the sea adds no noise. *Guess.*
 pub const CALM_SEA_STATE: f64 = 2.0;
 
-/// A pinging sonar is heard by a boat within this multiple of the set's maximum range.
-/// *Guess.*
+/// A pinging sonar brings a unit into play ([`super::reach`]) within this multiple of the
+/// set's maximum range, and a manual ping betrays its sender that far. *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
-/// Whether an active sonar that last pinged at `last` (`None`: not yet) pings again at
-/// `tick`: one ping per `interval` seconds, the first at once. The interval is the data's
-/// sonar `Detection time` (`Sim.cfg` `[Sonar]`: stock 20 s, OAE 12 s, GWX 10 s), *our
-/// reading*: the only timing the data gives the active sonar (no set has a sweep period).
-pub fn ping_due(last: Option<Tick>, tick: Tick, interval: f64) -> bool {
-    last.is_none_or(|t| tick.0.saturating_sub(t.0) as f64 * DT >= interval.max(DT) - 1e-9)
+
+/// The enemy ping the player hears (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the
+/// player hears" (A)): one ping every this many seconds ...
+pub const PING_INTERVAL_BASE: f64 = 1.0;
+/// ... plus this many seconds per km of range ...
+pub const PING_INTERVAL_PER_KM: f64 = 1.35;
+/// ... and this many longer while the sonar gives her a strength but has not caught her.
+pub const PING_UNCAUGHT_EXTRA: f64 = 2.0;
+/// The ping's loudness (0–100): this ...
+pub const PING_LOUDNESS: f64 = 100.0;
+/// ... less this times her share of the sonar's maximum range ...
+pub const PING_LOUDNESS_FALL: f64 = 21.0;
+/// ... and without a catch this share of it, drawn per ping (2.2 (A)).
+pub const PING_UNCAUGHT_LOUDNESS: (f64, f64) = (0.88, 0.94);
+/// At most this many ships ping the boat at a time (2.2 (A)).
+pub const PINGING_SHIPS: usize = 2;
+
+/// Seconds from one heard ping to the next at `range` (m): 1 s plus 1.35 s per km, 2 s more
+/// while the sonar has not `caught` her (2.2, "The ping the player hears" (A)).
+pub fn ping_interval(range: f64, caught: bool) -> f64 {
+    PING_INTERVAL_BASE
+        + PING_INTERVAL_PER_KM * range.max(0.0) / 1000.0
+        + if caught { 0.0 } else { PING_UNCAUGHT_EXTRA }
+}
+
+/// A heard ping's loudness (0–100) at `range` of a sonar reaching `max_range`: 100 less 21
+/// times the share of the range; without a catch 88–94 % of that by `roll` (0..1, drawn per
+/// ping; 2.2 (A)). The hydrophone station's 3 louder is the sound's.
+pub fn ping_loudness(range: f64, max_range: f64, caught: bool, roll: f64) -> f64 {
+    let share = if max_range > 0.0 {
+        (range / max_range).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let full = PING_LOUDNESS - PING_LOUDNESS_FALL * share;
+    if caught {
+        full
+    } else {
+        let (lo, hi) = PING_UNCAUGHT_LOUDNESS;
+        full * (lo + (hi - lo) * roll.clamp(0.0, 1.0))
+    }
 }
 
 /// Shortest interval between two "Enemy is pinging us" reports (s). *Weak observation*:
@@ -317,6 +354,17 @@ pub struct Fix {
 }
 
 /// Per-unit acoustic state (part of `SensorState`).
+/// An enemy sonar's look at a player boat in its last detection round: its strength
+/// against her and its sensitivity S (twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A); a
+/// strength of 0 when no part of her hull lies in the set's height band, 2.2 (A)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SonarLook {
+    pub(crate) listener: u32,
+    pub(crate) target: u32,
+    pub(crate) strength: f64,
+    pub(crate) s: f64,
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AcousticState {
@@ -339,9 +387,14 @@ pub struct AcousticState {
     /// Depth-charge explosions (position, tick) that still disturb the water.
     disturbances: Vec<(DVec3, Tick)>,
     last_pinged: Vec<Option<Tick>>,
-    /// Per unit: its active sonar's last ping (`None` while it does not ping): one ping
-    /// every [`AcousticFamily::detection_time`] ([`ping_due`]).
+    /// Per unit: its last ping the player heard, or when its pinging started (`None` while
+    /// the player hears none of its pings): the next comes [`ping_interval`] later
+    /// ([`ping_sounds`]).
     last_ping: Vec<Option<Tick>>,
+    /// Each enemy sonar's look at the player boats in its last detection round
+    /// ([`SonarLook`]; not saved: the next round fills it).
+    #[serde(skip)]
+    sonar_looks: Vec<SonarLook>,
     /// Last report of (listener, target): description and tick.
     reports: BTreeMap<(u32, u32), (SpeedClass, bool, RangeClass, Tick)>,
     /// Manual pings on (pinger, target).
@@ -741,6 +794,65 @@ mod tests {
         let far = acoustic_rate(&cfg.sonar, &set, crew, &heard(3500.0));
         assert!(near > far && far > 0.0, "{near} {far}");
         assert_eq!(acoustic_rate(&cfg.sonar, &set, crew, &heard(4001.0)), 0.0);
+    }
+
+    #[test]
+    fn only_the_hull_inside_the_band_is_heard() {
+        // twoteam/ai_escorts_spec_two_team.md 2.2 (A): the band's heights are above the sea;
+        // the stock enemy sets have −300 to −10 m (`AI_Sonar`, data), the packs' general
+        // `AI_Hydrophone` −300 to 0 m. A VIIC-sized hull: keel 4.8 m below her reference
+        // point, her tower's top 9.5 m above the keel.
+        let sonar = AcousticSet::ai_sonar();
+        assert_eq!(sonar.target_heights, (-300.0, -10.0));
+        let packs = AcousticSet {
+            target_heights: (-300.0, 0.0),
+            ..AcousticSet::ai_hydrophone()
+        };
+        let tall = 9.5;
+        let part = |set: &AcousticSet, keel: f64| band_part(set, keel, tall - keel);
+        // Surfaced (keel 4.8 m): nothing for the stock sets, the whole hull below the
+        // waterline for the packs' general hydrophone.
+        assert_eq!(part(&sonar, 4.8), 0.0);
+        assert!((part(&packs, 4.8) - 4.8).abs() < 1e-9);
+        // At periscope depth (keel about 12 m) only the lowest metres.
+        assert!((part(&sonar, 12.0) - 2.0).abs() < 1e-9);
+        // At 30 m the whole hull.
+        assert!((part(&sonar, 30.0) - tall).abs() < 1e-9);
+        // And the enemy's strength follows: none surfaced, weak at periscope depth.
+        let cfg = AcousticConfig::default();
+        let dims = HullProfile {
+            length: 67.1,
+            beam: 6.2,
+            draft: 4.8,
+            height: tall - 4.8,
+            displacement: 761.0,
+        };
+        let strength = |keel: f64| {
+            let area = echo_area(&dims, 0.0, std::f64::consts::FRAC_PI_2, part(&sonar, keel));
+            let h = Heard {
+                distance: 1000.0,
+                noise: 1.0,
+                area,
+                health: 1.0,
+                ..Heard::default()
+            };
+            ai_acoustic_strength(&cfg.sonar, &sonar, &h)
+        };
+        let ((surfaced, s), (periscope, _), (deep, _)) =
+            (strength(4.8), strength(12.0), strength(30.0));
+        assert!(surfaced <= s, "{surfaced} {s}");
+        assert!(periscope < deep && deep > s, "{periscope} {deep} {s}");
+    }
+
+    #[test]
+    fn heard_pings_follow_range_and_catch() {
+        // twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A).
+        assert!((ping_interval(2000.0, true) - 3.7).abs() < 1e-9);
+        assert!((ping_interval(2000.0, false) - 5.7).abs() < 1e-9);
+        assert!((ping_loudness(0.0, 4000.0, true, 0.5) - 100.0).abs() < 1e-9);
+        assert!((ping_loudness(4000.0, 4000.0, true, 0.5) - 79.0).abs() < 1e-9);
+        let uncaught = ping_loudness(2000.0, 4000.0, false, 0.0);
+        assert!((uncaught - 89.5 * 0.88).abs() < 1e-9);
     }
 
     #[test]

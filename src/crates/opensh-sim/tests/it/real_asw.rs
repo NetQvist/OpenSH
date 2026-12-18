@@ -43,11 +43,13 @@ fn real_asw_library() {
         }
         for s in lib.sets.values() {
             println!(
-                "  set {} {:?}: {}..{} m, bearings {:.0}..{:.0}°, elevations {:.0}..{:.0}°",
+                "  set {} {:?}: {}..{} m, heights {:?} m, bearings {:.0}..{:.0}°, \
+                 elevations {:.0}..{:.0}°",
                 s.name,
                 s.kind,
                 s.min_range,
                 s.max_range,
+                s.target_heights,
                 s.bearings.0.to_degrees(),
                 s.bearings.1.to_degrees(),
                 s.elevations.0.to_degrees(),
@@ -76,6 +78,11 @@ fn real_asw_library() {
             assert_eq!(lib.sets["ai_sonar"].max_range, 4000.0);
             assert_eq!(lib.sets["type128a"].max_range, 1500.0);
             assert_eq!(lib.sets["ghg"].max_range, 20000.0);
+            // twoteam/ai_escorts_spec_two_team.md 2.2 (A, values as read): every stock enemy
+            // hydrophone and sonar hears and pings only hull more than 10 m down.
+            for s in lib.sets.values().filter(|s| s.name.starts_with("AI_")) {
+                assert_eq!(s.target_heights, (-300.0, -10.0), "{}", s.name);
+            }
             assert_eq!(acoustic, AcousticConfig::default());
         }
     }
@@ -356,5 +363,205 @@ fn real_asw_night_surfaced_boat() {
              {fired:?} s, first hit {hit:?} s, lost {lost:?} s (observed 64 / 70–76 / ~80 / \
              190–240 s)"
         );
+    }
+}
+
+/// A destroyer holds a sonar contact on a dived VIIC 1.2 km ahead; the boat surfaces
+/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A), "The height band" and "The ping the player
+/// hears"; the analysis team's answer of 2026-12-18 on a destroyer pinging a surfaced boat):
+/// her hull leaves the sonar's band (`MinHeight`..`MaxHeight` of the set, read from each
+/// data set), so within a few seconds the destroyer has no sonar contact and the boat hears
+/// no more pings, while its eyes or radar keep or make the contact. The data set's general
+/// `AI_Hydrophone` hears the surfaced boat exactly when its band reaches the surface (the
+/// packs' −300 to 0 m; stock's −300 to −10 m does not). Every unit is held in place (the
+/// sensors are the subject); the destroyer carries no charges.
+#[test]
+#[ignore]
+fn real_asw_surfaced_boat_is_not_pinged() {
+    use glam::DVec3;
+    use opensh_sim::data::UnitCatalog;
+    use opensh_sim::sensors::SensorEnvironment;
+    use opensh_sim::state::ClassParams;
+    use opensh_sim::{Body, Command, EngineOrder, Order, Side, UnitKind};
+
+    const DATE: u32 = 19420615;
+    for (label, vfs) in data_sets() {
+        let lib = AswLibrary::load(&vfs);
+        let general = lib.sets.get("ai_hydrophone").cloned();
+        for s in lib.sets.values() {
+            println!(
+                "{label}: {} {:?} band {:?} m",
+                s.name, s.kind, s.target_heights
+            );
+        }
+        // The first destroyer class with a sonar on the date.
+        let catalog = UnitCatalog::build(&vfs);
+        let mut chosen = None;
+        for entry in catalog.entries() {
+            if entry.kind != UnitKind::Ship {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &entry.class_name) else {
+                continue;
+            };
+            if !matches!(&class.params, ClassParams::Ship(p) if p.unit_type == 4) {
+                continue;
+            }
+            let fit = lib.fit(&vfs, &class, DATE);
+            if fit.sonar.is_some() {
+                chosen = Some((class, fit));
+                break;
+            }
+        }
+        let (class, mut fit) = chosen.expect("a destroyer with a sonar");
+        fit.launchers.clear();
+        if let Some(g) = &general {
+            fit.hydrophone = Some(g.clone());
+        }
+        let sonar_band = fit.sonar.as_ref().unwrap().target_heights;
+        println!(
+            "{label}: destroyer {} sonar {} band {sonar_band:?}, hydrophone {:?}, radar {}",
+            class.name,
+            fit.sonar.as_ref().unwrap().name,
+            fit.hydrophone
+                .as_ref()
+                .map(|h| (h.name.clone(), h.target_heights)),
+            fit.radar.is_some()
+        );
+
+        let mut state = opensh_sim::mission::slice_scenario(&vfs, 3)
+            .expect("slice scenario")
+            .state;
+        let boat = state.player().expect("boat");
+        for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
+            state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 80_000.0);
+        }
+        let draft = state.damage.hull(boat).expect("hull").draft;
+        let dived = DVec3::new(0.0, -(30.0 - draft), 0.0);
+        state.bodies[boat.index()].position = dived;
+        state.bodies[boat.index()].heading = 0.0;
+        let c = state.add_class(class.clone());
+        let at = DVec3::new(0.0, 0.0, -1200.0);
+        let dd = state.spawn(
+            "destroyer",
+            UnitKind::Ship,
+            Side::Allies,
+            c,
+            false,
+            Body {
+                position: at,
+                heading: std::f64::consts::PI,
+                ..Body::default()
+            },
+        );
+        opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[dd]);
+        asw::equip_units(&vfs, &mut state, DATE, &[dd]);
+        asw::set_fit(&mut state, dd, fit.clone());
+        state.sensors.sky = None;
+        state.sensors.environment = SensorEnvironment {
+            daylight: 1.0,
+            visibility: 20_000.0,
+            sea_state: 0.0,
+        };
+        let mut events = Vec::new();
+        let hold = |state: &mut opensh_sim::SimState, boat_at: DVec3| {
+            state.bodies[boat.index()].position = boat_at;
+            let b = &mut state.bodies[dd.index()];
+            b.position = DVec3::new(at.x, b.position.y, at.z);
+            b.heading = std::f64::consts::PI;
+        };
+        step(
+            &mut state,
+            &[Order {
+                unit: boat,
+                command: Command::Telegraph(EngineOrder::Standard),
+            }],
+            &mut events,
+        );
+        // Dived at 30 m (keel): the sonar finds her.
+        let mut held_at = None;
+        for _ in 0..20 * 600 {
+            hold(&mut state, dived);
+            step(&mut state, &[], &mut events);
+            if state.sensors.acoustic.sonar_fix(dd, boat).is_some() {
+                held_at = Some(state.tick.seconds());
+                break;
+            }
+        }
+        let held_at = held_at.unwrap_or_else(|| panic!("{label}: the sonar finds the dived boat"));
+        // A while longer: the pings come.
+        let first = events.len();
+        for _ in 0..20 * 30 {
+            hold(&mut state, dived);
+            step(&mut state, &[], &mut events);
+        }
+        let dived_pings = events[first..]
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::PingHeard { by, .. } if by == dd))
+            .count();
+        println!("{label}: sonar holds her at {held_at:.1} s; {dived_pings} pings in 30 s");
+        assert!(dived_pings > 0, "{label}: pings on a dived boat");
+        // She surfaces.
+        let surfaced = DVec3::ZERO;
+        let up = state.tick.seconds();
+        let first = events.len();
+        let (mut sonar_gone, mut seen, mut heard) = (None, None, None);
+        for _ in 0..20 * 120 {
+            hold(&mut state, surfaced);
+            step(&mut state, &[], &mut events);
+            let t = state.tick.seconds() - up;
+            if sonar_gone.is_none() && state.sensors.acoustic.sonar_fix(dd, boat).is_none() {
+                sonar_gone = Some(t);
+            }
+            if seen.is_none()
+                && (state.sensors.visual_fix(dd, boat).is_some() || state.asw.radar_holds(dd, boat))
+            {
+                seen = Some(t);
+            }
+            if heard.is_none() && state.sensors.acoustic.hydrophone_fix(dd, boat).is_some() {
+                heard = Some(t);
+            }
+        }
+        let late_pings: Vec<f64> = events[first..]
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::PingHeard { by, .. } if by == dd))
+            .map(|e| e.tick.seconds() - up)
+            .collect();
+        let fired = events[first..]
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::GunFired { unit, .. } if unit == dd))
+            .count();
+        println!(
+            "{label}: surfaced: sonar contact gone at {sonar_gone:?} s, seen at {seen:?} s, \
+             hydrophone at {heard:?} s, pings at {late_pings:?}, {fired} rounds fired"
+        );
+        assert!(
+            sonar_gone.is_some_and(|t| t <= 5.0),
+            "{label}: the sonar loses a surfaced boat"
+        );
+        assert!(
+            state.sensors.acoustic.sonar_fix(dd, boat).is_none(),
+            "{label}: no sonar contact on a surfaced boat"
+        );
+        assert!(
+            late_pings.iter().all(|&t| t <= 5.0),
+            "{label}: pinging on after she surfaced: {late_pings:?}"
+        );
+        assert!(
+            seen.is_some(),
+            "{label}: the lookouts or radar have the surfaced boat"
+        );
+        // The general hydrophone hears her when its band reaches the surface.
+        if let Some(g) = &general {
+            let reaches = g.target_heights.1 >= 0.0;
+            if reaches {
+                assert!(heard.is_some(), "{label}: the general hydrophone hears her");
+            } else {
+                assert!(
+                    state.sensors.acoustic.hydrophone_fix(dd, boat).is_none(),
+                    "{label}: a band below the surface never hears her"
+                );
+            }
+        }
     }
 }

@@ -18,6 +18,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     radar::update(state, events);
     warning::update(state, events);
     intercept::update(state, events);
+    // The pings the player hears follow every sensor's look this tick (whether another
+    // sensor has her decides how long a lost sonar contact still pings).
+    acoustic::ping_sounds(state, events);
 }
 
 /// What the per-unit visual terms ([`visual_terms`]) hand the observers' passes.

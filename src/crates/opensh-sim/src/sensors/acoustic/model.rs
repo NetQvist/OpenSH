@@ -152,22 +152,7 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
     match rule {
         Rule::Ai => {
             let k = f.ai_keys(set.kind);
-            let s = k.sensitivity_for(set.raw_sensitivity);
-            let look = detect::AiLook {
-                distance: h.distance,
-                band: (lo, hi),
-                visibility: f64::INFINITY,
-                light: 1.0,
-                waves: h.waves,
-                area: h.area,
-                // The acoustic sets' `MinSurface` is not read (none of their records was
-                // checked for one).
-                min_surface: 0.0,
-                target_speed: 0.0,
-                own_speed: h.own_speed,
-                noise: h.noise,
-            };
-            let strength = detect::ai_strength(&k, s, &look) * health;
+            let (strength, s) = ai_acoustic_strength(f, set, h);
             detect::ai_rate(strength, s, k.detection_time)
         }
         Rule::Crew { realistic } => {
@@ -190,6 +175,38 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
             detect::crew_rate(&k, &look, realistic, None) * health
         }
     }
+}
+
+/// The enemy's strength of `set` (a family `f` of kind `set.kind`) against a target and the
+/// set's sensitivity S (twoteam/ai_escorts_spec_two_team.md 2.3, 2.4 (A)): the strength is
+/// 0 outside the set's range band, and with no hull inside its height band (`h.area` 0,
+/// [`band_part`]). Above S it gives a chance ([`acoustic_rate`]).
+pub fn ai_acoustic_strength(f: &AcousticFamily, set: &AcousticSet, h: &Heard) -> (f64, f64) {
+    use crate::sensors::detect;
+    let k = f.ai_keys(set.kind);
+    let s = k.sensitivity_for(set.raw_sensitivity);
+    let (lo, hi) = (set.min_range, set.max_range);
+    if !(h.distance >= lo && h.distance <= hi) || hi <= lo {
+        return (0.0, s);
+    }
+    let look = detect::AiLook {
+        distance: h.distance,
+        band: (lo, hi),
+        visibility: f64::INFINITY,
+        light: 1.0,
+        waves: h.waves,
+        area: h.area,
+        // The acoustic sets' `MinSurface` is not read (none of their records was
+        // checked for one).
+        min_surface: 0.0,
+        target_speed: 0.0,
+        own_speed: h.own_speed,
+        noise: h.noise,
+    };
+    (
+        detect::ai_strength(&k, s, &look) * h.health.clamp(0.0, 1.0),
+        s,
+    )
 }
 
 /// Whether `set` may detect a target at relative bearing `rel` (radians clockwise from the

@@ -334,7 +334,7 @@ impl Listener {
 /// than 60 %: twoteam/ai_escorts_spec_two_team.md 2.5 (A)).
 const BEAM_HEALTH_MIN: f64 = 0.4;
 
-/// Runs hydrophone and sonar detection and the pinging reports (after visual detection).
+/// Runs hydrophone and sonar detection (after visual detection).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut buf = std::mem::take(&mut state.scratch.acoustic);
     let mut taken = std::mem::take(&mut buf.taken);
@@ -384,7 +384,7 @@ fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Vec<bool>) -
 }
 
 /// [`update`], one listener `o`: its hydrophone and sonar passes (or its tracks dropped
-/// when it cannot listen), then its pings ([`pings`]).
+/// when it cannot listen). The pings the player hears follow all sensors ([`ping_sounds`]).
 #[allow(clippy::too_many_arguments)]
 fn listen(
     state: &mut SimState,
@@ -410,6 +410,7 @@ fn listen(
     let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer)) else {
         drop_all(&mut acoustic.hydro, o, tick, alive, cfg.hydrophone_decay);
         drop_all(&mut acoustic.sonar, o, tick, alive, cfg.sonar_decay);
+        acoustic.sonar_looks.retain(|k| k.listener != o as u32);
         return;
     };
     let disturbed = acoustic.disturbed(ob.position, tick, h.disturbance_time);
@@ -458,61 +459,6 @@ fn listen(
         stirred,
     };
     sonar_pass(h, cfg, acoustic, decoys, &l, shealth, ears, taken);
-    pings(acoustic, &state.units, h, cfg, &l, events);
-}
-
-/// [`listen`], last: the active sonar's pings, one per the data's sonar detection time;
-/// each one the player's boat hears is a `PingHeard`, and "Enemy is pinging us" is
-/// reported with a heard ping at most every `PING_REPORT_INTERVAL`.
-fn pings(
-    acoustic: &mut AcousticState,
-    units: &[crate::state::UnitInfo],
-    h: &Hearing,
-    cfg: &AcousticConfig,
-    l: &Listener,
-    events: &mut Vec<SimEvent>,
-) {
-    let tick = h.tick;
-    let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
-    let Some(heard) = active_sonar(acoustic, o, okeel).map(|s| s.max_range * PING_HEARD_FACTOR)
-    else {
-        acoustic.last_ping[o] = None;
-        return;
-    };
-    if !ping_due(acoustic.last_ping[o], tick, cfg.sonar.detection_time) {
-        return;
-    }
-    acoustic.last_ping[o] = Some(tick);
-    for &p in &h.players {
-        if p == observer || !hostile(units[o].side, units[p.index()].side) {
-            continue;
-        }
-        let Some((pb, ..)) = h.targets[p.index()] else {
-            continue;
-        };
-        if horizontal_hypot(pb.position - ob.position) > heard {
-            continue;
-        }
-        events.push(SimEvent {
-            tick,
-            kind: SimEventKind::PingHeard {
-                by: observer,
-                target: p,
-            },
-        });
-        if acoustic.last_pinged[p.index()]
-            .is_none_or(|t| (tick.0 - t.0) as f64 * DT >= PING_REPORT_INTERVAL)
-        {
-            acoustic.last_pinged[p.index()] = Some(tick);
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::Pinged {
-                    by: observer,
-                    target: p,
-                },
-            });
-        }
-    }
 }
 
 /// Unit `o`'s sonar when it is pinging and at a depth it works at.
@@ -741,6 +687,9 @@ pub(super) fn sonar_pass(
     let (row, busy) = acoustic.sonar.pass(o);
     ears.near.gather(h.n, ob.position, sreach, busy);
     let crew = sset.map(|s| cfg.sonar.crew_keys(s)).unwrap_or_default();
+    // This round's look at the player boats, for the pings she hears (`ping`).
+    let looks = &mut acoustic.sonar_looks;
+    looks.retain(|k| k.listener != o as u32);
     let mut cursor = 0;
     for t in ears.near.visit.iter() {
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
@@ -776,6 +725,15 @@ pub(super) fn sonar_pass(
                 health: shealth * fs,
             };
             let area = echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top));
+            if h.ai[o] && h.players.contains(&UnitId(t as u32)) {
+                let (strength, s) = ai_acoustic_strength(&cfg.sonar, set, &heard(g.range, area));
+                looks.push(SonarLook {
+                    listener: o as u32,
+                    target: t as u32,
+                    strength,
+                    s,
+                });
+            }
             let rate = acoustic_rate(&cfg.sonar, set, rule, &heard(g.range, area));
             // A sweeping crew set finds only inside its sweep's window.
             let rate = if in_sweep_window(set, rule, &l.beams[1], g.bearing - ob.heading) {

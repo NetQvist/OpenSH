@@ -1,17 +1,19 @@
 //! An enemy active sonar's pings, one by one (`PingHeard`), and the rate-limited
-//! "Enemy is pinging us" report (`Pinged`) that comes with a heard ping (synthetic, no data;
-//! the stock sonar detection time, `AcousticConfig::default`).
+//! "Enemy is pinging us" report (`Pinged`) that comes with a heard ping: tied to the sonar's
+//! own result (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A);
+//! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`).
 
 use glam::DVec3;
 
 use crate::common::boat_class;
 use opensh_sim::physics::{HullDims, ShipParams};
-use opensh_sim::sensors::acoustic::{AcousticSet, PING_REPORT_INTERVAL};
+use opensh_sim::sensors::acoustic::{AcousticSet, PING_REPORT_INTERVAL, ping_interval};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step};
 
-/// The player's boat 1 km south of a stopped enemy ship whose active sonar pings (`on`).
-fn world(side: Side, on: bool) -> (SimState, UnitId, UnitId) {
+/// The player's boat 1 km ahead of a stopped enemy ship whose active sonar is on (`on`),
+/// her reference point `depth` m down (her keel 4.8 m deeper).
+fn world_at(side: Side, on: bool, depth: f64) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(7);
     let b = state.add_class(boat_class());
     let s = state.add_class(UnitClass {
@@ -34,7 +36,7 @@ fn world(side: Side, on: bool) -> (SimState, UnitId, UnitId) {
         b,
         true,
         Body {
-            position: DVec3::new(0.0, -20.0, 1000.0),
+            position: DVec3::new(0.0, -depth, -1000.0),
             ..Body::default()
         },
     );
@@ -45,12 +47,29 @@ fn world(side: Side, on: bool) -> (SimState, UnitId, UnitId) {
     (state, boat, ship)
 }
 
+/// [`world_at`] with the boat 20 m down, well inside the sonar's height band.
+fn world(side: Side, on: bool) -> (SimState, UnitId, UnitId) {
+    world_at(side, on, 20.0)
+}
+
+/// Runs `seconds` with every unit held where it was (the ship may hunt; the ranges stay).
 fn run(state: &mut SimState, seconds: f64) -> Vec<SimEvent> {
+    let at: Vec<DVec3> = state.bodies.iter().map(|b| b.position).collect();
     let mut events = Vec::new();
     for _ in 0..(seconds * 20.0).round() as u64 {
+        for (b, p) in state.bodies.iter_mut().zip(&at) {
+            b.position = *p;
+        }
         step(state, &[], &mut events);
     }
     events
+}
+
+/// [`run`] with the boat held at the surface (her reference point at the sea, keel 4.8 m
+/// down).
+fn run_surfaced(state: &mut SimState, boat: UnitId, seconds: f64) -> Vec<SimEvent> {
+    state.bodies[boat.index()].position.y = 0.0;
+    run(state, seconds)
 }
 
 /// Seconds of the events matching `f`.
@@ -65,18 +84,30 @@ fn times(events: &[SimEvent], f: impl Fn(&SimEventKind) -> bool) -> Vec<f64> {
 #[test]
 fn each_ping_is_heard_and_the_report_comes_with_the_first() {
     let (mut state, boat, ship) = world(Side::Allies, true);
-    let interval = state.sensors.acoustic.config.sonar.detection_time;
-    assert_eq!(interval, 20.0, "stock `Sim.cfg` [Sonar] Detection time");
-    let events = run(&mut state, 3.0 * interval + 5.0);
+    let events = run(&mut state, 180.0);
+    assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_some());
     let pings = times(
         &events,
-        |k| matches!(k, SimEventKind::PingHeard { by, target } if *by == ship && *target == boat),
+        |k| matches!(k, SimEventKind::PingHeard { by, target, .. } if *by == ship && *target == boat),
     );
     let reports = times(&events, |k| matches!(k, SimEventKind::Pinged { .. }));
-    assert_eq!(pings.len(), 4, "{pings:?}");
-    for w in pings.windows(2) {
-        assert!((w[1] - w[0] - interval).abs() < 0.06, "{pings:?}");
+    assert!(pings.len() >= 8, "{pings:?}");
+    // The first ping one interval after the pinging starts (2 s longer while the sonar has
+    // not caught her); once it holds her, one every 1 s + 1.35 s per km.
+    assert!(pings[0] >= ping_interval(1000.0, false) - 1e-9, "{pings:?}");
+    let caught = ping_interval(1000.0, true);
+    for w in pings[pings.len() - 5..].windows(2) {
+        assert!((w[1] - w[0] - caught).abs() < 0.06, "{pings:?}");
     }
+    // Loud near: 100 less 21 × the share of the range.
+    let loud = events.iter().rev().find_map(|e| match e.kind {
+        SimEventKind::PingHeard { loudness, .. } => Some(loudness),
+        _ => None,
+    });
+    assert!(
+        loud.is_some_and(|l| (l - (100.0 - 21.0 * 1000.0 / 4000.0)).abs() < 0.5),
+        "{loud:?}"
+    );
     // One report, with the first ping; the next only after the report interval.
     assert_eq!(reports, pings[..1].to_vec());
     let later = run(&mut state, PING_REPORT_INTERVAL);
@@ -84,6 +115,42 @@ fn each_ping_is_heard_and_the_report_comes_with_the_first() {
         times(&later, |k| matches!(k, SimEventKind::Pinged { .. })).len(),
         1
     );
+}
+
+#[test]
+fn a_boat_out_of_the_sonars_band_is_not_pinged() {
+    // twoteam/ai_escorts_spec_two_team.md 2.2 (A): the stock sets' band is −300 to −10 m;
+    // a surfaced boat (keel 4.8 m down) has no hull in it: no ping, however long.
+    let (mut state, boat, ship) = world_at(Side::Allies, true, 0.0);
+    let events = run(&mut state, 45.0);
+    assert!(
+        !events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::PingHeard { .. } | SimEventKind::Pinged { .. }
+        )),
+        "a surfaced boat"
+    );
+    assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_none());
+    // Dived, she is pinged; back at the surface the pinging stops within the 3 s grace
+    // (and the round before it).
+    let (mut state, boat, ship) = world(Side::Allies, true);
+    let events = run(&mut state, 20.0);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::PingHeard { .. }))
+    );
+    let events = run_surfaced(&mut state, boat, 5.0);
+    let after = times(&events, |k| matches!(k, SimEventKind::PingHeard { .. }));
+    assert!(after.iter().all(|&t| t <= 20.0 + 4.5), "{after:?}");
+    let events = run_surfaced(&mut state, boat, 20.0);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::PingHeard { .. })),
+        "pinging on after she surfaced"
+    );
+    assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_none());
 }
 
 #[test]
@@ -102,15 +169,17 @@ fn no_pings_from_a_silent_sonar_or_a_friend() {
 }
 
 #[test]
-fn a_sonar_switched_on_again_pings_at_once() {
+fn a_sonar_switched_on_again_pings_one_interval_later() {
     let (mut state, _, ship) = world(Side::Allies, true);
-    run(&mut state, 5.0);
+    run(&mut state, 15.0);
     state.sensors.acoustic.set_sonar_active(ship, false);
     run(&mut state, 1.0);
     state.sensors.acoustic.set_sonar_active(ship, true);
     let events = run(&mut state, 1.0);
-    assert_eq!(
-        times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).len(),
-        1
+    assert!(
+        times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).is_empty(),
+        "no ping at once"
     );
+    let events = run(&mut state, 8.0);
+    assert!(!times(&events, |k| matches!(k, SimEventKind::PingHeard { .. })).is_empty());
 }
