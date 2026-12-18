@@ -61,7 +61,7 @@ the packs' own radio line "Homing signals every hour".
 | Attack | In the dark (daylight below the visual model's night light, as the land sites): surfaced, at flank on a lead course to the merchant until within 2 km (`ATTACK_RANGE`), then her course and speed abeam of her. The game's AI torpedo fire (`campaign/living-world.md`, "Other boats attacking") takes its shots within 3 km. |
 | Patrol | No threat, no merchant held for 30 min (`LOST_S`): the route. |
 
-Saved in the AI table (`[sim ai] boats.*`: mode, last threat and where, target, when last
+Saved in the AI table (`sim.ai.boats`: mode, last threat and where, target, when last
 seen and reported; the untaken reports are not saved). Tests (`ai/boats.rs`): the shadow
 station lies ahead and abeam on the boat's side at the share of the visibility; a destroyer
 4 km off heading for the boat sends it down to crash depth, away; one steaming away does

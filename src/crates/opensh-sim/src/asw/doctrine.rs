@@ -38,7 +38,7 @@ impl Default for Doctrine {
 /// From the unit's `CrewRating` 0..4 (`notes/formats/mis/README.md`; default 3) in even fifths,
 /// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the observer, 2026-12-13,
 /// `notes/observed/combat/flak.md`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skill(pub f64);
 
 /// Exponent of [`Skill::persistence`] (*fit* to the stock veteran's give-up times).

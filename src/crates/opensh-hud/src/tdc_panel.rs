@@ -70,7 +70,8 @@ pub fn hit(buttons: &[Button], x: f64, y: f64) -> Option<AttackAction> {
 type Sighting = notepad::Fix;
 
 /// The notepad: what the player has measured.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Notepad {
     /// Identified class (recognition manual page).
     pub ship: Option<usize>,
@@ -84,17 +85,6 @@ pub struct Notepad {
     pub speed: Option<f64>,
     clock: Option<Sighting>,
 }
-
-// The notepad's figures and its running speed clock (the clock's first sighting; saves
-// from before it lack it and load with the clock stopped).
-opensh_save::persist_struct!(Notepad {
-    ship,
-    mast,
-    range,
-    aob,
-    speed,
-    clock[if_saved],
-});
 
 impl Notepad {
     /// The speed clock is running.

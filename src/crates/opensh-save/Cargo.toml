@@ -1,6 +1,6 @@
 [package]
 name = "opensh-save"
-description = "Layer 1: save files as structured, versioned documents (ADR 0021): header, upgrade chain, end marker, atomic writes."
+description = "Layer 1: save files as structured, versioned JSON documents (ADR 0021): header, upgrade chain, in-place loading of derived state, atomic writes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,9 @@ rust-version.workspace = true
 
 [dependencies]
 opensh-core.workspace = true
-glam.workspace = true
-opensh-formats.workspace = true
+serde.workspace = true
+serde_derive.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 

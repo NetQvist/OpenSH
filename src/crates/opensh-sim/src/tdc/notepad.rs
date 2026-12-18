@@ -69,7 +69,8 @@ pub fn aob_matching_course(relative: f64) -> f64 {
 }
 
 /// One timed sighting: when, the target's true bearing and range, and where the boat was.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Fix {
     /// Time (s, any origin).
     pub time: f64,

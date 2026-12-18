@@ -89,7 +89,9 @@ pub const FIRE_NIGHT_LIGHT: f64 = 0.9;
 pub const MAX_OIL: usize = 64;
 
 /// What burns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum FireKind {
     /// A small fire (`#Fire_small`; deck cargo, light structure).
     #[default]
@@ -142,7 +144,8 @@ pub struct FireSpot {
 }
 
 /// Burning oil on the sea.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BurningOil {
     /// The ship it came from.
     pub source: UnitId,
@@ -160,7 +163,8 @@ pub struct BurningOil {
     max_radius: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Fire {
     kind: FireKind,
     intensity: f64,
@@ -169,15 +173,18 @@ struct Fire {
     floor: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Pending {
     zone: usize,
     effect: f64,
     breach: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
+    #[serde(skip)]
     zones: Arc<Vec<BurnZone>>,
     damage: Vec<f64>,
     fires: Vec<Option<Fire>>,
@@ -203,19 +210,28 @@ impl Row {
 }
 
 /// Fire table: one row per unit, the burning oil on the sea, the zone data.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FireState {
     rows: Vec<Row>,
     oil: Vec<BurningOil>,
     /// `Zones.cfg` (set by [`equip`]; the stock constants without data).
+    #[serde(skip)]
     pub table: Option<Arc<ZoneTable>>,
+    #[serde(skip)]
     classes: BTreeMap<String, Arc<Vec<BurnZone>>>,
     /// Seconds burning oil lasts (the particle library's `#Burnning_oil` `LifeTime`,
     /// handed over by the executable; [`OIL_LIFE`] when `None`). Not saved: set at load.
+    #[serde(skip)]
     oil_life: Option<f64>,
 }
 
 impl FireState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Sets how long burning oil lasts from its spill (seconds; the data's burning-oil
     /// life, read by the executable at load). Non-finite or negative values are ignored.
     pub fn set_oil_life(&mut self, seconds: f64) {

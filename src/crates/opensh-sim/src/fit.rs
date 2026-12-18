@@ -16,7 +16,9 @@ use std::collections::BTreeMap;
 use opensh_formats::ini::{Ini, Section};
 
 /// An equipment slot (the `<Slot>_<y>0` keys of a `[SUBMARINE_AMMO<n>]` year row).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Slot {
     /// Diesel supercharger (`[EQUIP0]`, speed boost).
     SuperCharger,
@@ -85,7 +87,9 @@ impl Slot {
 
 /// A gun mount position (`[M01]` deck gun, `[A01]`/`[A02]` light flak, `[S01]`..`[S03]`
 /// heavy flak; the tower decides which exist).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum GunPos {
     /// Deck gun.
     M01,
@@ -133,7 +137,8 @@ impl GunPos {
 }
 
 /// A boat's fit. Missing entries are "none".
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BoatFit {
     /// Conning tower: the `[CONING_TYPE<i>]` index (`Z01`).
     pub tower: Option<u32>,

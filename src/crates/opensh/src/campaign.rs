@@ -92,7 +92,8 @@ impl PatrolStart {
 }
 
 /// Counts of what the streamer did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct StreamStats {
     /// Streaming updates run.
     pub updates: usize,
@@ -107,6 +108,25 @@ pub struct StreamStats {
     /// Units of entering groups the sim's loader skipped (aircraft, land units, missing
     /// classes).
     pub units_skipped: usize,
+}
+
+/// The campaign traffic of a patrol save (`crate::saves`, `campaign`).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SavedStreamer {
+    next_update: f64,
+    stats: StreamStats,
+    /// The world's patrol state (`world::persist`), loaded into the rebuilt world.
+    world: opensh_save::Value,
+    groups: Vec<SavedGroup>,
+}
+
+/// A group in play: its key, name and units.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SavedGroup {
+    key: GroupKey,
+    name: String,
+    units: Vec<UnitId>,
 }
 
 /// Streams campaign groups into and out of a running patrol.
@@ -265,80 +285,38 @@ impl PatrolStreamer {
         &self.start
     }
 
-    /// Writes the streaming state into a patrol save's section (`crate::saves`): the next
-    /// update's time, the counts and the groups in play (key, name, unit ids).
-    pub fn save_state(&self, s: &mut opensh_save::DocSection) {
-        use opensh_save::Persist;
-        use opensh_save::persist::join;
-        self.next_update.save(s, "next_update");
-        let st = &self.stats;
-        let counts = [
-            st.updates,
-            st.groups_entered,
-            st.groups_left,
-            st.units_spawned,
-            st.units_removed,
-            st.units_skipped,
-        ];
-        counts.save(s, "stats");
-        self.world.save(s, "world");
-        s.set("groups.n", self.groups.len());
-        for (i, (key, (name, ids))) in self.groups.iter().enumerate() {
-            let k = join("groups", &i.to_string());
-            s.set(&join(&k, "layer"), key.layer.suffix());
-            key.index.save(s, &join(&k, "index"));
-            key.instance.save(s, &join(&k, "instance"));
-            name.save(s, &join(&k, "name"));
-            let raw: Vec<u32> = ids.iter().map(|id| id.0).collect();
-            raw.save(s, &join(&k, "units"));
+    /// The streaming state for a patrol save (`crate::saves`): the next update's time,
+    /// the counts, the world's patrol state and the groups in play (key, name, unit ids).
+    pub fn save_state(&self) -> SavedStreamer {
+        SavedStreamer {
+            next_update: self.next_update,
+            stats: self.stats,
+            world: opensh_save::to_value(&self.world.saved()),
+            groups: self
+                .groups
+                .iter()
+                .map(|(key, (name, ids))| SavedGroup {
+                    key: *key,
+                    name: name.clone(),
+                    units: ids.clone(),
+                })
+                .collect(),
         }
     }
 
     /// Reads what [`Self::save_state`] wrote (the streamer is the patrol's, rebuilt from
     /// the same start and seed).
-    pub fn load_state(
-        &mut self,
-        s: &opensh_save::DocSection,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_campaign::Layer;
-        use opensh_save::Persist;
-        use opensh_save::persist::{join, parse_key, raw};
-        self.next_update.load(s, "next_update")?;
-        let mut c = [0usize; 6];
-        c.load(s, "stats")?;
-        self.stats = StreamStats {
-            updates: c[0],
-            groups_entered: c[1],
-            groups_left: c[2],
-            units_spawned: c[3],
-            units_removed: c[4],
-            units_skipped: c[5],
-        };
-        self.world.load(s, "world")?;
+    pub fn load_state(&mut self, s: SavedStreamer) -> Result<(), opensh_save::SaveError> {
+        self.next_update = s.next_update;
+        self.stats = s.stats;
+        self.world.load_saved(&s.world)?;
         self.world_seen = self.world.log.len();
         self.news_seen = self.world.log.len();
-        let n: usize = parse_key(s, "groups.n")?;
-        self.groups.clear();
-        for i in 0..n {
-            let k = join("groups", &i.to_string());
-            let lk = join(&k, "layer");
-            let layer = raw(s, &lk)?;
-            let layer = [Layer::Land, Layer::Random, Layer::Scripted]
-                .into_iter()
-                .find(|l| l.suffix() == layer)
-                .ok_or_else(|| s.bad(&lk, layer))?;
-            let key = GroupKey {
-                layer,
-                index: parse_key(s, &join(&k, "index"))?,
-                instance: parse_key(s, &join(&k, "instance"))?,
-            };
-            let mut name = String::new();
-            name.load(s, &join(&k, "name"))?;
-            let mut raw: Vec<u32> = Vec::new();
-            raw.load(s, &join(&k, "units"))?;
-            self.groups
-                .insert(key, (name, raw.into_iter().map(UnitId).collect()));
-        }
+        self.groups = s
+            .groups
+            .into_iter()
+            .map(|g| (g.key, (g.name, g.units)))
+            .collect();
         self.streamer.set_active(self.groups.keys().copied());
         Ok(())
     }

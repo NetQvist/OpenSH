@@ -135,7 +135,8 @@ impl std::fmt::Debug for CampaignData<'_> {
 }
 
 /// Counts of what the world did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WorldStats {
     /// Patrol aircraft launched at the boat.
     pub aircraft: usize,

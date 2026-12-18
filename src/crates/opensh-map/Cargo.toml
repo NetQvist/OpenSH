@@ -14,11 +14,11 @@ opensh-formats.workspace = true
 opensh-memtrack.workspace = true
 opensh-player.workspace = true
 opensh-render.workspace = true
-opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true
 opensh-world.workspace = true
+serde.workspace = true
 tracing.workspace = true
 winit.workspace = true
 

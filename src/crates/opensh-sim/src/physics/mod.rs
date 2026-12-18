@@ -65,7 +65,8 @@ pub const MAX_PLANE_ANGLE: f64 = 30.0 * std::f64::consts::PI / 180.0;
 /// A unit's helm: the orders and the rudder. [`PhysicsState::helm`] gives the orders as
 /// given (the player's order indicators, set at once); [`PhysicsState::answered`] the
 /// orders the crew has answered and the machinery follows.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Helm {
     /// Telegraph (with an ordered speed: the step nearest to it).
     pub telegraph: EngineOrder,
@@ -92,7 +93,8 @@ impl Default for Helm {
 }
 
 /// Per-unit physics state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     helm: Helm,
     /// Rudder angle ordered (held, or set by the course helmsman).
@@ -274,7 +276,8 @@ impl Default for Row {
 }
 
 /// Physics table: one row per unit.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PhysicsState {
     rows: Vec<Row>,
     /// Orders given to the player's crew and not yet carried out ([`orders`]), in the

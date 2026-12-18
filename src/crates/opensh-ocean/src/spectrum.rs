@@ -29,7 +29,7 @@ const U195_PER_U10: f64 = 1.026;
 const JONSWAP_GAMMA: f64 = 3.3;
 
 /// How far the wind has blown over open water.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Fetch {
     /// Fully developed sea (Pierson–Moskowitz). The default for the open ocean.
     FullyDeveloped,
@@ -47,7 +47,7 @@ pub enum Fetch {
 }
 
 /// The locally generated wind sea.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindSea {
     /// Wind speed 10 m above the sea (`U₁₀`), m/s. 0 = no wind sea.
     pub speed: f64,
@@ -59,7 +59,7 @@ pub struct WindSea {
 }
 
 /// Swell: long waves generated elsewhere, given by their bulk parameters.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Swell {
     /// Significant wave height `H_s = 4√m₀` of the swell alone, m.
     pub significant_height: f64,
@@ -88,7 +88,7 @@ impl Swell {
 
 /// The sea state: what the simulation decides (from mission weather) and the ocean turns
 /// into a spectrum.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SeaState {
     /// Wind sea.
     pub wind: WindSea,

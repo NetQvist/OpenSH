@@ -19,9 +19,6 @@
 //! changed, which times the model's clips; the wave its start and last end, which time the
 //! deck figures' graphs.
 
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError};
-
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::guns::GunCommand;
@@ -75,7 +72,8 @@ impl Fitting {
 }
 
 /// One boat's fittings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Fittings {
     /// The radio aerial is up.
     pub aerial_up: bool,
@@ -477,7 +475,8 @@ impl FittingRules {
 }
 
 /// The fittings of every unit (`SimState::fittings`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FittingsState {
     rows: Vec<Fittings>,
 }
@@ -611,59 +610,6 @@ pub fn update(state: &mut SimState) {
             row.set(Fitting::Flag, false, tick);
             row.set(Fitting::CrewOnDeck, false, tick);
         }
-    }
-}
-
-impl Persist for Fittings {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.aerial_up.save(s, &join(key, "aerial_up"));
-        self.hatches_open.save(s, &join(key, "hatches_open"));
-        self.flag_up.save(s, &join(key, "flag_up"));
-        self.crew_on_deck.save(s, &join(key, "crew_on_deck"));
-        self.changed.save(s, &join(key, "changed"));
-        self.waving.save(s, &join(key, "waving"));
-        self.wave_ended.save(s, &join(key, "wave_ended"));
-        self.in_harbour.save(s, &join(key, "in_harbour"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.aerial_up.load(s, &join(key, "aerial_up"))?;
-        self.hatches_open.load(s, &join(key, "hatches_open"))?;
-        self.flag_up.load(s, &join(key, "flag_up"))?;
-        self.crew_on_deck.load(s, &join(key, "crew_on_deck"))?;
-        // Saves without the change times: the fittings rest as they are.
-        let changed = join(key, "changed");
-        if (0..4).any(|i| s.get(&join(&changed, &i.to_string())).is_some()) {
-            self.changed.load(s, &changed)?;
-        }
-        // Saves without the wave: the crew does not wave.
-        for (name, v) in [
-            ("waving", &mut self.waving),
-            ("wave_ended", &mut self.wave_ended),
-        ] {
-            let k = join(key, name);
-            if s.get(&k).is_some() || s.get(&join(&k, "0")).is_some() {
-                v.load(s, &k)?;
-            }
-        }
-        // Saves without it: at sea.
-        let harbour = join(key, "in_harbour");
-        if s.get(&harbour).is_some() {
-            self.in_harbour.load(s, &harbour)?;
-        }
-        Ok(())
-    }
-}
-
-/// Save of the fittings (`[sim fittings]`): per unit the four switches. Nothing is left
-/// out.
-impl Persist for FittingsState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.rows.save(s, &join(key, "rows"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.rows.load(s, &join(key, "rows"))
     }
 }
 

@@ -40,7 +40,7 @@ pub fn original_careers() -> Vec<PathBuf> {
 /// A seed for an imported career: from the captain's name and the folder (deterministic,
 /// so importing the same folder twice gives the same career).
 fn seed_of(old: &OriginalCareer, folder: &Path) -> u64 {
-    opensh_save::envelope::checksum(&format!("{}|{}", old.captain(), folder.display()))
+    opensh_save::checksum(&format!("{}|{}", old.captain(), folder.display()))
 }
 
 /// Imports the career folder `folder` of the original into a new save in `dir` (a career

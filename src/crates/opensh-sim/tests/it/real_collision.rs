@@ -400,7 +400,7 @@ fn real_collision_save_round_trip_and_determinism() {
             catalog: &catalog,
             date: 19410601,
         };
-        save::restore(&mut b.state, &SaveDoc::parse(&text), Some(&data))
+        save::restore(&mut b.state, &SaveDoc::parse(&text).unwrap(), Some(&data))
             .unwrap_or_else(|e| panic!("{label}: {e}"));
         let diff = save::differences(&a.state, &b.state);
         assert!(diff.is_empty(), "{label}: {}", diff.join("\n"));

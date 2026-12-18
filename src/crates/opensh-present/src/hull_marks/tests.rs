@@ -193,32 +193,19 @@ fn hits_survive_a_save_round_trip() {
             kind: HitKind::Shell,
         },
     );
-    let mut s = DocSection::new("game marks");
-    t.save(&mut s);
+    let text = opensh_save::json::to_text(&t.save());
     let mut back = MarkTracker::default();
-    back.load(&s).unwrap();
+    back.load(&opensh_save::parse_value(&text).unwrap())
+        .unwrap();
     assert_eq!(back.hits, t.hits);
+    assert_eq!(opensh_save::json::to_text(&back.save()), text);
     let look = stock();
     assert_eq!(
         spots(back.hits(UnitId(3)), &look),
         spots(t.hits(UnitId(3)), &look)
     );
-    let mut bad = DocSection::new("game marks");
-    bad.set("unit.3", "1 2 x 1 0");
+    let bad = opensh_save::json!({ "3": [{ "at": [1.0, 2.0, "x"], "side": 1 }] });
     assert!(MarkTracker::default().load(&bad).is_err());
-    // An older save's hits (no kind) are shells'.
-    let mut old = DocSection::new("game marks");
-    old.set("unit.3", "1 2 3 1 4");
-    let mut back = MarkTracker::default();
-    back.load(&old).unwrap();
-    assert_eq!(back.hits(UnitId(3))[0].kind, HitKind::Shell);
-    // An older save's stain lines are ignored.
-    let mut old = DocSection::new("game marks");
-    old.set("unit.3", "1 2 3 1 4 0");
-    old.set("stain.3", "4 1.5 6 -12 5.5 312.25");
-    let mut back = MarkTracker::default();
-    back.load(&old).unwrap();
-    assert_eq!(back.hits(UnitId(3)).len(), 1);
 }
 
 fn shell(at: Vec3, side: i8, damage: f32) -> HullHit {

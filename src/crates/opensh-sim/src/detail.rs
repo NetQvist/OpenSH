@@ -36,7 +36,7 @@
 //! watch.
 //!
 //! Levels, the last check each unit was in play, who watches and the last check each had a
-//! reason to, and the grouped convoys are saved (`[sim detail]`), so a loaded patrol goes on
+//! reason to, and the grouped convoys are saved (`sim.detail`), so a loaded patrol goes on
 //! exactly as the saved one.
 
 mod save;
@@ -49,7 +49,9 @@ use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
 /// How much of the simulation a unit gets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum Detail {
     /// Every system.
     #[default]
@@ -62,7 +64,8 @@ pub enum Detail {
 
 /// The rules' margins and intervals. *Ours* (`documentation/open-values/sensors.md`, "Detail
 /// levels").
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DetailConfig {
     /// Ticks between two checks (20 = one simulated second).
     pub check_ticks: u64,
@@ -108,7 +111,8 @@ impl Default for DetailConfig {
 }
 
 /// The detail table (`SimState::detail`).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DetailState {
     /// The rules' margins and intervals.
     pub config: DetailConfig,

@@ -74,16 +74,23 @@ fn check(
     save::save(a, &mut doc);
     let text = doc.to_text();
     let saved = t.elapsed();
-    let t = Instant::now();
     let mut b = rebuild();
-    save::restore(&mut b, &SaveDoc::parse(&text), Some(data))
-        .unwrap_or_else(|e| panic!("{label}: {e}"));
+    let t = Instant::now();
+    let doc = SaveDoc::parse(&text).unwrap();
+    let parsed = t.elapsed();
+    save::restore(&mut b, &doc, Some(data)).unwrap_or_else(|e| panic!("{label}: {e}"));
     let restored = t.elapsed();
     let diff = save::differences(a, &b);
     assert!(
         diff.is_empty(),
         "{label}: restored state differs:\n{}",
         diff.join("\n")
+    );
+    let mut again = SaveDoc::new();
+    save::save(&b, &mut again);
+    assert!(
+        again.to_text() == text,
+        "{label}: a save of the restored state is not the same text"
     );
     run(a, after);
     run(&mut b, after);
@@ -99,7 +106,7 @@ fn check(
         "{label}: snapshots differ"
     );
     eprintln!(
-        "{label}: {} units, save {} KB in {saved:.1?}, restored in {restored:.1?}",
+        "{label}: {} units, save {} KB in {saved:.1?}, restored in {restored:.1?} (parsed in {parsed:.1?})",
         a.units.len(),
         text.len() / 1024
     );
@@ -252,4 +259,43 @@ fn single_missions(vfs: &Vfs) -> Vec<String> {
         .collect();
     v.sort();
     v
+}
+
+/// The busiest single mission (most units, its groups joined at once, a convoy in every
+/// set): run 300 s, saved and restored, the save's size and times printed (the figures in
+/// `documentation/saves.md`, "Size and speed"), run 60 s more side by side.
+#[test]
+#[ignore]
+fn real_save_busy_convoy_size_and_time() {
+    par_sets(|set, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let Some((path, file)) = single_missions(vfs)
+            .into_iter()
+            .filter_map(|p| {
+                let f = mis::parse(&vfs.read(&p).ok()?).ok()?;
+                let player = f.all_units().any(|u| u.commander);
+                player.then_some((p, f))
+            })
+            .max_by_key(|(_, f)| f.all_units().count())
+        else {
+            return;
+        };
+        let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+        let build = || {
+            mission::load_mission_with(vfs, &catalog, &path, 5)
+                .unwrap()
+                .state
+        };
+        let mut a = build();
+        for g in &file.groups {
+            mission::spawn_group(&mut a, vfs, &catalog, g, date);
+        }
+        run(&mut a, 300);
+        let data = RestoreData {
+            vfs,
+            catalog: &catalog,
+            date,
+        };
+        check(&format!("{set} busiest {path}"), &mut a, build, &data, 60);
+    });
 }

@@ -61,7 +61,8 @@ pub const SALVO_PRESETS: usize = 8;
 pub use crate::weapons::Pistol;
 
 /// Rules from the realism settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TdcConfig {
     /// `ManualTargetingSystem`: a lock gives the bearing only; range, AOB and speed must be
     /// entered by the player.
@@ -139,7 +140,8 @@ pub enum TdcCommand {
 }
 
 /// The TDC's dials and settings.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Tdc {
     /// Target bearing (compass, true, [0, 2π)).
     pub bearing: f64,
@@ -276,7 +278,8 @@ fn presets_of(salvos: &[SalvoPreset]) -> [SalvoPreset; SALVO_PRESETS] {
 }
 
 /// TDC table: one row per unit (submarines only).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TdcState {
     /// Realism rules.
     pub config: TdcConfig,
@@ -287,7 +290,7 @@ pub struct TdcState {
 }
 
 /// A salvo torpedo still to be launched.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 struct PendingShot {
     unit: UnitId,
     at: Tick,
@@ -299,6 +302,11 @@ struct PendingShot {
 }
 
 impl TdcState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, id: UnitId, class: &UnitClass) {
         debug_assert_eq!(id.index(), self.rows.len());

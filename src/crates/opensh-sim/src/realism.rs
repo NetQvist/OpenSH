@@ -47,7 +47,8 @@ impl Preset {
 /// (`sensors`), `realistic_vulnerability`, `realistic_repair_time` and
 /// `realistic_ship_sinking_time` (`damage`), the
 /// game the view options, the noise meter and the weapons officer's assistance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Realism {
     /// `LimitedBatteries`: the battery drains submerged (off: it never runs flat).
     pub limited_batteries: bool,

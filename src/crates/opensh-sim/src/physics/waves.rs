@@ -252,7 +252,8 @@ pub struct WaveView {
 }
 
 /// What the three hull stations give.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct Excitation {
     /// At the surface: mean height (m), bow-up slope angle and starboard-down slope angle
     /// (rad).
@@ -334,9 +335,11 @@ impl Ride {
 }
 
 /// Per-unit wave state.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct WaveRow {
     /// `None` for torpedoes.
+    #[serde(skip)]
     pub response: Option<HullResponse>,
     /// Last sample tick while sampled.
     sampled: Option<Tick>,

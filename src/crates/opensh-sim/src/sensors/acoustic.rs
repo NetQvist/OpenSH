@@ -148,7 +148,9 @@ pub enum ContactClass {
 }
 
 /// Speed words of the reports (`Contacts.cfg [ContactSpeeds]` bands).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum SpeedClass {
     /// Below the first threshold.
     Stationary,
@@ -178,7 +180,9 @@ pub enum SpeedChange {
 
 /// Range words of the reports (first reports: fixed limits; on request
 /// `Contacts.cfg [ContactRange]`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum RangeClass {
     /// Below `Short` (1000 m).
     Short,
@@ -252,7 +256,8 @@ pub struct SoundContactView {
 /// the target lies inside the set's arcs and depth window, in undisturbed water, within
 /// the effective range the model gives it. Made again every tick; saved, so a restored
 /// game shows what the saved one heard until its next tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HydrophoneSignal {
     /// The unit heard.
     pub target: UnitId,
@@ -301,11 +306,15 @@ pub struct Fix {
 }
 
 /// Per-unit acoustic state (part of `SensorState`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AcousticState {
     /// Constants (stock defaults; `AcousticConfig::load` for a data set).
+    #[serde(skip)]
     pub config: AcousticConfig,
+    #[serde(skip)]
     hydrophones: Vec<Option<AcousticSet>>,
+    #[serde(skip)]
     sonars: Vec<Option<AcousticSet>>,
     sonar_active: Vec<bool>,
     silent: Vec<bool>,

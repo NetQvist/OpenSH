@@ -33,7 +33,8 @@ pub const SITE_HIT_POINTS: f64 = 100.0;
 pub const MIN_FOOTPRINT_M: f64 = 5.0;
 
 /// What a site takes before it is destroyed.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SiteStrength {
     /// Hit points (effect units: one torpedo = 150).
     pub hit_points: f64,

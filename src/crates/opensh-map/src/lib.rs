@@ -58,15 +58,6 @@ pub mod view;
 
 pub use reports::{NavAsk, load_patterns};
 
-// The patrol save's map fields (`opensh::saves`).
-opensh_save::persist_struct!(crate::tools::Fix { pos, time });
-opensh_save::persist_struct!(crate::course::PlottedCourse {
-    waypoints,
-    next,
-    following,
-    plotting,
-} [skip: selected, start_selected]);
-
 use std::time::Instant;
 
 use glam::DVec2;

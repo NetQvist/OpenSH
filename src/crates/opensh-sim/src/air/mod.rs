@@ -154,7 +154,8 @@ pub const SPOT_CALL_RANGE: f64 = 30_000.0;
 pub const GROUP_RANGE: f64 = 30_000.0;
 
 /// A patrol waypoint.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AirWaypoint {
     /// Position (mission frame; `y` = height above the sea).
     pub position: DVec3,
@@ -165,7 +166,8 @@ pub struct AirWaypoint {
 }
 
 /// A patrol route.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AirRoute {
     /// Waypoints (may be empty: search around the spawn point).
     pub waypoints: Vec<AirWaypoint>,
@@ -175,7 +177,9 @@ pub struct AirRoute {
 }
 
 /// What an aircraft is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum AirMode {
     /// Flying its route or searching.
     #[default]
@@ -191,7 +195,9 @@ pub enum AirMode {
 }
 
 /// Phase of an attack.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum AttackPhase {
     /// Flying to the target.
     #[default]
@@ -202,7 +208,8 @@ pub enum AttackPhase {
     Breakaway,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct RadarTrack {
     target: UnitId,
     progress: f64,
@@ -210,7 +217,8 @@ struct RadarTrack {
     last_seen: Tick,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Run {
     /// Stores of this stick already released.
     released: usize,
@@ -222,7 +230,8 @@ struct Run {
     next: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     aircraft: bool,
     started: bool,
@@ -256,6 +265,7 @@ struct Row {
     announced: bool,
     run: Run,
     attacks: u32,
+    #[serde(skip)]
     params: Option<Arc<AircraftParams>>,
     /// The elevator's deflection in an attack dive (rad; `flight::fly_with`).
     elevator: f64,
@@ -281,7 +291,8 @@ impl Row {
 }
 
 /// A store falling through the air.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FallingStore {
     /// The aircraft that dropped it.
     pub aircraft: UnitId,
@@ -319,11 +330,13 @@ pub struct AircraftView {
 }
 
 /// Aircraft table: one row per unit, the stores in the air and the air bases.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AirState {
     rows: Vec<Row>,
     stores: Vec<FallingStore>,
     /// Libraries (stores, radars), set by [`equip`].
+    #[serde(skip)]
     pub library: Option<Arc<AirLibrary>>,
     /// Scenario date `YYYYMMDD` for dated radars (set by [`equip`]; 0 = not set: the
     /// class's first radar).
@@ -337,6 +350,11 @@ pub struct AirState {
 }
 
 impl AirState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit (aircraft get their class's anti-submarine loadout with
     /// the library's or the stock stores).
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass, body: &Body) {

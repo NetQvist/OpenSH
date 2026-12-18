@@ -492,7 +492,7 @@ fn cfg_date_dates_the_ai_fits_and_air_groups_fly_together() {
     // Saved and restored with the scenario rebuilt: the dates come back.
     let mut doc = opensh_save::SaveDoc::new();
     opensh_sim::save::save(st, &mut doc);
-    let doc = opensh_save::SaveDoc::parse(&doc.to_text());
+    let doc = opensh_save::SaveDoc::parse(&doc.to_text()).unwrap();
     let mut b = build_scenario(&f, 3, hand_class, |_| None).state;
     for u in &mut b.units {
         u.fit_date = None;

@@ -19,7 +19,8 @@ pub const NO_FUSE: f64 = 1.0e9;
 pub const FUSE_ERROR: f64 = 0.05;
 
 /// A round in flight at aircraft.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Flight {
     /// Where it is now (mission frame).
     pub at: DVec3,

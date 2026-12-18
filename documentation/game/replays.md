@@ -32,19 +32,19 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 
 ## File format
 
-A save document of kind `replay` (`opensh_save`, ADR 0021): the `[save]` header (format,
-data profile and mod layers), the sections below, the end marker with its checksum; written
-atomically. Format 1 is the base version (`saves.md`, "Development phase").
+A save document of kind `replay` (`opensh_save`, ADR 0021): one JSON object with the header
+members (format, data profile and mod layers) and the members below; written atomically.
+Format 1 is the base version (`saves.md`, "Development phase").
 
 ```
-[save]                  Kind=replay, Format, Profile, Layers, Build, Written
-[replay]                Data=<fingerprint> Start=<tick> End=<tick> HashEvery=600 Final=<hash>
-[patrol]                Source, Mission/Scenario/Start..., Seed, Title (as in a patrol save)
-[replay orders]         <tick>=<order>;<order>...      one line per tick with orders
-[replay requests]       <tick>=<request>;...           career requests (NewGrid, StatusReport, ...)
-[replay hashes]         <tick>=<hash> <hash> ...       up to 32 hashes, 600 ticks apart from <tick>
-[sim ...], [game campaign], [game career], [career ...]   the start (a patrol save's body)
-[end]                   Checksum
+format, kind, ...       the header (kind "replay")
+replay                  data (fingerprint, 16 hex digits), start, end (ticks), hash_every (600),
+                        final (hash, 16 hex digits)
+patrol                  source, seed, title (as in a patrol save)
+orders                  "<tick>": ["<order>", ...]      per tick with orders
+requests                "<tick>": ["<request>", ...]    career requests (NewGrid, StatusReport, ...)
+hashes                  "<tick>": "<hash> <hash> ..."   up to 32 hashes, 600 ticks apart from <tick>
+sim, campaign, career   the start (a patrol save's body)
 ```
 
 - **Orders** (`opensh_sim::order_text`): the unit's number, the command's variant name, its
@@ -55,8 +55,8 @@ atomically. Format 1 is the base version (`saves.md`, "Development phase").
 - **State hash** (`replay::state_hash`, 32 bits): the tick, the unit count, every unit's
   life and its body (position, heading, speeds, pitch, roll) to the bit. Cheap; a difference
   anywhere in the simulation soon moves some body.
-- **Final hash** (`replay::full_hash`, 64-bit FNV-1a): the text of every simulation section of
-  a patrol save and the campaign streaming at the last tick.
+- **Final hash** (`replay::full_hash`, 64-bit FNV-1a): the JSON text of a patrol save's `sim` and
+  `campaign` members (the campaign streaming) at the last tick.
 - **Data fingerprint** (`replay::data_fingerprint`): FNV-1a over every visible file's
   lower-case path and size, in path order.
 

@@ -59,7 +59,8 @@ impl Default for AttackRules {
 }
 
 /// A ship sunk by another U-boat.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SunkShip {
     /// The boat that sank it.
     pub boat: String,
@@ -126,7 +127,8 @@ pub struct PackAttacker {
 }
 
 /// The other boats' attacks during a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct BoatAttacks {
     /// The campaign seed.
     pub seed: u64,
@@ -139,6 +141,7 @@ pub struct BoatAttacks {
     /// Each boat's attacks so far.
     pub attacks: BTreeMap<String, u32>,
     /// The rules (not saved).
+    #[serde(skip)]
     pub rules: AttackRules,
 }
 

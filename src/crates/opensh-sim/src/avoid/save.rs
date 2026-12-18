@@ -1,22 +1,11 @@
-//! Save of the collision avoidance memory (`[sim avoid]`): per unit the wanted and the
+//! Save of the collision avoidance memory (`sim.avoid`): per unit the wanted and the
 //! last ordered course and speed and the active flag. Nothing is left out.
-
-use opensh_save::persist_struct;
-
-use super::{AvoidState, Row};
-
-persist_struct!(Row {
-    want_course,
-    want_speed,
-    course,
-    speed,
-    active,
-});
-persist_struct!(AvoidState { rows });
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
 
     #[test]

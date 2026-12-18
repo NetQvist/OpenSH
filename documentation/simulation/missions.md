@@ -30,7 +30,7 @@ missions' boat list"); the unit class is the version's name up to a `/` (`VIIC/4
 | Tubes and load | The version's `[SUBMARINE_AMMOn]` (by `Type`/`Version`, not by class name) in the chosen year's row (`weapons::load_submarine_fit_of`); boats of the same class in the mission carry it too (fits are per class). |
 | Fit | `BoatFit::year_default(basic, boat, year)` becomes `SimState::fit` before the finish, so the sensors fit radar, warning receiver, decoys and snorkel from it; then the version's electronics names, the tower's guns (`guns::fitted::fit_player`) and an active sonar when the fit holds one (`mission::fit_chosen_boat`, as a career's boat); the game adds the fit's diesel and battery factors (`campaign::outfit::mission_boost`, the dockyard catalogue). |
 | Crew | The class's layout and roster with the mission's `CrewRating` (`crew::load_player_crew`). |
-| Saves | `[patrol] Boat`, `BoatType`, `BoatVersion`, `BoatYear` (`saves.md`); the rebuild takes the same boat. |
+| Saves | `patrol.source.mission.boat`: name, type and version, year (`saves.md`); the rebuild takes the same boat. |
 
 Without a choice (`--mission`, academy courses, saves without the keys) the mission's own
 class sails, fitted for the mission year. Tests: `opensh/tests/it/real_mission_boats.rs`

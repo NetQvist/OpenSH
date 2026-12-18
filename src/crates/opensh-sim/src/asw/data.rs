@@ -77,7 +77,7 @@ pub const DEPTH_CHARGES_SIM: &str = "data/Library/DepthCharges.sim";
 pub const DEPTH_CHARGES_DAT: &str = "data/Library/DepthCharges.dat";
 
 /// One kind of depth charge (SI units).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DepthChargeParams {
     /// Library node name.
     pub name: String,
@@ -125,7 +125,7 @@ impl Default for DepthChargeParams {
 }
 
 /// How a launcher puts charges in the water.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LauncherKind {
     /// Stern rack: rolls charges off the stern one after another.
     Rack,
@@ -137,7 +137,8 @@ pub enum LauncherKind {
 }
 
 /// One depth-charge launcher of a ship.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "Launcher::stock_rack")]
 pub struct Launcher {
     /// Library node name (`DCRack`, `KGun`, `YGun`...).
     pub name: String,

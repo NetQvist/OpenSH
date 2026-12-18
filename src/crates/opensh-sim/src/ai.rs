@@ -67,7 +67,8 @@ const AHEAD: [EngineOrder; 5] = [
 ];
 
 /// One waypoint of a route.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Waypoint {
     /// Position in the mission frame (metres; `y` is ignored).
     pub position: DVec3,
@@ -89,7 +90,8 @@ impl Waypoint {
 }
 
 /// A conditional jump back along the route (the mission files' `Loop`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Jump {
     /// Target waypoint index (0-based).
     pub to: usize,
@@ -98,7 +100,7 @@ pub struct Jump {
 }
 
 /// What a helmsman does after the last waypoint.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PathEnd {
     /// Keep the last course and speed.
     #[default]
@@ -110,7 +112,8 @@ pub enum PathEnd {
 }
 
 /// One leg of a zig-zag pattern.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ZigLeg {
     /// Offset from the base course, radians (positive = to starboard).
     pub offset: f64,
@@ -119,7 +122,8 @@ pub struct ZigLeg {
 }
 
 /// A zig-zag pattern: legs repeated in order around the course to the next waypoint.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ZigZag {
     /// The legs (an empty list or a zero total duration means no zig-zag).
     pub legs: Vec<ZigLeg>,
@@ -192,7 +196,7 @@ fn legs_offset_at(legs: &[ZigLeg], elapsed: f64) -> f64 {
 }
 
 /// What a helmsman follows.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Route {
     /// Waypoints in order (may be empty: then the unit holds its course).
     pub waypoints: Vec<Waypoint>,
@@ -223,7 +227,7 @@ impl Route {
 }
 
 /// A helmsman's progress along its route.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Helmsman {
     /// The route.
     pub route: Route,
@@ -244,6 +248,7 @@ pub struct Helmsman {
     suspended: bool,
     /// The rudder side held hard over while dodging a torpedo (not saved: a resumed game
     /// orders it again).
+    #[serde(skip)]
     dodging: Option<f64>,
 }
 

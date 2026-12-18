@@ -19,6 +19,7 @@ opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true
+serde.workspace = true
 tracing.workspace = true
 winit.workspace = true
 

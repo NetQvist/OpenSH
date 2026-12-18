@@ -2,79 +2,143 @@
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
 //! volley, health, cooldown, target, land-site target, laying time, training,
-//! elevation, range-estimate bias, rounds fired, volleys at the target and the kind loaded; the stations' fire modes, ordered
-//! targets and sites, chosen ammunition and manned flags; a dive waiting for the gun crews
-//! to get below; the player flag; and the shells in flight (a round at aircraft with its
+//! elevation, range-estimate bias, rounds fired, volleys at the target and the kind
+//! loaded; the stations' fire modes, ordered targets and sites, chosen ammunition and
+//! manned flags; the player flag; and the shells in flight (a round at aircraft with its
 //! flight: position, velocity, drag, fuse and range).
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).
-//! `AmmoKind` saves by name, `AmmoDamage` field by field (both `Persist` here, shared with
-//! the other subsystems that keep them).
+//! `AmmoKind` saves by its snake-case name.
 
 use glam::DVec3;
-use opensh_save::persist::{join, load_option_with, load_slice, save_option, save_slice};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct, persist_variants};
+use serde::{Deserialize, Serialize};
 
 use super::data::{AmmoDamage, AmmoKind};
-use super::{FireMode, Flight, GunState, GunStation, Mount, Row, Shell, ShellOutcome};
+use super::{FireMode, Mount, Row, Shell, ShellOutcome};
 use crate::state::UnitId;
 use crate::time::Tick;
 
-persist_enum!(FireMode { Hold, FireAtWill });
-persist_enum!(GunStation { Deck, Flak });
+/// A mount as saved (the gun parameters and the station come from the fit).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedMount {
+    ammo: Vec<u32>,
+    in_clip: u32,
+    volley_left: u32,
+    health: f64,
+    cooldown: f64,
+    target: Option<UnitId>,
+    site: Option<u32>,
+    laid_at: Tick,
+    train: f64,
+    elevation: f64,
+    bias: f64,
+    fired: u32,
+    volleys: u32,
+    ranged: u32,
+    loaded_kind: Option<AmmoKind>,
+}
 
-persist_enum!(AmmoKind {
-    ArmourPiercing as "armour_piercing",
-    HighExplosive as "high_explosive",
-    AntiAircraft as "anti_aircraft",
-    Star as "star",
-});
-persist_struct!(AmmoDamage {
-    min_effect,
-    max_effect,
-    penetration,
-    min_radius,
-    max_radius,
-});
-/// The kind a saved `Some` loads into (an `AmmoKind` has no default).
-const ANY_KIND: AmmoKind = AmmoKind::ArmourPiercing;
+impl Mount {
+    fn saved(&self) -> SavedMount {
+        SavedMount {
+            ammo: self.ammo.clone(),
+            in_clip: self.in_clip,
+            volley_left: self.volley_left,
+            health: self.health,
+            cooldown: self.cooldown,
+            target: self.target,
+            site: self.site,
+            laid_at: self.laid_at,
+            train: self.train,
+            elevation: self.elevation,
+            bias: self.bias,
+            fired: self.fired,
+            volleys: self.volleys,
+            ranged: self.ranged,
+            loaded_kind: self.loaded_kind,
+        }
+    }
 
-persist_struct!(Mount {
-    ammo,
-    in_clip,
-    volley_left,
-    health,
-    cooldown,
-    target [option UnitId(0)],
-    site,
-    laid_at,
-    train,
-    // Saves before the crew's elevation was kept have none.
-    elevation [if_saved],
-    bias,
-    fired,
-    volleys,
-    ranged [if_saved],
-    loaded_kind [option ANY_KIND],
-} [skip: gun, station]);
+    fn load_saved(&mut self, s: SavedMount) {
+        self.ammo = s.ammo;
+        self.in_clip = s.in_clip;
+        self.volley_left = s.volley_left;
+        self.health = s.health;
+        self.cooldown = s.cooldown;
+        self.target = s.target;
+        self.site = s.site;
+        self.laid_at = s.laid_at;
+        self.train = s.train;
+        self.elevation = s.elevation;
+        self.bias = s.bias;
+        self.fired = s.fired;
+        self.volleys = s.volleys;
+        self.ranged = s.ranged;
+        self.loaded_kind = s.loaded_kind;
+    }
+}
 
-persist_variants!(ShellOutcome {
-    Hull { local } as "hull",
-    Aircraft as "aircraft",
-    Water as "water",
-    Site { site, hit } as "site",
-    Air as "air",
-    Flak as "flak",
-});
+/// A unit's guns as saved: per station (deck, flak) the fire mode, ordered target and
+/// site, chosen ammunition and manned flag.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedRow {
+    mounts: Vec<SavedMount>,
+    mode: [FireMode; 2],
+    ordered: [Option<UnitId>; 2],
+    site: [Option<u32>; 2],
+    ammo: [Option<AmmoKind>; 2],
+    manned: [bool; 2],
+    player: bool,
+}
 
-persist_struct!(Flight {
-    at,
-    velocity,
-    drag,
-    fuse,
-    reach,
-});
+impl opensh_save::Mirror for Row {
+    type Saved = SavedRow;
+
+    fn to_saved(&self) -> SavedRow {
+        SavedRow {
+            mounts: self.mounts.iter().map(Mount::saved).collect(),
+            mode: self.mode,
+            ordered: self.ordered,
+            site: self.site,
+            ammo: self.ammo,
+            manned: self.manned,
+            player: self.player,
+        }
+    }
+
+    fn load_saved(&mut self, s: SavedRow) -> Result<(), String> {
+        // A released unit's row has no mounts (`SimState::release_unit`); otherwise the
+        // saved mounts load into the rebuilt fit's.
+        if s.mounts.is_empty() {
+            self.mounts.clear();
+        } else if s.mounts.len() != self.mounts.len() {
+            return Err(format!(
+                "mounts: the save has {}, the scenario {}",
+                s.mounts.len(),
+                self.mounts.len()
+            ));
+        }
+        for (m, saved) in self.mounts.iter_mut().zip(s.mounts) {
+            m.load_saved(saved);
+        }
+        self.mode = s.mode;
+        self.ordered = s.ordered;
+        self.site = s.site;
+        self.ammo = s.ammo;
+        self.manned = s.manned;
+        self.player = s.player;
+        Ok(())
+    }
+
+    fn blank() -> Row {
+        Row::default()
+    }
+}
+
+opensh_save::mirror_serde!(Row);
 
 impl Default for Shell {
     fn default() -> Self {
@@ -95,69 +159,11 @@ impl Default for Shell {
     }
 }
 
-persist_struct!(Shell {
-    shooter,
-    mount,
-    target [option UnitId(0)],
-    ammo,
-    origin,
-    end,
-    fired,
-    impact,
-    outcome,
-    damage,
-    effect,
-    // Saves before rounds at aircraft flew as shells have none.
-    flight [if_saved],
-});
-
-impl Persist for Row {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        save_slice(s, &k("mounts"), &self.mounts);
-        for i in 0..2 {
-            let i_s = i.to_string();
-            self.mode[i].save(s, &join(&k("mode"), &i_s));
-            save_option(s, &join(&k("ordered"), &i_s), &self.ordered[i]);
-            save_option(s, &join(&k("site"), &i_s), &self.site[i]);
-            save_option(s, &join(&k("ammo"), &i_s), &self.ammo[i]);
-            self.manned[i].save(s, &join(&k("manned"), &i_s));
-        }
-        self.player.save(s, &k("player"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        // A released unit's row has none (`SimState::release_unit`).
-        crate::save::load_slice_or_released(s, &k("mounts"), &mut self.mounts)?;
-        for i in 0..2 {
-            let i_s = i.to_string();
-            self.mode[i].load(s, &join(&k("mode"), &i_s))?;
-            load_option_with(s, &join(&k("ordered"), &i_s), &mut self.ordered[i], || {
-                UnitId(0)
-            })?;
-            self.site[i].load(s, &join(&k("site"), &i_s))?;
-            load_option_with(s, &join(&k("ammo"), &i_s), &mut self.ammo[i], || ANY_KIND)?;
-            self.manned[i].load(s, &join(&k("manned"), &i_s))?;
-        }
-        self.player.load(s, &k("player"))
-    }
-}
-
-impl Persist for GunState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        save_slice(s, &join(key, "rows"), &self.rows);
-        self.shells.save(s, &join(key, "shells"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        load_slice(s, &join(key, "rows"), &mut self.rows)?;
-        self.shells.load(s, &join(key, "shells"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::GunState;
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::save::round_trip;
 

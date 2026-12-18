@@ -30,6 +30,7 @@ opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true
 opensh-world.workspace = true
+serde.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 profiling = { workspace = true, optional = true, features = ["profile-with-tracing"] }

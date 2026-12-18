@@ -5,30 +5,11 @@
 //! Left out: the masts' figures (`specs`) and depth limits (`limits`), set from the data
 //! when the unit is spawned.
 
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError, persist_struct};
-
-use super::*;
-
-persist_struct!(Mast {
-    extension,
-    ordered,
-    wash[if_saved],
-});
-
-impl Persist for PeriscopeState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.rows.save(s, &join(key, "rows"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.rows.load(s, &join(key, "rows"))
-    }
-}
-
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::save::round_trip;
 

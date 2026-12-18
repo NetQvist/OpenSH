@@ -1,64 +1,61 @@
 # Saves
 
 How OpenSH writes and reads save files, per ADR 0021 (`decisions/0021-structured-versioned-saves.md`):
-structured, versioned text documents, never memory dumps. The original game's save files are
+structured, versioned JSON documents, never memory dumps. The original game's save files are
 not a model and are never opened.
 
 ## The framework (`opensh-save`)
 
-A small crate at layer 1 (it needs only the shared INI reader of `opensh-formats`), so the
-career save in `opensh-campaign` and any later mission or patrol save, wherever it lives, use
-the same code. It knows nothing of careers or patrols.
+A small crate at layer 1 (it needs `serde` and `serde_json` only), so the career save in
+`opensh-campaign`, the patrol save and the replay use the same code. It knows nothing of
+careers or patrols.
 
-A save is a UTF-8 text file in the shared INI dialect (whole-line `;` comments):
+A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorted:
 
 ```
-; OpenSH career save
-[save]
-Format=1
-Kind=career
-Profile=stock
-Layers=
-Build=OpenSH 0.1.0
-Written=<UTC time>
-
-[career]
-...
-
-[end]
-Checksum=0123456789abcdef
+{
+  "build": "OpenSH 0.1.0",
+  "career": { ... },
+  "format": 1,
+  "kind": "career",
+  "layers": [],
+  "profile": "stock",
+  "written": "<UTC time>"
+}
 ```
 
-- **Header** `[save]`: `Format` (the kind's format version), `Kind` (`career`, `patrol` or `replay`: `game/replays.md`),
-  `Profile` (the data profile id of ADR 0019: `stock`, `oae`, `gwx`, `unknown`), `Layers`
-  (the folder names of the data layers above the base root, bottom to top, `|`-separated;
-  names only, never paths), `Build` (the build that wrote it) and `Written` (UTC). `Format`,
-  `Kind` and `Profile` are required; `Build` and `Written` are informational.
-- **Body**: the kind's own sections, written and read through `SaveDoc` / `DocSection`.
-  A required field that is missing or empty is an error naming the section and key
-  (``save: missing `Crew` in [career]``); a value that does not parse names the value too.
-  Unknown keys are ignored.
-- **End marker** `[end]` with `Checksum`: 64-bit FNV-1a, as 16 hex digits, over every byte
-  before the `[end]` line with carriage returns left out (a line-ending conversion keeps it
-  valid). No `[end]` line, or no `Checksum` line after it: the file was cut off and is
-  refused. A wrong checksum: the file is damaged and is refused. Someone editing a save by
-  hand writes `Checksum=none`; only the marker is then checked and a warning is logged.
-  A checksum rather than only a marker because a marker cannot catch damage in the middle.
+- **Header** members: `format` (the kind's format version), `kind` (`career`, `patrol` or
+  `replay`: `game/replays.md`), `profile` (the data profile id of ADR 0019: `stock`, `oae`,
+  `gwx`, `unknown`), `layers` (the folder names of the data layers above the base root,
+  bottom to top; names only, never paths), `build` (the build that wrote it) and `written`
+  (UTC). `format`, `kind` and `profile` are required; `build` and `written` are
+  informational.
+- **Body**: the kind's own members beside the header, read and written through `SaveDoc`
+  (`put`, `read`, `read_into`). Unknown keys are ignored; a missing key takes its default;
+  a value of the wrong type is an error naming its member and path
+  (``save: `sim`: units[1]: missing field `body` ``).
+- **Numbers**: floats round-trip bit for bit (`serde_json` with `float_roundtrip`; an `f32`
+  is written in its own shortest form); `inf`, `-inf` and `NaN` are the strings `"inf"`,
+  `"-inf"`, `"NaN"`. Map keys are strings (numbers as their text; a tuple or record key as
+  compact JSON text). Hash maps are written in key order, so the same state gives the same
+  text.
+- **Damage**: a file cut off or not JSON fails the parse and is refused ("the save file is
+  cut off", "not a save"); there is no checksum.
 - **Writing** is atomic: the text goes to `<name>.tmp` in the same folder, is flushed to
   disk and renamed over the file. On an error the temporary file is removed and the old save
   stays as it was.
+- **Old saves**: the INI-style text saves of earlier builds (a `[save]` header or a `;`
+  comment first) are refused with "this <kind> save is in the old text format of an
+  earlier build and cannot be loaded" (`SaveError::OldFormat`); there is no converter
+  (ADR 0021, "Amendment: JSON").
 
 ### Versions and upgrades
 
-Each kind has a `Schema`: the oldest format still read, the current one, one upgrade step
-per format change (`N → N+1`, a function rewriting the document) and, for formats from
-before the header, where they kept their version (`legacy_format`). Loading:
+Each kind has a `Schema`: the oldest format still read, the current one and one upgrade
+step per format change (`N → N+1`, a function rewriting the document's JSON). Loading:
 
-1. parse; if there is a header, check the end marker, then the `Kind` (a save of another
-   kind is refused before any step runs);
-2. read the format (header, else the legacy key). A headerless file without a legacy key
-   that has a section named after the kind (`[career]`) is refused as "from an older
-   development build"; anything else without a format is "not a save";
+1. parse; refuse text that is not a JSON object (old text saves: above);
+2. read `format` and `kind`; a save of another kind is refused before any step runs;
 3. a format newer than the build is refused ("newer than this build reads"), one older than
    the oldest supported is refused; otherwise run the steps in order up to the current
    format;
@@ -74,24 +71,62 @@ schema, so the machinery is tested while no real kind has a step.
 ### Development phase: base version
 
 Until versioning starts (ADR 0021, "Development phase"), every kind stays at
-**Format 1**, the base version, with no upgrade steps and no old-format fixtures. Save
-layouts may change freely meanwhile without bumping `Format`; saves from older development
-builds may then fail to load (a missing field is named) and are not migrated. Once
-versioning starts, each change bumps `Format` and adds a step `N → N+1` with a fixture.
+**format 1**, the base version, with no upgrade steps and no old-format fixtures. Save
+layouts may change freely meanwhile without bumping `format`; a field added since loads its
+default, a field renamed is lost. Once versioning starts, each change bumps `format` and
+adds a step `N → N+1` with a fixture.
+
+### Saving a state type
+
+State types derive their save (`opensh_save::serde` is serde, re-exported):
+
+```rust
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]                // a missing key takes the type's default
+pub struct Row {
+    pub battery: f64,
+    pending: Vec<PendingOrder>,
+    #[serde(skip)]               // set again by the rebuild (class data)
+    class: Arc<ClassParams>,
+}
+```
+
+- **Every field is saved unless skipped.** Skip only what the rebuild or the data sets
+  again (class parameters, shared tables, fitted sets), caches, per-frame scratch and held
+  keys; anything that changes after spawning is saved (when unsure, save it). A type
+  without `Default` names its blank value: `#[serde(default = "Shot::blank")]`.
+- **Loading is in place.** `opensh_save::load_into(&mut value, &json)` (and
+  `SaveDoc::read_into`) loads into the value the rebuild made (serde's
+  `deserialize_in_place`): a struct's skipped fields keep the rebuilt value, a `Vec`'s
+  items load into the existing ones (more saved items are added from the defaults, fewer
+  cut the list); an `Option`, a map, a `Box` or an enum is replaced whole.
+- **A thin mirror type** where a type cannot derive or must load into the rebuilt one
+  field by field (a crew into the crew the scenario made, a gun mount into the fitted
+  mount, the sky clock into the mission's): implement `opensh_save::Mirror` (`to_saved`,
+  `load_saved`, `blank`) with a `Saved` struct, and `opensh_save::mirror_serde!(Type)`
+  gives the type its `Serialize` / `Deserialize` through it. A `Saved` struct may hold
+  `opensh_save::Value` members for tables loaded in place with `load_into`.
+- Unit references are the save's unit numbers, which the restored state reuses; classes
+  and data are referred to by their data names.
+
+**To add a simulation subsystem** (weather, radar, ...):
+1. derive `Serialize` / `Deserialize` on its state type (and the types inside), skipping
+   what the rebuild sets; or write a mirror where it must check the rebuilt state;
+2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
+   `opensh-sim/src/save/mod.rs` (member `sim.<name>`); a per-unit table also gets a line
+   in `row_counts` (a save with another number of rows is refused);
+3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
+   `Ok(None)`: equal after loading, and a second save is the same text), and the real-data
+   group `real_save` (`opensh-sim/tests/it/real_save.rs`), whose `differences()` output
+   names every field that did not come back.
 
 ## Career saves (`opensh_campaign::save`)
 
-Format 1 (base version): the header, then `[career]`, `[orders]`, `[patrol <n>]` and the
-between-patrols sections `[fit]`, `[barracks]`, `[man <id>]`, `[recruit <id>]`, `[awards]`
-and `[log]` (keys in `campaign/careers.md`, "Career save file"; all optional, a file without them
-is completed on load), then the end marker; written atomically. The career
-lists of the menus are read the same way, through the game's career desk
-(`opensh::campaign::listing`): a save that is damaged, newer or of other data is not
-listed.
-
-Career files of older development builds (no `[save]` header, `Format` inside `[career]`,
-no end marker) are not upgraded: they are refused with "this career save is from an older
-development build and cannot be loaded". They were development files only.
+Format 1 (base version): the header and the `career` member, the `Career` as it derives
+its save (keys in `campaign/careers.md`, "Career save file"; a career without a fit or
+crew is completed on load); written atomically. The career lists of the menus are read the
+same way, through the game's career desk (`opensh::campaign::listing`): a save that is
+damaged, newer, in the old text format or of other data is not listed.
 
 **The game** (`opensh::campaign::career`): `save_profile(vfs, id)` is the profile the game
 runs (`SetRules::profile`, chosen when the data is opened) plus the layer names; `write_save` and `read_save` take it. A career started on one data set
@@ -102,126 +137,63 @@ and continued on another is refused with the message above.
 Kind `patrol`, format 1. A patrol save holds the whole running game at one moment, so that
 loading it resumes exactly that moment: the restored simulation runs on bit for bit as the
 saved one would have (same random draws, same tick, same order of everything). It is built
-from named fields, one section per subsystem, never from memory (ADR 0021 point 5).
+from named fields, one member per subsystem, never from memory (ADR 0021 point 5).
 
 ### What is in it
 
 ```
-[save]            header (Kind=patrol)
-[patrol]          what to rebuild: the scenario source, the seed, the title, the time
-[sim]             Tick, Seed, Classes, Units (and the mission frame origin, informational)
-[sim classes]     <i>.name / .kind / .model: the unit classes by their data names, in order
-[sim units]       <i>.name / .kind / .side / .class / .player / .alive / .spawned /
-                  .removed / .loadout / .cargo / .cargo_ext / .body.*: every unit ever
-                  spawned; `.released=1` only on a unit released (removed for good,
-                  or spent in play: a torpedo run out, a wreck at rest)
-[sim realism]     the realism switches
-[sim <name>]      one section per simulation subsystem (physics, weapons, sensors, crew, ...)
-[sim detail]      the detail levels (`simulation/detail-levels.md`, "Detail levels"): each unit's
-                  level and last check in play, who watches and the last check with a
-                  reason to, the convoys run as a group, the switch; optional (a save
-                  without it starts at full detail; one without the watching table with
-                  every unit watching)
-[game <name>]     one section per game-side part (map, log, notepad, view, campaign
-                  streaming, career run)
-[career <name>]   a career patrol: the career save's own sections, renamed
-[end]             checksum
+format, kind, ...   the header (kind "patrol")
+patrol              what to rebuild: the scenario source, the seed, the title
+sim                 tick, seed, origin (the mission frame, informational), and:
+  classes             [{name, kind, model}]: the unit classes by their data names, in order
+  units               [{name, kind, side, class, player, alive, spawned, removed,
+                      released, loadout, cargo, cargo_ext, docked, fit_date, body}]:
+                      every unit ever spawned; `released` true on a unit released
+                      (removed for good, or spent in play: a torpedo run out, a wreck at rest)
+  realism             the realism switches
+  mission             the mission script (null: none)
+  <name>              one member per simulation subsystem (physics, weapons, sensors, crew, ...)
+  detail              the detail levels (`simulation/detail-levels.md`, "Detail levels"): each
+                      unit's level and last check in play, who watches and the last check
+                      with a reason to, the convoys run as a group, the switch
+campaign, map, log, notepad, view, crew, marks
+                    one member per game-side part
+career              a career patrol: the career run, with the career itself under `career`
 ```
 
-Inside a subsystem section the keys are field paths: `rows.3.helm.ordered_depth=12.5`,
-`rows.3.tubes.n=5`, `pending.0.command=Depth`. Numbers use the shortest text that reads back
-to the same bits (`f64` included, `inf`/`NaN` too). Unit references are the save's unit
-numbers, which the restored state reuses (units are restored in spawn order, removed and
-sunk ones included); classes are referred to by their data names.
+Inside a subsystem the members are the state type's fields as it derives them:
+`physics.rows[3].helm.ordered_depth`, `weapons.rows[3].tubes`, `physics.pending[0]`.
+Floats read back to the same bits (`f64` and `f32`, `inf`/`NaN` too). Unit references are the
+save's unit numbers, which the restored state reuses (units are restored in spawn order,
+removed and sunk ones included); classes are referred to by their data names.
 
 ### Restoring
 
-The game rebuilds the scenario from its source (`[patrol] Source`: the mission file with
-the boat chosen on the single-missions page (`Boat`, `BoatType`, `BoatVersion`, `BoatYear`;
-absent: the mission's own boat), the built-in scenario, the campaign patrol start, or `career`: the patrol of the saved
-career's orders with its outfit; with the save's seed), then
+The game rebuilds the scenario from its source (`patrol.source`: `mission` with the file and the boat
+chosen on the single-missions page (`boat`: name, type and version, year; `null`: the
+mission's own boat), `builtin`, `campaign` with the patrol start, or `career`, for the patrol of the saved career's orders with its outfit; with the save's seed),
+then
 `opensh_sim::save::restore` reads the save into it: classes that came later are loaded by
 name (ships, boats and aircraft through the unit catalogue; torpedoes from the boats' loads
 or the torpedo library), units that joined later are spawned and fitted again, and every
-subsystem then overwrites its table with the saved values. Fields that only the data sets
+subsystem then loads its table in place over the rebuilt one (a per-unit table with
+another number of rows than the rebuilt scenario is refused). Fields that only the data sets
 (class parameters, shared tables) need not be saved: the rebuild sets them. A unit removed
 for good or spent in play (`UnitInfo::released`, `simulation/performance.md`, "Long patrols") is saved with its
 rows down to their inline values (no mounts, compartments, launchers, tracks; the lists
-`n=0`); the rebuild fills them again, the lists load empty, and the restore then frees
-the rest as the saved state had (`SimState::release_rows`). A save without the `released`
-lines (from before the release) loads whole and its removed units that no script can bring
+empty); the rebuild fills them again, the lists load empty, and the restore then frees
+the rest as the saved state had (`SimState::release_rows`). A save whose units all lack `released`
+(from before the release) loads whole and its removed units that no script can bring
 back are released after loading. A save whose
 classes or start units do not match the rebuilt scenario (a changed mission file or data)
 is refused with `cannot restore the save: ...`.
 
-### Saving a subsystem's state (the hook for every system)
+How a subsystem saves its state and how to add one: "Saving a state type" above.
 
-Each subsystem saves itself through `opensh_save::Persist` (`opensh-save/src/persist.rs`):
+**What the simulation members hold** (the list in `subsystems!`; each type's
+`#[serde(skip)]` fields are those it leaves to the rebuild):
 
-```rust
-pub trait Persist {
-    const LEAF: bool = false;            // one `key=value` line (numbers, names, enums)
-    fn save(&self, s: &mut DocSection, key: &str);
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError>;
-}
-```
-
-It is implemented for numbers, `bool`, `String`, `Arc<str>` (written like a `String`),
-`Option`, `Box`, `Vec`, `VecDeque`, arrays, tuples, `BTreeMap`/`HashMap` (written in key
-order) and the glam vectors. A struct lists its
-saved fields once, and every field it does not save in a `[skip: ...]` list:
-
-```rust
-opensh_save::persist_struct!(Row { battery, air, pending, helm as "Helm" } [skip: class, cache]);
-opensh_save::persist_enum!(Mode { Patrol, Attack });   // unit-only enums, by name
-opensh_save::persist_variants!(Program {                // enums with data
-    Straight as "straight",
-    Ladder { straight_run, leg } as "ladder",
-});
-opensh_save::persist_newtype!(UnitId);
-```
-
-**Every field is classified.** `persist_struct!` destructures the struct exhaustively
-(no `..`), so a field added to a saved struct does not compile until it is listed as saved
-or skipped. Skip only what the rebuild or the data sets again (class parameters, shared
-tables, fitted sets), caches, per-frame scratch and held keys; anything that changes after
-spawning is saved (when unsure, save it). Group the skip list with a comment saying why.
-The macro must be invoked where every field is visible (a child module of the type's).
-`persist_variants!` names every field of each variant, so it is exhaustive too.
-
-`persist_variants!` writes the variant's name under `key` and its fields under
-`key.<field>`. `load` reads *into* the existing value: unsaved fields keep what the rebuild
-gave them, lists grow with `Default` items or are cut to the saved length. A saved list
-length larger than its section's key count (each item writes at least one key) is refused
-as a bad value, so an edited save cannot ask for a huge allocation (`persist::list_len`). A field of
-`persist_struct!` may carry a mode in brackets; the text stays that of the plain type:
-
-| Mode | For |
-|------|-----|
-| `target [option UnitId(0)]` | an `Option` of a type without a `Default` (a saved `Some` loads into the value given) |
-| `seen [vec UnitId(0)]` | a `Vec` of a type without a `Default` (grown with the value given) |
-| `tubes [rows]` | rows the rebuilt state already has; the saved count must match |
-| `securing [if_saved]`, `homing [if_saved "n"]` | a field older saves lack: loaded only when `key.<field>` (or `key.<field>.n`) is there |
-
-Write `Persist` by hand only for a format of its own or a check against the rebuilt state
-(the helpers `persist::{save_slice, load_slice, save_option, load_option_with,
-load_vec_with}`).
-
-**To add a simulation subsystem** (weather, radar, ...):
-1. create `<module>/save.rs` as a child module (`mod save;` in the module file, so it sees
-   private fields) and implement `Persist` for the state type, listing every field that
-   changes after spawning (timers, counters, cooldowns, orders, contacts, stores, partial
-   progress) and skipping the rest by name (`[skip: ...]`); when unsure, save it;
-2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
-   `opensh-sim/src/save/mod.rs` (section `[sim <name>]`);
-3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
-   `Ok(None)`), and the real-data group `real_save` (`opensh-sim/tests/it/real_save.rs`), whose
-   `differences()` output names every field that did not come back.
-
-**What the simulation sections hold** (the list in `subsystems!`; each `save.rs` says which
-fields it leaves to the rebuild):
-
-| Section | Holds |
+| Member | Holds |
 |---------|-------|
 | `physics` | per unit: helm, rudder, throttle, battery, ballast and trim, compressed air, snorkel, wave motion (with the ticks to its next sample); the player's pending crew orders |
 | `supplies` | per unit: fuel, CO2, oxygen and bottled oxygen, the diesel flags |
@@ -236,12 +208,12 @@ fields it leaves to the rebuild):
 | `searchlights` | every ship's and shore searchlight (observer, mount node) and the contact it lights since when |
 | `hazards` | minefields and nets, the mines set off, the boats held in a net, survivors in the water and the ships that put them out (the measured models are rebuilt) |
 
-An `Option` that is a whole section (the weather, the mission script) writes `present=1`
-or `present=` (none).
+An `Option` that is a whole subsystem (the weather, the mission script) is `null` when
+there is none.
 
-The game adds `[game map]` (the maps' marks, rulers, circles, protractor and speed tools and
-the plotted course) and `[game campaign]` (a campaign patrol's streaming: the groups present
-and their units, the next update; under `world.*` the living world: the air sessions'
+The game adds `map` (the maps' marks, rulers, circles, protractor and speed tools and
+the plotted course) and `campaign` (a campaign patrol's streaming: the groups present
+and their units, the next update; under `world` the living world: the air sessions'
 probability and last session, the launches waiting for take-off and where the friendly
 bases search after the player's contact report (`friendly_target`), the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, the other boats'
@@ -250,38 +222,36 @@ the port docked at, the pack boats brought into play, its message log and counts
 `campaign/living-world.md` "The living world"). The AI torpedoes in the water and the ships
 they struck are not saved.
 
-A **career patrol** adds `[game career]` (the career run: the career file's name, never a
+A **career patrol** adds `career` (the career run: the career file's name, never a
 path, found again in the careers folder; the language of the headquarters messages; the
-next check, the ships already counted, the units the player hit (`credit_hit`, `credit_weapon`; missing in older saves: none), the men's health at the last check, the world's
-objectives, the grid request (`grid_change`) and the abandon order (`abandon`); under `tracker.*` the patrol tracker: phase, grid reached, time on station,
+next check, the ships already counted, the units the player hit (`credit_hit`, `credit_weapon`), the men's health at the last check, the world's
+objectives, the grid request (`grid_change`) and the abandon order (`abandon`); under `tracker` the patrol tracker: phase, grid reached, time on station,
 kills, the radio log, the radio messages still to come by table index, and the base the
-flotilla moved to) and the career itself as at the patrol's start, its career save
-sections renamed `[career career]`, `[career orders]`, `[career patrol <n>]`, ... Loading
+flotilla moved to; under `career` the career itself as at the patrol's start, as a career
+save holds it). Loading
 rebuilds the patrol from the career's orders and outfit, attaches a new run and reads the
 saved state into it; when the patrol ends, the career file is written as usual. A career
 patrol already back in base is not saved ("the patrol is over").
 
-The window adds `[game log]` (the message log's lines with their ticks, the radio
+The window adds `log` (the message log's lines with their ticks, the radio
 messages page, the captain's log; the log's other state, the reports last seen, starts as
-at a mission start, and a career board's radio lines are not repeated), `[game notepad]`
-(the attack notepad's class, mast height, range, AOB and speed, a running speed clock's
-first sighting under `notepad.clock`, and the TDC panel's selection under `fire`: tube,
-running depth, speed setting), `[game view]` (the station shown, set again on load, then
-the camera: mode, orbit, look angles, zoom, each periscope's own aim under
-`view.scope_aims.0` (attack) and `.1` (observation): train, elevation, power; a save
-without them gives both scopes the saved look; gun and flak sight, free and ship cameras
-(the ship camera's ridden ship, its held bearing and zoom step too; a save without them
-rides the player's boat), focus; the model's eyes and the optic size are set again) and `[game crew]` (the crew
-figures' reaction clocks, `cues.*`: the running time, the last alarm, depth charge,
-damage, torpedo and shock, the boat's torpedoes still running, the mounts' last shots,
-the contact the bridge watch looks at; a frame's events and the harbour, set again each
-frame, are not; the men's fatigue, morale and places are the simulation's and saved) and
-`[game marks]` (the hits on the hulls, `unit.<id>=x y z side damage kind;…` in the unit's model
-frame, kind 0 shell, 1 torpedo, 2 from above, an older save's five numbers read as a shell; an older save's
-`stain.<id>` lines are ignored; from which the damage marks follow, `rendering/hull-marks.md`). A
-part that does not read is logged and left as at a mission start. Older saves load: one
-without `notepad.clock` has the clock stopped, one without `fire` keeps the panel's
-selection, one without `[game crew]` starts the crew calm, one without `[game marks]` has clean hulls.
+at a mission start, and a career board's radio lines are not repeated), `notepad`
+(under `notepad` the attack notepad's class, mast height, range, AOB and speed and a running
+speed clock's first sighting (`clock`), and under `fire` the TDC panel's selection: tube,
+running depth, speed setting), `view` (the station shown, set again on load, then
+under `view` the camera: mode, orbit, look angles, zoom, each periscope's own aim in
+`scope_aims` (attack, observation): train, elevation, power; gun and flak sight, free and
+ship cameras (the ship camera's ridden ship, its held bearing and zoom step too; a save
+without them rides the player's boat), focus; the model's eyes and the optic size are set
+again), `crew` (the crew figures' reaction clocks: the running time, the last alarm, depth
+charge, damage, torpedo and shock, the boat's torpedoes still running, the mounts' last
+shots, the contact the bridge watch looks at; a frame's events and the harbour, set again
+each frame, are not; the men's fatigue, morale and places are the simulation's and saved)
+and `marks` (the hits on the hulls by unit number: `at` in the unit's model frame, `side`,
+`damage`, `kind` (`shell`, `torpedo`, `from_above`); from which the damage marks follow,
+`rendering/hull-marks.md`). A part that does not read is logged and left as at a mission
+start. A save without `fire` keeps the panel's selection, one without `crew` starts the
+crew calm, one without `marks` has clean hulls.
 
 Groups that joined a campaign patrol later are fitted again with the patrol's start
 date.
@@ -304,21 +274,16 @@ joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a cam
 patrol with its traffic, 20 min then 10 min; a single mission; the XXI mission with a
 VIIC/41 of 1943 chosen; the danger rule). Each
 compares every table after loading and again after running on. The window's parts have
-unit round trips (`saves::tests` for the map; `tdc_panel::tests` for the notepad with its
-clock and the panel's selection, and an older notepad without them;
-`world::crew::cues::tests` for the crew's reaction clocks). Saves measure 40 KB to
-2 MB (a campaign patrol with about 50 ships; a mod pack's first career patrol with about
-120 units 1.7–2.1 MB), written in tens of milliseconds (`game/load-benchmark/README.md`). The
-three track tables (visual, hydrophone, sonar: one track per observer and target) write
-only the tracks that differ from a fresh one, bit for bit (`sensors::table`); the rest
-load as fresh tracks, and saves with the full tables load the same. Written in full they
-were 330,000 lines, 10 MB of an 11 MB career save, and the INI reader's repeated-key
-check scanned the section per key: 97 s to read it (now a key set once a section has 32
-keys, `opensh_formats::ini`).
+unit round trips (`saves::tests` for the map, the view, the notepad and the panel's
+selection; `tdc_panel::tests` for the notepad with its clock;
+`world::crew::cues::tests` for the crew's reaction clocks). The three track tables
+(visual, hydrophone, sonar) hold only the tracks a pass touched (`sensors::table`), so
+they are saved as they are.
 
 **Game-side parts** (map marks, message log, notepad and TDC selection, view, crew
-reaction clocks, campaign streaming, the career run) implement `Persist` the same way and are written in the game's patrol save
-(`opensh/src/saves.rs`, sections `[game <name>]`; the window's parts through
+reaction clocks, campaign streaming, the career run) derive their save, or have a saved
+mirror type, the same way and are written in the game's patrol save
+(`opensh/src/saves.rs`, one member each; the window's parts through
 `Game::save_parts` / `load_parts` in `window/lifecycle.rs`, the simulation thread's in
 `saves::capture`).
 
@@ -339,3 +304,17 @@ middle of an engagement or in a mission's opening too (twoteam/behaviour_spec_tw
 (`saves::capture`). There is no quick-save key; the in-game menu's Save is the way to save.
 Loading is always allowed.
 
+### Size and speed
+
+The busiest single mission of each set with every group joined, 300 s run, saved and
+restored by `real_save_busy_convoy_size_and_time` (`opensh-sim/tests/it/real_save.rs`,
+realtest profile, one set alone):
+
+| Set | Units | Save | Write | Parse | Parse and restore |
+|-----|-------|------|-------|-------|-------------------|
+| stock | 82 | 3.7 MB | 29 ms | 9 ms | 38 ms |
+| OAE | 82 | 3.0 MB | 19 ms | 7 ms | 28 ms |
+| GWX | 80 | 1.5 MB | 9 ms | 4 ms | 6 ms |
+
+The pretty-printed JSON is about half again the size of the earlier INI text, which
+parsed in 0.3–2 s for the same missions; the JSON parses in milliseconds.

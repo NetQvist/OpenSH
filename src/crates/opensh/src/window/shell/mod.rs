@@ -106,8 +106,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) perf: crate::perf::Perf,
     /// What the running game is rebuilt from when saved (`None`: it cannot be saved).
     pub(in crate::window) source: Option<crate::saves::Source>,
-    /// The patrol save being loaded, whose window parts (`[game map]`, `[game log]`,
-    /// `[game notepad]`, `[game view]`) go into the game once it is made.
+    /// The patrol save being loaded, whose window parts (`map`, `log`, `notepad`,
+    /// `view`, `crew`, `marks`) go into the game once it is made.
     pub(in crate::window) pending_game: Option<opensh_save::SaveDoc>,
     /// The academy exam running and the museum's 3D view (`crate::modes`).
     pub(in crate::window) modes: crate::modes::Modes,

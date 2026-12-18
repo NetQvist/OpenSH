@@ -71,7 +71,8 @@ pub struct Scenario {
 }
 
 /// Starting weather from the `[Mission]` header (levels as in the file).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Weather {
     /// Fog level 0..3.
     pub fog: i64,

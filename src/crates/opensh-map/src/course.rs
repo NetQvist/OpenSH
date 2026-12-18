@@ -35,7 +35,8 @@ pub enum NavReport {
 }
 
 /// The waypoints and the follow state.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PlottedCourse {
     /// Waypoints (plane metres), in order; the passed ones stay for drawing.
     pub waypoints: Vec<DVec2>,
@@ -48,9 +49,11 @@ pub struct PlottedCourse {
     pub plotting: bool,
     /// The selected waypoint (an index into `waypoints`): the one a click picked with the
     /// plot tool; Del removes it and the next click lays the new point after it.
+    #[serde(skip)]
     pub selected: Option<usize>,
     /// The boat's own starting mark is the selected point (a click on the boat). It is not
     /// a waypoint: it can be picked but never deleted.
+    #[serde(skip)]
     pub start_selected: bool,
 }
 

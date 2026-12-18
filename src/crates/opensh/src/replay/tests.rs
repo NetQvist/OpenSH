@@ -3,7 +3,7 @@ use opensh_sim::{Command, EngineOrder, UnitId};
 
 fn sample() -> Replay {
     let mut start = SaveDoc::new();
-    start.section_mut("sim").set("Tick", 0).set("Seed", 7);
+    start.put_value("sim", opensh_save::json!({ "tick": 0, "seed": 7 }));
     let mut orders = BTreeMap::new();
     orders.insert(
         20,
@@ -45,10 +45,10 @@ fn sample() -> Replay {
     }
 }
 
-/// `text` with `from` replaced, its checksum marked as hand-edited.
+/// `text` with `from` replaced (once at least).
 fn edited(text: &str, from: &str, to: &str) -> String {
-    let end = text.find("[end]").unwrap();
-    format!("{}[end]\nChecksum=none\n", text[..end].replace(from, to))
+    assert!(text.contains(from), "{from} in {text}");
+    text.replace(from, to)
 }
 
 #[test]
@@ -64,13 +64,13 @@ fn other_versions_kinds_and_data_are_refused() {
     let profile = SaveProfile::new("stock");
     let text = sample().compose(&profile);
     // A newer format.
-    let newer = edited(&text, "Format=1", "Format=2");
+    let newer = edited(&text, "\"format\": 1", "\"format\": 2");
     assert!(matches!(
         Replay::parse(&newer, &profile),
         Err(SaveError::TooNew { .. })
     ));
     // An older one than this build reads.
-    let older = edited(&text, "Format=1", "Format=0");
+    let older = edited(&text, "\"format\": 1", "\"format\": 0");
     assert!(Replay::parse(&older, &profile).is_err());
     // Another kind (a patrol save) and something else.
     let patrol = crate::saves::compose(
@@ -89,9 +89,10 @@ fn other_versions_kinds_and_data_are_refused() {
         Replay::parse(&text, &SaveProfile::new("gwx")),
         Err(SaveError::ProfileMismatch { .. })
     ));
-    // Damaged.
-    let damaged = text.replace("Telegraph Full", "Telegraph Flank");
+    // Damaged: an order that does not read, and a file cut off.
+    let damaged = edited(&text, "Telegraph Full", "Telegraph Fll");
     assert!(Replay::parse(&damaged, &profile).is_err());
+    assert!(Replay::parse(&text[..text.len() / 2], &profile).is_err());
 }
 
 #[test]

@@ -92,7 +92,7 @@ pub enum WeaponsCommand {
 }
 
 /// A torpedo moving between a deck group and its room's store.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Transfer {
     /// The stern group and room.
     pub stern: bool,

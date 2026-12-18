@@ -11,7 +11,9 @@ use crate::time::Tick;
 use crate::{ai, air, asw, crew, damage, fire, guns, physics, realism, sea, sensors, tdc, weapons};
 
 /// A unit's index in every table (spawn order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct UnitId(pub u32);
 
 impl UnitId {
@@ -22,11 +24,13 @@ impl UnitId {
 }
 
 /// Index into [`SimState::classes`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct ClassId(pub u32);
 
 /// What a unit is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum UnitKind {
     /// A submarine (the player's boat or an AI one).
     Submarine,
@@ -39,7 +43,7 @@ pub enum UnitKind {
 }
 
 /// Which side a unit fights for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Side {
     /// The player's side.
     Axis,
@@ -79,7 +83,9 @@ pub enum ClassParams {
 
 /// What kind of vessel a class is, for the recognition manual, maps and messages (from the
 /// class data: `ClassParams` and the cfg `UnitType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum ShipCategory {
     /// Merchant and civilian types (`UnitType` 100–105).
     Merchant,
@@ -164,7 +170,8 @@ pub struct UnitInfo {
 }
 
 /// Kinematic state: what physics writes and everything else reads.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Body {
     /// Position of the unit's reference point (metres, mission frame; y = 0 at sea level).
     pub position: DVec3,

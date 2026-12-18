@@ -85,7 +85,9 @@ impl Group {
 
 /// Crew medals, in the order of their menu strings 1988..1997; the wound badge last
 /// (string 338, its own menu string as the awards mode's choice).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Medal {
     /// U-boat war badge (renown step).
     Badge,
@@ -170,38 +172,52 @@ impl Medal {
 }
 
 /// One man of the career.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Crewman {
     /// Stable id within the career.
     pub id: u32,
     /// Name (from the data's rosters).
+    #[serde(default)]
     pub name: String,
     /// Grade: the `[CREW_n]` rank row (0..8).
+    #[serde(default)]
     pub grade: u8,
     /// Experience points.
+    #[serde(default)]
     pub experience: f64,
     /// Patrols made.
+    #[serde(default)]
     pub patrols: u32,
     /// Qualifications (ids 0..8).
+    #[serde(default)]
     pub qualifications: Vec<u8>,
     /// Medals held.
+    #[serde(default)]
     pub medals: Vec<Medal>,
     /// Compartment id (0..11) aboard; -1 = not placed.
+    #[serde(default)]
     pub compartment: i64,
     /// Wounded on the last patrol (heals in base).
+    #[serde(default)]
     pub wounded: bool,
     /// The career's patrol count after the last patrol he came back wounded from (the
     /// wound badge's condition, refusal 1760; the file's line 1766).
+    #[serde(default)]
     pub wounded_at: Option<u32>,
     /// Extra hit points from medals.
+    #[serde(default)]
     pub hp_bonus: f64,
     /// Morale floor raised by medals.
+    #[serde(default)]
     pub morale_bonus: f64,
     /// Fatigue ceiling lowered by medals.
+    #[serde(default)]
     pub fatigue_bonus: f64,
     /// The career's patrol count when he was last qualified (one per patrol).
+    #[serde(default)]
     pub qualified_at: Option<u32>,
     /// The roster's appearance index (`HeadIdx`), for the crew figures.
+    #[serde(default)]
     pub head: i64,
 }
 
@@ -355,7 +371,8 @@ impl std::fmt::Display for CrewRefusal {
 }
 
 /// Promotions and medals the crew earned, to hand out (`Your crew earned`, string 1955).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Tokens {
     /// Promotions.
     pub promotions: u32,
@@ -398,7 +415,8 @@ impl Tokens {
 }
 
 /// The crew part of a career.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Barracks {
     /// The crew.
     pub men: Vec<Crewman>,

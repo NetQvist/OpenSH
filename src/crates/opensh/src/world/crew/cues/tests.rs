@@ -46,7 +46,6 @@ fn a_docked_career_port_switches_the_watch_to_its_harbour() {
 
 #[test]
 fn reaction_clocks_round_trip() {
-    use opensh_save::Persist;
     let mut t = CueTracker::new();
     t.advance(40.0);
     t.last_alarm = Some(12.0);
@@ -56,10 +55,9 @@ fn reaction_clocks_round_trip() {
     t.running.insert(UnitId(3));
     t.shots.insert(1, 38.0);
     t.watched = Some((UnitId(9), true));
-    let mut s = opensh_save::DocSection::new("game crew");
-    t.save(&mut s, "cues");
+    let saved = opensh_save::to_value(&t);
     let mut back = CueTracker::new();
-    back.load(&s, "cues").unwrap();
+    opensh_save::load_into(&mut back, &saved).unwrap();
     assert_eq!(back.time, t.time);
     assert_eq!(back.last_alarm, t.last_alarm);
     assert_eq!(back.last_charge, t.last_charge);

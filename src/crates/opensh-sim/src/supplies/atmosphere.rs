@@ -112,7 +112,8 @@ impl AirModel {
 }
 
 /// The air in one boat.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Atmosphere {
     /// CO2 as a share of the limit (CO2 model; 0 = fresh, 1 = the limit).
     pub co2: f64,

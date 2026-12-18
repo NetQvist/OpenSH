@@ -3,6 +3,11 @@
 use super::*;
 
 impl PhysicsState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         let mut row = Row::default();

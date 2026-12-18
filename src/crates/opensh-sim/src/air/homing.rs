@@ -25,7 +25,8 @@ pub const HIT_RANGE: f64 = 5.0;
 pub const ENTRY_DEPTH: f64 = 10.0;
 
 /// A homing torpedo in the water.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HomingRun {
     /// The aircraft that dropped it.
     pub aircraft: UnitId,

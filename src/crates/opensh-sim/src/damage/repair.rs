@@ -193,7 +193,9 @@ impl DamageLevel {
 }
 
 /// Flooding of a compartment (menu strings 570–574; cut-offs *guesses*).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum FloodLevel {
     /// "No Flooding".
     None,
@@ -226,7 +228,9 @@ impl FloodLevel {
 }
 
 /// State of a piece of equipment (menu strings 556–559).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum SystemStatus {
     /// "Functional": undamaged.
     Functional,
@@ -256,7 +260,8 @@ impl SystemStatus {
 }
 
 /// The damage-control state of a boat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RepairState {
     /// The player's order (`None`: the team goes where it is needed most).
     pub order: Option<Compartment>,

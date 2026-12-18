@@ -105,7 +105,8 @@ pub const SILHOUETTE_NIGHT_RANGE: f64 = 3000.0;
 
 /// Light, weather and sea for detection. The daylight comes from the mission's clock
 /// (`daylight::SkyClock`: date, time, place, moon, clouds) when one is set.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SensorEnvironment {
     /// Daylight 0 (dark night) .. 1 (full day); dusk and moonlight in between.
     pub daylight: f64,
@@ -214,7 +215,8 @@ pub struct ContactView {
 }
 
 /// What an observer knows about one target.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Track {
     /// 1 marks a ping heard from the target (`acoustic::manual_ping`): the contact is made
     /// at the next step; otherwise 0.

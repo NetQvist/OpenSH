@@ -1,94 +1,64 @@
-//! Save of the AI table (`[sim ai]`): per unit the helmsman (route with its waypoints and
+//! Save of the AI table (`sim.ai`): per unit the helmsman (route with its waypoints and
 //! zig-zag, the waypoint steered for, progress, the last orders given, the suspension
 //! flag), the tick it was alerted and the threat it knows. Nothing is left out: routes
 //! are replaced by scripts during play, so they are saved whole.
 
-use opensh_save::persist::{join, load_option_with, parse_key, save_option};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
+use opensh_save::Value;
+use opensh_save::json::load_option_into;
+use serde::{Deserialize, Serialize};
 
-use super::boats::{BoatMode, Row as BoatRow};
-use super::{AiState, Helmsman, Jump, PathEnd, Route, Waypoint, ZigLeg, ZigZag};
+use super::boats::Row as BoatRow;
+use super::{AiState, Helmsman, Route};
 
-persist_struct!(Jump { to, probability });
-persist_enum!(PathEnd { Hold, Stop, Loop });
-persist_struct!(Waypoint {
-    position,
-    speed,
-    jump
-});
-persist_struct!(ZigLeg { offset, seconds });
-persist_struct!(ZigZag { legs });
-persist_struct!(Route {
-    waypoints,
-    initial_speed,
-    end,
-    arrival_radius,
-    zigzag,
-    depth
-});
-persist_enum!(BoatMode {
-    Patrol,
-    Evade,
-    Shadow,
-    Attack
-});
-persist_struct!(BoatRow {
-    mode,
-    threat_at,
-    threat,
-    target,
-    seen_at,
-    reported
-});
-persist_struct!(Helmsman {
-    route,
-    next,
-    finished,
-    leg_speed,
-    reached,
-    started,
-    hold_course,
-    last_course,
-    last_speed,
-    depth_ordered,
-    suspended
-} [skip: dodging]);
+/// The AI table as saved: a saved helmsman loads into the rebuilt one in place (its
+/// dodging state is worked out again).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedAi {
+    rows: Vec<Value>,
+    alerted: Vec<Option<crate::time::Tick>>,
+    threat: Vec<Option<glam::DVec3>>,
+    boats: Vec<BoatRow>,
+}
 
-impl Persist for AiState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let rows = join(key, "rows");
-        s.set(&join(&rows, "n"), self.rows.len());
-        for (i, row) in self.rows.iter().enumerate() {
-            save_option(s, &join(&rows, &i.to_string()), row);
+impl opensh_save::Mirror for AiState {
+    type Saved = SavedAi;
+
+    fn to_saved(&self) -> SavedAi {
+        SavedAi {
+            rows: self.rows.iter().map(opensh_save::to_value).collect(),
+            alerted: self.alerted.clone(),
+            threat: self.threat.clone(),
+            boats: self.boats.rows.clone(),
         }
-        self.alerted.save(s, &join(key, "alerted"));
-        self.threat.save(s, &join(key, "threat"));
-        self.boats.rows.save(s, &join(key, "boats"));
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let rows = join(key, "rows");
-        let n: usize = parse_key(s, &join(&rows, "n"))?;
+    fn load_saved(&mut self, saved: SavedAi) -> Result<(), String> {
+        let n = saved.rows.len();
         self.rows.resize_with(n, || None);
         self.rows.truncate(n);
-        for (i, row) in self.rows.iter_mut().enumerate() {
-            load_option_with(s, &join(&rows, &i.to_string()), row, || {
-                Helmsman::new(Route::new(Vec::new(), 0.0))
-            })?;
+        for (i, (row, v)) in self.rows.iter_mut().zip(&saved.rows).enumerate() {
+            load_option_into(row, v, || Helmsman::new(Route::new(Vec::new(), 0.0)))
+                .map_err(|e| e.at_index(i).at_key("rows").to_string())?;
         }
-        self.alerted.load(s, &join(key, "alerted"))?;
-        self.threat.load(s, &join(key, "threat"))?;
-        // Saves before the AI boats' tactics have none.
-        let boats = join(key, "boats");
-        if s.get(&join(&boats, "n")).is_some() {
-            self.boats.rows.load(s, &boats)?;
-        }
+        self.alerted = saved.alerted;
+        self.threat = saved.threat;
+        self.boats.rows = saved.boats;
         Ok(())
+    }
+
+    fn blank() -> AiState {
+        AiState::default()
     }
 }
 
+opensh_save::mirror_serde!(AiState);
+
 #[cfg(test)]
 mod tests {
+    use super::super::boats::BoatMode;
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::save::round_trip;
     use crate::state::UnitId;

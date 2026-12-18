@@ -232,6 +232,29 @@ pub struct CareerRun {
     port_foreign: bool,
 }
 
+/// A career patrol's run in a patrol save (`crate::saves`, `career`).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SavedRun {
+    /// The career file's name in the careers folder (empty: none).
+    pub file: String,
+    /// The language of the headquarters messages.
+    pub lang: String,
+    next_check: f64,
+    counted: Vec<UnitId>,
+    credit_hit: Vec<bool>,
+    credit_weapon: Vec<bool>,
+    had_player: bool,
+    crew_health: Vec<(u32, opensh_sim::crew::Health)>,
+    world_objectives: Vec<(String, bool)>,
+    grid_change: GridChange,
+    abandon: Abandon,
+    status_replies: opensh_campaign::career::hq::StatusReplies,
+    tracker: opensh_campaign::career::SavedPatrol,
+    /// The career (`opensh_campaign::save`).
+    pub career: opensh_save::Value,
+}
+
 impl CareerRun {
     /// The run of `career`'s next patrol (`None` when the career has no orders), with the
     /// headquarters messages in `lang`; it saves to `save` with `profile`.
@@ -356,63 +379,53 @@ impl CareerRun {
         &self.lang
     }
 
-    /// Writes the run's state into a patrol save's section (`crate::saves`, `[game
-    /// career]`): the career file's name (never a path), the language, the next check, the
-    /// ships counted, the men's health at the last check, the world's objectives and the
-    /// patrol tracker. The career itself is written by `crate::saves` from [`Self::career`].
-    pub fn save_state(&self, s: &mut opensh_save::DocSection) {
-        use opensh_save::Persist;
+    /// The run's state for a patrol save (`crate::saves`, `career`): the career file's
+    /// name (never a path), the language, the next check, the ships counted, the player's
+    /// hits, the men's health at the last check, the world's objectives, the requests, the
+    /// patrol tracker and the career itself.
+    pub fn save_state(&self) -> SavedRun {
         let file = self
             .save
             .as_deref()
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        s.set("File", file).set("Lang", &self.lang);
-        self.next_check.save(s, "next_check");
-        let counted: Vec<u32> = self.counted.iter().map(|id| id.0).collect();
-        counted.save(s, "counted");
-        self.credit.hit.save(s, "credit_hit");
-        self.credit.weapon.save(s, "credit_weapon");
-        self.had_player.save(s, "had_player");
-        opensh_save::persist::save_slice(s, "crew_health", &self.crew_health);
-        self.world_objectives.save(s, "world_objectives");
-        self.grid_change.save(s, "grid_change");
-        self.abandon.save(s, "abandon");
-        self.status_replies.save(s, "status_replies");
-        self.tracker.save(s, "tracker");
+        SavedRun {
+            file,
+            lang: self.lang.clone(),
+            next_check: self.next_check,
+            counted: self.counted.iter().copied().collect(),
+            credit_hit: self.credit.hit.clone(),
+            credit_weapon: self.credit.weapon.clone(),
+            had_player: self.had_player,
+            crew_health: self.crew_health.clone(),
+            world_objectives: self.world_objectives.clone(),
+            grid_change: self.grid_change.clone(),
+            abandon: self.abandon.clone(),
+            status_replies: self.status_replies,
+            tracker: self.tracker.saved(),
+            career: opensh_save::to_value(&self.career),
+        }
     }
 
     /// Reads what [`Self::save_state`] wrote into the run rebuilt from the saved career
     /// (same orders, radio table and seed), then posts the board.
-    pub fn load_state(
-        &mut self,
-        s: &opensh_save::DocSection,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_save::Persist;
-        use opensh_save::persist::parse_key;
-        self.next_check.load(s, "next_check")?;
-        let mut counted: Vec<u32> = Vec::new();
-        counted.load(s, "counted")?;
-        self.counted = counted.into_iter().map(UnitId).collect();
-        // Saves from before the credit was kept have none (nothing hit counts then).
-        self.credit = PlayerCredit::default();
-        if s.get("credit_hit.n").is_some() {
-            self.credit.hit.load(s, "credit_hit")?;
-            self.credit.weapon.load(s, "credit_weapon")?;
-        }
-        self.had_player.load(s, "had_player")?;
-        let n: usize = parse_key(s, "crew_health.n")?;
-        self.crew_health = vec![(0, opensh_sim::crew::Health::Healthy); n];
-        opensh_save::persist::load_slice(s, "crew_health", &mut self.crew_health)?;
-        self.world_objectives.load(s, "world_objectives")?;
-        self.grid_change.load(s, "grid_change")?;
-        self.abandon.load(s, "abandon")?;
-        // Older saves have none.
-        let _ = self.status_replies.load(s, "status_replies");
-        self.tracker.load(s, "tracker")?;
+    pub fn load_state(&mut self, s: SavedRun) {
+        self.next_check = s.next_check;
+        self.counted = s.counted.into_iter().collect();
+        self.credit = PlayerCredit {
+            hit: s.credit_hit,
+            weapon: s.credit_weapon,
+            ..PlayerCredit::default()
+        };
+        self.had_player = s.had_player;
+        self.crew_health = s.crew_health;
+        self.world_objectives = s.world_objectives;
+        self.grid_change = s.grid_change;
+        self.abandon = s.abandon;
+        self.status_replies = s.status_replies;
+        self.tracker.load_saved(s.tracker);
         self.post();
-        Ok(())
     }
 
     /// The board.

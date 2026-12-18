@@ -332,7 +332,8 @@ pub struct LoadedTube<'a> {
 ///
 /// Torpedo failures follow [`reliability::reliability`] for [`WeaponsConfig::date`] when
 /// the realism switch `DudTorpedoes` ([`crate::realism::Realism::dud_torpedoes`]) is on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WeaponsConfig {
     /// Extra chance that an armed contact fails, 0..1, on top of the dated rates and
     /// regardless of the realism switch (tests, mods). Default 0.
@@ -356,7 +357,7 @@ impl Default for WeaponsConfig {
 }
 
 /// One tube of a launcher.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Tube {
     stern: bool,
     /// Index into [`Launcher::kinds`].
@@ -373,6 +374,7 @@ struct Tube {
     door: Door,
     /// The game date (`YYYYMMDD`) the torpedo in the tube entered it, 0 until stamped (at
     /// the next tick: [`WeaponsConfig::date`]; a save load stamps its tubes anew); not saved.
+    #[serde(skip)]
     loaded_on: u32,
 }
 
@@ -387,7 +389,8 @@ struct Tube {
 /// tube cannot be opened again until it is reloaded. `W`, a reload or an unload shuts it
 /// and drops a waiting shot, and the tube is worked (reloaded, unloaded) only with the door
 /// shut. The door moves at a steady 1 / [`DOOR_SECONDS`] per second.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct Door {
     /// Ordered open.
     pub(crate) open: bool,
@@ -444,10 +447,11 @@ impl Door {
 }
 
 /// The torpedo system of one boat.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Launcher {
     tubes: Vec<Tube>,
     /// Torpedo classes this boat carries.
+    #[serde(skip)]
     kinds: Vec<UnitClass>,
     /// Internal stores of the bow and stern rooms, place by place (indices into kinds;
     /// the bow room's extra places last).
@@ -479,12 +483,15 @@ struct Launcher {
     in_port: bool,
     /// The fit's salvo presets ([`SubmarineFit::salvos`]); not saved (from the fit, like
     /// `kinds`).
+    #[serde(skip)]
     salvos: Vec<SalvoPreset>,
     /// Seconds a door stays open after a shot ([`SubmarineFit::eject_seconds`]); not saved
     /// (from the fit).
+    #[serde(skip)]
     eject_seconds: f64,
     /// Where each tube opens in the boat's model ([`SubmarineParams::tube_mouths`]); set at
     /// spawn, not saved.
+    #[serde(skip)]
     mouths: Box<[Option<[f64; 3]>]>,
 }
 

@@ -175,10 +175,11 @@ impl Shell {
                     return;
                 }
             };
+        // The window's parts (`Game::load_parts`).
         let mut parts = opensh_save::SaveDoc::new();
-        for s in file.doc.sections() {
-            if s.name.starts_with("game ") {
-                parts.push_section(s.clone());
+        for name in crate::saves::WINDOW_SECTIONS {
+            if let Some(v) = file.doc.get(name) {
+                parts.put_value(name, v.clone());
             }
         }
         let launch = crate::menu::Launch::Saved(path.to_path_buf(), file.source);

@@ -108,7 +108,7 @@ pub fn speed_course(a: Fix, b: Fix) -> Option<(f64, f64)> {
 }
 
 /// A point with the simulation time it was taken (seconds since the start).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Fix {
     /// Position.
     pub pos: DVec2,
@@ -117,7 +117,8 @@ pub struct Fix {
 }
 
 /// A finished drawing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Drawing {
     /// A mark with the time it was dropped.
     Mark(Fix),

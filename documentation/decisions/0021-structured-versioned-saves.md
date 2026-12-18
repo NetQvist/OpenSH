@@ -1,6 +1,7 @@
 # 0021 — Save games are structured, versioned documents
 
-**Status:** Accepted (2026-12-12, the observer's decision).
+**Status:** Accepted (2026-12-12, the observer's decision); amended to JSON (the
+observer's decision; "Amendment: JSON" below).
 
 **Context:** The original game's saves are not documented here and are not a model:
 OpenSH saves must not be memory dumps (raw structs, pointers, padding, layouts that change
@@ -41,6 +42,32 @@ old-format fixtures, and saves of older development builds are refused, not migr
 upgrade machinery exists and is tested on a synthetic schema. `Format` stays 1 until the
 observer says versioning starts; from then on each format change bumps it and adds an upgrade
 step (point 3).
+
+**Amendment: JSON.** Saves are JSON documents, written and read with `serde` and
+`serde_json`, in place of the INI dialect the first version used:
+1. One JSON object per save file: the header members at the top level (`format`, the
+   version number of point 2 and 3; `kind`; `profile` and `layers`; `build`; `written`)
+   and the kind's own members beside them (a patrol save: `patrol`, `sim`, the game's parts
+   and a career patrol's `career` with its career; a career save: `career`; a replay:
+   `replay`, `orders`, `requests`, `hashes` and its start).
+2. Pretty-printed and human-readable, keys in sorted order (the same state gives the same
+   text). Floats round-trip exactly (`serde_json`'s `float_roundtrip`); infinities and NaN
+   are the strings `"inf"`, `"-inf"`, `"NaN"`.
+3. The state types derive `Serialize` / `Deserialize` themselves; a field the rebuild or the
+   data sets again is `#[serde(skip)]`; a type that cannot derive (shared tables, `Arc`
+   handles, values loaded into what the rebuild made) has a thin saved mirror type.
+   Point 5 stands: the format is the save types' field names, which a refactor of the
+   tables behind them must keep or upgrade.
+4. Point 4 becomes: unknown keys are ignored; a missing key takes its default
+   (`#[serde(default)]`), so a save of the same format that lacks a newer field loads; a
+   value of the wrong type is an error naming its path (`sim: units[3].body: ...`).
+5. Point 6 stands; a cut-off file fails the JSON parse and is refused, so the INI version's
+   end marker and checksum are gone.
+6. The INI saves of earlier builds do not load and are not converted: they are refused
+   with a clear message ("this career save is in the old text format of an earlier build
+   and cannot be loaded"). No reader of
+   the old format is kept: it was the whole hand-written per-field code this amendment
+   removes, and every such save was a development file (the development phase below).
 
 **Consequences:** A little more code per saved thing (save types and their conversions,
 an upgrade step per format change, fixtures per old format). Saves stay readable,

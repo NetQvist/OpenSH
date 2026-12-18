@@ -44,7 +44,9 @@ pub const COMPARTMENTS: usize = 12;
 
 /// A crew location. The ids are those of the rosters (`NrComp`), the `[SUBMARINEn]`
 /// equipment tables and `[FATIGUE_COEF]` (one numbering; `notes/content/rules/crew.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Compartment {
     /// 0: the bridge (tower watch, lookouts).
     Bridge,
@@ -195,7 +197,7 @@ impl Qualification {
 }
 
 /// Rank group (roster `Type`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CrewType {
     /// 0: seaman (grades 0..2).
     Sailor,
@@ -206,7 +208,7 @@ pub enum CrewType {
 }
 
 /// Health (roster `HealthStatus`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Health {
     /// 0.
     Healthy,
@@ -217,7 +219,8 @@ pub enum Health {
 }
 
 /// One man.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "CrewMember::blank")]
 pub struct CrewMember {
     /// Name (from the roster; never recorded in notes).
     pub name: String,
@@ -307,7 +310,9 @@ impl CrewMember {
 }
 
 /// The four efficiency states of the manual.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum EfficiencyLevel {
     /// No crew, or below `Interval1`.
     None,
@@ -451,7 +456,7 @@ pub enum CrewCommand {
 }
 
 /// Why a crew order was refused (the game's messages).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CrewRefusal {
     /// The compartment is full (string 107).
     CompartmentFull,
@@ -539,7 +544,8 @@ pub enum CrewRefusal {
 }
 
 /// Cached state of one compartment.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CompartmentStatus {
     /// Men in it (dead included: they hold a slot).
     pub men: u32,
@@ -560,11 +566,14 @@ impl Default for CompartmentStatus {
 }
 
 /// A boat's crew.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "Crew::blank")]
 pub struct Crew {
     /// Rules of the data set.
+    #[serde(skip)]
     pub rules: CrewRules,
     /// The boat's compartments.
+    #[serde(skip)]
     pub layout: BoatLayout,
     /// The men aboard, in roster order (indices are stable; the dead stay listed).
     pub members: Vec<CrewMember>,
@@ -592,12 +601,15 @@ pub struct Crew {
     /// Rooms fully flooded or wrecked: zero efficiency whatever men stand in them
     /// (twoteam/behaviour_spec_two_team.md 1.4 (A)). Set each update from the damage state
     /// ([`Crew::set_ruined`]); not saved.
+    #[serde(skip)]
     ruined: [bool; COMPARTMENTS],
     /// `Sensors.cfg`'s crew switches of the visual and sound senses (read with the crew;
     /// not saved).
+    #[serde(skip)]
     pub sensor_switches: CrewSensorSwitches,
     /// The "not enough crew" warning (716) was given for the diesel / electric room and the
     /// level has not recovered since (not saved: a loaded boat warns once more).
+    #[serde(skip)]
     short_warned: [bool; 2],
 }
 

@@ -18,6 +18,7 @@
 
 pub mod place;
 mod save;
+pub use save::SavedSky;
 
 use opensh_core::astro::{
     JulianDay, MoonPhase, Observer, Refraction, SkyState, UtcDateTime, sky_state,
@@ -129,7 +130,7 @@ pub fn daylight_of_lux(lux: f64) -> f64 {
 }
 
 /// The light at one place and instant.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Light {
     /// Sun elevation (degrees, geometric: no refraction).
     pub sun_elevation_deg: f64,

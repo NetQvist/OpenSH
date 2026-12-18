@@ -1,5 +1,6 @@
 use super::*;
 use crate::career::tests::data;
+use crate::career::{Kill, KillKind, KillSide};
 use crate::career::{PatrolTracker, STATION_HOURS};
 use crate::radio::RadioSchedule;
 
@@ -7,10 +8,12 @@ fn stock() -> SaveProfile {
     SaveProfile::new("stock")
 }
 
-/// A career file of an older development build (no header, `Format` in `[career]`).
-const OLD_DEV: &str = "; OpenSH career save
-[career]
+/// A career file of an earlier build (the INI-style text format).
+const OLD_TEXT: &str = "; OpenSH career save
+[save]
 Format=1
+Kind=career
+[career]
 Captain=Otto Line
 Flotilla=0
 Crew=4,10,30
@@ -35,19 +38,17 @@ fn a_career_round_trips() {
     });
     d.finish_patrol(&mut c, &t, o.start.plus_minutes(5000.0), 0.75, false);
     let text = to_text(&c, &stock());
-    assert!(
-        text.starts_with("; OpenSH career save\n[save]\nFormat=1\nKind=career\nProfile=stock\n")
-    );
-    assert!(text.contains("\n[career]\nCaptain="));
+    assert!(text.starts_with("{\n"));
+    assert!(text.contains("\"kind\": \"career\""), "{text}");
+    assert!(text.contains("\"profile\": \"stock\""), "{text}");
     let back = from_text(&text, &stock()).unwrap();
-    // The cleaned fields differ by design; the rest round-trips.
-    assert_eq!(back.captain, "Otto   Line Two");
-    assert_eq!(back.patrols[0].kills[0].name, "SS A B");
-    let mut want = c.clone();
-    want.captain = back.captain.clone();
-    want.patrols[0].kills[0].name = "SS A B".into();
-    assert_eq!(back, want);
+    // Every field round-trips, line breaks and bars in names too.
+    assert_eq!(back.captain, "Otto | Line\nTwo");
+    assert_eq!(back.patrols[0].kills[0].name, "SS A|B");
+    assert_eq!(back, c);
     assert_eq!(back.orders.as_ref().unwrap().station_hours, STATION_HOURS);
+    // A second save of the loaded career is the same text.
+    assert_eq!(to_text(&back, &stock()), text);
 }
 
 /// The between-patrols state round-trips: fit, barracks, men, recruits, tokens,
@@ -134,9 +135,8 @@ fn bad_saves_are_refused() {
         from_text("x=1", &s),
         Err(SaveError::NotASave(Kind::Career))
     ));
-    let e = from_text(OLD_DEV, &s).unwrap_err();
-    assert!(matches!(e, SaveError::OldDevelopmentBuild(Kind::Career)));
-    assert!(e.to_string().contains("older development build"), "{e}");
+    let e = from_text(OLD_TEXT, &s).unwrap_err();
+    assert!(matches!(e, SaveError::OldFormat(Kind::Career)), "{e}");
     let c = career();
     let full = to_text(&c, &s);
     // Newer than the build.
@@ -156,9 +156,14 @@ fn bad_saves_are_refused() {
     ));
     // A required field missing.
     let mut doc = to_doc(&c);
-    doc.section_mut("career").remove("Crew");
-    let e = from_doc(&doc).unwrap_err();
-    assert_eq!(e.to_string(), "save: missing `Crew` in [career]");
+    let career = doc
+        .get_mut(CAREER_SECTION)
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    assert!(career.remove("crew").is_some());
+    let e = from_doc(&doc).unwrap_err().to_string();
+    assert!(e.contains("career") && e.contains("crew"), "{e}");
     // Another profile.
     let oae = to_text(&c, &SaveProfile::new("oae"));
     assert!(matches!(

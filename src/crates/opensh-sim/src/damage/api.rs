@@ -3,6 +3,11 @@
 use super::*;
 
 impl DamageState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// The crew compartments of a unit that are destroyed or flooded to `share` of their
     /// capacity (`Row::ruined`).
     pub(crate) fn ruined_rooms(&self, id: UnitId, share: f64) -> Vec<crate::crew::Compartment> {

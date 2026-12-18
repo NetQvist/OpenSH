@@ -613,7 +613,7 @@ fn an_aircraft_torpedo_is_deterministic_and_saved_in_the_water() {
         .expect("a torpedo in the water");
     let mut doc = opensh_save::SaveDoc::new();
     opensh_sim::save::save(&a.state, &mut doc);
-    let doc = opensh_save::SaveDoc::parse(&doc.to_text());
+    let doc = opensh_save::SaveDoc::parse(&doc.to_text()).unwrap();
     let (mut b, ..) = torpedo_run(2);
     opensh_sim::save::restore(&mut b.state, &doc, None).expect("restores");
     let diff = opensh_sim::save::differences(&a.state, &b.state);

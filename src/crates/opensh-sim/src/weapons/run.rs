@@ -42,7 +42,8 @@ impl Hull {
 }
 
 /// The run state of one torpedo.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "TorpedoRun::blank")]
 pub struct TorpedoRun {
     /// The boat that fired it.
     pub shooter: UnitId,

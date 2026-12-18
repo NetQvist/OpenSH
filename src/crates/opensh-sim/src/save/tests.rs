@@ -80,7 +80,7 @@ fn save_text(st: &SimState) -> String {
 fn restored_state_equals_the_saved_one_and_runs_on_identically() {
     let mut a = scenario();
     run(&mut a, 1200);
-    let doc = SaveDoc::parse(&save_text(&a));
+    let doc = SaveDoc::parse(&save_text(&a)).unwrap();
     let mut b = scenario();
     restore(&mut b, &doc, None).unwrap();
     let diff = differences(&a, &b);
@@ -102,7 +102,7 @@ fn restored_state_equals_the_saved_one_and_runs_on_identically() {
 fn a_save_of_another_scenario_is_refused() {
     let mut a = scenario();
     run(&mut a, 20);
-    let doc = SaveDoc::parse(&save_text(&a));
+    let doc = SaveDoc::parse(&save_text(&a)).unwrap();
     let mut other = SimState::new(42);
     let mut c = ship_class();
     c.name = "OtherShip".into();
@@ -117,11 +117,17 @@ fn a_save_of_another_scenario_is_refused() {
 #[test]
 fn missing_fields_name_section_and_key() {
     let a = scenario();
-    let mut doc = SaveDoc::parse(&save_text(&a));
-    doc.section_mut(UNITS_SECTION).remove("1.body.position");
+    let mut doc = SaveDoc::parse(&save_text(&a)).unwrap();
+    let units = doc.get_mut("sim").unwrap()["units"].as_array_mut().unwrap();
+    assert!(units[1].as_object_mut().unwrap().remove("body").is_some());
     let mut b = scenario();
     let e = restore(&mut b, &doc, None).unwrap_err().to_string();
-    assert_eq!(e, "save: missing `1.body.position` in [sim units]");
+    assert!(e.contains("units[1]") && e.contains("body"), "{e}");
+}
+
+/// The released flag of a saved unit.
+fn released(doc: &SaveDoc, unit: usize) -> &Value {
+    &doc.get("sim").unwrap()["units"][unit]["released"]
 }
 
 #[test]
@@ -132,14 +138,9 @@ fn a_released_unit_saves_smaller_and_loads_back() {
     assert!(a.units[1].released);
     run(&mut a, 600);
     let text = save_text(&a);
-    let doc = SaveDoc::parse(&text);
-    let units = doc.section(UNITS_SECTION).unwrap();
-    assert_eq!(units.get("1.released"), Some("1"));
-    assert_eq!(
-        units.get("0.released"),
-        None,
-        "only a released unit says so"
-    );
+    let doc = SaveDoc::parse(&text).unwrap();
+    assert_eq!(released(&doc, 1), &Value::Bool(true));
+    assert_eq!(released(&doc, 0), &Value::Bool(false));
     let mut b = scenario();
     restore(&mut b, &doc, None).unwrap();
     assert!(b.units[1].released);
@@ -158,9 +159,12 @@ fn an_old_save_with_whole_rows_loads_and_releases_them() {
     a.units[1].alive = false;
     a.units[1].removed = true;
     let old = save_text(&a);
-    assert!(!old.contains("1.released"));
+    assert_eq!(
+        released(&SaveDoc::parse(&old).unwrap(), 1),
+        &Value::Bool(false)
+    );
     let mut b = scenario();
-    restore(&mut b, &SaveDoc::parse(&old), None).unwrap();
+    restore(&mut b, &SaveDoc::parse(&old).unwrap(), None).unwrap();
     assert!(b.units[1].released, "no script can bring it back");
     assert!(b.ai.helmsman(UnitId(1)).is_none());
     assert!(b.ai.helmsman(UnitId(0)).is_some());
@@ -202,11 +206,8 @@ fn a_wreck_released_at_rest_saves_and_loads_back() {
         "released at rest in play"
     );
     let text = save_text(&a);
-    let doc = SaveDoc::parse(&text);
-    assert_eq!(
-        doc.section(UNITS_SECTION).unwrap().get("1.released"),
-        Some("1")
-    );
+    let doc = SaveDoc::parse(&text).unwrap();
+    assert_eq!(released(&doc, 1), &Value::Bool(true));
     let mut b = scenario();
     restore(&mut b, &doc, None).unwrap();
     assert!(b.units[1].released && !b.units[1].removed);

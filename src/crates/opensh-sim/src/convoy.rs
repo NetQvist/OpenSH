@@ -32,7 +32,8 @@ pub use drive::*;
 pub use reactions::*;
 
 /// Constants of the formation keeping. Every value is a guess unless marked.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ConvoyConfig {
     /// Time in which a ship closes its station error (s).
     pub station_time: f64,
@@ -109,11 +110,13 @@ impl Default for ConvoyConfig {
 }
 
 /// Identity of a convoy (index in the convoy table).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct ConvoyId(pub u32);
 
 /// Where a member is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum MemberState {
     /// Keeping (or regaining) its station; the convoy steers it.
     OnStation,
@@ -126,7 +129,7 @@ pub enum MemberState {
 }
 
 /// What a convoy is doing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Reaction {
     /// On its route (zig-zagging if fast enough).
     Steady,
@@ -141,7 +144,8 @@ pub enum Reaction {
     Scattered,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Member {
     unit: UnitId,
     /// Station: metres to starboard (x) and ahead (y) of the guide.
@@ -158,7 +162,8 @@ struct Member {
 }
 
 /// One convoy (or formation).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Convoy {
     id: ConvoyId,
     leader: UnitId,
@@ -234,7 +239,8 @@ pub struct ConvoyView {
 }
 
 /// The convoy table (`SimState::convoy`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ConvoyState {
     /// Constants.
     pub config: ConvoyConfig,

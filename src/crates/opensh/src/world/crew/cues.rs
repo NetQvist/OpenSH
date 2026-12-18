@@ -353,56 +353,62 @@ impl CueTracker {
     }
 }
 
-/// The reaction clocks are saved (`[game crew]`, `crate::saves::save_crew`): the running
-/// time, the last alarm, charge, damage, torpedo and shock, the boat's torpedoes still
-/// running, the mounts' last shots and the watched contact. A frame's events and the
-/// harbour (set again each frame) are not.
-impl opensh_save::Persist for CueTracker {
-    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
-        use opensh_save::persist::join;
-        let k = |f: &str| join(key, f);
-        self.time.save(s, &k("time"));
-        self.last_alarm.save(s, &k("last_alarm"));
-        self.last_charge.save(s, &k("last_charge"));
-        self.last_damage.save(s, &k("last_damage"));
-        self.last_torpedo.save(s, &k("last_torpedo"));
-        self.last_shock.save(s, &k("last_shock"));
-        let mut running: Vec<u32> = self.running.iter().map(|u| u.0).collect();
+/// The reaction clocks as saved (`crew`, `crate::saves::save_crew`): the running time,
+/// the last alarm, charge, damage, torpedo and shock, the boat's torpedoes still running,
+/// the mounts' last shots and the watched contact. A frame's events and the harbour (set
+/// again each frame) are not.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SavedCues {
+    time: f64,
+    last_alarm: Option<f64>,
+    last_charge: Option<f64>,
+    last_damage: Option<f64>,
+    last_torpedo: Option<f64>,
+    last_shock: Option<f64>,
+    running: Vec<UnitId>,
+    shots: std::collections::BTreeMap<u8, f64>,
+    watched: Option<(UnitId, bool)>,
+}
+
+impl opensh_save::Mirror for CueTracker {
+    type Saved = SavedCues;
+
+    fn to_saved(&self) -> SavedCues {
+        let mut running: Vec<UnitId> = self.running.iter().copied().collect();
         running.sort_unstable();
-        running.save(s, &k("running"));
-        let shots: std::collections::BTreeMap<u8, f64> =
-            self.shots.iter().map(|(m, t)| (*m, *t)).collect();
-        shots.save(s, &k("shots"));
-        self.watched
-            .map(|(u, air)| (u.0, air))
-            .save(s, &k("watched"));
+        SavedCues {
+            time: self.time,
+            last_alarm: self.last_alarm,
+            last_charge: self.last_charge,
+            last_damage: self.last_damage,
+            last_torpedo: self.last_torpedo,
+            last_shock: self.last_shock,
+            running,
+            shots: self.shots.iter().map(|(m, t)| (*m, *t)).collect(),
+            watched: self.watched,
+        }
     }
 
-    fn load(
-        &mut self,
-        s: &opensh_save::DocSection,
-        key: &str,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_save::persist::join;
-        let k = |f: &str| join(key, f);
-        self.time.load(s, &k("time"))?;
-        self.last_alarm.load(s, &k("last_alarm"))?;
-        self.last_charge.load(s, &k("last_charge"))?;
-        self.last_damage.load(s, &k("last_damage"))?;
-        self.last_torpedo.load(s, &k("last_torpedo"))?;
-        self.last_shock.load(s, &k("last_shock"))?;
-        let mut running: Vec<u32> = Vec::new();
-        running.load(s, &k("running"))?;
-        self.running = running.into_iter().map(UnitId).collect();
-        let mut shots: std::collections::BTreeMap<u8, f64> = Default::default();
-        shots.load(s, &k("shots"))?;
-        self.shots = shots.into_iter().collect();
-        let mut watched: Option<(u32, bool)> = None;
-        watched.load(s, &k("watched"))?;
-        self.watched = watched.map(|(u, air)| (UnitId(u), air));
+    fn load_saved(&mut self, s: SavedCues) -> Result<(), String> {
+        self.time = s.time;
+        self.last_alarm = s.last_alarm;
+        self.last_charge = s.last_charge;
+        self.last_damage = s.last_damage;
+        self.last_torpedo = s.last_torpedo;
+        self.last_shock = s.last_shock;
+        self.running = s.running.into_iter().collect();
+        self.shots = s.shots.into_iter().collect();
+        self.watched = s.watched;
         Ok(())
     }
+
+    fn blank() -> CueTracker {
+        CueTracker::default()
+    }
 }
+
+opensh_save::mirror_serde!(CueTracker);
 
 /// The player's boat in the snapshot.
 fn player_unit(snap: &Snapshot) -> Option<&UnitView> {

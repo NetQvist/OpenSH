@@ -88,7 +88,7 @@ pub const EFFICIENCY_FLOOR: f64 = 0.25;
 pub const EFFICIENCY_CEIL: f64 = 1.25;
 
 /// The station that carries out an order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Station {
     /// Telegraph and ordered speed: the engine room.
     Engines,
@@ -144,7 +144,8 @@ pub fn delay(command: &Command, efficiency: f64) -> f64 {
 }
 
 /// What the order indicators show for a waiting order (`None`: the order leaves it).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Shown {
     /// Ordered telegraph (a speed order shows its nearest step; a crash dive flank).
     pub telegraph: Option<EngineOrder>,
@@ -155,11 +156,13 @@ pub struct Shown {
 }
 
 /// An order given to the crew and not yet acknowledged (the indicators show it already).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PendingOrder {
     /// The unit.
     pub unit: UnitId,
-    /// The order.
+    /// The order (saved as a physics command, `save.rs`).
+    #[serde(with = "super::save::command")]
     pub command: Command,
     /// The station carrying it out.
     pub station: Station,

@@ -6,7 +6,19 @@ pub const TICKS_PER_SECOND: u32 = 20;
 pub const DT: f64 = 1.0 / TICKS_PER_SECOND as f64;
 
 /// A point in simulation time, counted in ticks since the start of the scenario.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct Tick(pub u64);
 
 impl Tick {

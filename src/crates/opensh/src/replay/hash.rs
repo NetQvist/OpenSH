@@ -53,9 +53,9 @@ pub fn full_hash(state: &SimState, patrol: Option<&PatrolStreamer>) -> u64 {
     let mut doc = SaveDoc::new();
     opensh_sim::save::save(state, &mut doc);
     if let Some(p) = patrol {
-        p.save_state(doc.section_mut(crate::saves::CAMPAIGN_SECTION));
+        doc.put(crate::saves::CAMPAIGN_SECTION, &p.save_state());
     }
-    opensh_save::envelope::checksum(&doc.to_text())
+    opensh_save::checksum(&doc.to_text())
 }
 
 /// A fingerprint of the data: every visible file's path (lower case) and size, in path

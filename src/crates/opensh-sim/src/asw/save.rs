@@ -8,40 +8,12 @@
 //! radar set and the doctrine (derived from the date when needed).
 
 use glam::DVec3;
-use opensh_save::persist::{join, load_slice, parse_key, save_slice};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
 
-use super::data::{DepthChargeParams, LauncherKind};
-use super::{AswState, DepthCharge, Detonation, Flare, Kick, Launcher};
+use super::data::DepthChargeParams;
+use super::{DepthCharge, Detonation, Flare, Kick};
 use crate::guns::data::AmmoDamage;
 use crate::state::UnitId;
 use crate::time::Tick;
-
-persist_enum!(LauncherKind {
-    Rack,
-    Thrower,
-    Hedgehog,
-});
-
-persist_struct!(DepthChargeParams {
-    name,
-    fall_speed,
-    default_depth,
-    depth_precision,
-    explosion_range,
-    impulse,
-    damage,
-});
-
-persist_struct!(Launcher {
-    name,
-    kind,
-    ranges,
-    reload,
-    ammo,
-    charge,
-    spread,
-});
 
 impl Default for DepthCharge {
     fn default() -> Self {
@@ -54,13 +26,6 @@ impl Default for DepthCharge {
         }
     }
 }
-persist_struct!(DepthCharge {
-    escort,
-    position,
-    detonation_depth,
-    params,
-    contact,
-});
 
 impl Default for Flare {
     fn default() -> Self {
@@ -71,11 +36,6 @@ impl Default for Flare {
         }
     }
 }
-persist_struct!(Flare {
-    escort,
-    position,
-    until,
-});
 
 impl Default for Detonation {
     fn default() -> Self {
@@ -88,14 +48,6 @@ impl Default for Detonation {
         }
     }
 }
-
-persist_struct!(Detonation {
-    position,
-    effect,
-    damage,
-    impulse,
-    range,
-});
 
 impl Default for Kick {
     fn default() -> Self {
@@ -110,98 +62,13 @@ impl Default for Kick {
         }
     }
 }
-impl Persist for Kick {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.at.save(s, &k("at"));
-        self.unit.save(s, &k("unit"));
-        self.roll.save(s, &k("roll"));
-        self.pitch.save(s, &k("pitch"));
-        self.heave.save(s, &k("heave"));
-        self.push.save(s, &k("push"));
-        self.strength.save(s, &k("strength"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.at.load(s, &k("at"))?;
-        self.unit.load(s, &k("unit"))?;
-        self.roll.load(s, &k("roll"))?;
-        self.pitch.load(s, &k("pitch"))?;
-        self.heave.load(s, &k("heave"))?;
-        // Saves before the depth push have no key: no push.
-        self.push = 0.0;
-        if s.get(&k("push")).is_some() {
-            self.push.load(s, &k("push"))?;
-        }
-        self.strength.load(s, &k("strength"))
-    }
-}
-
-impl Persist for AswState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        save_slice(s, &k("rows"), &self.rows);
-        self.charges.save(s, &k("charges"));
-        self.date.save(s, &k("date"));
-        self.flares.save(s, &k("flares"));
-        self.detonations.save(s, &k("detonations"));
-        self.kicks.save(s, &k("kicks"));
-        let felt = k("felt");
-        s.set(&join(&felt, "n"), self.felt.len());
-        for (i, (unit, at, strength)) in self.felt.iter().enumerate() {
-            let at_key = join(&felt, &i.to_string());
-            unit.save(s, &join(&at_key, "unit"));
-            at.save(s, &join(&at_key, "at"));
-            strength.save(s, &join(&at_key, "strength"));
-        }
-        let pushes = k("pushes");
-        s.set(&join(&pushes, "n"), self.pushes.len());
-        for (i, (unit, left)) in self.pushes.iter().enumerate() {
-            let at_key = join(&pushes, &i.to_string());
-            unit.save(s, &join(&at_key, "unit"));
-            left.save(s, &join(&at_key, "left"));
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        load_slice(s, &k("rows"), &mut self.rows)?;
-        self.charges.load(s, &k("charges"))?;
-        self.date.load(s, &k("date"))?;
-        self.flares.load(s, &k("flares"))?;
-        self.detonations.load(s, &k("detonations"))?;
-        self.kicks.load(s, &k("kicks"))?;
-        let felt = k("felt");
-        let n: usize = parse_key(s, &join(&felt, "n"))?;
-        self.felt.clear();
-        for i in 0..n {
-            let at_key = join(&felt, &i.to_string());
-            let (mut unit, mut at, mut strength) = (UnitId(0), Tick(0), 0.0f64);
-            unit.load(s, &join(&at_key, "unit"))?;
-            at.load(s, &join(&at_key, "at"))?;
-            strength.load(s, &join(&at_key, "strength"))?;
-            self.felt.push((unit, at, strength));
-        }
-        // Saves before the depth push have no pushes in progress.
-        let pushes = k("pushes");
-        self.pushes.clear();
-        if s.get(&join(&pushes, "n")).is_some() {
-            let n: usize = parse_key(s, &join(&pushes, "n"))?;
-            for i in 0..n {
-                let at_key = join(&pushes, &i.to_string());
-                let (mut unit, mut left) = (UnitId(0), 0.0f64);
-                unit.load(s, &join(&at_key, "unit"))?;
-                left.load(s, &join(&at_key, "left"))?;
-                self.pushes.push((unit, left));
-            }
-        }
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 mod tests {
+    use super::super::AswState;
+    use super::super::data::Launcher;
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::asw::escort::Escort;
     use crate::save::round_trip;
@@ -242,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn saves_without_push_keys_load() {
+    fn saves_without_push_keys_load_without_pushes() {
         let a = AswState {
             kicks: vec![Kick {
                 push: 2.0,
@@ -251,12 +118,12 @@ mod tests {
             pushes: vec![(UnitId(0), 1.0)],
             ..AswState::default()
         };
-        let mut doc = DocSection::new("t");
-        a.save(&mut doc, "asw");
-        assert!(doc.remove("asw.kicks.0.push").is_some());
-        assert!(doc.remove("asw.pushes.n").is_some());
+        let mut saved = opensh_save::to_value(&a);
+        let kick = saved["kicks"][0].as_object_mut().unwrap();
+        assert!(kick.remove("push").is_some());
+        assert!(saved.as_object_mut().unwrap().remove("pushes").is_some());
         let mut b = AswState::default();
-        b.load(&doc, "asw").unwrap();
+        opensh_save::load_into(&mut b, &saved).unwrap();
         assert_eq!(b.kicks[0].push, 0.0);
         assert!(b.pushes.is_empty());
     }

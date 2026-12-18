@@ -74,7 +74,8 @@ pub const SHIP_LIGHT_HEIGHT_M: f64 = 10.0;
 pub const SITE_LIGHT_HEIGHT_M: f64 = 5.0;
 
 /// One searchlight.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Searchlight {
     /// The ship carrying it (unit number), if a ship's.
     pub unit: Option<u32>,
@@ -94,18 +95,25 @@ pub struct Searchlight {
     /// Beam colour from the record, packed `0xRRGGBB` (0 = no record).
     pub color: u32,
     /// Where the beam points now (compass radians; not saved).
+    #[serde(skip)]
     pub yaw: f64,
     /// Its elevation (radians; not saved).
+    #[serde(skip)]
     pub elev: f64,
     /// The beam has been trained on a contact once (not saved).
+    #[serde(skip)]
     pub trained: bool,
     /// Sweep offset from the aim (degrees; not saved).
+    #[serde(skip)]
     pub offset: f64,
     /// Sweep direction, +1 or -1 (0 = unset; not saved).
+    #[serde(skip)]
     pub dir: f64,
     /// Present sweep rate (degrees per second; 0 = draw one; not saved).
+    #[serde(skip)]
     pub rate: f64,
     /// Sweep level in force (0 steady, 1 rough, 2 partial; not saved).
+    #[serde(skip)]
     pub level: u8,
 }
 
@@ -131,12 +139,14 @@ impl Searchlight {
 }
 
 /// Every searchlight in the scenario.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SearchlightState {
     /// Lights, ships' and sites'.
     pub lights: Vec<Searchlight>,
     /// The data set's lamps, held from the scenario's start so ships streamed in later
     /// find them in memory ([`read_lamps`]; not saved, read again on a load).
+    #[serde(skip)]
     pub lamps: Option<std::sync::Arc<LampLibrary>>,
 }
 

@@ -37,7 +37,7 @@ pub const GLITTER_GAIN: f64 = 10.0;
 pub const SLOPE_VARIANCE: (f64, f64) = (0.003, 5.12e-3);
 
 /// The sky seen from one place at one instant.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlaceSky {
     /// The light there ([`Light`]).
     pub light: Light,
@@ -141,7 +141,8 @@ fn cell_centre(cell: [i64; 2]) -> glam::DVec3 {
 /// Saved with the sky clock (`super::save`): the cells are those the units held at the
 /// update's first tick, which a restored state cannot work out again, and the culling
 /// bound (`sensors::reach`) reads them until the next update.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PlaceLights {
     /// The update the cells were worked out for.
     pub(super) bucket: Option<u64>,

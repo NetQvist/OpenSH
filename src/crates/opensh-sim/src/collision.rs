@@ -52,11 +52,13 @@ pub const BOW_ON: f64 = 0.7;
 
 /// Pairs of hulls in contact last tick (a collision event and damage come once per
 /// contact, the push every tick), and the classes' hulls.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Contacts {
     /// In id order (lower id first in a pair, pairs sorted), as [`update`] finds them.
     pairs: Vec<(UnitId, UnitId)>,
     /// The classes' collision hulls (data; not saved).
+    #[serde(skip)]
     pub hulls: Hulls,
 }
 

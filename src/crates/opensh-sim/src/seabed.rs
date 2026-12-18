@@ -142,7 +142,8 @@ const STEP_MAX: f64 = 200.0;
 const STEP_SHARE: f64 = 0.25;
 
 /// One unit's floor samples and contact state.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     /// Where (x, z) and on which heading the floor was last sampled.
     sampled: Option<(DVec2, f64)>,
@@ -161,13 +162,20 @@ struct Row {
 }
 
 /// The sea floor source and the units' contact state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SeabedState {
+    #[serde(skip)]
     source: Option<Arc<dyn SeabedSource>>,
     rows: Vec<Row>,
 }
 
 impl SeabedState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId) {
         self.rows.push(Row::default());

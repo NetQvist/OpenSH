@@ -285,24 +285,15 @@ fn notepad_clock_round_trips() {
         }),
         ..Notepad::default()
     };
-    let mut s = opensh_save::DocSection::new("game notepad");
-    opensh_save::Persist::save(&pad, &mut s, "notepad");
+    let mut saved = opensh_save::to_value(&pad);
     let mut pad2 = Notepad::default();
-    opensh_save::Persist::load(&mut pad2, &s, "notepad").unwrap();
+    opensh_save::load_into(&mut pad2, &saved).unwrap();
     assert_eq!(pad2, pad);
     assert!(pad2.clock_running());
-    // An older save: only the figures.
-    let clock: Vec<String> = s
-        .entries()
-        .map(|(k, _)| k.to_string())
-        .filter(|k| k.starts_with("notepad.clock"))
-        .collect();
-    assert!(!clock.is_empty());
-    for k in clock {
-        s.remove(&k);
-    }
+    // A save without the clock: stopped.
+    assert!(saved.as_object_mut().unwrap().remove("clock").is_some());
     let mut pad3 = Notepad::default();
-    opensh_save::Persist::load(&mut pad3, &s, "notepad").unwrap();
+    opensh_save::load_into(&mut pad3, &saved).unwrap();
     assert_eq!(pad3.range, pad.range);
     assert!(!pad3.clock_running());
 }

@@ -31,7 +31,7 @@ use crate::state::ClassParams;
 use crate::state::SimState;
 
 /// An officer's post (the six portraits of the bottom bar).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Post {
     /// The watch officer on the bridge (roster `Index` 5).
     Watch,

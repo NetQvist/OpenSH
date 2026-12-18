@@ -207,7 +207,8 @@ pub struct AtBoat {
 }
 
 /// A headquarters message on its way (the packs' late messages).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RadioLine {
     /// When it is heard.
     pub due: CampaignTime,
@@ -216,7 +217,8 @@ pub struct RadioLine {
 }
 
 /// A boat of the pack on its way.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PackBoat {
     /// Unit name.
     pub name: String,
@@ -230,7 +232,8 @@ pub struct PackBoat {
 }
 
 /// The pack gathering on an order's contact.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Pack {
     /// The boats coming.
     pub boats: Vec<PackBoat>,
@@ -248,7 +251,8 @@ impl Pack {
 }
 
 /// An order to intercept a reported group.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct InterceptOrder {
     /// The group ([`super::pack_key`]).
     pub group: u64,
@@ -313,28 +317,35 @@ pub enum OrderEvent {
 }
 
 /// The generated orders of a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WorldOrders {
     /// The campaign seed.
     pub seed: u64,
     /// Every order given, oldest first.
     pub orders: Vec<InterceptOrder>,
     /// The data's radio contact settings (not saved: read with the data).
+    #[serde(skip)]
     pub contacts: RadioContacts,
     /// Headquarters gives intercept orders (not saved: the profile's; false in stock).
+    #[serde(skip)]
     pub intercept: bool,
     /// A pack gathers on an order's contact, with headquarters' pack lines (not saved: the
     /// profile's; false in stock). Without it an order comes alone.
+    #[serde(skip)]
     pub packs: bool,
     /// Headquarters' pack messages on their way, oldest first.
     pub pending: Vec<RadioLine>,
     /// Pack messages sent so far (the rolls' identity).
     pub sent: u64,
     /// The pack rules (not saved: constants).
+    #[serde(skip)]
     pub rules: PackRules,
     /// The open-sea mask (not saved: read with the data).
+    #[serde(skip)]
     pub sea: OpenSea,
     /// The boat's wind and speed for the pack gate (not saved: set by the game each update).
+    #[serde(skip)]
     pub conditions: super::pack_gate::PackConditions,
 }
 

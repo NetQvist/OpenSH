@@ -24,7 +24,8 @@ pub const DEFAULT_PATTERN_ANGLE: f64 = std::f64::consts::FRAC_PI_2;
 /// The pattern dials of the TDC (manual p. 20: Straight Run, Second Gyro Angle, Pattern
 /// Leg, Pattern Angle; p. 52: FaT turn to port or starboard, legs 800 or 1600 m). Used by
 /// pattern torpedoes only.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PatternSettings {
     /// Straight run in metres; `None` = automatic (the TDC solution's run distance, else
     /// the class's `straight_run`, else [`DEFAULT_STRAIGHT_RUN`]).
@@ -196,7 +197,8 @@ pub(crate) fn open_for_shot(state: &mut SimState, unit: UnitId, tube: u8) -> u64
 }
 
 /// One torpedo launch ([`fire`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "Shot::blank")]
 pub struct Shot {
     /// Tube index.
     pub tube: u8,

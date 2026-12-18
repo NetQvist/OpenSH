@@ -63,22 +63,23 @@ fn a_pass_keeps_only_the_tracks_it_touches() {
     assert!(table.get(0, 100).is_some_and(|t| t.held));
     assert!(table.get(0, 5).is_none());
     // The save gives the logical width.
-    let mut doc = DocSection::new("t");
-    table.save(&mut doc, "tracks");
-    assert_eq!(parse_key::<usize>(&doc, "tracks.0.n").unwrap(), 200);
+    let saved = opensh_save::to_value(&table);
+    assert_eq!(saved[0]["n"], 200);
 }
 
 #[test]
-fn saves_only_touched_tracks_and_loads_full_tables_the_same() {
+fn saves_only_touched_tracks() {
     let mut table = rows(3);
     table.widen(2, 4);
     table.track_mut(1, 2).progress = 0.25;
     table.track_mut(2, 0).lost_at = Some(Tick(7));
     // Not untouched: idle() tells -0.0 apart.
     table.track_mut(0, 1).progress = -0.0;
-    let mut sparse = DocSection::new("t");
-    table.save(&mut sparse, "tracks");
-    // The same table as dense rows, every track saved.
+    let saved = opensh_save::to_value(&table);
+    let counts: Vec<usize> = (0..3)
+        .map(|r| saved[r]["tracks"].as_object().unwrap().len())
+        .collect();
+    assert_eq!(counts, vec![1, 1, 1]);
     let dense: Vec<Vec<Track>> = (0..3)
         .map(|r| {
             (0..table.widths[r])
@@ -86,34 +87,22 @@ fn saves_only_touched_tracks_and_loads_full_tables_the_same() {
                 .collect()
         })
         .collect();
-    let mut full = DocSection::new("t");
-    dense.save(&mut full, "tracks");
-    assert!(
-        sparse.len() < full.len(),
-        "{} vs {}",
-        sparse.len(),
-        full.len()
+    let mut back = rows(1);
+    back.track_mut(0, 5).held = true;
+    opensh_save::load_into(&mut back, &saved).unwrap();
+    assert_eq!(format!("{back:?}"), format!("{table:?}"));
+    assert_eq!(back.widths, table.widths);
+    assert_eq!(
+        back.get(0, 1).unwrap().progress.to_bits(),
+        (-0.0f64).to_bits()
     );
-    for doc in [&sparse, &full] {
-        let mut back = rows(1);
-        back.track_mut(0, 5).held = true;
-        back.load(doc, "tracks").unwrap();
-        assert_eq!(format!("{back:?}"), format!("{table:?}"));
-        assert_eq!(back.widths, table.widths);
-        assert_eq!(
-            back.get(0, 1).unwrap().progress.to_bits(),
-            (-0.0f64).to_bits()
-        );
-        // The non-idle sets as a restore always rebuilds them.
-        let rebuilt = TrackTable::from(dense.clone());
-        for (a, b) in back.busy.iter().zip(&rebuilt.busy) {
-            assert_eq!(a.iter().collect::<Vec<_>>(), b.iter().collect::<Vec<_>>());
-        }
-        // Saved again: the same text.
-        let mut again = DocSection::new("t");
-        back.save(&mut again, "tracks");
-        assert!(again.entries().eq(sparse.entries()));
+    // The non-idle sets as a restore always rebuilds them.
+    let rebuilt = TrackTable::from(dense);
+    for (a, b) in back.busy.iter().zip(&rebuilt.busy) {
+        assert_eq!(a.iter().collect::<Vec<_>>(), b.iter().collect::<Vec<_>>());
     }
+    // Saved again: the same text.
+    assert_eq!(opensh_save::to_value(&back), saved);
 }
 
 #[test]

@@ -56,7 +56,7 @@ pub const CROSS_PATROLS: usize = 4;
 pub const ACES_SHOWN: usize = 15;
 
 /// A decoration the captain holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Decoration {
     /// Index into `MedalScore0..6` (0 = the first).
     pub index: u8,

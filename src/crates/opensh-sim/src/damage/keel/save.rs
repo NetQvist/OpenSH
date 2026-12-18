@@ -2,26 +2,9 @@
 //! and the strain each keel box has taken. Left out: the zones table and the per-class and
 //! per-unit keel data (`Arc` tables read from the data when the unit is fitted).
 
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError};
-
-use super::KeelState;
-
-impl Persist for KeelState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.loss_at.save(s, &join(key, "loss_at"));
-        self.taken.save(s, &join(key, "taken"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.loss_at.load(s, &join(key, "loss_at"))?;
-        self.taken.load(s, &join(key, "taken"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::KeelState;
     use crate::save::round_trip;
     use crate::time::Tick;
 

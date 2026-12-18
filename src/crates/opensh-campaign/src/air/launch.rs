@@ -129,61 +129,86 @@ impl AirLaunch {
 /// A launch waiting for its take-off as saved: what [`AirLaunch::to_mis_group`] and the
 /// game use. The base keeps its name, class, origin, side, place and rating; its window
 /// and squadron lists, which the launch no longer needs, load empty.
-impl opensh_save::Persist for AirLaunch {
-    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
-        use opensh_save::persist::join;
-        self.key.save(s, &join(key, "key"));
-        self.at.0.save(s, &join(key, "at"));
-        self.base.name.save(s, &join(key, "base_name"));
-        self.base.class.save(s, &join(key, "base_class"));
-        self.base.origin.save(s, &join(key, "base_origin"));
-        self.base.file_side.save(s, &join(key, "base_side"));
-        self.base.position.0.save(s, &join(key, "base_position"));
-        self.base.rating.save(s, &join(key, "base_rating"));
-        self.side.save(s, &join(key, "side"));
-        self.class.save(s, &join(key, "class"));
-        self.unit_type.save(s, &join(key, "unit_type"));
-        self.search_at.0.save(s, &join(key, "search_at"));
-        self.chance.save(s, &join(key, "chance"));
-        self.carrier.save(s, &join(key, "carrier"));
-        self.loadout.save(s, &join(key, "loadout"));
-        self.count.save(s, &join(key, "count"));
-        self.cruise_ms.save(s, &join(key, "cruise_ms"));
-    }
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SavedLaunch {
+    key: (i64, u32),
+    at: CampaignTime,
+    base_name: String,
+    base_class: String,
+    base_origin: String,
+    base_side: i64,
+    base_position: WorldPos,
+    base_rating: i64,
+    side: i64,
+    class: String,
+    unit_type: i32,
+    search_at: WorldPos,
+    chance: f64,
+    carrier: Option<u32>,
+    loadout: Option<String>,
+    count: u32,
+    cruise_ms: f64,
+}
 
-    fn load(
-        &mut self,
-        s: &opensh_save::DocSection,
-        key: &str,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_save::persist::join;
-        self.key.load(s, &join(key, "key"))?;
-        self.at.0.load(s, &join(key, "at"))?;
-        self.base.name.load(s, &join(key, "base_name"))?;
-        self.base.class.load(s, &join(key, "base_class"))?;
-        self.base.origin.load(s, &join(key, "base_origin"))?;
-        self.base.file_side.load(s, &join(key, "base_side"))?;
-        self.base.position.0.load(s, &join(key, "base_position"))?;
-        self.base.rating.load(s, &join(key, "base_rating"))?;
-        self.side.load(s, &join(key, "side"))?;
-        self.class.load(s, &join(key, "class"))?;
-        self.unit_type.load(s, &join(key, "unit_type"))?;
-        self.search_at.0.load(s, &join(key, "search_at"))?;
-        self.chance.load(s, &join(key, "chance"))?;
-        self.carrier.load(s, &join(key, "carrier"))?;
-        self.loadout.load(s, &join(key, "loadout"))?;
-        // Saves from before the flights: one aircraft.
-        self.count = 1;
-        if s.get(&join(key, "count")).is_some() {
-            self.count.load(s, &join(key, "count"))?;
-        }
-        self.cruise_ms = 0.0;
-        if s.get(&join(key, "cruise_ms")).is_some() {
-            self.cruise_ms.load(s, &join(key, "cruise_ms"))?;
-        }
-        Ok(())
+impl Default for SavedLaunch {
+    fn default() -> Self {
+        opensh_save::Mirror::to_saved(&AirLaunch::default())
     }
 }
+
+impl opensh_save::Mirror for AirLaunch {
+    type Saved = SavedLaunch;
+
+    fn to_saved(&self) -> SavedLaunch {
+        SavedLaunch {
+            key: self.key,
+            at: self.at,
+            base_name: self.base.name.clone(),
+            base_class: self.base.class.clone(),
+            base_origin: self.base.origin.clone(),
+            base_side: self.base.file_side,
+            base_position: self.base.position,
+            base_rating: self.base.rating,
+            side: self.side,
+            class: self.class.clone(),
+            unit_type: self.unit_type,
+            search_at: self.search_at,
+            chance: self.chance,
+            carrier: self.carrier,
+            loadout: self.loadout.clone(),
+            count: self.count,
+            cruise_ms: self.cruise_ms,
+        }
+    }
+
+    fn load_saved(&mut self, s: SavedLaunch) -> Result<(), String> {
+        self.key = s.key;
+        self.at = s.at;
+        self.base.name = s.base_name;
+        self.base.class = s.base_class;
+        self.base.origin = s.base_origin;
+        self.base.file_side = s.base_side;
+        self.base.position = s.base_position;
+        self.base.rating = s.base_rating;
+        self.side = s.side;
+        self.class = s.class;
+        self.unit_type = s.unit_type;
+        self.search_at = s.search_at;
+        self.chance = s.chance;
+        self.carrier = s.carrier;
+        self.loadout = s.loadout;
+        self.count = s.count;
+        self.cruise_ms = s.cruise_ms;
+        Ok(())
+    }
+
+    fn blank() -> AirLaunch {
+        AirLaunch::default()
+    }
+}
+
+opensh_save::mirror_serde!(AirLaunch);
 
 impl Default for AirLaunch {
     fn default() -> Self {

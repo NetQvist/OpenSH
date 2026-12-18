@@ -33,7 +33,7 @@ pub const NOISY_SPEED: f64 = 12.0 * KNOT;
 
 /// The steering programme of one torpedo, fixed at launch. Distances in metres, angles in
 /// radians (compass).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Program {
     /// Hold the gyro course.
     Straight,
@@ -67,7 +67,7 @@ pub enum Program {
 }
 
 /// Progress through a programme ([`Steering::start`] at launch).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Steering {
     /// Programmed turns started so far.
     pub turns: u32,

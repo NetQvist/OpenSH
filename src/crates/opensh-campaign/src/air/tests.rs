@@ -1,8 +1,13 @@
 use super::*;
 
+/// Saves `a` and loads the save into `b` (through the text).
+fn reload(a: &AirPatrols, b: &mut AirPatrols) {
+    let text = opensh_save::json::to_text(&opensh_save::to_value(a));
+    opensh_save::load_into(b, &opensh_save::parse_value(&text).unwrap()).unwrap();
+}
+
 #[test]
 fn pending_launches_round_trip() {
-    use opensh_save::Persist;
     let mut a = AirPatrols::new(7);
     let mut l = AirLaunch {
         key: (12, 3),
@@ -20,45 +25,35 @@ fn pending_launches_round_trip() {
     l.base.position = WorldPos(glam::DVec3::new(-1.0, 0.0, 2.0));
     l.base.rating = 2;
     a.pending.push(l);
-    let mut doc = opensh_save::SaveDoc::default();
-    a.save(doc.section_mut("w"), "air");
     let mut b = AirPatrols::new(0);
-    b.load(doc.section("w").unwrap(), "air").unwrap();
+    reload(&a, &mut b);
     assert_eq!(b.pending, a.pending);
     assert_eq!(b.seed, 7);
 }
 
 #[test]
-fn friendly_target_round_trips_and_old_saves_load() {
-    use opensh_save::Persist;
+fn friendly_target_round_trips_and_missing_loads_none() {
     let mut a = AirPatrols::new(3);
     a.friendly_target = Some(WorldPos(glam::DVec3::new(1250.5, 0.0, -48_000.25)));
-    let mut doc = opensh_save::SaveDoc::default();
-    a.save(doc.section_mut("w"), "air");
     let mut b = AirPatrols::new(0);
-    b.load(doc.section("w").unwrap(), "air").unwrap();
+    reload(&a, &mut b);
     assert_eq!(b.friendly_target, a.friendly_target);
     // None round-trips as none.
-    let mut doc = opensh_save::SaveDoc::default();
-    AirPatrols::new(3).save(doc.section_mut("w"), "air");
-    b.load(doc.section("w").unwrap(), "air").unwrap();
+    reload(&AirPatrols::new(3), &mut b);
     assert_eq!(b.friendly_target, None);
-    // A save made before the target was saved loads with none.
-    let mut old = opensh_save::SaveDoc::default();
-    let s = old.section_mut("w");
-    for (k, v) in doc.section("w").unwrap().entries() {
-        if k != "air.friendly_target" {
-            s.set(k, v);
-        }
-    }
+    // A save without the key loads with none.
+    let mut saved = opensh_save::to_value(&a);
+    assert!(
+        saved
+            .as_object_mut()
+            .unwrap()
+            .remove("friendly_target")
+            .is_some()
+    );
     let mut c = AirPatrols::new(0);
     c.friendly_target = Some(WorldPos::ORIGIN);
-    c.load(old.section("w").unwrap(), "air").unwrap();
-    assert_eq!(
-        c.friendly_target,
-        Some(WorldPos::ORIGIN),
-        "kept when not saved"
-    );
+    opensh_save::load_into(&mut c, &saved).unwrap();
+    assert_eq!(c.friendly_target, None);
 }
 
 const CFG: &str = "[AirStrikeSettings]\r\n; comment\r\nMaximum Aircraft Range=1500\t;[>0] km\r\n\
@@ -365,13 +360,10 @@ fn a_radio_message_sends_the_enemys_aircraft_to_where_it_was_sent() {
         assert_eq!(at_fix, s < 1, "session {s}");
     }
     // The fix comes back from a save.
-    use opensh_save::Persist;
     let mut p = AirPatrols::new(1);
     p.radio_message_sent_at(&c, 2, sent_from);
-    let mut doc = opensh_save::SaveDoc::default();
-    p.save(doc.section_mut("w"), "air");
     let mut q = AirPatrols::new(0);
-    q.load(doc.section("w").unwrap(), "air").unwrap();
+    reload(&p, &mut q);
     assert_eq!((q.radio_fix, q.radio_fix_sessions), (Some(sent_from), 3));
 }
 

@@ -220,7 +220,8 @@ pub enum StopReason {
 }
 
 /// One periscope's mast.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Mast {
     /// Share of the travel raised, 0 (lowered) ..= 1 (fully raised).
     pub extension: f64,
@@ -261,13 +262,16 @@ pub struct PeriscopeView {
 }
 
 /// Every unit's periscope pair (`None` for anything but a submarine).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PeriscopeState {
     rows: Vec<Option<[Mast; 2]>>,
     /// Each unit's masts' figures.
+    #[serde(skip)]
     specs: Vec<[MastSpec; 2]>,
     /// Ordered periscope depth less the surface depth, plus the margin (the reference-point
     /// depth limit; `SensorState::periscope_limit`).
+    #[serde(skip)]
     limits: Vec<f64>,
 }
 

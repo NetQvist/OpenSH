@@ -41,7 +41,7 @@ const KM: f64 = 1000.0;
 const KM2: f64 = KM * KM;
 
 /// What an ordnance entity is (`Type` 500 / 501, else by `Class`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FieldKind {
     /// A minefield (`Minefield`, type 500).
     #[default]
@@ -53,7 +53,7 @@ pub enum FieldKind {
 /// Whose a field is: a net acts on the boats of the other sides (a minefield hurts everyone,
 /// only its dates matter: twoteam/behaviour_spec_two_team.md 11.2 (A)). `Unknown` (and `Neutral`)
 /// fields act on every boat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FieldOwner {
     /// Side not known.
     #[default]
@@ -100,7 +100,8 @@ impl FieldOwner {
 }
 
 /// One point of a field's line: mission frame at sea level, and the band's half width.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FieldPoint {
     /// Position (mission frame, `y` = 0).
     pub position: DVec3,
@@ -109,7 +110,8 @@ pub struct FieldPoint {
 }
 
 /// A minefield or net in the mission frame.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Field {
     /// `Name`.
     pub name: String,

@@ -152,7 +152,7 @@ const STAR_INTERVAL_ENGAGED: f64 = 60.0;
 const INVESTIGATE_LIMIT: f64 = 3600.0;
 
 /// What an escort is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EscortMode {
     /// Following its route or convoy station (the helmsman or the convoy steers).
     Patrol,
@@ -192,7 +192,7 @@ pub struct EscortView {
     pub skill: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     Approach,
     /// Running out past the lead point (this far) before the next run.
@@ -202,7 +202,8 @@ enum Phase {
 /// A run over the boat: the lead point, the charges rolled and whether the hedgehog fired
 /// on this pass. The racks and K-guns roll on their own random clocks
 /// ([`run_patterns`]); a thrower's reload is [`Escort::reloads`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Run {
     aim: DVec3,
     dropped: u32,
@@ -210,15 +211,18 @@ struct Run {
 }
 
 /// One row of the ASW table.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default = "Escort::blank")]
 pub(crate) struct Escort {
     pub(crate) launchers: Vec<Launcher>,
     pub(crate) mode: EscortMode,
     pub(crate) skill: Skill,
+    #[serde(skip)]
     pub(crate) radar: Option<RadarSet>,
     pub(crate) radar_tracks: Vec<super::radar::RadarTrack>,
     /// The unit's eyes (`.sns` visual link; not saved: derived from the date like the
     /// radar).
+    #[serde(skip)]
     pub(crate) eye: super::data::EyeFit,
     target: Option<UnitId>,
     datum: DVec3,
@@ -236,6 +240,7 @@ pub(crate) struct Escort {
     last_course: Option<f64>,
     last_speed: Option<f64>,
     /// The rudder last ordered while spiralling (not saved: ordered again on resuming).
+    #[serde(skip)]
     last_rudder: Option<f64>,
     partner: Option<UnitId>,
     /// It holds the lead of the attack on its target (4.4 (A)).

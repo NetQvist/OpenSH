@@ -184,7 +184,7 @@ impl CargoKind {
 }
 
 /// How a ship was lost (the sinking motion follows it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LossMode {
     /// Reserve buoyancy gone: settles nearly level, then goes down.
     Founder,
@@ -339,7 +339,8 @@ impl ShipModel {
 }
 
 /// A hole in one compartment.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Hole {
     /// Compartment index (stern first).
     pub compartment: usize,
@@ -352,7 +353,8 @@ pub struct Hole {
 }
 
 /// A ship's flooding state: holes, bulkhead leaks and the posture.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Flood {
     /// Holes.
     pub holes: Vec<Hole>,

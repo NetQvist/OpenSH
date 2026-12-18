@@ -18,11 +18,12 @@
 //! as [`Track::default`] ([`TrackTable::get`] gives `None`): not held, no estimate.
 //!
 //! Each row keeps its logical width too (the units there were at the last pass), which the
-//! save writes as the row's `n`: the save text is that of the dense table it stands for.
+//! save writes as the row's `n`.
+
+use std::collections::BTreeMap;
 
 use glam::DVec3;
-use opensh_save::persist::{join, parse_key};
-use opensh_save::{DocSection, Persist, SaveError};
+use serde::{Deserialize, Serialize};
 
 use crate::Tick;
 
@@ -240,53 +241,60 @@ fn untouched(t: &Track) -> bool {
         && t.eta.is_none()
 }
 
-/// The field whose key tells a saved track from an untouched one left out.
-const PRESENT: &str = "progress";
+/// A row as saved: its logical width (`n`) and the tracks that are not untouched, by
+/// target; the rest load as [`Track::default`]. With a track per observer and target, a
+/// patrol's three tables would be nearly all untouched tracks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedRow {
+    n: usize,
+    tracks: BTreeMap<usize, Track>,
+}
 
-/// The table's text: `key.n` rows, each `key.<row>.n` tracks (its logical width) and only
-/// the tracks that are not untouched (`key.<row>.<target>.…`); the rest load as
-/// [`Track::default`]. With a track per observer and target, a patrol's three tables were
-/// 330,000 lines (10 MB) of a 11 MB save, nearly all of them untouched. Saves with every
-/// track (the full table) load the same.
-impl Persist for TrackTable {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        s.set(&join(key, "n"), self.rows.len());
-        for (r, row) in self.rows.iter().enumerate() {
-            let rk = join(key, &r.to_string());
-            s.set(&join(&rk, "n"), self.widths[r].max(row.end()));
-            for (i, t) in row.iter() {
-                if !untouched(t) {
-                    t.save(s, &join(&rk, &i.to_string()));
-                }
-            }
-        }
+impl opensh_save::Mirror for TrackTable {
+    type Saved = Vec<SavedRow>;
+
+    fn to_saved(&self) -> Vec<SavedRow> {
+        self.rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| SavedRow {
+                n: self.widths[r].max(row.end()),
+                tracks: row
+                    .iter()
+                    .filter(|(_, t)| !untouched(t))
+                    .map(|(i, t)| (i, *t))
+                    .collect(),
+            })
+            .collect()
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let n: usize = parse_key(s, &join(key, "n"))?;
+    fn load_saved(&mut self, saved: Vec<SavedRow>) -> Result<(), String> {
         self.rows.clear();
         self.widths.clear();
-        for r in 0..n {
-            let rk = join(key, &r.to_string());
-            let m: usize = parse_key(s, &join(&rk, "n"))?;
-            self.widths.push(m);
+        for r in saved {
             let mut row = TrackRow::default();
-            for i in 0..m {
-                let ik = join(&rk, &i.to_string());
-                if s.get(&join(&ik, PRESENT)).is_some() {
-                    let mut t = Track::default();
-                    t.load(s, &ik)?;
-                    if !untouched(&t) {
-                        row.insert(i, t);
-                    }
+            for (i, t) in r.tracks {
+                if i >= r.n {
+                    return Err(format!("track {i} beyond the row's width {}", r.n));
+                }
+                if !untouched(&t) {
+                    row.insert(i, t);
                 }
             }
+            self.widths.push(r.n);
             self.rows.push(row);
         }
         self.rebuild();
         Ok(())
     }
+
+    fn blank() -> TrackTable {
+        TrackTable::default()
+    }
 }
+
+opensh_save::mirror_serde!(TrackTable);
 
 #[cfg(test)]
 mod tests;

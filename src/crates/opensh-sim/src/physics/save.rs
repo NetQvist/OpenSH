@@ -1,99 +1,15 @@
-//! Save of the physics table (`[sim physics]`): per unit the helm, rudder, throttle,
-//! battery, ballast and trim state, HP air, snorkel and wave motion (`waves/save.rs`), the
-//! player's pending crew orders and the crew-orders switch.
+//! Save of the physics table (`sim.physics`): per unit the helm, rudder, throttle,
+//! battery, ballast and trim state, HP air, snorkel and wave motion (`WaveRow`), the
+//! player's pending crew orders and the crew-orders switch (all derived; this file holds
+//! what a derive cannot say).
 //!
 //! Left out: the hull's wave response (`WaveRow::response`), set from the class when the
 //! unit spawns. Pending orders other than physics commands never occur (`Station::of` is
 //! `None` for them) and are refused on load.
 
-use opensh_save::persist::{join, load_slice, raw, save_slice};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
-
 use super::orders::{PendingOrder, Shown, Station};
-use super::{Helm, PhysicsState, Row};
 use crate::command::{Command, EngineOrder};
 use crate::state::UnitId;
-
-persist_enum!(EngineOrder {
-    EmergencyAstern,
-    FullAstern,
-    HalfAstern,
-    SlowAstern,
-    Stop,
-    Slow,
-    OneThird,
-    Standard,
-    Full,
-    Flank,
-});
-persist_enum!(Station {
-    Engines,
-    Helm,
-    Diving,
-    Snorkel,
-});
-persist_struct!(Helm {
-    telegraph,
-    ordered_speed,
-    ordered_course,
-    ordered_depth,
-    rudder,
-});
-persist_struct!(Shown {
-    telegraph,
-    course,
-    depth,
-});
-persist_struct!(Row {
-    helm,
-    rudder_order,
-    throttle,
-    crash,
-    crash_vents[if_saved],
-    battery,
-    flood,
-    path,
-    planes_target,
-    planes_wait,
-    blow_wait,
-    blowing,
-    crash_hold,
-    ready,
-    telegraph_ordered,
-    depth_ordered,
-    depth_pending,
-    waves,
-    engine_dir,
-    negative,
-    air,
-    pumped,
-    trimmed,
-    reversing,
-    snorkel_ordered,
-    snorkelling,
-    diesels,
-    valve_shut,
-    pumping,
-    pumps_anyway,
-    pumped_out,
-    planes,
-    bow_out,
-    diesel_dive,
-    under_clock[if_saved],
-    motors[if_saved],
-    motor_wait[if_saved],
-    shaft_rpm[if_saved],
-    surface_dive,
-    gauge_held,
-    standard_propulsion[if_saved],
-    storm_cap[if_saved],
-    sea_scale[if_saved],
-    snorkel_time[if_saved],
-    tank_wanted[if_saved],
-    fast_tank[if_saved],
-    maintain[if_saved],
-    fast_blow[if_saved],
-});
 
 impl Default for PendingOrder {
     fn default() -> Self {
@@ -108,106 +24,65 @@ impl Default for PendingOrder {
     }
 }
 
-impl Persist for PendingOrder {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.unit.save(s, &join(key, "unit"));
-        let c = join(key, "command");
-        let value = join(&c, "value");
-        match self.command {
-            Command::Telegraph(o) => {
-                s.set(&c, "telegraph");
-                o.save(s, &value);
-            }
-            Command::Speed(v) => {
-                s.set(&c, "speed");
-                v.save(s, &value);
-            }
-            Command::Course(v) => {
-                s.set(&c, "course");
-                v.save(s, &value);
-            }
-            Command::Rudder(v) => {
-                s.set(&c, "rudder");
-                v.save(s, &value);
-            }
-            Command::Depth(v) => {
-                s.set(&c, "depth");
-                v.save(s, &value);
-            }
-            Command::CrashDive => {
-                s.set(&c, "crash_dive");
-            }
-            Command::BlowBallast => {
-                s.set(&c, "blow_ballast");
-            }
-            Command::Snorkel(on) => {
-                s.set(&c, "snorkel");
-                on.save(s, &value);
-            }
-            _ => {
-                s.set(&c, "other");
-            }
+/// A pending order's command as saved: the physics commands only.
+pub(super) mod command {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{Command, EngineOrder};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Saved {
+        Telegraph(EngineOrder),
+        Speed(f64),
+        Course(f64),
+        Rudder(f64),
+        Depth(f64),
+        CrashDive,
+        BlowBallast,
+        Snorkel(bool),
+        Other,
+    }
+
+    pub(crate) fn serialize<S: Serializer>(c: &Command, s: S) -> Result<S::Ok, S::Error> {
+        match *c {
+            Command::Telegraph(o) => Saved::Telegraph(o),
+            Command::Speed(v) => Saved::Speed(v),
+            Command::Course(v) => Saved::Course(v),
+            Command::Rudder(v) => Saved::Rudder(v),
+            Command::Depth(v) => Saved::Depth(v),
+            Command::CrashDive => Saved::CrashDive,
+            Command::BlowBallast => Saved::BlowBallast,
+            Command::Snorkel(on) => Saved::Snorkel(on),
+            _ => Saved::Other,
         }
-        self.station.save(s, &join(key, "station"));
-        self.remaining.save(s, &join(key, "remaining"));
-        self.shown.save(s, &join(key, "shown"));
-        self.logged.save(s, &join(key, "logged"));
+        .serialize(s)
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.unit.load(s, &join(key, "unit"))?;
-        let c = join(key, "command");
-        let value = join(&c, "value");
-        let kind = raw(s, &c)?;
-        self.command = match kind {
-            "telegraph" => {
-                let mut o = EngineOrder::Stop;
-                o.load(s, &value)?;
-                Command::Telegraph(o)
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Command, D::Error> {
+        Ok(match Saved::deserialize(d)? {
+            Saved::Telegraph(o) => Command::Telegraph(o),
+            Saved::Speed(v) => Command::Speed(v),
+            Saved::Course(v) => Command::Course(v),
+            Saved::Rudder(v) => Command::Rudder(v),
+            Saved::Depth(v) => Command::Depth(v),
+            Saved::CrashDive => Command::CrashDive,
+            Saved::BlowBallast => Command::BlowBallast,
+            Saved::Snorkel(on) => Command::Snorkel(on),
+            Saved::Other => {
+                return Err(serde::de::Error::custom(
+                    "a pending order other than a physics command",
+                ));
             }
-            "speed" | "course" | "rudder" | "depth" => {
-                let mut v = 0.0f64;
-                v.load(s, &value)?;
-                match kind {
-                    "speed" => Command::Speed(v),
-                    "course" => Command::Course(v),
-                    "rudder" => Command::Rudder(v),
-                    _ => Command::Depth(v),
-                }
-            }
-            "crash_dive" => Command::CrashDive,
-            "blow_ballast" => Command::BlowBallast,
-            "snorkel" => {
-                let mut on = false;
-                on.load(s, &value)?;
-                Command::Snorkel(on)
-            }
-            other => return Err(s.bad(&c, other)),
-        };
-        self.station.load(s, &join(key, "station"))?;
-        self.remaining.load(s, &join(key, "remaining"))?;
-        self.shown.load(s, &join(key, "shown"))?;
-        self.logged.load(s, &join(key, "logged"))
-    }
-}
-
-impl Persist for PhysicsState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        save_slice(s, &join(key, "rows"), &self.rows);
-        self.pending.save(s, &join(key, "pending"));
-        self.crew_orders.save(s, &join(key, "crew_orders"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        load_slice(s, &join(key, "rows"), &mut self.rows)?;
-        self.pending.load(s, &join(key, "pending"))?;
-        self.crew_orders.load(s, &join(key, "crew_orders"))
+        })
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
 
     #[test]

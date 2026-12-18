@@ -1,112 +1,12 @@
-//! Save of the convoy table (`[sim convoy]`): the constants, every formation (guide,
+//! Save of the convoy table (`sim.convoy`): the constants, every formation (guide,
 //! velocity, route progress, zig-zag, reaction, torpedo hits, members with their
 //! stations, states and last orders) and the member index of every unit. Nothing is left
 //! out: formations are made during play (groups entering), so the whole table is saved.
 
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_newtype, persist_struct};
-
 use glam::{DVec2, DVec3};
 
-use super::{
-    Convoy, ConvoyConfig, ConvoyId, ConvoyState, Member, MemberState, PathEnd, Reaction, UnitId,
-};
+use super::{Convoy, ConvoyId, Member, MemberState, PathEnd, Reaction, UnitId};
 use crate::time::Tick;
-
-persist_newtype!(ConvoyId);
-persist_enum!(MemberState {
-    OnStation,
-    Straggling,
-    Scattered,
-    Lost
-});
-persist_struct!(ConvoyConfig {
-    station_time,
-    max_correction,
-    rejoin_distance,
-    speed_margin,
-    wheel_extra,
-    zigzag_speed,
-    straggle_distance,
-    straggle_time,
-    emergency_turn,
-    emergency_time,
-    escort_min_speed,
-    escort_extra,
-    weave_leg,
-    weave_distance,
-    scatter_losses,
-    loss_window,
-    raider_range,
-    catch_up
-});
-persist_struct!(Member {
-    unit,
-    station,
-    merchant,
-    state,
-    behind,
-    last_course,
-    last_speed,
-    hunted,
-    sonar_on
-});
-persist_struct!(Convoy {
-    id,
-    leader,
-    members,
-    route,
-    end,
-    arrival_radius,
-    next,
-    finished,
-    leg_speed,
-    guide,
-    velocity,
-    axis,
-    zigzag,
-    started,
-    under_way [if_saved],
-    reaction,
-    hits,
-    date,
-    pace_limit
-});
-
-impl Persist for Reaction {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        match self {
-            Reaction::Steady => {
-                s.set(key, "steady");
-            }
-            Reaction::Scattered => {
-                s.set(key, "scattered");
-            }
-            Reaction::EmergencyTurn { offset, until } => {
-                s.set(key, "emergency_turn");
-                offset.save(s, &join(key, "offset"));
-                until.save(s, &join(key, "until"));
-            }
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let v = opensh_save::persist::raw(s, key)?;
-        *self = match v {
-            "steady" => Reaction::Steady,
-            "scattered" => Reaction::Scattered,
-            "emergency_turn" => {
-                let mut offset = 0.0_f64;
-                let mut until = Tick(0);
-                offset.load(s, &join(key, "offset"))?;
-                until.load(s, &join(key, "until"))?;
-                Reaction::EmergencyTurn { offset, until }
-            }
-            _ => return Err(s.bad(key, v)),
-        };
-        Ok(())
-    }
-}
 
 impl Default for Member {
     fn default() -> Self {
@@ -150,22 +50,10 @@ impl Default for Convoy {
     }
 }
 
-impl Persist for ConvoyState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.config.save(s, &join(key, "config"));
-        self.convoys.save(s, &join(key, "convoys"));
-        self.member_of.save(s, &join(key, "member_of"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.config.load(s, &join(key, "config"))?;
-        self.convoys.load(s, &join(key, "convoys"))?;
-        self.member_of.load(s, &join(key, "member_of"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::save::round_trip;
 

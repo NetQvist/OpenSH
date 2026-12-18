@@ -108,15 +108,14 @@ pub const STATUS_DELAY_MIN: (f64, f64) = (10.0, 60.0);
 
 /// Headquarters' delayed answers to status reports: one per two hours, 10 to 60 minutes
 /// after the report, by whether the patrol has sunk anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct StatusReplies {
     /// When the last answered report was sent.
     pub last: Option<CampaignTime>,
     /// When the reply to it is due.
     pub due: Option<CampaignTime>,
 }
-
-opensh_save::persist_struct!(StatusReplies { last, due });
 
 impl StatusReplies {
     /// A status report is sent at `t` (`seed` varies the delay): schedules its reply unless

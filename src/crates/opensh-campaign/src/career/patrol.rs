@@ -27,27 +27,33 @@ pub mod patrol_ids {
 }
 
 /// The orders of a patrol.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PatrolOrders {
     /// Patrol number (1 = the first).
     pub number: u32,
     /// Departure time.
     pub start: CampaignTime,
     /// The patrol grid (`AN47`).
+    #[serde(default)]
     pub grid: String,
     /// Menu string of the base.
+    #[serde(default)]
     pub base_string: u32,
     /// The base name of the file.
+    #[serde(default)]
     pub base_name: String,
     /// Departure point in mission metres (longitude, latitude axes).
+    #[serde(default)]
     pub departure: (f64, f64),
     /// Departure heading (degrees).
+    #[serde(default)]
     pub heading: f64,
     /// Boat type and version.
     pub boat: (usize, usize),
     /// The boat's version name.
     pub boat_name: String,
     /// Hours to patrol the grid.
+    #[serde(default)]
     pub station_hours: u32,
 }
 
@@ -69,7 +75,8 @@ impl PatrolOrders {
 }
 
 /// What a ship sunk counts as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum KillKind {
     /// Merchant.
     #[default]
@@ -83,7 +90,8 @@ pub enum KillKind {
 }
 
 /// The side of a kill, as the renown multipliers use it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum KillSide {
     /// Neutral.
     Neutral,
@@ -95,7 +103,8 @@ pub enum KillSide {
 }
 
 /// A ship sunk on a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Kill {
     /// Class name.
     pub class: String,
@@ -171,7 +180,7 @@ impl Kill {
 }
 
 /// Phase of a patrol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PatrolPhase {
     /// On the way to the grid.
     #[default]
@@ -376,7 +385,8 @@ impl PatrolTracker {
 }
 
 /// One patrol of the history.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PatrolRecord {
     /// Patrol number.
     pub number: u32,
@@ -539,90 +549,76 @@ impl PatrolRecord {
     }
 }
 
-opensh_save::persist_enum!(PatrolPhase {
-    Outbound,
-    OnStation,
-    Returning,
-    InBase
-});
-opensh_save::persist_enum!(KillKind {
-    Merchant,
-    Warship,
-    Submarine,
-    Other
-});
-opensh_save::persist_enum!(KillSide {
-    Neutral,
-    Allied,
-    Axis
-});
-opensh_save::persist_struct!(Kill {
-    class,
-    name,
-    kind,
-    side,
-    tonnage,
-    renown_awarded,
-    time
-});
-
 /// A running patrol in a mid-patrol save (`documentation/saves.md`, "Patrol saves"): the
 /// progress, the kills, the radio log and the messages still to come (by table index), and
 /// the orders' base where the flotilla moved. The orders, the grid, the flotilla's bases
 /// and the radio table are rebuilt from the career.
-impl opensh_save::Persist for PatrolTracker {
-    fn save(&self, s: &mut opensh_save::DocSection, key: &str) {
-        use opensh_save::persist::join;
-        let k = |f: &str| join(key, f);
-        self.phase.save(s, &k("phase"));
-        self.reached.save(s, &k("reached"));
-        self.station_minutes.save(s, &k("station_minutes"));
-        self.station_done.save(s, &k("station_done"));
-        self.left_base.save(s, &k("left_base"));
-        self.kills.save(s, &k("kills"));
-        self.aircraft_kills.save(s, &k("aircraft_kills"));
-        self.radio_log.save(s, &k("radio_log"));
-        self.ended.save(s, &k("ended"));
-        self.last.save(s, &k("last"));
-        self.was_inside.save(s, &k("was_inside"));
-        self.old_base.save(s, &k("old_base"));
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SavedPatrol {
+    phase: PatrolPhase,
+    reached: Option<CampaignTime>,
+    station_minutes: i64,
+    station_done: Option<CampaignTime>,
+    left_base: bool,
+    kills: Vec<Kill>,
+    aircraft_kills: u32,
+    radio_log: Vec<(CampaignTime, String)>,
+    ended: Option<CampaignTime>,
+    last: Option<CampaignTime>,
+    was_inside: bool,
+    old_base: Option<(f64, f64)>,
+    base_name: String,
+    base_string: u32,
+    base_departure: (f64, f64),
+    base_heading: f64,
+    radio_pending: Vec<usize>,
+}
+
+impl PatrolTracker {
+    /// The running patrol's part of a patrol save.
+    pub fn saved(&self) -> SavedPatrol {
         let o = &self.orders;
-        o.base_name.save(s, &k("base.name"));
-        o.base_string.save(s, &k("base.string"));
-        o.departure.save(s, &k("base.departure"));
-        o.heading.save(s, &k("base.heading"));
-        self.radio.pending_indices().save(s, &k("radio_pending"));
+        SavedPatrol {
+            phase: self.phase,
+            reached: self.reached,
+            station_minutes: self.station_minutes,
+            station_done: self.station_done,
+            left_base: self.left_base,
+            kills: self.kills.clone(),
+            aircraft_kills: self.aircraft_kills,
+            radio_log: self.radio_log.clone(),
+            ended: self.ended,
+            last: self.last,
+            was_inside: self.was_inside,
+            old_base: self.old_base,
+            base_name: o.base_name.clone(),
+            base_string: o.base_string,
+            base_departure: o.departure,
+            base_heading: o.heading,
+            radio_pending: self.radio.pending_indices(),
+        }
     }
 
-    fn load(
-        &mut self,
-        s: &opensh_save::DocSection,
-        key: &str,
-    ) -> Result<(), opensh_save::SaveError> {
-        use opensh_save::persist::join;
-        let k = |f: &str| join(key, f);
-        self.phase.load(s, &k("phase"))?;
-        self.reached.load(s, &k("reached"))?;
-        self.station_minutes.load(s, &k("station_minutes"))?;
-        self.station_done.load(s, &k("station_done"))?;
-        self.left_base.load(s, &k("left_base"))?;
-        self.kills.load(s, &k("kills"))?;
-        // Older saves have none.
-        let _ = self.aircraft_kills.load(s, &k("aircraft_kills"));
-        self.radio_log.load(s, &k("radio_log"))?;
-        self.ended.load(s, &k("ended"))?;
-        self.last.load(s, &k("last"))?;
-        self.was_inside.load(s, &k("was_inside"))?;
-        // Older saves have none.
-        let _ = self.old_base.load(s, &k("old_base"));
+    /// Writes a saved patrol into the tracker rebuilt from the career.
+    pub fn load_saved(&mut self, s: SavedPatrol) {
+        self.phase = s.phase;
+        self.reached = s.reached;
+        self.station_minutes = s.station_minutes;
+        self.station_done = s.station_done;
+        self.left_base = s.left_base;
+        self.kills = s.kills;
+        self.aircraft_kills = s.aircraft_kills;
+        self.radio_log = s.radio_log;
+        self.ended = s.ended;
+        self.last = s.last;
+        self.was_inside = s.was_inside;
+        self.old_base = s.old_base;
         let o = &mut self.orders;
-        o.base_name.load(s, &k("base.name"))?;
-        o.base_string.load(s, &k("base.string"))?;
-        o.departure.load(s, &k("base.departure"))?;
-        o.heading.load(s, &k("base.heading"))?;
-        let mut pending: Vec<usize> = Vec::new();
-        pending.load(s, &k("radio_pending"))?;
-        self.radio.keep_indices(&pending);
-        Ok(())
+        o.base_name = s.base_name;
+        o.base_string = s.base_string;
+        o.departure = s.base_departure;
+        o.heading = s.base_heading;
+        self.radio.keep_indices(&s.radio_pending);
     }
 }

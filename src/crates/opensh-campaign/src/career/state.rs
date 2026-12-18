@@ -7,7 +7,8 @@ use crate::refit::{BoatFit, departure_after_refits};
 use crate::time::CampaignTime;
 
 /// Why a career is over.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CareerEnd {
     /// The war is over (May 1945).
     WarOver,
@@ -23,13 +24,15 @@ pub enum CareerEnd {
 }
 
 /// The career state.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Career {
     /// Captain's name.
+    #[serde(default)]
     pub captain: String,
     /// Flotilla index.
     pub flotilla: usize,
     /// Menu string of the flotilla name.
+    #[serde(default)]
     pub flotilla_string: u32,
     /// When the career started.
     pub started: CampaignTime,
@@ -40,53 +43,72 @@ pub struct Career {
     /// The boat's version name.
     pub boat_name: String,
     /// The boat's name (`U-2`; one of the flotilla entry's names, empty when it has none).
+    #[serde(default)]
     pub hull: String,
     /// Current renown.
     pub renown: f64,
     /// The positive items of the patrols' renown summed over the career (the decorations'
     /// score; the rank goes by [`Career::renown`]).
+    #[serde(default)]
     pub renown_earned: f64,
     /// Player rank level (0 = the first; `[PLAYER_RENOWN] RankLevel<n>`).
+    #[serde(default)]
     pub rank: usize,
     /// Crew.
     pub crew: CrewCount,
     /// Patrols done.
+    #[serde(default)]
     pub patrols: Vec<PatrolRecord>,
     /// The next patrol's orders (`None` once the career is over).
+    #[serde(default)]
     pub orders: Option<PatrolOrders>,
     /// Torpedo load for the next patrol: (type index, count).
+    #[serde(default)]
     pub torpedoes: Vec<(usize, u32)>,
     /// Torpedo supply in base: (type index, min, max).
+    #[serde(default)]
     pub supply: Vec<(usize, u32, u32)>,
     /// Realism switches.
+    #[serde(default)]
     pub realism: Vec<bool>,
     /// Seed of the career's random draws.
+    #[serde(default)]
     pub seed: u64,
     /// Set when the career is over.
+    #[serde(default)]
     pub ended: Option<CareerEnd>,
     /// The boat's fit (tower, guns, equipment; `refit`), what the next patrol sails with.
+    #[serde(default)]
     pub fit: BoatFit,
     /// Days in the yard of this stay's refits (`refit`).
+    #[serde(default)]
     pub refit_days: u32,
     /// When the boat came into base (a new career: its start).
+    #[serde(default)]
     pub arrived: CampaignTime,
     /// Since when the captain serves in his flotilla.
+    #[serde(default)]
     pub flotilla_since: CampaignTime,
     /// The departure planned before this stay's refits.
+    #[serde(default)]
     pub planned: CampaignTime,
     /// The crew by name, the men in base, promotions and medals to hand out (`barracks`).
+    #[serde(default)]
     pub barracks: Barracks,
     /// The captain's decorations (`awards`).
+    #[serde(default)]
     pub decorations: Vec<Decoration>,
     /// The captain's log: what happened, when.
+    #[serde(default)]
     pub log: Vec<LogEntry>,
     /// Men killed on the patrol that is being closed ([`Career::crew_returned`]); the patrol's
     /// record takes it ([`PatrolRecord::deaths`]).
+    #[serde(skip)]
     pub patrol_deaths: u32,
 }
 
 /// An entry of the captain's log.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LogEntry {
     /// When.
     pub at: CampaignTime,
@@ -95,7 +117,8 @@ pub struct LogEntry {
 }
 
 /// What the captain's log records.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum LogEvent {
     /// The career started.
     Started,

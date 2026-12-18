@@ -5,17 +5,17 @@
 //! so a replay holds only
 //! - the start: the patrol save body of the moment the recording began ([`crate::saves`]:
 //!   the simulation, the campaign streaming, a career patrol's career) with what it is
-//!   rebuilt from (`[patrol]`: the source and the seed);
-//! - the orders and career requests given at each tick (`[replay orders]`,
-//!   `[replay requests]`; [`opensh_sim::order_text`]);
-//! - a hash of the state every [`HASH_EVERY`] ticks (`[replay hashes]`) and of the whole
-//!   state at the end (`[replay] Final`), by which a playback knows it is still in step;
+//!   rebuilt from (`patrol`: the source and the seed);
+//! - the orders and career requests given at each tick (`orders`, `requests`;
+//!   [`opensh_sim::order_text`]);
+//! - a hash of the state every [`HASH_EVERY`] ticks (`hashes`) and of the whole state at
+//!   the end (`replay.final`), by which a playback knows it is still in step;
 //! - the data it was made with: the save header's profile and layers (another profile or
-//!   layer list is refused) and a fingerprint of the data's files (`[replay] Data`; a
+//!   layer list is refused) and a fingerprint of the data's files (`replay.data`; a
 //!   different one is warned about: the playback may part from the recording).
 //!
-//! The file is a save of kind `replay` (`opensh_save`: header, versioned [`SCHEMA`], end
-//! marker and checksum). Playback rebuilds the start as a patrol save is loaded, then runs
+//! The file is a save of kind `replay` (`opensh_save`: one JSON document with the header
+//! members, versioned [`SCHEMA`]). Playback rebuilds the start as a patrol save is loaded, then runs
 //! the ticks giving the recorded orders only; the cameras and the time compression stay the
 //! viewer's (they never touch the world, ADR 0010).
 
@@ -50,7 +50,6 @@ pub const SCHEMA: Schema = Schema {
     oldest: 1,
     current: REPLAY_FORMAT,
     steps: &[],
-    legacy_format: None,
 };
 
 /// File extension of replays.
@@ -63,18 +62,32 @@ const RECORDING_PREFIX: &str = "game-";
 pub const KEEP_RECORDINGS: usize = 20;
 /// Ticks between two state hashes (30 s of simulation: a few lines a game hour).
 pub const HASH_EVERY: u64 = 600;
-/// State hashes per line of `[replay hashes]`.
+/// State hashes per entry of `hashes`.
 const HASHES_PER_LINE: usize = 32;
 
-/// The replay's own section: the data fingerprint, the start and end ticks, the hashes'
+/// The replay's own member: the data fingerprint, the start and end ticks, the hashes'
 /// interval and the end state's hash.
 pub const REPLAY_SECTION: &str = "replay";
-/// The orders, one line per tick that has any: `<tick>=<order>;<order>...`.
-pub const ORDERS_SECTION: &str = "replay orders";
-/// The career requests, one line per tick: `<tick>=<request>;<request>...`.
-pub const REQUESTS_SECTION: &str = "replay requests";
-/// The state hashes: `<tick>=<hash> <hash> ...`, [`HASH_EVERY`] ticks apart from `<tick>`.
-pub const HASHES_SECTION: &str = "replay hashes";
+/// The orders, per tick that has any: `"<tick>": ["<order>", ...]`.
+pub const ORDERS_SECTION: &str = "orders";
+/// The career requests, per tick: `"<tick>": ["<request>", ...]`.
+pub const REQUESTS_SECTION: &str = "requests";
+/// The state hashes: `"<tick>": "<hash> <hash> ..."`, [`HASH_EVERY`] ticks apart from
+/// `<tick>`.
+pub const HASHES_SECTION: &str = "hashes";
+
+/// The replay's own member as saved.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SavedReplay {
+    /// The data fingerprint (16 hex digits).
+    data: String,
+    start: u64,
+    end: u64,
+    hash_every: u64,
+    /// The end state's hash (16 hex digits).
+    #[serde(rename = "final")]
+    final_hash: String,
+}
 
 /// A recorded mission or patrol (module docs).
 #[derive(Debug, Clone, PartialEq)]
@@ -101,8 +114,7 @@ pub struct Replay {
     pub hashes: BTreeMap<u64, u32>,
     /// [`full_hash`] at the end.
     pub final_hash: u64,
-    /// The start: a patrol save's body (`[sim ...]`, `[game campaign]`, a career's
-    /// `[game career]` and `[career ...]`).
+    /// The start: a patrol save's body (`sim`, `campaign`, a career's `career`).
     pub start: SaveDoc,
 }
 
@@ -133,29 +145,40 @@ const REQUESTS: [PatrolRequest; 7] = [
 impl Replay {
     /// The replay as file text, made with the data `profile`.
     pub fn compose(&self, profile: &SaveProfile) -> String {
-        let mut doc = SaveDoc::new();
-        doc.section_mut(REPLAY_SECTION)
-            .set("Data", format!("{:016x}", self.data))
-            .set("Start", self.start_tick.0)
-            .set("End", self.end_tick.0)
-            .set("HashEvery", self.hash_every)
-            .set("Final", format!("{:016x}", self.final_hash));
-        let p = doc.section_mut(crate::saves::PATROL_SECTION);
-        self.source.write(p);
-        p.set("Seed", self.seed).set("Title", &self.title);
-        let orders = doc.section_mut(ORDERS_SECTION);
-        for (tick, list) in &self.orders {
-            let line: Vec<String> = list.iter().map(opensh_sim::order_text::write).collect();
-            orders.set(&tick.to_string(), line.join(";"));
-        }
-        let requests = doc.section_mut(REQUESTS_SECTION);
-        for (tick, list) in &self.requests {
-            let line: Vec<&str> = list.iter().map(|r| request_name(*r)).collect();
-            requests.set(&tick.to_string(), line.join(";"));
-        }
-        let hashes = doc.section_mut(HASHES_SECTION);
+        let mut doc = self.start.clone();
+        doc.put(
+            REPLAY_SECTION,
+            &SavedReplay {
+                data: format!("{:016x}", self.data),
+                start: self.start_tick.0,
+                end: self.end_tick.0,
+                hash_every: self.hash_every,
+                final_hash: format!("{:016x}", self.final_hash),
+            },
+        );
+        doc.put(
+            crate::saves::PATROL_SECTION,
+            &crate::saves::SavedHead {
+                source: self.source.saved(),
+                seed: self.seed,
+                title: self.title.clone(),
+            },
+        );
+        let orders: BTreeMap<u64, Vec<String>> = self
+            .orders
+            .iter()
+            .map(|(t, list)| (*t, list.iter().map(opensh_sim::order_text::write).collect()))
+            .collect();
+        doc.put(ORDERS_SECTION, &orders);
+        let requests: BTreeMap<u64, Vec<&str>> = self
+            .requests
+            .iter()
+            .map(|(t, list)| (*t, list.iter().map(|r| request_name(*r)).collect()))
+            .collect();
+        doc.put(REQUESTS_SECTION, &requests);
         let all: Vec<(u64, u32)> = self.hashes.iter().map(|(t, h)| (*t, *h)).collect();
-        // A line holds a run of hashes `hash_every` apart.
+        // An entry holds a run of hashes `hash_every` apart.
+        let mut hashes: BTreeMap<u64, String> = BTreeMap::new();
         let mut i = 0;
         while i < all.len() {
             let first = all[i].0;
@@ -167,11 +190,9 @@ impl Replay {
                 words.push(format!("{:08x}", all[i].1));
                 i += 1;
             }
-            hashes.set(&first.to_string(), words.join(" "));
+            hashes.insert(first, words.join(" "));
         }
-        for s in self.start.sections() {
-            doc.push_section(s.clone());
-        }
+        doc.put(HASHES_SECTION, &hashes);
         opensh_save::compose(&SCHEMA, profile, &doc)
     }
 
@@ -179,76 +200,87 @@ impl Replay {
     /// unknown format, other data: refused).
     pub fn parse(text: &str, running: &SaveProfile) -> Result<Replay, SaveError> {
         let mut doc = opensh_save::load(text, &SCHEMA, running)?.doc;
-        let r = doc
-            .remove_section(REPLAY_SECTION)
-            .ok_or_else(|| SaveError::Missing {
+        let r: SavedReplay = doc.read(REPLAY_SECTION)?;
+        let hex64 = |key: &str, v: &str| -> Result<u64, SaveError> {
+            u64::from_str_radix(v, 16).map_err(|_| SaveError::Bad {
                 section: REPLAY_SECTION.into(),
-                key: String::new(),
-            })?;
-        let hex64 = |key: &str| -> Result<u64, SaveError> {
-            let v = r.require(key)?;
-            u64::from_str_radix(v, 16).map_err(|_| r.bad(key, v))
+                key: key.into(),
+                value: v.into(),
+            })
         };
-        let p = doc
-            .remove_section(crate::saves::PATROL_SECTION)
-            .ok_or_else(|| SaveError::Missing {
-                section: crate::saves::PATROL_SECTION.into(),
-                key: String::new(),
-            })?;
+        let bad = |section: &str, key: &u64, value: &str| SaveError::Bad {
+            section: section.into(),
+            key: key.to_string(),
+            value: value.into(),
+        };
+        let p: crate::saves::SavedHead = doc.read(crate::saves::PATROL_SECTION)?;
         let mut orders = BTreeMap::new();
-        if let Some(s) = doc.remove_section(ORDERS_SECTION) {
-            for (k, v) in s.entries() {
-                let tick: u64 = k.parse().map_err(|_| s.bad(k, v))?;
-                let list = v
-                    .split(';')
-                    .map(opensh_sim::order_text::read)
+        if doc.get(ORDERS_SECTION).is_some() {
+            let saved: BTreeMap<u64, Vec<String>> = doc.read(ORDERS_SECTION)?;
+            for (tick, list) in saved {
+                let list = list
+                    .iter()
+                    .map(|o| opensh_sim::order_text::read(o))
                     .collect::<Result<Vec<_>, _>>()
-                    .map_err(|e| SaveError::Restore(format!("[{ORDERS_SECTION}] {k}: {e}")))?;
+                    .map_err(|e| SaveError::Restore(format!("{ORDERS_SECTION}.{tick}: {e}")))?;
                 orders.insert(tick, list);
             }
         }
         let mut requests = BTreeMap::new();
-        if let Some(s) = doc.remove_section(REQUESTS_SECTION) {
-            for (k, v) in s.entries() {
-                let tick: u64 = k.parse().map_err(|_| s.bad(k, v))?;
-                let list = v
-                    .split(';')
+        if doc.get(REQUESTS_SECTION).is_some() {
+            let saved: BTreeMap<u64, Vec<String>> = doc.read(REQUESTS_SECTION)?;
+            for (tick, list) in saved {
+                let list = list
+                    .iter()
                     .map(|n| {
                         REQUESTS
                             .into_iter()
                             .find(|r| request_name(*r) == n.trim())
-                            .ok_or_else(|| s.bad(k, v))
+                            .ok_or_else(|| bad(REQUESTS_SECTION, &tick, n))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 requests.insert(tick, list);
             }
         }
-        let hash_every: u64 = r.parse("HashEvery")?;
-        if hash_every == 0 {
-            return Err(r.bad("HashEvery", "0"));
+        if r.hash_every == 0 {
+            return Err(SaveError::Bad {
+                section: REPLAY_SECTION.into(),
+                key: "hash_every".into(),
+                value: "0".into(),
+            });
         }
         let mut hashes = BTreeMap::new();
-        if let Some(s) = doc.remove_section(HASHES_SECTION) {
-            for (k, v) in s.entries() {
-                let first: u64 = k.parse().map_err(|_| s.bad(k, v))?;
-                for (j, w) in v.split_ascii_whitespace().enumerate() {
-                    let h = u32::from_str_radix(w, 16).map_err(|_| s.bad(k, v))?;
-                    hashes.insert(first + j as u64 * hash_every, h);
+        if doc.get(HASHES_SECTION).is_some() {
+            let saved: BTreeMap<u64, String> = doc.read(HASHES_SECTION)?;
+            for (first, line) in saved {
+                for (j, w) in line.split_ascii_whitespace().enumerate() {
+                    let h = u32::from_str_radix(w, 16)
+                        .map_err(|_| bad(HASHES_SECTION, &first, &line))?;
+                    hashes.insert(first + j as u64 * r.hash_every, h);
                 }
             }
         }
+        for name in [
+            REPLAY_SECTION,
+            crate::saves::PATROL_SECTION,
+            ORDERS_SECTION,
+            REQUESTS_SECTION,
+            HASHES_SECTION,
+        ] {
+            doc.remove(name);
+        }
         Ok(Replay {
-            source: Source::read(&p)?,
-            seed: p.parse("Seed")?,
-            title: p.get("Title").unwrap_or_default().to_string(),
-            data: hex64("Data")?,
-            start_tick: Tick(r.parse("Start")?),
-            end_tick: Tick(r.parse("End")?),
-            hash_every,
+            source: Source::of_saved(p.source),
+            seed: p.seed,
+            title: p.title,
+            data: hex64("data", &r.data)?,
+            start_tick: Tick(r.start),
+            end_tick: Tick(r.end),
+            hash_every: r.hash_every,
             orders,
             requests,
             hashes,
-            final_hash: hex64("Final")?,
+            final_hash: hex64("final", &r.final_hash)?,
             start: doc,
         })
     }

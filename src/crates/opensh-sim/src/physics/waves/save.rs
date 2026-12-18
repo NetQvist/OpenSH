@@ -4,28 +4,11 @@
 //! Left out:
 //! `response` (the hull's natural periods, set from the class at spawn).
 
-use opensh_save::persist_struct;
-
-use super::{Excitation, WaveRow};
-
-persist_struct!(Excitation {
-    surface_motion,
-    surface,
-});
-persist_struct!(WaveRow {
-    sampled,
-    prev,
-    next,
-    motion,
-    surface,
-    slope[if_saved],
-    drawn[if_saved],
-    every[if_saved],
-} [skip: response]);
-
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
 
     #[test]

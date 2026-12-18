@@ -38,7 +38,19 @@ pub const DEFAULT_SCAN: f64 = 15.0;
 pub const RECEIVER_SLOT: u16 = 40;
 
 /// A radar's wave band in OpenSH's three classes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum Band {
     #[default]
     /// Metre waves (about 0.5–3 m): ASV I/II, Type 286/290, the American SC, the
@@ -149,7 +161,8 @@ pub struct Emitter {
 }
 
 /// One radar heard.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Signal {
     /// The transmitting unit.
     pub emitter: UnitId,
@@ -164,7 +177,7 @@ pub struct Signal {
 }
 
 /// How the signals changed since the last scan.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SignalTrend {
     /// First heard (none held before).
     #[default]
@@ -208,19 +221,26 @@ pub struct WarningView {
     pub heard: Option<RadarSignalView>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
+    #[serde(skip)]
     set: Option<ElectronicSet>,
     /// The main set's bands ([`receiver_bands`], resolved when fitted).
+    #[serde(skip)]
     bands: Vec<Band>,
     /// The main set works on the snorkel ([`on_snorkel`], resolved when fitted).
+    #[serde(skip)]
     set_on_snorkel: bool,
     /// The snorkel head's receiver fitted with the snorkel ([`WarningState::set_snorkel_receiver`]);
     /// it listens in place of a set that does not work on the snorkel.
+    #[serde(skip)]
     snorkel: Option<ElectronicSet>,
     /// The snorkel head's set's bands and whether it works on the snorkel (resolved when
     /// fitted).
+    #[serde(skip)]
     snorkel_bands: Vec<Band>,
+    #[serde(skip)]
     snorkel_on_snorkel: bool,
     on: bool,
     working: bool,
@@ -234,13 +254,16 @@ struct Row {
 }
 
 /// The warning receivers (part of `SensorState`), one row per unit.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WarningState {
     rows: Vec<Row>,
     /// Constants (`Sensors.cfg`); set by `sensors::library::equip`.
+    #[serde(skip)]
     pub family: WarningFamily,
     /// Scenario date `YYYYMMDD` the snorkel receivers are fitted for (set by
     /// `sensors::library::equip`; 0: none fitted).
+    #[serde(skip)]
     pub date: u32,
 }
 
@@ -679,53 +702,6 @@ impl Default for Signal {
             position: DVec3::ZERO,
             first: Tick(0),
             last: Tick(0),
-        }
-    }
-}
-
-/// The receivers' part of a patrol save (`crate::save`, `documentation/saves.md`): per
-/// unit on/off and the signals held with their strength and trend. The sets come back
-/// from the fit.
-mod save {
-    use opensh_save::persist::{join, load_slice, save_slice};
-    use opensh_save::{DocSection, Persist, SaveError};
-
-    use super::{Band, Row, Signal, SignalTrend, WarningState};
-
-    opensh_save::persist_enum!(Band {
-        Metre as "metre",
-        TenCentimetre as "10cm",
-        ThreeCentimetre as "3cm",
-    });
-    opensh_save::persist_enum!(SignalTrend {
-        New as "new",
-        Stronger as "stronger",
-        Steady as "steady",
-        Weaker as "weaker",
-    });
-    opensh_save::persist_struct!(Signal {
-        emitter,
-        band,
-        position,
-        first,
-        last,
-    });
-    opensh_save::persist_struct!(Row {
-        on,
-        working,
-        signals,
-        last_report,
-        strength,
-        reference,
-        trend,
-    } [skip: set, bands, set_on_snorkel, snorkel, snorkel_bands, snorkel_on_snorkel]);
-
-    impl Persist for WarningState {
-        fn save(&self, s: &mut DocSection, key: &str) {
-            save_slice(s, &join(key, "rows"), &self.rows);
-        }
-        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            load_slice(s, &join(key, "rows"), &mut self.rows)
         }
     }
 }

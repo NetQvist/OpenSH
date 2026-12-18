@@ -126,7 +126,7 @@ impl RadarFamily {
 }
 
 /// How the beam moves.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum RadarMode {
     /// Searches the whole window once per sweep period.
     #[default]
@@ -153,7 +153,8 @@ pub enum RadarCommand {
 }
 
 /// One radar contact.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RadarTrack {
     /// The contact.
     pub target: UnitId,
@@ -216,12 +217,15 @@ pub struct RadarView {
     pub clutter_range: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     /// The set (shared: read every tick while the row changes).
+    #[serde(skip)]
     set: Option<Arc<ElectronicSet>>,
     /// A fixed forward set kept beside a rotating one (`Tuning::fixed_front_radar`); it
     /// shares the switch and the contacts, sweeping its own window.
+    #[serde(skip)]
     front: Option<Arc<ElectronicSet>>,
     front_phase: f64,
     front_beam: f64,
@@ -236,10 +240,12 @@ struct Row {
 }
 
 /// The boats' radars (part of `SensorState`), one row per unit.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RadarState {
     rows: Vec<Row>,
     /// Constants (`Sensors.cfg`, `Contacts.cfg`); set by `sensors::library::equip`.
+    #[serde(skip)]
     pub family: RadarFamily,
 }
 
@@ -775,68 +781,6 @@ impl Default for RadarTrack {
     }
 }
 
-/// The radars' part of a patrol save (`crate::save`, `documentation/saves.md`): per unit
-/// on/off, mode, sweep phase and beam (the fixed forward set's too), the contacts (older
-/// saves' `clutter` is ignored: the weather gives it). The sets come back
-/// from the fit (`library::equip`), the constants from the data.
-mod save {
-    use opensh_save::persist::{join, load_slice, raw, save_slice};
-    use opensh_save::{DocSection, Persist, SaveError};
-
-    use super::{RadarMode, RadarState, RadarTrack, Row};
-
-    impl Persist for RadarMode {
-        const LEAF: bool = true;
-        fn save(&self, s: &mut DocSection, key: &str) {
-            match self {
-                RadarMode::Sweep => s.set(key, "sweep"),
-                RadarMode::Focus { bearing } => s.set(key, format!("focus {bearing}")),
-            };
-        }
-        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            let v = raw(s, key)?;
-            *self = match v.split_once(' ') {
-                None if v == "sweep" => RadarMode::Sweep,
-                Some(("focus", b)) => RadarMode::Focus {
-                    bearing: b.trim().parse().map_err(|_| s.bad(key, v))?,
-                },
-                _ => return Err(s.bad(key, v)),
-            };
-            Ok(())
-        }
-    }
-
-    opensh_save::persist_struct!(RadarTrack {
-        target,
-        position,
-        velocity,
-        first,
-        last_echo,
-    });
-    opensh_save::persist_struct!(Row {
-        on,
-        working,
-        mode,
-        phase,
-        beam,
-        tracks,
-        // Saves before the fixed forward set's sweep was saved restart it.
-        front_phase [if_saved],
-        front_beam [if_saved],
-        // The beam before the last tick (the sweep's swept arc this tick and the view).
-        previous_beam [if_saved],
-    } [skip: set, front]);
-
-    impl Persist for RadarState {
-        fn save(&self, s: &mut DocSection, key: &str) {
-            save_slice(s, &join(key, "rows"), &self.rows);
-        }
-        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            load_slice(s, &join(key, "rows"), &mut self.rows)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -875,27 +819,19 @@ mod tests {
 
     #[test]
     fn the_fixed_front_sweep_round_trips() {
-        use opensh_save::{DocSection, Persist};
         let mut r = RadarState::default();
         r.rows.resize(1, Row::default());
         r.set_radar(UnitId(0), Some(ElectronicSet::stock_gema()));
         r.set_front_radar(UnitId(0), Some(ElectronicSet::stock_gema()));
         r.rows[0].front_phase = 0.375;
         r.rows[0].front_beam = -0.25;
-        let mut s = DocSection::new("radar");
-        r.save(&mut s, "");
+        let saved = opensh_save::to_value(&r);
         let mut back = r.clone();
         back.rows[0].front_phase = 0.0;
         back.rows[0].front_beam = 0.0;
-        back.load(&s, "").unwrap();
+        opensh_save::load_into(&mut back, &saved).unwrap();
         assert_eq!(back.rows[0].front_phase, 0.375);
         assert_eq!(back.rows[0].front_beam, -0.25);
-        // A save from before keeps the rebuilt sweep.
-        s.remove("rows.0.front_phase");
-        s.remove("rows.0.front_beam");
-        back.rows[0].front_phase = 0.0;
-        back.load(&s, "").unwrap();
-        assert_eq!(back.rows[0].front_phase, 0.0);
     }
 
     #[test]

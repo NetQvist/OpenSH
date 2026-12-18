@@ -17,7 +17,7 @@ use std::f64::consts::PI;
 use opensh_core::units::KNOT;
 
 /// Pistol setting (manual p. 20: I = impact only, M = magnetic plus impact).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Pistol {
     /// Impact only.
     #[default]
@@ -254,7 +254,7 @@ pub fn impact_dud_chance(group: TypeGroup, off_square: f64) -> f64 {
 }
 
 /// What was decided about one torpedo at its launch (from its rolls; [`Faults::roll`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Faults {
     /// Run distance at which a magnetic pistol fires early, if it will (it fires only if the
     /// torpedo runs that far; a run ending first never reaches it).

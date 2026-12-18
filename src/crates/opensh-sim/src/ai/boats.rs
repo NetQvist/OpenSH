@@ -79,7 +79,7 @@ const COURSE_STEP: f64 = std::f64::consts::PI / 180.0;
 const SPEED_STEP: f64 = 0.1;
 
 /// What an AI boat does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum BoatMode {
     /// Its route (the helmsman steers).
     #[default]
@@ -93,7 +93,8 @@ pub enum BoatMode {
 }
 
 /// One AI boat's tactics.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct Row {
     pub(crate) mode: BoatMode,
     /// When it last held a threat.

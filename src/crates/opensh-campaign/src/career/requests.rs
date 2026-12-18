@@ -104,7 +104,8 @@ impl Default for GridRules {
 }
 
 /// A request for a new patrol grid during a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GridChange {
     /// When it was asked (once a patrol).
     pub asked: Option<CampaignTime>,
@@ -228,7 +229,8 @@ pub enum AbandonFate {
 }
 
 /// Abandoning the boat during a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Abandon {
     /// When the order was given (irreversible).
     pub ordered: Option<CampaignTime>,
@@ -298,18 +300,6 @@ pub fn men_lost(ids: &[u32], share: f64, seed: u64) -> Vec<u32> {
         .map(|k| left.remove((roll.u64(k as u64) % left.len() as u64) as usize))
         .collect()
 }
-
-opensh_save::persist_struct!(GridChange {
-    asked,
-    answered,
-    granted,
-    reached
-});
-opensh_save::persist_struct!(Abandon {
-    ordered,
-    charges,
-    done
-});
 
 #[cfg(test)]
 mod tests {

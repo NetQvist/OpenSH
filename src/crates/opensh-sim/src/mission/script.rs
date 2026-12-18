@@ -112,7 +112,9 @@ impl Importance {
 }
 
 /// State of an objective (menu strings 579..581: Incomplete, Complete, Failed).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum ObjectiveStatus {
     /// Not done yet.
     #[default]
@@ -124,7 +126,9 @@ pub enum ObjectiveStatus {
 }
 
 /// The mission's state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum MissionStatus {
     /// Running, primary objectives open.
     #[default]
@@ -138,7 +142,7 @@ pub enum MissionStatus {
 }
 
 /// Why the mission ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum EndReason {
     /// The player's boat was lost.
     BoatLost,
@@ -179,7 +183,8 @@ impl Objective {
 }
 
 /// A ship, boat or aircraft that died during the mission.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct KillRecord {
     /// The unit.
     pub unit: UnitId,
@@ -204,7 +209,8 @@ pub struct KillRecord {
 }
 
 /// A message delivered to the player.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct MissionMessage {
     /// When it was received.
     pub tick: Tick,
@@ -215,7 +221,10 @@ pub struct MissionMessage {
 }
 
 /// Crew health counts (Mission Summary: "23 healthy, 0 wounded, 0 dead").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
+#[serde(default)]
 pub struct CrewCount {
     /// Healthy men.
     pub healthy: u32,

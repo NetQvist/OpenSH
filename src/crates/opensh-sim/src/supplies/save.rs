@@ -1,27 +1,11 @@
-//! Save of the supplies table (`[sim supplies]`): per unit the fuel, the air aboard (CO2,
+//! Save of the supplies table (`sim.supplies`): per unit the fuel, the air aboard (CO2,
 //! oxygen, bottled oxygen) and the two diesel flags. Nothing is left out. The table's
 //! length is saved too (rows are made on first use; a unit without a row is full).
 
-use opensh_save::persist_struct;
-
-use super::atmosphere::Atmosphere;
-use super::{Row, SuppliesState};
-
-persist_struct!(Atmosphere {
-    co2,
-    oxygen,
-    bottled
-});
-persist_struct!(Row {
-    fuel,
-    air,
-    diesels,
-    seen,
-});
-persist_struct!(SuppliesState { rows } [skip: items]);
-
 #[cfg(test)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::state::UnitId;
 

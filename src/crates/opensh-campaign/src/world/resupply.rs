@@ -288,7 +288,8 @@ impl TankerSupply {
 }
 
 /// The resupply state of a patrol.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ResupplyState {
     /// The campaign seed.
     pub seed: u64,
@@ -304,6 +305,7 @@ pub struct ResupplyState {
     /// The supply under way: the point and when it is done ([`SUPPLY_MINUTES`]).
     pub operation: Option<(String, CampaignTime)>,
     /// The point the crew last asked to move beside (4607; not saved).
+    #[serde(skip)]
     pub asked_beside: Option<String>,
 }
 

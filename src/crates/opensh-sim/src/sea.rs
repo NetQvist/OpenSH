@@ -45,7 +45,8 @@ pub const DETAIL_SAMPLER_BUDGET: SamplerBudget = SamplerBudget {
 };
 
 /// `Sim.cfg [Mech]` wave keys. Defaults are the stock values.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WaveConfig {
     /// `Waves amplitude` (\[0,1\]; stock 0.5, OAE 0.7, GWX 0.5): loaded but not applied. Its
     /// meaning is not known; read as a gain on the hull's response it halved the motion, so

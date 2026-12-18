@@ -23,7 +23,8 @@ use crate::time::DT;
 const EFFECT_SALT: u64 = 0x7000;
 
 /// A straight-running aircraft torpedo in the water.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct TorpedoRun {
     /// The aircraft that dropped it.
     pub aircraft: UnitId,

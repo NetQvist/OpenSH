@@ -16,7 +16,8 @@ use crate::sensors::daylight;
 pub const DEBUG_MAX_WIND: f64 = 20.0;
 
 /// Weather values held by the debug panel.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HeldWeather {
     /// Fog level 0..3 (the mission's `Fog`).
     pub fog: i64,
@@ -106,12 +107,3 @@ impl HeldWeather {
         }
     }
 }
-
-opensh_save::persist_struct!(HeldWeather {
-    fog,
-    clouds,
-    precip,
-    snow,
-    wind_speed,
-    wind_heading_deg,
-});

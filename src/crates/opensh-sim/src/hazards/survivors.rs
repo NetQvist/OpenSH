@@ -46,7 +46,7 @@ pub const RESCUE_SPEED: f64 = 4.0;
 pub const RESCUE_REACH: f64 = 15.0;
 
 /// A lifeboat or a man in the water.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SurvivorKind {
     /// A lifeboat with its crew.
     #[default]
@@ -56,7 +56,8 @@ pub enum SurvivorKind {
 }
 
 /// One survivor object.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Survivor {
     /// What.
     pub kind: SurvivorKind,
@@ -78,7 +79,8 @@ pub struct Survivor {
 
 /// What became of one sunk ship's lifeboats, counted as they go (saved). The boats still
 /// adrift are [`SurvivorTally::adrift`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SurvivorTally {
     /// The sunk ship.
     pub ship: UnitId,
@@ -134,19 +136,6 @@ fn count_gone(tally: &mut Vec<SurvivorTally>, gone: impl IntoIterator<Item = Sur
             tally_entry(tally, s.ship).gone += 1;
         }
     }
-}
-
-/// The tally rebuilt from the survivors afloat (a save from before the tally was kept: the
-/// boats already gone or taken aboard are unknown).
-pub(super) fn tally_from(survivors: &[Survivor]) -> Vec<SurvivorTally> {
-    let mut tally = Vec::new();
-    for s in survivors
-        .iter()
-        .filter(|s| s.kind == SurvivorKind::Lifeboat)
-    {
-        tally_entry(&mut tally, s.ship).launched += 1;
-    }
-    tally
 }
 
 impl Default for Survivor {

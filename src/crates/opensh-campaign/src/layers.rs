@@ -16,7 +16,9 @@ use opensh_sim::mission::mis::{self, MisUnit, MisWaypoint};
 use crate::time::CampaignTime;
 
 /// Which layer a group comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Layer {
     /// `_LND`: naval and air bases, coastal defences (static).
     Land,

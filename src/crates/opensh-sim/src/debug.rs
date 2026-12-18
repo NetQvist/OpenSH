@@ -156,7 +156,7 @@ mod tests {
         // Saved and restored into a fresh build: the same, and both run on alike.
         let mut doc = SaveDoc::new();
         crate::save::save(&a, &mut doc);
-        let doc = SaveDoc::parse(&doc.to_text());
+        let doc = SaveDoc::parse(&doc.to_text()).unwrap();
         let mut b = scenario();
         crate::save::restore(&mut b, &doc, None).unwrap();
         run(&mut a, &[], 100);

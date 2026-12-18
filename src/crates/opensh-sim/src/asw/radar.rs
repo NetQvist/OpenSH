@@ -22,7 +22,8 @@ const AERIAL_SHARE: f64 = 0.8;
 const DEFAULT_AERIAL: f64 = 15.0;
 
 /// One radar track.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub(crate) struct RadarTrack {
     pub(crate) target: UnitId,
     pub(crate) progress: f64,

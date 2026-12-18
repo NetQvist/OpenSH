@@ -1,81 +1,24 @@
-//! `Persist` for the world's patrol state (`saves.md`, "[game campaign]"): the report
+//! The world's patrol state in a patrol save (`saves.md`, `game.campaign`): the report
 //! clock, the generated orders with their packs, the other boats' attacks and the resupply
-//! state. Air patrols persist
-//! in `crate::air`. The contact reports themselves are transient (radio lines in the log).
-
-use opensh_save::{persist_enum, persist_newtype, persist_struct};
-
-use super::attacks::{BoatAttacks, SunkShip};
-use super::orders::{InterceptOrder, Pack, PackBoat, RadioLine, WorldOrders};
-use super::reports::{ContactKind, ContactReports};
-use super::resupply::ResupplyState;
-use crate::time::CampaignTime;
-
-persist_newtype!(CampaignTime);
-persist_enum!(ContactKind {
-    Convoy as "convoy",
-    TaskForce as "task force",
-    Ships as "ships",
-});
-persist_struct!(ContactReports { seed, slots, made } [skip: contacts]);
-persist_struct!(PackBoat { name, arrives, lost [if_saved], place [if_saved] });
-persist_struct!(Pack { boats, assembled, failed [if_saved] });
-persist_struct!(RadioLine { due, text });
-persist_struct!(InterceptOrder {
-    group,
-    issued,
-    expires,
-    kind,
-    grid,
-    last_known,
-    done,
-    failed,
-    pack,
-    last_report [if_saved],
-    player_holds [if_saved],
-    updated [if_saved],
-});
-persist_struct!(WorldOrders {
-    seed,
-    orders,
-    pending [if_saved "n"],
-    sent [if_saved],
-} [skip: contacts, intercept, packs, rules, sea, conditions]);
-persist_struct!(SunkShip {
-    boat,
-    group,
-    name,
-    class,
-    tonnage,
-    at,
-});
-persist_struct!(BoatAttacks {
-    seed,
-    kills,
-    gone,
-    last,
-    attacks,
-} [skip: rules]);
-persist_struct!(ResupplyState {
-    seed,
-    last_tanker,
-    supplies,
-    docked_at,
-    alongside,
-    operation [if_saved],
-} [skip: asked_beside]);
+//! state, each deriving its save (the rules, the sea and the cached contacts are left out
+//! and kept from the rebuilt world). Air patrols save in `crate::air`. The contact reports themselves are transient (radio lines in the log).
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use opensh_save::{Persist, SaveDoc};
+    use super::super::orders::{InterceptOrder, Pack, PackBoat, RadioLine, WorldOrders};
+    use super::super::reports::{ContactKind, ContactReports};
+    use super::super::resupply::ResupplyState;
+    use crate::time::CampaignTime;
 
-    fn round_trip<T: Persist + Default + PartialEq + std::fmt::Debug>(a: &T) {
-        let mut doc = SaveDoc::default();
-        a.save(doc.section_mut("w"), "x");
+    fn round_trip<T>(a: &T)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + Default + PartialEq + std::fmt::Debug,
+    {
+        let text = opensh_save::json::to_text(&opensh_save::to_value(a));
         let mut b = T::default();
-        b.load(doc.section("w").unwrap(), "x").unwrap();
+        opensh_save::load_into(&mut b, &opensh_save::parse_value(&text).unwrap()).unwrap();
         assert_eq!(&b, a);
+        assert_eq!(opensh_save::json::to_text(&opensh_save::to_value(&b)), text);
     }
 
     #[test]

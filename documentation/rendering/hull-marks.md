@@ -69,7 +69,7 @@ earlier):
   The deck's height is the hull box's freeboard (`sinking::hull_box`: a share of the
   length, *guess*; the shader looks at least 3 m up and down for the deck).
 
-The hits are the record of the marks: saved in `[game marks]`
+The hits are the record of the marks: saved in the patrol save's `marks`
 (`documentation/saves.md`; per hit `x y z side damage kind`, kind 0 shell, 1 torpedo, 2
 from above, an older save's five numbers read as a shell; an older save's `stain.<id>` lines
 are ignored), the marks follow from them again on load. The game's window updates the

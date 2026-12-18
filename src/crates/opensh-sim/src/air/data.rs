@@ -88,7 +88,7 @@ pub const AIR_TORPEDO_RANGE: f64 = 4000.0;
 pub const AIR_TORPEDO_DEPTH: f64 = 3.0;
 
 /// An aircraft torpedo (`T` pylon of the `.eqp`): what it does in the water.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AirTorpedo {
     /// Damage record (`AmmoDamageInfo`, *data*): the node's own (GWX `AirTorpedo`
     /// 100–200, AP 15), or a rack's strongest shell (GWX `AiR_torp_rack` 120–180, AP 100).
@@ -459,7 +459,8 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
 }
 
 /// One store (bomb or air depth charge).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct StoreParams {
     /// Library node name.
     pub name: String,
@@ -505,7 +506,8 @@ impl StoreParams {
 }
 
 /// A radar set (`obj_Sensor` `Type` 1).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct RadarSet {
     /// Node name.
     pub name: Arc<str>,

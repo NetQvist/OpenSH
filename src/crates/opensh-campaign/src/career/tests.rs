@@ -117,11 +117,9 @@ fn a_patrol_cycle() {
     });
     // A mid-patrol save brings the tracker back into one rebuilt from the orders.
     {
-        use opensh_save::Persist;
-        let mut s = opensh_save::DocSection::new("game career");
-        t.save(&mut s, "tracker");
+        let saved = opensh_save::to_value(&t.saved());
         let mut back = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
-        back.load(&s, "tracker").unwrap();
+        back.load_saved(opensh_save::from_value(&saved).unwrap());
         assert_eq!(format!("{back:?}"), format!("{t:?}"));
     }
     // Submerged at the base does not end the patrol; surfaced does.

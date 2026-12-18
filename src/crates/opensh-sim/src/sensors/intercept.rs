@@ -34,7 +34,8 @@ pub const RANGE_ERROR: f64 = 0.3;
 pub const SHIP_AERIAL: f64 = 10.0;
 
 /// What one listener knows of one emitter.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Intercept {
     /// The emitting boat.
     pub target: UnitId,
@@ -61,7 +62,8 @@ impl Default for Intercept {
 }
 
 /// Every listener's intercepts (rows by unit).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct InterceptState {
     rows: Vec<Vec<Intercept>>,
 }
@@ -91,37 +93,6 @@ impl InterceptState {
             .filter(|i| i.noticed)
             .max_by_key(|i| i.last.0)
             .map(|i| i.position)
-    }
-}
-
-/// The intercepts' part of a patrol save (`crate::save`, `documentation/saves.md`).
-mod save {
-    use opensh_save::persist::join;
-    use opensh_save::{DocSection, Persist, SaveError};
-
-    use super::{Intercept, InterceptState};
-
-    opensh_save::persist_struct!(Intercept {
-        target,
-        position,
-        since,
-        last,
-        noticed,
-    });
-
-    impl Persist for InterceptState {
-        fn save(&self, s: &mut DocSection, key: &str) {
-            self.rows.save(s, &join(key, "rows"));
-        }
-        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            let rows = join(key, "rows");
-            // Saves from before the table have none: no intercepts.
-            self.rows.clear();
-            if s.get(&join(&rows, "n")).is_some() {
-                self.rows.load(s, &rows)?;
-            }
-            Ok(())
-        }
     }
 }
 
@@ -296,8 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn intercepts_are_saved_and_old_saves_load_empty() {
-        use opensh_save::{DocSection, Persist};
+    fn intercepts_are_saved() {
         let a = InterceptState {
             rows: vec![
                 Vec::new(),
@@ -312,10 +282,6 @@ mod tests {
         };
         let mut b = InterceptState::default();
         assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
-        let mut doc = DocSection::new("t");
-        a.save(&mut doc, "intercept");
-        assert!(doc.remove("intercept.rows.n").is_some());
-        b.load(&doc, "intercept").unwrap();
-        assert_eq!(b, InterceptState::default());
+        assert_eq!(b, a);
     }
 }

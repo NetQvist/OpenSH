@@ -104,6 +104,21 @@ impl CampaignTime {
     }
 }
 
+/// Saved as `YYYY-MM-DDTHH:MM` (`crate::save::iso`).
+impl serde::Serialize for CampaignTime {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&crate::save::iso(*self))
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CampaignTime {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        CampaignTime::parse(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("not a time: `{text}`")))
+    }
+}
+
 impl fmt::Display for CampaignTime {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (y, m, d, h, min) = self.ymd_hm();

@@ -129,7 +129,8 @@ pub use opensh_player::view::ViewMode;
 /// Where an optic was left: its train relative to the bow, its elevation and its power.
 /// Each periscope keeps its own ([`View::scope_aims`]): the two are separate instruments,
 /// so switching between them shows each where it was last left.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Aim {
     /// Direction relative to the bow (compass sense, radians).
     pub look: f64,

@@ -106,7 +106,8 @@ impl SubmarineFit {
 /// Places of a boat's torpedo stores: the `[SUBMARINE_AMMOn]` counts `ForeResIntern`,
 /// `ForeResExtra` (the bow room's extra reserves under the floor plates, part of the bow
 /// room's store), `AftResIntern`, `ForeResExtern`, `AftResExtern` *(data)*.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct StoreSlots {
     /// Bow room reserve places (`ForeResIntern`).
     pub fore_intern: usize,

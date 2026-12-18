@@ -10,9 +10,9 @@ rust-version.workspace = true
 opensh-assets.workspace = true
 opensh-core.workspace = true
 opensh-formats.workspace = true
-opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-vfs.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

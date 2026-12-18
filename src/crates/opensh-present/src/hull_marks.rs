@@ -6,7 +6,7 @@
 //! (`opensh_fxdata::visual_damage`): scorches on the sides and under the keel, blast marks
 //! on the deck where shells and bombs burst on it. A hit that took less than the data's
 //! `MinDamage` leaves no mark; there are no holes and no soot stains (no set's data has
-//! one). The hits are the record: they are saved (`[game marks]`, [`MarkTracker::save`])
+//! one). The hits are the record: they are saved (`game.marks`, [`MarkTracker::save`])
 //! and the marks follow from them again on load.
 //!
 //! The hit points come from the simulation's events (`ShellHit`, `TorpedoHit`,
@@ -23,7 +23,7 @@ use opensh_core::angle::heading_vector;
 use opensh_fxdata::visual_damage::{self, VisualDamage};
 use opensh_render::hull_marks::MarkKind;
 use opensh_render::{HullMark, HullMarkSet, HullMarksFrame, MarkStyle, Renderer};
-use opensh_save::{DocSection, SaveError};
+use opensh_save::{SaveError, Value};
 use opensh_sim::pose::UnitPose;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
@@ -40,8 +40,10 @@ pub const CENTRE_LINE: f32 = 0.1;
 /// How far (m) a part's box reaches beyond the model's bounds (a mark on the hull's
 /// outermost plating is inside it).
 const BOX_MARGIN: f32 = 1.0;
+
 /// What struck a hull.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HitKind {
     /// A gun's round (a ship's, a boat's, a land site's).
     #[default]
@@ -52,27 +54,9 @@ pub enum HitKind {
     FromAbove,
 }
 
-impl HitKind {
-    fn code(self) -> u8 {
-        match self {
-            Self::Shell => 0,
-            Self::Torpedo => 1,
-            Self::FromAbove => 2,
-        }
-    }
-
-    fn from_code(code: f32) -> Option<Self> {
-        match code as i32 {
-            0 => Some(Self::Shell),
-            1 => Some(Self::Torpedo),
-            2 => Some(Self::FromAbove),
-            _ => None,
-        }
-    }
-}
-
 /// One hit on a hull (model frame of the unit).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct HullHit {
     /// Where it struck (model space: +x starboard, +y up, −z towards the bow).
     pub at: Vec3,
@@ -360,64 +344,15 @@ impl MarkTracker {
         out
     }
 
-    /// Writes the hits (`[game marks]`): per unit `unit.<id>=x y z side damage kind;…` (kind
-    /// 0 shell, 1 torpedo, 2 from above).
-    pub fn save(&self, s: &mut DocSection) {
-        for (id, hits) in &self.hits {
-            let line: Vec<String> = hits
-                .iter()
-                .map(|h| {
-                    format!(
-                        "{} {} {} {} {} {}",
-                        h.at.x,
-                        h.at.y,
-                        h.at.z,
-                        h.side,
-                        h.damage,
-                        h.kind.code()
-                    )
-                })
-                .collect();
-            s.set(&format!("unit.{id}"), line.join(";"));
-        }
+    /// The hits as saved (`game.marks`): per unit id the list of hits (place, side,
+    /// damage, kind).
+    pub fn save(&self) -> Value {
+        opensh_save::to_value(&self.hits)
     }
 
-    /// Reads what [`Self::save`] wrote (replacing the hits; the looks are read again). A hit
-    /// without its kind (an older save) is a shell's; an older save's `stain.` lines are
-    /// ignored (no stains are drawn).
-    pub fn load(&mut self, s: &DocSection) -> Result<(), SaveError> {
-        let mut hits = BTreeMap::new();
-        for (key, value) in s.entries() {
-            let Some(id) = key.strip_prefix("unit.") else {
-                continue;
-            };
-            let id: u32 = id.parse().map_err(|_| s.bad(key, id))?;
-            let mut hit_list = Vec::new();
-            for item in value.split(';').filter(|i| !i.trim().is_empty()) {
-                let v: Vec<f32> = item
-                    .split_whitespace()
-                    .map(str::parse)
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| s.bad(key, item))?;
-                match &v[..] {
-                    &[x, y, z, side, damage, ref kind @ ..] if kind.len() <= 1 => {
-                        let kind = match kind.first() {
-                            Some(&k) => HitKind::from_code(k).ok_or_else(|| s.bad(key, item))?,
-                            None => HitKind::Shell,
-                        };
-                        hit_list.push(HullHit {
-                            at: Vec3::new(x, y, z),
-                            side: side.clamp(-1.0, 1.0) as i8,
-                            damage,
-                            kind,
-                        });
-                    }
-                    _ => return Err(s.bad(key, item)),
-                }
-            }
-            hits.insert(id, hit_list);
-        }
-        self.hits = hits;
+    /// Reads what [`Self::save`] wrote (replacing the hits; the looks are read again).
+    pub fn load(&mut self, saved: &Value) -> Result<(), SaveError> {
+        self.hits = opensh_save::from_value(saved).map_err(|e| SaveError::field("marks", e))?;
         self.integrity.clear();
         Ok(())
     }

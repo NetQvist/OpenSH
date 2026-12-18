@@ -56,7 +56,8 @@ pub const FUEL_TANK_SLOT: &str = "FuelTank";
 pub const COMPRESSOR_SLOT: &str = "Compressor";
 
 /// One boat's supplies.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     /// Fuel left, share of the tanks.
     fuel: f64,
@@ -132,10 +133,12 @@ impl Items {
 }
 
 /// Supplies of every unit (rows made on first use; a unit without one is full).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SuppliesState {
     rows: Vec<Row>,
     /// Each boat's [`SupplyItem`] slots (not saved).
+    #[serde(skip)]
     items: ItemCache,
 }
 

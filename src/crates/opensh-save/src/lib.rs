@@ -1,69 +1,61 @@
-//! Save files as structured, versioned documents (ADR 0021, `documentation/saves.md`).
+//! Save files as structured, versioned JSON documents (ADR 0021, `documentation/saves.md`).
 //!
-//! Every save is a UTF-8 text file in the shared INI dialect (`opensh_formats::ini`,
-//! whole-line `;` comments only):
+//! Every save is one UTF-8 JSON object, written pretty (two spaces, keys sorted):
 //!
 //! ```text
-//! ; OpenSH career save
-//! [save]
-//! Format=1
-//! Kind=career
-//! Profile=stock
-//! Layers=
-//! Build=OpenSH 0.1.0
-//! Written=2026-12-12T10:30:00Z
-//!
-//! [career]
-//! ...the kind's own sections...
-//!
-//! [end]
-//! Checksum=0123456789abcdef
+//! {
+//!   "build": "OpenSH 0.1.0",
+//!   "career": { ...the kind's own sections... },
+//!   "format": 1,
+//!   "kind": "career",
+//!   "layers": [],
+//!   "profile": "stock",
+//!   "written": "2026-12-12T10:30:00Z"
+//! }
 //! ```
 //!
-//! - the `[save]` [`Header`]: the format, the [`Kind`], the data profile and mod layers
+//! - the [`Header`] members: the format, the [`Kind`], the data profile and mod layers
 //!   ([`SaveProfile`]), the build that wrote it, the write time;
-//! - the kind's sections, read and written by the kind's own code through [`SaveDoc`];
-//! - the end marker ([`envelope`]): a file without it is cut off and refused, a file whose
-//!   checksum does not match is damaged and refused.
+//! - the kind's sections (every other member), read and written by the kind's own code
+//!   through [`SaveDoc`]; state types derive `serde::Serialize`/`Deserialize` and are turned
+//!   into values and loaded back in place by [`json`].
 //!
-//! Loading ([`load`]) checks the envelope, reads the format, runs the kind's upgrade steps
-//! `N → N+1` in order up to the current format ([`Schema`], [`upgrade`]), then refuses a
-//! save of another kind or another data profile. Writing ([`compose`], [`write_atomic`])
+//! Loading ([`load`]) parses the text (a file cut off is refused as [`SaveError::Truncated`],
+//! one that is not JSON as [`SaveError::Syntax`]), refuses another kind, runs the kind's
+//! upgrade steps `N → N+1` in order up to the current format ([`Schema`], [`upgrade`]),
+//! then refuses a save of another data profile. Writing ([`compose`], [`write_atomic`])
 //! goes to a temporary file that is renamed over the target, so a crash never leaves half a
-//! save. Formats from before the header existed can be read through
-//! [`Schema::legacy_format`] and are not sealed; without it, a headerless file that has a
-//! section named after the kind (`[career]`) is refused as from an older development build.
-//!
-//! Running state (a patrol's simulation) is saved field by field through [`Persist`]
-//! ([`persist`]): named `key=value` lines per subsystem section, never a memory image.
+//! save. Saves in the earlier text format (before JSON) are refused with
+//! [`SaveError::OldFormat`]; there is no converter.
 //!
 //! This crate knows nothing of careers or patrols; their types and conversions live with
-//! the code that owns the data (`opensh_campaign::save`).
+//! the code that owns the data (`opensh_campaign::save`, `opensh_sim::save`).
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 mod doc;
-pub mod envelope;
 mod file;
 mod header;
-pub mod persist;
+pub mod json;
 mod time;
 
-pub use doc::{DocSection, SaveDoc, clean_value};
+pub use doc::{SaveDoc, member, parse_value, read_member, read_member_into};
 pub use file::{read_text, write_atomic};
-pub use header::{BUILD, HEADER_SECTION, Header, Kind, SaveProfile};
-pub use persist::Persist;
+pub use header::{BUILD, HEADER_KEYS, Header, Kind, SaveProfile};
+pub use json::{JsonError, Mirror, from_value, load_into, to_value};
+pub use serde;
+pub use serde_json::{Map, Value, json};
 pub use time::utc_now;
 
 /// Why a save did not load or write.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
-    /// The text is not a save of this kind (no header and no older format key).
+    /// The text is not a save of this kind (no `format` and `kind`).
     #[error("not a {0} save")]
     NotASave(Kind),
-    /// A file of this kind from a development build before the `[save]` header (no
-    /// header, no format the schema reads): refused, never upgraded.
-    #[error("this {0} save is from an older development build and cannot be loaded")]
-    OldDevelopmentBuild(Kind),
+    /// A save in the text format of earlier development builds (before JSON): refused,
+    /// never converted.
+    #[error("this {0} save is in the old text format of an earlier build and cannot be loaded")]
+    OldFormat(Kind),
     /// A save of another kind.
     #[error("this is a {found} save, not a {expected} save")]
     WrongKind {
@@ -92,38 +84,38 @@ pub enum SaveError {
         /// The oldest format this build reads.
         oldest: u32,
     },
-    /// A field the format requires is absent or empty.
-    #[error("save: missing `{key}` in [{section}]")]
+    /// A member the format requires is absent.
+    #[error("save: missing `{key}` in `{section}`")]
     Missing {
         /// The section.
         section: String,
-        /// The key.
+        /// The member (empty: the section itself).
         key: String,
     },
-    /// A field has a value that does not parse.
-    #[error("save: bad value `{value}` for `{key}` in [{section}]")]
+    /// A member has a value that does not fit.
+    #[error("save: bad value `{value}` for `{key}` in `{section}`")]
     Bad {
         /// The section.
         section: String,
-        /// The key.
+        /// The member.
         key: String,
         /// The value as written.
         value: String,
     },
-    /// The end marker is missing: the file was cut off.
-    #[error(
-        "save is incomplete (no [{}] marker): the file was cut off",
-        envelope::END_SECTION
-    )]
-    Truncated,
-    /// The checksum does not match: the file was damaged.
-    #[error("save is damaged (checksum {found}, expected {expected})")]
-    Damaged {
-        /// The checksum written in the file.
-        expected: String,
-        /// The checksum of the text as read.
-        found: String,
+    /// A section's value does not fit its type (the path inside the section and why).
+    #[error("save: `{section}`: {error}")]
+    Field {
+        /// The section.
+        section: String,
+        /// The path in the section and what is wrong.
+        error: JsonError,
     },
+    /// The text ends early: the file was cut off.
+    #[error("save is incomplete: the file was cut off")]
+    Truncated,
+    /// The text is not a JSON object: the file was damaged.
+    #[error("save is damaged: {0}")]
+    Syntax(String),
     /// Made with another data profile or other mod layers (ADR 0021 point 2).
     #[error("this save was made with {saved}; the game is running {running}")]
     ProfileMismatch {
@@ -158,6 +150,25 @@ pub enum SaveError {
     },
 }
 
+impl SaveError {
+    /// A [`SaveError::Field`] of `section`.
+    pub fn field(section: &str, error: JsonError) -> SaveError {
+        SaveError::Field {
+            section: section.to_string(),
+            error,
+        }
+    }
+}
+
+/// 64-bit FNV-1a of `text` without carriage returns (stable ids and fingerprints).
+pub fn checksum(text: &str) -> u64 {
+    const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0000_0100_0000_01b3;
+    text.bytes()
+        .filter(|&b| b != b'\r')
+        .fold(OFFSET, |h, b| (h ^ u64::from(b)).wrapping_mul(PRIME))
+}
+
 /// One upgrade step: rewrites a document of format `N` (the step's place in
 /// [`Schema::steps`]) into format `N + 1`, given the running game's profile.
 pub type Step = fn(&mut SaveDoc, &SaveProfile) -> Result<(), SaveError>;
@@ -174,9 +185,6 @@ pub struct Schema {
     /// `steps[i]` upgrades format `oldest + i` to `oldest + i + 1`; the length is
     /// `current - oldest`.
     pub steps: &'static [Step],
-    /// Where formats from before the `[save]` header kept their version (section, key);
-    /// such files have no end marker.
-    pub legacy_format: Option<(&'static str, &'static str)>,
 }
 
 /// A save after [`load`]: its header and its document at the current format.
@@ -184,7 +192,7 @@ pub struct Schema {
 pub struct Loaded {
     /// The header (at the current format).
     pub header: Header,
-    /// The kind's sections (without `[save]` and the end marker).
+    /// The kind's sections (without the header's members).
     pub doc: SaveDoc,
     /// The format the file had, when it was upgraded.
     pub upgraded_from: Option<u32>,
@@ -230,48 +238,44 @@ pub fn upgrade(
     Ok(doc)
 }
 
-/// The format a document says it has: `[save] Format`, else the schema's older key.
-fn format_of(doc: &SaveDoc, schema: &Schema) -> Result<u32, SaveError> {
-    if let Some(h) = doc.section(HEADER_SECTION) {
-        return h.parse("Format");
-    }
-    if let Some((section, key)) = schema.legacy_format
-        && let Some(s) = doc.section(section)
-    {
-        return s.parse(key);
-    }
-    if doc.section(schema.kind.as_str()).is_some() {
-        return Err(SaveError::OldDevelopmentBuild(schema.kind));
-    }
-    Err(SaveError::NotASave(schema.kind))
-}
-
-/// Loads save text: checks the end marker (sealed formats), upgrades to the current
-/// format, checks the kind and that the save's profile is the running one.
+/// Loads save text: parses it, checks the kind, upgrades to the current format and checks
+/// that the save's profile is the running one.
 pub fn load(text: &str, schema: &Schema, running: &SaveProfile) -> Result<Loaded, SaveError> {
-    let mut doc = SaveDoc::parse(text);
-    if let Some(h) = doc.section(HEADER_SECTION) {
-        envelope::check(text)?;
-        // The kind first: another kind's formats mean nothing to this schema.
-        let kind = h.require("Kind")?;
-        if Kind::parse(kind) != Some(schema.kind) {
-            return Err(SaveError::WrongKind {
-                expected: schema.kind,
-                found: kind.to_string(),
-            });
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    if !trimmed.starts_with('{') {
+        // The text format of earlier builds started with a `;` comment or a `[section]`.
+        if trimmed.starts_with(';') || trimmed.starts_with('[') {
+            return Err(SaveError::OldFormat(schema.kind));
         }
-        doc.remove_section(envelope::END_SECTION);
+        return Err(SaveError::NotASave(schema.kind));
     }
-    let format = format_of(&doc, schema)?;
-    let mut doc = upgrade(schema, doc, format, running)?;
-    let header = Header::read(&doc)?;
+    let serde_json::Value::Object(mut top) = parse_value(trimmed)? else {
+        return Err(SaveError::NotASave(schema.kind));
+    };
+    if !top.contains_key("format") || !top.contains_key("kind") {
+        return Err(SaveError::NotASave(schema.kind));
+    }
+    // The kind first: another kind's formats mean nothing to this schema.
+    let kind = header::kind_of(&top)?;
+    if Kind::parse(kind) != Some(schema.kind) {
+        return Err(SaveError::WrongKind {
+            expected: schema.kind,
+            found: kind.to_string(),
+        });
+    }
+    let format = header::format_of(&top)?;
+    let mut header = Header::read(&top)?;
+    for key in HEADER_KEYS {
+        top.remove(key);
+    }
+    let doc = upgrade(schema, SaveDoc::from_map(top), format, running)?;
+    header.format = schema.current;
     if !header.profile.matches(running) {
         return Err(SaveError::ProfileMismatch {
             saved: header.profile.describe(),
             running: running.describe(),
         });
     }
-    doc.remove_section(HEADER_SECTION);
     Ok(Loaded {
         header,
         doc,
@@ -279,8 +283,8 @@ pub fn load(text: &str, schema: &Schema, running: &SaveProfile) -> Result<Loaded
     })
 }
 
-/// Save text for `body` (the kind's sections) at the schema's current format: a comment
-/// line, the `[save]` header (build and time of now), the body, the end marker.
+/// Save text for `body` (the kind's sections) at the schema's current format: the header
+/// (build and time of now) and the body in one object.
 pub fn compose(schema: &Schema, profile: &SaveProfile, body: &SaveDoc) -> String {
     let header = Header {
         format: schema.current,
@@ -294,13 +298,9 @@ pub fn compose(schema: &Schema, profile: &SaveProfile, body: &SaveDoc) -> String
 
 /// [`compose`] with a given header (tests, tools).
 pub fn compose_with(header: &Header, body: &SaveDoc) -> String {
-    let mut doc = SaveDoc::new();
-    header.write(&mut doc);
-    for s in body.sections() {
-        doc.push_section(s.clone());
-    }
-    let text = format!("; OpenSH {} save\n{}", header.kind, doc.to_text());
-    envelope::seal(text)
+    let mut top = body.clone().into_map();
+    header.write(&mut top);
+    json::to_text(&serde_json::Value::Object(top))
 }
 
 #[cfg(test)]

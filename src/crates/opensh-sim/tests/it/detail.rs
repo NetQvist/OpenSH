@@ -224,7 +224,7 @@ fn save_text(st: &SimState) -> String {
 /// Saves `w`, restores the save into the same scenario rebuilt, checks the two are equal,
 /// runs both on for `ticks` and checks again (state and save text).
 fn round_trip(w: &mut World, seed: u64, north: f64, ticks: u64) {
-    let doc = SaveDoc::parse(&save_text(&w.state));
+    let doc = SaveDoc::parse(&save_text(&w.state)).unwrap();
     let mut b = world(seed, north, false);
     save::restore(&mut b.state, &doc, None).expect("restores");
     let diff = save::differences(&w.state, &b.state);

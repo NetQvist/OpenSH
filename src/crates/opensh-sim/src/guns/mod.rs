@@ -72,7 +72,7 @@ use crate::time::{DT, Tick};
 use ballistics::{dispersion, normal};
 
 /// A boat's gun station (the crew compartments of the same names).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum GunStation {
     /// The deck gun(s): surface fire.
     Deck,
@@ -112,7 +112,9 @@ impl GunStation {
 }
 
 /// Fire discipline of a station.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum FireMode {
     /// Hold fire (the player's boat starts so).
     #[default]
@@ -343,7 +345,8 @@ impl Mount {
 }
 
 /// Where a round ends.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ShellOutcome {
     /// Hits a hull: point relative to the target at impact (along the hull forward,
     /// height above the waterline, across to starboard; m).
@@ -372,7 +375,8 @@ pub enum ShellOutcome {
 }
 
 /// A round in flight.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Shell {
     /// Firing unit.
     pub shooter: UnitId,
@@ -427,17 +431,21 @@ struct Row {
 }
 
 /// Gun table: one row per unit, plus the shells in flight.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GunState {
     rows: Vec<Row>,
     /// Rounds in flight.
     pub shells: Vec<Shell>,
     /// The gun library, set by [`equip`].
+    #[serde(skip)]
     pub library: Option<Arc<GunLibrary>>,
     /// How AI guns lay and fire (`Sim.cfg`; stock values until [`equip`] reads the data).
+    #[serde(skip)]
     pub ai: AiGunnery,
     /// The boat's crews' range rules (`CrewAI.cfg`; stock values until [`equip`] reads
     /// the data).
+    #[serde(skip)]
     pub crew: CrewGunnery,
 }
 
@@ -535,6 +543,11 @@ pub fn skill_pause_factor(skill: f64) -> f64 {
 }
 
 impl GunState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit (no mounts until [`equip`]).
     pub fn on_spawn(&mut self, _id: UnitId, _class: &UnitClass) {
         self.rows.push(Row {

@@ -58,8 +58,8 @@ Building blocks of the lowest layers: `opensh-formats`, `opensh-vfs`, `opensh-co
 
 | Need | Use | Crate |
 |------|-----|-------|
-| Save files: header, upgrade steps, end marker, atomic write, fields with named errors (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
-| Saving running state field by field (each subsystem its own section; how to add one: `documentation/saves.md`, "Saving a subsystem's state") | `opensh_save::{Persist, persist_struct!, persist_enum!, persist_variants!, persist_newtype!}` (every field saved or named in `[skip: ..]`, checked at compile time), `persist::{save_slice, load_slice, ..}`; the simulation's sections `opensh_sim::save::{save, restore, subsystems!, round_trip, differences, save_block}` | `opensh-save`, `opensh-sim` |
+| Save files: JSON header, upgrade steps, atomic write, members with errors naming the path (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
+| Saving running state (each subsystem one member; how to add one: `documentation/saves.md`, "Saving a state type") | `#[derive(serde::Serialize, serde::Deserialize)]` with `#[serde(skip)]` for what the rebuild sets; `opensh_save::{to_value, from_value, load_into, Mirror, mirror_serde!}` (in-place loads, exact floats, a saved mirror type where a type cannot derive); the simulation's members `opensh_sim::save::{save, restore, subsystems!, round_trip, differences}` | `opensh-save`, `opensh-sim` |
 
 ### opensh-testkit
 

@@ -94,7 +94,7 @@ pub const SEA_HEADING_STEP: f64 = 2.0;
 pub const REPORT_SEVERITY: f64 = 0.5;
 
 /// How the targets are drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Drift {
     /// No natural change (tools, tests and the museum; forced changes still work).
     #[default]
@@ -107,7 +107,8 @@ pub enum Drift {
 }
 
 /// The weather rules of a scenario.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WeatherRules {
     /// Fixed, mission or patrol.
     pub drift: Drift,
@@ -178,7 +179,7 @@ pub fn climate(sea_type: Option<i64>, month: Option<u32>) -> Climate {
 }
 
 /// The continuous weather everything reads.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Conditions {
     /// Meteorological visibility of the fog or haze alone (m).
     pub fog_visibility_m: f64,
@@ -345,7 +346,8 @@ pub struct SavedWeather {
 }
 
 /// The scenario's weather (`SimState::weather`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DynamicWeather {
     rules: WeatherRules,
     start: Levels,

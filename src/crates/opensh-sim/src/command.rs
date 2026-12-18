@@ -16,7 +16,9 @@ pub enum RadioReport {
 }
 
 /// Engine telegraph positions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum EngineOrder {
     /// Emergency astern (the data's `BackEmergency`, the most astern power).
     EmergencyAstern,

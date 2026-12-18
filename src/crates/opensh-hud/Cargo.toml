@@ -17,12 +17,15 @@ opensh-map.workspace = true
 opensh-player.workspace = true
 opensh-present.workspace = true
 opensh-render.workspace = true
-opensh-save.workspace = true
 opensh-sim.workspace = true
 opensh-ui.workspace = true
 opensh-vfs.workspace = true
+serde.workspace = true
 tracing.workspace = true
 winit.workspace = true
+
+[dev-dependencies]
+opensh-save.workspace = true
 
 [lints]
 workspace = true

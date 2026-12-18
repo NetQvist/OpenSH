@@ -124,7 +124,8 @@ impl AirWeather {
 
 /// The air sessions of a patrol: call [`AirPatrols::update`] as campaign time passes; it
 /// runs every session since the last call and returns the aircraft launched at the player.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AirPatrols {
     seed: u64,
     /// Last session run (number of session intervals since the campaign epoch).
@@ -134,15 +135,18 @@ pub struct AirPatrols {
     increase: [f64; 3],
     /// The mission fog level at the boat (0..3; the game sets it before each update, not
     /// saved).
+    #[serde(skip)]
     pub fog_level: i64,
     /// From this fog level the sessions launch nothing (not saved: the profile's
     /// `[CAMPAIGN WORLD] GroundingFogLevel`; GWX 2, from its manual, mod-pack
     /// documentation, clean-room rewrite, `gwx/kc-manual`: "aircraft do not fly from
     /// airbases in medium fog"; `None` in stock and OAE: the data has no fog term and the
     /// observer (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
+    #[serde(skip)]
     pub grounding_fog_level: Option<i64>,
     /// The weather at the boat (wind, rain, the cloud deck; the game sets it before each
     /// update, not saved): it lowers every base's chance ([`AirWeather::factor`]).
+    #[serde(skip)]
     pub weather: AirWeather,
     /// Where the player's last contact report placed the enemy: the friendly bases' sessions
     /// search there while the friendly side's increase lasts (saved; older saves load
@@ -165,17 +169,6 @@ pub struct AirPatrols {
     /// loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
 }
-
-opensh_save::persist_struct!(AirPatrols {
-    seed,
-    last,
-    increase,
-    pending [if_saved "n"],
-    friendly_target [if_saved],
-    friendly_target_ships [if_saved],
-    radio_fix [if_saved],
-    radio_fix_sessions [if_saved],
-} [skip: fog_level, grounding_fog_level, weather]);
 
 impl Default for AirPatrols {
     fn default() -> Self {

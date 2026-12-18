@@ -43,7 +43,8 @@ pub enum DecoyRefusal {
 }
 
 /// One decoy in the water.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Decoy {
     /// Serial number (per scenario).
     pub id: u32,
@@ -77,7 +78,8 @@ pub struct DecoyLauncherView {
 }
 
 /// An escort that took a decoy for the boat, and since when.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Taken {
     observer: u32,
     decoy: u32,
@@ -93,8 +95,10 @@ pub(crate) struct Lure {
     pub(crate) decoy: u32,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
+    #[serde(skip)]
     kind: Option<DecoyType>,
     left: u32,
     last: Option<Tick>,
@@ -112,7 +116,8 @@ pub(crate) struct LureQuery {
 }
 
 /// Launchers (one row per unit) and the decoys in the water (part of `SensorState`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DecoyState {
     rows: Vec<Row>,
     decoys: Vec<Decoy>,
@@ -373,47 +378,6 @@ impl Default for Decoy {
             launched: Tick(0),
             expires: Tick(0),
             surface: 0.0,
-        }
-    }
-}
-
-/// The decoys' part of a patrol save (`crate::save`, `documentation/saves.md`): decoys
-/// left and the last launch per boat, the decoys in the water, which escorts took which
-/// decoy, the serial counter. The decoy types come back from the fit.
-mod save {
-    use opensh_save::persist::{join, load_slice, save_slice};
-    use opensh_save::{DocSection, Persist, SaveError};
-
-    use super::{Decoy, DecoyState, Row, Taken};
-
-    opensh_save::persist_struct!(Decoy {
-        id,
-        owner,
-        position,
-        velocity,
-        launched,
-        expires,
-        surface,
-    });
-    opensh_save::persist_struct!(Taken {
-        observer,
-        decoy,
-        at
-    });
-    opensh_save::persist_struct!(Row { left, last } [skip: kind]);
-
-    impl Persist for DecoyState {
-        fn save(&self, s: &mut DocSection, key: &str) {
-            save_slice(s, &join(key, "rows"), &self.rows);
-            self.decoys.save(s, &join(key, "decoys"));
-            self.taken.save(s, &join(key, "taken"));
-            self.next_id.save(s, &join(key, "next_id"));
-        }
-        fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-            load_slice(s, &join(key, "rows"), &mut self.rows)?;
-            self.decoys.load(s, &join(key, "decoys"))?;
-            self.taken.load(s, &join(key, "taken"))?;
-            self.next_id.load(s, &join(key, "next_id"))
         }
     }
 }

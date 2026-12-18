@@ -11,7 +11,9 @@ use crate::time::CampaignTime;
 
 /// Identity of a placed group: stable across queries with the same seed, so a streaming
 /// caller can tell groups apart over time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct GroupKey {
     /// Layer of the template.
     pub layer: Layer,

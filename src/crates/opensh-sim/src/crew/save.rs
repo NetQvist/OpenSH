@@ -10,172 +10,23 @@
 //! A saved crew needs the rebuilt scenario to have a crew for that unit as well (the
 //! scenario's loader makes it); otherwise the load fails with a restore error.
 
-use opensh_save::persist::{join, parse_key};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
+use opensh_save::Value;
+use opensh_save::json::{check_len, load_into};
+use serde::{Deserialize, Serialize};
 
 use super::*;
 
-persist_enum!(Compartment {
-    Bridge,
-    RadioRoom,
-    CommandRoom,
-    DieselEngines,
-    ElectricEngines,
-    BowTorpedo,
-    BowQuarters,
-    SternQuarters,
-    SternTorpedo,
-    DeckGun,
-    Flak,
-    DamageControl,
-});
-persist_enum!(CrewType {
-    Sailor,
-    PettyOfficer,
-    Officer,
-});
-persist_enum!(Health {
-    Healthy,
-    Wounded,
-    Dead,
-});
-persist_enum!(EfficiencyLevel {
-    None,
-    Minimal,
-    Normal,
-    High,
-});
-/// The refusals without a value, saved by name.
-const UNIT_REFUSALS: [CrewRefusal; 29] = [
-    CrewRefusal::CompartmentFull,
-    CrewRefusal::QuartersFull,
-    CrewRefusal::NoCrewAvailable,
-    CrewRefusal::SameCompartment,
-    CrewRefusal::AlreadyInQuarters,
-    CrewRefusal::Submerged,
-    CrewRefusal::RoughWater,
-    CrewRefusal::DeckGunRoughSea,
-    CrewRefusal::FlakRoughSea,
-    CrewRefusal::WatchAndGuns,
-    CrewRefusal::BuryWhileSubmerged,
-    CrewRefusal::NotAccessible,
-    CrewRefusal::RechargeSubmerged,
-    CrewRefusal::SnorkelNotAvailable,
-    CrewRefusal::DeckGunNotCrewed,
-    CrewRefusal::FlakNotActive,
-    CrewRefusal::FlakCrewShort,
-    CrewRefusal::NoDeckGun,
-    CrewRefusal::NoFlakGun,
-    CrewRefusal::SonarOff,
-    CrewRefusal::TooDeepToLaunch,
-    CrewRefusal::NoRepairTeam,
-    CrewRefusal::NoDamageToRepair,
-    CrewRefusal::CompartmentFlooded,
-    CrewRefusal::QuartersFlooded,
-    CrewRefusal::CompartmentDestroyed,
-    CrewRefusal::QuartersDestroyed,
-    CrewRefusal::DeadToRepairTeam,
-    CrewRefusal::WoundedToRepairTeam,
-];
-/// Name prefix of [`CrewRefusal::ShallowCrashDive`] (`ShallowCrashDive:<metres>`).
-const SHALLOW_CRASH_DIVE: &str = "ShallowCrashDive:";
-
-/// The saved name of a refusal without a value (`None` for one with a value).
-fn refusal_name(r: CrewRefusal) -> Option<&'static str> {
-    Some(match r {
-        CrewRefusal::CompartmentFull => "CompartmentFull",
-        CrewRefusal::QuartersFull => "QuartersFull",
-        CrewRefusal::NoCrewAvailable => "NoCrewAvailable",
-        CrewRefusal::SameCompartment => "SameCompartment",
-        CrewRefusal::AlreadyInQuarters => "AlreadyInQuarters",
-        CrewRefusal::Submerged => "Submerged",
-        CrewRefusal::RoughWater => "RoughWater",
-        CrewRefusal::DeckGunRoughSea => "DeckGunRoughSea",
-        CrewRefusal::FlakRoughSea => "FlakRoughSea",
-        CrewRefusal::WatchAndGuns => "WatchAndGuns",
-        CrewRefusal::BuryWhileSubmerged => "BuryWhileSubmerged",
-        CrewRefusal::NotAccessible => "NotAccessible",
-        CrewRefusal::RechargeSubmerged => "RechargeSubmerged",
-        CrewRefusal::SnorkelNotAvailable => "SnorkelNotAvailable",
-        CrewRefusal::DeckGunNotCrewed => "DeckGunNotCrewed",
-        CrewRefusal::FlakNotActive => "FlakNotActive",
-        CrewRefusal::FlakCrewShort => "FlakCrewShort",
-        CrewRefusal::NoDeckGun => "NoDeckGun",
-        CrewRefusal::NoFlakGun => "NoFlakGun",
-        CrewRefusal::SonarOff => "SonarOff",
-        CrewRefusal::TooDeepToLaunch => "TooDeepToLaunch",
-        CrewRefusal::NoRepairTeam => "NoRepairTeam",
-        CrewRefusal::NoDamageToRepair => "NoDamageToRepair",
-        CrewRefusal::CompartmentFlooded => "CompartmentFlooded",
-        CrewRefusal::QuartersFlooded => "QuartersFlooded",
-        CrewRefusal::CompartmentDestroyed => "CompartmentDestroyed",
-        CrewRefusal::QuartersDestroyed => "QuartersDestroyed",
-        CrewRefusal::DeadToRepairTeam => "DeadToRepairTeam",
-        CrewRefusal::WoundedToRepairTeam => "WoundedToRepairTeam",
-        CrewRefusal::ShallowCrashDive { .. } | CrewRefusal::PostEmpty(_) => return None,
-    })
-}
-
-/// Name prefix of [`CrewRefusal::PostEmpty`] (`PostEmpty:<post>`).
-const POST_EMPTY: &str = "PostEmpty:";
-
-/// The saved name of a post.
-fn post_name(p: Post) -> &'static str {
-    match p {
-        Post::Watch => "Watch",
-        Post::Helm => "Helm",
-        Post::Navigation => "Navigation",
-        Post::Weapons => "Weapons",
-        Post::Radio => "Radio",
-        Post::Sonar => "Sonar",
+impl Crew {
+    /// The defaults of a saved crew's missing keys (no men; a saved crew loads into the
+    /// rebuilt one, whose rules and layout stay).
+    pub(crate) fn blank() -> Self {
+        Crew::new(CrewRules::default(), BoatLayout::default(), Vec::new())
     }
 }
-
-impl Persist for CrewRefusal {
-    const LEAF: bool = true;
-    fn save(&self, s: &mut DocSection, key: &str) {
-        match *self {
-            CrewRefusal::ShallowCrashDive { under_keel } => {
-                s.set(key, format!("{SHALLOW_CRASH_DIVE}{under_keel}"));
-            }
-            CrewRefusal::PostEmpty(p) => {
-                s.set(key, format!("{POST_EMPTY}{}", post_name(p)));
-            }
-            r => {
-                s.set(key, refusal_name(r).unwrap_or_default());
-            }
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let v = opensh_save::persist::raw(s, key)?.trim();
-        if let Some(n) = v.strip_prefix(SHALLOW_CRASH_DIVE) {
-            let under_keel = n.parse().map_err(|_| s.bad(key, v))?;
-            *self = CrewRefusal::ShallowCrashDive { under_keel };
-            return Ok(());
-        }
-        if let Some(n) = v.strip_prefix(POST_EMPTY) {
-            let post = Post::ALL.into_iter().find(|p| post_name(*p) == n);
-            *self = CrewRefusal::PostEmpty(post.ok_or_else(|| s.bad(key, v))?);
-            return Ok(());
-        }
-        // Saves before the six posts: the helm's refusal.
-        if v == "NoHelmsman" {
-            *self = CrewRefusal::PostEmpty(Post::Helm);
-            return Ok(());
-        }
-        *self = UNIT_REFUSALS
-            .into_iter()
-            .find(|r| refusal_name(*r) == Some(v))
-            .ok_or_else(|| s.bad(key, v))?;
-        Ok(())
-    }
-}
-persist_struct!(CompartmentStatus { men, effect, level });
 
 impl CrewMember {
-    /// An empty man to load a saved one into.
-    fn blank() -> Self {
+    /// An empty man to load a saved one into (and the defaults of a man's missing keys).
+    pub(crate) fn blank() -> Self {
         Self {
             name: String::new(),
             crew_type: CrewType::Sailor,
@@ -198,110 +49,55 @@ impl CrewMember {
     }
 }
 
-persist_struct!(CrewMember {
-    name,
-    crew_type,
-    grade,
-    qualifications,
-    experience,
-    renown,
-    patrols,
-    morale,
-    fatigue,
-    health,
-    hit_points,
-    compartment [option Compartment::Bridge],
-    post,
-    roster_slot,
-    // Saves before the voices were read lack it (none then).
-    voice [if_saved],
-    // Saves before the decoration rules lack these (none then).
-    fatigue_ceiling_cut [if_saved],
-    fatigue_immune [if_saved],
-});
+/// The crews as saved: a saved crew loads into the crew the rebuilt scenario made for the
+/// unit (its rules and layout are the data's).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedCrews {
+    fatigue_held: bool,
+    rows: Vec<Value>,
+}
 
-persist_struct!(Crew {
-    members [vec CrewMember::blank()],
-    ashore,
-    status,
-    surfaced,
-    guns_manned,
-    watch_below,
-    engine_moved,
-    guns_firing,
-    repairing,
-    torpedoes [vec UnitId(0)],
-    hit [vec UnitId(0)],
-    last_refusal [option CrewRefusal::CompartmentFull],
-    full,
-    started [if_saved "0"],
-    // Saves before the deck men lack them (nobody on deck; the crew on deck, if up, take
-    // their men again at the next update).
-    on_deck [if_saved "n"],
-    deck_since [if_saved],
-} [skip: rules, layout, ruined, sensor_switches, short_warned]);
+impl opensh_save::Mirror for CrewState {
+    type Saved = SavedCrews;
 
-/// Key of [`CrewState::fatigue_held`].
-const FATIGUE_HELD: &str = "fatigue_held";
-
-impl Persist for CrewState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.fatigue_held.save(s, &join(key, FATIGUE_HELD));
-        let rows = join(key, "rows");
-        s.set(&join(&rows, "n"), self.rows.len());
-        for (i, row) in self.rows.iter().enumerate() {
-            let at = join(&rows, &i.to_string());
-            match row {
-                None => {
-                    s.set(&at, "");
-                }
-                Some(c) => {
-                    s.set(&at, "1");
-                    c.save(s, &at);
-                }
-            }
+    fn to_saved(&self) -> SavedCrews {
+        SavedCrews {
+            fatigue_held: self.fatigue_held,
+            rows: self.rows.iter().map(opensh_save::to_value).collect(),
         }
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        // Saves from before the flag was kept: not held (the game orders it again).
-        let held = join(key, FATIGUE_HELD);
-        self.fatigue_held = false;
-        if s.get(&held).is_some() {
-            self.fatigue_held.load(s, &held)?;
-        }
-        let rows = join(key, "rows");
-        let n: usize = parse_key(s, &join(&rows, "n"))?;
-        if n != self.rows.len() {
-            return Err(SaveError::Restore(format!(
-                "[{}] `{rows}` has {n} rows, the scenario {}",
-                s.name,
-                self.rows.len()
-            )));
-        }
-        for (i, row) in self.rows.iter_mut().enumerate() {
-            let at = join(&rows, &i.to_string());
-            if opensh_save::persist::raw(s, &at)?.is_empty() {
+    fn load_saved(&mut self, saved: SavedCrews) -> Result<(), String> {
+        self.fatigue_held = saved.fatigue_held;
+        check_len(saved.rows.len(), self.rows.len()).map_err(|e| e.at_key("rows").to_string())?;
+        for (i, (row, v)) in self.rows.iter_mut().zip(&saved.rows).enumerate() {
+            if v.is_null() {
                 *row = None;
                 continue;
             }
-            match row {
-                Some(c) => c.load(s, &at)?,
-                None => {
-                    return Err(SaveError::Restore(format!(
-                        "[{}] unit {i} has a crew in the save but not in the scenario",
-                        s.name
-                    )));
-                }
-            }
+            let Some(crew) = row else {
+                return Err(format!(
+                    "unit {i} has a crew in the save but not in the scenario"
+                ));
+            };
+            load_into(&mut **crew, v).map_err(|e| e.at_index(i).at_key("rows").to_string())?;
         }
         Ok(())
     }
+
+    fn blank() -> CrewState {
+        CrewState::default()
+    }
 }
+
+opensh_save::mirror_serde!(CrewState);
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::save::round_trip;
 
@@ -350,41 +146,28 @@ mod tests {
     fn held_fatigue_round_trips_and_defaults_to_running() {
         let mut a = CrewState::default();
         a.fatigue_held = true;
-        let mut s = DocSection::new("t");
-        a.save(&mut s, "crew");
+        let saved = opensh_save::to_value(&a);
         let mut b = CrewState::default();
-        b.load(&s, "crew").unwrap();
+        opensh_save::load_into(&mut b, &saved).unwrap();
         assert!(b.fatigue_held);
-        // A save from before the flag was kept.
-        let mut old = DocSection::new("t");
-        old.set("crew.rows.n", 0);
-        b.load(&old, "crew").unwrap();
+        // A save without the flag.
+        let old = opensh_save::json!({ "rows": [] });
+        opensh_save::load_into(&mut b, &old).unwrap();
         assert!(!b.fatigue_held);
     }
 
     #[test]
-    fn refusals_save_by_name() {
-        let mut s = DocSection::new("t");
-        for (i, r) in UNIT_REFUSALS
-            .into_iter()
-            .chain([CrewRefusal::ShallowCrashDive { under_keel: 12 }])
-            .chain(Post::ALL.map(CrewRefusal::PostEmpty))
-            .enumerate()
+    fn refusals_round_trip() {
+        for r in [
+            CrewRefusal::Submerged,
+            CrewRefusal::ShallowCrashDive { under_keel: 12 },
+        ]
+        .into_iter()
+        .chain(Post::ALL.map(CrewRefusal::PostEmpty))
         {
-            let key = i.to_string();
-            r.save(&mut s, &key);
-            let mut back = CrewRefusal::CompartmentFull;
-            back.load(&s, &key).unwrap();
-            assert_eq!(back, r);
+            let saved = opensh_save::to_value(&r);
+            assert_eq!(opensh_save::from_value::<CrewRefusal>(&saved).unwrap(), r);
         }
-        assert_eq!(s.get("5"), Some("Submerged"));
-        assert_eq!(s.get("29"), Some("ShallowCrashDive:12"));
-        assert_eq!(s.get("31"), Some("PostEmpty:Helm"));
-        // Saves before the six posts.
-        s.set("old", "NoHelmsman");
-        let mut back = CrewRefusal::CompartmentFull;
-        back.load(&s, "old").unwrap();
-        assert_eq!(back, CrewRefusal::PostEmpty(Post::Helm));
     }
 
     #[test]

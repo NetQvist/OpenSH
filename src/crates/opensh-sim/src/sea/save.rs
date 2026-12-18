@@ -1,121 +1,66 @@
-//! Save of the sea (`[sim sea]`): whether it is modelled, the wave keys, the sea state
+//! Save of the sea (`sim.sea`): whether it is modelled, the wave keys, the sea state
 //! (wind, fetch, optional swell) and the field seed: what is needed to rebuild the model
 //! identically. On load the sea is rebuilt (`Sea::new`) only if it differs from the one the
 //! scenario was rebuilt with, so an unchanged sea keeps its built sampler.
 
-use glam::DVec2;
-use opensh_ocean::{Fetch, SeaState, Swell, WindSea};
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError};
+use opensh_ocean::SeaState;
+use serde::{Deserialize, Serialize};
 
 use super::{Sea, WaveConfig};
 
-opensh_save::persist_struct!(WaveConfig {
-    amplitude,
-    attenuation
-});
-
-fn save_state(st: &SeaState, s: &mut DocSection, key: &str) {
-    let k = |n: &str| join(key, n);
-    st.wind.speed.save(s, &k("wind_speed"));
-    st.wind.direction.save(s, &k("wind_direction"));
-    match st.wind.fetch {
-        Fetch::FullyDeveloped | Fetch::Observed => Option::<f64>::None.save(s, &k("fetch")),
-        Fetch::Limited { metres } => Some(metres).save(s, &k("fetch")),
-    }
-    // Absent in older saves (a fully developed sea).
-    if st.wind.fetch == Fetch::Observed {
-        true.save(s, &k("observed"));
-    }
-    match &st.swell {
-        None => {
-            s.set(&k("swell"), "");
-        }
-        Some(w) => {
-            s.set(&k("swell"), "1");
-            w.significant_height.save(s, &k("swell.significant_height"));
-            w.peak_period.save(s, &k("swell.peak_period"));
-            w.direction.save(s, &k("swell.direction"));
-            w.gamma.save(s, &k("swell.gamma"));
-            w.spreading.save(s, &k("swell.spreading"));
-        }
-    }
+/// The sea as saved: the wave keys and, when modelled, the field seed and the sea state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedSea {
+    config: WaveConfig,
+    #[serde(default)]
+    model: Option<SavedModel>,
 }
 
-fn load_state(s: &DocSection, key: &str) -> Result<SeaState, SaveError> {
-    let k = |n: &str| join(key, n);
-    let mut speed = 0.0f64;
-    speed.load(s, &k("wind_speed"))?;
-    let mut direction = DVec2::X;
-    direction.load(s, &k("wind_direction"))?;
-    let mut fetch: Option<f64> = None;
-    fetch.load(s, &k("fetch"))?;
-    let mut observed = false;
-    if s.get(&k("observed")).is_some() {
-        observed.load(s, &k("observed"))?;
-    }
-    let swell = if opensh_save::persist::raw(s, &k("swell"))?.is_empty() {
-        None
-    } else {
-        let mut w = Swell::new(0.0, 0.0, DVec2::X);
-        w.significant_height
-            .load(s, &k("swell.significant_height"))?;
-        w.peak_period.load(s, &k("swell.peak_period"))?;
-        w.direction.load(s, &k("swell.direction"))?;
-        w.gamma.load(s, &k("swell.gamma"))?;
-        w.spreading.load(s, &k("swell.spreading"))?;
-        Some(w)
-    };
-    Ok(SeaState {
-        wind: WindSea {
-            speed,
-            direction,
-            fetch: match fetch {
-                Some(metres) => Fetch::Limited { metres },
-                None if observed => Fetch::Observed,
-                None => Fetch::FullyDeveloped,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedModel {
+    seed: u64,
+    state: SeaState,
+}
+
+impl opensh_save::Mirror for Sea {
+    type Saved = SavedSea;
+
+    fn to_saved(&self) -> SavedSea {
+        SavedSea {
+            config: self.config,
+            model: match (self.sea_state(), self.seed()) {
+                (Some(state), Some(seed)) => Some(SavedModel { seed, state }),
+                _ => None,
             },
-        },
-        swell,
-    })
-}
-
-impl Persist for Sea {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |n: &str| join(key, n);
-        self.config.save(s, &k("config"));
-        match (self.sea_state(), self.seed()) {
-            (Some(st), Some(seed)) => {
-                true.save(s, &k("modelled"));
-                seed.save(s, &k("seed"));
-                save_state(&st, s, &k("state"));
-            }
-            _ => false.save(s, &k("modelled")),
         }
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |n: &str| join(key, n);
-        self.config.load(s, &k("config"))?;
-        let mut modelled = false;
-        modelled.load(s, &k("modelled"))?;
-        if !modelled {
+    fn load_saved(&mut self, saved: SavedSea) -> Result<(), String> {
+        self.config = saved.config;
+        let Some(m) = saved.model else {
             self.model = None;
             return Ok(());
-        }
-        let mut seed = 0u64;
-        seed.load(s, &k("seed"))?;
-        let st = load_state(s, &k("state"))?;
-        if self.sea_state() != Some(st) || self.seed() != Some(seed) {
-            *self = Sea::new(st, seed, self.config);
+        };
+        if self.sea_state() != Some(m.state) || self.seed() != Some(m.seed) {
+            *self = Sea::new(m.state, m.seed, self.config);
         }
         Ok(())
     }
+
+    fn blank() -> Sea {
+        Sea::default()
+    }
 }
+
+opensh_save::mirror_serde!(Sea);
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
+    use glam::DVec2;
+    use opensh_ocean::Swell;
 
     #[test]
     fn sea_round_trip_and_rebuild() {

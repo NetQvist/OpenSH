@@ -1,80 +1,12 @@
-//! Save of the land sites (`[sim land]`): every site added so far (removed ones too, so
+//! Save of the land sites (`sim.land`): every site added so far (removed ones too, so
 //! indices stay stable) with its guns' next-round times, counts and target, its model,
 //! footprint, strength and damage, and the rounds in flight. Nothing is left out: the
 //! sites come from the campaign's streaming, not from the rebuild.
 
-use opensh_save::{persist_enum, persist_struct};
-
-use super::{LandShell, LandSite, LandState, SiteGun, SiteKind, SiteStrength};
-
-persist_enum!(SiteKind {
-    Battery as "battery",
-    Flak as "flak",
-    Searchlight as "searchlight",
-    Structure as "structure",
-});
-persist_struct!(SiteGun {
-    name,
-    anti_aircraft,
-    max_range,
-    interval,
-    muzzle_speed,
-    calibre,
-    damage,
-    volley,
-    next,
-    fired,
-    traverse[if_saved "0"],
-    elevation[if_saved "0"],
-    windows[if_saved "n"],
-    aim[if_saved "n"],
-});
-persist_struct!(LandSite {
-    name,
-    class,
-    kind,
-    side,
-    position,
-    heading[if_saved],
-    skill,
-    guns,
-    group,
-    active,
-    fired,
-    hits,
-    target,
-    sight,
-    model,
-    size,
-    strength,
-    damage,
-    destroyed,
-    loadout[if_saved],
-});
-persist_struct!(SiteStrength {
-    hit_points,
-    armour,
-    multiplier,
-    armour_factor,
-    threshold,
-});
-persist_struct!(LandShell {
-    site,
-    gun[if_saved],
-    fired[if_saved],
-    target,
-    penetration,
-    local,
-    impact,
-    hit,
-    end,
-    effect,
-    area,
-});
-persist_struct!(LandState { sites, shells });
-
 #[cfg(test)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::state::Side;
     use crate::time::Tick;

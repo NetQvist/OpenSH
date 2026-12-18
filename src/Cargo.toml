@@ -36,7 +36,12 @@ opensh-net = { path = "crates/opensh-net" }
 # External crates (licences must be GPL-3-compatible, ADR 0002)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
-glam = "0.34"
+glam = { version = "0.34", features = ["serde"] }
+# Saves (ADR 0021): derives, shared names (`rc`), JSON with exact float reading, and the
+# derive's in-place loading (`opensh_save::json`).
+serde = { version = "1", features = ["derive", "rc"] }
+serde_derive = { version = "1", features = ["deserialize_in_place"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 wgpu = "31"
 winit = "0.30"

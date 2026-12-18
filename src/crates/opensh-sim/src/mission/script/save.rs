@@ -1,11 +1,11 @@
-//! Save of the mission script (`[sim mission]`, present when the scenario has a script):
+//! Save of the mission script (`sim.mission`, present when the scenario has a script):
 //! what changes during play: per objective its status, visibility and settle tick; per
 //! trigger the tick it fired; per event whether it ran; the dormant groups' wake state;
 //! the deaths and messages recorded, the messages waiting, the mission status and end,
 //! the crew count at the start, the start tick, the dead / hit-by-player / player-weapon
 //! flags and the player's unit; with several player boats (multiplayer) also the other
 //! boats, their crews at the start and which boat each kill, hit and weapon is credited
-//! to (left out in single play, whose save stays as it was).
+//! to (left out in single play).
 //!
 //! Left out: the parsed definitions (names, objective kinds, trigger conditions, event
 //! actions, zones, class tonnage, the load report), which the rebuild makes identically
@@ -15,62 +15,166 @@
 //! `removed` in the units' save) and the random placement (the rebuild draws it again
 //! from the same seed).
 
-use opensh_save::persist::{join, load_option_with, load_slice, save_option, save_slice};
-use opensh_save::{DocSection, Persist, SaveError, persist_enum, persist_struct};
+use serde::{Deserialize, Serialize};
 
 use super::{
-    CrewCount, Dormant, EndReason, Event, KillRecord, MissionMessage, MissionScript, MissionStatus,
-    Objective, ObjectiveStatus, Trigger,
+    CrewCount, EndReason, KillRecord, MissionMessage, MissionScript, MissionStatus, ObjectiveStatus,
 };
 use crate::state::{ShipCategory, Side, UnitId, UnitKind};
 use crate::time::Tick;
 
-persist_enum!(ObjectiveStatus {
-    Incomplete,
-    Complete,
-    Failed
-});
-persist_enum!(MissionStatus {
-    InProgress,
-    Accomplished,
-    Failed,
-    BoatLost
-});
-persist_enum!(EndReason { BoatLost, Quit });
-persist_enum!(ShipCategory {
-    Merchant,
-    Warship,
-    Submarine,
-    Other
-});
-persist_struct!(CrewCount {
-    healthy,
-    wounded,
-    dead
-});
-persist_struct!(Objective {
-    status,
-    shown,
-    settled_at
-} [skip: name, kind, importance, renown]);
-persist_struct!(Trigger { fired } [skip: name, condition]);
-persist_struct!(Event { done } [skip: name, triggers, action]);
-persist_struct!(KillRecord {
-    unit,
-    name,
-    class,
-    kind,
-    category,
-    side,
-    tonnage,
-    tick,
-    by_player
-});
-persist_struct!(MissionMessage {
-    tick,
-    text,
-    critical
-});
+/// An objective's changing part.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedObjective {
+    status: ObjectiveStatus,
+    shown: bool,
+    settled_at: Option<Tick>,
+}
+
+/// A dormant entry's changing part.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedDormant {
+    woken: bool,
+    /// Its convoy is still waiting to be formed.
+    convoy_waiting: bool,
+}
+
+/// The script as saved. The lists of boats (multiplayer) are left out when empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedMission {
+    objectives: Vec<SavedObjective>,
+    /// The tick each trigger fired.
+    triggers: Vec<Option<Tick>>,
+    /// Whether each event ran.
+    events: Vec<bool>,
+    dormant: Vec<SavedDormant>,
+    kills: Vec<KillRecord>,
+    messages: Vec<MissionMessage>,
+    pending: Vec<usize>,
+    status: MissionStatus,
+    ended: Option<(EndReason, Tick)>,
+    crew_start: Option<CrewCount>,
+    start: Tick,
+    dead: Vec<bool>,
+    hit_by_player: Vec<bool>,
+    player_weapon: Vec<bool>,
+    player: Option<UnitId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_players: Vec<UnitId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_crew_start: Vec<CrewCount>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kill_by: Vec<Option<UnitId>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hit_by_boat: Vec<Option<UnitId>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    weapon_by_boat: Vec<Option<UnitId>>,
+}
+
+/// Checks that a saved list has as many entries as the rebuilt script's.
+fn same_len(what: &str, saved: usize, rebuilt: usize) -> Result<(), String> {
+    if saved == rebuilt {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what}: the save has {saved}, the scenario {rebuilt}"
+        ))
+    }
+}
+
+impl opensh_save::Mirror for MissionScript {
+    type Saved = SavedMission;
+
+    fn to_saved(&self) -> SavedMission {
+        SavedMission {
+            objectives: self
+                .objectives
+                .iter()
+                .map(|o| SavedObjective {
+                    status: o.status,
+                    shown: o.shown,
+                    settled_at: o.settled_at,
+                })
+                .collect(),
+            triggers: self.triggers.iter().map(|t| t.fired).collect(),
+            events: self.events.iter().map(|e| e.done).collect(),
+            dormant: self
+                .dormant
+                .iter()
+                .map(|d| SavedDormant {
+                    woken: d.woken,
+                    convoy_waiting: d.convoy.is_some(),
+                })
+                .collect(),
+            kills: self.kills.clone(),
+            messages: self.messages.clone(),
+            pending: self.pending.clone(),
+            status: self.status,
+            ended: self.ended,
+            crew_start: self.crew_start,
+            start: self.start,
+            dead: self.dead.clone(),
+            hit_by_player: self.credit.hit.clone(),
+            player_weapon: self.credit.weapon.clone(),
+            player: self.player,
+            other_players: self.others.clone(),
+            other_crew_start: self.others_crew_start.clone(),
+            kill_by: self.kill_by.clone(),
+            hit_by_boat: self.credit.by.clone(),
+            weapon_by_boat: self.credit.weapon_by.clone(),
+        }
+    }
+
+    fn load_saved(&mut self, s: SavedMission) -> Result<(), String> {
+        same_len("objectives", s.objectives.len(), self.objectives.len())?;
+        same_len("triggers", s.triggers.len(), self.triggers.len())?;
+        same_len("events", s.events.len(), self.events.len())?;
+        same_len("dormant", s.dormant.len(), self.dormant.len())?;
+        for (o, saved) in self.objectives.iter_mut().zip(s.objectives) {
+            o.status = saved.status;
+            o.shown = saved.shown;
+            o.settled_at = saved.settled_at;
+        }
+        for (t, fired) in self.triggers.iter_mut().zip(s.triggers) {
+            t.fired = fired;
+        }
+        for (e, done) in self.events.iter_mut().zip(s.events) {
+            e.done = done;
+        }
+        for (d, saved) in self.dormant.iter_mut().zip(s.dormant) {
+            d.woken = saved.woken;
+            if !saved.convoy_waiting {
+                d.convoy = None;
+            }
+        }
+        self.kills = s.kills;
+        self.messages = s.messages;
+        self.pending = s.pending;
+        self.status = s.status;
+        self.ended = s.ended;
+        self.crew_start = s.crew_start;
+        self.start = s.start;
+        self.dead = s.dead;
+        self.credit.hit = s.hit_by_player;
+        self.credit.weapon = s.player_weapon;
+        self.player = s.player;
+        self.others = s.other_players;
+        self.others_crew_start = s.other_crew_start;
+        self.kill_by = s.kill_by;
+        self.credit.by = s.hit_by_boat;
+        self.credit.weapon_by = s.weapon_by_boat;
+        Ok(())
+    }
+
+    fn blank() -> MissionScript {
+        MissionScript::default()
+    }
+}
+
+opensh_save::mirror_serde!(MissionScript);
 
 impl Default for KillRecord {
     fn default() -> Self {
@@ -98,111 +202,9 @@ impl Default for MissionMessage {
     }
 }
 
-impl Persist for Dormant {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        self.woken.save(s, &join(key, "woken"));
-        self.convoy.is_some().save(s, &join(key, "convoy_waiting"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        self.woken.load(s, &join(key, "woken"))?;
-        let mut waiting = false;
-        waiting.load(s, &join(key, "convoy_waiting"))?;
-        if !waiting {
-            self.convoy = None;
-        }
-        Ok(())
-    }
-}
-
-impl Persist for MissionScript {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        save_slice(s, &k("objectives"), &self.objectives);
-        save_slice(s, &k("triggers"), &self.triggers);
-        save_slice(s, &k("events"), &self.events);
-        save_slice(s, &k("dormant"), &self.dormant);
-        self.kills.save(s, &k("kills"));
-        self.messages.save(s, &k("messages"));
-        self.pending.save(s, &k("pending"));
-        self.status.save(s, &k("status"));
-        save_option(s, &k("ended"), &self.ended);
-        self.crew_start.save(s, &k("crew_start"));
-        self.start.save(s, &k("start"));
-        self.dead.save(s, &k("dead"));
-        self.credit.hit.save(s, &k("hit_by_player"));
-        self.credit.weapon.save(s, &k("player_weapon"));
-        save_option(s, &k("player"), &self.player);
-        if !self.others.is_empty() {
-            ids(&self.others).save(s, &k("other_players"));
-            self.others_crew_start.save(s, &k("other_crew_start"));
-            options(&self.kill_by).save(s, &k("kill_by"));
-            options(&self.credit.by).save(s, &k("hit_by_boat"));
-            options(&self.credit.weapon_by).save(s, &k("weapon_by_boat"));
-        }
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        load_slice(s, &k("objectives"), &mut self.objectives)?;
-        load_slice(s, &k("triggers"), &mut self.triggers)?;
-        load_slice(s, &k("events"), &mut self.events)?;
-        load_slice(s, &k("dormant"), &mut self.dormant)?;
-        self.kills.load(s, &k("kills"))?;
-        self.messages.load(s, &k("messages"))?;
-        self.pending.load(s, &k("pending"))?;
-        self.status.load(s, &k("status"))?;
-        load_option_with(s, &k("ended"), &mut self.ended, || {
-            (EndReason::Quit, Tick(0))
-        })?;
-        self.crew_start.load(s, &k("crew_start"))?;
-        self.start.load(s, &k("start"))?;
-        self.dead.load(s, &k("dead"))?;
-        self.credit.hit.load(s, &k("hit_by_player"))?;
-        self.credit.weapon.load(s, &k("player_weapon"))?;
-        load_option_with(s, &k("player"), &mut self.player, || UnitId(0))?;
-        self.others.clear();
-        self.others_crew_start.clear();
-        self.kill_by.clear();
-        self.credit.by.clear();
-        self.credit.weapon_by.clear();
-        if s.get(&join(&k("other_players"), "n")).is_some() {
-            let mut raw: Vec<u32> = Vec::new();
-            raw.load(s, &k("other_players"))?;
-            self.others = raw.into_iter().map(UnitId).collect();
-            self.others_crew_start.load(s, &k("other_crew_start"))?;
-            for (key, slot) in [
-                ("kill_by", &mut self.kill_by),
-                ("hit_by_boat", &mut self.credit.by),
-                ("weapon_by_boat", &mut self.credit.weapon_by),
-            ] {
-                let mut raw: Vec<u32> = Vec::new();
-                raw.load(s, &k(key))?;
-                *slot = raw
-                    .into_iter()
-                    .map(|v| (v != NO_BOAT).then_some(UnitId(v)))
-                    .collect();
-            }
-        }
-        Ok(())
-    }
-}
-
-/// A missing boat in the saved lists of boats ([`options`]).
-const NO_BOAT: u32 = u32::MAX;
-
-/// Unit ids as numbers, for a save.
-fn ids(v: &[UnitId]) -> Vec<u32> {
-    v.iter().map(|u| u.0).collect()
-}
-
-/// Optional unit ids as numbers ([`NO_BOAT`] for none), for a save.
-fn options(v: &[Option<UnitId>]) -> Vec<u32> {
-    v.iter().map(|u| u.map_or(NO_BOAT, |u| u.0)).collect()
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::{Dormant, Event, Objective, Trigger};
     use super::*;
     use crate::save::round_trip;
 

@@ -308,7 +308,7 @@ pub const SEATS: [u32; COMPARTMENTS] = [1, 1, 3, 1, 1, 1, 1, 1, 1, 0, 0, 1];
 const LABELS: [&str; 4] = ["II", "VII", "IX", "XXI"];
 
 /// Which compartments a boat type has and how many men each holds.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoatLayout {
     /// The `[SUBMARINEn]` index `n` (0 = II, 1 = VII, 2 = IX, 3 = XXI).
     pub type_index: usize,

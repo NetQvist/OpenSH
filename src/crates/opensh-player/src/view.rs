@@ -16,9 +16,10 @@ pub enum Vantage {
 }
 
 /// Which camera is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ViewMode {
     /// Orbit around the focused unit.
+    #[default]
     External,
     /// On the bridge of the player's boat (zoomed: the binoculars).
     Bridge,
@@ -124,20 +125,6 @@ impl ViewMode {
         }
     }
 }
-
-opensh_save::persist_enum!(ViewMode {
-    External,
-    Bridge,
-    Periscope,
-    ObsPeriscope,
-    Uzo,
-    DeckGun,
-    Flak,
-    Free,
-    Ship,
-    // Loaded with nothing in flight it gives way to the external camera.
-    Remote,
-});
 
 /// Free camera movement held this frame (each −1, 0 or 1) and the speed factor.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

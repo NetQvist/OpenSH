@@ -50,7 +50,8 @@ fn wrap_east(x: f64) -> f64 {
 
 /// A geodetic position: longitude and latitude in degrees (east and north positive) and a
 /// height in metres above sea level.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct GeoPos {
     /// Longitude in degrees, east positive.
     pub lon: f64,
@@ -89,7 +90,7 @@ impl GeoPos {
 
 /// A position in map space, `f64` metres (`x` east, `y` up, `z` south; see the module
 /// docs). The canonical world position of the simulation (ADR 0013, 0014).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldPos(pub DVec3);
 
 impl WorldPos {

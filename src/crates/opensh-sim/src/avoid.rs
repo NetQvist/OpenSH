@@ -86,7 +86,8 @@ const OFFSETS: [f64; 13] = [
 const SPEEDS: [f64; 4] = [1.0, 0.6, 0.3, 0.0];
 
 /// One unit's avoidance memory.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
     /// The course and speed the unit's helmsman wants.
     want_course: Option<f64>,
@@ -98,7 +99,8 @@ struct Row {
 }
 
 /// Avoidance memory of every unit (`SimState::avoid`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AvoidState {
     rows: Vec<Row>,
 }

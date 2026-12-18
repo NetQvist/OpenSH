@@ -234,7 +234,7 @@ impl RadioContacts {
 }
 
 /// What was sighted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ContactKind {
     /// A group of the small size or more with merchants ([`ContactSizes::classify`]).
     Convoy,
@@ -535,7 +535,8 @@ pub fn friendly_boats(groups: &[SpawnGroup], player_side: i64) -> Vec<FriendlyBo
 }
 
 /// The report clock of a patrol: the last slot rolled per group.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ContactReports {
     /// The campaign seed.
     pub seed: u64,
@@ -544,6 +545,7 @@ pub struct ContactReports {
     /// Reports made so far.
     pub made: u32,
     /// The data's radio contact settings (not saved: read with the data).
+    #[serde(skip)]
     pub contacts: RadioContacts,
 }
 

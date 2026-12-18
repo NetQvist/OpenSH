@@ -17,23 +17,26 @@ fn sources_round_trip() {
         Source::Campaign(start),
         Source::Career,
     ] {
-        let mut s = opensh_save::DocSection::new(PATROL_SECTION);
-        src.write(&mut s);
-        assert_eq!(Source::read(&s).unwrap(), src);
+        let saved = opensh_save::to_value(&src.saved());
+        let back: SavedSource = opensh_save::from_value(&saved).unwrap();
+        assert_eq!(Source::of_saved(back), src);
     }
 }
 
 #[test]
 fn both_periscope_aims_round_trip() {
-    use crate::view::{Aim, View, ViewMode};
+    use crate::view::{View, ViewMode};
     let mut view = View::default();
     view.set_mode(ViewMode::Periscope);
     view.turn_optic(1.0, 0.05);
     view.set_mode(ViewMode::ObsPeriscope);
     view.turn_optic(-0.4, 0.0);
     view.zoom_step(1);
-    let mut s = opensh_save::DocSection::new(VIEW_SECTION);
-    save_view(opensh_ui::hud::Station::ObsPeriscope, &view, &mut s);
+    let s = save_view(opensh_ui::hud::Station::ObsPeriscope, &view);
+    assert_eq!(
+        saved_station(&s),
+        Some(opensh_ui::hud::Station::ObsPeriscope)
+    );
     let mut back = View::default();
     load_view(&mut back, &s).unwrap();
     assert_eq!(back.mode, ViewMode::ObsPeriscope);
@@ -44,22 +47,6 @@ fn both_periscope_aims_round_trip() {
         back.aim(),
         view.scope_aim(opensh_sim::sensors::periscope::Scope::Attack)
     );
-
-    // A save from before: one aim for both scopes.
-    let mut old = opensh_save::DocSection::new(VIEW_SECTION);
-    for (k, v) in s.entries() {
-        if !k.starts_with("view.scope_aims") {
-            old.set(k, v);
-        }
-    }
-    let mut back = View::default();
-    load_view(&mut back, &old).unwrap();
-    let shared = Aim {
-        look: view.look,
-        look_pitch: view.look_pitch,
-        zoomed: view.zoomed,
-    };
-    assert_eq!(back.scope_aims, [shared; 2]);
 }
 
 #[test]
@@ -72,8 +59,7 @@ fn ship_camera_round_trips() {
     view.ship_zoom = 2;
     view.ship_yaw = 1.25;
     assert_eq!(view.mode, ViewMode::Ship);
-    let mut s = opensh_save::DocSection::new(VIEW_SECTION);
-    save_view(opensh_ui::hud::Station::Bridge, &view, &mut s);
+    let mut s = save_view(opensh_ui::hud::Station::Bridge, &view);
     let mut back = View::default();
     load_view(&mut back, &s).unwrap();
     assert_eq!(back.ship_focus, Some(opensh_sim::UnitId(4)));
@@ -81,15 +67,13 @@ fn ship_camera_round_trips() {
     assert_eq!(back.ship_zoom, 2);
     assert_eq!(back.ship_yaw, 1.25);
 
-    // A save from before: the defaults.
-    let mut old = opensh_save::DocSection::new(VIEW_SECTION);
-    for (k, v) in s.entries() {
-        if !["view.ship_focus", "view.ship_loose", "view.ship_zoom"].contains(&k) {
-            old.set(k, v);
-        }
+    // A save without them: the defaults.
+    let camera = s["view"].as_object_mut().unwrap();
+    for k in ["ship_focus", "ship_loose", "ship_zoom"] {
+        assert!(camera.remove(k).is_some(), "{k}");
     }
     let mut back = View::default();
-    load_view(&mut back, &old).unwrap();
+    load_view(&mut back, &s).unwrap();
     assert_eq!(back.ship_focus, None);
     assert!(!back.ship_loose);
     assert_eq!(back.ship_zoom, 0);
@@ -125,10 +109,9 @@ fn map_drawings_round_trip() {
     ];
     map.course.waypoints = vec![DVec2::new(5.0, 6.0)];
     map.course.following = true;
-    let mut s = opensh_save::DocSection::new(MAP_SECTION);
-    save_map(&map, &mut s);
+    let text = opensh_save::json::to_text(&save_map(&map));
     let mut back = new_map();
-    load_map(&mut back, &s).unwrap();
+    load_map(&mut back, &opensh_save::parse_value(&text).unwrap()).unwrap();
     assert_eq!(back.drawings, map.drawings);
     assert_eq!(back.course, map.course);
 }
@@ -141,8 +124,8 @@ fn save_names_become_safe_file_names() {
     assert_eq!(save_path(d, "  "), d.join("quicksave.patrol"));
 }
 
-/// The notepad and the TDC panel's selection come back from a save; a save from before
-/// the selection loads with the panel as it was (the speed clock's round trip:
+/// The notepad and the TDC panel's selection come back from a save; a save without the
+/// selection loads with the panel as it was (the speed clock's round trip:
 /// `opensh_hud::tdc_panel` tests).
 #[test]
 fn notepad_and_selection_round_trip() {
@@ -156,17 +139,15 @@ fn notepad_and_selection_round_trip() {
         depth: 4.5,
         speed: 1,
     };
-    let mut s = opensh_save::DocSection::new(NOTEPAD_SECTION);
-    save_notepad(&pad, &fire, &mut s);
+    let mut s = save_notepad(&pad, &fire);
     let (mut pad2, mut fire2) = (Notepad::default(), FireControl::default());
     load_notepad(&mut pad2, &mut fire2, &s).unwrap();
     assert_eq!(pad2, pad);
     assert_eq!(fire2, fire);
-    // An older save: only the figures.
-    let mut old = opensh_save::DocSection::new(NOTEPAD_SECTION);
-    opensh_save::Persist::save(&pad, &mut old, "notepad");
+    // A save without the selection: only the figures.
+    assert!(s.as_object_mut().unwrap().remove("fire").is_some());
     let (mut pad3, mut fire3) = (Notepad::default(), fire);
-    load_notepad(&mut pad3, &mut fire3, &old).unwrap();
+    load_notepad(&mut pad3, &mut fire3, &s).unwrap();
     assert_eq!(pad3.range, pad.range);
     assert_eq!(fire3, fire);
 }
@@ -174,12 +155,14 @@ fn notepad_and_selection_round_trip() {
 #[test]
 fn a_run_ignores_the_title_and_tells_scenarios_and_careers_apart() {
     let save = |seed: u32, title: &str, career: Option<&str>| {
-        let mut t =
-            format!("[patrol]\nSource=builtin\nScenario=slice\nSeed={seed}\nTitle={title}\n");
+        let mut doc = opensh_save::json!({
+            "patrol": { "source": { "builtin": { "scenario": "slice" } }, "seed": seed,
+                "title": title }
+        });
         if let Some(f) = career {
-            t.push_str(&format!("[game career]\nFile={f}\n"));
+            doc["career"] = opensh_save::json!({ "file": f });
         }
-        t
+        doc.to_string()
     };
     let a = run_of_text(&save(7, "first", None));
     assert!(a.is_some());
@@ -197,5 +180,9 @@ fn a_run_ignores_the_title_and_tells_scenarios_and_careers_apart() {
         run_of_text(&save(7, "x", Some("one.career"))),
         run_of_text(&save(7, "x", Some("two.career")))
     );
-    assert_eq!(run_of_text("[sim]\nTick=1\n"), None, "no [patrol]");
+    assert_eq!(
+        run_of_text("{ \"sim\": { \"tick\": 1 } }"),
+        None,
+        "no patrol"
+    );
 }

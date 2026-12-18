@@ -149,7 +149,7 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   (`Flotilla::patrol_grid`, a later patrol number, not the current grid). The new grid is an
   objective "Patrol new grid Y" and the map's goal; reaching it counts as patrolling it
   (S), and headquarters orders the boat home (the packs' 4837, else ours). Saved as
-  `[game career] grid_change.*`.
+  `career.grid_change` in the patrol save.
 - **Abandon ship** (`Abandon`, packs): the order is irreversible ("Abandon U-boat!", 2905);
   at the next surfaced check the charges are set ("Prepare to abandon U-boat!", 4809; the
   packs' 566 "Scuttling charges set! 10 minutes ..."), 10 minutes later the boat is gone:
@@ -353,26 +353,24 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
 
 ### Career save file (`save`, format 1)
 
-The file format, the base version, the profile check and the end marker are in `saves.md`
-(files of older development builds, without the header, are refused). It is a text file in the shared INI dialect, named `<captain>-<yyyymmdd>.career` and kept
-in the careers folder next to the settings file. After the `[save]` header, `[career]`: `Captain`,
-`Flotilla`, `FlotillaString`, `Started`, `Date` (ISO `YYYY-MM-DDTHH:MM`), `Boat`
-(type,version), `BoatName`, `Hull` (the boat's name, `U-2`; missing in older saves: none), `Renown`, `RenownEarned`, `RankLevel`, `Crew`
-(officers,petty,seamen), `Torpedoes` (`<type>x<n>`,...), `Supply`
-(`<type>:<from>-<to>`,...), `Realism` (a 0/1 string), `Seed`, `Patrols`, `Ended` (empty,
-`war over`, `dismissed`, `boat lost`). `[orders]` holds the next patrol: `Number`,
-`Start`, `Grid`, `BaseString`, `BaseName`, `DepartureLong`/`Lat` (mission metres),
-`Heading`, `Boat`, `BoatName`, `Class`, `StationHours`. `[patrol <n>]` holds each patrol
-done: `Start`, `End`, `Grid`, `Base`, `Boat`, `Objectives` (two 0/1 values), `Renown`,
-`Hull` (0..1), and `Kill<k>=time|class|name|merchant/warship|side|tonnage|renown`. A
-newer format, a damaged or cut-off file and a save of other data are refused.
-`[career]` also holds `RefitDays`, `Arrived`, `FlotillaSince` and `Planned` (the stay in
-base). `[fit]` holds `Tower`, the gun positions, the slot keys and `Emblem` (the picture's
-path, when one is chosen); `[barracks]` `Tier`,
-`NextId`, `Promotions`, `Medals` (`<code>x<n>`); `[man <id>]` and `[recruit <id>]` each
-man (`Name`, `Grade`, `Experience`, `Patrols`, `Qualifications`, `Medals`, `Compartment`,
-`Wounded`, `WoundedAt`, `HpBonus`, `MoraleBonus`, `FatigueBonus`, `QualifiedAt`, `Head`); `[awards]`
-`Decoration<k>=index|time`; `[other boats]` `Boat<k>=name|ships|tonnage`; `[log]` `Entry<k>=time|kind|fields`. A save without them
+The file format, the base version and the profile check are in `saves.md` (text saves of
+earlier builds are refused). It is a JSON file named `<captain>-<yyyymmdd>.career` and kept
+in the careers folder next to the settings file. Beside the header members, `career` holds
+the `Career` as it derives its save (`career/state.rs`): `captain`, `flotilla`,
+`flotilla_string`, `started`, `date` (times as ISO `YYYY-MM-DDTHH:MM` strings), `boat`
+(type, version), `boat_name`, `hull` (the boat's name, `U-2`), `renown`, `renown_earned`,
+`rank`, `crew` (officers, petty, seamen), `torpedoes` (type, count), `supply` (type, from,
+to), `realism`, `seed`, `ended` (`null`, `war_over`, `dismissed`, `boat_lost`), the stay
+in base (`refit_days`, `arrived`, `flotilla_since`, `planned`), `orders` (the next patrol:
+`number`, `start`, `grid`, `base_string`, `base_name`, `departure` (mission metres),
+`heading`, `boat`, `boat_name`, `station_hours`), `patrols` (each patrol done: `number`,
+`start`, `end`, `grid`, `base`, `boat`, `objectives`, `renown`, `hull` (0..1), `deaths`,
+`completed`, `kills` with `time`, `class`, `name`, `kind`, `side`, `tonnage`,
+`renown_awarded`), `fit` (tower, gun positions, slots, emblem picture), `barracks` (`men`,
+`recruits`, each with name, grade, experience, patrols, qualifications, medals,
+compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations` and `log`.
+A newer format, a damaged or cut-off file and a save of other data are refused. A save
+without fit, crew or recruits
 (older development files) gets the year's standard fit, a crew and recruits on load
 (`CareerData::complete`). A save
 resumes at the start of the next patrol; a career patrol in progress is kept in a patrol save

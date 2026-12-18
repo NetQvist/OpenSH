@@ -66,7 +66,7 @@ hands the group back first. Stations do not overlap, so no member is placed on a
 **Switch, saves, determinism.** `DetailState::set_force_full` (the game:
 `OPENSH_FULL_DETAIL=1`) keeps every unit at full detail (tests, debugging, comparisons).
 The levels, the last check each unit was in play, who watches and the last check each had
-a reason to, and the grouped convoys are saved (`[sim detail]`, `saves.md`; a save without
+a reason to, and the grouped convoys are saved (`sim.detail`, `saves.md`; a save without
 the watching table loads with every unit watching until the next check): a loaded patrol decides and moves exactly as the saved one.
 Everything is decided from the state, in unit order, with no clock or camera.
 

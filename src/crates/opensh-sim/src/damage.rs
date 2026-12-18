@@ -385,7 +385,7 @@ impl Hull {
 }
 
 /// Phase of a lost unit's motion.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Phase {
     /// Settling until the deck is awash.
     Founder,
@@ -396,7 +396,8 @@ enum Phase {
 }
 
 /// Motion of a lost unit; deterministic from its state at the moment of loss.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Sinking {
     phase: Phase,
     since: Tick,
@@ -410,8 +411,10 @@ struct Sinking {
     rest_y: f64,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Row {
+    #[serde(skip)]
     hull: Option<Hull>,
     damage: f64,
     flooded: Vec<f64>,
@@ -431,11 +434,13 @@ struct Row {
     /// Compartments destroyed (submarines).
     destroyed: Vec<bool>,
     /// The boat's equipment (submarines).
+    #[serde(skip)]
     equipment: Vec<EquipmentDef>,
     /// Damage per equipment item (charge units).
     item_damage: Vec<f64>,
     /// The boat's compartment zones (submarines: its set's `Zones.cfg` values, stock until
     /// loaded; empty for ships).
+    #[serde(skip)]
     zones: Vec<CompartmentZone>,
     /// Items destroyed (not repairable at sea).
     item_destroyed: Vec<bool>,
@@ -446,11 +451,14 @@ struct Row {
     /// Damage control.
     repair: RepairState,
     /// The boat's depths (submarines).
+    #[serde(skip)]
     depths: Option<crate::physics::Depths>,
     /// The hull's own crush values (`.zon`; submarines with them).
+    #[serde(skip)]
     hull_crush: Option<crate::physics::HullCrush>,
     /// Signed share added to the hull's own crush depth: the mission's random spread of the
     /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise.
+    #[serde(skip)]
     crush_spread: f64,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
@@ -464,8 +472,10 @@ struct Row {
     pumping: bool,
     /// The hull's armour × the armour factor, held against a shell's penetration (`AP`;
     /// boats with their data loaded; 0 = every hit, [`equipment::HullArmour::threshold`]).
+    #[serde(skip)]
     armour: f64,
     /// The data's armour rule for the boat's equipment ([`equipment::Penetration`]).
+    #[serde(skip)]
     penetration: equipment::Penetration,
     /// First shell hit on the boat and the hull wear shells have done since
     /// ([`SHELL_WEAR_STOPGAP`]).
@@ -475,19 +485,23 @@ struct Row {
     /// metres forward of midships (`[aft, fore]`); `None`: the class has no such
     /// compartment (the Type II's and XXI's stern torpedo room). Equal lengths until the
     /// class's `.zon` is read ([`DamageState::set_compartment_spans`]); empty for ships.
+    #[serde(skip)]
     spans: Vec<Option<[f64; 2]>>,
     /// The zones outside the pressure hull ([`OUTER_ZONES`] order; `None`: the boat has no
     /// such place, as the Type II's and XXI's deck casing; all `None` for ships).
+    #[serde(skip)]
     outer: [Option<OuterZone>; 3],
     /// Damage of each outer zone (charge units, at most its hit points × [`ZONE_HP_SCALE`]).
     outer_damage: [f64; 3],
     /// Where each outer zone lies along the hull (metres forward of midships), from its
     /// `.zon` box ([`equipment::outer_spans`]); `None` without a box.
+    #[serde(skip)]
     outer_spans: [Option<[f64; 2]>; 3],
     /// Share of each location's hit points (index as [`equipment::location_index`]: the eight
     /// hull compartments, tower, deck casing, flak) its structure lost since the crew was last
     /// told: the men there are hit for it (`crew::Crew::hit_by_damage`, twoteam/
     /// behaviour_spec_two_team.md 1.5 (A)). Not saved.
+    #[serde(skip)]
     crew_share: [f64; 11],
 }
 
@@ -507,13 +521,15 @@ pub fn equal_spans(length: f64, present: &[bool; 8]) -> [Option<[f64; 2]>; 8] {
 }
 
 /// Damage table: one row per unit.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DamageState {
     rows: Vec<Row>,
     /// Keel zones and hull sections from the data ([`keel`]).
     pub keel: keel::KeelState,
     /// The data's effect scale (the torpedo's record; set with the keel zones,
     /// `keel::equip_units`).
+    #[serde(skip)]
     pub scale: EffectScale,
 }
 

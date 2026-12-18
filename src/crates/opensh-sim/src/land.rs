@@ -87,7 +87,7 @@ pub const FALL_BAND_M: f64 = 10.0;
 const MIN_INTERVAL_S: f64 = 1.0;
 
 /// What a land site is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SiteKind {
     /// Coastal guns (surface guns).
     #[default]
@@ -110,7 +110,8 @@ impl SiteKind {
 }
 
 /// One gun of a site, with what the fire model needs (from the gun library at spawn).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SiteGun {
     /// Library name of the mount.
     pub name: String,
@@ -291,7 +292,8 @@ pub struct LandSiteSpec {
 }
 
 /// A land site in play.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LandSite {
     /// Instance name.
     pub name: String,
@@ -381,7 +383,8 @@ impl Default for LandSite {
 }
 
 /// A round from a site in flight.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LandShell {
     /// Index of the firing site.
     pub site: u32,
@@ -409,7 +412,8 @@ pub struct LandShell {
 }
 
 /// The land sites and their rounds in flight.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct LandState {
     /// Sites (indices stay stable: removed sites are kept, inactive).
     pub sites: Vec<LandSite>,

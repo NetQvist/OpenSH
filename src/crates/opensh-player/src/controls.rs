@@ -158,7 +158,8 @@ pub struct FireSpec {
 }
 
 /// Torpedo settings the player chooses before firing.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FireControl {
     /// Selected tube (0-based).
     pub tube: u8,
@@ -213,8 +214,6 @@ impl FireControl {
         self.speed = ((self.speed as usize + 1) % count.max(1)) as u8;
     }
 }
-
-opensh_save::persist_struct!(FireControl { tube, depth, speed });
 
 /// What a command is relative to: the player's boat as the instruments show it.
 #[derive(Debug, Clone, Copy, PartialEq)]

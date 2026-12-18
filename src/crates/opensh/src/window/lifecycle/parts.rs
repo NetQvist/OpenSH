@@ -6,31 +6,27 @@ impl Game {
     /// selection, the station and camera, the crew's reaction clocks.
     pub(in crate::window) fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
         use crate::saves;
-        saves::save_map(&self.map, doc.section_mut(saves::MAP_SECTION));
-        saves::save_log(
-            &self.log,
-            &self.hud.radio,
-            &self.hud.captains_log,
-            doc.section_mut(saves::LOG_SECTION),
-        );
-        let notepad = doc.section_mut(saves::NOTEPAD_SECTION);
-        saves::save_notepad(&self.attack.notepad, &self.fire, notepad);
-        let view = doc.section_mut(saves::VIEW_SECTION);
-        saves::save_view(self.station(), &self.view, view);
-        saves::save_crew(&self.scene.crews, doc.section_mut(saves::CREW_SECTION));
-        self.scene.marks.save(doc.section_mut(saves::MARKS_SECTION));
+        doc.put_value(saves::MAP_SECTION, saves::save_map(&self.map));
+        let log = saves::save_log(&self.log, &self.hud.radio, &self.hud.captains_log);
+        doc.put_value(saves::LOG_SECTION, log);
+        let notepad = saves::save_notepad(&self.attack.notepad, &self.fire);
+        doc.put_value(saves::NOTEPAD_SECTION, notepad);
+        let view = saves::save_view(self.station(), &self.view);
+        doc.put_value(saves::VIEW_SECTION, view);
+        doc.put_value(saves::CREW_SECTION, saves::save_crew(&self.scene.crews));
+        doc.put_value(saves::MARKS_SECTION, self.scene.marks.save());
     }
 
     /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
     /// part that does not read is logged and left as at a mission start).
     pub(in crate::window) fn load_parts(&mut self, doc: &opensh_save::SaveDoc) {
         use crate::saves;
-        if let Some(s) = doc.section(saves::MAP_SECTION)
+        if let Some(s) = doc.get(saves::MAP_SECTION)
             && let Err(e) = saves::load_map(&mut self.map, s)
         {
             tracing::warn!("map drawings of the save not restored: {e}");
         }
-        if let Some(s) = doc.section(saves::LOG_SECTION) {
+        if let Some(s) = doc.get(saves::LOG_SECTION) {
             match saves::load_log(
                 &mut self.log,
                 &mut self.hud.radio,
@@ -46,24 +42,24 @@ impl Game {
                 Err(e) => tracing::warn!("message log of the save not restored: {e}"),
             }
         }
-        if let Some(s) = doc.section(saves::NOTEPAD_SECTION)
+        if let Some(s) = doc.get(saves::NOTEPAD_SECTION)
             && let Err(e) = saves::load_notepad(&mut self.attack.notepad, &mut self.fire, s)
         {
             tracing::warn!("notepad of the save not restored: {e}");
         }
-        // Saves from before the hull marks lack the section: the hulls start clean.
-        if let Some(s) = doc.section(saves::MARKS_SECTION)
+        // A save without the hull marks: the hulls start clean.
+        if let Some(s) = doc.get(saves::MARKS_SECTION)
             && let Err(e) = self.scene.marks.load(s)
         {
             tracing::warn!("hull marks of the save not restored: {e}");
         }
-        // Saves from before the crew's clocks lack the section: the crew starts calm.
-        if let Some(s) = doc.section(saves::CREW_SECTION)
+        // A save without the crew's clocks: the crew starts calm.
+        if let Some(s) = doc.get(saves::CREW_SECTION)
             && let Err(e) = saves::load_crew(&mut self.scene.crews, s)
         {
             tracing::warn!("crew reaction clocks of the save not restored: {e}");
         }
-        if let Some(s) = doc.section(saves::VIEW_SECTION) {
+        if let Some(s) = doc.get(saves::VIEW_SECTION) {
             if let Some(station) = saves::saved_station(s) {
                 self.set_station(station);
             }

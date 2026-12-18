@@ -244,11 +244,15 @@ pub const BREAK_FIRE_REACH: f64 = 15.0;
 pub const BREAK_FIRE_INTENSITY: f64 = 0.8;
 
 /// Keel data per unit (owner: damage; loaded by [`equip`]).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct KeelState {
     /// `Zones.cfg`'s keel zones (set by [`equip`]).
+    #[serde(skip)]
     pub table: Option<Arc<KeelTable>>,
+    #[serde(skip)]
     classes: HashMap<String, Arc<KeelData>>,
+    #[serde(skip)]
     units: Vec<Option<Arc<KeelData>>>,
     loss_at: Vec<Option<Tick>>,
     /// Strain taken so far per keel box of each unit (the zone's hit points are a pool).

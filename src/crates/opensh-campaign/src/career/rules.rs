@@ -38,7 +38,8 @@ pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 pub const TORPEDO_CARD_STRING: u32 = 622;
 
 /// Crew counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CrewCount {
     /// Officers.
     pub officers: u32,

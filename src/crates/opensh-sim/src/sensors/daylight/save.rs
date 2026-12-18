@@ -7,73 +7,40 @@
 //! cannot rebuild them).
 //!
 //! Left out: the start instant and the frame origin (set by the mission loader).
+//! `PlaceLights` and its parts derive their save.
 
-use opensh_save::persist::{join, load_option_with, save_option};
-use opensh_save::{DocSection, Persist, SaveError, persist_struct};
+use serde::{Deserialize, Serialize};
 
-use super::place::{PlaceLights, PlaceSky};
 use super::*;
 
-persist_struct!(Light {
-    sun_elevation_deg,
-    moon_elevation_deg,
-    moon_illuminated,
-    lux,
-    daylight,
-});
-persist_struct!(PlaceSky {
-    light,
-    sun_azimuth_deg,
-    moon_azimuth_deg,
-    moon_zenith_lux,
-    cover,
-});
-persist_struct!(PlaceLights {
-    bucket,
-    cells [vec ([0, 0], unlit_place())],
-});
-
-/// The value a saved light loads into.
-fn unlit() -> Light {
-    Light {
-        sun_elevation_deg: 0.0,
-        moon_elevation_deg: 0.0,
-        moon_illuminated: 0.0,
-        lux: 0.0,
-        daylight: 0.0,
-    }
+/// The sky clock's changing part as saved (the start instant and the frame origin are the
+/// mission loader's).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedSky {
+    cloud_cover: f64,
+    light: Option<Light>,
+    bucket: Option<u64>,
+    shift_s: i64,
 }
 
-/// The value a saved place's sky loads into.
-fn unlit_place() -> PlaceSky {
-    PlaceSky {
-        light: unlit(),
-        sun_azimuth_deg: 0.0,
-        moon_azimuth_deg: 0.0,
-        moon_zenith_lux: 0.0,
-        cover: 0.0,
-    }
-}
-
-impl Persist for SkyClock {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.cloud_cover.save(s, &k("cloud_cover"));
-        save_option(s, &k("light"), &self.light);
-        self.bucket.save(s, &k("bucket"));
-        self.shift_s.save(s, &k("shift_s"));
-    }
-
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.cloud_cover.load(s, &k("cloud_cover"))?;
-        load_option_with(s, &k("light"), &mut self.light, unlit)?;
-        self.bucket.load(s, &k("bucket"))?;
-        // Saves from before the debug clock lack it (0).
-        if s.get(&k("shift_s")).is_some() {
-            self.shift_s.load(s, &k("shift_s"))?;
+impl SkyClock {
+    /// The changing part to save.
+    pub(crate) fn saved(&self) -> SavedSky {
+        SavedSky {
+            cloud_cover: self.cloud_cover,
+            light: self.light,
+            bucket: self.bucket,
+            shift_s: self.shift_s,
         }
-        Ok(())
+    }
+
+    /// Writes a saved changing part into the clock the scenario rebuilt.
+    pub(crate) fn load_saved(&mut self, s: SavedSky) {
+        self.cloud_cover = s.cloud_cover;
+        self.light = s.light;
+        self.bucket = s.bucket;
+        self.shift_s = s.shift_s;
     }
 }
 
@@ -82,6 +49,9 @@ mod tests {
     use glam::DVec3;
     use opensh_core::coords::GeoPos;
 
+    #[allow(unused_imports)]
+    use super::super::place::PlaceLights;
+    use super::super::*;
     use super::*;
     use crate::physics::ShipParams;
     use crate::save::round_trip;

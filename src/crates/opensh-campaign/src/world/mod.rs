@@ -13,8 +13,8 @@
 //!   player; the ships sunk stay gone when a group streams in).
 //!
 //! Air patrols are [`crate::air`]. The observer's description of the original (2026-12-13):
-//! `notes/observed/career/campaign-world.md`. Every state here has a `Persist` impl (`save`), so a
-//! patrol save carries it (`saves.md`, "[game campaign]").
+//! `notes/observed/career/campaign-world.md`. Every state here derives its save (serde), so a
+//! patrol save carries it (`saves.md`, `campaign.world`).
 
 pub mod attacks;
 pub mod land;

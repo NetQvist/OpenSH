@@ -219,16 +219,27 @@ mod tests {
 
     #[test]
     fn saved_careers_for_display() {
-        let body = "[career]\nCaptain=Otto\nFlotilla=0\nFlotillaString=902\n\
-            Started=1939-09-01T08:00\nDate=1939-09-29T08:00\nBoat=0,0\nBoatName=IIA\n\
-            Renown=1300\nRankLevel=1\nCrew=4,6,15\nPatrols=1\nEnded=\n\n[orders]\nNumber=2\n\
-            Start=1939-09-29T08:00\nGrid=AM24\nBaseString=752\nBaseName=Home\n\
-            DepartureLong=979726\nDepartureLat=6426436\nHeading=66\nBoat=0,0\nBoatName=IIA\n\n\
-            [patrol 1]\nStart=1939-09-01T08:00\nEnd=1939-09-20T10:00\nGrid=AN47\nBase=Home\n\
-            Boat=IIA\nObjectives=1,0\nRenown=800\nHull=0.5\n\
-            Kill0=1939-09-05T10:00|NKLC|SS A|merchant|allied|5000|300\n\
-            Kill1=1939-09-06T10:00|DDV|HMS B|warship|allied|1200|400\n";
-        let career = save::from_doc(&opensh_save::SaveDoc::parse(body)).unwrap();
+        let body = r#"{ "career": {
+            "captain": "Otto", "flotilla": 0, "flotilla_string": 902,
+            "started": "1939-09-01T08:00", "date": "1939-09-29T08:00",
+            "boat": [0, 0], "boat_name": "IIA", "renown": 1300.0, "rank": 1,
+            "crew": { "officers": 4, "petty": 6, "seamen": 15 },
+            "orders": { "number": 2, "start": "1939-09-29T08:00", "grid": "AM24",
+                "base_string": 752, "base_name": "Home", "departure": [979726.0, 6426436.0],
+                "heading": 66.0, "boat": [0, 0], "boat_name": "IIA" },
+            "patrols": [{ "number": 1, "start": "1939-09-01T08:00",
+                "end": "1939-09-20T10:00", "grid": "AN47", "base": "Home", "boat": "IIA",
+                "objectives": [true, false], "renown": 800.0, "hull": 0.5,
+                "kills": [
+                    { "time": "1939-09-05T10:00", "class": "NKLC", "name": "SS A",
+                      "kind": "merchant", "side": "allied", "tonnage": 5000.0,
+                      "renown_awarded": 300.0 },
+                    { "time": "1939-09-06T10:00", "class": "DDV", "name": "HMS B",
+                      "kind": "warship", "side": "allied", "tonnage": 1200.0,
+                      "renown_awarded": 400.0 }
+                ] }]
+        } }"#;
+        let career = save::from_doc(&opensh_save::SaveDoc::parse(body).unwrap()).unwrap();
         let c = saved_career(Path::new("x.career"), &career);
         assert_eq!((c.captain.as_str(), c.rank, c.renown), ("Otto", 1, 1300.0));
         assert_eq!(

@@ -37,7 +37,10 @@ pub enum GunRole {
 }
 
 /// Ammunition kinds of a mount's magazine (`ammo_storage` slots).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum AmmoKind {
     /// Armour piercing (`AP`).
     ArmourPiercing,
@@ -70,7 +73,7 @@ impl AmmoKind {
 }
 
 /// Damage record of a round or store (`AmmoDamageInfo`; data units).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AmmoDamage {
     /// Smallest effect (`MinEF`).
     pub min_effect: f64,

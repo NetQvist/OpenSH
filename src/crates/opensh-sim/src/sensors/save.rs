@@ -9,93 +9,83 @@
 //! Left out: the visual constants (`visual`: read from the data) and the shared libraries
 //! (`electronics`, `equipment`: `Arc` data tables).
 
-use opensh_save::persist::join;
-use opensh_save::{DocSection, Persist, SaveError, persist_struct};
+use opensh_save::Value;
+use opensh_save::json::load_into;
+use serde::{Deserialize, Serialize};
 
+use super::daylight::SavedSky;
 use super::*;
 
-persist_struct!(SensorEnvironment {
-    daylight,
-    visibility,
-    sea_state
-});
-persist_struct!(Track {
-    progress,
-    held,
-    last_seen,
-    last_position,
-    last_velocity,
-    lost_at,
-    in_view,
-    eta,
-});
+/// The sensor table as saved. The tables below with unsaved parts (the sets, the masts'
+/// figures, the families) load into the rebuilt ones in place.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedSensors {
+    environment: SensorEnvironment,
+    sky: Option<SavedSky>,
+    places: daylight::place::PlaceLights,
+    tracks: Value,
+    positions: Vec<DVec3>,
+    acoustic: Value,
+    periscopes: Value,
+    radar: Value,
+    warning: Value,
+    decoys: Value,
+    intercept: Value,
+    round_next: Vec<Tick>,
+    round_length: Vec<f64>,
+}
 
-impl Persist for SensorState {
-    fn save(&self, s: &mut DocSection, key: &str) {
-        let k = |f: &str| join(key, f);
-        self.environment.save(s, &k("environment"));
-        match &self.sky {
-            None => {
-                s.set(&k("sky"), "");
-            }
-            Some(sky) => {
-                s.set(&k("sky"), "1");
-                sky.save(s, &k("sky"));
-            }
+impl opensh_save::Mirror for SensorState {
+    type Saved = SavedSensors;
+
+    fn to_saved(&self) -> SavedSensors {
+        use opensh_save::to_value;
+        SavedSensors {
+            environment: self.environment,
+            sky: self.sky.as_ref().map(daylight::SkyClock::saved),
+            places: self.places.clone(),
+            tracks: to_value(&self.tracks),
+            positions: self.positions.clone(),
+            acoustic: to_value(&self.acoustic),
+            periscopes: to_value(&self.periscopes),
+            radar: to_value(&self.radar),
+            warning: to_value(&self.warning),
+            decoys: to_value(&self.decoys),
+            intercept: to_value(&self.intercept),
+            round_next: self.rounds.next.clone(),
+            round_length: self.rounds.length.clone(),
         }
-        self.places.save(s, &k("places"));
-        self.tracks.save(s, &k("tracks"));
-        self.positions.save(s, &k("positions"));
-        self.acoustic.save(s, &k("acoustic"));
-        self.periscopes.save(s, &k("periscopes"));
-        self.radar.save(s, &k("radar"));
-        self.warning.save(s, &k("warning"));
-        self.decoys.save(s, &k("decoys"));
-        self.intercept.save(s, &k("intercept"));
-        self.rounds.next.save(s, &k("round_next"));
-        self.rounds.length.save(s, &k("round_length"));
     }
 
-    fn load(&mut self, s: &DocSection, key: &str) -> Result<(), SaveError> {
-        let k = |f: &str| join(key, f);
-        self.environment.load(s, &k("environment"))?;
-        let has_sky = !opensh_save::persist::raw(s, &k("sky"))?.is_empty();
-        match (&mut self.sky, has_sky) {
-            (sky, false) => *sky = None,
-            (Some(sky), true) => sky.load(s, &k("sky"))?,
-            (None, true) => {
-                return Err(SaveError::Restore(format!(
-                    "[{}] the save has a sky clock, the scenario none",
-                    s.name
-                )));
-            }
+    fn load_saved(&mut self, s: SavedSensors) -> Result<(), String> {
+        self.environment = s.environment;
+        match (&mut self.sky, s.sky) {
+            (sky, None) => *sky = None,
+            (Some(sky), Some(saved)) => sky.load_saved(saved),
+            (None, Some(_)) => return Err("the save has a sky clock, the scenario none".into()),
         }
-        // Saves from before the light by place lack it: none until the next light update
-        // (a place's sky is then worked out afresh, `daylight::place::sky_at`).
-        if s.get(&join(&k("places"), "bucket")).is_some() {
-            self.places.load(s, &k("places"))?;
-        } else {
-            self.places = Default::default();
-        }
-        self.tracks.load(s, &k("tracks"))?;
-        self.positions.load(s, &k("positions"))?;
-        self.acoustic.load(s, &k("acoustic"))?;
-        self.periscopes.load(s, &k("periscopes"))?;
-        self.radar.load(s, &k("radar"))?;
-        self.warning.load(s, &k("warning"))?;
-        self.decoys.load(s, &k("decoys"))?;
-        self.intercept.load(s, &k("intercept"))?;
-        // Saves from before the detection rounds lack them: every enemy unit then has a
-        // round at once.
-        self.rounds.next.clear();
-        self.rounds.length.clear();
-        if s.get(&join(&k("round_next"), "n")).is_some() {
-            self.rounds.next.load(s, &k("round_next"))?;
-            self.rounds.length.load(s, &k("round_length"))?;
-        }
+        self.places = s.places;
+        let table = |name: &str, e: opensh_save::JsonError| e.at_key(name).to_string();
+        load_into(&mut self.tracks, &s.tracks).map_err(|e| table("tracks", e))?;
+        self.positions = s.positions;
+        load_into(&mut self.acoustic, &s.acoustic).map_err(|e| table("acoustic", e))?;
+        load_into(&mut self.periscopes, &s.periscopes).map_err(|e| table("periscopes", e))?;
+        load_into(&mut self.radar, &s.radar).map_err(|e| table("radar", e))?;
+        load_into(&mut self.warning, &s.warning).map_err(|e| table("warning", e))?;
+        load_into(&mut self.decoys, &s.decoys).map_err(|e| table("decoys", e))?;
+        load_into(&mut self.intercept, &s.intercept).map_err(|e| table("intercept", e))?;
+        self.rounds.next = s.round_next;
+        self.rounds.length = s.round_length;
         Ok(())
     }
+
+    fn blank() -> SensorState {
+        SensorState::default()
+    }
 }
+
+opensh_save::mirror_serde!(SensorState);
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

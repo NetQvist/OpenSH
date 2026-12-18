@@ -1,107 +1,57 @@
 //! The simulation's part of a patrol save (ADR 0021 point 5; `documentation/saves.md`,
 //! "Patrol saves").
 //!
-//! [`save`] writes the whole running state as named fields: `[sim]` (the tick and the
-//! seed, which together are the position of every random stream), `[sim classes]` (the unit
-//! classes by their data names, in the order the units refer to them), `[sim units]` (every
-//! unit ever spawned, in spawn order, removed and sunk ones included, so the save's unit
-//! numbers are the restored state's), `[sim realism]` and one `[sim <subsystem>]` section per
-//! system table ([`SUBSYSTEMS`]). Each subsystem writes and reads its own table through
-//! [`opensh_save::Persist`] (its `<module>/save.rs`); the save never dumps memory.
+//! [`save`] writes the whole running state as the save's `sim` section, one JSON object:
+//! `tick` and `seed` (which together are the position of every random stream), `classes`
+//! (the unit classes by their data names, in the order the units refer to them), `units`
+//! (every unit ever spawned, in spawn order, removed and sunk ones included, so the save's
+//! unit numbers are the restored state's), `realism`, `detail` and one member per system
+//! table ([`SUBSYSTEMS`]). Each system's state type derives `serde::Serialize` and
+//! `serde::Deserialize`; the save never dumps memory.
 //!
 //! [`restore`] reads a save into the same scenario rebuilt from its source (the mission
 //! file, the built-in scenario or the campaign patrol start, with the save's seed): classes
 //! that came later are loaded by name (ships, boats and aircraft through the unit
 //! catalogue, torpedoes from the boats' loads or the torpedo library), units spawned later
 //! are spawned and fitted again (guns, sensors, aircraft stores, fire zones, keel) and then
-//! every table is overwritten with the saved values. The restored state then runs on
-//! exactly as the saved one would have.
+//! every table is loaded *in place* over the rebuilt one ([`opensh_save::load_into`]):
+//! fields marked `#[serde(skip)]` (parameters, shared tables and caches the spawn and the
+//! data set) keep the rebuilt values. The restored state then runs on exactly as the saved
+//! one would have.
 //!
-//! **Adding a subsystem's state** (the hook for new systems): implement
-//! [`opensh_save::Persist`] for the system's state type in a child module of the system
-//! (`<module>/save.rs`, declared `mod save;`, so it sees private fields), listing every
-//! field that changes after spawning with [`opensh_save::persist_struct!`] (parameters set
-//! from the data at spawn may be left out: the rebuild sets them), then add one line
+//! **Adding a subsystem's state** (the hook for new systems): derive
+//! `serde::Serialize, serde::Deserialize` with `#[serde(default)]` on the system's state
+//! types, mark every field that the spawn or the data sets and that never changes
+//! afterwards `#[serde(skip)]` (it keeps the rebuilt value), then add one line
 //! `"<name>" => <field>` to the `subsystems!` list below. [`differences`] in a test shows
-//! any field that does not come back.
+//! any field that does not come back; [`round_trip`] checks one table.
 
 use std::fmt::Debug;
 
-use opensh_save::{DocSection, Persist, SaveDoc, SaveError, persist_enum, persist_newtype};
+use opensh_save::{Map, SaveDoc, SaveError, Value, json};
 use opensh_vfs::Vfs;
+use serde::{Deserialize, Serialize};
 
 use crate::data::UnitCatalog;
 use crate::state::{Body, ClassId, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::Tick;
 
-persist_newtype!(UnitId, ClassId, Tick);
-persist_enum!(UnitKind {
-    Submarine as "submarine",
-    Ship as "ship",
-    Torpedo as "torpedo",
-    Aircraft as "aircraft",
-});
-persist_enum!(Side {
-    Axis as "axis",
-    Allies as "allies",
-    Neutral as "neutral",
-});
-opensh_save::persist_struct!(Body {
-    position,
-    heading,
-    speed,
-    vertical_speed,
-    turn_rate,
-    pitch,
-    roll,
-});
-opensh_save::persist_struct!(crate::realism::Realism {
-    limited_batteries,
-    limited_compressed_air,
-    limited_o2,
-    limited_fuel,
-    realistic_vulnerability,
-    realistic_repair_time,
-    realistic_ship_sinking_time,
-    manual_targeting,
-    no_map_update,
-    realistic_sensors,
-    dud_torpedoes,
-    realistic_reload,
-    no_event_camera,
-    no_external_view,
-    no_stabilize_view,
-    no_noise_meter,
-    no_weapon_officer_assist,
-});
-
-/// The section of the simulation's header.
+/// The save's section of the simulation.
 pub const SIM_SECTION: &str = "sim";
-/// The section of the unit classes.
-pub const CLASSES_SECTION: &str = "sim classes";
-/// The section of the units.
-pub const UNITS_SECTION: &str = "sim units";
-/// The section of the realism switches.
-pub const REALISM_SECTION: &str = "sim realism";
 
-/// The section name of subsystem `name`: `sim <name>`.
-pub fn section_name(name: &str) -> String {
-    format!("{SIM_SECTION} {name}")
-}
-
-/// The subsystem tables: the section name (after `sim `) and the [`SimState`] field. One
-/// line per subsystem; the field's type implements [`Persist`].
+/// The members of the subsystem tables in the `sim` section and the [`SimState`] fields.
+/// One line per subsystem; the field's type derives `Serialize` and `Deserialize`.
 macro_rules! subsystems {
     ($($name:literal => $field:ident),* $(,)?) => {
-        /// The subsystems saved, in section order (`[sim <name>]`).
+        /// The subsystems saved (members of the `sim` section).
         pub const SUBSYSTEMS: &[&str] = &[$($name),*];
 
-        fn save_subsystems(state: &SimState, doc: &mut SaveDoc) {
-            $( state.$field.save(doc.section_mut(&section_name($name)), ""); )*
+        fn save_subsystems(state: &SimState, sim: &mut Map<String, Value>) {
+            $( sim.insert($name.into(), json::to_value(&state.$field)); )*
         }
 
-        fn load_subsystems(state: &mut SimState, doc: &SaveDoc) -> Result<(), SaveError> {
-            $( state.$field.load(doc.require(&section_name($name))?, "")?; )*
+        fn load_subsystems(state: &mut SimState, sim: &Value) -> Result<(), SaveError> {
+            $( opensh_save::read_member_into(sim, SIM_SECTION, $name, &mut state.$field)?; )*
             Ok(())
         }
 
@@ -132,67 +82,117 @@ subsystems! {
     "air" => air,
     "fire" => fire,
     "hazards" => hazards,
-    "mission" => mission,
     "damage" => damage,
     "guns" => guns,
     "land" => land,
     "searchlights" => searchlights,
     "fittings" => fittings,
     "asw" => asw,
+    "detail" => detail,
 }
 
-/// The section of the detail levels (`detail`): optional, so that saves made before it
-/// load (every unit at full detail until the first check).
-const DETAIL_SECTION: &str = "sim detail";
+/// The `sim` section's head: the tick, the seed, the table sizes and the mission origin.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Head {
+    tick: Tick,
+    seed: u64,
+    origin: Option<opensh_core::coords::WorldPos>,
+}
 
-/// Writes the simulation into `doc` (the `[sim …]` sections; header and end marker are
-/// the caller's, `opensh_save::compose`).
+/// A unit class: by its data name, its kind and its model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedClass {
+    name: String,
+    kind: UnitKind,
+    #[serde(default)]
+    model: String,
+}
+
+/// A unit's registry entry and body (the fields that change after spawning; the deck
+/// cargo follows from the cargo on the fit).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedUnit {
+    name: String,
+    kind: UnitKind,
+    side: Side,
+    class: ClassId,
+    #[serde(default)]
+    player: bool,
+    #[serde(default)]
+    alive: bool,
+    #[serde(default)]
+    spawned: Tick,
+    #[serde(default)]
+    removed: bool,
+    #[serde(default)]
+    released: bool,
+    #[serde(default)]
+    loadout: Option<String>,
+    #[serde(default)]
+    cargo: Option<i64>,
+    #[serde(default)]
+    cargo_ext: Option<i64>,
+    #[serde(default)]
+    docked: bool,
+    #[serde(default)]
+    fit_date: Option<u32>,
+    body: Body,
+}
+
+/// Writes the simulation into `doc` (the `sim` section; header is the caller's,
+/// `opensh_save::compose`).
 pub fn save(state: &SimState, doc: &mut SaveDoc) {
-    let head = doc.section_mut(SIM_SECTION);
-    head.set("Tick", state.tick.0)
-        .set("Seed", state.seed)
-        .set("Classes", state.classes.len())
-        .set("Units", state.units.len());
-    if let Some(o) = state.mission_origin {
-        head.set("OriginX", o.0.x)
-            .set("OriginY", o.0.y)
-            .set("OriginZ", o.0.z);
+    let mut sim = Map::new();
+    let head = Head {
+        tick: state.tick,
+        seed: state.seed,
+        origin: state.mission_origin,
+    };
+    if let Value::Object(h) = json::to_value(&head) {
+        sim.extend(h);
     }
-    let classes = doc.section_mut(CLASSES_SECTION);
-    for (i, c) in state.classes.iter().enumerate() {
-        let k = i.to_string();
-        c.name
-            .save(classes, &opensh_save::persist::join(&k, "name"));
-        class_kind(c).save(classes, &opensh_save::persist::join(&k, "kind"));
-        c.model
-            .save(classes, &opensh_save::persist::join(&k, "model"));
-    }
-    let units = doc.section_mut(UNITS_SECTION);
-    for (i, (u, body)) in state.units.iter().zip(&state.bodies).enumerate() {
-        let k = i.to_string();
-        let key = |f: &str| opensh_save::persist::join(&k, f);
-        u.name.save(units, &key("name"));
-        u.kind.save(units, &key("kind"));
-        u.side.save(units, &key("side"));
-        u.class.save(units, &key("class"));
-        u.player.save(units, &key("player"));
-        u.alive.save(units, &key("alive"));
-        u.spawned.save(units, &key("spawned"));
-        u.removed.save(units, &key("removed"));
-        // Only a released unit says so (saves before the release have none).
-        if u.released {
-            u.released.save(units, &key("released"));
-        }
-        u.loadout.save(units, &key("loadout"));
-        u.cargo.save(units, &key("cargo"));
-        u.cargo_ext.save(units, &key("cargo_ext"));
-        u.docked.save(units, &key("docked"));
-        u.fit_date.save(units, &key("fit_date"));
-        body.save(units, &key("body"));
-    }
-    state.realism.save(doc.section_mut(REALISM_SECTION), "");
-    save_subsystems(state, doc);
-    state.detail.save(doc.section_mut(DETAIL_SECTION), "");
+    let classes: Vec<SavedClass> = state
+        .classes
+        .iter()
+        .map(|c| SavedClass {
+            name: c.name.clone(),
+            kind: class_kind(c),
+            model: c.model.clone(),
+        })
+        .collect();
+    sim.insert("classes".into(), json::to_value(&classes));
+    let units: Vec<SavedUnit> = state
+        .units
+        .iter()
+        .zip(&state.bodies)
+        .map(|(u, body)| SavedUnit {
+            name: u.name.clone(),
+            kind: u.kind,
+            side: u.side,
+            class: u.class,
+            player: u.player,
+            alive: u.alive,
+            spawned: u.spawned,
+            removed: u.removed,
+            released: u.released,
+            loadout: u.loadout.clone(),
+            cargo: u.cargo,
+            cargo_ext: u.cargo_ext,
+            docked: u.docked,
+            fit_date: u.fit_date,
+            body: *body,
+        })
+        .collect();
+    sim.insert("units".into(), json::to_value(&units));
+    sim.insert("realism".into(), json::to_value(&state.realism));
+    // The mission script: `null` when the scenario has none.
+    sim.insert(
+        "mission".into(),
+        state.mission.as_deref().map_or(Value::Null, json::to_value),
+    );
+    save_subsystems(state, &mut sim);
+    doc.put_value(SIM_SECTION, Value::Object(sim));
 }
 
 /// The kind of units a class makes.
@@ -237,31 +237,70 @@ pub fn restore(
     doc: &SaveDoc,
     data: Option<&RestoreData>,
 ) -> Result<(), SaveError> {
-    let head = doc.require(SIM_SECTION)?;
-    let tick: u64 = head.parse("Tick")?;
-    let seed: u64 = head.parse("Seed")?;
-    let n_classes: usize = head.parse("Classes")?;
-    let n_units: usize = head.parse("Units")?;
-    if seed != state.seed {
+    let sim = doc.require(SIM_SECTION)?;
+    let head: Head = json::from_value(sim).map_err(|e| SaveError::field(SIM_SECTION, e))?;
+    if head.seed != state.seed {
         return Err(mismatch(format!(
-            "the scenario was rebuilt with seed {}, the save has {seed}",
-            state.seed
+            "the scenario was rebuilt with seed {}, the save has {}",
+            state.seed, head.seed
         )));
     }
     if state.tick.0 != 0 {
         return Err(mismatch("the scenario has already run".into()));
     }
-    restore_classes(state, doc.require(CLASSES_SECTION)?, n_classes, data)?;
-    restore_units(state, doc.require(UNITS_SECTION)?, n_units, data)?;
+    let classes: Vec<SavedClass> = opensh_save::read_member(sim, SIM_SECTION, "classes")?;
+    let units: Vec<SavedUnit> = opensh_save::read_member(sim, SIM_SECTION, "units")?;
+    restore_classes(state, &classes, data)?;
+    restore_units(state, &units, data)?;
     // The units' `player` flags were loaded in place.
     state.refresh_player();
-    state.tick = Tick(tick);
-    state.realism.load(doc.require(REALISM_SECTION)?, "")?;
-    load_subsystems(state, doc)?;
-    if let Some(s) = doc.section(DETAIL_SECTION) {
-        state.detail.load(s, "")?;
-    }
+    state.tick = head.tick;
+    opensh_save::read_member_into(sim, SIM_SECTION, "realism", &mut state.realism)?;
+    load_mission(state, sim)?;
+    let rows = row_counts(state);
+    load_subsystems(state, sim)?;
+    check_row_counts(state, &rows)?;
     release_loaded(state);
+    Ok(())
+}
+
+/// The mission script, loaded in place into the rebuilt one (`null`: none).
+fn load_mission(state: &mut SimState, sim: &Value) -> Result<(), SaveError> {
+    let saved = opensh_save::member(sim, SIM_SECTION, "mission")?;
+    if saved.is_null() {
+        state.mission = None;
+        return Ok(());
+    }
+    let script = state.mission.get_or_insert_with(Box::default);
+    json::load_into(&mut **script, saved).map_err(|e| SaveError::field("sim.mission", e))
+}
+
+/// The lengths of the per-unit tables of the rebuilt state, which the save must have too
+/// ([`check_row_counts`]).
+fn row_counts(state: &SimState) -> Vec<(&'static str, usize)> {
+    let s = state;
+    vec![
+        ("physics", s.physics.row_count()),
+        ("tdc", s.tdc.row_count()),
+        ("damage", s.damage.row_count()),
+        ("fire", s.fire.row_count()),
+        ("guns", s.guns.row_count()),
+        ("air", s.air.row_count()),
+        ("asw", s.asw.row_count()),
+        ("seabed", s.seabed.row_count()),
+    ]
+}
+
+/// Refuses a save whose per-unit tables have other lengths than the rebuilt scenario's
+/// (the in-place load cut or grew them).
+fn check_row_counts(state: &SimState, before: &[(&str, usize)]) -> Result<(), SaveError> {
+    for ((name, was), (_, now)) in before.iter().zip(row_counts(state)) {
+        if *was != now {
+            return Err(mismatch(format!(
+                "`sim.{name}` has {now} rows, the scenario {was}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -293,37 +332,29 @@ fn release_loaded(state: &mut SimState) {
 
 fn restore_classes(
     state: &mut SimState,
-    s: &DocSection,
-    n: usize,
+    saved: &[SavedClass],
     data: Option<&RestoreData>,
 ) -> Result<(), SaveError> {
-    use opensh_save::persist::join;
+    let n = saved.len();
     if state.classes.len() > n {
         return Err(mismatch(format!(
             "the scenario has {} unit classes at its start, the save only {n}",
             state.classes.len()
         )));
     }
-    for i in 0..n {
-        let k = i.to_string();
-        let mut name = String::new();
-        name.load(s, &join(&k, "name"))?;
-        let mut kind = UnitKind::Ship;
-        kind.load(s, &join(&k, "kind"))?;
-        let mut model = String::new();
-        model.load(s, &join(&k, "model"))?;
+    for (i, c) in saved.iter().enumerate() {
         if let Some(have) = state.classes.get(i) {
-            if !have.name.eq_ignore_ascii_case(&name) || class_kind(have) != kind {
+            if !have.name.eq_ignore_ascii_case(&c.name) || class_kind(have) != c.kind {
                 return Err(mismatch(format!(
-                    "unit class {i} is `{name}` in the save but `{}` in the scenario",
-                    have.name
+                    "unit class {i} is `{}` in the save but `{}` in the scenario",
+                    c.name, have.name
                 )));
             }
             continue;
         }
-        let data = data.ok_or_else(|| needs_data(&name))?;
-        let class = load_class(state, &name, kind, &model, data)?;
-        let id = if kind == UnitKind::Submarine {
+        let data = data.ok_or_else(|| needs_data(&c.name))?;
+        let class = load_class(state, &c.name, c.kind, &c.model, data)?;
+        let id = if c.kind == UnitKind::Submarine {
             let year = i32::try_from(data.date / 10_000).unwrap_or(0);
             crate::mission::add_class_with_fit(state, class, &mut |c| {
                 crate::mission::submarine_fit(data.vfs, c, year)
@@ -378,11 +409,10 @@ fn kind_name(kind: UnitKind) -> &'static str {
 
 fn restore_units(
     state: &mut SimState,
-    s: &DocSection,
-    n: usize,
+    saved: &[SavedUnit],
     data: Option<&RestoreData>,
 ) -> Result<(), SaveError> {
-    use opensh_save::persist::join;
+    let n = saved.len();
     if state.units.len() > n {
         return Err(mismatch(format!(
             "the scenario has {} units at its start, the save only {n}",
@@ -391,43 +421,30 @@ fn restore_units(
     }
     let first_new = state.units.len();
     let mut fitted = Vec::new();
-    for i in 0..n {
-        let k = i.to_string();
-        let key = |f: &str| join(&k, f);
-        let mut class = ClassId(0);
-        class.load(s, &key("class"))?;
-        if class.0 as usize >= state.classes.len() {
-            return Err(s.bad(&key("class"), &class.0.to_string()));
+    for (i, u) in saved.iter().enumerate() {
+        if u.class.0 as usize >= state.classes.len() {
+            return Err(SaveError::Bad {
+                section: "sim.units".into(),
+                key: format!("[{i}].class"),
+                value: u.class.0.to_string(),
+            });
         }
         if i < first_new {
-            if state.units[i].class != class {
+            if state.units[i].class != u.class {
                 return Err(mismatch(format!(
                     "unit {i} is of class `{}` in the save but `{}` in the scenario",
-                    state.classes[class.0 as usize].name,
+                    state.classes[u.class.0 as usize].name,
                     state.classes[state.units[i].class.0 as usize].name
                 )));
             }
         } else {
-            let mut name = String::new();
-            name.load(s, &key("name"))?;
-            let (mut kind, mut side, mut player) = (UnitKind::Ship, Side::Neutral, false);
-            kind.load(s, &key("kind"))?;
-            side.load(s, &key("side"))?;
-            player.load(s, &key("player"))?;
-            let mut body = Body::default();
-            body.load(s, &key("body"))?;
-            let id = state.spawn(name, kind, side, class, player, body);
-            let u = &mut state.units[id.index()];
-            u.loadout.load(s, &key("loadout"))?;
-            u.cargo.load(s, &key("cargo"))?;
-            if s.get(&key("cargo_ext")).is_some() {
-                u.cargo_ext.load(s, &key("cargo_ext"))?;
-            }
-            // Saves from before the mission's `CfgDate` have none (the scenario date).
-            if s.get(&key("fit_date")).is_some() {
-                u.fit_date.load(s, &key("fit_date"))?;
-            }
-            if kind != UnitKind::Torpedo {
+            let id = state.spawn(u.name.clone(), u.kind, u.side, u.class, u.player, u.body);
+            let unit = &mut state.units[id.index()];
+            unit.loadout.clone_from(&u.loadout);
+            unit.cargo = u.cargo;
+            unit.cargo_ext = u.cargo_ext;
+            unit.fit_date = u.fit_date;
+            if u.kind != UnitKind::Torpedo {
                 fitted.push(id);
             }
         }
@@ -448,69 +465,42 @@ fn restore_units(
         crate::collision::hull::equip_units(data.vfs, state, &fitted);
         crate::deck_cargo::equip_units(data.vfs, state, data.date, &fitted);
     }
-    for i in 0..n {
-        let k = i.to_string();
-        let key = |f: &str| join(&k, f);
-        let u = &mut state.units[i];
-        u.name.load(s, &key("name"))?;
-        u.kind.load(s, &key("kind"))?;
-        u.side.load(s, &key("side"))?;
-        u.player.load(s, &key("player"))?;
-        u.alive.load(s, &key("alive"))?;
-        u.spawned.load(s, &key("spawned"))?;
-        u.removed.load(s, &key("removed"))?;
-        u.released = false;
-        if s.get(&key("released")).is_some() {
-            u.released.load(s, &key("released"))?;
-        }
-        u.loadout.load(s, &key("loadout"))?;
-        u.cargo.load(s, &key("cargo"))?;
-        // Saves from before the deck cargo have none (the scenario's stays).
-        if s.get(&key("cargo_ext")).is_some() {
-            u.cargo_ext.load(s, &key("cargo_ext"))?;
-        }
-        // Saves from before the docked ships have none (nothing docked then).
-        if s.get(&key("docked")).is_some() {
-            u.docked.load(s, &key("docked"))?;
-        }
-        if s.get(&key("fit_date")).is_some() {
-            u.fit_date.load(s, &key("fit_date"))?;
-        }
-        state.bodies[i].load(s, &key("body"))?;
+    for (i, u) in saved.iter().enumerate() {
+        let unit = &mut state.units[i];
+        unit.name.clone_from(&u.name);
+        unit.kind = u.kind;
+        unit.side = u.side;
+        unit.player = u.player;
+        unit.alive = u.alive;
+        unit.spawned = u.spawned;
+        unit.removed = u.removed;
+        unit.released = u.released;
+        unit.loadout.clone_from(&u.loadout);
+        unit.cargo = u.cargo;
+        unit.cargo_ext = u.cargo_ext;
+        unit.docked = u.docked;
+        unit.fit_date = u.fit_date;
+        state.bodies[i] = u.body;
     }
     Ok(())
 }
 
-/// Reads a list of a unit's row that has the shape the rebuild gives it (as
-/// [`opensh_save::persist::load_slice`]), or none: the row of a unit released for good
-/// ([`SimState::release_unit`]) is saved with the list empty, and the rebuilt row's list
-/// is emptied (the release after loading frees the rest, [`restore`]).
-pub(crate) fn load_slice_or_released<T: Persist>(
-    s: &DocSection,
-    key: &str,
-    items: &mut Vec<T>,
-) -> Result<(), SaveError> {
-    let n: usize = opensh_save::persist::parse_key(s, &opensh_save::persist::join(key, "n"))?;
-    if n == 0 {
-        *items = Vec::new();
-        return Ok(());
+/// Saves `value` as JSON text and reads it back into `fresh`, in place; the first
+/// difference of their debug texts afterwards ([`debug_diff`]), `None` when `fresh` came
+/// back equal and a second save of it is byte-identical to the first (else that is the
+/// difference). Subsystem tests check with it that every field that changes is saved.
+pub fn round_trip<T>(value: &T, fresh: &mut T) -> Result<Option<String>, SaveError>
+where
+    T: Serialize + for<'de> Deserialize<'de> + Debug,
+{
+    let text = json::to_text(&json::to_value(value));
+    let parsed = opensh_save::parse_value(&text)?;
+    json::load_into(fresh, &parsed).map_err(|e| SaveError::field("test", e))?;
+    if let Some(d) = debug_diff(value, fresh) {
+        return Ok(Some(d));
     }
-    opensh_save::persist::load_slice(s, key, items)
-}
-
-/// Saves `value` into a section, writes the section as text and reads it back into
-/// `fresh`; the first difference of their debug texts afterwards ([`debug_diff`]), `None`
-/// when `fresh` came back equal. Subsystem tests check with it that every field that
-/// changes is saved.
-pub fn round_trip<T: Persist + Debug>(
-    value: &T,
-    fresh: &mut T,
-) -> Result<Option<String>, SaveError> {
-    let mut doc = SaveDoc::new();
-    value.save(doc.section_mut("sim test"), "");
-    let doc = SaveDoc::parse(&doc.to_text());
-    fresh.load(doc.require("sim test")?, "")?;
-    Ok(debug_diff(value, fresh))
+    let again = json::to_text(&json::to_value(fresh));
+    Ok((again != text).then(|| "the second save differs from the first".to_string()))
 }
 
 /// The first line where the pretty debug texts of `a` and `b` differ, with the line before
@@ -572,10 +562,10 @@ pub fn differences(a: &SimState, b: &SimState) -> Vec<String> {
     if let Some(d) = debug_diff(&a.realism, &b.realism) {
         out.push(format!("realism: {d}"));
     }
-    subsystem_differences(a, b, &mut out);
-    if let Some(d) = debug_diff(&a.detail, &b.detail) {
-        out.push(format!("detail: {d}"));
+    if let Some(d) = debug_diff(&a.mission, &b.mission) {
+        out.push(format!("mission: {d}"));
     }
+    subsystem_differences(a, b, &mut out);
     out
 }
 

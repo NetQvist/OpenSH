@@ -233,7 +233,8 @@ pub fn listening_speed(cfg: &crate::sensors::acoustic::AcousticConfig, reach: f6
 }
 
 /// A depth charge sinking to its depth.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DepthCharge {
     /// The escort that launched it.
     pub escort: UnitId,
@@ -261,7 +262,8 @@ pub struct DepthChargeView {
 }
 
 /// A star shell burning over the sea.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Flare {
     /// The escort that fired it.
     pub escort: UnitId,
@@ -285,9 +287,11 @@ pub const FLARE_LIGHT: f64 = 0.7;
 const CONTACT_MAX_DEPTH: f64 = 400.0;
 
 /// ASW table: one row per unit plus the charges in the water.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct AswState {
     /// Constants.
+    #[serde(skip)]
     pub config: AswConfig,
     pub(crate) rows: Vec<escort::Escort>,
     charges: Vec<DepthCharge>,
@@ -307,19 +311,23 @@ pub struct AswState {
     /// [`equip_units`]) and kept for the groups a campaign adds later (not saved: a
     /// restored scenario is equipped anew). Each group read them again before: 118 times
     /// in a career patrol's first load, 2 GB.
+    #[serde(skip)]
     pub(crate) library: Option<std::sync::Arc<AswLibrary>>,
     /// The `Flotability` boxes of each ship class by model path ([`float_boxes`]; read by
     /// [`equip`] / [`equip_units`], not saved).
+    #[serde(skip)]
     pub(crate) floats: std::collections::HashMap<String, std::sync::Arc<Vec<FloatBox>>>,
     /// The top of each ship's and boat's main model above its origin (the waterline, m) by
     /// model path, for the aircraft's aim height (`air`; read with the boxes, not saved).
+    #[serde(skip)]
     pub(crate) tops: std::collections::HashMap<String, f64>,
 }
 
 /// A charge that went off this tick: where, its rolled damage effect and its record, its
 /// impulse and its range. The damage model takes its damage from `effect` and `damage`
 /// alone; the impulse only jolts the boats nearby ([`JOLT_ROLL`]).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Detonation {
     /// Where (mission frame).
     pub position: DVec3,
@@ -334,7 +342,8 @@ pub struct Detonation {
 }
 
 /// One kick of a charge's jolt on a boat: roll (rad), pitch (rad) and heave (m/s).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Kick {
     at: Tick,
     unit: UnitId,
@@ -373,6 +382,11 @@ pub fn jolt_strength(impulse: f64, distance: f64, range: f64) -> f64 {
 }
 
 impl AswState {
+    /// The number of per-unit rows (`crate::save` checks a load kept it).
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
     /// Adds the row of a new unit with its class's default fit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         self.rows

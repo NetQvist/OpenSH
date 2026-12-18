@@ -1,23 +1,9 @@
-//! Saving the searchlights (`documentation/saves.md`, `[sim searchlights]`).
-
-use opensh_save::persist_struct;
-
-use super::{Searchlight, SearchlightState};
-
-persist_struct!(Searchlight {
-    unit,
-    site,
-    node,
-    target,
-    since,
-    reach [if_saved],
-    cone_deg [if_saved],
-    color [if_saved],
-} [skip: yaw, elev, trained, offset, dir, rate, level]);
-persist_struct!(SearchlightState { lights } [skip: lamps]);
+//! Saving the searchlights (`documentation/saves.md`, `sim.searchlights`).
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
+    #[allow(unused_imports)]
     use super::*;
     use crate::time::Tick;
 
