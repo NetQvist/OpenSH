@@ -61,3 +61,21 @@ at standard has her deck out after about 27 s, reads 6 m (keel 6.0-6.1 m) from 3
 then a third full (the ordinary blow's rates, 5.1 (A)). The record above (back within 30-40 s)
 stays as observed; the gap is on the analysis team's question list (dive2, r6dive).
 
+
+## The gap traced to the blow rate (our note)
+
+A run of the surfacing test (`surfacing_back_at_trim_within_forty_seconds`, calm sea, no
+waves; the coordinator, 2026-12-18) shows where the 120 s comes from. Starting steady at a
+12 m keel with full tanks, at Full the gauge reads 12, 12, 10, 6, 6, 6, 6 m at 0-60 s against
+the record's 12, 11, 8, 7, 6, 6, 6: the rise itself fits. After that she rides exactly as
+much water as the main tanks still hold: 0.82 full at 40 s, 0.54 at 80 s, 0.25 at 120 s,
+about 0.7 % a second at Full and at Stop alike, the ordinary blow's rates of
+twoteam/diving_spec_two_team.md 5.1 (A). Back within 0.5 m of the data's 4.8 m by 30-40 s
+would need three to four times that rate.
+
+The record cannot tell the two readings apart: with the waterline at the data's 4.8 m (gauge
+5), the original's own 6 m at 40-60 s fits a boat about 1 m low just as well as one fully
+blown in a seaway, and the record ends at 60 s. The observer's ruling above stays as
+recorded; the blow rate near the surface is on the analysis team's question list (r6dive,
+DIV 5.1). A timed run to 3 minutes in a calm sea, noting when the gauge first reads 5 m,
+would settle it.
