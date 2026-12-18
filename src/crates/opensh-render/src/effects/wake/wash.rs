@@ -6,6 +6,11 @@ const MAX_WASH_HULLS: usize = 8;
 /// there at 1080 lines.
 const WASH_RANGE: f32 = 1500.0;
 
+/// Waterline length (m) below which a wake's body is a surface-piercing post (a mast's
+/// feather, `opensh_present`'s 2 m feathers; the shortest hull is tens of metres): its
+/// spray rises to the speed head ([`hull_wash`]).
+const POST_LENGTH: f32 = 5.0;
+
 /// The working lists of [`wash`], kept between frames.
 #[derive(Debug, Default)]
 pub(crate) struct WashScratch {
@@ -104,7 +109,7 @@ fn half_breadth(w: &OwnedWake, x: f32) -> f32 {
 
 /// The spray a surface hull throws up at its stem (`documentation/rendering/effects/wakes.md`,
 /// "Wakes", "Hull wash"): drops thrown up and out at the stem rising with speed (`0.3` of
-/// `1.2 U²/2g`, at most half the beam) and the bow bursts when the stem meets a crest. The
+/// `1.2 U²/2g`, at most half the beam; a mast's feather to `U²/2g`) and the bow bursts when the stem meets a crest. The
 /// white water along the hull is the sea's own foam and the raised water of the hull map,
 /// laid on the surface, not particles. Stateless (emission slots).
 pub(super) fn hull_wash(
@@ -139,7 +144,17 @@ pub(super) fn hull_wash(
     let side = Vec2::new(-fwd.y, fwd.x);
     let stem = stem_ahead(w);
     let bow = Vec2::new(w.position.x, w.position.z) + fwd * stem;
-    let height = (1.2 * v * v / (2.0 * G)).min(0.5 * w.beam).min(4.0);
+    // A mast's feather (a body shorter than [`POST_LENGTH`]): the water runs up its face to
+    // the stagnation height `U²/2g` and sheds as spray from about 1 m/s (Chaplin and Teigen
+    // 2003; Ageorges, Peixinho and Perret 2019; `wake-physics.md`, section 4): its drops
+    // rise to that height. A hull's stem: up to 0.3 of `1.2 U²/2g`, at most half the beam.
+    let head = v * v / (2.0 * G);
+    let post = w.length < POST_LENGTH;
+    let height = if post {
+        head.min(4.0)
+    } else {
+        (1.2 * head).min(0.5 * w.beam).min(4.0)
+    };
     let seed = hash_triple(w.length.to_bits(), w.beam.to_bits(), index);
     let at = |x: f32, y: f32| bow - fwd * x + side * y;
     let rate = density.max(0.1);
@@ -151,7 +166,7 @@ pub(super) fn hull_wash(
     } else {
         (life / interval).ceil() as u32 + 1
     };
-    let up = (2.0 * G * 0.3 * height).sqrt();
+    let up = (2.0 * G * if post { height } else { 0.3 * height }).sqrt();
     for (k, a) in emitted(time, interval, life, count) {
         let r = |j| rand3(seed ^ 0x7370_7279, k, j);
         let sign = if r(0) < 0.5 { 1.0 } else { -1.0 };

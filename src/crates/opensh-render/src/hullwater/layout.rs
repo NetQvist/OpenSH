@@ -286,7 +286,7 @@ impl MapLayout {
                 looks: looks_of(h, Local::whole(h)).to_array(),
                 steady: {
                     let [fore, aft] = steady_weights(h);
-                    [fore, aft, 0.0, 0.0]
+                    [fore, aft, h.bow_churn(), 0.0]
                 },
                 trail: p.trail.to_array(),
                 stations,

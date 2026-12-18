@@ -170,6 +170,9 @@ struct Wakes {
     // share of the scroll the strip's Speed[] table gives at the speed it was laid at,
     // wake::drift_at), four per vec4.
     drift: array<vec4<f32>, 256>,
+    // Per trail point the calm band's damping (0 … 1, wake::CalmBand::at: the smooth band a
+    // surface hull leaves behind its foam), four per vec4.
+    calm: array<vec4<f32>, 256>,
     // Per patch: [0] centre (x, z), unit long axis (x, z); [1] half length, half width,
     // kind (0 waterline, 1 boil, 2 oil), strength.
     patches: array<vec4<f32>, 48>,
@@ -184,8 +187,12 @@ struct Wakes {
     // it draws (bit n for layer n + 1: the data's DisplayLayerN).
     reach: array<vec4<f32>, 32>,
     // Per trail chunk (wake::CHUNK_SEGMENTS segments): the bounding circle of its points
-    // (centre x, z, radius) and their largest half width.
+    // (centre x, z, radius) and their largest half width (negated where none of them has
+    // foam: the calm band's alone).
     chunks: array<vec4<f32>, 160>,
+    // Per wake: x the signed curvature of the path behind the bow (1/m, + towards `side`:
+    // wake::kelvin_bend), y the tangent of the Kelvin pattern's bright arms (wake::kelvin_arm).
+    kelvin: array<vec4<f32>, 32>,
     // The foam layers from the data's wake strip (wake::WakeFoamLayers): [0] tile sizes
     // relative to the first layer's WAKE_FOAM_TILE, [1] frame rates (frames a second),
     // [2] drifts of layers 1 and 2, [3] of layers 3 and 4 (tiles a second), [4] the foam's
@@ -520,6 +527,10 @@ const NIGHT_FULL_SIN: f32 = 0.20791169;
 const REFLECTION_CONE: f32 = 1.41421356;
 // tan of the Kelvin wedge half-angle, asin(1/3) = 19.47°: 1 / (2 sqrt 2).
 const KELVIN_TAN: f32 = 0.35355339;
+// Width (in tan of the polar angle) of the bright arm where the waves fall off as r^(−1/3),
+// and what is left of the waves outside a narrowed arm (*ours*, kelvin_slope).
+const KELVIN_CUSP_WIDTH: f32 = 0.05;
+const KELVIN_OUTSIDE_ARM: f32 = 0.35;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
@@ -834,6 +845,9 @@ struct WakeSample {
     aerated: f32,
     // Smoothed band (ripples damped by the turbulence) (0 … 1).
     slick: f32,
+    // The calm band behind a surface hull's foam (0 … 1, wake::CalmBand: an enhancement
+    // seen from above the water; documentation/rendering/ocean/lingering-foam.md).
+    calm: f32,
     // The foam's texture drift here (s at the full scroll; wake::drift_at), the wakes'
     // own drifts weighted by their foam (normalised by `weight`, finish_wakes).
     drift: f32,
@@ -867,17 +881,29 @@ fn finish_wakes(s: WakeSample) -> WakeSample {
 // the two stationary-phase wave systems of the wedge (transverse and divergent), with
 // wave angle tan θ = (1 ∓ sqrt(1 − 8 tan²α)) / (4 tan α) at polar angle α and phase
 // k0 r cos(θ − α) / cos²θ (Lamb, "Hydrodynamics", §256; Lighthill, "Waves in Fluids",
-// 1978, ch. 3.10). Returns the slope (along x, along y); waves shorter than the pixel
-// footprint are faded out, the wedge edge (cusp line) decays like an Airy tail.
-fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, footprint: f32) -> vec2<f32> {
+// 1978, ch. 3.10); on the cusp line the two meet at 35.26° to the track, 2/3 of the
+// transverse wavelength long. Returns the slope (along x, along y); waves shorter than the
+// pixel footprint are faded out, the wedge edge decays like an Airy tail. Inside the
+// wedge the waves fall off as r^(−1/2), along its bright arms (the cusp lines, at
+// `tan_arm`) only as r^(−1/3) (Havelock 1908 in Reed and Milgram 2002); above Froude
+// number 0.49 the bright arms move in (tan_arm below the wedge's, wake::kelvin_arm) and
+// the waves outside them, out to the wedge, are faint (Rabaud and Moisy 2013; Darmon,
+// Benzaquen and Raphaël 2014; documentation/rendering/effects/wake-physics.md, section 1).
+fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, footprint: f32, tan_arm: f32) -> vec2<f32> {
     if x <= 0.0 {
         return vec2<f32>(0.0);
     }
     let ay = abs(y);
     let r = sqrt(x * x + y * y);
     let ta = ay / x;
-    var envelope = amp * sqrt(hull_len / (hull_len + r))
+    let near = hull_len / (hull_len + r);
+    let arm = (ta - tan_arm) / KELVIN_CUSP_WIDTH;
+    let decay = mix(sqrt(near), pow(near, 1.0 / 3.0), exp(-arm * arm));
+    var envelope = amp * decay
         * smoothstep(0.0, 0.5 * hull_len, x) * (1.0 - smoothstep(0.7 * range, range, r));
+    if ta > tan_arm {
+        envelope *= mix(1.0, KELVIN_OUTSIDE_ARM, smoothstep(tan_arm, tan_arm + KELVIN_CUSP_WIDTH, ta));
+    }
     if ta > KELVIN_TAN {
         let o = (ta - KELVIN_TAN) / 0.04;
         envelope *= exp(-o * o);
@@ -904,6 +930,38 @@ fn kelvin_slope(x: f32, y: f32, k0: f32, amp: f32, hull_len: f32, range: f32, fo
         slope += s * vec2<f32>(1.0 / sec, sign(y) * t / sec);
     }
     return slope;
+}
+
+// The Kelvin pattern's frame at `q` (relative to the bow; `fwd`, `side` the hull's axes)
+// bent onto a path of signed curvature `kappa` (1/m, + towards `side`; wake::kelvin_bend):
+// x the distance behind the bow along the circle through the bow, y the signed distance
+// from it, and the axes there (back along the path, across it). The pattern a turning ship
+// leaves is the familiar one laid onto its curved path, its divergent waves crowded on the
+// inside and stretched on the outside (Stoker 1957; Pethiyagoda et al. 2021;
+// wake-physics.md, section 1, "Curved paths"). Straight below 1/20 km.
+struct KelvinFrame {
+    x: f32,
+    y: f32,
+    back: vec2<f32>,
+    side: vec2<f32>,
+};
+
+fn kelvin_frame(q: vec2<f32>, fwd: vec2<f32>, side: vec2<f32>, kappa: f32) -> KelvinFrame {
+    let x = -dot(q, fwd);
+    let y = dot(q, side);
+    if abs(kappa) < 5e-5 {
+        return KelvinFrame(x, y, -fwd, side);
+    }
+    let s = sign(kappa);
+    let radius = 1.0 / abs(kappa);
+    // Towards the circle's centre, and the distance from it: the bent coordinates, stable
+    // for wide circles (the difference of two large radii taken without cancelling).
+    let yi = y * s;
+    let rho = sqrt(x * x + (radius - yi) * (radius - yi));
+    let yb = s * (2.0 * radius * yi - yi * yi - x * x) / (radius + rho);
+    let xb = radius * atan2(x, radius - yi);
+    let u = (q - side * (s * radius)) / max(rho, 1e-3);
+    return KelvinFrame(xb, yb, -s * vec2<f32>(-u.y, u.x), -s * u);
 }
 
 // Wake foam layers (documentation/rendering/effects/wake-foam-trail.md, "Soft foam"; the data's
@@ -1014,6 +1072,10 @@ fn wake_drift(i: u32) -> f32 {
     return wakes.drift[i / 4u][i % 4u];
 }
 
+fn wake_calm(i: u32) -> f32 {
+    return wakes.calm[i / 4u][i % 4u];
+}
+
 // Trail segments per chunk (wake::CHUNK_SEGMENTS).
 const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 
@@ -1027,7 +1089,7 @@ const WAKE_CHUNK_SEGMENTS: u32 = 8u;
 // foam's sources: no torpedo tracks, no submerged hulls).
 fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patches: f32, hull_only: bool) -> WakeSample {
     // `footprint`: the longer axis of the pixel on the surface (grazing views alias first).
-    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0), 0.0);
+    var out = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0), 0.0);
     let count = min(u32(wakes.params.x), MAX_WAKES);
     for (var w = 0u; w < count; w++) {
         let a = wakes.wakes[4u * w];
@@ -1060,8 +1122,10 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // Kelvin waves behind the bow.
         if at_hull && !hull_only && c.x > 0.0 && wakes.params.y > 0.5 {
             let k0 = GRAVITY / max(speed * speed, 0.25);
-            let s = kelvin_slope(x, y, k0, c.x, hull_len, c.y, footprint);
-            out.slope += s.x * (-fwd) + s.y * side;
+            let kv = wakes.kelvin[w];
+            let kf = kelvin_frame(q, fwd, side, kv.x);
+            let s = kelvin_slope(kf.x, kf.y, k0, c.x, hull_len, c.y, footprint, kv.y);
+            out.slope += s.x * kf.back + s.y * kf.side;
         }
         // Foam laid by the hull (documentation/rendering/effects/wakes.md "Wakes", "Hull foam"):
         // one band with the trail, following the hull's plan: from the stem's waterline
@@ -1181,7 +1245,12 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         var in_reach = false;
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
-            let hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
+            // (A chunk with the calm band alone adds no foam: the lingering foam's sources
+            // skip it.)
+            if hull_only && ch.w < 0.0 {
+                continue;
+            }
+            let hw = select(abs(ch.w), max(abs(ch.w), 0.6 * footprint), kind == 3u);
             if r_lo <= 0.0 || (distance(trail_p, ch.xy) - ch.z) * r_lo < 1.01 * cut * hw {
                 in_reach = true;
                 break;
@@ -1192,6 +1261,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         }
         var best = 0.0;
         var core = 0.0;
+        // The calm band behind a surface hull's foam (wake::CalmBand), as wide as the trail.
+        var calm = 0.0;
         // The trail's own frame at this point: the nearest segment's world-fixed coordinate
         // along the curve and the signed distance across it, so the streaks follow the
         // curve (laid along the hull's heading they ran across an arc, and swam as the
@@ -1204,7 +1275,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         var near_drift = 0.0;
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
-            if distance(trail_p, ch.xy) - ch.z >= near {
+            if (hull_only && ch.w < 0.0) || distance(trail_p, ch.xy) - ch.z >= near {
                 continue;
             }
             let s0 = first + k * WAKE_CHUNK_SEGMENTS;
@@ -1252,8 +1323,8 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         let r_cull = select(ragged, 1.0, kind == 3u);
         for (var k = 0u; k < chn; k++) {
             let ch = wakes.chunks[ch0 + k];
-            let ch_hw = select(ch.w, max(ch.w, 0.6 * footprint), kind == 3u);
-            if r_cull > 0.0 && (distance(trail_p, ch.xy) - ch.z) * r_cull >= 1.01 * cut * ch_hw {
+            let ch_hw = select(abs(ch.w), max(abs(ch.w), 0.6 * footprint), kind == 3u);
+            if (hull_only && ch.w < 0.0) || (r_cull > 0.0 && (distance(trail_p, ch.xy) - ch.z) * r_cull >= 1.01 * cut * ch_hw) {
                 continue;
             }
             let s0 = first + k * WAKE_CHUNK_SEGMENTS;
@@ -1292,7 +1363,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
                     } else if kind == 0u {
                         // The strip: evenly dense across, soft at its edges (as the band
                         // along the hull).
-                        best = max(best, intensity * (1.0 - smoothstep(WAKE_STRIP_EDGE, 1.0, rel)));
+                        let across = 1.0 - smoothstep(WAKE_STRIP_EDGE, 1.0, rel);
+                        best = max(best, intensity * across);
+                        calm = max(calm, mix(wake_calm(i), wake_calm(i + 1u), t) * gate * end_cap * across);
                     } else {
                         best = max(best, intensity * exp(-2.5 * rel * rel));
                         core = max(core, intensity * exp(-14.0 * rel * rel));
@@ -1343,6 +1416,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
             out.foam = max(out.foam, trail_foam);
             out.aerated = max(out.aerated, (0.19 + 0.17 * screws) * min(best, 1.0));
             out.slick = max(out.slick, min(best * 4.0, 1.0));
+            out.calm = max(out.calm, calm);
         } else {
             // Submerged hull: pale aerated water and a smoother band, white only when strong.
             trail_foam = smoothstep(0.7, 1.8, 0.7 * best + 0.6 * core);
@@ -1982,7 +2056,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let foam_base = cascade_uv(small, in.ref_xz);
     let foam_dbx = dpdx(foam_base);
     let foam_dby = dpdy(foam_base);
-    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, vec4<f32>(1.0), 0.0);
+    var wake = WakeSample(vec2<f32>(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(1.0), 0.0);
     let footprint_max = max(length(dpdx(in.ref_xz)), length(dpdy(in.ref_xz)));
     // (Still: the foam's drift is each wake's own, wake.drift, applied where there is wake
     // foam below.)
@@ -2046,7 +2120,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // more evenly (glossy), the long waves unchanged (observed in the original stock game
     // at 16–17 kn, overcast: the water beside the hull silvery with the reflected sky,
     // `notes/observed/presentation/wake.md`).
-    let calm = WAKE_CALM_DAMP * wake.slick;
+    // The calm band past the foam, from above the water only (from below its smoother
+    // surface would show through the water's fog).
+    let glassy = max(wake.slick, select(wake.calm, 0.0, eye_underwater(in.rel / max(length(in.rel), 1e-3))));
+    let calm = WAKE_CALM_DAMP * glassy;
     der.x -= calm * short_slopes.x;
     der.y -= calm * short_slopes.y;
     let calm_variance = calm * short_variance;
@@ -2134,9 +2211,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Sun glint: GGX with the unresolved slope variance as roughness (alpha^2).
     // Rain roughens the surface: a duller, wider glint.
     var micro = ocean.micro.x + 0.006 * frame.weather.wind.w;
-    if wake.slick > 0.0 {
+    if glassy > 0.0 {
         // Turbulence damps the ripples: a smoother, glossier band.
-        micro *= 1.0 - 0.6 * wake.slick;
+        micro *= 1.0 - 0.6 * glassy;
     }
     let a2 = clamp(unresolved + softened - calm_variance + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
     let fresnel = fresnel_look(n_dot_v, 0.5 * a2);

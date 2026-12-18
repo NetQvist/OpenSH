@@ -158,8 +158,8 @@ with time, not with the hits: about 9 ms at the start, 22–44 ms once the trail
 The cause: each wake's bounding circle spans its whole trail (hundreds of metres to
 kilometres), and every sea pixel inside it ran the hull's Kelvin and foam terms and two
 loops over all of the trail's points (up to 64). Round a convoy most of the sea is inside
-many of these circles. The pale band's spread in the wrong units (`effects/wake-foam-trail.md`,
-`PALE_SPREAD_PER_START`) widened the circles further. The fix gives the hull terms their own
+many of these circles. The pale band's spread in the wrong units (since replaced by the turbulent wake's slow
+growth, `effects/wake-foam-trail.md`) widened the circles further. The fix gives the hull terms their own
 circle round the bow and cuts the trails into chunks with bounding circles that the shader
 tests first (`effects/wake-wash-and-cost.md`, "Cost per sea pixel"). Headless stills are byte for byte
 the same.

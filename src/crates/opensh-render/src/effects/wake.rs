@@ -37,6 +37,8 @@ pub(crate) use trail::*;
 mod wash;
 pub(crate) use wash::*;
 #[cfg(test)]
+mod model_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod turn_tests;
@@ -58,15 +60,12 @@ pub(crate) const MAX_TRACK_POINTS: usize = 130;
 /// Largest change of direction between two packed trail points (rad, 6°): a turn keeps
 /// its arc, not a polygon of long chords.
 const MAX_STEP_TURN: f32 = 0.105;
-/// Largest change of the after body's sweep (`sin β`, [`curve_trail`]) between two packed
-/// trail points: the band's widening in a turn is drawn as the curve has it, not
-/// interpolated over a straight run's long step (30 m and more), whose points slide along
-/// the trail with the stern from frame to frame and so caught or missed the widening's
-/// peak (the band's edge jumped by metres from one frame to the next).
-const MAX_STEP_SWEEP: f32 = 0.04;
-/// Length of the after body that sheds foam, per hull length: swept sideways in a turn it
-/// widens the band it lays ([`curve_trail`]).
-const AFTER_BODY: f32 = 0.5;
+/// Largest change of the band's swept width ([`curve_trail`], step 2) between two packed
+/// trail points, per hull length (0.67 m for the boat): the widening in a turn is drawn as
+/// the curve has it, not interpolated over a straight run's long step (30 m and more),
+/// whose points slide along the trail with the stern from frame to frame and so caught or
+/// missed the widening's edge (the band's edge jumped by metres from one frame to the next).
+const MAX_STEP_WIDEN: f32 = 0.01;
 /// Points of a synthesised straight trail.
 const STRAIGHT_POINTS: usize = 12;
 /// Standard gravity (m/s²).
@@ -92,6 +91,8 @@ pub(crate) struct WakeUniforms {
     /// The foam's texture drift at each point (s at the full scroll, [`drift_at`]), four
     /// per vec4.
     pub drift: [[f32; 4]; MAX_WAKE_POINTS / 4],
+    /// The calm band's damping at each point (0 … 1, [`CalmBand::at`]), four per vec4.
+    pub calm: [[f32; 4]; MAX_WAKE_POINTS / 4],
     /// Sea-surface patches of sinking ships (see [`pack_patches`]).
     pub patches: [[f32; 4]; 2 * MAX_PATCHES],
     /// Per wake, two per vec4: the bow's coordinate along the track ([`run_coordinate`])
@@ -105,11 +106,15 @@ pub(crate) struct WakeUniforms {
     /// the foam layers it draws (bit mask, [`StripFoam`]'s `DisplayLayerN`).
     pub reach: [[f32; 4]; MAX_WAKES],
     /// Per trail chunk ([`CHUNK_SEGMENTS`] segments): the bounding circle of its points
-    /// (centre x, z relative to the camera, radius) and their largest half width. A pixel
+    /// (centre x, z relative to the camera, radius) and their largest half width (negated
+    /// where none of them has foam: the calm band's alone). A pixel
     /// farther from the circle than the trail's foam can reach skips the chunk's segments,
     /// and the whole trail when no chunk is in reach (the trails' bounds span kilometres
     /// round a convoy, and every sea pixel inside them ran both loops over all the points).
     pub chunks: [[f32; 4]; MAX_WAKE_CHUNKS],
+    /// Per wake: the signed curvature of the path behind its bow (1/m, [`kelvin_bend`]) and
+    /// the tangent of its Kelvin pattern's bright arms ([`kelvin_arm`]).
+    pub kelvin: [[f32; 4]; MAX_WAKES],
     /// The foam layers ([`WakeFoamLayers::uniform`]): sizes relative to the first, frame
     /// rates, drifts of layers 1–2 and 3–4; then the foam's hue (rgb,
     /// `ocean::WaterLook::wake_chroma`) and its brightness over the water body's

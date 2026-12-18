@@ -147,7 +147,7 @@ pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, trail: &Trail, x: f32, y:
     let u = h.speed.max(0.0);
     let weights = steady_weights(h);
     if amp > 1e-4 && weights[0].max(weights[1]) > 0.0 && !steady_out {
-        let (wave, white) = steady_terms(wl, b, amp, (wx, ay, outside), weights);
+        let (wave, white) = steady_terms(wl, b, amp, (wx, ay, outside), weights, h.bow_churn());
         height += wave;
         foam = foam.max(white.min(1.0) * smoothstep(1.0, 4.0, u));
     }
@@ -272,13 +272,16 @@ pub(super) fn steady_weights(h: &HullWater) -> [f32; 2] {
 /// The steady wave system's terms of a hull of length `l` and beam `b` at hull-frame (x, y)
 /// with `ay` = |y| and `outside` the distance outside the outline, the bow's and the
 /// stern's waves weighted by `[fore, aft]` ([`steady_weights`]): the wave height and the
-/// share of white water (before the speed share).
+/// share of white water (before the speed share). `churn` ([`HullWater::bow_churn`]): a
+/// churning bow wave is white over more of the heaped water than a smooth crest, which
+/// whitens only on its top close against the side.
 fn steady_terms(
     l: f32,
     b: f32,
     amp: f32,
     (x, ay, outside): (f32, f32, f32),
     [fore, aft]: [f32; 2],
+    churn: f32,
 ) -> (f32, f32) {
     // Each term only where it is not negligible (most of the map lies outside all of
     // them; this is most of the map's cost). Lengths along the hull no shorter than
@@ -345,7 +348,10 @@ fn steady_terms(
     // (Only on the crest close against the side: spread out to where the heaped water
     // is a tenth of its height it drew a rounded white blob round the bow, the shader's
     // hull foam does the rest: `documentation/rendering/effects/wakes.md`, "Hull foam".)
-    let white = fore * 0.8 * smoothstep(0.55, 0.85, bow / (amp + 1e-4)) * ahead
+    let crest = bow / (amp + 1e-4);
+    let smooth = 0.8 * smoothstep(0.55, 0.85, crest);
+    let churned = 0.95 * smoothstep(0.3, 0.7, crest);
+    let white = fore * (smooth + (churned - smooth) * churn) * ahead
         + aft * 0.4 * (stern / (0.45 * amp + 1e-4) - 0.7).clamp(0.0, 1.0);
     (wave * ahead, white)
 }

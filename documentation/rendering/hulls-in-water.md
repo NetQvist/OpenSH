@@ -128,13 +128,26 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   Results: 33 m craft at 35 kn about 0.4 m, destroyer at 30 kn about 1.0 m, merchant at
   10 kn about 0.7 m and a 67 m boat at 16 kn about 0.7 m. Bounds (unit test `bow_wave_height_stays_within_its_froude_bounds`): the
   highest and lowest water round a hull stay within 1.0 m below `F_L` 0.3, 1.2 m up to
-  0.55 and 0.7 m beyond. Crests along the hull are at least 4 m long (`MIN_FEATURE`) and
+  0.55 and 0.7 m beyond. *Bow wave regime* (`HullWater::bow_churn`): by the same
+  authors' criterion the crest is steady and overturns as a smooth sheet while
+  `4.4 tan α / cos α ≤ 1 + F_D`; a fuller bow below that speed churns unsteadily and
+  stands at about the speed head `U²/2g`, no higher (Noblesse et al., J. Fluid Mech. 600,
+  2008; `effects/wake-physics.md`, section 2 and "What this means for OpenSH", 8). The
+  churn is 0 at the bound and 1 at 1.25 times it (`BOW_CHURN_FULL`, *ours*), with `α`
+  from the cut's waterline over the first tenth of the wet length where the hull has its
+  cut (else the estimate above) and the draught the cut's entry draught; a churning bow
+  wave is capped at `U²/2g` (`HullWater::bow_wave`). The boat's fine bow (about 12°)
+  never churns; a freighter's full one (20° and more) churns below about 12 kn
+  (`a_full_bow_churns_at_low_speed_and_a_fine_one_never`). Crests along the hull are at least 4 m long (`MIN_FEATURE`) and
   the diverging crests at least 2 m wide, so the 0.6 … 1.6 m texels of the map and the
   ocean's mesh hold them. The foam
   and spray of the bow band and the stern trail stay with the wake (Effects).
 - **White water on the heap.** Foam (0.8 at most) where the water is heaped along the
   fore body, only on the crest close against the side (`smoothstep(0.55, 0.85, bow / A)`;
-  spread out to a tenth of the heap's height it drew a rounded white blob round the bow),
+  spread out to a tenth of the heap's height it drew a rounded white blob round the bow);
+  a churning bow wave (above) white over more of the heap, up to 0.95 from 0.3 to 0.7 of
+  its height (mixed by the churn, `hullwater::steady_terms`, `hull_map.wgsl`;
+  `gpu_a_churning_bow_wave_whitens_the_stem`),
   and on the stern wave's top; the ocean shader cuts it like the wake's foam (crisp
   patches, not a translucent lace). Its outer face looks towards a camera near the
   water, so the white along the fore body shows from water level (observed in the original

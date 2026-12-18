@@ -12,9 +12,21 @@ has none:
   19.47° wedge and phase `k₀ r cos(θ − α) / cos²θ`, `k₀ = g/U²` (Lamb, *Hydrodynamics*
   §256; Lighthill, *Waves in Fluids*, 1978). Added as a slope (normal perturbation) to the
   wave grids' slopes; amplitude `0.04 U²/g · √(beam/8)` (low: no wave pattern shows beside
-  the wakes observed in play in a moderate sea) decaying as `√(L/(L+r))`, range 15 L (≤ 800 m), an
-  Airy-like fade outside the cusp line, waves shorter than the pixel's long footprint axis
-  faded out (no moiré at grazing views).
+  the wakes observed in play in a moderate sea) decaying as `√(L/(L+r))` inside the wedge
+  and as `(L/(L+r))^(1/3)` along the bright arms (within 0.05 of their `tan α`,
+  `KELVIN_CUSP_WIDTH`: the cusp line's slower fall-off, Havelock; there the two systems
+  meet with the divergent waves 2/3 of the transverse wavelength, which the
+  stationary-phase roots give), range 15 L (≤ 800 m), an Airy-like fade outside the cusp
+  line, waves shorter than the pixel's long footprint axis faded out (no moiré at grazing
+  views). Above the length Froude number 0.49 the bright arms move in to Rabaud and
+  Moisy's angle `tan α = √(2πFr² − 1) / (4πFr² − 1)` (`wake::kelvin_arm`, per wake in
+  `WakeUniforms::kelvin`: a 100 m escort at 35 kn 18.2°), the waves outside them, out to
+  the wedge, at 0.35 (`KELVIN_OUTSIDE_ARM`). In a turn the pattern is laid onto the path
+  (`kelvin_frame`): evaluated along the circle through the bow of the trail's curvature
+  at the stern (`wake::kelvin_bend`, straight below 1/20 km), so the divergent waves crowd
+  on the inside and stretch on the outside and nothing shows ahead of the bow
+  (`gpu_a_turning_hulls_kelvin_waves_bend_with_it_and_stay_behind_the_bow`;
+  `wake-physics.md`, sections 1 and "What this means for OpenSH", 6).
 - *Hull frame on the displaced sea*: the bow wave, the side wash and the trail's gate are
   laid out on the displaced surface point (`in.rel.xz`), the trail itself on the
   undisplaced one (its foam moves with the water). Laid on the undisplaced grid, the band

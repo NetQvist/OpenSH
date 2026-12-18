@@ -69,7 +69,7 @@ defaults; out-of-range ones are clamped.
 | `UiFilter` | `Smooth`, `Edges`, `Pixels` (`Edges`) | how the interface's images are magnified ("Interface scaling") |
 | `CrispText` | 0/1 (1) | the interface fonts magnified with sharp edges |
 | `SurfaceDetail` | 0/1 (0) | relief from the models' textures close up |
-| `LingeringFoam` | 0/1 (1) | foam left on the sea after crests, wakes, splashes and sinkings, fading and drifting (an enhancement beyond the original, `rendering/ocean/lingering-foam.md`) |
+| `LingeringFoam` | 0/1 (1) | foam left on the sea after crests, wakes, splashes and sinkings, fading and drifting, and the calm band a ship leaves behind its foam for minutes (enhancements beyond the original, `rendering/ocean/lingering-foam.md`) |
 | `HullMaps` | 1–8 (4) | how many of the ships nearest the camera raise their own bow crest, trough and stern wave in the sea ("Bow waves"); 1 is the nearest hull's surroundings alone, as the original; more is an enhancement beyond it (`rendering/hulls-in-water.md`, "More than one map") |
 | `FloodWater` | 0/1 (1) | water in the walk-around rooms as the damage screen reports their compartments' flooding, lamps flickering as it reaches them (an enhancement beyond the original, `rendering/interiors.md`, "Flood water"); off, the rooms stay dry and their lamps steady |
 

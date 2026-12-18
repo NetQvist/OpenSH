@@ -188,11 +188,18 @@ impl Renderer {
         let fx = v.fx;
         let queue = &self.ctx.queue;
         let (mut wake_uniforms, wakes) = if v.ocean && fx.wakes && !self.effects.wakes.is_empty() {
+            // The calm band behind the hulls goes with the lingering foam (both what a wake
+            // leaves on the water beyond the original's; `ocean/lingering-foam.md`).
+            let wind = glam::Vec2::new(self.effects.wind.x, self.effects.wind.z).length();
+            let look = wake::WakeLook {
+                kelvin: fx.kelvin_waves,
+                calm_wind: self.graphics.lingering_foam.then_some(wind),
+            };
             wake::pack(
                 &self.effects.wakes,
                 camera.position,
                 self.effects.time,
-                fx.kelvin_waves,
+                look,
                 &mut scratch.wakes,
             )
         } else {

@@ -28,21 +28,32 @@ pub(crate) fn bow_sweep(w: &OwnedWake) -> f32 {
     0.0
 }
 
-/// Seconds the white foam strip of a surface hull lasts. The data gives one time per class
-/// in its wake strips (`notes/formats/val.md`, `ShipWake.TotalWakeTime`: 30 s for a 67 m
-/// boat, 60 s for a 115 m destroyer, 120 s for a 190 m battleship); this power law runs
-/// through those three (`documentation/rendering/effects/wakes.md`, "Wakes").
-pub(crate) fn strip_time(length: f32) -> f32 {
-    (30.0 * (length.max(1.0) / 67.0).powf(1.3)).clamp(15.0, 180.0)
+/// Seconds the white foam strip of a surface hull of `length` (m) lasts where it was laid at
+/// `speed` (m/s) and the data has no strip: about two and a half hull lengths of run,
+/// `2.5 L / U` (the white water of the breaking bow and stern waves "extends aft of the
+/// ship for two or three ship lengths" at any speed: Reed and Milgram 2002, in
+/// `documentation/rendering/effects/wake-physics.md`, section 3 and "What this means for
+/// OpenSH", 4), between [`STRIP_TIME_MIN`] and [`STRIP_TIME_MAX`]. The data's own times
+/// ([`hull_strip_time`]) always win.
+pub(crate) fn strip_time(length: f32, speed: f32) -> f32 {
+    (WHITE_LENGTHS * length.max(0.1) / speed.max(1e-3)).clamp(STRIP_TIME_MIN, STRIP_TIME_MAX)
 }
 
-/// Seconds a surface hull's white strip lasts: its data's `TotalWakeTime` (merchants
-/// 120 s, destroyers 60 s, the boats 30 s in stock), else [`strip_time`] of its length.
-pub(crate) fn hull_strip_time(w: &OwnedWake) -> f32 {
+/// Hull lengths of run the white strip lasts without the data's time ([`strip_time`]).
+const WHITE_LENGTHS: f32 = 2.5;
+/// Bounds of [`strip_time`] (s): the data's own strip times run from 2 s (a mast's) to
+/// 400 s; a hull stopping in the water leaves its white for at most three minutes.
+const STRIP_TIME_MIN: f32 = 2.0;
+const STRIP_TIME_MAX: f32 = 180.0;
+
+/// Seconds a surface hull's white strip lasts where it was laid at `speed` (m/s): its
+/// data's `TotalWakeTime` (merchants 120 s, destroyers 60 s, the boats 30 s in stock), else
+/// [`strip_time`] of its length and that speed.
+pub(crate) fn hull_strip_time(w: &OwnedWake, speed: f32) -> f32 {
     w.hull_strip
         .map(|s| s.time)
         .filter(|t| *t > 0.0)
-        .map_or_else(|| strip_time(w.length), |t| t.clamp(2.0, 400.0))
+        .map_or_else(|| strip_time(w.length, speed), |t| t.clamp(2.0, 400.0))
 }
 
 /// Start half width (m) of a surface hull's wake strip: its data's
@@ -57,14 +68,18 @@ pub(crate) fn strip_start(w: &OwnedWake) -> f32 {
         .unwrap_or_else(|| 1.82 * w.beam.max(0.1).powf(0.877))
 }
 
-/// How fast a surface hull's pale band spreads once the white has gone: start widths
-/// ([`strip_start`], data units of 10 m) each side per strip time. *Our fit*: 0.3 data
-/// start widths, i.e. 2.7 m for the Type VIIC and 7.5 m for a merchant per strip time, as
-/// wide faint bands beside the new trail. (At 3, the start width's old 1 m units, a
-/// merchant's old trail spread 375 m each side over its life: the pale bands covered the
-/// sea round a convoy and every sea pixel inside the wakes' bounds ran the trail loops,
-/// ten times the forward pass's GPU time.)
-const PALE_SPREAD_PER_START: f32 = 0.3;
+/// Exponent of a surface hull's band growing with the distance `x` its water has lain
+/// astern, `(1 + x / L)^n`: the turbulent wake of a self-propelled ship widens as `x^(1/5)`
+/// (Birkhoff and Zarantonello; measured "very nearly parallel" to it by Milgram, Peltzer and
+/// Griffin 1993; `documentation/rendering/effects/wake-physics.md`, section 3 and "What this
+/// means for OpenSH", 1: `n` 0.2 for the visible band, 0.4 only early in the turbulent
+/// region).
+const WAKE_GROWTH: f32 = 0.2;
+/// Widest a surface hull's band grows, in beams each side of its centre line (four beams
+/// across: the far wake is three to four beams wide five to eight kilometres astern, Somero,
+/// Basovich and Paterson 2018; never the eight to ten beams of a longer `x^0.4` growth;
+/// same document). A strip already wider in the data keeps the data's width.
+const WAKE_WIDEST_BEAMS: f32 = 2.0;
 
 /// Half width (m, from the centre line) of a surface hull's strip of foam at `speed` (m/s):
 /// its trail's, and the band along the hull's from the after body on (narrower along the
@@ -155,7 +170,7 @@ const PALE_BAND: f32 = 0.25;
 /// Seconds a surface hull's trail lasts: [`HULL_LIFETIME_STRIPS`] strip times, at most
 /// [`HULL_LIFETIME_MAX`] and at least the strip's own time and a quarter.
 fn hull_lifetime(w: &OwnedWake) -> f32 {
-    let t = hull_strip_time(w);
+    let t = hull_strip_time(w, w.speed);
     (HULL_LIFETIME_STRIPS * t)
         .min(HULL_LIFETIME_MAX)
         .max(1.25 * t)
@@ -170,6 +185,97 @@ fn hull_lifetime(w: &OwnedWake) -> f32 {
 fn pale_share(curl: f32) -> f32 {
     0.2 + 0.8 * smoothstep(0.0008, 0.0033, curl)
 }
+
+/// Share of a submerged hull's pale aerated band left at the reference point's `depth`
+/// (m): full within [`SUBMERGED_BAND_FULL`], gone by [`SUBMERGED_BAND_GONE`]. A hull
+/// deeper than a few metres leaves nothing of its own on the surface (at periscope depth
+/// and wartime speeds its depth Froude number is below the ~0.3 of any Kelvin wedge and its
+/// waves are reduced by `e^(−kh)` to about `10⁻⁵`): only awash, the tower cutting the
+/// water, does the hull make waves and foam; the masts' feathers are the dived boat's wake
+/// (`documentation/rendering/effects/wake-physics.md`, section 4 and "What this means for
+/// OpenSH", 5).
+pub(crate) fn submerged_share(depth: f32) -> f32 {
+    1.0 - smoothstep(SUBMERGED_BAND_FULL, SUBMERGED_BAND_GONE, depth)
+}
+
+/// Reference-point depths (m) over which a submerged hull's aerated band goes
+/// ([`submerged_share`]; *ours*, "a few metres" of `wake-physics.md`, section 4).
+const SUBMERGED_BAND_FULL: f32 = 3.0;
+const SUBMERGED_BAND_GONE: f32 = 6.0;
+
+/// The calm band a surface hull leaves (an enhancement beyond the original, ADR 0009; drawn
+/// with the lingering foam setting, `documentation/rendering/ocean/lingering-foam.md`,
+/// "The calm band"): behind the white water the turbulence and then the surface films the
+/// wake sweeps together damp the short waves in a smooth band two to three beams wide that
+/// outlives the foam by minutes to an hour, fading sooner the stronger the wind, and not
+/// seen at all in rough seas (Reed and Milgram 2002; Peltzer et al. 1992; Somero et al.
+/// 2018; `documentation/rendering/effects/wake-physics.md`, section 3, "The calm 'dark'
+/// wake", and "What this means for OpenSH", 3). `wind`: the wind speed (m/s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CalmBand {
+    /// Seconds over which the band's damping falls to 1/e.
+    pub decay: f32,
+    /// Seconds after which it is gone (the trail is kept that long).
+    pub life: f32,
+    /// Share of the band the sea state leaves (0 in rough seas).
+    pub share: f32,
+}
+
+impl CalmBand {
+    /// The band in a wind of `wind` m/s: [`CALM_DECAY`] up to [`CALM_LIGHT_WIND`], shorter
+    /// in proportion to the wind above it; gone between [`CALM_ROUGH_WIND`] and
+    /// [`CALM_GONE_WIND`] (Beaufort 6, a rough sea); kept at most three decays and
+    /// [`CALM_LIFE_MAX`].
+    pub(crate) fn in_wind(wind: f32) -> Self {
+        let w = wind.max(0.0);
+        let decay = CALM_DECAY * (CALM_LIGHT_WIND / w.max(CALM_LIGHT_WIND));
+        Self {
+            decay,
+            life: (3.0 * decay).min(CALM_LIFE_MAX),
+            share: 1.0 - smoothstep(CALM_ROUGH_WIND, CALM_GONE_WIND, w),
+        }
+    }
+
+    /// The band's damping (0 … 1) on the trail of `w` at age `a` (s) where the hull passed
+    /// at `speed` (m/s): a surface hull's only (a submerged hull's and a torpedo's tracks
+    /// would tell the player more than the data's trail), from about walking pace
+    /// (`smoothstep(0.5, 3 m/s)`, as the calm water beside the hull), fading as
+    /// `e^(−a/decay)` and out over the last 30 % of its life.
+    pub(crate) fn at(&self, w: &OwnedWake, a: f32, speed: f32) -> f32 {
+        if w.kind != WakeKind::Hull || self.share <= 0.0 {
+            return 0.0;
+        }
+        let a = a.max(0.0);
+        self.share
+            * smoothstep(0.5, 3.0, speed)
+            * (-a / self.decay.max(1.0)).exp()
+            * (1.0 - smoothstep(0.7 * self.life, self.life, a))
+    }
+
+    /// Seconds of trail a hull keeps for the band (0 when the sea leaves none).
+    pub(crate) fn kept(&self, w: &OwnedWake) -> f32 {
+        if w.kind == WakeKind::Hull && self.share > 0.0 {
+            self.life
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Seconds the calm band takes to fade to 1/e in light wind ([`CalmBand`]; *ours*: the real
+/// band lasts tens of minutes to an hour in light wind, `wake-physics.md` section 3; the
+/// trail's history reaches back ten minutes, [`CALM_LIFE_MAX`]).
+const CALM_DECAY: f32 = 300.0;
+/// Wind (m/s) up to which the band keeps [`CALM_DECAY`]; above, it fades in proportion
+/// sooner (*ours*: "fading faster in stronger wind").
+const CALM_LIGHT_WIND: f32 = 3.0;
+/// Winds (m/s) over which the band goes: a rough sea shows no far wake (Reed and Milgram
+/// 2002); Beaufort 6 begins at 10.8 m/s (*ours*).
+const CALM_ROUGH_WIND: f32 = 10.0;
+const CALM_GONE_WIND: f32 = 13.0;
+/// Longest the band is kept (s): the history of track samples the game passes reaches back
+/// ten minutes (`opensh_present::effects::TRAIL_LIFETIME`).
+const CALM_LIFE_MAX: f32 = 600.0;
 
 /// Lifetime (s) of a wake's trail: points older than this are dropped.
 pub(super) fn lifetime(w: &OwnedWake) -> f32 {
@@ -196,18 +302,22 @@ fn speed_factor(speed: f32) -> f32 {
 }
 
 /// Half width (m) of the trail at age `a` (s), `d` metres behind the stern, where the hull
-/// passed at `speed` (m/s). A surface hull's strip keeps the width of its band along the
-/// hull ([`strip_half_width`]) over its white life (observed in the original: one even band
-/// from the stem on, no widening behind the stern; `notes/observed/presentation/wake.md`);
-/// in a turn it is wider where the after body sweeps across ([`sweep_width`]). Once the white has gone the pale band goes on
-/// spreading, [`PALE_SPREAD_PER_START`] start widths (each side) per strip time: the old
-/// arcs of a turn lie as wide faint bands (observed 2026-12-13).
+/// passed at `speed` (m/s). A surface hull's strip starts at the width of its band along the
+/// hull ([`strip_half_width`]) and grows with the run its water has lain astern since it
+/// was laid, `x = speed · a` (the point's own age and the speed it was laid at, so a laid
+/// point only ever widens): `w₀ (1 + x/L)^`[`WAKE_GROWTH`], at most [`WAKE_WIDEST_BEAMS`]
+/// beams (or the data's own start width where that is wider). About 1.3 times its start
+/// width three lengths astern, never the eight to ten beams of a pale band spreading on
+/// (`documentation/rendering/effects/wake-physics.md`, "What this means for OpenSH", 1). In
+/// a turn the band is wider still where the after body sweeps across (`curve_trail`).
 pub(crate) fn trail_half_width(w: &OwnedWake, a: f32, d: f32, speed: f32) -> f32 {
     let d = d.max(0.0);
     match w.kind {
         WakeKind::Hull => {
-            let f = a.max(0.0) / hull_strip_time(w);
-            strip_half_width(w, speed) + PALE_SPREAD_PER_START * strip_start(w) * (f - 1.0).max(0.0)
+            let start = strip_half_width(w, speed);
+            let run = speed.max(0.0) * a.max(0.0);
+            let grown = start * (1.0 + run / w.length.max(0.1)).powf(WAKE_GROWTH);
+            grown.min(start.max(WAKE_WIDEST_BEAMS * w.beam))
         }
         WakeKind::Submerged { .. } => 0.5 * w.beam * (1.5 + 1.2 * (d / w.length).powf(0.4)),
         WakeKind::Bubbles { .. } => 0.4 + 0.12 * d.sqrt(),
@@ -224,14 +334,17 @@ pub(crate) fn trail_intensity(w: &OwnedWake, a: f32, speed: f32, curl: f32) -> f
     let a = a.max(0.0);
     match w.kind {
         WakeKind::Hull => {
-            let f = a / hull_strip_time(w);
+            let f = a / hull_strip_time(w, speed);
             // The pale band fades from the white strip's end to the trail's.
-            let last = hull_lifetime(w) / hull_strip_time(w);
+            let last = hull_lifetime(w) / hull_strip_time(w, speed);
             let pale = PALE_BAND * pale_share(curl) * (1.0 - smoothstep(0.8, last, f));
             hull_opacity(w, speed) * trail_speed_share(speed) * white_strip(f).max(pale)
         }
         WakeKind::Submerged { depth } => {
-            0.5 * speed_factor(speed) * (-depth.max(0.0) / 12.0).exp() * (-a / 90.0).exp()
+            0.5 * speed_factor(speed)
+                * (-depth.max(0.0) / 12.0).exp()
+                * (-a / 90.0).exp()
+                * submerged_share(depth)
         }
         WakeKind::Bubbles { visibility, .. } => {
             // The bubbles rise for a few seconds before they reach the surface.

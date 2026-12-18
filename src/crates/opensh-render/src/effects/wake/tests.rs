@@ -51,6 +51,12 @@ fn bow_sweep_tracks_the_turn_and_changes_sign_with_it() {
     }
 }
 
+/// The Kelvin pattern on, no calm band.
+const KELVIN: WakeLook = WakeLook {
+    kelvin: true,
+    calm_wind: None,
+};
+
 fn hull(speed: f32) -> OwnedWake {
     OwnedWake {
         position: Vec3::new(100.0, 0.0, -50.0),
@@ -100,22 +106,25 @@ fn foam_band_and_trail_follow_each_ships_strip() {
     ] {
         let b = band(w);
         assert!(b > lo && b < hi, "band {b:.2} beams, beam {}", w.beam);
-        // The trail at the stern is the band (one strip), and keeps its width over the
-        // white strip (observed: no widening behind the stern).
+        // The trail at the stern is the band (one strip), and widens slowly behind it as
+        // the turbulent wake does, `(1 + x/L)^0.2` of the run its water has lain astern.
         let stern = trail_half_width(w, 0.0, 0.0, w.speed);
         assert!(
             (stern - strip_half_width(w, w.speed)).abs() < 1e-4,
             "{stern}"
         );
-        let end = trail_half_width(w, hull_strip_time(w), 0.0, w.speed);
-        assert!((end - stern).abs() < 1e-4, "{end} {stern}");
+        let a = hull_strip_time(w, w.speed);
+        let end = trail_half_width(w, a, 0.0, w.speed);
+        let grown = (stern * (1.0 + w.speed * a / w.length).powf(0.2)).min(stern.max(2.0 * w.beam));
+        assert!((end - grown).abs() < 1e-3, "{end} {grown}");
+        assert!(end >= stern);
         // The band runs into the trail at the trail's brightness.
         let at_stern = trail_intensity(w, 0.0, w.speed, 0.0);
         assert!((bow_strength(w) - at_stern).abs() < 1e-4);
     }
     // The strip's time is the data's: its white length is speed times that.
-    assert_eq!(hull_strip_time(&merchant), 120.0);
-    assert_eq!(hull_strip_time(&destroyer), 60.0);
+    assert_eq!(hull_strip_time(&merchant, merchant.speed), 120.0);
+    assert_eq!(hull_strip_time(&destroyer, 2.0), 60.0);
     // Full opacity from the data's speed in 10 m/s: the merchant from 2.7 m/s (5.2 kn),
     // the boat from 5 m/s (9.7 kn); the boat at 5 kn about half; at rest none.
     assert!(hull_opacity(&merchant, merchant.speed) >= 1.0);
@@ -151,22 +160,26 @@ fn foam_band_and_trail_follow_each_ships_strip() {
 #[test]
 fn the_pale_band_stays_a_few_beams_wide() {
     // The stock data's strips (the boat at 17 kn, a merchant at 8 kn, a destroyer at
-    // 25 kn): over the whole lifetime the pale band stays within eight beams each side
-    // (its faint outer edge; the white widens slowly to two or three beams, the old arcs
-    // as broad faint bands). The wakes' bounds grow with it and every sea pixel inside
-    // them runs the shader's trail loops: a spread in the wrong units once made the
-    // bands about thirty beams wide and the forward pass ten times slower.
+    // 25 kn): over the whole lifetime, the calm band's ten minutes too, the band stays
+    // within two beams each side, or the data's start width where wider (never the eight
+    // to ten beams of a far wake spreading on). The wakes' bounds grow with it and every
+    // sea pixel inside them runs the shader's trail loops: a spread in the wrong units
+    // once made the bands about thirty beams wide and the forward pass ten times slower.
     for (beam, length, knots, time, half) in [
         (6.2, 67.0, 17.0, 30.0, 0.9),
         (19.5, 140.5, 8.0, 120.0, 2.5),
         (11.3, 119.0, 25.0, 60.0, 2.1),
     ] {
         let w = data_hull(beam, length, knots, Some((time, half, [0.01, 0.5])));
-        let life = lifetime(&w);
+        let life = lifetime(&w).max(CalmBand::in_wind(0.0).kept(&w));
         let widest = (0..=100)
             .map(|i| trail_half_width(&w, life * i as f32 / 100.0, 0.0, w.speed))
             .fold(0.0f32, f32::max);
-        assert!(widest < 8.0 * beam, "{beam} m beam: {widest} m");
+        let start = strip_half_width(&w, w.speed);
+        assert!(
+            widest <= start.max(2.0 * beam) + 1e-3,
+            "{beam} m beam: {widest} m"
+        );
     }
 }
 
@@ -195,13 +208,24 @@ fn the_white_trail_is_speed_times_the_strip_time() {
 #[test]
 fn trail_widens_and_fades() {
     let w = hull(8.0);
-    let t = strip_time(w.length);
+    let t = strip_time(w.length, w.speed);
     let v = w.speed;
     assert!(trail_half_width(&w, 0.0, 0.0, v) < trail_half_width(&w, 3.0 * t, 500.0, v));
-    // The band's width at the stern, as wide at the end of the strip.
+    // The band's width at the stern, widening slowly by the run its water has lain
+    // astern: within 2.5 beams each side over the first five lengths of a straight run
+    // (`wake-physics.md`, "What this means for OpenSH", 1), a laid point never narrowing.
     let stern = strip_half_width(&w, v);
     assert!((trail_half_width(&w, 0.0, 0.0, v) - stern).abs() < 1e-4);
-    assert!((trail_half_width(&w, t, 0.0, v) - stern).abs() < 1e-4);
+    let mut last = 0.0f32;
+    for i in 0..=50 {
+        let x = 5.0 * w.length * i as f32 / 50.0;
+        let hw = trail_half_width(&w, x / v, x, v);
+        assert!(hw >= last && hw <= 2.5 * w.beam, "{x} m astern: {hw} m");
+        last = hw;
+    }
+    // About 1.3 times its start three lengths astern.
+    let three = trail_half_width(&w, 3.0 * w.length / v, 0.0, v) / stern;
+    assert!(three > 1.2 && three < 1.35, "{three}");
     // White at the stern of a fast hull, fading over the strip time, then a broad pale
     // band spreading and fading out by the lifetime.
     assert!(trail_intensity(&w, 0.0, w.speed, TURN) > 1.0);
@@ -223,7 +247,8 @@ fn trail_widens_and_fades() {
     assert!(trail_intensity(&w, 0.55 * t, w.speed, 0.0) < 0.55 * full);
     // (Then the straight run's faint pale band.)
     assert!(trail_intensity(&w, 0.75 * t, w.speed, 0.0) < 0.15);
-    assert!(trail_half_width(&w, 3.0 * t, 0.0, v) > trail_half_width(&w, t, 0.0, v) + 0.5 * w.beam);
+    // At most two beams each side, however old.
+    assert!(trail_half_width(&w, 30.0 * t, 0.0, v) <= 2.0 * w.beam + 1e-4);
     // Slow: fainter.
     assert!(trail_intensity(&w, 0.0, 2.6, TURN) < 0.7 * trail_intensity(&w, 0.0, w.speed, TURN));
     let t = OwnedWake {
@@ -281,11 +306,25 @@ fn bubble_trails_fade_from_their_old_end_and_end() {
 }
 
 #[test]
-fn strip_time_follows_the_data() {
-    // The data's strip times: 30 s (67 m), 60 s (115 m), 120 s (190 m).
-    assert!((strip_time(67.0) - 30.0).abs() < 0.5);
-    assert!((strip_time(115.0) - 60.0).abs() < 3.0);
-    assert!((strip_time(190.0) - 120.0).abs() < 6.0);
+fn white_lasts_lengths_of_run_without_the_data() {
+    // Without the data's strip the white lasts about two and a half hull lengths of run at
+    // any speed (`wake-physics.md`, "What this means for OpenSH", 4): the boat's 67 m at
+    // 11 kn gives the stock data's 30 s; twice the speed half the time, the same length.
+    let boat = |knots: f32| strip_time(67.0, knots * 0.5144);
+    assert!((boat(11.6) - 28.0).abs() < 1.0, "{}", boat(11.6));
+    for knots in [6.0, 10.0, 17.0] {
+        let length = knots * 0.5144 * strip_time(67.0, knots * 0.5144);
+        assert!((length - 2.5 * 67.0).abs() < 0.5, "{knots} kn: {length} m");
+    }
+    // Bounded: a mast's 2 m feather at 3 m/s and a stopping hull.
+    assert_eq!(strip_time(2.0, 3.0), 2.0);
+    assert_eq!(strip_time(67.0, 0.2), 180.0);
+    // The data's time wins at every speed.
+    let data = data_hull(6.2, 67.0, 17.0, Some((30.0, 0.9, [0.01, 0.5])));
+    assert_eq!(hull_strip_time(&data, 2.0), 30.0);
+    assert_eq!(hull_strip_time(&data, 9.0), 30.0);
+    let plain = data_hull(6.2, 67.0, 17.0, None);
+    assert!((hull_strip_time(&plain, 8.0) - 2.5 * 67.0 / 8.0).abs() < 1e-3);
     assert_eq!(foam_opacity(0.0), 0.0);
     assert!(foam_opacity(2.6) > 0.4 && foam_opacity(2.6) < 0.7);
     assert!(foam_opacity(7.7) > foam_opacity(5.7));
@@ -384,7 +423,7 @@ fn trail_never_starts_ahead_of_the_stern() {
         std::slice::from_ref(&w),
         Vec3::ZERO,
         0.0,
-        false,
+        WakeLook::default(),
         &mut TrailScratch::default(),
     );
     assert_eq!(n, 1);
@@ -417,7 +456,7 @@ fn foam_drifts_by_each_wakes_speed_and_draws_its_layers() {
         std::slice::from_ref(&w),
         Vec3::ZERO,
         100.0,
-        false,
+        WakeLook::default(),
         &mut TrailScratch::default(),
     );
     assert_eq!(n, 1);
@@ -435,7 +474,7 @@ fn foam_drifts_by_each_wakes_speed_and_draws_its_layers() {
         std::slice::from_ref(&hull(7.7)),
         Vec3::ZERO,
         100.0,
-        false,
+        WakeLook::default(),
         &mut TrailScratch::default(),
     );
     assert_eq!(u.reach[0][3], 15.0);
@@ -495,7 +534,7 @@ fn packed_wakes_do_not_depend_on_the_render_origin() {
             ..hull(8.0)
         };
         let camera = Vec3::new(-shift.x, 30.0, -shift.y);
-        pack(&[wake], camera, 10.0, true, &mut TrailScratch::default()).0
+        pack(&[wake], camera, 10.0, KELVIN, &mut TrailScratch::default()).0
     };
     let (a, b) = (at(Vec2::ZERO), at(Vec2::new(-1234.5, 777.25)));
     for i in 0..MAX_WAKE_POINTS {
@@ -559,7 +598,7 @@ fn trail_chunks_bound_their_segments() {
         ..hull(20.0)
     });
     let cam = Vec3::new(300.0, 20.0, 100.0);
-    let (u, n) = pack(&wakes, cam, 0.0, true, &mut TrailScratch::default());
+    let (u, n) = pack(&wakes, cam, 0.0, KELVIN, &mut TrailScratch::default());
     assert_eq!(n, 8, "six hulls, the bubbles and the strip");
     let mut next = 0;
     for w in 0..n as usize {
@@ -619,7 +658,7 @@ fn pack_is_camera_relative_and_bounded() {
         })
         .collect();
     let cam = Vec3::new(1000.0, 10.0, 0.0);
-    let (u, n) = pack(&wakes, cam, 0.0, true, &mut TrailScratch::default());
+    let (u, n) = pack(&wakes, cam, 0.0, KELVIN, &mut TrailScratch::default());
     assert_eq!(
         n as usize,
         (MAX_WAKE_POINTS / (STRAIGHT_POINTS + 1)).min(MAX_WAKES)
@@ -631,9 +670,15 @@ fn pack_is_camera_relative_and_bounded() {
         bow[0].abs() < 1e-3 && (bow[1] + 35.0).abs() < 1e-3,
         "{bow:?}"
     );
-    let (_, none) = pack(&[], cam, 0.0, true, &mut TrailScratch::default());
+    let (_, none) = pack(&[], cam, 0.0, KELVIN, &mut TrailScratch::default());
     assert_eq!(none, 0);
-    let (off, _) = pack(&wakes[..1], cam, 0.0, false, &mut TrailScratch::default());
+    let (off, _) = pack(
+        &wakes[..1],
+        cam,
+        0.0,
+        WakeLook::default(),
+        &mut TrailScratch::default(),
+    );
     assert_eq!(off.wakes[2][0], 0.0, "no Kelvin amplitude when off");
 }
 
@@ -698,13 +743,6 @@ fn a_circular_stern_path_gives_a_round_arc() {
         worst = worst.max((p.pos.length() - r).abs());
     }
     assert!(worst < 0.3, "off the circle by {worst:.2} m");
-    // No sweep at the stern's own point (it laid a round patch behind the stern in a
-    // steady turn) nor at the old end.
-    assert!(
-        c[0].sweep < 1e-3 && c[c.len() - 1].sweep < 1e-3,
-        "{}",
-        c[0].sweep
-    );
     for pair in c.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         // The chord's sagitta on this circle.
@@ -720,13 +758,25 @@ fn a_circular_stern_path_gives_a_round_arc() {
         "{}",
         last.dist
     );
-    // A steady turn: the after body follows the path, no sweep (away from the ends).
+    // A steady turn: the after body sweeps the inside of the stern's circle, `R −
+    // √(R² − x_s²)` with `x_s` two thirds of the length; the outside not at all. (The
+    // path goes back in time anticlockwise round the origin: its inside is on the left.)
     let mid = c[c.len() / 2];
-    assert!(mid.sweep < 0.02, "{}", mid.sweep);
+    let xs = 2.0 / 3.0 * 67.0;
+    let exact = r - (r * r - xs * xs).sqrt();
+    assert!(
+        (mid.swept[0] - exact).abs() < 0.1 * exact && mid.swept[1] == 0.0,
+        "{:?} against {exact}",
+        mid.swept
+    );
+    assert!((swept_width(67.0, 1.0 / r) - exact).abs() < 1e-3);
+    // About 1.4 beams for the boat on 117 m (`wake-physics.md`, section 5).
+    let boat = swept_width(67.0, 1.0 / 117.0) / 6.2;
+    assert!(boat > 1.3 && boat < 1.5, "{boat}");
     // Straight: no sweep, and few points.
     let s = curve_trail(&track(|t| Vec2::new(0.0, 7.0 * t), 7.0, 5.0, 20), 67.0, 64);
     assert!(
-        s.len() <= 18 && s.iter().all(|p| p.sweep < 1e-3),
+        s.len() <= 18 && s.iter().all(|p| p.swept == [0.0; 2]),
         "{}",
         s.len()
     );
@@ -736,8 +786,9 @@ fn a_circular_stern_path_gives_a_round_arc() {
 fn reversing_the_rudder_lays_a_hook() {
     // 60 s hard to port, then 30 s hard to starboard (radius 140 m, 7 m/s), sampled
     // every 1.5 s: the trail runs back from the stern on the new arc and curls the
-    // other way into the old one, an S whose two halves turn opposite ways; the
-    // sweep peaks on the arcs, not on the straight inflection.
+    // other way into the old one, an S whose two halves turn opposite ways; each arc is
+    // swept on its inside, and where the rudder was reversed both sides are, for the after
+    // body's length (the kick's patch).
     let (r, v) = (140.0f32, 7.0f32);
     let w = v / r;
     // The path going back in time from now: starboard arc for 30 s, then port.
@@ -760,15 +811,30 @@ fn reversing_the_rudder_lays_a_hook() {
     let turning =
         |a: &CurvePoint, b: &CurvePoint, d: &CurvePoint| (b.pos - a.pos).perp_dot(d.pos - b.pos);
     let split = c.iter().position(|p| p.age > 30.0).unwrap();
-    assert_eq!(turn_spread(&c, 0, 6.0, 8.0), Vec2::ZERO);
-    for age in [15.0, 60.0] {
-        let i = c.iter().position(|p| p.age >= age).unwrap();
+    // On each steady arc one side is swept, the inside of its bend (the side the path
+    // turns to), the new arc's the other side from the old one's.
+    let inside = |i: usize| {
         let a = c[i].pos - c[i - 1].pos;
         let b = c[i + 1].pos - c[i].pos;
-        let offset = turn_spread(&c, i, 6.0, 8.0);
-        assert!(offset.dot(b.normalize() - a.normalize()) < 0.0);
-        assert!(offset.length() <= 0.32 * 6.0 + 1e-5);
+        // Left of the curve's direction (towards the older points) where it bends left.
+        usize::from(a.perp_dot(b) < 0.0)
+    };
+    let mut sides = Vec::new();
+    for age in [15.0, 60.0] {
+        let i = c.iter().position(|p| p.age >= age).unwrap();
+        let k = inside(i);
+        let exact = swept_width(67.0, 1.0 / r);
+        assert!(
+            (c[i].swept[k] - exact).abs() < 0.15 * exact && c[i].swept[1 - k] == 0.0,
+            "{age} s: {:?}, {exact}",
+            c[i].swept
+        );
+        sides.push(k);
     }
+    assert_ne!(
+        sides[0], sides[1],
+        "the two arcs are swept on opposite sides"
+    );
     let new: Vec<f32> = c[..split]
         .windows(3)
         .map(|q| turning(&q[0], &q[1], &q[2]))
@@ -793,19 +859,21 @@ fn reversing_the_rudder_lays_a_hook() {
         let exact = at(p.age);
         assert!(p.pos.distance(exact) < 0.5, "{:?} vs {exact:?}", p.pos);
     }
-    let inflection = c
+    // The stern swings across where the rudder was reversed: both sides swept there, on
+    // the old arc's water up to the after body's length (45 m, 6.4 s) past the reversal,
+    // and nowhere else.
+    let both: Vec<f32> = c
         .iter()
-        .min_by(|a, b| (a.age - 30.0).abs().total_cmp(&(b.age - 30.0).abs()))
-        .unwrap();
-    // The stern swings across where the rudder was reversed: the sweep peaks there (at
-    // most sin β = x/√(1+x²), x = 2κ·L/2, less as the spline rounds the reversal),
-    // none on the steady arcs.
-    let x = 2.0 * 33.5 / r;
-    let peak = c.iter().max_by(|a, b| a.sweep.total_cmp(&b.sweep)).unwrap();
-    assert!((peak.age - 30.0).abs() < 3.0, "peak at {} s", peak.age);
-    assert!(peak.sweep > 0.25 && peak.sweep <= x / (1.0 + x * x).sqrt() + 0.02);
-    assert!(inflection.sweep > 0.25, "{}", inflection.sweep);
-    assert!(c[split / 3].sweep < 0.05 && c[split + 2 * (c.len() - split) / 3].sweep < 0.05);
+        .filter(|p| p.swept[0] > 0.5 && p.swept[1] > 0.5)
+        .map(|p| p.age)
+        .collect();
+    assert!(!both.is_empty(), "no patch where the rudder was reversed");
+    for age in &both {
+        assert!(
+            (29.0..30.0 + 45.0 / v + 1.5).contains(age),
+            "both sides swept at {age} s"
+        );
+    }
 }
 
 #[test]
@@ -881,7 +949,7 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
         &[torpedo(Some(strip))],
         cam,
         0.0,
-        true,
+        KELVIN,
         &mut TrailScratch::default(),
     );
     assert_eq!(n, 2);
@@ -918,7 +986,7 @@ fn a_steam_torpedo_lays_a_thin_surface_strip() {
         &[torpedo(None)],
         cam,
         0.0,
-        true,
+        KELVIN,
         &mut TrailScratch::default(),
     );
     assert_eq!(n, 1);

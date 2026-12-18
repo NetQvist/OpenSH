@@ -46,7 +46,8 @@ struct Hull {
     looks: vec4<f32>,
     // the shed water's trail (`hullwater::Trail`: front, back, strength)
     trail: vec4<f32>,
-    // the steady waves' weights of the bow and the stern (`hullwater::steady_weights`)
+    // the steady waves' weights of the bow and the stern (`hullwater::steady_weights`), how
+    // far the bow wave churns (`HullWater::bow_churn`)
     steady: vec4<f32>,
     // the cut's stations from stem to stern: half breadth, deck, rise rate, crossing age
     stations: array<vec4<f32>, STATIONS>,
@@ -299,6 +300,7 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
     let amp = params.hulls[k].extra.x;
     let fore = params.hulls[k].steady.x;
     let aft = params.hulls[k].steady.y;
+    let churn = params.hulls[k].steady.z;
     if amp > 1e-4 && max(fore, aft) > 0.0 && !steady_out {
         let along = max(0.07 * wl, MIN_FEATURE);
         let bow_scale = 0.35 * b + 0.02 * wl;
@@ -346,7 +348,9 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
         let wave = fore * bow + aft * (trough + stern) + diverging;
         let ahead = step3(-0.12 * wl, -0.02 * wl, wx);
         height += wave * ahead;
-        let white = fore * 0.8 * step3(0.55, 0.85, bow / (amp + 1e-4)) * ahead
+        let crest = bow / (amp + 1e-4);
+        let bow_white = mix(0.8 * step3(0.55, 0.85, crest), 0.95 * step3(0.3, 0.7, crest), churn);
+        let white = fore * bow_white * ahead
             + aft * 0.4 * clamp(stern / (0.45 * amp + 1e-4) - 0.7, 0.0, 1.0);
         foam = max(foam, min(white, 1.0) * step3(1.0, 4.0, u));
     }

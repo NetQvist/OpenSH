@@ -108,7 +108,10 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   long waves unchanged) and 0.6 of the micro roughness, so the water there is smoother and
   mirrors the sky more evenly (observed in the original stock game at 16–17 kn, overcast:
   the water beside the hull silvery with the reflected sky; *our fit*). The hull itself is
-  not reflected (no object reflections yet, `ocean.md`).
+  not reflected (no object reflections yet, `ocean.md`). Past the foam a surface hull's
+  trail goes on as the *calm band* (`wake::CalmBand`, `WakeUniforms::calm`), damped the
+  same way: an enhancement beyond the original drawn with the lingering foam setting,
+  `ocean/lingering-foam.md`, "The calm band".
 - *Foam in shadow*: wake foam gets at least 55 % of the sun where a hull shadows it (a thick
   scattering layer lit through the bright water round it); fully shadowed, the hull's
   shadow read as a band of dark water between hull and foam (observed in the same play: the foam along the
@@ -121,18 +124,22 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   there on the sea: in a turn it leaves the stern at an angle and runs off in an arc, after
   the rudder is reversed it is a hook, and the old arcs lie beside it as broad pale bands
   (observed in the original stock game, `notes/observed/presentation/wake.md`, "Hard
-  turns at flank"). A surface hull's strip lasts `T = 30 s·(L/67 m)^1.3` (15–180 s;
-  through the stock data's strip times 30 s for the 67 m boat, 60 s for a 115 m destroyer,
-  120 s for a 190 m battleship; the data's own time where the hull has its strip,
-  `wake::hull_strip_time`: the GWX Type VIIC 70 s, its merchants 100–120 s), so its length
-  is speed × T. Half width `H(U) + 0.3 s₀ max(a/T − 1, 0) + w_sweep`
-  (`wake::trail_half_width`; `H` the strip's width at the speed there, above: the band along
-  the hull runs on at the same width, no widening over the white strip, as observed in the
-  original from above; the pale band then spreading 0.3 `s₀` each side per strip time,
-  `wake::PALE_SPREAD_PER_START`,
-  so the trail stays within five beams each side over its life
-  (`the_pale_band_stays_a_few_beams_wide`: the wakes' bounds grow with it and every sea
-  pixel inside them runs the trail loops); `w_sweep` below);
+  turns at flank"). A surface hull's strip lasts its data's `TotalWakeTime` where the hull
+  has its strip (`wake::hull_strip_time`: stock the boats 30 s, destroyers 60 s, merchants
+  120 s; the GWX Type VIIC 70 s); without one about two and a half hull lengths of run,
+  `T = 2.5 L / U` of the speed `U` the point was laid at (2–180 s, `wake::strip_time`:
+  the white water lasts two to three ship lengths at any speed, `wake-physics.md`,
+  section 3 and "What this means for OpenSH", 4), so its length is speed × T. Half
+  width `min(H(U)·(1 + x/L)^0.2, max(H(U), 2 beams))` (`wake::trail_half_width`; `H` the
+  strip's width at the speed there, above, `x = U·a` the run its water has lain astern:
+  the band along the hull runs on at its width and widens slowly as the turbulent wake
+  does, about 1.3 times three lengths astern, never past two beams each side unless the
+  data's strip starts wider: `WAKE_GROWTH`, `WAKE_WIDEST_BEAMS`, `wake-physics.md`,
+  section 3; within 2.5 beams over the first five lengths, `trail_widens_and_fades`), a
+  laid point's width fixed by its own age and speed; in a turn the after body's swept
+  width is added on the inside of the stern's path (*Trail curve* below), within three
+  beams each side (`the_pale_band_stays_a_few_beams_wide`: the wakes' bounds grow with
+  it and every sea pixel inside them runs the trail loops);
   history samples not astern of the hull's centre now (a frame between two simulation steps
   given the newer position) are skipped, so the strip never starts beside the hull or ahead
   of the bow (`trail_never_starts_ahead_of_the_stern`). The strip has soft
@@ -181,7 +188,11 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   width (a distance to a polyline is a capsule there; the cap at the stern stays, under
   the hull and its band). Submerged hulls without wake strips in their data keep the older model (with strips
   none is laid, above): a pale turquoise aerated band (albedo (0.025,
-  0.075, 0.08)) for minutes, white only where strong. Edges and foam are broken up by a
+  0.075, 0.08)) for minutes, white only where strong, and only from a hull within a few
+  metres of the surface: full with its reference point 3 m down, gone by 6 m
+  (`wake::submerged_share`; a boat at periscope depth makes no surface wake of its own,
+  only its masts' feathers do: `wake-physics.md`, section 4 and "What this means for
+  OpenSH", 5). Edges and foam are broken up by a
   world-anchored foam pattern (procedural bubble cells and streaks, tiling ≈ 9 m with the
   smallest wave patch; replaced by the data's foam frames with `set_wake_foam_frames`,
   which the game and the viewer do with the frames a wake strip names (the viewer the
@@ -212,31 +223,35 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
      the straight stays straight (a Catmull–Rom spline, even centripetal, bulged it by
      1.4 m at a torpedo's gyro turn) and a circle sampled every 35 m stays within 0.3 m of
      it (`a_circular_stern_path_gives_a_round_arc`, `a_torpedo_gyro_turn_keeps_its_short_arc`).
-  2. *Sweep*: with `κ₁`, `κ₂` the mean curvatures over half a hull length before and after a
-     point (the change of the hull's heading over that arc, the samples' headings
-     interpolated along the curve: fixed once laid, where the spline's own bend between
-     sparse samples changed as each new sample came in), `x = |κ₁ − κ₂|·L/2`, `sin β = x/√(1 + x²)`: where the
-     turn changes the after body swings across its own path (the yaw rate the stern has to
-     catch up, `Δω·(L/2)/U`); in a steady turn or straight it follows the path. The band
-     there is wider by `w_sweep = 0.5·(0.5 L)·sin β` (the after body, half the length,
-     swept sideways; none for torpedoes): most where the rudder is reversed (`κ₁ = −κ₂`),
-     the broad smeared patch behind the stern observed (`reversing_the_rudder_lays_a_hook`).
-     Within a quarter length of the curve's ends there is no path on one side to compare:
-     no sweep there (the stern's own point in a steady turn laid a round patch wider than
-     the band).
+  2. *Sweep* (`wake::swept_width`): the stern, two thirds of a length behind the turn's
+     pivot point (`PIVOT_TO_STERN`, `x_s`), runs outside the pivot's circle, and the after
+     body between them sweeps the water inside the stern's path: `Δ = R − √(R² − x_s²)`
+     (about `x_s² κ / 2`; `R = 1/κ` the stern path's radius, `κ` its curvature over half
+     a length, from the samples' headings interpolated along the curve: fixed once laid; at
+     most `x_s`; `wake-physics.md`, section 5 and "What this means for OpenSH", 2). Each
+     point carries the width swept on each side of the curve (`CurvePoint::swept`): its
+     bend's inside, the largest over the after body's length of younger path (the water
+     the after body swept as the stern came on), so where the rudder goes over the
+     widening starts just before the bend and where it is reversed both sides are swept
+     for an after body's length, the kick's patch (`reversing_the_rudder_lays_a_hook`). For
+     the boat on 117 m about 1.4 beams, a gentle turn a fraction of a beam
+     (`a_circular_stern_path_gives_a_round_arc`). None for torpedoes.
   3. *Resampling*: by arc length, a point every `step` metres, every 6° of turning
-     (`MAX_STEP_TURN`) or every 0.04 of change in `sin β` (`MAX_STEP_SWEEP`: the widening is
-     drawn as the curve has it; points 30 m apart slid along the trail with the stern and
-     caught or missed its peak from frame to frame), whichever comes first, `step = max(length/63, length/16)`, both
-     grown ×1.3 (the sweep's step too) until the points fit the 64 of a wake: the same curve for fast and slow,
-     long and short trails, an arc kept round, a straight trail in about 17 points. Age,
-     speed and distance are carried along. For a surface hull, `turn_spread` uses
-     signed curvature on this history to shift the strip outward and add the same
-     distance to its half-width before computing the drawing bounds. The inner
-     edge stays in place. Each bend keeps its own direction through a reversal.
-     The shift grows over the first 8 s, with speed at deposition (3–7 m/s)
-     and curvature (0.0008–0.006 rad/m), to the smaller of 32% of beam and
-     30% of local half-width. These are visual choices. The stern stays fixed.
+     (`MAX_STEP_TURN`) or every 0.01 hull lengths of change in the swept width
+     (`MAX_STEP_WIDEN`: the widening is drawn as the curve has it; points 30 m apart slid
+     along the trail with the stern and caught or missed its peak from frame to frame),
+     whichever comes first, `step = max(length/63, length/16)`, all grown ×1.3 until the
+     points fit the 64 of a wake: the same curve for fast and slow, long and short trails,
+     an arc kept round, a straight trail in about 17 points. With the calm band drawn the
+     trail past the foam's life is resampled apart, coarser (6–20 points, steps twice as
+     long, the spline 10 m apart there): the foam keeps its points. Age, speed and distance
+     are carried along. Packing (`write_trail`), a surface or submerged hull's band moves
+     in by half the swept width and its half width grows by as much, grown in over the
+     first quarter length behind the stern (the swept water there lies under the hull's
+     own band): its edge outside the stern's path stays, so seen from the hull's own track
+     (the pivot's) the inner edge is where a straight band's is and the outer one is `Δ`
+     further out (`a_turn_sweeps_the_band_outward_from_the_hulls_track`). The stern stays
+     fixed.
   4. *Drawing*: the shader takes the distance to the nearest segment of the polyline
      (equivalent to a triangle strip with round joins, and it cannot fold on the inside of a
      tight curl, where a strip's inner edge would cross itself) and the half width and

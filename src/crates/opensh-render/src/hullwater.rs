@@ -136,14 +136,31 @@ pub(crate) fn bow_wave_height_at(speed: f32, length: f32, beam: f32, draught: f3
     }
     let draught = draught.clamp(0.8, 9.0);
     let froude_draught = u / (G * draught).sqrt();
-    // The waterline's half entrance angle (the fine entry over the first 15 % of the
-    // length reaches the full half beam; its mean slope over twice that).
-    let tan_entry = (0.5 * beam / (0.3 * length)).clamp(0.08, 0.35);
+    let tan_entry = entry_slope(length, beam);
     let highest = 2.2 * tan_entry * u * u / G / (1.0 + froude_draught);
     let froude_length = u / (G * length).sqrt();
     let over = (froude_length - PLANING_FROUDE).max(0.0) / PLANING_WIDTH;
     BOW_MAX * (BOW_SHARE * highest / BOW_MAX).tanh() / (1.0 + over * over)
 }
+
+/// The waterline's half entrance angle's tangent of a hull of `length` and `beam` (m) without
+/// its cut: the fine entry over the first 15 % of the length reaches the full half beam;
+/// its mean slope over twice that.
+fn entry_slope(length: f32, beam: f32) -> f32 {
+    (0.5 * beam / (0.3 * length.max(0.1))).clamp(0.08, 0.35)
+}
+
+/// [`HullWater::bow_churn`] at `speed` (m/s) of a waterline entry of half angle `atan
+/// tan_entry` and immersed `draught` (m).
+pub(crate) fn bow_churn_at(speed: f32, tan_entry: f32, draught: f32) -> f32 {
+    let froude_draught = speed.max(0.0) / (G * draught.clamp(0.8, 9.0)).sqrt();
+    let t = tan_entry.max(0.0);
+    let ratio = 4.4 * t * (1.0 + t * t).sqrt() / (1.0 + froude_draught);
+    smoothstep(1.0, BOW_CHURN_FULL, ratio)
+}
+
+/// Times Noblesse et al.'s bound at which a bow wave churns fully ([`bow_churn_at`]; *ours*).
+const BOW_CHURN_FULL: f32 = 1.25;
 
 /// One hull in the water ([`HullWaterFrame`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -249,15 +266,47 @@ impl HullWater {
     }
 
     /// Height (m) of its bow wave ([`bow_wave_height`] of the part piercing the sea, from
-    /// its entry's draught when the cut gives one).
+    /// its entry's draught when the cut gives one); a churning bow wave
+    /// ([`Self::bow_churn`]) no higher than the speed head `U²/2g`.
     pub(crate) fn bow_wave(&self) -> f32 {
         let (u, l) = (self.speed.max(0.0), self.wet_length());
-        match self.cut {
+        let height = match self.cut {
             Some(c) if c.entry_draught > 0.0 => {
                 bow_wave_height_at(u, l, self.beam, c.entry_draught)
             }
             _ => bow_wave_height(u, l, self.beam),
-        }
+        };
+        let head = u * u / (2.0 * G);
+        height + (height.min(head) - height) * self.bow_churn()
+    }
+
+    /// How far its bow wave churns (0: a steady crest that overturns as a smooth sheet, 1:
+    /// unsteady, breaking and churning from the stem), by Noblesse et al.'s criterion: the
+    /// crest is steady and plunging while `4.4 tan α / cos α ≤ 1 + F_D` (`α` the waterline's
+    /// half entrance angle, `F_D = U/√(gD)` the draught Froude number): a fine bow (the
+    /// boat's, about 12°) at any speed, a full bow (a freighter's, about 20° and more) only
+    /// above some 12 kn (`documentation/rendering/effects/wake-physics.md`, section 2 and
+    /// "What this means for OpenSH", 8). `α` from the cut's waterline over the first tenth
+    /// of the wet length where the cut gives one, else the hull's estimate; full churn by
+    /// 1.25 times the bound (*ours*).
+    pub(crate) fn bow_churn(&self) -> f32 {
+        let u = self.speed.max(0.0);
+        let l = self.wet_length();
+        let (tan_entry, draught) = match self.cut {
+            Some(c) => {
+                let run = 0.1 * l;
+                let hb = sample::plan_half_breadth(self, c.wet[0] + run)
+                    - sample::plan_half_breadth(self, c.wet[0]);
+                let draught = if c.entry_draught > 0.0 {
+                    c.entry_draught
+                } else {
+                    draught_estimate(self.beam)
+                };
+                ((hb / run.max(0.1)).clamp(0.05, 1.0), draught)
+            }
+            None => (entry_slope(l, self.beam), draught_estimate(self.beam)),
+        };
+        bow_churn_at(u, tan_entry, draught)
     }
 
     /// The hull as it was `tau` seconds earlier, as far as its vertical motion tells: each

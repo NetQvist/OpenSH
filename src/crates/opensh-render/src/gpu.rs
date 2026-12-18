@@ -608,11 +608,13 @@ mod tests {
                 + 16 * crate::effects::wake::MAX_WAKE_POINTS
                 + 4 * crate::effects::wake::MAX_WAKE_POINTS
                 + 4 * crate::effects::wake::MAX_WAKE_POINTS
+                + 4 * crate::effects::wake::MAX_WAKE_POINTS
                 + 32 * crate::sinking::MAX_PATCHES
                 + 8 * crate::effects::wake::MAX_WAKES
                 + 4 * crate::effects::wake::MAX_WAKES
                 + 16 * crate::effects::wake::MAX_WAKES
                 + 16 * crate::effects::wake::MAX_WAKE_CHUNKS
+                + 16 * crate::effects::wake::MAX_WAKES
                 + 16 * 6
         );
     }

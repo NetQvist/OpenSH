@@ -10,20 +10,27 @@ use std::f32::consts::PI;
 #[cfg(test)]
 pub(super) fn stern_trail(w: &OwnedWake) -> Vec<(Vec2, f32, f32, f32, f32)> {
     let mut out = Vec::with_capacity(MAX_TRACK_POINTS);
-    stern_trail_into(w, &mut out);
+    stern_trail_into(w, lifetime(w), &mut out);
     out
 }
 
-/// [`stern_trail`] into `out` (cleared first; its allocation reused from wake to wake).
-pub(super) fn stern_trail_into(w: &OwnedWake, out: &mut Vec<(Vec2, f32, f32, f32, f32)>) {
+/// [`stern_trail`] into `out` (cleared first; its allocation reused from wake to wake), the
+/// history kept back to `keep` seconds (the foam's [`lifetime`], or longer for the calm band,
+/// [`CalmBand`]). A hull without history yet gets a straight trail of its foam's lifetime.
+pub(super) fn stern_trail_into(
+    w: &OwnedWake,
+    keep: f32,
+    out: &mut Vec<(Vec2, f32, f32, f32, f32)>,
+) {
     let forward = heading_forward(w.heading);
     let half = 0.5 * w.length;
     let stern = Vec2::new(w.position.x, w.position.z) - forward * half;
-    let max_age = lifetime(w);
+    let max_age = keep.max(lifetime(w));
     out.clear();
     out.push((stern, 0.0, 0.0, w.speed, w.heading));
     // A torpedo's track starts at its launch: without samples it has none yet.
     if w.trail.is_empty() && !matches!(w.kind, WakeKind::Bubbles { .. }) {
+        let max_age = lifetime(w);
         let len = w.speed * max_age;
         if len < 0.5 {
             return;
@@ -97,26 +104,32 @@ pub(crate) struct CurvePoint {
     pub dist: f32,
     /// The hull's speed there (m/s).
     pub speed: f32,
-    /// Sine of the angle between the after body and its path there (the stern swinging
-    /// across as the turn changes, [`curve_trail`]).
-    pub sweep: f32,
+    /// Width (m) the hull's after body sweeps beyond the stern's path, to the left and the
+    /// right of the curve (left of its direction from the stern on, towards the older
+    /// points; [`curve_trail`], step 2).
+    pub swept: [f32; 2],
     /// Signed curvature along the path from newest to oldest (rad/m, mean over a hull length).
     pub curl: f32,
 }
 
-/// Spread churned water outwards on a bend. Shift the centre by the added
-/// half-width so the inside edge stays put. The stern itself stays attached.
-pub(super) fn turn_spread(path: &[CurvePoint], i: usize, beam: f32, half_width: f32) -> Vec2 {
-    let c = &path[i];
-    if i == 0 || c.curl.abs() <= 0.0008 {
-        return Vec2::ZERO;
-    }
-    let tangent = path[(i + 1).min(path.len() - 1)].pos - path[i - 1].pos;
-    let spread = (0.32 * beam).min(0.3 * half_width)
-        * smoothstep(0.0008, 0.006, c.curl.abs())
-        * smoothstep(3.0, 7.0, c.speed)
-        * smoothstep(0.0, 8.0, c.age);
-    tangent.normalize_or_zero().perp() * (-c.curl.signum() * spread)
+/// Distance from a turning hull's pivot point to its stern per hull length: the pivot lies
+/// a third to a sixth of the length from the bow (IMO MSC/Circ.1053; `wake-physics.md`,
+/// section 5); OpenSH's boat in a hard turn has it a quarter of the length from the bow
+/// (drift 7.5° at the centre, 21° at the stern).
+const PIVOT_TO_STERN: f32 = 2.0 / 3.0;
+
+/// The width (m) a hull of `length` sweeps inside its stern's path where that path bends by
+/// `curl` (rad/m): the stern runs outside the pivot's path, on a circle of radius `R =
+/// 1/|κ|` round a pivot path of `√(R² − x_s²)` (`x_s` = [`PIVOT_TO_STERN`] × length), so the
+/// after body sweeps `R − √(R² − x_s²) ≈ x_s² κ / 2` of water between the two (at most
+/// `x_s`): the band laid at the stern reaches in to the hull's own track, and seen from the
+/// hull's track it is wider on the outside of the turn only (`wake-physics.md`, section 5,
+/// "The width a turning hull sweeps"; for the boat on 117 m about 8.5 m, 1.4 beams).
+pub(crate) fn swept_width(length: f32, curl: f32) -> f32 {
+    let xs = PIVOT_TO_STERN * length.max(0.0);
+    let k = curl.abs();
+    let q = (xs * k).min(1.0);
+    (xs * xs * k / (1.0 + (1.0 - q * q).sqrt())).min(xs)
 }
 
 /// Unit tangents of a polyline for a Hermite spline (Bessel tangents: the slope of the
@@ -156,20 +169,25 @@ fn hermite(p1: Vec2, m1: Vec2, p2: Vec2, m2: Vec2, t: f32) -> Vec2 {
 }
 
 /// The stern's track (`stern_trail`: newest first) as a smooth curve, resampled for the
-/// shader (`documentation/rendering/effects/wakes.md`, "Wakes", "Trail curve"):
+/// shader (`documentation/rendering/effects/wake-foam-trail.md`, "Trail curve"):
 /// 1. a cubic Hermite spline through the track samples with Bessel tangents
-///    ([`bessel_tangents`]), densified to about a metre;
-/// 2. where the path's curvature changes, the hull's after body swings across its own
-///    path (in a steady turn it follows it): with `κ₁`, `κ₂` the mean curvatures over half
-///    a hull length before and after a point (the change of the hull's own heading over
-///    that arc, from the samples' headings: fixed once laid, where the spline's bend
-///    between sparse samples changed as each new sample came in), `sin β = x / √(1 + x²)`, `x = |κ₁ − κ₂| L/2`
-///    (the yaw rate the stern has to catch up, `Δω·(L/2)/U`); most where the rudder is
-///    reversed (`κ₁ = −κ₂`), none in a steady turn or on a straight;
+///    ([`bessel_tangents`]), densified to about a metre (a few metres past the foam's life);
+/// 2. the mean curvature over half a hull length before and after each point (the change of
+///    the hull's own heading over that arc, from the samples' headings: fixed once laid,
+///    where the spline's bend between sparse samples changed as each new sample came in),
+///    and the width the after body sweeps inside the stern's path there ([`swept_width`]),
+///    each side's the most of the points up to the after body's length younger (the
+///    stern swings out over the water it has just laid: where the rudder goes over the
+///    band widens a little before the path bends, and where it is reversed both sides
+///    are swept for that length, the kick's patch);
 /// 3. resampled by arc length: a new point every `step` metres, every [`MAX_STEP_TURN`]
-///    of turning or every [`MAX_STEP_SWEEP`] of sweep, whichever comes first, at most `budget` points (the step grows until they
-///    fit), so a fast and a slow hull, or a long and a short track, give the same curve and
-///    an arc stays round. Age, speed and the distance along are carried along the curve.
+///    of turning or every [`MAX_STEP_WIDEN`] lengths of change in the swept width, whichever
+///    comes first, at most `budget` points (the step grows until they fit), so a fast and a
+///    slow hull, or a long and a short track, give the same curve and an arc stays round.
+///    The part older than `foam_life` (the calm band's, [`CalmBand`]) is resampled on its own,
+///    coarser, after the foam's, with the points the foam's left (at least
+///    [`CALM_MIN_POINTS`], at most [`CALM_MAX_POINTS`]). Age, speed and the distance along
+///    are carried along the curve.
 #[cfg(test)]
 pub(crate) fn curve_trail(
     track: &[(Vec2, f32, f32, f32, f32)],
@@ -177,9 +195,16 @@ pub(crate) fn curve_trail(
     budget: usize,
 ) -> Vec<CurvePoint> {
     let mut scratch = TrailScratch::default();
-    curve_trail_into(track, length, budget, &mut scratch);
+    curve_trail_into(track, (length, f32::INFINITY), budget, &mut scratch);
     scratch.curve
 }
+
+/// Least and most points of a trail's calm part ([`curve_trail`], step 3).
+const CALM_MIN_POINTS: usize = 6;
+const CALM_MAX_POINTS: usize = 20;
+/// The calm part's own step: at least its length over this many points, and twice the
+/// foam's turning and widening steps.
+const CALM_STEPS: f32 = 10.0;
 
 /// The working buffers of [`curve_trail_into`] and [`pack`], kept from frame to frame (the
 /// curves of 40 wakes made about 500 allocations a frame).
@@ -196,17 +221,23 @@ pub(crate) struct TrailScratch {
     arc: Vec<f32>,
     turn: Vec<f32>,
     yaw: Vec<f32>,
-    sweep: Vec<f32>,
     curl: Vec<f32>,
+    /// The swept width inside the path at each dense point, left and right, then each
+    /// side's most over the after body's length ([`curve_trail`], step 2).
+    inside: [Vec<f32>; 2],
+    swept: [Vec<f32>; 2],
+    window: std::collections::VecDeque<usize>,
     keep: Vec<usize>,
     /// The curve made last.
     pub(super) curve: Vec<CurvePoint>,
 }
 
-/// [`curve_trail`] into `scratch.curve`, with the scratch buffers reused.
+/// [`curve_trail`] into `scratch.curve`, with the scratch buffers reused: `(length,
+/// foam_life)` the hull's length and the age past which only the calm band is left
+/// (infinite: none).
 pub(super) fn curve_trail_into(
     track: &[(Vec2, f32, f32, f32, f32)],
-    length: f32,
+    (length, foam_life): (f32, f32),
     budget: usize,
     scratch: &mut TrailScratch,
 ) {
@@ -218,8 +249,10 @@ pub(super) fn curve_trail_into(
         arc,
         turn,
         yaw,
-        sweep,
         curl,
+        inside,
+        swept,
+        window,
         keep,
         curve,
         ..
@@ -245,13 +278,13 @@ pub(super) fn curve_trail_into(
             age,
             dist: 0.0,
             speed,
-            sweep: 0.0,
+            swept: [0.0; 2],
             curl: 0.0,
         }));
         return;
     }
     // 1. Dense points along the spline.
-    dense_spline(raw, pts, tangents, dense);
+    dense_spline(raw, foam_life, pts, tangents, dense);
     // Arc length and accumulated turning at each dense point.
     arc_and_turn(dense, arc, turn);
     let nd = dense.len();
@@ -260,43 +293,137 @@ pub(super) fn curve_trail_into(
     // rotates the path's direction the same way, `heading_forward`).
     yaw.clear();
     yaw.extend(dense.iter().map(|q| q.3 - dense[0].3));
-    let h = 0.5 * length.max(1.0);
-    curvature(arc, yaw, h, sweep, curl);
-    // 3. Resample by arc length and turning.
-    let total = arc[nd - 1];
-    let mut step = (total / (budget - 1) as f32).max(total / 16.0).max(0.5);
-    let mut max_turn = MAX_STEP_TURN;
-    let mut max_sweep = MAX_STEP_SWEEP;
+    curvature(arc, yaw, 0.5 * length.max(1.0), curl);
+    // The after body sweeps the inside of the bend (left of the curve where it turns
+    // left going back in time, `curl` > 0): each side's width, then its most over the
+    // after body's length of younger path.
+    for (side, sign) in inside.iter_mut().zip([1.0f32, -1.0]) {
+        side.clear();
+        side.extend(curl.iter().map(|&k| {
+            if k * sign > 0.0 {
+                swept_width(length, k)
+            } else {
+                0.0
+            }
+        }));
+    }
+    let after_body = PIVOT_TO_STERN * length.max(0.0);
+    for (from, to) in inside.iter().zip(swept.iter_mut()) {
+        most_over_younger(arc, from, after_body, to, window);
+    }
+    let widen = |j: usize| swept[0][j] + swept[1][j];
+    // 3. Resample by arc length, turning and widening: the foam's part, then the calm
+    // band's.
+    let split = if foam_life.is_finite() {
+        dense
+            .iter()
+            .position(|q| q.1 > foam_life)
+            .map_or(nd - 1, |j| j.clamp(1, nd - 1))
+    } else {
+        nd - 1
+    };
+    let calm = split < nd - 1;
+    let foam_points = (if calm {
+        budget.saturating_sub(CALM_MIN_POINTS).max(2)
+    } else {
+        budget
+    }) - 1;
+    let widen_step = MAX_STEP_WIDEN * length.max(1.0);
+    let total = arc[split];
+    let steps = Steps {
+        arc: (total / foam_points as f32).max(total / 16.0).max(0.5),
+        turn: MAX_STEP_TURN,
+        widen: widen_step,
+    };
+    keep.clear();
+    keep.push(0);
+    resample((arc, turn, &widen), (0, split), foam_points, steps, keep);
+    if calm {
+        let points = (budget - keep.len()).clamp(1, CALM_MAX_POINTS);
+        let total = arc[nd - 1] - arc[split];
+        let steps = Steps {
+            arc: (total / points as f32).max(total / CALM_STEPS).max(0.5),
+            turn: 2.0 * MAX_STEP_TURN,
+            widen: 2.0 * widen_step,
+        };
+        resample((arc, turn, &widen), (split, nd - 1), points, steps, keep);
+    }
+    curve.extend(keep.iter().map(|&j| CurvePoint {
+        pos: dense[j].0 + base,
+        age: dense[j].1,
+        dist: arc[j],
+        speed: dense[j].2,
+        swept: [swept[0][j], swept[1][j]],
+        curl: curl[j],
+    }));
+}
+
+/// The resampling's thresholds: arc length (m), turning (rad) and swept width (m) between
+/// two kept points.
+#[derive(Clone, Copy)]
+struct Steps {
+    arc: f32,
+    turn: f32,
+    widen: f32,
+}
+
+/// Keeps the dense points of `from + 1 ..= to` where the arc, the turning or the swept width
+/// (`widen`) has changed by its step since the last kept one (and `to`), at most `points`
+/// of them: the steps grow by 1.3 until they fit.
+fn resample(
+    (arc, turn, widen): (&[f32], &[f32], &dyn Fn(usize) -> f32),
+    (from, to): (usize, usize),
+    points: usize,
+    mut steps: Steps,
+    keep: &mut Vec<usize>,
+) {
+    let start = keep.len();
     loop {
-        keep.clear();
-        keep.push(0);
-        let (mut last_arc, mut last_turn, mut last_sweep) = (0.0f32, 0.0f32, 0.0f32);
-        for j in 1..nd - 1 {
-            if arc[j] - last_arc >= step
-                || (turn[j] - last_turn).abs() >= max_turn
-                || (sweep[j] - last_sweep).abs() >= max_sweep
+        keep.truncate(start);
+        let (mut last_arc, mut last_turn, mut last_widen) = (arc[from], turn[from], widen(from));
+        for j in from + 1..to {
+            if arc[j] - last_arc >= steps.arc
+                || (turn[j] - last_turn).abs() >= steps.turn
+                || (widen(j) - last_widen).abs() >= steps.widen
             {
                 keep.push(j);
                 last_arc = arc[j];
                 last_turn = turn[j];
-                last_sweep = sweep[j];
+                last_widen = widen(j);
             }
         }
-        keep.push(nd - 1);
-        if keep.len() <= budget {
-            curve.extend(keep.iter().map(|&j| CurvePoint {
-                pos: dense[j].0 + base,
-                age: dense[j].1,
-                dist: arc[j],
-                speed: dense[j].2,
-                sweep: sweep[j],
-                curl: curl[j],
-            }));
+        if to > from {
+            keep.push(to);
+        }
+        if keep.len() - start <= points.max(1) {
             return;
         }
-        step *= 1.3;
-        max_turn *= 1.3;
-        max_sweep *= 1.3;
+        steps.arc *= 1.3;
+        steps.turn *= 1.3;
+        steps.widen *= 1.3;
+    }
+}
+
+/// Each value of `v` replaced by the most of `v` over the points up to `h` metres of arc
+/// before it (younger; `arc` ascending): a monotone queue, one pass.
+fn most_over_younger(
+    arc: &[f32],
+    v: &[f32],
+    h: f32,
+    out: &mut Vec<f32>,
+    window: &mut std::collections::VecDeque<usize>,
+) {
+    out.clear();
+    window.clear();
+    for j in 0..v.len() {
+        while window.back().is_some_and(|&b| v[b] <= v[j]) {
+            window.pop_back();
+        }
+        window.push_back(j);
+        while window.front().is_some_and(|&f| arc[f] < arc[j] - h) {
+            window.pop_front();
+        }
+        out.push(window.front().map_or(0.0, |&f| v[f]));
     }
 }
 
@@ -304,9 +431,11 @@ pub(super) fn curve_trail_into(
 type Dense = (Vec2, f32, f32, f32);
 
 /// Dense points along the Bessel-tangent spline through `raw` (about one per metre, at most
-/// 48 per segment), with the age, speed and heading interpolated: into `dense`.
+/// 48 per segment; past `foam_life` one per [`CALM_DENSE_STEP`] metres, at most 12), with
+/// the age, speed and heading interpolated: into `dense`.
 fn dense_spline(
     raw: &[Dense],
+    foam_life: f32,
     pts: &mut Vec<Vec2>,
     tangents: &mut Vec<Vec2>,
     dense: &mut Vec<Dense>,
@@ -320,7 +449,11 @@ fn dense_spline(
     for i in 0..n - 1 {
         let (p1, p2) = (raw[i], raw[i + 1]);
         let chord = p1.0.distance(p2.0);
-        let m = (chord / 1.0).ceil().clamp(1.0, 48.0) as usize;
+        let m = if p1.1 > foam_life {
+            (chord / CALM_DENSE_STEP).ceil().clamp(1.0, 12.0)
+        } else {
+            chord.ceil().clamp(1.0, 48.0)
+        } as usize;
         for k in 1..=m {
             let t = k as f32 / m as f32;
             let pos = if k == m {
@@ -337,6 +470,11 @@ fn dense_spline(
         }
     }
 }
+
+/// Spacing (m) of the dense points past the foam's life (the calm band's coarser curve,
+/// drawn with at most [`CALM_MAX_POINTS`]: ten minutes of a convoy's trails at a metre
+/// spacing were most of the wakes' packing time).
+const CALM_DENSE_STEP: f32 = 10.0;
 
 /// Arc length (into `arc`) and accumulated turning (into `turn`) at each dense point.
 fn arc_and_turn(dense: &[Dense], arc: &mut Vec<f32>, turn: &mut Vec<f32>) {
@@ -357,13 +495,10 @@ fn arc_and_turn(dense: &[Dense], arc: &mut Vec<f32>, turn: &mut Vec<f32>) {
     }
 }
 
-/// Mean curvature (into `curl`) over `h` metres of arc on either side of each dense point (two
-/// moving bounds over the sorted arc lengths) and the sweep: where the two sides differ, the
-/// after body swings out (into `sweep`).
-fn curvature(arc: &[f32], turn: &[f32], h: f32, sweep: &mut Vec<f32>, curl: &mut Vec<f32>) {
+/// Mean curvature (into `curl`) over `h` metres of arc on either side of each dense point
+/// (two moving bounds over the sorted arc lengths).
+fn curvature(arc: &[f32], turn: &[f32], h: f32, curl: &mut Vec<f32>) {
     let nd = arc.len();
-    sweep.clear();
-    sweep.resize(nd, 0.0);
     curl.clear();
     curl.resize(nd, 0.0);
     let (mut lo, mut hi) = (0usize, 0usize);
@@ -374,20 +509,11 @@ fn curvature(arc: &[f32], turn: &[f32], h: f32, sweep: &mut Vec<f32>, curl: &mut
         while hi + 1 < nd && arc[hi + 1] <= arc[j] + h {
             hi += 1;
         }
-        let mean = |a: usize, b: usize| {
-            let span = arc[b] - arc[a];
-            if span > 1e-3 {
-                (turn[b] - turn[a]) / span
-            } else {
-                0.0
-            }
+        let span = arc[hi] - arc[lo];
+        curl[j] = if span > 1e-3 {
+            (turn[hi] - turn[lo]) / span
+        } else {
+            0.0
         };
-        curl[j] = mean(lo, hi);
-        // (At the curve's ends one side has no path to average: no sweep there. The
-        // stern's own point compared a steady turn with nothing and laid a round patch
-        // wider than the band behind the stern.)
-        let known = ((arc[j] - arc[lo]).min(arc[hi] - arc[j]) / (0.5 * h)).clamp(0.0, 1.0);
-        let k = (mean(lo, j) - mean(j, hi)).abs() * h * known * known * (3.0 - 2.0 * known);
-        sweep[j] = k / (1.0 + k * k).sqrt();
     }
 }

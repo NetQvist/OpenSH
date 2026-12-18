@@ -138,7 +138,7 @@ fn a_turning_trail_stays_where_it_was_laid_and_widens_smoothly() {
                 std::slice::from_ref(w),
                 Vec3::ZERO,
                 0.0,
-                false,
+                WakeLook::default(),
                 &mut scratch,
             );
             let n = u.wakes[2][3] as usize;

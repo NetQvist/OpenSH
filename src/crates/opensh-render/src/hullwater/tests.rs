@@ -1089,3 +1089,39 @@ fn the_nearest_hulls_under_way_get_maps_of_their_own() {
     assert!(h > 0.05, "{h}");
     assert!((h - alone.height(stem.x, stem.y)).abs() < 1e-4, "{h}");
 }
+
+#[test]
+fn a_full_bow_churns_at_low_speed_and_a_fine_one_never() {
+    // Noblesse et al.'s criterion `4.4 tan α / cos α ≤ 1 + F_D` for a steady, plunging
+    // crest (`wake-physics.md`, section 2): the boat's fine bow (12° half angle) at every
+    // speed; a freighter's (20°, 7.5 m draught) churns below about 12 kn.
+    let knots = |k: f32| k * 0.5144;
+    let fine = 12.0f32.to_radians().tan();
+    let full = 20.0f32.to_radians().tan();
+    for k in [2.0, 6.0, 10.0, 14.0, 18.0] {
+        assert_eq!(bow_churn_at(knots(k), fine, 4.5), 0.0, "{k} kn");
+    }
+    assert_eq!(bow_churn_at(knots(4.0), full, 7.5), 1.0);
+    assert!(bow_churn_at(knots(8.0), full, 7.5) > 0.3);
+    assert_eq!(bow_churn_at(knots(12.5), full, 7.5), 0.0);
+    // A churning bow wave stands at about the speed head `U²/2g`, no higher.
+    let tub = HullWater {
+        length: 60.0,
+        beam: 14.0,
+        speed: 2.0,
+        ..boat()
+    };
+    assert_eq!(tub.bow_churn(), 1.0);
+    let head = 4.0 / (2.0 * G);
+    let uncapped = bow_wave_height(2.0, 60.0, 14.0);
+    assert!(
+        uncapped > head && (tub.bow_wave() - head).abs() < 1e-4,
+        "{uncapped} {head}"
+    );
+    // The boat's own estimate: never churns, its bow wave as before.
+    for speed in [2.0, 5.0, 8.7] {
+        let h = HullWater { speed, ..boat() };
+        assert_eq!(h.bow_churn(), 0.0);
+        assert_eq!(h.bow_wave(), bow_wave_height(speed, 67.0, 6.2));
+    }
+}

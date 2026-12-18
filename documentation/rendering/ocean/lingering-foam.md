@@ -67,6 +67,38 @@ whitecaps' own foam history still runs where the data's rates ask for it).
 - **Order in the frame**: the step runs after the frame's wakes, sinking patches and hull
   map are written (`Renderer::prepare_effects`), before the forward pass.
 
+## The calm band
+
+The same setting draws the calm band a surface hull leaves behind its white water
+(`wake::CalmBand`, `effects/wake/physics.rs`; `rendering/effects/wake-physics.md`,
+section 3, "The calm 'dark' wake", and "What this means for OpenSH", 3). In real seas it is
+the longest-lived and most widely seen part of a wake: the turbulence and then the
+surface films the wake sweeps together damp the short waves in a smooth band two to
+three beams wide that outlives the foam by minutes to an hour, fading sooner the stronger
+the wind, not seen at all in rough seas. The original draws nothing past its strips; this
+is ours on purpose, like the lingering foam: do not remove it to match the original.
+
+- **The trail is kept longer**: with the setting on a surface hull's trail is packed for
+  the band's life (`CalmBand::kept`, up to the presentation's ten-minute track), the part
+  past the foam's life resampled apart and coarser (`curve_trail_into`, 6–20 points), so
+  the foam keeps its own points; where the wakes' shared points would leave the farther
+  wakes too few for their foam, the band yields (`FOAM_ROOM`). Chunks of trail with no
+  foam carry their half width negated: the lingering foam's sources skip them.
+- **How strong**: per trail point `share · smoothstep(0.5, 3 m/s, U) · e^(−a/decay) · (1 −
+  smoothstep(0.7 life, life, a))` (`CalmBand::at`, `WakeUniforms::calm`): `decay` 300 s up
+  to 3 m/s of wind, shorter in proportion above it (`CALM_DECAY`, `CALM_LIGHT_WIND`), the
+  life three decays and at most 600 s (`CALM_LIFE_MAX`), `share` falling from 1 to 0
+  between 10 and 13 m/s (`CALM_ROUGH_WIND`, `CALM_GONE_WIND`: a rough sea); the wind the
+  effects frame's. Surface hulls only (a submerged hull's or a torpedo's track would
+  tell the player more than the data's trail).
+- **Drawn** across the trail's width as its strip (`sample_wakes`, `WakeSample::calm`), it
+  damps the short ripples and the micro roughness as the calm water beside the hull does
+  (`wake-foam-trail.md`, "Calm water beside the hull"): from above a smoother band that
+  mirrors the sky more evenly and cuts the sun glitter. Seen from above the water only
+  (from below the smoother surface showed through the water's fog).
+- **Off**: no trail is kept past the foam and nothing is damped there; the frame is the one
+  without the band (`gpu_the_calm_band_smooths_the_sea_past_the_foam`).
+
 ## What it never shows
 
 - No torpedo tracks (bubbles or a steam torpedo's strip) and no submerged hull's wake feed
@@ -78,7 +110,8 @@ whitecaps' own foam history still runs where the data's rates ask for it).
 ## Values
 
 All *ours* (no set's data has a foam memory, a surface drift or a current): the constants
-above, listed in `open-values/rendering-world.md` ("Lingering foam"). The data still gives
+above, listed in `open-values/rendering-world.md` ("Lingering foam"), and the calm band's,
+in `open-values/guesses-audit.md` ("Wake model from physics"). The data still gives
 the whitecaps' own rise and fade, the wake foam's frames, hue and layers, and the data
 effects' sprites and sizes.
 
@@ -97,10 +130,14 @@ alternately, two runs each of 600 frames, on a machine shared with other jobs): 
 total starts at the first timed pass, so the compute step itself (recorded before it) is
 not in that figure; its share was not resolved separately.
 
+The calm band's cost is in "Cost" of `rendering/effects/wake-wash-and-cost.md`.
+
 ## Tests
 
 `linger::tests` (the drift's whole texels and offset; splash and data-effect sources),
 `gpu_lingering_foam_stays_after_a_splash` (a water column's foam is still there half a minute
-after the effect ended, drifted, and only with the setting on). Stills:
+after the effect ended, drifted, and only with the setting on),
+`the_calm_band_outlives_the_foam_and_fades_with_the_wind` and
+`gpu_the_calm_band_smooths_the_sea_past_the_foam` (the calm band). Stills:
 `cargo run --release -p opensh-render --example linger_shot -- <folder> [--off]` (a hull
 under way at 10 m/s wind, two water columns, a minute of frames).

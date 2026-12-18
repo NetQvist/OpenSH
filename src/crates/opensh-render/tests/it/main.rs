@@ -27,6 +27,7 @@ mod gpu_under_water;
 mod gpu_upload;
 mod gpu_wake_edges;
 mod gpu_wake_hull;
+mod gpu_wake_model;
 mod gpu_weather;
 mod gpu_world_anchor;
 mod stress_cull;

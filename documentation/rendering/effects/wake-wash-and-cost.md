@@ -20,7 +20,14 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   one, `notes/formats/sim/objects.md`, `obj_Snorkel`); the data's spray generators
   are all at the stem and the stern (`notes/formats/val/spray-and-exhaust.md`, "Spray generators"), so a mast
   has no spray data of its own: each feather is the same narrow hull, and its stem spray
-  is the hull wash's below.
+  is the hull wash's below, thrown to the speed head `U²/2g` (0.12 m at 3 kn, 0.5 m at
+  6 kn, 0.9 m at 8 kn: the water runs up a surface-piercing post's face to its stagnation
+  height and sheds as spray from about 1 m/s; `wake-physics.md`, section 4 and "What this
+  means for OpenSH", 7; a body shorter than `POST_LENGTH` 5 m is a post). Its white lasts
+  the data's strip (5 s stock); without one about 2.5 of its lengths of run, at least 2 s
+  (`wake::strip_time`): a streak a few metres long, gone within seconds of the mast going
+  under, as the feather wake ends with the head (`opensh_present::effects`, the feather
+  falls over `EXPOSURE_FALL`).
 - *Hull wash* (particles, `wake::wash`; with `particles` and `wakes` on and a sea; the 8
   nearest surface hulls within 1.5 km faster than 1 m/s): only the spray at the stem. A
   class with spray generators in its data throws its stem spray from them instead, for
@@ -30,7 +37,8 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   the original stock game at 16–17 kn, nothing stands up from the foam along the sides
   (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
   the waterline drew a misty grey bank beside the hull and were removed.) Drops thrown up
-  and out at the stem (the bursts' stem point, below; up to `0.3` of `1.2 U²/2g`, gone in 1 s; small dense drops,
+  and out at the stem (the bursts' stem point, below; up to `0.3` of `1.2 U²/2g`, a mast's
+  feather to `U²/2g`, above; gone in 1 s; small dense drops,
   `(0.25 + 0.18 h)` m at opacity 0.6: larger, thinner puffs read from above as grey discs) and *bow bursts*
   (`wake::bow_bursts`): when the bow slams into a crest, a fast sheet of water is thrown up
   and outward from the stem, breaking into streaks of droplets, 2–4 m up, wider than the
@@ -104,7 +112,21 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   chunk no nearer than the best so far, and the foam loop skips chunks out of reach at
   the pixel's own `ragged`. The picture is the same to the bit
   (`trail_chunks_bound_their_segments`; headless stills of the fleet mission before and
-  after), at a fraction of the cost (`../frame-cost.md`, "Wake trails").
+  after), at a fraction of the cost (`../frame-cost.md`, "Wake trails"). The calm band
+  (`../ocean/lingering-foam.md`, "The calm band") keeps a surface hull's trail for up to
+  ten minutes with the lingering foam on: its part past the foam gets 6–20 points of the
+  wake's 64 (and none where the shared 1024 would leave the farther wakes less than 24
+  each for their foam, `FOAM_ROOM`: `the_calm_band_never_costs_a_wake_its_foam`), so a
+  wake's bounding circle spans more of the sea but its chunks stay few; the Kelvin
+  pattern's bend (`kelvin_frame`) is a square root and an `atan2` more per pixel round the
+  bow. Measured on the stock convoy by day from the bridge (`tools/frame_bench.py --scenes
+  convoy-day`, 1920×1080, high settings, RTX 4090, the build before the wake model and
+  after it alternately, three runs each of 600 frames, on a machine shared with other
+  jobs): with the band (`LingeringFoam` 1) the GPU total 2.71 → 3.07 ms and 3.60 → 3.85 ms
+  in two sets of runs, the forward pass about 0.3 ms more; without it (`LingeringFoam` 0)
+  no difference beyond the runs' spread (medians 1.76 and 1.78 ms). The wakes' packing on
+  the CPU (`effects`) 0.1–0.3 ms more with the band (the part past the foam densified every
+  10 m, `CALM_DENSE_STEP`), none without.
 - *Real data* (`opensh-viewer` `tests/it/real_wake.rs`, `real_wake_strips`, `#[ignore]`):
   wake strips in stock 97 (70 `.val`, strip times 5–120 s, median 30 s), OAE 304 (2–400 s,
   median 60 s), GWX 270 (2–120 s, median 60 s); every strip names foam frames; `foam01`

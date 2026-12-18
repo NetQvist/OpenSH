@@ -294,46 +294,62 @@ freighter of about 130 m. `U` is speed in m/s, `g` = 9.81 m/s², `L` the waterli
 
 ## What this means for OpenSH
 
-Ordered by visible gain; each item names the part of the present model it touches.
+How the engine follows the physics above, by visible gain. The data's strips always win
+where they carry a value (start widths, strip times, opacity speeds, foam frames); every
+constant of our own is listed in `open-values/guesses-audit.md` ("Wake model from physics").
 
-1. **Trail width and stability** (`wake::trail_half_width`, `PALE_SPREAD_PER_START`,
-   `curve_trail` steps 2–3, `turn_spread`, `w_sweep`). Real wakes are 2–3 beams wide behind
-   the stern and grow as `x^0.2`–`x^0.4`: about 3–4 beams three lengths astern, never 8–10.
-   Make the drawn width a function of the point's own age and the speed and curvature it was
-   laid with, growing monotonically, `w(d) = w₀ (1 + d/L)^n` with `n` 0.2–0.4 and `w₀` the
-   data's start width (`n` near 0.2 for the visible band; 0.4 was measured early in the
-   turbulent region); add a unit test that the half width stays within 2.5 beams over the first
-   five lengths of a straight run (3 beams in a steady turn, with the sweep). A trail laid during a one-way turn
-   must have a signed curvature that never changes sign after the first half length (the
-   kick): add that as a test on the packed points, and keep every packed point fixed in the
-   world once laid.
-2. **The turn's sweep from geometry** (`turn_spread`, `w_sweep`). Replace the fitted shifts
-   with the swept width of the after body, `Δ ≈ x_s² κ / 2` on the outer side only
-   (`x_s ≈ 2L/3` from pivot to stern, `κ` the stern path's curvature), the inner edge where
-   it is; plus the kick's patch where the curvature changes. For the boat in a hard turn
-   that is about 1.4 beams outward, a gentle turn a fraction of a beam.
-3. **The calm band outlives the foam** (`slick` in `wake-foam-trail.md`, lingering foam).
-   The smooth band is the longest-lived and most widely seen part of a real wake: 2–3 beams
-   wide, minutes to an hour, fading faster in stronger wind, gone in rough seas. Carry the
-   slick down the whole trail and beyond the foam's end (an enhancement beyond the original,
-   like lingering foam), with its damping falling with the wind speed.
-4. **White length in ship lengths** (`hull_strip_time`, `white_strip`). Physically the white
-   water lasts about 2–3 lengths at any speed; the data's strip time is a fixed time, so it
-   makes the white longer at speed. Where the data has a strip its time stays; where it has
-   none, prefer `T ≈ 2.5 L / U` (bounded) over a length-only rule.
-5. **Submerged wakes** (`Wake::kind = Submerged`). At periscope depth and wartime speeds
-   the hull itself leaves nothing visible; only the masts' feathers (as the data's strips
-   already have it). The older pale aerated band for submerged hulls without strips should
-   apply only within a few metres of the surface.
-6. **Kelvin detail** (`KELVIN_SCALE`, the stationary-phase term). Give the cusp line its
-   slower `r^(−1/3)` fall-off and the divergent waves there `2/3 λ`; bend the pattern onto
-   the trail for turns (evaluate it in the frame of the nearest trail point, which crowds
-   the inner waves and stretches the outer ones); narrow the bright arms by Rabaud and
-   Moisy's angle above `Fr` 0.49 (fast escorts, and the periscope feather's narrow V).
-7. **Feather height** (`wake-wash-and-cost.md`, mast feathers). Tie the feather's spray
-   height to `U²/2g` (0.12 m at 3 kn, 0.5 m at 6 kn) and its white length to a few metres,
-   gone within seconds when the mast drops.
-8. **Bow wave regime** (`hullwater::bow_wave_height`, already Noblesse's relation). Use the
-   same paper's criterion `4.4 tan α / cos α` against `1 + F_D` to choose a smooth
-   overturning crest (fine bows: the boat) or a churned, foamier one at about `U²/2g`
-   (full bows: freighters at low speed).
+1. **Trail width and stability** (`wake::trail_half_width`, `wake-foam-trail.md`, "Trail").
+   A laid point's half width depends only on its own age and the speed it was laid at:
+   the data's start width growing as `(1 + x/L)^0.2` of the run its water has lain astern,
+   at most two beams each side (or the data's start width where wider), so about 1.3 times
+   three lengths astern, within 2.5 beams over the first five lengths of a straight run
+   (`trail_widens_and_fades`) and three in a steady turn with the sweep
+   (`a_turning_trail_stays_where_it_was_laid_and_widens_smoothly`). Every point is laid
+   where the stern was and stays there; a one-way turn lays a curve that bends one way only
+   past its first half length (same test). The original's band was observed not to widen
+   over its white strip; this follows the physics instead (the growth over a strip time is
+   a few tenths of the start width).
+2. **The turn's sweep from geometry** (`wake::swept_width`, `wake-foam-trail.md`, "Trail
+   curve", 2). The swept width `Δ = R − √(R² − x_s²)` (about `x_s² κ / 2`, `x_s = 2L/3`) is
+   added inside the stern's path, which itself runs `Δ` outside the pivot's: seen from the
+   hull's own track the band is `Δ` wider on the outside of the turn only, its inner edge
+   where a straight band's is (`a_turn_sweeps_the_band_outward_from_the_hulls_track`). Each
+   side keeps the largest sweep over the after body's length of younger path: the kick's
+   patch, both sides swept where the rudder is reversed (`reversing_the_rudder_lays_a_hook`).
+   The fitted shifts and the `sin β` sweep it replaced are gone. The simulation's Type
+   VIIC agrees with the geometry: hard over at standard and at flank it settles on a circle
+   of 127–133 m for its centre with a drift of 7–7.5° there and 21° at the stern (stock and
+   GWX alike), the 21° of section 5, building up over about 15 s after the rudder's 4 s,
+   with no outward kick of the whole hull.
+3. **The calm band outlives the foam** (`wake::CalmBand`, `ocean/lingering-foam.md`, "The
+   calm band"): an enhancement beyond the original drawn with the lingering foam setting.
+   The slick runs on past the foam's end for minutes (1/e in 300 s in light wind, gone by
+   ten minutes, the trail the presentation keeps), sooner in stronger wind, none in a rough
+   sea; seen from above the water only.
+4. **White length in ship lengths** (`wake::strip_time`, `hull_strip_time`). Without the
+   data's strip the white lasts `2.5 L / U` of the speed each point was laid at (2–180 s);
+   with it the data's time stays (`white_lasts_lengths_of_run_without_the_data`).
+5. **Submerged wakes** (`wake::submerged_share`). The pale aerated band of a submerged hull
+   without strips is full within 3 m of the surface and gone by 6 m: at periscope depth
+   only the masts' feathers mark the boat
+   (`a_submerged_hull_leaves_a_band_only_near_the_surface`).
+6. **Kelvin detail** (`ocean.wgsl` `kelvin_slope`, `kelvin_frame`; `wakes.md`, "Kelvin
+   waves"). The bright arms fall off as `r^(−1/3)`, the rest of the wedge as `r^(−1/2)`;
+   the divergent waves on the cusp are 2/3 of the transverse wavelength by the
+   stationary-phase roots themselves; above `Fr` 0.49 the arms move in to Rabaud and
+   Moisy's angle (`wake::kelvin_arm`, `the_kelvin_arms_narrow_above_froude_0_49`); in a turn
+   the pattern is laid along the circle through the bow of the trail's curvature at the
+   stern, crowding the inner waves and stretching the outer ones
+   (`gpu_a_turning_hulls_kelvin_waves_bend_with_it_and_stay_behind_the_bow`). The periscope
+   feather's own narrow V is not drawn: a feather's Kelvin waves (0.4 m beam) are far below
+   a pixel.
+7. **Feather height** (`wake::hull_wash`, `wake-wash-and-cost.md`, "Mast feathers"). A
+   feather's spray rises to `U²/2g` (`a_feathers_spray_rises_to_the_speed_head`); its white
+   is the data's 5 s strip (without one 2.5 of its lengths of run, at least 2 s), and it
+   ends with the head going under.
+8. **Bow wave regime** (`HullWater::bow_churn`, `hulls-in-water.md`, "Bow wave regime").
+   Noblesse's criterion picks a smooth overturning crest (the boat: never churns) or a
+   churned one (a freighter's full bow below about 12 kn) that is white over more of the
+   heap and stands at `U²/2g`
+   (`a_full_bow_churns_at_low_speed_and_a_fine_one_never`,
+   `gpu_a_churning_bow_wave_whitens_the_stem`).
