@@ -43,9 +43,13 @@ twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a ty
   and bush models in stock).
 - Leaves: the kit's leaf textures keep no alpha (their one alpha bit is clear everywhere)
   but stand on a flat background colour. A cut-out material whose texture's alpha is the
-  same in every pixel gets a copy cut out by that colour (the colour of most corners, at
-  least two, covering at least 10 % of the picture; `opensh_assets::textures::colour_key`),
-  so the trees have their foliage (`notes/formats/forests.md`, "Leaf textures"). The rule
+  same in every pixel and under half (so the stored alpha would cut it away whole) gets a
+  copy cut out by that colour (the colour of most corners, at least two, covering at least
+  10 % of the picture; `opensh_assets::textures::colour_key`), so the trees have their
+  foliage (`notes/formats/forests.md`, "Leaf textures"). An evenly opaque texture is drawn
+  as stored: the packs' helmets, emblems, gun and glass textures on cut-out materials have
+  flat corners too and lost faces when keyed; the kit's one 24-bit winter leaf texture is
+  drawn as a card with them (open). The rule
   is in the shared material loading (`ModelBuilder`, `keyed_cut_out`: once per texture of
   the process, decided by the texture, no name list), so every model with such a material
   has it: the harbour placements' trees too, not only this kit.

@@ -50,13 +50,24 @@ colour (blue-white for the winter ones). Neither trunk texture has such a backgr
 left colour 0–1 % of the pixels). Read by the stored alpha bit, every leaf pixel is
 transparent and the trees show bare trunks; read as opaque, they are coloured cards.
 **OpenSH's rule (Likely):** for a cut-out material whose texture's alpha is the same in
-every pixel, the background colour (the colour of most corners, at least two, covering at
+every pixel and under half (alpha 0–127: read by it, the whole surface is cut away), the background colour (the colour of most corners, at least two, covering at
 least 10 % of the pixels) is transparent and every other pixel opaque
 (`opensh-assets::textures::colour_key`, applied by the model material loading to every
 cut-out material). The original's own rule is not observed; the summer trees drawn this
 way look like full trees (headless still near the Brest narrows, forest agent,
 2026-12-17). The same textures are used by the harbour placements' trees, which get the
 same cut-out (headless still off Brest, bare trunks before and foliage after, 2026-12-18).
+Restricted to an even alpha under half (fulltest2, 2026-12-18): a survey of every cut-out
+material of the three sets found, besides the kit's 25, cut-out materials in the packs with
+evenly opaque textures (alpha 128–255) on flat corners that the key had cut: crew helmets,
+national emblems and eagles, aircraft gun and canopy atlases, a buoy, cable, glass, light
+and interior dial textures (between 11 % and the whole picture keyed). Read by their stored
+alpha they are drawn whole, so they are no longer keyed. The cost: the kit's one 24-bit
+winter leaf texture (evenly opaque, no alpha) is a coloured card again; the material flags
+of the 25 leaf materials are all `0x25a`, which no other keyed material has, but the flag
+bits' meaning is not known, so they are not used. The remaining keyed non-kit textures
+(GWX's emblem pictures and three glass textures, alpha 0–105) are keyed whole, as their
+stored alpha had already cut them away.
 
 Scale (Likely): at the shared container's 10 m per unit (the scale every other `.dat`,
 including the harbour placements of the same kit's trees, uses) the temperate patches

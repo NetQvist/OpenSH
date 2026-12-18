@@ -475,22 +475,31 @@ fn tidy_name(name: &str) -> Option<String> {
 /// Least share of a texture's pixels its key colour covers (the kit's leaf textures: 19–76 %).
 const KEY_MIN_SHARE: usize = 10;
 
-/// The cut-out of a texture whose alpha carries nothing (the same in every pixel): the
-/// pixels of its background colour (the colour at most of its corners, at least two, and
-/// at least [`KEY_MIN_SHARE`] % of the picture) become transparent, the rest opaque.
-/// `None` when the texture has a varying alpha or no such background.
+/// Highest even alpha a keyed texture may have: under the materials' cut-out threshold
+/// (`AlphaMode::Mask(0.5)`), so only a texture its own alpha would cut away whole is keyed.
+const KEY_MAX_ALPHA: u8 = 127;
+
+/// The cut-out of a texture whose alpha carries nothing and would cut it away whole (the
+/// same in every pixel, under [`KEY_MAX_ALPHA`]): the pixels of its background colour (the
+/// colour at most of its corners, at least two, and at least [`KEY_MIN_SHARE`] % of the
+/// picture) become transparent, the rest opaque. `None` when the texture has a varying
+/// alpha, an even alpha that passes the cut-out (drawn whole, as stored), or no such
+/// background.
 ///
 /// The vegetation kit's leaf, palm and bush textures (16-bit with one alpha bit, the bit
-/// clear in every pixel; one 24-bit) are drawn on a flat background colour that fills
-/// their corners (`notes/formats/forests.md`, "Leaf textures"); read by their stored alpha
-/// they vanish, read as opaque they are coloured cards.
+/// clear in every pixel) are drawn on a flat background colour that fills their corners
+/// (`notes/formats/forests.md`, "Leaf textures"); read by their stored alpha they vanish.
+/// An evenly opaque cut-out texture is left whole: the packs' helmets, emblems, gun and
+/// glass textures on cut-out materials (24- or 32-bit, alpha even at 128–255) have flat
+/// corners too and lost faces or patches when keyed; the kit's one 24-bit winter leaf
+/// texture is drawn as stored with them.
 pub fn colour_key(t: &TextureAsset) -> Option<TextureAsset> {
     let (w, n) = (t.width as usize, t.rgba.len() / 4);
     if w == 0 || n < w || n != w * t.height as usize {
         return None;
     }
     let a0 = t.rgba[3];
-    if t.rgba.chunks_exact(4).any(|p| p[3] != a0) {
+    if a0 > KEY_MAX_ALPHA || t.rgba.chunks_exact(4).any(|p| p[3] != a0) {
         return None;
     }
     let rgb = |i: usize| [t.rgba[4 * i], t.rgba[4 * i + 1], t.rgba[4 * i + 2]];
@@ -661,6 +670,12 @@ mod tests {
         let alpha: Vec<u8> = k.rgba.chunks(4).map(|p| p[3]).collect();
         assert_eq!(alpha.iter().filter(|&&a| a == 255).count(), 4);
         assert_eq!((alpha[0], alpha[5]), (0, 255));
+        // An evenly opaque texture is drawn whole, as stored.
+        let mut opaque = t.clone();
+        for p in opaque.rgba.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+        assert!(colour_key(&opaque).is_none());
         // A texture with a varying alpha keeps it.
         let mut own = t;
         own.rgba[3] = 255;
