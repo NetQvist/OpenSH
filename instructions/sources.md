@@ -69,6 +69,11 @@ are in `clean-room.md` (always read); citation forms and precedence: `provenance
   first; the specification is `behaviour_spec_two_team.md`): plain-language rules and
   numbers about what the original does. Each item is marked **D** (a value quoted from a data
   file), **A** (analysis) or **A?** (analysis the analysis team is unsure of).
+- **Answers relayed in chat** (the user's decision): an answer the observer passes on from the
+  analysis team is recorded in `$OPENSH_TWOTEAM` as `answers_relayed_<date>_<topic>.md`, with
+  a row in its `README.md`, and cited "the analysis team, relayed by the observer, <date>".
+  Nothing else in that folder is edited. Our questions for the team stay on our side, in
+  `tools/local/twoteam/questions-for-analysis-team.md`.
 - **Rank (the user's decision):** below the data files, above observation, history and guesses for
   behaviour. Where an observation and an item disagree, the item wins, but the observation is
   taken into account: it stays recorded with a note, the disagreement goes on the analysis
