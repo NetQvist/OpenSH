@@ -230,6 +230,8 @@ impl PatrolStreamer {
         if let Some(run) = self.career.as_mut() {
             run.note_hits(state, events);
             run.set_port(self.world.port(), self.world.port_foreign());
+            run.set_reach(self.world.reach());
+            run.set_reach(self.world.reach());
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)
                 .iter()

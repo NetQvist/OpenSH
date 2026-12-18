@@ -8,7 +8,8 @@
 //! percent, else `k + 1`: in the random layer most such jumps point *forward* (2229 of
 //! 3094 stock jumps skip exactly one waypoint at 50 %, i.e. alternative routes), the rest
 //! back (patrol cycles). After the last waypoint the route ends: the unit is deleted
-//! (`DeleteOnLastWaypoint`) or stops there.
+//! (`DeleteOnLastWaypoint`), stops there or, for a random group's instance, sails straight on
+//! at the last waypoint's speed.
 //!
 //! Positions are map metres (`Long` east, `Lat` north; ADR 0014: map space is flat and is
 //! the gameplay metric), so dead reckoning matches what the sim does with the same route.
@@ -37,6 +38,10 @@ pub(crate) enum PathEnd {
     Delete,
     /// The unit stops at the last waypoint.
     Stop,
+    /// The unit takes the last waypoint's speed and sails straight on along its heading
+    /// (a random group's instance without `DeleteOnLastWaypoint`, twoteam/
+    /// behaviour_spec_two_team.md 9.1 (A)); with a speed of 0 it stays there.
+    Continue,
 }
 
 /// Where a route has taken its unit.
@@ -187,15 +192,27 @@ pub(crate) fn walk(
             _ => target + 1,
         };
         if next >= points.len() {
+            if end == PathEnd::Continue && speed > 0.0 {
+                let metres = remaining * speed * KNOT * 60.0;
+                let (sin, cos) = course.to_radians().sin_cos();
+                return Motion {
+                    east: pos.0 + sin * metres,
+                    north: pos.1 + cos * metres,
+                    course_deg: course,
+                    speed_kn: speed,
+                    next: None,
+                    state: MotionState::Moving,
+                };
+            }
             return Motion {
                 east: pos.0,
                 north: pos.1,
                 course_deg: course,
-                speed_kn: if end == PathEnd::Stop { 0.0 } else { speed },
+                speed_kn: if end == PathEnd::Delete { speed } else { 0.0 },
                 next: None,
                 state: match end {
                     PathEnd::Delete => MotionState::Finished,
-                    PathEnd::Stop => MotionState::Stopped,
+                    PathEnd::Stop | PathEnd::Continue => MotionState::Stopped,
                 },
             };
         }
@@ -210,6 +227,37 @@ pub(crate) fn walk(
         next: Some(target),
         state: MotionState::Moving,
     }
+}
+
+/// The straight run through the listed waypoints at the group's speed to the first and each
+/// waypoint's speed after, in minutes; back jumps are not followed (twoteam/
+/// behaviour_spec_two_team.md 9.1 (A)). `None` when no running time can be worked out: no
+/// waypoints, a leg without speed, or a waypoint before the last at speed 0.
+pub(crate) fn running_time(
+    start: (f64, f64),
+    start_speed_kn: f64,
+    points: &[PathPoint],
+) -> Option<f64> {
+    if points.is_empty() {
+        return None;
+    }
+    let (mut speed, mut pos, mut total) = (start_speed_kn, start, 0.0);
+    for (k, p) in points.iter().enumerate() {
+        let dist = (p.east - pos.0).hypot(p.north - pos.1);
+        if dist > 0.0 {
+            if speed <= 0.0 {
+                return None;
+            }
+            total += dist / (speed * KNOT * 60.0);
+        }
+        pos = (p.east, p.north);
+        if p.speed_kn > 0.0 {
+            speed = p.speed_kn;
+        } else if stops(p) && k + 1 < points.len() {
+            return None;
+        }
+    }
+    Some(total)
 }
 
 /// How long a route can run before it ends ([`route_bound`]).
@@ -322,6 +370,21 @@ mod tests {
         });
         assert_eq!(m.state, MotionState::Stopped);
         assert_eq!((m.east, m.north), (10_000.0, 10_000.0));
+        // `Continue`: past the last waypoint it sails on along its heading at its speed.
+        let t = minutes(10_000.0, 10.0) + minutes(2000.0, 20.0);
+        let m = walk(
+            (0.0, 0.0),
+            10.0,
+            0.0,
+            &pts,
+            PathEnd::Continue,
+            t + minutes(3000.0, 20.0),
+            |_, _| false,
+        );
+        assert_eq!(m.state, MotionState::Moving);
+        assert!((m.east - 5000.0).abs() < 1e-6, "{}", m.east);
+        assert!((m.north - 10_000.0).abs() < 1e-6);
+        assert_eq!((m.course_deg.round(), m.speed_kn), (90.0, 20.0));
     }
 
     #[test]

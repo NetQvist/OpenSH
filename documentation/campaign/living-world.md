@@ -217,11 +217,17 @@ notes: "Re-supply operation on going!" (4609) would repeat a state the crew alre
 (4612–4614) answer the "Escort to base" request (2913), which no set's layout gives a button
 (the radio man's "Request" button, 2901, is hidden by the data in every set) and the manual
 offers only near a German base.
-While docked at a home base or a foreign port (`DockKind::ends_patrol`; `WorldRun::port`,
-the board's `port`) the interface may post `PatrolRequest::EndAtPort`: the patrol then
-ends there as at home (at any friendly base open on the date; the
-record names the port; the career's base rules give the next orders from the flotilla's
-base, "Careers"). Supply ships and U-tankers cannot end a patrol.
+**The patrol's end** (twoteam/behaviour_spec_two_team.md 4.4 (A); `WorldRun::offer_end`): the
+surfaced boat within `END_REACH_M` = 25 km of any friendly naval base (a home base or a foreign
+port, `DockKind::ends_patrol`, the home base included, at once) is offered "Dock at" whatever its
+speed: no approach, no speed limit, no wait. The end page opens only from the pause page's Exit
+Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`; `PatrolRequest::LeaveAtSea`
+ends the patrol there, completed). Docked at a port for supplies (the observed dock prompt,
+`WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record names the port;
+the career's base rules give the next orders from the flotilla's base, "Careers").
+The supply operation is separate and stays as observed (the harbour range, speed and minute
+above). Supply ships and U-tankers cannot end a patrol. With no base in reach, leaving the
+patrol is the pause page's Exit Patrol ("Careers", "Requests and outcomes at sea").
 A port or supply ship: a full refit (`supplies::refit`: `replenish`, every empty reserve
 place loaded, hull repaired) and the guns stocked as at a patrol's start
 (`supplies::rearm_guns`). A U-tanker by stock's rule (*observed*; any set

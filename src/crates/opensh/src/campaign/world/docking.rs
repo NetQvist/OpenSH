@@ -13,6 +13,30 @@ impl WorldRun {
         t: CampaignTime,
         centre: GeoPos,
     ) {
+        self.dock_supply(state, campaign, vfs, t, centre);
+        // The end page's "Dock at": any friendly naval base within 25 km, the home base
+        // too, whatever the speed (twoteam/behaviour_spec_two_team.md 4.4 (A)).
+        let Some(player) = state.player() else {
+            return;
+        };
+        let body = state.bodies[player.index()];
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+        let boat = origin.offset(body.position);
+        let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
+        let points = self.supply_points_near(state, campaign, t, centre, surfaced, true);
+        self.offer_end(&points, boat, surfaced);
+    }
+
+    /// The supply operation of [`Self::dock`] (the observed docking at a harbour or beside
+    /// a tanker or supply ship).
+    fn dock_supply(
+        &mut self,
+        state: &mut SimState,
+        campaign: &Campaign,
+        vfs: &Vfs,
+        t: CampaignTime,
+        centre: GeoPos,
+    ) {
         let Some(player) = state.player() else {
             return;
         };
@@ -24,7 +48,7 @@ impl WorldRun {
             self.left_start = true;
         }
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
-        let points = self.supply_points_near(state, campaign, t, centre, surfaced);
+        let points = self.supply_points_near(state, campaign, t, centre, surfaced, false);
         let distance = |p: &SupplyPoint| p.position.horizontal_distance(boat);
         let near = points
             .iter()
@@ -64,15 +88,26 @@ impl WorldRun {
         }
         // The enemy near: no docking begins.
         let due = self.resupply.beside(beside.filter(|_| !self.detected), t);
-        if self.resupply.docked_at.is_none() {
-            self.port = None;
-        }
         if !due {
             return;
         }
         if let Some(point) = near {
             self.begin_docking(state, player, &point, t);
         }
+    }
+
+    /// The friendly naval base the end page offers "Dock at" (twoteam/
+    /// behaviour_spec_two_team.md 4.4 (A)): the nearest within [`END_REACH_M`] of the surfaced
+    /// boat, the home base included, at any speed. Kept for the career's `LeaveAtSea`; no
+    /// prompt of its own (the end page opens only from the pause page's Exit Patrol).
+    fn offer_end(&mut self, points: &[SupplyPoint], boat: WorldPos, surfaced: bool) {
+        self.reach = points
+            .iter()
+            .filter(|p| surfaced && p.kind.ends_patrol())
+            .map(|p| (p, p.position.horizontal_distance(boat)))
+            .filter(|(_, d)| *d <= END_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(p, _)| (p.name.clone(), p.kind == DockKind::ForeignPort));
     }
 
     /// The supply points the boat may dock at (none while she is not `surfaced`): the
@@ -85,6 +120,7 @@ impl WorldRun {
         t: CampaignTime,
         centre: GeoPos,
         surfaced: bool,
+        home_at_start: bool,
     ) -> Vec<SupplyPoint> {
         let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
         let mut points: Vec<SupplyPoint> = if surfaced {
@@ -96,7 +132,7 @@ impl WorldRun {
             .into_iter()
             .filter(|p| p.kind != DockKind::Tanker)
             // No prompt in the port the patrol starts from before the boat has left it.
-            .filter(|p| self.left_start || !p.kind.ends_patrol())
+            .filter(|p| home_at_start || self.left_start || !p.kind.ends_patrol())
             .collect()
         } else {
             Vec::new()

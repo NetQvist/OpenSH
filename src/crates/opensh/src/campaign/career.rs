@@ -28,8 +28,8 @@ use opensh_campaign::career::requests::{
     Abandon, AbandonFate, AbandonRules, CareerSwitches, GridChange, GridRules,
 };
 use opensh_campaign::career::{
-    Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent, PatrolPhase,
-    PatrolRecord, PatrolTracker,
+    AircraftKill, Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent,
+    PatrolPhase, PatrolRecord, PatrolTracker,
 };
 use opensh_campaign::grid::GridSquare;
 use opensh_campaign::radio::{RadioSchedule, load_messages};
@@ -235,6 +235,8 @@ pub struct CareerRun {
     port: Option<String>,
     /// That port is a foreign one.
     port_foreign: bool,
+    /// The base in reach of the end page ([`CareerRun::set_reach`]).
+    reach: Option<String>,
 }
 
 /// A career patrol's run in a patrol save (`crate::saves`, `career`).
@@ -325,6 +327,7 @@ impl CareerRun {
             status_replies: Default::default(),
             port: None,
             port_foreign: false,
+            reach: None,
         })
     }
 
@@ -338,6 +341,13 @@ impl CareerRun {
     pub fn note_hits(&mut self, state: &SimState, events: &[SimEvent]) {
         if let Some(player) = state.player() {
             self.credit.note(state, player, events);
+        }
+    }
+
+    /// The base the end page offers "Dock at" now (`super::world::WorldRun::reach`).
+    pub fn set_reach(&mut self, base: Option<&str>) {
+        if self.reach.as_deref() != base {
+            self.reach = base.map(str::to_string);
         }
     }
 
@@ -515,6 +525,20 @@ impl CareerRun {
 
     /// [`Self::end`], the career ending as `ends` when given (capture).
     pub fn end_as(&mut self, t: CampaignTime, hull: f64, lost: bool, ends: Option<CareerEnd>) {
+        let completed = !lost && ends.is_none();
+        self.end_with(t, hull, lost, ends, completed);
+    }
+
+    /// [`Self::end_as`] with the patrol's "completed" mark given: only a patrol that ended
+    /// docked at a friendly base is (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+    pub fn end_with(
+        &mut self,
+        t: CampaignTime,
+        hull: f64,
+        lost: bool,
+        ends: Option<CareerEnd>,
+        completed: bool,
+    ) {
         if self.board.lock().is_ok_and(|b| b.ended.is_some()) {
             return;
         }
@@ -525,9 +549,6 @@ impl CareerRun {
         if !lost && !self.crew_health.is_empty() {
             self.career.crew_returned(&self.crew_health);
         }
-        // Completed: ended normally with the boat afloat in or at a base (twoteam/
-        // behaviour_spec_two_team.md 4.10 (A)); a capture or a rescue ends the career.
-        let completed = !lost && ends.is_none();
         let record =
             self.data
                 .finish_patrol_as(&mut self.career, &self.tracker, t, hull, lost, completed);

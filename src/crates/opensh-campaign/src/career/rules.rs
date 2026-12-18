@@ -10,8 +10,10 @@ use crate::time::MINUTES_PER_DAY;
 pub use opensh_sim::weapons::load::BASIC_CFG;
 /// Hours on station of the patrol objective (observed "Patrol grid AN47 for 24 hours").
 pub const STATION_HOURS: u32 = 24;
-/// A patrol ends when the boat comes within this distance of its base's departure point,
-/// surfaced, after it has been farther than twice the distance (map metres; *ours*).
+/// A patrol with [`PatrolTracker::arrival_ends`] ends when the boat comes within this distance
+/// of its base's departure point, surfaced, after it has been farther than twice the
+/// distance (map metres; *ours*). `left_base` (twice this far once) is kept for the flotilla's
+/// move at sea.
 pub const BASE_RADIUS_M: f64 = 8_000.0;
 /// The minute of the day (0..1440) patrol `number` leaves the base: a seeded dice roll of
 /// hour and minute, any time of day or night (the observer, 2026-12-12, from play; no other
@@ -36,6 +38,11 @@ pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 /// Menu string of the weapons page's card of torpedo type 0: type `t`'s card is this + `t`,
 /// its first line the torpedo's name (`622=T I (G7a)||Propulsion: ...`).
 pub const TORPEDO_CARD_STRING: u32 = 622;
+
+/// The rank above the two promotions renown gives (twoteam/behaviour_spec_two_team.md 4.5,
+/// 4.11 (A?)): only a career whose saved record carries it has it; it lets a captain transfer
+/// whatever his waiting period.
+pub const TOP_RANK: usize = 3;
 
 /// Crew counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -99,7 +106,8 @@ pub struct CareerRules {
     pub first_rank_renown: f64,
     /// `[RENOWN] SecondRankRenown` (likewise).
     pub second_rank_renown: f64,
-    /// `[TIME] TransferFlotilla` (read from the data, meaning unknown, so not used).
+    /// `[TIME] TransferFlotilla`: the days a transfer adds to the calendar
+    /// (twoteam/behaviour_spec_two_team.md 4.11 (A)).
     pub transfer_flotilla: f64,
     /// `[TIME] NbDaysInBase`: the stay in base between patrols before repairs and refits
     /// (the stock patch readme: at least 28 days, stock's value; the packs changed this
@@ -111,7 +119,8 @@ pub struct CareerRules {
     /// `[TIME] NbMonthsInFlotilla`: months in the flotilla after which a transfer may be
     /// asked, whichever of the two comes first (likewise).
     pub months_in_flotilla: u32,
-    /// `[PLAYER_RENOWN] RankLevel0..`: renown earned for each rank level.
+    /// `[PLAYER_RENOWN] RankLevel0..`: the balances the rank's promotions go by
+    /// ([`CareerRules::rank_after`]).
     pub rank_levels: Vec<f64>,
     /// Boat types.
     pub boats: Vec<BoatType>,
@@ -302,12 +311,29 @@ impl CareerRules {
         ((1.0 - hull.clamp(0.0, 1.0)) * 100.0).round() as u32
     }
 
-    /// The rank level (0 = the first) for renown earned over the career.
-    pub fn rank_level(&self, earned: f64) -> usize {
-        self.rank_levels
-            .iter()
-            .rposition(|&l| earned >= l)
-            .unwrap_or(0)
+    /// The rank after a rank test on the current balance (twoteam/behaviour_spec_two_team.md
+    /// 4.5 (A)): two promotions only. A balance above `RankLevel1` up to `RankLevel2` gives
+    /// the first, above `RankLevel2` up to `RankLevel3` the second (both lower bounds
+    /// strict). A balance below, or above `RankLevel3`, leaves the rank as it is; but a
+    /// captain with the second promotion whose balance lies in the first band is set back to
+    /// the first (A?: whether the pages show it). The rank above the two promotions
+    /// ([`TOP_RANK`]) is never given nor taken by a test.
+    pub fn rank_after(&self, rank: usize, balance: f64) -> usize {
+        if rank >= TOP_RANK {
+            return rank;
+        }
+        let level = |k: usize| self.rank_levels.get(k).copied();
+        let (Some(l1), Some(l2)) = (level(1), level(2)) else {
+            return rank;
+        };
+        let l3 = level(3).unwrap_or(f64::INFINITY);
+        if balance > l1 && balance <= l2 {
+            1
+        } else if balance > l2 && balance <= l3 {
+            2
+        } else {
+            rank
+        }
     }
 
     /// The default torpedo load of a boat in `year` (the latest year row at or before it,

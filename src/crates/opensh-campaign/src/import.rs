@@ -427,11 +427,11 @@ pub fn import(
 
     // Renown: the current renown; earned over the career: the finished patrols'
     // `DeltaRenown` (*ours*, unverified: the files keep no total, and the starting renown
-    // may hold the academy's bonus; the rank follows from it).
+    // may hold the academy's bonus; the rank follows the balance).
     let renown = cs.float_or("Renown", 0.0);
     for key in ["PlayerRank", "Experience"] {
         if let Some(v) = cs.get(key) {
-            report.skip(format!("{key}={v} (the rank follows the renown earned)"));
+            report.skip(format!("{key}={v} (the rank follows the renown balance)"));
         }
     }
 
@@ -462,7 +462,7 @@ pub fn import(
             .unwrap_or_default(),
         renown,
         renown_earned,
-        rank: data.rules.rank_level(renown_earned),
+        rank: data.rules.rank_after(0, renown),
         crew: data
             .rules
             .boats

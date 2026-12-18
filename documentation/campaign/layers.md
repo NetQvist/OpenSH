@@ -38,12 +38,27 @@ its evidence level.
   `RandStartRadius`, heads for waypoint 1 at the group `Speed` and follows the route
   (see "Movement" below). Each waypoint is placed once per instance
   inside its `Radius` (km, Likely). It is removed at the last waypoint
-  (`DeleteOnLastWaypoint`). Finite instances outlive the group's exit date (series
-  templates hand over to the next year's template; OpenSH choice).
-- Groups whose route never ends (a back jump of 100 %, 44 stock / 8 OAE / 25 GWX templates,
-  or `DeleteOnLastWaypoint=false`) get **one** instance, from their first successful
-  attempt to the group's exit (OpenSH choice: repeating attempts would stack up endless
-  patrols, e.g. a harbour patrol template that tries every 3 hours).
+  (`DeleteOnLastWaypoint`); without it the instance takes the last waypoint's speed and
+  sails straight on along its heading (twoteam/behaviour_spec_two_team.md 9.1 (A); at speed 0
+  it stays; `PathEnd::Continue`; the sim's own route end holds course and speed the same
+  way). Finite instances outlive the group's exit date (series templates hand over to the
+  next year's template; OpenSH choice).
+- **Endless routes stack up** (twoteam/behaviour_spec_two_team.md 9.1 (A)): groups whose
+  route never ends (a back jump of 100 %, a leg without speed, or no
+  `DeleteOnLastWaypoint`; 44 stock / 8 OAE / 25 GWX templates by the first two, 0 / 5 / 14
+  by the last) make a new instance at every successful roll and none goes (only
+  `DeleteOnLastWaypoint=true` at the last waypoint or destruction removes one): a harbour
+  patrol rolling every 3 hours at 40 % adds one about every 7 to 8 hours and keeps them all
+  (A?: whether anything else, the game's unit limits or loading a saved patrol, thins them
+  out). At a patrol start the head start places the rolls of one pass of the route before
+  it: the straight run through the listed waypoints at the group's speed, then each
+  waypoint's speed, back jumps not followed (`route::running_time`; three weeks,
+  `HEAD_START_CAP_MIN`, only when none can be worked out: group speed 0, a waypoint before the
+  last at speed 0, no waypoints); counted back from the patrol's start
+  (`Campaign::with_head_start`; without one from the time asked), never before the group's
+  own entry; each roll placed as if sailed since it. Every later roll adds one. (A?: whether a
+  loaded patrol brings back its instances or replays afresh was not traced; here the
+  instances follow from the seed and the time.)
 - Routes that end only after chance back jumps (a `Loop` to an earlier or the same
   waypoint below 100 %: 9 stock / 79 OAE / 92 GWX templates, e.g. coastal patrols and a
   Gibraltar convoy series) repeat like finite ones; each instance lives at most
@@ -53,7 +68,13 @@ its evidence level.
   A unit without `Class` gets a class of its `Origin` and `Type` from the roster, available
   on the spawn date (any date if none is); none was left unresolved in a world snapshot of
   any set. Names are roster hulls in service at the spawn date (classes with more than one
-  hull), else `<DisplayName>#<n>`. If no unit is present the instance is empty and skipped.
+  hull), else `<DisplayName>#<n>`. **The leader always comes** (twoteam/
+  behaviour_spec_two_team.md 9.1 (A)): the `CommandEntry` unit is raised to at least one
+  when all its copies fail their roll (its first copy is made present), and it leads the
+  group (its lowest present copy first); only a command entry with no class in the roster
+  leaves the group without its leader, and then no instance is made. The other entries may
+  come out empty. Sections whose command unit has `SpawnProbability` below 100: stock 10, OAE
+  337, GWX 371 (as read).
 - Formation (OpenSH layout, a guess: the data gives only `ColumnsNo` and `Spacing`):
   non-escorts in `ColumnsNo` columns with `Spacing` metres between columns and between
   ships, centred on the route point, the `CommandEntry` unit first; escorts evenly round a
@@ -93,8 +114,8 @@ cycles). Deterministic cycles are fast-forwarded, so years of patrol loops cost 
 At a patrol start (and at every later query) the sea already holds the traffic that set
 out before it: `spawns_in(t, ..)` places every random instance whose attempt lies before
 `t` and whose route has not ended by `t` (finite routes: back to their own route duration,
-which bounds them; chance loops: back to the 21-day cap; endless routes: their one
-instance since its first attempt), and every scripted group inside its window, each
+which bounds them; chance loops: back to the 21-day cap; endless routes: every instance
+rolled since one route pass before the patrol's start), and every scripted group inside its window, each
 dead-reckoned to `t` directly along its rolled route (no stepping through the days),
 deterministic from the seed. It is in formation about its place at `t`, turned to its
 course there, with the rest of its route. When a convoy comes into play its zig-zag clock

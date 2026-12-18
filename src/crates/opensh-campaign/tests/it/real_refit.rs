@@ -230,6 +230,7 @@ fn real_refit_renown_account_and_the_way_home() {
                 }
                 let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default())
                     .with_bases(f.bases.clone());
+                t.arrival_ends = true;
                 let at_old = o.departure_geo();
                 let sea = opensh_core::coords::GeoPos::new(at_old.lon, at_old.lat - 1.0, 0.0);
                 t.update(start, at_old, true, true);

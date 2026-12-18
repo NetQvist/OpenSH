@@ -11,8 +11,8 @@
 //! destroyed, graded against the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
 //! (strings 1411..1414). The best result per course and profile is kept
 //! ([`AcademyRecords`], in the settings file) and shown on the certificate and the course
-//! page; passing all five courses adds `[PLAYER_RENOWN] AcademyBonus` to a new career's
-//! renown ([`career_bonus`]). The tutorial video opens in the system's own player ([`Action::OpenVideo`]; no in-engine movie playback).
+//! page; one exam with a stored result (any grade) adds `[PLAYER_RENOWN] AcademyBonus` once to
+//! a new career's balance ([`career_bonus`]). The tutorial video opens in the system's own player ([`Action::OpenVideo`]; no in-engine movie playback).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -215,8 +215,8 @@ pub struct ExamOutcome {
 pub struct AcademyRules {
     /// Per course (menu order), the scores of the four grades (`Nivel<c>_<0..3>`).
     pub levels: Vec<[f64; 4]>,
-    /// `[PLAYER_RENOWN] AcademyBonus`: renown added to a new career when every course
-    /// is passed.
+    /// `[PLAYER_RENOWN] AcademyBonus`: renown added to a new career once when at least one
+    /// course was run as an exam and has a result.
     pub bonus: f64,
 }
 
@@ -348,6 +348,13 @@ impl Certificate {
         better
     }
 
+    /// At least one course was run as an exam and has a stored result, whatever its grade
+    /// (Not satisfactory included; training runs store nothing): what pays the career bonus
+    /// (twoteam/behaviour_spec_two_team.md 4.17 (A?)).
+    pub fn sat_an_exam(&self) -> bool {
+        self.0.iter().any(Option::is_some)
+    }
+
     /// Every course passed (graduated).
     pub fn graduated(&self) -> bool {
         self.0.iter().all(|r| r.is_some_and(|r| r.grade.passed()))
@@ -400,10 +407,13 @@ impl AcademyRecords {
 }
 
 /// The renown a new career of the current profile starts with on top of the flotilla's:
-/// `AcademyBonus` when the profile passed every course, else 0.
+/// `AcademyBonus` when the profile has a stored result of at least one exam (any grade; one
+/// course gives the full amount, five give no more), else 0 (twoteam/
+/// behaviour_spec_two_team.md 4.17 (A?)). It goes to the spendable balance only, not to the
+/// earned renown.
 pub fn career_bonus(cx: &ScreenCtx<'_>) -> f64 {
     let s = &cx.data.settings;
-    if s.academy.of(&s.profile.name).graduated() {
+    if s.academy.of(&s.profile.name).sat_an_exam() {
         AcademyRules::load(&cx.ui.vfs).bonus
     } else {
         0.0
@@ -905,6 +915,12 @@ mod tests {
         assert!(c.record(1, r(Grade::Satisfactory, 530.0)));
         assert!(!c.record(7, r(Grade::Excellent, 1.0)));
         assert!(!c.graduated());
+        // One exam of any grade qualifies for the career bonus.
+        assert!(c.sat_an_exam());
+        assert!(!Certificate::default().sat_an_exam());
+        let mut failed = Certificate::default();
+        failed.record(3, r(Grade::NotSatisfactory, 1.0));
+        assert!(failed.sat_an_exam() && !failed.graduated());
         for i in [0, 2, 3, 4] {
             c.record(i, r(Grade::Average, 600.0));
         }

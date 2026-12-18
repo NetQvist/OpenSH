@@ -55,6 +55,32 @@ impl CareerRun {
                     self.end_as(t, hull, false, None);
                 }
             }
+            PatrolRequest::LeaveAtSea => {
+                // Leaving a patrol with no base to dock at (twoteam/behaviour_spec_two_team.md
+                // 4.4 (A)): below 100 % realism the boat simply returns home, the patrol not
+                // completed (4.10); at 100 % realism the career is abandoned.
+                // Only while surfaced (4.4: refused while submerged). The page offers "Dock at"
+                // the first base within 25 km (the patrol is completed); else Return to base
+                // below 100 % realism, "Abandon Career" at 100 %. The patrol is booked in full
+                // either way; only the completed-patrol items need the dock.
+                let afloat = player.is_some_and(|p| {
+                    opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
+                });
+                if !afloat {
+                    return;
+                }
+                if let Some(base) = self.reach.clone() {
+                    tracing::info!("career: the patrol ends at {base} (Dock at)");
+                    self.tracker.orders.base_name = base;
+                    self.tracker.ended = Some(t);
+                    self.end_as(t, hull, false, None);
+                } else {
+                    let full = self.data.rules.realism_scale(&self.career.realism) >= 1.0;
+                    tracing::info!(full, "career: the patrol is left at sea");
+                    let ends = full.then_some(CareerEnd::Abandoned);
+                    self.end_with(t, hull, false, ends, false);
+                }
+            }
             PatrolRequest::StatusReport => {
                 use opensh_campaign::world::text_ids::{REPORT_FAILED, REPORT_SENT};
                 // Sent at radio depth only (*ours*, as the grid request).

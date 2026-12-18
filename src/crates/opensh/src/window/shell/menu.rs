@@ -31,7 +31,12 @@ impl Shell {
                     Ok(())
                 }
                 UiAction::EndMission => {
-                    self.end_mission();
+                    // Refused while submerged: the page stays closed, the game goes on.
+                    if self.leave_patrol_at_sea() {
+                        self.end_mission();
+                    } else {
+                        self.resume_game();
+                    }
                     Ok(())
                 }
                 UiAction::SettingsChanged(s) => {

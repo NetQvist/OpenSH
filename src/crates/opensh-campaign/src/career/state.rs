@@ -18,6 +18,9 @@ pub enum CareerEnd {
     BoatLost,
     /// The crew of the abandoned boat was taken prisoner (`requests`).
     Captured,
+    /// The player left a patrol at sea at 100 % realism: the career is abandoned (twoteam/
+    /// behaviour_spec_two_team.md 4.4 (A): the end page's button reads "Abandon Career").
+    Abandoned,
     /// The crew of the abandoned boat was picked up by a U-boat: this career ends and a new
     /// one starts from that date (the packs, `requests`).
     Rescued,
@@ -51,7 +54,8 @@ pub struct Career {
     /// score; the rank goes by [`Career::renown`]).
     #[serde(default)]
     pub renown_earned: f64,
-    /// Player rank level (0 = the first; `[PLAYER_RENOWN] RankLevel<n>`).
+    /// Player rank level (0 = the starting rank, 1 and 2 the two promotions of the renown
+    /// balance, [`TOP_RANK`] only from a saved record; [`CareerRules::rank_after`]).
     #[serde(default)]
     pub rank: usize,
     /// Crew.
@@ -225,9 +229,27 @@ impl Career {
         self.date = next;
     }
 
-    /// The rank level of the captain.
-    pub fn rank_level(&self, rules: &CareerRules) -> usize {
-        self.rank.max(rules.rank_level(self.renown))
+    /// The rank level of the captain (what the last rank test left).
+    pub fn rank_level(&self) -> usize {
+        self.rank
+    }
+
+    /// The rank test on the current balance ([`CareerRules::rank_after`]): at a career's start
+    /// and after each patrol's renown is added. Returns the rank before it.
+    pub fn test_rank(&mut self, rules: &CareerRules) -> usize {
+        let before = self.rank;
+        self.rank = rules.rank_after(before, self.renown);
+        before
+    }
+
+    /// Whether the captain may transfer whatever his waiting period (twoteam/
+    /// behaviour_spec_two_team.md 4.11 (A)): he holds [`TOP_RANK`] or the Knight's Cross with
+    /// Oak Leaves and Swords (or a grade above it).
+    pub fn may_always_transfer(&self) -> bool {
+        self.rank >= TOP_RANK
+            || self.decorations.iter().any(|d| {
+                (crate::awards::SWORDS..crate::awards::MEDAL_COUNT as u8).contains(&d.index)
+            })
     }
 
     /// Totals over the career: patrols, ships sunk, tonnage.

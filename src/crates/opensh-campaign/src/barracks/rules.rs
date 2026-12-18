@@ -187,9 +187,11 @@ impl BarracksRules {
 pub const EXPERIENCE_PER_PATROL: f64 = 1.0;
 /// Experience per ship sunk (4.9 (A)).
 pub const EXPERIENCE_PER_SHIP: f64 = 1.0;
-/// Experience per aircraft shot down: a third (4.9 (A)).
-pub const EXPERIENCE_PER_AIRCRAFT: f64 = 1.0 / 3.0;
-/// Tonnage that gives one point of experience (4.9 (A)).
+/// Aircraft shot down that give one point of experience: the count divided by this and
+/// rounded down, so one or two give nothing (4.9 (A), whole points only).
+pub const AIRCRAFT_PER_EXPERIENCE: u32 = 3;
+/// Tonnage that gives one point of experience: the tonnage divided by this and rounded down,
+/// counted only above this much (4.9 (A), whole points only).
 pub const EXPERIENCE_TONS: f64 = 10_000.0;
 
 /// What a completed patrol brought, for the crew's experience, promotions and medals.
@@ -203,14 +205,28 @@ pub struct PatrolTally {
     pub ships: u32,
     /// Aircraft shot down.
     pub aircraft: u32,
+    /// The patrol ended docked at a friendly base: only then the crew's one point for the
+    /// patrol is paid (4.9 (A)); its ships, aircraft and tonnage count either way.
+    pub completed: bool,
 }
 
-/// Experience every man aboard gains on a completed patrol: one point, plus one per ship
-/// sunk, a third per aircraft and one per 10 000 t (twoteam/behaviour_spec_two_team.md
-/// 4.9 (A)).
+/// Experience every man aboard gains on a patrol, in whole points (twoteam/
+/// behaviour_spec_two_team.md 4.9 (A)): one, plus one per ship sunk, plus the aircraft
+/// divided by three rounded down, plus the tonnage divided by 10 000 rounded down, counted
+/// only above 10 000 t (exactly 10 000 t gives nothing). No remainder is carried over.
 pub fn patrol_experience(t: &PatrolTally) -> f64 {
-    EXPERIENCE_PER_PATROL
+    let tons = if t.tonnage > EXPERIENCE_TONS {
+        (t.tonnage / EXPERIENCE_TONS).floor()
+    } else {
+        0.0
+    };
+    let patrol = if t.completed {
+        EXPERIENCE_PER_PATROL
+    } else {
+        0.0
+    };
+    patrol
         + EXPERIENCE_PER_SHIP * f64::from(t.ships)
-        + EXPERIENCE_PER_AIRCRAFT * f64::from(t.aircraft)
-        + t.tonnage.max(0.0) / EXPERIENCE_TONS
+        + f64::from(t.aircraft / AIRCRAFT_PER_EXPERIENCE)
+        + tons
 }

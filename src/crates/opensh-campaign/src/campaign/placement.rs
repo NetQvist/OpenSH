@@ -50,10 +50,13 @@ pub(super) fn random_entry(group: RandomGroup) -> RandomEntry {
         RouteBound::Chance(m) => Some((m * 1.05 + 1.0).max(HEAD_START_CAP_MIN)),
         RouteBound::Endless => None,
     };
+    let head_min = route::running_time((group.long, group.lat), group.speed_kn, &nominal)
+        .unwrap_or(HEAD_START_CAP_MIN);
     RandomEntry {
         group,
         bounds,
         lifetime,
+        head_min,
     }
 }
 
@@ -90,12 +93,15 @@ pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 /// `entry + k * DelayMinInterv` while inside the
 /// group's window and succeeds with `SpawnProbability` percent (Likely). An instance
 /// starts at the group's position (within `RandStartRadius`), runs its route at the
-/// group's speed and is removed at its last waypoint. Groups whose route never ends (a
-/// back jump of 100 %, or `DeleteOnLastWaypoint=false`) have one instance, from their
-/// first successful attempt to their exit (OpenSH choice: repeating attempts would pile
-/// up hundreds of endless patrols); finite instances outlive the group's exit date.
-/// Routes that end only after chance back jumps repeat like finite ones, each instance
-/// living at most [`HEAD_START_CAP_MIN`].
+/// group's speed and is removed at its last waypoint with `DeleteOnLastWaypoint`.
+/// Groups whose route never ends (a back jump of 100 %, a leg without speed, or no
+/// `DeleteOnLastWaypoint`) keep every instance a successful roll made: each roll makes a
+/// new one, and none goes (twoteam/behaviour_spec_two_team.md 9.1 (A)). Of the rolls
+/// before a patrol's start only those of the last running time of the route (one pass of
+/// it; [`HEAD_START_CAP_MIN`], three weeks, when none can be worked out) are placed; `origin` is the patrol's start (the asked time itself
+/// when the campaign has none), and every later roll up to `t` adds an instance. Routes
+/// that end only after chance back jumps repeat like finite ones, each instance living at
+/// most [`HEAD_START_CAP_MIN`].
 ///
 /// This is the traffic's head start: every instance that set out before `t` and is still
 /// on its route is placed where its route has taken it by `t`, computed directly.
@@ -104,6 +110,7 @@ pub(super) fn random_instances(
     index: u32,
     t: CampaignTime,
     seed: u64,
+    origin: CampaignTime,
 ) -> Vec<Placed> {
     let g = &e.group;
     // A random group's `DelayMin` has no effect (twoteam/behaviour_spec_two_team.md 9.1
@@ -133,13 +140,22 @@ pub(super) fn random_instances(
     let mut out = Vec::new();
     match e.lifetime {
         None => {
-            if t >= g.window.exit {
-                return out;
+            // Every successful roll adds an instance, none goes (9.1): from the head
+            // start before the patrol's start to `t`.
+            let k_lo = if interval > 0 {
+                ((origin.0 as f64 - e.head_min - first as f64) / interval as f64)
+                    .ceil()
+                    .max(0.0) as i64
+            } else {
+                0
             }
-            if let Some(k) = (k_first..=k_max.min(MAX_ATTEMPTS)).find(|&k| spawn_ok(k))
-                && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
-            {
-                out.push(p);
+            .max(k_first);
+            for k in k_lo..=k_max.min(k_lo.saturating_add(MAX_ATTEMPTS)) {
+                if spawn_ok(k)
+                    && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
+                {
+                    out.push(p);
+                }
             }
         }
         Some(life) => {
@@ -188,7 +204,9 @@ pub(super) fn place_random(
     let end = if g.delete_on_last_waypoint {
         PathEnd::Delete
     } else {
-        PathEnd::Stop
+        // Without `DeleteOnLastWaypoint` an instance sails straight on at the last
+        // waypoint's speed (twoteam/behaviour_spec_two_team.md 9.1 (A)).
+        PathEnd::Continue
     };
     let motion = route::walk(
         start,

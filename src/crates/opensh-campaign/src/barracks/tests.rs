@@ -38,6 +38,7 @@ fn tally() -> PatrolTally {
         tonnage: 6000.0,
         ships: 2,
         aircraft: 3,
+        completed: true,
     }
 }
 
@@ -187,8 +188,8 @@ fn promotions_need_tokens_experience_and_room() {
     assert_eq!(c.barracks.tokens.medals_of(Medal::Badge), 2);
     // The clasp needs no badge first: the patrol's count is no longer cut to the badge's holders.
     assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 1);
-    // 1 patrol + 2 ships + 3 aircraft / 3 + 6000 t / 10000 = 4.6 experience each.
-    assert!((c.barracks.man(4).unwrap().experience - 29.6).abs() < 1e-9);
+    // 1 patrol + 2 ships + 3 aircraft / 3 + (6000 t: nothing, not above 10 000) = 4 each.
+    assert!((c.barracks.man(4).unwrap().experience - 29.0).abs() < 1e-9);
     assert_eq!(c.promote(&r, 4), Ok(()));
     assert_eq!(c.barracks.man(4).unwrap().grade, 1);
     assert_eq!(c.promote(&r, 4), Err(CrewRefusal::NeedExperience(50.0)));
@@ -229,7 +230,13 @@ fn medals_in_order_with_their_effects() {
     );
     // Decorated men gain more experience.
     let before = c.barracks.man(3).unwrap().experience;
-    c.crew_after_patrol(&r, &PatrolTally::default());
+    c.crew_after_patrol(
+        &r,
+        &PatrolTally {
+            completed: true,
+            ..PatrolTally::default()
+        },
+    );
     assert!((c.barracks.man(3).unwrap().experience - before - 1.25).abs() < 1e-9);
 }
 
@@ -237,7 +244,13 @@ fn medals_in_order_with_their_effects() {
 fn the_wound_badge_goes_to_the_men_wounded_on_the_last_patrol() {
     let (mut c, r) = setup();
     c.crew_returned(&[(3, Health::Wounded), (4, Health::Wounded)]);
-    c.crew_after_patrol(&r, &PatrolTally::default());
+    c.crew_after_patrol(
+        &r,
+        &PatrolTally {
+            completed: true,
+            ..PatrolTally::default()
+        },
+    );
     assert_eq!(c.barracks.tokens.medals_of(Medal::Wound), 2);
     let m = c.barracks.man(3).unwrap();
     assert!(!m.wounded, "healed in base");
@@ -283,4 +296,37 @@ fn fully_qualified_by_rank() {
     po.qualifications = vec![4];
     assert!(po.fully_qualified());
     assert_eq!(man(3, 0, 0.0, 6).max_qualifications(), 0);
+}
+
+/// Whole points only (4.9): aircraft in threes rounded down, tonnage strictly above 10 000 t
+/// and rounded down.
+#[test]
+fn patrol_experience_is_whole_points() {
+    let t = |tonnage, ships, aircraft| {
+        patrol_experience(&PatrolTally {
+            renown: 0.0,
+            tonnage,
+            ships,
+            aircraft,
+            completed: true,
+        })
+    };
+    assert_eq!(t(0.0, 0, 0), 1.0);
+    // The patrol's own point needs a patrol ended at "Dock at" (4.9).
+    let left = PatrolTally {
+        ships: 1,
+        ..PatrolTally::default()
+    };
+    assert_eq!(
+        patrol_experience(&left),
+        1.0,
+        "the ship counts, the patrol does not"
+    );
+    assert_eq!(t(0.0, 0, 2), 1.0, "one or two aircraft give nothing");
+    assert_eq!(t(0.0, 0, 5), 2.0);
+    assert_eq!(t(0.0, 0, 6), 3.0);
+    assert_eq!(t(10_000.0, 0, 0), 1.0, "exactly 10 000 t gives nothing");
+    assert_eq!(t(10_001.0, 0, 0), 2.0);
+    assert_eq!(t(19_999.0, 0, 0), 2.0);
+    assert_eq!(t(20_000.0, 1, 0), 4.0);
 }

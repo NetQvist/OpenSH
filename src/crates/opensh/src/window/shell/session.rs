@@ -80,6 +80,28 @@ impl Shell {
         self.leave_game();
     }
 
+    /// A career patrol left through the pause page's Exit Patrol while it is still going:
+    /// the patrol ends at sea, below 100 % realism the boat returning home with the patrol
+    /// not completed, at 100 % realism the career abandoned (twoteam/
+    /// behaviour_spec_two_team.md 4.4 (A); `CareerRun::request`). The request is carried out
+    /// on the simulation thread after its next tick, so the sim runs a moment first. False
+    /// when the patrol did not end (submerged: the button cannot be pressed).
+    pub(in crate::window) fn leave_patrol_at_sea(&mut self) -> bool {
+        let Some(g) = self.game.as_ref() else {
+            return true;
+        };
+        let Some(b) = g.board.as_ref().filter(|b| b.ongoing()) else {
+            return true;
+        };
+        b.request(opensh_hud::game_hud::PatrolRequest::LeaveAtSea);
+        g.link.sim.send(crate::sim_thread::SimControl::Pause(false));
+        let done = b.wait_ended(std::time::Duration::from_millis(2_000));
+        if !done {
+            tracing::info!("the patrol was not left (submerged, or not recorded in time)");
+        }
+        done
+    }
+
     /// Ends the running game, if any: everything mission-scoped is in [`Game`] and goes
     /// with it (the simulation thread is stopped and joined, the sea thread too, the
     /// mission's GPU resources are freed); what outlives missions is reset: the HUD

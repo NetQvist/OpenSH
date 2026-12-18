@@ -124,6 +124,7 @@ fn request_name(r: PatrolRequest) -> &'static str {
         PatrolRequest::NewGrid => "NewGrid",
         PatrolRequest::AbandonShip => "AbandonShip",
         PatrolRequest::EndAtPort => "EndAtPort",
+        PatrolRequest::LeaveAtSea => "LeaveAtSea",
         PatrolRequest::ContactReport => "ContactReport",
         PatrolRequest::StatusReport => "StatusReport",
         PatrolRequest::WeatherReport => "WeatherReport",
@@ -132,10 +133,11 @@ fn request_name(r: PatrolRequest) -> &'static str {
 }
 
 /// Every request ([`request_name`] reads them back).
-const REQUESTS: [PatrolRequest; 7] = [
+const REQUESTS: [PatrolRequest; 8] = [
     PatrolRequest::NewGrid,
     PatrolRequest::AbandonShip,
     PatrolRequest::EndAtPort,
+    PatrolRequest::LeaveAtSea,
     PatrolRequest::ContactReport,
     PatrolRequest::StatusReport,
     PatrolRequest::WeatherReport,

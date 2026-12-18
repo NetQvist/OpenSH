@@ -105,7 +105,10 @@ pub fn patrol_scenario_with(
     career: Option<(&opensh_campaign::career::CareerData, &outfit::Outfit)>,
 ) -> Result<(Scenario, PatrolStreamer)> {
     let campaign = crate::memory::with_tag(crate::memory::Tag::CAMPAIGN, || Campaign::load(vfs))
-        .context("loading the campaign layers")?;
+        .context("loading the campaign layers")?
+        // The traffic's head start counts back from the patrol's start (the world's endless
+        // routes keep every roll, twoteam/behaviour_spec_two_team.md 9.1).
+        .with_head_start(start.time);
     let _tag = crate::memory::scope(crate::memory::Tag::SIM);
     // The patrol's weather: the campaign layer's starting weather, changing at the seasonal
     // intervals (`opensh_sim::weather::interval_hours`), freely (`opensh_sim::weather::Drift::Patrol`).

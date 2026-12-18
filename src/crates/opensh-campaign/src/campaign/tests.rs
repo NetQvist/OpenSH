@@ -146,3 +146,70 @@ fn mission_group_conversion() {
     );
     let _ = GeoPos::default();
 }
+
+#[test]
+fn endless_routes_stack_up_from_the_head_start() {
+    // A route that never ends (a 100 % jump back to the start), a roll every 24 h at
+    // 100 %: every roll keeps its instance (9.1), the head start counts one route pass back
+    // from the patrol's start and later rolls add instances.
+    let start = CampaignTime::from_codes(19410120, 0).unwrap();
+    let c = campaign_with(|g| {
+        g.waypoints[1].loop_to = Some(0);
+        g.waypoints[1].loop_probability = 100;
+        g.window.exit = CampaignTime::from_codes(19410301, 0).unwrap();
+    })
+    .with_head_start(start);
+    // The head start is one pass of the route (1200 km at 10 knots, 64.8 h): the daily rolls
+    // of 18, 19 and 20 January.
+    let at_start = c.spawns_in(start, &Area::World, 1).len();
+    assert_eq!(at_start, 3);
+    let ten_days_on = c.spawns_in(start.plus_minutes(10.0 * 1440.0), &Area::World, 1);
+    assert_eq!(
+        ten_days_on.len(),
+        at_start + 10,
+        "ten more rolls, none gone"
+    );
+    // Without a start the head start counts back from the time asked, by the same pass.
+    let plain = campaign_with(|g| {
+        g.waypoints[1].loop_to = Some(0);
+        g.waypoints[1].loop_probability = 100;
+        g.window.exit = CampaignTime::from_codes(19410301, 0).unwrap();
+    });
+    let late = CampaignTime::from_codes(19410220, 0).unwrap();
+    assert_eq!(plain.spawns_in(late, &Area::World, 1).len(), 3);
+}
+
+#[test]
+fn the_leader_always_comes() {
+    // The command entry's single copy has a 0 % chance: it is raised to one and leads.
+    let c = campaign_with(|g| {
+        g.command_entry = 0;
+        g.units[0].count = 1;
+        g.units[0].spawn_probability = 0;
+        g.units[1].spawn_probability = 0;
+    });
+    let t = CampaignTime::from_codes(19410102, 1200).unwrap();
+    let groups = c.spawns_in(t, &Area::World, 1);
+    assert!(!groups.is_empty());
+    for g in &groups {
+        assert_eq!(g.units.len(), 1, "only the leader");
+        assert_eq!(g.units[g.command].class, "TestFreighter");
+    }
+}
+
+#[test]
+fn after_the_last_waypoint_an_instance_without_delete_sails_on() {
+    let c = campaign_with(|g| {
+        g.delete_on_last_waypoint = false;
+        g.interval_min = 0;
+        g.waypoints[1].long = 100_000.0;
+    });
+    let set_out = CampaignTime::from_codes(19410101, 0).unwrap();
+    // The route is 100 km at 10 knots (about 5.4 h); a day on it is far past the end.
+    let groups = c.spawns_in(set_out.plus_minutes(1440.0), &Area::World, 1);
+    assert_eq!(groups.len(), 1);
+    let g = &groups[0];
+    assert_eq!(g.state, MotionState::Moving);
+    assert!(g.position.east() > 150_000.0, "{}", g.position.east());
+    assert_eq!(g.speed_kn, 10.0);
+}

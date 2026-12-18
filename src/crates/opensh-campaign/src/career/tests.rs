@@ -10,7 +10,7 @@ use opensh_formats::ini::{Comments, Ini};
 pub(crate) const BASIC: &str = "[RENOWN]\r\nRenownReachGridObjCompleted=500\r\n\
     RenownPatrolGridObjCompleted=200\r\nCompletedPatrol=100\r\nNEUTRAL=-1\r\nALLIED=1\r\n\
     AXIS=-10\r\nEndCampaign=-5000\r\n[PLAYER_RENOWN]\r\nRankLevel0=0\r\nRankLevel1=5000\r\n\
-    [TIME]\r\nNbDaysInBase=28\r\n[SUBMARINE0]\r\nName0=IIA\r\nName1=IID\r\nNrMaxOff=4\r\n\
+    RankLevel2=15000\r\nRankLevel3=25000\r\n[TIME]\r\nNbDaysInBase=28\r\n[SUBMARINE0]\r\nName0=IIA\r\nName1=IID\r\nNrMaxOff=4\r\n\
     NrMaxPO=9\r\nNrMaxSeamen=14\r\nDaysSpentInBase=28\r\n[SUBMARINE1]\r\nName0=VIIB\r\n\
     Name1=VIIC\r\nNrMaxOff=5\r\nNrMaxPO=16\r\nNrMaxSeamen=30\r\n[SUBMARINE_AMMO0]; IIA\r\n\
     Type=0\r\nVersion=0\r\nYear0=1939\r\nForeTube00=0;T1\r\nForeTube01=0\r\nForeTube02=0\r\n\
@@ -47,7 +47,7 @@ fn rules_parse() {
         (500.0, 200.0, 100.0)
     );
     assert_eq!(r.side_multiplier, [-1.0, 1.0, -10.0]);
-    assert_eq!(r.rank_levels, vec![0.0, 5000.0]);
+    assert_eq!(r.rank_levels, vec![0.0, 5000.0, 15000.0, 25000.0]);
     assert_eq!(r.boat_name((1, 1)), "VIIC");
     assert_eq!(r.base_days(), 28);
     // A boat type without its own days takes the base time.
@@ -65,8 +65,27 @@ fn rules_parse() {
     );
     assert_eq!(r.default_load((0, 0), 1939), vec![(0, 5)]);
     assert_eq!(r.default_load((0, 0), 1942), vec![(0, 1), (2, 3)]);
-    assert_eq!(r.rank_level(4999.0), 0);
-    assert_eq!(r.rank_level(5000.0), 1);
+    // The ladder (4.5): both lower bounds strict, nothing above `RankLevel3`, a set-back
+    // from the second band to the first.
+    assert_eq!(r.rank_after(0, 4999.0), 0);
+    assert_eq!(r.rank_after(0, 5000.0), 0);
+    assert_eq!(r.rank_after(0, 5001.0), 1);
+    assert_eq!(r.rank_after(1, 15000.0), 1);
+    assert_eq!(r.rank_after(1, 15001.0), 2);
+    assert_eq!(r.rank_after(2, 25000.0), 2);
+    assert_eq!(
+        r.rank_after(1, 25001.0),
+        1,
+        "no third promotion, none from a jump"
+    );
+    assert_eq!(r.rank_after(2, 25001.0), 2);
+    assert_eq!(r.rank_after(2, 9000.0), 1, "spent down: set back one step");
+    assert_eq!(
+        r.rank_after(2, 100.0),
+        2,
+        "below the first band nothing changes"
+    );
+    assert_eq!(r.rank_after(TOP_RANK, 100.0), TOP_RANK);
     assert_eq!(class_of("VIIC/41"), "SSTypeVIIC");
 }
 
@@ -89,6 +108,7 @@ fn a_patrol_cycle() {
     assert_eq!((c.renown, c.boat_name.as_str()), (500.0, "IIA"));
     let radio = parse_messages(b"19390901\t1200\t19390905\t1200\t1\t100\t20\t@HQ@^...^Hello\r\n");
     let mut t = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+    t.arrival_ends = true;
     let base = o.departure_geo();
     let sq = o.square().unwrap();
     let mut now = o.start;
@@ -119,6 +139,7 @@ fn a_patrol_cycle() {
     {
         let saved = opensh_save::to_value(&t.saved());
         let mut back = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+        back.arrival_ends = true;
         back.load_saved(opensh_save::from_value(&saved).unwrap());
         assert_eq!(format!("{back:?}"), format!("{t:?}"));
     }
@@ -179,9 +200,9 @@ fn neutral_and_own_kills_cost_renown_and_end_careers() {
 }
 
 /// The career ends on a single patrol below `EndCampaign`, not on the balance; the rank
-/// goes by the current balance and never falls.
+/// goes by the current balance (a balance below the first band leaves it).
 #[test]
-fn a_patrol_ends_the_career_and_the_rank_never_falls() {
+fn a_patrol_ends_the_career_and_a_low_balance_leaves_the_rank() {
     let d = data();
     let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
     c.renown = -4000.0;
@@ -199,7 +220,7 @@ fn a_patrol_ends_the_career_and_the_rank_never_falls() {
     assert_eq!(c.renown, -6900.0);
     assert_eq!(c.ended, None);
     assert_eq!(c.rank, 1);
-    assert_eq!(c.rank_level(&d.rules), 1);
+    assert_eq!(c.rank_level(), 1);
 }
 
 /// `CompletedPatrol` needs a kill (a ship or an aircraft) and a boat docked at the end.
@@ -290,6 +311,7 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     assert_eq!(o.base_name, "Home");
     let bases = d.flotillas.get(0).unwrap().bases.clone();
     let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default()).with_bases(bases);
+    t.arrival_ends = true;
     let home = o.departure_geo();
     let away_at = |t: &PatrolTracker| t.orders.departure_geo();
     let sea = GeoPos::new(home.lon - 3.0, home.lat, 0.0);
@@ -367,8 +389,9 @@ fn rules_read_every_key_zeros_and_the_base_layer() {
     assert_eq!((r.first_rank_renown, r.second_rank_renown), (0.0, 0.0));
     assert_eq!(r.transfer_flotilla, 5.0);
     assert_eq!(r.rank_levels, vec![0.0, 3999.0, 9999.0, 17999.0]);
-    assert_eq!(r.rank_level(9998.0), 1);
-    assert_eq!(r.rank_level(17999.0), 3);
+    assert_eq!(r.rank_after(0, 4000.0), 1);
+    assert_eq!(r.rank_after(0, 9998.0), 1);
+    assert_eq!(r.rank_after(1, 17999.0), 2);
     assert_eq!(r.days_in_base, 0, "a zero stay is the data's value");
     assert_eq!((r.patrols_in_flotilla, r.months_in_flotilla), (1, 0));
 

@@ -122,6 +122,30 @@ pub struct Kill {
     pub time: CampaignTime,
 }
 
+/// An aircraft the player's boat shot down: it is paid like a ship, its own `RenownAwarded`
+/// times its side's `[RENOWN]` factor (twoteam/behaviour_spec_two_team.md 4.22 (A for the rule,
+/// D for the values)); it adds no tonnage and is not listed among the ships.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct AircraftKill {
+    /// Side.
+    pub side: KillSide,
+    /// The unit cfg's `RenownAwarded`.
+    pub renown_awarded: f64,
+}
+
+impl AircraftKill {
+    /// Renown for the kill: `RenownAwarded` x the side multiplier.
+    pub fn renown(&self, rules: &CareerRules) -> f64 {
+        let i = match self.side {
+            KillSide::Neutral => 0,
+            KillSide::Allied => 1,
+            KillSide::Axis => 2,
+        };
+        self.renown_awarded * rules.side_multiplier[i]
+    }
+}
+
 /// Share of the displacement that bounds a merchant's extra logged tonnage (twoteam/
 /// behaviour_spec_two_team.md 4.8 (A)).
 pub const LOGGED_TONNAGE_RANGE: f64 = 0.05;
@@ -229,8 +253,12 @@ pub struct PatrolTracker {
     pub left_base: bool,
     /// Ships sunk.
     pub kills: Vec<Kill>,
-    /// Aircraft shot down (they count for `CompletedPatrol`, not for renown).
+    /// Aircraft shot down (they count for `CompletedPatrol`, crew experience and, by
+    /// [`PatrolTracker::aircraft_awards`], renown).
     pub aircraft_kills: u32,
+    /// The aircraft shot down with what each pays (4.22; a patrol saved before the key
+    /// existed has none, its aircraft pay nothing).
+    pub aircraft_awards: Vec<AircraftKill>,
     /// Radio messages received (time, sender, text), including headquarters' orders.
     pub radio_log: Vec<(CampaignTime, String)>,
     /// When the patrol ended.
@@ -238,6 +266,12 @@ pub struct PatrolTracker {
     /// The flotilla's bases by date ([`PatrolTracker::with_bases`]): a boat at sea when its
     /// flotilla moves is sent home to the new base. Empty: the orders' base.
     pub bases: Vec<Base>,
+    /// The patrol ends by itself when the boat comes surfaced within [`BASE_RADIUS_M`] of
+    /// its base's departure point after being twice as far away (*ours*). Off by default:
+    /// ending is the player's choice on the return-to-base page, offered with any friendly
+    /// base within 25 km (twoteam/behaviour_spec_two_team.md 4.4 (A); the game's docking
+    /// prompt, `PatrolRequest::EndAtPort`).
+    pub arrival_ends: bool,
     /// The orders' base before the flotilla moved (its departure point): coming home there
     /// ends the patrol too (the observer, 2026-12-14: the player may return to the old or
     /// the new base).
@@ -260,9 +294,11 @@ impl PatrolTracker {
             left_base: false,
             kills: Vec::new(),
             aircraft_kills: 0,
+            aircraft_awards: Vec::new(),
             radio_log: Vec::new(),
             ended: None,
             bases: Vec::new(),
+            arrival_ends: false,
             old_base: None,
             last: None,
             was_inside: false,
@@ -370,7 +406,7 @@ impl PatrolTracker {
         let at_old = self.old_base.is_some_and(|(x, y)| {
             here.horizontal_distance(WorldPos::from_mission(x, y, 0.0)) <= BASE_RADIUS_M
         });
-        if self.left_base && surfaced && (d <= BASE_RADIUS_M || at_old) {
+        if self.arrival_ends && self.left_base && surfaced && (d <= BASE_RADIUS_M || at_old) {
             self.phase = PatrolPhase::InBase;
             self.ended = Some(now);
             out.push(PatrolEvent::EnteredBase);
@@ -381,6 +417,12 @@ impl PatrolTracker {
     /// Records a ship sunk.
     pub fn add_kill(&mut self, kill: Kill) {
         self.kills.push(kill);
+    }
+
+    /// Records an aircraft shot down (4.22).
+    pub fn add_aircraft(&mut self, kill: AircraftKill) {
+        self.aircraft_kills += 1;
+        self.aircraft_awards.push(kill);
     }
 }
 
@@ -432,6 +474,9 @@ pub struct RenownAccount {
     /// Own-side ships sunk: count and the deduction (the `AXIS` multiplier), already in the
     /// lines above.
     pub wrong: (usize, f64),
+    /// Aircraft shot down: count and renown (4.22: paid like a ship, by its own
+    /// `RenownAwarded` and the side's factor; see [`RenownAccount::with_aircraft`]).
+    pub aircraft: (usize, f64),
     /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
     pub orders: f64,
     /// `CompletedPatrol`: only for a boat docked at the end with at least one ship or
@@ -451,6 +496,7 @@ impl RenownAccount {
         for line in [&mut self.merchants, &mut self.warships, &mut self.other] {
             line.2 *= scale;
         }
+        self.aircraft.1 *= scale;
         self.wrong.1 *= scale;
         self.orders *= scale;
         self.completed *= scale;
@@ -497,6 +543,20 @@ impl RenownAccount {
         a.positive += (a.orders + a.completed).max(0.0);
         a.total = a.merchants.2 + a.warships.2 + a.other.2 + a.orders + a.completed;
         a
+    }
+
+    /// The account with the aircraft shot down paid in (twoteam/behaviour_spec_two_team.md
+    /// 4.22): each its `RenownAwarded` times the side's factor; a positive payment counts
+    /// towards the positive items (the decorations' score, 4.10) like a ship's.
+    pub fn with_aircraft(mut self, rules: &CareerRules, aircraft: &[AircraftKill]) -> Self {
+        for k in aircraft {
+            let r = k.renown(rules);
+            self.aircraft.0 += 1;
+            self.aircraft.1 += r;
+            self.positive += r.max(0.0);
+        }
+        self.total += self.aircraft.1;
+        self
     }
 }
 
@@ -563,6 +623,7 @@ pub struct SavedPatrol {
     left_base: bool,
     kills: Vec<Kill>,
     aircraft_kills: u32,
+    aircraft_awards: Vec<AircraftKill>,
     radio_log: Vec<(CampaignTime, String)>,
     ended: Option<CampaignTime>,
     last: Option<CampaignTime>,
@@ -587,6 +648,7 @@ impl PatrolTracker {
             left_base: self.left_base,
             kills: self.kills.clone(),
             aircraft_kills: self.aircraft_kills,
+            aircraft_awards: self.aircraft_awards.clone(),
             radio_log: self.radio_log.clone(),
             ended: self.ended,
             last: self.last,
@@ -609,6 +671,7 @@ impl PatrolTracker {
         self.left_base = s.left_base;
         self.kills = s.kills;
         self.aircraft_kills = s.aircraft_kills;
+        self.aircraft_awards = s.aircraft_awards;
         self.radio_log = s.radio_log;
         self.ended = s.ended;
         self.last = s.last;

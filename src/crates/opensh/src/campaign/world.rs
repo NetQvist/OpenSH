@@ -54,7 +54,7 @@ const PLAYER_SIDE: i64 = 2;
 /// The player's country (the naval bases of the player's own country are home bases).
 const PLAYER_ORIGIN: &str = "German";
 /// Radius of the search for ports and supply ships around the boat (map metres).
-const PORT_SCAN_M: f64 = 20_000.0;
+const PORT_SCAN_M: f64 = 30_000.0;
 /// An AI U-boat fires at a merchant this close (m). *Guess*: a close night attack.
 const AI_FIRE_RANGE_M: f64 = 3000.0;
 /// Seconds between two shots of one AI U-boat. *Guess*.
@@ -71,6 +71,10 @@ pub const REPORT_REPLY_MIN: (f64, f64) = (1.0, 5.0);
 /// The boat must have been this far from where the patrol started before a home port
 /// offers to dock (map metres; *ours*: no dock prompt at the start in port).
 const LEFT_START_M: f64 = 5000.0;
+
+/// How far a friendly naval base offers "Dock at" and the patrol's end, with no approach and
+/// no speed limit (map metres; twoteam/behaviour_spec_two_team.md 4.4 (A): about 25 km).
+pub const END_REACH_M: f64 = 25_000.0;
 
 /// The mission fog level (0 none, 1 light, 2 medium, 3 heavy) of the weather at the
 /// player's boat: the level whose visibility is nearest (`opensh_sim::weather::levels_of`);
@@ -218,6 +222,9 @@ pub struct WorldRun {
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
     start_at: Option<WorldPos>,
     left_start: bool,
+    /// The base the end page offers "Dock at" now, and whether it is a foreign port
+    /// ([`WorldRun::reach`]).
+    reach: Option<(String, bool)>,
     /// The profile's switches.
     world_rules: world::WorldRules,
     /// Class tonnage (unit cfg `Displacement`).
@@ -301,6 +308,7 @@ impl WorldRun {
             reply_id: world::text_ids::REPORT_ACKNOWLEDGED,
             start_at: None,
             left_start: false,
+            reach: None,
             world_rules: rules,
             tonnage: HashMap::new(),
             next_report: 0.0,
@@ -364,6 +372,11 @@ impl WorldRun {
     /// The home base or foreign port the boat is docked at, if any.
     pub fn port(&self) -> Option<&str> {
         self.port.as_deref()
+    }
+
+    /// The base the end page offers "Dock at" (surfaced, within [`END_REACH_M`]).
+    pub fn reach(&self) -> Option<&str> {
+        self.reach.as_ref().map(|r| r.0.as_str())
     }
 
     /// The port the boat is docked at is a foreign one, not a home base.

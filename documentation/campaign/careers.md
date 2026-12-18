@@ -4,12 +4,15 @@
 
 - `flotilla::FlotillaTable` reads `data/Cfg/Flotilla.cfg`: bases with their months,
   dated entries (start boat, renown, monthly grid pools, torpedo supply).
-- **Naval Academy bonus:** a new career of a profile that passed every academy course
-  (Satisfactory or better on all five exams; the certificate kept per profile in the
-  settings file) starts with `[PLAYER_RENOWN] AcademyBonus` (1000 in all three sets) on top
-  of the flotilla entry's renown (manual: graduating gives bonus renown at career start;
-  `opensh_ui::screens::academy::career_bonus`, added when NEW CAREER's Start makes the
-  office). Exam scoring: `game/front-end.md`, "Naval academy".
+- **Naval Academy bonus** (twoteam/behaviour_spec_two_team.md 4.17 (A?; the manual says the
+  profile must graduate)): a new career of a profile with a stored result of at least one
+  exam, whatever its grade (Not satisfactory included; training runs store nothing;
+  `Certificate::sat_an_exam`, the certificate kept per profile in the settings file), starts
+  once with `[PLAYER_RENOWN] AcademyBonus` (1000 in all three sets) on top of the flotilla
+  entry's renown, one course or five alike (`opensh_ui::screens::academy::career_bonus`, added
+  when NEW CAREER's Start makes the office). It is spendable balance only: it buys equipment
+  and counts for the rank test at the career's start, but not for `renown_earned` (the
+  decorations' score). Exam scoring: `game/front-end.md`, "Naval academy".
   `Flotilla::patrol_grid(t, patrol, seed, family)` draws every patrol's grid, with a seed, evenly among the
   placeable grids of the row of the boat's type family (0 Type II, 1 VII, 2 IX, 3 XXI: the index of
   `[SUBMARINE<n>]`) in the pool of the year block (the year counted from the flotilla's first year,
@@ -73,8 +76,17 @@
   fixed time and no other rule (observed; 03:00 departures in the
   dark are common). The first patrol's date is the entry month's first day.
 - **Getting home** (ending a patrol, being sent to another flotilla
-  or base, the orders' grid and whether it was reached feed renown and promotions): the
-  tracker ends the patrol at the orders' base; given the flotilla's bases
+  or base, the orders' grid and whether it was reached feed renown and promotions): ending is
+  the player's choice (twoteam/behaviour_spec_two_team.md 4.4 (A)): the end page opens only
+  from the pause page's Exit Patrol, and only while the boat is surfaced. It offers "Dock at"
+  a friendly naval base within 25 km (`world::END_REACH_M`; the home base too, at once, with no
+  approach and no speed limit; the nearest one here, the original takes the first of its
+  list), else Return to base, or at 100 % realism Abandon Career ("Requests and outcomes at
+  sea" below; `living-world.md`, "Resupply").
+  `PatrolTracker::arrival_ends` (off in the game) keeps the older rule: the tracker ends
+  the patrol itself at the orders' base, surfaced within `BASE_RADIUS_M` of the departure
+  point after being twice that far away (*observed*, kept recorded in `notes/observed/`);
+  given the flotilla's bases
   (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves gets
   the new base as its orders' base (`PatrolEvent::SentHome`, no message of ours: the
   campaign's radio messages announce new bases, e.g. Brest on 1940-08-28), and the old base
@@ -98,10 +110,16 @@
   sunk with their deduction (the `AXIS` multiple only: `WrongShipSunk` is read but has no
   effect, twoteam/behaviour_spec_two_team.md 4.2 (D/A)), the orders carried out
   (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
-  (only for a boat that came home docked and sank at least one ship or aircraft, 4.3
-  (D/A); the aircraft the player shot down are counted in `PatrolTracker::aircraft_kills`,
-  they pay no renown). `RenownAccount::positive` is the sum of the positive items. The data has no deduction for crew lost or damage.
-  `FirstRankRenown`/`SecondRankRenown` and `TransferFlotilla` are read into `CareerRules`
+  (only for a patrol that ended docked at a friendly base and sank at least one ship or
+  aircraft, 4.3 (D/A); `finish_patrol_as` pays it only for a `completed` patrol). The aircraft the
+  player shot down (`PatrolTracker::add_aircraft`, `AircraftKill`) pay like a ship, their
+  class's `RenownAwarded` × the side's factor, scaled by the realism, in the account's
+  `aircraft` line (`RenownAccount::with_aircraft`, 4.22 (A for the rule, D for the values);
+  stock 20 for fighters to 100 for large bombers); they add no tonnage, are not listed among
+  the ships and count for crew experience and the completed-patrol bonus.
+  `RenownAccount::positive` is the sum of the positive items (aircraft included). The data
+  has no deduction for crew lost or damage. `TransferFlotilla` is the days a transfer adds to
+  the calendar ("Office"). `FirstRankRenown`/`SecondRankRenown` are read into `CareerRules`
   (zeros kept) but unused, `MedalSettings` stays unused (meaning unknown,
   `notes/content/rules/career.md`). Every rules key is read from the set's `Basic.cfg`, a key
   it lacks from the base layer's copy (`Vfs::read_hidden_base`), only then from the stock
@@ -114,10 +132,18 @@
   read by `CareerData::load` through the layers) of the career's realism switches; the straight
   line between the spec's three points is *ours*.
 - `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
-  (above, scaled by the realism); the captain's rank follows the current renown balance (never
-  falling, 4.5 (D/A)), the crew's promotions and medals the patrol's renown and tonnage
+  (above, scaled by the realism); the captain's rank follows the current renown balance,
+  tested at the career's start and after each patrol's renown is added
+  (`CareerRules::rank_after`, 4.5 (A)): two promotions only: a balance above `RankLevel1`
+  up to `RankLevel2` gives the first, above `RankLevel2` up to `RankLevel3` the second
+  (both lower bounds strict); nothing above `RankLevel3` (no third promotion; a jump from
+  below `RankLevel2` past `RankLevel3` in one patrol promotes nobody) and nothing below
+  `RankLevel1`; but a captain with the second promotion whose balance lies in the first band
+  (he spent renown) is set back to the first (A?: whether the pages show it; the log notes
+  promotions only). `TOP_RANK` (3) is the rank above them, which renown never gives and a
+  test never takes. The crew's promotions and medals follow the patrol's renown and tonnage
   ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
-  scores the captain's decorations (4.10 (A)). It sets the rank by `RankLevel`. The
+  scores the captain's decorations (4.10 (A)). The
   next date is the return day plus the stay (below, "Time in base"), at a random hour and
   minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
@@ -167,7 +193,15 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   ends while an enemy has the boat detected ("U-Boat surrenders.", 568; `game/patrols.md`,
   "Leaving a mission"). Leaving a career patrol at sea, abandoned or surrendered, records
   nothing in the career (the career save stays as last written); whether a surrender has
-  a lasting career effect in the original is open (`open-values.md`).
+  a lasting career effect in the original is open (`open-values.md`). The pause page's Exit
+  Patrol on a patrol still going (twoteam/behaviour_spec_two_team.md 4.4 (A)) posts
+  `PatrolRequest::LeaveAtSea` (`Shell::leave_patrol_at_sea`); submerged it is ignored and the
+  game goes on. With a base in reach (`CareerRun::reach`) the patrol ends there as "Dock at",
+  completed. Without, the patrol is booked in full (kills, tonnage and renown of ships and
+  aircraft, crew experience, medal and rank tests) but not completed (no `CompletedPatrol`, no
+  crew point for the patrol, no completed-patrol awards) and the boat returns home to the
+  next orders; at 100 % realism (`realism_scale` 1) the career is then abandoned
+  (`CareerEnd::Abandoned`, saved as `Ended=abandoned`). Saving and exiting is no leaving.
 - **Ending at a port**: docked at a home base or a foreign port open on the date
   (`living-world.md`, "Resupply"; *observed*: any friendly base), `EndAtPort`
   ends the patrol there as at home: the record names the port, the next orders follow the
@@ -317,8 +351,11 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   (`Qualification::badge`: his compartment's when he holds it, else his first; *ours*, fitted
   to the observed pages).
   After a patrol (`crew_after_patrol`): every man aboard gains experience (one point
-  for the completed patrol, one per ship sunk, a third per aircraft shot down and one per
-  10 000 t; `PatrolTally`, `patrol_experience`; twoteam/behaviour_spec_two_team.md 4.9 (A))
+  for a patrol ended at "Dock at" (a patrol left at sea pays no point; its ships, aircraft and
+  tonnage count), one per ship sunk, the aircraft shot down divided by three and one per
+  10 000 t, each rounded down to whole points, tonnage counted only above 10 000 t (one or two
+  aircraft give nothing, exactly 10 000 t nothing; `PatrolTally`, `patrol_experience`;
+  twoteam/behaviour_spec_two_team.md 4.9 (A)); the same whole number to every man
   and a patrol, the patrol earns promotions and medals (`Tokens`: the badge by the patrol's
   renown over `RenownStep`, each other medal by the patrol's tonnage over its threshold, rounded
   down, several of one medal in a patrol being normal, at most one per man aboard *ours*), the men who came
@@ -334,22 +371,28 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `standings(date, captain, tonnage)` lists the 15 boats with the most tonnage to the date, then
   the captain's own line last, with 0 when he has no tonnage (`ACES_SHOWN`; the 15 are the data's aces
   only, the entries dated before the date; twoteam/behaviour_spec_two_team.md 4.16 (A))).
-- **Office** (`office`): transfers (`transfer_targets`: every other flotilla;
-  `check_transfer`, *observed*, the same rule in every set, no random
-  refusal): after the war's end (`WAR_END`) "Transfer not possible!" 721; likewise when
-  the flotilla cannot take the captain on the date (not founded yet or disbanded, no base
-  on the date, or no boat of his type among its entries so far); likewise before he has
-  served his time in his flotilla (`served`: `[TIME] NbPatrolsInFlotilla` patrols or
-  `NbMonthsInFlotilla` months, whichever comes first, a month counted as
-  `DAYS_PER_SERVICE_MONTH` = 31 days from joining; both read from each set's `Basic.cfg`
-  at load: stock 3 and 6, the packs 1 and 0, so the packs never hold a captain back; the
-  string tables have no waiting-period string); and for renown, "Not enough renown!" 48:
-  less than the flotilla's entry's `PlayerStartRenown`, *ours* reading. `service` counts
-  the patrols started since `Career::flotilla_since` (saved as `FlotillaSince`) and the
-  days since then, so both restart whenever the captain joins a flotilla.
-  `request_transfer` and `move_to` (new orders at the new base); a disbanded flotilla
-  moves the career at once to the first active one, whatever its service
-  (`disbanded_to`, string 57).
+- **Office** (`office`): transfers (twoteam/behaviour_spec_two_team.md 4.11 (A), the same
+  rule in every set, no random refusal; no renown test and no boat-type test).
+  `transfer_targets` lists the other flotillas active four weeks ahead
+  (`TRANSFER_LIST_AHEAD_DAYS`). `check_transfer` refuses, in this order: the war's end
+  (the date 21 days ahead after 9 May 1945, so from 19 April 1945 on: "The war ended!"
+  1949); a flotilla not on the list ("Transfer not possible!" 721); then a captain with
+  `TOP_RANK` or the Knight's Cross with Oak Leaves and Swords (`MedalScore` decoration 4 to 6,
+  `awards::SWORDS`; the badge, clasp and cross are no Swords) is allowed whatever his waiting period (`Career::may_always_transfer`); else
+  no finished patrol anywhere in the career ("You must complete a patrol" 1776; the career's
+  whole list counts), then the waiting period not served ("Request denied" 92; `served`: at
+  least one patrol in the present flotilla, in every set, and `[TIME] NbPatrolsInFlotilla`
+  patrols there or `NbMonthsInFlotilla` months of `DAYS_PER_SERVICE_MONTH` = 31 days from
+  the day the first of them set out, whichever comes first; stock 3 and 6, the packs 1 and 0,
+  so even the packs need one patrol in the new flotilla after a transfer). 48 and 721 are
+  not transfer answers (48 is the dockyard's). The desk answers "Request approved" (93).
+  `service` counts the patrols started since `Career::flotilla_since` (saved as
+  `FlotillaSince`) and the days since then, so both restart whenever the captain joins a
+  flotilla. `request_transfer` moves the calendar (the next departure with it) on by
+  `[TIME] TransferFlotilla` days (stock 1, OAE 5, GWX 1), then `move_to` (the new
+  flotilla's base for the date and its next orders with a newly drawn grid); a disbanded
+  flotilla moves the career at once to the first active one, whatever its service and
+  without the days (`disbanded_to`, string 57).
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,
   transferred, new boat), shown on the career history page in the data's words

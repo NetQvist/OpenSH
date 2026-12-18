@@ -13,8 +13,9 @@ struct Pick<'a> {
 
 impl Campaign {
     /// Units of a random instance: each copy of each template rolled against its
-    /// `SpawnProbability`, classes chosen from the roster where the template names none,
-    /// laid out in the formation. `None` if no unit is present.
+    /// `SpawnProbability` (the command entry raised to at least one), classes chosen from the roster where the template names none,
+    /// laid out in the formation; the command entry always has a unit. `None` if the group
+    /// has no leader (no class of the command entry on the date).
     pub(super) fn compose_random(
         &self,
         g: &RandomGroup,
@@ -34,11 +35,17 @@ impl Campaign {
         if picks.is_empty() {
             return None;
         }
-        // Command entry first, then the other column ships, escorts last.
+        // Command entry first (its first copy that came), then the other column ships,
+        // escorts last.
+        let leader_copy = picks
+            .iter()
+            .filter(|p| p.entry == g.command_entry)
+            .map(|p| p.copy)
+            .min();
         picks.sort_by_key(|p| {
             (
                 p.tmpl.escort,
-                !(p.entry == g.command_entry && p.copy == 0),
+                !(p.entry == g.command_entry && Some(p.copy) == leader_copy),
                 p.entry,
                 p.copy,
             )
@@ -65,6 +72,10 @@ impl Campaign {
     }
 
     /// Rolls each copy of each template of the group: present or not, its class and name.
+    /// The leader always comes (twoteam/behaviour_spec_two_team.md 9.1 (A)): the command
+    /// entry is raised to at least one unit when all its copies fail their roll, and a
+    /// group whose command entry has no class free on the date has no leader, so no unit
+    /// at all (the instance is not made).
     fn roll_picks<'a>(
         &self,
         g: &'a RandomGroup,
@@ -75,40 +86,71 @@ impl Campaign {
         let mut picks: Vec<Pick> = Vec::new();
         let mut unresolved = 0;
         for (j, u) in g.units.iter().enumerate() {
+            let command = j == g.command_entry;
+            let before = picks.len();
             for c in 0..u.count {
                 let uid = [ids[0], ids[1], ids[2], j as u64, u64::from(c)];
                 if !Roll::new(seed, Purpose::UnitPresent, &uid).chance(u.spawn_probability, 0) {
                     continue;
                 }
-                let class = match &u.class {
-                    Some(c) => c.clone(),
-                    None => {
-                        let all: Vec<_> = self.roster.of_type(&u.origin, u.type_code).collect();
-                        let live: Vec<_> = all
-                            .iter()
-                            .copied()
-                            .filter(|c| c.available(spawn_date))
-                            .collect();
-                        let pool = if live.is_empty() { &all } else { &live };
-                        if pool.is_empty() {
-                            unresolved += 1;
-                            continue;
-                        }
-                        let r = Roll::new(seed, Purpose::Class, &uid).u64(0);
-                        pool[(r % pool.len() as u64) as usize].class_name.clone()
-                    }
-                };
-                let name = self.hull_name(&u.origin, &class, spawn_date, seed, &uid);
-                picks.push(Pick {
-                    entry: j,
-                    copy: c,
-                    class,
-                    name,
-                    tmpl: u,
-                });
+                match self.pick_of(j, c, u, &uid, spawn_date, seed) {
+                    Some(p) => picks.push(p),
+                    None => unresolved += 1,
+                }
+            }
+            if command && picks.len() == before && u.count > 0 {
+                // Raised to one unit: the first copy comes whatever its roll said.
+                let uid = [ids[0], ids[1], ids[2], j as u64, 0];
+                match self.pick_of(j, 0, u, &uid, spawn_date, seed) {
+                    Some(p) => picks.push(p),
+                    None => unresolved += 1,
+                }
+            }
+            if command && picks.len() == before {
+                // No class free on the date for the leader: no leader, no instance.
+                return (Vec::new(), unresolved);
             }
         }
         (picks, unresolved)
+    }
+
+    /// Copy `c` of template `j` as a unit: its class (the template's, else one the roster
+    /// has for its type and origin, one on sale on the date if any) and its name; `None`
+    /// when the roster has no class for it.
+    fn pick_of<'a>(
+        &self,
+        j: usize,
+        c: u32,
+        u: &'a crate::layers::RandomUnit,
+        uid: &[u64; 5],
+        spawn_date: u32,
+        seed: u64,
+    ) -> Option<Pick<'a>> {
+        let class = match &u.class {
+            Some(c) => c.clone(),
+            None => {
+                let all: Vec<_> = self.roster.of_type(&u.origin, u.type_code).collect();
+                let live: Vec<_> = all
+                    .iter()
+                    .copied()
+                    .filter(|c| c.available(spawn_date))
+                    .collect();
+                let pool = if live.is_empty() { &all } else { &live };
+                if pool.is_empty() {
+                    return None;
+                }
+                let r = Roll::new(seed, Purpose::Class, uid).u64(0);
+                pool[(r % pool.len() as u64) as usize].class_name.clone()
+            }
+        };
+        let name = self.hull_name(&u.origin, &class, spawn_date, seed, uid);
+        Some(Pick {
+            entry: j,
+            copy: c,
+            class,
+            name,
+            tmpl: u,
+        })
     }
 
     /// The units of the picks at their formation stations, on the group's motion.

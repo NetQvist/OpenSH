@@ -26,6 +26,11 @@ pub const ACES_CFG: &str = "data/Cfg/UboatAces.cfg";
 /// grades).
 pub const MEDAL_COUNT: usize = 7;
 
+/// Index of the Knight's Cross with Oak Leaves and Swords among the decorations (menu
+/// string 1742; `MedalScore4`), the one that lets a captain transfer whatever his waiting
+/// period (twoteam/behaviour_spec_two_team.md 4.11 (A)).
+pub const SWORDS: u8 = 4;
+
 /// Index of the U-boat badge among the decorations: the first of the three further awards
 /// (after the [`MEDAL_COUNT`] score decorations; menu string 1988).
 pub const BADGE: u8 = 7;

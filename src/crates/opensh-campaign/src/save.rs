@@ -52,6 +52,7 @@ pub fn end_name(end: Option<&CareerEnd>) -> &'static str {
         Some(CareerEnd::BoatLost) => "boat lost",
         Some(CareerEnd::Captured) => "captured",
         Some(CareerEnd::Rescued) => "rescued",
+        Some(CareerEnd::Abandoned) => "abandoned",
     }
 }
 

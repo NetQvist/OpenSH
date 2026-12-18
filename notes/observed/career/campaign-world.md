@@ -52,6 +52,14 @@ replaces our guess; the rest stays in `documentation/open-values.md`.
 ## End of patrol
 - Docking at a home or friendly base, or choosing return to base from the menu.
 - Then the debriefing counts tonnage, renown and whether the orders were followed.
+- (our note) The earlier build ended a patrol by itself when the boat came surfaced within
+  8 km of its base after being twice as far away, and docked only within about 1.5 km at
+  2 kn or less for a minute. The specification has ending always the player's choice, with
+  any friendly naval base within about 25 km offering "Dock at" and no approach or speed
+  limit (twoteam/behaviour_spec_two_team.md 4.4 (A)); the build now follows it (the
+  specification wins for behaviour; the dock prompt itself, observed, stays the end page).
+  The observed harbour docking for supplies is kept as it was. The analysis team confirms the end page opens only from the pause page's Exit Patrol while
+  surfaced and does not exclude the home base (answers round 8, 4.4).
 
 ## Searchlights (the observer, 2026-12-13)
 - A searchlight's reach is fixed and the same in all three sets: about 2 km, for ships and
@@ -188,6 +196,14 @@ layer's naval bases; one file each per set).
   not founded yet, no boat of his type, waiting period not met); no random refusal. A
   disbanded flotilla moves the captain at once regardless of the counts (57).
   **Verified** the strings (all sets; no waiting-period string in the tables).
+  (our note) The specification differs from this in four places and the build now follows
+  it (twoteam/behaviour_spec_two_team.md 4.11 (A)): no renown test and no boat-type test (the
+  earlier build refused with 48 and 721; the observer's refusals were about a first patrol or
+  the waiting period); the war-end cut is three weeks before 9 May 1945 ("The war ended!",
+  1949; the observed "about 10 May" was a transfer tried after it); the waiting period answers
+  "Request denied" (92) and a career with no finished patrol "You must complete a patrol"
+  (1776); the top rank and the Swords always transfer; an approved transfer adds
+  `TransferFlotilla` days. Question for the analysis team in the questions file (transfers).
   `TransferFlotilla` and `NbDaysInBase`: meanings unknown to the observer;
   `NbDaysInBase` likely the time in base between patrols, like the boats'
   `DaysSpentInBase=28`.

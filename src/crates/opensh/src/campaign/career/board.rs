@@ -76,6 +76,24 @@ impl BoardReader {
         }
     }
 
+    /// Whether the patrol is still going (it has not ended, in base or away).
+    pub fn ongoing(&self) -> bool {
+        self.board.lock().is_ok_and(|b| b.ended.is_none())
+    }
+
+    /// Waits up to `limit` for the patrol to end (the simulation thread carries a request
+    /// out after its next tick); true when it has.
+    pub fn wait_ended(&self, limit: std::time::Duration) -> bool {
+        let until = std::time::Instant::now() + limit;
+        while self.ongoing() {
+            if std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        true
+    }
+
     /// The port the boat is docked at, where the patrol may end.
     pub fn port(&self) -> Option<String> {
         self.board.lock().ok().and_then(|b| b.port.clone())

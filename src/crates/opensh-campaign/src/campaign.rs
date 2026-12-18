@@ -31,7 +31,8 @@ pub const RADIUS_UNIT_M: f64 = 1000.0;
 /// (9 columns at 2000 m plus the escort screen) fits in it.
 const FORMATION_MARGIN_M: f64 = 25_000.0;
 
-/// Spawn attempts tried at most when looking for the first instance of an endless group.
+/// Spawn attempts counted at most for one group at one time (a bound on a degenerate
+/// interval).
 const MAX_ATTEMPTS: i64 = 100_000;
 
 /// The head start of a route that ends only after chance back jumps (a `Loop` to an
@@ -40,7 +41,7 @@ const MAX_ATTEMPTS: i64 = 100_000;
 /// patrol start are at sea at its start. Three weeks: the observer's "up to about three
 /// weeks" of traffic already at sea at a patrol start (*guess*, `open-values.md`); no set's
 /// data has a head start or pre-roll setting. Finite routes need no cap (their own duration
-/// bounds them); endless ones have one instance.
+/// bounds them); endless ones keep every instance rolled from this long before the start.
 pub const HEAD_START_CAP_MIN: f64 = 21.0 * 1440.0;
 
 /// Errors loading a campaign.
@@ -68,6 +69,10 @@ struct RandomEntry {
     /// exit (endless loop or kept at the end). For chance back jumps a cut
     /// ([`HEAD_START_CAP_MIN`]): an older instance is gone even if its route goes on.
     lifetime: Option<f64>,
+    /// How far before a patrol's start an endless route's rolls are placed (minutes): the
+    /// route's running time ([`route::running_time`]), [`HEAD_START_CAP_MIN`] when none can
+    /// be worked out (twoteam/behaviour_spec_two_team.md 9.1 (A)).
+    head_min: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +113,9 @@ pub struct Campaign {
     report: CampaignReport,
     /// The placements of the last campaign times asked ([`Campaign::spawns_in`]).
     memo: PlacementMemo,
+    /// The patrol's start, from which the traffic's head start counts
+    /// ([`Campaign::with_head_start`]).
+    head_start: Option<CampaignTime>,
 }
 
 /// Campaign times whose placements [`PlacementMemo`] keeps: a streaming update asks
@@ -246,6 +254,7 @@ impl Campaign {
             },
             roster,
             memo: PlacementMemo::default(),
+            head_start: None,
         };
         for (layer, file) in layers {
             c.report.layers.push(layer.suffix());
@@ -269,6 +278,15 @@ impl Campaign {
         c.report.land_groups = c.land.len();
         c.report.ordnance = c.ordnance.len();
         c
+    }
+
+    /// The campaign for a patrol starting at `start`: a random group whose route never ends
+    /// has the instances of the [`HEAD_START_CAP_MIN`] of rolls before `start` and every
+    /// roll after it (twoteam/behaviour_spec_two_team.md 9.1 (A)). Without it the head start
+    /// counts back from the time asked.
+    pub fn with_head_start(mut self, start: CampaignTime) -> Self {
+        self.head_start = Some(start);
+        self
     }
 
     /// What was loaded.
@@ -346,8 +364,9 @@ impl Campaign {
             if !area.touches(&e.bounds) {
                 continue;
             }
-            let instances =
-                slot.random[i].get_or_insert_with(|| random_instances(e, i as u32, t, seed));
+            let instances = slot.random[i].get_or_insert_with(|| {
+                random_instances(e, i as u32, t, seed, self.head_start.unwrap_or(t))
+            });
             for placed in instances.iter() {
                 if area.contains(placed.motion.east, placed.motion.north)
                     && let Some(g) = self.compose_random(&e.group, placed, t, seed)

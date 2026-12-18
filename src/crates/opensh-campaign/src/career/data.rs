@@ -224,7 +224,7 @@ impl CareerData {
             hull: hull_of(&e.names, seed),
             renown: e.renown,
             renown_earned: 0.0,
-            rank: self.rules.rank_level(0.0),
+            rank: 0,
             crew,
             patrols: Vec::new(),
             torpedoes: self.rules.default_load(e.boat, year),
@@ -243,6 +243,8 @@ impl CareerData {
             log: Vec::new(),
             patrol_deaths: 0,
         };
+        // The career-start rank test on the flotilla's starting renown (4.5).
+        c.test_rank(&self.rules);
         c.log(LogEvent::Started);
         self.complete(&mut c);
         Some(c)
@@ -276,8 +278,17 @@ impl CareerData {
     ) -> PatrolRecord {
         let r = &self.rules;
         let done = (tracker.reached.is_some(), tracker.station_done.is_some());
-        let account = RenownAccount::of(r, &tracker.kills, tracker.aircraft_kills, done, lost)
-            .scaled(r.realism_scale(&career.realism));
+        // `CompletedPatrol` is paid only for a patrol that ended docked at a friendly base
+        // (4.3): one left at sea is not.
+        let account = RenownAccount::of(
+            r,
+            &tracker.kills,
+            tracker.aircraft_kills,
+            done,
+            lost || !completed,
+        )
+        .with_aircraft(r, &tracker.aircraft_awards)
+        .scaled(r.realism_scale(&career.realism));
         let renown = account.total;
         let record = PatrolRecord {
             number: tracker.orders.number,
@@ -295,9 +306,9 @@ impl CareerData {
         };
         career.renown += renown;
         // The decorations' score: the positive items only (4.10); the rank goes by the
-        // current balance and never falls (4.5).
+        // current balance after the patrol's renown is added (4.5).
         career.renown_earned += account.positive;
-        let rank = career.rank.max(r.rank_level(career.renown));
+        let rank = r.rank_after(career.rank, career.renown);
         career.patrols.push(record.clone());
         career.log_at(
             end,
@@ -325,6 +336,7 @@ impl CareerData {
                         .filter(|k| matches!(k.kind, KillKind::Merchant | KillKind::Warship))
                         .count() as u32,
                     aircraft: tracker.aircraft_kills,
+                    completed: record.completed,
                 },
             );
         }

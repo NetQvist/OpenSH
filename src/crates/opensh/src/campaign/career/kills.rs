@@ -39,11 +39,22 @@ impl CareerRun {
                 continue;
             }
             self.counted.insert(id);
-            // An aircraft the player shot down counts for `CompletedPatrol` only
-            // (twoteam/behaviour_spec_two_team.md 4.3 (D/A)).
+            // An aircraft the player shot down counts for `CompletedPatrol` and crew
+            // experience, and pays its own `RenownAwarded` times its side's factor like a
+            // ship, but adds no tonnage and is not listed (twoteam/
+            // behaviour_spec_two_team.md 4.22 (A), 4.3, 4.9).
             if u.kind == UnitKind::Aircraft {
                 if self.credit.hit(id) {
-                    self.tracker.aircraft_kills += 1;
+                    let class = state.class_of(id);
+                    let fig = self.figures(vfs, catalog, &class.name);
+                    self.tracker.add_aircraft(AircraftKill {
+                        side: match u.side {
+                            Side::Neutral => KillSide::Neutral,
+                            Side::Allies => KillSide::Allied,
+                            Side::Axis => KillSide::Axis,
+                        },
+                        renown_awarded: fig.renown,
+                    });
                 }
                 continue;
             }
