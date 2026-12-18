@@ -247,8 +247,13 @@ Our reading (Low): the three `Underwater.Fog` floats are a fog start, end and de
 as model units of about 10 m (`notes/content/world/world.md`) the start/end give fog from behind
 the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far
 distance is also 180 m; read as 1/m the density 0.0121 gives the same order (half the
-contrast gone at 57 m, 1 % left at 380 m). OpenSH uses the density as a grey extinction in
-1/m. The observer's side-by-side screenshot of the original stock game (2026-12-12, academy
+contrast gone at 57 m, 1 % left at 380 m). The two-team specification
+(twoteam/behaviour_spec_two_team.md 5.14 (A), answers_round6_water, 2026-12-18) reads the
+start and end in tens of metres (a straight-line fade from 40 m behind the eye to 180 m, GWX
+150 m) and the third value as a packed colour (60,70,80), a start value the tables replace
+like `UpLight` / `DownLight` (A?); `UnderwaterObjectsRelativeZMin/Max` have no use found (A?).
+OpenSH follows that reading since then (it used the third value as an extinction in 1/m
+before). The observer's side-by-side screenshot of the original stock game (2026-12-12, academy
 navigation course, 16:50 in June, camera under water beside the surfaced boat) shows the far
 water at 15,24,29: the hue of `UnderwaterFogColor` 50,84,103 at about 0.3 of its
 brightness, the whole hull and the floor 10–20 m below the keel clearly visible.

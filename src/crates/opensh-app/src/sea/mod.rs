@@ -310,8 +310,10 @@ impl WaterTables {
     ///   `EnvData.FresnelCoef` is the rise's exponent (our reading of the names; the band's
     ///   own `FresnelCoef`, about half, gave far too bright a sea at mid distance against
     ///   the observations). Without the sea constants, the renderer's default;
-    /// - under water: `UnderwaterFogColor` as the far water's colour, with the extinction
-    ///   of `EnvData.Underwater.Fog` ([`UnderwaterLook::from_fog`]).
+    /// - under water: `UnderwaterFogColor` as the far water's colour, the fade by distance
+    ///   of `EnvData.Underwater.Fog`'s start and end, and `UnderwaterUpColor` /
+    ///   `UnderwaterDownColor` as the tint ([`UnderwaterLook::from_fog`],
+    ///   [`UnderwaterLook::with_fade`], [`UnderwaterLook::with_tint`]).
     pub fn look(&self, weather: usize, sun_elevation_deg: f32, wind_speed: f32) -> WaterLook {
         let set = self.colors.sample(weather, sun_elevation_deg);
         let mut look = WaterLook {
@@ -325,15 +327,20 @@ impl WaterTables {
             wake_under: set.wake_under,
             ..WaterLook::default()
         };
-        // Under water: the fog colour of the set, the extinction from the sky scene's
-        // `Underwater.Fog` density (its third value read as 1/m; Low), else the default.
-        let extinction = self
-            .sea
-            .as_ref()
-            .map(|s| s.underwater.fog[2])
-            .filter(|c| c.is_finite() && *c > 0.0)
-            .unwrap_or(UNDERWATER_EXTINCTION);
-        look.underwater = UnderwaterLook::from_fog(set.underwater_fog, extinction);
+        // Under water (twoteam/behaviour_spec_two_team.md 5.14): the set's fog colour as
+        // the far water, the fade by distance from the sky scene's `Underwater.Fog` start
+        // and end (tens of metres; A), the set's up and down colours as the tint (A?). The
+        // fog's third value is a packed colour, not a density, and like `UpLight` and
+        // `DownLight` only a start value the tables replace (A?): not used.
+        let mut underwater = UnderwaterLook::from_fog(set.underwater_fog, UNDERWATER_EXTINCTION)
+            .with_tint(set.underwater_up, set.underwater_down);
+        if let Some(fog) = self.sea.as_ref().map(|s| s.underwater.fog)
+            && fog[0].is_finite()
+            && fog[1] > fog[0]
+        {
+            underwater = underwater.with_fade(fog[0], fog[1]);
+        }
+        look.underwater = underwater;
         if let Some(sea) = &self.sea {
             look.reflect_min = sea.refl_bias * REFLECT_BIAS_SCALE;
             look.reflect_max = sea.refl_intensity;
@@ -354,8 +361,9 @@ impl WaterTables {
 /// against our reflectance is unknown, so this fit stays until an OAE sea is observed.
 pub const REFLECT_BIAS_SCALE: f32 = 0.1;
 
-/// Under-water extinction (1/m) when the sky scene gives none: the stock `Underwater.Fog`
-/// density (`notes/formats/env.md`).
+/// Under-water extinction (1/m): only the shape of the glow along a ray that meets the
+/// surface (*our choice*, the value once read from `Underwater.Fog`'s third value, which is a
+/// packed colour: twoteam/behaviour_spec_two_team.md 5.14 (A?)).
 pub const UNDERWATER_EXTINCTION: f32 = 0.0121;
 
 /// The colour tables' weather type for the renderer's weather: 0 clear (none, or few

@@ -33,6 +33,10 @@ struct Params {
     // Needs the bloom chain (its level 0 holds the sum of its levels: the mean is
     // bloom.y / (1 − bloom.x), the strength over the level count, times 1 / strength).
     local: vec4<f32>,
+    // The under-water tint at the picture's top edge ([0]) and bottom edge ([1]): sRGB
+    // colour (rgb) and opacity (a; 0 = none). Laid over the displayed picture
+    // (documentation/rendering/under-water.md, "Tint").
+    water_tint: array<vec4<f32>, 2>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -263,6 +267,14 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         c = aces_hdr(exposed, params.hdr.y);
     } else {
         c = aces_fitted(exposed);
+    }
+    if params.water_tint[0].a > 0.0 || params.water_tint[1].a > 0.0 {
+        // The see-through tint over the under-water picture, shaded from the top edge's to
+        // the bottom edge's in display values (after the exposure, so the meter does not
+        // undo it).
+        let v = clamp(pos.y / f32(textureDimensions(hdr).y), 0.0, 1.0);
+        let t = mix(params.water_tint[0], params.water_tint[1], v);
+        c = srgb_to_linear(mix(linear_to_srgb(c), t.rgb, t.a));
     }
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);

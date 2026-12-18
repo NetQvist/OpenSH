@@ -21,9 +21,14 @@ fn water_look_sanitizes_and_is_relative_to_the_haze() {
     .sanitized();
     assert_eq!(murky.extinction, UnderwaterLook::default().extinction);
     assert_eq!(murky.albedo, glam::Vec3::splat(0.99));
-    // Clear ocean: a dark hull fades within about 60-90 m (the blue channel).
-    let v = UnderwaterLook::default().visibility();
-    assert!((60.0..100.0).contains(&v), "{v}");
+    // The default fade: stock's `Underwater.Fog` (−4, 18 tens of metres): a fifth faded at
+    // the eye, half at 70 m, all at 180 m (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+    let d = UnderwaterLook::default();
+    assert_eq!(d.visibility(), 180.0);
+    assert!((d.fade_at(0.0) - 40.0 / 220.0).abs() < 1e-6);
+    assert!((d.fade_at(70.0) - 0.5).abs() < 1e-6);
+    assert_eq!(d.fade_at(500.0), 1.0);
+    assert_eq!(d.with_fade(-4.0, 15.0).visibility(), 150.0);
     // The haze itself is about its own luminance (1); darker water much less.
     let look = WaterLook {
         light: glam::Vec3::splat(0.5),
@@ -360,4 +365,22 @@ fn a_black_fog_colour_keeps_a_glow_and_the_eye_gain_undoes_the_depth() {
     let night = floor.store_gain(0.0);
     assert!((floor.level_glow(0.0) * night - UNDERWATER_STORE_LEVEL).abs() < 1e-5);
     assert!(night > 100.0 && night <= UNDERWATER_STORE_GAIN_MAX);
+}
+
+#[test]
+fn the_tint_follows_the_depth_out_along_the_line_of_sight() {
+    // Stock's day: up 125,152,181 at 0.2, down 2,15,30 at 0.7
+    // (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+    let c = |r: f32, g: f32, b: f32| glam::Vec3::new(r, g, b) / 255.0;
+    let look = UnderwaterLook::default()
+        .with_tint((c(125.0, 152.0, 181.0), 0.2), (c(2.0, 15.0, 30.0), 0.7));
+    // Looking up near the surface: the up colour; 100 m down or looking steeply down: the
+    // down colour; level from 50 m: half way.
+    assert_eq!(look.tint_along(5.0, 0.5), look.tint_up);
+    assert_eq!(look.tint_along(150.0, 0.0), look.tint_down);
+    assert_eq!(look.tint_along(5.0, -1.0), look.tint_down);
+    let half = look.tint_along(50.0, 0.0);
+    assert!((half.w - 0.45).abs() < 1e-6, "{half}");
+    // No tint without the data's colours.
+    assert_eq!(UnderwaterLook::default().tint_along(80.0, -0.5).w, 0.0);
 }

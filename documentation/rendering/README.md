@@ -7,7 +7,7 @@ Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
 based sky (atmosphere) as background with matching daylight, a spectral ocean surface with
 wakes, effect particles (explosions, water columns, smoke, fire), hemispheric ambient, MSAA,
-bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a mild local tone step, ACES tonemap (a neutral curve indoors), a compose pass for FXAA, render scale and gamma, motion vectors with TAA, temporal upscaling and motion blur, HDR output, offscreen readback and window output sharing one drawing path.
+bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a mild local tone step, ACES tonemap (a neutral curve indoors; the under-water tint laid after it), a compose pass for FXAA, render scale and gamma, motion vectors with TAA, temporal upscaling and motion blur, HDR output, offscreen readback and window output sharing one drawing path.
 
 ## Files
 

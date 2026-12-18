@@ -198,7 +198,8 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   display brightness as its key (`UnderwaterLook::key_ev`) plus `UNDERWATER_EXPOSURE_EV`
   (0.25) and the upper limit raised by `UNDERWATER_MAX_EV_RAISE` (2.5) while the camera is
   below the surface, so the water shows its fog colour at every time of day
-  (`under-water.md`, "Exposure"). The frame is stored pre-exposed by the daylight's fade
+  (`under-water.md`, "Exposure"); the depth's darkening is the tint laid after the tone
+  curve, which the meter does not see (`under-water.md`, "Tint"). The frame is stored pre-exposed by the daylight's fade
   to the eye's depth: the meter's state counts from the frame as stored (and is carried
   over when a dim water's lift changes, `ExposureReading::rebased`), the limits count from the
   eye's depth, and `read_exposure` reports the scene's own values (`under-water.md`,

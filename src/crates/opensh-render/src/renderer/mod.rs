@@ -391,6 +391,10 @@ pub struct Renderer {
     /// The share of [`Self::water_eye_gain`] that lifts a dim water's glow
     /// ([`crate::UnderwaterLook::store_gain`]; 1 above the water).
     water_store_gain: f32,
+    /// The under-water tint of the last prepared frame at the picture's top and bottom
+    /// edges (sRGB colour, opacity; all zero above the water;
+    /// [`crate::UnderwaterLook::tint_along`]).
+    water_tint: [[f32; 4]; 2],
     /// [`Self::water_eye_gain`] of the main view's frame the meter last adapted on: the
     /// auto-exposure state counts from that frame as stored.
     metered_eye_gain: f32,
@@ -540,6 +544,7 @@ impl Renderer {
             camera_under_water: false,
             water_eye_gain: 1.0,
             water_store_gain: 1.0,
+            water_tint: [[0.0; 4]; 2],
             metered_eye_gain: 1.0,
             metered_store_gain: 1.0,
             display_exposure: None,

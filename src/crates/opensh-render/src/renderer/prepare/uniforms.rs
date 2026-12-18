@@ -87,6 +87,24 @@ impl Renderer {
             (1.0, 1.0)
         };
         frame_uniforms.set_water_optics(&underwater, self.water_eye_gain);
+        // The tint over the under-water picture, by the depth of a point out along the
+        // lines of sight of its top and bottom edges (`UnderwaterLook::tint_along`).
+        self.water_tint = if self.camera_under_water {
+            let depth = frame_uniforms.water[0] - camera.position.y;
+            let (forward, up) = (camera.forward(), camera.rotation * glam::Vec3::Y);
+            let half = 0.5 * camera.fov_y;
+            let edge = |s: f32| {
+                (forward * half.cos() + up * (s * half.sin()))
+                    .normalize_or_zero()
+                    .y
+            };
+            [
+                underwater.tint_along(depth, edge(1.0)).to_array(),
+                underwater.tint_along(depth, edge(-1.0)).to_array(),
+            ]
+        } else {
+            [[0.0; 4]; 2]
+        };
         // Sun shafts while the camera is under water in daylight (`pass::sun_shafts`).
         let shafts = self.camera_under_water && v.lighting.direction_to_sun.y > 0.0;
         self.sun_shafts.prepare(
@@ -317,6 +335,7 @@ impl Renderer {
             0.0
         };
         tonemap_uniforms.post[2] = flash;
+        tonemap_uniforms.water_tint = self.water_tint;
         // The local tone step: the main view outdoors (or under water), with the bloom
         // chain's blur as the neighbourhood (`exposure::LocalTone`).
         let t = self.local_tone;

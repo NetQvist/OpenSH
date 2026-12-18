@@ -388,14 +388,7 @@ fn blend_look(a: WaterLook, b: WaterLook, t: f32) -> WaterLook {
         fresnel_power: l(a.fresnel_power, b.fresnel_power),
         wake: a.wake.lerp(b.wake, t),
         wake_under: a.wake_under.lerp(b.wake_under, t),
-        underwater: opensh_render::UnderwaterLook {
-            extinction: a.underwater.extinction.lerp(b.underwater.extinction, t),
-            albedo: a.underwater.albedo.lerp(b.underwater.albedo, t),
-            light_falloff: a
-                .underwater
-                .light_falloff
-                .lerp(b.underwater.light_falloff, t),
-        },
+        underwater: a.underwater.lerp(&b.underwater, t),
     }
 }
 

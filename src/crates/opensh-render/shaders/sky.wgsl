@@ -174,9 +174,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let layer_dx = dpdx(layer_uv);
     let layer_dy = dpdy(layer_uv);
     if eye_underwater(view) {
-        // Nothing in the way under water: the water's own light, out to infinity.
-        let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
-        return vec4<f32>(water_stored(water_inscatter(view, 1e5, depth)), 1.0);
+        // Nothing in the way under water: the far water, what everything fades into.
+        return vec4<f32>(water_stored(water_far(view)), 1.0);
     }
     let sun = frame.sun_dir.xyz;
     let sun_e = frame.sun_illuminance.rgb;

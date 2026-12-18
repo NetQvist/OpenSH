@@ -374,11 +374,13 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
 
 // ---- Water ------------------------------------------------------------------------------
 // The water volume under the sea surface (documentation/rendering/under-water.md, "Under water"):
-// light falls off with depth (Beer–Lambert with the diffuse attenuation K_d) and a view ray
-// through water keeps exp(−c·d) of what it sees (beam attenuation c = a + b) and gains the
-// light scattered into it (b) from the downwelling light at each depth. Per channel R, G, B;
-// the values come from `frame.water_optics` (src/ocean.rs `UnderwaterLook`: clear ocean by
-// default, the data's under-water fog colour in the game).
+// what an eye under water sees fades in a straight line with its distance into the far
+// water (`water_fade`, `water_far`): the light scattered into a view ray (b) from the
+// downwelling light. Light may fall off with depth (Beer–Lambert with the diffuse
+// attenuation K_d; none in the game: twoteam/behaviour_spec_two_team.md 5.14 (A), the depth's
+// look is the tonemap pass's tint). Per channel R, G, B; the values come from
+// `frame.water_optics` (src/ocean/look.rs `UnderwaterLook`: clear ocean by default, the
+// data's under-water fog colour and fade in the game).
 fn water_scattering() -> vec3<f32> {
     return frame.water_optics[1].xyz;
 }
@@ -543,34 +545,44 @@ fn water_from_above(dir: vec3<f32>, dist: f32, depth: f32) -> f32 {
     return exp(-luminance(water_kd()) * max(rise - WATER_RISE_DEPTH, 0.0));
 }
 
-// `color` seen through `dist` metres of water along `dir` from the camera (an eye under
-// water: pre-exposed, `water_eye_gain`).
-fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
-    let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
-    return water_stored(color * exp(-water_extinction() * dist) + water_inscatter(dir, dist, depth));
+// Share of a surface's own colour faded into the far water at `dist` metres from the
+// camera: a straight line from the fade's start to its end (the data's `Underwater.Fog`,
+// `frame.water_optics[1].w`, `[2].w`; stock: from 40 m behind the eye to 180 m), complete
+// beyond (twoteam/behaviour_spec_two_team.md 5.14 (A); src/ocean/look.rs
+// `UnderwaterLook::fade_at`).
+fn water_fade(dist: f32) -> f32 {
+    let start = frame.water_optics[1].w;
+    let end = max(frame.water_optics[2].w, start + 1.0);
+    return clamp((dist - start) / (end - start), 0.0, 1.0);
 }
 
-// The veil over a surface close to the eye under water: share of its light replaced by the
-// far water's colour within the first metres, on top of the extinction (a fitted choice:
-// the original's dived hull a few metres away is already about a third the water's
-// colour, desaturated blue-grey; with the data's extinction alone it kept its texture's
-// green and rust; documentation/rendering/under-water.md, "Fog along the view ray").
-const WATER_NEAR_VEIL: f32 = 0.28;
-const WATER_NEAR_VEIL_RANGE: f32 = 12.0;
+// The far water along `dir` from the eye, what everything fades into and the empty
+// background: the glow to infinity looking at most level, or a rising ray's glow up to the
+// surface where that is brighter (a water whose light falls with depth: brighter above;
+// with the data's, whose light does not, the level glow, the same in every direction but
+// for the sun's phase). Not pre-exposed.
+fn water_far(dir: vec3<f32>) -> vec3<f32> {
+    let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
+    let far_dir = normalize(vec3<f32>(dir.x, min(dir.y, 0.0), dir.z) + water_side(dir) * 1e-3);
+    let level = water_inscatter(far_dir, 1e4, depth);
+    if dir.y <= 0.0 {
+        return level;
+    }
+    return max(level, water_inscatter(dir, 1e4, depth));
+}
 
-// `color` of a surface seen through `dist` metres of water along `dir`: `water_fog` plus
-// the near veil, which fades the surface towards the water's colour along `dir`
-// (pre-exposed like it).
+// `color` seen through `dist` metres of water along `dir` from the camera (an eye under
+// water: pre-exposed, `water_eye_gain`): faded into the far water by `water_fade`.
+fn water_fog(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
+    return water_stored(mix(color, water_far(dir), water_fade(dist)));
+}
+
+// `color` of a lit surface seen through `dist` metres of water along `dir`: `water_fog`,
+// the light of a surface far over the eye counted as that of one WATER_RISE_DEPTH over it
+// (`water_from_above`; none from the data, whose light does not fall with depth).
 fn water_veil(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
     let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
-    let ext = exp(-water_extinction() * dist);
-    let keep = 1.0 - WATER_NEAR_VEIL * (1.0 - exp(-dist / WATER_NEAR_VEIL_RANGE));
-    // (The water's colour looking down along `dir`, at most level: the glow looking up is
-    // cut off by the surface.)
-    let far_dir = normalize(vec3<f32>(dir.x, min(dir.y, 0.0), dir.z) + water_side(dir) * 1e-3);
-    let far = water_inscatter(far_dir, 1e4, depth);
-    let lit = color * water_from_above(dir, dist, depth);
-    return water_stored(lit * ext * keep + water_inscatter(dir, dist, depth) + far * ext * (1.0 - keep));
+    return water_fog(color * water_from_above(dir, dist, depth), dir, dist);
 }
 
 // Share of the water's sideways glow mixed into the light from below and the total

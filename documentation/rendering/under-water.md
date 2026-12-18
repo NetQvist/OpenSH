@@ -4,9 +4,14 @@
 
 With a sea set, the space below it is a water volume (`frame.wgsl`, "Water"; uniforms
 `Frame.water` and `Frame.water_optics`). Its optics are `WaterLook::underwater`
-(`UnderwaterLook`: extinction `c`, albedo `b/c`, daylight falloff `K_d`, per channel). The
-default is clear open-ocean (Atlantic, oceanic) water, the values below; the game sets them
-from the data ("From the data").
+(`UnderwaterLook`: extinction `c`, albedo `b/c`, daylight falloff `K_d`, per channel; the
+fade with distance; the tint). The default is clear open-ocean (Atlantic, oceanic) water,
+the values below, with stock's fade and no tint; the game sets them from the data ("From the
+data"). The game's picture is the specification's two layers
+(twoteam/behaviour_spec_two_team.md 5.14): everything fades in a straight line with its
+distance into the far water, whose colour is the tables' `UnderwaterFogColor`, and a
+see-through tint of the tables' up and down colours lies over the picture by the depth along
+the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and at 150 m.
 
 - **Camera below the surface**: `OceanPass` keeps a CPU copy of the cascades' displacement
   (`ocean::HeightProbe`) and finds the wavy surface height above the camera (fixed-point
@@ -18,10 +23,23 @@ from the data ("From the data").
   head under the water
   (scope rising, a wave over it, the boat below periscope depth) shows the under-water look
   and a head at the surface the split waterline; the own boat is drawn in every optic.
-- **From the data** (`UnderwaterLook::from_fog`, called by `opensh_app::sea::WaterTables`):
-  - extinction `c` = `EnvData.Underwater.Fog`'s third value read as 1/m (0.0121 in all
-    sets, **Low**, `notes/formats/env.md`), the same in every channel: half the contrast is
-    gone at 57 m, 1 % is left at 380 m;
+- **From the data** (`UnderwaterLook::from_fog`, `with_fade`, `with_tint`, called by
+  `opensh_app::sea::WaterTables`):
+  - the fade (`frame.wgsl` `water_fade`, `UnderwaterLook::fade`): `EnvData.Underwater.Fog`'s
+    first two values are its start and end in the scene's unit of ten metres
+    (twoteam/behaviour_spec_two_team.md 5.14 (A)): stock and OAE −4 and 18, so a surface's
+    own colour is a fifth faded at the eye (the fade starts 40 m behind it), half at 70 m
+    and gone at 180 m; GWX's 15 ends it at 150 m (half at 55 m). In between a straight line;
+    beyond the end only the far water shows. The third value is a packed colour, not a
+    density, and like `Underwater.UpLight` / `DownLight` a start value the tables replace
+    (A?): not used. `FogDistances[].UnderwaterObjectsRelativeZMin/Max` are not used either
+    (no use found, A?);
+  - the far water (`water_far`): what everything fades into and the empty background (the
+    sky pass under water): the glow of the water looking at most level (the glow looking up
+    is cut off by the surface), from the albedo below. With no falloff with depth it is the
+    same in every direction and at every depth but for the sun's phase (brighter towards
+    the refracted sun), so the far water is the fog colour as the exposure shows it. With
+    the default's falloff a rising ray's glow up to the surface counts where it is brighter;
   - albedo: the colour set's `UnderwaterFogColor` (by sun altitude and weather) as the far
     water's colour: its luminance in linear light times `UNDERWATER_FOG_GAIN` 3.0, in the
     hue of its display values raised to `UNDERWATER_HUE_GAMMA` 1.25; the in-scattered light
@@ -35,22 +53,34 @@ from the data ("From the data").
     depth and a lit hull hundreds of times brighter than the water round it. GWX's water
     by day is so a dark grey-blue, as its table has it for most of the day. The floor only
     keeps the frame from going black: GWX's water stays as dark as its own data, and the
-    floor is not raised to make it bluer;
-  - daylight falloff: with `h = ln(max/channel)` of the fog colour in linear light,
-    `K_d = 0.1 + 0.02 · lum(h) + 0.04 · (h − lum(h))` (`UNDERWATER_KD_BASE`,
-    `UNDERWATER_KD_LUMA`, `UNDERWATER_KD_HUE`; stock noon: 0.146, 0.105, 0.088 /m): its
-    luminance (0.112, as before) dims the light and the water's glow with depth, its spread
-    between the channels turns the light on surfaces blue-grey (red lost first). With the
-    spread at the luminance's 0.02 the light under water stayed nearly white and the dived
-    boat close up showed its textures' raw green algae and rust under a white top; at 0.1
-    the hull came out a saturated blue;
-  - fitted by rendering the under-water views beside a surfaced Type VIIC (open Atlantic,
-    1 July, seven times of day and three weathers; `notes/observed/presentation/underwater.md`,
-    sheets in `tools/local/underwater-compare/`): the deep water shows about the fog colour's
-    own display values by day (noon 58,91,107 against the original's 58,87,107; overcast
-    63,74,80 against 63,83,93; 79,92,99 before Snell's window was dimmed), dusk 72,93,101 against 56,71,80, midnight 11,24,28 against
-    21,32,36 (guesses, `open-values.md`). The falloff was fitted earlier to the academy
-    navigation start (`tools/local/game/seafloor/`).
+    floor is not raised to make it bluer. It is ours (the original has none, 5.14 (A)) and
+    lifts the fog colour only, not the tint;
+  - daylight falloff `K_d` 0 (5.14 (A): hulls take the tables' sun and ambient light at any
+    depth, the fade depends on distance alone): the falloff's terms below ("Light falloff",
+    "Light from above", the depth share of the pre-exposure, the surface's picture fading
+    with the way down) act only on the default water;
+  - the extinction `c` 0.0121 /m (`opensh_app::sea::UNDERWATER_EXTINCTION`, *ours*: the
+    value once read from the fog's third value) shapes only the glow of a ray that meets the
+    surface;
+  - the exposure below is fitted to the views beside a surfaced VIIC
+    (`notes/observed/presentation/underwater.md`: the deep water about the fog colour's own
+    display values by day).
+- <a id="tint"></a>**Tint** (`tonemap.wgsl`, `Params::water_tint`;
+  `UnderwaterLook::tint_along`, `Renderer` `water_tint`): while the camera is under water a
+  see-through layer of the tables' `UnderwaterUpColor` / `UnderwaterDownColor` lies over the
+  whole picture (the 2D interface not included), with their factors as its opacity
+  (twoteam/behaviour_spec_two_team.md 5.14 (A; A? which edge takes which point, and the
+  factor as the opacity)). At the picture's top and bottom edges the mix follows the depth of
+  the point `UNDERWATER_TINT_REACH` 100 m out along that edge's line of sight (through the
+  middle of the edge): at or above the surface the up colour, 100 m deep or more the down
+  colour, a straight blend between; down the screen a straight blend from the top edge's to
+  the bottom edge's. It follows the camera's depth and pitch, not the boat's: looking up near
+  the surface the up colour (stock by day 125,152,181 at 0.2), from 100 m down or looking
+  steeply down the down colour (stock 2,15,30 at 0.7, 0.9 at night; GWX 1,3,5 at 0.6 by day
+  and black at 1.0 from a sun 6° high down). It is laid in display values after the tone
+  curve, so the meter, which keys the frame on the fog colour, does not undo it; the
+  depth's whole look is this layer. With the camera crossing the surface the whole picture
+  takes it (*ours*).
 - **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
   below the wavy surface above it) the auto exposure meters the frame in full (adaptation
   strength 1 instead of 0.75) and shows its average at the far water's own display
@@ -65,7 +95,7 @@ from the data ("From the data").
 - <a id="pre-exposure"></a>**Pre-exposure** (`frame.wgsl` `water_eye_gain`, `water_stored`;
   `Renderer::water_eye_gain`): everything an eye under water sees is stored
   `exp(K̄ · the eye's depth)` times brighter (`UnderwaterLook::eye_gain`: the inverse of the
-  glow's fade with depth), times what lifts a dim water's level glow to
+  glow's fade with depth; 1 from the data, whose light does not fall with depth), times what lifts a dim water's level glow to
   `UNDERWATER_STORE_LEVEL` 1/32 (`store_gain`: 1 for the stock day's water, about 8 for
   GWX's, some thousands at night; from the frame's sun, sky and moon,
   `FrameUniforms::water_downwelling`), at most 30 000 a channel (`WATER_STORE_MAX`: a blast's
@@ -107,7 +137,8 @@ from the data ("From the data").
   guess), beam attenuation `c = a + b`, diffuse attenuation of daylight `K_d` = (0.30,
   0.052, 0.026) /m (history: Jerlov oceanic types I–IA). A dark hull fades out at about
   4.8 / c ≈ 60 m (green).
-- **Light falloff** (Beer–Lambert; `frame.wgsl` `water_light`): any lit point below the
+- **Light falloff** (the default water only; from the data `K_d` is 0; Beer–Lambert;
+  `frame.wgsl` `water_light`): any lit point below the
   mean sea level is multiplied by `exp(−K_d·depth)` (forward pass), so hulls darken and
   turn blue-green with depth: the brightness by the falloff's luminance `K̄` at every
   depth, the hue by its spread between the channels over the first `WATER_HUE_DEPTH` 24 m
@@ -141,23 +172,17 @@ from the data ("From the data").
   blue-white shape (observed screenshot of the stock academy navigation course, the
   destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
   its red bottom paint, dark (`tools/local/game/hullmat/`).
-- **Near veil** (`frame.wgsl`, `water_veil`; forward geometry and the terrain): on top of
-  the extinction, up to `WATER_NEAR_VEIL` 0.28 of a surface's light is replaced by the water's
-  colour along the ray (looking down at most level: the glow looking up is cut off by the
-  surface). The fitted rise `1 − e^{−d/12 m}` (`WATER_NEAR_VEIL_RANGE`) keeps
-  more of the close hull's paint and plating visible.
-- **Fog along the view ray**: `color·exp(−c·d) + L_in`, with `L_in` the single scattering of
-  the downwelling light (angle-dependent sun transmission and 93% of skylight) along the
-  ray, integrated analytically because the light at depth `z − s·dir.y` is
-  `exp(−K̄·depth)`: `L_in = b/4π · lum(E₀ · phase) · exp(−K̄·z_cam) · (1 − e^{−k·d}) / k`,
-  `k = c − K̄·dir.y`, with `K̄` the luminance of `K_d` and the light counted by its
-  luminance, so the water's glow keeps the albedo's hue. The phase is boosted towards the refracted sun (water scatters
-  strongly forwards), with a broad lobe (`3 cos⁴`) for the original's bright patch high up
-  towards a low sun. Applied to forward geometry, the ocean seen from below, and the sky
-  pass. Rising rays stop accumulating scattered light at mean sea level. Near zero
-  optical depth the mean `(1 − e^{−x}) / x` (`water_mean`, either sign of `x`) takes its
-  first-order limit.
-- <a id="light-from-above"></a>**Light from above** (`frame.wgsl` `WATER_RISE_DEPTH` 12 m,
+- **Fog along the view ray** (`frame.wgsl` `water_fog`, `water_veil`; forward geometry, the
+  terrain, particles, the ocean seen from below): `mix(color, far, fade(d))`, the far water
+  `water_far` along the ray and the straight-line fade above. The light scattered into the
+  far water, `L_in = b/4π · lum(E₀ · phase) · exp(−K̄·z_cam) · (1 − e^{−k·d}) / k` to infinity
+  (`water_inscatter`, `k = c − K̄·dir.y`; the single scattering of the downwelling light:
+  angle-dependent sun transmission and 93% of skylight, counted by its luminance, so the
+  water's glow keeps the albedo's hue). The phase is boosted towards the refracted sun
+  (water scatters strongly forwards), with a broad lobe (`3 cos⁴`) for the original's bright
+  patch high up towards a low sun. Near zero optical depth the mean `(1 − e^{−x}) / x`
+  (`water_mean`, either sign of `x`) takes its first-order limit.
+- <a id="light-from-above"></a>**Light from above** (the default water only; `frame.wgsl` `WATER_RISE_DEPTH` 12 m,
   *fitted*): the brighter water over the eye shows brighter only over the first 12 m of a
   ray's rise; light from higher up has come down to there through the water like all
   daylight and arrives as the light of that height. The in-scattered glow of a rising ray
@@ -327,24 +352,29 @@ from the data ("From the data").
   86 m (stock before: an oval of another hue, then black; GWX: black), level with the
   boat at 5, 52 and 130 m, straight up from 35 and 96 m, at dusk and at midnight. What to
   check when a water term changes: the same views, in the three sets.
+- **Fade and tint, checked** (game headless, the slice at noon, the VIIC dived at standard,
+  the external camera 40 m off; stock and GWX; camera 20 m and 75 m down looking level and
+  45° down; pairs before | after, local, `tools/local/game/look/r6water/pair_*.jpg`, sheets
+  `sheet_stock.jpg`, `sheet_gwx.jpg`; sRGB box means of the water near the picture's top and
+  bottom): stock level from 20 m 74,107,126 over 64,93,111 (before 79,116,134 over 23,42,51),
+  from 75 m 67,98,118 over 38,59,76 (before 127,164,181 over 18,34,42), looking down from
+  20 m 59,86,105 over 32,53,70, from 75 m 20,39,54 (the down colour); GWX level from 20 m
+  16,29,37 over 16,24,31, looking down from 75 m 3,7,10.
 - **Not yet**: the waterline meniscus, the original's band of dark specks along the
   waterline.
 - **The dived boat close up** (`tools/local/uwhull/`, game headless, the VIIC at periscope
   depth at slow, the external camera 24 m out and 14° below; sheets before | after with
-  numbers; sRGB box means): at 08:00 the upper hull 114,137,141 (before 188,191,183; the
-  screenshot of the original 92,101,104), the lower hull 40,67,78 (before 42,59,55
-  green; original 46,60,63), saturation 0.19 / 0.49 (before 0.04 / 0.29; original 0.12 / 0.27).
+  numbers; sRGB box means; before the fade and the tint): at 08:00 the upper hull
+  114,137,141 (the screenshot of the original 92,101,104), the lower hull 40,67,78
+  (original 46,60,63), saturation 0.19 / 0.49 (original 0.12 / 0.27).
   Rain, heavy rain, storm and overcast at noon and dusk keep the hull's texture
   (`gpu_render_underwater_hull_keeps_texture_in_rain`).
 - **Academy start** (`tools/local/underwater-compare/academy_after.png`, game headless,
   stock navigation course, `--ticks 2 --yaw 0 --pitch -8 --distance 70`): the whole hull and
   the floor 20 m down; far water 63,87,97 against the screenshot of the original,
-  15,24,29 (before the full under-water metering: 14,25,30). The open-Atlantic views and
+  15,24,29. The open-Atlantic views and
   this one disagree by about 2 stops; which table or depth makes the academy's water dark
   is open (`open-values.md`), so the academy is now much too bright and its floor pale.
-- **Screenshots** (`tools/local/render/under/`, viewer `--ocean` with negative `--pitch`):
-  5, 20 and 70 m below a Type VIIC and the camera crossing the surface; the game's external
-  camera at the same depths.
 - **Cost** of the exposure, caustics and underside changes: a few dozen ALU and eight hashes
   per under-water fragment of forward geometry, a mix per surface pixel seen from below; no
   pass, target or texture. 1920×1080 under water beside the boat, best of eight runs on a

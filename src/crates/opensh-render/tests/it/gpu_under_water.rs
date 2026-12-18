@@ -97,7 +97,10 @@ fn gpu_under_water_sun_shafts_by_day_only() {
     );
     assert!(brighter * 10 > d.len(), "too few lit columns: {brighter}");
     assert!(darker * 20 > d.len(), "too few dim gaps: {darker}");
-    assert!(mean.abs() < 0.1 * mean_off, "the mean moved: {mean}");
+    // (A fifth of the frame: the surface 28 m off is faded only a third into the far water
+    // by the straight-line fade, so this frame is darker than the glow the shafts move
+    // about; their own mean is some 3 levels, as with the exponential fog.)
+    assert!(mean.abs() < 0.25 * mean_off, "the mean moved: {mean}");
 
     // At night nothing is drawn: the frames match byte for byte.
     let Some((off, on)) = shafts_pair(-12.0, Vec3::new(0.0, -12.0, 0.0), 25.0) else {

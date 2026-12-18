@@ -52,19 +52,44 @@ pub struct WaterLook {
 }
 
 /// Optics of the water volume, per channel R, G, B (`documentation/rendering/under-water.md`,
-/// "Under water"): what a view ray through water keeps (`exp(−extinction·d)`), the share of the
-/// extinction that scatters light into the ray (`albedo`), and how daylight fades with
-/// depth (`light_falloff`). The default is clear open-ocean water (history-grade
-/// constants); the game sets it from the data's under-water fog colour.
+/// "Under water"): the share of the extinction that scatters light into a view ray
+/// (`albedo`), which sets the far water's glow, how daylight fades with depth
+/// (`light_falloff`), the straight-line fade with distance towards that glow (`fade`) and
+/// the see-through tint over the picture (`tint_up`, `tint_down`). The default is clear
+/// open-ocean water (history-grade constants, no tint); the game sets it from the data
+/// (twoteam/behaviour_spec_two_team.md 5.14 (A): no light falls off with depth, the fade
+/// by distance alone, the tint the only effect of depth).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnderwaterLook {
-    /// Beam attenuation `c = a + b` (1/m).
+    /// Beam attenuation `c = a + b` (1/m): only the shape of the glow along a ray that
+    /// meets the surface (the fade with distance is [`Self::fade`]).
     pub extinction: glam::Vec3,
     /// Single-scattering albedo `b / c` (0..1).
     pub albedo: glam::Vec3,
-    /// Diffuse attenuation of the daylight with depth `K_d` (1/m).
+    /// Diffuse attenuation of the daylight with depth `K_d` (1/m; 0 from the data).
     pub light_falloff: glam::Vec3,
+    /// The fade with the distance from the camera (metres): none at `x`, complete at `y`
+    /// and beyond, a straight line between (the data's `Underwater.Fog` start and end, in
+    /// tens of metres).
+    pub fade: glam::Vec2,
+    /// The tint at or above the surface: colour (sRGB `0..1`, rgb) and opacity (w; the
+    /// tables' `UnderwaterUpColor` and its factor; 0: no tint).
+    pub tint_up: glam::Vec4,
+    /// The tint [`UNDERWATER_TINT_REACH`] deep and more (the tables'
+    /// `UnderwaterDownColor` and its factor).
+    pub tint_down: glam::Vec4,
 }
+
+/// The renderer's default fade with distance (metres, start and end): the stock and OAE
+/// `Underwater.Fog` (−4 and 18 in the scene's unit of ten metres), for a frame with no data.
+pub const UNDERWATER_FADE: glam::Vec2 = glam::Vec2::new(-40.0, 180.0);
+/// The scene's distance unit in metres: `Underwater.Fog`'s start and end count in it
+/// (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+pub const UNDERWATER_FOG_UNIT_M: f32 = 10.0;
+/// How far out along the line of sight of the screen's top and bottom edges the tint's
+/// depth is taken, and the depth at which it is the down colour in full (metres;
+/// twoteam/behaviour_spec_two_team.md 5.14 (A; A? which edge takes which point)).
+pub const UNDERWATER_TINT_REACH: f32 = 100.0;
 
 /// Scale from the luminance of the data's under-water fog colour (linear light) to the
 /// water's single-scattering albedo in [`UnderwaterLook::from_fog`] (fitted with
@@ -74,21 +99,6 @@ pub const UNDERWATER_FOG_GAIN: f32 = 3.0;
 /// Exponent from the fog colour's display values to the albedo's hue in
 /// [`UnderwaterLook::from_fog`] (fitted like [`UNDERWATER_FOG_GAIN`]).
 pub const UNDERWATER_HUE_GAMMA: f32 = 1.25;
-/// Daylight falloff with depth of the clearest channel in [`UnderwaterLook::from_fog`]
-/// (1/m; fitted like [`UNDERWATER_FOG_GAIN`]: the floor 20 m down is dark grey-blue there).
-pub const UNDERWATER_KD_BASE: f32 = 0.1;
-/// Extra falloff per unit of the luminance of `ln(max / channel)` of the fog colour (1/m;
-/// same fit): with [`UNDERWATER_KD_BASE`] it sets the falloff's luminance, which dims the
-/// light and the water's glow with depth.
-pub const UNDERWATER_KD_LUMA: f32 = 0.02;
-/// Spread of the falloff between the channels per unit of `ln(max / channel)` of the fog
-/// colour (1/m), around the luminance set by [`UNDERWATER_KD_LUMA`]: the light reaching a
-/// surface and the light it sends to the eye lose red, then green, so a sunlit hull a few
-/// metres down takes the water's blue-grey (the fog colour's hue after 10 m; fitted to the
-/// observer's screenshot of the original's dived boat close up,
-/// `notes/observed/presentation/underwater.md`). Before it was the luminance's 0.02 and
-/// the light stayed nearly white: the hull showed its textures' raw green and rust.
-pub const UNDERWATER_KD_HUE: f32 = 0.04;
 /// The darkest under-water fog colour [`UnderwaterLook::from_fog`] uses as it is (sRGB
 /// `0..1`; *our choice*: the stock tables' night water, 12,21,24). A darker one is mixed
 /// with it up to its luminance: a mod pack's table that is black at night or nearly black
@@ -142,13 +152,17 @@ impl Default for UnderwaterLook {
             extinction: c,
             albedo: b / c,
             light_falloff: glam::Vec3::new(0.30, 0.052, 0.026),
+            fade: UNDERWATER_FADE,
+            tint_up: glam::Vec4::ZERO,
+            tint_down: glam::Vec4::ZERO,
         }
     }
 }
 
 impl UnderwaterLook {
-    /// Clamped to sensible values (extinction and falloff 0.001 … 5 /m, albedo 0 … 0.99);
-    /// non-finite values fall back to the default's.
+    /// Clamped to sensible values (extinction 0.001 … 5 /m, falloff 0 … 5 /m, albedo
+    /// 0 … 0.99, the fade's end at least a metre past its start, tint colours and
+    /// opacities 0 … 1); non-finite values fall back to the default's.
     pub fn sanitized(self) -> Self {
         let d = Self::default();
         let v = |x: glam::Vec3, f: glam::Vec3, lo: f32, hi: f32| {
@@ -158,24 +172,37 @@ impl UnderwaterLook {
                 f
             }
         };
+        let fade = if self.fade.is_finite() {
+            glam::Vec2::new(self.fade.x, self.fade.y.max(self.fade.x + 1.0))
+        } else {
+            d.fade
+        };
+        let tint = |t: glam::Vec4| {
+            if t.is_finite() {
+                t.clamp(glam::Vec4::ZERO, glam::Vec4::ONE)
+            } else {
+                glam::Vec4::ZERO
+            }
+        };
         Self {
             extinction: v(self.extinction, d.extinction, 1e-3, 5.0),
             albedo: v(self.albedo, d.albedo, 0.0, 0.99),
-            light_falloff: v(self.light_falloff, d.light_falloff, 1e-3, 5.0),
+            light_falloff: v(self.light_falloff, d.light_falloff, 0.0, 5.0),
+            fade,
+            tint_up: tint(self.tint_up),
+            tint_down: tint(self.tint_down),
         }
     }
 
     /// Water whose far colour has the hue and brightness of `fog` (the data's under-water
     /// fog colour, sRGB `0..1`; one darker than [`UNDERWATER_FOG_FLOOR`] mixed with it up
-    /// to its luminance); `extinction` (1/m) is the same in every channel, so objects
-    /// keep their own hue as they fade, like the original's distance fog. The albedo is the
-    /// fog colour's luminance in linear light times [`UNDERWATER_FOG_GAIN`], in the hue of
-    /// its display values raised to [`UNDERWATER_HUE_GAMMA`]. Daylight fades with depth
-    /// towards the fog's hue: with `h = ln(max / channel)` of the fog colour in linear
-    /// light, `K_d = KD_BASE + KD_LUMA · lum(h) + KD_HUE · (h − lum(h))`
-    /// ([`UNDERWATER_KD_BASE`], [`UNDERWATER_KD_LUMA`], [`UNDERWATER_KD_HUE`]): its
-    /// luminance (the glow's fade) from the first two, its spread between the channels
-    /// (the light's colour on surfaces) from the third.
+    /// to its luminance); `extinction` (1/m, the same in every channel) shapes only the
+    /// glow of a ray that meets the surface. The albedo is the fog colour's luminance in
+    /// linear light times [`UNDERWATER_FOG_GAIN`], in the hue of its display values raised
+    /// to [`UNDERWATER_HUE_GAMMA`]. No light falls off with depth (`light_falloff` 0:
+    /// hulls are lit alike at any depth and the far water is the same colour at any depth,
+    /// twoteam/behaviour_spec_two_team.md 5.14 (A)); the fade and the tint are the
+    /// renderer's defaults until [`Self::with_fade`] and [`Self::with_tint`] set the data's.
     pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
         let lin = srgb_to_linear_rgb;
         // A colour darker than the floor: mixed with the floor colour up to its luminance
@@ -197,22 +224,63 @@ impl UnderwaterLook {
         let fog = lin(fog);
         let albedo = (tint / luminance(tint).max(1e-4) * luminance(fog) * UNDERWATER_FOG_GAIN)
             .min(glam::Vec3::splat(0.95));
-        // ln(max / channel), at most 3 (a channel at 5 % of the brightest); a black fog
-        // colour is neutral.
-        let top = fog.max_element();
-        let hue = if top > 1e-4 {
-            (glam::Vec3::splat(top) / fog.max(glam::Vec3::splat(top * 0.05))).ln()
-        } else {
-            glam::Vec3::ZERO
-        };
-        let hue_luma = luminance(hue);
         Self {
             extinction: glam::Vec3::splat(extinction),
             albedo,
-            light_falloff: glam::Vec3::splat(UNDERWATER_KD_BASE + UNDERWATER_KD_LUMA * hue_luma)
-                + UNDERWATER_KD_HUE * (hue - glam::Vec3::splat(hue_luma)),
+            light_falloff: glam::Vec3::ZERO,
+            ..Self::default()
         }
         .sanitized()
+    }
+
+    /// With the fade by distance of the data's `Underwater.Fog` start and end (in the
+    /// scene's unit, [`UNDERWATER_FOG_UNIT_M`]).
+    pub fn with_fade(mut self, start: f32, end: f32) -> Self {
+        self.fade = glam::Vec2::new(start, end) * UNDERWATER_FOG_UNIT_M;
+        self.sanitized()
+    }
+
+    /// With the tint of the tables' `UnderwaterUpColor` and `UnderwaterDownColor` (sRGB
+    /// `0..1`, each with its factor as the opacity; A?).
+    pub fn with_tint(mut self, up: (glam::Vec3, f32), down: (glam::Vec3, f32)) -> Self {
+        self.tint_up = up.0.extend(up.1);
+        self.tint_down = down.0.extend(down.1);
+        self.sanitized()
+    }
+
+    /// The share of a surface's own colour faded into the far water at `dist` metres from
+    /// the camera (0 … 1; `frame.wgsl` `water_fade`).
+    pub fn fade_at(&self, dist: f32) -> f32 {
+        let f = self.sanitized().fade;
+        ((dist - f.x) / (f.y - f.x)).clamp(0.0, 1.0)
+    }
+
+    /// The tint (sRGB colour, opacity) along the line of sight `dir_y` (the sine of its
+    /// angle above level) from an eye `depth` metres under the surface: the depth of the
+    /// point [`UNDERWATER_TINT_REACH`] out along it, the up colour at or above the surface,
+    /// the down colour that deep or deeper, a straight blend between
+    /// (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+    pub fn tint_along(&self, depth: f32, dir_y: f32) -> glam::Vec4 {
+        let l = self.sanitized();
+        let point = depth - UNDERWATER_TINT_REACH * dir_y;
+        let t = (point / UNDERWATER_TINT_REACH).clamp(0.0, 1.0);
+        if t.is_finite() {
+            l.tint_up.lerp(l.tint_down, t)
+        } else {
+            l.tint_up
+        }
+    }
+
+    /// Two looks blended (`t` 0 → `self`, 1 → `other`).
+    pub fn lerp(&self, other: &Self, t: f32) -> Self {
+        Self {
+            extinction: self.extinction.lerp(other.extinction, t),
+            albedo: self.albedo.lerp(other.albedo, t),
+            light_falloff: self.light_falloff.lerp(other.light_falloff, t),
+            fade: self.fade.lerp(other.fade, t),
+            tint_up: self.tint_up.lerp(other.tint_up, t),
+            tint_down: self.tint_down.lerp(other.tint_down, t),
+        }
     }
 
     /// The display brightness of the far water (linear luminance, `0..1`): the fog colour's
@@ -268,10 +336,10 @@ impl UnderwaterLook {
         }
     }
 
-    /// Distance (metres) at which a dark object fades to 1 % of its contrast in the
-    /// clearest channel (`ln 100 / min(c)`).
+    /// Distance (metres) at which everything has faded into the far water (the fade's
+    /// end; nothing beyond it shows).
     pub fn visibility(&self) -> f32 {
-        100f32.ln() / self.extinction.min_element().max(1e-6)
+        self.sanitized().fade.y
     }
 }
 

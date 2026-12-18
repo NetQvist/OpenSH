@@ -40,6 +40,16 @@ these: the full exposure metering under water and its compensation, the albedo g
 exponent of the fog colour, the night light, the caustics
 (`documentation/rendering/under-water.md`).
 
+Since 2026-12-18 OpenSH draws the specification's model (twoteam/behaviour_spec_two_team.md
+5.14 (A), answers_round6_water rows 1 and 2): a straight-line fade by distance into the
+fog colour and a tint of the tables' up and down colours by the depth along the view, no
+light falling with depth. The specification agrees with the reading above (the far water the
+fog colour itself). New against observed (OpenSH: the slice at noon, the camera 20 m down
+40 m from the dived VIIC looking level, the deep water near the picture's bottom; the
+original: noon, the second step under the surface): 64,93,111 against 58,87,107 (before the
+change 23,42,51); the water near the top 74,107,126 (before 79,116,134). Stills:
+`tools/local/game/look/r6water/` (local).
+
 ## The dived boat close up (the observer, 2026-12-13)
 
 The observer's screenshot of the original stock game (local, not tracked): the Type VIIC dived,

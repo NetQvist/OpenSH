@@ -138,7 +138,8 @@ pub(crate) struct FrameUniforms {
     /// The water volume's optics (`frame.wgsl`, "Water"; [`crate::UnderwaterLook`]):
     /// extinction `c`, scattering `b`, daylight falloff `K_d`, per metre (rgb); `[0].w`:
     /// the pre-exposure of what an eye under water sees
-    /// ([`crate::ocean::UnderwaterLook::eye_gain`]; 1 above the water).
+    /// ([`crate::ocean::UnderwaterLook::eye_gain`]; 1 above the water); `[1].w`, `[2].w`:
+    /// the fade's start and end (metres, `UnderwaterLook::fade`).
     pub water_optics: [[f32; 4]; 3],
     /// World anchoring of the procedural patterns on the sea (`frame.wgsl`, `anchor`):
     /// xy unused (0), the render origin's world `(x, z)` modulo [`RIPPLE_PERIOD_M`] (zw),
@@ -165,8 +166,8 @@ fn water_optics(look: &crate::UnderwaterLook) -> [[f32; 4]; 3] {
     let l = look.sanitized();
     [
         l.extinction.extend(1.0).to_array(),
-        (l.extinction * l.albedo).extend(0.0).to_array(),
-        l.light_falloff.extend(0.0).to_array(),
+        (l.extinction * l.albedo).extend(l.fade.x).to_array(),
+        l.light_falloff.extend(l.fade.y).to_array(),
     ]
 }
 
@@ -370,6 +371,9 @@ pub(crate) struct TonemapUniforms {
     /// Local tone (`exposure::LocalTone`): strength (0 = off), the dead zones below and
     /// above the frame's level, the largest change (EV).
     pub local: [f32; 4],
+    /// The under-water tint at the picture's top and bottom edges (sRGB colour, opacity;
+    /// opacity 0 = none; `documentation/rendering/under-water.md`, "Tint").
+    pub water_tint: [[f32; 4]; 2],
 }
 
 impl TonemapUniforms {
@@ -400,6 +404,7 @@ impl TonemapUniforms {
             lens: [0.0; 4],
             lens2: [0.0; 4],
             local: [0.0; 4],
+            water_tint: [[0.0; 4]; 2],
         }
     }
 }
@@ -581,7 +586,7 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 112);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 144);
         assert_eq!(std::mem::size_of::<ExposureUniforms>(), 96);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1888);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);

@@ -43,7 +43,10 @@ fn water_tables_give_the_look() {
         refl_bias: 0.0,
         fog: [0.0; 3],
         wave_bands: vec![band(0.0, 0.9), band(8.0, 0.7)],
-        underwater: Default::default(),
+        underwater: opensh_world::UnderwaterConstants {
+            fog: [-4.0, 15.0, 0.0121],
+            ..Default::default()
+        },
         underwater_fog_z: Vec::new(),
         fog_distances: Vec::new(),
     };
@@ -70,6 +73,12 @@ fn water_tables_give_the_look() {
         UnderwaterLook::from_fog(Vec3::ZERO, UNDERWATER_EXTINCTION).albedo
     );
     assert!(look.underwater.albedo.min_element() > 0.0);
+    // The fade from `Underwater.Fog`'s start and end in tens of metres, no light falling
+    // with depth, the tint from the set's up and down colours
+    // (twoteam/behaviour_spec_two_team.md 5.14).
+    assert_eq!(look.underwater.fade, glam::Vec2::new(-40.0, 150.0));
+    assert_eq!(look.underwater.light_falloff, Vec3::ZERO);
+    assert_eq!(look.underwater.tint_down.w, 1.0);
     // Without the sea constants: the renderer's default reflectance.
     let plain = WaterTables::new(colors, None).look(0, 90.0, 3.0);
     assert_eq!(plain.fresnel_power, WaterLook::default().fresnel_power);
