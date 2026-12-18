@@ -321,6 +321,32 @@ impl KeelState {
         Some(most)
     }
 
+    /// Loads a unit's keel with a blow whose effect at each box (effect units, the data's
+    /// scale) `effect(zone id, distance from model-space point to the box)` gives: every box
+    /// adds effect × multiplier / hit points to what it has taken, as [`Self::load`]. Used
+    /// by a collision's small blast (`damage::keel_collision`). Returns the most loaded box's
+    /// total, `None` without keel data.
+    pub fn load_with(
+        &mut self,
+        id: UnitId,
+        point: DVec3,
+        effect: impl Fn(u32, f64) -> f64,
+    ) -> Option<f64> {
+        let data = self.units.get(id.index())?.clone()?;
+        let taken = self.taken.get_mut(id.index())?;
+        taken.resize(data.boxes.len(), 0.0);
+        let mut most = 0.0f64;
+        for (b, t) in data.boxes.iter().zip(taken.iter_mut()) {
+            let Some(z) = data.zones.get(&b.zone) else {
+                continue;
+            };
+            let e = effect(b.zone, b.distance(point)).max(0.0);
+            *t += e * z.multiplier / z.hit_points;
+            most = most.max(*t);
+        }
+        Some(most)
+    }
+
     /// The most loaded keel box's strain so far (0 without keel data or hits).
     pub fn taken(&self, id: UnitId) -> f64 {
         self.taken

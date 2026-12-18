@@ -314,6 +314,13 @@ impl FireState {
             .map_or(&[], |r| r.zones.as_slice())
     }
 
+    /// The damage each of the unit's burn zones holds (effect units, [`Self::zones`] order).
+    pub fn zone_damage(&self, id: UnitId) -> &[f64] {
+        self.rows
+            .get(id.index())
+            .map_or(&[], |r| r.damage.as_slice())
+    }
+
     /// How brightly a unit burns, 0..1: its strongest fire (small fires count half), or
     /// burning oil it spilled. Lights the unit up at night (`sensors`).
     pub fn glow(&self, id: UnitId) -> f64 {

@@ -248,6 +248,51 @@ pub(super) fn keel_load(
     Some(true)
 }
 
+/// A collision's small blast (twoteam/behaviour_spec_two_team.md 6.18 (A)) on the keel boxes
+/// of ship `unit`: `effect` (the hull's figure, effect units) × the fall-off
+/// ([`blast_fall`], [`COLLISION_BLAST_INNER`]–[`COLLISION_BLAST_OUTER`]) by the distance from
+/// `position` (mission frame) to each box, nothing where the blow is below the box's armour
+/// bar (`bar`: the hull's bar and the armour factor, `fire::zone_bar`; `None`: it pierces).
+/// A keel it loads past its hit points breaks as under a contact hit ([`keel_load`]): the
+/// ship is lost and her hull breaks there. True when it broke now.
+pub(super) fn keel_collision(
+    state: &mut SimState,
+    unit: UnitId,
+    position: DVec3,
+    effect: f64,
+    bar: Option<(f64, f64)>,
+) -> bool {
+    let i = unit.index();
+    let body = state.bodies[i];
+    let at = crate::fire::model_position(&body, position);
+    let table = state.fire.table.clone();
+    let blow = |zone: u32, distance: f64| {
+        let b = effect * blast_fall(COLLISION_BLAST_INNER, COLLISION_BLAST_OUTER, distance);
+        match bar {
+            Some(hull) if b < crate::fire::zone_bar(table.as_deref(), Some(zone), hull) => 0.0,
+            _ => b,
+        }
+    };
+    let Some(strain) = state.damage.keel.load_with(unit, at, blow) else {
+        return false;
+    };
+    if strain < 1.0 || state.damage.keel.is_broken(unit) {
+        return false;
+    }
+    state.damage.keel.broke(unit, state.tick);
+    crate::fire::break_fires(state, unit, at);
+    let row = &mut state.damage.rows[i];
+    if let Some(hull) = row.hull {
+        row.broken = true;
+        row.damage = row.damage.max(hull.hit_points);
+        if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+            let (_, along, _) = hull_relation(&body, &hull.dims, position);
+            flood.break_hull(&m, along);
+        }
+    }
+    true
+}
+
 /// Keel depth of a boat's row (the gauge, [`crate::physics::Depths::keel_depth`]).
 pub(super) fn keel_of(row: &Row, body: &Body) -> f64 {
     row.depths

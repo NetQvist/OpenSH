@@ -481,25 +481,44 @@ fn struck_target(
     }
 }
 
-/// Damage from a collision between hulls (`collision`): [`collision_hit`] at `position`
-/// (the hull's hit points, a hole), and the `struck` zones (the data's boxes that touched
-/// the other hull) share `charge` among them, one equal share each (zones of one id count
-/// once; *ours*):
-/// - a ship's keel zones (`keel`) load the keel with their shares (a ram can break her
-///   back); every struck zone's share reaches the burn zones there (`fire::hit`: a ram can
-///   start a fire);
-/// - a boat's compartment zones (`Zones.cfg` id of a compartment) and the zones outside
-///   the pressure hull (tower, casing, flak) take their shares on their structure, the
-///   equipment zones (an item's zone id: periscopes, planes, screws, tubes...) on the items
-///   and on the zone hosting them (the tower's gear on the tower), any other box on the
-///   compartment under it.
+/// The blow a collision lands on a hull's zones (`collision`, twoteam/behaviour_spec_two_team.md
+/// 6.18 (A)): like a small blast at the contact point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollisionBlow {
+    /// The hull's figure: its damage on the data's scale (effect units, as a zone's
+    /// `HitPoints`), whole within [`COLLISION_BLAST_INNER`] of the contact point.
+    pub effect: f64,
+    /// True for land and the sea bed: no armour bar stops it. Between hulls the blow has no
+    /// armour piercing, so a zone whose bar is above the blow takes nothing.
+    pub pierces: bool,
+}
+
+/// Damage from a collision (`collision`) of `charge` (damage-model units) at `position`: the
+/// hull's hit points and a hole there ([`apply_hit`], no critical roll).
+/// - A ship's zones take `blow` as a small blast at the contact point
+///   (twoteam/behaviour_spec_two_team.md 6.18 (A)): its effect × the blast fall-off
+///   ([`blast_fall`], radii [`COLLISION_BLAST_INNER`] and [`COLLISION_BLAST_OUTER`], A?) by
+///   the distance to the nearest point of each zone's box, against the zone's armour bar
+///   (6.5 (A), "The bar for zones": its own `Armor Level` × the factor, else the hull's; none
+///   when the blow pierces). The burn zones it reaches start their effects and fires by
+///   their damage, and a cargo box it brings to whole explodes (`fire::collision_hit`; 6.6,
+///   6.8 (A)); the keel boxes it reaches load the keel ([`keel_collision`]).
+/// - A boat's `struck` zones (the data's boxes that touched the other hull) share `charge`,
+///   one equal share each (zones of one id count once; *ours*): the compartment zones
+///   (`Zones.cfg` id of a compartment) and the zones outside the pressure hull (tower,
+///   casing, flak) take their shares on their structure, the equipment zones (an item's
+///   zone id: periscopes, planes, screws, tubes...) on the items and on the zone hosting
+///   them (the tower's gear on the tower), any other box on the compartment under it.
 ///
-/// Without struck zones (a hull without boxes) it is [`collision_hit`].
+/// A boat without struck zones (a hull without boxes) and a hull already lost take
+/// [`collision_hit`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hull_collision_hit(
     state: &mut SimState,
     unit: UnitId,
     position: DVec3,
     charge: f64,
+    blow: CollisionBlow,
     struck: &[StruckZone],
     salt: u64,
     events: &mut Vec<SimEvent>,
@@ -508,38 +527,36 @@ pub(crate) fn hull_collision_hit(
     let Some(hull) = state.damage.rows[i].hull.filter(|_| charge > 0.0) else {
         return;
     };
-    if struck.is_empty() || !state.units[i].alive {
+    if !state.units[i].alive {
         collision_hit(state, unit, position, charge, salt, events);
         return;
     }
-    // One entry per zone id (boxes of no zone each count).
-    let mut zones: Vec<StruckZone> = Vec::with_capacity(struck.len());
-    for z in struck {
-        if z.zone.is_none() || !zones.iter().any(|o| o.zone == z.zone) {
-            zones.push(*z);
-        }
-    }
-    let share = charge / zones.len() as f64;
     if !hull.submarine {
-        let keel = state.damage.keel.table.clone();
-        let is_keel = |z: &StruckZone| {
-            z.zone
-                .is_some_and(|id| keel.as_ref().is_some_and(|t| t.zones.contains_key(&id)))
-        };
-        let keel_charge = share * zones.iter().filter(|z| is_keel(z)).count() as f64;
         let hit = Hit {
             unit,
             position,
             charge,
             contact: false,
             shock: false,
-            keel: keel_charge,
+            keel: 0.0,
         };
         apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
-        for z in &zones {
-            crate::fire::hit(state, unit, z.centre, share);
-        }
+        let row = &state.damage.rows[i];
+        let bar = (!blow.pierces).then_some((row.armour, row.penetration.factor));
+        crate::fire::collision_hit(state, unit, position, blow.effect, bar);
+        keel_collision(state, unit, position, blow.effect, bar);
+    } else if struck.is_empty() {
+        collision_hit(state, unit, position, charge, salt, events);
+        return;
     } else {
+        // One entry per zone id (boxes of no zone each count).
+        let mut zones: Vec<StruckZone> = Vec::with_capacity(struck.len());
+        for z in struck {
+            if z.zone.is_none() || !zones.iter().any(|o| o.zone == z.zone) {
+                zones.push(*z);
+            }
+        }
+        let share = charge / zones.len() as f64;
         let hit = Hit {
             unit,
             position,

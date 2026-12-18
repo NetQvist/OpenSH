@@ -178,9 +178,22 @@ fn unstepped(
     heading: f64,
     kt: f64,
 ) -> (World, Vec<Order>) {
+    unstepped_boat(vfs, BOAT, other, depth, at, heading, kt)
+}
+
+/// [`unstepped`] with the boat of class `boat`.
+fn unstepped_boat(
+    vfs: &Vfs,
+    boat: &str,
+    other: &str,
+    depth: f64,
+    at: DVec3,
+    heading: f64,
+    kt: f64,
+) -> (World, Vec<Order>) {
     let catalog = UnitCatalog::build(vfs);
     let mut state = SimState::new(5);
-    let bc = state.add_class(catalog.load(vfs, BOAT).expect("boat"));
+    let bc = state.add_class(catalog.load(vfs, boat).expect("boat"));
     let oc = state.add_class(catalog.load(vfs, other).expect("other class"));
     let boat = state.spawn(
         "boat",
@@ -440,4 +453,234 @@ fn real_collision_save_round_trip_and_determinism() {
             text.len()
         );
     }
+}
+
+/// What a ram did to the rammer: its integrity, its burn zones with damage (name, share of
+/// the zone's hit points, cargo), and its fire, blast and named-effect events.
+struct RamReport {
+    closing: Option<f64>,
+    /// Contacts made (a ram can part and touch again).
+    contacts: usize,
+    /// The boat's and the ship's integrity after the first blow.
+    first: (f64, f64),
+    /// The ship was lost (`Sunk`).
+    ship_lost: bool,
+    /// The boat's and the ship's figures of the first blow (the hull charge it cost each ÷
+    /// `collision::CHARGE_PER_FIGURE`).
+    figures: (f64, f64),
+    /// The boat's and the ship's mass in the blow (kg).
+    masses: (f64, f64),
+    boat_integrity: f64,
+    ship_integrity: f64,
+    zones: Vec<(String, f64, String)>,
+    fires: usize,
+    blasts: usize,
+    effects: Vec<String>,
+}
+
+/// The destroyer `ship` (a class of the set) rams the data's Type XXI, stopped with her keel
+/// `keel` metres down (0: surfaced), at `kt`, `angle` radians off square (0: beam-on, from
+/// her port side; else closing from astern on her port quarter), and runs on `seconds`.
+fn ram_xxi(vfs: &Vfs, ship: &str, keel: Option<f64>, kt: f64, angle: f64) -> RamReport {
+    let catalog = UnitCatalog::build(vfs);
+    let class = catalog.load(vfs, XXI).expect("XXI");
+    let ClassParams::Submarine(p) = &class.params else {
+        panic!("{XXI} is not a boat")
+    };
+    let depth = keel.map_or(0.0, |k| k - p.depths.surface);
+    let (at, heading) = if angle == 0.0 {
+        (DVec3::new(0.0, 0.0, -150.0), PI)
+    } else {
+        let run = 200.0;
+        (
+            DVec3::new(-run * angle.cos(), 0.0, -run * angle.sin()),
+            FRAC_PI_2 + angle,
+        )
+    };
+    let (mut w, orders) = unstepped_boat(vfs, XXI, ship, depth, at, heading, kt);
+    step(&mut w.state, &orders, &mut w.events);
+    w.run(60.0);
+    let table = w.state.fire.table.clone();
+    let name = |id: Option<u32>| {
+        id.and_then(|id| table.as_ref()?.zones.get(&id).map(|z| z.name.clone()))
+            .unwrap_or_else(|| "-".into())
+    };
+    let zones = w.state.fire.zones(w.other);
+    let damage = w.state.fire.zone_damage(w.other);
+    let hit: Vec<(String, f64, String)> = zones
+        .iter()
+        .zip(damage)
+        .filter(|(_, d)| **d > 0.0)
+        .map(|(z, d)| {
+            (
+                name(z.zone),
+                d / z.hit_points.max(1e-9),
+                format!("{:?}", z.cargo),
+            )
+        })
+        .collect();
+    let of_ship = |e: &&SimEvent| match &e.kind {
+        SimEventKind::FireStarted { unit, .. }
+        | SimEventKind::CargoExploded { unit, .. }
+        | SimEventKind::ZoneEffect { unit, .. } => *unit == w.other,
+        _ => false,
+    };
+    let mine: Vec<&SimEvent> = w.events.iter().filter(of_ship).collect();
+    let first_of = |id: UnitId| {
+        w.events
+            .iter()
+            .find_map(|e| match e.kind {
+                SimEventKind::Damaged { unit, integrity } if unit == id => Some(integrity),
+                _ => None,
+            })
+            .unwrap_or(1.0)
+    };
+    let first = (first_of(w.boat), first_of(w.other));
+    let figure = |id: UnitId, integrity: f64| {
+        (1.0 - integrity) * w.state.damage.hull_hit_points(id)
+            / opensh_sim::collision::CHARGE_PER_FIGURE
+    };
+    let ClassParams::Ship(sp) = &w.state.class_of(w.other).params else {
+        panic!("{ship} is not a ship")
+    };
+    let boat_mass = if keel.is_some() {
+        p.submerged_mass.max(p.ship.mass)
+    } else {
+        p.ship.mass
+    };
+    RamReport {
+        closing: w.collisions().first().copied(),
+        contacts: w.collisions().len(),
+        first,
+        figures: (figure(w.boat, first.0), figure(w.other, first.1)),
+        masses: (boat_mass, sp.mass),
+        ship_lost: w
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::Sunk { unit, .. } if unit == w.other)),
+        boat_integrity: w.state.damage.integrity(w.boat),
+        ship_integrity: w.state.damage.integrity(w.other),
+        zones: hit,
+        fires: mine
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::FireStarted { .. }))
+            .count(),
+        blasts: mine
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::CargoExploded { .. }))
+            .count(),
+        effects: mine
+            .iter()
+            .filter_map(|e| match &e.kind {
+                SimEventKind::ZoneEffect { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect(),
+    }
+}
+
+/// The boat of the observer's report (2026-12-18): a Type XXI.
+const XXI: &str = "SSTypeXXI";
+/// Destroyers of 1,600–2,000 t in every set.
+const DESTROYERS: [&str; 2] = ["DDJClass", "DDTribal"];
+
+/// A destroyer rams a Type XXI (the observer, 2026-12-18: the rammer burst into fire): an
+/// ordinary ram at 15–25 kt, surfaced or at periscope depth, beam-on or glancing, sets off
+/// no cargo blast and starts no fire on the destroyer; both hulls take damage, the boat
+/// the larger share of hers.
+#[test]
+#[ignore]
+fn real_collision_destroyer_rams_a_type_xxi() {
+    let mut bad = Vec::new();
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let class = catalog.load(&vfs, XXI).expect("XXI");
+        let ClassParams::Submarine(p) = &class.params else {
+            panic!()
+        };
+        let scope = p.depths.periscope;
+        for ship in DESTROYERS {
+            if let Ok(c) = catalog.load(&vfs, ship)
+                && let ClassParams::Ship(sp) = &c.params
+            {
+                let zon = |m: &str| {
+                    opensh_sim::damage::equipment::HullArmour::load(&vfs, m)
+                        .map(|h| (h.level, h.hit_points))
+                };
+                println!(
+                    "{label} {ship}: mass {:.0} t, hull armour and hit points {:?}; {XXI} \
+                     surfaced {:.0} t, dived {:.0} t, {:?}",
+                    sp.mass / 1000.0,
+                    zon(&c.model),
+                    p.ship.mass / 1000.0,
+                    p.submerged_mass / 1000.0,
+                    zon(&class.model),
+                );
+            }
+            for (keel, at) in [(None, "surfaced"), (Some(scope), "periscope")] {
+                for (angle, how) in [(0.0, "beam-on"), (30f64.to_radians(), "glancing 30")] {
+                    for kt in [15.0, 20.0, 25.0, 30.0] {
+                        let r = ram_xxi(&vfs, ship, keel, kt, angle);
+                        println!(
+                            "{label} {ship} {at} {how} {kt} kt: closing {:?} ({} contacts), \
+                             first blow boat {:.3} ship {:.3} (figures {:.0} / {:.0}); after 60 s \
+                             boat {:.3}, ship \
+                             {:.3}{}, fires {}, blasts {}, effects {:?}, zones {:?}",
+                            r.closing.map(|c| (c * 100.0).round() / 100.0),
+                            r.contacts,
+                            r.first.0,
+                            r.first.1,
+                            r.figures.0,
+                            r.figures.1,
+                            r.boat_integrity,
+                            r.ship_integrity,
+                            if r.ship_lost { " (lost)" } else { "" },
+                            r.fires,
+                            r.blasts,
+                            r.effects,
+                            r.zones
+                                .iter()
+                                .map(|(n, s, c)| format!("{n} {s:.2} {c}"))
+                                .collect::<Vec<_>>(),
+                        );
+                        let case = format!("{label} {ship} {at} {how} {kt} kt");
+                        if kt <= 25.0 && r.closing.is_some() && r.blasts + r.fires > 0 {
+                            bad.push(format!("{case}: fire or blast on the rammer"));
+                        }
+                        // Both hulls share one energy: each figure is it × 10 ÷ the hull's own
+                        // mass, the lighter taking the larger (6.18 (A)).
+                        if r.closing.is_some() && r.first.0 > 0.0 && r.first.1 > 0.0 {
+                            let ratio = r.figures.1 / r.figures.0;
+                            let want = r.masses.0 / r.masses.1;
+                            if (ratio / want - 1.0).abs() > 0.02 {
+                                bad.push(format!(
+                                    "{case}: figures {:?}, masses {:?}",
+                                    r.figures, r.masses
+                                ));
+                            }
+                        }
+                        // A beam-on ram at 15 kt: the figure of the bounce's energy with the
+                        // hulls' `Rebound` 0.45; it costs both hulls, neither breaks.
+                        if angle == 0.0 && kt == 15.0 {
+                            let v = r.closing.unwrap_or(0.0);
+                            let (mb, ms) = r.masses;
+                            let mu = mb * ms / (mb + ms);
+                            let energy = 0.5 * mu * v * v * (1.0 - 0.45 * 0.45);
+                            let want = energy * 10.0 / ms;
+                            if !(0.9 * want..=1.1 * want).contains(&r.figures.1)
+                                || r.first.0 >= 1.0
+                                || r.first.1 <= 0.0
+                            {
+                                bad.push(format!(
+                                    "{case}: ship figure {:.0} of {want:.0}",
+                                    r.figures.1
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }

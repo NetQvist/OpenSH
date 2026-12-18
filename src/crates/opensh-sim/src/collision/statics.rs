@@ -359,7 +359,14 @@ fn resolve(state: &mut SimState, s: &Shape, h: &WallHit, new: bool, events: &mut
     }
     let zones: Vec<StruckZone> = super::struck_zones(s, &h.struck);
     let charge = SEABED_CHARGE_PER_FIGURE * figure;
-    damage::hull_collision_hit(state, s.id, h.point, charge, &zones, WALL_SALT, events);
+    // Land pierces: no armour bar stops its blow on her zones (6.18 (A)).
+    let blow = damage::CollisionBlow {
+        effect: figure,
+        pierces: true,
+    };
+    damage::hull_collision_hit(
+        state, s.id, h.point, charge, blow, &zones, WALL_SALT, events,
+    );
 }
 
 /// The damage roll's salt for a wall contact (`damage::hull_collision_hit`).

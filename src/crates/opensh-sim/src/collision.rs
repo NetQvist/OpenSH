@@ -51,12 +51,15 @@ pub const COLLISION_FACTOR: f64 = 10.0;
 /// A hull takes damage only when its figure (energy lost × factor ÷ its mass, J/kg) exceeds
 /// this (6.18 (A): 0.1; A? the item leaves the figure's unit open, read here as J/kg).
 pub const DAMAGE_FLOOR: f64 = 0.1;
-/// The damage model's charge per unit of a hull's figure. *Ours*, calibrated so an 800 t
-/// boat takes the charge of the earlier `energy / 10 kJ` (a 14 000 t merchant ramming a
-/// surfaced Type VIIC beam-on at 12 kt breaks her; history: rammed boats were mostly lost,
-/// `notes/manual/enemy-threats.md`): 800 000 kg ÷ (10 × 10 kJ). The item says to calibrate by
-/// damage, not joules (6.18 (A?)).
-pub const CHARGE_PER_FIGURE: f64 = 8.0;
+/// The damage model's charge per unit of a hull's figure. The item makes the figure each
+/// hull's damage (6.18 (A)); its unit is open (A?), read here as J/kg and as hit points of the
+/// data's hull scale (a boat's `.zon` `Hit_Points`, a ship's on the same scale): so one unit
+/// is [`damage::HULL_POINT_HIT_POINTS`] of the damage model's charge, a boat's hull being her
+/// data hit points × that, a destroyer's about the same (stock `DDJClass` 1066 against her
+/// `.zon` 250). *Ours* (the reading of the unit; the item says to calibrate by damage, not
+/// joules). A 15 kt beam-on ram between a 2 367 t destroyer and a surfaced 1 647 t Type XXI
+/// (stock) costs the destroyer 98 of her 250 hull points and the boat 140 of her 450.
+pub const CHARGE_PER_FIGURE: f64 = damage::HULL_POINT_HIT_POINTS;
 /// A net's impact below this energy (J) only holds the hull (`hazards`). *Guess.*
 pub const MIN_ENERGY: f64 = 50.0e3;
 /// A net's impact energy per unit of the damage model's charge (J; `hazards`, with its own
@@ -738,7 +741,13 @@ fn resolve(
             continue;
         }
         let charge = figure * CHARGE_PER_FIGURE * boat;
-        damage::hull_collision_hit(state, id, point, charge, &zones, k as u64, events);
+        // Its zones take the figure as a small blast at the contact point, against their
+        // armour bars (no piercing; 6.18 (A)).
+        let blow = damage::CollisionBlow {
+            effect: figure,
+            pierces: false,
+        };
+        damage::hull_collision_hit(state, id, point, charge, blow, &zones, k as u64, events);
     }
 }
 

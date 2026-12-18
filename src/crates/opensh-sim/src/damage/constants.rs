@@ -188,8 +188,13 @@ pub const BLAST_FALL_STRETCH: f64 = 4.0;
 /// every record, scaled only by its two radii (stock charge 4.5 / 40 m: 0.92 at 5 m, 0.60 at
 /// 8 m, 0.42 at 11 m, 0.19 at 20 m, a sixteenth at 40 m).
 pub fn hull_blast_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) -> f64 {
-    let r0 = damage.min_radius.max(0.0);
-    let r1 = damage.max_radius;
+    blast_fall(damage.min_radius, damage.max_radius, distance)
+}
+
+/// The blast fall-off of [`hull_blast_fall`] for an inner radius `r0` and an outer radius `r1`
+/// (m): whole within `r0`, 1 / s² between them, nothing past `r1`.
+pub fn blast_fall(r0: f64, r1: f64, distance: f64) -> f64 {
+    let r0 = r0.max(0.0);
     if distance <= r0 {
         return 1.0;
     }
@@ -199,6 +204,12 @@ pub fn hull_blast_fall(damage: &crate::guns::data::AmmoDamage, distance: f64) ->
     let s = 1.0 + (BLAST_FALL_STRETCH - 1.0) * (distance - r0) / (r1 - r0);
     1.0 / (s * s)
 }
+
+/// Inner radius (m) of the small blast a collision lands as on each hull: whole within it
+/// (twoteam/behaviour_spec_two_team.md 6.18 (A; A? the radii: about 1 m and 5 m)).
+pub const COLLISION_BLAST_INNER: f64 = 1.0;
+/// Outer radius (m) of a collision's small blast: nothing reaches past it (6.18 (A?)).
+pub const COLLISION_BLAST_OUTER: f64 = 5.0;
 
 /// The armour piercing value of a cargo blast (`AP`; twoteam/behaviour_spec_two_team.md 6.8
 /// (A), round 5: fixed, not from any data file, drawn within the `Penetration Threshold` as
