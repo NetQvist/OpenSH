@@ -37,15 +37,15 @@ Constants that observation could confirm, by priority: `open-values.md`.
     water the waterline meniscus and dark specks (`rendering/under-water.md`); volumetric clouds in the reflection and secondary view; with clouds Off the halo is still dimmed by the deck's mean sun transmittance; stock's volumetric clouds, all in the data's clouds fog, read as flat grey cut-outs (the flat layer shows soft wisps)
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
-    hull marks fading or washing off, stains leaning downwind (`rendering/hull-marks.md`); steam where
+    hull marks fading or washing off (`rendering/hull-marks.md`); steam where
     fire meets water, lasting wetness, the camera following a sinking ship under water, debris
     by ship type (`rendering/sinking.md`); hulls in the water: a crest climbing the casing of a bow driven under
     at speed, the waves' own rise and the hull's own water in the cut, ships' decks from the
     profile; the simulation's flank surfacing levels the boat before the deck breaks, so no
     bow-high break sheet (`rendering/hulls-in-water.md`, "Not yet"); foam lingering after crests (`rendering/effects/particles.md`);
     light tracks, other boats' crews (`rendering/animation.md`); the glass sheet's middle discs
-    (`rendering/state-materials.md`); physical light units, local exposure
-    (`rendering/lighting.md`); forests: a graphics-menu setting, a cross-fade or impostors
+    (`rendering/state-materials.md`); exposure fusion, a debug histogram view
+    (`rendering/lighting.md`, "Not yet"); forests: a graphics-menu setting, a cross-fade or impostors
     far away, the cost not measured, the harbours' trees still without leaves (the leaf colour key
     only in the forest kit) (`rendering/forests.md`, "Not yet"). S–M each; `opensh-render`, `opensh-app`.
 21. **Settings:** particles other than the bursts (smoke and fire emitters, the

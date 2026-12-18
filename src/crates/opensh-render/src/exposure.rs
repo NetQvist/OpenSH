@@ -4,7 +4,13 @@
 //! image, meter it with a trimmed average of log2 luminance and adapt the exposure over
 //! time; the tonemap pass reads the result from a small GPU buffer (no CPU readback). The
 //! functions here are the CPU copies of that math: they must stay in step with the shader
-//! and are what the unit tests check.
+//! and are what the unit tests check. The renderer's light unit and the scene kinds with
+//! their metering: [`units`], [`scene`].
+
+pub mod scene;
+pub mod units;
+
+pub use scene::{ExposureScene, MeterFrame, MeterView};
 
 /// Histogram bins (bin 0 holds everything darker than [`HISTOGRAM_MIN_LOG2`]).
 pub const HISTOGRAM_BINS: usize = 256;
@@ -70,6 +76,19 @@ pub struct ExposureSettings {
     /// the bright sky round it) meters no brighter than a view of the sea away from it, so
     /// the picture does not darken ([`meter_ceiling_log2`]).
     pub horizon_ceiling_ev: Option<f32>,
+    /// Metering weight of the pixels looking above the horizon (0–1; 1 = no difference):
+    /// the sky counts less than the sea, the ships and the land, so the picture does not
+    /// darken as more sky comes into view ([`pixel_weight`]).
+    pub sky_weight: f32,
+    /// Share (0–1) of the metered average taken from the expected outdoor level under the
+    /// frame's horizon sky ([`ANCHOR_BELOW_HORIZON_EV`], [`anchored`]) instead of from the
+    /// pixels: a view filled by the sky or by the sea's glitter meters nearer a normal
+    /// view (0 = none; only with a known horizon sky).
+    pub anchor_share: f32,
+    /// A pixel counts in the meter as at most this many EV over mid-grey at the exposure
+    /// applied so far ([`clip_luminance`]): a flash, the sun disc and its glints cannot pull
+    /// the meter more than a white wall would (`None` = no clip).
+    pub flash_clip_ev: Option<f32>,
 }
 
 impl Default for ExposureSettings {
@@ -94,6 +113,9 @@ impl ExposureSettings {
         center_weight: 2.0,
         adaptation_strength: 0.75,
         horizon_ceiling_ev: Some(HORIZON_CEILING_EV),
+        sky_weight: SKY_WEIGHT,
+        anchor_share: ANCHOR_SHARE,
+        flash_clip_ev: Some(FLASH_CLIP_EV),
     };
 
     /// Manual exposure (only `Lighting::exposure`), the other values as in [`Self::AUTO`].
@@ -130,7 +152,45 @@ impl ExposureSettings {
             adaptation_strength: finite(self.adaptation_strength, d.adaptation_strength)
                 .clamp(0.0, 1.0),
             horizon_ceiling_ev: self.horizon_ceiling_ev.filter(|v| v.is_finite()),
+            sky_weight: finite(self.sky_weight, d.sky_weight).clamp(0.0, 1.0),
+            anchor_share: finite(self.anchor_share, d.anchor_share).clamp(0.0, 0.9),
+            flash_clip_ev: self.flash_clip_ev.filter(|v| v.is_finite()),
         }
+    }
+}
+
+/// Default [`ExposureSettings::sky_weight`]. *Our choice*, as a camera's matrix metering
+/// does: about a third, so a view half sky, half sea meters mostly on the sea.
+pub const SKY_WEIGHT: f32 = 0.35;
+/// Sine of the elevation over which a pixel's ray goes from sea to sky in the meter (2°):
+/// the horizon line is not a hard cut in the weights.
+pub const SKY_FADE_SIN: f32 = 0.035;
+/// Default [`ExposureSettings::anchor_share`]. *Our choice*: enough that a view filled by
+/// the sky moves the exposure about a third less than the pixels alone would.
+pub const ANCHOR_SHARE: f32 = 0.3;
+/// The expected metered level of an outdoor view, in EV below the luminance of the sky just
+/// above the horizon: a view of the sea away from the sun meters 1.7–2.1 EV below it
+/// (`documentation/rendering/lighting.md`, "Ceiling into the sun"); the middle of that.
+pub const ANCHOR_BELOW_HORIZON_EV: f32 = 1.85;
+/// Default [`ExposureSettings::flash_clip_ev`]. *Our choice*: 4 EV over mid-grey is about
+/// 1.5 EV past the tone curve's white, so ordinary highlights meter as they are.
+pub const FLASH_CLIP_EV: f32 = 4.0;
+
+/// A pixel's luminance as the meter counts it: at most `clip_ev` EV over [`KEY`] at the
+/// exposure `prev_ev` applied so far (`None` for either: as it is).
+pub fn clip_luminance(luminance: f32, prev_ev: Option<f32>, clip_ev: Option<f32>) -> f32 {
+    match (prev_ev, clip_ev) {
+        (Some(e), Some(c)) => luminance.min((KEY.log2() - e + c).exp2()),
+        _ => luminance,
+    }
+}
+
+/// The metered average with the expected level `anchor` (log2 luminance) mixed in at
+/// `share`; `None` for the anchor leaves it as metered.
+pub fn anchored(metered_log2: f32, anchor_log2: Option<f32>, share: f32) -> f32 {
+    match anchor_log2 {
+        Some(a) => metered_log2 + (a - metered_log2) * share.clamp(0.0, 1.0),
+        None => metered_log2,
     }
 }
 
@@ -192,6 +252,64 @@ pub fn display_exposure(display: f32, radiance: f32) -> Option<f32> {
     (radiance > 0.0 && radiance.is_finite()).then(|| tone_curve_inverse(display) / radiance)
 }
 
+/// The local tone step (`tonemap.wgsl` `local_tone`, `documentation/rendering/lighting.md`,
+/// "Local tone"): where a pixel's neighbourhood (the bloom chain's blur, exposed) lies more
+/// than its dead zone below or above the frame's own level (the metered average at the
+/// exposure applied; mid-grey without a meter), the pixel is pulled back by `strength` of
+/// the excess, at most `max_ev` (on the scene, before the bloom's glare is laid over it).
+/// A mild local exposure: what stands far above the frame's level is held down and what
+/// lies far below it lifted, while the frame's brightness (a dark night, a bright noon)
+/// stays the global exposure's. Needs the bloom chain (none with bloom off), and
+/// is off in rooms (their baked light is shown as stored) and in secondary views.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LocalTone {
+    /// Share of the excess taken back (0 = off).
+    pub strength: f32,
+    /// The dead zone below the frame's level (EV): a darker neighbourhood is lifted.
+    pub dark_dead_ev: f32,
+    /// The dead zone above the frame's level (EV): a brighter neighbourhood is held down.
+    /// Wider than the dark one, so the sky (about 1.5–2 EV over a sea view's level) stays
+    /// as the data's sky colours show it.
+    pub bright_dead_ev: f32,
+    /// The largest change (EV).
+    pub max_ev: f32,
+}
+
+impl LocalTone {
+    /// The default. *Our choice*: a third of the excess beyond 1.5 EV below or 2.5 EV
+    /// above the frame's level, at most 1 EV.
+    pub const DEFAULT: Self = Self {
+        strength: 0.35,
+        dark_dead_ev: 1.5,
+        bright_dead_ev: 2.5,
+        max_ev: 1.0,
+    };
+    /// No local tone step.
+    pub const OFF: Self = Self {
+        strength: 0.0,
+        ..Self::DEFAULT
+    };
+}
+
+impl Default for LocalTone {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// The local tone step's change (EV) for a neighbourhood of exposed luminance `local` in a
+/// frame whose exposed level is `level`.
+pub fn local_tone_ev(local: f32, level: f32, t: &LocalTone) -> f32 {
+    let d = local.max(1e-8).log2() - level.max(1e-8).log2();
+    let dead = if d > 0.0 {
+        t.bright_dead_ev
+    } else {
+        t.dark_dead_ev
+    };
+    let excess = d.signum() * (d.abs() - dead).max(0.0);
+    (-t.strength * excess).clamp(-t.max_ev, t.max_ev)
+}
+
 /// Histogram bin of a luminance: 0 below the range (and for zero, negative or NaN), else
 /// 1..=255 spread evenly over log2 luminance.
 pub fn histogram_bin(luminance: f32) -> usize {
@@ -205,12 +323,23 @@ pub fn histogram_bin(luminance: f32) -> usize {
 
 /// Metering weight of pixel `(x, y)` in a `width`×`height` image, in half steps: 2 at
 /// and outside the edge of the inscribed ellipse, up to `2 + 2 × center_weight` at the
-/// centre (integers, so the histogram sums are exact and order-independent).
-pub fn pixel_weight(x: u32, y: u32, width: u32, height: u32, center_weight: f32) -> u32 {
+/// centre, times [`ExposureSettings::sky_weight`] as far as the pixel looks above the
+/// horizon (`sky`, 0–1, [`MeterView::sky_share`]), at least 1 (integers, so the histogram
+/// sums are exact and order-independent).
+pub fn pixel_weight(
+    (x, y): (u32, u32),
+    (width, height): (u32, u32),
+    center_weight: f32,
+    (sky, sky_weight): (f32, f32),
+) -> u32 {
     let d = |p: u32, n: u32| (p as f32 + 0.5) / n as f32 * 2.0 - 1.0;
     let (dx, dy) = (d(x, width), d(y, height));
     let falloff = (1.0 - (dx * dx + dy * dy)).max(0.0);
-    2 + (2.0 * center_weight * falloff).round() as u32
+    let base = 2.0 + (2.0 * center_weight * falloff).round();
+    let sky = sky.clamp(0.0, 1.0);
+    (base * (1.0 - sky * (1.0 - sky_weight.clamp(0.0, 1.0))))
+        .round()
+        .max(1.0) as u32
 }
 
 /// log2 luminance a bin stands for: its centre (bin 0: the bottom of the range).

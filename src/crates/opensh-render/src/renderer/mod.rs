@@ -379,6 +379,8 @@ pub struct Renderer {
     world_hidden: bool,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
     exposure: ExposureSettings,
+    /// The local tone step (`exposure::LocalTone`).
+    local_tone: crate::exposure::LocalTone,
     /// The camera of the last prepared frame is below the sea surface (its exposure takes
     /// [`crate::ocean::UNDERWATER_EXPOSURE_EV`]).
     camera_under_water: bool,
@@ -577,6 +579,7 @@ impl Renderer {
             scene_blur: 0.0,
             world_hidden: false,
             exposure: ExposureSettings::default(),
+            local_tone: crate::exposure::LocalTone::DEFAULT,
             linear_clamp: create_linear_clamp(device),
             instance_buffer,
             targets: None,

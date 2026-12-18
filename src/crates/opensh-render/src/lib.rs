@@ -118,7 +118,7 @@ pub use effects::{
 };
 pub use effects::{HULL_SPRITES, HullEmitter, HullPart, HullSpray, HullSprayId, SprayScales};
 pub use error::RenderError;
-pub use exposure::{ExposureMode, ExposureReading, ExposureSettings};
+pub use exposure::{ExposureMode, ExposureReading, ExposureSettings, LocalTone};
 pub use forest::{ForestBatch, ForestSettings, ForestTree};
 pub use gpu_timer::{GpuTimes, PASSES as GPU_PASSES};
 pub use graphics::{

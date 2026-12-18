@@ -162,6 +162,23 @@ impl Renderer {
         self.world_hidden = hidden;
     }
 
+    /// The local tone step in use (default [`crate::LocalTone::DEFAULT`]).
+    pub fn local_tone(&self) -> crate::LocalTone {
+        self.local_tone
+    }
+
+    /// Changes the local tone step ([`crate::LocalTone`]; [`crate::LocalTone::OFF`] turns it
+    /// off).
+    pub fn set_local_tone(&mut self, tone: crate::LocalTone) {
+        let finite = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        self.local_tone = crate::LocalTone {
+            strength: finite(tone.strength).min(1.0),
+            dark_dead_ev: finite(tone.dark_dead_ev),
+            bright_dead_ev: finite(tone.bright_dead_ev),
+            max_ev: finite(tone.max_ev),
+        };
+    }
+
     /// Exposure settings in use (sanitized; `Manual` if auto-exposure is unsupported).
     pub fn exposure_settings(&self) -> ExposureSettings {
         self.exposure

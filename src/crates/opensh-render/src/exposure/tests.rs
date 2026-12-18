@@ -35,12 +35,108 @@ fn the_tone_curve_inverts() {
 
 #[test]
 fn centre_weighs_more_and_fits_in_u32() {
-    assert_eq!(pixel_weight(0, 0, 100, 100, 3.0), 2);
-    assert_eq!(pixel_weight(50, 50, 101, 101, 3.0), 8);
-    assert_eq!(pixel_weight(50, 50, 101, 101, 0.0), 2);
-    assert!(pixel_weight(30, 50, 101, 101, 2.0) > pixel_weight(10, 50, 101, 101, 2.0));
-    let max = u64::from(pixel_weight(0, 0, 1, 1, MAX_CENTER_WEIGHT));
+    let w = |x, y, size, c| pixel_weight((x, y), (size, size), c, (0.0, 1.0));
+    assert_eq!(w(0, 0, 100, 3.0), 2);
+    assert_eq!(w(50, 50, 101, 3.0), 8);
+    assert_eq!(w(50, 50, 101, 0.0), 2);
+    assert!(w(30, 50, 101, 2.0) > w(10, 50, 101, 2.0));
+    let max = u64::from(pixel_weight((0, 0), (1, 1), MAX_CENTER_WEIGHT, (0.0, 1.0)));
     assert!(16384u64 * 16384 * max <= u64::from(u32::MAX));
+    // The sky counts less, never nothing.
+    let sky = |s| pixel_weight((50, 50), (101, 101), 3.0, (s, SKY_WEIGHT));
+    assert_eq!(sky(1.0), 3);
+    assert_eq!(sky(0.0), 8);
+    assert_eq!(pixel_weight((0, 0), (100, 100), 0.0, (1.0, 0.0)), 1);
+}
+
+#[test]
+fn the_meter_tells_sky_from_sea() {
+    // Level camera, 60° vertical field of view, 16:9.
+    let cam = crate::camera::Camera::look_at(
+        glam::Vec3::new(0.0, 10.0, 0.0),
+        glam::Vec3::new(0.0, 10.0, -100.0),
+        60f32.to_radians(),
+        0.1,
+        1000.0,
+    );
+    let v = MeterView::new(&cam, 16.0 / 9.0);
+    assert_eq!(v.sky_share(0.0, 0.5), 1.0);
+    assert_eq!(v.sky_share(0.9, -0.2), 0.0);
+    assert_eq!(v.sky_share(0.0, 0.0), 0.0, "the horizon itself is sea");
+    // Pitched down 45°: the whole view is below the horizon.
+    let down = crate::camera::Camera::look_at(
+        glam::Vec3::new(0.0, 10.0, 0.0),
+        glam::Vec3::new(0.0, -90.0, -100.0),
+        60f32.to_radians(),
+        0.1,
+        1000.0,
+    );
+    let v = MeterView::new(&down, 16.0 / 9.0);
+    assert_eq!(v.sky_share(1.0, 1.0), 0.0);
+}
+
+#[test]
+fn flashes_are_clipped_and_the_sky_view_anchored() {
+    // At exposure 0 a pixel counts at most 4 EV over mid-grey.
+    let clip = (KEY.log2() + FLASH_CLIP_EV).exp2();
+    assert!((clip_luminance(1e4, Some(0.0), Some(FLASH_CLIP_EV)) - clip).abs() < 1e-3);
+    assert_eq!(clip_luminance(0.1, Some(0.0), Some(FLASH_CLIP_EV)), 0.1);
+    assert_eq!(clip_luminance(1e4, None, Some(FLASH_CLIP_EV)), 1e4);
+    // A view filled by the sky (metered at the horizon sky) moves part way only.
+    let s = ExposureSettings::default();
+    let meter = MeterFrame {
+        horizon: 1.0,
+        ..MeterFrame::default()
+    };
+    let a = meter.anchor_log2(&s).unwrap();
+    assert_eq!(a, -ANCHOR_BELOW_HORIZON_EV);
+    let sky_view = anchored(0.0, Some(a), s.anchor_share);
+    assert!((sky_view - (-ANCHOR_BELOW_HORIZON_EV * s.anchor_share)).abs() < 1e-6);
+    // A normal view (at the anchor) is unchanged; no horizon, no anchor.
+    assert_eq!(anchored(a, Some(a), s.anchor_share), a);
+    assert_eq!(MeterFrame::default().anchor_log2(&s), None);
+}
+
+#[test]
+fn scene_kinds_change_only_their_own_values() {
+    let s = ExposureSettings::default();
+    assert_eq!(ExposureScene::of(false, false, 0.5), ExposureScene::Outside);
+    assert_eq!(ExposureScene::of(false, false, -0.2), ExposureScene::Night);
+    assert_eq!(
+        ExposureScene::of(false, true, 0.5),
+        ExposureScene::UnderWater
+    );
+    assert_eq!(ExposureScene::of(true, true, 0.5), ExposureScene::Interior);
+    assert_eq!(ExposureScene::Outside.settings(&s), s);
+    let night = ExposureScene::Night.settings(&s);
+    assert!(night.brighten_speed < s.brighten_speed);
+    assert_eq!((night.min_ev, night.max_ev), (s.min_ev, s.max_ev));
+    let water = ExposureScene::UnderWater.settings(&s);
+    assert_eq!(water.adaptation_strength, 1.0);
+    assert!(water.max_ev > s.max_ev);
+    assert_eq!((water.sky_weight, water.anchor_share), (1.0, 0.0));
+    assert_eq!(water.horizon_ceiling_ev, None);
+    let room = ExposureScene::Interior.settings(&s);
+    assert_eq!((room.sky_weight, room.anchor_share), (1.0, 0.0));
+    let shown = scene::display_settings(&s, 0.5);
+    assert_eq!(
+        (shown.adaptation_strength, shown.compensation_ev),
+        (0.0, -1.0)
+    );
+}
+
+#[test]
+fn light_units_name_physical_values() {
+    // The top-of-atmosphere sun is 128 klx; a white wall under it about 40 700 cd/m².
+    assert_eq!(units::lux(1.0), 128_000.0);
+    assert!((units::nits(1.0) - 40_743.7).abs() < 1.0);
+    // A sunny scene (EV100 about 15) maps to an exposure near 1, and back.
+    let ev = units::exposure_of_ev100(15.0);
+    assert!(ev.abs() < 1.5, "{ev}");
+    assert!((units::ev100_of_exposure(ev) - 15.0).abs() < 1e-4);
+    // Metering a mid-grey scene at the exposure that shows it at mid-grey gives that EV.
+    let l = KEY / ev.exp2();
+    assert!((units::ev100(l) - 15.0).abs() < 1e-3);
 }
 
 #[test]
@@ -175,4 +271,27 @@ fn sanitize_repairs_bad_values() {
         },
         ExposureSettings::default()
     );
+}
+
+#[test]
+fn the_local_tone_step_spares_the_mid_tones() {
+    let t = LocalTone::DEFAULT;
+    // Within the dead zone round the frame's level: no change.
+    assert_eq!(local_tone_ev(KEY, KEY, &t), 0.0);
+    assert_eq!(local_tone_ev(KEY * 2.5, KEY, &t), 0.0);
+    assert_eq!(
+        local_tone_ev(KEY * 4.0, KEY, &t),
+        0.0,
+        "the sky stays as it is"
+    );
+    // A bright neighbourhood 4 EV over the frame's level is held down, a dark one 3 EV
+    // under it lifted.
+    let up = local_tone_ev(KEY * 16.0, KEY, &t);
+    assert!((up + 0.35 * 1.5).abs() < 1e-5, "{up}");
+    assert!((local_tone_ev(KEY / 8.0, KEY, &t) - 0.35 * 1.5).abs() < 1e-5);
+    // A dark frame is not lifted as a whole: its level is its own.
+    assert_eq!(local_tone_ev(KEY / 16.0, KEY / 16.0, &t), 0.0);
+    // Never more than the limit; off is off.
+    assert_eq!(local_tone_ev(KEY * 1e6, KEY, &t), -t.max_ev);
+    assert_eq!(local_tone_ev(KEY * 1e6, KEY, &LocalTone::OFF), 0.0);
 }

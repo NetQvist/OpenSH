@@ -180,14 +180,16 @@ impl Renderer {
             .prepare(&self.ctx.queue, precip, &precip_uniforms, &storm);
     }
 
-    /// The exposure and tonemap uniforms; returns whether auto-exposure runs.
+    /// The exposure and tonemap uniforms; returns whether auto-exposure runs. `metering`:
+    /// the luminance of the sky just above the horizon, the sun's glitter weight and the
+    /// frame's aspect (`None`: no camera for the sky weighting).
     pub(in super::super) fn write_post_uniforms(
         &mut self,
         frame: &FrameDesc<'_>,
         view: Option<ViewTargets<'_>>,
         bloom_levels: u32,
         exposure: f32,
-        (horizon, glitter): (f32, f32),
+        (horizon, glitter, aspect): (f32, f32, Option<f32>),
     ) -> bool {
         let main = view.is_none();
         let queue = &self.ctx.queue;
@@ -211,27 +213,35 @@ impl Renderer {
         if !main && self.camera_under_water {
             exposure *= crate::ocean::SECONDARY_UNDERWATER_EV.exp2();
         }
+        // A flash filling the view overexposes it (`effects/particles.md`, "White-out").
+        let flash = if self.effects_settings.particles && !(main && self.interior.is_some()) {
+            particles::flash_overexposure(&self.effects.points, &frame.camera)
+        } else {
+            0.0
+        };
         let auto_exposure =
             fixed.is_none() && self.exposure.is_auto() && view.is_none_or(|v| v.metered);
         if auto_exposure && main {
-            // Under water the water shows its fog colour whatever the daylight (the
-            // original's look; documentation/rendering/under-water.md, "Exposure").
-            let mut settings = self.exposure;
+            // The meter's settings for where the camera is (`exposure::ExposureScene`).
+            let scene = crate::exposure::ExposureScene::of(
+                self.interior.is_some(),
+                self.camera_under_water,
+                frame.lighting.direction_to_sun.normalize_or_zero().y,
+            );
+            let mut settings = scene.settings(&self.exposure);
             if let Some(display) = self.display_exposure.filter(|_| !self.camera_under_water) {
                 // Above water under the data's sky: the exposure that shows its colours as
                 // stored, whatever the view (documentation/rendering/lighting.md,
                 // "Exposure"), approached at the adaptation speeds.
-                settings.adaptation_strength = 0.0;
-                settings.compensation_ev = display.log2();
-                settings.horizon_ceiling_ev = None;
+                settings = crate::exposure::scene::display_settings(&settings, display);
             }
-            if self.camera_under_water {
-                settings.adaptation_strength = 1.0;
-                settings.compensation_ev = crate::ocean::UNDERWATER_EXPOSURE_EV;
-                settings.max_ev += crate::ocean::UNDERWATER_MAX_EV_RAISE;
-                settings.horizon_ceiling_ev = None;
-            }
-            let uniforms = ExposureUniforms::new(&settings, frame.delta_time, horizon, glitter);
+            let meter = crate::exposure::MeterFrame {
+                horizon,
+                glitter,
+                view: aspect.map(|a| crate::exposure::MeterView::new(&frame.camera, a)),
+                hold: (flash / particles::FLASH_EV).clamp(0.0, 1.0),
+            };
+            let uniforms = ExposureUniforms::new(&settings, frame.delta_time, &meter);
             self.exposure_pass.write_uniforms(queue, &uniforms);
         }
         // The compose pass, when it runs, lays the interface and overlay at full size.
@@ -264,13 +274,20 @@ impl Renderer {
         } else {
             0.0
         };
-        // A flash filling the view overexposes it (`effects/particles.md`, "White-out").
-        tonemap_uniforms.post[2] =
-            if self.effects_settings.particles && !(main && self.interior.is_some()) {
-                particles::flash_overexposure(&self.effects.points, &frame.camera)
-            } else {
-                0.0
-            };
+        tonemap_uniforms.post[2] = flash;
+        // The local tone step: the main view outdoors (or under water), with the bloom
+        // chain's blur as the neighbourhood (`exposure::LocalTone`).
+        let t = self.local_tone;
+        tonemap_uniforms.local = if main
+            && self.interior.is_none()
+            && bloom_levels > 0
+            && self.bloom.strength > 0.0
+            && t.strength > 0.0
+        {
+            [t.strength, t.dark_dead_ev, t.bright_dead_ev, t.max_ev]
+        } else {
+            [0.0; 4]
+        };
         // Drops on the lens: the main view only, not in a room; the rain's or the sea's
         // water and the spray's that came near the eye this frame.
         if main {

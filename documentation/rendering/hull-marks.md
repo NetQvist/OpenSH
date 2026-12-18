@@ -82,7 +82,7 @@ The game hands the renderer each marked hull part every frame
 (`Renderer::set_hull_marks(Some(&HullMarksFrame { sets }))`): a `HullMarkSet` with the
 part's pose (model → render), its model box (the model's bounds plus 1 m), the style
 (`MarkStyle`: mask and dirt layers, dirt tiles and turn) and its `HullMark`s (centre, side,
-radius, opacity, turn, `MarkKind`: scorch, hole, deck, stain). A broken ship is two sets, each half with its own pose and the box
+radius, opacity, turn, `MarkKind`: scorch, deck). A broken ship is two sets, each half with its own pose and the box
 cut at the break. The textures are set once per new name
 (`Renderer::set_hull_mark_textures(masks, dirt)`): two texture arrays (at most 4 layers
 each, resampled to one square edge, the largest's rounded up to a power of two, at most
@@ -91,8 +91,8 @@ mark's strength). Bindings 11 to 13 of the frame group.
 
 The renderer keeps the 8 sets nearest the camera (`MAX_MARK_SETS`) and 64 marks in all
 (`MAX_MARKS`) in the frame uniforms (`HullMarkUniforms`: per set world → model rows, box,
-first mark and count, style; per mark centre and radius, side, opacity, turn (a stain's
-height), kind). In the forward shader a surface inside a set's box takes, per mark:
+first mark and count, style; per mark centre and radius, side, opacity, turn, kind
+(0 scorch, 1 deck)). In the forward shader a surface inside a set's box takes, per mark:
 
 - a side scorch (struck on a side) on that side's surfaces only (model x of the mark's
   sign), projected across the hull: its square spans the hull's length and height around
@@ -108,9 +108,6 @@ height), kind). In the forward shader a surface inside a set's box takes, per ma
   square's outer 15 % (the mask's corners are not quite clear); the textures read with
   explicit gradients from the surface's screen derivatives (the loops are not in uniform
   control flow).
-
-The shader still has a hole and a stain branch (`MarkKind::Hole`, `Stain`); the game
-sends neither, so they never draw.
 
 Marks are combined over one another. The result replaces that share of the paint's diffuse
 colour by the mask's colour (stock: black), makes it fully rough and not metallic (soot is
@@ -131,9 +128,7 @@ sit in the hull's model frame from the simulation's points.
 kinds packed, texture layers resampled),
 `gpu_hull_marks::gpu_hull_marks_darken_the_struck_side_only` (a mark darkens its side where
 it is, not the other side, nothing away from it, gone when cleared),
-`gpu_hull_marks_holes_are_black_with_a_rim` (black opening, a darkened rim lighter than it,
-nothing away from it), `gpu_hull_marks_stains_darken_above_the_fire` (soot above the fire,
-none below it or beyond its width), `visual_damage::tests::marks_grow_with_the_damage`,
+`visual_damage::tests::marks_grow_with_the_damage`,
 `real_hull_marks::*` (the stock merchant's controller and textures; every class of the
 three sets), `opensh_present::hull_marks::tests` (hits placed in the model frame where they
 struck and their damage, marks growing as hits land beside them, none below `MinDamage`,
@@ -141,11 +136,6 @@ deck marks from bursts on the deck and bombs and no holes or stains, the save ro
 and an older save's hits and stain lines).
 
 ## Images
-
-`tools/local/hullmarks/out/` (local): `probe.jpg`, `probe_near.jpg` (a plain box hull with
-each kind: holes on the side and in the deck, a deck mark, a stain on the box above the
-deck); `shelled_holes.jpg` (the stock merchant after ten minutes of the deck gun: torn holes
-along the waterline where the shells struck), `out/burning_stain_1min_10min.jpg`.
 
 `tools/local/scorch/` (local; `render.sh`, `sheet.py`): a stock merchant shelled by the deck
 gun, an OAE merchant and a stock one torpedoed, before and after, with crops without and
@@ -155,7 +145,5 @@ clearly.
 
 ## Not yet
 
-Marks fading or washing off; stains leaning downwind (the column is upright); holes seen
-through (see above); a hole's rim as a true normal (the relief is shaded in the colour:
-the forward shader works out the lighting's normal before the marks). The fires' own soot
-is a separate darkening round each fire (`sinking.md`).
+Marks fading or washing off. The fires' own soot is a separate darkening round each fire
+(`sinking.md`).

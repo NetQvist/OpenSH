@@ -344,6 +344,9 @@ pub(crate) struct TonemapUniforms {
     pub lens: [f32; 4],
     /// The blur through a drop (mip level) and the drop texture's repeats.
     pub lens2: [f32; 4],
+    /// Local tone (`exposure::LocalTone`): strength (0 = off), the dead zones below and
+    /// above the frame's level, the largest change (EV).
+    pub local: [f32; 4],
 }
 
 impl TonemapUniforms {
@@ -373,6 +376,7 @@ impl TonemapUniforms {
             hdr: [0.0, 1.0, 1.0, 0.0],
             lens: [0.0; 4],
             lens2: [0.0; 4],
+            local: [0.0; 4],
         }
     }
 }
@@ -388,21 +392,35 @@ pub(crate) struct ExposureUniforms {
     /// Centre weight, adaptation strength, compensation (EV), ceiling of the metered log2
     /// luminance (`exposure::meter_ceiling_log2`; a huge value = none).
     pub metering: [f32; 4],
+    /// The camera for the sky weighting (`exposure::MeterView`): forward y, tan_x ×
+    /// right y, tan_y × up y, sky weight.
+    pub view: [f32; 4],
+    /// tan_x, tan_y, the flash clip (EV over mid-grey; < −100 = none), the adaptation held
+    /// (0–1).
+    pub view2: [f32; 4],
+    /// The anchor's log2 luminance and share (`exposure::anchored`; share 0 = none).
+    pub anchor: [f32; 4],
 }
 
 impl ExposureUniforms {
-    /// `settings` must be sanitized; `delta_time` `None` snaps to the target; `horizon` is
-    /// the luminance of the sky just above the horizon (0 = unknown: no ceiling) and
-    /// `glitter` the `exposure::glitter_weight`.
+    /// `settings` must be sanitized; `delta_time` `None` snaps to the target; `meter` holds
+    /// the frame's horizon sky, glitter, camera and flash hold.
     pub fn new(
         settings: &ExposureSettings,
         delta_time: Option<f32>,
-        horizon: f32,
-        glitter: f32,
+        meter: &crate::exposure::MeterFrame,
     ) -> Self {
         let dt = delta_time
             .filter(|d| d.is_finite())
             .map_or(-1.0, |d| d.max(0.0));
+        let view = meter.view.unwrap_or(crate::exposure::MeterView {
+            forward_y: -1.0,
+            right_y: 0.0,
+            up_y: 0.0,
+            tan_x: 0.0,
+            tan_y: 0.0,
+        });
+        let anchor = meter.anchor_log2(settings);
         Self {
             meter: [
                 settings.low_percentile,
@@ -420,7 +438,30 @@ impl ExposureUniforms {
                 settings.center_weight,
                 settings.adaptation_strength,
                 settings.compensation_ev,
-                crate::exposure::meter_ceiling_log2(horizon, glitter, settings).unwrap_or(1e9),
+                crate::exposure::meter_ceiling_log2(meter.horizon, meter.glitter, settings)
+                    .unwrap_or(1e9),
+            ],
+            view: [
+                view.forward_y,
+                view.tan_x * view.right_y,
+                view.tan_y * view.up_y,
+                settings.sky_weight,
+            ],
+            view2: [
+                view.tan_x,
+                view.tan_y,
+                settings.flash_clip_ev.unwrap_or(-1e9),
+                meter.hold.clamp(0.0, 1.0),
+            ],
+            anchor: [
+                anchor.unwrap_or(0.0),
+                if anchor.is_some() {
+                    settings.anchor_share
+                } else {
+                    0.0
+                },
+                0.0,
+                0.0,
             ],
         }
     }
@@ -514,8 +555,8 @@ mod tests {
             CASCADE_STRIDE
         );
         assert_eq!(std::mem::size_of::<MaterialUniforms>(), 128);
-        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 96);
-        assert_eq!(std::mem::size_of::<ExposureUniforms>(), 48);
+        assert_eq!(std::mem::size_of::<TonemapUniforms>(), 112);
+        assert_eq!(std::mem::size_of::<ExposureUniforms>(), 96);
         assert_eq!(std::mem::size_of::<OceanUniforms>(), 1888);
         assert_eq!(std::mem::size_of::<EffectsUniforms>(), 112);
         assert_eq!(

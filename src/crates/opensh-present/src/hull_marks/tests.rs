@@ -250,13 +250,5 @@ fn bursts_on_the_deck_leave_deck_marks_but_no_holes() {
     assert_eq!(decks[1].at, Vec3::new(1.0, deck, -20.0));
     let marks = marks_of(UnitId(1), &hits, &look, deck);
     let of = |k: MarkKind| marks.iter().filter(|m| m.kind == k).count();
-    assert_eq!(
-        (
-            of(MarkKind::Scorch),
-            of(MarkKind::Deck),
-            of(MarkKind::Hole),
-            of(MarkKind::Stain)
-        ),
-        (3, 2, 0, 0)
-    );
+    assert_eq!((of(MarkKind::Scorch), of(MarkKind::Deck)), (3, 2));
 }

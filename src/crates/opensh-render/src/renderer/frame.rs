@@ -246,6 +246,7 @@ impl Renderer {
                 lighting.direction_to_sun.normalize_or_zero().y,
                 weather_uniforms.cloud_map2[2],
             ),
+            Some(aspect),
         );
         self.storm.frame_spray = scratch.particles.lens_spray;
         let auto_exposure =
@@ -584,7 +585,7 @@ impl Renderer {
         let mut stats = FrameStats::default();
         let exposure = frame.lighting.exposure;
         self.storm.frame_spray = 0.0;
-        self.write_post_uniforms(frame, None, 0, exposure, (0.0, 0.0));
+        self.write_post_uniforms(frame, None, 0, exposure, (0.0, 0.0, None));
         self.tonemap
             .prepare(&self.ctx.device, out.format, post.encode);
         let targets = self

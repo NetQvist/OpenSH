@@ -1,6 +1,7 @@
 // Tonemap pass: HDR (resolved, linear) → display (documentation/rendering/README.md).
 //
-// Bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then a
+// A mild local tone step on the scene (the bloom chain's blur as the neighbourhood's
+// level), bloom mixed in (energy-conserving), exposure (manual, times the auto-exposure), then a
 // neutral curve for interiors (params.post.y) or else the ACES filmic fit by Stephen Hill (RRT+ODT approximation with the
 // sRGB ↔ ACEScg input/output matrices), output linear for an *_srgb target, or encoded to
 // sRGB here when the target format is not an sRGB format.
@@ -27,6 +28,11 @@ struct Params {
     // x: the blur through a drop (a mip level, the data's MaxBlurMipMap), y: the drop
     // texture's repeats over the picture's height.
     lens2: vec4<f32>,
+    // Local tone (src/exposure.rs `LocalTone`): x: strength (0 = off), y: the dead zone
+    // below the frame's level, z: the dead zone above it, w: the largest change (all EV).
+    // Needs the bloom chain (its level 0 holds the sum of its levels: the mean is
+    // bloom.y / (1 − bloom.x), the strength over the level count, times 1 / strength).
+    local: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: Params;
@@ -149,6 +155,19 @@ const ACES_OUT = mat3x3<f32>(
     vec3<f32>(-0.07367, -0.00605, 1.07602),
 );
 
+// The local tone step (src/exposure.rs `local_tone_ev`): a pixel whose neighbourhood
+// (`local`: the exposed luminance of the bloom chain's blur) lies more than the dead zone
+// above or below the frame's own level (`level`: the metered average, exposed) is pulled
+// back by a share of the excess, at most the limit, so a sunlit sea and a shadowed hull
+// both keep their detail while the frame's brightness stays the global exposure's.
+fn local_tone(c: vec3<f32>, local: f32, level: f32) -> vec3<f32> {
+    let d = log2(max(local, 1e-8)) - log2(max(level, 1e-8));
+    let dead = select(params.local.y, params.local.z, d > 0.0);
+    let excess = sign(d) * max(abs(d) - dead, 0.0);
+    let adj = clamp(-params.local.x * excess, -params.local.w, params.local.w);
+    return c * exp2(adj);
+}
+
 fn rrt_odt_fit(v: vec3<f32>) -> vec3<f32> {
     // The fit's constant term (−0.000090537) is left out: it cut every input below about
     // 0.0035 to black, so night hulls and the twilight sky vanished; without it the curve
@@ -213,16 +232,29 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if params.lens.x > 0.0 {
         hdr_color = through_drops(pos.xy, hdr_color);
     }
-    if params.bloom.y > 0.0 {
-        let uv = pos.xy / vec2<f32>(textureDimensions(hdr));
-        let blur = textureSampleLevel(bloom_tex, bloom_samp, uv, 0.0).rgb;
-        hdr_color = hdr_color * params.bloom.x + blur * params.bloom.y;
-    }
     var exposure = params.values.x;
     if params.values.w > 0.5 {
         exposure *= exp2(exposure_state.x);
     }
     exposure *= exp2(params.post.z);
+    if params.bloom.y > 0.0 {
+        let uv = pos.xy / vec2<f32>(textureDimensions(hdr));
+        let blur = textureSampleLevel(bloom_tex, bloom_samp, uv, 0.0).rgb;
+        // The local tone step on the scene, not on the glare laid over it.
+        var scene = hdr_color;
+        if params.local.x > 0.0 {
+            let local = dot(max(blur, vec3<f32>(0.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
+            // The frame's level: the metered average at the exposure applied (mid-grey
+            // without a meter).
+            var level = 0.18;
+            if params.values.w > 0.5 && exposure_state.w > 0.5 {
+                level = exp2(exposure_state.y) * exposure;
+            }
+            let mean = local * params.bloom.y / max(1.0 - params.bloom.x, 1e-6);
+            scene = local_tone(scene, mean * exposure, level);
+        }
+        hdr_color = scene * params.bloom.x + blur * params.bloom.y;
+    }
     let exposed = max(hdr_color, vec3<f32>(0.0)) * exposure;
     var c: vec3<f32>;
     if params.post.y > 0.5 {

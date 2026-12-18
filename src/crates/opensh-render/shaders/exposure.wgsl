@@ -1,7 +1,10 @@
 // Auto-exposure (documentation/rendering/lighting.md, "Exposure"): a luminance histogram of the
-// resolved HDR image, then one workgroup that meters it (trimmed average of log2
-// luminance), picks the target exposure and adapts towards it. The tonemap pass reads the
-// state buffer. CPU copies of the math: src/exposure.rs (keep both in step).
+// resolved HDR image (centre-weighted, the sky weighted down, each pixel clipped a few EV
+// over the exposure so far), then one workgroup that meters it (trimmed average of log2
+// luminance, the expected outdoor level mixed in), picks the target exposure and adapts
+// towards it (held while a flash fills the view). The tonemap pass reads the state
+// buffer. CPU copies of the math: src/exposure.rs and src/exposure/scene.rs (keep them
+// in step).
 //
 // Determinism: integer atomics only (the counts do not depend on the order of the adds)
 // and a fixed-order serial walk over the bins, so the result is identical run to run.
@@ -21,7 +24,19 @@ struct Params {
     // y: adaptation strength (0–1), z: compensation (EV), w: ceiling of the metered log2
     // luminance (the glitter into the sun; src/exposure.rs `meter_ceiling_log2`).
     metering: vec4<f32>,
+    // The camera for the sky weighting (src/exposure/scene.rs `MeterView`): x: forward y,
+    // y: tan_x × right y, z: tan_y × up y, w: sky weight (0–1).
+    view: vec4<f32>,
+    // x: tan_x, y: tan_y, z: the flash clip (EV over mid-grey at the exposure so far;
+    // below −100: none), w: the adaptation held (0–1).
+    view2: vec4<f32>,
+    // x: the anchor's log2 luminance, y: its share (0 = none).
+    anchor: vec4<f32>,
 };
+
+// Sine of the elevation over which a ray goes from sea to sky (src/exposure.rs
+// `SKY_FADE_SIN`).
+const SKY_FADE_SIN: f32 = 0.035;
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> histogram: array<atomic<u32>, 256>;
@@ -49,14 +64,28 @@ fn bin_log2(bin: u32) -> f32 {
     return MIN_LOG2 + (f32(bin) - 0.5) / f32(BINS - 1u) * RANGE_LOG2;
 }
 
+// How far the pixel's ray looks above the horizon, 0–1 (src/exposure/scene.rs
+// `MeterView::sky_share`); `d` in normalised device coordinates, y down here.
+fn sky_share(d: vec2<f32>) -> f32 {
+    let x = d.x;
+    let y = -d.y;
+    let up = params.view.x + x * params.view.y + y * params.view.z;
+    let px = x * params.view2.x;
+    let py = y * params.view2.y;
+    let s = up / sqrt(1.0 + px * px + py * py);
+    return smoothstep(0.0, SKY_FADE_SIN, s);
+}
+
 // Centre-weighted metering in whole half steps (integers keep the sums exact): 2 at the
 // edge of the ellipse inscribed in the image and outside it, up to 2 + 2 × weight at the
-// centre (weight ≤ 3, so even 16384² pixels stay below 2^32; src/exposure.rs
-// `pixel_weight`).
+// centre, times the sky weight as far as the pixel looks above the horizon, at least 1
+// (weight ≤ 3, so even 16384² pixels stay below 2^32; src/exposure.rs `pixel_weight`).
 fn pixel_weight(p: vec2<u32>, size: vec2<u32>) -> u32 {
     let d = (vec2<f32>(p) + 0.5) / vec2<f32>(size) * 2.0 - 1.0;
     let falloff = max(1.0 - dot(d, d), 0.0);
-    return 2u + u32(round(2.0 * params.metering.x * falloff));
+    let base = 2.0 + round(2.0 * params.metering.x * falloff);
+    let sky = sky_share(d);
+    return u32(max(round(base * (1.0 - sky * (1.0 - params.view.w))), 1.0));
 }
 
 @compute @workgroup_size(16, 16)
@@ -69,7 +98,14 @@ fn histogram_main(
     let size = textureDimensions(hdr);
     if gid.x < size.x && gid.y < size.y {
         let c = textureLoad(hdr, vec2<i32>(gid.xy), 0).rgb;
-        let bin = histogram_bin(dot(max(c, vec3<f32>(0.0)), LUMA));
+        var l = dot(max(c, vec3<f32>(0.0)), LUMA);
+        // A pixel counts no brighter than the clip over the exposure so far
+        // (src/exposure.rs `clip_luminance`): a flash pulls no more than a white wall.
+        let prev = state;
+        if prev.w > 0.5 && params.view2.z > -100.0 {
+            l = min(l, exp2(params.meter.z - prev.x + params.view2.z));
+        }
+        let bin = histogram_bin(l);
         atomicAdd(&local_bins[bin], pixel_weight(gid.xy, size));
     }
     workgroupBarrier();
@@ -106,7 +142,10 @@ fn reduce_main(@builtin(local_invocation_index) li: u32) {
     let prev = state;
     var metered = prev.y;
     if weight > 0.0 {
-        metered = min(sum / weight, params.metering.w);
+        // The expected outdoor level mixed in (src/exposure.rs `anchored`), then the
+        // ceiling into the sun.
+        let mean = sum / weight;
+        metered = min(mean + (params.anchor.x - mean) * params.anchor.y, params.metering.w);
     }
     // `target_ev` and `adapt`.
     let target_ev = clamp(
@@ -114,7 +153,11 @@ fn reduce_main(@builtin(local_invocation_index) li: u32) {
         params.limits.x,
         params.limits.y,
     );
-    let dt = params.meter.w;
+    // A flash filling the view holds the adaptation (src/exposure/scene.rs `MeterFrame`).
+    var dt = params.meter.w;
+    if dt >= 0.0 {
+        dt *= 1.0 - params.view2.w;
+    }
     var ev = target_ev;
     if dt >= 0.0 && prev.w > 0.5 {
         let speed = select(params.limits.w, params.limits.z, target_ev > prev.x);

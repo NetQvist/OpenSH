@@ -69,9 +69,26 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   ellipse), so the centre counts up to 1 + `center_weight` times the edges; integer weights
   keep the sums exact and independent of thread order (`center_weight` ≤ 3 keeps a 16384²
   image below 2^32).
+- **Sky weighted down** (`sky_weight`, default 0.35, `SKY_WEIGHT`, *our choice*): a pixel
+  whose ray looks above the horizon counts that share of its weight (rounded, at least 1),
+  blended over the first 2° of elevation (`SKY_FADE_SIN`), as a camera's matrix metering
+  does: a view half sky, half sea meters mostly on the sea. The ray's elevation comes from
+  the camera (`exposure::MeterView`: the world height of its axes and its field of view,
+  linear in the pixel's position), so no depth buffer is read. None under water or indoors.
+- **Flashes clipped** (`flash_clip_ev`, default 4 EV, `FLASH_CLIP_EV`, *our choice*): once
+  an exposure has been applied, a pixel counts as no brighter than 4 EV over mid-grey at
+  that exposure (about 1.5 EV past the tone curve's white; `clip_luminance`): a flash, the
+  sun disc or a lamp pulls the meter no more than a white wall would. A frame that really
+  got brighter still meters brighter frame by frame, as the clip follows the exposure.
 - **Reduce** (one workgroup): the bins go to shared memory, then one thread walks them in
   order: the weighted average of log2 luminance between the `low_percentile` and
   `high_percentile` pixel shares (`trimmed_mean_log2`; drops black sea and the sun disc).
+  **Anchored** (`anchor_share`, default 0.3, `ANCHOR_SHARE`, *our choice*): with the sky
+  just above the horizon known (the game's weather; not in the viewer's flat background),
+  that share of the metered average is the expected level of an outdoor view, 1.85 EV
+  below the horizon sky (`ANCHOR_BELOW_HORIZON_EV`: a view of the sea away from the sun
+  meters 1.7–2.1 below it, see the ceiling), so a view filled by the sky or by the glitter
+  moves the exposure about a third less (`anchored`); a normal sea view is unchanged.
   Target exposure in EV: `clamp(adaptation_strength × (log2 0.18 − metered) +
   compensation_ev, min_ev, max_ev)`. With `adaptation_strength` < 1 only part of a
   brightness change is made up, so dusk and night stay darker than day (as the eye sees
@@ -94,12 +111,29 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   e^(−dt × speed))` in EV, `brighten_speed` (1/s) when the exposure rises (into the dark:
   slow, like the eye), `darken_speed` when it falls (into the light: fast). With `None`, at
   the first auto frame and after `reset_exposure` or a mode change, the exposure snaps to
-  the target.
+  the target. **Held by a flash**: while a flash fills the view (the white-out below) the
+  step's time is cut by its share (`MeterFrame::hold`, the overexposure over its 2.8 stop
+  limit), so the exposure does not pump with the flash and is where it was when it fades.
 - **Determinism**: integer atomics and a fixed-order serial walk; the same frame gives the
   same exposure and byte-identical images run to run (`gpu_render_demo_deterministic`).
-- **CPU copies** of the math in `exposure.rs` (`histogram_bin`, `bin_log2`, `pixel_weight`,
-  `trimmed_mean_log2`, `target_ev`, `adapt`) are what the unit tests check and what the GPU
-  tests compare the readback with; change them together with the shader.
+- **CPU copies** of the math in `exposure.rs` and `exposure/scene.rs` (`histogram_bin`,
+  `bin_log2`, `pixel_weight`, `MeterView::sky_share`, `clip_luminance`, `trimmed_mean_log2`,
+  `anchored`, `target_ev`, `adapt`) are what the unit tests check and what the GPU tests
+  compare the readback with; change them together with the shader.
+- **Scene kinds** (`exposure::ExposureScene`, `ExposureScene::settings`): the meter's
+  settings follow where the camera is, all derived from the outdoor settings in one place.
+  The limits as the EV at ISO 100 of the scene a mid-grey shows ("Light units"; the
+  renderer's EV is 15.84 − EV100):
+
+  | Scene | When | Limits (EV100) | Changes from outdoors |
+  |---|---|---|---|
+  | Outside | above water, sun above −6° | 5.8 … 19.8 | — |
+  | Night | above water, sun below −6° (`NIGHT_SUN_SIN`) | 5.8 … 19.8 | brightens at half the speed (`NIGHT_BRIGHTEN_SHARE`, *our choice*: the eye adapts to the dark slower still); dimmed by the night exposure below |
+  | Under water | camera below the surface | 3.3 … 19.8 | as "Under water" below; no sky weighting, no anchor |
+  | Interior | a room without a fixed exposure | 5.8 … 19.8 | its compensation (`InteriorLook::exposure_compensation_ev`); no ceiling, no sky weighting, no anchor |
+
+  Above water under the data's sky the display exposure replaces the scene's target
+  (`exposure::scene::display_settings`); rooms with a fixed exposure run no meter.
 - **Manual mode** (`ExposureSettings::MANUAL`) records no exposure passes; the tonemap uses
   `Lighting::exposure` alone, exactly as before auto-exposure
   (`gpu_render_exposure_manual_is_plain_multiplier`). In auto mode `Lighting::exposure` is an extra multiplier on top
@@ -169,8 +203,61 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   luminance, target EV) for tests and tools.
 - Cost: two dispatches (8 100 + 1 workgroups at 1920×1080) and a buffer clear; within
   measurement noise (≤ 0.25 ms) on the reference GPU (`stress_render_exposure_cost`).
-- **Not yet**: physical units (EV100 from lux), a local (per-region) exposure or exposure
-  fusion, metering that ignores the 2D overlay areas, a debug histogram view.
+- **Not yet**: full exposure fusion (several exposures blended per region), metering that
+  ignores the 2D overlay areas, a debug histogram view; the night sources are boosted over
+  their physical levels by different factors ("Light units").
+
+## Local tone
+
+A mild local exposure in the tonemap pass (`exposure::LocalTone`, `tonemap.wgsl`
+`local_tone`), so the sunlit sea and a hull in shadow both keep their detail under one
+global exposure. The neighbourhood's level is the bloom chain's level 0 divided by the
+level count (the mean of the chain's blurs, from half the picture's size down to a few
+pixels: several scales at once, as exposure fusion's pyramids), times the exposure; the
+frame's own level is the metered average at the exposure applied (`exposure_state.y`;
+mid-grey with the meter off). Where the neighbourhood lies more than `dark_dead_ev`
+(1.5 EV) below or `bright_dead_ev` (2.5 EV) above the frame's level, the pixel is pulled
+back by `strength` (0.35) of the excess, at most `max_ev` (1 EV; `local_tone_ev`): the
+sky round a low sun and a bright glitter are held down by up to half a stop, a hull or a
+bridge rail in deep shadow lifted as much, while the frame's brightness stays the global
+exposure's (a night stays as dark as the display exposure and the night fits make it) and
+its mid-tones are left as they were. The bright dead zone is the wider one because the
+sky of a sea view meters 1.5–2 EV over the frame's level and is the data's sky shown as
+stored ("Display exposure under the data's sky"). *Our choice*: the defaults keep the
+halo round a bright sky over a dark hull within a few levels.
+
+- On the scene before the bloom is mixed in (the glare is laid over unchanged, so the sun
+  keeps its halo while the sky round it is held down), judged at the exposure applied
+  (with the flash's overexposure); on the main view only, outdoors and under water; not in rooms (their baked light is shown as stored, under
+  the neutral curve), not in secondary views (they have no bloom chain).
+- Needs the bloom chain: with bloom off (`BloomSettings::OFF`, strength 0) there is no
+  local tone step. `Renderer::set_local_tone` (`LocalTone::OFF` turns it off).
+- Cost: one luminance, a log and an exp per pixel on a texture the pass samples already.
+
+## Light units
+
+One scale for every light (`exposure::units`): an irradiance of 1 is the sun's at the top
+of the atmosphere, 128 klx (the solar constant at about 94 lm/W; the game's weather sets
+the sun's illuminance to 1), and a radiance of 1 is a white diffuse surface under it,
+40 744 cd/m² (`LUX_PER_UNIT`, `NITS_PER_UNIT`). `units::ev100` gives a scene's EV at ISO
+100 (`log2(L × 100 / 12.5)`, ISO 2720), `exposure_of_ev100` and `ev100_of_exposure`
+convert between it and the renderer's exposure (EV100 = 15.84 − EV). The data and the
+observed looks set each source's level on this scale:
+
+| Source | Level on the scale | Physical | Note |
+|---|---|---|---|
+| Sun (top of the atmosphere) | 1 | 128 klx | the atmosphere model and the clouds dim it from there |
+| Sky, sea, land by day | from the sky model | the model's own | physical |
+| Full moon on the scene | 4 × 10⁻⁴ (`MOON_LIGHT_RATIO`) | 51 lx (real 0.25 lx) | about 190× the real moon: *art direction* for the dark-adapted eye; its disc keeps the real ratio (`MOON_SUN_RATIO`) |
+| Moonless night sky | 1.4–2.0 × 10⁻⁵ radiance (`NIGHT_SKY_RATIO`) | 0.6–0.8 cd/m² (real about 2 × 10⁻⁴) | *art direction*, fitted to the original's night sky |
+| Stars | by catalogue magnitude, compressed (`sky_stars.wgsl` `SKY_STAR_GAMMA`) | — | *art direction* |
+| Fires | 5 × flame size² intensity (`FIRE_LIGHT`) | a 5 m fire 1.6 × 10⁷ cd | *our fit* to the observed glitter |
+| Star shell | 8000 intensity (`STAR_LIGHT`) | 1.0 × 10⁹ cd (real about 10⁶) | *our choice* |
+| A room's lamps | room colour × 0.35 (`InteriorLook::lamp`) | — | rooms are shown at their own fixed exposure (`interiors.md`) |
+
+The night's sources sit two to three orders of magnitude above their physical levels, so a
+night scene meters within the exposure's limits and reads dark but not black, as the
+original's nights do; by day the scale is physical.
 
 ## Fill light
 

@@ -281,6 +281,8 @@ fn gpu_render_sky_background() {
 #[test]
 fn gpu_render_bloom_spreads_the_sun() {
     let Some(mut r) = renderer() else { return };
+    // The glare alone: the local tone step (on with bloom) holds the sky round the sun down.
+    r.set_local_tone(opensh_render::LocalTone::OFF);
     let sun = sun_direction(0.0, 20.0);
     let desc = SceneDesc {
         lighting: Lighting::daylight(sun, SkyDesc::default()),
