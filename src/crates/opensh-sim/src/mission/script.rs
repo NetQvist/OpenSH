@@ -577,8 +577,8 @@ impl MissionScript {
             return *t;
         }
         match &state.classes[class_id.0 as usize].params {
-            ClassParams::Ship(p) => p.mass / 1000.0,
-            ClassParams::Submarine(p) => p.ship.mass / 1000.0,
+            ClassParams::Ship(p) => p.mass / crate::physics::params::LONG_TON,
+            ClassParams::Submarine(p) => p.ship.mass / crate::physics::params::LONG_TON,
             _ => 0.0,
         }
     }

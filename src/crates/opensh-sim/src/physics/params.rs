@@ -117,8 +117,10 @@ pub struct ShipParams {
     /// Mast height above the waterline in metres (cfg `Mast`; `None` where the cfg has
     /// none, e.g. stock submarines).
     pub mast: Option<f64>,
-    /// Mass in kg: the `.sim`'s `mass`, else its surfaced displacement (submarines: long
-    /// tons, [`LONG_TON`]; twoteam/diving_spec_two_team.md 9.5 (A)), else the cfg's.
+    /// Mass in kg: the `.sim`'s `mass`, else (also where it is 0) its surfaced displacement,
+    /// long tons ([`LONG_TON`]) for ships and submarines alike (twoteam/diving_spec_two_team.md
+    /// 9.5 (A); twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)), else the
+    /// cfg's `Displacement` (tonnes).
     pub mass: f64,
     /// Main propulsion (diesels/turbines) with `max_speed` = surfaced flank speed.
     pub propulsion: Propulsion,
@@ -318,12 +320,28 @@ pub struct SubmarineParams {
     /// the boat's weight over the screws (0: no cap; diving_spec 3.1 (A), round 6).
     pub max_force: f64,
     /// Where each pair of planes sits: [m forward of the centre of gravity (+ forward), m
-    /// above the model's origin], the model place of the pair's first part named in the
-    /// `.sim` (`Front_diveplane` / `Rear_diveplane` `Objects`). The pair pushes there along
-    /// the hull at the centre of gravity's height (its height only tells whether it is out
-    /// of the water); `None`: at the centre of gravity, no moment
-    /// (twoteam/diving_spec_two_team.md 3.1 (A), round 6).
+    /// above the model's origin]: the own offset along the hull of the pair's first part
+    /// named in the `.sim` (`Front_diveplane` / `Rear_diveplane` `Objects`) within its node,
+    /// less the centre of gravity's place (at `fr_ratio` of the hull part's box from its aft
+    /// end). The pair pushes there along the hull at the centre of gravity's height (its
+    /// height only tells whether it is out of the water); `None`: at the centre of gravity,
+    /// no moment (twoteam/diving_spec_two_team.md 3.1 (A), rounds 6 and 7).
     pub plane_places: [Option<[f64; 2]>; 2],
+    /// The length of the hull part's own bounding box in the model (m; `None` without a
+    /// believable model): the six sections lie at a quarter and three quarters of the way
+    /// from the centre of gravity to each end of it (twoteam/diving_spec_two_team.md 4.1 (A),
+    /// round 7). Use [`SubmarineParams::section_length`].
+    pub hull_length: Option<f64>,
+    /// From the model's origin to the reference point (m, [along + aft, up]), added to a
+    /// model point to place it on the body: the model is drawn with its hull part's lowest
+    /// point at the gauge's datum ([`Depths::keel`]) and its centre of gravity (at
+    /// `fr_ratio` of the hull part's box) on the reference point's line, not with its own
+    /// waterline at the sea (twoteam/diving_spec_two_team.md 4.1 (A), round 7; A? which
+    /// box). The model's masts, tower, snorkel head, screws, tubes and planes' heights are
+    /// stored with it added; the snapshot places the drawn model by it
+    /// ([`SubmarineParams::model_offset`]). Stock VIIC [0, −0.27]: her model's waterline
+    /// 0.27 m under a calm sea surfaced.
+    pub model_shift: [f64; 2],
     /// The lowest point of the boat's model hull below the model's origin (m; `None` without
     /// a believable hull). The gauge's datum is the data's surfaced draught
     /// ([`Depths::keel`]); a renderer lowers the model by the difference so its lowest point
@@ -506,6 +524,20 @@ impl SubmarineParams {
     /// ballast's water when full (twoteam/diving_spec_two_team.md 2.1 (A)).
     pub fn reserve(&self) -> f64 {
         self.submerged_displacement() - self.surfaced_displacement()
+    }
+
+    /// [`SubmarineParams::model_shift`] as a body-frame offset (engine frame: +Y up, +Z aft).
+    pub fn model_offset(&self) -> glam::DVec3 {
+        glam::DVec3::new(0.0, self.model_shift[1], self.model_shift[0])
+    }
+
+    /// The length the hull's six sections are spread over (m): the hull part's box in the
+    /// model ([`SubmarineParams::hull_length`]), else the cfg's `Length`.
+    pub fn section_length(&self) -> f64 {
+        self.hull_length
+            .filter(|l| l.is_finite() && *l > 0.0)
+            .unwrap_or(self.ship.hull.length)
+            .max(1.0)
     }
 
     /// The forward sections' share ([`SubmarineParams::fr_ratio`], a half when the data gives

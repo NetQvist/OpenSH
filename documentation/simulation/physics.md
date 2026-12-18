@@ -48,8 +48,21 @@ an agent playing the original stock game, kept): ahead flank from a standstill 3
 11.7 / 13.2 / 14.8 / 16.4 kn at 3 / 6 / 10 / 13 / 18 / 31 s (recorded 1, 7, 10, 13, 15,
 16), all stop from flank 7.8 / 4.7 / 1.8 kn at 30 / 60 / 150 s (recorded 8, 4, 2): the
 law meets the coast without a fit; the start is quicker in the first seconds (the push
-over a low speed). The turn's speed loss `TURN_SPEED_LOSS` × the resistance coefficient ×
-(turn rate × length)² is *ours*.
+over a low speed). **In a turn** there is no turning term (twoteam/diving_spec_two_team.md
+9.4 (A; A? the sizes), round 7; `step::{rudder_force, turn_sway}`): her momentum does not
+turn with her, so a sideways speed builds (`−u·r` a second) and each section's sideways
+resistance, the `.sim`'s `LR` line × the mass × its share × `w(1 + |w|)` at its own sideways
+speed `w` (blended surfaced to submerged through the band), takes it, the turn costing
+`r·v` of the way; the rudder pushes along its normal with the cross-flow at its place
+(`u·sin δ` plus the stern's sideways speed × cos δ; the planes' law with `Rudders.drag` ×
+the mass, plus both screws' push × `Rudders.prop_fact` × sin δ; at the stern planes' place,
+*ours*), of which `sin δ` works against the way; and the side-by-side sections meet flows
+ahead differing by the turn rate × a quarter of the beam. The stock VIIC hard over at flank
+(rudder 40°): 12.8 / 12.1 / 12.1 kn at 10 / 20 / 60 s (observed 14 / 12 / 12; the former
+fitted turning term gave 14.9 / 12.4 / 12.1), a 266 m circle and the reciprocal in 71 s
+from flank (0.72 of the speed), 229 m and 160 s from slow (0.69; the trials 270 m, 70 s,
+230 m, 143 s). Surface ships keep the turning term `TURN_SPEED_LOSS` × the resistance
+coefficient × (turn rate × length)², *ours*.
 Surface ships (`engine::step_ship_engine`; twoteam/behaviour_spec_two_team.md 1.13 (A; A?
 for the times)): the screws' revolution share follows the order within about a second
 (`SHIP_SCREW_RATE`), with no slow raising of steam or power, no rate per machinery, no wait

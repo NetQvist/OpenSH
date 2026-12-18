@@ -179,16 +179,20 @@ fn pay_air(row: &mut Row, hurt: &Hurt, kg: f64, keel: f64, reserve: f64) -> f64 
 }
 
 /// The diesel-driven screws' ordered revolutions summed (0..the screw count): each at the
-/// telegraph's share (an ordered speed as its share of the diesels' flank; astern counts
-/// nothing, A?), a declutched charging diesel's at full (twoteam/diving_spec_two_team.md 5.1
-/// (A), round 4).
+/// revolutions the telegraph's share of the diesels' top speed needs against the hull's
+/// `k·u·(1 + u)` (`r³ = s²(1 + s·V)/(1 + V)`; an ordered speed as its share of the diesels'
+/// flank; astern counts nothing, A?), a declutched charging diesel's at full
+/// (twoteam/diving_spec_two_team.md 5.1, 16.2 (A), rounds 4 and 8; twoteam/
+/// answers_round8_dive.md r6dive DIV 5.1 (A): stock `AheadStandard` 0.80 gives 0.81 of the
+/// revolutions, `AheadSlow` 0.40 gives 0.42).
 fn exhaust_screws(p: &SubmarineParams, row: &Row) -> f64 {
     let max = p.ship.max_speed();
-    let share = match row.helm.ordered_speed {
+    let telegraph = match row.helm.ordered_speed {
         Some(v) if max > 0.0 => v / max,
         _ => p.ship.telegraph.fraction(row.helm.telegraph),
     }
     .clamp(0.0, 1.0);
+    let share = (telegraph * telegraph * (1.0 + telegraph * max) / (1.0 + max)).cbrt();
     let screws = f64::from(p.screw_count.max(1));
     if row.declutched {
         1.0 + share * (screws - 1.0)

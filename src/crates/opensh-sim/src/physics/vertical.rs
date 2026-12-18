@@ -402,8 +402,10 @@ pub struct HullSection {
 /// 1/8 forward, two at 1/8 aft and one at 3/8 aft, each forward one with a third of
 /// `forward`, each after one a third of the rest; for another share the forward places are
 /// scaled by twice the after share and the after ones by twice the forward share, so the
-/// shares balance about the centre of gravity (twoteam/diving_spec_two_team.md 4.1 (A),
-/// round 6; the scaling's form is *ours*, A?). The two side by side count alike here (the
+/// shares balance about the centre of gravity, which lies at `forward` of the length from
+/// its aft end: the sections sit a quarter and three quarters of the way from it to each
+/// end (twoteam/diving_spec_two_team.md 4.1 (A), rounds 6 and 7; `length` the hull part's
+/// box, [`SubmarineParams::section_length`]). The two side by side count alike here (the
 /// hull does not roll in this model).
 pub fn hull_sections(length: f64, forward: f64) -> [HullSection; HULL_SECTIONS] {
     let f = forward.clamp(0.05, 0.95);
@@ -490,7 +492,7 @@ pub fn sections_at(p: &SubmarineParams, depth: f64, pitch: f64) -> [SectionAt; H
     let gc = gc_height(p);
     let cg = depth + surfaced - gc;
     let (sin, cos) = pitch.sin_cos();
-    hull_sections(p.ship.hull.length.max(1.0), p.forward_share()).map(|s| {
+    hull_sections(p.section_length(), p.forward_share()).map(|s| {
         let keel = cg + gc * cos - s.place * sin;
         let (wet, under) = section_band(keel, surfaced, submerged);
         SectionAt {

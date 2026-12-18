@@ -227,8 +227,9 @@ fn revolutions_cap(p: &SubmarineParams, row: &Row, hurt: &Hurt, drive: &Drive) -
 /// diesels fading, nothing in the gap, half while one diesel charges); the power follows a
 /// second behind ([`dive::SHAFT_TAU`]), the push is it over the speed (at least
 /// [`MIN_PUSH_SPEED`]), capped by the `.sim`'s `max_force` when that is not 0, and a screw
-/// out of the water gives none (`immersion`). The rudder's share in a turn is *ours*
-/// ([`model::TURN_SPEED_LOSS`] on the resistance's coefficient).
+/// out of the water gives none (`immersion`). In a turn the rudder's drag, the sideways
+/// flow and the side-by-side sections take way off ([`rudder_force`], [`turn_sway`]); no
+/// turning term.
 fn surge(
     p: &SubmarineParams,
     row: &mut Row,
@@ -288,30 +289,101 @@ fn surge(
         let most = p.max_force * mass * model::G;
         push = push.clamp(-most, most);
     }
-    let (mut resist, mut coeff) = (0.0, 0.0);
-    for sec in vertical::sections_at(p, body.depth(), body.pitch) {
-        let c = vertical::section_ahead(&sec, k);
-        coeff += c;
-        resist += vertical::no_overshoot(c * u * (1.0 + u.abs()), u, mass * sec.share, DT);
+    // The turn takes way off three ways (twoteam/answers_round7_dive.md r6dive DIV 9.4 the
+    // turn's speed loss (A; A? the sizes); no turning term): the hull's momentum does not
+    // turn with her, so speed comes to lie across her axis and the sideways resistance takes
+    // it ([`turn_sway`]); the rudder's force along its normal works against the way by the
+    // sine of its angle ([`rudder_force`]); and the side-by-side sections' forward flows
+    // differ by the turn rate times a quarter of the beam.
+    let r = body.turn_rate;
+    let side = r * 0.25 * p.ship.hull.beam;
+    let mut resist = 0.0;
+    for (i, sec) in vertical::sections_at(p, body.depth(), body.pitch)
+        .iter()
+        .enumerate()
+    {
+        let c = vertical::section_ahead(sec, k);
+        let flow = u + SIDE_BY_SIDE[i] * side;
+        resist += vertical::no_overshoot(c * flow * (1.0 + flow.abs()), u, mass * sec.share, DT);
     }
-    let sweep = body.turn_rate * p.ship.hull.length;
-    let turn = if u == 0.0 {
-        0.0
+    let rudder = rudder_force(p, row, body, hurt.steering);
+    let along = if u > 0.0 {
+        vertical::no_overshoot(rudder * row.helm.rudder.sin(), u, mass, DT)
     } else {
-        vertical::no_overshoot(
-            coeff * model::TURN_SPEED_LOSS * sweep * sweep * u.signum(),
-            u,
-            mass,
-            DT,
-        )
+        0.0
     };
-    let next = u + (push - resist - turn) / mass * DT;
+    let sway = row.sway;
+    let next = u + (push - resist - along) / mass * DT + sway * r * DT;
+    row.sway = turn_sway(p, body, sway, rudder * row.helm.rudder.cos(), mass);
+    body.position += starboard(body.heading) * row.sway * DT;
     body.speed = if t == 0.0 && row.screw_watts.abs() < 1.0 && next.abs() < model::REST_SPEED {
         0.0
     } else {
         next
     };
     row.push = push;
+}
+
+/// Which side of the centre line each of the six hull sections lies on (+1 starboard, −1
+/// port, 0 on it; `vertical::hull_sections`' order: the two side by side forward and aft).
+const SIDE_BY_SIDE: [f64; vertical::HULL_SECTIONS] = [0.0, 1.0, -1.0, 1.0, -1.0, 0.0];
+
+/// The rudder's place along the hull (m forward of the centre of gravity) where the boat's
+/// model gives no stern planes: near the stern. *Ours* (the rudders hang beside the stern
+/// planes in every stock boat).
+const RUDDER_PLACE_SHARE: f64 = 0.43;
+
+/// The horizontal unit vector to starboard of compass heading `heading`.
+fn starboard(heading: f64) -> glam::DVec3 {
+    glam::DVec3::new(heading.cos(), 0.0, heading.sin())
+}
+
+/// The rudder's force along its normal (N, + turning her to starboard with the rudder to
+/// starboard): the cross-flow at its place, `u·sin δ + v_r·cos δ` (`v_r` the stern's sideways
+/// speed there, + starboard), by the planes' law with the `.sim`'s `Rudders.drag` × the mass,
+/// plus both screws' push of the step before × `Rudders.prop_fact` × sin δ, × the steering's
+/// health (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A; A? the sizes); the planes' law,
+/// twoteam/diving_spec_two_team.md 3.1 (A), applied to the rudder: *ours*). Its place is the
+/// stern planes' (else [`RUDDER_PLACE_SHARE`] of the length aft; *ours*). Ahead only.
+fn rudder_force(p: &SubmarineParams, row: &Row, body: &Body, health: f64) -> f64 {
+    let (u, delta) = (body.speed, row.helm.rudder);
+    if u <= 0.0 || delta == 0.0 || p.ship.rudder_drag <= 0.0 {
+        return 0.0;
+    }
+    let place = p.plane_places[1]
+        .map(|[x, _]| x)
+        .filter(|x| *x < 0.0)
+        .unwrap_or(-RUDDER_PLACE_SHARE * p.ship.hull.length);
+    let stern = row.sway + body.turn_rate * place;
+    let cross = u * delta.sin() + stern * delta.cos();
+    let lift = vertical::plane_force(cross, p.ship.rudder_drag, p.ship.mass.max(1.0));
+    let wash = row.push * p.ship.rudder_prop_fact * delta.sin();
+    (lift + wash) * health.clamp(0.0, 1.0)
+}
+
+/// The hull's sideways speed (m/s, + starboard) a step on: her momentum does not turn with
+/// her (`−u·r`), the rudder's sideways part `side` (N, + to port) pushes her stern out, and
+/// each section's sideways resistance `c·m·share·w(1 + |w|)` at its own sideways speed `w`
+/// (with the turn's share, `r × place`) takes it, `c` the `.sim`'s `LR` line passing from
+/// surfaced to submerged through the band as the resistance ahead's does
+/// (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A; A? the sizes); twoteam/
+/// diving_spec_two_team.md 9.4 (A)).
+fn turn_sway(p: &SubmarineParams, body: &Body, sway: f64, side: f64, mass: f64) -> f64 {
+    let (lr_up, lr_down) = (p.ship.drag_surfaced.lr, p.ship.drag_submerged.lr);
+    let m_lines = p.ship.mass.max(1.0);
+    let r = body.turn_rate;
+    let mut force = -side;
+    for sec in vertical::sections_at(p, body.depth(), body.pitch) {
+        let c = (lr_up + (lr_down - lr_up) * sec.under) * sec.wet;
+        let w = sway + r * sec.place;
+        force -= vertical::no_overshoot(
+            c * m_lines * sec.share * w * (1.0 + w.abs()),
+            w,
+            mass * sec.share,
+            DT,
+        );
+    }
+    sway + (force / mass - body.speed * r) * DT
 }
 
 /// The battery counts as full within this share of what it holds (the charge's taper never

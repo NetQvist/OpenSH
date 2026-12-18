@@ -79,3 +79,34 @@ blown in a seaway, and the record ends at 60 s. The observer's ruling above stay
 recorded; the blow rate near the surface is on the analysis team's question list (r6dive,
 DIV 5.1). A timed run to 3 minutes in a calm sea, noting when the gauge first reads 5 m,
 would settle it.
+
+## Specification used (2026-12-18, rounds 7 and 8: the blow rate confirmed)
+
+The analysis team confirms the blow rate near the surface (twoteam/answers_round7_dive.md
+r6dive DIV 5.1 the surfacing, again (A); twoteam/answers_round8_dive.md r6dive DIV 5.1 (A for
+the rule, D for the telegraph values, A? for the seconds)): the air and the diesels' exhaust
+are the only blows, both against the sea pressure at the keel and growing smoothly as she
+rises, with no extra term near the surface, no low-pressure blower and no draining. The
+exhaust follows the revolutions the telegraph's share of the top speed needs (stock
+`AheadFull` 0.94, `AheadStandard` 0.80, `AheadSlow` 0.40 give about 0.94, 0.81 and 0.42 of
+the revolutions). A stock VIIC blows about 640-720 kg/s at Stop (air alone) and 700-770
+kg/s at Full (the exhaust alone) at keels of 6.4-4.8 m, 0.6-0.7 % of the main ballast a
+second, as OpenSH finds; from floating with full tanks she is within 0.5 m of 4.8 m after
+about 100-118 s (Full, Standard, Stop) and empty after 145-168 s; at Slow 225 / 325 s.
+OpenSH's exhaust now follows those revolutions (it followed the telegraph's share before;
+at Standard 0.81 for 0.80).
+
+Their reading of the record: its 30-40 s is more likely the change to the diesels, the keel
+rising above her submerged draught + 1.5 m (7.9 m) and the 8 s that follow (A?), than the
+boat back at her waterline. Nothing in the original blows three to four times faster. The
+observer's ruling above stays recorded as it was given; the specification is used for the
+behaviour, and a timed run to 3 minutes in a calm sea, noting when the gauge first reads 5 m
+and when the diesels start, would settle it for the record.
+
+### Measured (2026-12-18, round 7)
+The stock-valued VIIC from 12 m at Full (test `surfacing_back_at_trim_within_forty_seconds`,
+calm sea): the gauge 12, 10, 6, 6, 6, 6 m at 10-60 s against the record's 11, 8, 7, 6, 6,
+6; the tanks 0.82 full at 40 s, 0.68 at 60 s, 0.54 at 80 s, 0.25 at 120 s; within
+0.5 m of the 4.8 m trim after about 115 s; the gauge first reads 5 m at 95 s. The stock VIIC
+surfacing from 43 m (`real_handling_response`): deck out after 69.8 s (observed about 65 s).
+Unchanged by round 7 (at Full the revolutions' share equals the telegraph's).

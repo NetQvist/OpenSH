@@ -75,7 +75,10 @@ pub const TURN_FROUDE_SLOPE: f64 = 1.15;
 /// surfaced thrust law (2026-12-12). Now 8.0, *fit* to the
 /// observed hard turn (`OpenSHData` wake/turn_flank, an agent playing the original stock
 /// game, 2026-12-13: a VIIC at 17 kn, 40° hard over, 14 kn after 10 s, 12 kn from 20 s on;
-/// model 14.9 / 12.4 / 12.1 kn at 10 / 20 / 60 s, test `hard_turn_at_flank_loses_speed`).
+/// model 14.9 / 12.4 / 12.1 kn at 10 / 20 / 60 s). Surface ships only: submarines have no
+/// turning term and lose way to the rudder's drag, the sideways flow and the side-by-side
+/// sections (`step::surge`; twoteam/answers_round7_dive.md r6dive DIV 9.4 (A); the stock
+/// VIIC 12.8 / 12.1 / 12.1 kn, test `hard_turn_at_flank_loses_speed`).
 pub const TURN_SPEED_LOSS: f64 = 8.0;
 /// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Fit* (2026-12-13) with
 /// [`TURN_SPEED_LOSS`] to the observed speed loss in the first 10 s of a hard turn; was
@@ -185,7 +188,8 @@ pub const CHARGE_RATE: f64 = 0.5 / (2.0 * 3600.0);
 /// r) for the revolutions r that hold that speed against the submerged hull's `k·u·(1 + u)`
 /// (`r³ = v²(1 + v) / (V²(1 + V))`, `V` the motors' top speed `top`, m/s), times the hours
 /// it takes (twoteam/behaviour_spec_two_team.md 1.2, 1.3 (A), round 6: a stock-valued VIIC
-/// about 1.08 × 10¹⁰ J); 0 without the data.
+/// about 1.08 × 10¹⁰ J; the drain's own law at the range speed, twoteam/answers_round7_dive.md
+/// r6dive B 1.3 the battery's energy (A); the packs' floor plays no part); 0 without the data.
 pub fn battery_energy(e: &super::params::Endurance, power: f64, top: f64) -> f64 {
     if e.range <= 0.0 || e.speed <= 0.0 || power <= 0.0 || top <= 0.0 {
         return 0.0;

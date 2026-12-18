@@ -22,7 +22,7 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
 | `hull.draught` | cfg `Draft`, `.sim` `obj_Hydro.Surfaced.draught`, else 0.06 × length |
 | `mast` | cfg `Mast` (`None` if absent: stock submarines) |
 | `unit_type` | cfg `UnitType` (`is_merchant()` 100–105, `is_warship()` 0–13) |
-| `mass` | `.sim` `obj_Hydro.mass` (tonnes on ships; equals the displacement on stock ships), `Surfaced.displacement` (submarines), cfg `Displacement`, else 0.55·1.025·L·B·T t. Submarines read their `.sim` masses as long tons (1 016.05 kg; `params::LONG_TON`; `mass` 0 means the surfaced displacement; twoteam/answers_round6_hull.md (A)) |
+| `mass` | `.sim` `obj_Hydro.mass`, else (also where it is 0) its `Surfaced.displacement`, both long tons (1 016.05 kg; `params::LONG_TON`) for every floating unit, ship or submarine (twoteam/answers_round6_hull.md, twoteam/answers_round7_dive.md r6dive DIV 9.5 (A)); else the cfg `Displacement` (tonnes), else 0.55·1.025·L·B·T t. A tonnage shown from it (a kill without a recognition figure, a mission's tonnage goal) is the mass over a long ton, the data's figure |
 | `propulsion.max_speed` | `.sim` `Propulsion.max_speed`, else cfg `MaxSpeed` (knots); submarines: the cfg's when it differs by more than 0.5 kt (below) |
 | `propulsion.power` / `rpm` | `.sim` `Propulsion.eng_power` (horsepower: stock VIIC 3200, Fletcher 60000, matching historical shp; Likely) / `eng_rpm` |
 | `telegraph` | cfg `[EngineProperties]` (submarines); ships: the stock table |
@@ -31,8 +31,9 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
 | `submerged_mass` / `surfaced_mass` | `.sim` `Submerged.displacement` / `Surfaced.displacement` (long tons), else 1.14 × the surfaced / the mass |
 | `sim_surfaced_draught` / `submerged_draught` | `.sim` `obj_Hydro.Surfaced.draught` / `Submerged.draught` (a submerged 0: the model's height; a surfaced one at or above the submerged: half of it) |
 | `fr_ratio` / `max_force` | `.sim` `obj_Hydro.fr_ratio` (the forward three hull sections' share; 0.5 where none) / `Propulsion.max_force` (the screws' push cap × the weight; 0 = none) |
-| `plane_places` | the first model node named in the `.sim`'s `Front_diveplane` / `Rear_diveplane` `Objects` (`data::plane_places`: forward of the origin and its height); none found: the planes push at the centre of gravity |
-| `model_keel` | the model hull's lowest point (`data::model_keel`; kept for drawing, not the gauge) |
+| `plane_places` | the first model node named in the `.sim`'s `Front_diveplane` / `Rear_diveplane` `Objects` (`data::plane_places`: its own offset along the hull within its node less the centre of gravity's place at `fr_ratio` of the hull part's box, and its height); none found: the planes push at the centre of gravity |
+| `model_keel` | the model hull's lowest point (`data::model_keel`; places the drawn model, not the gauge) |
+| `model_shift`, `hull_length` | the drawn model's offset from the reference point (its hull part's lowest point at the gauge's datum, its centre of gravity at `fr_ratio` of the hull part's box on the body's line) and that box's length, over which the six sections lie (`data::shift_model_points`, `data::hull_box`; twoteam/diving_spec_two_team.md 3.1, 4.1 (A), round 7) |
 | `depths` | cfg `[Properties]` `SurfaceDepth PeriscopeDepth SnorkelDepth CrashDepth MaxDepth TorpLaunchMaxDepth` (defaults = stock VIIC); `keel` (the gauge's datum) the `.sim`'s surfaced draught, else the cfg's `Draft` ("Depth datum") |
 | `range_surfaced` / `range_submerged` | `.sim` `Ranges.Surfaced/Submerged` `miles`, `knots` |
 | `rudder_drag` / `rudder_prop_fact` | `.sim` `Rudders.drag` / `prop_fact` (submarines: "Per-boat handling"; ships read, unused) |

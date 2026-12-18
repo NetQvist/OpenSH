@@ -310,7 +310,14 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 // lowest point is kept for drawing (twoteam/diving_spec_two_team.md 4.1 (A),
                 // round 6).
                 params.model_keel = model_keel(&m, params.ship.hull.length);
-                params.plane_places = plane_places(&m, tree.as_ref());
+                params.plane_places = plane_places(&m, tree.as_ref(), params.forward_share());
+                params.hull_length =
+                    hull_box(&m)
+                        .map(|b| f64::from(b.max.z - b.min.z))
+                        .filter(|l| {
+                            *l >= 0.5 * params.ship.hull.length
+                                && *l <= 2.0 * params.ship.hull.length
+                        });
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
                 params.snorkel_head = model_snorkel_head(&m, params.ship.hull.length);
                 if let Some((hub, reach)) = model_screws(&m) {
@@ -319,6 +326,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 }
                 params.fittings = fitting_rules(vfs, &m);
                 params.tube_mouths = model_tube_mouths(vfs, &model, &m);
+                shift_model_points(&mut params, &m);
             }
             // The hull's own crush depth and wear rate (`.zon` `ColisionableObject`
             // `CrashDepth`, `CrashSpeed`, `Hit_Points`; twoteam/diving_spec_two_team.md 8.2,
@@ -577,13 +585,15 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
     let draught = cfg_f(unit, "Draft")
         .or_else(|| f("obj_Hydro.Surfaced.draught"))
         .unwrap_or(length * 0.06);
-    // Mass: `.sim` `obj_Hydro.mass` (tonnes, equals the displacement of ships), else
-    // `Surfaced.displacement` (submarines), else cfg `Displacement`, else a block
-    // coefficient estimate.
-    let tonnes = f("obj_Hydro.mass")
+    // Mass (kg): the `.sim`'s `obj_Hydro.mass`, else (also where it is 0) its surfaced
+    // `displacement`, both long tons for every floating unit, ship or submarine
+    // (twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)); else the cfg
+    // `Displacement` (metric tonnes), else a block coefficient estimate.
+    let mass = f("obj_Hydro.mass")
         .or_else(|| f("obj_Hydro.Surfaced.displacement"))
-        .or_else(|| cfg_f(unit, "Displacement"))
-        .unwrap_or(0.55 * 1.025 * length * beam * draught);
+        .map(|t| t * LONG_TON)
+        .or_else(|| cfg_f(unit, "Displacement").map(|t| t * 1000.0))
+        .unwrap_or(0.55 * 1025.0 * length * beam * draught);
     let max_speed = f("Propulsion.max_speed")
         .or_else(|| cfg_f(unit, "MaxSpeed"))
         .unwrap_or(0.0);
@@ -599,7 +609,7 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
             draught,
         },
         mast: cfg_f(unit, "Mast"),
-        mass: tonnes * 1000.0,
+        mass,
         propulsion: Propulsion {
             max_speed: max_speed * KNOT,
             power: f("Propulsion.eng_power").unwrap_or(0.0) * HORSEPOWER,
@@ -741,6 +751,8 @@ fn submarine_params(
         fr_ratio: ship_f("obj_Hydro.fr_ratio").unwrap_or(0.0),
         max_force: ship_f("Propulsion.max_force").unwrap_or(0.0),
         plane_places: [None; 2],
+        hull_length: None,
+        model_shift: [0.0; 2],
         model_keel: None,
         depths: Depths {
             surface: depth("SurfaceDepth", defaults.surface),
@@ -788,18 +800,91 @@ fn submarine_params(
     params
 }
 
-/// Where each pair of a boat's planes sits ([m forward of the model's origin, the centre of
-/// gravity's place along the hull; m above it]): the origin of the pair's first node the `.sim` names in
-/// `Front_diveplane.Objects` / `Rear_diveplane.Objects` (the `<marker>` entry left out);
-/// `None` when the `.sim` names none the model has (twoteam/diving_spec_two_team.md 3.1 (A),
-/// round 6; the model's bow is −Z).
-fn plane_places(m: &opensh_assets::Model, tree: Option<&PropertyTree>) -> [Option<[f64; 2]>; 2] {
+/// Places the boat's model on her body (twoteam/diving_spec_two_team.md 4.1 (A), round 7;
+/// twoteam/answers_round7_dive.md r6dive DIV 4.1 the model against the datum (A; A? which
+/// box)): the hull part's lowest point at the gauge's datum and its centre of gravity (at
+/// `fr_ratio` of the hull part's box from its aft end) on the reference point's line;
+/// [`SubmarineParams::model_shift`] and every model point stored in the parameters moved by
+/// it. Nothing moves without a believable hull ([`model_keel`]).
+fn shift_model_points(params: &mut SubmarineParams, m: &opensh_assets::Model) {
+    let Some(keel) = params.model_keel else {
+        return;
+    };
+    let up = keel - params.depths.keel;
+    let fr = params.forward_share();
+    let cg = hull_part(m).map_or(0.0, |p| {
+        let b = p.mesh.bounds;
+        let z = b.max.z - fr as f32 * (b.max.z - b.min.z);
+        f64::from(p.transform.transform_point3(glam::Vec3::new(0.0, 0.0, z)).z)
+    });
+    let along = -cg;
+    params.model_shift = [along, up];
+    let lift = |h: &mut Option<f64>| {
+        if let Some(h) = h.as_mut() {
+            *h += up;
+        }
+    };
+    lift(&mut params.tower_top);
+    lift(&mut params.snorkel_head);
+    for mast in params.masts.iter_mut().flatten() {
+        lift(&mut mast.housed_head);
+    }
+    if let Some([a, h]) = params.screws.as_mut() {
+        *a = (*a + along).abs();
+        *h += up;
+    }
+    for mouth in params.tube_mouths.iter_mut().flatten() {
+        mouth[1] += up;
+        mouth[2] += along;
+    }
+    for place in params.plane_places.iter_mut().flatten() {
+        place[1] += up;
+    }
+}
+
+/// The hull part of a boat's model: its longest part.
+fn hull_part(m: &opensh_assets::Model) -> Option<&opensh_assets::model::Part> {
+    let span = |p: &opensh_assets::model::Part| {
+        let (a, b) = (
+            p.transform.transform_point3(p.mesh.bounds.min),
+            p.transform.transform_point3(p.mesh.bounds.max),
+        );
+        (a.z - b.z).abs()
+    };
+    m.parts.iter().max_by(|x, y| span(x).total_cmp(&span(y)))
+}
+
+/// The hull part's own bounding box in its node's frame (the longest part, as
+/// [`model_keel`]; not grown by its children): the box the centre of gravity is placed in
+/// (twoteam/diving_spec_two_team.md 3.1 (A), round 7; A? which box).
+fn hull_box(m: &opensh_assets::Model) -> Option<opensh_core::bounds::Aabb> {
+    hull_part(m).map(|p| p.mesh.bounds)
+}
+
+/// Where each pair of a boat's planes sits ([m forward of the centre of gravity; m above
+/// the model's origin]): along the hull the own offset of the pair's first node the `.sim`
+/// names in `Front_diveplane.Objects` / `Rear_diveplane.Objects` (the `<marker>` entry left
+/// out) within the node it hangs under, less the centre of gravity's place, which lies at
+/// `forward` (`fr_ratio`) of the hull part's own box from its aft end
+/// (twoteam/diving_spec_two_team.md 3.1 (A), rounds 6 and 7; twoteam/answers_round7_dive.md
+/// r6dive DIV 3.1 the planes' place along the hull (A); a node nested under another than the
+/// hull counts its offset there only, A?); the height is the node's model-space height.
+/// `None` when the `.sim` names none the model has (the model's bow is −Z).
+fn plane_places(
+    m: &opensh_assets::Model,
+    tree: Option<&PropertyTree>,
+    forward: f64,
+) -> [Option<[f64; 2]>; 2] {
     let norm = |s: &str| {
         s.split_whitespace()
             .collect::<Vec<_>>()
             .join("_")
             .to_ascii_lowercase()
     };
+    // The centre of gravity along the hull (node frame; the box's aft end is its +Z end).
+    let cg = hull_box(m).map_or(0.0, |b| {
+        f64::from(b.max.z) - forward * f64::from(b.max.z - b.min.z)
+    });
     let place = |key: &str| -> Option<[f64; 2]> {
         let names = tree?.get(key).and_then(controllers::Value::as_strings)?;
         let first = names
@@ -809,14 +894,16 @@ fn plane_places(m: &opensh_assets::Model, tree: Option<&PropertyTree>) -> [Optio
                 let want = norm(name);
                 m.nodes.iter().position(|n| norm(&n.name) == want)
             })?;
-        // The node's model-space origin: its chain of transforms from the root.
+        // The node's model-space origin (its chain of transforms from the root) for the
+        // height; its own offset within its parent for the place along the hull.
         let mut at = Some(first);
         let mut world = glam::Mat4::IDENTITY;
         while let Some(i) = at {
             world = m.nodes[i].local * world;
             at = m.nodes[i].parent.filter(|&p| p < i);
         }
-        Some([-f64::from(world.w_axis.z), f64::from(world.w_axis.y)])
+        let own = f64::from(m.nodes[first].local.w_axis.z);
+        Some([cg - own, f64::from(world.w_axis.y)])
     };
     [
         place("Front_diveplane.Objects"),

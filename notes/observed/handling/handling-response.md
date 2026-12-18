@@ -105,6 +105,31 @@ gave 2.0 / 3.8 / 5.5 h), the same at any speed.
   the model holds 16.8 kt there. The observation stays recorded; the disagreement is a
   question for the analysis team.
 
+### Specification used (2026-12-18, round 7: the hull's arms, the datum, the turn)
+Round 7 (twoteam/answers_round7_dive.md, answers_round8_dive.md) places the planes from the
+centre of gravity at `fr_ratio` of the hull part's box (the stock VIIC's, IX's and XXI's arms
+unchanged; the II boats' 12.4 / 16.9 m against 14.0 / 15.4 m), the sections over that box's
+length, the drawn model by the datum, the ships' masses in long tons, the exhaust blow by
+the revolutions, and the turn's speed loss by the sideways flow, the rudder's drag and the
+side-by-side sections. Re-measured on the stock data (`real_handling_response`, the
+`observed_*` and `surfacing_*` tests), new against observed, the observations kept above:
+- Crash dive from flank (VIIC): keel 13.4 / 27.3 / 41.2 m at 31 / 41 / 51 s (recorded 14 /
+  25 / 36; before 13.5 / 27.5 / 41.4), 9.0 / 6.6 / 7.0 kn (recorded 6 / 6 / 6), steepest
+  16.1° (observed about 14°), fully under after 27.7 s; to the crash depth 69.8 m (70).
+- Periscope depth during a crash dive (VIIC, P 5-40 s into it): level at 12 m 35-44 s after
+  P at 5-10 s, 122.6 s at 20 s, 141.5 s at 40 s (stock's fault, as before); P from 58 m at
+  13-14 m after 80.4 s (observed about 70 s), sinking 8.8 m further (observed 7).
+- The ordinary dive to periscope depth at Standard (VIIC): 63.0 s (observed 40-60 s); IID /
+  IIA / IXC / XXI 79.3 / 155.1 / 80.4 / 56.7 s; P at slow under after 25.0 s (observed
+  32.5), at 12 m by 120 s (observed about 2 min).
+- Surfacing: from 43 m the deck out after 69.8 s (observed about 65 s); from 12 m the gauge
+  12, 10, 6, 6, 6, 6 m at 10-60 s (recorded 12, 11, 8, 7, 6, 6, 6 at 0-60 s), back within
+  0.5 m of the trim after about 115 s (the observer's ruling 30-40 s; `surfacing.md`).
+- Charge (untouched by round 7): half after 2.16 h, 80 % after 3.84 h, full after 5.51 h
+  (the observer about 2, 4 and 5½ h).
+- The hard turn at flank: 12.8 / 12.1 / 12.1 kn at 10 / 20 / 60 s (observed 14 / 12 / 12,
+  `notes/observed/presentation/wake.md`).
+
 ## Not yet observed
 - The speed in the depth runs; maintain depth from a dive at a known speed.
 - Heel in a hard turn; the rudder and the telegraph with a thinned crew.

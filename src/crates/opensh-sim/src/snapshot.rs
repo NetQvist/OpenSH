@@ -78,7 +78,9 @@ pub struct UnitView {
     pub class: Arc<str>,
     /// Model path for rendering (shared between snapshots).
     pub model: Arc<str>,
-    /// Position (mission frame, metres), including the wave heave.
+    /// Position (mission frame, metres) of the unit's model origin, including the wave
+    /// heave; a boat's model sits off her reference point by its own offset
+    /// (`SubmarineParams::model_shift`: stock VIIC 0.27 m lower).
     pub position: DVec3,
     /// The wave heave in `position.y` (m, up; `physics::waves`): `position.y − heave` is the
     /// calm-water height, which says whether a boat is surfaced or dived.
@@ -828,6 +830,19 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
     let wave = state.physics.waves(id).pose;
     let (length, beam) = class.length_beam();
     let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
+    // A boat's model is drawn off her reference point by its own offset
+    // (`SubmarineParams::model_shift`; twoteam/diving_spec_two_team.md 4.1 (A), round 7).
+    let model_offset = match &class.params {
+        ClassParams::Submarine(p) if p.model_shift.iter().any(|x| x.abs() > 0.0) => {
+            let turn = crate::pose::pose_rotation(
+                body.heading,
+                body.pitch + wave.pitch,
+                body.roll + wave.roll,
+            );
+            (turn * p.model_offset().as_vec3()).as_dvec3()
+        }
+        _ => DVec3::ZERO,
+    };
     UnitView {
         id,
         kind: info.kind,
@@ -835,7 +850,7 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
         name: Arc::clone(&meta.name),
         class: Arc::clone(&meta.class),
         model: Arc::clone(&meta.model),
-        position: body.position + DVec3::Y * wave.heave,
+        position: body.position + DVec3::Y * wave.heave + model_offset,
         heave: wave.heave,
         heading: body.heading,
         pitch: body.pitch + wave.pitch,

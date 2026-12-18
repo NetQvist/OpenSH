@@ -8,6 +8,7 @@ use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::mission::mis::{self, EventAction, TonnageType, TriggerKind};
 use opensh_sim::mission::script::{EndReason, MissionStatus, ObjectiveStatus};
 use opensh_sim::mission::{Scenario, build_scenario};
+use opensh_sim::physics::params::LONG_TON;
 use opensh_sim::physics::{KNOT, ShipParams, SubmarineParams};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{SimEvent, SimEventKind, SimState, Tick, UnitClass, UnitId, step};
@@ -63,7 +64,8 @@ Lat=5000.000000\r
 fn class(name: &str) -> Result<UnitClass, DataError> {
     let mut ship = ShipParams::default();
     ship.propulsion.max_speed = 12.0 * KNOT;
-    ship.mass = 5_000_000.0;
+    // 5 000 and 1 200 long tons (the `.sim`'s tons are long tons for ships too).
+    ship.mass = 5_000.0 * LONG_TON;
     let params = match name {
         "Cargo" => {
             ship.unit_type = 102;
@@ -71,7 +73,7 @@ fn class(name: &str) -> Result<UnitClass, DataError> {
         }
         "Escort" => {
             ship.unit_type = 4;
-            ship.mass = 1_200_000.0;
+            ship.mass = 1_200.0 * LONG_TON;
             ClassParams::Ship(ship)
         }
         "Boat" => ClassParams::Submarine(SubmarineParams {

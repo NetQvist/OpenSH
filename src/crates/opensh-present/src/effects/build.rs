@@ -46,7 +46,7 @@ impl UnitFrame<'_, '_> {
         tracker.trails.get(&pose.id).map_or_else(Vec::new, |t| {
             t.iter()
                 .filter(|(when, ..)| input.time - when > 0.0 && *when >= since)
-                .map(|(when, p, _, (sin_h, cos_h))| {
+                .map(|(when, p, h, (sin_h, cos_h))| {
                     // The turn since the sample, sin and cos of `h − heading`.
                     let s = sin_h * cos_now - cos_h * sin_now;
                     let c = cos_h * cos_now + sin_h * sin_now;
@@ -58,6 +58,7 @@ impl UnitFrame<'_, '_> {
                             (z - input.origin.z) as f32,
                         ),
                         age: (input.time - when) as f32,
+                        heading: *h as f32,
                     }
                 })
                 .collect()
@@ -551,12 +552,13 @@ impl EffectsTracker {
                 s.samples
                     .iter()
                     .filter(|(when, ..)| input.time - when > gone)
-                    .map(|(when, p, ..)| TrailPoint {
+                    .map(|(when, p, h, _)| TrailPoint {
                         position: Vec2::new(
                             (p.x - input.origin.x) as f32,
                             (p.z - input.origin.z) as f32,
                         ),
                         age: (input.time - when) as f32,
+                        heading: *h as f32,
                     })
                     .collect(),
             );

@@ -346,10 +346,23 @@ fn turning_circle_of_a_viic_at_flank() {
     assert!(b.roll < 0.0, "heels outward on the surface");
 }
 
+/// [`viic_at`] with the stock VIIC `.sim`'s rudder (`Rudders.drag` and `prop_fact` 0.05),
+/// whose drag takes way off in a turn (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A)).
+fn viic_with_rudder() -> opensh_sim::physics::SubmarineParams {
+    let mut p = viic_at(5.8, 4.8);
+    p.ship.rudder_drag = 0.05;
+    p.ship.rudder_prop_fact = 0.05;
+    p
+}
+
 /// Hard over from a steady straight run at `telegraph`: (seconds to the reciprocal heading,
 /// steady turning diameter, steady speed in the turn / approach speed).
 fn hard_over_trial(telegraph: EngineOrder) -> (f64, f64, f64) {
-    let (mut s, id) = sub_world(Body::default());
+    let (mut s, id) = world(
+        ClassParams::Submarine(viic_with_rudder()),
+        UnitKind::Submarine,
+        Body::default(),
+    );
     run(&mut s, &[order(id, Command::Telegraph(telegraph))], 900.0);
     let approach = s.bodies[id.index()].speed;
     let mut events = Vec::new();
@@ -381,6 +394,8 @@ fn hard_over_trial(telegraph: EngineOrder) -> (f64, f64, f64) {
 
 /// History (`notes/history/uboat-performance.md`, trim A, 32°): circle 270 m at full (AK)
 /// and 230 m at slow (KF); reciprocal heading after 1 min 10 s (AK) and 2 min 23 s (KF).
+/// With the stock rudder's drag: 266 m, 71 s, × 0.72 of the speed from flank; 229 m, 160 s,
+/// × 0.69 from slow.
 #[test]
 fn turning_matches_the_viic_trials() {
     let (t_flank, d_flank, loss_flank) = hard_over_trial(EngineOrder::Flank);
@@ -392,7 +407,9 @@ fn turning_matches_the_viic_trials() {
     assert!((d_flank - 270.0).abs() < 10.0, "{d_flank}");
     assert!((d_slow - 230.0).abs() < 10.0, "{d_slow}");
     assert!((t_flank - 70.0).abs() < 7.0, "{t_flank}");
-    assert!((t_slow - 143.0).abs() < 15.0, "{t_slow}");
+    // The specification's speed loss in a turn (twoteam/answers_round7_dive.md r6dive DIV
+    // 9.4 (A)) outranks the trials: from slow she takes about 160 s against their 143 s.
+    assert!((t_slow - 150.0).abs() < 15.0, "{t_slow}");
     assert!(loss_flank < 0.85 && loss_slow < 0.85);
 }
 
@@ -2102,10 +2119,15 @@ fn screws_out_of_the_water_give_no_push() {
 
 /// Speed lost in a hard turn at flank. Observed (`OpenSHData` wake/turn_flank, an agent
 /// playing the original stock game, 2026-12-13): a VIIC at 17 kn, rudder 40° hard over,
-/// reads 14 kn after 10 s and 12 kn from 20 s on.
+/// reads 14 kn after 10 s and 12 kn from 20 s on. The way is lost to the rudder's drag, the
+/// sideways flow and the side-by-side sections ([`viic_with_rudder`]): 12.8 / 12.1 / 12.1 kn.
 #[test]
 fn hard_turn_at_flank_loses_speed() {
-    let (mut s, id) = sub_world(Body::default());
+    let (mut s, id) = world(
+        ClassParams::Submarine(viic_with_rudder()),
+        UnitKind::Submarine,
+        Body::default(),
+    );
     run(
         &mut s,
         &[order(id, Command::Telegraph(EngineOrder::Flank))],

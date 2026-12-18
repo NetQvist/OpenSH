@@ -72,6 +72,16 @@ a picture every 2 s (local only).
 So a hard turn at flank costs about 5 kn within about 20 s, and the speed is back about 30 s
 after the rudder is put amidships.
 
+### Specification used (2026-12-18, round 7: the turn's speed loss)
+OpenSH's turn no longer has its own turning term fitted to this run: the way is lost as
+twoteam/answers_round7_dive.md r6dive DIV 9.4 (A; A? the sizes) gives it, to the sideways
+flow against the hull's `LR` resistance, the rudder's drag along its normal and the
+side-by-side sections. The stock-valued VIIC hard over at flank: 12.8 / 12.1 / 12.1 kn at 10
+/ 20 / 60 s after the order (the fitted term gave 14.9 / 12.4 / 12.1); the run above 14 / 12 /
+12. The steady 12 kn agrees; the first 10 s lose about a knot more than recorded (the
+recorded rudder reached 40° only at 10 s). The run stays recorded as observed; the gap is on
+the analysis team's question list (r7dive).
+
 - **Straight**: a small white curl at the stem; a band of foam along the waterline on both
   sides from about the tower aft, widening past the stern into a straight white trail,
   about as wide as the hull at first and spreading behind.

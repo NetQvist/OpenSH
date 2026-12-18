@@ -110,6 +110,10 @@ struct Row {
     /// Both screws' push this step (N, signed; submarines): the stern planes' wash uses the
     /// step before's (diving_spec 3.1 (A), round 6).
     push: f64,
+    /// The hull's sideways speed through the water (m/s, + starboard; submarines): her
+    /// momentum does not turn with her (`step::surge`; twoteam/answers_round7_dive.md r6dive
+    /// DIV 9.4 (A)).
+    sway: f64,
     /// A crash dive is in progress.
     crash: bool,
     /// The vents a crash dive opened (kept in saves; one flood rate for every dive and the
@@ -242,6 +246,7 @@ impl Default for Row {
             screw_watts: 0.0,
             screws_ready: false,
             push: 0.0,
+            sway: 0.0,
             crash: false,
             crash_vents: false,
             battery: 1.0,
