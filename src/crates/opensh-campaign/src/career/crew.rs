@@ -157,10 +157,8 @@ impl Career {
             .find(|m| m.id == id)
             .ok_or(CrewRefusal::NoMan)?;
         m.grade += 1;
-        if from != to {
-            // A petty officer keeps one qualification at most.
-            m.qualifications.truncate(1);
-        }
+        // Promotion changes only the rank: the list of qualifications is kept as it was
+        // (twoteam/crew_spec_two_team.md 3.2 (A), round 5).
         let (name, grade) = (m.name.clone(), m.grade);
         self.sync_crew_count();
         self.log(LogEvent::Promoted { name, grade });

@@ -176,8 +176,9 @@ impl Campaign {
         format!("{class}#{}", 1 + r % 99)
     }
 
-    /// Units of an active scripted or land group: each unit in its own window, followers
-    /// without a path keeping their start offset from the command unit.
+    /// Units of an active scripted or land group (the command unit's window decides: the
+    /// members are not checked one by one, twoteam/behaviour_spec_two_team.md 9.4 (A), round
+    /// 5), followers without a path keeping their start offset from the command unit.
     pub(super) fn compose_scripted(
         &self,
         g: &ScriptedGroup,
@@ -190,9 +191,6 @@ impl Campaign {
         let mut units = Vec::new();
         let mut command = 0;
         for (i, su) in g.units.iter().enumerate() {
-            if !su.extras.window.contains(t) {
-                continue;
-            }
             let u = &su.unit;
             if i == g.command {
                 command = units.len();

@@ -69,6 +69,8 @@ IXC, XXI: three "Lieutenant Jr." valued 400, two qualification badges each; VIIB
 "Lieutenant Sr." valued 500 with three badges and two "Lieutenant Jr." 400 with two. No
 radioman badge among them. The petty officers' and sailors' tabs were not opened.
 
+Specification used where it differs (round 5): twoteam/crew_spec_two_team.md 3.2 (A) lets training give an officer up to three qualifications in all, whatever his rank (a petty officer one, only while his list is empty), and promotion changes only the rank, keeping the list. OpenSH keeps the observed counts above for the recruits' starting lists and the specification's limit for what training can add.
+
 **Badges on the figures** (the same pages, read 2026-12-14): each petty officer's figure
 carries one small qualification badge at its feet, bottom right (a star on the bridge, a gear
 in the engine rooms, the torpedo badge in the torpedo rooms; in the IXC's bow quarters the two

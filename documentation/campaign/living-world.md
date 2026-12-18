@@ -112,6 +112,17 @@ and no boat lost on the way.
   1943, full between (steps, not a fade); the open-sea rule (no land within 150 km of the
   contact, `OpenSea`, *guess*) stays. A failed roll is answered with the data's "attack
   alone" line (4863–4866) and starts the three-day wait.
+- *The waiting boats* (twoteam/answers_round5_misc.md B 4.14 (A)): not boats near the contact
+  but the reserve units the data parks at one fixed spot off the map (`WorldOrders::reserve`,
+  `RESERVE_SPOT_M`; the layers' `Wolf1`.. units, side of the player: GWX 12, OAE 36, stock none).
+  Up to twelve sitting exactly there are listed when the patrol's world is built
+  (`WorldOrders::set_reserve`, saved with the orders); each pack moves up to four, last listed
+  first, so with twelve listed three packs form before none is left (that a loaded patrol's
+  list is made again is A?). Two reports are rare: the report count is drawn evenly from 2 to
+  24 (1 in 23, about 1 in 25 before 1943 with the fail mark and the first call-off roll;
+  the packs' fewer-reports option makes it 1 in 11), the usual wait about a dozen reports.
+  The few minutes the observed pack took between the second message and its assembly line
+  against the reply delay are not reconciled (A?).
 - *The episode*: a success draws the number of reports it takes (2 to 24, the first
   included; the packs' fewer-reports option, 2 to 12, not built, A?) and whether the pack will
   fail at the end (5 % before 15 January 1943, 40 % to 15 June 1943, 80 % after;
@@ -123,14 +134,14 @@ and no boat lost on the way.
 - *The end*: at the last report a pack marked to fail ends with one of 4889–4892 ("enemy
   reinforcements will join convoy tomorrow", "pack has disbanded", "strong enemy activity",
   "contact to pack lost") and places nothing. Otherwise, below a storm, the waiting boats
-  (*ours*: the friendly boats within 400 km, `JOIN_RANGE_M`, nearest first, at most 4) are
-  set straight to their places 25 km from the player's boat on the course the player
+  (the reserve list, below: up to 4, the last listed first, whatever their distance from the
+  contact) are set straight to their places 25 km from the player's boat on the course the player
   entered (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`,
   `PackBoat::place`; A?) with no travel and no later arrival (`PackBoat::arrives` is the
   report's time; only the position changes, afterwards the boat follows its own unit
   entry's orders, A?), headquarters says "Pack has assembled" (4881–4884) and the boats
   attack ("Other boats attacking"). In a storm the episode goes on, report by report, with
-  the call-off roll each time. With no waiting boat the answer is a call-off line. Every end
+  the call-off roll each time. With no waiting boat left the opening roll answers "attack alone" (a failed roll). Every end
   starts the three-day wait. The pack is attached to the open order of the reported group.
   The wind and the boat's place are set by the game each update (`WorldOrders::conditions`,
   not saved). The `Wolfpacks` switch is off in stock.
@@ -167,7 +178,7 @@ after the last (stock 12 h, twoteam/crew_reports_spec_two_team.md 9.2 (A); docum
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
-(`wolfpack-oae.jpg`; observed before the episode rule: a pack assembled 4 min after the second message, which the episode's two to 24 reports and the call-off do not reproduce for every run).
+(`wolfpack-oae.jpg`; observed before the episode rule: a pack assembled 4 min after the second message, which the episode's two to 24 reports and the call-off do not reproduce for every run; the specification calls two reports a rare draw, about 1 in 25, and the observation stays recorded, a question for the analysis team).
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio

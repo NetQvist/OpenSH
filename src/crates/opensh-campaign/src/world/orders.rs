@@ -16,10 +16,12 @@
 //! - the pack is a shadowing episode of the player's own contact reports (`pack_episode`,
 //!   twoteam/behaviour_spec_two_team.md 4.14 (A)): an opening roll by sea area and date, a
 //!   number of reports to draw (2 to 24) with a will-fail roll by date, a call-off roll at
-//!   each report; when the number is reached the waiting friendly boats within
-//!   [`JOIN_RANGE_M`] of the contact (up to four) are set straight to their places 25 km from
-//!   the player's boat, with no travel, no later arrival and no loss on the way. A pack forms
-//!   whole or fails whole.
+//!   each report; when the number is reached up to four boats of the reserve list (the
+//!   data's units parked at [`RESERVE_SPOT_M`], up to twelve listed when the world is built,
+//!   the last listed first; none left: the opening roll answers "attack alone") are set
+//!   straight to their places 25 km from the player's boat, with no travel, no later arrival
+//!   and no loss on the way; distance to the contact plays no part (twoteam/
+//!   answers_round5_misc.md B 4.14 (A)). A pack forms whole or fails whole.
 //! - the packs' other documented rules ([`PackRules`], numbers ours): packs gather only in
 //!   the open sea ([`OpenSea`]); headquarters' pack messages may come late or be lost, and
 //!   so may the player's report ("Error in transmission!", 4836).
@@ -38,14 +40,19 @@ use opensh_world::LandBits;
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
 
-use super::reports::{ContactKind, ContactReport, FriendlyBoat, RadioContacts};
+use super::reports::{ContactKind, ContactReport, RadioContacts};
 use super::{WorldTexts, fill, text_ids};
 
 /// Reported groups within this distance of the boat get an intercept order (map metres).
 /// *Guess*: about a day at a Type VII's surface speed.
 pub const INTERCEPT_RANGE_M: f64 = 500_000.0;
-/// Friendly boats within this distance of a contact join the pack (map metres). *Guess*.
-pub const JOIN_RANGE_M: f64 = 400_000.0;
+/// The spot off the map where the reserve boats of the packs wait (map metres east and
+/// north; the data's units `Wolf1`.. sit exactly there, twoteam/answers_round5_misc.md
+/// B 4.14 (D)).
+pub const RESERVE_SPOT_M: (f64, f64) = (-10_000_000.0, 7_000_000.0);
+/// Most reserve boats listed when the patrol's world is built (twoteam/answers_round5_misc.md
+/// B 4.14 (A): up to twelve; GWX has 12 units there, OAE 36).
+pub const RESERVE_LISTED: usize = 12;
 /// The packs' documented wolfpack rules (mod-pack documentation, clean-room rewrite:
 /// `oae/hsie-patch-v16b1` §16, `gwx/kc-manual` 7.13) with numbers of our own: the documents
 /// give none (`open-values.md`).
@@ -153,6 +160,16 @@ pub struct RadioLine {
     pub due: CampaignTime,
     /// The line.
     pub text: String,
+}
+
+/// A reserve boat waiting for a pack (a unit of the layers parked at [`RESERVE_SPOT_M`]).
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ReserveBoat {
+    /// Unit name.
+    pub name: String,
+    /// Class.
+    pub class: String,
 }
 
 /// A boat of the pack, set to its place when the pack formed.
@@ -264,6 +281,9 @@ pub struct WorldOrders {
     /// profile's; false in stock). Without it an order comes alone.
     #[serde(skip)]
     pub packs: bool,
+    /// The reserve boats still waiting at [`RESERVE_SPOT_M`], in the order listed; a pack
+    /// takes up to four from the end ([`WorldOrders::set_reserve`]).
+    pub reserve: Vec<ReserveBoat>,
     /// Headquarters' pack messages on their way, oldest first.
     pub pending: Vec<RadioLine>,
     /// Pack messages sent so far (the rolls' identity).
@@ -313,6 +333,7 @@ impl WorldOrders {
             packs: true,
             pending: Vec::new(),
             sent: 0,
+            reserve: Vec::new(),
             episode: None,
             episode_end: None,
             episodes: 0,
@@ -320,6 +341,26 @@ impl WorldOrders {
             sea: OpenSea::default(),
             conditions: Default::default(),
         }
+    }
+
+    /// Lists the reserve boats when the patrol's world is built: the units of `campaign`'s
+    /// layers of `side` parked exactly at [`RESERVE_SPOT_M`], the first [`RESERVE_LISTED`] in
+    /// file order (twoteam/answers_round5_misc.md B 4.14 (A)).
+    pub fn set_reserve(&mut self, campaign: &crate::campaign::Campaign, side: i64) {
+        self.reserve = campaign
+            .scripted_groups()
+            .flat_map(|g| g.units.iter())
+            .filter(|u| {
+                u.unit.side == side
+                    && (u.unit.long - RESERVE_SPOT_M.0).abs() < 1.0
+                    && (u.unit.lat - RESERVE_SPOT_M.1).abs() < 1.0
+            })
+            .take(RESERVE_LISTED)
+            .map(|u| ReserveBoat {
+                name: u.unit.name.clone(),
+                class: u.unit.class.clone(),
+            })
+            .collect();
     }
 
     /// Queues a headquarters pack line: lost with [`PackRules::lost_share`], else heard up
@@ -369,7 +410,6 @@ impl WorldOrders {
         &mut self,
         report: &ContactReport,
         boat: GeoPos,
-        friends: &[FriendlyBoat],
         texts: &WorldTexts,
     ) -> Vec<OrderEvent> {
         let mut out = self.report(report, boat, texts);
@@ -381,7 +421,7 @@ impl WorldOrders {
             {
                 o.player_holds = true;
             }
-            out.extend(self.pack_report(report, boat, friends, texts));
+            out.extend(self.pack_report(report, boat, texts));
         }
         out
     }

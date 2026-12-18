@@ -7,6 +7,13 @@ fn reliable() -> WorldOrders {
     // The pack gate reads the boat's sea area: here the open North Atlantic (80 %;
     // twoteam/behaviour_spec_two_team.md 4.14 (A)), the gate's own tests cover the rest.
     o.conditions.at = GeoPos::new(-30.0, 50.0, 0.0);
+    // Six boats wait at the reserve spot (twoteam/answers_round5_misc.md B 4.14).
+    o.reserve = (1..=6)
+        .map(|k| ReserveBoat {
+            name: format!("Wolf{k}"),
+            class: "SSTypeVIIF".into(),
+        })
+        .collect();
     o
 }
 
@@ -34,15 +41,6 @@ fn report(at: CampaignTime, east_km: f64, kind: ContactKind) -> ContactReport {
         size: super::super::ContactSize::Medium,
         reporter: super::super::Reporter::Headquarters,
         warship: false,
-    }
-}
-
-fn friend_at(r: &ContactReport, name: &str, north_m: f64) -> FriendlyBoat {
-    FriendlyBoat {
-        group: 7,
-        name: name.into(),
-        class: "SSTypeVIIC".into(),
-        position: r.position.offset(glam::DVec3::new(0.0, 0.0, north_m)),
     }
 }
 
@@ -141,29 +139,24 @@ fn switched_off_there_are_no_orders_or_pack_lines() {
     assert!(o.orders.is_empty());
     let mut o = reliable();
     o.packs = false;
-    let ev = o.on_player_report(&r, boat, &[], &texts);
+    let ev = o.on_player_report(&r, boat, &texts);
     assert_eq!(ev.len(), 1, "{ev:?}");
     assert!(o.orders[0].pack.boats.is_empty() && o.episode.is_none());
 }
 
 #[test]
-fn a_pack_forms_whole_over_several_reports_and_places_every_waiting_boat() {
+fn a_pack_forms_whole_over_several_reports_and_takes_up_to_four_reserve_boats_last_listed_first() {
     let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let friends = [
-        friend_at(&r, "U-97", 10_000.0),
-        friend_at(&r, "U-98", 22_224.0),
-        friend_at(&r, "U-99", 44_448.0),
-    ];
     let mut o = reliable();
     // The opening report gives the order (and the opening roll, here forced to be won).
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 3);
     // A second report: "keep shadowing", the order's contact held by the player; no boats yet.
     let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
-    let ev = o.on_player_report(&r2, boat, &friends, &texts);
+    let ev = o.on_player_report(&r2, boat, &texts);
     assert_eq!(
         ev,
         vec![
@@ -176,7 +169,7 @@ fn a_pack_forms_whole_over_several_reports_and_places_every_waiting_boat() {
     let mut o2 = o.clone();
     let calm = |o: &mut WorldOrders| {
         let r3 = report(t0.plus_minutes(120.0), 14.0, ContactKind::Convoy);
-        o.on_player_report(&r3, boat, &friends, &texts)
+        o.on_player_report(&r3, boat, &texts)
     };
     // (A call-off at 2 % is possible for a seed: the seeded draws are searched.)
     let mut placed = None;
@@ -191,12 +184,20 @@ fn a_pack_forms_whole_over_several_reports_and_places_every_waiting_boat() {
         break;
     }
     let (c, _) = placed.expect("a seed that is not called off");
-    assert_eq!(c.orders[0].pack.boats.len(), 3);
+    // Up to four leave the reserve, the last listed first; two stay.
+    let names: Vec<&str> = c.orders[0]
+        .pack
+        .boats
+        .iter()
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(names, ["Wolf6", "Wolf5", "Wolf4", "Wolf3"]);
+    assert_eq!(c.reserve.len(), 2);
     assert!(c.orders[0].pack.assembled && c.episode.is_none());
     assert!(c.episode_end.is_some(), "the three-day wait starts");
     assert_eq!(
         super::super::attacks::pack_at(&c, t0.plus_minutes(120.0)).len(),
-        3
+        4
     );
     // In a storm the episode goes on instead.
     o2.conditions.wind = 20.0;
@@ -211,7 +212,6 @@ fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let f = [friend_at(&r, "U-99", 44_448.0)];
     // Marked to fail: at the number the "disbanded" family answers and no boat is placed.
     let mut o = reliable();
     o.on_report(&r, boat, &texts);
@@ -222,7 +222,7 @@ fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     for seed in 0..40u64 {
         let mut c = o.clone();
         c.seed = seed;
-        let ev = c.on_player_report(&r2, boat, &f, &texts);
+        let ev = c.on_player_report(&r2, boat, &texts);
         if pack_lines(&ev).iter().any(|l| {
             l == "Reinforcements."
                 || l == "Disbanded."
@@ -245,7 +245,7 @@ fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     let called = (0..40u64).any(|seed| {
         let mut c = o.clone();
         c.seed = seed;
-        let ev = c.on_player_report(&late, boat, &f, &texts);
+        let ev = c.on_player_report(&late, boat, &texts);
         c.episode.is_none()
             && pack_lines(&ev)
                 .iter()
@@ -263,26 +263,26 @@ fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
     let mut fast = report(t0, 10.0, ContactKind::Convoy);
     fast.speed_kn = 14.0;
     let mut o = reliable();
-    let ev = o.on_player_report(&fast, boat, &[], &texts);
+    let ev = o.on_player_report(&fast, boat, &texts);
     assert!(pack_lines(&ev).is_empty() && !ev.contains(&OrderEvent::Answered));
     assert!(o.episode.is_none() && o.episode_end.is_none());
     // A storm at the boat: the same.
     let r = report(t0, 10.0, ContactKind::Convoy);
     let mut o = reliable();
     o.conditions.wind = 20.0;
-    let ev = o.on_player_report(&r, boat, &[], &texts);
+    let ev = o.on_player_report(&r, boat, &texts);
     assert!(!ev.contains(&OrderEvent::Answered) && o.episode_end.is_none());
     // Before the window opens the roll cannot be won: the "attack alone" line, and the
     // three-day wait starts; a report inside it starts nothing.
     let early = CampaignTime::from_codes(19400101, 1200).unwrap();
     let r = report(early, 10.0, ContactKind::Convoy);
     let mut o = reliable();
-    let ev = o.on_player_report(&r, boat, &[], &texts);
+    let ev = o.on_player_report(&r, boat, &texts);
     assert!(ev.contains(&OrderEvent::Answered));
     assert_eq!(o.episode_end, Some(early));
     assert!(o.episode.is_none());
     let next = report(early.plus_minutes(60.0), 11.0, ContactKind::Convoy);
-    let ev = o.on_player_report(&next, boat, &[], &texts);
+    let ev = o.on_player_report(&next, boat, &texts);
     assert!(
         !ev.contains(&OrderEvent::Answered),
         "within the wait: {ev:?}"
@@ -305,13 +305,13 @@ fn headquarters_messages_come_late_or_not_at_all_and_deterministically() {
         .find(|&s| {
             let mut t = o.clone();
             t.seed = s;
-            !t.on_player_report(&r2, boat, &[], &texts)
+            !t.on_player_report(&r2, boat, &texts)
                 .iter()
                 .any(|e| matches!(e, OrderEvent::Pack(_)))
                 && t.episode.is_some()
         })
         .unwrap();
-    let ev = c.on_player_report(&r2, boat, &[], &texts);
+    let ev = c.on_player_report(&r2, boat, &texts);
     assert_eq!(ev, vec![OrderEvent::Answered], "queued, not yet due");
     let due = c.pending.first().map(|l| l.due).unwrap();
     assert!(due > r2.at && due <= r2.at.plus_minutes(30.0));
@@ -321,7 +321,7 @@ fn headquarters_messages_come_late_or_not_at_all_and_deterministically() {
     o.rules.lost_share = 1.0;
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 5);
-    let ev = o.on_player_report(&r2, boat, &[], &texts);
+    let ev = o.on_player_report(&r2, boat, &texts);
     assert!(pack_lines(&ev).is_empty() && o.pending.is_empty());
     assert!(o.report_lost(t0));
     o.packs = false;
@@ -358,7 +358,21 @@ fn packs_gather_only_in_the_open_sea() {
     assert!(sea.is_open(r.position, 30_000.0));
     let mut o = reliable();
     o.sea = sea;
-    let ev = o.on_player_report(&r, boat, &[friend_at(&r, "U-99", 44_448.0)], &texts);
+    let ev = o.on_player_report(&r, boat, &texts);
     assert!(o.episode.is_none() && o.orders[0].pack.boats.is_empty());
     assert_eq!(pack_lines(&ev).len() + o.pending.len(), 1);
+}
+
+#[test]
+fn with_no_reserve_boat_left_the_opening_roll_answers_attack_alone() {
+    let t0 = CampaignTime::from_codes(19420301, 1200).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let texts = pack_texts();
+    let r = report(t0, 10.0, ContactKind::Convoy);
+    let mut o = reliable();
+    o.reserve.clear();
+    o.on_report(&r, boat, &texts);
+    let ev = o.on_player_report(&r, boat, &texts);
+    assert!(o.episode.is_none() && o.episode_end.is_some(), "{ev:?}");
+    assert!(o.orders[0].pack.boats.is_empty());
 }

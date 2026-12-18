@@ -297,17 +297,23 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   with experience 400, are lieutenants jr., as observed on the 1943 IXC) and named from the
   rosters' first names and surnames recombined, not borne by another man (observed names mix the
   rosters'; the draw *ours*); officers so lieutenants jr. (400) and now and then a lieutenant sr.
-  (500), holding exactly the qualifications their rank allows (2 and 3; never radioman), as
-  observed; petty officers and sailors the same tiers (*ours*, their recruits not observed). Group sizes are `[SUBMARINE<n>]
+  (500), holding exactly the qualifications their rank gives (2 and 3; never radioman), as
+  observed (training can add up to three in all); petty officers and sailors the same tiers (*ours*, their recruits not observed). Group sizes are `[SUBMARINE<n>]
   NrMin/Max Off/PO/Seamen`; ranks and experience `[CREW_0..8]`; promotions
   `[PROMOTIONS] RenownStep0..3`; crew medals `[MEDALS_CREW]` and the wound badge (`Medal::Wound`,
   string 338: only for a man wounded on the last patrol, else refused with the data's 1760;
   one earned per man so wounded, *ours*). `Career::enlist`
   (price = the man's experience, *ours*), `dismiss`, `assign` (the compartment a man starts the next patrol in: the roster entry's
-  compartment for the simulation's crew), `qualify` (once per patrol,
-  rank limits, refusals with the data's strings 1772..1776), `promote`, `award` (medal
-  chains: badge before clasp; Iron Cross 2nd, 1st, German Cross, Knight's Cross; the wound
-  badge by the last patrol's wounds). A man's figure shows one qualification badge
+  compartment for the simulation's crew), `qualify` (once per patrol; seamen none, a petty
+  officer one only while his list is empty, an officer up to three in all, each added at the
+  end of the list, no repeats, never radioman: `Crewman::max_qualifications`, twoteam/
+  crew_spec_two_team.md 3.2 (A); the recruits' own counts by rank, 2 and 3, observed, are
+  `rank_qualifications`; refusals with the data's strings 1772..1776), `promote` (changes only
+  the rank: the qualification list is kept as it was, never replaced or cut), `award` (the
+  Iron Cross 2nd, 1st, German Cross and Knight's Cross are a ladder, each needing the one
+  below; the clasp, the badge and the wound badge once each in any order; the wound badge by
+  the last patrol's wounds; the Oak Leaves grades never awarded: twoteam/crew_spec_two_team.md
+  5.3 (A)). A man's figure shows one qualification badge
   (`Qualification::badge`: his compartment's when he holds it, else his first; *ours*, fitted
   to the observed pages).
   After a patrol (`crew_after_patrol`): every man aboard gains experience (one point

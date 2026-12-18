@@ -17,14 +17,17 @@
 //!   place the answer is a call-off line.
 //! - Every end of an episode starts the three-day wait ([`WorldOrders::episode_end`]).
 //!
-//! Which waiting boats there are is our reading: the friendly boats within
-//! [`JOIN_RANGE_M`] of the contact (`open-values`).
+//! The waiting boats are the reserve list ([`WorldOrders::reserve`]: the data's units parked
+//! at one spot off the map, listed when the world is built); each pack takes up to four, the
+//! last listed first, and distance to the contact plays no part. With none left the opening
+//! roll answers "attack alone" (twoteam/answers_round5_misc.md B 4.14 (A); that a new
+//! patrol's list is made again on loading is A?).
 
 use opensh_core::coords::{GeoPos, WorldPos};
 
-use super::orders::{JOIN_RANGE_M, OrderEvent, Pack, PackBoat, WorldOrders, line};
+use super::orders::{OrderEvent, Pack, PackBoat, WorldOrders, line};
 use super::pack_gate::{self, PackConditions};
-use super::reports::{ContactReport, FriendlyBoat};
+use super::reports::ContactReport;
 use super::{WorldTexts, text_ids};
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
@@ -52,7 +55,6 @@ impl WorldOrders {
         &mut self,
         r: &ContactReport,
         boat: GeoPos,
-        friends: &[FriendlyBoat],
         texts: &WorldTexts,
     ) -> Vec<OrderEvent> {
         let t = r.at;
@@ -60,7 +62,7 @@ impl WorldOrders {
             (t.minutes_since(e.last_report) as f64) <= pack_gate::NEW_EPISODE_AFTER_MIN
         });
         let answer = match running {
-            Some(e) => self.continue_episode(e, r, boat, friends, texts),
+            Some(e) => self.continue_episode(e, r, boat, texts),
             None => self.open_episode(r, texts),
         };
         match answer {
@@ -93,7 +95,7 @@ impl WorldOrders {
         let n = self.episodes;
         self.episodes += 1;
         let site_open = self.sea.is_open(r.position, self.rules.open_sea_m);
-        if !(site_open && pack_gate::opens(self.seed, n, t, now.at)) {
+        if !(site_open && !self.reserve.is_empty() && pack_gate::opens(self.seed, n, t, now.at)) {
             self.end_episode(t);
             return Some(line(texts, text_ids::ATTACK_ALONE, self.seed, n * 4));
         }
@@ -114,7 +116,6 @@ impl WorldOrders {
         mut e: Episode,
         r: &ContactReport,
         boat: GeoPos,
-        friends: &[FriendlyBoat],
         texts: &WorldTexts,
     ) -> Option<String> {
         let t = r.at;
@@ -148,7 +149,7 @@ impl WorldOrders {
             self.episode = Some(e);
             return Some(hold);
         }
-        let placed = self.place_pack(r, boat, friends);
+        let placed = self.place_pack(r, boat);
         self.end_episode(t);
         if placed == 0 {
             return Some(call(self, text_ids::PACK_CALL_OFF));
@@ -156,10 +157,10 @@ impl WorldOrders {
         Some(line(texts, text_ids::PACK_ASSEMBLED, self.seed, n * 64 + 2))
     }
 
-    /// Sets the waiting boats (the friendly boats near the contact, up to four) straight to
-    /// their places 25 km from the player's boat on the open order of the reported group;
+    /// Sets the waiting boats (up to four of the reserve list, the last listed first) straight
+    /// to their places 25 km from the player's boat on the open order of the reported group;
     /// returns how many were placed.
-    fn place_pack(&mut self, r: &ContactReport, boat: GeoPos, friends: &[FriendlyBoat]) -> usize {
+    fn place_pack(&mut self, r: &ContactReport, boat: GeoPos) -> usize {
         let Some(order) = self
             .orders
             .iter_mut()
@@ -167,16 +168,9 @@ impl WorldOrders {
         else {
             return 0;
         };
-        let mut waiting: Vec<&FriendlyBoat> = friends
-            .iter()
-            .filter(|f| f.position.horizontal_distance(r.position) <= JOIN_RANGE_M)
-            .collect();
-        waiting.sort_by(|a, b| {
-            let da = a.position.horizontal_distance(r.position);
-            let db = b.position.horizontal_distance(r.position);
-            da.total_cmp(&db).then_with(|| a.name.cmp(&b.name))
-        });
-        waiting.truncate(pack_gate::MAX_BOATS);
+        let take = self.reserve.len().min(pack_gate::MAX_BOATS);
+        let waiting: Vec<_> = self.reserve.split_off(self.reserve.len() - take);
+        let waiting: Vec<_> = waiting.into_iter().rev().collect();
         if waiting.is_empty() {
             return 0;
         }

@@ -65,13 +65,19 @@ fn rules_read_the_sections() {
     assert_eq!(r.size(0, Group::Officer), (2, 3));
     assert_eq!(r.size(5, Group::Officer), (0, u32::MAX));
     assert_eq!((r.promotions_for(499.0), r.promotions_for(1200.0)), (0, 2));
-    // Two men without a medal: each count is capped at them, and the clasp (a grade above
-    // the badge) has no man to go to.
+    // Two men without a medal: each count is capped at them (the clasp needs no badge).
     let mut men = vec![man(1, 0, 0.0, 1), man(2, 0, 0.0, 1)];
     let m = r.medals_for(1600.0, 21000.0, &men);
-    assert_eq!(m, vec![(Medal::Badge, 2), (Medal::IronCross2, 1)]);
+    assert_eq!(
+        m,
+        vec![
+            (Medal::Badge, 2),
+            (Medal::FrontClasp, 2),
+            (Medal::IronCross2, 1)
+        ]
+    );
     // Several of one medal in a patrol: the value divided by each threshold, rounded down,
-    // among the men who hold the grade below and not the medal itself.
+    // among the men who hold the grade below (a ladder medal) and not the medal itself.
     men.extend((3..13).map(|i| man(i, 0, 0.0, 1)));
     for m in men.iter_mut().take(5) {
         m.medals.push(Medal::Badge);
@@ -88,8 +94,8 @@ fn rules_read_the_sections() {
     for m in men.iter_mut().take(3) {
         m.medals.push(Medal::FrontClasp);
     }
-    // Only the two men with the badge and no clasp are left for the clasp.
-    assert_eq!(Medal::FrontClasp.eligible(&men), 2);
+    // Everyone without a clasp is left for it, the badge or not.
+    assert_eq!(Medal::FrontClasp.eligible(&men), 9);
     assert_eq!(Medal::IronCross1.string(), 1992);
 }
 
@@ -152,12 +158,18 @@ fn qualifications_follow_the_menu_rules() {
         Err(CrewRefusal::AlreadyHas)
     );
     assert_eq!(c.qualify(1, Qualification::Watch), Ok(()));
-    // A sub-lieutenant holds one.
+    // An officer gets up to three in all, each added at the end of the list.
+    c.barracks.men[0].qualified_at = None;
+    assert_eq!(c.qualify(1, Qualification::Medic), Ok(()));
+    c.barracks.men[0].qualified_at = None;
+    assert_eq!(c.qualify(1, Qualification::Repair), Ok(()));
     c.barracks.men[0].qualified_at = None;
     assert_eq!(
-        c.qualify(1, Qualification::Medic),
+        c.qualify(1, Qualification::Helmsman),
         Err(CrewRefusal::MaxQualifications)
     );
+    let list = &c.barracks.man(1).unwrap().qualifications;
+    assert_eq!(list.last(), Some(&(Qualification::Repair as u8)));
     c.barracks.men[2].patrols = 0;
     c.barracks.men[2].qualifications.clear();
     assert_eq!(
@@ -173,8 +185,8 @@ fn promotions_need_tokens_experience_and_room() {
     c.crew_after_patrol(&r, &tally());
     assert_eq!(c.barracks.tokens.promotions, 2);
     assert_eq!(c.barracks.tokens.medals_of(Medal::Badge), 2);
-    // No man holds the badge yet, so the clasp has nobody to go to.
-    assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 0);
+    // The clasp needs no badge first: the patrol's count is no longer cut to the badge's holders.
+    assert_eq!(c.barracks.tokens.medals_of(Medal::FrontClasp), 1);
     // 1 patrol + 2 ships + 3 aircraft / 3 + 6000 t / 10000 = 4.6 experience each.
     assert!((c.barracks.man(4).unwrap().experience - 29.6).abs() < 1e-9);
     assert_eq!(c.promote(&r, 4), Ok(()));
@@ -195,16 +207,19 @@ fn medals_in_order_with_their_effects() {
     let (mut c, r) = setup();
     c.crew_after_patrol(&r, &tally());
     c.barracks.tokens.add_medals(Medal::FrontClasp, 1);
-    assert_eq!(
-        c.award(&r, 3, Medal::FrontClasp),
-        Err(CrewRefusal::NeedMedal(Medal::Badge))
-    );
-    assert_eq!(c.award(&r, 3, Medal::Badge), Ok(()));
-    assert_eq!(c.award(&r, 3, Medal::Badge), Err(CrewRefusal::AlreadyHas));
+    // The clasp and the badge can each be given once, in any order.
     assert_eq!(c.award(&r, 3, Medal::FrontClasp), Ok(()));
     assert_eq!(
-        c.award(&r, 4, Medal::FrontClasp),
-        Err(CrewRefusal::NeedMedal(Medal::Badge))
+        c.award(&r, 3, Medal::FrontClasp),
+        Err(CrewRefusal::AlreadyHas)
+    );
+    c.barracks.tokens.add_medals(Medal::Badge, 1);
+    assert_eq!(c.award(&r, 3, Medal::Badge), Ok(()));
+    assert_eq!(c.award(&r, 3, Medal::Badge), Err(CrewRefusal::AlreadyHas));
+    c.barracks.tokens.add_medals(Medal::IronCross1, 1);
+    assert_eq!(
+        c.award(&r, 4, Medal::IronCross1),
+        Err(CrewRefusal::NeedMedal(Medal::IronCross2))
     );
     let m = c.barracks.man(3).unwrap();
     assert_eq!(m.hp_bonus, 10.0);
@@ -255,10 +270,13 @@ fn the_dead_leave_the_wounded_heal() {
 #[test]
 fn fully_qualified_by_rank() {
     let mut lt = man(1, 7, 400.0, 2);
-    assert_eq!(lt.max_qualifications(), 2);
+    // The rosters give a lieutenant jr two; training adds up to three in all.
+    assert_eq!((lt.rank_qualifications(), lt.max_qualifications()), (2, 3));
     lt.qualifications = vec![1];
     assert!(!lt.fully_qualified());
-    lt.qualifications.push(3);
+    lt.qualifications.push(4);
+    assert!(!lt.fully_qualified());
+    lt.qualifications.push(5);
     assert!(lt.fully_qualified());
     let mut po = man(2, 3, 100.0, 5);
     assert!(!po.fully_qualified());

@@ -19,8 +19,10 @@
 //! points filled with one `point.tga` dot per screen unit, revealed from the first point with
 //! the progress, tinted by `Color`, with `endzone.tga` at `EndZone` (twoteam/
 //! behaviour_spec_two_team.md 10.5 (A)). x counts from the left and y downwards from the top
-//! of the 1024×768 frame; each dot hangs down from the curve at the dot picture's own size
-//! (its top-left corner on the curve, A?). Without a `Path` the original's built-in default
+//! of the screen; the points and dots are in the screen's own pixels, unscaled, each dot's
+//! top-left corner on the curve (twoteam/answers_round5_misc.md B 10.5 (A)); the picture and
+//! the end marker (a 76×76 box of the 1024×768 layout, top-left corner on its spot) follow
+//! that layout, so the two coincide only on a 1024×768 screen. Without a `Path` the original's built-in default
 //! route is used ([`default_path`]): stock and OAE `59,690 250,690 550,690`, which lies on
 //! the stock pictures' painted frame; GWX's default lies below the frame (y 999), so GWX
 //! shows no line on any loading screen, as its museum `Path` (y 1001) does not either. The
@@ -44,6 +46,9 @@ pub const DEFAULT_PICTURE: &str = "SingleMissions.tga";
 
 /// The stock canvas the picture fills (4:3).
 const CANVAS: (f32, f32) = (1024.0, 768.0);
+/// The end marker's box on the 1024×768 layout (twoteam/answers_round5_misc.md B 10.5, A; whether
+/// the 64×64 picture is stretched into it is A?).
+const END_BOX: f32 = 76.0;
 /// The inside of the stock pictures' bar frame on the 1024×768 canvas (data; module docs),
 /// the fallback when a picture shows no frame.
 const BAR: Bar = (59.0, 690.0, 555.0, 14.0);
@@ -463,7 +468,7 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
     let s = page.w / CANVAS.0;
     let p = progress.clamp(0.0, 1.0);
     if let Some(route) = picture.and_then(|p| p.route.as_ref()) {
-        draw_route(&mut list, route, page, p);
+        draw_route(&mut list, route, page, (w, h), p);
     } else if p > 0.0 {
         list.cmds.push(DrawCmd::Fill {
             dst: Rect::new(
@@ -479,20 +484,19 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
 }
 
 /// The route's dots revealed from the first point on with the progress, tinted, and the end
-/// marker (twoteam/behaviour_spec_two_team.md 10.5 (A)); what falls outside the picture's
-/// page is not drawn (GWX's routes lie below it); a dot's top-left corner stands on its spot.
-fn draw_route(list: &mut DrawList, route: &Route, page: Rect, progress: f32) {
+/// marker (twoteam/answers_round5_misc.md B 10.5 (A)). The route's points and dots are in the
+/// screen's own pixels from its top-left corner, unscaled (a dot's top-left corner on its
+/// spot, its picture at its own size); the end marker follows the 1024×768 layout (its top-left
+/// corner on its spot, a 76×76 box of that layout, the picture stretched into it, A?). What
+/// falls outside the screen (`screen` is its width and height) is not drawn.
+fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32), progress: f32) {
     let s = page.w / CANVAS.0;
-    let overlaps = |x: f32, y: f32, w: f32, h: f32| {
-        x < page.x + page.w && y < page.y + page.h && x + w > page.x && y + h > page.y
-    };
-    let mut put = |texture: TextureId, size: (f32, f32), at: (f32, f32), tint: [u8; 4]| {
-        let (x, y) = (page.x + at.0 * s, page.y + at.1 * s);
-        if overlaps(x, y, size.0 * s, size.1 * s) {
+    let mut put = |texture: TextureId, src: (f32, f32), dst: Rect, tint: [u8; 4]| {
+        if dst.x < screen.0 && dst.y < screen.1 && dst.x + dst.w > 0.0 && dst.y + dst.h > 0.0 {
             list.cmds.push(DrawCmd::Image {
                 texture,
-                src: Rect::new(0.0, 0.0, size.0, size.1),
-                dst: Rect::new(x, y, size.0 * s, size.1 * s),
+                src: Rect::new(0.0, 0.0, src.0, src.1),
+                dst,
                 tint,
                 clip: None,
             });
@@ -500,10 +504,22 @@ fn draw_route(list: &mut DrawList, route: &Route, page: Rect, progress: f32) {
     };
     let shown = (route.dots.len() as f32 * progress).floor() as usize;
     for &d in route.dots.iter().take(shown) {
-        put(route.dot.0, route.dot.1, d, route.color);
+        let (w, h) = route.dot.1;
+        put(
+            route.dot.0,
+            route.dot.1,
+            Rect::new(d.0, d.1, w, h),
+            route.color,
+        );
     }
     if let Some(m) = route.end {
-        put(m.texture, m.size, m.at, [255; 4]);
+        let (x, y) = (page.x + m.at.0 * s, page.y + m.at.1 * s);
+        put(
+            m.texture,
+            m.size,
+            Rect::new(x, y, END_BOX * s, END_BOX * s),
+            [255; 4],
+        );
     }
 }
 

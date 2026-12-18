@@ -67,7 +67,7 @@ its evidence level.
 
 ### Scripted and land layers (SCR, LND)
 - A group (or stand-alone unit) exists while its command unit's `[GameEntry, GameExit)`
-  window contains `t` (dates with `HHMM` times; the exit is the first minute later than the exit date and time, so the window includes the exit minute, `Window::exit`, twoteam/behaviour_spec_two_team.md 9.4 (A)); each member also needs its own window.
+  window contains `t` (dates with `HHMM` times; the exit is the first minute later than the exit date and time, so the window includes the exit minute, `Window::exit`, twoteam/behaviour_spec_two_team.md 9.4 (A)); the members are not checked one by one: a member's own window plays no part, the group goes whole when its command unit's exit passes, and the same check holds for single units, groups and random groups of the layers, the entry inclusive the same way (twoteam/answers_round5_misc.md B 9.4 (A)).
 - The command unit starts at its position at its entry time (plus `DelayMin`, always 0 in
   the layers) and follows its waypoints like a random instance (radii applied, jumps
   rolled per pass). Members without waypoints keep their start offset from it (the

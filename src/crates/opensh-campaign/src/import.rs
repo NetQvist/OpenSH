@@ -729,8 +729,8 @@ fn medal_of_index(index: i64) -> Option<Medal> {
 }
 
 /// The crew of the career's crew file (the data rosters' form, `[CREW_MEMBER_n]`),
-/// placed as a new career's crew; medals (`MedalsInx<k>`: the award names' order, menu strings
-/// 330-338, [`medal_of_index`]) and the last patrol's wounds carried over.
+/// placed as a new career's crew; medals (`MedalsInx<k>`: place k holds the number k, the award
+/// names' order, menu strings 330-338, [`medal_of_index`]) and the last patrol's wounds carried over.
 fn crew_of(
     data: &CareerData,
     ini: &Ini,
@@ -747,7 +747,9 @@ fn crew_of(
         };
         man.head = s.int_or("HeadIdx", 0);
         for k in 0..9 {
-            let Some(v) = s.get_i64(&format!("MedalsInx{k}")).filter(|&v| v >= 0) else {
+            // Place k holds the number k, or -1: a number in another place counts for
+            // nothing (twoteam/crew_spec_two_team.md 5.3 (A), round 5).
+            let Some(v) = s.get_i64(&format!("MedalsInx{k}")).filter(|&v| v == k) else {
                 continue;
             };
             if let Some(m) = medal_of_index(v) {

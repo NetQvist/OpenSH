@@ -82,17 +82,23 @@ game, all on one renderer and one sound output.
   the stock position as fallback) for the caption under the bar only. The progress is a
   route (`loading::route_spec`, `curve_dots`; twoteam/behaviour_spec_two_team.md 10.5 (A)):
   a smooth curve through the points (a Catmull-Rom spline, the bends *ours*), x from the
-  left and y **downwards from the top** of the 1024x768 frame (scaled with the page), filled
+  left and y **downwards from the top** of the screen in its own pixels, unscaled (twoteam/
+  answers_round5_misc.md B 10.5 (A): the points and dots are in screen pixels, the picture and
+  the end marker follow the 1024x768 layout, so the two coincide only at 1024x768), filled
   with one `Point.tga` dot per screen unit that is revealed from the first point with the
-  progress, each dot at its picture's size hanging down from the curve (its top-left corner
-  on the curve, A?), tinted by the section's `Color` (`r,g,b,a`, white when missing), with
-  `EndZone.tga` at `EndZone=x,y` (none when empty). The route is the museum `Media.cfg`'s
+  progress, each dot at its picture's own size hanging down from the curve (its top-left
+  corner on the curve, A), tinted by the section's `Color` (`r,g,b,a`, white when missing), with
+  `EndZone.tga` at `EndZone=x,y` (none when empty; top-left corner on the spot in the
+  1024x768 layout, drawn as a 76x76 box of it, the 64x64 picture stretched into it, A?). The route is the museum `Media.cfg`'s
   active `Path` (GWX's, y 1001) or, with none, the original's built-in default
   (`loading::default_path`): stock and OAE `59,690 250,690 550,690`, which lies 690 down from
   the top, on stock's painted frame, and is not tied to the picture (OAE's frame lies at 378,
-  the line still at 690); GWX's default is `59,999 250,999 550,999`, below the frame, so GWX
-  shows no line on any loading screen, as its museum `Path` does not either. Scaling at
-  other screen sizes: the page's scale (A?). Their one-bit alpha is clear everywhere,
+  the line still at 690: all three OAE loading pictures carry their empty frame at about 376-416
+  from the top, so OAE's art is made for a line near 378, but by the rule the original draws
+  it at 690 on every OAE screen, the museum's included, A?; a line inside OAE's frame would
+  need a `Path` near `59,378 ...`, which no set ships); GWX's default is `59,999 250,999 550,999`, below the frame, so GWX
+  shows no line on any loading screen, as its museum `Path` does not either. The dots are not
+  scaled at other screen sizes (the picture and the marker are). Their one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg` (see `notes/formats/cfg.md`): 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread

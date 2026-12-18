@@ -257,6 +257,8 @@ impl WorldRun {
         if rules.wolfpacks {
             // The open-sea rule of the packs' wolfpacks (`Map1`'s land mask).
             orders.sea = world::OpenSea::load(vfs);
+            // The reserve boats parked off the map wait for the packs.
+            orders.set_reserve(campaign, PLAYER_SIDE);
         }
         let mut patrols = AirPatrols::new(seed);
         patrols.grounding_fog_level = rules.grounding_fog_level;

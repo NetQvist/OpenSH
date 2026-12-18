@@ -34,7 +34,7 @@ pub const SNORKEL_ECHO: f64 = 0.5;
 /// A surfaced boat's radar is swamped from this sea state (WMO; waves over the aerial).
 /// *Guess* (the packs' documents: the radar goes off in high waves).
 pub const SWAMP_SEA_STATE: f64 = 6.0;
-/// In focus mode the beam rests on one bearing and looks again this often (s). *Guess.*
+/// A beam resting on its bearing (the holding mode) looks again this often (s). *Guess.*
 pub const FOCUS_DWELL: f64 = 1.0;
 /// Sweep period used when a set gives none (s; the data's common value).
 pub const DEFAULT_SWEEP: f64 = 15.0;
@@ -427,9 +427,10 @@ fn aerial_height(state: &SimState, id: UnitId) -> Option<f64> {
     }
 }
 
-/// The beam's relative bearing at sweep phase `phase` (0..1): an all-round set turns once
-/// clockwise; a set with windows sweeps them forth and back (a triangle over their joined
-/// length).
+/// The beam's relative bearing at sweep phase `phase` (0..1): the beam turns clockwise through
+/// the set's own covered arcs at their total width per period, jumping over each dead arc
+/// from one arc's end to the next arc's start and from the last arc's end back to the first
+/// arc's start; an all-round set just turns round (twoteam/answers_round5_misc.md B 8.6 (A)).
 pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
     use std::f64::consts::TAU;
     let phase = phase.rem_euclid(1.0);
@@ -437,8 +438,7 @@ pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
         return (phase * TAU).rem_euclid(TAU);
     }
     let total: f64 = set.windows.iter().map(|w| w.1).sum();
-    let tri = 1.0 - (2.0 * phase - 1.0).abs();
-    let mut s = tri * total;
+    let mut s = phase * total;
     for &(start, len) in &set.windows {
         if s <= len {
             return (start + s).rem_euclid(TAU);
@@ -449,16 +449,43 @@ pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
     (start + len).rem_euclid(TAU)
 }
 
-/// Whether relative bearing `rel` lies between beam positions `a` and `b` (the shorter
-/// way round, widened by half the beam on each side).
-fn swept(a: f64, b: f64, rel: f64, half_beam: f64) -> bool {
-    let d = angle_diff(b, a);
-    let x = angle_diff(rel, a);
-    if d >= 0.0 {
-        x >= -half_beam && x <= d + half_beam
+/// How fast the beam turns (radians a second): the covered arcs' total width (the whole
+/// circle for an all-round set) per sweep period; the holding mode turns at the same rate
+/// (twoteam/answers_round5_misc.md B 8.6 (A)).
+fn turn_rate(set: &ElectronicSet) -> f64 {
+    let period = if set.sweep_period > 0.0 {
+        set.sweep_period
     } else {
-        x <= half_beam && x >= d - half_beam
+        DEFAULT_SWEEP
+    };
+    let total: f64 = if set.all_round() || set.windows.is_empty() {
+        std::f64::consts::TAU
+    } else {
+        set.windows.iter().map(|w| w.1).sum()
+    };
+    total / period
+}
+
+/// Where the arc of a step starts: the beam's last position `previous` when the beam moved on
+/// continuously to `beam` within `step` radians (clockwise), else the beam itself (it jumped
+/// over a dead arc or back to the first arc's start: nothing in between is crossed).
+fn step_start(previous: f64, beam: f64, step: f64) -> f64 {
+    let d = (beam - previous).rem_euclid(std::f64::consts::TAU);
+    if d <= 2.0 * step + 1e-9 {
+        previous
+    } else {
+        beam
     }
+}
+
+/// Whether relative bearing `rel` lies in the beam's arc of one step from `a` to `b`: from the
+/// lower end clockwise to the upper end, widened ahead (clockwise) by `width`, the set's
+/// `SweepArc`; never behind (twoteam/answers_round5_misc.md B 8.6 (A): one-sided, no centred
+/// window).
+fn swept(a: f64, b: f64, rel: f64, width: f64) -> bool {
+    let d = angle_diff(b, a);
+    let (from, len) = if d >= 0.0 { (a, d) } else { (b, -d) };
+    (rel - from).rem_euclid(std::f64::consts::TAU) <= len + width
 }
 
 /// Applies a radar order.
@@ -581,20 +608,35 @@ fn move_beams(
     } else {
         DEFAULT_SWEEP
     };
-    let previous = row.beam;
-    row.previous_beam = previous;
-    let (beam, dwell) = match row.mode {
+    let before = row.beam;
+    let rate = turn_rate(set);
+    let (beam, resting) = match row.mode {
         RadarMode::Sweep => {
             row.phase = (row.phase + DT / period).rem_euclid(1.0);
             (beam_at(set, row.phase), false)
         }
         RadarMode::Focus { bearing } => {
-            let dwell_ticks = (FOCUS_DWELL / DT).round().max(1.0) as u64;
-            (bearing, (tick.0 + i as u64).is_multiple_of(dwell_ticks))
+            // Turns the shorter way to the bearing at the sweep rate and rests there.
+            let left = angle_diff(bearing, before);
+            if left.abs() <= rate * DT {
+                (bearing, true)
+            } else {
+                (
+                    (before + left.signum() * rate * DT).rem_euclid(std::f64::consts::TAU),
+                    false,
+                )
+            }
         }
     };
+    let previous = match row.mode {
+        RadarMode::Sweep => step_start(before, beam, 1.5 * rate * DT),
+        RadarMode::Focus { .. } => before,
+    };
+    row.previous_beam = previous;
+    let dwell =
+        resting && (tick.0 + i as u64).is_multiple_of((FOCUS_DWELL / DT).round().max(1.0) as u64);
     row.beam = beam;
-    let focus = matches!(row.mode, RadarMode::Focus { .. });
+    let focus = resting;
     // A fixed forward set beside it sweeps its own window at its own period.
     let front = row.front.clone().map(|f| {
         let period = if f.sweep_period > 0.0 {
@@ -605,7 +647,8 @@ fn move_beams(
         let before = row.front_beam;
         row.front_phase = (row.front_phase + DT / period).rem_euclid(1.0);
         row.front_beam = beam_at(&f, row.front_phase);
-        (f, before, row.front_beam)
+        let from = step_start(before, row.front_beam, 1.5 * turn_rate(&f) * DT);
+        (f, from, row.front_beam)
     });
     (previous, beam, dwell, focus, front)
 }
@@ -677,7 +720,7 @@ fn scan(
     let family = state.sensors.radar.family;
     let tick = state.tick;
     let (previous, beam) = beams;
-    let half_beam = 0.5 * set.beam.max(1e-3);
+    let width = set.beam.max(1e-3);
     let body = state.bodies[id.index()];
     let mut echoes: Vec<(UnitId, DVec3, DVec3)> = Vec::new();
     for t in state.live_ids() {
@@ -698,10 +741,12 @@ fn scan(
         if !set.covers(rel) {
             continue;
         }
+        // A resting beam looks again every dwell, over the arc ahead of its bearing; a moving
+        // one over its step's arc.
         let in_beam = if focus {
-            dwell && angle_diff(rel, beam).abs() <= half_beam
+            dwell && swept(beam, beam, rel, width)
         } else {
-            swept(previous, beam, rel, half_beam)
+            swept(previous, beam, rel, width)
         };
         if !in_beam {
             continue;
@@ -802,11 +847,21 @@ mod tests {
     #[test]
     fn beam_sweeps_the_window() {
         let gema = ElectronicSet::stock_gema();
-        // Forth and back across −20..20 degrees.
+        // Clockwise across −20..20 degrees, then back to the start (no forth and back).
         let start = beam_at(&gema, 0.0);
         let mid = beam_at(&gema, 0.5);
         assert!((angle_diff(start, -20f64.to_radians())).abs() < 1e-9);
-        assert!((angle_diff(mid, 20f64.to_radians())).abs() < 1e-9);
+        assert!(angle_diff(mid, 0.0).abs() < 1e-9);
+        assert!(angle_diff(beam_at(&gema, 0.999), 20f64.to_radians()).abs() < 0.01);
+        // Two arcs: the beam jumps over the dead arc between them.
+        let two = ElectronicSet {
+            windows: vec![(0.0, 1.0), (3.0, 1.0)],
+            ..ElectronicSet::stock_gema()
+        };
+        assert!((beam_at(&two, 0.49) - 0.98).abs() < 1e-9);
+        assert!((beam_at(&two, 0.51) - 3.02).abs() < 1e-9);
+        assert!((step_start(0.98, 3.02, 0.05) - 3.02).abs() < 1e-12);
+        assert!((step_start(0.5, 0.52, 0.05) - 0.5).abs() < 1e-12);
         for k in 0..100 {
             assert!(gema.covers(beam_at(&gema, k as f64 / 100.0)));
         }
@@ -852,12 +907,18 @@ mod tests {
     }
 
     #[test]
-    fn swept_handles_wrap_and_direction() {
+    fn swept_is_one_sided_ahead_and_wraps() {
         let a = 355f64.to_radians();
         let b = 5f64.to_radians();
+        let w = 2.5f64.to_radians();
         assert!(swept(a, b, 0.0, 0.0));
-        assert!(swept(b, a, 0.0, 0.0));
         assert!(!swept(a, b, 10f64.to_radians(), 0.0));
-        assert!(swept(a, b, 7f64.to_radians(), 2.5f64.to_radians()));
+        // Widened ahead (clockwise) only: 7 degrees is inside, 352 behind the start is not.
+        assert!(swept(a, b, 7f64.to_radians(), w));
+        assert!(!swept(a, b, 352f64.to_radians(), w));
+        // A resting beam covers its sweep arc clockwise from its bearing.
+        assert!(swept(b, b, 7f64.to_radians(), w) && !swept(b, b, 3f64.to_radians(), w));
+        // Turning counter-clockwise covers the same bearings widened ahead of the upper end.
+        assert!(swept(b, a, 0.0, 0.0) && swept(b, a, 7f64.to_radians(), w));
     }
 }

@@ -74,10 +74,7 @@ impl WorldRun {
         self.last_player_report = Some(t);
         self.patrols
             .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);
-        let friends = self.friends.clone();
-        let events = self
-            .orders
-            .on_player_report(report, centre, &friends, &self.texts);
+        let events = self.orders.on_player_report(report, centre, &self.texts);
         if events.is_empty() {
             self.reply_id = world::text_ids::REPORT_ACKNOWLEDGED;
             self.report_reply = Some(reply_at);

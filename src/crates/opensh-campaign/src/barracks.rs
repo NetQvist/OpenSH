@@ -146,16 +146,15 @@ impl Medal {
     }
 
     /// The medal a man must hold first (`Need to award %s medal first!`, string 1765): the
-    /// badge before the clasp; the Iron Cross second class before the first class, that
-    /// before the German Cross and that before the Knight's Cross (*ours*: the order of the
-    /// file's `[MEDALS_CREW]` thresholds).
+    /// Iron Cross second class, first class, German Cross and Knight's Cross are a ladder
+    /// (each needs the one below, so all lower ones); the clasp, the badge and the wound badge
+    /// can each be given once, in any order (twoteam/crew_spec_two_team.md 5.3 (A), round 5).
     pub fn requires(self) -> Option<Medal> {
         match self {
-            Medal::FrontClasp => Some(Medal::Badge),
             Medal::IronCross1 => Some(Medal::IronCross2),
             Medal::GermanCross => Some(Medal::IronCross1),
             Medal::KnightsCross => Some(Medal::GermanCross),
-            Medal::Badge | Medal::IronCross2 | Medal::Wound => None,
+            Medal::Badge | Medal::FrontClasp | Medal::IronCross2 | Medal::Wound => None,
         }
     }
 
@@ -227,14 +226,23 @@ impl Crewman {
         Group::of_grade(self.grade)
     }
 
-    /// The most qualifications his rank allows: officers by rank (sub-lieutenant 1,
-    /// lieutenant jr 2, lieutenant sr 3: the rosters' counts), petty officers 1, seamen 0
-    /// (`notes/content/rules/crew.md`).
+    /// The most qualifications he can be given: officers three in all, petty officers one,
+    /// seamen none (twoteam/crew_spec_two_team.md 3.2 (A), round 5).
     pub fn max_qualifications(&self) -> usize {
         match self.group() {
-            Group::Officer => usize::from(self.grade.saturating_sub(5)).clamp(1, 3),
+            Group::Officer => 3,
             Group::Petty => 1,
             Group::Sailor => 0,
+        }
+    }
+
+    /// How many qualifications the rosters give a man of his rank (observed: sub-lieutenant 1,
+    /// lieutenant jr 2, lieutenant sr 3, `notes/content/rules/crew.md`): a recruit starts with
+    /// them; training can add up to [`Self::max_qualifications`].
+    pub fn rank_qualifications(&self) -> usize {
+        match self.group() {
+            Group::Officer => usize::from(self.grade.saturating_sub(5)).clamp(1, 3),
+            _ => self.max_qualifications(),
         }
     }
 
@@ -698,9 +706,9 @@ impl Barracks {
                     man.name = name;
                 }
                 if g == Group::Officer {
-                    man.qualifications.truncate(man.max_qualifications());
+                    man.qualifications.truncate(man.rank_qualifications());
                     let mut n = 1;
-                    while man.qualifications.len() < man.max_qualifications() {
+                    while man.qualifications.len() < man.rank_qualifications() {
                         let mut free: Vec<u8> = (0..9u8)
                             .filter(|q| {
                                 *q != Qualification::Radio as u8 && !man.qualifications.contains(q)

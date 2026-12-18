@@ -449,7 +449,7 @@ fn real_career_start_recruits() {
         for m in b.recruits.iter().filter(|m| m.group() == Group::Officer) {
             assert!(m.grade >= 7, "{name}: officer recruit grade {}", m.grade);
             assert_eq!(m.value(), rules.experience_of(m.grade), "{name}: price");
-            assert_eq!(m.qualifications.len(), m.max_qualifications(), "{name}");
+            assert_eq!(m.qualifications.len(), m.rank_qualifications(), "{name}");
             assert!(!m.qualifications.contains(&3), "{name}: radioman officer");
         }
     }
