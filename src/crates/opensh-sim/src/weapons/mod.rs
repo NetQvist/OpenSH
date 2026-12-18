@@ -422,8 +422,9 @@ struct Tube {
     /// The outer door ([`DOOR_SECONDS`]).
     door: Door,
     /// The game date (`YYYYMMDD`) the torpedo in the tube entered it, 0 until stamped (at
-    /// the next tick: [`WeaponsConfig::date`]; a save load stamps its tubes anew); not saved.
-    #[serde(skip)]
+    /// the next tick: [`WeaponsConfig::date`]); saved with the tube, so a loaded game keeps the
+    /// date each torpedo entered (a save without it stamps its tubes anew).
+    #[serde(default)]
     loaded_on: u32,
 }
 

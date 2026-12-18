@@ -94,26 +94,19 @@ pub struct Searchlight {
     pub cone_deg: f64,
     /// Beam colour from the record, packed `0xRRGGBB` (0 = no record).
     pub color: u32,
-    /// Where the beam points now (compass radians; not saved).
-    #[serde(skip)]
+    /// Where the beam points now (compass radians).
     pub yaw: f64,
-    /// Its elevation (radians; not saved).
-    #[serde(skip)]
+    /// Its elevation (radians).
     pub elev: f64,
-    /// The beam has been trained on a contact once (not saved).
-    #[serde(skip)]
+    /// The beam has been trained on a contact once.
     pub trained: bool,
-    /// Sweep offset from the aim (degrees; not saved).
-    #[serde(skip)]
+    /// Sweep offset from the aim (degrees).
     pub offset: f64,
-    /// Sweep direction, +1 or -1 (0 = unset; not saved).
-    #[serde(skip)]
+    /// Sweep direction, +1 or -1 (0 = unset).
     pub dir: f64,
-    /// Present sweep rate (degrees per second; 0 = draw one; not saved).
-    #[serde(skip)]
+    /// Present sweep rate (degrees per second; 0 = draw one).
     pub rate: f64,
-    /// Sweep level in force (0 steady, 1 rough, 2 partial; not saved).
-    #[serde(skip)]
+    /// Sweep level in force (0 steady, 1 rough, 2 partial).
     pub level: u8,
 }
 

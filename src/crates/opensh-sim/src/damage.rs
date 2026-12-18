@@ -411,17 +411,11 @@ struct Sinking {
     rest_y: f64,
 }
 
-/// A value drawn again after a load rather than saved ([`Row::crush_spread`]): left out of
-/// the debug text, so a restored state compares equal to the saved one
-/// (`save::differences`) although the new draw may differ (8.5 (A?)).
-#[derive(Clone, Copy, Default, PartialEq)]
-struct Redrawn(Option<f64>);
-
-impl std::fmt::Debug for Redrawn {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("redrawn")
-    }
-}
+/// A value drawn once when the boat is set up and kept with the save ([`Row::crush_spread`]):
+/// a loaded game keeps the draw (a draw again at the load's clock minute would move the crush
+/// depth of a saved boat, 8.5 (A?)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Drawn(Option<f64>);
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -470,10 +464,9 @@ struct Row {
     hull_crush: Option<crate::physics::HullCrush>,
     /// Signed share added to the hull's own crush depth: the mission's random spread of the
     /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise. Drawn
-    /// once when the boat is set up and not saved: a loaded game draws again
-    /// (twoteam/diving_spec_two_team.md 8.5 (A?)); `None` until drawn.
-    #[serde(skip)]
-    crush_spread: Redrawn,
+    /// once when the boat is set up and saved with her (twoteam/diving_spec_two_team.md 8.5
+    /// (A?)); `None` until drawn (a save without it draws at the load).
+    crush_spread: Drawn,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
     broken: bool,

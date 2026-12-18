@@ -276,8 +276,8 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   month count), not the moment of firing: its pistol, dud chances, magnetic rating, depth
   error, arming distance, gyro limit and the packs' failure rate are those of that day,
   including tubes loaded at the start and on a save load. Each loaded tube is stamped at the
-  next tick after the torpedo enters it (the start, a finished reload, a move from a store; a
-  save load stamps anew; `flight::stamp_tubes`, `Tube::loaded_on`) with
+  next tick after the torpedo enters it (the start, a finished reload, a move from a store; the
+  stamp is saved with the tube, a save without one stamps anew; `flight::stamp_tubes`, `Tube::loaded_on`) with
   `flight::running_date`: the sky clock's UTC date at the present second, or without a sky
   the start date (`WeaponsConfig::date`) plus the whole days run; the fired torpedo carries
   it (`TorpedoRun::dated`). **Dated arming distance** (`TorpedoParams::arming_on`; B 2.5 (A)):

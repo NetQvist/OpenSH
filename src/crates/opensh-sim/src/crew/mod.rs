@@ -630,8 +630,7 @@ pub struct Crew {
     #[serde(skip)]
     pub sensor_switches: CrewSensorSwitches,
     /// The "not enough crew" warning (716) was given for the diesel / electric room and the
-    /// level has not recovered since (not saved: a loaded boat warns once more).
-    #[serde(skip)]
+    /// level has not recovered since (saved).
     short_warned: [bool; 2],
 }
 

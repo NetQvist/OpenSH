@@ -207,13 +207,13 @@ fn real_audio_music_situations() {
             seen.push((snap.tick.0 / 20, s, track));
         }
     };
-    let script = script::parse("t=0:telegraph standard; t=5:depth 60").unwrap();
+    let script = script::parse("t=0:telegraph standard; t=60:crash").unwrap();
     session.run_observed(&script, 430 * 20, |_| 0.0, Some(&mut observe));
     for (t, s, track) in &seen {
         println!("{t:>4} s {s:?} {track:?}");
     }
-    // The escort is a warship in contact from the start: tension at once, depth-charge
-    // music once it attacks.
+    // The boat runs surfaced for a minute (the escort sights her), then crash dives: tension
+    // while the escort holds her, the high-tension music at depth.
     assert!(seen.iter().any(|(_, s, _)| *s == Situation::Tension));
     assert!(seen.iter().any(|(_, s, _)| *s == Situation::HighTension));
     let playing = seen.iter().filter(|(_, _, t)| t.is_some()).count();
