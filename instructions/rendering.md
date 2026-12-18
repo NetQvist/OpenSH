@@ -36,3 +36,24 @@
 - Graphics settings are our own standard options (quality levels, anti-aliasing, shadows,
   and so on), not the original's; the data's assets always load at maximum quality, whatever
   the settings.
+
+## Light, exposure and the stills that check them
+- **Bounded emitters:** an emitter of point size (a star, a lamp, the sun's disc) has its peak
+  radiance bounded before it reaches the HDR post-processing; bloom has no threshold, so one
+  pixel far over white spreads into a disc.
+- **Values that fall with the camera's travel:** a radiance that falls exponentially with a
+  distance the camera can travel (depth, height) is stored relative to the camera's own level,
+  never as it is: a 16-bit float target is normal only from 2^-14, and the filtered passes and
+  the meter lose what lies below.
+- **Data ranges:** before a value read from the data scales anything, check its darkest and
+  brightest entry in every set (GWX's under-water fog colour is near black).
+- **Angular boundaries:** a fitted factor on one side of an angular boundary (Snell's window,
+  a reflection ramp) is applied to the other side too, or the boundary shows as a circle; a
+  falloff by view angle has no finite end.
+- **Checking a water term:** take stills from 5, 15, 50 and 130 m, looking level, straight
+  down and straight up, by day, at dusk and at night, in stock, OAE and GWX; and straight down
+  on a calm sea (`--wind 1`) from 50 m above.
+- **Checking the sky:** before calling a sky misplaced, fit the camera to the still's stars
+  or take its field from the camera's own data, never the default. Judge a star curve by the
+  peaks and light per magnitude class at the game's metered exposure, not at a test's fixed
+  one. Check a changed star, light or sun source at the night exposure in a still.

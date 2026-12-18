@@ -61,6 +61,8 @@ or tool is introduced.
   other canvases and records).
 - Never loosen a look test's bound to make it pass: measure the pixels against the data's
   texels first (`notes/observed/ui/ui-blending.md`).
+- A test of an image difference exposes the frame so the difference spans several 8-bit
+  levels; a comparison of sub-level values in a near-black frame passes or fails by noise.
 
 ## Layout
 Each crate has **one integration-test binary**: `tests/it/main.rs` declares one module per

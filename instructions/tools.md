@@ -32,3 +32,9 @@ How to run it and what its exit codes mean: `naming.md`. Internals:
   entities, URL escapes and common look-alike letters, and catches the abbreviation glued to
   a preceding word. It does **not** catch inserted words, spelled-out numbers or digit-for-
   letter swaps.
+
+## Scripted edits
+- A scripted edit that cuts between two markers anchors both ends on text unique to the block
+  (or on the parsed item), never on a bare closing token such as `});`; compare the number of
+  lines removed with the block's size. A file cut by mistake is taken again read-only with
+  `git show HEAD:<path>`, never by a checkout.
