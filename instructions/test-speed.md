@@ -59,19 +59,19 @@ The unit run's wall time is set by its 126 `gpu_*` tests (some 510 s of test tim
 longest 20 s): the `gpu` group runs 6 at once (`src/.config/nextest.toml`); at 2 the unit
 run of a full run took 264 s wall.
 
-**Full run** (`python tools/test.py full` on a clean copy, three sets, loaded machine): about
-24 min in all: fmt and clippy 48 s, unit and gpu tests 87 s (185 s with the build), doctests
-6 s, the 470 ignored tests 18 min (1,086 s; 20 min with the build).
-
-**Real-data runs** (measured 2026-12-13, when there were 226 ignored tests; `realtest`, three
-sets, the settings of `src/.config/nextest.toml`: 10 real-data tests at once, longest first,
-stress tests beside at most one other): `real-fast` 64 s wall (was 187 s), all ignored tests
-(`real-full`) 355 s (was 545 s). The full run's wall time is its longest test, the 30-minute
-tanker-fire simulation × 20 seeds × 3 sets (`real_fire_slow_tanker_torpedoed_in_a_convoy`,
-355 s, sequential); the other slow tests are opensh-sim simulations over every mission, unit
-or seed, still one after another (candidates for `par_sets` / `par_map`). Per-test times:
+**Full run** (`python tools/test.py full` on a clean copy, three sets, loaded machine, every
+test passing): 14 min in all (was 45 min before the sets, missions and seeds of the slow
+tests ran at once, the mission loader kept its data and six gpu tests ran together): the
+2,568 unit and gpu tests 55 s wall (was 264 s), the 505 ignored tests 571 s wall (was
+1,838 s; 3,148 s of test time, was 11,342 s). The longest tests now take 50-104 s
+(`real_submarine_slow_telegraph_speeds`, `real_load_slow_profile_all_missions`,
+`real_campaign_slow_ticks_read_no_files`, the soaks); no test sweeping every mission or seed
+runs them one after another any more. Per-test times:
 `src/target/nextest/<profile>/junit.xml`.
 
+- A mission load with a catalogue built once costs about 50 ms (stock) to 170 ms (OAE, GWX)
+  a mission (`real_load_slow_profile_all_missions`): a sweep over every mission of a set
+  belongs in `par_map`.
 - The simulation step on a 41-unit mission costs about 0.5 ms per tick (physics' wave
   sampling of the hulls 57 %, visual sensors' all-pairs pass 35 %), i.e. 30 simulated
   minutes ≈ 19 s. Budget a test's simulated time with that; long soaks are `_slow_`.

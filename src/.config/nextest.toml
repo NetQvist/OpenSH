@@ -61,7 +61,10 @@ test-group = "gpu"
 # a run is at least its longest test plus the time before it started). Measured times:
 # `instructions/test-speed.md`, "What costs time". Higher priority starts earlier (-100..100).
 [[profile.default.overrides]]
-filter = 'test(/\breal_fire_slow_tanker_torpedoed_in_a_convoy$/)'
+filter = '''
+test(/\breal_submarine_slow_telegraph_speeds$/) | test(/\breal_load_slow_profile_all_missions$/)
+| test(/\breal_campaign_slow_ticks_read_no_files$/)
+'''
 priority = 100
 
 [[profile.default.overrides]]
