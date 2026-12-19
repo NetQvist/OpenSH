@@ -1,6 +1,7 @@
 //! The simulation tuning of each data set (`opensh::profile::load_tuning`, ADR 0019) on the
 //! real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, relative roots
-//! against `src/`): stock keeps the simulation's defaults, OAE reads its disturbance time
+//! against `src/`): stock keeps the simulation's defaults but for the environment data's wind
+//! rates, OAE reads its disturbance time
 //! from its data and takes its profile keys, GWX its profile keys. Run with
 //! `cargo test -p opensh --release --test real_profile_tuning -- --ignored --nocapture`.
 
@@ -34,7 +35,15 @@ fn tuning(var: &str, expected: ProfileId) -> Option<Tuning> {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_profile_tuning_stock_is_unchanged() {
-    if let Some(t) = tuning("OPENSH_DATA", ProfileId::Stock) {
+    if let Some(mut t) = tuning("OPENSH_DATA", ProfileId::Stock) {
+        // The environment data's wind rates are read in every set, stock too: 0.01 m/s and
+        // 0.01° per game second (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9).
+        let (a, b) = t.weather.wind_rates.take().expect("wind rates");
+        assert!(
+            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
+            "{a} {b}"
+        );
+        // Everything else keeps the simulation's defaults.
         assert_eq!(t, Tuning::default());
     }
 }

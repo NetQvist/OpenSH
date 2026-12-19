@@ -411,10 +411,11 @@ struct Sinking {
     rest_y: f64,
 }
 
-/// A value drawn once when the boat is set up ([`Row::crush_spread`]). It is not saved: a
-/// loaded game draws again from its saved mission's start, taken as the save time
-/// (twoteam/answers_round6_keeping.md DIV 8.5 (A?)).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// A value drawn once when the boat is set up ([`Row::crush_spread`]). Saved, yet a loaded
+/// game draws again from its saved mission's start, taken as the save time
+/// (twoteam/answers_round6_keeping.md DIV 8.5 (A?); `SimState::apply_load_resets`); only a
+/// load in step with a running game keeps it (`crate::save::restore_in_step`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Drawn(Option<f64>);
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -466,7 +467,6 @@ struct Row {
     /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise. Drawn
     /// once when the boat is set up, fixed for the mission; a loaded game draws again at the
     /// save time (twoteam/diving_spec_two_team.md 8.5 (A; the load A?)); `None` until drawn.
-    #[serde(skip)]
     crush_spread: Drawn,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,

@@ -227,6 +227,9 @@ fn round_trip(w: &mut World, seed: u64, north: f64, ticks: u64) {
     let doc = SaveDoc::parse(&save_text(&w.state)).unwrap();
     let mut b = world(seed, north, false);
     save::restore(&mut b.state, &doc, None).expect("restores");
+    // The run that goes on meets what a load re-makes on purpose (`documentation/saves.md`,
+    // "Re-made at load"): the sweeping beams and the boat's crush-depth spread.
+    w.state.apply_load_resets();
     let diff = save::differences(&w.state, &b.state);
     assert!(diff.is_empty(), "restored: {diff:#?}");
     w.run(ticks);
@@ -522,7 +525,21 @@ fn stress_detail_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
         collisions(&full),
         collisions(&lod)
     );
-    let (kf, kl) = (collisions(&full), collisions(&lod));
+    // Every tick the hulls close again lands a blow of its own (twoteam/
+    // behaviour_spec_two_team.md 6.18 (A), round 9), so a grinding contact counts its blows by
+    // the hulls' fine motion: compare the contacts (a pair's blows less than 5 s apart).
+    let contacts = |k: Vec<(u64, u32, u32)>| {
+        let mut out: Vec<(u64, u32, u32)> = Vec::new();
+        let mut last: BTreeMap<(u32, u32), u64> = BTreeMap::new();
+        for (t, a, b) in k {
+            if last.insert((a, b), t).is_none_or(|was| t > was + 5) {
+                out.push((t, a, b));
+            }
+        }
+        out
+    };
+    let (kf, kl) = (contacts(collisions(&full)), contacts(collisions(&lod)));
+    println!("contacts full {kf:?} lod {kl:?}");
     assert_eq!(kf.len(), kl.len(), "the same collisions");
     for (f, l) in kf.iter().zip(&kl) {
         assert_eq!((f.1, f.2), (l.1, l.2), "the same hulls collide");

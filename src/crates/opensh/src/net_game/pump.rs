@@ -189,7 +189,7 @@ pub fn client(
                 match m {
                     ToClient::Ticks(t) => net(NetControl::Ticks(t)),
                     ToClient::Resync { save, tick } => {
-                        match super::battle::rebuild_prepared(&prep, &mission, &save) {
+                        match super::battle::rebuild_resync(&prep, &mission, &save) {
                             Ok(loaded) => {
                                 tracing::info!("multiplayer: resynced at tick {tick}");
                                 net(NetControl::Replace(Box::new(loaded.scenario.state)));

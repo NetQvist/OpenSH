@@ -19,7 +19,7 @@ use opensh_gamesound::speech::{Mood, Report, Role, VoiceCast};
 use opensh_gamesound::unit_sounds::Listening;
 use opensh_sim::crew::{CrewView, Post, data::load_crew};
 use opensh_sim::physics::{HullDims, ShipParams};
-use opensh_sim::sensors::acoustic::{AcousticConfig, AcousticSet};
+use opensh_sim::sensors::acoustic::{AcousticConfig, AcousticSet, ping_interval};
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimEventKind, SimState, Snapshot, UnitClass, UnitKind, step};
 use opensh_vfs::Vfs;
@@ -38,18 +38,20 @@ fn sonar_detection_time(vfs: &Vfs) -> f64 {
         .expect("[Sonar] Detection time")
 }
 
-/// An enemy ship pinging 1 km from the player's boat at 30 m, under the set's sonar
-/// constants: the heard pings come one per detection time, each the table's ping and,
-/// submerged, its hull version.
+/// An enemy ship pinging the player's boat at 30 m 1 km ahead of it, under the set's sonar
+/// constants: once its sonar has her, the heard pings come one per ping interval at that
+/// range (1 s plus 1.35 s per km, 2 s more without a catch: twoteam/ai_escorts_spec_two_team.md
+/// 2.2, "The ping the player hears" (A)), each the table's ping and, submerged, its hull
+/// version.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_sound_events_pings_one_by_one() {
     for (label, vfs) in opensh_testkit::data_sets() {
-        let interval = sonar_detection_time(&vfs);
+        let detection_time = sonar_detection_time(&vfs);
         let mut state = SimState::new(3);
         state.sensors.acoustic.config = AcousticConfig::load(&vfs);
         assert_eq!(
-            state.sensors.acoustic.config.sonar.detection_time, interval,
+            state.sensors.acoustic.config.sonar.detection_time, detection_time,
             "[{label}]"
         );
         let class = state.add_class(UnitClass {
@@ -72,7 +74,7 @@ fn real_sound_events_pings_one_by_one() {
             class,
             true,
             Body {
-                position: DVec3::new(0.0, -30.0, 1000.0),
+                position: DVec3::new(0.0, -30.0, -1000.0),
                 ..Body::default()
             },
         );
@@ -90,7 +92,21 @@ fn real_sound_events_pings_one_by_one() {
             .set_sets(ship, None, Some(AcousticSet::ai_sonar()));
         state.sensors.acoustic.set_sonar_active(ship, true);
         let mut events = Vec::new();
-        for _ in 0..((3.0 * interval + 1.0) * 20.0) as u32 {
+        // A ship pings only a boat it has a contact of (twoteam/ai_escorts_spec_two_team.md
+        // 2.2, "The chosen target" (A); answers_round9_sensors sonarsurface AI 2.2 (A)): the
+        // count starts once her sonar has the boat.
+        let mut found = false;
+        for _ in 0..20 * 1200 {
+            step(&mut state, &[], &mut events);
+            if state.sensors.acoustic.sonar_fix(ship, boat).is_some() {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "[{label}] the sonar finds the boat");
+        let start = state.tick;
+        events.clear();
+        for _ in 0..(30.0 * 20.0) as u32 {
             step(&mut state, &[], &mut events);
         }
         let pings: Vec<_> = events
@@ -101,17 +117,35 @@ fn real_sound_events_pings_one_by_one() {
             .iter()
             .filter(|e| matches!(e.kind, SimEventKind::Pinged { .. }))
             .count();
+        let gaps: Vec<f64> = pings
+            .windows(2)
+            .map(|w| w[1].tick.seconds() - w[0].tick.seconds())
+            .collect();
         println!(
-            "[{label}] sonar detection time {interval} s: {} pings heard in {:.0} s, {reports} report",
+            "[{label}] {} pings heard in {:.0} s from the contact, gaps {gaps:?} s, {reports} report",
             pings.len(),
-            state.tick.seconds()
+            state.tick.seconds() - start.seconds()
         );
-        assert_eq!(pings.len(), 4, "[{label}]");
+        // Caught or not, one ping per interval at about 1 km (the hulls drift together a
+        // little: 800–1000 m, a tick either way).
+        let every = [true, false].map(|caught| {
+            (
+                ping_interval(800.0, caught) - 0.051,
+                ping_interval(1000.0, caught) + 0.051,
+            )
+        });
+        assert!(pings.len() as f64 >= 30.0 / every[1].1, "[{label}]");
+        for g in &gaps {
+            assert!(
+                every.iter().any(|(lo, hi)| (lo..=hi).contains(&g)),
+                "[{label}] {g} s between pings, outside {every:?}"
+            );
+        }
         assert_eq!(reports, 1, "[{label}]");
         let bank = bank(&vfs);
         let snap = Snapshot::capture(&state);
         let ctx = CueContext {
-            player: Some((boat, DVec3::new(0.0, -30.0, 1000.0))),
+            player: Some((boat, DVec3::new(0.0, -30.0, -1000.0))),
             listening: Listening::Interior,
             pick: 0,
         };

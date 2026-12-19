@@ -237,6 +237,21 @@ pub fn restore(
     doc: &SaveDoc,
     data: Option<&RestoreData>,
 ) -> Result<(), SaveError> {
+    restore_in_step(state, doc, data)?;
+    // What a loaded game re-makes on purpose (`SimState::apply_load_resets`).
+    state.apply_load_resets();
+    Ok(())
+}
+
+/// [`restore`] for a load that goes on in step with the running game it was saved from (a
+/// multiplayer resync, ADR 0025): the state exactly as saved, without what a loaded game
+/// re-makes ([`SimState::apply_load_resets`]: the sweeping beams and the crush-depth spread
+/// are saved for this), so the machine that loads it and the one that saved it stay equal.
+pub fn restore_in_step(
+    state: &mut SimState,
+    doc: &SaveDoc,
+    data: Option<&RestoreData>,
+) -> Result<(), SaveError> {
     let sim = doc.require(SIM_SECTION)?;
     let head: Head = json::from_value(sim).map_err(|e| SaveError::field(SIM_SECTION, e))?;
     if head.seed != state.seed {
@@ -261,8 +276,6 @@ pub fn restore(
     load_subsystems(state, sim)?;
     check_row_counts(state, &rows)?;
     release_loaded(state);
-    // What a loaded game re-makes on purpose (`SimState::apply_load_resets`).
-    state.apply_load_resets();
     Ok(())
 }
 

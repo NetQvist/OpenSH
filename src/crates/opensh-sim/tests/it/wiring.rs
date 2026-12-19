@@ -512,8 +512,12 @@ fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent(
     eprintln!(
         "leak of 0.1 m³/s stopped: team {team:.0} s, local crew {local:.0} s, silent {silent:?}"
     );
-    // ln(0.1 / 1e-5) × 600 s ≈ 5526 s with the team; twice that by the local crew.
-    assert!((team - 5526.0).abs() < 5.0, "{team}");
+    // ln(0.1 / 1e-5) × the repair pace's leak time (150 s, leaks shrink at the repair pace,
+    // twoteam/behaviour_spec_two_team.md 6.15 (A)) ≈ 1382 s with the team; twice that by the
+    // local crew.
+    let expected =
+        (0.1 / opensh_sim::damage::LEAK_STOPPED).ln() * opensh_sim::damage::LEAK_REPAIR_TIME;
+    assert!((team - expected).abs() < 5.0, "{team} vs {expected:.0}");
     assert!((local / team - 2.0).abs() < 0.01, "{local}");
     assert!(silent.is_none());
 }

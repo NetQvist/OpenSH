@@ -3,8 +3,9 @@
 //! Saved: the environment (daylight, visibility, sea state), the sky clock's changing part
 //! and the light by place of its last update (`daylight/save.rs`), every observer's visual tracks and last positions, and the
 //! hydrophone/sonar, periscope, radar, warning, decoy and radar-intercept tables (each in
-//! its module), and the enemy's detection rounds (`detect::Rounds`: each unit's next round
-//! and its length).
+//! its module), the enemy's detection rounds (`detect::Rounds`: each unit's next round
+//! and its length) and the watches' sweeping beams (re-made by a load, kept by a load in step,
+//! `crate::save::restore_in_step`).
 //!
 //! Left out: the visual constants (`visual`: read from the data) and the shared libraries
 //! (`electronics`, `equipment`: `Arc` data tables).
@@ -34,6 +35,7 @@ pub struct SavedSensors {
     intercept: Value,
     round_next: Vec<Tick>,
     round_length: Vec<f64>,
+    watch_beams: Vec<detect::Beam>,
 }
 
 impl opensh_save::Mirror for SensorState {
@@ -55,6 +57,7 @@ impl opensh_save::Mirror for SensorState {
             intercept: to_value(&self.intercept),
             round_next: self.rounds.next.clone(),
             round_length: self.rounds.length.clone(),
+            watch_beams: self.watch_beams.clone(),
         }
     }
 
@@ -77,6 +80,10 @@ impl opensh_save::Mirror for SensorState {
         load_into(&mut self.intercept, &s.intercept).map_err(|e| table("intercept", e))?;
         self.rounds.next = s.round_next;
         self.rounds.length = s.round_length;
+        // A save without them (older ones) keeps the rebuilt beams at their start.
+        if s.watch_beams.len() == self.watch_beams.len() {
+            self.watch_beams = s.watch_beams;
+        }
         Ok(())
     }
 

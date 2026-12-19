@@ -357,7 +357,7 @@ pub struct Fix {
 /// An enemy sonar's look at a player boat in its last detection round: its strength
 /// against her and its sensitivity S (twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A); a
 /// strength of 0 when no part of her hull lies in the set's height band, 2.2 (A)).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SonarLook {
     pub(crate) listener: u32,
     pub(crate) target: u32,
@@ -375,10 +375,9 @@ pub struct AcousticState {
     hydrophones: Vec<Option<AcousticSet>>,
     #[serde(skip)]
     sonars: Vec<Option<AcousticSet>>,
-    /// Per unit its hydrophone's and its sonar's sweeping beam (`detect::Beam`; not saved:
-    /// a boat set up from a save starts its beams at the first sector, answers_round5_detect
-    /// AI 2.5 (A)).
-    #[serde(skip)]
+    /// Per unit its hydrophone's and its sonar's sweeping beam (`detect::Beam`; a boat set
+    /// up from a save starts its beams at the first sector, answers_round5_detect AI 2.5
+    /// (A): saved for a load in step only, `save::restore_in_step`).
     beams: Vec<[crate::sensors::detect::Beam; 2]>,
     sonar_active: Vec<bool>,
     silent: Vec<bool>,
@@ -395,8 +394,8 @@ pub struct AcousticState {
     /// countdown held where it stood (`last_ping` kept; [`ping_sounds`], 2.2 (A?)).
     ping_paused: Vec<Option<Tick>>,
     /// Each enemy sonar's look at the player boats in its last detection round
-    /// ([`SonarLook`]; not saved: the next round fills it).
-    #[serde(skip)]
+    /// ([`SonarLook`]). Saved: the pings heard between rounds come from it, and a sonar's
+    /// next round can be seconds away.
     sonar_looks: Vec<SonarLook>,
     /// Last report of (listener, target): description and tick.
     reports: BTreeMap<(u32, u32), (SpeedClass, bool, RangeClass, Tick)>,

@@ -926,6 +926,25 @@ fn failure_counts(
     n: u64,
     option: bool,
 ) -> [u32; 4] {
+    failure_counts_in(
+        date,
+        pistol,
+        depth,
+        n,
+        option,
+        opensh_sim::sensors::SensorEnvironment::default().sea_state,
+    )
+}
+
+/// [`failure_counts`] in a sea of state `sea`.
+fn failure_counts_in(
+    date: u32,
+    pistol: opensh_sim::tdc::Pistol,
+    depth: f64,
+    n: u64,
+    option: bool,
+    sea: f64,
+) -> [u32; 4] {
     let mut counts = [0; 4];
     for i in 0..n {
         let (mut state, boat, _) =
@@ -933,6 +952,7 @@ fn failure_counts(
         state.seed = 1000 + i;
         state.realism.dud_torpedoes = option;
         state.weapons.config.date = Some(date);
+        state.sensors.environment.sea_state = sea;
         let events = pistol_shot(&mut state, boat, pistol, depth);
         let k = if has(&events, |k| {
             matches!(k, SimEventKind::TorpedoPremature { .. })
@@ -958,9 +978,12 @@ fn stress_weapons_dated_failures_follow_the_period_and_the_switch() {
     // after mid-1943; the dated bands are checked in `weapons::reliability`.
     let c = failure_counts(19391015, Pistol::Impact, 4.0, 200, true);
     assert!(c[1] <= 10 && c[2] == 0 && c[0] >= 185, "{c:?}");
-    // Magnetic pistol under the keel in a calm sea: prematures are rare (2 %).
-    let c = failure_counts(19391015, Pistol::Magnetic, 8.5, 200, true);
-    assert!(c[2] <= 14, "{c:?}");
+    // Magnetic pistol under the keel in a calm sea: no premature (the hazard is the sea state
+    // × the rating × speed ÷ range, none in a calm: twoteam/behaviour_spec_two_team.md 2.6
+    // (A); the scenario's sea is otherwise state 2, which gives about 12 % here; the rates
+    // themselves are checked in `weapons::reliability`).
+    let c = failure_counts_in(19391015, Pistol::Magnetic, 8.5, 200, true, 0.0);
+    assert!(c[2] == 0, "{c:?}");
     let c = failure_counts(19440301, Pistol::Impact, 4.0, 200, true);
     assert!(c[1] <= 10, "{c:?}");
     // The switch off: a quarter of the rates, so a right-angle hit is almost sure.

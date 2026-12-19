@@ -245,9 +245,11 @@ pub const HAND_TURN: f64 = 3.0;
 /// (A)): its place along the set's bearing sectors laid end to end, from the first
 /// sector's lower limit (stock's hydrophones: the bow), how far it moved this tick, the
 /// bearing the player at the set orders and, while he has it, the true bearing it points
-/// at. Not saved: a boat set up (the mission's start, a loaded save) has its beams at the
-/// start.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// at. Saved, yet a boat set up (the mission's start, a loaded save) has its beams at the
+/// start (`SimState::apply_load_resets`); only a load that goes on in step with a running
+/// game (`save::restore_in_step`, a multiplayer resync) keeps them.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Beam {
     along: f64,
     moved: f64,

@@ -54,9 +54,30 @@ pub(super) fn drive(
     let any_merchant = live.iter().any(|l| l.2);
     let storm = storm_limit(state, live);
     let seed = state.seed;
+    // The share of full throttle each member needs per m/s of the group's speed: a member
+    // keeping station by the group's law holds that throttle only from a place error, so
+    // she rides that far behind her station at the group's speed (`station_throttle`); an
+    // escort keeps no such law (none).
+    let (classes, units, damage) = (&state.classes, &state.units, &state.damage);
+    let per_speed = |unit: UnitId, merchant: bool| {
+        let i = unit.index();
+        let escort = !merchant
+            && (!state.asw.launchers(unit).is_empty()
+                || state.sensors.acoustic.sonar_set(unit).is_some());
+        let flank = match &classes[units[i].class.0 as usize].params {
+            ClassParams::Ship(p) => p.max_speed(),
+            ClassParams::Submarine(p) => p.ship.max_speed(),
+            _ => 0.0,
+        } * damage.speed_factor(unit).clamp(0.05, 1.0);
+        if escort || flank <= 0.0 {
+            0.0
+        } else {
+            1.0 / flank
+        }
+    };
     let c = &mut state.convoy.convoys[ci];
     follow_route(c, seed, tick);
-    let offset = advance_guide(c, &cfg, &state.bodies, any_merchant, storm, tick);
+    let offset = advance_guide(c, &cfg, &state.bodies, any_merchant, storm, tick, per_speed);
     // Out of play the formation runs as a group: the members ride their stations
     // (`detail`).
     if state.detail.grouped(c.id) {
@@ -149,7 +170,8 @@ pub(super) fn storm_limit(state: &SimState, live: &[(usize, UnitId, bool)]) -> f
 
 /// Wheels the convoy's axis towards the next waypoint, sets the speed of advance (cut by
 /// `storm`, [`storm_limit`]) and the zigzag, and moves the guide; returns the zigzag's
-/// course offset this tick.
+/// course offset this tick. `per_speed`: a member's throttle share per m/s of speed by the
+/// group's law (0 for one without it; the guide's pace leaves out the place error it keeps).
 pub(super) fn advance_guide(
     c: &mut Convoy,
     cfg: &ConvoyConfig,
@@ -157,6 +179,7 @@ pub(super) fn advance_guide(
     any_merchant: bool,
     storm: f64,
     tick: Tick,
+    per_speed: impl Fn(UnitId, bool) -> f64,
 ) -> f64 {
     // `storm`: the wind's cut of the order ([`storm_limit`]).
     let count = c.route.len();
@@ -202,7 +225,11 @@ pub(super) fn advance_guide(
         .filter(|m| m.state == MemberState::OnStation && (m.merchant || !any_merchant) && !m.hunted)
     {
         let p = flat(bodies[m.unit.index()].position);
-        lag += (c.station_point(m.station) - p).dot(fwd).max(0.0);
+        // A member keeping station by the group's throttle law rides behind her station by
+        // the throttle the speed needs ÷ the law's gain per metre (twoteam/
+        // behaviour_spec_two_team.md 1.13 (A), round 9): that is no lag (*ours*).
+        let rides = (soa * per_speed(m.unit, m.merchant)).min(1.0) / STATION_PLACE_GAIN;
+        lag += ((c.station_point(m.station) - p).dot(fwd) - rides).max(0.0);
         n += 1.0;
     }
     let lag = if n > 0.0 { lag / n } else { 0.0 };

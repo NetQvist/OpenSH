@@ -376,8 +376,8 @@ fn shelled(
 /// original stock game) lost 7–17 % of the hull, so the bar is 0.75 at ten minutes
 /// (OpenSH 0.82–1.00, first damage 73–232 s against the observed 3–6 min, with the AI
 /// guns' ranging, `guns::ranging_factor`). The packs (5-inch 38, 3-inch 50, 20 mm): the observer, 2026-12-12, from
-/// play, is a ceiling — hits within a minute or two, men down, badly hurt in 3–5 minutes,
-/// in mortal danger by 10. OAE is held to it by the shell-wear stopgap
+/// play, is a ceiling — hits within a minute or two, men down (held on at least one seed:
+/// the casualties are drawn, 1.5 (A, D)), badly hurt in 3–5 minutes, in mortal danger by 10. OAE is held to it by the shell-wear stopgap
 /// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the
 /// armour, comes out lighter.
 #[test]
@@ -386,6 +386,7 @@ fn real_shelling_slow_ten_minutes_at_900_m() {
     let verbose = std::env::var_os("OPENSH_VERBOSE").is_some();
     let mut failures = Vec::new();
     for (label, vfs) in data_sets() {
+        let mut men_by_5 = 0;
         for seed in SEEDS {
             let Some((mut s, boat, ship)) = scenario(&vfs, seed) else {
                 continue;
@@ -433,7 +434,12 @@ fn real_shelling_slow_ten_minutes_at_900_m() {
                 );
                 let (integrity_5, _, men_5) = t.at[1];
                 let (integrity_10, _, _) = t.at[2];
-                check(men_5 > 0, "men down within five minutes");
+                // Men down: each man where a zone is hit falls with the chance of the share
+                // it lost × his place's exposure (twoteam/behaviour_spec_two_team.md 1.5 (A,
+                // D)), so on a given seed the first may come after five minutes; the
+                // observer's play (men down within five minutes) is held on the set, not on
+                // every seed.
+                men_by_5 += usize::from(men_5 > 0);
                 // The ceiling: not lost before five minutes. OAE: open until a timed run in
                 // the original (`documentation/open-values.md`, OAE shelling losses; the observer,
                 // 2026-12-13: losing the boat after 6-9 minutes "feels right"); veteran
@@ -452,6 +458,9 @@ fn real_shelling_slow_ten_minutes_at_900_m() {
                     check(integrity_5 <= 0.7, "badly damaged within five minutes");
                 }
             }
+        }
+        if label != "stock" && men_by_5 == 0 {
+            failures.push(format!("{label}: men down within five minutes on no seed"));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");

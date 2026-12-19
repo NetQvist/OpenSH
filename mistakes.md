@@ -18,6 +18,21 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — a full run found stress and real-data tests stale for several commits
+- What happened: of the 12 opensh-sim failures in the full run after round 9, 9 already failed before it
+  (stale expectations: the leak time, the ping interval, the default sea state, the boat's
+  noise against the detection model, a save comparison without the load resets), and an
+  enemy sonar's look at the boat was left unsaved ("the next round fills it") although the
+  pings heard between its rounds read it, so a resumed game and a resync differed.
+- Cause: the stress tests are run only in the full run; a state was skipped in saves on the
+  assumption that it is re-made before anything reads it.
+- Fix: the looks are saved; each test follows the spec item it checks.
+- Prevention / migrated to: a state skipped in saves must be either re-made before its first
+  read or listed in `SimState::apply_load_resets`; after a spec change run the stress tests
+  of the area (`tools/test.py area <area> --slow`). Two worktrees must never share one
+  `CARGO_TARGET_DIR`: the same crate at two paths gets the same artifact names and one
+  worktree's build is then taken as fresh for the other.
+
 ### 2026-12-19 — stack overflow on DX12
 - What happened: `opensh --backend dx12` (debug) died with `STATUS_STACK_OVERFLOW` while
   the NVIDIA D3D12 driver created the device.

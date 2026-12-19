@@ -88,10 +88,15 @@ fn check(
         "{label}: restored state differs:\n{}",
         diff.join("\n")
     );
+    // A save of the restored state is a save of the one that goes on, both past the
+    // load's resets (the sweeping beams and the crush-depth spread are saved for a load in
+    // step, `save::restore_in_step`).
     let mut again = SaveDoc::new();
     save::save(&b, &mut again);
+    let mut reset = SaveDoc::new();
+    save::save(a, &mut reset);
     assert!(
-        again.to_text() == text,
+        again.to_text() == reset.to_text(),
         "{label}: a save of the restored state is not the same text"
     );
     run(a, after);

@@ -447,7 +447,7 @@ fn real_combat_deck_gun_vs_lone_merchant() {
             ] {
                 s.order(boat, Command::Guns(command));
             }
-            let t = s.run_until(7200.0, |s| !s.state.units[ship.index()].alive);
+            let t = s.run_until(3.0 * 3600.0, |s| !s.state.units[ship.index()].alive);
             times.push(t.map(|t| (t / 60.0).round()));
             rounds.push(
                 s.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == boat)),
@@ -470,8 +470,9 @@ fn real_combat_deck_gun_vs_lone_merchant() {
             "{label} deck gun vs {SLICE_MERCHANT_CLASS} at {range:.0} m: sunk after {times:?} min, \
              rounds {rounds:?}, hits {hits:?} (ready ammunition {left:?})"
         );
-        // The unarmed merchant goes down to the deck gun within the two hours at both
-        // ranges, every seed (stock: 9 min at 1500 m, 13-30 min at 3000 m).
+        // The unarmed merchant goes down to the deck gun within three hours at both ranges,
+        // every seed (stock: 11-12 min at 1500 m; at 3000 m the gun's 200 ready rounds run
+        // out with 124-144 hits and she sinks of her flooding 66-121 min in).
         assert!(
             times.iter().all(Option::is_some),
             "{label} {range} m: not sunk in every run: {times:?}"

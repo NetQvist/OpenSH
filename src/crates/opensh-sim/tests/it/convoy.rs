@@ -148,6 +148,7 @@ impl Convoy {
 #[ignore = "slow: 2.5 simulated hours"]
 fn stress_convoy_keeps_formation_through_a_turn() {
     let mut c = convoy(3, 3, 4, 8.0, 19_410_601, 5);
+    let lp = c.state.bodies[c.merchants[0].index()].position;
     let mut worst = 0.0f64;
     let merchants = c.merchants.clone();
     let mut t = 0;
@@ -168,7 +169,20 @@ fn stress_convoy_keeps_formation_through_a_turn() {
         v.speed / KNOT,
         c.count(|k| matches!(k, SimEventKind::Collision { .. }))
     );
-    assert!((v.course.to_degrees() - 90.0).abs() < 2.0, "wheeled east");
+    // Wheeled east: the guide comes out of the wheel north of the leg (the turn at the
+    // merchants' 1.5 kt extra takes about 35 minutes) and turns on, as slowly, towards the
+    // leg's end, a little south of east: the axis lies between east and that bearing. (The
+    // guide at the route's own speed, as the leader's fixed throttle sails it,
+    // twoteam/behaviour_spec_two_team.md 1.13 (A), round 9, is a few hundred metres further
+    // on than one held back by the station law's standing offset, and its axis then about 2°
+    // further round.)
+    let to = lp + DVec3::new(60_000.0, 0.0, -20_000.0) - v.position;
+    let bearing = to.x.atan2(-to.z).to_degrees();
+    let course = v.course.to_degrees();
+    assert!(
+        (88.0..=bearing + 0.5).contains(&course) && bearing < 110.0,
+        "wheeled east: course {course:.1}°, the leg's end on {bearing:.1}°"
+    );
     assert!(!v.zigzag, "8 kt convoys do not zig-zag");
     assert_eq!(v.on_station, (9, 4));
     assert!(worst < 600.0, "worst station error {worst:.0} m");
@@ -414,11 +428,14 @@ fn stress_convoy_escort_hunts_a_contact_then_rejoins_its_station() {
     let mut c = convoy(2, 2, 3, 7.0, 19_400_601, 21);
     let lead = c.escorts[0];
     let lp = c.state.bodies[lead.index()].position;
+    // At 7 kn, loud enough for the screen's hydrophones (the enemy hears a boat by her noise,
+    // which falls with her speed: twoteam/ai_escorts_spec_two_team.md 2.3 (A); at 3 kn they
+    // never hear her).
     let boat = add_boat(
         &mut c.state,
         lp + DVec3::new(300.0, -40.0, -1200.0),
         90.0,
-        3.0,
+        7.0,
     );
     let mut hunted = None;
     let mut back = None;
@@ -483,7 +500,9 @@ fn stress_convoy_escort_regains_its_station_from_the_rejoin_boundary() {
     let cfg = convoy::ConvoyConfig::default();
     let rejoin = cfg.rejoin_distance;
     let mut worst = 0.0f64;
-    for flooding in [0.0, 0.57, 0.71] {
+    // A ship's throttle is 1 − 2 × her flooded share (twoteam/behaviour_spec_two_team.md
+    // 1.13 (A), round 9): 0.2 and 0.25 leave 0.6 and 0.5 of her flank speed.
+    for flooding in [0.0, 0.2, 0.25] {
         for (along, label) in [
             (-(rejoin + 50.0), "behind, outside"),
             (-(rejoin - 50.0), "behind, inside"),

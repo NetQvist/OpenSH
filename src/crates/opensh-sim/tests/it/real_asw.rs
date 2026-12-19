@@ -236,7 +236,7 @@ fn real_asw_night_surfaced_boat() {
         }
         let speed = 9.5 * KNOT;
         state.bodies[boat.index()].position = DVec3::ZERO;
-        state.bodies[boat.index()].heading = 0.0;
+        state.bodies[boat.index()].heading = std::f64::consts::FRAC_PI_2;
         state.bodies[boat.index()].speed = speed;
         let c = state.add_class(class.clone());
         let mut escorts = Vec::new();
@@ -372,9 +372,10 @@ fn real_asw_night_surfaced_boat() {
 /// her hull leaves the sonar's band (`MinHeight`..`MaxHeight` of the set, read from each
 /// data set), so within a few seconds the destroyer has no sonar contact and the boat hears
 /// no more pings, while its eyes or radar keep or make the contact. The data set's general
-/// `AI_Hydrophone` hears the surfaced boat exactly when its band reaches the surface (the
-/// packs' −300 to 0 m; stock's −300 to −10 m does not). Every unit is held in place (the
-/// sensors are the subject); the destroyer carries no charges.
+/// `AI_Hydrophone` hears the surfaced boat (at flank on her diesels) exactly when its band
+/// reaches the surface (the packs' −300 to 0 m; stock's −300 to −10 m does not). Every unit
+/// is held in place (the sensors are the subject), the boat beam-on to the destroyer, whose
+/// sonar is switched on from the start; the destroyer carries no charges.
 #[test]
 #[ignore]
 fn real_asw_surfaced_boat_is_not_pinged() {
@@ -439,7 +440,7 @@ fn real_asw_surfaced_boat_is_not_pinged() {
         let draft = state.damage.hull(boat).expect("hull").draft;
         let dived = DVec3::new(0.0, -(30.0 - draft), 0.0);
         state.bodies[boat.index()].position = dived;
-        state.bodies[boat.index()].heading = 0.0;
+        state.bodies[boat.index()].heading = std::f64::consts::FRAC_PI_2;
         let c = state.add_class(class.clone());
         let at = DVec3::new(0.0, 0.0, -1200.0);
         let dd = state.spawn(
@@ -478,7 +479,11 @@ fn real_asw_surfaced_boat_is_not_pinged() {
             }],
             &mut events,
         );
-        // Dived at 30 m (keel): the sonar finds her.
+        // Dived at 30 m (keel), beam-on: the sonar, switched on as a screen's, finds her. (A
+        // ship's sensors find a quiet boat by her noise and her echo by the hull she shows,
+        // twoteam/ai_escorts_spec_two_team.md 2.3, 2.4 (A): end-on at 6 kn the destroyer's
+        // hydrophone does not hear her and its sonar's strength stays below S at 1.2 km.)
+        state.sensors.acoustic.set_sonar_active(dd, true);
         let mut held_at = None;
         for _ in 0..20 * 600 {
             hold(&mut state, dived);
@@ -501,7 +506,15 @@ fn real_asw_surfaced_boat_is_not_pinged() {
             .count();
         println!("{label}: sonar holds her at {held_at:.1} s; {dived_pings} pings in 30 s");
         assert!(dived_pings > 0, "{label}: pings on a dived boat");
-        // She surfaces.
+        // She surfaces and runs at flank on her diesels.
+        step(
+            &mut state,
+            &[Order {
+                unit: boat,
+                command: Command::Telegraph(EngineOrder::Flank),
+            }],
+            &mut events,
+        );
         let surfaced = DVec3::ZERO;
         let up = state.tick.seconds();
         let first = events.len();

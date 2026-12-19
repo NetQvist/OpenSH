@@ -302,8 +302,9 @@ pub struct SensorState {
     /// The enemy's detection rounds (`detect::Rounds`; twoteam/ai_escorts_spec_two_team.md
     /// 2.1 (A)).
     pub rounds: detect::Rounds,
-    /// Per unit its watch's sweeping beam (`detect::Beam`, the player's boats; not saved: a
-    /// boat set up from a save starts it at the bow, answers_round5_detect AI 2.5 (A)).
+    /// Per unit its watch's sweeping beam (`detect::Beam`, the player's boats; a boat set up
+    /// from a save starts it at the bow, answers_round5_detect AI 2.5 (A): saved for a load
+    /// in step only, `save::restore_in_step`).
     watch_beams: Vec<detect::Beam>,
     /// The ships and boats whose gun last fired a round with a firing effect, and when (the
     /// gun flash, [`GUN_FLASH_FADE`]; not saved: gone within 10 s).

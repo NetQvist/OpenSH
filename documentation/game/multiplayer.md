@@ -110,8 +110,9 @@ The simulation thread runs with `ReplayMode::Net` (`threads.md`):
   keys ask the host; the host's pause pauses all. The menus do not pause a battle.
 - **Check**: a client compares its state hash with the host's at every hashed tick. At the
   first difference it asks for a resync and holds; the host captures its state at its
-  current tick and sends the save; the client's pump rebuilds it (it reads data) and the
-  thread takes the new state.
+  current tick and sends the save; the client's pump rebuilds it (it reads data) in step,
+  without what a loaded game re-makes (`net_game::battle::rebuild_resync`,
+  `documentation/saves.md`, "Re-made at load"), and the thread takes the new state.
 
 A player who leaves is told to everyone; their boat stays, under no orders. When the host
 leaves, the session closes for all ("The server has quit. Game over!").

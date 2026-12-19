@@ -332,10 +332,26 @@ pub fn rebuild(
     mission: &str,
     save: &str,
 ) -> Result<Loaded> {
+    rebuild_as(vfs, rules, mission, save, false)
+}
+
+/// [`rebuild`] of a resync's save: the state exactly as the host saved it, nothing a loaded
+/// game re-makes re-made (`crate::saves::rebuild_in_step`), so the client is in step again.
+fn rebuild_as(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    mission: &str,
+    save: &str,
+    in_step: bool,
+) -> Result<Loaded> {
     let profile = crate::campaign::career::save_profile(vfs, rules.profile);
     let mut file = crate::saves::parse(save, &profile).context("the battle's save")?;
     file.source = Source::Multiplayer(mission.to_string());
-    crate::saves::rebuild(vfs, rules, None, &file)
+    if in_step {
+        crate::saves::rebuild_in_step(vfs, rules, &file)
+    } else {
+        crate::saves::rebuild(vfs, rules, None, &file)
+    }
 }
 
 /// The rebuilt battle ready to run on a machine without the window (headless runs, a
@@ -343,6 +359,13 @@ pub fn rebuild(
 /// (`crate::replay::prepare`).
 pub fn rebuild_prepared(prep: &Prep, mission: &str, save: &str) -> Result<Loaded> {
     let mut loaded = rebuild(&prep.vfs, &prep.rules, mission, save)?;
+    crate::replay::prepare(&prep.vfs, &prep.profile, &mut loaded, prep.floor.as_ref())?;
+    Ok(loaded)
+}
+
+/// [`rebuild_prepared`] of a resync's save, in step with the host ([`rebuild_as`]).
+pub fn rebuild_resync(prep: &Prep, mission: &str, save: &str) -> Result<Loaded> {
+    let mut loaded = rebuild_as(&prep.vfs, &prep.rules, mission, save, true)?;
     crate::replay::prepare(&prep.vfs, &prep.profile, &mut loaded, prep.floor.as_ref())?;
     Ok(loaded)
 }

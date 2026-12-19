@@ -445,6 +445,27 @@ pub fn rebuild(
     careers_dir: Option<&Path>,
     file: &PatrolFile,
 ) -> Result<Loaded> {
+    rebuild_as(vfs, rules, careers_dir, file, false)
+}
+
+/// [`rebuild`] for a save that goes on in step with the running game it came from (a
+/// multiplayer resync): nothing a loaded game re-makes is re-made
+/// (`opensh_sim::save::restore_in_step`).
+pub fn rebuild_in_step(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    file: &PatrolFile,
+) -> Result<Loaded> {
+    rebuild_as(vfs, rules, None, file, true)
+}
+
+fn rebuild_as(
+    vfs: &Vfs,
+    rules: &crate::profile::SetRules,
+    careers_dir: Option<&Path>,
+    file: &PatrolFile,
+    in_step: bool,
+) -> Result<Loaded> {
     let (mut scenario, mut patrol, own_weather) = match &file.source {
         Source::Mission(path, boat) => (
             crate::session::load_scenario_as(vfs, Some(path), "slice", file.seed, boat.as_ref())?,
@@ -476,7 +497,11 @@ pub fn rebuild(
         catalog: &catalog,
         date: scenario.state.asw.date,
     };
-    opensh_sim::save::restore(&mut scenario.state, &file.doc, Some(&data))?;
+    if in_step {
+        opensh_sim::save::restore_in_step(&mut scenario.state, &file.doc, Some(&data))?;
+    } else {
+        opensh_sim::save::restore(&mut scenario.state, &file.doc, Some(&data))?;
+    }
     // Loading a mission sets the patrol's copy of manual targeting (the notepad's expert /
     // casual button) back from the realism setting (twoteam/behaviour_spec_two_team.md 3.6 (A)).
     let realism = scenario.state.realism;

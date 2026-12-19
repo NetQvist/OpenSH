@@ -201,12 +201,33 @@ fn stress_broad_with_few_in_play_matches_every_pair() {
             .filter(|e| matches!(e.kind, opensh_sim::SimEventKind::Collision { .. }))
             .count();
     }
-    let (_, kinematic, _) = opensh_sim::detail::DetailState::counts(&broad);
-    let (full, ..) = opensh_sim::detail::DetailState::counts(&broad);
+    let (full, kinematic, _) = opensh_sim::detail::DetailState::counts(&broad);
     assert!(
-        full <= 8 && kinematic > UNITS / 2,
+        full <= UNITS / 20 && kinematic > UNITS / 2,
         "{full} in play, {kinematic} out"
     );
+    // Each one in play for one of the detail rules (`opensh_sim::detail`): within her
+    // hydrophone's reach (the boat's set hears to 20 km) and the leaving margin, or engaged
+    // (hunting or investigating, holed by a touching neighbour).
+    let player = broad.player().unwrap();
+    let reach = AcousticSet::boat_hydrophone().max_range + broad.detail.config.leave_margin;
+    for id in broad.ids() {
+        if id == player || !opensh_sim::detail::managed(&broad, id) || !broad.detail.full(id) {
+            continue;
+        }
+        let d = broad.bodies[id.index()].position - broad.bodies[player.index()].position;
+        let near = d.x.hypot(d.z) <= reach;
+        let engaged = broad.damage.integrity(id) < 1.0
+            || broad
+                .asw
+                .escort(id)
+                .is_some_and(|e| e.mode != opensh_sim::asw::EscortMode::Patrol);
+        assert!(
+            near || engaged,
+            "{id:?} in play {:.0} m off",
+            d.x.hypot(d.z)
+        );
+    }
     assert!(collisions > 0);
     assert_eq!(
         opensh_sim::save::differences(&brute, &broad),
