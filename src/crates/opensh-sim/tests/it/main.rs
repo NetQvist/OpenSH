@@ -35,6 +35,7 @@ mod ram;
 mod real_academy;
 mod real_academy_hunt;
 mod real_asw;
+mod real_asw_kill;
 mod real_breakup;
 mod real_broad;
 mod real_collision;

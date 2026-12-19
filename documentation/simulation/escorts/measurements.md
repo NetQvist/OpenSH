@@ -68,6 +68,19 @@ boat 100 m down at 1500 m (`depth_alone_does_not_hide_the_boat_slow_and_silent_d
 enemy's sonar keeps a contact 3 s after its last echo and can slip (`sensors.md`, "Detection
 rule").
 
+**A destroyer that knows where the boat is** (group `real_asw_kill`,
+`tests/it/real_asw_kill.rs`): a dived VIIC lies still or runs straight ahead at 30–150 m, one
+destroyer of the data, 2 km off, is told the datum and pings; day, calm, realistic damage
+(the realism switches for vulnerability and repair time on), 90 simulated minutes. The
+target is that every case ends with the boat sunk by charges; the tests fail until it does.
+Today a stopped boat at 60–150 m dies in 6–12 minutes in every set and year (stock 1940:
+25–40 minutes); at 30 m the destroyer sets its charges near the surface, misses and sinks on
+its own blasts. A boat running at 4 kn or more mostly escapes: stock kills no boat running
+at 4 kn or faster except one at 30 m, the patterns fall 80–330 m off, and the stock 1940
+destroyer launches nothing at 2 kn or more. Of the matrix's 132 cases (three sets, 1940,
+1942, 1944, 0–6 kn) 52 end in a kill; 150 m before 1942 is skipped, below the year's
+deepest setting and spread.
+
 The real-data figures in "Screen alert", "Escorts at night" and "The academy's convoy
 course" were measured with the earlier escort model (reaction delay, hold-off, fixed run
 radius) and are to be taken again with this one.
