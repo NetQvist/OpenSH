@@ -23,6 +23,7 @@ record what really happened, in our own words, with source page and access date.
 | `aircraft.md` | Aircraft over the Atlantic and Mediterranean; the air gap and Coastal Command practice. | you work on air patrols or air cover. |
 | `asw.md` | Escort anti-submarine practice: ASDIC search and attack, depth charges and patterns, hedgehog, U-boat evasion. | you write escort ASW tactics or U-boat evasion. |
 | `weather-and-sea.md` | Beaufort and Douglas scales, sea areas by season, ice, daylight in the Arctic, weather limits on U-boat operations. | you work on weather, sea state, ice or daylight. |
+| `sonar-in-heavy-seas.md` | ASDIC and sonar in heavy weather: calm ranges, wind-driven reverberation, own-speed limits, escort and U-boat practice, figures for the engine's sea term. | you tune sonar range against wind or sea state. |
 | `navigation-and-radio.md` | Naval grid squares, German time at sea, navigation aids, wolf packs, short signals and radio discipline, Allied HF/DF and Tracking Room. | you work on the grid, time, navigation, wolf packs or radio. |
 | `campaign-timeline.md` | Dated phases of the U-boat war 1939–45, convoy battles with losses, policy dates, boats at sea. | you date campaign phases or events. |
 | `harbours-and-defences.md` | Allied harbours, U-boat bases by period, harbour nets and loops, sea forts, defensive minefields, Atlantic air bases. | you place harbours, nets, forts, minefields or air bases. |
