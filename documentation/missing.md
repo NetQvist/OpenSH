@@ -12,9 +12,10 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not read** (main rule): the GWX sky banks' `ClipHeight` (0, below every
-   puff) and `IsDensityModifierActive` (0) are read but not applied (`rendering/sky-banks.md`);
-   everything else the data carries for the look is read. S; `opensh-render`.
+1. **Data presentation not applied** (main rule): the GWX sky banks' `IsDensityModifierActive`
+   (0 on every bank) is read but changes nothing, and `WaterReflection` `ClipHeight` (0, below
+   every puff) is not read by the banks' loader (`rendering/sky-banks.md`, "Not yet");
+   everything else the data carries for the look is read. S; `opensh-app`, `opensh-render`.
 6. **Daylight look**: the sky is the data's picture as stored at every hour; the sea is not
    yet: at twilight brighter and bluer than intended, by day darker near the horizon away
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
@@ -28,9 +29,9 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
     questions).
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors-radar.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
-    it, only the radio room's view). (The enemy's radar and radio intercept and
-    weather clutter are off by default, decoys last their `life_time`:
-    .) M; `opensh-sim`, `opensh-ui`.
+    it, only the radio room's view). The enemy's radar and radio intercept
+    (`Tuning::enemy_radar_intercept`) and the weather clutter (`Tuning::radar_clutter`) are
+    off by default; decoys last their `life_time`. M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean/README.md`); under
     water the waterline meniscus and dark specks (`rendering/under-water/shafts-and-checks.md`); with clouds Off the halo is still dimmed by the deck's mean sun transmittance; the volumetric clouds' far light from their shadow map and shadows under a very low sun
@@ -56,10 +57,8 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
     map's target mark) and the glyphs the check turns down keep their bitmaps; the CPU raster
     magnifies with Catmull-Rom only. S; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
-    keyboard files has a function except `keymap::UNHANDLED`:
-    `Watch_view` (open: the data names it only),
-    the observation periscope's Insert / Delete (OpenSH's own there),
-    `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
+    keyboard files has a function except `keymap::UNHANDLED`: `Fire_gun` and
+    `Cam_wheel_zoom` (OpenSH's Space and wheel stand in). The console's commands are
     OpenSH's own (the data gives its page and key only).
 24. **Interiors and crew** (`game/interiors.md`, `simulation/fittings.md`): the control room,
     conning tower and radio room are the only walk-around rooms; the torpedo rooms,
@@ -68,11 +67,10 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
     has no other). S each; `opensh`, `opensh-sim`.
 
 ## Open checks and known failures
-- **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day before the spent units' release (not re-measured): spent torpedoes, wrecks at rest, formations whose members are all gone and released ships' and removed land sites' searchlights now give back their rows; lifeboats expire on their own (`simulation/performance.md`, "Long patrols"). Removed land sites give back their rows; the snapshot holds only the units in play (an id index, the removed units' burning oil as its own list), so a publish follows the units in play. Open: re-measure with the soak.
+- **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day before the spent units' release (not re-measured): spent torpedoes, wrecks at rest, formations whose members are all gone and released ships' and removed land sites' searchlights now give back their rows; lifeboats expire on their own (`simulation/performance.md`, "Long patrols"). The snapshot holds only the units in play (an id index, the removed units' burning oil as its own list), so a publish follows the units in play. Open: re-measure with the soak.
 - **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
 - **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); open: whether the packs' tower files are y-up on the 1080 canvas.
 - **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) is to be checked in play with one Flooding Recovery time for a room of known size.
-- **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
 - The one function over about 120 lines is `role` in `opensh-gamesound` (`speech/classify.rs`, 123 lines), kept whole on purpose: one exhaustive match, so the compiler checks that every report is covered.
 
 ## Partial, open points
@@ -110,7 +108,7 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
   levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Open.
 - **Watch view**: `Watch_view` shows the bridge (its page id is the conning deck's); the
-  WATCH title (3725) and camera dummy are not read. S; `opensh`. Open.
+  WATCH title (3725) and camera dummy are not read. S; `opensh-present`, `opensh`. Open.
 
 ## Out of scope until asked for
 The mission editor and video playback (intro, tutorials, the start-up logo
@@ -159,7 +157,7 @@ Gathered from the open items above; to be checked in play, then settled here.
   run at 15 January 1941, 22:00 shows no moonlit scene, which agrees; whether the
   moon picture itself shows at that hour from the bridge is open (to check in play).
   OAE's own moonlight: how it looks is open.
-- The WATCH view (3725): what it shows, if the game has it at all.
+- The WATCH view (3725): whether its own title and camera dummy change what the bridge view shows.
 - Weather (`open-values.md`, all ours): the fog is uniform and follows the sky, and there are no fronts or patches
   (to check in play); whether a ship is sighted farther against the afterglow after sunset or in the moon's path
   on the sea than on the dark side; whether air patrols still come in a storm, in heavy rain
