@@ -39,3 +39,47 @@ and `fire` goes through the TDC as the fire key does, as headless. Example:
 | `torpedo move <from> <to>` | drag a torpedo (`WeaponsCommand::Move`); places `tube:<n>` (from 0, bow first), `fore:<n>`, `aft:<n>` (room stores; the bow room's extra places last), `fore-deck:<n>`, `aft-deck:<n>` |
 | `fitting aerial\|hatches\|flag\|crew up\|down` | the fitting orders (`Command::Fitting`, `documentation/simulation/fittings.md`): radio aerial, interior hatches, flag, crew on deck |
 | `gun deck\|flak <order>` | guns (`Command::Guns`): `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the TDC's lock, else the contact within 15° of the view bearing), `clear`, `ammo ap\|he\|aa\|ss`; the player's hand on the gun (`GunCommand::Lay` / `Fire`): `lay <bearing°> <elevation°> [mount]` (bearing from the bow; a headless screenshot at that gun shows where it points), `free` (back to the crew), `trigger` (one pull) |
+
+## World orders
+
+Besides the player boat's orders a script can set up any situation in a headless run
+(`opensh_sim::scenario_ops`; the window's script ignores them with a warning). Every order
+logs a `script: …` line in the event log (what was done, or why not), so a run's dump shows it.
+
+Units are named by the numeric id the state dump shows, or `player`. Places are given as a
+navigator gives them: `at=<unit>:<bearing>/<range_m>`, the compass bearing in degrees
+clockwise from north (0 north, 90 east) and the range in metres from that unit's present place;
+`at=<unit>` alone is the unit's own place. (The world frame is x east, north −z; the script never
+shows it.)
+
+| Order | Meaning |
+|-------|---------|
+| `spawn <class> side=axis\|allies\|neutral at=<place> [heading=<deg>] [speed=<kn>] [depth=<m>] [height=<m>] [crew=<0-4>] [name=<word>]` | adds a unit of any ship, boat or aircraft class of the data set (class id or folder name) through the mission loader's own path (`mission::spawn_group`): class, fit for the mission's date, guns, ASW and sensor fit, hull and damage rows, AI route (it holds heading and speed), aircraft route. `depth` is a boat's keel depth, `height` an aircraft's height (default 300 m). It takes the next free id, logged. |
+| `place <unit> at=<place> [heading=<deg>] [speed=<kn>] [depth=<m>]` | moves a unit; an AI unit given a heading or speed gets a plain route at them (its old route would turn it back) |
+| `order <unit> course=<deg> speed=<kn> [depth=<m>]` | steers an AI unit by hand: until `order <unit> release`, the helm orders of its helmsman, convoy, escort AI and boat tactics are dropped and it holds this course, speed and depth (`ai::manual`; collision avoidance still works on it). Saved with the AI table. Not for the player's boat |
+| `order <unit> release` | gives the unit back to its AI |
+| `damage <unit> <0..1>` | raises the unit's structural damage to that share of its hull's hit points (`DamageState::script_damage`; never repairs) |
+| `sink <unit>` | breaks the hull as a critical hit does: the compartments flood and the unit goes down |
+| `remove <unit>` | takes the unit out of the scenario (`mission::remove_units`) |
+| `alarm <unit\|all> at=<place>` | gives escorts on patrol the place as a datum to investigate, as a report of a hostile boat there; other ships (merchants) are alerted to it. Escorts already hunting are skipped and named |
+| `weather wind=<m/s> [heading=<deg>]` | holds the wind (the debug panel's hold, 0–20 m/s; the sea follows within a second) |
+| `sea state=<0-9>` | holds the wind whose sea has that WMO (Douglas) sea state (found on the modelled spectrum; the strongest wind if the sea cannot get that high) |
+| `weather release` | the weather changes naturally again |
+| `note <text>` | a marker line in the event log (the text runs to the end of the entry: no `;`) |
+
+A scenario without a changing weather (the built-in ones) sets the sea for the wind directly.
+`spawn` needs the data set: a headless run hands it over (`Session::set_data`); without it
+`spawn` is refused. A spawned unit is an ordinary unit of its side: enemies in reach engage it
+at once (an Allied destroyer spawned 150 m from an Axis battleship is sunk in seconds); spawn
+it `neutral` or out of their reach to watch it unharmed.
+
+### Aimed fire
+
+`fire [tube] at=<unit> [depth=<m>] [speed=<n>]` fires on the bearing that meets the unit with a
+straight run: from the boat's place, the unit's present place and velocity, and the speed of
+the torpedo loaded in the tube at its speed setting (`WeaponsState::torpedo_speed`;
+`script::intercept`, the earliest meeting of the two paths). The event log line gives the bearing,
+range, torpedo speed and run time. Like `fire … bearing=` it bypasses the TDC. The torpedo
+leaves when the tube's door is open (about 5 s after the order if it was shut, `tdc open` first
+to avoid it), and the boat or the target may have moved by then; a target that outruns the torpedo
+is refused with a log line.

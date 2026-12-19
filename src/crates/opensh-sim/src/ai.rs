@@ -21,6 +21,7 @@
 
 pub mod boats;
 pub mod kinds;
+pub mod manual;
 mod save;
 
 use glam::DVec3;
@@ -282,6 +283,8 @@ pub struct AiState {
     threat: Vec<Option<DVec3>>,
     /// The AI U-boats' tactics: evading, shadowing, attacking ([`boats`]).
     pub boats: boats::BoatsState,
+    /// Helm overrides (`manual`; the headless script's `order`), one row per unit.
+    manual: Vec<Option<manual::Manual>>,
 }
 
 impl AiState {
@@ -290,6 +293,7 @@ impl AiState {
         self.rows.push(None);
         self.alerted.push(None);
         self.threat.push(None);
+        self.manual.push(None);
     }
 
     /// A unit taken out of the scenario for good (`SimState::release_unit`): its helmsman
@@ -298,6 +302,7 @@ impl AiState {
         if let Some(r) = self.rows.get_mut(id.index()) {
             *r = None;
         }
+        self.set_manual(id, None);
     }
 
     /// Where an alerted unit last knew its threat to be.
@@ -322,6 +327,15 @@ impl AiState {
             && a.is_none()
         {
             *a = Some(tick);
+        }
+    }
+
+    /// Alerts a unit and tells it where its threat is (the headless script's `alarm` for
+    /// ships that are no escorts: an unarmed merchant runs from it).
+    pub fn alert_at(&mut self, id: UnitId, tick: Tick, threat: DVec3) {
+        self.alert(id, tick);
+        if let Some(t) = self.threat.get_mut(id.index()) {
+            *t = Some(threat);
         }
     }
 

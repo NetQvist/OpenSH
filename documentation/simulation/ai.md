@@ -140,3 +140,13 @@ off her bow but clear of her track, abeam or farther off is passed on her course
 beam at flank speed on zig-zag legs (`attacked_merchant_runs_and_zigzags`); an escort runs
 down a boat 150 m abeam (`escort_runs_down_a_boat_close_abeam`); a neutral merchant keeps
 clear (`neutral_merchants_keep_clear`).
+
+## Helm override
+
+A unit can be steered by hand for tests and scripted setups (`ai::manual`,
+`documentation/game/script.md`, "World orders"): `AiState::set_manual` gives it a course, a
+speed and optionally a keel depth. After the helmsmen, convoys, escorts and boat tactics have
+given their orders, `ai::manual::apply` (in `step`, before avoidance) drops every helm order
+(telegraph, speed, course, rudder, depth, crash dive, blow) they gave the unit and gives its
+own each tick, with the fixed speed law; releasing it hands the unit back to its AI. The row is
+saved with the AI table.

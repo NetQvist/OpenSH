@@ -117,6 +117,32 @@ impl DamageState {
         }
     }
 
+    /// Scripted damage (the headless script's `damage` / `sink`): raises a unit's structural
+    /// damage to `share` (0..1) of its hull's hit points; at 1 the hull breaks as under a
+    /// critical hit (every compartment floods, a ship's girder breaks amidships). Never
+    /// repairs. Returns false for a unit without a hull.
+    pub fn script_damage(&mut self, id: UnitId, share: f64) -> bool {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return false;
+        };
+        let Some(hull) = row.hull else {
+            return false;
+        };
+        let share = share.clamp(0.0, 1.0);
+        row.damage = row.damage.max(share * hull.hit_points);
+        if share >= 1.0 && !row.broken {
+            row.broken = true;
+            if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
+                flood.break_hull(&m, 0.0);
+            } else {
+                for k in 0..hull.compartments {
+                    row.inflow[k] += row.capacity[k] / BROKEN_FILL_TIME;
+                }
+            }
+        }
+        true
+    }
+
     /// Hull integrity 0..1: the lower of structural strength left and reserve buoyancy left.
     pub fn integrity(&self, id: UnitId) -> f64 {
         self.rows[id.index()].integrity()

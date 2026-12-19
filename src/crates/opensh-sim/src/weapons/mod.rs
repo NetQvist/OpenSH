@@ -701,6 +701,17 @@ impl WeaponsState {
         }
     }
 
+    /// Speed (m/s) of the torpedo loaded in `tube` of unit `id` at speed setting `setting`
+    /// (`None`: no such tube, or empty).
+    pub fn torpedo_speed(&self, id: UnitId, tube: u8, setting: u8) -> Option<f64> {
+        let l = self.launchers.get(id.index())?.as_ref()?;
+        let kind = l.tubes.get(usize::from(tube))?.loaded?;
+        match &l.kinds[kind].params {
+            ClassParams::Torpedo(p) => p.setting(setting).map(|(speed, _)| speed),
+            _ => None,
+        }
+    }
+
     /// The tubes of a unit (empty for units without tubes).
     pub fn tubes(&self, id: UnitId) -> Vec<TubeView> {
         let Some(Some(l)) = self.launchers.get(id.index()) else {

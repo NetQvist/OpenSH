@@ -414,8 +414,13 @@ pub fn run(args: &crate::cli::Args, ticks: u64) -> Result<()> {
     let fire = crate::controls::FireControl::default();
     let status = machine.run_to(end, wall, |m, snap| {
         while next < script.len() && script[next].at <= snap.tick {
-            for c in script_commands(snap, script[next].action, &fire) {
-                m.order(c);
+            match script[next].action.player() {
+                Some(action) => {
+                    for c in script_commands(snap, action, &fire) {
+                        m.order(c);
+                    }
+                }
+                None => tracing::warn!("multiplayer: a world order is not given in a battle"),
             }
             next += 1;
         }

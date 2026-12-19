@@ -94,6 +94,8 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         return Ok(());
     };
     let (mut session, weather) = start_session(args, &vfs, &profile, &rules, loaded)?;
+    // The script's world orders (`spawn`) read the data.
+    session.set_data(vfs.clone());
     let script = match &args.script {
         Some(s) => script::parse(s)?,
         None => Vec::new(),

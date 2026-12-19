@@ -24,26 +24,90 @@
 //! | `fitting aerial\|hatches\|flag\|crew up\|down` | the packs' fitting orders: raise / lower the radio aerial, open / shut the hatches, raise / lower the flag, muster / dismiss the crew on deck |
 //! | `gun deck\|flak <order>` | guns: `man`, `rest` (crew below), `fire` (fire at will), `hold`, `target` (the locked contact, else the one nearest the view bearing), `clear`, `ammo ap\|he\|aa\|ss` |
 //!
+//! World orders (`opensh_sim::scenario_ops`) set up the situation; units are named by the
+//! numeric id the state dump shows, or `player`; places are `at=<unit>:<bearing>/<range_m>`
+//! (compass bearing in degrees clockwise from north, range in metres, from that unit; `at=<unit>`
+//! alone is the unit's own place):
+//!
+//! | Order | Meaning |
+//! |-------|---------|
+//! | `spawn <class> side=axis\|allies\|neutral at=<place> [heading=<deg>] [speed=<kn>] [depth=<m>] [height=<m>] [crew=<0-4>] [name=<word>]` | add a complete unit of any class of the data (ships, boats, aircraft; `depth` for a boat, `height` for an aircraft) |
+//! | `place <unit> at=<place> [heading=<deg>] [speed=<kn>] [depth=<m>]` | move a unit (an AI unit given a heading or speed holds them) |
+//! | `order <unit> course=<deg> speed=<kn> [depth=<m>]` / `order <unit> release` | steer an AI unit by hand until released |
+//! | `damage <unit> <0..1>` / `sink <unit>` / `remove <unit>` | structural damage to that share of the hit points / break the hull / take the unit out |
+//! | `alarm <unit\|all> at=<place>` | tell escorts of a hostile boat at the place (other ships are alerted to it) |
+//! | `weather wind=<m/s> [heading=<deg>]` / `weather release` / `sea state=<0-9>` | hold the wind / let it change naturally / hold the wind that raises that WMO sea state |
+//! | `note <text>` | a marker line in the event log |
+//! | `fire [tube] at=<unit> [depth=<m>] [speed=<n>]` | fire straight on the bearing that meets the unit's present course and speed with the loaded torpedo's speed; the bearing is logged |
+//!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_sim::crew::{Compartment, CrewCommand};
 use opensh_sim::guns::FireMode;
+use opensh_sim::scenario_ops::{Position, SpawnSpec, UnitRef, WorldOrder};
 use opensh_sim::sensors::periscope::Scope;
-use opensh_sim::{EngineOrder, Tick};
+use opensh_sim::{EngineOrder, Side, Tick};
 
 use crate::controls::{Action, DEPTH_STEP, FireSpec};
 use crate::session::MS_TO_KNOTS;
 use opensh_hud::guns_ui::GunAction;
 use opensh_hud::tdc_panel::AttackAction;
 
-/// One scripted order.
+/// What a script entry does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScriptAction {
+    /// An order for the player's boat, as a key gives it.
+    Player(Action),
+    /// A change to the world (`opensh_sim::scenario_ops`): spawn, place, steer, damage,
+    /// alarm, weather, note.
+    World(WorldOrder),
+    /// `fire [tube] at=<unit>`: a straight-running shot at the intercept bearing of a unit.
+    Aim(AimedFire),
+}
+
+impl ScriptAction {
+    /// The player order, if it is one.
+    pub fn player(&self) -> Option<Action> {
+        match self {
+            Self::Player(a) => Some(*a),
+            _ => None,
+        }
+    }
+}
+
+impl From<Action> for ScriptAction {
+    fn from(a: Action) -> Self {
+        Self::Player(a)
+    }
+}
+
+impl PartialEq<Action> for ScriptAction {
+    fn eq(&self, other: &Action) -> bool {
+        matches!(self, Self::Player(a) if a == other)
+    }
+}
+
+/// `fire [tube] at=<unit> [depth=<m>] [speed=<n>]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AimedFire {
+    /// Tube (default: the selected one).
+    pub tube: Option<u8>,
+    /// The unit shot at.
+    pub target: UnitRef,
+    /// Running depth in metres (default: the fire control's).
+    pub depth: Option<f64>,
+    /// Speed setting (default: the fire control's).
+    pub speed: Option<u8>,
+}
+
+/// One scripted order.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ScriptEntry {
     /// When it is given (applied at the start of this tick).
     pub at: Tick,
     /// What.
-    pub action: Action,
+    pub action: ScriptAction,
 }
 
 /// Parses a script; entries come back sorted by time (stable, so same-time entries keep
@@ -105,7 +169,293 @@ pub fn parse_telegraph(name: &str) -> Result<EngineOrder> {
     })
 }
 
-fn parse_order(s: &str) -> Result<Action> {
+fn parse_order(s: &str) -> Result<ScriptAction> {
+    let verb = s
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| anyhow!("empty order"))?
+        .to_ascii_lowercase();
+    Ok(match verb.as_str() {
+        "spawn" | "place" | "order" | "damage" | "sink" | "remove" | "alarm" | "weather"
+        | "sea" | "note" => ScriptAction::World(parse_world(&verb, s)?),
+        "fire" if s.split_whitespace().any(|w| w.starts_with("at=")) => {
+            ScriptAction::Aim(parse_aim(s)?)
+        }
+        _ => ScriptAction::Player(parse_player_order(s)?),
+    })
+}
+
+/// A unit: `player` or its numeric id.
+pub fn parse_unit(w: &str) -> Result<UnitRef> {
+    if w.eq_ignore_ascii_case("player") {
+        return Ok(UnitRef::Player);
+    }
+    w.parse::<u32>()
+        .map(UnitRef::Id)
+        .map_err(|_| anyhow!("bad unit `{w}` (a unit id or `player`)"))
+}
+
+/// A place: `<unit>:<bearing>/<range_m>`, or `<unit>` alone.
+pub fn parse_place_at(w: &str) -> Result<Position> {
+    let (unit, rest) = match w.split_once(':') {
+        Some((u, r)) => (u, Some(r)),
+        None => (w, None),
+    };
+    let from = parse_unit(unit)?;
+    let (bearing_deg, range_m) = match rest {
+        None => (0.0, 0.0),
+        Some(r) => {
+            let (b, d) = r
+                .split_once('/')
+                .ok_or_else(|| anyhow!("place `{w}`: expected `<unit>:<bearing>/<range_m>`"))?;
+            (number(Some(b), "bearing")?, number(Some(d), "range")?)
+        }
+    };
+    if range_m < 0.0 {
+        bail!("place `{w}`: the range must not be negative");
+    }
+    Ok(Position {
+        from,
+        bearing_deg,
+        range_m,
+    })
+}
+
+/// The words of a world order: `key=value` settings and positional words, in order.
+struct Words<'a> {
+    positional: Vec<&'a str>,
+    keyed: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Words<'a> {
+    fn of(words: impl Iterator<Item = &'a str>) -> Self {
+        let mut out = Self {
+            positional: Vec::new(),
+            keyed: Vec::new(),
+        };
+        for w in words {
+            match w.split_once('=') {
+                Some((k, v)) => out.keyed.push((k, v)),
+                None => out.positional.push(w),
+            }
+        }
+        out
+    }
+
+    /// Takes the value of `key`.
+    fn take(&mut self, key: &str) -> Option<&'a str> {
+        let i = self
+            .keyed
+            .iter()
+            .position(|(k, _)| k.eq_ignore_ascii_case(key))?;
+        Some(self.keyed.remove(i).1)
+    }
+
+    fn number(&mut self, key: &str) -> Result<Option<f64>> {
+        self.take(key).map(|v| number(Some(v), key)).transpose()
+    }
+
+    fn required(&mut self, key: &str) -> Result<&'a str> {
+        self.take(key).ok_or_else(|| anyhow!("missing `{key}=`"))
+    }
+
+    /// The first positional word, taken.
+    fn first(&mut self, what: &str) -> Result<&'a str> {
+        if self.positional.is_empty() {
+            bail!("missing {what}");
+        }
+        Ok(self.positional.remove(0))
+    }
+
+    /// Takes the positional word `word` if it comes next.
+    fn flag(&mut self, word: &str) -> bool {
+        let next = self.positional.first() == Some(&word);
+        if next {
+            self.positional.remove(0);
+        }
+        next
+    }
+
+    /// No word is left over.
+    fn done(&self) -> Result<()> {
+        if let Some((k, _)) = self.keyed.first() {
+            bail!("unknown setting `{k}`");
+        }
+        if let Some(w) = self.positional.first() {
+            bail!("unexpected `{w}`");
+        }
+        Ok(())
+    }
+}
+
+fn parse_world(verb: &str, s: &str) -> Result<WorldOrder> {
+    let mut all = s.split_whitespace();
+    all.next();
+    if verb == "note" {
+        let text = all.collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            bail!("note: missing text");
+        }
+        return Ok(WorldOrder::Note(text));
+    }
+    let mut w = Words::of(all);
+    let order = match verb {
+        "spawn" => {
+            let class = w.first("class")?.to_string();
+            let side = match w.required("side")?.to_ascii_lowercase().as_str() {
+                "axis" => Side::Axis,
+                "allies" | "allied" => Side::Allies,
+                "neutral" => Side::Neutral,
+                other => bail!("spawn: side must be axis, allies or neutral, got `{other}`"),
+            };
+            let at = parse_place_at(w.required("at")?)?;
+            let crew = w.number("crew")?;
+            if crew.is_some_and(|c| !(0.0..=4.0).contains(&c)) {
+                bail!("spawn: crew is 0 to 4");
+            }
+            WorldOrder::Spawn(SpawnSpec {
+                class,
+                side,
+                at,
+                heading_deg: w.number("heading")?.unwrap_or(0.0),
+                speed_kn: w.number("speed")?.unwrap_or(0.0),
+                depth: w.number("depth")?,
+                height: w.number("height")?,
+                crew: crew.map(|c| c as i64),
+                name: w.take("name").map(str::to_string),
+            })
+        }
+        "place" => {
+            let unit = parse_unit(w.first("unit")?)?;
+            WorldOrder::Place {
+                unit,
+                at: parse_place_at(w.required("at")?)?,
+                heading_deg: w.number("heading")?,
+                speed_kn: w.number("speed")?,
+                depth: w.number("depth")?,
+            }
+        }
+        "order" => {
+            let unit = parse_unit(w.first("unit")?)?;
+            if w.flag("release") {
+                WorldOrder::Release(unit)
+            } else {
+                WorldOrder::Steer {
+                    unit,
+                    course_deg: w
+                        .number("course")?
+                        .ok_or_else(|| anyhow!("order: missing `course=` (or `release`)"))?,
+                    speed_kn: w
+                        .number("speed")?
+                        .ok_or_else(|| anyhow!("order: missing `speed=`"))?,
+                    depth: w.number("depth")?,
+                }
+            }
+        }
+        "damage" => {
+            let unit = parse_unit(w.first("unit")?)?;
+            let share = number(Some(w.first("fraction")?), "fraction")?;
+            if !(0.0..=1.0).contains(&share) {
+                bail!("damage: the fraction is 0 to 1");
+            }
+            WorldOrder::Damage(unit, share)
+        }
+        "sink" => WorldOrder::Sink(parse_unit(w.first("unit")?)?),
+        "remove" => WorldOrder::Remove(parse_unit(w.first("unit")?)?),
+        "alarm" => {
+            let who = w.first("unit or `all`")?;
+            let who = if who.eq_ignore_ascii_case("all") {
+                None
+            } else {
+                Some(parse_unit(who)?)
+            };
+            WorldOrder::Alarm(who, parse_place_at(w.required("at")?)?)
+        }
+        "weather" => {
+            if w.flag("release") {
+                WorldOrder::WeatherRelease
+            } else {
+                let wind = w
+                    .number("wind")?
+                    .ok_or_else(|| anyhow!("weather: missing `wind=` (or `release`)"))?;
+                if wind < 0.0 {
+                    bail!("weather: the wind is not negative");
+                }
+                WorldOrder::Wind(wind, w.number("heading")?)
+            }
+        }
+        "sea" => {
+            let n = w
+                .number("state")?
+                .ok_or_else(|| anyhow!("sea: missing `state=`"))?;
+            if !(0.0..=9.0).contains(&n) {
+                bail!("sea: the state is 0 to 9");
+            }
+            WorldOrder::SeaState(n)
+        }
+        other => bail!("unknown world order `{other}`"),
+    };
+    w.done().with_context(|| format!("{verb} order"))?;
+    Ok(order)
+}
+
+fn parse_aim(s: &str) -> Result<AimedFire> {
+    let mut all = s.split_whitespace();
+    all.next();
+    let mut w = Words::of(all);
+    let target = parse_unit(w.required("at")?)?;
+    let tube = if w.positional.is_empty() {
+        None
+    } else {
+        let t = w.positional.remove(0);
+        Some(t.parse().with_context(|| format!("bad tube `{t}`"))?)
+    };
+    let depth = w.number("depth")?;
+    let speed = w
+        .take("speed")
+        .map(|v| v.parse().with_context(|| format!("bad speed `{v}`")))
+        .transpose()?;
+    if w.keyed.iter().any(|(k, _)| *k == "bearing") {
+        bail!("fire: `at=` and `bearing=` are two ways to aim");
+    }
+    w.done().context("fire order")?;
+    Ok(AimedFire {
+        tube,
+        target,
+        depth,
+        speed,
+    })
+}
+
+/// The straight-running shot that meets a target: from a shooter, the target's position
+/// `rel` (x east, z south, metres, horizontal) and velocity `vel` (m/s) relative to the
+/// shooter, for a torpedo of `speed` m/s. Returns the compass bearing (radians) to run
+/// along and the run time (s) of the earliest meeting; `None` if the torpedo cannot catch
+/// the target.
+pub fn intercept(rel: glam::DVec3, vel: glam::DVec3, speed: f64) -> Option<(f64, f64)> {
+    let (dx, dz) = (rel.x, rel.z);
+    let (vx, vz) = (vel.x, vel.z);
+    let a = vx * vx + vz * vz - speed * speed;
+    let b = 2.0 * (dx * vx + dz * vz);
+    let c = dx * dx + dz * dz;
+    let t = if a.abs() < 1e-9 {
+        (b.abs() > 1e-12).then(|| -c / b).filter(|t| *t > 0.0)?
+    } else {
+        let disc = b * b - 4.0 * a * c;
+        if disc < 0.0 {
+            return None;
+        }
+        let r = disc.sqrt();
+        [(-b - r) / (2.0 * a), (-b + r) / (2.0 * a)]
+            .into_iter()
+            .filter(|t| *t > 0.0)
+            .min_by(f64::total_cmp)?
+    };
+    let meet = glam::DVec3::new(dx + vx * t, 0.0, dz + vz * t);
+    Some((opensh_core::angle::bearing_of(meet), t))
+}
+
+fn parse_player_order(s: &str) -> Result<Action> {
     let mut words = s.split_whitespace();
     let verb = words.next().ok_or_else(|| anyhow!("empty order"))?;
     let action = match verb.to_ascii_lowercase().as_str() {

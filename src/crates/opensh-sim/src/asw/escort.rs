@@ -719,6 +719,22 @@ pub(crate) fn report_sighting(
     told
 }
 
+/// Gives escort `id` a datum to investigate, as a report of a hostile boat there would (the
+/// headless script's `alarm`). `Err` says why not: not an escort, or busy (not on patrol, or
+/// an alarm already waiting).
+pub fn tell_datum(state: &mut SimState, id: UnitId, datum: DVec3) -> Result<(), &'static str> {
+    let i = id.index();
+    if i >= state.units.len() || !is_escort(state, i) {
+        return Err("not an escort");
+    }
+    let r = &mut state.asw.rows[i];
+    if r.mode != EscortMode::Patrol || r.alarm.is_some() {
+        return Err("busy with an earlier alarm or a hunt");
+    }
+    r.alarm = Some(flat(datum));
+    Ok(())
+}
+
 /// Rolls the depth charges and fires the K-guns of the runs over the boat
 /// (twoteam/ai_escorts_spec_two_team.md 4.5 (A)), and the hedgehog salvos decided this
 /// tick. Racks: while the lead point is within [`RACK_REACH`] ahead or behind the stern

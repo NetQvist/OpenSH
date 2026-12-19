@@ -74,7 +74,10 @@ impl Run {
         for c in commands {
             for op in game_hud::ops(c) {
                 match op {
-                    HudOp::Order(action) => entries.push(ScriptEntry { at, action }),
+                    HudOp::Order(action) => entries.push(ScriptEntry {
+                        at,
+                        action: action.into(),
+                    }),
                     HudOp::Game(g) => panic!("unexpected game op {g:?}"),
                 }
             }

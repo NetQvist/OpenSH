@@ -19,6 +19,7 @@ pub struct SavedAi {
     alerted: Vec<Option<crate::time::Tick>>,
     threat: Vec<Option<glam::DVec3>>,
     boats: Vec<BoatRow>,
+    manual: Vec<Option<super::manual::Manual>>,
 }
 
 impl opensh_save::Mirror for AiState {
@@ -30,6 +31,7 @@ impl opensh_save::Mirror for AiState {
             alerted: self.alerted.clone(),
             threat: self.threat.clone(),
             boats: self.boats.rows.clone(),
+            manual: self.manual.clone(),
         }
     }
 
@@ -44,6 +46,8 @@ impl opensh_save::Mirror for AiState {
         self.alerted = saved.alerted;
         self.threat = saved.threat;
         self.boats.rows = saved.boats;
+        self.manual = saved.manual;
+        self.manual.resize(self.rows.len(), None);
         Ok(())
     }
 
@@ -72,6 +76,7 @@ mod tests {
             a.rows.push(None);
             a.alerted.push(None);
             a.threat.push(None);
+            a.manual.push(None);
         }
         let mut route = Route::new(
             vec![
@@ -99,6 +104,14 @@ mod tests {
             h.suspended = true;
         }
         a.alert(UnitId(2), Tick(77));
+        a.set_manual(
+            UnitId(0),
+            Some(super::super::manual::Manual {
+                course: 1.5,
+                speed: 6.0,
+                depth: Some(40.0),
+            }),
+        );
         a.boats.rows = vec![
             super::super::boats::Row::default(),
             super::super::boats::Row {
@@ -116,10 +129,13 @@ mod tests {
             b.rows.push(None);
             b.alerted.push(None);
             b.threat.push(None);
+            b.manual.push(None);
         }
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.helmsman(UnitId(1)), a.helmsman(UnitId(1)));
         assert_eq!(b.boats, a.boats);
+        assert_eq!(b.manual(UnitId(0)), a.manual(UnitId(0)));
+        assert!(b.manual(UnitId(0)).is_some());
         assert_eq!(b.boats.mode(UnitId(1)), BoatMode::Shadow);
     }
 }

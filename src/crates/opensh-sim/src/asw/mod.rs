@@ -30,7 +30,7 @@ pub use data::{
     AswFit, AswLibrary, DepthChargeParams, Launcher, LauncherKind, STOCK_DEPTH_CHARGE_DAMAGE,
 };
 pub use doctrine::{Doctrine, Skill};
-pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS};
+pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS, tell_datum};
 pub use neutral::hostile_units;
 
 use crate::command::{Command, EngineOrder, Order};

@@ -99,7 +99,7 @@ impl SimLink {
 
     /// The next `--script` entry due at `tick`, taken.
     fn next_script(&mut self, tick: opensh_sim::Tick) -> Option<crate::script::ScriptEntry> {
-        let e = self.script.get(self.script_next).copied()?;
+        let e = self.script.get(self.script_next).cloned()?;
         if e.at > tick {
             return None;
         }
@@ -125,9 +125,13 @@ impl Game {
         };
         while let Some(e) = self.link.next_script(tick) {
             tracing::info!("script at {:.1} s: {:?}", tick.seconds(), e.action);
-            match e.action {
-                Action::Attack(a) => self.attack_action(a),
-                action => self.order_as(action),
+            match e.action.player() {
+                Some(Action::Attack(a)) => self.attack_action(a),
+                Some(action) => self.order_as(action),
+                None => tracing::warn!(
+                    "script: world orders and `fire at=` run in headless runs only: {:?}",
+                    e.action
+                ),
             }
         }
     }

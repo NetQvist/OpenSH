@@ -91,6 +91,7 @@ pub mod ram;
 pub mod realism;
 mod rng;
 pub mod save;
+pub mod scenario_ops;
 mod scratch;
 pub mod sea;
 pub mod seabed;

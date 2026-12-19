@@ -57,6 +57,7 @@ pub fn step_probed<P: StepProbe>(
     crate::convoy::orders(state, &mut all, events);
     asw::orders(state, &mut all, events);
     asw::expand_orders(state, &mut all);
+    ai::manual::apply(state, &mut all);
     crate::avoid::update(state, &mut all);
     crate::crew::posts::refuse_orders(state, &mut all, events);
     crate::physics::refuse_dives(state, &mut all, events);

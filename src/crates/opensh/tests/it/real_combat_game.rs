@@ -288,3 +288,62 @@ fn real_combat_game_deck_gun_action() {
         &["--station", "deck-gun"],
     );
 }
+
+/// Spawned units (`spawn`, `documentation/game/script.md`) stay afloat and healthy for a
+/// minute in the slice's calm with no armed enemy near: an allied ship, a boat and an
+/// aircraft. (A spawned ship within gun range of an enemy warship is shot at, as any ship.)
+#[test]
+#[ignore]
+fn real_combat_game_spawned_units_stay_healthy() {
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(std::slice::from_ref(&root)).unwrap();
+    let mut s = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
+    s.set_data(vfs.clone());
+    let first_new = s.state.units.len();
+    let classes = {
+        let c = opensh_sim::data::UnitCatalog::build(&vfs);
+        let pick = |k: UnitKind| {
+            c.entries()
+                .iter()
+                .find(|e| e.kind == k && !e.class_name.is_empty())
+                .map(|e| e.class_name.clone())
+                .unwrap()
+        };
+        [
+            pick(UnitKind::Ship),
+            pick(UnitKind::Submarine),
+            pick(UnitKind::Aircraft),
+        ]
+    };
+    let script = format!(
+        "t=1:spawn {} side=allies at=player:90/30000 heading=270 speed=10; \
+         t=1:spawn {} side=neutral at=player:270/4000 depth=40 speed=3; \
+         t=1:spawn {} side=neutral at=player:0/9000 height=300 heading=180 speed=80",
+        classes[0], classes[1], classes[2]
+    );
+    s.run(
+        &script::parse(&script).unwrap(),
+        61 * u64::from(TICKS_PER_SECOND),
+        |_| 0.0,
+    );
+    assert_eq!(
+        s.state.units.len(),
+        first_new + 3,
+        "{:?}",
+        s.log.recent(8).collect::<Vec<_>>()
+    );
+    for i in first_new..first_new + 3 {
+        let id = UnitId(i as u32);
+        assert!(s.state.units[i].alive, "unit {i} sank");
+        assert!(s.state.damage.integrity(id) > 0.99, "unit {i} damaged");
+    }
+    let ship = &s.state.bodies[first_new];
+    assert!(
+        ship.position.y.abs() < 3.0,
+        "the ship floats: {}",
+        ship.position.y
+    );
+}

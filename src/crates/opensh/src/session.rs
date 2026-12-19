@@ -14,13 +14,14 @@ use opensh_sim::{Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND, Tick, Un
 use opensh_vfs::Vfs;
 
 use crate::combat::{CombatTracker, CombatView};
-use crate::controls::{Action, FireControl, Instruments, to_commands};
+use crate::controls::{Action, FireControl, FireSpec, Instruments, to_commands};
 use crate::effects::EffectsTracker;
-use crate::script::ScriptEntry;
+use crate::script::{AimedFire, ScriptAction, ScriptEntry};
 use crate::sinking::SinkTracker;
 use opensh_gamesound::events::EventLog;
 use opensh_hud::clock::format_utc;
 use opensh_hud::tdc_panel::{AttackContext, AttackUi, TargetPick};
+use opensh_sim::scenario_ops::WorldOrder;
 
 pub use opensh_sim::mission_info::MissionInfo;
 
@@ -313,6 +314,11 @@ pub struct Session {
     pub timing: Option<TickTiming>,
     /// Takes the inspection dump every N simulated seconds (`--dump-every`, `crate::dump`).
     pub sampler: Option<crate::dump::Sampler>,
+    /// The data the script's world orders read (`spawn`), given by [`Session::set_data`]
+    /// (`None`: `spawn` is refused).
+    pub data: Option<Vfs>,
+    /// The unit index of [`Session::data`], built at the first `spawn`.
+    catalog: Option<opensh_sim::data::UnitCatalog>,
 }
 
 impl Session {
@@ -345,7 +351,15 @@ impl Session {
             recorder: None,
             timing: None,
             sampler: None,
+            data: None,
+            catalog: None,
         })
+    }
+
+    /// Gives the script's world orders (`spawn`) the data set.
+    pub fn set_data(&mut self, vfs: Vfs) {
+        self.data = Some(vfs);
+        self.catalog = None;
     }
 
     /// Keeps the start station's periscope ([`Session::station_scope`]) up as a player at
@@ -417,22 +431,25 @@ impl Session {
         let mut next = script.partition_point(|e| e.at < self.state.tick);
         // Entries already due (e.g. a script for a session that ran before) go first.
         let mut due: Vec<ScriptEntry> = script[..next].to_vec();
+        let mut world_events = Vec::new();
         let mut tick_events = Vec::new();
         if self.log.needs_baseline() {
             self.log.observe(&Snapshot::capture(&self.state));
         }
         while self.state.tick.0 < end {
             while next < script.len() && script[next].at <= self.state.tick {
-                due.push(script[next]);
+                due.push(script[next].clone());
                 next += 1;
             }
+            world_events.clear();
             let mut orders = if due.is_empty() {
                 Vec::new()
             } else {
-                self.orders(&due, &view_bearing)
+                self.orders(&due, &view_bearing, &mut world_events)
             };
             due.clear();
             tick_events.clear();
+            tick_events.append(&mut world_events);
             let raise = self.raise_station_scope(&orders, false);
             orders.extend(raise);
             if let Some(r) = self.recorder.as_mut() {
@@ -510,29 +527,52 @@ impl Session {
         }
     }
 
-    /// The orders for scripted actions given now.
+    /// The orders for scripted actions given now. World orders are carried out at once
+    /// (their log line goes to the event log, the events they make into `events`); the
+    /// rest come back as the player's orders.
     fn orders(
         &mut self,
         due: &[ScriptEntry],
         view_bearing: &impl Fn(&Snapshot) -> f64,
+        events: &mut Vec<SimEvent>,
     ) -> Vec<Order> {
-        let snap = Snapshot::capture(&self.state);
-        let view_bearing = view_bearing(&snap);
-        let Some(player) = snap.player.as_ref() else {
-            tracing::warn!("scripted orders ignored: no player boat");
-            return Vec::new();
-        };
-        let body = &self.state.bodies[player.id.index()];
-        let at = Instruments {
-            player,
-            heading: body.heading,
-            depth: player.keel_depth,
-            periscope_depth: periscope_depth(player),
-            view_bearing,
-        };
         let mut orders = Vec::new();
         for e in due {
-            let commands = match e.action {
+            // Each entry sees the world the entries before it made.
+            let snap = Snapshot::capture(&self.state);
+            let view_bearing = view_bearing(&snap);
+            let action = match &e.action {
+                ScriptAction::World(order) => {
+                    let line = self.world_order(order, events);
+                    self.log.push(snap.tick, line);
+                    continue;
+                }
+                ScriptAction::Player(a) => *a,
+                ScriptAction::Aim(aim) => match self.aimed_fire(aim) {
+                    Ok((action, line)) => {
+                        self.log.push(snap.tick, line);
+                        action
+                    }
+                    Err(why) => {
+                        tracing::warn!("scripted {aim:?}: {why}");
+                        self.log.push(snap.tick, format!("script: fire: {why}"));
+                        continue;
+                    }
+                },
+            };
+            let Some(player) = snap.player.as_ref() else {
+                tracing::warn!("scripted orders ignored: no player boat");
+                continue;
+            };
+            let body = &self.state.bodies[player.id.index()];
+            let at = Instruments {
+                player,
+                heading: body.heading,
+                depth: player.keel_depth,
+                periscope_depth: periscope_depth(player),
+                view_bearing,
+            };
+            let commands = match action {
                 Action::Attack(action) => {
                     // Scripts lock on the contact nearest the view bearing.
                     let ctx = AttackContext {
@@ -581,6 +621,67 @@ impl Session {
             }));
         }
         orders
+    }
+
+    /// Carries out a world order now; the line for the event log.
+    fn world_order(&mut self, order: &WorldOrder, events: &mut Vec<SimEvent>) -> String {
+        if matches!(order, WorldOrder::Spawn(_))
+            && self.catalog.is_none()
+            && let Some(vfs) = &self.data
+        {
+            self.catalog = Some(opensh_sim::data::UnitCatalog::build(vfs));
+        }
+        let data = match (&self.data, &self.catalog) {
+            (Some(vfs), Some(catalog)) => Some(opensh_sim::scenario_ops::Data {
+                vfs,
+                catalog,
+                date: self.info.date_yyyymmdd(),
+            }),
+            _ => None,
+        };
+        match opensh_sim::scenario_ops::apply(&mut self.state, data, order, events) {
+            Ok(line) => format!("script: {line}"),
+            Err(why) => {
+                tracing::warn!("scripted {order:?}: {why}");
+                format!("script: {why}")
+            }
+        }
+    }
+
+    /// `fire [tube] at=<unit>`: the fire order on the straight-running intercept bearing of
+    /// the unit, and the log line saying what was chosen.
+    fn aimed_fire(&self, aim: &AimedFire) -> Result<(Action, String), String> {
+        use opensh_sim::scenario_ops::resolve;
+        let boat = self.state.player().ok_or("there is no player boat")?;
+        let target = resolve(&self.state, aim.target)?;
+        let tube = aim.tube.unwrap_or(self.fire.tube);
+        let setting = aim.speed.unwrap_or(self.fire.speed);
+        let torpedo = self
+            .state
+            .weapons
+            .torpedo_speed(boat, tube, setting)
+            .ok_or_else(|| format!("tube {tube} holds no torpedo"))?;
+        let (me, them) = (
+            &self.state.bodies[boat.index()],
+            &self.state.bodies[target.index()],
+        );
+        let rel = them.position - me.position;
+        let velocity = them.forward() * them.speed;
+        let (bearing, seconds) = crate::script::intercept(rel, velocity, torpedo)
+            .ok_or_else(|| format!("a {torpedo:.1} m/s torpedo cannot catch unit {}", target.0))?;
+        let degrees = compass_degrees(bearing);
+        let line = format!(
+            "script: fire tube {tube} at unit {}: bearing {degrees:.1}, range {:.0} m, torpedo {torpedo:.1} m/s, run {seconds:.0} s",
+            target.0,
+            rel.x.hypot(rel.z)
+        );
+        let spec = FireSpec {
+            tube: Some(tube),
+            bearing_deg: Some(degrees),
+            depth: aim.depth,
+            speed: aim.speed,
+        };
+        Ok((Action::Fire(spec), line))
     }
 
     /// A text dump of the current state (for tests and comparisons).
