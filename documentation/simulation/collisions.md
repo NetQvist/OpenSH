@@ -197,7 +197,18 @@ piers, moles, breakwaters, pens, piles).
   upright faces, each a horizontal segment, the side it looks to (its normal: the water's
   side) and a vertical span from sea level. No source (the default) = no walls. Tests use
   `WallList`; the game fills it from the harbours' placed pieces as they are drawn
-  (`game/sea-floor-and-hazards.md`, "Quays and piers"). A source must be deterministic.
+  (`game/sea-floor-and-hazards.md`, "Quays and piers"). A source must be deterministic,
+  give exactly the walls whose `Wall::distance` is within the radius, and list them in an
+  order of the walls' own (a narrower answer is a subsequence of a wider one).
+- *Asking*: a hull's walls are asked with `statics::WALL_SLACK` (25 m) to spare and kept
+  (collision's scratch, per hull in play, dropped when she leaves play); each tick her walls
+  are the kept ones within her reach, until her reach round her origin no longer lies
+  inside the kept radius (less 1 mm for the rounding), when she asks again. A hull lying
+  still (origin, reach and bound the same to the bit) keeps last tick's lists. Only the
+  walls that reach her bound widened by 1 mm (`wall_depth` with that margin) are tested
+  against her boxes: every box lies within the bound. Both give the walls and contacts the
+  plain per-tick question gives (unit tests `kept_answers_give_the_walls_the_source_gives`,
+  `walls_off_the_bound_change_no_contact`).
 - *Detection*: every live ship and submarine in play (`detail`) tests its hull's boxes
   ("Collisions", *Hulls*; the cfg box without them) against the walls within its bound's
   reach. A wall crosses a box when its segment passes through the box's rectangle and the

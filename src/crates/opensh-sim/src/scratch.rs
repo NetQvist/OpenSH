@@ -1,7 +1,8 @@
 //! Reusable per-tick buffers (`documentation/simulation/performance.md`, "Performance"): the
 //! systems fill them afresh every tick instead of allocating, so they carry no state from
-//! one tick to the next. Not saved, not compared ([`crate::save::differences`]), and a
-//! cloned state starts with empty buffers.
+//! one tick to the next (but for a cache that gives what it stands for, bit for bit: the
+//! quays' walls each hull was given, `collision::statics`). Not saved, not compared
+//! ([`crate::save::differences`]), and a cloned state starts with empty buffers.
 //!
 //! A system takes its buffers out of [`SimState::scratch`](crate::state::SimState) with
 //! `std::mem::take` (so the rest of the state stays borrowable), refills them, and puts

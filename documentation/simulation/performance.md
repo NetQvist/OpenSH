@@ -443,3 +443,23 @@ lost unchanged (1289/96).
   over 1 ms whose slowest part is the streaming GWX 1491 (20.1 s in all) → 720 (1.7 s),
   stock 292 (9.4 s) → 169 (2.1 s); stock reached ×730 → ×783 asking for ×1024. The first
   day of a GWX patrol is the harbour's (×160–163 either way).
+- **Collisions in big harbours** (the career soak leaving Brest; `collisions.md`, "Quays
+  and piers"): every hull in play asked the quays for the walls within her reach every
+  tick and tested each of her boxes against each of them. The packs' Brest has far more
+  walls than stock's (OAE 368 724, GWX 4 765, stock 3 714): in OAE some 700 walls lay
+  within the reach of a hull at a quay, 35 hulls in play asked (each answer some 16–20 µs:
+  finding the harbours, their cells and the distances) and some 280 000 box–wall tests ran
+  a tick. Now a hull's walls are asked with 25 m to spare (`statics::WALL_SLACK`) and
+  kept per hull in play; each tick takes the walls within her reach out of the kept
+  answer until she leaves it, a hull lying still (origin, reach and bound the same to the
+  bit) keeps last tick's lists, and only the walls that reach her bound (widened by 1 mm)
+  meet her boxes. The same walls in the same order and the same contacts (the source
+  gives exactly the walls within the radius, in an order of the walls' own; every box
+  lies in the bound). `stress_soak_harbour_profile` (1942 seed 1, three rounds of 200
+  ticks, µs per tick, the two builds one after the other): collision OAE 1 431–4 009 →
+  14.5–15.5, GWX 402–507 → 15.8–18.6, stock 4.6–5.2 → 0.5–1.5 (the base's spread is the
+  loaded machine's). The soak's first 0.1 day (2.4 simulated hours, the harbour): hour 0
+  tick mean OAE 1 750 → 164, GWX 548 → 150, stock 45 → 43 µs; collision OAE 1.559 → 0.015,
+  GWX 0.394 → 0.013 ms a tick; wall time OAE 359 → 55 s, GWX 107 → 34 s, stock 12 → 11 s
+  (the OAE Brest build's 14 s included). The state's hash every simulated hour and the end
+  state's save text are identical in all three sets (`OPENSH_SOAK_DUMP`).

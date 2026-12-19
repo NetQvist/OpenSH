@@ -74,7 +74,9 @@ the walls of the harbours' placed library pieces, exactly as they are drawn
   of its anchor (`PREPARE`) and kept; a hull within 10 km (`REACH`, *ours*: the largest
   placement file reaches about 7 km) waits for it, so the walls never depend on how fast
   they were built (deterministic). `install` builds those near the player's boat at once.
-  Walls are sorted into 50 m cells for the queries. `seabed::install` installs it with the
+  Walls are sorted into 50 m cells for the queries; the collisions ask for a hull's walls
+  with 25 m to spare and take them out of that answer until she leaves it
+  (`simulation/collisions.md`, "Quays and piers"). `seabed::install` installs it with the
   sea floor (nothing without land data or with `--no-land`).
 
 Headless stills (`tools/local/game/look/piercollide/`, local only): the VIIC backed at half
