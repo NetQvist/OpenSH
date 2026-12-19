@@ -561,3 +561,53 @@ fn walking_men_play_the_walk_clip_and_face_the_path() {
     assert_eq!(f.playing(), Some("idle"));
     assert!(f.turn().abs() < 1e-3);
 }
+
+/// The first cues that know the crew place the men at once: the radio and sound man share
+/// a compartment, both seats count as manned while the game has no crew yet (a mission's
+/// first frames), and the one the crew does not man goes at once, never walking off.
+#[test]
+fn the_first_known_crew_places_men_without_walking() {
+    let mut set = CrewSet {
+        figures: vec![figure(None, false), figure(None, false)],
+    };
+    set.figures[0].station = Station::Radio;
+    set.figures[1].station = Station::Sonar;
+    let seat = |f: &CrewFigure| {
+        Some(if f.station == Station::Radio {
+            Vec3::ZERO
+        } else {
+            Vec3::X * 3.0
+        })
+    };
+    let mut timeline = CrewTimeline::default();
+    let unknown = CrewCues::default();
+    let known = CrewCues {
+        men: vec![(1, 1)],
+        ..CrewCues::default()
+    };
+    for (i, cues) in [&unknown, &unknown, &known, &known, &known]
+        .into_iter()
+        .enumerate()
+    {
+        let t = i as f64 * 0.25;
+        let wanted = set.manned(cues);
+        timeline.record(t, cues, &wanted);
+        timeline.catch_up(&mut set, t, seat, None, |_| None);
+        assert!(
+            set.figures
+                .iter()
+                .all(|f| !matches!(f.walk, Walk::Moving { .. })),
+            "someone walks at {t} s"
+        );
+    }
+    assert_eq!(set.figures[0].walk, Walk::Here);
+    assert_eq!(set.figures[1].walk, Walk::Away);
+    // Later changes walk as before: the radio man's seat taken again, he comes in.
+    let both = CrewCues {
+        men: vec![(1, 2)],
+        ..CrewCues::default()
+    };
+    timeline.record(1.5, &both, &set.manned(&both));
+    timeline.catch_up(&mut set, 1.5, seat, None, |_| None);
+    assert!(matches!(set.figures[1].walk, Walk::Moving { .. }));
+}

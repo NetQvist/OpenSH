@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — a man walked through the control room at every mission start
+- What happened: on starting a mission one interior figure glided through the control room
+  (arms out) and vanished.
+- Cause: the first frames carry no living men per compartment (the crew is not in the
+  game's state yet), so every seat counted as manned; when the count came, the second
+  seat of the radio room (radio and sound man share a compartment) walked off to the
+  set's entry. The data's only walking clip leaves the arms at the T-pose width.
+- Fix: `CrewTimeline::catch_up` places every man at once (`Walk::Unset`) on the first
+  cues that know the crew.
+- Prevention / migrated to: "no data yet" is not a state change; the first real value
+  places, later changes animate.
+
 ### 2026-12-19 — mission units placed where they entered, not where they are at the start
 - What happened: OAE's Narvik single mission started with the nearest British ship 9.8 km
   from the boat and the two fleets far apart; the original starts 1.9 km off with the

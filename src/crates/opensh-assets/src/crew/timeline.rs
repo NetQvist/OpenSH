@@ -17,6 +17,11 @@
 //! ([`CrewFigure::reset`]: graph state kept, the clip phased by the game clock, walks at
 //! their ends): close to, but not the same as, what continuous play would show (the idle
 //! branches' random picks and the clip changes are not replayed).
+//!
+//! Until the game knows the boat's crew (no living men per compartment in the cues: the
+//! first frames of a mission, before the boat's crew is in the game's state) every seat
+//! counts as manned; the first cues that know the crew place the men at once
+//! ([`Walk::Unset`]), so nobody walks off a seat he never really had.
 
 use super::*;
 
@@ -56,6 +61,8 @@ pub struct CrewTimeline {
     held: Option<(CrewCues, Vec<bool>)>,
     /// The comparison key of the last recorded cues (to record changes only).
     last_key: Option<(CrewCues, Vec<bool>)>,
+    /// A tick has applied cues that know the crew (living men per compartment).
+    known: bool,
     work: CrewWork,
 }
 
@@ -183,6 +190,7 @@ impl CrewTimeline {
                 .is_some_and(|s| s.time <= tick_time(target))
             {
                 if let Some(s) = self.pending.pop_front() {
+                    self.known |= !s.cues.men.is_empty();
                     self.held = Some((states(&s.cues), s.wanted));
                 }
             }
@@ -192,6 +200,7 @@ impl CrewTimeline {
             k += 1;
             let t = tick_time(k);
             let mut cues: Option<CrewCues> = None;
+            let mut place = false;
             while self.pending.front().is_some_and(|s| s.time <= t) {
                 let Some(s) = self.pending.pop_front() else {
                     break;
@@ -218,7 +227,17 @@ impl CrewTimeline {
                         next
                     }
                 });
+                if !self.known && !s.cues.men.is_empty() {
+                    // The crew is known now: the men are where it has them, not walking.
+                    self.known = true;
+                    place = true;
+                }
                 self.held = Some((states(&s.cues), s.wanted));
+            }
+            if place {
+                for f in &mut set.figures {
+                    f.walk = Walk::Unset;
+                }
             }
             let (held, wanted) = self.held.clone().unwrap_or_default();
             let cues = cues.unwrap_or(held);
