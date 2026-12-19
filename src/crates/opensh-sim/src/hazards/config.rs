@@ -30,6 +30,14 @@ pub(super) fn model_bounds(
 }
 
 impl HazardConfig {
+    /// [`Self::load`], shared by the loads of one data set ([`opensh_assets::shared`]):
+    /// it builds the mine's and the net's models, a mission's load did that each time.
+    pub fn shared(vfs: &Vfs) -> std::sync::Arc<Self> {
+        static SHARED: opensh_assets::shared::Shared<HazardConfig> =
+            opensh_assets::shared::Shared::new();
+        SHARED.get_or_build(vfs, || Self::load(vfs))
+    }
+
     /// Reads the sizes from the data's mine, net and lifeboat models; a model that does
     /// not load keeps its default (logged).
     pub fn load(vfs: &Vfs) -> Self {

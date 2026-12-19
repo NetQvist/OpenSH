@@ -84,6 +84,10 @@ pub fn load_mission_bytes(
     options: LoadOptions,
 ) -> Result<Scenario, MissionError> {
     let (path, player) = (label, options.player);
+    // The files the units' readers share (their models and scenes, the libraries) are
+    // read once in the load, whoever loads (the game holds them through its own loading
+    // screen; a test or tool loading missions did not, and every reader read them again).
+    let _hold = opensh_assets::shared::hold();
     let mut file = mis::parse(bytes).map_err(|e| MissionError::Invalid(format!("{path}: {e}")))?;
     if let Some(p) = player {
         choose_player_boat(&mut file, p);
@@ -97,6 +101,7 @@ pub fn load_mission_bytes(
             .name("combat libraries".into())
             .spawn_scoped(s, || {
                 catalog.combat_libraries(vfs);
+                catalog.hold_set_tables(vfs);
             });
         if let Err(e) = prefetch {
             tracing::debug!("combat libraries read in turn: {e}");
@@ -106,6 +111,13 @@ pub fn load_mission_bytes(
             .spawn_scoped(s, || Equipment::shared(vfs))
             .inspect_err(|e| tracing::debug!("electronics read in turn: {e}"))
             .ok();
+        // The units' classes side by side (each is read once, in any order).
+        let classes: Vec<&str> = file
+            .all_units()
+            .filter(|u| kind_of_type(u.type_code).is_some())
+            .map(|u| u.class.as_str())
+            .collect();
+        catalog.preload(vfs, &classes);
         let scenario = build_scenario_with(
             &file,
             seed,
@@ -119,7 +131,7 @@ pub fn load_mission_bytes(
                         })
                         .ok()
                 }
-                _ => submarine_fit(vfs, name, year),
+                _ => catalog.submarine_fit(vfs, name, year),
             }
             },
             BuildOptions {

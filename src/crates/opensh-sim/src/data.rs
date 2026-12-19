@@ -21,6 +21,9 @@ use crate::physics::{
 };
 use crate::state::{ClassParams, UnitClass, UnitKind};
 
+mod caches;
+use caches::{FitCache, SetTables};
+
 /// Errors while loading unit classes.
 #[derive(Debug, thiserror::Error)]
 pub enum DataError {
@@ -101,6 +104,13 @@ pub struct UnitCatalog {
     /// The deck cargo table (`Sea/CargoDef.cfg`), read on first use
     /// ([`UnitCatalog::cargo_def`]).
     cargo: std::sync::OnceLock<std::sync::Arc<opensh_assets::cargo::CargoDef>>,
+    /// Submarine fits read ([`Self::submarine_fit`]).
+    fits: FitCache,
+    /// The data set's tables a mission's load reads, held ([`Self::hold_set_tables`]).
+    tables: std::sync::OnceLock<SetTables>,
+    /// Each entry's class, loaded on first use ([`UnitCatalog::load`]): loaders of many
+    /// missions, and a patrol's groups streaming in, read a class's files once.
+    classes: Box<[std::sync::OnceLock<UnitClass>]>,
 }
 
 impl UnitCatalog {
@@ -147,10 +157,13 @@ impl UnitCatalog {
                 .then(a.cfg.cmp(&b.cfg))
         });
         Self {
+            classes: entries.iter().map(|_| std::sync::OnceLock::new()).collect(),
             entries,
             combat: std::sync::OnceLock::new(),
             torpedoes: std::sync::OnceLock::new(),
             cargo: std::sync::OnceLock::new(),
+            tables: std::sync::OnceLock::new(),
+            fits: FitCache::default(),
         }
     }
 
@@ -231,13 +244,34 @@ impl UnitCatalog {
         None
     }
 
-    /// Loads the class of unit `name` (class id, folder name or roster alias).
+    /// Loads the class of unit `name` (class id, folder name or roster alias), once per
+    /// catalogue (a class that fails to load is tried again).
     pub fn load(&self, vfs: &Vfs, name: &str) -> Result<UnitClass, DataError> {
         let entry = self
             .resolve(vfs, name)
             .ok_or_else(|| DataError::NotFound(name.to_string()))?;
-        load_entry(vfs, entry)
+        let cell = self.index_of(entry).and_then(|i| self.classes.get(i));
+        if let Some(class) = cell.and_then(|c| c.get()) {
+            return Ok(class.clone());
+        }
+        let class = load_entry(vfs, entry)?;
+        if let Some(c) = cell {
+            // A class loaded meanwhile on another thread is the same.
+            let _ = c.set(class.clone());
+        }
+        Ok(class)
     }
+
+    /// The index of `entry`, one of [`Self::entries`].
+    fn index_of(&self, entry: &UnitEntry) -> Option<usize> {
+        self.entries.iter().position(|e| std::ptr::eq(e, entry))
+    }
+}
+
+/// The virtual path of a unit's model, `<stem>.dat` as the data spells it.
+fn model_path(vfs: &Vfs, entry: &UnitEntry) -> String {
+    let dat = entry.companion("dat");
+    vfs.entry(&dat).map_or(dat, |e| e.path.clone())
 }
 
 /// Loads the class of a ship or submarine unit by its unit name as used in `.mis` files
@@ -287,19 +321,15 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
     })?;
     if entry.kind == UnitKind::Aircraft {
         let stem = opensh_vfs::without_extension(&entry.cfg);
-        let dat = entry.companion("dat");
         return Ok(UnitClass {
             name: entry.class_name.clone(),
-            model: vfs.entry(&dat).map_or(dat, |e| e.path.clone()),
+            model: model_path(vfs, entry),
             params: ClassParams::Aircraft(crate::air::data::load(vfs, &ini, unit, stem)),
         });
     }
     let sim_path = entry.companion("sim");
     let tree = read_unit_tree(vfs, &sim_path);
-    let model = {
-        let dat = entry.companion("dat");
-        vfs.entry(&dat).map_or(dat, |e| e.path.clone())
-    };
+    let model = model_path(vfs, entry);
     let params = match entry.kind {
         UnitKind::Submarine => {
             let museum = museum_dive_time(vfs, entry);
@@ -448,21 +478,40 @@ fn fitting_rules(vfs: &Vfs, m: &opensh_assets::Model) -> crate::fittings::Fittin
 
 /// The geometry of a boat's assembled model (`None`: no model; the periscope fallbacks and
 /// the data's draught apply).
-pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<opensh_assets::Model> {
+pub(crate) fn boat_model(vfs: &Vfs, model: &str) -> Option<std::sync::Arc<opensh_assets::Model>> {
     boat_model_with(vfs, model, false)
 }
+
+/// The assembled boat models of [`boat_model_with`] by data set, path and `SNK` choice,
+/// built once for their readers in a load (the class, the escorts' tower box, the
+/// periscopes; [`opensh_assets::shared`]): each built its own before, a third of a
+/// mission's load.
+static BOAT_MODELS: opensh_assets::shared::Shared<opensh_assets::Model> =
+    opensh_assets::shared::Shared::of_kind(opensh_assets::shared::Kind::Unit);
 
 /// [`boat_model`], with `snk` also the equipment of the `.eqp`'s `SNK` mount point (the
 /// stock VII and IX hang their snorkel there, the last dated entry winning; the assembly
 /// skips the point by default as a damage mask).
-fn boat_model_with(vfs: &Vfs, model: &str, snk: bool) -> Option<opensh_assets::Model> {
-    let mut cache = opensh_assets::AssetCache::new();
-    let options = opensh_assets::UnitOptions {
-        geometry_only: true,
-        damage_masks: snk,
-        ..opensh_assets::UnitOptions::default()
-    };
-    opensh_assets::load_unit(vfs, &mut cache, model, &options)
+fn boat_model_with(
+    vfs: &Vfs,
+    model: &str,
+    snk: bool,
+) -> Option<std::sync::Arc<opensh_assets::Model>> {
+    let key = format!(
+        "{}#{}",
+        opensh_assets::shared::file_key(vfs, model),
+        if snk { "snk" } else { "plain" }
+    );
+    BOAT_MODELS
+        .get_or_try(&key, || {
+            let mut cache = opensh_assets::AssetCache::new();
+            let options = opensh_assets::UnitOptions {
+                geometry_only: true,
+                damage_masks: snk,
+                ..opensh_assets::UnitOptions::default()
+            };
+            opensh_assets::load_unit(vfs, &mut cache, model, &options)
+        })
         .inspect_err(|e| tracing::debug!("{model}: no model ({e}); periscope fallbacks"))
         .ok()
 }

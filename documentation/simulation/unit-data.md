@@ -11,7 +11,11 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`; notes: `notes/content/units/
   matches the class id, then the folder name (both case-insensitive); `resolve` also
   follows a roster alias (`data/Roster/*/*/<name>.cfg` → its `[UnitClass] ClassName`).
   `load_unit_class(vfs, name)` takes a folder name directly, else builds a catalog per call;
-  loaders of many classes use one `UnitCatalog` and `UnitCatalog::load`.
+  loaders of many classes use one `UnitCatalog` and `UnitCatalog::load` (each class is
+  read once per catalogue and cloned after; a class that fails to load is tried again).
+  A boat's assembled model, which the class, the escorts' tower box and the periscopes
+  read for a few values, is built once per load (`data::boat_model`, shared through
+  `opensh_assets::shared` while held).
 - **Files.** `<stem>.cfg` (required), `<stem>.sim` (optional; a missing or broken one
   leaves cfg values and defaults), `model` = `<stem>.dat` path.
 - **Values** (SI inside; knots × 1852/3600, nautical miles × 1852, horsepower × 745.7 W):

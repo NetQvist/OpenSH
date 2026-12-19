@@ -17,7 +17,8 @@ that names a data key are data.
 | File | Covers | Read when |
 |------|--------|-----------|
 | `core.md` | Scope, core contract (SimState, ticks, orders), who moves what. | changing the tick loop, the order/snapshot contract or which system owns a unit's motion. |
-| `performance.md` | Performance: broad phase, visual passes on the worker pool, sparse rows, long patrols. | the tick gets slow or memory grows over a long patrol. |
+| `performance.md` | Performance: broad phase, visual passes on the worker pool, sparse rows, collisions in harbours, mission loading. | the tick or a mission load gets slow. |
+| `performance-long-patrols.md` | Performance over a long patrol: rows of units ever streamed in, removed units' rows, streaming ahead. | memory or the tick grows over a long patrol. |
 | `detail-levels.md` | Detail levels: which units run the full model, which a cheap one; the watch, convoys as a group. | a system skips units out of play or a far unit behaves differently. |
 | `unit-data.md` | Unit data: module `data`, what the sim reads per unit class from the data files. | a unit value comes from the data or a class loads wrong. |
 | `physics.md` | Physics module; telegraph, speed/drag/thrust, machinery table, steering (Nomoto, helmsman). | changing speed, acceleration, stopping, turning or the telegraph. |

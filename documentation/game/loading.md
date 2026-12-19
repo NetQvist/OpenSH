@@ -25,9 +25,13 @@ The main thread then hands the cloud layers (`CloudMaps::apply`: `Renderer::set_
 the renderer, reads the funnel smoke look and opens the window.
 
 Reading a mission (`opensh_sim::mission::load_mission_with`) reads the combat libraries
-(guns, aircraft; `UnitCatalog::combat_libraries`) on a second thread and the sensors'
-equipment tables and electronics library (`sensors::library::Equipment::read`, handed to
-`finish_scenario_with`) on a third while the units are built.
+(guns, aircraft; `UnitCatalog::combat_libraries`) and the other tables of the data set
+every load reads (the anti-submarine library, the lamps, the hazards' sizes, the library
+scan; `UnitCatalog::hold_set_tables`) on a second thread and the sensors' equipment tables
+and electronics library (`sensors::library::Equipment::read`, handed to
+`finish_scenario_with`) on a third while the units are built. The load holds the shared
+data (`opensh_assets::shared::hold`) itself, so the units' readers share their files and
+models whoever loads (`simulation/performance.md`, "Mission loading").
 
 ## The loading steps (`window/shell/loading.rs`, `Game::load_step`)
 

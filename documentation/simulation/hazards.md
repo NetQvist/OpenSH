@@ -144,7 +144,8 @@ test `real_hazards_brest_field_crossings`). *Observed* (kept; the specification 
 - *View*: `Snapshot.hazards: HazardView { mines (within 400 m of the player), nets (panels
   within 3 km: position at the panel's root, heading along the line), survivors (kind,
   position, heading, variant) }`.
-- *Config*: `HazardConfig::load(vfs)` (`equip` in the mission loader) measures the mine and
+- *Config*: `HazardConfig::load(vfs)` (`equip` in the mission loader, through
+  `HazardConfig::shared`: once per data set while held) measures the mine and
   the net panel, reads the mine's damage record, the square side, the ships' lifeboat
   groups and the rafts' drift; stock values without the files.
 - *Visible under water*: `visible_under_water(vfs, file, node)` reads a node's (or its

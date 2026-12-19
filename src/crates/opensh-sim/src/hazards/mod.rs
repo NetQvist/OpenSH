@@ -305,10 +305,10 @@ fn field_mines_near(
     );
 }
 
-/// Loads the data's sizes ([`HazardConfig::load`]); part of every scenario's loading
+/// Loads the data's sizes ([`HazardConfig::shared`]); part of every scenario's loading
 /// (`mission::finish_scenario`).
 pub fn equip(vfs: &Vfs, state: &mut SimState) {
-    state.hazards.config = HazardConfig::load(vfs);
+    state.hazards.config = HazardConfig::clone(&HazardConfig::shared(vfs));
 }
 
 /// Adds the fields of `ordnance` in service on `date` (`YYYYMMDD`) in the state's mission

@@ -50,6 +50,7 @@ mod real_gunfire;
 mod real_handling;
 mod real_handling_response;
 mod real_hazards;
+mod real_load_profile;
 mod real_merchants;
 mod real_missions;
 mod real_missions_multiplayer;

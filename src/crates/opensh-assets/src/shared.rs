@@ -232,7 +232,7 @@ impl<T: Send + Sync + 'static> Shared<T> {
 /// parse for a few values (the sensor libraries, the anti-submarine and hazard
 /// libraries). Errors are not kept.
 pub fn scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
-    SCENES.get_or_try(&scene_key(vfs, path), || {
+    SCENES.get_or_try(&file_key(vfs, path), || {
         crate::model::parse_scene(vfs, path)
     })
 }
@@ -245,7 +245,7 @@ pub fn scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
 /// names, controllers, the meshes' bounds), without the geometry and the embedded
 /// textures, which only the model build needs (it parses the file itself).
 pub fn unit_scene(vfs: &Vfs, path: &str) -> Result<Arc<Scene>, AssetError> {
-    UNIT_SCENES.get_or_try(&scene_key(vfs, path), || {
+    UNIT_SCENES.get_or_try(&file_key(vfs, path), || {
         crate::model::parse_scene(vfs, path).map(light)
     })
 }
@@ -290,7 +290,7 @@ pub fn light(mut scene: Scene) -> Scene {
 /// ([`scene`]; not the [`light`] unit files), without reading it: an
 /// [`crate::AssetCache`] takes a file another reader holds instead of parsing it again.
 pub fn live_scene(vfs: &Vfs, path: &str) -> Option<Arc<Scene>> {
-    SCENES.get(&scene_key(vfs, path))
+    SCENES.get(&file_key(vfs, path))
 }
 
 /// The scenes of [`scene`].
@@ -298,7 +298,9 @@ static SCENES: Shared<Scene> = Shared::new();
 /// The scenes of [`unit_scene`].
 static UNIT_SCENES: Shared<Scene> = Shared::of_kind(Kind::Unit);
 
-fn scene_key(vfs: &Vfs, path: &str) -> String {
+/// The key of file `path` of `vfs`'s data set in a [`Shared`] (its data set and its
+/// normalised path), for values derived from one file.
+pub fn file_key(vfs: &Vfs, path: &str) -> String {
     format!(
         "{}{}",
         crate::textures::data_key(vfs),

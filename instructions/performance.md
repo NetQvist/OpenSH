@@ -28,6 +28,11 @@ building blocks named here are described in `shared-code/README.md`; measured te
   lines (`tools/load_bench.py`, `documentation/game/load-benchmark/README.md`): files read again, megabytes.
 - Models built on several threads fork one warmed cache per worker (`AssetCache::fork`),
   never a fresh cache each.
+- A value several readers derive from one unit's files (a boat's assembled model) is built
+  once per load through `opensh_assets::shared`, never once per reader; a loader takes its
+  own `shared::hold`, so tests and tools share what the game's loading screen shares, and
+  a catalogue that serves many loads keeps what it read (classes, fits, the set's tables;
+  `documentation/simulation/performance.md`, "Mission loading").
 - Lookups in data that can grow (a save's sections, the campaign layers) go through an
   index, never a scan per item: a repeated-key scan per key took 97 s on a large save.
 
