@@ -87,6 +87,14 @@ first few; `--keys` every key) and names each clip (`AnimationObject`). The
 simulation's class values per unit: `cargo run --release -p opensh-sim --example units --
 ../assets/stock [filter]`.
 
+## Main-thread stack
+Windows gives a program's main thread a 1 MB stack (Linux: 8 MB). The game and the viewer
+create the GPU device on the main thread, and in a debug build our own frames (`main`,
+`shell::run`, `start_workers`) already fill most of 1 MB, so the D3D12 driver on NVIDIA
+overflowed it while creating the device (`STATUS_STACK_OVERFLOW` with `--backend dx12`).
+Their `build.rs` therefore links them with an 8 MB main-thread stack on Windows
+(`/STACK` on MSVC, `--stack` on GNU); it applies to the binaries only, not to tests.
+
 ## Build speed
 Tracked settings (every checkout):
 - **Debug info** (`src/Cargo.toml`): dependencies are built without debug info, our crates

@@ -18,6 +18,15 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — stack overflow on DX12
+- What happened: `opensh --backend dx12` (debug) died with `STATUS_STACK_OVERFLOW` while
+  the NVIDIA D3D12 driver created the device.
+- Cause: our own debug frames on the main thread (`main` ~420 KB, the worker scope ~240 KB,
+  `start_workers` ~120 KB) left almost nothing of Windows' 1 MB stack; Vulkan just fit.
+- Fix: `build.rs` in `opensh` and `opensh-viewer` links an 8 MB main-thread stack on Windows.
+- Prevention / migrated to: `documentation/building.md`, "Main-thread stack". Large values
+  held by value in `main`/`shell::run` should be boxed when next touched.
+
 ### 2026-12-19 — repeating relief near the cloud horizon
 - What happened: the first turbulence pass drew spokes in stock overcast near the horizon.
 - Cause: a flat slice through the noise repeated the same lit pockets every base tile.

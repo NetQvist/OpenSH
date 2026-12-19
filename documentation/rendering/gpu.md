@@ -7,6 +7,8 @@ vulkan|dx12|gl|metal` overrides. Only the wanted backends are initialised. Adapt
 ranked discrete > integrated > virtual > other > CPU. If the wanted backend has no adapter,
 any backend is tried with a logged warning (`ContextOptions::allow_fallback`); with none at
 all, `RenderError::NoAdapter` (GPU tests skip on it). Vulkan-only features: none in v1.
+DX12 renders the same frame as Vulkan; it needs the larger main-thread stack on Windows
+(`building.md`, "Main-thread stack").
 
 ## GPU memory
 
