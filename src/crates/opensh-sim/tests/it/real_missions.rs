@@ -21,18 +21,26 @@ fn single_missions(vfs: &Vfs) -> Vec<String> {
 #[test]
 #[ignore]
 fn real_missions_slow_single_all_load() {
-    for (label, vfs) in data_sets() {
+    opensh_testkit::par_sets(|label, vfs| {
         let start = Instant::now();
-        let paths = single_missions(&vfs);
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+        let paths = single_missions(vfs);
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
         let (mut spawned, mut skipped, mut with_player, mut with_crew) = (0, 0, 0, 0);
         let mut missing: BTreeMap<String, usize> = BTreeMap::new();
         let mut ignored: BTreeMap<String, usize> = BTreeMap::new();
         let (mut unsupported, mut out_of_service, mut delayed, mut malformed) = (0, 0, 0, 0);
-        for path in &paths {
-            let s = mission::load_mission_with(&vfs, &catalog, path, 1)
+        let loads = opensh_testkit::par_map(&paths, |path| {
+            let s = mission::load_mission_with(vfs, &catalog, path, 1)
                 .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
-            let r = &s.report;
+            assert!(
+                s.state.bodies.iter().all(|b| b.position.is_finite()),
+                "{label} {path}"
+            );
+            let player = s.state.player();
+            let crewed = player.is_some_and(|p| s.state.crew.get(p).is_some());
+            (s.report, player.is_some(), crewed)
+        });
+        for (r, has_player, crewed) in &loads {
             spawned += r.spawned;
             skipped += r.skipped();
             unsupported += r.unsupported;
@@ -45,14 +53,10 @@ fn real_missions_slow_single_all_load() {
             for (k, v) in &r.ignored_sections {
                 *ignored.entry(k.clone()).or_default() += v;
             }
-            if let Some(p) = s.state.player() {
+            if *has_player {
                 with_player += 1;
-                with_crew += usize::from(s.state.crew.get(p).is_some());
+                with_crew += usize::from(*crewed);
             }
-            assert!(
-                s.state.bodies.iter().all(|b| b.position.is_finite()),
-                "{label} {path}"
-            );
         }
         println!(
             "{label}: {} single missions in {:.2?}; {with_player} with a player boat ({with_crew} with a crew); units spawned {spawned}, skipped {skipped} (missing class {}, unsupported type {unsupported}, out of service {out_of_service}, delayed {delayed}, malformed {malformed}); {} distinct classes missing; ignored sections {ignored:?}",
@@ -62,7 +66,7 @@ fn real_missions_slow_single_all_load() {
             missing.len(),
         );
         assert!(!paths.is_empty(), "{label}: no single missions");
-    }
+    });
 }
 
 /// Per-mission overview (player class, unit counts by class) for choosing slice missions,
@@ -361,14 +365,15 @@ fn scripted_missions(vfs: &Vfs) -> Vec<String> {
 #[ignore]
 fn real_missions_slow_script_kinds() {
     use opensh_sim::mission::mis::{EventAction, ObjectiveKind, TriggerKind};
-    for (label, vfs) in data_sets() {
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
-        let paths = scripted_missions(&vfs);
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let paths = scripted_missions(vfs);
         let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
         let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
         let mut unresolved: BTreeMap<String, usize> = BTreeMap::new();
         let mut dormant = 0;
-        for path in &paths {
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
+            let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
             let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
             for t in &f.triggers {
                 let k = match &t.kind {
@@ -408,14 +413,25 @@ fn real_missions_slow_script_kinds() {
                     .entry(format!("{k}, type {}", o.importance))
                     .or_default() += 1;
             }
-            let s = mission::load_mission_with(&vfs, &catalog, path, 1)
+            let s = mission::load_mission_with(vfs, &catalog, path, 1)
                 .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
             let script = s.state.mission.as_deref().expect("a mission has a script");
-            dormant += script.dormant.len();
-            for (k, v) in &script.report.unknown_kinds {
+            (
+                kinds,
+                script.dormant.len(),
+                script.report.unknown_kinds.clone(),
+                script.report.unresolved.clone(),
+            )
+        });
+        for (k, d, unk, unres) in per_mission {
+            for (name, n) in k {
+                *kinds.entry(name).or_default() += n;
+            }
+            dormant += d;
+            for (k, v) in &unk {
                 *unknown.entry(k.clone()).or_default() += v;
             }
-            for u in &script.report.unresolved {
+            for u in &unres {
                 *unresolved.entry(u.clone()).or_default() += 1;
             }
         }
@@ -429,7 +445,7 @@ fn real_missions_slow_script_kinds() {
             unknown.keys().all(|k| k == "Trigger ObjState=-1"),
             "{label}: unknown kinds {unknown:?}"
         );
-    }
+    });
 }
 
 /// Explosion hits from the player's torpedo on `target` until it sinks or `limit` seconds
@@ -875,9 +891,9 @@ fn every_mission(vfs: &Vfs) -> Vec<String> {
 #[test]
 #[ignore]
 fn real_missions_slow_keys_explained() {
-    for (label, vfs) in data_sets() {
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
-        let paths = every_mission(&vfs);
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let paths = every_mission(vfs);
         let mut explained: BTreeMap<String, usize> = BTreeMap::new();
         let mut unexplained: BTreeMap<String, usize> = BTreeMap::new();
         let mut unreferenced = 0;
@@ -885,30 +901,53 @@ fn real_missions_slow_keys_explained() {
         let mut unknown = 0;
         let (mut scattered, mut leaving, mut delayed) = (0, 0, 0);
         let mut parts: BTreeMap<&str, usize> = BTreeMap::new();
-        for path in &paths {
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
             let f = mis::parse(&vfs.read(path).unwrap()).unwrap_or_else(|e| panic!("{path}: {e}"));
-            let keys = f.unread_keys.iter().chain(&f.ignored);
+            let keys: Vec<(String, usize)> = f
+                .unread_keys
+                .iter()
+                .chain(&f.ignored)
+                .map(|(k, n)| (k.clone(), *n))
+                .collect();
+            let counts = [
+                f.objectives.len(),
+                f.zones.len(),
+                f.triggers.len(),
+                f.events.len(),
+            ];
+            let s = mission::load_mission_with(vfs, &catalog, path, 1)
+                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+            let script = s.state.mission.as_deref().expect("a mission has a script");
+            (
+                keys,
+                counts,
+                [s.report.scattered, s.report.leave_at_end, s.report.delayed],
+                [
+                    script.report.unreferenced_triggers.len(),
+                    script.report.unresolved.len(),
+                    script.report.unknown_kinds.values().sum::<usize>(),
+                ],
+            )
+        });
+        for (keys, counts, loaded, script) in per_mission {
             for (k, n) in keys {
-                let into = if mis::unapplied_reason(k).is_some() {
+                let into = if mis::unapplied_reason(&k).is_some() {
                     &mut explained
                 } else {
                     &mut unexplained
                 };
-                *into.entry(k.clone()).or_default() += n;
+                *into.entry(k).or_default() += n;
             }
-            *parts.entry("objectives").or_default() += f.objectives.len();
-            *parts.entry("zones").or_default() += f.zones.len();
-            *parts.entry("triggers").or_default() += f.triggers.len();
-            *parts.entry("events").or_default() += f.events.len();
-            let s = mission::load_mission_with(&vfs, &catalog, path, 1)
-                .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
-            scattered += s.report.scattered;
-            leaving += s.report.leave_at_end;
-            delayed += s.report.delayed;
-            let script = s.state.mission.as_deref().expect("a mission has a script");
-            unreferenced += script.report.unreferenced_triggers.len();
-            unresolved += script.report.unresolved.len();
-            unknown += script.report.unknown_kinds.values().sum::<usize>();
+            *parts.entry("objectives").or_default() += counts[0];
+            *parts.entry("zones").or_default() += counts[1];
+            *parts.entry("triggers").or_default() += counts[2];
+            *parts.entry("events").or_default() += counts[3];
+            scattered += loaded[0];
+            leaving += loaded[1];
+            delayed += loaded[2];
+            unreferenced += script[0];
+            unresolved += script[1];
+            unknown += script[2];
         }
         println!(
             "{label}: {} missions; parts {parts:?}; unknown kinds {unknown}; unresolved names {unresolved}; triggers no event waits for {unreferenced}",
@@ -923,7 +962,7 @@ fn real_missions_slow_keys_explained() {
             unexplained.is_empty(),
             "{label}: keys or sections not explained {unexplained:?}"
         );
-    }
+    });
 }
 
 /// Every mission of the three sets: the AI units carry their `CfgDate` as their fit date
@@ -933,12 +972,14 @@ fn real_missions_slow_keys_explained() {
 #[test]
 #[ignore]
 fn real_missions_slow_fit_dates_and_air_groups() {
-    for (label, vfs) in data_sets() {
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
         let (mut dated, mut earlier, mut ai, mut wingmen, mut flying) = (0, 0, 0, 0, 0);
-        for path in every_mission(&vfs) {
-            let f = mis::parse(&vfs.read(&path).unwrap()).unwrap();
-            let s = mission::load_mission_with(&vfs, &catalog, &path, 1)
+        let paths = every_mission(vfs);
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
+            let (mut dated, mut earlier, mut ai, mut wingmen, mut flying) = (0, 0, 0, 0, 0);
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
+            let s = mission::load_mission_with(vfs, &catalog, path, 1)
                 .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
             let st = &s.state;
             let date = f.header.year as u32 * 10_000 + f.header.month * 100 + f.header.day;
@@ -979,6 +1020,14 @@ fn real_missions_slow_fit_dates_and_air_groups() {
                         usize::from(st.air.route(id).is_some_and(|r| !r.waypoints.is_empty()));
                 }
             }
+            [dated, earlier, ai, wingmen, flying]
+        });
+        for m in per_mission {
+            dated += m[0];
+            earlier += m[1];
+            ai += m[2];
+            wingmen += m[3];
+            flying += m[4];
         }
         println!(
             "{label}: {dated}/{ai} AI units spawned with a CfgDate fit ({earlier} before the \
@@ -987,7 +1036,7 @@ fn real_missions_slow_fit_dates_and_air_groups() {
         );
         assert!(dated * 2 > ai, "{label}: most AI units carry a CfgDate");
         assert_eq!(flying, wingmen, "{label}: a wingman left without a route");
-    }
+    });
 }
 
 /// Real missions with random radii load the same for one seed and differently for
@@ -996,20 +1045,20 @@ fn real_missions_slow_fit_dates_and_air_groups() {
 #[test]
 #[ignore]
 fn real_missions_random_radii_follow_the_seed() {
-    for (label, vfs) in data_sets() {
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
-        let mut checked = 0;
-        for path in single_missions(&vfs) {
-            let f = mis::parse(&vfs.read(&path).unwrap()).unwrap();
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let paths = single_missions(vfs);
+        let checked: usize = opensh_testkit::par_map(&paths, |path| {
+            let f = mis::parse(&vfs.read(path).unwrap()).unwrap();
             let radius = f
                 .all_units()
                 .any(|u| u.start_radius_km > 0.0 || u.waypoints.iter().any(|w| w.radius > 0.0));
             if !radius {
-                continue;
+                return 0;
             }
-            let a = mission::load_mission_with(&vfs, &catalog, &path, 1).unwrap();
-            let b = mission::load_mission_with(&vfs, &catalog, &path, 1).unwrap();
-            let c = mission::load_mission_with(&vfs, &catalog, &path, 2).unwrap();
+            let a = mission::load_mission_with(vfs, &catalog, path, 1).unwrap();
+            let b = mission::load_mission_with(vfs, &catalog, path, 1).unwrap();
+            let c = mission::load_mission_with(vfs, &catalog, path, 2).unwrap();
             assert!(a.report.scattered > 0, "{label} {path}");
             let at = |s: &mission::Scenario| -> Vec<glam::DVec3> {
                 s.state.bodies.iter().map(|b| b.position).collect()
@@ -1033,11 +1082,13 @@ fn real_missions_random_radii_follow_the_seed() {
                 at(&a) != at(&c) || routes(&a) != routes(&c),
                 "{label} {path}: another seed, another placement"
             );
-            checked += 1;
-        }
+            1
+        })
+        .into_iter()
+        .sum();
         println!("{label}: {checked} single missions with random radii");
         assert!(checked > 0, "{label}: no mission with a radius");
-    }
+    });
 }
 
 /// A unit whose exit date and time fall during play leaves then: in stock's battleship

@@ -130,34 +130,33 @@ fn real_combat_aircraft_classes_and_libraries() {
 #[test]
 #[ignore]
 fn real_combat_slow_missions_spawn_aircraft() {
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
-        let mut missions = 0;
-        let mut planes = 0;
-        let mut bases = 0;
-        let mut with_mounts = 0;
-        let mut units = 0;
-        for e in vfs.files_in("data/SingleMissions") {
-            if e.extension() != "mis" {
-                continue;
-            }
-            let Ok(sc) = mission::load_mission_with(&vfs, &catalog, &e.path, 1) else {
-                continue;
+    opensh_testkit::par_sets(|label, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let (mut missions, mut planes, mut bases, mut with_mounts, mut units) = (0, 0, 0, 0, 0);
+        let paths: Vec<String> = vfs
+            .files_in("data/SingleMissions")
+            .into_iter()
+            .filter(|e| e.extension() == "mis")
+            .map(|e| e.path.clone())
+            .collect();
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
+            let Ok(sc) = mission::load_mission_with(vfs, &catalog, path, 1) else {
+                return None;
             };
-            missions += 1;
             let st = &sc.state;
             let n = st
                 .units
                 .iter()
                 .filter(|u| u.kind == UnitKind::Aircraft)
                 .count();
-            planes += n;
-            bases += st.air.bases.len();
+            let bases = st.air.bases.len();
+            let (mut units, mut with_mounts) = (0, 0);
             for id in st.ids() {
                 units += 1;
                 with_mounts += usize::from(!st.guns.mounts(id).is_empty());
             }
             // A minute of the mission runs with the aircraft in it.
+            let mut line = None;
             if n > 0 {
                 let mut st = sc.state.clone();
                 let mut events = Vec::new();
@@ -171,10 +170,21 @@ fn real_combat_slow_missions_spawn_aircraft() {
                             && st.bodies[id.index()].position.y > 10.0
                     })
                     .count();
-                println!(
-                    "  {}: {n} aircraft, {flying} airborne after a minute",
-                    e.path.rsplit('/').next().unwrap_or("")
-                );
+                line = Some(format!(
+                    "  {label} {}: {n} aircraft, {flying} airborne after a minute",
+                    path.rsplit('/').next().unwrap_or("")
+                ));
+            }
+            Some((n, bases, units, with_mounts, line))
+        });
+        for (n, b, u, w, line) in per_mission.into_iter().flatten() {
+            missions += 1;
+            planes += n;
+            bases += b;
+            units += u;
+            with_mounts += w;
+            if let Some(line) = line {
+                println!("{line}");
             }
         }
         println!(
@@ -188,7 +198,7 @@ fn real_combat_slow_missions_spawn_aircraft() {
             with_mounts * 2 > units,
             "{label}: {with_mounts}/{units} armed"
         );
-    }
+    });
 }
 
 struct Scenario {
@@ -282,7 +292,8 @@ fn real_combat_slow_patrol_aircraft_attacks_surfaced_boat() {
         let mut announce_lag = Vec::new();
         let mut first_attack = Vec::new();
         let runs = 20;
-        for seed in 0..runs {
+        let seeds: Vec<u64> = (0..runs).collect();
+        let per_seed = opensh_testkit::par_map(&seeds, |&seed| {
             let mut s = scenario(
                 &vfs,
                 &catalog,
@@ -319,11 +330,13 @@ fn real_combat_slow_patrol_aircraft_attacks_surfaced_boat() {
                 s.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0
             });
             s.run_until(600.0, |_| false);
+            let mut first = None;
+            let mut lag = None;
             if let Some(t) = s.events.iter().find_map(|e| match e.kind {
                 SimEventKind::AircraftAttacking { .. } => Some(e.tick.seconds()),
                 _ => None,
             }) {
-                first_attack.push(t.round());
+                first = Some(t.round());
                 // The boat is told only once it could know: it holds the aircraft, or the
                 // first store falls.
                 let seen = s.events.iter().find_map(|e| match e.kind {
@@ -346,24 +359,41 @@ fn real_combat_slow_patrol_aircraft_attacks_surfaced_boat() {
                     t >= known - 1e-9,
                     "attack announced at {t} s, boat knew at {known} s"
                 );
-                announce_lag.push((seen.map(f64::round), t.round()));
+                lag = Some((seen.map(f64::round), t.round()));
             }
-            attacked += usize::from(t.is_some());
-            strafe_hits +=
+            let strafe =
                 s.count(|k| matches!(k, SimEventKind::ShellHit { target, .. } if *target == boat));
-            charges += s.count(|k| matches!(k, SimEventKind::DepthChargeDetonated { .. }));
-            sunk += usize::from(!s.state.units[boat.index()].alive);
-            damaged += usize::from(s.state.damage.integrity(boat) < 0.99);
-            hit += usize::from(
-                s.count(
-                    |k| matches!(k, SimEventKind::AircraftDamaged { unit, .. } if *unit == plane),
-                ) > 0,
-            );
-            downed += usize::from(
-                s.count(
-                    |k| matches!(k, SimEventKind::AircraftDestroyed { unit, .. } if *unit == plane),
-                ) > 0,
-            );
+            let charges = s.count(|k| matches!(k, SimEventKind::DepthChargeDetonated { .. }));
+            let sunk = !s.state.units[boat.index()].alive;
+            let damaged = s.state.damage.integrity(boat) < 0.99;
+            let hit = s.count(
+                |k| matches!(k, SimEventKind::AircraftDamaged { unit, .. } if *unit == plane),
+            ) > 0;
+            let downed = s.count(
+                |k| matches!(k, SimEventKind::AircraftDestroyed { unit, .. } if *unit == plane),
+            ) > 0;
+            (
+                t.is_some(),
+                first,
+                lag,
+                strafe,
+                charges,
+                sunk,
+                damaged,
+                hit,
+                downed,
+            )
+        });
+        for (att, first, lag, strafe, ch, snk, dmg, h, dn) in per_seed {
+            attacked += usize::from(att);
+            first_attack.extend(first);
+            announce_lag.extend(lag);
+            strafe_hits += strafe;
+            charges += ch;
+            sunk += usize::from(snk);
+            damaged += usize::from(dmg);
+            hit += usize::from(h);
+            downed += usize::from(dn);
         }
         println!(
             "{label} {name} vs surfaced VIIC (flak {flak}, aircraft guns {plane_guns}), {runs} runs: {attacked} attacked \
@@ -508,11 +538,12 @@ fn real_combat_slice_man_the_deck_gun() {
 #[test]
 #[ignore]
 fn real_combat_aircraft_torpedoes() {
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
-        let planes = aircraft(&vfs, &catalog);
-        let guns = GunLibrary::load(&vfs);
-        let lib = AirLibrary::load(&vfs, &guns);
+    opensh_testkit::par_sets(|label, vfs| {
+        let vfs: &Vfs = vfs;
+        let catalog = UnitCatalog::build(vfs);
+        let planes = aircraft(vfs, &catalog);
+        let guns = GunLibrary::load(vfs);
+        let lib = AirLibrary::load(vfs, &guns);
         let bombers: Vec<_> = planes
             .iter()
             .filter(|(_, p)| p.loadouts.iter().any(|l| !l.torpedoes.is_empty()))
@@ -526,7 +557,7 @@ fn real_combat_aircraft_torpedoes() {
         );
         if label != "gwx" {
             assert!(bombers.is_empty(), "{label}: no torpedo pylons in this set");
-            continue;
+            return;
         }
         assert!(bombers.len() >= 4, "{label}: the torpedo bombers");
         let (mut racks, mut stores) = (0, 0);
@@ -549,8 +580,11 @@ fn real_combat_aircraft_torpedoes() {
         }
         println!("  {label}: {racks} torpedo links are gun mounts, {stores} bomb-type stores");
         assert!(racks > 0 && stores > 0, "{label}: both kinds");
-        let (mut attacks, mut released, mut struck, mut fired, mut runs) = (0, 0, 0, 0, 0);
-        for (name, p) in &bombers {
+        let cases: Vec<(&String, &AircraftParams, u64)> = bombers
+            .iter()
+            .flat_map(|(name, p)| (0..3).map(move |seed| (name, p, seed)))
+            .collect();
+        let per_case = opensh_testkit::par_map(&cases, |&(name, p, seed)| {
             // The mission's loadout: the class's torpedo loadout.
             let torpedo_loadout = p
                 .loadouts
@@ -558,65 +592,66 @@ fn real_combat_aircraft_torpedoes() {
                 .find(|l| !l.torpedoes.is_empty())
                 .map(|l| l.name.clone())
                 .filter(|n| !n.is_empty());
-            for seed in 0..3 {
-                let mut state = SimState::new(seed);
-                let m = state.add_class(catalog.load(&vfs, SLICE_MERCHANT_CLASS).unwrap());
-                let ship = state.spawn(
-                    "ship",
-                    UnitKind::Ship,
-                    Side::Axis,
-                    m,
-                    false,
-                    Body::default(),
-                );
-                let c = state.add_class(catalog.load(&vfs, name).unwrap());
-                let plane = state.spawn(
-                    "plane",
-                    UnitKind::Aircraft,
-                    Side::Allies,
-                    c,
-                    false,
-                    Body {
-                        position: DVec3::new(6000.0, 300.0, 0.0),
-                        heading: 270f64.to_radians(),
-                        speed: 60.0,
-                        ..Body::default()
-                    },
-                );
-                state.units[plane.index()].loadout = torpedo_loadout.clone();
-                guns::equip(&vfs, &mut state, 19430601);
-                air::equip(&vfs, &mut state, 19430601);
-                assert!(
-                    state.air.stores(plane).iter().all(|s| s.torpedo.is_none()),
-                    "{label} {name}: no running torpedo fitted"
-                );
-                let mut s = Scenario {
-                    state,
-                    boat: ship,
-                    other: plane,
-                    events: Vec::new(),
-                };
-                s.run_until(600.0, |_| false);
-                attacks += 1;
-                released +=
-                    usize::from(s.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0);
-                struck += usize::from(
-                    s.count(
-                        |k| matches!(k, SimEventKind::StoreHit { target, .. } if *target == ship),
-                    ) > 0,
-                );
-                fired += usize::from(
-                    s.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == plane))
-                        > 0,
-                );
-                runs += s.count(|k| {
-                    matches!(
-                        k,
-                        SimEventKind::AirTorpedoDropped { .. }
-                            | SimEventKind::HomingTorpedoDropped { .. }
-                    )
-                });
-            }
+            let mut state = SimState::new(seed);
+            let m = state.add_class(catalog.load(vfs, SLICE_MERCHANT_CLASS).unwrap());
+            let ship = state.spawn(
+                "ship",
+                UnitKind::Ship,
+                Side::Axis,
+                m,
+                false,
+                Body::default(),
+            );
+            let c = state.add_class(catalog.load(vfs, name).unwrap());
+            let plane = state.spawn(
+                "plane",
+                UnitKind::Aircraft,
+                Side::Allies,
+                c,
+                false,
+                Body {
+                    position: DVec3::new(6000.0, 300.0, 0.0),
+                    heading: 270f64.to_radians(),
+                    speed: 60.0,
+                    ..Body::default()
+                },
+            );
+            state.units[plane.index()].loadout = torpedo_loadout;
+            guns::equip(vfs, &mut state, 19430601);
+            air::equip(vfs, &mut state, 19430601);
+            assert!(
+                state.air.stores(plane).iter().all(|s| s.torpedo.is_none()),
+                "{label} {name}: no running torpedo fitted"
+            );
+            let mut s = Scenario {
+                state,
+                boat: ship,
+                other: plane,
+                events: Vec::new(),
+            };
+            s.run_until(600.0, |_| false);
+            let released = s.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0;
+            let struck = s
+                .count(|k| matches!(k, SimEventKind::StoreHit { target, .. } if *target == ship))
+                > 0;
+            let fired =
+                s.count(|k| matches!(k, SimEventKind::GunFired { unit, .. } if *unit == plane)) > 0;
+            let runs = s.count(|k| {
+                matches!(
+                    k,
+                    SimEventKind::AirTorpedoDropped { .. }
+                        | SimEventKind::HomingTorpedoDropped { .. }
+                )
+            });
+            (released, struck, fired, runs)
+        });
+        let (mut attacks, mut released, mut struck, mut fired, mut runs) = (0, 0, 0, 0, 0);
+        for (r, st, f, n) in per_case {
+            attacks += 1;
+            released += usize::from(r);
+            struck += usize::from(st);
+            fired += usize::from(f);
+            runs += n;
         }
         println!(
             "  {label}: {attacks} attacks on a stopped merchant: {released} let stores go, \
@@ -624,7 +659,7 @@ fn real_combat_aircraft_torpedoes() {
         );
         assert_eq!(runs, 0, "{label}: no aircraft torpedo runs");
         assert!(released > 0, "{label}: the bomb-type torpedoes are let go");
-    }
+    });
 }
 
 /// GWX's dated torpedo rack: a torpedo bomber's `T` pylons change rack on the date in its

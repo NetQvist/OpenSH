@@ -9,7 +9,6 @@ use std::time::Instant;
 
 use opensh_sim::mission::{self, LoadOptions, seats};
 use opensh_sim::{SimState, step};
-use opensh_testkit::data_sets;
 use opensh_vfs::Vfs;
 
 fn multi_missions(vfs: &Vfs) -> Vec<String> {
@@ -41,20 +40,19 @@ fn real_missions_slow_multiplayer_every_mission_seated() {
 /// Loads the first `take` multiplayer missions of each set with 1, 4 and 8 seats and runs
 /// each [`TICKS`].
 fn seats_load_and_run(take: usize) {
-    for (label, vfs) in data_sets() {
+    opensh_testkit::par_sets(|label, vfs| {
         let start = Instant::now();
-        let mut paths = multi_missions(&vfs);
+        let mut paths = multi_missions(vfs);
         paths.truncate(take);
-        let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
-        let (mut loads, mut most) = (0, 0);
-        for path in &paths {
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let per_mission = opensh_testkit::par_map(&paths, |path| {
+            let mut loads = 0;
             let bytes = vfs
                 .read(path)
                 .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
             let text = opensh_formats::text::decode_cp1252(&bytes);
             let n = seats::seat_count(&text);
             assert!(n > 0, "{label} {path}: no seats");
-            most = most.max(n);
             let mut counts: Vec<usize> = [1, 4, 8].iter().map(|&k| k.min(n)).collect();
             counts.dedup();
             for k in counts {
@@ -69,7 +67,7 @@ fn seats_load_and_run(take: usize) {
                     ..LoadOptions::default()
                 };
                 let mut s = mission::load_mission_bytes(
-                    &vfs,
+                    vfs,
                     &catalog,
                     path,
                     &seats::mission_bytes(&seated),
@@ -92,13 +90,16 @@ fn seats_load_and_run(take: usize) {
                 );
                 loads += 1;
             }
-        }
+            (loads, n)
+        });
+        let loads: usize = per_mission.iter().map(|m| m.0).sum();
+        let most = per_mission.iter().map(|m| m.1).max().unwrap_or(0);
         println!(
             "{label}: {} multiplayer missions ({loads} seated loads, up to {most} seats) in {:.2?}",
             paths.len(),
             start.elapsed()
         );
-    }
+    });
 }
 
 fn run(state: &mut SimState) {
