@@ -19,7 +19,7 @@ use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
 };
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_map, par_sets};
 use opensh_vfs::Vfs;
 
 /// The boat, the rammer and the deep-draught merchant of every set.
@@ -32,15 +32,15 @@ const MERCHANT: &str = "KLS";
 #[test]
 #[ignore]
 fn real_collision_hull_boxes() {
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
+    par_sets(|label, vfs| {
+        let catalog = UnitCatalog::build(vfs);
         let (mut classes, mut with_zon, mut hulls, mut boxes) = (0, 0, 0, 0);
         let mut spans = Vec::new();
         for e in catalog.entries() {
             if !matches!(e.kind, UnitKind::Ship | UnitKind::Submarine) {
                 continue;
             }
-            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+            let Ok(class) = catalog.load(vfs, &e.class_name) else {
                 continue;
             };
             let p = match &class.params {
@@ -51,12 +51,12 @@ fn real_collision_hull_boxes() {
             classes += 1;
             let stem = class.model.trim_end_matches(".dat");
             if vfs.read(&format!("{stem}.zon")).is_ok()
-                && !opensh_sim::fire::data::placed_boxes(&vfs, &class.model).is_empty()
+                && !opensh_sim::fire::data::placed_boxes(vfs, &class.model).is_empty()
             {
                 with_zon += 1;
             }
             let h = p.hull;
-            if let Some(shape) = HullShape::load(&vfs, &class.model, h.length, h.beam, h.draught) {
+            if let Some(shape) = HullShape::load(vfs, &class.model, h.length, h.beam, h.draught) {
                 hulls += 1;
                 boxes += shape.boxes.len();
                 spans.push((shape.hi.z - shape.lo.z) / h.length);
@@ -77,19 +77,19 @@ fn real_collision_hull_boxes() {
         );
         assert!((0.85..=1.05).contains(&median), "{label}: span {median}");
         // The boat's hull carries her compartments' zones (bow and stern torpedo rooms).
-        let class = catalog.load(&vfs, BOAT).expect("boat class");
+        let class = catalog.load(vfs, BOAT).expect("boat class");
         let ClassParams::Submarine(s) = &class.params else {
             panic!("{label}: {BOAT} is not a boat");
         };
         let h = s.ship.hull;
         let shape =
-            HullShape::load(&vfs, &class.model, h.length, h.beam, h.draught).expect("boat hull");
+            HullShape::load(vfs, &class.model, h.length, h.beam, h.draught).expect("boat hull");
         let zones: Vec<u32> = shape.boxes.iter().filter_map(|b| b.zone).collect();
         assert!(
             zones.contains(&36) && zones.contains(&37),
             "{label}: {zones:?}"
         );
-    }
+    });
 }
 
 struct World {
@@ -607,20 +607,20 @@ const DESTROYERS: [&str; 2] = ["DDJClass", "DDTribal"];
 #[test]
 #[ignore]
 fn real_collision_destroyer_rams_a_type_xxi() {
-    let mut bad = Vec::new();
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
-        let class = catalog.load(&vfs, XXI).expect("XXI");
+    let bad: Vec<String> = par_sets(|label, vfs| {
+        let mut bad = Vec::new();
+        let catalog = UnitCatalog::build(vfs);
+        let class = catalog.load(vfs, XXI).expect("XXI");
         let ClassParams::Submarine(p) = &class.params else {
             panic!()
         };
         let scope = p.depths.periscope;
         for ship in DESTROYERS {
-            if let Ok(c) = catalog.load(&vfs, ship)
+            if let Ok(c) = catalog.load(vfs, ship)
                 && let ClassParams::Ship(sp) = &c.params
             {
                 let zon = |m: &str| {
-                    opensh_sim::damage::equipment::HullArmour::load(&vfs, m)
+                    opensh_sim::damage::equipment::HullArmour::load(vfs, m)
                         .map(|h| (h.level, h.hit_points))
                 };
                 println!(
@@ -633,10 +633,21 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                     zon(&class.model),
                 );
             }
+            // The 16 rams of this destroyer are independent simulations: run them at once.
+            let mut cases = Vec::new();
             for (keel, at) in [(None, "surfaced"), (Some(scope), "periscope")] {
                 for (angle, how) in [(0.0, "beam-on"), (30f64.to_radians(), "glancing 30")] {
                     for kt in [15.0, 20.0, 25.0, 30.0] {
-                        let r = ram_xxi(&vfs, ship, keel, kt, angle);
+                        cases.push((keel, at, angle, how, kt));
+                    }
+                }
+            }
+            let reports = par_map(&cases, |&(keel, _, angle, _, kt)| {
+                ram_xxi(vfs, ship, keel, kt, angle)
+            });
+            for ((_, at, angle, how, kt), r) in cases.into_iter().zip(reports) {
+                {
+                    {
                         println!(
                             "{label} {ship} {at} {how} {kt} kt: closing {:?} ({} contacts), \
                              first blow boat {:.3} ship {:.3} (figures {:.0} / {:.0}); after 60 s \
@@ -700,7 +711,7 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                             let mu = mb * ms / (mb + ms);
                             let energy = 0.5 * mu * v * v * (1.0 - 0.45 * 0.45);
                             let want = energy * 10.0 / ms;
-                            let bar = w_bar(&vfs, ship);
+                            let bar = w_bar(vfs, ship);
                             let ship_ok = if want < bar {
                                 r.first.1 >= 1.0
                             } else {
@@ -717,6 +728,10 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                 }
             }
         }
-    }
+        bad
+    })
+    .into_iter()
+    .flatten()
+    .collect();
     assert!(bad.is_empty(), "{bad:#?}");
 }

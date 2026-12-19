@@ -83,30 +83,40 @@ fn real_fire_zones_survey() {
     }
 }
 
+/// One seed's run: (burned, oil, lost, still burning, first fire time, fire kinds, tanker name),
+/// or why the mission has no tanker.
+enum Run {
+    NoMission,
+    NoTanker,
+    Done {
+        burned: bool,
+        oil: bool,
+        lost: bool,
+        still: bool,
+        first: Option<f64>,
+        kinds: Vec<String>,
+        name: String,
+    },
+}
+
 #[test]
 #[ignore]
 fn real_fire_slow_tanker_torpedoed_in_a_convoy() {
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
-        let (mut burned, mut oil, mut lost, mut still, mut runs) = (0, 0, 0, 0, 0);
-        let mut first_fire = Vec::new();
-        let mut kinds = std::collections::BTreeMap::new();
-        let mut name = String::new();
-        for seed in 1..=20u64 {
-            let Ok(mut s) = opensh_sim::mission::load_mission_with(&vfs, &catalog, CONVOY, seed)
+    let seeds: Vec<u64> = (1..=20).collect();
+    let sets = opensh_testkit::par_sets(|label, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let runs = opensh_testkit::par_map(&seeds, |&seed| {
+            let Ok(mut s) = opensh_sim::mission::load_mission_with(vfs, &catalog, CONVOY, seed)
             else {
-                println!("{label}: no convoy mission");
-                break;
+                return Run::NoMission;
             };
             let state = &mut s.state;
             let Some(t) = state.ids().find(|id| {
                 matches!(&state.class_of(*id).params, ClassParams::Ship(p) if p.unit_type == 101)
             }) else {
-                println!("{label}: no tanker in the mission");
-                break;
+                return Run::NoTanker;
             };
-            name = state.class_of(t).name.clone();
-            runs += 1;
+            let name = state.class_of(t).name.clone();
             let body = state.bodies[t.index()];
             let (_, beam) = state.class_of(t).length_beam();
             let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
@@ -148,22 +158,63 @@ fn real_fire_slow_tanker_torpedoed_in_a_convoy() {
             let oil_fire = events.iter().any(|e| {
                 matches!(e.kind, SimEventKind::FireStarted { unit, kind: FireKind::Oil, .. } if unit == t)
             });
-            burned += usize::from(!fires.is_empty());
-            if let Some((f, _)) = fires.first() {
-                first_fire.push(*f);
+            Run::Done {
+                burned: !fires.is_empty(),
+                oil: oil_fire && spilled,
+                lost: !state.units[t.index()].alive,
+                still: state.fire.burning(t),
+                first: fires.first().map(|f| f.0),
+                kinds: fires.iter().map(|(_, k)| format!("{k:?}")).collect(),
+                name,
             }
-            for (_, k) in &fires {
-                *kinds.entry(format!("{k:?}")).or_insert(0usize) += 1;
+        });
+        // Merged in seed order; the first seed without a mission or tanker ends the set.
+        let (mut burned, mut oil, mut lost, mut still, mut nruns) = (0, 0, 0, 0, 0);
+        let mut first_fire = Vec::new();
+        let mut kinds = std::collections::BTreeMap::new();
+        let mut name = String::new();
+        let mut out = String::new();
+        for run in runs {
+            match run {
+                Run::NoMission => {
+                    out.push_str(&format!("{label}: no convoy mission\n"));
+                    break;
+                }
+                Run::NoTanker => {
+                    out.push_str(&format!("{label}: no tanker in the mission\n"));
+                    break;
+                }
+                Run::Done {
+                    burned: b,
+                    oil: o,
+                    lost: l,
+                    still: s,
+                    first,
+                    kinds: ks,
+                    name: n,
+                } => {
+                    name = n;
+                    nruns += 1;
+                    burned += usize::from(b);
+                    first_fire.extend(first);
+                    for k in ks {
+                        *kinds.entry(k).or_insert(0usize) += 1;
+                    }
+                    oil += usize::from(o);
+                    lost += usize::from(l);
+                    still += usize::from(s);
+                }
             }
-            oil += usize::from(oil_fire && spilled);
-            lost += usize::from(!state.units[t.index()].alive);
-            still += usize::from(state.fire.burning(t));
         }
-        if runs > 0 {
-            println!(
-                "{label}: tanker `{name}`, one torpedo amidships, 30 min, {runs} seeds: caught fire {burned}, burning oil on the sea {oil}, lost {lost}, still burning {still}; first fire at {first_fire:?} s; fires started by kind {kinds:?}"
-            );
+        if nruns > 0 {
+            out.push_str(&format!(
+                "{label}: tanker `{name}`, one torpedo amidships, 30 min, {nruns} seeds: caught fire {burned}, burning oil on the sea {oil}, lost {lost}, still burning {still}; first fire at {first_fire:?} s; fires started by kind {kinds:?}\n"
+            ));
             assert!(burned > 0, "{label}: a torpedoed tanker burns in some runs");
         }
+        out
+    });
+    for out in sets {
+        print!("{out}");
     }
 }

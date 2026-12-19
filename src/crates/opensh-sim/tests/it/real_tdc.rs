@@ -19,7 +19,7 @@ use opensh_sim::weapons::{KNOT, SubmarineFit, WeaponsCommand, load_torpedo_class
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_map, par_sets};
 
 /// A uniform number in [0, 1) (splitmix64), for the error band.
 fn uniform(seed: u64, k: u64) -> f64 {
@@ -258,36 +258,45 @@ const BAND: Errors = Errors {
 #[test]
 #[ignore]
 fn real_tdc_slice_manual_attack_hits_within_the_error_band() {
-    for (label, vfs) in data_sets() {
+    let outs = par_sets(|label, vfs| {
         let t0 = Instant::now();
-        let base = mission::slice_scenario(&vfs, 7)
+        let base = mission::slice_scenario(vfs, 7)
             .expect("slice scenario")
             .state;
-        let a = manual_attack(&base, 7, Errors::default());
-        println!(
-            "{label}: measured range {:.0} m, AOB {:.0}°, speed {:.1} kn; truth {:.0} m, {:.0}°, {:.1} kn; hit {}",
+        // Attack 0: the measured data alone; then corners and random points of the band.
+        let n = 40u64;
+        let ks: Vec<u64> = (0..=n).collect();
+        let mut attacks = par_map(&ks, |&k| {
+            let e = if k == 0 {
+                Errors::default()
+            } else {
+                let k = k - 1;
+                Errors {
+                    range: BAND.range * (2.0 * uniform(k, 1) - 1.0),
+                    aob: BAND.aob * (2.0 * uniform(k, 2) - 1.0),
+                    speed: BAND.speed * (2.0 * uniform(k, 3) - 1.0),
+                }
+            };
+            manual_attack(&base, 7, e)
+        })
+        .into_iter();
+        let a = attacks.next().expect("the measured attack");
+        let mut out = format!(
+            "{label}: measured range {:.0} m, AOB {:.0}°, speed {:.1} kn; truth {:.0} m, {:.0}°, {:.1} kn; hit {}\n",
             a.sent.0, a.sent.1, a.sent.2, a.truth.0, a.truth.1, a.truth.2, a.hit
         );
         assert!(a.hit, "{label}: the measured attack hits");
-        // Corners and random points of the band.
-        let mut hits = 0;
-        let n = 40u64;
-        for k in 0..n {
-            let e = Errors {
-                range: BAND.range * (2.0 * uniform(k, 1) - 1.0),
-                aob: BAND.aob * (2.0 * uniform(k, 2) - 1.0),
-                speed: BAND.speed * (2.0 * uniform(k, 3) - 1.0),
-            };
-            if manual_attack(&base, 7, e).hit {
-                hits += 1;
-            }
-        }
-        let rate = f64::from(hits) / n as f64;
-        println!(
-            "{label}: {hits}/{n} single shots hit with errors within range ±10 %, AOB ±10°, speed ±1 kn ({:.1} s)",
+        let hits = attacks.filter(|a| a.hit).count();
+        let rate = hits as f64 / n as f64;
+        out.push_str(&format!(
+            "{label}: {hits}/{n} single shots hit with errors within range ±10 %, AOB ±10°, speed ±1 kn ({:.1} s)\n",
             t0.elapsed().as_secs_f64()
-        );
+        ));
         assert!(rate >= 0.5, "{label}: hit rate {rate:.2} within the band");
+        out
+    });
+    for out in outs {
+        print!("{out}");
     }
 }
 
@@ -446,24 +455,62 @@ const CASES: [(u32, f64, bool, [(f64, f64); 2]); 7] = [
     (19410615, 55.0, false, [(0.03, 0.16); 2]),
 ];
 
+/// One independent batch of shots of the dud-rate test.
+#[derive(Clone, Copy)]
+enum Job {
+    /// Impact pistol at 4 m, case `CASES[i]`, torpedo class `k`.
+    Impact(usize, usize),
+    /// Magnetic pistol at 8.5 m in a calm sea, `[19410615, 19430915][i]`, torpedo class `k`.
+    Magnetic(usize, usize),
+}
+
 #[test]
 #[ignore]
 fn real_tdc_slow_dud_rates_by_period_and_angle() {
-    for (label, vfs) in data_sets() {
+    const NAMES: [&str; 2] = ["G7a_TI", "G7e_TII"];
+    const MAGNETIC_DATES: [u32; 2] = [19410615, 19430915];
+    let outs = par_sets(|label, vfs| {
         let t0 = Instant::now();
-        let classes = load_torpedo_classes(&vfs).expect("torpedo classes");
-        for (k, name) in ["G7a_TI", "G7e_TII"].into_iter().enumerate() {
-            let class = classes
+        let classes = load_torpedo_classes(vfs).expect("torpedo classes");
+        let class_of = |k: usize| {
+            classes
                 .iter()
-                .find(|c| c.name.eq_ignore_ascii_case(name))
-                .unwrap_or_else(|| panic!("{label}: {name}"))
-                .clone();
-            let n = 200;
+                .find(|c| c.name.eq_ignore_ascii_case(NAMES[k]))
+                .unwrap_or_else(|| panic!("{label}: {}", NAMES[k]))
+                .clone()
+        };
+        let n = 200;
+        let mut jobs = Vec::new();
+        for k in 0..NAMES.len() {
+            jobs.extend((0..CASES.len()).map(|i| Job::Impact(k, i)));
+            jobs.extend((0..MAGNETIC_DATES.len()).map(|i| Job::Magnetic(k, i)));
+        }
+        // The failed shots of every batch, in job order.
+        let failed = par_map(&jobs, |&job| match job {
+            Job::Impact(k, i) => {
+                let (date, off, duds, _) = CASES[i];
+                let (base, boat) = shooting_range(class_of(k), off.to_radians());
+                failures(&base, boat, date, (Pistol::Impact, 4.0), duds, n)
+            }
+            Job::Magnetic(k, i) => {
+                let (base, boat) = shooting_range(class_of(k), 0.0);
+                failures(
+                    &base,
+                    boat,
+                    MAGNETIC_DATES[i],
+                    (Pistol::Magnetic, 8.5),
+                    true,
+                    n,
+                )
+            }
+        });
+        let mut failed = failed.into_iter();
+        let mut out = String::new();
+        for (k, name) in NAMES.into_iter().enumerate() {
             let mut line = format!("{label} {name} impact @4 m:");
             for (date, off, duds, bounds) in CASES {
                 let (lo, hi) = bounds[k];
-                let (base, boat) = shooting_range(class.clone(), off.to_radians());
-                let failed = failures(&base, boat, date, (Pistol::Impact, 4.0), duds, n);
+                let failed = failed.next().expect("a batch per case");
                 let rate = f64::from(failed) / n as f64;
                 line.push_str(&format!(
                     " {date} {off:.0}°{}: {:.1} %",
@@ -475,21 +522,24 @@ fn real_tdc_slow_dud_rates_by_period_and_angle() {
                     "{label} {name} {date} {off}° duds {duds}: {rate:.3} outside {lo}..{hi}"
                 );
             }
-            println!("{line}");
+            out.push_str(&format!("{line}\n"));
             // The magnetic pistol under the keel in a calm sea (premature 2 % / 1 %, fails to
             // sense 10 % / 5 %): printed, not bounded.
-            let (base, boat) = shooting_range(class.clone(), 0.0);
             let mut line = format!("{label} {name} magnetic @8.5 m, calm:");
-            for date in [19410615, 19430915] {
-                let failed = failures(&base, boat, date, (Pistol::Magnetic, 8.5), true, n);
+            for date in MAGNETIC_DATES {
+                let failed = failed.next().expect("a batch per date");
                 line.push_str(&format!(
                     " {date}: {:.1} %",
                     f64::from(failed) / n as f64 * 100.0
                 ));
             }
-            println!("{line}");
+            out.push_str(&format!("{line}\n"));
         }
-        println!("{label}: {:.1} s", t0.elapsed().as_secs_f64());
+        out.push_str(&format!("{label}: {:.1} s\n", t0.elapsed().as_secs_f64()));
+        out
+    });
+    for out in outs {
+        print!("{out}");
     }
 }
 

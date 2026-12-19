@@ -88,7 +88,7 @@ fn real_campaign_groups_leave() {
 /// the Kent coast (the packs' Dover run adds their sites there too).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
-fn real_campaign_ticks_read_no_files() {
+fn real_campaign_slow_ticks_read_no_files() {
     // Position, seed, hours, busy (traffic) or coast (land sites).
     let runs = [
         ("49.0N,8.0W", 3, 6, true),
@@ -96,42 +96,46 @@ fn real_campaign_ticks_read_no_files() {
         ("51.0N,1.8E", 7, 2, false),
     ];
     let results = opensh_testkit::par_sets(|label, vfs| {
-        let mut out = Vec::new();
-        for (pos, seed, hours, busy) in runs {
-            // Each run on a thread of its own: the watch counts per thread.
-            let r = std::thread::scope(|s| {
-                s.spawn(|| {
-                    let start =
-                        PatrolStart::parse("1941-06-01T12:00", pos, "SSTypeVIIC", 200.0).unwrap();
-                    let (scenario, streamer) =
-                        patrol_scenario(vfs, &start, seed, Default::default()).unwrap();
-                    let mut session = Session::new(scenario).unwrap();
-                    session.patrol = Some(streamer);
-                    let script = opensh::script::parse("t=0:telegraph full").unwrap();
-                    let t = std::time::Instant::now();
-                    session.run(&script, hours * 3600 * 20, |_| 0.0);
-                    let patrol = session.patrol.as_ref().unwrap();
-                    let stats = patrol.stats();
-                    let (reads, files) = opensh_vfs::stats::thread_watched_reads();
-                    let (classes, bytes) = patrol.read_ahead_held();
-                    let sites = session.state.land.sites.len();
-                    println!(
-                        "{label} {pos}: {hours} h in {:.2?}: {stats:?}; {sites} land sites; {reads} \
-                         reads on the ticking thread; {classes} classes read ahead ({:.1} MB)",
-                        t.elapsed(),
-                        bytes as f64 / 1e6
-                    );
-                    for f in &files {
-                        println!("  {label} read: {f}");
-                    }
-                    (stats, reads, files, sites)
+        // Each run on a thread of its own (the watch counts per thread), all three at once.
+        std::thread::scope(|s| {
+            let handles: Vec<_> = runs
+                .into_iter()
+                .map(|(pos, seed, hours, busy)| {
+                    let run = s.spawn(move || {
+                        let start =
+                            PatrolStart::parse("1941-06-01T12:00", pos, "SSTypeVIIC", 200.0)
+                                .unwrap();
+                        let (scenario, streamer) =
+                            patrol_scenario(vfs, &start, seed, Default::default()).unwrap();
+                        let mut session = Session::new(scenario).unwrap();
+                        session.patrol = Some(streamer);
+                        let script = opensh::script::parse("t=0:telegraph full").unwrap();
+                        let t = std::time::Instant::now();
+                        session.run(&script, hours * 3600 * 20, |_| 0.0);
+                        let patrol = session.patrol.as_ref().unwrap();
+                        let stats = patrol.stats();
+                        let (reads, files) = opensh_vfs::stats::thread_watched_reads();
+                        let (classes, bytes) = patrol.read_ahead_held();
+                        let sites = session.state.land.sites.len();
+                        println!(
+                            "{label} {pos}: {hours} h in {:.2?}: {stats:?}; {sites} land sites; {reads} \
+                             reads on the ticking thread; {classes} classes read ahead ({:.1} MB)",
+                            t.elapsed(),
+                            bytes as f64 / 1e6
+                        );
+                        for f in &files {
+                            println!("  {label} read: {f}");
+                        }
+                        (stats, reads, files, sites)
+                    });
+                    (pos, busy, run)
                 })
-                .join()
-                .unwrap()
-            });
-            out.push((label, pos, busy, r));
-        }
-        out
+                .collect();
+            handles
+                .into_iter()
+                .map(|(pos, busy, h)| (label, pos, busy, h.join().unwrap()))
+                .collect::<Vec<_>>()
+        })
     });
     let mut coast_sites = 0;
     for set in results {

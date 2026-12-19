@@ -5,7 +5,7 @@
 Modules `sea` (`src/crates/opensh-sim/src/sea.rs`: sea state, wave field, data keys) and
 `physics::waves` (`src/crates/opensh-sim/src/physics/waves.rs`: hull motion). Wave model:
 ADR 0015, `documentation/ocean.md`. Tests: `tests/it/sea.rs`; real data, measured against the
-drawn sea: `tests/it/real_sea.rs` (`real_sea_heavy_motion`).
+drawn sea: `tests/it/real_sea.rs` (`real_sea_slow_heavy_motion`).
 
 **The sea.** `SimState::sea` (`sea::Sea`) holds the sea state, the field seed and the data's
 wave keys. Missions: `Sea::from_weather` = the observed wind sea (`SeaState::observed`: the
@@ -124,7 +124,7 @@ offset to `UnitView` `position.y`, `pitch` and `roll`. `PlayerView::keel_depth` 
 calm depth. No offset while damage owns the pose (a sinking unit, a flooding ship).
 
 Numbers, stock classes from the data, stopped, head sea, bow-quartering sea (45° off the
-bow) and beam sea, seed 11, 240 s after 60 s, the observed sea (`real_sea_heavy_motion`;
+bow) and beam sea, seed 11, 240 s after 60 s, the observed sea (`real_sea_slow_heavy_motion`;
 RMS / peak; heave m, pitch and roll °):
 
 | Wind (`H_s`, `T_p`) | Unit | Heave | Pitch | Roll |

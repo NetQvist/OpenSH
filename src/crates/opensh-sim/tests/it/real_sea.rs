@@ -139,7 +139,7 @@ fn check(wind: f64, w: &Watch, a: &Acc) {
 #[test]
 #[ignore]
 #[allow(clippy::too_many_lines)]
-fn real_sea_heavy_motion() {
+fn real_sea_slow_heavy_motion() {
     let Some(vfs) = stock() else { return };
     let config = WaveConfig::load(&vfs);
     let catalog = UnitCatalog::build(&vfs);
@@ -159,7 +159,10 @@ fn real_sea_heavy_motion() {
         "Waves amplitude {} attenuation {}",
         config.amplitude, config.attenuation
     );
-    for wind in [10.0, 15.0, 20.0] {
+    // The three winds are independent simulations: run them at once, print in wind order.
+    let outs = opensh_testkit::par_map(&[10.0, 15.0, 20.0], |&wind: &f64| {
+        use std::fmt::Write as _;
+        let mut out = String::new();
         let seed = 11;
         // The game's sea (`sea::sea_state`): the observed wind sea.
         let sea_state = SeaState::observed(wind, wind_direction(180.0));
@@ -325,14 +328,16 @@ fn real_sea_heavy_motion() {
                 }
             }
         }
-        eprintln!(
+        let _ = writeln!(
+            out,
             "\n== wind {wind} m/s: H_s {:.2} m, T_p {:.1} s; sim sampler keeps {:.0} %, drawn {:.1} %",
             state.sea.significant_height(),
             state.sea.peak_period().unwrap_or(0.0),
             100.0 * state.sea.sampler().map_or(0.0, |s| s.kept_fraction()),
             100.0 * drawn.kept_fraction(),
         );
-        eprintln!(
+        let _ = writeln!(
+            out,
             "{:<22} {:>13} {:>13} {:>13} | {:>23} | {:>23} | green | eye v/s | covered sim/drawn, washed (head) | sim water err | heave exc rms, err sim/no-inversion",
             "unit",
             "heave rms/pk",
@@ -344,7 +349,8 @@ fn real_sea_heavy_motion() {
         for (w, a) in watches.iter().zip(&acc) {
             check(wind, w, a);
             let ns = a.n / 5.0;
-            eprintln!(
+            let _ = writeln!(
+                out,
                 "{:<22} {:>6.2}/{:>6.2} {:>6.2}/{:>6.2} {:>6.2}/{:>6.2} | {:>5.2} {:>5.2} {:>5.2} {:>5.2} | {:>5.2} {:>5.2} {:>5.2} {:>5.2} | {:>4.0}% | {:.2}/{:.2} | {:.1}% / {:.1}%, {:.1}% ({:.1} m) | {:.2} | {:.2} {:.2} {:.2}",
                 w.label,
                 rms(a.sum2[0], a.n),
@@ -374,6 +380,10 @@ fn real_sea_heavy_motion() {
                 rms(a.exc_err2[1], ns),
             );
         }
+        out
+    });
+    for out in outs {
+        eprint!("{out}");
     }
 }
 

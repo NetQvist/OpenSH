@@ -16,7 +16,7 @@ use opensh_sim::data::UnitCatalog;
 use opensh_sim::guns::GunParams;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Command, Order, Side, SimEventKind, UnitKind, step};
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_map, par_sets};
 use opensh_vfs::Vfs;
 
 const DATE: u32 = 19420601;
@@ -54,167 +54,205 @@ fn data_ceiling(g: &GunParams, window: f64) -> f64 {
     (window / cycle).floor() * clip + clip
 }
 
+/// What one escort class adds to the set's totals and its printed lines.
+struct EscortLines {
+    rounds: usize,
+    end: f64,
+    peak: usize,
+    text: String,
+}
+
+/// One escort class's run: `Ok(None)` when it has no mounts, `Err` when the slice scenario
+/// is missing.
+type EscortRun = Result<Option<EscortLines>, ()>;
+
 #[test]
 #[ignore]
 fn real_gunfire_slow_escort_rates() {
-    for (label, vfs) in data_sets() {
-        let catalog = UnitCatalog::build(&vfs);
+    let outs = par_sets(|label, vfs| {
+        let catalog = UnitCatalog::build(vfs);
+        let classes: Vec<_> = catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.kind == UnitKind::Ship)
+            .filter_map(|entry| catalog.load(vfs, &entry.class_name).ok())
+            .filter(|class| {
+                matches!(&class.params, ClassParams::Ship(p) if (3..=4).contains(&p.unit_type))
+            })
+            .collect();
+        // Every class runs in a simulation of its own: all at once, merged in class order.
+        let runs: Vec<EscortRun> = par_map(&classes, |class| escort_run(label, vfs, class));
+        let mut out = String::new();
         let mut total_rounds = 0usize;
         let mut total_seconds = 0.0;
         let mut peak_per_second = 0usize;
-        let mut classes = 0;
-        for entry in catalog.entries() {
-            if entry.kind != UnitKind::Ship {
-                continue;
-            }
-            let Ok(class) = catalog.load(&vfs, &entry.class_name) else {
-                continue;
-            };
-            let ClassParams::Ship(p) = &class.params else {
-                continue;
-            };
-            if !(3..=4).contains(&p.unit_type) {
-                continue;
-            }
-            let Ok(scenario) = opensh_sim::mission::slice_scenario(&vfs, 1) else {
-                eprintln!("{label}: no slice scenario");
+        let mut counted = 0;
+        for run in runs {
+            let Ok(run) = run else {
+                out.push_str(&format!("{label}: no slice scenario\n"));
                 break;
             };
-            let mut state = scenario.state;
-            let boat = state.player().expect("boat");
-            for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
-                state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 80_000.0);
-            }
-            state.bodies[boat.index()].position = DVec3::ZERO;
-            state.bodies[boat.index()].heading = 0.0;
-            state.bodies[boat.index()].speed = 0.0;
-            let c = state.add_class(class.clone());
-            let ship = state.spawn(
-                "escort",
-                UnitKind::Ship,
-                Side::Allies,
-                c,
-                false,
-                Body {
-                    position: DVec3::new(0.0, 0.0, -900.0),
-                    heading: std::f64::consts::FRAC_PI_2,
-                    ..Body::default()
-                },
-            );
-            state
-                .ai
-                .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
-            opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[ship]);
-            let mounts: Vec<_> = state
-                .guns
-                .mounts(ship)
-                .iter()
-                .map(|m| m.gun.clone())
-                .collect();
-            if mounts.is_empty() {
-                continue;
-            }
-            classes += 1;
-            let mut events = Vec::new();
-            let orders = [
-                Order {
-                    unit: ship,
-                    command: Command::Speed(0.0),
-                },
-                Order {
-                    unit: boat,
-                    command: Command::Speed(0.0),
-                },
-            ];
-            step(&mut state, &orders, &mut events);
-            // Per mount: first and last round's times and the rounds; per second: rounds of
-            // the ship.
-            let mut fired: BTreeMap<u8, (f64, usize)> = BTreeMap::new();
-            let mut last: BTreeMap<u8, f64> = BTreeMap::new();
-            let ai = state.guns.ai;
-            let mut per_second: BTreeMap<u64, usize> = BTreeMap::new();
-            let mut end = 0.0;
-            for _ in 0..(SECONDS * f64::from(opensh_sim::TICKS_PER_SECOND)) as u64 {
-                let first = events.len();
-                step(&mut state, &[], &mut events);
-                let t = state.tick.seconds();
-                end = t;
-                for e in &events[first..] {
-                    if let SimEventKind::GunFired { unit, mount, .. } = e.kind
-                        && unit == ship
-                    {
-                        let f = fired.entry(mount).or_insert((t, 0));
-                        f.1 += 1;
-                        last.insert(mount, t);
-                        *per_second.entry(t as u64).or_default() += 1;
-                    }
-                }
-                if !state.units[boat.index()].alive {
-                    break;
-                }
-            }
-            let rounds: usize = fired.values().map(|f| f.1).sum();
-            total_rounds += rounds;
-            total_seconds += end;
-            peak_per_second = peak_per_second.max(per_second.values().copied().max().unwrap_or(0));
-            println!(
-                "{label} {}: {rounds} rounds in {end:.0} s ({:.0}/min), peak {} in one second",
-                class.name,
-                rounds as f64 * 60.0 / end.max(1.0),
-                per_second.values().copied().max().unwrap_or(0)
-            );
-            for (mi, g) in mounts.iter().enumerate() {
-                let (since, n) = fired.get(&(mi as u8)).copied().unwrap_or((end, 0));
-                let window = (end - since).max(0.0);
-                let ceiling = data_ceiling(g, window);
-                let shells = g.ammo.iter().any(|a| a.shell.is_some());
-                let wait = ai.class(g.role).max_fire_wait;
-                let slowest = longest_cycle(g, wait);
-                println!(
-                    "    {mi:>2} {:<26} {:<12} {:>5.2} s/round (data) {n:>5} rounds {:>6.1}/min \
-                     (model {:.1}..{:.1}){}",
-                    g.name,
-                    format!("{:?}", g.role),
-                    g.mean_round_time(),
-                    if window > 0.0 {
-                        n as f64 * 60.0 / window
-                    } else {
-                        0.0
-                    },
-                    60.0 * f64::from(g.clip.max(1)) / slowest,
-                    60.0 / g.mean_round_time(),
-                    if shells { "" } else { "  (no shell: a prop)" }
-                );
-                // At least the complete loads the slowest crew would fire between the first
-                // and the last round.
-                if n > 1 {
-                    let span = last[&(mi as u8)] - since;
-                    let floor = (span / slowest).floor() * f64::from(g.clip.max(1));
-                    assert!(
-                        n as f64 >= floor,
-                        "{label} {} mount {mi} {}: {n} rounds in {span:.1} s, the model's \
-                         slowest crew fires {floor}",
-                        class.name,
-                        g.name
-                    );
-                }
-                assert!(
-                    n as f64 <= ceiling,
-                    "{label} {} mount {mi} {}: {n} rounds in {window:.1} s, data allows {ceiling}",
-                    class.name,
-                    g.name
-                );
-                if !shells {
-                    assert_eq!(n, 0, "{label} {}: prop {} fired", class.name, g.name);
-                }
+            let Some(run) = run else { continue };
+            counted += 1;
+            total_rounds += run.rounds;
+            total_seconds += run.end;
+            peak_per_second = peak_per_second.max(run.peak);
+            out.push_str(&run.text);
+        }
+        out.push_str(&format!(
+            "{label}: {counted} escort classes, {total_rounds} rounds in {total_seconds:.0} s \
+             ({:.1} rounds/s), peak {peak_per_second} rounds in one second from one ship\n",
+            total_rounds as f64 / total_seconds.max(1.0)
+        ));
+        out
+    });
+    for out in outs {
+        print!("{out}");
+    }
+}
+
+/// One escort class stopped broadside 900 m from the boat for [`SECONDS`]: checks its mounts
+/// against the data and returns what it prints.
+fn escort_run(label: &str, vfs: &Vfs, class: &opensh_sim::state::UnitClass) -> EscortRun {
+    use std::fmt::Write as _;
+    let Ok(scenario) = opensh_sim::mission::slice_scenario(vfs, 1) else {
+        return Err(());
+    };
+    let mut state = scenario.state;
+    let boat = state.player().expect("boat");
+    for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
+        state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 80_000.0);
+    }
+    state.bodies[boat.index()].position = DVec3::ZERO;
+    state.bodies[boat.index()].heading = 0.0;
+    state.bodies[boat.index()].speed = 0.0;
+    let c = state.add_class(class.clone());
+    let ship = state.spawn(
+        "escort",
+        UnitKind::Ship,
+        Side::Allies,
+        c,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, -900.0),
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    state
+        .ai
+        .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));
+    opensh_sim::guns::equip_units(vfs, &mut state, DATE, &[ship]);
+    let mounts: Vec<_> = state
+        .guns
+        .mounts(ship)
+        .iter()
+        .map(|m| m.gun.clone())
+        .collect();
+    if mounts.is_empty() {
+        return Ok(None);
+    }
+    let mut events = Vec::new();
+    let orders = [
+        Order {
+            unit: ship,
+            command: Command::Speed(0.0),
+        },
+        Order {
+            unit: boat,
+            command: Command::Speed(0.0),
+        },
+    ];
+    step(&mut state, &orders, &mut events);
+    // Per mount: first and last round's times and the rounds; per second: rounds of
+    // the ship.
+    let mut fired: BTreeMap<u8, (f64, usize)> = BTreeMap::new();
+    let mut last: BTreeMap<u8, f64> = BTreeMap::new();
+    let ai = state.guns.ai;
+    let mut per_second: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut end = 0.0;
+    for _ in 0..(SECONDS * f64::from(opensh_sim::TICKS_PER_SECOND)) as u64 {
+        let first = events.len();
+        step(&mut state, &[], &mut events);
+        let t = state.tick.seconds();
+        end = t;
+        for e in &events[first..] {
+            if let SimEventKind::GunFired { unit, mount, .. } = e.kind
+                && unit == ship
+            {
+                let f = fired.entry(mount).or_insert((t, 0));
+                f.1 += 1;
+                last.insert(mount, t);
+                *per_second.entry(t as u64).or_default() += 1;
             }
         }
-        println!(
-            "{label}: {classes} escort classes, {total_rounds} rounds in {total_seconds:.0} s \
-             ({:.1} rounds/s), peak {peak_per_second} rounds in one second from one ship",
-            total_rounds as f64 / total_seconds.max(1.0)
-        );
+        if !state.units[boat.index()].alive {
+            break;
+        }
     }
+    let rounds: usize = fired.values().map(|f| f.1).sum();
+    let peak = per_second.values().copied().max().unwrap_or(0);
+    let mut text = String::new();
+    writeln!(
+        text,
+        "{label} {}: {rounds} rounds in {end:.0} s ({:.0}/min), peak {peak} in one second",
+        class.name,
+        rounds as f64 * 60.0 / end.max(1.0),
+    )
+    .unwrap();
+    for (mi, g) in mounts.iter().enumerate() {
+        let (since, n) = fired.get(&(mi as u8)).copied().unwrap_or((end, 0));
+        let window = (end - since).max(0.0);
+        let ceiling = data_ceiling(g, window);
+        let shells = g.ammo.iter().any(|a| a.shell.is_some());
+        let wait = ai.class(g.role).max_fire_wait;
+        let slowest = longest_cycle(g, wait);
+        writeln!(
+            text,
+            "    {mi:>2} {:<26} {:<12} {:>5.2} s/round (data) {n:>5} rounds {:>6.1}/min \
+             (model {:.1}..{:.1}){}",
+            g.name,
+            format!("{:?}", g.role),
+            g.mean_round_time(),
+            if window > 0.0 {
+                n as f64 * 60.0 / window
+            } else {
+                0.0
+            },
+            60.0 * f64::from(g.clip.max(1)) / slowest,
+            60.0 / g.mean_round_time(),
+            if shells { "" } else { "  (no shell: a prop)" }
+        )
+        .unwrap();
+        // At least the complete loads the slowest crew would fire between the first
+        // and the last round.
+        if n > 1 {
+            let span = last[&(mi as u8)] - since;
+            let floor = (span / slowest).floor() * f64::from(g.clip.max(1));
+            assert!(
+                n as f64 >= floor,
+                "{label} {} mount {mi} {}: {n} rounds in {span:.1} s, the model's \
+                 slowest crew fires {floor}",
+                class.name,
+                g.name
+            );
+        }
+        assert!(
+            n as f64 <= ceiling,
+            "{label} {} mount {mi} {}: {n} rounds in {window:.1} s, data allows {ceiling}",
+            class.name,
+            g.name
+        );
+        if !shells {
+            assert_eq!(n, 0, "{label} {}: prop {} fired", class.name, g.name);
+        }
+    }
+    Ok(Some(EscortLines {
+        rounds,
+        end,
+        peak,
+        text,
+    }))
 }
 
 /// One escort of `class` stopped broadside `distance` m north of the surfaced boat

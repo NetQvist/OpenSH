@@ -610,15 +610,68 @@ fn under_position(m: &Model, node: usize, pos: &str) -> bool {
     false
 }
 
+/// Adds `from`'s counts to `into`, keeping `into`'s first example of each kind.
+fn merge_tally(into: &mut Tally, from: Tally) {
+    let merge = |into: &mut BTreeMap<String, (usize, String)>,
+                 from: BTreeMap<String, (usize, String)>| {
+        for (k, (n, example)) in from {
+            into.entry(k).or_insert((0, example)).0 += n;
+        }
+    };
+    into.mounts += from.mounts;
+    into.firing += from.firing;
+    into.names.extend(from.names);
+    merge(&mut into.fallback, from.fallback);
+    merge(&mut into.problems, from.problems);
+    merge(&mut into.notes, from.notes);
+    into.fitted += from.fitted;
+    into.fitted_mounts += from.fitted_mounts;
+    into.barrels += from.barrels;
+    into.eyes += from.eyes;
+    into.placed_eyes += from.placed_eyes;
+}
+
+/// One part of a set's check; the parts are independent and run at once.
+enum Part<'a> {
+    /// The unit models of these paths.
+    Paths(&'a [String]),
+    /// The fitted boats.
+    Fitted,
+}
+
 fn check_set(set: &str, vfs: &Vfs) -> Tally {
     let lib = GunLibrary::load(vfs);
-    let mut cache = AssetCache::new();
-    let mut t = Tally {
-        cam_places: cam_places(vfs),
+    let cam_places = cam_places(vfs);
+    let paths = unit_paths(vfs);
+    // The unit models in chunks (each with its own asset cache), then the fitted boats; the
+    // tallies merge in this order, so the first example of each kind is the sequential one.
+    let chunk = paths.len().div_ceil(32).max(1);
+    let mut parts: Vec<Part> = paths.chunks(chunk).map(Part::Paths).collect();
+    parts.push(Part::Fitted);
+    let tallies = opensh_testkit::par_map(&parts, |part| {
+        let mut t = Tally {
+            cam_places: cam_places.clone(),
+            ..Tally::default()
+        };
+        match part {
+            Part::Paths(chunk) => check_paths(vfs, &lib, chunk, &mut t),
+            Part::Fitted => check_fitted(set, vfs, &lib, &paths, &mut t),
+        }
+        t
+    });
+    let mut all = Tally {
+        cam_places,
         ..Tally::default()
     };
-    let paths = unit_paths(vfs);
-    for path in &paths {
+    for t in tallies {
+        merge_tally(&mut all, t);
+    }
+    all
+}
+
+fn check_paths(vfs: &Vfs, lib: &GunLibrary, paths: &[String], t: &mut Tally) {
+    let mut cache = AssetCache::new();
+    for path in paths {
         let class = path.rsplit('/').next().unwrap_or(path);
         let mut seen: BTreeSet<Vec<String>> = BTreeSet::new();
         for date in DATES {
@@ -636,10 +689,14 @@ fn check_set(set: &str, vfs: &Vfs) -> Tally {
             }
             let guns = lib.unit_guns(vfs, path, date, None);
             let air = path.starts_with("data/Air/");
-            check_model(&m, &lib, &guns, &format!("{class} {date}"), air, &mut t);
-            check_mapping(&m, &guns, &format!("{class} {date}"), &mut t);
+            check_model(&m, lib, &guns, &format!("{class} {date}"), air, t);
+            check_mapping(&m, &guns, &format!("{class} {date}"), t);
         }
     }
+}
+
+fn check_fitted(set: &str, vfs: &Vfs, lib: &GunLibrary, paths: &[String], t: &mut Tally) {
+    let mut cache = AssetCache::new();
     // Fitted boats: each tower of the kit on the boat whose equipment names it, with each
     // deck gun and flak of the kit on its positions.
     let basic = vfs
@@ -703,7 +760,7 @@ fn check_set(set: &str, vfs: &Vfs) -> Tally {
                 };
                 t.fitted += 1;
                 let what = format!("{class}+{tower} fit {k}");
-                check_model(&m, &lib, &[], &what, false, &mut t);
+                check_model(&m, lib, &[], &what, false, t);
                 // The simulation's fitted mounts in position order (`guns::fitted`), each
                 // on the rig of its own position.
                 let placed: Vec<(GunPos, Arc<GunParams>)> = fit
@@ -749,7 +806,6 @@ fn check_set(set: &str, vfs: &Vfs) -> Tally {
             }
         }
     }
-    t
 }
 
 #[test]

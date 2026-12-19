@@ -257,24 +257,30 @@ fn real_convoy_slow_escorts_by_year() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(6);
-    for (year, month) in [(1940, 9), (1943, 5)] {
+    // The two years (and their seeds) are independent: all at once, printed in year order.
+    let outs = par_map(&[(1940, 9), (1943, 5)], |&(year, month)| {
+        use std::fmt::Write as _;
+        let mut out = String::new();
         let (group, date) = find_convoy(&campaign, year, month).expect("a convoy");
         let (m, e) = group.count_escorts();
         let g = group.geo();
-        eprintln!(
+        writeln!(
+            out,
             "{date}: `{}` {m} merchants + {e} escorts at {:.1}N {:.1}W, {:.0}° {:.1} kt",
             group.name, g.lat, -g.lon, group.course_deg, group.speed_kn
-        );
+        )
+        .unwrap();
         let started = Instant::now();
         // The seeds run in parallel; their outcomes print in seed order.
         let seed_list: Vec<u64> = (1..=seeds).collect();
         let all = par_map(&seed_list, |&seed| run(&vfs, &catalog, &group, date, seed));
         for (seed, o) in seed_list.iter().zip(&all) {
-            eprintln!("  seed {seed}: {o:?}");
+            writeln!(out, "  seed {seed}: {o:?}").unwrap();
         }
         let n = all.len() as f64;
         let share = |f: fn(&Outcome) -> bool| all.iter().filter(|o| f(o)).count() as f64 / n;
-        eprintln!(
+        writeln!(
+            out,
             "  {year}: detected {:.0} %, attacked {:.0} %, damaged {:.0} %, sunk {:.0} %, escaped {:.0} %; patterns {:.1}, hedgehog {:.1}, torpedo hits {:.1} per run ({:.1?})",
             100.0 * share(|o| o.detected),
             100.0 * share(|o| o.attacked),
@@ -285,6 +291,11 @@ fn real_convoy_slow_escorts_by_year() {
             all.iter().map(|o| f64::from(o.hedgehog)).sum::<f64>() / n,
             all.iter().map(|o| f64::from(o.hits)).sum::<f64>() / n,
             started.elapsed()
-        );
+        )
+        .unwrap();
+        out
+    });
+    for out in outs {
+        eprint!("{out}");
     }
 }

@@ -11,7 +11,7 @@ use glam::{DVec2, DVec3};
 use opensh_sim::crew::{Compartment, CrewCommand};
 use opensh_sim::hazards::{self, Field, FieldKind, FieldOwner, FieldPoint, HazardConfig};
 use opensh_sim::{Command, Order, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step};
-use opensh_testkit::par_sets;
+use opensh_testkit::{par_map, par_sets};
 use opensh_vfs::Vfs;
 
 #[test]
@@ -419,8 +419,10 @@ struct Blast {
 /// the captain surfacing at standard speed and manning damage control (`surface`) or
 /// holding the depth at 1 m/s with the crew where it is. `second`: a second charge of the same record that many seconds
 /// after the first (before any repairs).
+#[allow(clippy::too_many_arguments)]
 fn point_blank(
     vfs: &Vfs,
+    lib: &opensh_sim::asw::AswLibrary,
     seed: u64,
     keel: f64,
     record: opensh_sim::guns::data::AmmoDamage,
@@ -457,7 +459,6 @@ fn point_blank(
     let crew = state.crew.get(boat).expect("crew");
     assert_eq!(crew.last_refusal(), None, "manning damage control");
     let team = crew.members_in(Compartment::DamageControl).len();
-    let lib = opensh_sim::asw::AswLibrary::load(vfs);
     let mut params = lib.charges.values().next().expect("a depth charge").clone();
     params.damage = record;
     params.depth_precision = 0.0;
@@ -511,7 +512,7 @@ fn point_blank(
 /// the captain surfacing after the hit or holding the depth, four seeds; prints the losses.
 #[test]
 #[ignore]
-fn real_hazards_point_blank_survey() {
+fn real_hazards_slow_point_blank_survey() {
     par_sets(|label, vfs| {
         let lib = opensh_sim::asw::AswLibrary::load(vfs);
         let dc = lib
@@ -521,41 +522,51 @@ fn real_hazards_point_blank_survey() {
             .find(|d| d.max_radius <= 40.0 && d.min_radius > 3.0)
             .expect("a ship charge");
         let mine = hazards::mine_damage(vfs).expect("mine record");
-        let mut lines = Vec::new();
+        let cases = [
+            (0.0, true),
+            (25.0, true),
+            (25.0, false),
+            (60.0, true),
+            (60.0, false),
+        ];
+        // Every (record, keel, surfacing, second charge, seed) run is independent: run them
+        // all at once, then group the seeds of a case in order.
+        let mut jobs = Vec::new();
         for (name, record) in [("dc", dc), ("mine", mine)] {
-            let cases = [
-                (0.0, true),
-                (25.0, true),
-                (25.0, false),
-                (60.0, true),
-                (60.0, false),
-            ];
             for (keel, surface) in cases {
                 for second in [None, Some(120.0)] {
-                    let runs: Vec<Blast> = (1..=4)
-                        .map(|seed| point_blank(vfs, seed, keel, record, surface, second, 20.0))
-                        .collect();
-                    let lost = runs.iter().filter(|b| b.lost).count();
-                    let fmt = |f: &dyn Fn(&Blast) -> f64| {
-                        runs.iter()
-                            .map(|b| format!("{:.2}", f(b)))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    };
-                    lines.push(format!(
-                        "{label} {name:>4} {:.0}-{:.0} keel {keel:>2} {} {}: lost {lost}/4 (min {}), after {}, end {}, flooded {}, team {}",
-                        record.min_effect,
-                        record.max_effect,
-                        if surface { "surface" } else { "hold   " },
-                        if second.is_some() { "two" } else { "one" },
-                        fmt(&|b| b.minutes),
-                        fmt(&|b| b.after),
-                        fmt(&|b| b.end),
-                        fmt(&|b| b.flooded),
-                        fmt(&|b| b.team as f64),
-                    ));
+                    jobs.push((name, record, keel, surface, second));
                 }
             }
+        }
+        let seeds: Vec<(usize, u64)> = (0..jobs.len())
+            .flat_map(|j| (1..=4).map(move |seed| (j, seed)))
+            .collect();
+        let all = par_map(&seeds, |&(j, seed)| {
+            let (_, record, keel, surface, second) = jobs[j];
+            point_blank(vfs, &lib, seed, keel, record, surface, second, 20.0)
+        });
+        let mut lines = Vec::new();
+        for (&(name, record, keel, surface, second), runs) in jobs.iter().zip(all.chunks(4)) {
+            let lost = runs.iter().filter(|b| b.lost).count();
+            let fmt = |f: &dyn Fn(&Blast) -> f64| {
+                runs.iter()
+                    .map(|b| format!("{:.2}", f(b)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            lines.push(format!(
+                "{label} {name:>4} {:.0}-{:.0} keel {keel:>2} {} {}: lost {lost}/4 (min {}), after {}, end {}, flooded {}, team {}",
+                record.min_effect,
+                record.max_effect,
+                if surface { "surface" } else { "hold   " },
+                if second.is_some() { "two" } else { "one" },
+                fmt(&|b| b.minutes),
+                fmt(&|b| b.after),
+                fmt(&|b| b.end),
+                fmt(&|b| b.flooded),
+                fmt(&|b| b.team as f64),
+            ));
         }
         eprintln!("{}", lines.join("\n"));
     });

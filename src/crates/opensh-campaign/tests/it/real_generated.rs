@@ -6,7 +6,7 @@ use opensh_campaign::Campaign;
 use opensh_campaign::generated::{BattleChoices, GeneratedBattle, generate_with, option_counts};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::mission::{self, mis};
-use opensh_testkit::data_sets;
+use opensh_testkit::{par_map, par_sets};
 use opensh_vfs::Vfs;
 
 /// Choice combinations: every target type, sizes, ranges, windows, with and without air.
@@ -38,15 +38,19 @@ struct AirCounts {
     with_base: usize,
 }
 
+/// Checks one choice combination with `seats` seats; returns its counts and its printed lines.
 fn check(
     label: &str,
     vfs: &Vfs,
     campaign: &Campaign,
     catalog: &UnitCatalog,
     seats: usize,
-    counts: &mut AirCounts,
-) {
-    for c in combos() {
+    c: BattleChoices,
+) -> (AirCounts, String) {
+    use std::fmt::Write as _;
+    let mut counts = AirCounts::default();
+    let mut log = String::new();
+    {
         let b: GeneratedBattle = generate_with(vfs, campaign, &c, seats, "SSTypeVIIC")
             .unwrap_or_else(|e| panic!("{label} {c:?}: {e}"));
         let again = generate_with(vfs, campaign, &c, seats, "SSTypeVIIC").unwrap();
@@ -109,7 +113,8 @@ fn check(
                 assert!(scenario.state.air.bases.is_empty());
             }
         }
-        eprintln!(
+        writeln!(
+            log,
             "{label}: {} on {} {:02}:{:02}: {} ships ({} escorts), {} aircraft, {} seats",
             b.title,
             b.date,
@@ -119,27 +124,44 @@ fn check(
             b.escort_units,
             b.air_units,
             b.seats
-        );
+        )
+        .unwrap();
         if let Some(n) = &b.air_base {
-            eprintln!("{label}:   air base {n}");
+            writeln!(log, "{label}:   air base {n}").unwrap();
         }
     }
+    (counts, log)
 }
 
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_generated_battles_load_with_seats_and_target() {
-    for (label, vfs) in data_sets() {
-        let campaign = Campaign::load(&vfs).unwrap();
-        let catalog = UnitCatalog::build(&vfs);
+    let outs = par_sets(|label, vfs| {
+        let campaign = Campaign::load(vfs).unwrap();
+        let catalog = UnitCatalog::build(vfs);
+        // Every (seats, combination) is independent: all at once, merged in order.
+        let jobs: Vec<(usize, BattleChoices)> = [1, 4, 8]
+            .into_iter()
+            .flat_map(|seats| combos().into_iter().map(move |c| (seats, c)))
+            .collect();
+        let results = par_map(&jobs, |(seats, c)| {
+            check(label, vfs, &campaign, &catalog, *seats, *c)
+        });
         let mut counts = AirCounts::default();
-        for seats in [1, 4, 8] {
-            check(label, &vfs, &campaign, &catalog, seats, &mut counts);
+        let mut out = String::new();
+        for (c, log) in results {
+            counts.with_air += c.with_air;
+            counts.with_base += c.with_base;
+            out.push_str(&log);
         }
-        eprintln!(
-            "{label}: {} battles with air cover, {} with an air base",
+        out.push_str(&format!(
+            "{label}: {} battles with air cover, {} with an air base\n",
             counts.with_air, counts.with_base
-        );
+        ));
+        out
+    });
+    for out in outs {
+        eprint!("{out}");
     }
 }
 
@@ -212,10 +234,10 @@ fn fly(vfs: &Vfs, catalog: &UnitCatalog, text: &str, aircraft: usize, hours: f64
 /// home and land at the base.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
-fn real_generated_air_cover_attacks_and_returns_to_its_base() {
-    for (label, vfs) in data_sets() {
-        let campaign = Campaign::load(&vfs).unwrap();
-        let catalog = UnitCatalog::build(&vfs);
+fn real_generated_slow_air_cover_attacks_and_returns_to_its_base() {
+    let outs = par_sets(|label, vfs| {
+        let campaign = Campaign::load(vfs).unwrap();
+        let catalog = UnitCatalog::build(vfs);
         let Some((c, b)) = (1..60u64).find_map(|seed| {
             let c = BattleChoices {
                 year_month: 194_301,
@@ -225,22 +247,26 @@ fn real_generated_air_cover_attacks_and_returns_to_its_base() {
                 seed,
                 ..BattleChoices::default()
             };
-            let b = generate_with(&vfs, &campaign, &c, 1, "SSTypeVIIC").ok()?;
+            let b = generate_with(vfs, &campaign, &c, 1, "SSTypeVIIC").ok()?;
             b.air_base.is_some().then_some((c, b))
         }) else {
-            eprintln!("{label}: no generated battle with an air base in 60 seeds");
-            continue;
+            return format!("{label}: no generated battle with an air base in 60 seeds\n");
         };
         // The seat on the surface (its `Height`: 0 in place of the periscope depth).
         let surfaced = b.mis_text.replace("Height=-12.000000", "Height=0.000000");
         assert_ne!(surfaced, b.mis_text);
-        for (what, text) in [
+        let runs = [
             ("seat at periscope depth", &b.mis_text),
             ("seat surfaced", &surfaced),
-        ] {
-            let f = fly(&vfs, &catalog, text, b.air_units, 30.0);
-            eprintln!(
-                "{label}: seed {} {} from {:?}, {what}: {} aircraft, first attack {:?} s, first return {:?} s, landed {}, lost {}, after {:.0} s",
+        ];
+        // The two flights are independent simulations: run both at once.
+        let flights = par_map(&runs, |&(_, text)| {
+            fly(vfs, &catalog, text, b.air_units, 30.0)
+        });
+        let mut out = String::new();
+        for ((what, _), f) in runs.iter().zip(flights) {
+            out.push_str(&format!(
+                "{label}: seed {} {} from {:?}, {what}: {} aircraft, first attack {:?} s, first return {:?} s, landed {}, lost {}, after {:.0} s\n",
                 c.seed,
                 b.title,
                 b.air_base,
@@ -250,11 +276,15 @@ fn real_generated_air_cover_attacks_and_returns_to_its_base() {
                 f.landed,
                 f.lost,
                 f.seconds
-            );
+            ));
             assert!(
                 f.landed + f.lost > 0,
                 "{label} {what}: the aircraft neither landed nor were lost"
             );
         }
+        out
+    });
+    for out in outs {
+        eprint!("{out}");
     }
 }

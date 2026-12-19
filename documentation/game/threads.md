@@ -127,7 +127,7 @@ a placement is a pure function of the entry, the time and the seed (`campaign/la
 ahead is placed on the thread as before. The update keeps what needs the state (the groups
 leaving and entering, spawning their units, the air cover, the scan's reports).
 
-`real_campaign_ticks_read_no_files` runs three patrols on every configured set (stock, OAE,
+`real_campaign_slow_ticks_read_no_files` runs three patrols on every configured set (stock, OAE,
 GWX): six hours off the Western Approaches, six along the Brittany coast (land sites met on
 the packs' sets; stock has no land group there) and two in the Strait of Dover off the Kent
 coast batteries (land sites met on all three sets: 8 on stock, 55 on each pack), and checks

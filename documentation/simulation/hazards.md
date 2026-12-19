@@ -193,7 +193,7 @@ merchant (`NKLS_`) puts out 4 lifeboats in OAE and GWX, none in stock; a stopped
 class and side put beside the first takes 2 of them aboard within 5 s, counted (4 put out, 2
 aboard, 2 adrift); stock counts nothing.
 
-Point-blank survey (`real_hazards_point_blank_survey`: a mine hit is a
+Point-blank survey (`real_hazards_slow_point_blank_survey`: a mine hit is a
 depth charge at point-blank range): each set's ship charge (170–230) and mine at the boat's
 centre, surfaced and at 25 / 60 m, seeds 1–4, 20 min, with the zones' flooding rule, the
 per-compartment spread and no depth factor; the damage-control team is manned before the

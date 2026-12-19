@@ -95,7 +95,7 @@ seats on every configured set, parsed and built with the sim's loader (no missin
 every unit spawned; a battle with an air base has exactly one, Allied, registered in
 `air.bases`, its aircraft on its side and starting on the line to it). Of the 18 battles with
 air cover per set (1, 4 and 8 seats), 12 (stock), 3 (OAE) and 3 (GWX) have a base in reach.
-`real_generated_air_cover_attacks_and_returns_to_its_base` runs one battle per set in the sim:
+`real_generated_slow_air_cover_attacks_and_returns_to_its_base` runs one battle per set in the sim:
 the aircraft search at the target, attack a surfaced seat (first attack after 2 to 7 minutes;
 none against a seat at periscope depth) and fly home on fuel (1 to 11 hours later) and land at
 the base, none lost.

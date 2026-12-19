@@ -10,7 +10,7 @@ use opensh_sim::damage::LossMode;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitKind, step};
-use opensh_testkit::data_sets;
+use opensh_testkit::{data_sets, par_map, par_sets};
 
 /// Loss time (s after the first hit), mode, when the mast went under, and the strengths of
 /// her own cargo or bunker blasts (`fire`, twoteam/behaviour_spec_two_team.md 6.8 (A)).
@@ -169,36 +169,41 @@ fn real_damage_stock_sinking_times() {
 #[test]
 #[ignore]
 fn real_damage_slow_one_hit_survey() {
-    for (label, vfs) in data_sets() {
+    let outs = par_sets(|label, vfs| {
         let start = Instant::now();
-        let catalog = UnitCatalog::build(&vfs);
-        let (mut ships, mut lost) = (0, 0);
+        let catalog = UnitCatalog::build(vfs);
+        // Props (icebergs) and boats under 30 m are not targets.
+        let classes: Vec<UnitClass> = catalog
+            .entries()
+            .iter()
+            .filter_map(|e| catalog.load(vfs, &e.class_name).ok())
+            .filter(|class| {
+                matches!(&class.params, ClassParams::Ship(p)
+                    if p.unit_type != 105 && p.hull.length >= 30.0)
+            })
+            .collect();
+        // One independent simulation per class, merged in class order.
+        let outcomes = par_map(&classes, |class| attack(class.clone(), &[0.0], 900.0));
+        let ships = classes.len();
+        let mut lost = 0;
         let mut modes = std::collections::BTreeMap::new();
-        for e in catalog.entries() {
-            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
-                continue;
-            };
-            let ClassParams::Ship(p) = &class.params else {
-                continue;
-            };
-            // Props (icebergs) and boats under 30 m are not targets.
-            if p.unit_type == 105 || p.hull.length < 30.0 {
-                continue;
-            }
-            ships += 1;
-            let o = attack(class, &[0.0], 900.0);
+        for o in outcomes {
             if let Some(mode) = o.mode {
                 lost += 1;
                 *modes.entry(format!("{mode:?}")).or_insert(0) += 1;
             }
         }
-        println!(
+        let out = format!(
             "real_damage {label}: {ships} ship classes, {lost} lost within 15 min of one hit \
-             amidships ({:.0} %), {modes:?}; {:.1} s",
+             amidships ({:.0} %), {modes:?}; {:.1} s\n",
             100.0 * lost as f64 / ships.max(1) as f64,
             start.elapsed().as_secs_f64()
         );
         assert!(ships > 0 && lost > 0 && lost < ships);
+        out
+    });
+    for out in outs {
+        print!("{out}");
     }
 }
 
