@@ -13,6 +13,9 @@ pub(super) struct ThinkCtx {
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, Fix, u8)>>,
     night: bool,
+    /// The rows whose mode is not [`EscortMode::Patrol`] (any order), kept up to date
+    /// while the escorts think: only an escort's own row changes in its turn.
+    hunting: Vec<usize>,
 }
 
 /// Decisions collected over all escorts and carried out after the loop.
@@ -74,21 +77,33 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     fill_live(&mut escorts, n, false, state.live_ids(), |id| {
         is_escort(state, id.index())
     });
+    let mut hunting = std::mem::take(&mut state.scratch.asw.hunting);
+    hunting.clear();
+    hunting.extend(
+        state
+            .asw
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.mode != EscortMode::Patrol)
+            .map(|(j, _)| j),
+    );
     let mut own = std::mem::take(&mut state.scratch.asw.own);
     fill_live(&mut own, n, None, state.live_ids(), |id| {
         if escorts[id.index()] && state.detail.full(id) {
-            best_fix(state, id)
+            best_fix(state, id, &hunting)
         } else {
             None
         }
     });
     let night = state.sensors.environment.daylight < NIGHT;
-    let ctx = ThinkCtx {
+    let mut ctx = ThinkCtx {
         tick,
         cfg,
         escorts,
         own,
         night,
+        hunting,
     };
     let mut pending = Pending::default();
     for i in state.live_ids().map(|id| id.index()) {
@@ -103,9 +118,18 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
                     .acoustic
                     .set_sonar_active(UnitId(i as u32), false);
             }
-            continue;
+        } else {
+            think_one(state, i, &ctx, &mut pending, orders, events);
         }
-        think_one(state, i, &ctx, &mut pending, orders, events);
+        // Row `i` alone may have changed its mode in its turn.
+        let now = state.asw.rows[i].mode != EscortMode::Patrol;
+        match (ctx.hunting.iter().position(|&j| j == i), now) {
+            (Some(k), false) => {
+                ctx.hunting.swap_remove(k);
+            }
+            (None, true) => ctx.hunting.push(i),
+            _ => {}
+        }
     }
     let Pending {
         calls,
@@ -133,6 +157,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     }
     state.scratch.asw.escorts = ctx.escorts;
     state.scratch.asw.own = ctx.own;
+    state.scratch.asw.hunting = ctx.hunting;
 }
 
 /// Escort `i` decides (fix, mode, star shells) and steers.
@@ -332,11 +357,12 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         .and_then(|l| state.asw.rows.get(l.index()))
         .map_or(state.asw.rows[i].skill.0, |r| r.skill.0);
     let target = state.asw.rows[i].target;
-    let other_lead =
-        target.is_some()
-            && state.asw.rows.iter().enumerate().any(|(j, r)| {
-                j != i && r.lead && r.mode == EscortMode::Attack && r.target == target
-            });
+    // An attacking row is not on patrol: `ctx.hunting` holds it.
+    let other_lead = target.is_some()
+        && ctx.hunting.iter().any(|&j| {
+            let r = &state.asw.rows[j];
+            j != i && r.lead && r.mode == EscortMode::Attack && r.target == target
+        });
     let live_boat = target.filter(|t| {
         state
             .units

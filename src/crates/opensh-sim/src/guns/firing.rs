@@ -11,8 +11,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     flak::fly(state);
     // Every player boat (several in multiplayer, ADR 0025): holds fire until ordered, and
     // its gun crews tire while their guns fire.
-    let players: Vec<UnitId> = state.players().collect();
-    let mut firing_player = vec![[false; 2]; players.len()];
+    let mut players = std::mem::take(&mut state.scratch.guns.players);
+    let mut firing_player = std::mem::take(&mut state.scratch.guns.firing);
+    let mut flak = std::mem::take(&mut state.scratch.guns.flak);
+    players.clear();
+    players.extend(state.players());
+    firing_player.clear();
+    firing_player.resize(players.len(), [false; 2]);
     for &p in &players {
         state.guns.set_player(p);
     }
@@ -42,10 +47,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         {
             state.guns.rows[i].manned = [false; 2];
         }
+        // Nothing below changes the crew or the mounts' stations: the flak mounts' levels
+        // are taken once for the unit.
+        flak_mount_crews(state, id, &mut flak);
         for mi in 0..state.guns.rows[i].mounts.len() {
             let station = state.guns.rows[i].mounts[mi].station;
             // A boat's flak mount works by its own men (twoteam/crew_spec_two_team.md 3.5).
-            let mount_crew = flak_mount_crew(state, id, mi);
+            let mount_crew = flak.get(mi).copied().flatten();
             if !usable(state, id, station) || mount_crew == Some(0.0) {
                 state.guns.rows[i].mounts[mi].target = None;
                 continue;
@@ -143,6 +151,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             c.set_guns_firing(firing[0], firing[1]);
         }
     }
+    state.scratch.guns.players = players;
+    state.scratch.guns.firing = firing_player;
+    state.scratch.guns.flak = flak;
     land_shells(state, events);
 }
 

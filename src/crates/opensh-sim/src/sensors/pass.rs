@@ -42,20 +42,22 @@ pub fn begin_rounds(state: &mut SimState) {
     let tick = state.tick;
     let n = state.units.len();
     state.sensors.rounds.widen(n);
-    let due: Vec<UnitId> = state
-        .live_ids()
-        .filter(|&id| {
+    let mut due = std::mem::take(&mut state.scratch.visual.due);
+    crate::scratch::refill(
+        &mut due,
+        state.live_ids().filter(|&id| {
             let u = &state.units[id.index()];
             u.alive
                 && !u.player
                 && u.kind != UnitKind::Torpedo
                 && state.sensors.rounds.due(id, tick)
-        })
-        .collect();
-    for id in due {
+        }),
+    );
+    for &id in &due {
         let slow = !hostile_in_band(state, id);
         state.sensors.rounds.begin(state.seed, id, tick, slow);
     }
+    state.scratch.visual.due = due;
 }
 
 /// Whether a live hostile unit lies within the widest band of `id`'s sensors: its eyes,
@@ -98,6 +100,7 @@ fn visual_terms(
     n: usize,
 ) -> VisualTerms {
     let VisualScratch {
+        play,
         lookouts,
         glow,
         local_visibility,
@@ -108,7 +111,7 @@ fn visual_terms(
         ..
     } = scratch;
     // Units streamed out of the patrol (`removed`) neither look nor show: their terms are
-    // the ones a removed unit gets (`fill_live`), and a patrol keeps a row for every unit
+    // the ones a removed unit gets (`Rows::fill`), and a patrol keeps a row for every unit
     // it ever streamed in.
     // Units out of play (`detail`) are out of every observer's reach (a hostile within
     // reach brings them into play): they show nothing either.
@@ -116,10 +119,11 @@ fn visual_terms(
         |state: &SimState, id: UnitId| state.units[id.index()].removed || !state.detail.full(id);
     // The units that look or are seen (not gone): the per-unit values below are worked out
     // for them only; every other row gets what a gone unit gets.
-    let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(state, id)).collect();
+    crate::scratch::refill(play, state.live_ids().filter(|&id| !gone(state, id)));
+    let play = &*play;
     // The watch's efficiency (bridge surfaced, command room submerged; 1.0 without a crew)
     // scales the visual range.
-    fill_live(lookouts, n, 1.0, play.iter().copied(), |id| {
+    lookouts.fill(n, 1.0, play.iter().copied(), |id| {
         if gone(state, id) {
             1.0
         } else {
@@ -131,7 +135,7 @@ fn visual_terms(
     let watch = state.sensors.visual.watch;
     if watch.sweeping() {
         let all_round = [(0.0, watch.sectors)];
-        for &id in &play {
+        for &id in play {
             let o = id.index();
             if !state.units[o].player {
                 continue;
@@ -147,7 +151,7 @@ fn visual_terms(
     // The fire lights on each unit (`firelight`: only fires whose effect carries a light in
     // the data, where they burn, each within its range).
     let lights = super::firelight::points(state);
-    fill_live(glow, n, 0.0, play.iter().copied(), |id| {
+    glow.fill(n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
         } else {
@@ -167,18 +171,18 @@ fn visual_terms(
         let u = &state.units[id.index()];
         u.kind == UnitKind::Submarine && !gone(state, id)
     };
-    fill_live(scope_eyes, n, None, play.iter().copied(), |id| {
+    scope_eyes.fill(n, None, play.iter().copied(), |id| {
         scoped(id).then(|| periscope::eye(state, id)).flatten()
     });
     // The raised masts above the water where the boat is.
-    fill_live(scopes, n, None, play.iter().copied(), |id| {
+    scopes.fill(n, None, play.iter().copied(), |id| {
         if !scoped(id) {
             return None;
         }
         periscope::masts(state, id)
     });
     // Star shells light the targets under them (`asw::AswState::illumination`).
-    fill_live(flare, n, 0.0, play.iter().copied(), |id| {
+    flare.fill(n, 0.0, play.iter().copied(), |id| {
         if gone(state, id) {
             0.0
         } else {
@@ -190,7 +194,7 @@ fn visual_terms(
     let night_visibility = state.tuning.night_visibility;
     let moonlit = moonlit(state);
     // What each target shows, whoever looks (nothing, removed or out of play).
-    fill_live(shown, n, None, play.iter().copied(), |id| {
+    shown.fill(n, None, play.iter().copied(), |id| {
         let t = id.index();
         if gone(state, id) {
             return None;
@@ -233,23 +237,29 @@ fn broad_phase(state: &SimState, scratch: &mut VisualScratch, n: usize) -> f64 {
     // those an observer's track is not idle for (a held contact in view whose unit was
     // just removed keeps its last velocity until its re-check).
     let velocity = |t: usize| state.bodies[t].forward() * state.bodies[t].speed;
-    fill_live(velocities, n, glam::DVec3::ZERO, state.live_ids(), |id| {
+    velocities.fill(n, glam::DVec3::ZERO, state.live_ids(), |id| {
         velocity(id.index())
     });
     state.sensors.tracks.busy_targets(n, visit);
     for t in visit.iter().filter(|&t| t < n) {
         if state.units[t].removed {
-            velocities[t] = velocity(t);
+            velocities.set(t, velocity(t));
         }
     }
     // The broad phase: the targets shown by position, and the largest √top, which bounds
-    // every target's horizon.
-    index.rebuild(shown.iter().enumerate().filter_map(|(t, s)| {
-        s.as_ref()?;
-        let p = state.bodies[t].position;
-        Some((t as u32, p.x, p.z))
+    // every target's horizon. Only the rows the fill wrote can show anything (in id order,
+    // as the units in play come).
+    let shown_rows = || {
+        shown
+            .written()
+            .iter()
+            .filter_map(|&t| shown[t as usize].as_ref().map(|s| (t, s)))
+    };
+    index.rebuild(shown_rows().map(|(t, _)| {
+        let p = state.bodies[t as usize].position;
+        (t, p.x, p.z)
     }));
-    shown.iter().flatten().fold(0.0f64, |m, s| {
+    shown_rows().map(|(_, s)| s).fold(0.0f64, |m, s| {
         if s.top_root.is_nan() {
             f64::INFINITY
         } else {
@@ -295,17 +305,16 @@ fn visual_passes(
     // own events: on several threads for many observers, in blocks of consecutive observers,
     // the events joined in observer order (the same as on one thread).
     let mut tracks = std::mem::take(&mut state.sensors.tracks);
-    for o in 0..n {
-        tracks.widen(o, n);
-    }
+    tracks.widen_all(n);
     // The observers that look (alive, in play): the others only fade their tracks, so the
     // pool pays off by their number, not by the rows (a patrol keeps a row for every unit
-    // it ever streamed in).
+    // it ever streamed in). Every row not removed is a live id.
     let looking = || {
-        (0..n)
-            .filter(|&o| {
-                let u = &state.units[o];
-                u.alive && !u.removed && state.detail.observes(UnitId(o as u32))
+        state
+            .live_ids()
+            .filter(|&id| {
+                let u = &state.units[id.index()];
+                u.alive && !u.removed && state.detail.observes(id)
             })
             .count()
     };

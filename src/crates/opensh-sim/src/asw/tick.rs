@@ -58,20 +58,24 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     escort::run_patterns(state, &mut scratch.launches, events);
     let tick = state.tick;
     state.asw.flares.retain(|f| f.until > tick);
-    refill(
-        &mut scratch.boats,
-        state
-            .ids()
-            .filter(|&t| {
-                let u = &state.units[t.index()];
-                u.alive && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship)
-            })
-            .map(|t| {
-                let (l, b) = state.class_of(t).length_beam();
-                let boat = state.units[t.index()].kind == UnitKind::Submarine;
-                (t, state.bodies[t.index()], l, b, boat)
-            }),
-    );
+    // Only the charges below read the hulls: without a charge in the water none are
+    // taken. A live unit is never removed, so the live rows hold them all.
+    scratch.boats.clear();
+    if !state.asw.charges.is_empty() {
+        scratch.boats.extend(
+            state
+                .live_ids()
+                .filter(|&t| {
+                    let u = &state.units[t.index()];
+                    u.alive && matches!(u.kind, UnitKind::Submarine | UnitKind::Ship)
+                })
+                .map(|t| {
+                    let (l, b) = state.class_of(t).length_beam();
+                    let boat = state.units[t.index()].kind == UnitKind::Submarine;
+                    (t, state.bodies[t.index()], l, b, boat)
+                }),
+        );
+    }
     apply_kicks(state);
     let AswScratch {
         boats,

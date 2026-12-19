@@ -471,6 +471,16 @@ impl DamageState {
             .collect()
     }
 
+    /// Whether any compartment holds water: some value of [`Self::compartments`] is above
+    /// 0, without building the list.
+    pub fn holds_water(&self, id: UnitId) -> bool {
+        let row = &self.rows[id.index()];
+        row.flooded
+            .iter()
+            .zip(&row.capacity)
+            .any(|(f, c)| f / c > 0.0)
+    }
+
     /// Health 0..1 of a boat system: the mean working health of its equipment items (an
     /// item not working or destroyed counts 0); 1 for units without it.
     pub fn system_health(&self, id: UnitId, system: BoatSystem) -> f64 {

@@ -223,7 +223,7 @@ impl Crew {
     pub fn effect(&self, m: &CrewMember, c: Compartment) -> f64 {
         let worth = self.worth(m);
         if m.crew_type == CrewType::PettyOfficer
-            && m.qualifications().first() == Some(&c.qualification())
+            && m.first_qualification() == Some(c.qualification())
         {
             worth * self.rules.rank(m.grade).qual_effect.max(0.0)
         } else {

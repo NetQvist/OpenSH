@@ -29,7 +29,7 @@ use opensh_core::angle::angle_diff;
 use crate::command::{Command, EngineOrder, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::Telegraph;
-use crate::scratch::refill;
+use crate::scratch::{fill_live, refill};
 use crate::sensors::acoustic::hostile;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{TICKS_PER_SECOND, Tick};
@@ -397,9 +397,10 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
 /// speed, ahead or astern as the ship was going (twoteam/ai_escorts_spec_two_team.md 6.3
 /// (A)). Full is the class telegraph's Ahead Full (*data*); a ship without one keeps its
 /// speed.
-fn evasion(state: &SimState, id: UnitId) -> Option<(f64, Option<f64>)> {
+/// `running`: the running torpedoes lookouts can see (`weapons::wake::fill_running`).
+fn evasion(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<(f64, Option<f64>)> {
     let body = state.bodies.get(id.index())?;
-    let w = crate::weapons::wake::nearest_threat(state, id)?;
+    let w = crate::weapons::wake::nearest_threat_among(state, id, running)?;
     let side =
         crate::weapons::wake::dodge_side(body.heading, bearing_of(w.position - body.position));
     let full = match &state.class_of(id).params {
@@ -416,59 +417,65 @@ fn evasion(state: &SimState, id: UnitId) -> Option<(f64, Option<f64>)> {
 pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<SimEvent>) {
     // The AI U-boats' tactics take their boats from the helmsmen first.
     boats::update(state, orders);
-    // Torpedo wakes seen heading for a hull: that ship turns hard away at full speed (only
-    // while a torpedo runs at all, so the check costs nothing otherwise).
-    let torpedoes = state
-        .units
-        .iter()
-        .any(|u| u.alive && u.kind == crate::state::UnitKind::Torpedo);
     let mut scratch = std::mem::take(&mut state.scratch.ai);
     let AiScratch {
         evasions,
         runners,
         dropped,
         fixed,
+        running,
+        subs,
         ..
     } = &mut scratch;
     fixed.clear();
+    // Every value below is the "nothing" for a unit not alive, and a unit alive is never
+    // removed: only the live rows are worked out.
+    let n = state.ai.rows.len();
+    let live = || state.live_ids().filter(move |id| id.index() < n);
     // Ships out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)) stop and steer
     // no more.
-    refill(
-        dropped,
-        (0..state.ai.rows.len()).map(|i| crate::asw::dropped_out(state, UnitId(i as u32))),
-    );
+    fill_live(dropped, n, false, live(), |id| {
+        crate::asw::dropped_out(state, id)
+    });
+    // Torpedo wakes seen heading for a hull: that ship turns hard away at full speed (only
+    // while a torpedo a lookout can see runs at all, so the check costs nothing otherwise).
+    crate::weapons::wake::fill_running(state, running);
     evasions.clear();
-    if torpedoes {
-        evasions.extend((0..state.ai.rows.len()).map(|i| {
-            let id = UnitId(i as u32);
+    if !running.is_empty() {
+        fill_live(evasions, n, None, live(), |id| {
+            let i = id.index();
             (state.ai.rows[i].is_some()
-                && state.units.get(i).is_some_and(|u| !u.player && !u.docked))
-            .then(|| evasion(state, id))
+                && state
+                    .units
+                    .get(i)
+                    .is_some_and(|u| u.alive && !u.player && !u.docked))
+            .then(|| evasion(state, id, running))
             .flatten()
-        }));
+        });
     }
     // Alerted unarmed merchants run: from the nearest hostile boat they hold in sight,
     // else from the last threat they knew (`alarm`).
-    refill(
-        runners,
-        (0..state.ai.rows.len()).map(|i| runs_when_alerted(state, UnitId(i as u32))),
-    );
+    fill_live(runners, n, false, live(), |id| runs_when_alerted(state, id));
+    subs.clear();
+    if runners.contains(&true) {
+        subs.extend(live().filter(|&t| {
+            let u = &state.units[t.index()];
+            u.alive && u.kind == UnitKind::Submarine
+        }));
+    }
     for (i, &runs) in runners.iter().enumerate() {
         if !runs {
             continue;
         }
         let id = UnitId(i as u32);
         let from = state.bodies[i].position;
-        let seen = state
-            .ids()
-            .filter(|&t| {
-                let u = &state.units[t.index()];
-                u.alive
-                    && u.kind == UnitKind::Submarine
-                    && hostile(state.units[i].side, u.side)
+        let seen = subs
+            .iter()
+            .filter(|&&t| {
+                hostile(state.units[i].side, state.units[t.index()].side)
                     && state.sensors.holds(id, t)
             })
-            .map(|t| state.bodies[t.index()].position)
+            .map(|&t| state.bodies[t.index()].position)
             .min_by(|a, b| {
                 a.distance_squared(from)
                     .total_cmp(&b.distance_squared(from))
@@ -477,6 +484,8 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             state.ai.threat[i] = Some(p);
         }
     }
+    // The body below skips a unit not alive before it changes anything.
+    let live = state.live_ids();
     let SimState {
         tick,
         seed,
@@ -489,8 +498,10 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         detail,
         ..
     } = state;
-    for (index, row) in ai.rows.iter_mut().enumerate() {
-        let Some(h) = row else { continue };
+    for index in live.map(|id| id.index()) {
+        let Some(Some(h)) = ai.rows.get_mut(index) else {
+            continue;
+        };
         let (Some(info), Some(body)) = (units.get(index), bodies.get(index)) else {
             continue;
         };
@@ -598,16 +609,15 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
         is_ship,
         alert,
         threats,
+        boats,
         ..
     } = scratch;
-    // Alerted ships too: a new attack tells them where the threat is now.
-    refill(
-        is_ship,
-        state
-            .units
-            .iter()
-            .map(|u| u.alive && !u.player && u.kind == UnitKind::Ship),
-    );
+    // Alerted ships too: a new attack tells them where the threat is now. (A unit alive
+    // is never removed: the other rows are no ships to alert.)
+    fill_live(is_ship, state.units.len(), false, state.live_ids(), |id| {
+        let u = &state.units[id.index()];
+        u.alive && !u.player && u.kind == UnitKind::Ship
+    });
     refill(ships, state.live_ids().filter(|id| is_ship[id.index()]));
     if ships.is_empty() {
         return;
@@ -656,17 +666,28 @@ fn alarm_with(state: &mut SimState, first: usize, events: &[SimEvent], scratch: 
             _ => {}
         }
     }
+    // The surfaced boats alive, taken at the first armed merchant (all pure reads).
+    let mut boats_taken = false;
     for &s in ships.iter().filter(|&&s| !state.ai.alerted(s)) {
         let armed_merchant =
             matches!(&state.class_of(s).params, ClassParams::Ship(p) if p.is_merchant());
-        let Some(reach) = crate::guns::surface_reach(state, s).filter(|_| armed_merchant) else {
+        if !armed_merchant {
+            continue;
+        }
+        let Some(reach) = crate::guns::surface_reach(state, s) else {
             continue;
         };
-        let sighted = state.live_ids().any(|t| {
-            let u = &state.units[t.index()];
-            u.alive
-                && hostile(side(s), u.side)
-                && crate::guns::surfaced_boat(state, t)
+        if !boats_taken {
+            boats_taken = true;
+            boats.clear();
+            boats.extend(
+                state.live_ids().filter(|&t| {
+                    state.units[t.index()].alive && crate::guns::surfaced_boat(state, t)
+                }),
+            );
+        }
+        let sighted = boats.iter().any(|&t| {
+            hostile(side(s), state.units[t.index()].side)
                 && state.sensors.holds(s, t)
                 && near(s, state.bodies[t.index()].position, reach)
         });
@@ -698,9 +719,14 @@ pub(crate) struct AiScratch {
     /// The helmsmen's ships sailing their waypoints this tick ([`update`]: the fixed
     /// throttle law).
     fixed: Vec<UnitId>,
+    /// The running torpedoes lookouts can see and the live submarines ([`update`]).
+    running: Vec<UnitId>,
+    subs: Vec<UnitId>,
     /// The ships the alarm may alert, in id order, and the same as a mask ([`alarm`]).
     ships: Vec<UnitId>,
     is_ship: Vec<bool>,
+    /// The surfaced boats alive, in id order ([`alarm`]).
+    boats: Vec<UnitId>,
     /// The ships alerted this tick and the threats they learnt of ([`alarm`]).
     alert: Vec<UnitId>,
     threats: Vec<(UnitId, DVec3)>,

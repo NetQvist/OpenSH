@@ -16,29 +16,44 @@ pub(super) fn manned(state: &SimState, id: UnitId, station: GunStation) -> bool 
     }
 }
 
-/// The crew factor of a crewed boat's flak mount `mi` (twoteam/crew_spec_two_team.md 3.5
-/// (A): each flak gun works by its own mount's level, from its own men only, without the
-/// bridge officer; A?: an unmanned mount, at None, does not fire): 0 at None, else the
+/// The crew factor of each of a crewed boat's flak mounts (twoteam/crew_spec_two_team.md
+/// 3.5 (A): each flak gun works by its own mount's level, from its own men only, without
+/// the bridge officer; A?: an unmanned mount, at None, does not fire): 0 at None, else the
 /// level's value, at least `crew::SENSOR_FLOOR` (7.4). `None` for other mounts and for
-/// units without a crew model.
-pub(super) fn flak_mount_crew(state: &SimState, id: UnitId, mi: usize) -> Option<f64> {
+/// units without a crew model. Fills `out` with one entry per mount of `id` (the levels
+/// worked out once for all its flak mounts).
+pub(super) fn flak_mount_crews(state: &SimState, id: UnitId, out: &mut Vec<Option<f64>>) {
     let row = &state.guns.rows[id.index()];
-    if row.mounts.get(mi)?.station != GunStation::Flak {
-        return None;
-    }
-    let crew = state.crew.get(id)?;
+    out.clear();
+    out.resize(row.mounts.len(), None);
+    let Some(crew) = state.crew.get(id) else {
+        return;
+    };
     if !crew.layout.has(crate::crew::Compartment::Flak) {
-        return None;
+        return;
     }
-    let flak = |m: &&Mount| m.station == GunStation::Flak;
-    let k = row.mounts[..mi].iter().filter(flak).count();
-    let n = row.mounts.iter().filter(flak).count();
-    let level = crew.flak_mount_levels(n)[k];
-    Some(if level == crate::crew::EfficiencyLevel::None {
-        0.0
-    } else {
-        level.value().max(crate::crew::SENSOR_FLOOR)
-    })
+    let n = row
+        .mounts
+        .iter()
+        .filter(|m| m.station == GunStation::Flak)
+        .count();
+    if n == 0 {
+        return;
+    }
+    let levels = crew.flak_mount_levels(n);
+    let mut k = 0;
+    for (m, c) in row.mounts.iter().zip(out.iter_mut()) {
+        if m.station != GunStation::Flak {
+            continue;
+        }
+        let level = levels[k];
+        k += 1;
+        *c = Some(if level == crate::crew::EfficiencyLevel::None {
+            0.0
+        } else {
+            level.value().max(crate::crew::SENSOR_FLOOR)
+        });
+    }
 }
 
 /// The sea state for gunnery (the modelled sea's, else the sensors' environment).

@@ -23,14 +23,25 @@ pub(crate) struct Attacked {
 /// with the remembered contact it gives a ship that holds no contacts: back along the
 /// torpedo's track [`FIX_DISTANCE`] from where it was seen
 /// (twoteam/ai_escorts_spec_two_team.md 6.3 (A)).
-fn sightings(state: &SimState, out: &mut Vec<Attacked>) {
+fn sightings(
+    state: &SimState,
+    out: &mut Vec<Attacked>,
+    running: &mut Vec<UnitId>,
+    seen: &mut Vec<crate::weapons::wake::WakeSighting>,
+) {
     let tick = state.tick;
+    // Only the running torpedoes a lookout can see are ever sighted: none, no sighting.
+    crate::weapons::wake::fill_running(state, running);
+    if running.is_empty() {
+        return;
+    }
     for s in state.live_ids() {
         let u = &state.units[s.index()];
         if !u.alive || u.player || u.kind != UnitKind::Ship {
             continue;
         }
-        for w in crate::weapons::wake::sighted_torpedoes(state, s) {
+        crate::weapons::wake::sighted_among(state, s, running, seen);
+        for &w in seen.iter() {
             if !w.first || crate::asw::busy_with_contacts(state, s) {
                 continue;
             }
@@ -71,7 +82,13 @@ pub(crate) fn alarms(
     scratch: &mut crate::asw::AswScratch,
 ) {
     let tick = state.tick;
-    let crate::asw::AswScratch { hits, .. } = scratch;
+    let crate::asw::AswScratch {
+        hits,
+        running,
+        seen_wakes,
+        subs,
+        ..
+    } = scratch;
     hits.clear();
     let n = state.units.len();
     for e in events.iter().filter(|e| e.tick == tick) {
@@ -106,8 +123,8 @@ pub(crate) fn alarms(
             found: false,
         });
     }
-    sightings(state, hits);
-    detections(state, hits);
+    sightings(state, hits, running, seen_wakes);
+    detections(state, hits, subs);
     let night = state.sensors.environment.daylight < NIGHT;
     let mut flares: Vec<(UnitId, DVec3)> = Vec::new();
     for (k, a) in hits.iter().enumerate() {
@@ -242,17 +259,15 @@ pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
 /// hold a hostile boat (a fix within [`FRESH`]) and held none at the last tick offers it to
 /// its group's leader and passes it on ([`spread`]) like an alarm, the boat's position as
 /// its fix. Merchants and aircraft pass it like any unit.
-fn detections(state: &mut SimState, out: &mut Vec<Attacked>) {
+fn detections(state: &mut SimState, out: &mut Vec<Attacked>, boats: &mut Vec<UnitId>) {
     let tick = state.tick;
-    let boats: Vec<UnitId> = state
-        .live_ids()
-        .filter(|&t| {
-            let u = &state.units[t.index()];
-            u.alive && u.kind == UnitKind::Submarine
-        })
-        .collect();
-    let ids: Vec<UnitId> = state.live_ids().collect();
-    for id in ids {
+    boats.clear();
+    boats.extend(state.live_ids().filter(|&t| {
+        let u = &state.units[t.index()];
+        u.alive && u.kind == UnitKind::Submarine
+    }));
+    // The live ids own their list: the rows below may change while they are walked.
+    for id in state.live_ids() {
         let i = id.index();
         let u = &state.units[i];
         let looks = u.alive

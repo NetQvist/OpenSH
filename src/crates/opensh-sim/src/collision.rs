@@ -258,17 +258,22 @@ fn shape(state: &SimState, hulls: &Hulls, id: UnitId) -> Option<Shape> {
 /// play close enough to touch one (no two hulls out of play touch). A hull's bound lies
 /// within its class's [`extent`] of its origin, so one whose origin is farther from a
 /// bound in play than that bound's half-diagonal plus the extent cannot touch it.
-fn gather_shapes(state: &SimState, hulls: &Hulls, shapes: &mut Vec<Shape>) {
+fn gather_shapes(state: &SimState, hulls: &Hulls, buf: &mut GatherScratch) {
+    let GatherScratch {
+        shapes,
+        in_play,
+        extents,
+    } = buf;
     let full = |id: UnitId| state.detail.full(id);
     let hull_kind = |id: UnitId| {
         let u = &state.units[id.index()];
         u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
     };
-    let in_play = state
+    let count = state
         .live_ids()
         .filter(|&id| full(id) && hull_kind(id))
         .count();
-    if state.scratch.brute_force || in_play > FEW_IN_PLAY {
+    if state.scratch.brute_force || count > FEW_IN_PLAY {
         refill(
             shapes,
             state.live_ids().filter_map(|id| shape(state, hulls, id)),
@@ -276,12 +281,14 @@ fn gather_shapes(state: &SimState, hulls: &Hulls, shapes: &mut Vec<Shape>) {
         return;
     }
     shapes.clear();
-    let in_play: Vec<Shape> = state
-        .live_ids()
-        .filter(|&id| full(id))
-        .filter_map(|id| shape(state, hulls, id))
-        .collect();
-    let mut extents: Vec<Option<f64>> = Vec::new();
+    refill(
+        in_play,
+        state
+            .live_ids()
+            .filter(|&id| full(id))
+            .filter_map(|id| shape(state, hulls, id)),
+    );
+    extents.clear();
     let mut k = 0;
     for id in state.live_ids() {
         if k < in_play.len() && in_play[k].id == id {
@@ -475,7 +482,7 @@ const FEW_IN_PLAY: usize = 8;
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.collision);
     let CollisionScratch {
-        shapes,
+        gather,
         before,
         index,
         near,
@@ -483,8 +490,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         walls,
     } = &mut scratch;
     let hulls = std::mem::take(&mut state.collisions.hulls);
-    gather_shapes(state, &hulls, shapes);
+    gather_shapes(state, &hulls, gather);
     state.collisions.hulls = hulls;
+    let shapes = &gather.shapes;
     // Last tick's contacts, in id order (the pairs are found in that order).
     std::mem::swap(before, &mut state.collisions.pairs);
     state.collisions.pairs.clear();
@@ -568,7 +576,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         resolve(state, a, b, &c, new, events);
     }
     // Then the hulls in play against the quays and piers.
-    statics::update(state, walls, events);
+    statics::update(state, shapes, walls, events);
     state.scratch.collision = scratch;
 }
 
@@ -576,7 +584,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 #[derive(Default)]
 pub(crate) struct CollisionScratch {
     /// Every hull's shape this tick.
-    shapes: Vec<Shape>,
+    gather: GatherScratch,
     /// Last tick's contacts.
     before: Vec<(UnitId, UnitId)>,
     /// The shapes by centre (broad phase).
@@ -585,8 +593,19 @@ pub(crate) struct CollisionScratch {
     near: Vec<(u32, u32)>,
     /// The boxes of a close pair that reach the other hull.
     boxes: (Vec<Candidate>, Vec<Candidate>),
-    /// The walls near a hull (`statics`).
-    walls: Vec<statics::Wall>,
+    /// The walls near a hull and the hulls touching one (`statics`).
+    walls: statics::WallScratch,
+}
+
+/// The shapes of the tick and [`gather_shapes`]' own lists.
+#[derive(Default)]
+struct GatherScratch {
+    /// Every hull's shape this tick (id order).
+    shapes: Vec<Shape>,
+    /// The shapes of the hulls in play (few in play).
+    in_play: Vec<Shape>,
+    /// Per class, how far a hull's bound reaches from its origin (`extent`).
+    extents: Vec<Option<f64>>,
 }
 
 /// Unit vector to starboard of `heading` (mission frame).

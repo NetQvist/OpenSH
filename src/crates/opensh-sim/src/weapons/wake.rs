@@ -157,16 +157,64 @@ pub fn sighted_torpedoes(state: &SimState, observer: UnitId) -> Vec<WakeSighting
     out
 }
 
+/// [`sighted_torpedoes`] into `out` (cleared first), looking only at `running` (the
+/// running torpedoes lookouts can see, [`fill_running`], taken this tick with nothing
+/// changed since).
+pub(crate) fn sighted_among(
+    state: &SimState,
+    observer: UnitId,
+    running: &[UnitId],
+    out: &mut Vec<WakeSighting>,
+) {
+    out.clear();
+    out.extend(sightings_of(state, observer, running.iter().copied()));
+    out.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+}
+
 /// The nearest wake `observer` sees heading for its hull ([`sighted_torpedoes`]'s first
-/// threat), without building the list.
-pub(crate) fn nearest_threat(state: &SimState, observer: UnitId) -> Option<WakeSighting> {
-    sightings(state, observer)
+/// threat), without building the list; looking only at `running` ([`sighted_among`]).
+pub(crate) fn nearest_threat_among(
+    state: &SimState,
+    observer: UnitId,
+    running: &[UnitId],
+) -> Option<WakeSighting> {
+    sightings_of(state, observer, running.iter().copied())
         .filter(|w| w.threat)
         .min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
+/// Fills `out` with the running torpedoes lookouts can see at all, in id order: the only
+/// units [`sighted_torpedoes`] can give (a torpedo alive is never removed, so the live
+/// rows hold them all).
+pub(crate) fn fill_running(state: &SimState, out: &mut Vec<UnitId>) {
+    out.clear();
+    out.extend(state.live_ids().filter(|&t| running(state, t)));
+}
+
+/// A running torpedo of a type lookouts can see ([`fill_running`]).
+fn running(state: &SimState, t: UnitId) -> bool {
+    let u = &state.units[t.index()];
+    u.alive
+        && u.kind == UnitKind::Torpedo
+        && state.weapons.run(t).is_some()
+        && visible_track(state, t)
+}
+
 /// [`sighted_torpedoes`] in id order.
 fn sightings(state: &SimState, observer: UnitId) -> impl Iterator<Item = WakeSighting> + '_ {
+    sightings_of(
+        state,
+        observer,
+        state.live_ids().filter(move |&t| running(state, t)),
+    )
+}
+
+/// [`sightings`] among `torpedoes` (running ones a lookout can see, in id order).
+fn sightings_of<'a>(
+    state: &'a SimState,
+    observer: UnitId,
+    torpedoes: impl Iterator<Item = UnitId> + 'a,
+) -> impl Iterator<Item = WakeSighting> + 'a {
     let watch = state.units.get(observer.index()).is_some_and(|info| {
         info.alive
             && match info.kind {
@@ -182,65 +230,55 @@ fn sightings(state: &SimState, observer: UnitId) -> impl Iterator<Item = WakeSig
         .unwrap_or_default();
     let half = state.weapons.hull(observer).map_or(0.0, |h| h.length / 2.0);
     let look = lookout_clock(state, observer);
-    state
-        .ids()
-        .filter(move |_| watch)
-        .filter(|&t| {
-            let u = &state.units[t.index()];
-            u.alive
-                && u.kind == UnitKind::Torpedo
-                && state.weapons.run(t).is_some()
-                && visible_track(state, t)
-        })
-        .filter_map(move |t| {
-            let b = state.bodies[t.index()];
-            let rel = plane(b.position) - plane(own.position);
-            let distance = rel.length();
-            let vel = direction(b.heading) * b.speed - direction(own.heading) * own.speed;
-            // Closing speed (m/s): only torpedoes closing on the ship are watched.
-            let closing = if distance > 1e-6 {
-                -rel.dot(vel) / distance
-            } else {
-                0.0
-            };
-            if closing <= CLOSING_MIN || distance > VIS_MAX {
-                return None;
+    torpedoes.filter(move |_| watch).filter_map(move |t| {
+        let b = state.bodies[t.index()];
+        let rel = plane(b.position) - plane(own.position);
+        let distance = rel.length();
+        let vel = direction(b.heading) * b.speed - direction(own.heading) * own.speed;
+        // Closing speed (m/s): only torpedoes closing on the ship are watched.
+        let closing = if distance > 1e-6 {
+            -rel.dot(vel) / distance
+        } else {
+            0.0
+        };
+        if closing <= CLOSING_MIN || distance > VIS_MAX {
+            return None;
+        }
+        // The draw's distance for the torpedo's own speed (steady over its run).
+        let range = sight_range(state, observer, t, b.speed.abs().max(closing));
+        // Where the torpedo was `ago` seconds back on the present courses and speeds
+        // (`None`: it was not yet running then).
+        let travelled = state.weapons.run(t).map_or(0.0, |r| r.travelled);
+        let back =
+            |ago: f64| (travelled >= b.speed.abs() * ago).then(|| (rel - vel * ago).length());
+        // An enemy ship's lookouts look at their rounds: the torpedo counts as seen
+        // while it was within the distance at the latest round, and as new at the
+        // round where it came within it.
+        let (seen_at, before) = match look {
+            LookoutClock::EveryTick => (Some(distance), back(crate::time::DT)),
+            LookoutClock::Rounds { since, ended } => {
+                (back(since), ended.and_then(|l| back(since + l)))
             }
-            // The draw's distance for the torpedo's own speed (steady over its run).
-            let range = sight_range(state, observer, t, b.speed.abs().max(closing));
-            // Where the torpedo was `ago` seconds back on the present courses and speeds
-            // (`None`: it was not yet running then).
-            let travelled = state.weapons.run(t).map_or(0.0, |r| r.travelled);
-            let back =
-                |ago: f64| (travelled >= b.speed.abs() * ago).then(|| (rel - vel * ago).length());
-            // An enemy ship's lookouts look at their rounds: the torpedo counts as seen
-            // while it was within the distance at the latest round, and as new at the
-            // round where it came within it.
-            let (seen_at, before) = match look {
-                LookoutClock::EveryTick => (Some(distance), back(crate::time::DT)),
-                LookoutClock::Rounds { since, ended } => {
-                    (back(since), ended.and_then(|l| back(since + l)))
-                }
-            };
-            if seen_at.is_none_or(|d| d > range) {
-                return None;
-            }
-            let first = match look {
-                LookoutClock::Rounds { ended: None, .. } => false,
-                _ => before.is_none_or(|d| d > range),
-            };
-            let (closest, time) = closest_approach(rel, vel);
-            Some(WakeSighting {
-                torpedo: t,
-                position: b.position,
-                heading: b.heading,
-                distance,
-                closest,
-                time_to_closest: time,
-                threat: time > 0.0 && closest <= half + THREAT_MARGIN,
-                first,
-            })
+        };
+        if seen_at.is_none_or(|d| d > range) {
+            return None;
+        }
+        let first = match look {
+            LookoutClock::Rounds { ended: None, .. } => false,
+            _ => before.is_none_or(|d| d > range),
+        };
+        let (closest, time) = closest_approach(rel, vel);
+        Some(WakeSighting {
+            torpedo: t,
+            position: b.position,
+            heading: b.heading,
+            distance,
+            closest,
+            time_to_closest: time,
+            threat: time > 0.0 && closest <= half + THREAT_MARGIN,
+            first,
         })
+    })
 }
 
 /// When an observer's lookouts look for torpedoes (twoteam/ai_escorts_spec_two_team.md

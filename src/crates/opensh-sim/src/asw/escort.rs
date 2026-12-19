@@ -511,7 +511,8 @@ pub const TARGET_NEARER: f64 = 100.0;
 /// the kinds' preference, [`crate::ai::target_preference`], ties): the one the fewest
 /// other escorts already hunt, then the nearest, the present target kept unless another
 /// is [`TARGET_NEARER`] nearer.
-fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
+/// `hunting`: the rows whose mode is not patrol (any order).
+fn best_fix(state: &SimState, id: UnitId, hunting: &[usize]) -> Option<(UnitId, Fix, u8)> {
     let from = state.bodies[id.index()].position;
     let current = state.asw.rows[id.index()].target;
     // (hunters, distance, knowledge) of the best boat so far.
@@ -528,14 +529,9 @@ fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
         let Some(k) = own_fix(state, id, t) else {
             continue;
         };
-        let hunters = state
-            .asw
-            .rows
+        let hunters = hunting
             .iter()
-            .enumerate()
-            .filter(|&(j, r)| {
-                j != id.index() && r.mode != EscortMode::Patrol && r.target == Some(t)
-            })
+            .filter(|&&j| j != id.index() && state.asw.rows[j].target == Some(t))
             .count();
         // The present target counts as nearer by the margin.
         let d = horizontal_hypot(k.1.position - from)
@@ -556,12 +552,30 @@ fn best_fix(state: &SimState, id: UnitId) -> Option<(UnitId, Fix, u8)> {
 fn own_fix(state: &SimState, id: UnitId, t: UnitId) -> Option<(UnitId, Fix, u8)> {
     let from = state.bodies[id.index()].position;
     let a = &state.sensors.acoustic;
-    let candidates = [
-        a.sonar_fix(id, t).map(|f| (f, 2u8)),
-        state.sensors.visual_fix(id, t).map(|f| (f, 1u8)),
-        super::radar::fix(state, id, t).map(|f| (f, 1u8)),
-        // The boat's own radar heard (`sensors::intercept`: bearing, rough range).
-        state.sensors.intercept.fix(id, t).map(|f| (f, 0u8)),
+    // The fixes come by falling quality and `better` never takes a lower quality over a
+    // higher one, so once a quality has a fix the lower ones (pure reads and stateless
+    // rolls) cannot change the result and are not looked at.
+    let mut known: Option<(UnitId, Fix, u8)> = None;
+    let take = |known: &mut Option<(UnitId, Fix, u8)>, f: Option<Fix>, q: u8| {
+        if let Some(f) = f
+            && better((t, f, q), *known)
+        {
+            *known = Some((t, f, q));
+        }
+    };
+    take(&mut known, a.sonar_fix(id, t), 2);
+    if known.is_some() {
+        return known;
+    }
+    take(&mut known, state.sensors.visual_fix(id, t), 1);
+    take(&mut known, super::radar::fix(state, id, t), 1);
+    if known.is_some() {
+        return known;
+    }
+    // The boat's own radar heard (`sensors::intercept`: bearing, rough range).
+    take(&mut known, state.sensors.intercept.fix(id, t), 0);
+    take(
+        &mut known,
         a.hydrophone_fix(id, t).map(|f| {
             let d = f.position - from;
             let r = roll(
@@ -572,22 +586,14 @@ fn own_fix(state: &SimState, id: UnitId, t: UnitId) -> Option<(UnitId, Fix, u8)>
             );
             let k = HYDRO_RANGE_SPREAD.0 + HYDRO_RANGE_SPREAD.1 * r;
             let est = from + DVec3::new(d.x, 0.0, d.z) * k;
-            (
-                Fix {
-                    position: est,
-                    velocity: DVec3::ZERO,
-                    at: f.at,
-                },
-                0u8,
-            )
+            Fix {
+                position: est,
+                velocity: DVec3::ZERO,
+                at: f.at,
+            }
         }),
-    ];
-    let mut known: Option<(UnitId, Fix, u8)> = None;
-    for (f, q) in candidates.into_iter().flatten() {
-        if better((t, f, q), known) {
-            known = Some((t, f, q));
-        }
-    }
+        0,
+    );
     known
 }
 

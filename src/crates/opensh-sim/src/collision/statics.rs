@@ -264,22 +264,56 @@ fn near(s: &Shape, walls: &[Wall], margin: f64) -> bool {
         .any(|(_, p)| walls.iter().any(|w| wall_depth(p, w, margin).is_some()))
 }
 
-/// Hulls in play against the walls of the static source (after the hull pairs).
-pub(super) fn update(state: &mut SimState, walls: &mut Vec<Wall>, events: &mut Vec<SimEvent>) {
+/// The per-tick lists of [`update`] (collision's `scratch`).
+#[derive(Default)]
+pub(super) struct WallScratch {
+    /// The walls near a hull.
+    walls: Vec<Wall>,
+    /// The hulls touching a wall this tick (becomes [`WallContacts`]' list; last tick's
+    /// list comes back to be refilled).
+    touching: Vec<UnitId>,
+}
+
+/// Hulls in play against the walls of the static source (after the hull pairs). `shapes`:
+/// the tick's shapes as the hull pairs took them (id order; every hull in play with a
+/// shape is among them).
+pub(super) fn update(
+    state: &mut SimState,
+    shapes: &[Shape],
+    buf: &mut WallScratch,
+    events: &mut Vec<SimEvent>,
+) {
     let Some(source) = state.collisions.statics.clone() else {
         return;
     };
     let hulls = std::mem::take(&mut state.collisions.hulls);
     let mut log = std::mem::take(&mut state.collisions.walls);
-    let ids: Vec<UnitId> = state
-        .live_ids()
-        .filter(|&id| state.detail.full(id))
-        .collect();
-    let mut touching = Vec::new();
+    let WallScratch { walls, touching } = buf;
+    touching.clear();
     let tick = state.tick.0;
-    for &id in &ids {
-        let Some(s) = shape(state, &hulls, id) else {
+    // The hulls in play, in id order. A shape reads only its own unit (body, flooding,
+    // class), and a push moves only the hulls it pushes: the shape the hull pairs took is
+    // this one but for a hull a pair pushed this tick, which is worked out again (it may
+    // have sunk). A wall's push moves only its own hull, tested once.
+    for taken in shapes {
+        let id = taken.id;
+        if !state.detail.full(id) {
             continue;
+        }
+        let pushed = state
+            .collisions
+            .pairs
+            .iter()
+            .any(|&(a, b)| a == id || b == id);
+        let fresh;
+        let s = if pushed {
+            let Some(s) = shape(state, &hulls, id) else {
+                continue;
+            };
+            fresh = s;
+            &fresh
+        } else {
+            taken
         };
         walls.clear();
         let reach = s.bound.half.length() + (s.bound.centre - s.origin).length() + CLEAR_MARGIN;
@@ -288,15 +322,15 @@ pub(super) fn update(state: &mut SimState, walls: &mut Vec<Wall>, events: &mut V
             continue;
         }
         let was_touching = log.touching.binary_search(&id).is_ok();
-        match hit(&s, walls) {
+        match hit(s, walls) {
             Some(h) => {
                 touching.push(id);
-                if resolve(state, &s, &h, !was_touching, events) && !s.submarine {
+                if resolve(state, s, &h, !was_touching, events) && !s.submarine {
                     grind(&mut log, id, tick);
                 }
             }
             None => {
-                if was_touching && near(&s, walls, CLEAR_MARGIN) {
+                if was_touching && near(s, walls, CLEAR_MARGIN) {
                     touching.push(id);
                 }
             }
@@ -323,7 +357,7 @@ pub(super) fn update(state: &mut SimState, walls: &mut Vec<Wall>, events: &mut V
             b.turn_rate = 0.0;
         }
     }
-    log.touching = touching;
+    std::mem::swap(&mut log.touching, touching);
     state.collisions.walls = log;
     state.collisions.hulls = hulls;
 }

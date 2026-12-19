@@ -48,6 +48,9 @@ pub struct TrackTable {
     busy: Vec<IdSet>,
     /// Per row, its logical width (the save's `n`; beyond every target the row holds).
     widths: Vec<usize>,
+    /// The last [`TrackTable::widen_all`]: its `n` and the rows there were (the widths only
+    /// grow, so another call with both the same changes nothing). Not saved.
+    widened: Option<(usize, usize)>,
 }
 
 impl std::fmt::Debug for TrackTable {
@@ -94,6 +97,7 @@ impl From<Vec<Vec<Track>>> for TrackTable {
             rows,
             busy: Vec::new(),
             widths,
+            widened: None,
         };
         t.rebuild();
         t
@@ -172,6 +176,19 @@ impl TrackTable {
     pub(super) fn widen(&mut self, observer: usize, n: usize) {
         let w = &mut self.widths[observer];
         *w = (*w).max(n);
+    }
+
+    /// Widens the rows of observers `0..n` to `n` targets ([`TrackTable::widen`]; every
+    /// tick: only when `n` or the rows changed since the last call).
+    pub(super) fn widen_all(&mut self, n: usize) {
+        let now = Some((n, self.rows.len()));
+        if self.widened == now {
+            return;
+        }
+        for o in 0..n {
+            self.widen(o, n);
+        }
+        self.widened = now;
     }
 
     /// Every target some row's track is not idle for, into `out` (ids below `n`).
@@ -272,6 +289,7 @@ impl opensh_save::Mirror for TrackTable {
     fn load_saved(&mut self, saved: Vec<SavedRow>) -> Result<(), String> {
         self.rows.clear();
         self.widths.clear();
+        self.widened = None;
         for r in saved {
             let mut row = TrackRow::default();
             for (i, t) in r.tracks {

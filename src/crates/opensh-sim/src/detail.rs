@@ -43,7 +43,9 @@ mod save;
 
 use glam::DVec3;
 
+use crate::broad::SweepIndex;
 use crate::convoy::ConvoyId;
+use crate::scratch::refill;
 use crate::sensors::{Reach, ReachLook};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -111,7 +113,7 @@ impl Default for DetailConfig {
 }
 
 /// The detail table (`SimState::detail`).
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct DetailState {
     /// The rules' margins and intervals.
@@ -129,6 +131,59 @@ pub struct DetailState {
     watching: Vec<bool>,
     /// The last check that found a reason for each unit to watch.
     last_watch: Vec<Option<Tick>>,
+    /// A check's working lists, kept for the next (not saved; not part of the state).
+    #[serde(skip)]
+    lists: CheckLists,
+}
+
+impl std::fmt::Debug for DetailState {
+    /// The state without the working lists (as derived otherwise).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DetailState")
+            .field("config", &self.config)
+            .field("force_full", &self.force_full)
+            .field("levels", &self.levels)
+            .field("last_in", &self.last_in)
+            .field("grouped", &self.grouped)
+            .field("watching", &self.watching)
+            .field("last_watch", &self.last_watch)
+            .finish()
+    }
+}
+
+/// The lists a check works with ([`update`], [`perceive`]), refilled at each check. They
+/// carry nothing from one check to the next: equal whatever they hold, and a clone starts
+/// empty.
+#[derive(Default)]
+struct CheckLists {
+    players: Vec<UnitId>,
+    /// Per unit: in play now.
+    in_play: Vec<bool>,
+    /// Per unit: a reason to watch now.
+    watch: Vec<bool>,
+    /// Per unit: wanted at full detail.
+    wanted: Vec<bool>,
+    /// Per unit: its sensors' reach, and its reach against any target.
+    reach: Vec<Reach>,
+    any: Vec<f64>,
+    /// The units in play that look on a player boat's behalf.
+    perceivers: Vec<usize>,
+    /// The live units by position.
+    hostiles: SweepIndex,
+    /// The torpedoes running: where, and how far each can still run.
+    torpedoes: Vec<(DVec3, f64)>,
+}
+
+impl Clone for CheckLists {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for CheckLists {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl DetailState {
@@ -238,17 +293,27 @@ pub fn update(state: &mut SimState) {
     if !state.tick.0.is_multiple_of(cfg.check_ticks.max(1)) {
         return;
     }
-    let players: Vec<UnitId> = state.players().collect();
-    if players.is_empty() {
+    let mut lists = std::mem::take(&mut state.detail.lists);
+    refill(&mut lists.players, state.players());
+    if lists.players.is_empty() {
+        state.detail.lists = lists;
         // Nobody to perceive anything: every unit at full detail (as the sea's sampling).
         if state.detail.any_reduced() {
             restore_all(state);
         }
         return;
     }
-    let (in_play, watch) = perceive(state, &players);
+    let players = std::mem::take(&mut lists.players);
+    perceive(state, &players, &mut lists);
+    lists.players = players;
     let tick = state.tick;
     let hold = (cfg.hold / DT) as u64;
+    let CheckLists {
+        in_play,
+        watch,
+        wanted,
+        ..
+    } = &mut lists;
     for (i, &reason) in watch.iter().enumerate() {
         let always = !watcher(state, UnitId(i as u32));
         let d = &mut state.detail;
@@ -258,16 +323,17 @@ pub fn update(state: &mut SimState) {
         d.watching[i] =
             reason || always || d.last_watch[i].is_some_and(|t| tick.0.saturating_sub(t.0) < hold);
     }
-    let mut wanted: Vec<bool> = (0..n)
-        .map(|i| {
+    refill(
+        wanted,
+        (0..n).map(|i| {
             if in_play[i] {
                 state.detail.last_in[i] = Some(tick);
             }
             in_play[i]
                 || state.detail.last_in[i].is_some_and(|t| tick.0.saturating_sub(t.0) < hold)
                 || !managed(state, UnitId(i as u32))
-        })
-        .collect();
+        }),
+    );
     // A formation comes into play whole: when any member keeping station is wanted, all
     // are (and a group comes back as one).
     let formations: Vec<Vec<UnitId>> = (0..convoys)
@@ -317,6 +383,7 @@ pub fn update(state: &mut SimState) {
             enter_play(state, id);
         }
     }
+    state.detail.lists = lists;
 }
 
 /// A unit comes into play: out of play it looked at neither the floor nor the fields, so
@@ -365,8 +432,11 @@ fn flat_distance(a: DVec3, b: DVec3) -> f64 {
 
 /// Which units are in play now (module docs; units the rules do not manage are), and which
 /// have a reason to watch ([`watcher`]s with a hostile within reach either way, or engaged;
-/// false for the others, which always watch).
-fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
+/// false for the others, which always watch): `lists.in_play` and `lists.watch`.
+///
+/// Only the units not removed are worked out (`SimState::live_ids`): a unit the rules
+/// manage, a [`watcher`] and a `live` unit are none removed.
+fn perceive(state: &SimState, players: &[UnitId], lists: &mut CheckLists) {
     let n = state.units.len();
     let cfg = &state.detail.config;
     let look = ReachLook::new(state);
@@ -381,18 +451,29 @@ fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
         let u = &state.units[i];
         u.alive && !u.removed && u.kind != UnitKind::Torpedo
     };
-    let (reach, any) = sensor_reach(state, &look, live);
+    let CheckLists {
+        in_play,
+        watch,
+        reach,
+        any,
+        perceivers,
+        hostiles,
+        torpedoes,
+        ..
+    } = lists;
+    sensor_reach(state, &look, live, reach, any);
+    let (reach, any) = (&*reach, &*any);
     let pos = |i: usize| state.bodies[i].position;
-    let mut in_play: Vec<bool> = (0..n).map(|i| !managed(state, UnitId(i as u32))).collect();
+    refill(in_play, (0..n).map(|i| !managed(state, UnitId(i as u32))));
     // Each player boat's sensors on the unit and the unit's on the boat (several boats in
     // multiplayer, ADR 0025: in play for any of them).
     for &player in players {
         let p = player.index();
-        for i in 0..n {
+        for id in state.live_ids() {
+            let i = id.index();
             if in_play[i] {
                 continue;
             }
-            let id = UnitId(i as u32);
             let d = flat_distance(pos(i), pos(p));
             let m = margin(i);
             // Beyond either's reach of any target (`any`, which bounds the terms below):
@@ -409,29 +490,24 @@ fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
     // Own-side units in a player boat's reach look on its behalf; hostile units within
     // reach of each other may fight.
     let is_player = |i: usize| players.iter().any(|q| q.index() == i);
-    let perceivers: Vec<usize> = (0..n)
-        .filter(|&i| {
+    let live_rows = || state.live_ids().map(UnitId::index).filter(|&i| live(i));
+    refill(
+        perceivers,
+        live_rows().filter(|&i| {
             !is_player(i)
-                && live(i)
                 && in_play[i]
                 && players.iter().any(|q| {
                     let p = q.index();
                     state.units[i].side == state.units[p].side
                         && flat_distance(pos(i), pos(p)) <= any[p].max(any[i]) + cfg.leave_margin
                 })
-        })
-        .collect();
-    // The live units by position, looked up within the widest reach of any.
-    let mut hostiles = crate::broad::SweepIndex::default();
-    hostiles.rebuild(
-        (0..n)
-            .filter(|&i| live(i))
-            .map(|i| (i as u32, pos(i).x, pos(i).z)),
+        }),
     );
-    let widest = (0..n)
-        .filter(|&i| live(i))
-        .map(|i| any[i])
-        .fold(
+    // The live units by position, looked up within the widest reach of any.
+    hostiles.rebuild(live_rows().map(|i| (i as u32, pos(i).x, pos(i).z)));
+    let hostiles = &*hostiles;
+    let widest =
+        live_rows().map(|i| any[i]).fold(
             0.0,
             |w: f64, a| if a.is_nan() { f64::NAN } else { w.max(a) },
         );
@@ -448,26 +524,27 @@ fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
         found
     };
     // The torpedoes running: where, and how far each can still run (its longest run).
-    let torpedoes = running_torpedoes(state);
-    let watch: Vec<bool> = (0..n)
-        .map(|i| {
-            let id = UnitId(i as u32);
-            if !watcher(state, id) {
-                return false;
-            }
-            let m = if state.detail.watches(id) {
-                cfg.leave_margin
-            } else {
-                cfg.enter_margin
-            };
-            near_hostile(i, m) || engaged(state, id, &torpedoes)
-        })
-        .collect();
-    for i in 0..n {
+    running_torpedoes(state, torpedoes);
+    let torpedoes = &*torpedoes;
+    watch.clear();
+    watch.resize(n, false);
+    for id in state.live_ids() {
+        let i = id.index();
+        if !watcher(state, id) {
+            continue;
+        }
+        let m = if state.detail.watches(id) {
+            cfg.leave_margin
+        } else {
+            cfg.enter_margin
+        };
+        watch[i] = near_hostile(i, m) || engaged(state, id, torpedoes);
+    }
+    for id in state.live_ids() {
+        let i = id.index();
         if in_play[i] {
             continue;
         }
-        let id = UnitId(i as u32);
         let m = margin(i);
         let at = pos(i);
         in_play[i] = perceivers.iter().any(|&q| {
@@ -476,62 +553,61 @@ fn perceive(state: &SimState, players: &[UnitId]) -> (Vec<bool>, Vec<bool>) {
                 && (d <= reach[q].sets().max(reach[i].sets()) + m
                     || d <= reach[q].visual_to(state, &look, id) + m)
         }) || near_hostile(i, m)
-            || engaged(state, id, &torpedoes)
+            || engaged(state, id, torpedoes)
             || (players
                 .iter()
                 .any(|p| flat_distance(at, pos(p.index())) <= cfg.hazard_reach)
                 && near_hazards(state, id));
     }
-    (in_play, watch)
 }
 
 /// Each unit's sensors (`live` units only) and its reach against any target, the tallest
-/// hull (a step of [`perceive`]).
+/// hull (a step of [`perceive`]), into `reach` and `any`. Every other row gets what
+/// [`Reach::default`] gives.
 fn sensor_reach(
     state: &SimState,
     look: &ReachLook,
     live: impl Fn(usize) -> bool,
-) -> (Vec<Reach>, Vec<f64>) {
+    reach: &mut Vec<Reach>,
+    any: &mut Vec<f64>,
+) {
     let n = state.units.len();
     let look = *look;
-    let top = (0..n)
-        .filter(|&i| live(i))
+    // A `live` unit is not removed: a live id.
+    let live_rows = || state.live_ids().map(UnitId::index).filter(|&i| live(i));
+    let top = live_rows()
         .filter_map(|i| state.damage.hull(UnitId(i as u32)))
         .map(|h| h.height)
         .fold(0.0, f64::max);
-    let reach: Vec<Reach> = (0..n)
-        .map(|i| {
-            if live(i) {
-                Reach::of(state, &look, UnitId(i as u32))
-            } else {
-                Reach::default()
-            }
-        })
-        .collect();
-    let any: Vec<f64> = reach
-        .iter()
-        .map(|r| r.visual_any(&look, top).max(r.sets()))
-        .collect();
-    (reach, any)
+    let any_of = |r: &Reach| r.visual_any(&look, top).max(r.sets());
+    reach.clear();
+    reach.resize(n, Reach::default());
+    any.clear();
+    any.resize(n, any_of(&Reach::default()));
+    for i in live_rows() {
+        reach[i] = Reach::of(state, &look, UnitId(i as u32));
+        any[i] = any_of(&reach[i]);
+    }
 }
 
 /// The torpedoes running: where, and how far each can still run (its longest run; a step
-/// of [`perceive`]).
-fn running_torpedoes(state: &SimState) -> Vec<(DVec3, f64)> {
-    let torpedoes: Vec<(DVec3, f64)> = state
-        .units
-        .iter()
-        .enumerate()
-        .filter(|(_, u)| u.alive && u.kind == UnitKind::Torpedo)
-        .map(|(t, u)| {
-            let run = match &state.classes[u.class.0 as usize].params {
-                ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
-                _ => 0.0,
-            };
-            (state.bodies[t].position, run)
-        })
-        .collect();
-    torpedoes
+/// of [`perceive`]), into `out`.
+fn running_torpedoes(state: &SimState, out: &mut Vec<(DVec3, f64)>) {
+    refill(
+        out,
+        state
+            .units
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.alive && u.kind == UnitKind::Torpedo)
+            .map(|(t, u)| {
+                let run = match &state.classes[u.class.0 as usize].params {
+                    ClassParams::Torpedo(p) => p.speeds.iter().map(|s| s.1).fold(0.0, f64::max),
+                    _ => 0.0,
+                };
+                (state.bodies[t].position, run)
+            }),
+    );
 }
 
 /// The unit is in a fight or its aftermath (module docs).

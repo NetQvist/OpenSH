@@ -350,6 +350,32 @@ lost unchanged (1289/96).
   convoy attack (18 units) 27.2 → 13.5, the night attack multiplayer mission (33 units,
   escort-heavy) 106.6 → 80.2. What remains is in damage upkeep and flooding, crew,
   fire, physics and the convoy guide.
+- **Allocation-free orders and escort stages:** the helmsmen's orders, the alarm, the
+  escorts' thinking and alarms, the charges and the guns no longer rescan every row ever
+  streamed in per unit, nor allocate per tick. A ship out of the fight
+  (`asw::dropped_out`, asked up to four times a ship a tick) first asks whether any
+  compartment holds water (`DamageState::holds_water`) and stops after the heel test
+  when none does: a dry hull's flotation sum and flooded share are 0, under both limits,
+  so the compartments' list and the class's flotation boxes are looked up only for a
+  flooding ship. The running torpedoes a lookout can see (`weapons::wake::fill_running`)
+  are listed once where the helmsmen's dodges and the escorts' sightings start: with none
+  the per-ship sightings are skipped, and otherwise each ship looks at that list
+  (`sighted_among`, `nearest_threat_among`, same order, same pure test) instead of every
+  row; a dead row gets no dodge worked out (its lookouts watch nothing). The escorts keep
+  the rows not on patrol in a list while they think (each escort's turn changes only its
+  own row, so the list is brought up to date after each turn): the count of hunters of a
+  boat and "another escort leads the attack" walk that list instead of every row. An
+  escort's own fix stops at the first quality that has one (the lower ones never win,
+  and they are pure reads and stateless rolls). The hulls a charge may strike are listed
+  only while a charge is in the water. The player boats' list, the boats' gun crews and
+  each boat's flak mounts' levels (worked out once a unit, not once a mount) go to reused
+  buffers, and the tick's refresh of the player boats and the live rows is one pass over
+  the units. The helmsmen's per-row values (out of the fight, dodges, runners), their
+  steering loop and the alarm's ship mask walk the live rows only, the alive submarines
+  (and, in the alarm, the surfaced ones) taken once instead of once a runner or armed
+  merchant: each of these skips a unit not alive before it changes anything, and a unit
+  alive is never removed. Every change only skips work that is a no-op or reads the same
+  values in the same order, so events, random draws and the state stay bit-identical.
 - **Removed units' rows** (the quiet sea after a long patrol): ×1024 is 20 480 ticks a
   second, 49 µs a tick with the streaming, and the game only asks for it on a quiet sea
   (the data caps compression near land and on contact). There the player's boat is
@@ -377,6 +403,33 @@ lost unchanged (1289/96).
   The test asserts the best window under 60 µs. What the removed rows still cost (some
   20 µs at 281 rows) is spread over the systems' per-unit tables (fire, damage, crew,
   ASW, guns), each a few nanoseconds a row.
+- **Per-row work for removed rows** (sensors, crew, collisions, detail check): the
+  sensors' per-unit buffers (the visual terms, what each target shows, the hydrophones'
+  and sonars' targets, operators, noise, rounds and memory, the disturbed water) are
+  `sensors::rows::Rows`: a fill resets only the rows the last one wrote and works out the
+  units in play, instead of rewriting a row (some 300 bytes for what a target shows) for
+  every unit ever streamed in; the broad phases' indexes and the horizon bound walk the
+  rows written, in id order. The rows' logical widths (`TrackTable::widen_all`) are
+  widened once when the units or rows change, not every row every tick; the visual pool's
+  count of observers that look walks the live rows; a listener that cannot listen skips
+  its own-speed term (pure); the lists of units due a round and in play are reused. The
+  crew's recount (every tick) counts the living men and takes each room's leader seats in
+  its one pass over the men (the sums in roster order, the seats sorted on the stack by
+  the same stable sort), and a petty officer's first qualification is read without
+  building his list. Collisions against the quays reuse the shapes the hull pairs took
+  (in id order) but for a hull a pair pushed this tick, which is worked out again (a
+  shape reads only its own unit, and a push or a blow moves and damages only the hulls it
+  strikes); their lists are reused. The detail check (once a second) keeps its lists and
+  works out the reach, the perceivers, the hostiles' index and the reasons to watch for
+  the live rows only (a unit the rules manage, a watcher and a live unit are never
+  removed; every other row gets the value the removed rows got). Everything skipped is
+  a no-op or reads the same values in the same order: events, random draws, saves and
+  the state stay bit-identical.
+  Measured together (two interleaved A/B rounds, shared machine): `stress_sim_tick_41_units`
+  stock 224–293 → 181–243, OAE 242–297 → 225–227, GWX 196–243 → 132–174 µs a tick (orders
+  62–76 → 24–37, ASW 8–14 → 1–6, crew 5–7 → 3 µs); the stock 1942 soak's median tick 23–24
+  → 17 µs. The soak's hourly state hashes (stock, OAE, GWX), its save round trips and the
+  contacts gained and lost are identical.
 - **Streaming ahead** (a patrol's streaming update, once a game minute; `game/threads.md`,
   "Data on the simulation thread"): the update placed the campaign's groups for the next
   update's time to read their classes ahead, and every tenth update headquarters' report

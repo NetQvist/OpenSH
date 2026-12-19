@@ -106,8 +106,13 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
     state.scratch.guns.landing = now;
 }
 
-/// The guns' per-tick buffer (`scratch`): the rounds landing this tick.
+/// The guns' per-tick buffers (`scratch`): the rounds landing this tick; the player boats
+/// and whether each one's deck and flak guns fired, and one unit's flak mounts' crew
+/// factors (`firing::update`).
 #[derive(Default)]
 pub(crate) struct ShellScratch {
     landing: Vec<Shell>,
+    pub(super) players: Vec<UnitId>,
+    pub(super) firing: Vec<[bool; 2]>,
+    pub(super) flak: Vec<Option<f64>>,
 }

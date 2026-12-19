@@ -470,15 +470,25 @@ impl SimState {
     /// [`SimState::units`] ([`SimState::player`]; every tick does this first), and the
     /// units not removed ([`SimState::live_ids`]).
     pub fn refresh_player(&mut self) {
-        self.player_index = self.find_player();
-        self.player_ids = self
-            .units
-            .iter()
-            .enumerate()
-            .filter(|(_, u)| u.player)
-            .map(|(i, _)| UnitId(i as u32))
-            .collect();
-        self.refresh_live();
+        // One pass over the units: the players, and whether the live list still holds
+        // (as `refresh_live` asks); the list is made anew only when it does not.
+        let rows = self.units.len() as u32;
+        let mut same = rows == self.live.rows;
+        let mut next = 0;
+        self.player_ids.clear();
+        for (i, u) in self.units.iter().enumerate() {
+            if u.player {
+                self.player_ids.push(UnitId(i as u32));
+            }
+            if same && !u.removed {
+                same = self.live.ids.get(next) == Some(&(i as u32));
+                next += 1;
+            }
+        }
+        self.player_index = self.player_ids.first().copied();
+        if !(same && next == self.live.ids.len()) {
+            self.refresh_live();
+        }
     }
 
     /// The one "as if loaded" step: re-makes the state a loaded game starts afresh on purpose,

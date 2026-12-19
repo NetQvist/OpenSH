@@ -325,6 +325,16 @@ impl CrewMember {
         out
     }
 
+    /// The first of [`Self::qualifications`] without building the list (the crew's effect
+    /// sums ask for it every tick).
+    pub fn first_qualification(&self) -> Option<Qualification> {
+        self.qualification_order
+            .iter()
+            .filter_map(|&i| Qualification::from_id(i64::from(i)))
+            .find(|q| self.has(*q))
+            .or_else(|| Qualification::ALL.into_iter().find(|q| self.has(*q)))
+    }
+
     /// Alive (wounded or healthy).
     pub fn alive(&self) -> bool {
         self.health != Health::Dead

@@ -161,11 +161,11 @@ pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
     {
         return false;
     }
-    let fill = state.damage.compartments(id);
+    let wet = state.damage.holds_water(id);
     // The hull's own attitude (the flooded hull's list and trim; the sea's rolling is not
     // counted): her upright axis more than 60° off the vertical by heel, trim or both, on
     // a ship that already counts as damaged (answers_round4_detect.md AI 8.2 (A)).
-    let damaged = state.damage.integrity(id) < 1.0 || fill.iter().any(|&f| f > 0.0);
+    let damaged = state.damage.integrity(id) < 1.0 || wet;
     if damaged
         && state
             .damage
@@ -174,6 +174,11 @@ pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
     {
         return true;
     }
+    // A dry hull: the flotation sum and the flooded share below are 0, under both limits.
+    if !wet {
+        return false;
+    }
+    let fill = state.damage.compartments(id);
     match state.asw.floats.get(&state.class_of(id).model) {
         Some(boxes) if !boxes.is_empty() => {
             let length = state.damage.hull(id).map_or(0.0, |h| h.length);
@@ -792,8 +797,16 @@ pub(crate) struct AswScratch {
     /// Which units are escorts, and each escort's own best fix (`escort::think`).
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, crate::sensors::acoustic::Fix, u8)>>,
+    /// The rows whose mode is not patrol, kept up to date while the escorts think
+    /// (`escort::think`).
+    hunting: Vec<usize>,
     /// This tick's torpedo attacks (`escort::Attacked`; `escort::alarms`).
     hits: Vec<escort::Attacked>,
+    /// The running torpedoes a lookout can see and one ship's sightings of them, the live
+    /// submarines (`escort::alarms`).
+    running: Vec<UnitId>,
+    seen_wakes: Vec<crate::weapons::wake::WakeSighting>,
+    subs: Vec<UnitId>,
     /// One escort's charges to launch: position, launcher (`escort::run_patterns`).
     launches: Vec<(DVec3, usize)>,
     /// The live hulls (unit, body, length, beam, a boat), the charges going off, the boats a

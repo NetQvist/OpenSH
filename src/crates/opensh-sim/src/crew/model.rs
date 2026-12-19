@@ -10,6 +10,19 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId};
 use crate::time::DT;
 
+/// The most leader seats any compartment has ([`super::data::SEATS`]).
+const MAX_SEATS: usize = {
+    let mut max = 0;
+    let mut i = 0;
+    while i < COMPARTMENTS {
+        if super::data::SEATS[i] as usize > max {
+            max = super::data::SEATS[i] as usize;
+        }
+        i += 1;
+    }
+    max
+};
+
 /// Seconds per unit of the `[FATIGUE_COEF]` rates: the rates are per 10 minutes. *(the observer,
 /// 2026-12-12; consistent with the data: a hard station at 0.05 wears a man out, `FatigueMax`
 /// 0.5, in 100 min, a quiet one at 0.01 in 8.3 h.)*
@@ -123,17 +136,32 @@ impl Crew {
     /// Recomputes men, effect sums and states of every compartment.
     pub(super) fn recompute(&mut self) {
         let mut status = [CompartmentStatus::default(); COMPARTMENTS];
-        for m in &self.members {
+        // One pass over the men: the sums in roster order, the living men and each room's
+        // leader seats ([`Self::seat_holders`]: its first living officers in roster order).
+        let mut living = [0u32; COMPARTMENTS];
+        let mut seats = [[0usize; MAX_SEATS]; COMPARTMENTS];
+        let mut seated = [0usize; COMPARTMENTS];
+        for (i, m) in self.members.iter().enumerate() {
             if let Some(c) = m.compartment {
                 let s = &mut status[c.id()];
                 s.men += 1;
                 s.effect += self.effect(m, c);
+                if m.alive() {
+                    living[c.id()] += 1;
+                    let n = &mut seated[c.id()];
+                    if m.crew_type == super::CrewType::Officer
+                        && *n < super::data::SEATS[c.id()] as usize
+                    {
+                        seats[c.id()][*n] = i;
+                        *n += 1;
+                    }
+                }
             }
         }
         // The bridge's leader seat counts for the deck gun and the flak too: its holder's
         // worth is added there in full (twoteam/crew_spec_two_team.md 2.2 (A); it is the
         // observed bars' 0.84 of a stock watch officer at morale 0.8).
-        let bridge = self.seat_holders(Compartment::Bridge);
+        let bridge = &seats[Compartment::Bridge.id()][..seated[Compartment::Bridge.id()]];
         for c in [Compartment::DeckGun, Compartment::Flak] {
             if self.layout.has(c) {
                 status[c.id()].effect += bridge
@@ -145,10 +173,12 @@ impl Crew {
         // A qualified officer in a leader seat multiplies the room's sum by his `QualEffect`;
         // one multiplier only, the best above 1 (3.3 (A)).
         for c in Compartment::ALL {
-            status[c.id()].effect *= self.seat_multiplier(c);
+            let at = if c.is_gun() { Compartment::Bridge } else { c };
+            let mut held = seats[at.id()];
+            status[c.id()].effect *= self.multiplier_of(c, &mut held[..seated[at.id()]]);
         }
         for c in Compartment::ALL {
-            let living = self.living_in(c);
+            let living = living[c.id()];
             let s = &mut status[c.id()];
             // A fully flooded or wrecked room has zero efficiency (twoteam/
             // behaviour_spec_two_team.md 1.4 (A)): its level reads None whatever men stand
@@ -194,6 +224,13 @@ impl Crew {
     /// ([`Self::seat_holders`]); a petty officer or seaman is never in one
     /// (twoteam/crew_spec_two_team.md 2.3, 3.3 (A)).
     pub fn seat_multiplier(&self, c: Compartment) -> f64 {
+        let mut holders = self.seat_holders(c);
+        self.multiplier_of(c, &mut holders)
+    }
+
+    /// [`Self::seat_multiplier`] of `c` with its seat holders given (member indices in
+    /// roster order; sorted here by rank, highest first, ties in roster order).
+    fn multiplier_of(&self, c: Compartment, holders: &mut [usize]) -> f64 {
         use super::Qualification as Q;
         let wanted: &[Q] = match c {
             Compartment::Bridge => &[Q::Watch, Q::Gunner, Q::FlakGunner],
@@ -208,14 +245,10 @@ impl Crew {
                 wanted.iter().any(|q| m.has(*q))
             }
         };
-        let mut holders: Vec<&super::CrewMember> = self
-            .seat_holders(c)
-            .into_iter()
-            .map(|i| &self.members[i])
-            .collect();
-        holders.sort_by_key(|m| std::cmp::Reverse(m.grade));
+        holders.sort_by_key(|&i| std::cmp::Reverse(self.members[i].grade));
         holders
-            .into_iter()
+            .iter()
+            .map(|&i| &self.members[i])
             .filter(|m| m.health == Health::Healthy && qualified(m))
             .map(|m| self.rules.rank(m.grade).qual_effect)
             .find(|&q| q > 1.0)
@@ -290,6 +323,17 @@ impl Crew {
             .find(|q| self.free(*q) > 0)
     }
 
+    /// A living man at the deck gun or the flak.
+    fn guns_living(&self) -> bool {
+        self.members.iter().any(|m| {
+            m.alive()
+                && matches!(
+                    m.compartment,
+                    Some(Compartment::DeckGun | Compartment::Flak)
+                )
+        })
+    }
+
     fn living_in(&self, c: Compartment) -> u32 {
         self.members
             .iter()
@@ -303,9 +347,7 @@ impl Crew {
         }
         // Bridge and guns can be manned together by hand: a watch put on the bridge while
         // the guns are manned is not the "guns just manned" move (it would send it below).
-        if c == Compartment::Bridge
-            && self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak) > 0
-        {
+        if c == Compartment::Bridge && self.guns_living() {
             self.guns_manned = true;
         }
         self.recompute();
@@ -707,7 +749,7 @@ impl Crew {
         }
         self.surfaced = Some(env.surfaced);
 
-        let guns = self.living_in(Compartment::DeckGun) + self.living_in(Compartment::Flak) > 0;
+        let guns = self.guns_living();
         if env.surfaced && guns && !self.guns_manned {
             // Manual: when the guns are used the watch goes to the quarters; the officer
             // stays and leads the guns (observed: the bridge with only its officer while

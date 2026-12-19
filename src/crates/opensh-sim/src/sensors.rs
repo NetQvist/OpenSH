@@ -31,6 +31,7 @@ mod pass;
 pub mod periscope;
 pub mod radar;
 mod reach;
+mod rows;
 mod save;
 mod sight;
 mod table;
@@ -48,12 +49,12 @@ use opensh_vfs::Vfs;
 use crate::broad::{IdSet, SweepIndex};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::WaveView;
-use crate::scratch::fill_live;
 use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::weather::local_sea;
 pub use reach::{ALL_ROUND, SensorRanges, sensor_ranges};
 pub(crate) use reach::{Reach, ReachLook};
+use rows::Rows;
 use table::{TrackRow, TrackTable};
 
 /// Geometric horizon distance per square root of height (m per √m, standard refraction).
@@ -534,14 +535,18 @@ struct EyeTerms {
 /// `local_visibility`: no visibility field (the environment's everywhere).
 #[derive(Default)]
 pub(crate) struct VisualScratch {
-    lookouts: Vec<f64>,
-    glow: Vec<f64>,
+    /// The units that start a detection round this tick (`begin_rounds`).
+    due: Vec<UnitId>,
+    /// The units that look or are seen this tick (not removed, in play), in id order.
+    play: Vec<UnitId>,
+    lookouts: Rows<f64>,
+    glow: Rows<f64>,
     local_visibility: Vec<f64>,
-    scope_eyes: Vec<Option<f64>>,
-    scopes: Vec<Option<[Option<periscope::RaisedMast>; 2]>>,
-    flare: Vec<f64>,
-    shown: Vec<Option<Shown>>,
-    velocities: Vec<DVec3>,
+    scope_eyes: Rows<Option<f64>>,
+    scopes: Rows<Option<[Option<periscope::RaisedMast>; 2]>>,
+    flare: Rows<f64>,
+    shown: Rows<Option<Shown>>,
+    velocities: Rows<DVec3>,
     /// The targets shown, by position (broad phase).
     index: SweepIndex,
     /// The targets one observer's pass visits.

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::broad::{IdSet, SweepIndex};
+use crate::sensors::rows::Rows;
 use crate::sensors::table::step;
 use crate::weather::local_sea;
 
@@ -25,7 +26,10 @@ pub(super) struct Hearing<'a> {
     player: Option<UnitId>,
     /// Every player boat ([`SimState::players`]; several in multiplayer, ADR 0025): pings
     /// heard, sound-contact reports and signals heard are theirs.
-    players: Vec<UnitId>,
+    players: &'a [UnitId],
+    /// The units that listen or make a target (not removed, in play), in id order: the
+    /// rows of the per-unit values not left at a removed unit's.
+    play: &'a [UnitId],
     classes: &'a [ContactClass],
     operators: &'a [f64],
     factors: crate::sensors::factors::AcousticFactors,
@@ -59,27 +63,31 @@ pub(super) struct Hearing<'a> {
 /// [`Hearing`]).
 #[derive(Default)]
 pub(crate) struct AcousticScratch {
+    players: Vec<UnitId>,
+    play: Vec<UnitId>,
     classes: Vec<ContactClass>,
-    operators: Vec<f64>,
-    noises: Vec<f64>,
-    floors: Vec<Option<f64>>,
+    operators: Rows<f64>,
+    noises: Rows<f64>,
+    floors: Rows<Option<f64>>,
     boats: Vec<bool>,
     ai: Vec<bool>,
-    deaf: Vec<bool>,
-    targets: Vec<Option<(Body, HullProfile, f64, f64)>>,
-    velocities: Vec<DVec3>,
+    deaf: Rows<bool>,
+    targets: Rows<Option<(Body, HullProfile, f64, f64)>>,
+    velocities: Rows<DVec3>,
     seas: Vec<f64>,
-    shares: Vec<f64>,
-    /// Each unit's enemy detection round this tick (its length, s; `detect::Rounds`).
-    rounds: Vec<Option<f64>>,
-    /// Each hunting unit's memory of its boat (`asw::escort::memory`).
-    memory: Vec<Option<crate::asw::escort::Memory>>,
+    shares: Rows<f64>,
+    /// Each listener's enemy detection round this tick (its length, s; `detect::Rounds`;
+    /// read for the listeners in play only).
+    rounds: Rows<Option<f64>>,
+    /// Each hunting listener's memory of its boat (`asw::escort::memory`; read for the
+    /// listeners in play only).
+    memory: Rows<Option<crate::asw::escort::Memory>>,
     /// Decoys taken for boats this tick: (listener, decoy).
     taken: Vec<(UnitId, u32)>,
     /// The targets by position (broad phase) and the ones a pass visits.
     near: Near,
     /// Per target: in water disturbed by depth charges.
-    stirred: Vec<bool>,
+    stirred: Rows<bool>,
 }
 
 /// The broad phase of the acoustic passes: the targets by position, and the set of
@@ -121,10 +129,10 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         env.sea_state = s;
     }
     let player = state.player();
-    let players: Vec<UnitId> = state.players().collect();
+    crate::scratch::refill(&mut buf.players, state.players());
     // Units streamed out of the patrol (`removed`) neither listen nor make a target: their
     // operators, noise, floor, sea, deafness and velocity are never read and get the
-    // values a removed unit gets (`fill_live`: a patrol keeps a row for every unit it ever
+    // values a removed unit gets (`Rows::fill`: a patrol keeps a row for every unit it ever
     // streamed in). Their class is: a fading held track still describes its target. Units
     // out of play (`detail`) are beyond every listener's reach (a hostile set within reach
     // brings them into play): they neither listen nor make a target either.
@@ -136,7 +144,8 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         .extend((known..n).map(|i| contact_class(state.class_of(UnitId(i as u32)))));
     // The units that listen or make a target (not gone): the per-unit values below are
     // worked out for them only; every other row gets what a gone unit gets.
-    let play: Vec<UnitId> = state.live_ids().filter(|&id| !gone(id)).collect();
+    let mut play = std::mem::take(&mut buf.play);
+    crate::scratch::refill(&mut play, state.live_ids().filter(|&id| !gone(id)));
     let factors = fill_listeners(state, buf, known, &play, gone);
     // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
     // or their own speed (`documentation/simulation/sensor-factors.md`, "Realistic sensors").
@@ -147,24 +156,27 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
     let disturbance_time = state.tuning.disturbance_time;
-    crate::scratch::fill_live(&mut buf.deaf, n, false, play.iter().copied(), |id| {
+    buf.deaf.fill(n, false, play.iter().copied(), |id| {
         state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
     });
     let seed = state.seed;
     fill_targets(state, buf, env.sea_state, &play, gone);
-    buf.rounds.clear();
-    buf.rounds
-        .extend((0..n).map(|i| state.sensors.rounds.round(UnitId(i as u32), tick)));
-    buf.memory.clear();
-    buf.memory
-        .extend((0..n).map(|i| crate::asw::escort::memory(state, UnitId(i as u32))));
+    // Only a listener in play (one that makes a target) reads its round and memory.
+    buf.rounds.fill(n, None, play.iter().copied(), |id| {
+        state.sensors.rounds.round(id, tick)
+    });
+    buf.memory.fill(n, None, play.iter().copied(), |id| {
+        crate::asw::escort::memory(state, id)
+    });
+    buf.play = play;
     Hearing {
         tick,
         n,
         env,
         calm,
         player,
-        players,
+        players: &buf.players,
+        play: &buf.play,
         classes: &buf.classes,
         operators: &buf.operators,
         factors,
@@ -210,10 +222,10 @@ fn fill_listeners(
     play: &[UnitId],
     gone: impl Fn(UnitId) -> bool + Copy,
 ) -> crate::sensors::factors::AcousticFactors {
-    use crate::scratch::{fill_live, refill};
+    use crate::scratch::refill;
     let n = state.units.len();
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
-    fill_live(&mut buf.operators, n, 1.0, play.iter().copied(), |id| {
+    buf.operators.fill(n, 1.0, play.iter().copied(), |id| {
         if gone(id) {
             1.0
         } else {
@@ -221,7 +233,7 @@ fn fill_listeners(
         }
     });
     // Radiated noise of every unit (snorkel diesels, pumps).
-    fill_live(&mut buf.noises, n, 0.0, play.iter().copied(), |id| {
+    buf.noises.fill(n, 0.0, play.iter().copied(), |id| {
         if gone(id) {
             return 0.0;
         }
@@ -230,13 +242,13 @@ fn fill_listeners(
         unit_noise(state, id, keel)
     });
     // Each unit's share of full revolutions (`revolution_share`).
-    fill_live(&mut buf.shares, n, 0.0, play.iter().copied(), |id| {
+    buf.shares.fill(n, 0.0, play.iter().copied(), |id| {
         revolution_share(state, id)
     });
     // The data set's sensor factors (`factors`: year, near the surface, shallow water,
     // thermal layers; stock none) and the sea floor under each boat they need.
     let factors = crate::sensors::factors::acoustic(state);
-    fill_live(&mut buf.floors, n, None, play.iter().copied(), |id| {
+    buf.floors.fill(n, None, play.iter().copied(), |id| {
         let (b, u) = (&state.bodies[id.index()], &state.units[id.index()]);
         (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !gone(id))
             .then(|| state.seabed.depth_at(b.position.x, b.position.z))
@@ -265,7 +277,7 @@ fn fill_targets(
     let n = state.units.len();
     // Per-unit values needed as targets.
     let noises = &buf.noises;
-    fill_live(&mut buf.targets, n, None, play.iter().copied(), |id| {
+    buf.targets.fill(n, None, play.iter().copied(), |id| {
         let t = id.index();
         {
             let info = &state.units[t];
@@ -282,16 +294,10 @@ fn fill_targets(
             Some((body, dims, keel, noises[t]))
         }
     });
-    fill_live(
-        &mut buf.velocities,
-        n,
-        DVec3::ZERO,
-        state.live_ids(),
-        |id| {
-            let b = &state.bodies[id.index()];
-            b.forward() * b.speed
-        },
-    );
+    buf.velocities.fill(n, DVec3::ZERO, state.live_ids(), |id| {
+        let b = &state.bodies[id.index()];
+        b.forward() * b.speed
+    });
     fill_live(&mut buf.seas, n, sea_state, play.iter().copied(), |id| {
         if gone(id) {
             sea_state
@@ -343,13 +349,16 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut stirred = std::mem::take(&mut buf.stirred);
     near.brute = state.scratch.brute_force;
     let h = hearing(state, &mut buf);
-    near.index
-        .rebuild(h.targets.iter().enumerate().filter_map(|(t, x)| {
-            let (b, ..) = x.as_ref()?;
-            Some((t as u32, b.position.x, b.position.z))
-        }));
+    // Only the units in play make a target (every other row is `None`), in id order.
+    near.index.rebuild(h.play.iter().filter_map(|&id| {
+        let (b, ..) = h.targets[id.index()].as_ref()?;
+        Some((id.0, b.position.x, b.position.z))
+    }));
     let (tick, n) = (h.tick, h.n);
     let cfg = prepare(&mut state.sensors.acoustic, &h, &mut stirred);
+    // The rows' widths only grow: all at once (nothing in the passes reads them).
+    state.sensors.acoustic.hydro.widen_all(n);
+    state.sensors.acoustic.sonar.widen_all(n);
     for o in 0..n {
         listen(state, &h, &cfg, o, &mut near, &stirred, &mut taken, events);
     }
@@ -365,7 +374,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 /// [`update`] before the listeners: clears the signals heard, lets the depth-charge
 /// disturbances older than the disturbance time go, marks the targets in disturbed water
 /// (`stirred`); the acoustic constants.
-fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Vec<bool>) -> AcousticConfig {
+fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Rows<bool>) -> AcousticConfig {
     let tick = h.tick;
     acoustic.heard.clear();
     acoustic.heard_others.clear();
@@ -373,13 +382,12 @@ fn prepare(acoustic: &mut AcousticState, h: &Hearing, stirred: &mut Vec<bool>) -
         .disturbances
         .retain(|(_, t)| (tick.0.saturating_sub(t.0)) as f64 * DT <= h.disturbance_time);
     let cfg = acoustic.config.clone();
-    crate::scratch::refill(
-        stirred,
-        h.targets.iter().map(|x| {
-            x.as_ref()
-                .is_some_and(|(b, ..)| acoustic.disturbed(b.position, tick, h.disturbance_time))
-        }),
-    );
+    // Every row but those of the units in play has no target: not stirred.
+    stirred.fill(h.n, false, h.play.iter().copied(), |id| {
+        h.targets[id.index()]
+            .as_ref()
+            .is_some_and(|(b, ..)| acoustic.disturbed(b.position, tick, h.disturbance_time))
+    });
     cfg
 }
 
@@ -396,18 +404,21 @@ fn listen(
     taken: &mut Vec<(UnitId, u32)>,
     events: &mut Vec<SimEvent>,
 ) {
-    let (tick, n) = (h.tick, h.n);
-    let own_share =
-        crate::sensors::sight::speed_share(state, UnitId(o as u32), state.bodies[o].speed);
+    let tick = h.tick;
+    let observer = UnitId(o as u32);
+    let listener = h.targets[o].filter(|_| state.detail.observes(observer));
+    // Only a listener that listens reads its own speed's share.
+    let own_share = if listener.is_some() {
+        crate::sensors::sight::speed_share(state, observer, state.bodies[o].speed)
+    } else {
+        0.0
+    };
     let acoustic = &mut state.sensors.acoustic;
     // Decoys in the water may be taken for the boat that launched them (`decoy`).
     let decoys = &state.sensors.decoys;
-    let observer = UnitId(o as u32);
-    acoustic.hydro.widen(o, n);
-    acoustic.sonar.widen(o, n);
     let alive = state.units[o].alive
         && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
-    let Some((ob, _, okeel, _)) = h.targets[o].filter(|_| state.detail.observes(observer)) else {
+    let Some((ob, _, okeel, _)) = listener else {
         // The enemy's sets keep a contact the 3 s grace of 2.8 (A); the crew's the data's.
         let (hd, sd) = if h.ai[o] {
             let g = crate::sensors::detect::CONTACT_GRACE;
