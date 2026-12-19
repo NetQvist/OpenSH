@@ -44,16 +44,19 @@ fn playable_boats(vfs: &Vfs) -> Vec<String> {
         .collect()
 }
 
+/// Rest model-space transforms of the model's nodes.
+fn rest_worlds(model: &Model) -> Vec<glam::Mat4> {
+    let mut out: Vec<glam::Mat4> = Vec::with_capacity(model.nodes.len());
+    for n in &model.nodes {
+        let parent = n.parent.and_then(|p| out.get(p)).copied();
+        out.push(parent.map_or(n.local, |p| p * n.local));
+    }
+    out
+}
+
 /// How far the rig moves its subtree when settled up (m, the largest node move).
 fn travel(model: &Model, rig: &FittingRig) -> f32 {
-    let worlds: Vec<glam::Mat4> = {
-        let mut out: Vec<glam::Mat4> = Vec::with_capacity(model.nodes.len());
-        for n in &model.nodes {
-            let parent = n.parent.and_then(|p| out.get(p)).copied();
-            out.push(parent.map_or(n.local, |p| p * n.local));
-        }
-        out
-    };
+    let worlds = rest_worlds(model);
     let settled = rig.up_seconds() + 0.5;
     rig.motions(model, &worlds, true, settled)
         .iter()
@@ -63,6 +66,19 @@ fn travel(model: &Model, rig: &FittingRig) -> f32 {
                 + (m.transform_vector3(glam::Vec3::Y) - glam::Vec3::Y).length()
         })
         .fold(0.0, f32::max)
+}
+
+/// The stowed pose (the down clip's end) against the stored pose: the lowest and highest
+/// vertical node move (m).
+fn stowed_drop(model: &Model, rig: &FittingRig) -> (f32, f32) {
+    let worlds = rest_worlds(model);
+    rig.motions(model, &worlds, false, f64::INFINITY)
+        .iter()
+        .map(|(n, m)| {
+            let p = worlds[*n].w_axis.truncate();
+            m.transform_point3(p).y - p.y
+        })
+        .fold((0.0, 0.0), |(lo, hi), d| (f32::min(lo, d), f32::max(hi, d)))
 }
 
 #[test]
@@ -85,6 +101,7 @@ fn real_fittings_every_playable_boat() {
                 let mut parts: Vec<String> = Vec::new();
                 for rig in &rigs {
                     let moved = travel(&model, rig);
+                    let (drop, rise) = stowed_drop(&model, rig);
                     let meshes = model
                         .parts
                         .iter()
@@ -96,7 +113,7 @@ fn real_fittings_every_playable_boat() {
                     let opensh_core::bounds::Aabb { min: lo, max: hi } =
                         model.subtree_bounds(rig.node).unwrap_or_default();
                     parts.push(format!(
-                        "{:?} {} on {} ({meshes} meshes, y {:.1}..{:.1}) up {:.1}s hold {:.1}s down {:.1}s moves {moved:.2}",
+                        "{:?} {} on {} ({meshes} meshes, y {:.1}..{:.1}) up {:.1}s hold {:.1}s down {:.1}s moves {moved:.2} stowed {drop:+.2}/{rise:+.2}",
                         rig.part,
                         rig.graph,
                         model.nodes[rig.node].name,
@@ -111,10 +128,24 @@ fn real_fittings_every_playable_boat() {
                         "{set} {folder} {date}: {:?} does not move",
                         rig.part
                     );
+                    // Stowed (the down clip's end, with the up clip's correction) never
+                    // above the stored pose; the crew on deck and the aerial stow at it in
+                    // both packs, OAE's flag too (GWX's 5.79 m under it, the pennant line
+                    // 3-4 m).
                     assert!(
-                        rig.locals(false, 1e9).is_empty(),
-                        "{set} {folder}: lowered is the rest pose"
+                        rise < 0.01,
+                        "{set} {folder} {date}: {:?} stows {rise:+.2} m above its stored pose",
+                        rig.part
                     );
+                    let at_stored = matches!(rig.part, FittingPart::DeckCrew | FittingPart::Aerial)
+                        || (set == "oae" && rig.part == FittingPart::Flag);
+                    if at_stored {
+                        assert!(
+                            drop > -0.01,
+                            "{set} {folder} {date}: {:?} stows {drop:+.2} m off its stored pose",
+                            rig.part
+                        );
+                    }
                 }
                 for part in [
                     FittingPart::Aerial,
@@ -147,6 +178,15 @@ fn real_fittings_every_playable_boat() {
                     .iter()
                     .filter(|r| r.part == FittingPart::Hatch)
                     .count();
+                // Shut, a hatch stows at its stored pose.
+                for rig in &inside.fittings {
+                    let (drop, rise) = stowed_drop(&inside.model, rig);
+                    assert!(
+                        drop > -0.01 && rise < 0.01,
+                        "{set} {boat} {room:?}: {:?} stows {drop:+.2}/{rise:+.2} m off",
+                        rig.part
+                    );
+                }
                 if n > 0 {
                     hatches.push(format!("{boat} {room:?} {n}"));
                 }

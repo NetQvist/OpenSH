@@ -111,6 +111,7 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
   stock) stay in their stored shape. The viewer's coast view does not pose them.
 - **Fitting**: the boat's raised flag plays the hold clip's morph (`FLG_Play`) while the
   flag is up and past its up clip (`FittingRig::wave_time`); the rest shape otherwise.
+  Stowed, the flag is not drawn (`rendering/moving-parts.md`, "Fittings").
 - **Deck crew** (`opensh_assets::deck_crew`, OAE): each figure's graph (`CoD_…`) runs on the
   crew's `GraphRunner`, fed the simulation's wave (`Fittings::deck_crew_clock`,
   `simulation/fittings.md`, "Waving"): a run (`DeckRun`) starts when the crew comes up or
@@ -118,8 +119,9 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
   when the wave starts. `DeckFigure::advance` replays the run's choices (clip ends, the
   cue at its time, draws seeded per figure and run), so a figure drawn always or only now
   shows the same. The clip's body morph goes to the GPU, its head and headgear tracks
-  move their instances (bound without the rest correction, as the crew kit). GWX's deck
-  crew has no animation in the data.
+  move their instances (bound without the rest correction, as the crew kit). Below deck
+  (stowed) the figures are not drawn (`rendering/moving-parts.md`, "Fittings"); their
+  bodies keep the stored shape. GWX's deck crew has no animation in the data.
 - **Lifeboat crews** (OAE, GWX): the crew files' figures loop their own morph like the
   first driver, posed by `HazardModels::pose_morphs` while a lifeboat is listed
   (`game/sea-floor-and-hazards.md`, "Hazards").

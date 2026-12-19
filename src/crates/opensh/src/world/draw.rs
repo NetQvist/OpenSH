@@ -209,12 +209,14 @@ impl World {
             let a = &m.aerials;
             aerials::pose_instances(out, first, rest, a, unit, clock, transform);
         }
-        if let Some(f) = options
-            .fittings
-            .filter(|f| whole && f.unit == unit.id && !m.fittings.is_empty())
-        {
-            m.fittings.pose_instances(out, first, rest, &f);
-            m.morphs.pose_deck_instances(out, first, rest, &f);
+        if whole && !m.fittings.is_empty() {
+            let f = options.fittings.filter(|f| f.unit == unit.id);
+            if let Some(f) = &f {
+                m.fittings.pose_instances(out, first, rest, f);
+                m.morphs.pose_deck_instances(out, first, rest, f);
+            }
+            // Stowed fittings are not drawn (another unit's are all stowed).
+            m.fittings.hide_stowed(out, first, f.as_ref());
         }
         if let Some(p) = options.pennants.filter(|p| whole && p.unit == unit.id) {
             let f = options.fittings.filter(|f| f.unit == unit.id);

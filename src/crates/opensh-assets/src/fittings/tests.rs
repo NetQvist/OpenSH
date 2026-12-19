@@ -148,7 +148,9 @@ fn rises_then_turns_raised_then_lowers_to_rest() {
             .find(|(n, _)| *n == 1)
             .map_or(0.0, |(_, m)| m.w_axis.y)
     };
-    assert!(rig.at_rest(false, 1e9) && rig.locals(false, 1e9).is_empty());
+    // Stowed: the down clip's end, here the stored pose (as OAE's).
+    assert!(rig.at_rest(false, 1e9) && lift(false, 1e9).abs() < 1e-5);
+    assert!(rig.at_rest(false, f64::INFINITY) && lift(false, f64::INFINITY).abs() < 1e-5);
     assert!((lift(true, 1.0) - 0.5).abs() < 1e-5);
     assert!((lift(true, 2.0) - 1.0).abs() < 1e-5);
     // Turning, it stays raised.
@@ -167,4 +169,96 @@ fn without_a_down_clip_the_up_clip_runs_backwards() {
     assert!(!rig.at_rest(false, 0.5));
     let l = rig.locals(false, 0.5);
     assert!((l[0].1.w_axis.y - 0.75).abs() < 1e-5);
+}
+
+#[test]
+fn stowed_holds_the_down_clips_last_key() {
+    let (model, mut rig) = rig();
+    let worlds = crate::surfaces::node_worlds(&model);
+    // A 0-s down clip ending 2 m under the stored pose (as GWX's flag ends under it).
+    let mut track = NodeTrack::new("ant_df");
+    track.positions = vec![Key {
+        time: 0.0,
+        value: Vec3::new(0.0, -2.0, 0.0),
+    }];
+    let down = Arc::new(Clip {
+        name: "down".into(),
+        source: String::new(),
+        tracks: vec![track],
+        morphs: Vec::new(),
+        unresolved: Vec::new(),
+    });
+    rig.down = ClipBinding::new(&model, down, 0, None);
+    assert_eq!(rig.down_seconds(), 0.0);
+    for t in [0.0, 5.0, f64::INFINITY] {
+        assert!(rig.at_rest(false, t));
+        let m = rig.motions(&model, &worlds, false, t);
+        let y = m.iter().find(|(n, _)| *n == 1).map(|(_, m)| m.w_axis.y);
+        assert!(y.is_some_and(|y| (y + 2.0).abs() < 1e-5), "{t}: {y:?}");
+    }
+    // Without a down clip the stowed pose is the stored one.
+    rig.down = None;
+    assert!(rig.at_rest(false, 1e9) && rig.locals(false, 1e9).is_empty());
+}
+
+/// OAE's crew on deck: the node stored 3 m down, the up clip keys it from there (-3) to 0,
+/// the down clip from 0 back to -3 after a 4 s hold.
+#[test]
+fn the_down_clip_takes_the_up_clips_correction() {
+    let model = Model {
+        nodes: vec![ModelNode {
+            name: "a_cod".into(),
+            parent: None,
+            local: Mat4::from_translation(Vec3::new(0.0, -3.0, 0.0)),
+        }],
+        ..Model::default()
+    };
+    let clip = |name: &str, keys: &[(f32, f32)]| {
+        let mut track = NodeTrack::new("a_cod");
+        track.rest_translation = Vec3::new(0.0, keys[0].1, 0.0);
+        track.positions = keys
+            .iter()
+            .map(|&(time, y)| Key {
+                time,
+                value: Vec3::new(0.0, y, 0.0),
+            })
+            .collect();
+        Arc::new(Clip {
+            name: name.into(),
+            source: String::new(),
+            tracks: vec![track],
+            morphs: Vec::new(),
+            unresolved: Vec::new(),
+        })
+    };
+    let up = ClipBinding::new(&model, clip("up", &[(0.0, -3.0), (0.001, 0.0)]), 0, None).unwrap();
+    let mut down = ClipBinding::new(
+        &model,
+        clip("down", &[(0.0, 0.0), (4.0, 0.0), (4.001, -3.0)]),
+        0,
+        None,
+    )
+    .unwrap();
+    // Alone, the down clip's start would sit at the stored pose and its end 3 m under it.
+    assert!((down.adjust[0].w_axis.y + 3.0).abs() < 1e-5);
+    share_correction(&up, &mut down);
+    let rig = FittingRig {
+        part: FittingPart::DeckCrew,
+        node: 0,
+        graph: "UCS_COD".into(),
+        up: Some(up),
+        hold: None,
+        down: Some(down),
+        waves: Vec::new(),
+    };
+    let y = |up: bool, t: f64| rig.locals(up, t).first().map_or(-3.0, |(_, m)| m.w_axis.y);
+    assert!((y(true, 1.0) - 0.0).abs() < 1e-5, "raised");
+    assert!(
+        (y(false, 2.0) - 0.0).abs() < 1e-5,
+        "held up before going below"
+    );
+    assert!(
+        (y(false, 1e9) + 3.0).abs() < 1e-5,
+        "stowed at the stored pose"
+    );
 }

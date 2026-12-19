@@ -4,8 +4,7 @@ Module `opensh_sim::fittings`. The mod packs' keyboard files put keys on the off
 commands for these fittings (`game/controls.md`, "The packs' officer keys"; OAE's file
 comments them "open hatches", "crew on deck", "raise flags"; the packs' help files name the
 D/F antenna, GWX's "interior hatches" and OAE's "command room hatch"). What the packs' models
-do on those commands is in their state graphs (`notes/formats/dat/unit-assembly.md`,
-"Fittings"); the rules below follow them, the rest is *our choice* (`open-values.md`). Stock
+do on those commands is in their state graphs; the rules below follow them, the rest is *our choice* (`open-values.md`). Stock
 has no keys and no fitting graphs; the commands work in every set through the user's
 `keys.ini`.
 
@@ -17,13 +16,16 @@ has no keys and no fitting graphs; the commands work in every set through the us
 | Waving | OAE's deck figures' graphs (`CoD_…`) wave on ahead slow or one third and stop on hits, collisions, depth orders, guns, silent running, ahead standard, full or flank and the command room hatch shut (`Maneuver_officer_end`, the data's): the rules' `FittingTarget::Wave`. `Fittings::waving` (since) and `wave_ended` (the last end), only while the crew is on deck (they end with them); `deck_crew_clock` gives the figures their run (from the crew coming up or the last wave's end) and the wave's start in it. |
 | Leaving the surface | A boat that leaves the surface otherwise also has her flag and crew on deck taken in (`fittings::update`, after the seabed step), silently (*ours*). |
 | Deck men | The crew on deck are men of the crew page (`Crew::on_deck`, `Crew::follow_deck` in `crew::update`): coming up takes one man of the quarters per deck figure of the model (`FittingRules::deck_figures`, the placed `CoD_OF_…` officers and `CoD_CR_…` men: OAE 3 and 16, *data*), healthy men in roster order, officers for the officer figures, as many as the quarters hold; a model without figure graphs (GWX's figures are one static mesh, stock has none) takes 1 officer and 5 men (`DECK_MEN_WITHOUT_FIGURES`, *guess*). The men keep their places in the quarters (they rest there as before); a man ordered out of the quarters leaves the deck; all go below with the crew. A shell bursting on the deck casing may wound one of them as one of the deck-gun crew (`guns::wound_crew`). Saved with the crew (saves without them: the men are taken again). |
-| Hatches | Open or shut they change nothing in the simulation: the flooding rule has no hatches and passes no water between rooms (twoteam/damage_control_spec_two_team.md 4.1 (A?); the earlier water-sharing rule, ours, is removed). The state drives the packs' hatch parts of the model. |
+| Hatches | Open or shut they change nothing in the simulation: the flooding rule has no hatches and passes no water between rooms (the earlier water-sharing rule, ours, is removed). The state drives the packs' hatch parts of the model. |
 | Events | `fittings::react_to_events` runs after the damage step on the tick's events (hits, collisions). |
 | Radio | The aerial changes nothing else: the radio receives and sends with it down (no data ties them; the packs' graphs only move the model). |
 | Reports | The radio man (aerial), the chief (hatches), the watch officer (flag, crew) answer in the log: fallback texts ("Radio aerial raised!", "Hatches closed!", "Cannot raise the flag while submerged!"); no set has a string or voice line. |
 
 The model shows them (`rendering/moving-parts.md`, "Fittings"): the aerial rises and turns,
-the flag goes up, the crew on deck come up and wave, the rooms' hatches open. OAE's victory pennants
+the flag goes up, the crew on deck come up and wave, the rooms' hatches open. Lowered and
+played out, a fitting stands in the data's lowered pose (its down clip's end); the flag,
+the crew on deck and the pennant line are then not drawn (*ours*: the data stows them
+inside the hull and tower). The drawing never changes the state here. OAE's victory pennants
 are the window's, not the simulation's (`rendering/moving-parts.md`, "Pennants").
 
 Not modelled: the crew on deck do no work (lookouts, guns) of their own. Port outside a career patrol (a single mission starting in a

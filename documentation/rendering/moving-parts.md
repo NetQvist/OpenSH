@@ -308,23 +308,38 @@ hatches open, as the simulation has them (`simulation/fittings.md`; data:
   graph (`AssetCache::state_graph`, from `data/Library`) gives the clips by its shape
   (`GraphClips::of`): the up clip on the idle state's order branch, the loop held while up,
   the down clip on the way back. The clips bind by node name in the graph node's subtree.
+  A fitting's clips key the nodes' local transforms in one frame (the down clip starts
+  where the up clip ends), so the hold and down clips take the up clip's rest correction
+  (`ClipBinding::adjust`; the up clip starts at the stored pose, the graph's idle state).
   OAE's deck crew are the unit file's placements (record type 11) of the crew library's
   figures under the deck-crew node, mounted at load (`unit::add_fitting_placements`; their
   bump maps are not taken as light maps, as the crew kit's).
 - **Pose** (`FittingRig::locals`): up, the up clip from the change, then the loop (OAE's
-  aerial turning); lowered, the down clip from the change, else the up clip backwards; a
-  fitting that never changed rests as modelled (lowered). The time is the simulation's
+  aerial turning); lowered, the down clip from the change, else the up clip backwards;
+  stowed (lowered and the clip played out, and a fitting that never changed: the graphs
+  start lowered), the down clip's last key, the data's lowered pose. That is the stored
+  pose for the aerial, both packs' crew on deck, OAE's flag and the hatches; GWX's flag
+  stows 5.79 m under it, OAE's pennant line 3–4 m. The time is the simulation's
   (`Fittings::since`), so the clips run with time compression and whatever the camera does.
   Game side `opensh/src/world/fittings.rs` moves the scene instances under each moved node,
   on top of what moved them already (masts); only the player's boat (`DrawOptions::fittings`).
+- **Stowed, not drawn** (*ours*, `FittingRigs::hide_stowed`): the data stows the crew on
+  deck and their ropes 2–3 m down inside the casing, the flag and its staff 5–6 m down
+  inside the tower and the pennant line under the tower deck; a camera inside the hull
+  would see them standing there. While stowed their parts are left out of the draw list
+  (every unit with the rigs; another boat's fittings are always stowed); they are drawn
+  throughout their up and down clips. The aerial (stowed in the tower top, flush or a few
+  centimetres out) and the rooms' hatches stay drawn. Drawing only: the simulation's
+  fitting state is not touched.
   The rooms: `InteriorState::hatches` (open, seconds since), posed in `InteriorPose::update`.
 - **Times** (the packs' clips): OAE aerial up 7 s, turning ±90° on a 60 s loop, down 6.2 s;
   GWX up 2 s, 16 s loop, down 2 s; the flag held 2 s (GWX 5.5 s) then up 5.79 m at once,
   down at once; OAE's crew up at once, down after 4 s; GWX's crew at once; the hatches open
   in 2.5 s and shut in 1.5 s.
 - **Checked**: `real_fittings_every_playable_boat` (every playable boat of the packs at two
-  dates has the aerial, flag and deck crew with geometry that moves, lowered is the rest
-  pose; stock none; GWX's 1944 VII/IX towers have an aerial node without a mesh; both packs'
+  dates has the aerial, flag and deck crew with geometry that moves; the stowed pose is
+  never above the stored one and equals it for the crew, the aerial, OAE's flag and the
+  rooms' hatches; stock none; GWX's 1944 VII/IX towers have an aerial node without a mesh; both packs'
   VII and IX command rooms have hatches); `real_fittings_tower_crews` (OAE 10, GWX 17 tower
   figures play their clip, which fits their mesh and moves; stock none);
   `real_morph_deck_crew_plays` (every OAE deck figure waves on the order, drawn always or

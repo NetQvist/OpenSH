@@ -352,6 +352,22 @@ fitting graph or clip (its towers' aerial meshes are static).
   GWX's other fitting graphs only their own orders and the depth orders. OAE's deck-crew
   graph's up and down states also play `PlayMsg` chat lines (the navigator's weather
   lines).
+- **Lowered pose** (Confirmed keys, OpenSH reader 2026-12-19, real-data group
+  `real_fittings`): a fitting's clips key the node's local translation in one frame, the
+  down clip starting where the up clip ends (OAE `UCS_CRW_Up` −3 → 0 m and `UCS_CRW_Dn`
+  0 → −3 m on `a_cod`; `DFA_Up` 0 → 1 m, `DFA_Dn` 1 → 0 m; GWX `CREW_UP_7` y 0.5 → 2.5 m,
+  `CREW_DOWN_7` 2.5 → 0.5 m; OAE `FLG_Up` 0 → 5.79 m, `FLG_Dn` 5.79 → 0 m; GWX `FLG_Up`
+  0 → −5.79 m over 5.5 s then 5.79 m, `FLG_Dn` 5.79 → −5.79 m). With the up clip's start as
+  the stored pose, the down clip ends at the stored pose for the aerial, both packs' crew on
+  deck and OAE's flag; GWX's flag ends 5.79 m under it; OAE's pennant line 3–4 m under it;
+  the rooms' hatches at it. That stored, lowered pose lies inside the boat: OAE VIIC deck
+  figures y −1.4..+0.4 m and ropes (`Tau-B`, `Tau-H`) about −1.3..−1.9 m under a casing at
+  about +1.6 m (up: +3 m, on the deck); the flag and staff about −1.1..+0.3 m inside the
+  tower (up +5.6 m, above the tower top); GWX VIIC crew meshes −0.6..+1.3 m (up +2 m).
+  The only hide-like controller on these parts is `VisibleUnderWater` `Under=false` (OAE
+  crew library `DMY_COD_01` and `Tau-B`; `SubsFlag.dat` `<subs_flag>`, `Stick_m` in both
+  packs; each GWX crew mesh); no `HideObj`, no node with the visible byte off, no scale
+  track.
 - **Officer keys**: the graphs' orders confirm the profiles' readings of the officer keys
   (OAE Maneuver = hatches, Navigation = crew, Weapons = flag, Radio = aerial; GWX Maneuver =
   crew, Weapons = hatches, Watch = flag, Radio = aerial).

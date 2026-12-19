@@ -294,13 +294,21 @@ pub fn fitting_rigs(vfs: &Vfs, cache: &mut AssetCache, model: &Model) -> Vec<Fit
             continue;
         };
         let clips = GraphClips::of(&graph);
+        let up = bind(vfs, cache, model, *node, clips.up.as_deref());
+        let mut hold = bind(vfs, cache, model, *node, clips.hold.as_deref());
+        let mut down = bind(vfs, cache, model, *node, clips.down.as_deref());
+        if let Some(up) = &up {
+            for b in [&mut hold, &mut down].into_iter().flatten() {
+                share_correction(up, b);
+            }
+        }
         let rig = FittingRig {
             part,
             node: *node,
             graph: graph_name.clone(),
-            up: bind(vfs, cache, model, *node, clips.up.as_deref()),
-            hold: bind(vfs, cache, model, *node, clips.hold.as_deref()),
-            down: bind(vfs, cache, model, *node, clips.down.as_deref()),
+            up,
+            hold,
+            down,
             waves: waves(vfs, cache, model, *node, clips.hold.as_deref()),
         };
         if rig.up.is_some() || rig.down.is_some() {
@@ -310,6 +318,22 @@ pub fn fitting_rigs(vfs: &Vfs, cache: &mut AssetCache, model: &Model) -> Vec<Fit
         }
     }
     out
+}
+
+/// Gives the nodes `to` drives that `from` drives too `from`'s rest correction
+/// ([`ClipBinding::adjust`]). A fitting's clips key the nodes' local transforms in one frame
+/// (the down clip starts where the up clip ends: OAE's `UCS_CRW_Dn` at the crew's raised
+/// 0 m, `DFA_Dn` at the aerial's 1 m); the graph's idle state is the stored pose, where the
+/// up clip starts, so the up clip's correction is the fitting's. Each clip's own (its first
+/// key against the stored pose) would put the down clip's raised start at the stored pose
+/// and its end that far below it.
+fn share_correction(from: &ClipBinding, to: &mut ClipBinding) {
+    for (target, adjust) in to.targets.iter().zip(to.adjust.iter_mut()) {
+        let Some(node) = target else { continue };
+        if let Some(k) = from.targets.iter().position(|t| t == &Some(*node)) {
+            *adjust = from.adjust[k];
+        }
+    }
 }
 
 /// Length of a bound clip (s; 0 without one).
@@ -354,8 +378,9 @@ impl FittingRig {
         out
     }
 
-    /// Whether the fitting rests in its modelled pose (lowered, the down clip, or the up
-    /// clip backwards, played out): nothing to pose.
+    /// Whether the fitting is stowed: lowered and its lowering (the down clip, or the up
+    /// clip backwards without one) played out. A fitting never raised is stowed (the
+    /// graphs start in their idle, lowered state).
     pub fn at_rest(&self, up: bool, elapsed: f64) -> bool {
         let lowering = if self.down.is_some() {
             self.down_seconds()
@@ -366,13 +391,18 @@ impl FittingRig {
     }
 
     /// The local transforms (relative to the parent node) of the nodes the fitting moves,
-    /// `up` for `elapsed` seconds of simulation time since it last changed; empty at rest
-    /// ([`Self::at_rest`]). Up: the up clip, after it the hold loop (a node keeps the up
-    /// clip's last position or rotation where the loop keys only the other). Down: the down
-    /// clip (or the up clip backwards without one).
+    /// `up` for `elapsed` seconds of simulation time since it last changed. Up: the up
+    /// clip, after it the hold loop (a node keeps the up clip's last position or rotation
+    /// where the loop keys only the other). Down: the down clip (or the up clip backwards
+    /// without one). Stowed ([`Self::at_rest`]): the down clip's last key, the data's
+    /// lowered pose (the stored pose for most; GWX's flag 5.79 m under it); empty without a
+    /// down clip (the stored pose).
     pub fn locals(&self, up: bool, elapsed: f64) -> Vec<(usize, Mat4)> {
         let mut out = Vec::new();
         if self.at_rest(up, elapsed) {
+            if let Some(b) = &self.down {
+                each(b, None, b.clip.duration(), 0.0, &mut out);
+            }
             return out;
         }
         let elapsed = elapsed.max(0.0);
@@ -403,7 +433,7 @@ impl FittingRig {
 
     /// Model-space motions (applied on the left of the rest transforms) of every node of
     /// `model` under the fitting, `up` for `elapsed` seconds; `worlds` are the model's
-    /// rest node transforms (parents precede children). Empty at rest.
+    /// rest node transforms (parents precede children). Empty when stowed without a down clip.
     pub fn motions(
         &self,
         model: &Model,
