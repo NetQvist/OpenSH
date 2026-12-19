@@ -135,7 +135,7 @@ fn torpedo(boat: UnitId) -> Order {
 /// follows twoteam/behaviour_spec_two_team.md 1.13 (A; no ramp, constant power, no data set
 /// holds a `max_force` cap; no added mass, the alerted ship's flight an order's law,
 /// twoteam/answers_round9_boat.md confB B 1.13 (A)): stock 13.2 kn and about 466 m; the
-/// observed speed and run are printed, not checked (a disagreement with the analysis team).
+/// observed speed and run are printed, not checked (they disagree with the spec).
 #[test]
 #[ignore]
 fn real_shelling_merchant_gets_under_way() {

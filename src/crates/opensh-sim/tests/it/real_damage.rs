@@ -138,7 +138,7 @@ fn real_damage_stock_sinking_times() {
     // A hit that sets off her own bunker or tanks breaks a merchant: the blast (6.8 (A):
     // half the volume of one data box, about one torpedo's effect for a merchant's bunker)
     // falls whole on her hull, which one torpedo has already taken to two thirds. Then she
-    // is lost by the break within minutes (open: questions-for-analysis-team.md, B 6.8).
+    // is lost by the break within minutes (open, B 6.8).
     let afloat = |o: &Outcome, t: f64, what: &str| {
         if o.blasts.is_empty() {
             assert!(o.lost.is_none_or(|l| l > t), "{what}: {o:?}");

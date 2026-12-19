@@ -6,7 +6,7 @@
 //! the stand-in is lost in about 41 s at 300 m and 30 s at 350 m, the stock VIIC with its
 //! 346 m about 59 s and 39 s, the spec's 57 and 39). The observed figures (stock VIIC: safe
 //! to about 240 m, 3½–4 min at 300 m, about 2 min at 350 m) disagree; they are printed
-//! beside ours, not asserted (a question for the analysis team).
+//! beside ours, not asserted (open).
 
 use crate::common::boat_class;
 use glam::DVec3;

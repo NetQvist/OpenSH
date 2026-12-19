@@ -1697,7 +1697,7 @@ fn observed_crash_dive_and_periscope_depth() {
     // The recording bleeds way from 15 s (9, 7, 6, 6 kn at 15-31 s); with the engines' line
     // at the submerged draught + 1.5 m (twoteam/diving_spec_two_team.md 4.1 (A), which
     // wins over the observation) the diesels drive about 5 s longer and the way goes
-    // later: not asserted, printed above (an open question for the analysis team). Once
+    // later: not asserted, printed above (open). Once
     // on the motors she makes the recording's speed again.
     // The planes' drag is part of their force (twoteam/diving_spec_two_team.md 9.3 (A),
     // round 4): full over in the crash dive they take about 2 kn more way off than the

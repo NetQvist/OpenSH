@@ -303,7 +303,7 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     // At 30 m: a hull left at about 0.15 by one close charge has an effective crush depth
     // of about 60 m and wears from about 42 m (twoteam/diving_spec_two_team.md 8.2, 8.3
     // (A)), so at the observer's 60 m she would be lost where the observer's boat was not
-    // (an open question for the analysis team).
+    // (open).
     let mut w = World::new(30.0);
     w.run(5.0);
     // The stock VIIC's hull record (*data*: armour 25, 250 hit points): its armour is the

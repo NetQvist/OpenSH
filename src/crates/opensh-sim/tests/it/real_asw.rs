@@ -368,7 +368,7 @@ fn real_asw_night_surfaced_boat() {
 
 /// A destroyer holds a sonar contact on a dived VIIC 1.2 km ahead; the boat surfaces
 /// (twoteam/ai_escorts_spec_two_team.md 2.2 (A), "The height band" and "The ping the player
-/// hears"; the analysis team's answer of 2026-12-18 on a destroyer pinging a surfaced boat):
+/// hears"; twoteam/answers_relayed_2026-12-18_sonar_surface.md):
 /// her hull leaves the sonar's band (`MinHeight`..`MaxHeight` of the set, read from each
 /// data set), so within a few seconds the destroyer has no sonar contact and the boat hears
 /// no more pings, while its eyes or radar keep or make the contact. The data set's general

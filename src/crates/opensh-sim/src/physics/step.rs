@@ -432,7 +432,7 @@ fn rudder_place(p: &SubmarineParams) -> f64 {
 /// (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A; A? for the figures)). Astern the
 /// same law with the speed ahead negative, so running astern she turns the other way; the
 /// screws' push counts only ahead, when their race passes the rudder (A?: astern they
-/// throw it forward, away from the rudder; a question for the analysis team).
+/// throw it forward, away from the rudder).
 fn rudder_force(
     p: &SubmarineParams,
     row: &Row,

@@ -171,7 +171,7 @@ fn real_submarine_dive_angles() {
             // dive at the fixed 3° a second (3.1 (A): one rate for every boat and speed),
             // and nothing caps the path or the vertical speed (3.1, 9.4 (A)). The XXI at
             // 17 kt rises at 2.4-2.8 m/s and runs 5-7 m past the order (OAE's to her
-            // surfaced draught); open, asked of the analysis team
+            // surfaced draught); open
             // (`documentation/simulation/physics-validation.md`): printed, not failed.
             if rise <= 2.0 {
                 check(

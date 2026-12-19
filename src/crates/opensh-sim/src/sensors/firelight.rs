@@ -2,7 +2,7 @@
 //! 2.4, "The light on the target", "Which effects carry a light" (A); answers_round9_sensors
 //! gfxflood r7 AI 2.4 (A)): a fire lights only where its effect in the data set's particle
 //! library (`data/Library/particles.dat`) carries a light object, and the light stands where
-//! the fire burns, its own height above the effect. As read by the analysis team, stock's and
+//! the fire burns, its own height above the effect. As read, stock's and
 //! GWX's fire effects carry none (a burning ship there lights nothing) and OAE's carry some;
 //! this module reads that from the data. Part of [`super`].
 
