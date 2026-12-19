@@ -50,8 +50,6 @@ pub(super) struct Hearing<'a> {
     /// Each unit's share of its full revolutions (speed / class top speed): the boat
     /// hydrophone's `RPMDetLevel` gate.
     shares: &'a [f64],
-    /// `[Mech]` `Waves amplitude` (m; the enemy's wave figure, `detect::wave_figure`).
-    amplitude: f64,
     /// Each unit's enemy detection round this tick (`detect::Rounds::round`).
     rounds: &'a [Option<f64>],
     /// Each hunting unit's memory of its boat (`asw::escort::memory`), for regaining it
@@ -191,7 +189,6 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         velocities: &buf.velocities,
         seas: &buf.seas,
         shares: &buf.shares,
-        amplitude: state.sea.config().amplitude,
         rounds: &buf.rounds,
         memory: &buf.memory,
     }
@@ -328,11 +325,10 @@ pub(super) struct Listener {
 }
 
 impl Listener {
-    /// The sea's mean rise or fall where the listener is ÷ `amplitude` (m; 1 for the
-    /// height itself): twoteam/ai_escorts_spec_two_team.md 2.4 (A; A? the surface averaged).
-    fn waves(&self, amplitude: f64) -> f64 {
-        use crate::sensors::detect;
-        detect::wave_figure(detect::significant_height_of(self.env.sea_state), amplitude)
+    /// The sea figure where the listener is (m; `detect::wave_figure`): its waves term's
+    /// and its crew's wave height.
+    fn waves(&self) -> f64 {
+        crate::sensors::detect::wave_figure_of(self.env.sea_state)
     }
 }
 
@@ -559,8 +555,8 @@ pub(super) fn hydrophone_pass(
                 own_share: l.own_share,
                 revs: h.shares[t],
                 target_height: tk_height,
-                waves: l.waves(h.amplitude),
-                wave_height: l.waves(1.0),
+                waves: l.waves(),
+                wave_height: l.waves(),
                 health: hhealth * fh,
             };
             let rate = acoustic_rate(&cfg.hydrophone, set, rule, &heard(g.range, noise));
@@ -744,8 +740,8 @@ pub(super) fn sonar_pass(
                 own_share: l.own_share,
                 revs: h.shares[t],
                 target_height: tk_height,
-                waves: l.waves(h.amplitude),
-                wave_height: l.waves(1.0),
+                waves: l.waves(),
+                wave_height: l.waves(),
                 health: shealth * fs,
             };
             let area = echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top));

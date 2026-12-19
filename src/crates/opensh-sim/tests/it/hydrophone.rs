@@ -29,10 +29,7 @@ fn rate(knots: f64, warship: bool, sea: f64, own: f64, distance: f64) -> f64 {
         revs: (knots / top).min(1.0),
         target_height: 10.0,
         waves: 0.0,
-        wave_height: opensh_sim::sensors::detect::wave_figure(
-            opensh_sim::sensors::detect::significant_height_of(sea),
-            1.0,
-        ),
+        wave_height: opensh_sim::sensors::detect::wave_figure_of(sea),
         health: 1.0,
     };
     acoustic_rate(

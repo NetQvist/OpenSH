@@ -36,7 +36,7 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
-| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves. Its meaning is Unknown; it may belong to the drawn sea only. |
+| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves. Its meaning is Unknown; it may belong to the drawn sea only. It plays no part in the sensors, the lookouts' torpedo sighting or the prematures: they take the sea figure in metres (*rule*; "Sensors" below). |
 | `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a hull's motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat; an awash boat a little less). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
@@ -218,6 +218,11 @@ ships), `stress_convoy_keeps_station_in_a_gale_under_gwx_wind_cut`, `heavy_weath
   read where each unit is (the field's `H_s` × the hull's sea scale): the observer's for the
   waves terms of the detection rule (eyes, hydrophone, sonar, radar) and radar swamping;
   the target's for a periscope's feather. Crests hide nothing beyond the rule's waves term.
+- The sea figure: the sea's mean rise or fall in metres, `H_s` / 4 × √(2/π) of that sea
+  state (`sensors::detect::wave_figure`; the sea state maps back to `H_s` exactly,
+  `detect::significant_height_of`): about 0.6 m at 10 m/s and 1.0 m at 15 m/s. One figure
+  for the enemy's waves terms, the crew's wave height, the lookouts' torpedo-track
+  sighting and the magnetic prematures (*rule*).
   The crew's rough sea (`ROUGH_SEA_STATE` 4, `H_s` 2.5 m: guns unmanned without the class
   data, `BadWeather` fatigue) starts at about 8.7 m/s.
 - Periscope: blind while washed: the drawn water at midship comes within 0.25 `H_s` of the

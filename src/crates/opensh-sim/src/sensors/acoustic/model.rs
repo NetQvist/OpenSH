@@ -68,8 +68,8 @@ pub struct Heard {
     pub revs: f64,
     /// The target's height (m; the crew's waves term).
     pub target_height: f64,
-    /// The sea where the listener is: the enemy's wave figure and the crew's wave height
-    /// (m) (`detect::wave_figure`).
+    /// The sea figure where the listener is (m; `detect::wave_figure`): the enemy's waves
+    /// term's and the crew's wave height.
     pub waves: f64,
     pub wave_height: f64,
     /// The set's health times its crew factor and the data set's extra factors (0..1).

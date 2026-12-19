@@ -700,11 +700,8 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             own_share: super::sight::speed_share(state, UnitId(i as u32), body.speed),
             revs: 0.0,
             target_height: td.height,
-            waves: detect::wave_figure(
-                detect::significant_height_of(env.sea_state),
-                state.sea.config().amplitude,
-            ),
-            wave_height: detect::wave_figure(detect::significant_height_of(env.sea_state), 1.0),
+            waves: detect::wave_figure_of(env.sea_state),
+            wave_height: detect::wave_figure_of(env.sea_state),
             health,
         };
         if in_beam

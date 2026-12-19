@@ -162,14 +162,16 @@ fn heard(knots: f64, range: f64, silent: bool) -> bool {
 #[test]
 fn hydrophone_range_grows_with_boat_speed() {
     // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5, 2.10 (A)): the cube-law
-    // noise against the sensitivity (stock 0.03). Within 90 s: 2 and 4 kt not heard even at
-    // 200 m, 5 kt to 400 m, 7 kt to 900 m, 9 kt to 1500 m; rigged for silent running not
-    // heard at all (was: 2 kt about 550 m, 7 kt about 1940 m, silent 2 kt about 280 m).
+    // noise against the sensitivity (stock 0.03), in sea state 2 (a sea figure of 0.1 m,
+    // the hydrophone keeping 0.96 of its strength). Within 90 s: 2 and 4 kt not heard even
+    // at 200 m, 5 kt to 400 m, 7 kt to 900 m (to about 1600 m), 9 kt to 1500 m; rigged for
+    // silent running not heard at all (was: 2 kt about 550 m, 7 kt about 1940 m, silent
+    // 2 kt about 280 m).
     assert!(!heard(2.0, 200.0, false));
     assert!(heard(5.0, 400.0, false));
     assert!(!heard(5.0, 900.0, false));
     assert!(heard(7.0, 900.0, false));
-    assert!(!heard(7.0, 1500.0, false));
+    assert!(!heard(7.0, 1800.0, false));
     assert!(heard(9.0, 1500.0, false));
     assert!(!heard(9.0, 2500.0, false));
     assert!(!heard(7.0, 200.0, true));

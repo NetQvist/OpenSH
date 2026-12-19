@@ -6,8 +6,10 @@
 //! (faster than [`CLOSING_MIN`]) at any distance up to the visibility, which counts as at
 //! least [`VIS_MIN`] and at most [`VIS_MAX`]; there is no shortest sighting distance and no
 //! near-miss distance. The average time to notice one is [`NOTICE_TIME`] × (distance ÷
-//! visibility) ÷ light × (1 + sea state), light 0..1 (about 15 s at 300 m in clear daylight
-//! and a calm sea); a ship already holding contacts has her lookouts alert and takes only
+//! visibility) ÷ light × (1 + sea figure), light 0..1, the sea figure the sea's mean rise
+//! or fall in metres where the ship is (`sensors::detect::wave_figure`, the one figure the
+//! escorts' sensors and the pistols take too; about ×2 at 15 m/s of wind) (about 15 s at
+//! 300 m in clear daylight and a calm sea); a ship already holding contacts has her lookouts alert and takes only
 //! [`ALERT_TIME`] of that time (2.5 times as fast). The light
 //! is the sky's own sunlight from the mission's light table (`daylight::night_light`; no
 //! moon, and star shells, fires and searchlights do not count), held at [`LIGHT_FLOOR`] at
@@ -41,7 +43,8 @@ pub const VIS_MAX: f64 = 600.0;
 /// ... and at least this (m; 6.2 (A): 10 m).
 pub const VIS_MIN: f64 = 10.0;
 /// The average time to notice a torpedo at the visibility distance in full light and a calm
-/// sea (s; 6.2 (A): 30 s × (distance ÷ visibility) ÷ light × (1 + sea state)).
+/// sea (s; 6.2 (A): 30 s × (distance ÷ visibility) ÷ light × (1 + sea figure), the sea
+/// figure in metres, [`sea_factor`]).
 pub const NOTICE_TIME: f64 = 30.0;
 /// Only torpedoes closing faster than this are watched (m/s; 6.2 (A): "about 0.1 m/s").
 pub const CLOSING_MIN: f64 = 0.1;
@@ -95,8 +98,14 @@ pub fn sight_light(env: &SensorEnvironment) -> f64 {
     env.daylight.clamp(LIGHT_FLOOR, 1.0)
 }
 
+/// The time factor of the sea in torpedo sighting: 1 + the sea figure (the sea's mean rise
+/// or fall, m; `sensors::detect::wave_figure`) of `env`'s sea state.
+pub fn sea_factor(env: &SensorEnvironment) -> f64 {
+    1.0 + crate::sensors::detect::wave_figure_of(env.sea_state)
+}
+
 /// The rate (per s) at which lookouts notice a torpedo `distance` away (6.2 (A)): 1 /
-/// ([`NOTICE_TIME`] × (distance ÷ visibility) ÷ light × (1 + sea state)) within the
+/// ([`NOTICE_TIME`] × (distance ÷ visibility) ÷ light × [`sea_factor`]) within the
 /// visibility, none beyond it; light the daylight at least [`LIGHT_FLOOR`]; × `share`
 /// (1 / [`ALERT_TIME`] while the ship holds contacts).
 pub fn notice_rate(env: &SensorEnvironment, distance: f64, share: f64) -> f64 {
@@ -105,14 +114,14 @@ pub fn notice_rate(env: &SensorEnvironment, distance: f64, share: f64) -> f64 {
     if distance > vis {
         return 0.0;
     }
-    let time = NOTICE_TIME * (distance.max(1e-3) / vis) / light * (1.0 + env.sea_state.max(0.0));
+    let time = NOTICE_TIME * (distance.max(1e-3) / vis) / light * sea_factor(env);
     share / time
 }
 
 /// The distance (m) at which lookouts first see a torpedo closing at `closing` m/s from
 /// beyond the visibility, for an exponential draw `e` (−ln of a uniform draw): where the
 /// noticing rate of [`notice_rate`] summed over the run reaches `e`, `vis` ×
-/// exp(−`e` × [`NOTICE_TIME`] × (1 + sea state) × `closing` ÷ (light × `share` × `vis`)).
+/// exp(−`e` × [`NOTICE_TIME`] × [`sea_factor`] × `closing` ÷ (light × `share` × `vis`)).
 /// The light is [`sight_light`].
 pub fn sight_distance(env: &SensorEnvironment, closing: f64, share: f64, e: f64) -> f64 {
     let vis = sight_visibility(env);
@@ -120,7 +129,7 @@ pub fn sight_distance(env: &SensorEnvironment, closing: f64, share: f64, e: f64)
     if share <= 0.0 {
         return 0.0;
     }
-    let k = NOTICE_TIME * (1.0 + env.sea_state.max(0.0)) * closing.max(0.0) / (light * share * vis);
+    let k = NOTICE_TIME * sea_factor(env) * closing.max(0.0) / (light * share * vis);
     vis * (-e.max(0.0) * k).exp()
 }
 
@@ -130,8 +139,12 @@ pub fn sight_distance(env: &SensorEnvironment, closing: f64, share: f64, e: f64)
 fn sight_range(state: &SimState, observer: UnitId, torpedo: UnitId, closing: f64) -> f64 {
     // The lookouts read the sky's own sunlight (`daylight::night_light`): no moon, no
     // ambient glow, so a torpedo at night is all but unseen.
+    // The sea where the ship is (the modelled sea's, as the escorts' sensors read it).
     let mut env = state.sensors.environment;
     env.daylight = crate::sensors::daylight::night_light(state);
+    if let Some(s) = crate::weather::local_sea::unit_sea_state(state, observer) {
+        env.sea_state = s;
+    }
     let env = &env;
     let key = Tick(u64::from(torpedo.0));
     let u = unit_random(state.seed, key, observer, SIGHT_SALT);
@@ -388,6 +401,26 @@ mod tests {
             ..day
         };
         assert!(sight_distance(&fog, v, 1.0, 0.0) <= VIS_MIN + 1e-9);
+    }
+
+    #[test]
+    fn the_sea_doubles_the_time_at_fifteen_metres_a_second() {
+        // The drawn sea at 15 m/s of wind (H_s 5 m, a mean rise or fall of about 1 m)
+        // through its sea state: the time × about 2 (1 + the sea figure in metres), not
+        // × 7.5 (1 + sea state).
+        let hs = opensh_ocean::spectrum::observed_hs(15.0);
+        let env = SensorEnvironment {
+            sea_state: crate::sea::douglas_sea_state(hs),
+            ..SensorEnvironment::default()
+        };
+        let f = sea_factor(&env);
+        assert!((f - 2.0).abs() < 0.01, "{f}");
+        let calm = SensorEnvironment {
+            sea_state: 0.0,
+            ..env
+        };
+        assert_eq!(sea_factor(&calm), 1.0);
+        assert!((notice_rate(&calm, 300.0, 1.0) / notice_rate(&env, 300.0, 1.0) - f).abs() < 1e-9);
     }
 
     #[test]

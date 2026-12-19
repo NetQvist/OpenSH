@@ -5,8 +5,8 @@
 //! The data has the realism switch `DudTorpedoes` but no rates. The torpedo types fall
 //! into three groups by the data's `type` ([`TorpedoFamily`], [`TypeGroup`]); the only date
 //! is 1 July 1943, for the `T_I` family (twoteam/behaviour_spec_two_team.md 2.6 (A)). A
-//! magnetic pistol fires early at a hazard per second of sea state × the group's rating ×
-//! speed (kn) ÷ range (m), so a constant hazard per metre of run past arming
+//! magnetic pistol fires early at a hazard per second of the sea figure (the sea's mean rise
+//! or fall, m; `sensors::detect::wave_figure`) × the group's rating × speed (kn) ÷ range (m), so a constant hazard per metre of run past arming
 //! ([`Reliability::premature_hazard`]); none in a calm. The impact pistol duds by the angle
 //! off square and the group (2.7 (A), [`impact_dud_chance`]). With `DudTorpedoes` off the
 //! chances are a quarter ([`OPTION_OFF_SCALE`]); a graze beyond 90 degrees always fails.
@@ -158,15 +158,16 @@ impl Reliability {
     }
 
     /// The magnetic pistol's premature hazard per metre of run past arming, in a sea of
-    /// `sea_state` (the enemy's wave figure, WMO 0..9) for a speed setting of `range`
-    /// metres: sea state × rating × speed (kn) ÷ range per second
-    /// (twoteam/behaviour_spec_two_team.md 2.6 (A)), so sea state × rating ÷ (range ×
-    /// [`KNOT`] m/s per kn) per metre at any speed. 0 in a calm.
-    pub fn premature_hazard(&self, sea_state: f64, range: f64) -> f64 {
+    /// figure `sea` (the sea's mean rise or fall, m; `sensors::detect::wave_figure`) for a
+    /// speed setting of `range` metres: sea figure × rating × speed (kn) ÷ range per second
+    /// (twoteam/behaviour_spec_two_team.md 2.6 (A), the sea figure in metres in place of
+    /// the sea state), so sea figure × rating ÷ (range × [`KNOT`] m/s per kn) per metre at
+    /// any speed. 0 in a calm.
+    pub fn premature_hazard(&self, sea: f64, range: f64) -> f64 {
         if range <= 0.0 {
             return 0.0;
         }
-        sea_state.max(0.0) * self.group.rating() * self.scale / (range * KNOT)
+        sea.max(0.0) * self.group.rating() * self.scale / (range * KNOT)
     }
 
     /// The dud chance of an armed contact `off_square` radians off square to the face it
@@ -296,7 +297,7 @@ mod tests {
 
     #[test]
     fn premature_hazard_by_sea_rating_and_range() {
-        // A full run carries about 1.9 x sea state x rating, whatever the speed.
+        // A full run carries about 1.9 x sea figure (m) x rating, whatever the speed.
         let r = reliability(19420101, TorpedoFamily::TI, Propulsion::Steam);
         let per_run = r.premature_hazard(1.0, 7500.0) * 7500.0;
         assert!((per_run - 0.5 / KNOT).abs() < 1e-12 && (per_run - 0.97).abs() < 0.01);

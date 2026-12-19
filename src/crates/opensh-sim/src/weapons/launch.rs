@@ -437,7 +437,7 @@ const MIN_MOUTH_DEPTH: f64 = 0.5;
 /// rolled (from the seed, the tick and the torpedo) against
 /// [`reliability::reliability`] for the date, the torpedo's type family and drive (a quarter
 /// of the chances with the realism switch `DudTorpedoes` off), the premature hazard from
-/// the sea state and the speed setting's `range` ([`Reliability::premature_hazard`]: a
+/// the sea figure ([`sea_figure`]) and the speed setting's `range` ([`Reliability::premature_hazard`]: a
 /// hazard per metre of run, so a longer run is likelier to fire early).
 pub fn launch_faults(
     state: &SimState,
@@ -462,7 +462,7 @@ pub fn launch_faults_on(
         return Faults::NONE;
     };
     let r = dated_reliability(state, date, params.family(), params.propulsion);
-    let hazard = r.premature_hazard(sea_state(state), range);
+    let hazard = r.premature_hazard(sea_figure(state), range);
     let u: [f64; 6] = std::array::from_fn(|k| {
         roll(
             state.seed ^ (k as u64 + 1).wrapping_mul(0xA24B_AED4_963E_E407),
@@ -473,14 +473,16 @@ pub fn launch_faults_on(
     Faults::roll(&r, pistol, hazard, params.arming_on(date), u)
 }
 
-/// The sea state the pistols feel: the modelled sea's WMO figure, else the sensors'
-/// environment (the same wave figure as the enemy's wave modifier,
-/// twoteam/behaviour_spec_two_team.md 2.6 (A)).
-pub(super) fn sea_state(state: &SimState) -> f64 {
-    state
-        .sea
-        .douglas_sea_state()
-        .unwrap_or(state.sensors.environment.sea_state)
+/// The sea the pistols feel (m): the sea figure, the sea's mean rise or fall
+/// (`sensors::detect::wave_figure`, the same figure as the escorts' waves term), of the
+/// modelled sea, else of the sensors' environment's sea state.
+pub(super) fn sea_figure(state: &SimState) -> f64 {
+    use crate::sensors::detect;
+    if state.sea.is_modelled() {
+        detect::wave_figure(state.sea.significant_height())
+    } else {
+        detect::wave_figure_of(state.sensors.environment.sea_state)
+    }
 }
 
 /// The failure chances on `date` of a torpedo of `family` and `propulsion`, a

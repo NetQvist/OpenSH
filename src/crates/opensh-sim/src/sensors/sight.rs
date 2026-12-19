@@ -585,8 +585,8 @@ pub(super) struct Sighting {
     pub(super) eye: f64,
     /// The target's top above the water (m).
     pub(super) top: f64,
-    /// The enemy's wave figure and the crew's wave height (m) at the observer
-    /// (`detect::wave_figure`).
+    /// The enemy's waves term's and the crew's wave height (m) at the observer: the same
+    /// sea figure (`detect::wave_figure`).
     pub(super) waves: f64,
     pub(super) wave_height: f64,
 }

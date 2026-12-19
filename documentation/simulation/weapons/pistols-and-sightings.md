@@ -64,12 +64,13 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   The angle off square is taken to the face of the box the torpedo strikes
   (`run::off_square`: the side or the end nearest the contact point; 0 square on, past 90
   degrees when a faster ship's bow overtakes the torpedo); `Reliability::impact_dud`,
-  `IMPACT_BANDS`. A magnetic premature is a hazard per second of sea state × rating ×
+  `IMPACT_BANDS`. A magnetic premature is a hazard per second of sea figure × rating ×
   speed (kn) ÷ the speed setting's range (m), so a constant hazard per metre past the
   arming distance, the same at every speed (`Reliability::premature_hazard`, drawn once at
-  launch into `Faults::premature_at`): a full run carries about 1.9 × sea state × rating;
-  none in a calm. The sea state is the modelled sea's WMO figure (the enemy's wave figure,
-  `launch::sea_state`). It detonates as `TorpedoPremature` + `Explosion` at the torpedo,
+  launch into `Faults::premature_at`): a full run carries about 1.9 × sea figure × rating;
+  none in a calm. The sea figure is the modelled sea's mean rise or fall in metres
+  (`H_s` / 4 × √(2/π): about 0.6 m at 10 m/s of wind, 1.0 m at 15 m/s), the same figure as
+  the escorts' waves term (`launch::sea_figure`, `sensors::detect::wave_figure`; *rule*). It detonates as `TorpedoPremature` + `Explosion` at the torpedo,
   which still damages a ship close by. No torpedo runs deeper than set or in circles
   (nothing was found that makes it, apart from the packs' failure at firing, 25 m);
   the historical G7e depth fault and circular runners are not
@@ -98,7 +99,9 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   faster than 0.1 m/s (`CLOSING_MIN`) at any distance up to the visibility, counted as at
   least 10 m and at most 600 m (`VIS_MIN`, `VIS_MAX`); there is no shortest sighting
   distance and no near-miss distance. The mean time to notice one is 30 s (`NOTICE_TIME`) ×
-  (distance ÷ visibility) ÷ daylight × (1 + sea state) (`notice_rate`: about 15 s at 300 m
+  (distance ÷ visibility) ÷ daylight × (1 + sea figure) (`notice_rate`, `sea_factor`; the
+  sea figure the sea's mean rise or fall in metres where the ship is, the same as the
+  escorts' waves term, *rule*: × about 1.6 at 10 m/s of wind, × 2 at 15 m/s; about 15 s at 300 m
   in clear daylight and a calm sea, very long at night), in 0.4 of that time on a ship
   already holding contacts, whose lookouts are alert (hunting, or holding a hostile ship,
   boat or aircraft; `ALERT_TIME` = 0.4, so the rate × 2.5). The light is
@@ -112,7 +115,7 @@ now `weapons::Pistol`, re-exported as `tdc::Pistol`) goes with every shot
   electric ones included, is never seen and never dodged.
   A torpedo closing at its own speed from beyond the visibility is first seen
   where that rate summed over its run reaches the pair's one fixed exponential draw
-  (`sight_distance` = vis × exp(−draw × 30 s × (1 + sea state) × speed ÷ (daylight × share ×
+  (`sight_distance` = vis × exp(−draw × 30 s × (1 + sea figure) × speed ÷ (daylight × share ×
   vis)), *ours*: the closed form of the rule, rounds taken as continuous); at 40 kn in a
   calm sea by day a typical first sighting is about 200 m. A torpedo already seen is seen
   again at once on the following rounds (the pair's fixed draw keeps it seen while it

@@ -88,8 +88,8 @@ struct Observer<'a> {
     sensitivity: f64,
     /// The player's watch's set record (the bridge watch's or the periscope's).
     set: detect::CrewRecord,
-    /// The enemy's wave figure and the crew's wave height (m) at the observer
-    /// (`detect::wave_figure`).
+    /// The enemy's waves term's and the crew's wave height (m) at the observer: the same
+    /// sea figure (`detect::wave_figure`).
     waves: f64,
     wave_height: f64,
     /// The observer's speed as the crew's own-speed term counts it (`sight::speed_share`).
@@ -152,14 +152,11 @@ impl<'a> Observer<'a> {
         } else {
             cfg.watch
         };
-        // The sea's mean rise or fall at the observer (from its sea state), as the
-        // enemy's wave figure (÷ `[Mech] Waves amplitude`) and the crew's wave height
-        // (twoteam/ai_escorts_spec_two_team.md 2.4, 2.5 (A; A? the surface averaged)).
-        let wave_height = detect::wave_figure(detect::significant_height_of(observer_sea), 1.0);
-        let waves = detect::wave_figure(
-            detect::significant_height_of(observer_sea),
-            state.sea.config().amplitude,
-        );
+        // The sea's mean rise or fall at the observer (m, from its sea state): the enemy's
+        // waves term and the crew's wave height take the same sea figure
+        // (`detect::wave_figure`).
+        let wave_height = detect::wave_figure_of(observer_sea);
+        let waves = wave_height;
         Observer {
             observer,
             body,

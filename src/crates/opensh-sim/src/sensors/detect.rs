@@ -44,22 +44,25 @@ pub const MAST_AREA_SHARE: f64 = 0.2;
 /// The width (m) of a mast seen alone, the hull below the band (2.5 (A?)).
 pub const MAST_WIDTH: f64 = 0.1;
 
-/// The wave figure of the enemy's waves term (2.4 (A; A? for the surface averaged)): the
-/// average rise or fall of the sea surface (m) ÷ `Sim.cfg` `[Mech]` `Waves amplitude`.
-/// `significant_height` is the sea's significant wave height (m); the mean absolute
-/// elevation of such a sea is `H_s / 4 × √(2/π)` (a Gaussian surface, *our reading* of
-/// "the average rise or fall").
-pub fn wave_figure(significant_height: f64, amplitude: f64) -> f64 {
-    let mean = significant_height.max(0.0) / 4.0 * (2.0 / std::f64::consts::PI).sqrt();
-    if amplitude > 0.0 {
-        mean / amplitude
-    } else {
-        0.0
-    }
+/// The sea figure (m): the drawn sea's mean rise or fall, `H_s / 4 × √(2/π)` for a sea of
+/// significant wave height `significant_height` (m; the mean absolute elevation of a
+/// Gaussian surface). One figure for every rule that feels the sea's roughness (*rule*):
+/// the enemy's waves term (2.4), the crew's wave height (2.5), the lookouts' torpedo-track
+/// sighting (`weapons::wake`) and the magnetic pistol's prematures
+/// (`weapons::reliability::Reliability::premature_hazard`). `[Mech]` `Waves amplitude`
+/// plays no part: it only scales the sea the hulls ride.
+pub fn wave_figure(significant_height: f64) -> f64 {
+    significant_height.max(0.0) / 4.0 * (2.0 / std::f64::consts::PI).sqrt()
 }
 
-/// The significant wave height (m) of a WMO (Douglas) sea state, the middle of the code's
-/// band (the inverse of `sea::douglas_sea_state`), for a scene without a modelled sea.
+/// [`wave_figure`] (m) of a WMO (Douglas) sea state 0..9 ([`significant_height_of`]).
+pub fn wave_figure_of(sea_state: f64) -> f64 {
+    wave_figure(significant_height_of(sea_state))
+}
+
+/// The significant wave height (m) of a WMO (Douglas) sea state: the exact inverse of
+/// `sea::douglas_sea_state` (the same code boundaries, linear between them; 20 m at 9), so
+/// a modelled sea's `H_s` up to 20 m comes back unchanged through its sea state.
 pub fn significant_height_of(sea_state: f64) -> f64 {
     const BOUNDS: [f64; 10] = [0.0, 0.1, 0.5, 1.25, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0];
     let s = sea_state.clamp(0.0, 9.0);
@@ -79,7 +82,7 @@ pub struct AiKeys {
     pub fog: f64,
     /// `Light factor`: light on the target ÷ this, at most 1.
     pub light: f64,
-    /// `Waves factor`: ÷ (1 + (wave figure ÷ this)²) ([`wave_figure`]).
+    /// `Waves factor` (m): ÷ (1 + (sea figure ÷ this)²) ([`wave_figure`]).
     pub waves: f64,
     /// `Enemy surface factor` (m²): × √(area ÷ this), at most [`AREA_MAX`].
     pub surface: f64,
@@ -110,7 +113,7 @@ pub struct AiLook {
     pub visibility: f64,
     /// Light on the target (0 night .. 1 day; a fire's or a star shell's light added).
     pub light: f64,
-    /// The wave figure ([`wave_figure`]).
+    /// The sea figure (m; [`wave_figure`]).
     pub waves: f64,
     /// Area of the target seen (m²), where the kind has the area term.
     pub area: f64,
@@ -936,11 +939,56 @@ mod tests {
 
     #[test]
     fn the_wave_figure_is_small_in_an_ordinary_sea() {
-        assert_eq!(wave_figure(0.0, 0.5), 0.0);
-        // Sea state 2 (H_s 0.5 m): about 0.2 with stock's amplitude 0.5, so stock's
-        // hydrophone factor 0.5 keeps about 0.86 of the strength.
-        let f = wave_figure(significant_height_of(2.0), 0.5);
-        assert!(f > 0.15 && f < 0.25, "{f}");
+        assert_eq!(wave_figure(0.0), 0.0);
+        // Sea state 2 (H_s 0.5 m): a mean rise or fall of about 0.1 m, so stock's
+        // hydrophone factor 0.5 keeps about 0.96 of the strength.
+        let f = wave_figure_of(2.0);
+        assert!((f - 0.5 / 4.0 * (2.0 / std::f64::consts::PI).sqrt()).abs() < 1e-12);
+        assert!(f > 0.09 && f < 0.11, "{f}");
+    }
+
+    #[test]
+    fn significant_height_of_inverts_the_douglas_sea_state() {
+        for h in [0.0, 0.05, 0.3, 1.0, 3.0, 5.0, 7.5, 12.0, 19.0, 20.0] {
+            let back = significant_height_of(crate::sea::douglas_sea_state(h));
+            assert!((back - h).abs() < 1e-9, "{h} -> {back}");
+        }
+    }
+
+    #[test]
+    fn sonar_keeps_its_share_of_the_calm_strength_by_wind() {
+        // The drawn sea at 10 and 15 m/s of wind, through the sea state as the sensors
+        // read it; each set's `Sim.cfg` `[Sonar]` `Waves factor` (stock 0.5, OAE 0.96,
+        // GWX 0.6). The figure is in metres: `[Mech] Waves amplitude` plays no part.
+        let share = |u10: f64, factor: f64| {
+            let s = crate::sea::douglas_sea_state(opensh_ocean::spectrum::observed_hs(u10));
+            let calm = AiLook {
+                distance: 1000.0,
+                band: (0.0, 2000.0),
+                visibility: 20_000.0,
+                light: 1.0,
+                waves: 0.0,
+                area: 0.0,
+                min_surface: 0.0,
+                target_speed: 0.0,
+                own_speed: 0.0,
+                noise: 1.0,
+            };
+            let look = AiLook {
+                waves: wave_figure_of(s),
+                ..calm
+            };
+            let k = AiKeys {
+                waves: factor,
+                ..AiKeys::default()
+            };
+            ai_strength(&k, 0.5, &look) / ai_strength(&k, 0.5, &calm)
+        };
+        for (factor, at10, at15) in [(0.96, 0.72, 0.48), (0.5, 0.41, 0.20), (0.6, 0.50, 0.26)] {
+            let (a, b) = (share(10.0, factor), share(15.0, factor));
+            assert!((a - at10).abs() < 0.006, "{factor}: {a}");
+            assert!((b - at15).abs() < 0.006, "{factor}: {b}");
+        }
     }
 
     #[test]

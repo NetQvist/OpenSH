@@ -90,11 +90,8 @@ pub(crate) fn sweep(state: &mut SimState) {
         let clutter = crate::sensors::clutter::at_unit(state, me, from);
         let sea_state = crate::weather::local_sea::unit_sea_state(state, me)
             .unwrap_or(state.sensors.environment.sea_state);
-        // The wave figure (twoteam/ai_escorts_spec_two_team.md 2.4 (A)).
-        let waves = crate::sensors::detect::wave_figure(
-            crate::sensors::detect::significant_height_of(sea_state),
-            state.sea.config().amplitude,
-        );
+        // The sea figure (m; `sensors::detect::wave_figure`).
+        let waves = crate::sensors::detect::wave_figure_of(sea_state);
         let band = crate::sensors::warning::Band::of_enemy_set(&set);
         // The set's own band's lower edge (`MinHeight`; r5detect AI 2.14 (A)).
         let low = state
