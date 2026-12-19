@@ -32,11 +32,12 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
     not used. `FogDistances[].UnderwaterObjectsRelativeZMin/Max` are not used either
     (no use found);
   - the far water (`water_far`): what everything fades into and the empty background (the
-    sky pass under water): the glow of the water looking at most level (the glow looking up
-    is cut off by the surface), from the albedo below. With no falloff with depth it is the
-    same in every direction and at every depth but for the sun's phase (brighter towards
-    the refracted sun), so the far water is the fog colour as the exposure shows it. With
-    the default's falloff a rising ray's glow up to the surface counts where it is brighter;
+    sky pass under water). For rising rays use the greater of the light scattered up to
+    the surface and a level reference. That reference uses the horizontal projection of
+    the view direction in the sun phase, keeping its length. This lets the bearing's
+    influence fade smoothly to zero straight overhead. Normalizing the projection
+    made a bright wedge converging on the zenith at dusk.
+    `gpu_under_water_low_sun_has_no_zenith_seam` checks the central pixels at 130 m.
   - albedo: the colour set's `UnderwaterFogColor` (by sun altitude and weather) as the far
     water's colour: its luminance in linear light times `UNDERWATER_FOG_GAIN` 3.0, in the
     hue of its display values raised to `UNDERWATER_HUE_GAMMA` 1.25; the in-scattered light

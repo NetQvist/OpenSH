@@ -18,6 +18,21 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — sharp submerged sun at depth
+- What happened: the first narrower sun still showed individual wave facets 50 m down.
+- Cause: the game tables have zero diffuse depth falloff. Widening the beam only
+  linearly with distance left its centre too bright against the scattered light.
+- Fix: include the squared optical path in both the beam width and image attenuation.
+- Prevention / migrated to: compare straight up at all four depths in each set and
+  check the peak with `gpu_under_water_window_and_shaft_stability`.
+
+### 2026-12-19 — missing glitter without weather
+- What happened: a synthetic clear sky produced almost no direct reflection of the sun.
+- Cause: the glare limit used the weather horizon, which is zero without a weather block.
+- Fix: take the horizon from the sky's haze band when the weather supplies no measurement.
+- Prevention / migrated to: `gpu_data_sky_wave_glitter_follows_the_sun` compares the mirror
+  bearing and a cross-sun view over a plain reflection texture.
+
 ### 2026-12-19 — side of a contact shadow in a downward view
 - What happened: the directional test expected the dark side of the fitting on the opposite side.
 - Cause: the test assumed that screen right followed world positive X.

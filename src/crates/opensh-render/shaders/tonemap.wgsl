@@ -16,7 +16,7 @@ struct Params {
     // interface layer width and height in pixels (0 = no layer).
     bloom: vec4<f32>,
     // x: blur radius of the scene in pixels (0 = none); y: 1 = the neutral curve (interiors);
-    // z: overexposure in stops (a flash filling an optic whites it out).
+    // z: overexposure in stops, w: tangent of half the vertical FOV.
     post: vec4<f32>,
     // HDR output: x: 1 = the extended curve, y: its peak in paper-white units, z: the
     // factor on the written values (paper white / 80 nits for scRGB written here, else 1).
@@ -38,7 +38,7 @@ struct Params {
     // (documentation/rendering/under-water/exposure-and-tint.md, "Tint").
     water_tint: array<vec4<f32>, 2>,
     // The waterline across the picture (NDC, y up): the tint lies where
-    // x * water_cut.x + y * water_cut.y + water_cut.z > 0, the part under the water.
+    // x * water_cut.x + y * water_cut.y + water_cut.z > 0. w: camera forward y.
     water_cut: vec4<f32>,
 };
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -281,7 +281,16 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         // does not undo it).
         let v = clamp(pos.y / size.y, 0.0, 1.0);
         let t = mix(params.water_tint[0], params.water_tint[1], v);
-        c = srgb_to_linear(mix(linear_to_srgb(c), t.rgb, t.a));
+        // A dark tint blended in display space clips even the sun to a
+        // dull grey. Preserve its opacity, blending bright upward rays in
+        // linear light. Use the actual ray height so this follows a pan.
+        let plane = ndc * vec2<f32>(size.x / size.y, 1.0) * params.post.w;
+        let elevation = (params.water_cut.w - dot(ndc, params.water_cut.xy))
+            * inverseSqrt(1.0 + dot(plane, plane));
+        let tint = srgb_to_linear(t.rgb);
+        let bright = smoothstep(0.0, 0.16, luminance(c - tint));
+        let display = srgb_to_linear(mix(linear_to_srgb(c), t.rgb, t.a));
+        c = mix(display, mix(c, tint, t.a), bright * smoothstep(0.35, 0.8, elevation));
     }
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);

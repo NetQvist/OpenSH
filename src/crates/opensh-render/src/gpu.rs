@@ -364,7 +364,7 @@ pub(crate) struct TonemapUniforms {
     pub bloom: [f32; 4],
     /// x: blur radius of the scene in pixels (0 = none; the periscope in motion); y: tone
     /// curve (0 = ACES filmic, 1 = neutral: linear with a soft shoulder, for interiors); z:
-    /// overexposure in stops (a flash filling an optic).
+    /// overexposure in stops (a flash filling an optic), w: tangent of half the vertical FOV.
     pub post: [f32; 4],
     /// HDR output (`graphics.md`, "HDR output"): x: 1 = the extended tone curve, y: its
     /// peak in paper-white units, z: the factor on the written values (paper white / 80
@@ -381,7 +381,7 @@ pub(crate) struct TonemapUniforms {
     /// opacity 0 = none; `documentation/rendering/under-water/exposure-and-tint.md`, "Tint").
     pub water_tint: [[f32; 4]; 2],
     /// The waterline across the picture (NDC, y up): the tint lies where
-    /// `x·[0] + y·[1] + [2] > 0`, the part under the water.
+    /// `x·[0] + y·[1] + [2] > 0`, the part under the water. [3] is the camera's forward y.
     pub water_cut: [f32; 4],
 }
 

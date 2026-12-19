@@ -142,6 +142,43 @@ fn gpu_data_sky_sea_reflects_the_reflection_picture() {
 }
 
 #[test]
+fn gpu_data_sky_wave_glitter_follows_the_sun() {
+    let Some(mut r) = renderer() else { return };
+    // A flat reflection picture has no painted path. The resolved waves
+    // should sparkle only around the mirror bearing and only with direct light.
+    r.set_sky_images(Some(&images(Some([40, 40, 40, 255]))))
+        .unwrap();
+    let mut gain = |bearing| {
+        let pos = Vec3::Y * 10.0;
+        let cam = Camera::look_at(
+            pos,
+            pos + sun_direction(bearing, -30.0),
+            DEFAULT_FOV_Y,
+            0.1,
+            100_000.0,
+        );
+        r.set_sky_look(Some(SkyLook {
+            sun_reflect: Vec3::ZERO,
+            ..look()
+        }));
+        let base = render(&mut r, cam);
+        r.set_sky_look(Some(look()));
+        let lit = render(&mut r, cam);
+        let mut sum = 0.0;
+        for y in 25..65 {
+            for x in 60..100 {
+                sum += f32::from(lit.pixel(x, y)[1]) - f32::from(base.pixel(x, y)[1]);
+            }
+        }
+        sum / 1600.0
+    };
+    let along = gain(0.0);
+    let across = gain(90.0);
+    eprintln!("glitter along {along}, across {across}");
+    assert!(along > 3.0 && across.abs() < 1.0, "{along} {across}");
+}
+
+#[test]
 fn gpu_data_sky_sun_disc_from_the_atlas() {
     let Some(mut r) = renderer() else { return };
     r.set_sky_look(Some(look()));

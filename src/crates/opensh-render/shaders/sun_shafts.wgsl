@@ -15,7 +15,7 @@ struct Shafts {
     // x, y: output size (pixels); z: steps; w: the pattern's mean product (mean²).
     params: vec4<f32>,
     // xy: the render origin's world (x, z) modulo the pattern's period; z: the clock (s,
-    // wrapped); w: the dither's index (the clock's 60 Hz tick, 0..64).
+    // wrapped); w: unused.
     anchor: vec4<f32>,
 };
 
@@ -97,11 +97,6 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let phase = 0.6 + 6.0 * pow(towards, 12.0) + 1.2 * t2 + 3.0 * t2 * t2;
     let kd = luminance(water_kd());
     let c = luminance(water_extinction());
-    // Interleaved gradient noise (Jimenez 2014) per pixel and frame: the samples' offset.
-    let jitter = fract(
-        52.9829189 * fract(dot(pos.xy, vec2<f32>(0.06711056, 0.00583715)))
-            + 0.61803398875 * sh.anchor.w,
-    );
     let steps = max(sh.params.z, 1.0);
     let ds = dist / steps;
     // (Run up the refracted sun direction from depth h to the surface: h / −s.y.)
@@ -117,7 +112,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let bias = clamp((rise * dir.y - c) * dist / 6.0, -0.8, 0.8);
     var sum = 0.0;
     for (var i = 0.0; i < steps; i += 1.0) {
-        let u = (i + jitter) / steps;
+        // Midpoint quadrature. Only the world-space pattern drifts with
+        // time, so individual frames are stable even without temporal AA.
+        let u = (i + 0.5) / steps;
         let along = dist * (u - bias * u * (1.0 - u));
         let spacing = 1.0 + bias * (2.0 * u - 1.0);
         let p = cam + dir * along;

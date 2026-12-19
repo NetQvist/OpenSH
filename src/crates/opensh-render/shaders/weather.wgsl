@@ -504,6 +504,19 @@ fn wx_volume_over(behind: vec3<f32>, dir: vec3<f32>, cone: f32, k: f32) -> vec4<
     } else {
         c = textureSampleLevel(cloud_pano_tex, cloud_samp, uv, lod);
     }
+    // At the zenith all bearings converge. The final row is sampled
+    // below that pole, so using one azimuth there stretches clouds into
+    // spokes through Snell's window. Close the cap with one common mean.
+    let cap = (1.0 - uv.y) * size.y;
+    if cap < 1.0 {
+        let top = 1.0 - 0.5 / size.y;
+        var pole = vec4<f32>(0.0);
+        for (var i = 0; i < 8; i++) {
+            let at = vec2<f32>((f32(i) + 0.5) / 8.0, top);
+            pole += textureSampleLevel(cloud_pano_tex, cloud_samp, at, 0.0);
+        }
+        c = mix(pole * 0.125, c, smoothstep(0.0, 1.0, cap));
+    }
     let t = mix(1.0, clamp(c.a, 0.0, 1.0), k);
     // The air in front of the clouds (none under the data's clouds fog, as the march).
     var air = 1.0;

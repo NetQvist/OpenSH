@@ -857,9 +857,12 @@ fn solar_glitter(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, variance: f32, nv: f3
     let brdf = density * v_smith_ggx_correlated(nv, nl, variance) * fresnel_water(dot(v, h));
     // Limit peak radiance before visibility so a partly shaded facet dims
     // even when a clear-sky highlight would have saturated the shoulder.
-    let sky = max(frame.weather.night_sky.w, 1e-6);
-    let cap = min(GLINT_MAX, sky * mix(8.0, 3.5, smoothstep(0.0, 0.75, l.y)));
-    let beam = frame.sun_color.rgb * (0.32 * brdf * nl);
+    // In a clear view without a weather block only the dome has a
+    // horizon measurement.
+    let sky = max(select(luminance(frame.data_sky.band_color.rgb),
+        frame.weather.night_sky.w, frame.weather.night_sky.w > 0.0), 1e-6);
+    let cap = min(GLINT_MAX, sky * mix(6.0, 4.0, smoothstep(0.0, 0.75, l.y)));
+    let beam = frame.sun_color.rgb * (0.11 * brdf * nl);
     let limited = beam * (cap / (cap + luminance(beam)));
     return limited * frame.data_sky.sun_reflect.rgb * smoothstep(0.0, 0.025, l.y);
 }
@@ -1549,28 +1552,37 @@ fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32)
 // inside Snell's window the sky and sun refracted through the waves, outside it total
 // internal reflection of the water below; then the water between the camera and the
 // surface (documentation/rendering/under-water/surfaces-and-caustics.md, "The surface from below").
-const UNDERSIDE_FLATTEN: f32 = 0.5;
-// Brightness of the window's sky and sun against the water (the radiance gain n² on
-// entering the water, 1.8, made the window a blown-out white disc over a black rim looking
-// up from the boat's depth; the original shows the surface overhead about as bright as the
-// deep water, brighter towards the sun; fitted).
-const UNDERSIDE_WINDOW_GAIN: f32 = 0.4;
-// Height (sine) over which the window's sky fades in from its rim: the waves and the
-// water blur the edge into a soft band (a hard ring of near-horizon sky before; fitted).
-const UNDERSIDE_RIM_SOFT: f32 = 0.35;
-// Cosine of the window's half-angle from the zenith (the critical angle, sqrt(1 - 1/n²)
-// for WATER_IOR): the longest slant on which the window's light comes down to the eye.
+// Cosine of the critical angle for WATER_IOR. Only a narrow range
+// of ripple slopes straddles the boundary of Snell's window.
 const UNDERSIDE_WINDOW_COS: f32 = 0.6657;
-// The sun's spot through the window: widened by the water's forward scattering (slope
-// variance added) and bounded (the renderer's units; the noon sun's irradiance is about 3).
-const UNDERSIDE_SUN_SPREAD: f32 = 0.01;
-const UNDERSIDE_SUN_MAX: f32 = 4.0;
-// How fast the surface's picture fades into the glow in front of it once it is more than
-// WATER_RISE_DEPTH (frame.wgsl) away over the window's slant: this share of the difference
-// between the daylight's falloff and the view extinction, per metre (fitted: the window
-// against the glow as before that glow's growth towards the surface was ended, soft some
-// 25 m down, gone by 50 m; in full it was already faint at 25 m).
-const UNDERSIDE_IMAGE_FADE: f32 = 0.6;
+
+// Direct sunlight travels from the air into the water. Measure angular
+// error on the water side, where refraction remains well conditioned even
+// for a grazing sun. The derivative of the transmitted angle with respect
+// to facet tilt converts slope variance into angular variance.
+fn underside_sun(ray: vec3<f32>, facet: vec3<f32>, variance: f32, dist: f32) -> vec3<f32> {
+    let l = frame.sun_dir.xyz;
+    let air = dot(l, facet);
+    if l.y <= 0.0 || air <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let beam = -refract(-l, facet, 1.0 / WATER_IOR);
+    let water = dot(beam, facet);
+    let bend = 1.0 - air / (WATER_IOR * water);
+    let d = beam - ray;
+    let d2 = dot(d, d);
+    // A compact core on the resolved facets, then a soft forward-scattering
+    // shoulder. Spread both over more solid angle with distance, preserving
+    // their integrals. Avoid a hard radiance clamp across the solar image.
+    let path = dist * luminance(water_extinction());
+    let width = 0.00006 + variance * bend * bend + 0.000012 * dist + 0.021 * path * path;
+    let skirt = width + 0.006 + 0.0003 * dist;
+    let core = 0.011 * exp(-d2 / width) / width;
+    let halo = 0.004 * exp(-d2 / skirt) / skirt;
+    let weather = (1.0 - frame.weather.clouds.w) * (1.0 - frame.weather.precip.y);
+    return frame.sun_color.rgb * (core + halo) * water_transmission(air, water)
+        * weather * smoothstep(0.0, 0.04, l.y);
+}
 
 // Brightness of the wake's foam seen from below against the diffuse light on the surface
 // (fitted: the wake overhead about 1.6 times as bright as the water beside it,
@@ -1588,54 +1600,43 @@ const UNDERSIDE_FOAM_OVER_WATER: f32 = 1.6;
 // (wakes.foam[5], written with or without wakes; its brightness as the window's sky,
 // documentation/rendering/effects/wake-foam-trail.md, "Foam from below"). `foam` its cover
 // (0 … 1).
-fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresolved: f32, foam: f32) -> vec3<f32> {
-    let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
-    let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
-    // Resolve more of the slopes close up. At depth, smooth the window's rim.
-    let flatten = mix(0.18, UNDERSIDE_FLATTEN, smoothstep(3.0, 32.0, dist));
-    let n_up = normalize(mix(normalize(cross(t_z, t_x)), vec3<f32>(0.0, 1.0, 0.0), flatten));
-    // Water-side normal, facing the incoming ray.
-    var n = -n_up;
-    let facing = dot(ray, n);
-    if facing > -0.01 {
-        n = normalize(n - ray * (facing + 0.01));
-    }
-    var r = reflect(ray, n);
-    r = normalize(vec3<f32>(r.x, min(r.y, -0.02), r.z));
-    // What the surface sends down to the eye, the mirror's glow like the window's sky
-    // (below), has come down through the water like all daylight: over the view ray, but
-    // no further than the window's own longest slant to the eye's depth (the ray's length
-    // grows towards the horizon while the eye is no deeper), so the two keep the ratio
-    // they have at the surface. With the window alone dimmed, the mirror round it kept
-    // the glow of the water just under the surface at any depth: from some 15 m down the
-    // window was a dark disc with a ragged rim in a lighter surface, the same angle wide
-    // wherever the camera went.
+fn underside(ray: vec3<f32>, dist: f32, n_up: vec3<f32>, detail: vec2<f32>,
+             unresolved: f32, spread: f32, foam: f32) -> vec3<f32> {
+    // Restore the short waves for the direct beam. Keep some of their
+    // motion in the sky and mirror, easing it out across larger pixels.
+    let slope = vec3<f32>(detail.x, 0.0, detail.y);
+    let facet = normalize(n_up - slope);
+    let normal = normalize(n_up - slope * 0.55);
+    let n = normalize(-normal + ray * min(dot(ray, normal) - 0.01, 0.0));
+    let reflected = reflect(ray, n);
+    let r = normalize(vec3<f32>(reflected.x, min(reflected.y, -0.02), reflected.z));
     let reach = min(dist, dist * max(ray.y, 0.0) / UNDERSIDE_WINDOW_COS);
-    // The mirror at the surface, and as the eye sees it (the glow keeps the albedo's hue,
-    // as in `water_inscatter`: dimmed by the falloff's luminance).
     let glow = water_glow(r);
-    let below = glow * exp(-luminance(water_kd()) * reach);
+    let kd = luminance(water_kd());
+    let below = glow * exp(-kd * reach);
     let l = frame.sun_dir.xyz;
     let open_sun = wx_cloud_shadow(frame.camera_pos.xyz + ray * dist, l);
-    let t = refract(ray, n, WATER_IOR);
+    let variance = clamp(unresolved + 0.2 * ocean.micro.x + spread * spread / 6.0, 0.0, 1.0);
+
+    // Integrate a small band of slopes across the critical angle. The
+    // fraction transmitting sky goes to zero continuously. Use the centre
+    // of the transmitting part for Snell's law, away from its singularity.
+    let cosine = clamp(dot(ray, -n), 0.0, 1.0);
+    let band = clamp(0.65 * sqrt(variance), 0.012, 0.12);
+    let visible = smoothstep(-band, band, cosine - UNDERSIDE_WINDOW_COS);
     var color = below;
-    // The water's light behind the foam, at the surface (the mirror there undimmed).
     var behind = glow;
-    if dot(t, t) > 1e-6 {
-        let tt = normalize(t);
-        let through = water_transmission(max(dot(tt, -n), 0.0), max(dot(ray, -n), 0.0));
-        let a2 = clamp(unresolved + ocean.micro.x + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
-        let sky = sky_from_below(normalize(vec3<f32>(tt.x, max(tt.y, 0.0), tt.z)), REFLECTION_CONE * sqrt(a2));
-        let a2s = a2 + UNDERSIDE_SUN_SPREAD;
-        let lobe = exp(-max(1.0 - dot(tt, l), 0.0) / a2s) / (TAU * a2s);
-        let sun_raw = frame.sun_color.rgb * lobe;
-        let sun = sun_raw * min(1.0, UNDERSIDE_SUN_MAX / max(max(sun_raw.x, sun_raw.y), max(sun_raw.z, 1e-6)));
-        // The window's light has come down through the water like all daylight (it fades
-        // into the water's colour with the distance, blue-green first), and its rim is soft.
-        let rim = smoothstep(0.0, UNDERSIDE_RIM_SOFT, tt.y);
-        let window = UNDERSIDE_WINDOW_GAIN * (sky + sun * open_sun) * water_light(dist);
-        color = mix(below, window, through * rim);
-        behind = mix(glow, window, through * rim);
+    if visible > 0.0 {
+        let water = max(cosine, 0.5 * (cosine + band + UNDERSIDE_WINDOW_COS));
+        let air = sqrt(max(1.0 - WATER_IOR * WATER_IOR * (1.0 - water * water), 0.0));
+        let t = ray * WATER_IOR + n * (WATER_IOR * cosine - air);
+        let sky_dir = normalize(vec3<f32>(t.x, max(t.y, 0.001), t.z));
+        let sky = sky_from_below(sky_dir, 0.55 * sqrt(variance) + spread);
+        let sun = underside_sun(ray, facet, variance, dist) * open_sun;
+        let through = visible * water_transmission(air, water);
+        let window = (sky * through + sun * visible) * water_light(dist);
+        color = below * (1.0 - through) + window;
+        behind = glow * (1.0 - through) + window;
     }
     if foam > 0.0 {
         let e = frame.sun_color.rgb * max(l.y, 0.0) * open_sun + PI * frame.sky_color.rgb;
@@ -1650,12 +1651,18 @@ fn underside(ray: vec3<f32>, dist: f32, disp: vec4<f32>, der: vec4<f32>, unresol
         let gain = clamp(luminance(lit) / water_l, 1.0, UNDERSIDE_FOAM_OVER_WATER);
         color += behind * (gain - 1.0) * foam;
     }
-    // Far above the eye the surface's picture (window, sun, mirror, foam) is lost in the
-    // glow of the water in front of it, which grows no further (frame.wgsl
-    // WATER_RISE_DEPTH): it fades as that glow fell behind the growth it had.
-    let lost = UNDERSIDE_IMAGE_FADE * max(luminance(water_kd() - water_extinction()), 0.0);
-    color *= exp(-lost * max(reach - WATER_RISE_DEPTH, 0.0));
-    return water_fog(color, ray, dist);
+    // The game's fog tables specify visibility but no spectral attenuation
+    // for the downwelling image. Scatter its contrast into the same far
+    // water as the hull and background, progressively losing red first.
+    // The optical model already attenuates the transmitted light above.
+    if kd <= 0.0 {
+        let path = dist * luminance(water_extinction());
+        let direct = exp(-vec3<f32>(6.5, 2.7, 2.1) * path - 3.0 * path * path)
+            * (1.0 - water_fade(dist));
+        return water_stored(mix(water_far(ray), color, direct));
+    }
+    let lost = 0.6 * max(kd - luminance(water_extinction()), 0.0);
+    return water_fog(color * exp(-lost * max(reach - WATER_RISE_DEPTH, 0.0)), ray, dist);
 }
 
 // The whitecaps' fold at reference point `p` (x: in foam ramps round the threshold, 0.5 at
@@ -1960,6 +1967,8 @@ struct FieldSample {
     // The short ripples' slopes and slope variance (resolved and not).
     short_slopes: vec2<f32>,
     short_variance: f32,
+    // Resolved slopes left out of the softer sky reflection.
+    sun_detail: vec2<f32>,
 };
 
 // The wave grids of level `level` at reference point `p`, filtered over the pixel (the
@@ -1971,7 +1980,7 @@ fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, fo
     let inv = 1.0 / level.y;
     // The normal is read NORMAL_BIAS levels coarser: gradients times 2^bias.
     let bias = exp2(NORMAL_BIAS);
-    var f = FieldSample(vec4<f32>(0.0), vec4<f32>(0.0), 0.0, 0.0, 0.0, vec2<f32>(0.0), 0.0);
+    var f: FieldSample;
     for (var c = 0u; c < count; c++) {
         let uv = level_uv(c, level.x, inv, p);
         let scale = ocean.cascades[c].x * inv;
@@ -1999,6 +2008,7 @@ fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, fo
             let w = smoothstep(0.25, 0.75, turn_mix) * (0.5 * PI);
             let slope = cos(w) * g.xy + sin(w) * s2;
             let k = ocean.look[0].w;
+            f.sun_detail += slope * (1.0 - k);
             g = vec4<f32>(slope * k, g.zw);
             let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
             f.softened += (1.0 - k * k) * resolved;
@@ -2007,6 +2017,7 @@ fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, fo
         } else if count > 2u && c + 2u == count {
             // The middle cascade's short waves, softened less: the swells read broad.
             let k = ocean.look[2].w;
+            f.sun_detail += g.xy * (1.0 - k);
             g = vec4<f32>(g.xy * k, g.zw);
             let resolved = max(ocean.slope_variance[c * 4u + 3u].w - u_c, 0.0);
             f.softened += (1.0 - k * k) * resolved;
@@ -2022,6 +2033,7 @@ fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, fo
     f.disp = vec4<f32>(f.disp.xyz * a, f.disp.w * g);
     f.der *= g;
     f.short_slopes *= g;
+    f.sun_detail *= g;
     f.unresolved *= g * g;
     f.total *= g * g;
     f.softened *= g * g;
@@ -2057,6 +2069,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         field.total += more.total;
         field.softened += more.softened;
         field.short_slopes += more.short_slopes;
+        field.sun_detail += more.sun_detail;
         field.short_variance += more.short_variance;
     }
     let disp = field.disp;
@@ -2160,6 +2173,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // uniform control flow): the reflected rays spread over about twice that angle.
     let n_screen = normalize(vec3<f32>(-der.x, 1.0, -der.y));
     let normal_spread = max(length(dpdx(n_screen)), length(dpdy(n_screen)));
+    let detail = field.sun_detail * (1.0 - calm);
+    let sun_normal = normalize(n_screen - vec3<f32>(detail.x, 0.0, detail.y));
+    let sun_spread = max(length(dpdx(sun_normal)), length(dpdy(sun_normal)));
 
     let l = frame.sun_dir.xyz;
     let sun_up = max(l.y, 0.0);
@@ -2188,7 +2204,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             n_up.y,
         );
         let foam_below = max(below_foam, WHITECAP_OPACITY * caps.x);
-        return vec4<f32>(underside(ray, ray_len, disp, der, unresolved, foam_below), 1.0);
+        return vec4<f32>(underside(ray, ray_len, n_up, detail, unresolved, sun_spread, foam_below), 1.0);
     }
     if !front && in.rel.y > 0.0 {
         // The underside seen from above the water (a wave face turned away): dark water.
@@ -2266,11 +2282,17 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let reflected = mirrored * fresnel;
     var glint: vec3<f32>;
     if data_sky_reflects() {
-        // Integrate unresolved normal changes across the pixel. Rain
-        // roughens the capillaries in a2 and precipitation veils the beam.
-        let variance = min(1.0, a2 + normal_spread * normal_spread / 6.0);
+        // Restore the short waves for direct light. The dome already
+        // contains the diffuse skirt of the glitter. Use only the core
+        // of the sub-grid distribution, narrowing it on a glassy sea.
+        let facet = normalize(n - vec3<f32>(detail.x, 0.0, detail.y));
+        let nv = max(dot(v, facet), 0.0);
+        let core = mix(0.06, 0.32, smoothstep(0.0, 0.16, ocean.surface.w));
+        let variance = clamp((1.0 - calm) * unresolved + micro * core
+            + sun_spread * sun_spread / 6.0 + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
         let cover = (1.0 - frame.weather.clouds.w) * (1.0 - frame.weather.precip.y);
-        glint = solar_glitter(n, v, l, variance, n_dot_v) * shadow * reflected_sky * cover;
+        let facing = smoothstep(0.0, 0.025, nv);
+        glint = solar_glitter(facet, v, l, variance, nv) * shadow * reflected_sky * cover * facing;
     } else {
         glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
             + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);

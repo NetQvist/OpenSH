@@ -340,7 +340,11 @@ fn gpu_clouds_stable_over_still_water() {
     let mut prev = maps(&r);
     let mut delta = [0.0; 4];
     let change = |a: &[[f32; 4]], b: &[[f32; 4]]| {
-        a.iter().zip(b).map(|(x, y)| (x[3] - y[3]).abs()).sum::<f32>() / a.len() as f32
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x[3] - y[3]).abs())
+            .sum::<f32>()
+            / a.len() as f32
     };
     for i in 0..28 {
         cam.position.x += 0.0001;
@@ -357,7 +361,8 @@ fn gpu_clouds_stable_over_still_water() {
     }
     let means = delta.map(|v| v / 16.0);
     eprintln!("frame delta [cloud T, panorama T, sky RGB, sea RGB]: {means:?}");
-    assert!(means.iter().all(|v| v.is_finite()));
+    assert!(means[0] < 0.0013 && means[1] < 0.001, "{means:?}");
+    assert!(means[2] < 0.17 && means[3] < 0.035, "{means:?}");
 }
 
 #[test]

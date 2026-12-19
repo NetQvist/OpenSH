@@ -28,51 +28,43 @@
   blue-white shape (in the stock academy navigation course, the
   destroyer's hull near the surface beside the darker, deeper boat); the hull now shows
   its red bottom paint, dark (`tools/local/game/hullmat/`).
-- **The surface from below** (`ocean.wgsl`, `underside`): the wave normal (from the same
-  filtered grids, blended towards vertical by 18% at 3 m to 50% at 32 m to retain
-  nearby wave detail) turned to the water side. Inside Snell's window (refraction from
-  IOR 1.34) the sky along the refracted ray (with the data's sky its sky picture,
-  `sky_from_below`, not the sea's reflection picture, whose painted sun-glint streak every
-  wave facet showed again as a flat white blob) and the sun as a lobe of the pixel's slope
-  variance. Cloud shadow at the surface attenuates the bounded sun spot and the sun
-  lighting the foam. Outside the window the surface reflects the water below
-  (`water_glow`). Inside it the unpolarised Fresnel equations blend the reflection
-  and transmission using both ray angles. The window's light is `UNDERSIDE_WINDOW_GAIN`
-  0.4 of the sky and sun (not the radiance gain n² = 1.8), fades in over `UNDERSIDE_RIM_SOFT`
-  0.35 of the refracted ray's height above the horizon (a soft, wave-broken rim). What the
-  surface sends down to the eye has come down through the water like all daylight: the
-  window's light by `exp(−K_d·d)` over the view ray, the mirror's glow by `exp(−K̄·reach)`
-  (its hue kept), `reach` the view ray's length but no more than the window's longest slant
-  to the eye's depth (`depth / 0.666`, `UNDERSIDE_WINDOW_COS`: the ray's length grows
-  without end towards the horizon, the eye's depth does not), so window and mirror keep
-  the ratio they have at the surface. Further than `WATER_RISE_DEPTH` away over that slant
-  the surface's picture (window, sun, mirror, foam) fades into the glow in front of it,
-  by `UNDERSIDE_IMAGE_FADE` 0.6 of `K̄ − c` a metre (*fitted*: the window against that glow
-  as it was before the glow's growth got its end, "Light from above"; without it the
-  sun's bounded spot stood as a disc with a ragged rim overhead at any depth). The surface
-  is blue-grey close under, a bright
-  window in a dim mirror at 10–15 m, a soft lighter window some 25 m down, and by 50 m
-  only the water's own glow and the shafts, brighter towards the sun, with no rim
-  ("Circles round the camera"); the
-  sun's spot is widened (`UNDERSIDE_SUN_SPREAD` 0.01 slope variance) and bounded
-  (`UNDERSIDE_SUN_MAX` 4, the hue kept). Wake foam overhead is a pale sheet in the data's
-  `ShipWakeUnderWaterColor` (`rendering/effects/wake-foam-trail.md`, "Foam from below"); the
-  whitecaps are the same patches as seen from above (`whitecaps`, `rendering/ocean/shading.md` "whitecaps",
-  at their opacity there, `WHITECAP_OPACITY` 0.5) in the same colour and light, one foam
-  layer with the wake's (the larger cover). Foam only lightens the water behind it, in that
-  water's hue: its brightness against the water's at the surface (the mirror undimmed)
-  from 1 to at most `UNDERSIDE_FOAM_OVER_WATER` 1.6 (the lit foam's own colour, through tens of metres of
-  water, lost its red and drew saturated blue blotches over a 14 m/s sea). The foam's rows of the wake uniforms are written whenever they change,
-  with or without wakes (`pass/ocean/foam.rs`, `write_wakes`). Then the water between
-  camera and surface (`water_fog`), the foam with the rest: the wake fades into the
-  water's colour with the distance like the hulls and the surface beside it. Waves
-  break the window's edge into soft patches. Before, looking straight up from the boat's
-  depth showed the window as a blown-out white disc with a hard ragged rim over a black
-  surround, the same size at any depth; along the water the
-  surface's streaks are as before (`tools/local/uwhull/`). Particles above the sea's mean
-  level (spray off the crests) are not drawn with the eye under water (`effects.wgsl`):
-  their part under a crest stood in front of the surface in full daylight, a sharp white
-  half-disc cut by the wave.
+- **The surface from below** (`ocean.wgsl`, `underside`). The sky and the
+  reflection of the water below use the wave grids with 55 % of the short slopes
+  recovered from the filtered bands. The solar beam gets all the resolved detail.
+  Inside Snell's window the view refracts into the sky (`sky_from_below` reads
+  the sky picture). Outside, total internal reflection shows `water_glow`.
+  Unpolarised Fresnel transmission uses the air and water angles at the facet.
+  Where a pixel straddles the critical angle (IOR 1.34), the unresolved slope
+  variance and the normal's turn across the pixel set the width of the transition.
+  The transmitting part uses its centre angle to avoid a singular derivative.
+  At the zenith the panorama's last row converges to one mean of eight bearings
+  (`weather.wgsl`, `wx_volume_over`), so tiny changes in the normal cannot spin
+  the overhead clouds around a point.
+  - **Sunlight** (`underside_sun`). Refract the incident sunlight into the water
+    at each wave facet. The tilt sensitivity of the refracted beam converts the
+    remaining slope variance to angular variance. A narrow core and a diffuse
+    shoulder spread out with distance, each losing peak brightness as its area
+    increases. Cloud shadow at the surface affects the sun and foam. Cloud deck,
+    fog and solar elevation further limit the direct beam.
+  - **Depth**. With the game's zero diffuse falloff, let `p` be the view length
+    times the luminance of the water extinction. The share of the surface image
+    surviving the data's fog fade is multiplied by `exp(−(6.5, 2.7, 2.1)p − 3p²)`
+    (RGB, a visual fit). Red fades first. The lost contrast gives way to the
+    same directional water glow as the background. With nonzero diffuse
+    falloff, the sky and sun use `water_light`. The mirror keeps its hue and
+    dims by `exp(−K̄·reach)`, with reach limited to the longest slant through the
+    window (depth / 0.6657). Beyond `WATER_RISE_DEPTH` both fade by a further
+    0.6 of the positive difference between mean falloff and extinction per metre.
+  - **Foam**. Wake foam overhead uses the data's `ShipWakeUnderWaterColor`
+    (`rendering/effects/wake-foam-trail.md`, "Foam from below"). The same
+    whitecaps show on both faces (`whitecaps`, `rendering/ocean/shading.md`).
+    The larger of wake and whitecap coverage sets the opacity. Foam can
+    brighten the water behind it up to 1.6 times, keeping the water's hue
+    to avoid saturated blue blotches on rough seas. The foam fades with
+    the rest of the surface. The renderer writes the foam uniforms whenever
+    they change, even without wakes (`pass/ocean/foam.rs`, `write_wakes`).
+    Spray above mean sea level is hidden from submerged cameras so it cannot
+    show in full daylight through the underside of a wave (`effects.wgsl`).
 - Particles below the surface are dimmed by the water above them and, seen from below,
   fogged by the water between them and the eye (no weather fog there).
 - **Sun under water** (`forward.wgsl`, `water_sun`): below the surface the direct sun

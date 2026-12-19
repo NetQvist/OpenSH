@@ -60,10 +60,20 @@ Part of `rendering/ocean/README.md`.
     `gpu_render_ocean_cloud_reflection_has_no_hard_split` (640×360, broken cloud, 5/8/12
     m/s, looking 30° down from 12 m and 3° down from 3 m: neighbours jumping by more than
     8 sRGB levels were 4.4–8.2 % of the sea before, 0–0.3 % after; limit 1.5 %);
-  - sun glint: none under the data's sky (`data_sky_reflects`: the sea reflects the data's
-    `reflex_*` picture, chosen by the sun's height, whose painted glitter the ripples break
-    up through the reflected rays; the intended look has strong glitter where the tables'
-    `SunReflectColor` is black, so that colour no longer tints a highlight). On the atmosphere model's sky (no data sky, tools):
+  - **Sunlight on waves** (`solar_glitter`). With a reflection picture, the painted
+    sky supplies the broad glow. The direct reflection also uses the resolved slopes
+    of the two shorter wave bands at full strength, reduced in the hull's slick.
+    A Gaussian distribution of slopes about the local facet normal gives the density
+    of facets aligned with the half vector between eye and sun. Water Fresnel and
+    Smith masking weight their contribution. In addition to unresolved slope variance
+    the width includes the sun disc, normal variation across a pixel and the core
+    of the sub-grid distribution. That core widens with wave height and rain.
+    The shader limits peak brightness relative to the horizon before applying
+    `SunReflectColor` relative to clear weather, local sun visibility, reflected
+    object coverage, overcast, precipitation and fog. A zero table value leaves
+    the painted glow. Foam covers the light and oil dulls it. The direct reflection
+    disappears as the sun sets. See `gpu_data_sky_wave_glitter_follows_the_sun`.
+  - **Atmosphere model without a reflection picture**.
     GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
     by the footprint's mip level per cascade) + sub-grid ripples (Cox & Munk 1954 total
     `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant

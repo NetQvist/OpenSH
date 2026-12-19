@@ -11,9 +11,13 @@
   the bottom edge's. It follows the camera's depth and pitch, not the boat's: looking up near
   the surface the up colour (stock by day 125,152,181 at 0.2), from 100 m down or looking
   steeply down the down colour (stock 2,15,30 at 0.7, 0.9 at night; GWX 1,3,5 at 0.6 by day
-  and black at 1.0 from a sun 6° high down). It is laid in display values after the tone
-  curve, so the meter, which keys the frame on the fog colour, does not undo it; the
-  depth's whole look is this layer. With the camera crossing the surface only the part below
+  and black at 1.0 from a sun 6° high down). The tint follows the tone curve so the
+  meter cannot undo it. For bright upward rays the blend shifts from display values
+  to linear light with the same tint and opacity. This keeps the sun visible behind
+  a dark tint. Two smooth ramps weight this change, one over ray heights 0.35–0.8
+  and one over luminance above the tint of 0–0.16. The near-plane projection and
+  forward direction give the elevation per pixel even on a rolled camera.
+  With the camera crossing the surface only the part below
   the waterline takes it, the part above shows the above-water picture untinted: the tonemap gets the
   waterline as a line in the picture (`prepare::uniforms::waterline_cut`, where the
   near-plane point lies below the surface above the camera, the same test as

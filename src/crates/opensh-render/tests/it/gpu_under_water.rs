@@ -1,5 +1,4 @@
-//! Under-water looks drawn by passes of their own (`documentation/rendering/under-water/README.md`):
-//! the sun shafts.
+//! The surface from below and the sun shafts (documentation/rendering/under-water/README.md).
 
 use crate::common::{luma, renderer_manual_no_bloom};
 use glam::Vec3;
@@ -73,6 +72,147 @@ fn differences(off: &RgbaImage, on: &RgbaImage) -> Vec<f32> {
         .flat_map(|y| (0..off.width).map(move |x| (x, y)))
         .map(|(x, y)| luma(on.pixel(x, y)) - luma(off.pixel(x, y)))
         .collect()
+}
+
+#[test]
+fn gpu_under_water_window_and_shaft_stability() {
+    let Some(mut r) = renderer_manual_no_bloom() else {
+        return;
+    };
+    let grids = ocean_grids(6.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 6.0))).unwrap();
+    // The game's fog tables have no diffuse depth falloff.
+    r.set_water_look(opensh_render::WaterLook {
+        underwater: opensh_render::UnderwaterLook::from_fog(Vec3::new(0.1, 0.18, 0.25), 0.0121),
+        ..Default::default()
+    });
+    let sun = sun_direction(180.0, 55.0);
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun, SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    let view = |depth: f32, pitch: f32| {
+        let eye = -depth * Vec3::Y;
+        let (s, c) = pitch.to_radians().sin_cos();
+        let flat = Vec3::new(sun.x, 0.0, sun.z).normalize();
+        Camera::look_at(
+            eye,
+            eye + (flat * c + Vec3::Y * s) * 50.0,
+            DEFAULT_FOV_Y,
+            0.1,
+            10000.0,
+        )
+    };
+    r.set_sun_shaft_settings(SunShaftSettings::OFF);
+    let [(near, sun), (_, deep)] = [6.0, 130.0].map(|depth| {
+        let im = r
+            .render_image(&scene.frame(view(depth, 65.0)), 320, 180)
+            .unwrap();
+        let mut y: Vec<_> = (0..180)
+            .flat_map(|j| (0..320).map(move |i| (i, j)))
+            .map(|(i, j)| luma(im.pixel(i, j)))
+            .collect();
+        y.sort_unstable_by(f32::total_cmp);
+        let shoulder = y[y.len() * 95 / 100];
+        let peak = y[y.len() * 999 / 1000];
+        eprintln!("window at {depth} m: p95 {shoulder:.1} p99.9 {peak:.1}");
+        (shoulder, peak)
+    });
+    assert!(sun > near + 75.0, "missing or flat solar highlight");
+    assert!(deep < 0.5 * sun, "solar disc persists at depth");
+
+    // Hold the waves and camera still. Advancing only the effects clock should
+    // move the shafts smoothly. Linear motion cancels in the second difference.
+    r.set_sun_shaft_settings(SunShaftSettings::HIGH);
+    let cam = view(15.0, 42.0);
+    let mut previous = None;
+    let mut deltas: Vec<f32> = Vec::new();
+    let mut residual = 0.0;
+    let mut count = 0;
+    for tick in 0..12 {
+        r.set_effects(Some(&opensh_render::EffectsFrame {
+            time: 12.0 + f64::from(tick) / 60.0,
+            ..Default::default()
+        }));
+        let im = r.render_image(&scene.frame(cam), 320, 180).unwrap();
+        if let Some(last) = previous {
+            let change = differences(&last, &im);
+            for (a, b) in change.iter().zip(&deltas) {
+                residual += f64::from((a - b).abs()) * 0.5;
+                count += 1;
+            }
+            deltas = change;
+        }
+        previous = Some(im);
+    }
+    let flicker = residual / f64::from(count);
+    eprintln!("shaft residual {flicker:.4}");
+    assert!(flicker < 0.06, "shaft pattern shimmers with a fixed camera");
+
+    // A very dark translucent upward tint used to cap even the sun
+    // at 20% display brightness. Check a tiny camera turn across the
+    // highlight and the rim with that tint in place.
+    let dark = (Vec3::ZERO, 0.8);
+    r.set_water_look(opensh_render::WaterLook {
+        underwater: opensh_render::UnderwaterLook::from_fog(Vec3::new(0.1, 0.18, 0.25), 0.0121)
+            .with_tint(dark, dark),
+        ..Default::default()
+    });
+    let mut draw = |pitch| {
+        r.render_image(&scene.frame(view(6.0, pitch)), 320, 180)
+            .unwrap()
+    };
+    let a = draw(55.0);
+    let b = draw(55.001);
+    let brightest = a.pixels.chunks_exact(4).map(|p| p[1]).max().unwrap();
+    let change = differences(&a, &b);
+    let mean = change.iter().map(|d| d.abs()).sum::<f32>() / change.len() as f32;
+    eprintln!("dark tint peak {brightest}, subpixel turn {mean:.4}");
+    assert!(brightest > 90 && brightest < 140, "lost light or tint");
+    assert!(mean < 0.5, "window jumps during a subpixel turn");
+}
+
+#[test]
+fn gpu_under_water_low_sun_has_no_zenith_seam() {
+    let Some(mut r) = renderer_manual_no_bloom() else {
+        return;
+    };
+    let grids = ocean_grids(1.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 1.0))).unwrap();
+    r.set_sun_shaft_settings(SunShaftSettings::OFF);
+    r.set_water_look(opensh_render::WaterLook {
+        underwater: opensh_render::UnderwaterLook::from_fog(Vec3::splat(0.35), 0.0121),
+        ..Default::default()
+    });
+    // At depth the surface image is gone. Crossing the zenith changes
+    // the azimuth by half a turn, but the glow must be continuous.
+    let mut sky = Lighting::daylight(sun_direction(180.0, 8.0), SkyDesc::default());
+    // Expose the dim scattering in midtones so quantization cannot hide a seam.
+    sky.exposure *= 16.0;
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: sky,
+            ..Default::default()
+        })
+        .unwrap();
+    let cam = Camera::look_at(-130.0 * Vec3::Y, Vec3::ZERO, DEFAULT_FOV_Y, 0.1, 10000.0);
+    let im = r.render_image(&scene.frame(cam), 480, 270).unwrap();
+    let mut lo = 255.0_f32;
+    let mut hi = 0.0_f32;
+    for y in 133..137 {
+        for x in 238..242 {
+            let value = luma(im.pixel(x, y));
+            lo = lo.min(value);
+            hi = hi.max(value);
+        }
+    }
+    eprintln!("zenith at dusk {lo:.1}..{hi:.1}");
+    assert!(
+        lo > 20.0 && hi < 230.0 && hi - lo < 4.0,
+        "uneven glow at zenith"
+    );
 }
 
 #[test]

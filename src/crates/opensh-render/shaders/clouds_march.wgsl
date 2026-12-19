@@ -321,12 +321,17 @@ fn fs_resolve(in: VsOut) -> Out {
     // The march's texel over this pixel, and whether this pixel is the one it marched.
     let q = p / scale;
     let marched = scale == 1 || all(p - q * scale == vec2<i32>(clouds.jitter.xy));
-    if clouds.size.w > 0.5 && clouds.prev_cam.w > 0.5 {
+    if clouds.size.w > 0.5 {
         // The panorama has fixed rays and fixed integration points. Retain
         // the other three directions exactly instead of repeatedly clipping
         // them against whichever neighbour the block happened to march.
-        let last = textureLoad(history_color, p, 0);
         var pano: Out;
+        if clouds.prev_cam.w < 0.5 {
+            pano.color = textureLoad(raw_color, q, 0);
+            pano.aux = textureLoad(raw_aux, q, 0);
+            return pano;
+        }
+        let last = textureLoad(history_color, p, 0);
         pano.color = last;
         pano.aux = textureLoad(history_aux, p, 0);
         if marched {

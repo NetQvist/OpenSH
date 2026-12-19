@@ -60,8 +60,7 @@ pub(crate) struct ShaftUniforms {
     pub inv_view_proj: [[f32; 4]; 4],
     /// x, y: output size (pixels), z: steps, w: the pattern's mean squared.
     pub params: [f32; 4],
-    /// xy: the render origin's world (x, z) modulo the period, z: the clock (s), w: the
-    /// dither's index (0..64).
+    /// xy: the render origin's world (x, z) modulo the period, z: the clock (s), w: unused.
     pub anchor: [f32; 4],
 }
 
@@ -173,10 +172,6 @@ impl SunShaftsPass {
             return;
         };
         self.on = true;
-        // The dither's index from the clock (a frame at 60 Hz): it changes from frame to
-        // frame for the temporal anti-aliasing, and a frame drawn again at the same moment
-        // is the same picture.
-        let tick = (input.time * 60.0).rem_euclid(64.0).floor() as f32;
         let u = ShaftUniforms {
             inv_view_proj: input.view_proj.inverse().to_cols_array_2d(),
             params: [
@@ -189,7 +184,7 @@ impl SunShaftsPass {
                 input.anchor[2],
                 input.anchor[3],
                 input.time.rem_euclid(CLOCK_WRAP_S) as f32,
-                tick,
+                0.0,
             ],
         };
         queue.write_uniform(&self.uniforms, 0, bytemuck::bytes_of(&u));

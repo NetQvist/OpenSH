@@ -577,7 +577,11 @@ fn water_fade(dist: f32) -> f32 {
 // for the sun's phase). Not pre-exposed.
 fn water_far(dir: vec3<f32>) -> vec3<f32> {
     let depth = max(frame.water.x - frame.camera_pos.y, 0.0);
-    let far_dir = normalize(vec3<f32>(dir.x, min(dir.y, 0.0), dir.z) + water_side(dir) * 1e-3);
+    // The level reference needs only the horizontal part of the sun
+    // phase on a rising ray. Keep the projection's length. Normalizing
+    // it selected a different bright horizon bearing either side of the
+    // zenith and produced a rotating wedge when the sun was low.
+    let far_dir = vec3<f32>(dir.x, min(dir.y, 0.0), dir.z);
     let level = water_inscatter(far_dir, 1e4, depth);
     if dir.y <= 0.0 {
         return level;

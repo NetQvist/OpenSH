@@ -15,7 +15,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `frame.md` | Conventions, scene API, frame and passes. | Read first when touching the renderer, the scene API or pass order. |
 | `culling.md` | Culling: frustum, small parts, shadow casters. | changing what is drawn or skipped. |
 | `secondary-view.md` | The secondary view (picture in picture): own target, own camera. | the event camera, reflections or any second picture. |
-| `ocean/README.md` | Rendering the ocean surface (folder: grids and geometry, shading, water look; the wave model itself is `documentation/ocean.md`). | changing how the sea is drawn. |
+| `ocean/README.md` | Ocean surface geometry, shading, wave reflections, sun glitter and water colour. The wave model is in `documentation/ocean.md`. | changing how the sea is drawn. |
 | `reflections.md` | Reflections of hulls, buildings and the coast in the sea: the planar reflection pass, its lookup, settings, cost. | changing what the sea mirrors. |
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `forests.md` | Forests: the data's vegetation patches stamped onto the land by terrain type and season, trees drawn as instances with distance thinning. | changing trees on the land. |

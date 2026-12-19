@@ -4,8 +4,8 @@
   data has shafts or a value for them): while the
   camera is under water in daylight a full-screen pass, after the forward pass and before
   the particles, marches each under-water pixel's view ray (`SunShaftSettings::steps`: 0
-  off, 6 cheap, 12 default, 24 high; dithered per pixel and per 60 Hz tick of the effects
-  clock, which the temporal anti-aliasing averages) up to what it hits, the surface or
+  off, 6 cheap, 12 default, 24 high) at the midpoints of the sample intervals up to
+  what it hits, the surface or
   `SHAFT_RANGE` 60 m (faded over its last third). Each sample is traced up the refracted
   sun direction to the mean surface; there a light pattern says how much more or less than
   the mean the waves let through: two layers of a tileable ridged noise (128², made once;
@@ -33,6 +33,13 @@
   frame at night and above the water); `gpu_under_water_exposure_follows_the_depth`
   (looking down from 5 m and, a sixtieth of a second later, from 150 m: the same
   brightness, the exposure up by the daylight's fade between).
+  `gpu_under_water_window_and_shaft_stability` checks the concentrated sun at 6 m
+  and its attenuation at 130 m. With a fixed camera and waves it advances the
+  effects clock for twelve frames at 60 Hz. The mean absolute luminance residual
+  against the average of each frame's two neighbours dropped from 0.218 to
+  0.009 on an 8-bit scale when the sample positions stopped changing each tick.
+  The two world-space pattern layers still drift. With an 80 % black tint
+  the same test checks both the sun's peak and a 0.001° camera turn.
 - **Foam from below, tests** (`gpu_wake_hull`): `gpu_whitecaps_show_pale_from_below` (a
   15 m/s sea 4 m down, looking at the surface 10 m off: 2881 of 24 576 pixels outside the
   window brighter with foam than without, none darker; a subtle mottle, at most 2 % brighter

@@ -203,9 +203,10 @@ path length is independent of the jitter. The offset uses spatiotemporal blue no
 64² × 16 volume, each slice blue in space and each texel's run over the slices blue in
 time, made by our own code once per process when the first march needs it (void-and-cluster
 ranking, Ulichney 1993, with the separable space/time energy of Wolfe et al. 2022; about
-0.1 s). One slice a frame; the tile shifts every 16 frames. Its error is fine-grained, so
-the resolve averages it away (white noise left grain; interleaved gradient noise drew the
-cloud sides as stripes). Unit tests: the slices' spectra (low frequencies under a tenth of
+0.1 s). The camera samples the middle 55 % of each interval with one slice a frame
+and shifts the tile every 16 frames. Noise is indexed by the ray's pixel, including
+the current block offset. Panorama directions use the same slice and the middle
+72 % of the interval on every update. Unit tests: the slices' spectra (low frequencies under a tenth of
 the high ones), the texels' steps in time and even values.
 
 ## Pass (`pass/clouds.rs`, `pass/clouds/view.rs`)
@@ -218,11 +219,11 @@ sky pass (group 1) composites it in front of the sky, stars, moon and sun (`sky.
 
 - **Block march** (the usual frame): one pixel of each 2 × 2 block of the picture is marched
   (`fs_march`, 72 steps for a quarter of the picture's pixels, a sixteenth of the screen's),
-  another one each frame; `fs_resolve` gives the marched pixel 40 % of its new value
-  (`QUARTER_BLEND`) and fills the others from the history reprojected at the mean cloud
-  distance, clipped to the mean ± 1.5 standard deviations of the marched 3 × 3
-  neighbourhood (variance clipping, Salvi 2016). In four frames every pixel has been
-  marched.
+  another one each frame. `fs_resolve` gives the marched pixel 26 % of its new value
+  (`QUARTER_BLEND`) and fills the others from history reprojected at the mean cloud
+  distance. It moves history 12 % towards the mean ± 1.5 standard deviations of the
+  marched 3 × 3 neighbourhood (variance clipping, Salvi 2016). Both weights increase
+  to 100 % as history transmittance leaves the neighbourhood range by 0.08 to 0.5.
 - **Full march**: a turn over 1° or a move over 30 m between frames (`FAST_TURN_COS`,
   `FAST_MOVE_M`), or a picture under 400 pixels wide (a small secondary view), marches every
   pixel (also 72 steps) and blends 12 % of it into the history clamped to the 3 × 3 box (± 25 %).
@@ -255,8 +256,11 @@ sideways and 300 m up changes which side of the 0.9 light threshold 75 of
 
 The sea reflects the volume: a panorama of the clouds round the main camera (512 × 128:
 the bearing by the height to the power 2/3, more rows near the horizon), marched as a view
-of its own by blocks (32 steps; 64 afresh) with the directions as its history, copied each
-march into a texture with four mip levels that the frame group binds (binding 17). The
+of its own by blocks (56 steps, including the first frame). Each bearing keeps
+its own result until sampled again, blending 55 % to 100 % of the update
+according to the change in transmission. The pass copies it into a texture
+with four mip levels that the frame group binds (binding 17). At the horizon the
+shader clamps the latitude independently on each mip before interpolation. The
 sea's sky reflection (`ocean.wgsl` `data_sky_over`, `wx_sky_with_clouds`) composites it as
 the sky pass composites the picture, read at the mip level of the reflection's cone (a
 rippled sea reflects blurred clouds), under the data's layer × the data's
@@ -330,7 +334,8 @@ share equal to the shader's, the march rules (fresh on a cut or a jump, full on 
 turn, blocks otherwise), what counts as a jump, the blue noise's spectrum. GPU
 (`tests/it/gpu_clouds.rs`): no holes in overcast and storm, the weather's change without a
 step, the shadow map against the march and the shafts' mean, no ghost after a cut, little
-ghosting while turning, the clouds in the panorama, the sea and the secondary view, the
+ghosting while turning, frame differences in the cloud image, panorama and sea with
+frozen waves and a 0.1 mm camera step, the clouds in the secondary view, the
 fogged volume's opacity and its shading with opacity divided out. In `gpu_data_sky.rs`
 the volume follows the data's layer and takes
 its fog. `Renderer::read_cloud_maps` reads the shadow map, the panorama and the main

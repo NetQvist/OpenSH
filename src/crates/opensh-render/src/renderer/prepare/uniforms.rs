@@ -373,6 +373,7 @@ impl Renderer {
             0.0
         };
         tonemap_uniforms.post[2] = flash;
+        tonemap_uniforms.post[3] = (0.5 * frame.camera.fov_y).tan();
         tonemap_uniforms.water_tint = self.water_tint;
         tonemap_uniforms.water_cut = self.water_cut;
         // The local tone step: the main view outdoors (or under water), with the bloom
@@ -436,8 +437,8 @@ impl Renderer {
     }
 }
 
-/// The waterline across the picture: `(a, b, c, 0)` with a pixel at NDC `(x, y)` (y up)
-/// under the water where `a·x + b·y + c > 0`, the depth of its point on the near plane below
+/// The waterline across the picture: `(a, b, c, forward.y)` with a pixel at NDC `(x, y)` (y up)
+/// under the water where `a·x + b·y + c > 0`, the depth (in near-plane units) below
 /// the surface `surface` (local y) above the camera, the same test as `frame.wgsl`
 /// `eye_underwater`; `None` when no part of the picture is under water. `aspect` is width
 /// over height.
@@ -449,15 +450,14 @@ pub(crate) fn waterline_cut(camera: &Camera, aspect: f32, surface: f32) -> Optio
         camera.rotation * glam::Vec3::X,
         camera.rotation * glam::Vec3::Y,
     );
-    let n = camera.near;
-    let a = -n * tx * right.y;
-    let b = -n * ty * up.y;
-    let c = surface - camera.position.y - n * forward.y;
+    let a = -tx * right.y;
+    let b = -ty * up.y;
+    let c = (surface - camera.position.y) / camera.near - forward.y;
     let below = |x: f32, y: f32| a * x + b * y + c > 0.0;
     [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
         .iter()
         .any(|&(x, y)| below(x, y))
-        .then_some([a, b, c, 0.0])
+        .then_some([a, b, c, forward.y])
 }
 
 #[cfg(test)]
