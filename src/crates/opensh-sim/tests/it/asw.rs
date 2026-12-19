@@ -238,6 +238,8 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     });
     let t = t.expect("a pattern exploded within 30 min");
     let boat_then = w.state.bodies[w.boat.index()].position;
+    // Her depth as the charges were set (a hit boat may sink afterwards).
+    let real = w.state.bodies[w.boat.index()].depth();
     let view = w.state.asw.escort(escort).unwrap();
     assert_eq!(view.mode, EscortMode::Attack);
     assert!(view.attacks >= 1);
@@ -262,8 +264,8 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
         "first charge after {t:.0} s; {} charges, pattern centre {miss:.0} m from the boat",
         blasts.len()
     );
-    // Charges roll every few seconds while the run carries the escort over the boat, each
-    // set to the boat's real depth ± 25 m kept within 0–100 m, plus the charge's own
+    // The racks lay a stick centred on the aim and the K-guns throw as it comes abeam, each
+    // charge set to the boat's real depth ± 25 m kept within 0–100 m, plus the charge's own
     // precision (5 m) (twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
     let depths: Vec<f64> = w
         .events
@@ -273,7 +275,6 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
             _ => None,
         })
         .collect();
-    let real = w.state.bodies[w.boat.index()].depth();
     eprintln!("boat at {real:.1} m, depth settings {depths:.0?}");
     assert!(
         depths.iter().all(|d| (d - real).abs() <= 31.0

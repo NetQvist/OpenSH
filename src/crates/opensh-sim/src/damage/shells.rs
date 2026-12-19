@@ -510,6 +510,46 @@ pub(super) fn boat_shell_hit(
     struck
 }
 
+/// A round striking the raised mast of a dived boat's periscope `slot` (its equipment slot;
+/// `guns`): the periscope alone takes [`SHELL_EXPOSED_ITEM`] of the charge, as an exposed
+/// item on the tower does, held off by its own armour (the zone's `Armor Level`, *data*);
+/// the mast stands clear of the hull, so nothing else is hurt. Emits `Damaged` when it
+/// takes damage.
+pub(crate) fn mast_hit(
+    state: &mut SimState,
+    unit: UnitId,
+    slot: u16,
+    charge: f64,
+    events: &mut Vec<SimEvent>,
+) {
+    let i = unit.index();
+    if !state.units.get(i).is_some_and(|u| u.alive) || charge <= 0.0 {
+        return;
+    }
+    let charge = charge * vulnerability(state, unit);
+    let (tick, scale) = (state.tick, state.damage.scale);
+    let row = &mut state.damage.rows[i];
+    let Some(k) = row.equipment.iter().position(|e| e.slot == slot) else {
+        return;
+    };
+    let amount = charge
+        * SHELL_EXPOSED_ITEM
+        * row
+            .penetration
+            .share(row.equipment[k].armour, scale.effect(charge));
+    if amount <= 0.0 {
+        return;
+    }
+    shell_item(row, unit, k, amount, tick, events);
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::Damaged {
+            unit,
+            integrity: state.damage.integrity(unit),
+        },
+    });
+}
+
 /// The item a shell on boat compartment `c` strikes, picked by `roll` among those it can
 /// reach (a step of [`boat_shell_hit`]).
 fn shell_pick(

@@ -44,6 +44,19 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 );
                 hit_mount(state, s.shooter, t, charge, k as u64);
             }
+            // A round on a dived boat's raised mast: the periscope alone takes it.
+            (ShellOutcome::Mast { scope }, Some(t)) if state.units[t.index()].alive => {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::ShellHit {
+                        shooter: s.shooter,
+                        target: t,
+                        position: s.end,
+                    },
+                });
+                let charge = state.damage.scale.charge(s.effect);
+                crate::damage::mast_hit(state, t, u16::from(scope), charge, events);
+            }
             // A round that met an aircraft in flight (`flak`): it bursts on it, its burst
             // reaching any other aircraft close by.
             (ShellOutcome::Aircraft, Some(t)) if state.units[t.index()].alive => {

@@ -139,7 +139,7 @@ pub(crate) fn alarms(
         }
         // The spread: other groups' leaders that take the contact plan a hunt, at once,
         // the sweep's 5 km measured from the ship that passed it (3.6 (A), round 9).
-        for (due, leader, from) in spread(state, a.victim) {
+        for (due, leader, from) in spread(state, a.victim, a.found) {
             // An aircraft that takes the contact attacks its datum (a boat seen moves on
             // at the speed it had; a torpedo's fix is a still point).
             if state.units[leader.index()].kind == UnitKind::Aircraft {
@@ -213,6 +213,21 @@ pub(crate) fn alarms(
     }
 }
 
+/// Whether `u`'s own sensors hold a live hostile ship, submarine or aircraft.
+fn holds_hostile(state: &SimState, u: UnitId) -> bool {
+    let side = state.units[u.index()].side;
+    state.sensors.held_by(u).any(|t| {
+        state.units.get(t.index()).is_some_and(|x| {
+            x.alive
+                && crate::sensors::acoustic::hostile(side, x.side)
+                && matches!(
+                    x.kind,
+                    UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft
+                )
+        })
+    })
+}
+
 /// A unit's group: its convoy, or the unit alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -252,14 +267,33 @@ fn group_plan(
         Group::Convoy(c) => state.convoy.members(c),
         Group::Alone(u) => vec![u],
     };
+    // A boat held by a unit's own sensors is better than a remembered datum: an escort only
+    // searching one (`Investigate`, `Search`) does not count as hunting her and is free
+    // for the attack (*ours*: the observer, 2026-12-19, a destroyer searching a dud's fix
+    // while the merchants of her convoy held the boat's periscope in sight).
     let hunted = members.iter().any(|&u| {
         let r = &state.asw.rows[u.index()];
-        r.mode != EscortMode::Patrol && a.shooter.is_some() && r.target == a.shooter
+        r.mode != EscortMode::Patrol
+            && !(a.found && searching(r.mode))
+            && a.shooter.is_some()
+            && r.target == a.shooter
     });
     if hunted {
         return None;
     }
-    let free = free_of(state, g);
+    let mut free = free_of(state, g);
+    if a.found {
+        let more: Vec<UnitId> = members
+            .iter()
+            .copied()
+            .filter(|&u| {
+                is_escort(state, u.index())
+                    && searching(state.asw.rows[u.index()].mode)
+                    && !free.contains(&u)
+            })
+            .collect();
+        free.extend(more);
+    }
     let salt = salt * 64 + u64::from(a.victim.0 % 64);
     let from = state.bodies[holder.index()].position;
     // A unit's own detection is held firm or heard: the attack (or at night the sweep);
@@ -271,6 +305,11 @@ fn group_plan(
         return held_plan(state, g, free, (a.fix, from), is_firm, salt);
     }
     remembered_plan(state, g, free, at, (a.fix, from), salt)
+}
+
+/// A mode that only searches a remembered datum.
+fn searching(mode: EscortMode) -> bool {
+    matches!(mode, EscortMode::Investigate | EscortMode::Search)
 }
 
 /// The free escorts of group `g` (an escort alone: itself, if free).
@@ -352,8 +391,10 @@ fn detections(state: &mut SimState, out: &mut Vec<Attacked>, boats: &mut Vec<Uni
 /// another group (or one alone), that group's leader instead, if it lies within
 /// [`SHARE_RANGE`] of the holder, is no merchant and holds no contacts. Returns the tick
 /// each unit took it at and the unit that passed it, in the order they took it; the
-/// positions are those of the moment of the attack.
-fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId, UnitId)> {
+/// positions are those of the moment of the attack. A contact a unit holds (`held`) also
+/// reaches an escort only searching a remembered datum whose sensors hold nothing
+/// (*ours*, [`group_plan`]).
+fn spread(state: &SimState, first: UnitId, held_contact: bool) -> Vec<(Tick, UnitId, UnitId)> {
     let side = state.units[first.index()].side;
     let units: Vec<UnitId> = state
         .live_ids()
@@ -372,7 +413,14 @@ fn spread(state: &SimState, first: UnitId) -> Vec<(Tick, UnitId, UnitId)> {
     held[first.index()] = true;
     // Units already busy with contacts of their own take none.
     for &u in &units {
-        if u != first && crate::asw::busy_with_contacts(state, u) {
+        let only_searching = held_contact
+            && state
+                .asw
+                .rows
+                .get(u.index())
+                .is_some_and(|r| searching(r.mode))
+            && !holds_hostile(state, u);
+        if u != first && crate::asw::busy_with_contacts(state, u) && !only_searching {
             held[u.index()] = true;
         }
     }

@@ -349,6 +349,7 @@ pub(crate) fn start_held_attack(
         r.target = Some(target);
         r.datum = flat(fix);
         r.velocity = flat(velocity);
+        r.track_firm = horizontal_hypot(velocity) > 1e-6;
         r.fix_at = Some(fix_at);
         r.alarm = None;
         r.queued_alarm = None;

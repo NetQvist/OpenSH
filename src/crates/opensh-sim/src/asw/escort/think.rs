@@ -40,8 +40,9 @@ pub(super) struct Situation {
     pub(super) id: UnitId,
     pub(super) body: crate::state::Body,
     pub(super) max_speed: f64,
-    /// Full speed: the ship's telegraph Ahead Full (m/s; *data*).
-    pub(super) full_speed: f64,
+    /// Her turning radius at full rudder (m) at her top speed and at
+    /// [`Self::listen_speed`] (the ship's handling, from her data type and length).
+    pub(super) turn_radius: (f64, f64),
     /// The best fix known (its own or its partner's), and whether the partner's.
     best: Option<(UnitId, Fix, u8)>,
     /// Rolls of this approach (offset chance, angle, side), keyed by the runs made.
@@ -64,6 +65,21 @@ pub(super) struct Situation {
     centre: Option<DVec3>,
     /// Its hedgehog salvo is still leaving the launcher ([`hedgehog_release`], 4.5 (A)).
     pub(super) salvo_out: bool,
+    /// The speed at which its sonar keeps most of its range
+    /// ([`crate::asw::sonar_listening_speed`]; m/s).
+    pub(super) listen_speed: f64,
+    /// The sink rate of its depth charges (m/s; the first rack's or thrower's charge, *data*
+    /// `fall_speed`; none without one).
+    pub(super) fall_speed: Option<f64>,
+    /// A ship with throwers but no racks passes her aim this far abeam: her throwers' shortest
+    /// range that lands clear of her ([`kgun_throw`]; m).
+    pub(super) throw_offset: Option<f64>,
+    /// Charges of her own still sinking.
+    pub(super) charges_out: bool,
+    /// Her sonar's closest and farthest range (m), how far its beam looks down below the
+    /// horizontal and how far either side of the bow it covers (rad): *data* `MinRange`,
+    /// `MaxRange`, `MaxElevation` − 90°, `MaxBearing`.
+    pub(super) sonar: Option<(f64, f64, f64, f64)>,
 }
 
 /// Escorts decide and steer.
@@ -324,12 +340,21 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     let (escorts, own) = (&ctx.escorts, &ctx.own);
     let id = UnitId(i as u32);
     let body = state.bodies[i];
-    let (max_speed, full_speed) = match &state.class_of(id).params {
-        crate::state::ClassParams::Ship(p) => (
-            p.max_speed(),
-            p.telegraph.fraction(crate::command::EngineOrder::Full) * p.max_speed(),
-        ),
-        _ => (0.0, 0.0),
+    let listen_speed = crate::asw::sonar_listening_speed(
+        &state.sensors.acoustic.config,
+        state.asw.config.listening_reach,
+    );
+    let (max_speed, turn_radius) = match &state.class_of(id).params {
+        crate::state::ClassParams::Ship(p) => {
+            let max = p.max_speed();
+            let h = crate::physics::handling::Handling::for_ship(p);
+            let radius = |v: f64| {
+                let rate = h.steady_rate(h.max_rudder, v, p.hull.length, false).abs();
+                if rate > 1e-9 { v / rate } else { 0.0 }
+            };
+            (max, (radius(max), radius(listen_speed.min(max))))
+        }
+        _ => (0.0, (0.0, 0.0)),
     };
     // The partner's knowledge, when better (voice radio).
     let mut best = own[i];
@@ -388,6 +413,37 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         row.salvo_at
             .is_some_and(|at| age(ctx.tick, at) <= release.max(DT))
     };
+    let launchers = &state.asw.rows[i].launchers;
+    let fall_speed = launchers
+        .iter()
+        .find(|l| matches!(l.kind, LauncherKind::Rack | LauncherKind::Thrower) && l.ammo > 0)
+        .map(|l| l.charge.fall_speed);
+    let racks = launchers
+        .iter()
+        .any(|l| l.kind == LauncherKind::Rack && l.ammo > 0);
+    let beam = state.damage.hull(id).map_or(0.0, |h| h.beam);
+    let throw_offset = (!racks)
+        .then(|| {
+            launchers
+                .iter()
+                .filter(|l| l.kind == LauncherKind::Thrower && l.ammo > 0)
+                .map(|l| kgun_throw(l, 0.0, beam))
+                .min_by(f64::total_cmp)
+        })
+        .flatten();
+    let charges_out = state
+        .asw
+        .charges()
+        .iter()
+        .any(|c| c.escort == id && !c.contact);
+    let sonar = state.sensors.acoustic.sonar_set(id).map(|s| {
+        (
+            s.min_range,
+            s.max_range,
+            s.elevations.1 - std::f64::consts::FRAC_PI_2,
+            s.bearings.1,
+        )
+    });
     let centre = (state.asw.rows[i].mode == EscortMode::Sweep)
         .then(|| state.convoy.convoy_of(id))
         .flatten()
@@ -397,7 +453,7 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         centre,
         body,
         max_speed,
-        full_speed,
+        turn_radius,
         best,
         rolls,
         leader_skill,
@@ -408,6 +464,11 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         stars,
         firm,
         salvo_out,
+        listen_speed,
+        fall_speed,
+        throw_offset,
+        charges_out,
+        sonar,
     }
 }
 
@@ -434,12 +495,46 @@ pub(super) fn take_fix(
     let mut fresh_quality = None;
     if let Some((t, f, q)) = s.best {
         if row.fix_at.is_none_or(|at| f.at >= at) {
-            if row.target != Some(t) {
-                row.depth = None;
+            // Attacking a boat whose track she has (a course and speed from an earlier
+            // sonar, eye or radar fix), a hydrophone bearing keeps the track: the boat is put
+            // on the bearing at the range the track reckons, her course and speed kept
+            // (*ours*: the spec takes the hydrophone's rough range and a stop, 2.9 (A), which
+            // threw away the track a run in is aimed by).
+            let track = q == 0
+                && row.mode == EscortMode::Attack
+                && row.target == Some(t)
+                && horizontal_hypot(row.velocity) > 1e-6;
+            if track {
+                let since = row.fix_at.map_or(0.0, |at| age(f.at, at));
+                let (reckoned, _) = reckon_track(row.datum, row.velocity, since);
+                let range = horizontal_hypot(reckoned - body.position);
+                let dir = flat(f.position - body.position).normalize_or_zero();
+                row.datum = flat(body.position) + dir * range;
+            } else {
+                if row.target != Some(t) {
+                    row.depth = None;
+                }
+                // A first hydrophone bearing on a boat she was told of or held before gives
+                // her course and speed from the run between the two points (*ours*: the
+                // spec's stop, 2.9 (A), lost a boat running on from a datum).
+                let gap = row.fix_at.map_or(0.0, |at| age(f.at, at));
+                let earlier = row.mode != EscortMode::Patrol
+                    && row.target.is_none_or(|u| u == t)
+                    && horizontal_hypot(row.velocity) <= 1e-6
+                    && gap >= TRACK_GAP;
+                let run = (flat(f.position) - row.datum) / gap.max(DT);
+                row.velocity = if q > 0 {
+                    f.velocity
+                } else if earlier && horizontal_hypot(run) <= TRACK_SPEED_MAX {
+                    run
+                } else {
+                    DVec3::ZERO
+                };
+                // A course from two rough hydrophone ranges steers the search only.
+                row.track_firm = q > 0;
+                row.datum = flat(f.position);
             }
             row.target = Some(t);
-            row.datum = flat(f.position);
-            row.velocity = if q > 0 { f.velocity } else { DVec3::ZERO };
             row.fix_at = Some(f.at);
         }
         if age(tick, f.at) <= FRESH {
@@ -600,22 +695,45 @@ pub(super) fn steer(
 ) -> (Helm, f64) {
     let tick = ctx.tick;
     let body = s.body;
-    let search = SEARCH_SPEED.min(s.max_speed);
+    let search = SEARCH_SPEED.min(s.listen_speed).min(s.max_speed);
     match row.mode {
         EscortMode::Patrol => unreachable!("patrolling escorts are not steered here"),
         EscortMode::Investigate => {
-            // Run to the datum at the search speed (3.5 (A)).
+            // Run to the datum (3.5 (A)) at flank speed, slowing to the sonar's listening
+            // speed (no faster than the spec's 15 kt) for the last [`SEARCH_SLOW`] before the
+            // search (*ours*: the user's rule that destroyers are aggressive; the listening
+            // speed because at 15 kt a weak early sonar loses most of its range).
             let (at, _) = row.reckoned(tick);
-            (Helm::Course(bearing_of(at - body.position)), search)
+            let far = horizontal_hypot(at - body.position) > SEARCH_START + SEARCH_SLOW;
+            let speed = if far { s.max_speed } else { search };
+            (Helm::Course(bearing_of(at - body.position)), speed)
         }
         EscortMode::Search => {
             // A slowly opening spiral: full rudder easing off evenly over
-            // [`SPIRAL_EASE`], to the side drawn when the search began (3.5 (A)).
+            // [`SPIRAL_EASE`], to the side drawn when the search began (3.5 (A)); run at the
+            // sonar's listening speed, stopping to listen for the first [`LISTEN_STOP`] of
+            // every [`LISTEN_CYCLE`] (*ours*: the spec's 15 kt; the user's rule that a
+            // destroyer slows so that her hydrophone and sonar work).
+            // A datum with a known course moves on along it ([`TRACK_RECKON`]): the spiral
+            // follows it, the escort closing it again once it lies farther than twice
+            // [`SEARCH_START`] (*ours*).
+            let (at, _) = row.reckoned(tick);
+            if horizontal_hypot(row.velocity) > 1e-6
+                && horizontal_hypot(at - body.position) > 2.0 * SEARCH_START
+            {
+                return (Helm::Course(bearing_of(at - body.position)), search);
+            }
             let side = if s.rolls.2 < 0.5 { 1.0 } else { -1.0 };
-            let ease = (1.0 - age(tick, row.since) / SPIRAL_EASE).max(0.0);
+            let since = age(tick, row.since);
+            let ease = (1.0 - since / SPIRAL_EASE).max(0.0);
+            let speed = if since % LISTEN_CYCLE < LISTEN_STOP {
+                0.0
+            } else {
+                search
+            };
             (
                 Helm::Rudder(side * crate::physics::model::MAX_RUDDER * ease),
-                search,
+                speed,
             )
         }
         EscortMode::Sweep => match row.sweep {

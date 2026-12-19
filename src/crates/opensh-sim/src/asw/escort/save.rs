@@ -4,7 +4,8 @@
 //! and salvos, star shells, any pending salvo, the alarm point and an alarm on its way, the
 //! radar tracks, the launchers (ammunition) with the K-guns' reloads, whether the ship has
 //! been damaged, the crew skill, the plan's clock, the night sweep's points and the boat its
-//! own sensors held at the last tick.
+//! own sensors held at the last tick, whether a run is committed and a reacquiring escort
+//! draws off, and the racks' stick of the run.
 //!
 //! Left out: the radar set and the eyes (`Escort::radar`, `Escort::eye`, from the data)
 //! and the spiral's last rudder (ordered again). The launchers load as saved, whatever the
@@ -31,6 +32,9 @@ impl Default for Run {
             aim: DVec3::ZERO,
             dropped: 0,
             hedgehog: false,
+            slot: 0,
+            slots: 0,
+            spacing: 0.0,
         }
     }
 }

@@ -250,6 +250,15 @@ pub fn listening_speed(cfg: &crate::sensors::acoustic::AcousticConfig, reach: f6
     hydrophone.min(sonar)
 }
 
+/// The fastest own speed (m/s) at which the active sonar keeps `reach` (0..1) of its range
+/// under the data's own-speed term `1 − (v / speed factor)⁴` (`Sim.cfg [Sonar] Speed factor`,
+/// *data*): stock 11.2 kn at 0.9, OAE and GWX 8.4 kn. An escort that lost her contact after
+/// a run comes back to listen and ping at this speed (*ours*), where the hydrophone too
+/// keeps part of its range ([`listening_speed`]).
+pub fn sonar_listening_speed(cfg: &crate::sensors::acoustic::AcousticConfig, reach: f64) -> f64 {
+    cfg.sonar.speed_reference * (1.0 - reach).clamp(0.0, 1.0).powf(0.25)
+}
+
 /// A depth charge sinking to its depth.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -813,8 +822,9 @@ pub(crate) struct AswScratch {
     running: Vec<UnitId>,
     seen_wakes: Vec<crate::weapons::wake::WakeSighting>,
     subs: Vec<UnitId>,
-    /// One escort's charges to launch: position, launcher (`escort::run_patterns`).
-    launches: Vec<(DVec3, usize)>,
+    /// One escort's charges to launch: position, launcher, lateral offset and distance ahead
+    /// of her stern (for her own safe setting; `escort::run_patterns`).
+    launches: Vec<(DVec3, usize, f64, f64)>,
     /// The live hulls (unit, body, length, beam, a boat), the charges going off, the boats a
     /// charge may jolt ([`update`]).
     boats: Vec<(UnitId, Body, f64, f64, bool)>,

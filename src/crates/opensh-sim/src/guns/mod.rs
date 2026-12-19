@@ -371,6 +371,11 @@ pub enum ShellOutcome {
         /// Point in the target's frame.
         local: DVec3,
     },
+    /// Hits a dived boat's raised mast (`scope`: `sensors::periscope::Scope` index).
+    Mast {
+        /// The periscope struck.
+        scope: u8,
+    },
     /// Hits an aircraft.
     Aircraft,
     /// Falls into the sea at this point.

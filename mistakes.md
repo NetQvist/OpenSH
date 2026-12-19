@@ -18,6 +18,40 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — destroyers sank themselves and lost boats that only ran ahead
+- What happened: in `real_asw_kill` only 52 of 132 cases sank the boat. At 30 m a
+  destroyer set its charges near the surface and sank on its own blasts. A boat running at
+  4 kn or more escaped: the patterns fell 80–330 m off and the destroyer lost her and gave up.
+- Cause: the escort rules were followed to the letter. The settings spread from the surface
+  with no own-ship floor and the K-guns threw to any side distance. The lead point ignored
+  the run time and the charges' sink time. A lost contact's speed bled to a stop within
+  seconds. A hydrophone fix had no course. Runs and searches went at speeds that left the
+  early sonars deaf. The reacquiring escort drove into the sonar's blind cone over the boat.
+  The racks dropped at random over a 200 m window.
+- Fix: settings and throws clear of her own hull from the charge data, a lead point at
+  arrival plus sink time, the attacked track reckoned straight on, a course from two
+  datums, flank runs committed to the track, reacquiring in a band inside the sonar's beam,
+  and the racks' stick centred on the aim. All marked *ours*.
+- Prevention / migrated to: `real_asw_kill` (all sets, years, depths and speeds). Check a
+  spec-faithful AI against an outcome test, not only the spec's own numbers.
+
+### 2026-12-19 — bright twilight water lifted with deep shadows
+- What happened: the first shadow adjustment lifted stock water at dusk from
+  about 69 to 83 display levels near the camera.
+- Cause: a broad luminance shoulder kept adding light into already bright water.
+- Fix: narrow the shoulder and roll off the extra gain with squared luminance.
+- Prevention / migrated to: compare bright twilight water alongside dark water
+  across sets as described in `instructions/rendering.md`.
+
+### 2026-12-19 — half steps in dark water
+- What happened: a flat 7.5/255 grey tint failed the equal-share check for codes 7 and 8.
+- Cause: the first dither left rounding to the output conversion after a transfer
+  function round trip. The readback did not preserve the intended proportions.
+- Fix: choose between the two neighbouring display codes explicitly before writing
+  the SDR scene. A fixed per-pixel threshold keeps repeats identical.
+- Prevention / migrated to: `gpu_under_water_dark_tint_preserves_fractional_steps_and_black`
+  and `instructions/rendering.md`, "Dark gradients".
+
 ### 2026-12-19 — a man walked through the control room at every mission start
 - What happened: on starting a mission one interior figure glided through the control room
   (arms out) and vanished.

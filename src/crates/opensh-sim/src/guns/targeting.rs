@@ -102,6 +102,37 @@ pub(crate) fn surfaced_boat(state: &SimState, t: UnitId) -> bool {
         && SubmarineParams::surfaced(&state.bodies[t.index()])
 }
 
+/// A dived boat that shows only a raised mast above the water (her tower under): the
+/// enemy's guns shoot at the periscope they see (twoteam/ai_escorts_spec_two_team.md 5.1
+/// (A)).
+pub(crate) fn mast_boat(state: &SimState, t: UnitId) -> bool {
+    state.units[t.index()].kind == UnitKind::Submarine
+        && !SubmarineParams::surfaced(&state.bodies[t.index()])
+        && !tower_boat(state, t)
+        && crate::sensors::periscope::head_exposed(state, t)
+}
+
+/// A boat not counted surfaced whose tower top still stands out of the calm water: coming
+/// up after a blow, settling as she floods, or running awash (*ours*: the observer,
+/// 2026-12-19, the guns shoot at whatever of a boat their eyes see; a boat that had blown her
+/// tanks lay held in plain sight for a minute without a shot). Whether it is seen is the
+/// eyes' rule (`SensorState::held_by`, the waves included).
+pub(crate) fn tower_boat(state: &SimState, t: UnitId) -> bool {
+    let body = &state.bodies[t.index()];
+    state.units[t.index()].kind == UnitKind::Submarine
+        && !SubmarineParams::surfaced(body)
+        && state
+            .damage
+            .hull(t)
+            .is_some_and(|h| h.height + body.position.y > 0.0)
+}
+
+/// A boat an AI gun may take: whatever of her shows above the water, the hull surfaced, the
+/// tower awash ([`tower_boat`]) or a raised periscope ([`mast_boat`]); the eyes must hold her.
+pub(crate) fn ai_gun_boat(state: &SimState, t: UnitId) -> bool {
+    surfaced_boat(state, t) || tower_boat(state, t) || mast_boat(state, t)
+}
+
 /// The target a mount engages now, if any.
 pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<UnitId> {
     let row = &state.guns.rows[id.index()];
@@ -217,7 +248,8 @@ fn has_aa_rounds(m: &Mount) -> bool {
 /// Open-fire distances: surface guns `Sim.cfg [AI Cannons] Max fire range` (aircraft too,
 /// with AA rounds), AI ships' AA guns `[AI AA guns] Max fire range` for every target; an
 /// AI boat's flak only at aircraft within the crew's `AAGuns Selection Range`. A boat is a
-/// target only surfaced.
+/// target surfaced, or dived with a periscope or mast its eyes see above the water
+/// ([`mast_boat`]; 5.1 (A): a raised periscope is shot at).
 fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind) -> Option<UnitId> {
     let row = &state.guns.rows[id.index()];
     let s = m.station.index();
@@ -252,13 +284,20 @@ fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind)
     let mut training_best: Option<(UnitId, f64)> = None;
     for t in state.sensors.held_by(id) {
         let u = &state.units[t.index()];
-        if t == id || !u.alive || !crate::asw::hostile_units(state, id, t) {
+        // A ship already going down (`damage::loss_mode`) is no target (*our reading*: the
+        // gunners shift to what still fights; the observer, 2026-12-19: destroyers kept
+        // shelling sinking ships while a surfaced boat lay among them).
+        if t == id
+            || !u.alive
+            || (u.kind == UnitKind::Ship && state.damage.loss_mode(t).is_some())
+            || !crate::asw::hostile_units(state, id, t)
+        {
             continue;
         }
         let tb = &state.bodies[t.index()];
         let (target_kind, distance, reach) = match u.kind {
             UnitKind::Aircraft => (AiKind::Aircraft, (tb.position - me).length(), air_reach),
-            UnitKind::Submarine if surfaced_boat(state, t) => (
+            UnitKind::Submarine if ai_gun_boat(state, t) => (
                 AiKind::Submarine,
                 horizontal(tb.position - me),
                 surface_reach,

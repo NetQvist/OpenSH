@@ -453,7 +453,7 @@ fn damage_compartment(
 /// Adds `amount` (charge units) to boat item `k`'s damage, at most its hit points
 /// (destroyed there if `Destructible`): `EquipmentDamaged`. False if the item was destroyed
 /// or worn out already.
-fn damage_item(
+pub(super) fn damage_item(
     row: &mut Row,
     unit: UnitId,
     k: usize,

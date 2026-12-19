@@ -271,12 +271,14 @@ fn picks_now(state: &SimState, id: UnitId) -> bool {
 }
 
 /// The target a mount keeps between its unit's rounds: the one it is laid on while that is
-/// alive and, a boat, still surfaced (*our reading*: the round re-picks, the mount does not
-/// fire at a dived boat in between).
+/// alive and, a boat, still surfaced or showing a periscope (*our reading*: the round
+/// re-picks, the mount does not fire at a boat gone under in between).
 fn kept_target(state: &SimState, target: Option<UnitId>) -> Option<UnitId> {
     target.filter(|t| {
         let u = &state.units[t.index()];
-        u.alive && (u.kind != UnitKind::Submarine || surfaced_boat(state, *t))
+        u.alive
+            && !(u.kind == UnitKind::Ship && state.damage.loss_mode(*t).is_some())
+            && (u.kind != UnitKind::Submarine || ai_gun_boat(state, *t))
     })
 }
 
@@ -799,6 +801,10 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
 fn boat_aim(state: &SimState, r: &Round, l: f64, tower_height: f64) -> Option<(f64, f64)> {
     let (mi, i) = (r.mi, r.id.index());
     match r.ai_class {
+        // A dived boat: the middle of the highest mast out of the water (5.1 (A)).
+        Some(_) if r.target_kind == UnitKind::Submarine && mast_boat(state, r.t) => {
+            crate::sensors::periscope::exposure(state, r.t).map(|(_, _, tip)| (0.0, 0.5 * tip))
+        }
         Some(_) if r.target_kind == UnitKind::Submarine => {
             let volley = state.guns.rows[i].mounts[mi].volleys;
             let v = |k: u64| {
@@ -865,26 +871,43 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
         perp,
         future,
         lateral,
-        along,
         z,
         l,
         b,
         tower_height,
+        ..
     } = *laid;
-    let (range, time) = (traj.range, traj.time);
+    let time = traj.time;
     let fwd = tb.forward();
     let hull = state.damage.hull(t);
     let aspect = (crate::air::flight::bearing(origin, future) - tb.heading)
         .sin()
         .abs();
+    // A dived boat: only her raised masts stand out of the water (5.1 (A)); a round that
+    // passes them falls in the water.
+    if target_kind == UnitKind::Submarine && mast_boat(state, t) {
+        let masts = crate::sensors::periscope::masts(state, t).unwrap_or([None; 2]);
+        let hit = masts.iter().enumerate().find_map(|(k, m)| {
+            let m = (*m)?;
+            let half = 0.5 * (m.along * aspect + m.across * (1.0 - aspect));
+            (beyond <= 0.0 && lateral.abs() <= half && (0.0..=m.tip).contains(&z)).then_some(k)
+        });
+        if let Some(k) = hit {
+            let point = future + perp * lateral + DVec3::Y * z;
+            return (ShellOutcome::Mast { scope: k as u8 }, point, time);
+        }
+        return water_fate(r, laid);
+    }
     let half_width = 0.5 * (l * aspect + b * (1.0 - aspect));
     let top = match target_kind {
         UnitKind::Submarine => {
+            // An awash boat shows that much less ([`tower_boat`]).
+            let sunk = tb.depth().max(0.0);
             if lateral.abs() <= tower_half_span(fwd.dot(perp)).min(half_width) {
                 // The tower's top, from the boat's model (`SubmarineParams::tower_height`).
-                tower_height
+                tower_height - sunk
             } else {
-                BOAT_DECK
+                BOAT_DECK - sunk
             }
         }
         _ => hull.map_or(5.0, |h| SHIP_TARGET_HEIGHT * h.height),
@@ -913,18 +936,34 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
         let point = future + fwd * along_hull + right * across + DVec3::Y * z;
         (ShellOutcome::Hull { local }, point, time)
     } else {
-        // Short or over: where it meets the water (out of reach: at the gun's longest
-        // range). A round at height `z` over the target's plane comes down at its
-        // descent angle: over the target by z / tan(descent) when it passes high (never past
-        // the gun's longest range), short of it when it is already below the water there.
-        let water = if beyond > 0.0 {
-            DVec3::new(origin.x, 0.0, origin.z) + los * (range + along) + perp * lateral
-        } else {
-            let over = miss_over(z, traj.descent, r.gun.table.max_range(), range);
-            future + perp * lateral + los * over
-        };
-        (ShellOutcome::Water, DVec3::new(water.x, 0.0, water.z), time)
+        water_fate(r, laid)
     }
+}
+
+/// A round short or over: where it meets the water (out of reach: at the gun's longest
+/// range). A round at height `z` over the target's plane comes down at its descent angle:
+/// over the target by z / tan(descent) when it passes high (never past the gun's longest
+/// range), short of it when it is already below the water there.
+fn water_fate(r: &Round, laid: &Laid) -> Fate {
+    let Laid {
+        traj,
+        beyond,
+        los,
+        perp,
+        future,
+        lateral,
+        along,
+        z,
+        ..
+    } = *laid;
+    let (range, time, origin) = (traj.range, traj.time, r.origin);
+    let water = if beyond > 0.0 {
+        DVec3::new(origin.x, 0.0, origin.z) + los * (range + along) + perp * lateral
+    } else {
+        let over = miss_over(z, traj.descent, r.gun.table.max_range(), range);
+        future + perp * lateral + los * over
+    };
+    (ShellOutcome::Water, DVec3::new(water.x, 0.0, water.z), time)
 }
 
 /// How far beyond the target (m, negative: short of it) a round passing `z` m above its

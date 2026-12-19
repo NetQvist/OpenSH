@@ -71,15 +71,14 @@ rule").
 **A destroyer that knows where the boat is** (group `real_asw_kill`,
 `tests/it/real_asw_kill.rs`): a dived VIIC lies still or runs straight ahead at 30–150 m, one
 destroyer of the data, 2 km off, is told the datum and pings; day, calm, realistic damage
-(the realism switches for vulnerability and repair time on), 90 simulated minutes. The
-target is that every case ends with the boat sunk by charges; the tests fail until it does.
-Today a stopped boat at 60–150 m dies in 6–12 minutes in every set and year (stock 1940:
-25–40 minutes); at 30 m the destroyer sets its charges near the surface, misses and sinks on
-its own blasts. A boat running at 4 kn or more mostly escapes: stock kills no boat running
-at 4 kn or faster except one at 30 m, the patterns fall 80–330 m off, and the stock 1940
-destroyer launches nothing at 2 kn or more. Of the matrix's 132 cases (three sets, 1940,
-1942, 1944, 0–6 kn) 52 end in a kill; 150 m before 1942 is skipped, below the year's
-deepest setting and spread.
+(the realism switches for vulnerability and repair time on), 90 simulated minutes. Every case
+must end with the boat sunk by charges and the destroyer unhurt; all 132 cases of the matrix
+(three sets, 1940, 1942, 1944, 0–6 kn) do, and no destroyer takes a hit from her own charges.
+The median kill comes after 5 minutes in stock and GWX and 6.5 in OAE; stock's slowest
+takes 16.5 minutes. Two cases take longer: GWX 1944 at 60 m and 6 kn (31 minutes), and the
+OAE 1940 destroyer (two racks, a 1200 m sonar, an 8.4 kn listening speed) against a boat at
+90 m and 6 kn (74 minutes; its sonar first holds her after 66 minutes, the runs before that
+aimed by hydrophone bearings). 150 m before 1942 is skipped, below the year's deepest setting and spread.
 
 The real-data figures in "Screen alert", "Escorts at night" and "The academy's convoy
 course" were measured with the earlier escort model (reaction delay, hold-off, fixed run

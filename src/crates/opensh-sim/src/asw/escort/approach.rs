@@ -1,49 +1,90 @@
 //! The attack run (twoteam/ai_escorts_spec_two_team.md 4 (A); part of [`super`]). There is
 //! no ramming run (7.5 (A)): over a boat in sight near the surface the escort keeps steering
 //! through the lead point at full speed and drops nothing (4.5 (A)).
+//!
+//! Where it departs from the spec (*ours*, the user's rules that destroyers do not hurt
+//! themselves, are deadly to a boat that only runs ahead, run in at flank speed and reacquire
+//! a contact lost after a run): the run in goes at flank speed and is aimed where the boat
+//! will be when the charges reach her depth, by the track taken before the run; a ship with
+//! throwers and no racks passes her aim abeam at a throw; after the run she listens and
+//! pings at her sonar's listening speed until she holds the boat again.
 
 use super::*;
 
-/// The lead point of an attack: the contact's dead-reckoned position plus its remembered
-/// course times depth × skill × speed / [`LEAD_DIVISOR`] (4.1 (A); an elite crew leads a
-/// deep, moving boat by tens of metres, a green one aims almost at the boat, a boat on the
-/// surface gets no lead). Returns the point and the contact's remembered speed (m/s).
-pub(super) fn lead_point(row: &Escort, tick: Tick) -> (DVec3, f64) {
-    let (at, speed) = row.reckoned(tick);
+/// The lead point of an attack (*ours*, in place of 4.1 (A)'s depth × skill × speed ÷
+/// 3): where the contact's track ([`Escort::reckoned_after`]) puts the boat
+/// when charges dropped on arrival reach her remembered depth: the run's time from `from`
+/// at `speed` plus the charges' sink time (depth ÷ their `fall_speed`, *data*), found by a
+/// few rounds of fixed-point iteration. Returns the point and the contact's speed (m/s).
+pub(super) fn lead_point(
+    row: &Escort,
+    tick: Tick,
+    from: DVec3,
+    speed: f64,
+    fall_speed: Option<f64>,
+) -> (DVec3, f64) {
     let depth = row.depth.unwrap_or(0.0).max(0.0);
-    let dir = flat(row.velocity).normalize_or_zero();
-    (
-        at + dir * (depth * row.skill.0 * speed / LEAD_DIVISOR),
-        speed,
-    )
+    let sink = fall_speed.filter(|f| *f > 0.0).map_or(0.0, |f| depth / f);
+    let (mut at, boat_speed) = row.reckoned_after(tick, sink);
+    if boat_speed > 1e-6 && speed > boat_speed {
+        for _ in 0..6 {
+            let run = horizontal_hypot(at - from) / speed;
+            at = row.reckoned_after(tick, run + sink).0;
+        }
+    }
+    (at, boat_speed)
 }
 
-/// Helm and speed of an attacking escort (4.1–4.5 (A)): steer for the lead point, on an
-/// offset while 500 m to 3 km off when the leader's skill gives one; full speed when the
-/// contact is in sight or on radar, when the point is beyond [`FULL_SPEED_BEYOND`] and
-/// over the boat, else the boat's speed plus [`LISTEN_MARGIN`] (at least [`LISTEN_MIN`]);
-/// the first escort to have the point [`LEAD_AHEAD`] ahead within [`LEAD_RANGE`] takes the
-/// lead, the others so placed stop while it holds it; over the boat ([`OVER_BOX`]) the run
-/// starts ([`run_patterns`] rolls the charges) and the helm is held; a passed point is
-/// opened out from before the next run (*ours*). Fires the hedgehog in its window.
+/// Helm and speed of an attacking escort (4.1–4.5 (A), with the departures of this module):
+/// with a held contact (any fresh fix) she runs in at flank speed (her data top speed) and
+/// stays committed to the run, deaf or not, until she has passed the aim; without one and
+/// not committed she comes towards the reckoned boat at her sonar's listening speed to
+/// regain her (full speed while the point lies beyond [`FULL_SPEED_BEYOND`]). She steers for
+/// the lead point, on an offset while 500 m to 3 km off when the leader's skill gives one, or
+/// on the tangent that brings it abeam at her throw ([`Situation::throw_offset`]); the first
+/// escort to have the point [`LEAD_AHEAD`] ahead within [`LEAD_RANGE`] takes the lead, the
+/// others so placed stop while it holds it; over the boat ([`OVER_BOX`]) the run starts
+/// ([`run_patterns`] rolls the charges) and the helm is held inside [`HOLD_INSIDE`]; a passed
+/// point is opened out from before the next run, at flank speed while her own charges sink,
+/// then at the listening speed (*ours*). Fires the hedgehog in its window.
 pub(super) fn attack_steer(
     row: &mut Escort,
     s: &Situation,
     ctx: &ThinkCtx,
-    (fresh_quality, _fix_age): (Option<u8>, f64),
+    (fresh_quality, fix_age): (Option<u8>, f64),
 ) -> (Helm, f64) {
     let tick = ctx.tick;
     let cfg = &ctx.cfg;
     let body = s.body;
-    let full = s.full_speed.max(LISTEN_MIN.min(s.max_speed));
-    let (aim, boat_speed) = lead_point(row, tick);
+    let flank = s.max_speed.max(LISTEN_MIN.min(s.max_speed));
+    let listen = s.listen_speed.clamp(1.0, s.max_speed.max(1.0));
+    let (aim, _boat_speed) = lead_point(row, tick, body.position, flank, s.fall_speed);
     if let Phase::Opening(from, distance) = row.phase {
         if horizontal_hypot(from - body.position) >= distance {
             row.phase = Phase::Approach;
             row.approach_since = tick;
         } else {
-            return (Helm::Course(bearing_of(body.position - from)), full);
+            // Straight on, clear of her own charges at flank speed, then slowing to listen.
+            let speed = if s.charges_out { flank } else { listen };
+            return (Helm::Course(bearing_of(body.position - from)), speed);
         }
+    }
+    // A run is committed on a fix that gives the boat's range (sonar, eyes or radar), or a
+    // hydrophone bearing on a track one gave ([`take_fix`], `track_firm`); on the hydrophone
+    // alone she closes at the listening speed until the sonar has the boat.
+    if fresh_quality
+        .is_some_and(|q| q > 0 || (row.track_firm && horizontal_hypot(row.velocity) > 1e-6))
+    {
+        row.committed = true;
+    }
+    let drawn_side = if s.rolls.2 < 0.5 { 1.0 } else { -1.0 };
+    // Reacquiring (*ours*): no fresh fix and no run committed, she works the band round the
+    // boat's reckoned position ([`work_band`]).
+    if !row.committed
+        && fresh_quality.is_none()
+        && let Some(steer) = work_band(row, s, tick, fix_age, (flank, listen))
+    {
+        return steer;
     }
     let fwd = body.forward();
     let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
@@ -59,6 +100,11 @@ pub(super) fn attack_steer(
         row.lead = true;
     }
     let wait = window && !row.lead && s.other_lead;
+    // Waiting while another runs in (*ours*, in place of 4.4 (A)'s stop): she circles the
+    // boat in the band, her sonar on her, ready to run in next.
+    if wait && let Some(steer) = work_band(row, s, tick, fix_age, (flank, listen)) {
+        return steer;
+    }
 
     // Over the boat (4.5 (A)).
     let over = ahead.abs() <= OVER_BOX && side.abs() <= OVER_BOX && !wait;
@@ -66,13 +112,16 @@ pub(super) fn attack_steer(
     // speed through the lead point (4.5, 7.5 (A): no ramming run, no stop).
     let spare = s.in_sight && s.boat_depth.is_some_and(|d| d < NO_CHARGE_DEPTH);
     let deep_water = s.water.is_none_or(|w| w > SHALLOW_WATER);
-    if over && !spare && deep_water {
+    // No charges on a stale or rough point (*ours*): the run needs a committed track; a ship
+    // without a sonar may still drop on a fix no older than [`RACK_FRESH`] (the hydrophone's
+    // rough range is all she has).
+    let aimed = row.committed || (s.sonar.is_none() && fix_age <= RACK_FRESH);
+    if over && !spare && deep_water && aimed {
         if row.run.is_none() {
             row.attacks += 1;
             row.run = Some(Run {
                 aim,
-                dropped: 0,
-                hedgehog: false,
+                ..Run::default()
             });
         }
     } else if row.run.is_some() {
@@ -112,52 +161,137 @@ pub(super) fn attack_steer(
         }
     }
 
-    // Speed (4.3 (A)).
+    // Speed (4.3 (A), *ours*: flank on a held or committed run, else listening; an aim
+    // inside her turning circle at flank speed is come round to at the listening speed,
+    // where she turns tighter, so a run does not circle the boat).
     let seen = fresh_quality == Some(1);
+    let rel = angle_diff(bearing_of(to), body.heading);
+    let inside_turn = !over && d < 2.0 * s.turn_radius.0 * rel.sin().abs() && rel.abs() > 0.0;
     let speed = if wait {
         0.0
     } else if slowed {
         // Asked 0.5 m/s less the present speed, as a telegraph setting: full astern from any
         // fair speed (4.5 (A)).
         hedgehog_brake(body.speed, s.max_speed) * s.max_speed
-    } else if over || seen || d > FULL_SPEED_BEYOND {
-        full
+    } else if (row.committed || over || seen || d > FULL_SPEED_BEYOND) && !inside_turn {
+        flank
+    } else if fresh_quality.is_none() && fix_age % LISTEN_CYCLE >= LISTEN_CYCLE - LISTEN_STOP {
+        // Without sonar ([`regain_ring`]): she stops to listen for the last
+        // [`LISTEN_STOP`] of every [`LISTEN_CYCLE`] since her last fix (*ours*).
+        0.0
     } else {
-        (boat_speed + LISTEN_MARGIN)
-            .max(LISTEN_MIN)
-            .min(s.max_speed)
+        listen
     };
 
     // The point passed: open out before the next run (*ours*).
     if ahead <= -LEAD_PASSED && d <= LEAD_RANGE && !over {
         row.phase = Phase::Opening(aim, cfg.open_distance);
         row.run = None;
-        return (Helm::Course(body.heading), full);
+        row.committed = false;
+        let speed = if s.charges_out { flank } else { listen };
+        return (Helm::Course(body.heading), speed);
     }
     if row.run.is_none() && age(tick, row.approach_since) > APPROACH_LIMIT && d > OVER_BOX {
         // Could not get there: run out and come in again.
         row.phase = Phase::Opening(flat(body.position), cfg.open_distance);
         row.approach_since = tick;
+        row.committed = false;
     }
 
-    // Helm: held amidships over the boat (4.5 (A)), an offset approach (4.2 (A)), or
-    // straight at the point.
-    if over || slowed {
+    // Helm: held amidships close over the boat (4.5 (A)), on the throw's tangent, an offset
+    // approach (4.2 (A)), or straight at the point.
+    if (over && ahead.abs() <= HOLD_INSIDE) || slowed {
         return (Helm::Hold, speed);
     }
     let bearing = bearing_of(to);
+    // The aim stays on the side it is on; the drawn side while it is dead ahead.
+    let aim_side = if rel.abs() < 1e-3 {
+        drawn_side
+    } else {
+        rel.signum()
+    };
+    if let Some(r) = s.throw_offset.filter(|r| *r > 0.0) {
+        // Pass the aim abeam at the throw: the tangent of the circle of that radius.
+        let a = (r / d.max(1e-6)).min(1.0).asin();
+        return (Helm::Course(bearing - aim_side * a), speed);
+    }
     let offset = s.rolls.0 < s.leader_skill - OFFSET_CHANCE_LESS;
     if offset && (OFFSET_BAND.0..=OFFSET_BAND.1).contains(&d) {
         let a = (OFFSET_DEG.0 + (OFFSET_DEG.1 - OFFSET_DEG.0) * s.rolls.1).to_radians();
-        // The target stays on the side it is on; it swings across when the point passes
-        // through the bow (the drawn side while it is dead ahead).
-        let rel = angle_diff(bearing, body.heading);
-        let side = if rel.abs() < 1e-3 {
-            if s.rolls.2 < 0.5 { 1.0 } else { -1.0 }
-        } else {
-            rel.signum()
-        };
-        return (Helm::Course(bearing - side * a), speed);
+        return (Helm::Course(bearing - aim_side * a), speed);
     }
     (Helm::Course(bearing), speed)
+}
+
+/// Helm and speed of an escort working the band ([`regain_band`]) round the boat's reckoned
+/// position at the sonar's listening speed, flank while farther than [`FULL_SPEED_BEYOND`]
+/// (*ours*): straight in from outside it, closing on a spiral with the boat inside her
+/// sonar's arc ([`REGAIN_ANGLES`]), drawing off once at its inner edge until past the outer,
+/// and stopping to listen with the boat inside the arc ([`LISTEN_CYCLE`]). `None` without a
+/// sonar. No run, and no lead, while she works it.
+fn work_band(
+    row: &mut Escort,
+    s: &Situation,
+    tick: Tick,
+    fix_age: f64,
+    (flank, listen): (f64, f64),
+) -> Option<(Helm, f64)> {
+    let (inner, outer) = regain_band(s, row.depth.unwrap_or(0.0))?;
+    let body = s.body;
+    row.run = None;
+    row.lead = false;
+    row.approach_since = tick;
+    let to = flat(row.reckoned(tick).0 - body.position);
+    let d = to.length();
+    if d <= inner {
+        row.regain_out = true;
+    } else if d >= outer {
+        row.regain_out = false;
+    }
+    let bearing = bearing_of(to);
+    let rel = angle_diff(bearing, body.heading);
+    let side = if rel.abs() < 1e-3 {
+        if s.rolls.2 < 0.5 { 1.0 } else { -1.0 }
+    } else {
+        rel.signum()
+    };
+    let off = if row.regain_out {
+        REGAIN_ANGLES.1
+    } else if d > outer {
+        0.0
+    } else {
+        REGAIN_ANGLES.0
+    };
+    let in_arc = s.sonar.is_some_and(|o| rel.abs() <= o.3);
+    let speed = if d > FULL_SPEED_BEYOND {
+        flank
+    } else if d <= outer && in_arc && fix_age % LISTEN_CYCLE >= LISTEN_CYCLE - LISTEN_STOP {
+        0.0
+    } else {
+        listen
+    };
+    Some((Helm::Course(bearing - side * off), speed))
+}
+
+/// The band (inner, outer radius, m) a reacquiring escort works in round the boat's
+/// reckoned position (*ours*): [`REGAIN_BAND`] × the range at which her sonar's beam
+/// reaches the remembered `depth` (its look-down, *data*), the inner edge no closer than
+/// [`OVER_BOX`] or 1.5 × the sonar's closest range, the outer at least 300 m beyond it and
+/// no farther than 0.8 × its range. `None` without a sonar.
+pub(super) fn regain_band(s: &Situation, depth: f64) -> Option<(f64, f64)> {
+    let (min, max, down, _) = s.sonar.filter(|o| o.1 > 0.0)?;
+    let under = if down > 1e-3 && down < std::f64::consts::FRAC_PI_2 - 1e-3 {
+        depth.max(0.0) / down.tan()
+    } else {
+        0.0
+    };
+    let far = 0.8 * max;
+    let inner = (REGAIN_BAND.0 * under)
+        .max(1.5 * min)
+        .max(OVER_BOX)
+        .min(far);
+    let outer = (REGAIN_BAND.1 * under)
+        .max(inner + 300.0)
+        .min(far.max(inner));
+    Some((inner, outer))
 }

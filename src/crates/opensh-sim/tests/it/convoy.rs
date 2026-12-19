@@ -642,6 +642,51 @@ fn a_merchants_sighting_brings_the_attack_of_the_nearest_escorts() {
     }
 }
 
+#[test]
+fn a_merchants_sighting_turns_escorts_searching_a_datum_on_the_boat() {
+    // The observer, 2026-12-19: the merchants held the boat's periscope in sight while the
+    // escort searched a dud's fix far off. A boat a unit holds beats a remembered datum: the
+    // escorts searching one are free for the attack (*ours*).
+    let mut c = convoy(2, 2, 4, 7.0, 19_410_601, 24);
+    for &e in &c.escorts {
+        c.state.bodies[e.index()].position.z += 12_000.0;
+        let far = c.state.bodies[e.index()].position + DVec3::new(0.0, 0.0, 8_000.0);
+        asw::escort::tell_datum(&mut c.state, e, far).unwrap();
+    }
+    c.run(5.0, |_| {});
+    assert!(
+        c.escorts
+            .iter()
+            .all(|&e| c.state.asw.escort(e).unwrap().mode == EscortMode::Investigate),
+        "every escort searches the far datum"
+    );
+    let m = c.merchants[3];
+    let mp = c.state.bodies[m.index()].position;
+    let boat = add_boat(&mut c.state, mp + DVec3::new(250.0, 0.0, 0.0), 0.0, 1.0);
+    let mut attacking = Vec::new();
+    for _ in 0..120 {
+        c.run(1.0, |_| {});
+        attacking = c
+            .escorts
+            .iter()
+            .copied()
+            .filter(|&e| {
+                c.state
+                    .asw
+                    .escort(e)
+                    .is_some_and(|v| v.mode == EscortMode::Attack && v.target == Some(boat))
+            })
+            .collect();
+        if !attacking.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        !attacking.is_empty(),
+        "the searching escorts turn on the boat"
+    );
+}
+
 fn single_escort(fit: AswFit, boat_at: DVec3, rating: i64) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(31);
     let e = state.add_class(asw::stand_in_escort_class());

@@ -1,6 +1,6 @@
 //! Real-data group `real_academy` (stock), the hunting escort's speeds: a convoy escort of the
-//! academy's convoy course that leaves the screen to hunt runs to the datum and searches it
-//! at 15 kn, hunts until satisfied and goes back to its
+//! academy's convoy course that leaves the screen to hunt runs to the datum at flank speed and
+//! searches it at its sonar's listening speed, hunts until satisfied and goes back to its
 //! station. The observer's report (2026-12-13): destroyers did not speed up to hunt.
 
 use opensh_sim::asw::EscortMode;
@@ -61,8 +61,8 @@ enum Start {
     Sighted,
 }
 
-/// A hunt's record: the destroyer's samples (one a second), its top and listening speeds
-/// (m/s) and when it took its station again after the hunt (s).
+/// A hunt's record: the destroyer's samples (one a second), its top speed and its sonar's
+/// listening speed (m/s) and when it took its station again after the hunt (s).
 struct Hunt {
     samples: Vec<Sample>,
     top: f64,
@@ -197,7 +197,7 @@ fn hunt(minutes: u32, start: Start) -> Option<Hunt> {
         }
         samples.push(s);
     }
-    let listen = opensh_sim::asw::listening_speed(
+    let listen = opensh_sim::asw::sonar_listening_speed(
         &state.sensors.acoustic.config,
         state.asw.config.listening_reach,
     );
@@ -214,9 +214,10 @@ fn first(samples: &[Sample], f: impl Fn(&Sample) -> bool) -> Option<f64> {
     samples.iter().find(|s| f(s)).map(|s| s.t)
 }
 
-/// A convoy escort detached by a torpedo hit 4 km off: it runs to the datum at the search
-/// speed and spirals there at it with the sonar (15 kn, twoteam/ai_escorts_spec_two_team.md
-/// 3.5 (A)), keeps hunting while it runs (no leash, no clock on the way), then gives up and
+/// A convoy escort detached by a torpedo hit 4 km off: it runs to the datum at flank speed,
+/// slowing to the search speed for the last kilometre, and spirals there at it with the
+/// sonar (the sonar's listening speed, no faster than 15 kn, twoteam/ai_escorts_spec_two_team.md
+/// 3.5 (A), *ours*; stopping to listen), keeps hunting while it runs (no leash, no clock on the way), then gives up and
 /// goes back to its station at speed.
 #[test]
 #[ignore]
@@ -226,7 +227,7 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
     };
     let (top, listen) = (h.top, h.listen);
     let kn = |v: f64| v / KNOT;
-    let search = opensh_sim::asw::escort::SEARCH_SPEED.min(top);
+    let search = opensh_sim::asw::escort::SEARCH_SPEED.min(listen).min(top);
     let run_order = h
         .samples
         .iter()
@@ -260,8 +261,8 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
         h.back
     );
     assert!(
-        (run_order - search).abs() < 0.1 * KNOT,
-        "runs to the datum at 15 kn"
+        (run_order - top).abs() < 0.1 * KNOT,
+        "runs to the datum at flank speed"
     );
     assert!(
         early_patrol.is_none(),
@@ -276,7 +277,7 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
         settled
             .iter()
             .all(|s| s.ordered <= search + 1e-6 && s.sonar),
-        "searches at 15 kn with the sonar"
+        "searches at the listening speed with the sonar"
     );
     assert!(rejoin >= 0.8 * top, "goes back at speed");
     assert!(
@@ -286,9 +287,10 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
 }
 
 /// A surfaced boat sighted 4 km off dives when the destroyer turns on it: the destroyer
-/// comes in at full speed while the point is beyond 2 km and, inside it on hydrophone or
-/// sonar alone, slows to the boat's speed + 5 kn, never below 12 kn (full again over the
-/// boat; twoteam/ai_escorts_spec_two_team.md 4.3 (A)).
+/// comes in at full speed while the point is beyond 2 km and, inside it without a run
+/// committed, slows to her sonar's listening speed (flank again on a committed run or over
+/// the boat; twoteam/ai_escorts_spec_two_team.md 4.3 (A), *ours*: the user's rule of flank
+/// runs).
 #[test]
 #[ignore]
 fn real_academy_hunt_attack_run() {
@@ -319,8 +321,8 @@ fn real_academy_hunt_attack_run() {
     assert!(run >= 0.9 * h.top, "runs in near top speed");
     if close.is_finite() {
         assert!(
-            close >= 12.0 * KNOT - 1e-6 && close < run,
-            "listens inside 2 km at the boat's speed + 5 kn, at least 12 kn"
+            close >= h.listen.min(h.top) - 0.1 * KNOT && close < run,
+            "listens inside 2 km at the sonar's listening speed"
         );
     } else {
         // By the detection rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A)) the
@@ -336,8 +338,13 @@ fn real_academy_hunt_attack_run() {
             investigate.map(|s| s.t)
         );
         assert!(
-            investigate.is_some_and(|s| (s.ordered - 15.0 * KNOT).abs() < 0.1 * KNOT),
-            "loses the dived boat and investigates the datum at 15 kn"
+            investigate.is_some_and(|s| {
+                let search = opensh_sim::asw::escort::SEARCH_SPEED
+                    .min(h.listen)
+                    .min(h.top);
+                (s.ordered - search).abs() < 0.1 * KNOT
+            }),
+            "loses the dived boat and investigates the datum at the listening speed"
         );
     }
 }

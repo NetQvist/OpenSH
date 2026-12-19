@@ -682,7 +682,8 @@ fn ai_guns_prefer_boats_and_escorts_over_heavy_warships_among_what_they_bear_on(
     // Two escorts: the nearer.
     let near = add_ship(&mut state, 3, Side::Allies, on_bearing(2.0, 2500.0));
     assert_eq!(ai_pick(&mut state, bb, &[escort, near]), Some(near));
-    // A surfaced boat ranks with escorts; a dived one is no target.
+    // A surfaced boat ranks with escorts; a dived one is no target unless a periscope of
+    // hers stands out of the water (5.1 (A): a raised periscope is shot at).
     let (mut state, boat, ship) = world(0.0);
     state.bodies[ship.index()].position = on_bearing(0.0, 80_000.0);
     state.bodies[boat.index()].position = on_bearing(0.0, 2000.0);
@@ -692,11 +693,97 @@ fn ai_guns_prefer_boats_and_escorts_over_heavy_warships_among_what_they_bear_on(
         .guns
         .set_mounts(heavy, vec![Arc::new(GunParams::stand_in_ship_gun())]);
     assert_eq!(ai_pick(&mut state, heavy, &[boat, axis_heavy]), Some(boat));
+    // Awash after a blow, deeper than "surfaced" but her tower plainly out: still a target.
+    state.bodies[boat.index()].position.y = -0.8;
+    assert!(!SubmarineParams::surfaced(&state.bodies[boat.index()]));
+    assert_eq!(ai_pick(&mut state, heavy, &[boat, axis_heavy]), Some(boat));
+    // Whatever of her shows is shot at: the tower top just out of the water, not once it
+    // is under.
+    let tower = state.damage.hull(boat).expect("hull").height;
+    state.bodies[boat.index()].position.y = -(tower - 0.3);
+    assert_eq!(ai_pick(&mut state, heavy, &[boat, axis_heavy]), Some(boat));
+    state.bodies[boat.index()].position.y = -(tower + 0.3);
+    assert_eq!(
+        ai_pick(&mut state, heavy, &[boat, axis_heavy]),
+        Some(axis_heavy)
+    );
     state.bodies[boat.index()].position.y = -12.0;
     assert_eq!(
         ai_pick(&mut state, heavy, &[boat, axis_heavy]),
         Some(axis_heavy)
     );
+    let attack = crate::sensors::periscope::Scope::Attack;
+    let depth = scope_depth(&mut state, boat);
+    state.bodies[boat.index()].position.y = -depth;
+    assert_eq!(ai_pick(&mut state, heavy, &[boat, axis_heavy]), Some(boat));
+    state.sensors.periscopes.set(boat, attack, 0.0);
+    assert_eq!(
+        ai_pick(&mut state, heavy, &[boat, axis_heavy]),
+        Some(axis_heavy)
+    );
+}
+
+/// The deepest depth (m, reference point) at which `boat`, dived, shows her fully raised
+/// attack periscope above the water; the periscope is left raised.
+fn scope_depth(state: &mut SimState, boat: UnitId) -> f64 {
+    state
+        .sensors
+        .periscopes
+        .set(boat, crate::sensors::periscope::Scope::Attack, 1.0);
+    let mut depth = 30.0;
+    loop {
+        state.bodies[boat.index()].position.y = -depth;
+        let dived = !SubmarineParams::surfaced(&state.bodies[boat.index()]);
+        if dived && crate::sensors::periscope::head_exposed(state, boat) {
+            return depth;
+        }
+        assert!(depth > 1.0 && dived, "no depth shows the periscope dived");
+        depth -= 0.5;
+    }
+}
+
+#[test]
+fn ai_guns_fire_at_a_raised_periscope_and_never_hit_the_hull_under_it() {
+    // 5.1 (A): an escort that sees a dived boat's raised periscope fires at it; the rounds
+    // fall round the periscope or strike its mast, never the hull under the water.
+    let (mut state, escort, boat, plane) = escort_scene(800.0, GunParams::stand_in_ship_gun());
+    state.units[plane.index()].alive = false;
+    let attack = crate::sensors::periscope::Scope::Attack;
+    let depth = scope_depth(&mut state, boat);
+    let mut events = Vec::new();
+    let mut outcomes = Vec::new();
+    for _ in 0..(120.0 / DT) as u64 {
+        state.bodies[boat.index()].position = DVec3::new(0.0, -depth, 0.0);
+        state.sensors.periscopes.set(boat, attack, 1.0);
+        state.sensors.force_hold(escort, boat);
+        step(&mut state, &[], &mut events);
+        for sh in &state.guns.shells {
+            if sh.shooter == escort && !outcomes.iter().any(|(f, _)| *f == sh.fired) {
+                outcomes.push((sh.fired, sh.outcome));
+            }
+        }
+    }
+    assert!(!outcomes.is_empty(), "the escort fires at the periscope");
+    // A round finds the mast or the water, never the hull under it.
+    assert!(
+        outcomes
+            .iter()
+            .all(|(_, o)| matches!(o, ShellOutcome::Mast { .. } | ShellOutcome::Water)),
+        "{outcomes:?}"
+    );
+    assert_eq!(state.damage.integrity(boat), 1.0);
+    // Periscope down: the guns fall silent.
+    state.sensors.periscopes.set(boat, attack, 0.0);
+    events.clear();
+    for _ in 0..(30.0 / DT) as u64 {
+        state.bodies[boat.index()].position = DVec3::new(0.0, -depth, 0.0);
+        step(&mut state, &[], &mut events);
+    }
+    let late = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::GunFired { unit, target: Some(t), .. } if unit == escort && t == boat && e.tick.seconds() > state.tick.seconds() - 20.0))
+        .count();
+    assert_eq!(late, 0, "no fire once the periscope is down");
 }
 
 #[test]
