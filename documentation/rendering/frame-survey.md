@@ -151,7 +151,7 @@ stays under 3 ms at 2560×1440 on every setting (RTX 4090).
   interval) and uploads it (8 MB at 1080p, a new staging buffer each time): +3.7–4.1 ms
   CPU work ten times a second in the quiet run (`map` stage), more while chart cells load
   (12 ms budget a redraw). Since the fix below a redraw frame costs about 2 ms of CPU work.
-- **Rooms:** `hud_build` +2–8 ms frames in the command room (the original HUD's pages).
+- **Rooms:** `hud_build` +2–8 ms frames in the command room (the data HUD's pages).
 - **Busy-machine spikes** (5–20× frames with the median's work): see "Load" above.
 
 ## Where the CPU frame goes (convoy, night storm, bridge, stock)
@@ -170,7 +170,7 @@ span; inclusive times, ms per frame, allocations per frame):
 | `prepare_draws` | 0.12–0.15 | 2 | culling and batching |
 | `record_passes` | 0.11–0.14 | 170 | recording the passes (wgpu's command lists) |
 | queued writes | 0.11–0.14 | 170 | 17–44 `queue.write_buffer`/`write_texture` a frame, each a new staging buffer (create, map, copy; freed by the next maintenance) |
-| HUD draw list | 0.12 | 760 | the original HUD's immediate-mode draw list, rebuilt every frame |
+| HUD draw list | 0.12 | 760 | the data HUD's immediate-mode draw list, rebuilt every frame |
 | `queue.submit` | 0.09–0.12 | 55 | barriers, `vkQueueSubmit`, the device's maintenance |
 
 **The "0.55–0.85 ms `queue.submit`"** of `frame-cost.md` was `encoder.finish`: the old
@@ -330,5 +330,5 @@ was never the limit: 0.2–3.1 ms a frame, the forward pass most of it.
   generating groups that cannot reach the view (7 of 42 groups in the convoy are dropped
   only after generation); or build the particles on a worker thread in parallel with the
   world stage.
-- **G. A retained HUD draw list**: redraw the original HUD's pages only when their model
+- **G. A retained HUD draw list**: redraw the data HUD's pages only when their model
   changed (most instruments change a few times a second). 0.12 ms and ~760 allocations.

@@ -1,6 +1,5 @@
 //! The surfaced stations' eyes: the bridge (F4), the deck gun (F10) and the flak guns
-//! (F11), from the data (`documentation/game/controls-stations.md`, "Deck stations";
-//! `notes/observed/ui/stations.md`, "Surfaced stations").
+//! (F11), from the data (`documentation/game/controls-stations.md`, "Deck stations").
 //!
 //! - **Where**: the camera dummies of the boat's assembled model. The conning tower's
 //!   `…conning_deck…` dummy carries the bridge cameras (library cameras 5 and 6), the guns'

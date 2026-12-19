@@ -4,11 +4,11 @@
 //!
 //! [`MissionScript::new`] resolves the file's names (zones, objectives, triggers, units,
 //! groups) once at load; [`update`] runs once per tick after the crew and before attention
-//! (`step.rs`, ADR 0016). Each tick it:
+//! (`step.rs`). Each tick it:
 //!
 //! 1. notes the player's hits of the tick (torpedoes, shells, aircraft shot down, rams)
 //!    and every ship, boat or aircraft that died since the last tick ([`KillRecord`]);
-//!    with several player boats (multiplayer, ADR 0025) the hits of any of them, each
+//!    with several player boats (multiplayer) the hits of any of them, each
 //!    kill credited to one boat ([`MissionScript::killer`]);
 //! 2. wakes dormant units whose start delay ran out, and takes out the units whose route
 //!    ended that leave at its end (`DeleteOnLastWaypoint`);

@@ -1,0 +1,184 @@
+//! The pointer tooltip of the menu controls. A control (a picture array, button, check
+//! box, slider, edit box or list) with `ToolTipText` and no `ToolTipBox` of its own shows
+//! its text beside the pointer, on the HUD and on every screen alike: once the pointer
+//! has rested on it for [`TIP_DELAY`] seconds the box fades in over [`TIP_FADE`] seconds
+//! where the pointer is, stays there while the pointer stays on the control, and fades
+//! out to be gone [`TIP_END`] seconds after the pointer came. A control with a
+//! `ToolTipBox` shows its text in that box at once instead.
+
+use opensh_formats::menu::{ItemId, ItemKind};
+
+use crate::hud::find;
+use crate::tree::{NodeIndex, UiTree};
+
+/// Seconds the pointer rests on a control before its tooltip starts to show.
+pub const TIP_DELAY: f32 = 0.5;
+/// Seconds of the fade in (and of the fade out).
+pub const TIP_FADE: f32 = 0.2;
+/// Seconds after the pointer came by which the tooltip is gone.
+pub const TIP_END: f32 = 7.5;
+
+/// The tooltip's opacity `t` seconds after the pointer came onto the control.
+pub fn tip_alpha(t: f32) -> f32 {
+    if t <= TIP_DELAY || t >= TIP_END {
+        0.0
+    } else if t < TIP_DELAY + TIP_FADE {
+        (t - TIP_DELAY) / TIP_FADE
+    } else if t > TIP_END - TIP_FADE {
+        (TIP_END - t) / TIP_FADE
+    } else {
+        1.0
+    }
+}
+
+/// Whether an item of this kind is a control (static texts and pictures, groups, movies
+/// and bars take no tooltip).
+pub fn is_control(kind: ItemKind) -> bool {
+    matches!(
+        kind,
+        ItemKind::BitmapArray
+            | ItemKind::Button
+            | ItemKind::CheckBox
+            | ItemKind::Slider
+            | ItemKind::EditBox
+            | ItemKind::Radio
+            | ItemKind::ListBox
+            | ItemKind::ScrollText
+            | ItemKind::HorizListBox
+    )
+}
+
+/// The string id of a node's pointer tooltip: a control's `ToolTipText` when it names
+/// no `ToolTipBox`.
+pub fn pointer_text(tree: &UiTree, n: NodeIndex) -> Option<u32> {
+    let item = &tree.layout.items[n];
+    if !is_control(item.kind) || find::tooltip_box(tree, n).is_some() {
+        return None;
+    }
+    item.tooltip_text.filter(|&t| t > 0)
+}
+
+/// The control under the pointer and how long it has been there.
+#[derive(Debug, Clone, Default)]
+pub struct PointerTip {
+    item: Option<ItemId>,
+    time: f32,
+    at: Option<(f32, f32)>,
+}
+
+impl PointerTip {
+    /// The control under the pointer (`None`: none with a pointer tooltip); a new one
+    /// starts the wait again.
+    pub fn hover(&mut self, item: Option<ItemId>) {
+        if self.item != item {
+            self.item = item;
+            self.time = 0.0;
+            self.at = None;
+        }
+    }
+
+    /// Advances the wait by `dt` seconds.
+    pub fn tick(&mut self, dt: f32) {
+        if self.item.is_some() {
+            self.time += dt.max(0.0);
+        }
+    }
+
+    /// The control whose tooltip may show.
+    pub fn item(&self) -> Option<ItemId> {
+        self.item
+    }
+
+    /// Where the box goes (the pointer when it started to show) and its opacity; `None`
+    /// while nothing shows.
+    pub fn show(&mut self, pointer: (f32, f32)) -> Option<((f32, f32), f32)> {
+        let alpha = tip_alpha(self.time);
+        if self.item.is_none() || alpha <= 0.0 {
+            self.at = None;
+            return None;
+        }
+        Some((*self.at.get_or_insert(pointer), alpha))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_waits_fades_and_ends() {
+        assert_eq!(tip_alpha(0.0), 0.0);
+        assert_eq!(tip_alpha(0.5), 0.0);
+        assert!((tip_alpha(0.6) - 0.5).abs() < 1e-4);
+        assert_eq!(tip_alpha(1.0), 1.0);
+        assert_eq!(tip_alpha(7.0), 1.0);
+        assert!((tip_alpha(7.4) - 0.5).abs() < 1e-4);
+        assert_eq!(tip_alpha(7.5), 0.0);
+        assert_eq!(tip_alpha(20.0), 0.0);
+    }
+
+    #[test]
+    fn tooltip_stays_where_it_appeared() {
+        let mut tip = PointerTip::default();
+        tip.hover(Some(ItemId(7)));
+        tip.tick(0.4);
+        assert!(tip.show((10.0, 10.0)).is_none());
+        tip.tick(0.4);
+        let (at, a) = tip.show((20.0, 20.0)).unwrap();
+        assert_eq!(at, (20.0, 20.0));
+        assert!(a > 0.9);
+        assert_eq!(tip.show((30.0, 30.0)).unwrap().0, (20.0, 20.0));
+        tip.hover(Some(ItemId(8)));
+        assert!(tip.show((30.0, 30.0)).is_none());
+        // The same control again keeps its wait; leaving it ends the tooltip.
+        tip.tick(1.0);
+        tip.hover(Some(ItemId(8)));
+        assert!(tip.show((30.0, 30.0)).is_some());
+        tip.hover(None);
+        tip.tick(1.0);
+        assert_eq!(tip.item(), None);
+        assert!(tip.show((30.0, 30.0)).is_none());
+    }
+
+    #[test]
+    fn only_controls_without_a_box_take_a_pointer_tooltip() {
+        use crate::tree::CanvasPolicy;
+        use opensh_formats::menu::MenuLayout;
+        const L: &str = "[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G31 I2]\r\nType=1032\r\nItemID=0x31000001\r\nParentID=0x31000000\r\nPos=0,700,50,20\r\nToolTipText=5\r\n\
+            [G31 I3]\r\nType=1032\r\nItemID=0x31000002\r\nParentID=0x31000000\r\nPos=0,600,50,20\r\nToolTipText=6\r\nToolTipBox=0x31000005\r\n\
+            [G31 I4]\r\nType=1030\r\nItemID=0x31000003\r\nParentID=0x31000000\r\nPos=0,500,50,20\r\nToolTipText=7\r\n\
+            [G31 I5]\r\nType=1031\r\nItemID=0x31000004\r\nParentID=0x31000000\r\nPos=0,400,50,20\r\nToolTipText=0\r\n\
+            [G31 I6]\r\nType=1029\r\nItemID=0x31000005\r\nParentID=0x31000000\r\nPos=0,300,50,20\r\n";
+        let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let text = |id: u32| pointer_text(&tree, tree.node(ItemId(id)).expect("item"));
+        assert_eq!(text(0x3100_0001), Some(5), "a button");
+        assert_eq!(text(0x3100_0002), None, "its own box shows it");
+        assert_eq!(text(0x3100_0003), None, "a picture is no control");
+        assert_eq!(text(0x3100_0004), None, "no text");
+        assert_eq!(text(0x3100_0005), None);
+        for kind in [
+            ItemKind::BitmapArray,
+            ItemKind::Button,
+            ItemKind::CheckBox,
+            ItemKind::Slider,
+            ItemKind::EditBox,
+            ItemKind::Radio,
+            ItemKind::ListBox,
+            ItemKind::ScrollText,
+            ItemKind::HorizListBox,
+        ] {
+            assert!(is_control(kind), "{kind:?}");
+        }
+        for kind in [
+            ItemKind::Page,
+            ItemKind::Group,
+            ItemKind::StaticText,
+            ItemKind::StaticBitmap,
+            ItemKind::Movie,
+            ItemKind::ProgressBar,
+        ] {
+            assert!(!is_control(kind), "{kind:?}");
+        }
+    }
+}

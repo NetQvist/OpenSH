@@ -122,11 +122,15 @@ fn fs_march(in: VsOut) -> Out {
     let len = min(t1 - t0, CL_MAX_MARCH);
     let steps = u32(clouds.light_dir.w);
     let n = f32(steps);
-    // Per-pixel jitter, new each frame, from blue noise in space and time: its error is
-    // fine-grained, so the resolve averages it away (white noise left grain; interleaved
-    // gradient noise varies mostly along x and drew the cloud sides as vertical stripes).
-    let cell = (vec2<i32>(in.clip.xy) + vec2<i32>(clouds.jitter.zw)) & vec2<i32>(63);
-    let jitter = (textureLoad(blue_noise, vec3<i32>(cell, i32(clouds.layer.w)), 0).r * 255.0 + 0.5) / 256.0;
+    // Index the actual ray, not the quarter-size scratch target. Panorama
+    // directions never rotate, so keep their quadrature fixed. In the main
+    // view centre the sequence in the interval to limit noise at thin edges.
+    let pano = clouds.size.w > 0.5;
+    let shift = select(vec2<i32>(clouds.jitter.zw), vec2<i32>(0), pano);
+    let cell = (vec2<i32>(px) + shift) & vec2<i32>(63);
+    let slice = select(i32(clouds.layer.w), 0, pano);
+    let noise = textureLoad(blue_noise, vec3<i32>(cell, slice), 0).r;
+    let jitter = 0.5 + (noise - 0.5) * select(0.55, 0.72, pano);
     let w = frame.weather;
     let l = clouds.light_dir.xyz;
     let cos_t = dot(dir, l);
@@ -141,6 +145,15 @@ fn fs_march(in: VsOut) -> Out {
     let data_fog = wx_layer_data_fog();
     let layered = wx_layer_on();
     let lit = clouds.light.r + clouds.light.g + clouds.light.b > 0.0;
+    // Colour the shadow side with light from the sky, the rim with the
+    // spectrum reaching the cloud top. Take the hues once per view ray.
+    let daylight = smoothstep(0.0, 0.25, frame.sun_dir.y) * (1.0 - clouds.shape.w);
+    var fill = vec3<f32>(1.0);
+    let direct = clamp(w.cloud_sun.rgb / max(luminance(w.cloud_sun.rgb), 1e-8), vec3<f32>(0.6), vec3<f32>(1.4));
+    if layered && daylight > 0.0 {
+        let sky = ds_sky(normalize(vec3<f32>(0.0, 1.0, -0.5))).rgb;
+        fill = clamp(sky / max(luminance(sky), 1e-8), vec3<f32>(0.65), vec3<f32>(1.6));
+    }
     var dist_sum = 0.0;
     var weight_sum = 0.0;
     for (var i = 0u; i < steps; i++) {
@@ -178,9 +191,11 @@ fn fs_march(in: VsOut) -> Out {
         // darker than the tops.)
         let ambient = top_light * diffuse * mix(CL_BASE_SKY, 1.0, hf) + ground * (1.0 - hf);
         var sun = vec3<f32>(0.0);
-        if fog < 1.0 && lit {
+        var beam = 0.0;
+        if lit && (fog < 1.0 || daylight > 0.0) {
             let tau_l = cl_light_depth(p, fp, t, fog);
             sun = clouds.light.rgb * cl_direct(tau_l, cos_t, sigma);
+            beam = exp(-WX_SHADOW_DEPTH * tau_l);
         }
         // The data's layer's own colour there (none for the deck's map).
         var flat_col = vec4<f32>(1.0);
@@ -190,7 +205,16 @@ fn fs_march(in: VsOut) -> Out {
         let step_t = exp(-sigma * dt);
         // The sample's light (under the data's sky in the data's colour, faded into the
         // tables' `FogColor` by the data's clouds fog); else through the air.
-        let scattered = cl_shade(sun + ambient, flat_col, fog, medium) * (1.0 - step_t);
+        var source = cl_shade(sun + ambient, flat_col, fog, medium);
+        if layered && daylight > 0.0 {
+            let tint = mix(fill, direct, beam);
+            // In the data's fog retain the band colour and only modulate
+            // brightness. Thin sunlit edges transmit more than the core.
+            let colour = mix(vec3<f32>(1.0), tint, 0.48 * (1.0 - fog));
+            let gain = mix(0.74, 1.34, beam);
+            source *= mix(vec3<f32>(1.0), colour * gain, daylight);
+        }
+        let scattered = source * (1.0 - step_t);
         var air = exp(-t / WX_AIR_SCALE);
         if data_fog {
             air = 1.0;
@@ -297,6 +321,22 @@ fn fs_resolve(in: VsOut) -> Out {
     // The march's texel over this pixel, and whether this pixel is the one it marched.
     let q = p / scale;
     let marched = scale == 1 || all(p - q * scale == vec2<i32>(clouds.jitter.xy));
+    if clouds.size.w > 0.5 && clouds.prev_cam.w > 0.5 {
+        // The panorama has fixed rays and fixed integration points. Retain
+        // the other three directions exactly instead of repeatedly clipping
+        // them against whichever neighbour the block happened to march.
+        let last = textureLoad(history_color, p, 0);
+        var pano: Out;
+        pano.color = last;
+        pano.aux = textureLoad(history_aux, p, 0);
+        if marched {
+            let fresh = textureLoad(raw_color, q, 0);
+            let k = mix(0.55, 1.0, smoothstep(0.08, 0.45, abs(fresh.a - last.a)));
+            pano.color = mix(last, fresh, k);
+            pano.aux = mix(pano.aux, textureLoad(raw_aux, q, 0), k);
+        }
+        return pano;
+    }
     // The 3 × 3 neighbourhood of the march: a lightly filtered value, the colour box and
     // the moments.
     var filt = vec4<f32>(0.0);
@@ -366,10 +406,17 @@ fn fs_resolve(in: VsOut) -> Out {
     // history (in four frames every pixel has been marched).
     let mean = m1 / 9.0;
     let sigma = sqrt(max(m2 / 9.0 - mean * mean, vec4<f32>(0.0)));
-    let hist = cl_clip(hist_raw, mean, sigma * CL_CLIP_GAMMA + abs(mean) * 0.02 + vec4<f32>(1e-5));
+    let clipped = cl_clip(hist_raw, mean, sigma * CL_CLIP_GAMMA + abs(mean) * 0.02 + vec4<f32>(1e-5));
+    // A block's sample changes corner every frame. A single sparse
+    // neighbourhood must not erase a valid edge on the other three rays.
+    // Retire actual disocclusions quickly when the whole box disagrees.
+    let outside = max(lo.a - hist_raw.a, hist_raw.a - hi.a);
+    let reject = smoothstep(0.08, 0.5, outside);
+    let hist = mix(hist_raw, clipped, mix(0.12, 1.0, reject));
     if marched {
-        out.color = mix(hist, centre, k);
-        out.aux = mix(hist_a, centre_aux, k);
+        let weight = mix(k, 1.0, reject);
+        out.color = mix(hist, centre, weight);
+        out.aux = mix(hist_a, centre_aux, weight);
     } else {
         out.color = hist;
         out.aux = hist_a;

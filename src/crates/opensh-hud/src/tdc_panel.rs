@@ -1,5 +1,4 @@
-//! The attack station's notepad and TDC panel (manual: `notes/manual/attack-stations.md`,
-//! `notes/manual/torpedo-attacks.md`; simulation side: `documentation/simulation/tdc.md`, "TDC").
+//! The attack station's notepad and TDC panel (simulation side: `documentation/simulation/tdc.md`, "TDC").
 //!
 //! - [`AttackUi`]: the client-side state of the attack stations: the notepad (identified
 //!   ship and mast height, measured range, AOB and speed), the stadimeter, the speed clock and
@@ -8,7 +7,7 @@
 //!   script orders); [`AttackUi::apply`] turns one into TDC commands for the simulation.
 //! - [`draw_panel`]: the notepad, the TDC's dials (as text), per-tube solutions with gyro
 //!   angle, run time and a valid flag, salvo and spread, LOCK and FIRE; it returns the
-//!   clickable [`Button`]s. A plain readable stand-in for the art-styled panel of ADR 0008.
+//!   clickable [`Button`]s. A plain readable stand-in for the art-styled panel.
 
 use opensh_player::text_ids as tx;
 use std::f64::consts::PI;

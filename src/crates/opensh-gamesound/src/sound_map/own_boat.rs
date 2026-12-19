@@ -1,86 +1,163 @@
 //! The engine notes of other ships and of the own boat.
+//!
+//! Every engine loop follows its shaft revolutions the same way: the note starts at about
+//! two thirds of the recorded pitch with the shafts at rest, reaches the recording at a
+//! reference revolution count and keeps climbing to 1.45 at twice it, where it holds
+//! ([`shaft_note`]); the volume climbs only a little over the same range and the loop
+//! cuts out when the shafts nearly stop. Volumes here are levels on the sound table's
+//! scale (`opensh_audio::level_gain` turns them into gains).
 
 use super::*;
 
-/// Another ship's engine loop pitch and volume factors for a revolutions share 0..1 (*our
-/// choice*: pitch 0.7 → 1.15, volume 0.55 → 1; the own boat: [`OwnBoat::mix`]).
-pub fn engine_curve(rpm: f32) -> (f32, f32) {
-    let r = rpm.clamp(0.0, 1.0);
-    (0.7 + 0.45 * r, 0.55 + 0.45 * r)
+/// The engine note's pitch with the shafts at rest, at the reference revolutions and at
+/// twice them (playback-rate factors on the recorded pitch).
+pub const ENGINE_PITCH: [f32; 3] = [0.66, 1.0, 1.45];
+/// A ship's engine and screws volume level with the shafts at rest, at the reference
+/// revolutions and at twice them.
+pub const SHIP_ENGINE_LEVEL: [f32; 3] = [0.94, 0.98, 1.0];
+/// The own boat's engine and screws volume level, as [`SHIP_ENGINE_LEVEL`].
+pub const BOAT_ENGINE_LEVEL: [f32; 3] = [0.90, 0.98, 1.0];
+/// A ship's engine and screws fall silent at or below this many shaft rpm.
+pub const SHIP_CUTOUT_RPM: f32 = 2.0;
+/// The own boat's engine and screws fall silent at or below this many shaft rpm.
+pub const BOAT_CUTOUT_RPM: f32 = 4.0;
+/// The share of a ship's rated revolutions its note is recorded at when its model gives
+/// no `StdByMaxRpm`.
+pub const DEFAULT_STANDBY_SHARE: f32 = 0.5;
+/// Shaft rpm at which a boat's diesel recording plays at its own pitch (half a typical
+/// boat diesel's rated revolutions).
+pub const DIESEL_REFERENCE_RPM: f32 = 240.0;
+/// Shaft rpm at which a boat's electric motor recording plays at its own pitch.
+pub const MOTOR_REFERENCE_RPM: f32 = 150.0;
+/// A ship's screws in the hydrophone: the beat's pitch at and below [`SCREW_BEAT_SLOW_RPM`]
+/// and its highest.
+pub const SCREW_BEAT_PITCH: (f32, f32) = (0.66, 1.5);
+/// Shaft rpm (a tenth of it for a ship whose reference is 100 rpm or more) at which a
+/// ship's screw beat is at its lowest pitch.
+pub const SCREW_BEAT_SLOW_RPM: f32 = 12.0;
+/// The screw beat's pitch rise per such rpm above [`SCREW_BEAT_SLOW_RPM`].
+pub const SCREW_BEAT_PITCH_PER_RPM: f32 = 0.84 / 36.0;
+/// An engine recorded at this many rpm or more turns fast: its screw beat counts
+/// [`FAST_ENGINE_BEAT_SHARE`] of the revolutions.
+pub const FAST_ENGINE_REFERENCE_RPM: f32 = 100.0;
+/// See [`FAST_ENGINE_REFERENCE_RPM`].
+pub const FAST_ENGINE_BEAT_SHARE: f32 = 0.1;
+
+/// Another ship's loops heard from inside the boat's hull: at this share of their level.
+pub const SHIP_HEARD_INSIDE: f32 = 0.99;
+/// An aircraft's engine loop: (volume level, pitch factor). The simulation gives no
+/// aircraft revolutions, so the engines sound at a steady cruise note (*our choice*).
+pub const AIRCRAFT_ENGINE: (f32, f32) = (1.0, 1.15);
+/// Aircraft heard inside the boat: at this share of their level per metre the boat lies
+/// shallower than [`AIRCRAFT_INSIDE_GONE_DEPTH`] (up to the share at
+/// [`AIRCRAFT_INSIDE_FULL_DEPTH`] and shallower) ...
+pub const AIRCRAFT_INSIDE_PER_M: f32 = 0.088;
+/// ... the depth (m, the boat's keel below its surfaced trim) above which the share holds ...
+pub const AIRCRAFT_INSIDE_FULL_DEPTH: f64 = 5.0;
+/// ... and the depth from which they are no longer heard inside.
+pub const AIRCRAFT_INSIDE_GONE_DEPTH: f64 = 15.0;
+
+/// The share of an aircraft's engine level heard from `at`, with the own boat `depth` m
+/// below her surfaced trim: in full outside above the water, not at all under it, inside
+/// the hull fading out as the boat goes down.
+pub fn aircraft_heard(at: Listening, depth: f64) -> f32 {
+    match at {
+        Listening::AboveWater | Listening::Deck => 1.0,
+        Listening::BelowWater => 0.0,
+        Listening::Interior => {
+            let d = depth.clamp(AIRCRAFT_INSIDE_FULL_DEPTH, AIRCRAFT_INSIDE_GONE_DEPTH);
+            (AIRCRAFT_INSIDE_GONE_DEPTH - d) as f32 * AIRCRAFT_INSIDE_PER_M
+        }
+    }
 }
 
-/// Propeller and wake volume for a speed share 0..1 (silent when stopped).
-pub fn speed_volume(share: f32) -> f32 {
-    share.clamp(0.0, 1.0).sqrt()
-}
-
-// The own boat's engine, screws, wake and wave lap (the observer, 2026-12-13;
-// `notes/observed/presentation/engine-sounds.md`).
-
-/// Relative engine pitch at the slowest ahead step (Ahead Slow, the telegraph's 0.40 of
-/// full revolutions): about 2/3 of the recorded pitch (the observer, 2026-12-13).
-pub const DEAD_SLOW_PITCH: f32 = 0.67;
-/// Engine and screws volume at a crawl and at full revolutions (the observer, 2026-12-13:
-/// about 90 % and 98 %).
-pub const ENGINE_VOLUME_CRAWL: f32 = 0.90;
-/// See [`ENGINE_VOLUME_CRAWL`].
-pub const ENGINE_VOLUME_FULL: f32 = 0.98;
-/// Below this many shaft revolutions per minute the engine and screws cut out (the observer:
-/// "a few rpm"; 3 is *our choice*).
-pub const ENGINE_CUTOUT_RPM: f32 = 3.0;
-/// Rated revolutions assumed for a plant whose `.sim` gives none, only for the cut-out
-/// and the lap (*our choice*).
-pub const FALLBACK_RATED_RPM: f32 = 300.0;
-/// Every own-boat loop heard from inside the hull: muffled, at this volume (the observer).
+/// Every own-boat loop heard from inside the hull: muffled, at this share of its level.
 pub const INTERIOR_VOLUME: f32 = 0.86;
 /// How muffled the own boat is from inside the hull: the voice's occlusion 0..1 (its
-/// low-pass; *our choice*; the occlusion's own gain is made up so the net is
-/// [`INTERIOR_VOLUME`]).
+/// low-pass; *our choice*; the occlusion's own gain is made up, so the level is
+/// [`INTERIOR_VOLUME`] alone).
 pub const INTERIOR_OCCLUSION: f32 = 0.5;
-/// The underwater diesel loop is "slightly softer" (the observer); 0.9 is *our choice*.
-pub const DIESEL_UNDERWATER_VOLUME: f32 = 0.9;
-/// The wake is gone at this keel depth (gauge, m; the observer: "gone by ~6 m").
-pub const WAKE_GONE_DEPTH: f64 = 6.0;
+/// Heard from outside above the water, the diesels or motors sound at this share of the
+/// screws' level (the exhaust and hull muffle them a little).
+pub const OUTSIDE_ENGINE_SHARE: f32 = 0.97;
+/// Heard from outside above the water, the engine and screws lose this share of their
+/// level per metre the boat lies deeper than [`SURFACE_DEPTH`] ...
+pub const OUTSIDE_LOSS_PER_M: f32 = 0.0075;
+/// ... down to this share.
+pub const OUTSIDE_FLOOR: f32 = 0.97;
+/// The boat's depth (m, the hull's reference point) surfaced in calm water, from which
+/// the outside levels and the wake start to fall.
+pub const SURFACE_DEPTH: f64 = 2.0;
+/// The wake loses this share of its level per metre deeper than [`SURFACE_DEPTH`] ...
+pub const WAKE_LOSS_PER_M: f64 = 0.1525;
+/// ... and is gone once it would fall below this share (about 5.9 m deep).
+pub const WAKE_LAST_SHARE: f64 = 0.4;
+/// The wake heard from under the water: at this share of its level.
+pub const WAKE_UNDERWATER: f32 = 0.97;
 /// Wave lap: lying still (under this many shaft rpm) ...
 pub const LAP_MAX_RPM: f32 = 5.0;
-/// ... and shallower than this keel depth (gauge, m) (the observer: ~5 rpm, ~7 m).
+/// ... and shallower than this depth (m) ...
 pub const LAP_MAX_DEPTH: f64 = 7.0;
+/// ... the waves lap at full level on the surface, this much less per metre deeper ...
+pub const LAP_LOSS_PER_M: f64 = 0.05;
+/// ... and not at all once that would be below this level.
+pub const LAP_LAST_LEVEL: f64 = 0.7;
 /// The engine loops switch (diesels ↔ motors, or the camera crossing the surface) at once:
 /// this fade in and out only avoids a click (s).
 pub const ENGINE_SWITCH_FADE: f32 = 0.02;
 
-/// Relative engine pitch at twice the rated revolutions (the observer, 2026-12-13: about
-/// 1.45; a boat seldom runs much past her rating, so it is rarely heard).
-pub const DOUBLE_RATED_PITCH: f32 = 1.45;
-/// Highest revolutions share the pitch follows (twice rated; beyond it the pitch holds).
-pub const PITCH_MAX_SHARE: f32 = 2.0;
-
-/// Relative engine pitch for revolutions as a share of the engine's rated revolutions
-/// (ahead and astern alike): [`DEAD_SLOW_PITCH`] at Ahead Slow (0.40) and below (the idle
-/// floor: winding down the note falls to about 2/3 and holds there until the engine cuts
-/// out, the observer, 2026-12-14), exactly 1 at full rated revolutions,
-/// [`DOUBLE_RATED_PITCH`] at twice them. The shape is *our choice*: straight lines through
-/// those points (0.45 + 0.55 × share up to the rating, then 0.45 more per rating), held past
-/// twice rated.
-pub fn engine_pitch(share: f32) -> f32 {
-    let slow = opensh_sim::physics::Telegraph::STOCK.fraction(EngineOrder::Slow) as f32;
-    let share = share.abs().min(PITCH_MAX_SHARE);
-    if share > 1.0 {
-        return 1.0 + (DOUBLE_RATED_PITCH - 1.0) * (share - 1.0);
+/// A value that follows the shaft revolutions `rpm` through three points: `points[0]` at
+/// rest, `points[1]` at `reference` rpm, `points[2]` at twice it; straight lines between
+/// and held beyond (also for points that fall).
+pub fn shaft_note(points: [f32; 3], reference: f32, rpm: f32) -> f32 {
+    let [rest, at_ref, at_twice] = points;
+    let rpm = rpm.abs();
+    if reference <= 0.0 || rpm.is_nan() {
+        return at_ref;
     }
-    let slope = (1.0 - DEAD_SLOW_PITCH) / (1.0 - slow);
-    (1.0 - slope * (1.0 - share)).max(DEAD_SLOW_PITCH)
+    let v = if rpm < reference {
+        rest + (at_ref - rest) * rpm / reference
+    } else {
+        at_ref + (at_twice - at_ref) * (rpm - reference) / reference
+    };
+    v.clamp(rest.min(at_twice), rest.max(at_twice))
 }
 
-/// Engine (and screws) volume factor for revolutions `share` of rated, `rpm` per minute
-/// now: [`ENGINE_VOLUME_CRAWL`] → [`ENGINE_VOLUME_FULL`] with the share, 0 below
-/// [`ENGINE_CUTOUT_RPM`].
-pub fn engine_volume(share: f32, rpm: f32) -> f32 {
-    if rpm < ENGINE_CUTOUT_RPM {
-        return 0.0;
-    }
-    let s = share.clamp(0.0, 1.0);
-    ENGINE_VOLUME_CRAWL + (ENGINE_VOLUME_FULL - ENGINE_VOLUME_CRAWL) * s
+/// The engine note's pitch at `rpm` for a recording made at `reference` rpm.
+pub fn engine_pitch(reference: f32, rpm: f32) -> f32 {
+    shaft_note(ENGINE_PITCH, reference, rpm)
+}
+
+/// The rpm a ship's engine recording plays at its own pitch: the model's standby share
+/// (`StdByMaxRpm`) of its rated revolutions.
+pub fn ship_reference_rpm(rated_rpm: f32, standby: f32) -> f32 {
+    rated_rpm.max(0.0) * standby
+}
+
+/// A ship's engine (and screws, and distant mix) at `rpm`: (volume level, pitch).
+pub fn ship_engine(reference: f32, rpm: f32) -> (f32, f32) {
+    let rpm = rpm.abs();
+    let level = if rpm > SHIP_CUTOUT_RPM {
+        shaft_note(SHIP_ENGINE_LEVEL, reference, rpm)
+    } else {
+        0.0
+    };
+    (level, engine_pitch(reference, rpm))
+}
+
+/// The pitch of a ship's screw beat (its screws and their hydrophone sound) at `rpm`, for
+/// an engine recorded at `reference` rpm: lowest up to [`SCREW_BEAT_SLOW_RPM`], rising
+/// steadily to its highest; a fast-turning engine ([`FAST_ENGINE_REFERENCE_RPM`]) counts
+/// only a share of its revolutions.
+pub fn screw_beat_pitch(reference: f32, rpm: f32) -> f32 {
+    let counted = if reference >= FAST_ENGINE_REFERENCE_RPM {
+        rpm.abs() * FAST_ENGINE_BEAT_SHARE
+    } else {
+        rpm.abs()
+    };
+    let (low, high) = SCREW_BEAT_PITCH;
+    let above_slow = counted - SCREW_BEAT_SLOW_RPM;
+    (low + above_slow * SCREW_BEAT_PITCH_PER_RPM).clamp(low, high)
 }
 
 /// The own boat's looping sounds (by the sound-table name's last part).
@@ -143,75 +220,88 @@ pub struct OwnBoat {
     pub submarine: bool,
     /// The diesels drive (the simulation's engine state); false: the electric motors.
     pub on_diesels: bool,
-    /// Shaft revolutions as a share of the driving plant's rated revolutions, 0 and up.
-    pub shaft_share: f32,
-    /// Shaft revolutions per minute now.
+    /// Shaft revolutions per minute now (ahead and astern alike).
     pub shaft_rpm: f32,
-    /// Keel depth (the gauge, m).
-    pub keel_depth: f64,
-    /// Keel depth surfaced in calm water (the draught; the gauge's zero).
-    pub surfaced_keel: f64,
-    /// Keel depth at which the whole hull, tower included, is under.
-    pub hull_under: f64,
-    /// Speed through the water as a share of the plant's flank speed (wake volume).
-    pub speed_share: f32,
+    /// The rpm at which the engine recording plays at its own pitch.
+    pub reference_rpm: f32,
+    /// The boat's depth (m, the hull's reference point; about 0 surfaced, more when
+    /// deeper).
+    pub depth: f64,
+    /// The whole hull, tower included, is under the water.
+    pub hull_under: bool,
 }
 
 impl OwnBoat {
-    /// From the player's view and the boat's speed (m/s).
-    pub fn of(p: &opensh_sim::snapshot::PlayerView, speed: f64) -> Self {
-        let rated = if p.rated_rpm > 0.0 {
-            p.rated_rpm
-        } else {
-            f64::from(FALLBACK_RATED_RPM)
-        };
-        let max = if p.surfaced {
-            p.max_speed_surfaced
-        } else {
-            p.max_speed_submerged
-        };
+    /// From the player's view and the boat's depth (m, positive down).
+    pub fn of(p: &opensh_sim::snapshot::PlayerView, depth: f64) -> Self {
         let submarine = p.hull_under_depth > 0.0;
+        let rpm = (p.shaft_share.abs() * p.rated_rpm.max(0.0)) as f32;
+        let reference_rpm = match (submarine, p.on_diesels) {
+            (true, true) => DIESEL_REFERENCE_RPM,
+            (true, false) => MOTOR_REFERENCE_RPM,
+            (false, _) => ship_reference_rpm(p.rated_rpm as f32, DEFAULT_STANDBY_SHARE),
+        };
         Self {
             submarine,
             on_diesels: p.on_diesels,
-            shaft_share: p.shaft_share.abs() as f32,
-            shaft_rpm: (p.shaft_share.abs() * rated) as f32,
-            keel_depth: if submarine { p.keel_depth } else { 0.0 },
-            surfaced_keel: p.depths.keel,
-            hull_under: p.hull_under_depth,
-            speed_share: (speed.abs() / max.max(1.0)) as f32,
+            shaft_rpm: rpm,
+            reference_rpm,
+            depth: if submarine { depth } else { 0.0 },
+            hull_under: submarine && p.keel_depth >= p.hull_under_depth,
         }
     }
 
-    /// Share of the hull still above the water, 1 surfaced → 0 once the tower is under
-    /// (linear in the keel depth; ships 1).
-    pub fn above_water(&self) -> f32 {
-        if !self.submarine || self.hull_under <= self.surfaced_keel {
-            return 1.0;
+    /// The engine and screws level from the revolutions alone (before the listening
+    /// place).
+    pub fn engine_level(&self) -> f32 {
+        if !self.submarine {
+            return ship_engine(self.reference_rpm, self.shaft_rpm).0;
         }
-        ((self.hull_under - self.keel_depth) / (self.hull_under - self.surfaced_keel))
-            .clamp(0.0, 1.0) as f32
+        if self.shaft_rpm > BOAT_CUTOUT_RPM {
+            shaft_note(BOAT_ENGINE_LEVEL, self.reference_rpm, self.shaft_rpm)
+        } else {
+            0.0
+        }
     }
 
-    /// The wake's depth factor: 1 surfaced → 0 at [`WAKE_GONE_DEPTH`] (at least 1 m below
-    /// the surfaced keel, for a boat of deeper draught; *our choice*).
+    /// The engine note's pitch.
+    pub fn pitch(&self) -> f32 {
+        engine_pitch(self.reference_rpm, self.shaft_rpm)
+    }
+
+    /// The share of the outside level left above the water as the boat goes deeper
+    /// (1 down to [`OUTSIDE_FLOOR`]).
+    fn outside_share(&self) -> f32 {
+        let deeper = (self.depth - SURFACE_DEPTH) as f32;
+        (1.0 - OUTSIDE_LOSS_PER_M * deeper).clamp(OUTSIDE_FLOOR, 1.0)
+    }
+
+    /// The wake's depth share: 1 surfaced, falling with depth, gone past about 5.9 m.
     pub fn wake_depth(&self) -> f32 {
         if !self.submarine {
             return 1.0;
         }
-        let gone = WAKE_GONE_DEPTH.max(self.surfaced_keel + 1.0);
-        ((gone - self.keel_depth) / (gone - self.surfaced_keel).max(0.1)).clamp(0.0, 1.0) as f32
+        let g = 1.0 - (self.depth - SURFACE_DEPTH) * WAKE_LOSS_PER_M;
+        if g < WAKE_LAST_SHARE || g.is_nan() {
+            0.0
+        } else {
+            g.min(1.0) as f32
+        }
     }
 
-    /// The wave lap's volume: lying still (under [`LAP_MAX_RPM`]) and shallower than
-    /// [`LAP_MAX_DEPTH`] (at least 2 m below the surfaced keel), louder the shallower (1
-    /// surfaced → 0 at that depth; *our choice* of shape); 0 otherwise.
+    /// The wave lap's level heard from outside above the water: lying still (under
+    /// [`LAP_MAX_RPM`]) and shallower than [`LAP_MAX_DEPTH`], full on the surface and
+    /// [`LAP_LOSS_PER_M`] less per metre, silent below [`LAP_LAST_LEVEL`]; 0 otherwise.
     pub fn lap(&self) -> f32 {
-        let limit = LAP_MAX_DEPTH.max(self.surfaced_keel + 2.0);
-        if self.shaft_rpm >= LAP_MAX_RPM || self.keel_depth >= limit {
+        if self.shaft_rpm >= LAP_MAX_RPM || self.depth >= LAP_MAX_DEPTH {
             return 0.0;
         }
-        ((limit - self.keel_depth) / (limit - self.surfaced_keel).max(0.1)).clamp(0.0, 1.0) as f32
+        let level = 1.0 - LAP_LOSS_PER_M * self.depth;
+        if level < LAP_LAST_LEVEL || level.is_nan() {
+            0.0
+        } else {
+            level.min(1.0) as f32
+        }
     }
 
     /// The engine loop that sounds for a listening place: one at a time.
@@ -224,48 +314,50 @@ impl OwnBoat {
         }
     }
 
-    /// The engine loop's place factor: inside [`INTERIOR_VOLUME`]; outside above water
-    /// fading with the hull going under ([`Self::above_water`]); outside under water the
-    /// diesels [`DIESEL_UNDERWATER_VOLUME`], the motors in full.
-    fn engine_place(&self, at: Listening) -> f32 {
-        match (at, self.engine_loop(at)) {
-            (Listening::Interior, _) => INTERIOR_VOLUME,
-            (Listening::AboveWater | Listening::Deck, _) => self.above_water(),
-            (Listening::BelowWater, OwnLoop::DieselUw) => DIESEL_UNDERWATER_VOLUME,
-            (Listening::BelowWater, _) => 1.0,
-        }
-    }
-
-    /// Volume and pitch factors (on the table's) of one own-boat loop heard from `at`.
-    /// The engine loop chosen by [`Self::engine_loop`] and the screws share the pitch and
-    /// volume of the revolutions; the other engine loops are silent.
+    /// Volume level and pitch factors (on the table's) of one own-boat loop heard from
+    /// `at`. The engine loop chosen by [`Self::engine_loop`] and the screws share the
+    /// pitch and the level of the revolutions: inside the hull both at
+    /// [`INTERIOR_VOLUME`]; outside above the water a little lower as the boat goes deeper
+    /// and silent once the whole hull is under, the engine there at
+    /// [`OUTSIDE_ENGINE_SHARE`] of the screws. The wake rides on the screws' level and the
+    /// depth; the waves lap only for an ear above the water.
     pub fn mix(&self, which: OwnLoop, at: Listening) -> (f32, f32) {
-        let pitch = engine_pitch(self.shaft_share);
-        let engine = engine_volume(self.shaft_share, self.shaft_rpm) * self.engine_place(at);
-        let inside = if at == Listening::Interior {
-            INTERIOR_VOLUME
-        } else {
-            1.0
-        };
+        let pitch = self.pitch();
+        let above = matches!(at, Listening::AboveWater | Listening::Deck);
+        let mut screws = self.engine_level();
+        let mut engine_share = 1.0;
+        match at {
+            Listening::Interior => screws *= INTERIOR_VOLUME,
+            Listening::BelowWater => {}
+            Listening::AboveWater | Listening::Deck => {
+                screws *= self.outside_share();
+                if self.hull_under {
+                    screws = 0.0;
+                }
+                engine_share = OUTSIDE_ENGINE_SHARE;
+            }
+        }
         match which {
             OwnLoop::DieselEx | OwnLoop::DieselUw | OwnLoop::ElectricEx | OwnLoop::Engine => {
                 if which == self.engine_loop(at) {
-                    (engine, pitch)
+                    (engine_share * screws, pitch)
                 } else {
                     (0.0, 1.0)
                 }
             }
-            OwnLoop::Propeller => (engine, pitch),
-            OwnLoop::Wake => (
-                speed_volume(self.speed_share) * self.wake_depth() * inside,
-                1.0,
-            ),
-            OwnLoop::WaveLap => (self.lap() * inside, 1.0),
-            OwnLoop::Other => (0.0, 1.0),
+            OwnLoop::Propeller => (screws, pitch),
+            OwnLoop::Wake => {
+                let under = if at == Listening::BelowWater {
+                    WAKE_UNDERWATER
+                } else {
+                    1.0
+                };
+                (self.wake_depth() * under * screws, 1.0)
+            }
+            OwnLoop::WaveLap if above => (self.lap(), 1.0),
+            OwnLoop::WaveLap | OwnLoop::Other => (0.0, 1.0),
         }
     }
 }
 
 // The sound station's headphones (`documentation/game/sound.md`, "Hydrophone station").
-// The data gives the sounds (`_hyd` channels, `Ambient.Hydrophone`); how they are mixed
-// by bearing is *our choice* (the original's mix is not observed).

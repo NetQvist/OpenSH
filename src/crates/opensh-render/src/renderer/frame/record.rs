@@ -179,6 +179,7 @@ impl Renderer {
             device,
             encoder,
             &cx,
+            &batches.contact,
             passes.clear,
             passes
                 .sky

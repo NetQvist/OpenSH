@@ -10,15 +10,13 @@
 use crate::physics::{Endurance, Propulsion, SubmarineParams};
 
 /// Exponent of the fuel burn per hour on the speed: the cube of the screw's revolutions
-/// (twoteam/behaviour_spec_two_team.md 1.8 (A), corrected; the speed follows the
-/// revolutions). Range ∝ u^−2.
+/// (the speed follows the revolutions). Range ∝ u^−2.
 pub const FUEL_EXPONENT: f64 = 3.0;
 
 /// Share of the rated burn (the burn at full revolutions, the diesels at Flank) a running
 /// diesel never falls below: "about a tenth of its rated output", so the floor holds below
-/// about 46 % of full revolutions (∛0.1; twoteam/behaviour_spec_two_team.md 1.8 (A); the
-/// observed "burning fuel at the least rate" while the diesels are engaged without power,
-/// `notes/observed/handling/dive-sequence.md`). No data key holds it.
+/// about 46 % of full revolutions (∛0.1; "burning fuel at the least rate" while the diesels
+/// are engaged without power). No data key holds it.
 pub const IDLE_BURN: f64 = 0.1;
 
 /// A diesel charging the battery burns this share of the fuel rate at the data's range

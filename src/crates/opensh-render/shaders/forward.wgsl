@@ -96,7 +96,7 @@ fn f_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
 const SNELL_COS: f32 = 0.666;
 
 // How far a point is inside the water volume: 0 at and above the mean sea level, 1 from
-// 0.6 m below it (documentation/rendering/under-water.md, "Under water", "Surfaces under water").
+// 0.6 m below it (documentation/rendering/under-water/water-volume.md, "Under water"; surfaces-and-caustics.md, "Surfaces under water").
 fn underwater_weight(y: f32) -> f32 {
     if frame.water.y < 0.5 {
         return 0.0;
@@ -172,7 +172,7 @@ fn submerged_reflection(light: vec3<f32>, depth: f32) -> vec3<f32> {
 }
 
 // ---- Sunlight under water: Fresnel and caustics ------------------------------------------
-// (documentation/rendering/under-water.md, "Caustics"). The data's caustics picture
+// (documentation/rendering/under-water/surfaces-and-caustics.md, "Caustics"). The data's caustics picture
 // (frame binding 15, data/Misc/caustics.tga: four frames stacked as bands, each a pattern
 // at its top fading to an even grey at its bottom) on the materials of the nodes that carry
 // the data's `Caustics` controller (material.caustics), its frame stepped at the
@@ -214,7 +214,7 @@ fn caustics(p: vec3<f32>, local: vec3<f32>) -> vec2<f32> {
 // Share of the transmitted sun that still shines as a beam under the surface: the waves
 // spread the rest into the window's diffuse light (a fitted choice: at full strength the
 // sunlit deck of the dived boat showed white, the original's a soft grey,
-// documentation/rendering/under-water.md, "Sun under water").
+// documentation/rendering/under-water/surfaces-and-caustics.md, "Sun under water").
 const WATER_SUN_DIRECT: f32 = 0.3;
 
 // Preserve flux through a horizontal patch as refraction bends the beam
@@ -225,6 +225,36 @@ fn water_sun(c: vec2<f32>, depth: f32) -> f32 {
     let extra_path = depth * max(1.0 / down - 1.0, 0.0);
     let beam = water_sun_transmission() * (mu / down) * exp(-luminance(water_kd()) * extra_path);
     return beam * WATER_SUN_DIRECT * mix(1.0, c.x, c.y);
+}
+
+// Casing and tower within a nearby submarine's footprint. x is the
+// material's exposure to marine light, y the water film on it. The wash
+// line comes from the same hull and sea as the wake (HullField::paint_films).
+fn boat_paint(p: vec3<f32>) -> vec2<f32> {
+    var paint = vec2<f32>(0.0);
+    for (var i = 0u; i < u32(frame.wet_params.y); i++) {
+        let at = 5u * (u32(frame.wet_params.x) + i);
+        let pose = frame.wet[at];
+        let size = frame.wet[at + 1u];
+        let delta = p.xz - pose.xy;
+        let along = dot(delta, pose.zw);
+        let across = dot(delta, vec2<f32>(-pose.w, pose.z));
+        let edge = max(abs(along) - 0.5 * size.x, abs(across) - 0.5 * size.y);
+        if edge > 1.0 {
+            continue;
+        }
+        let s = clamp(0.5 - along / size.x, 0.0, 1.0) * 11.0;
+        let a = min(u32(s), 10u);
+        let b = a + 1u;
+        let line = mix(frame.wet[at + 2u + a / 4u][a % 4u],
+                       frame.wet[at + 2u + b / 4u][b % 4u], s - f32(a));
+        let top = frame.water.z + size.z;
+        let mask = size.w * (1.0 - smoothstep(0.0, 1.0, edge))
+            * (1.0 - smoothstep(top, top + 1.5, p.y));
+        let film = 1.0 - smoothstep(-0.4, 1.65, p.y - line);
+        paint = max(paint, mask * vec2<f32>(1.0, film));
+    }
+    return paint;
 }
 
 // Damaged ships (src/sinking.rs, documentation/rendering/sinking.md "Sinking ships"): inside a
@@ -284,6 +314,11 @@ fn mark_rot(t: f32) -> mat2x2<f32> {
     return mat2x2<f32>(cos(t), sin(t), -sin(t), cos(t));
 }
 
+struct HullDamage {
+    paint: vec4<f32>,
+    slope: vec3<f32>,
+};
+
 // The marks over the surface at `p` (render frame) with normal `n`, as (colour times
 // coverage, coverage); `dpx`, `dpy` are the screen derivatives of `p`, for the textures'
 // gradients (the loops are not in uniform control flow). A scorch struck on a side is
@@ -293,8 +328,9 @@ fn mark_rot(t: f32) -> mat2x2<f32> {
 // data says) its grain: the colour is mask times dirt, the coverage the mark's opacity
 // times both alphas. A deck mark is the same splotch laid from above on the surfaces facing
 // up near its height.
-fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec4<f32> {
+fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> HullDamage {
     var rgb = vec3<f32>(0.0);
+    var slope = vec3<f32>(0.0);
     var keep = 1.0;
     // (Bounded by the arrays: 8 sets, 64 marks. A fragment of an unmarked unit leaves each
     // set at its box test: three dot products a set.)
@@ -361,16 +397,34 @@ fn hull_marks(p: vec3<f32>, n: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>) -> vec
                 dirt_turn * gx * tile, dirt_turn * gy * tile,
             );
             let edge = 1.0 - smoothstep(0.85, 1.0, reach);
-            let mask = textureSampleGrad(
-                mark_masks, mark_samp, a * 0.5 + 0.5, i32(style.x),
-                turn * gx * (0.5 * inv_r), turn * gy * (0.5 * inv_r),
-            );
+            let uv = a * 0.5 + 0.5;
+            let dx = turn * gx * (0.5 * inv_r);
+            let dy = turn * gy * (0.5 * inv_r);
+            let mask = textureSampleGrad(mark_masks, mark_samp, uv, i32(style.x), dx, dy);
             let alpha = clamp(mask.a * dirt.a * q.y * weight * edge, 0.0, 1.0);
-            rgb = rgb * (1.0 - alpha) + mask.rgb * dirt.rgb * alpha;
+            var paint = mask.rgb * dirt.rgb;
+            // Large side hits buckle the plating. Use the actual mask contour for
+            // the lip and a broader inward slope beneath it. The two samples follow
+            // model Z and Y even when the mask is rotated or the ship rolls.
+            if on_side && c.w > 1.0 && alpha > 0.0 {
+                let damage = smoothstep(1.0, 4.0, c.w);
+                let hollow = damage * (1.0 - smoothstep(0.18, 0.68, length(a)));
+                paint *= 1.0 - 0.78 * hollow * mask.a;
+                let resolved = 1.0 - smoothstep(0.015, 0.065, max(length(dx), length(dy)));
+                if resolved > 0.0 {
+                    let z = textureSampleGrad(mark_masks, mark_samp, uv + turn[0] * 0.018, i32(style.x), dx, dy);
+                    let y = textureSampleGrad(mark_masks, mark_samp, uv + turn[1] * 0.018, i32(style.x), dx, dy);
+                    let lip = vec2<f32>(z.a, y.a) - mask.aa;
+                    let bend = (lip * (2.4 * damage) - plane * inv_r * (2.6 * hollow)) * resolved;
+                    let fold = r2.xyz * bend.x + r1.xyz * bend.y;
+                    slope = mix(slope, fold, alpha);
+                }
+            }
+            rgb = rgb * (1.0 - alpha) + paint * alpha;
             keep *= 1.0 - alpha;
         }
     }
-    return vec4<f32>(rgb, 1.0 - keep);
+    return HullDamage(vec4<f32>(rgb, 1.0 - keep), slope);
 }
 
 // The point lights reaching `p` (fires, flashes, a room's lamps; frame.wgsl `pl_mask`).
@@ -401,14 +455,12 @@ fn fire_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, diffuse_color: vec3<f32>
 }
 
 // Hue of the outdoor fill light at night (luminance 1, linear): the white paint of the
-// original's bridge at night, sRGB about 14, 23, 30 (*observation*, an agent playing the
-// original stock game, notes/observed/presentation/daylight.md, "Night bridge").
+// bridge at night, sRGB about 14, 23, 30 (tuned).
 const NIGHT_FILL_TINT: vec3<f32> = vec3<f32>(0.55, 1.07, 1.61);
 
 // Strength of lit windows' glow on their picture as stored (`CityLights`; our choice):
-// at the auto-exposure of a harbour at night the windows come out about as the original's
-// (163, 168, 138 on screen; notes/observed/presentation/environment.md, "Lighting on
-// models"; documentation/rendering/state-materials.md).
+// at the auto-exposure of a harbour at night the windows come out about
+// 163, 168, 138 on screen (tuned; documentation/rendering/state-materials.md).
 const CITY_GLOW: f32 = 0.003;
 
 // How far into the night the sun is: 0 at the horizon, 1 from 12° below it.
@@ -517,6 +569,11 @@ fn city_lights_on() -> f32 {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // Mirrored view. Only the main view has matching contact depth.
+    return shade_model(in, front, vec2<f32>(1.0));
+}
+
+fn shade_model(in: VsOut, front: bool, contact: vec2<f32>) -> vec4<f32> {
     // The LOD bias (frame.camera_forward.w) is negative when upscaling: the textures keep
     // the output's detail (documentation/rendering/temporal.md, "Upscaling").
     let base = material.base_color
@@ -569,6 +626,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     } else if detail.weight > 0.0 {
         n = detail_normal(n, in.uv0, detail);
     }
+    let damage = hull_marks(in.world_pos, n, detail.dpx, detail.dpy);
+    let marks = damage.paint;
+    if dot(damage.slope, damage.slope) > 0.0 {
+        n = normalize(n + damage.slope - n * dot(n, damage.slope));
+    }
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
     // Under water the sun shines along its refracted direction, weakened by the surface's
     // reflection and broken into caustics (water_sun).
@@ -588,13 +650,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     // Rain wets surfaces: darker (water fills the pores) and glossier.
     let rain_film = wx_wetness(n) * (1.0 - under);
-    let wet = max(rain_film, ship_wetness(in.world_pos));
-    // Damage marks are matte soot over the paint.
-    let marks = hull_marks(in.world_pos, n, detail.dpx, detail.dpy);
+    var paint = vec2<f32>(0.0);
+    if !crew && ALPHA_MODE != 2u && under < 1.0 && frame.wet_params.y > 0.0 {
+        paint = boat_paint(in.world_pos) * ((1.0 - under) * (1.0 - marks.a));
+    }
+    let wet = max(max(rain_film, ship_wetness(in.world_pos)), 0.78 * paint.y);
     // Damp cloth still scatters light across the fibres. Avoid the tight
     // highlights of rain on paint, especially on shoulders and caps.
     let dry = select(clamp(material.params.x, 0.045, 1.0), select(0.82, 0.56, face), crew);
-    let wet_target = select(0.12, select(0.55, 0.34, face), crew);
+    // Keep a broad glint on weathered paint. Dark flecks in the diffuse
+    // texture interrupt the film, so even a flat panel has some variation.
+    let grain = smoothstep(0.0, 0.25, luminance(base.rgb));
+    let enamel = mix(0.12, 0.38 - 0.12 * grain, paint.x);
+    let wet_target = select(enamel, select(0.55, 0.34, face), crew);
     let roughness = mix(mix(dry, wet_target, 0.7 * wet), 1.0, marks.a);
     let metallic = clamp(material.params.y, 0.0, 1.0) * (1.0 - marks.a);
     let a = roughness * roughness;
@@ -604,7 +672,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let f0 = mix(vec3<f32>(mix(0.04, 0.003, under)), base.rgb, metallic);
     let soot = fire_soot(in.world_pos);
     let diffuse_color = (base.rgb * (1.0 - metallic) * (1.0 - marks.a) + marks.rgb) * light_map
-        * (1.0 - 0.45 * wet) * (1.0 - 0.75 * soot);
+        * (1.0 - (0.45 - 0.24 * paint.x) * wet) * (1.0 - 0.75 * soot);
 
     // The maps already contain diffuse lamplight. On unbaked opaque surfaces
     // (especially the moving crew), let the same lamps shape the diffuse term.
@@ -626,7 +694,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     var visibility = 1.0;
     if diffuse_cos > 0.0 {
         visibility = sun_shadow(in.world_pos, geometric, max(dot(geometric, l), 0.0));
-        shadow = visibility * wx_cloud_shadow(in.world_pos, l);
+        shadow = min(visibility, contact.y) * wx_cloud_shadow(in.world_pos, l);
     }
     // Outdoors above water the sun's direct light on models is the art-directed share
     // `frame.sun_color.w` (src/scene.rs `Lighting::object_sun`; 1 = physical).
@@ -691,12 +759,45 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
             let sky_view = smoothstep(-0.35, 0.15, env_y);
             env = mix(env, frame.data_sky.band_color.rgb, rain_film * sky_view * (1.0 - marks.a));
         }
+        if frame.data_sky.tiles.w > 0.5 && paint.x > 0.0 && frame.sun_dir.y > 0.0 {
+            // A rough coat sees a broad band of bright sky along the horizon.
+            // Water on paint narrows that band and picks up the sky overhead.
+            let daylight = smoothstep(0.0, 0.22, frame.sun_dir.y);
+            // A dark haze band sets the camera exposure even on a bright
+            // day. Use the sky's own display scale for the open hemisphere,
+            // keeping its hue and falling back to the haze colour in fog.
+            let band = frame.data_sky.band_color.rgb;
+            let haze = luminance(band);
+            let clear = (1.0 - smoothstep(0.00025, 0.001, frame.weather.fog.x))
+                * (1.0 - frame.weather.clouds.w);
+            let noon = min(3.0 * haze, 0.58 * frame.data_sky.sun.z);
+            let horizon = band * (1.0 + clear * max(noon / max(haze, 1e-8) - 1.0, 0.0));
+            let sea = mix(frame.ground_color.rgb, horizon, 0.24);
+            let width = 0.1 + 0.6 * a;
+            let above = smoothstep(-width, width, env_y);
+            var sky = horizon;
+            if paint.y > 0.0 && r.y > 0.0 {
+                let pic = ds_sky(r);
+                var colour = mix(horizon, pic.rgb, pic.a);
+                if wx_volume_sky_on() {
+                    colour = wx_volume_over(colour, r, a, 1.0).rgb;
+                }
+                sky = mix(horizon, min(colour, 2.0 * horizon), paint.y * smoothstep(0.0, 0.4, r.y));
+            }
+            let strength = paint.x * daylight;
+            env = mix(env, mix(sea, sky, above) * (0.5 + 0.5 * grain), strength);
+            // Diffuse bounce from the open sky and sea, modulated by the
+            // paint texture. Keep vents and overhangs darker than deck tops.
+            let bounce = mix(horizon, vec3<f32>(luminance(horizon)), 0.55)
+                * (0.25 + 0.95 * open_sky);
+            sky_fill += strength * max(bounce - sky_fill, vec3<f32>(0.0));
+        }
     }
     var env_spec = f_env * env * (1.0 - 0.5 * roughness);
     if frame.interior[0].w > 0.5 {
         env_spec *= light_map * base.rgb;
     }
-    var ambient = diffuse_color * sky_fill + env_spec;
+    var ambient = diffuse_color * sky_fill * contact.x + env_spec * mix(1.0, contact.x, roughness);
     if frame.interior[0].w > 0.5 {
         // Indoors part of the ambient is not shaped by the light map: the corners the maps
         // leave black keep their texture (documentation/rendering/interiors.md).

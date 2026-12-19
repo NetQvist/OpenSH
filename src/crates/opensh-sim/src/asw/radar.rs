@@ -3,7 +3,7 @@
 //! boat, or a raised periscope head, at their detection rounds with the enemy's rule
 //! (`sensors::detect`; `Sim.cfg [Radar]`; twoteam/ai_escorts_spec_two_team.md 2.1–2.6 (A))
 //! within the set's range and its smallest echo (no radar horizon: 2.2 (A)). Model in
-//! `documentation/simulation/escorts.md`, "Escorts and depth charges".
+//! `documentation/simulation/escorts/contacts-and-crews.md`, "Escorts and depth charges".
 
 use glam::DVec3;
 

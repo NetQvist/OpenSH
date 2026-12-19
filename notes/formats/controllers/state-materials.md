@@ -33,7 +33,7 @@ in the colour at the index the state of `Variable` gives, state 0 first.
 
 | `Variable` | Nodes (names in the data) | Colours (state 0, 1, 2) | What drives the state (our reading) |
 |---|---|---|---|
-| 0–5 | `Bec_torp1`…`6`, `Bec_torp#_CT`, `bec_torp_p#_CT` | white, red, green | tube 1–6 (the number in the name, Confirmed); 0 empty, 1 reloading, 2 loaded (Likely: the attack panels' tube lamps show red while reloading and green when loaded, `../../observed/ui/stations.md`) |
+| 0–5 | `Bec_torp1`…`6`, `Bec_torp#_CT`, `bec_torp_p#_CT` | white, red, green | tube 1–6 (the number in the name, Confirmed); 0 empty, 1 reloading, 2 loaded (Likely: colours white, red, green) |
 | 6 | `Bec_Fat_Lut`, `Bec_Fat_Lut_CT` | red, green | the pattern-running torpedo lamp (name); 1 when the selected tube holds a pattern torpedo (Guess) |
 | 7, 8 | `bec_tel_bab`, `bec_tel_tri` (port, starboard), `_CT` | command room green, red; conning tower red, green | the engine telegraphs (name); 1 when that engine runs astern (Guess; the two rooms list the colours the other way round) |
 | 9, 10 | `Bec_baterii1`, `2` (stock and OAE, one each) | green, red | the batteries (name); 1 while the motors draw on the battery (Guess) |
@@ -71,6 +71,4 @@ lamps with a glow round them (stock 64 × 512; the facade pictures 32 × 512, th
 map multiplied onto the facade (multiplied, it blacks the building out by day) but the lit
 windows, added at night. The two levels (Guess): the windows are fully lit at a daylight level
 of `NightIntensity` and below and dark from `DayIntensity` up, the daylight level being the
-sine of the sun's elevation (lit from about 13° down to 6° on the harbour). An agent playing
-the original stock game saw lit windows of about 163, 168, 138 on the screen in a harbour at
-night (`../../observed/presentation/environment.md`, "Lighting on models").
+sine of the sun's elevation (lit from about 13° down to 6° on the harbour).

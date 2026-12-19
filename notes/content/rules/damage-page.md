@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Provenance** | `data/Menu/cfg/game/damage_0..3.cfg`, the `Page barracks` items of the menu layout (`notes/formats/menu-ini/README.md`), the sheets under `data/Menu/Data/Damage/` (converted with `opensh-inspect tga`), `data/Menu/en_menu.txt`, `[SUBMARINEn]` of `data/Cfg/Basic.cfg` and `data/Zones.cfg`, of `assets/{stock,oae,gwx}`; read from the bytes and through `cargo test` (`tests/it/real_ui_damage.rs`, `tests/it/real_damage_control.rs`). The manual's damage-control page (`notes/manual/crew-and-damage.md`). No observation of the running original yet. |
+| **Provenance** | `data/Menu/cfg/game/damage_0..3.cfg`, the `Page barracks` items of the menu layout (`notes/formats/menu-ini/README.md`), the sheets under `data/Menu/Data/Damage/` (converted with `opensh-inspect tga`), `data/Menu/en_menu.txt`, `[SUBMARINEn]` of `data/Cfg/Basic.cfg` and `data/Zones.cfg`, of `assets/{stock,oae,gwx}`; read from the bytes and through `cargo test` (`tests/it/real_ui_damage.rs`, `tests/it/real_damage_control.rs`). |
 | **Files** | `data/Menu/cfg/game/damage_<n>.cfg`, `data/Menu/Data/Damage/*.tga`. |
 | **Used by** | `opensh-ui` `hud::damage`, `opensh-sim` `damage::equipment`, `damage::repair` (`documentation/ui/README.md`, `documentation/simulation/damage-control.md` "Damage control"). |
 
@@ -22,8 +22,7 @@ OAE and GWX place the sprites as stock does (but GWX's snorkel) and put the crew
 the 1920 × 1080 canvas (wide items; the cutaway keeps `Pos=0,605`, rows 475–603 there): the
 positions stay y-up from the bottom edge, so on that page top-down y = 1080 − y, as for the
 page's own items (Likely: read so, every compartment and flooding sprite lands on the
-cutaway again, as the observer expects, `notes/observed/ui/stations.md`, "Damage overlays
-on the mods' crew page").
+cutaway again).
 
 | Section | Meaning | Contents |
 |---|---|---|
@@ -62,8 +61,8 @@ for the Type II sheet `comp-2`):
 | `0x6700_0061`, `0x6700_00D1`, `0x6700_0041`, `0x6700_0051` | The damage-control team's check box (string 256), efficiency bar, box and leader seat (the crew page binds them). |
 | `0x6700_0326` / `0x6700_0328` | "assigned to" (string 690) and the target text (300 × 19, empty in the layout). |
 | `0x6700_001C`, `0x6700_000F`, `0x6700_0010` | `Min Max Crt` (89), `%s %s%s` (80), `TOTAL CREW` (81). |
-| `0x6700_0325` | Hammer (`ciocan.tga`, 32 × 64, head at the centre, handle down; `Display=5`, turned about the rect's centre at run time) at canvas 291, 92 (top-down), right of the small silhouette. Not seen on any observed screen (the eight stock boats, the shelling runs with "assigned to" empty). *Our reading*: it swings while the team works at a location. |
-| `0x6700_031B` | The team title's badge (`QBig.tga` cell, 22 × 22 at 55, 9 top-down), left of "damage control team" (observed on every crew screen). |
+| `0x6700_0325` | Hammer (`ciocan.tga`, 32 × 64, head at the centre, handle down; `Display=5`, turned about the rect's centre at run time) at canvas 291, 92 (top-down), right of the small silhouette. *Our reading*: it swings while the team works at a location. |
+| `0x6700_031B` | The team title's badge (`QBig.tga` cell, 22 × 22 at 55, 9 top-down), left of "damage control team". |
 | `0x6700_0416` | Validate button. |
 
 There are no text items at the clock positions: the engine draws the countdowns itself
@@ -121,17 +120,12 @@ fuel tank, compressor, snorkel 3.
 
 - Which art row is hover and which selected; whether the big overlays react to the pointer.
 - What `[ICON_DAMk]` / `[ICON_FLk]` show and the clocks' format (OpenSH: stock `mm:ss`; the
-  packs' estimates in whole hours, `hh:mm`, rounded up: mod-pack documentation (clean-room
-  rewrite) and the observer, 2026-12-12).
-- Whether `TimeRecovery` changes the repair speed at all: the observer (2026-12-12) gives one
-  pace for every repair, with "Realistic repair time" halving it and the compartment's crew
-  setting it in proportion (OpenSH follows that, `documentation/simulation/damage.md` "Damage
-  control"); a timed repair of a class-1 and a class-3 item of the same damage would
-  settle it.
+  packs' estimates in whole hours, `hh:mm`, rounded up: mod-pack documentation).
+- Whether `TimeRecovery` changes the repair speed at all (OpenSH uses one pace for every
+  repair, `documentation/simulation/damage.md` "Damage control").
 - How the page chooses the sensor variant (`Nb`): our reading, the variant whose `NameIdx`
   is the fitted set's menu string (the same ids as the boat fit's `Hydrophone`, `Sonar`,
   `Radar`, `Decoy_Launcher` keys of `Basic.cfg`; `Hydrophones_Receivers` with the
   hydrophone's); every sensor of the slice's default fit is one of its slot's variants in
-  all three sets (`opensh-sim` `real_damage_control_sensor_variants_name_the_fit`). Not
-  observed with a later set fitted.
+  all three sets (`opensh-sim` `real_damage_control_sensor_variants_name_the_fit`).
 - The bridge, deck gun and flak overlays for types with only eight `[IDk]`.

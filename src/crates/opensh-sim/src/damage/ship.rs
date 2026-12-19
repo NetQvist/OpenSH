@@ -372,6 +372,15 @@ pub struct Flood {
     pub broken: bool,
     /// Net inflow per compartment last tick (m³/s).
     pub rate: Vec<f64>,
+    /// The state of each of the ship's flotation zones (`super::flotation`; empty: she
+    /// floods by her holes alone).
+    pub zones: Vec<super::flotation::ZoneWater>,
+    /// Which side the zone water of each compartment lies to (−1 port .. +1 starboard).
+    pub lean: Vec<f64>,
+    /// Water the flooded zones hold (m³): the pumps cannot clear it.
+    pub zone_water: f64,
+    /// Effect the hull has taken (the data's units, against her `Hit_Points`).
+    pub wear: f64,
 }
 
 impl Flood {
@@ -384,6 +393,81 @@ impl Flood {
             rate: vec![0.0; n],
             ..Self::default()
         }
+    }
+
+    /// True if the ship floods by her flotation zones.
+    pub fn zoned(&self) -> bool {
+        !self.zones.is_empty()
+    }
+
+    /// Pours `volume` m³ of zone water into the compartments that the stretch `fore..aft`
+    /// (metres from midships, forward +) covers, in proportion to the overlap, on `side`
+    /// (−1 port .. +1 starboard); a stretch outside the hull goes to the end compartment.
+    /// What a full compartment cannot take runs on to the nearest ones with room.
+    pub fn pour(
+        &mut self,
+        m: &ShipModel,
+        water: &mut [f64],
+        span: [f64; 2],
+        volume: f64,
+        side: f64,
+    ) {
+        let n = m.compartments.min(water.len());
+        if n == 0 || volume <= 0.0 {
+            return;
+        }
+        if self.lean.len() != n {
+            self.lean.resize(n, 0.0);
+        }
+        let seg = m.compartment_length();
+        let (lo, hi) = (span[0].min(span[1]), span[0].max(span[1]));
+        let shares: Vec<f64> = (0..n)
+            .map(|c| {
+                let start = -m.length / 2.0 + c as f64 * seg;
+                (hi.min(start + seg) - lo.max(start)).max(0.0)
+            })
+            .collect();
+        let total: f64 = shares.iter().sum();
+        let mid = 0.5 * (lo + hi);
+        let nearest = (((mid + m.length / 2.0) / seg).floor().max(0.0) as usize).min(n - 1);
+        let side = side.clamp(-1.0, 1.0);
+        let mut spill = 0.0;
+        for c in 0..n {
+            let part = if total > 0.0 {
+                volume * shares[c] / total
+            } else if c == nearest {
+                volume
+            } else {
+                0.0
+            };
+            if part > 0.0 {
+                spill += self.take(m, water, c, part, side);
+            }
+        }
+        // The rest runs on, nearest compartment first (on a tie the one aft).
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&c| c.abs_diff(nearest));
+        for c in order {
+            if spill <= 0.0 {
+                break;
+            }
+            spill = self.take(m, water, c, spill, side);
+        }
+        self.zone_water += volume - spill.max(0.0);
+    }
+
+    /// Puts up to `part` m³ into compartment `c` (up to its capacity), with its side; returns
+    /// what did not fit.
+    fn take(&mut self, m: &ShipModel, water: &mut [f64], c: usize, part: f64, side: f64) -> f64 {
+        let room = (m.capacity(c) - water[c]).max(0.0);
+        let put = part.min(room);
+        if put > 0.0 {
+            // The side of the compartment's water: weighted by what each pour brought.
+            let before = water[c].max(0.0);
+            self.lean[c] = (self.lean[c] * before + side * put) / (before + put).max(1e-9);
+            water[c] += put;
+        }
+        part - put
     }
 
     /// Opens a hole of `area` m² centred `along` metres from midships (forward +), `half`
@@ -525,14 +609,16 @@ impl Flood {
                 }
             }
         }
-        // Pumps work on the fullest compartment without a hole.
-        if !self.broken && m.pump > 0.0 {
+        // Pumps work on the fullest compartment without a hole; what the flooded zones hold
+        // is beyond them.
+        let clearable = water[..n].iter().sum::<f64>() - self.zone_water;
+        if !self.broken && m.pump > 0.0 && clearable > 0.0 {
             let holed = |i: usize| self.holes.iter().any(|h| h.compartment == i);
             if let Some(i) = (0..n)
                 .filter(|&i| !holed(i) && water[i] > 0.0)
                 .max_by(|&a, &b| water[a].total_cmp(&water[b]))
             {
-                water[i] = (water[i] - m.pump * DT * pace).max(0.0);
+                water[i] = (water[i] - (m.pump * DT * pace).min(clearable)).max(0.0);
             }
         }
         for i in 0..n {
@@ -556,6 +642,9 @@ impl Flood {
         let (mut weight, mut long, mut trans, mut free, mut vertical) = (0.0, 0.0, 0.0, 0.0, 0.0);
         for (i, &w) in water.iter().enumerate() {
             let (mu, density) = m.compartment(i);
+            // Zone water weighs as sea water whatever the space held: the zones' shares
+            // already tell how much of her buoyancy each holds.
+            let density = if self.zoned() { 1.0 } else { density };
             let t = w * SEA_WATER * density;
             weight += t;
             long += t * m.centre(i);
@@ -567,6 +656,8 @@ impl Flood {
                 .fold((0.0, 0.0), |(a, s), h| (a + h.area, s + h.area * h.side));
             if area > 0.0 {
                 trans += t * r.asymmetry * (side / area) * m.beam / 4.0;
+            } else if let Some(&lean) = self.lean.get(i) {
+                trans += t * r.asymmetry * lean * m.beam / 4.0;
             }
             let fill = w / m.capacity(i);
             if fill > 0.0 && fill < FULL {
@@ -700,5 +791,85 @@ mod tests {
         );
         assert!(f.list > 0.0 && f.list < 5.0 * DEG, "list {}", f.list);
         assert!(f.loss(&m).is_none());
+    }
+
+    /// A C2 flooding by zones (one zone state is enough to mark her so).
+    fn zoned(m: &ShipModel) -> (Flood, Vec<f64>) {
+        let mut f = Flood::new(m);
+        f.zones = vec![super::super::flotation::ZoneWater::default()];
+        (f, vec![0.0; m.compartments])
+    }
+
+    #[test]
+    fn zone_water_goes_where_the_zone_lies() {
+        let m = c2();
+        let (mut f, mut water) = zoned(&m);
+        let seg = m.compartment_length();
+        let k = m.compartments / 2;
+        let start = -m.length / 2.0 + k as f64 * seg;
+        // A zone spanning compartment k and half of the next one forward.
+        f.pour(&m, &mut water, [start, start + 1.5 * seg], 300.0, 1.0);
+        assert!((water[k] - 200.0).abs() < 1e-9, "{water:?}");
+        assert!((water[k + 1] - 100.0).abs() < 1e-9, "{water:?}");
+        assert_eq!(f.lean[k], 1.0);
+        assert!((f.zone_water - 300.0).abs() < 1e-9);
+        // The same amount from port: the compartment's water lies half to each side.
+        f.pour(&m, &mut water, [start, start + seg], 200.0, -1.0);
+        assert!(f.lean[k].abs() < 1e-12, "{}", f.lean[k]);
+        // A zone beyond the hull's ends: the end compartment takes it.
+        let (mut f, mut water) = zoned(&m);
+        f.pour(&m, &mut water, [m.length, m.length + 5.0], 50.0, 0.0);
+        assert_eq!(water[m.compartments - 1], 50.0);
+    }
+
+    #[test]
+    fn a_full_compartment_passes_zone_water_on() {
+        let m = c2();
+        let (mut f, mut water) = zoned(&m);
+        let seg = m.compartment_length();
+        let k = m.compartments / 2;
+        let start = -m.length / 2.0 + k as f64 * seg;
+        let room = m.capacity(k);
+        f.pour(&m, &mut water, [start, start + seg], room + 100.0, 1.0);
+        // Full, and the rest in the next one aft (the nearer on a tie).
+        assert!((water[k] - room).abs() < 1e-9);
+        assert!((water[k - 1] - 100.0).abs() < 1e-9, "{water:?}");
+        assert_eq!(water[k + 1], 0.0);
+        assert!((f.zone_water - (room + 100.0)).abs() < 1e-9);
+        // More than the whole hull holds: what does not fit is not counted.
+        let (mut f, mut water) = zoned(&m);
+        let all: f64 = (0..m.compartments).map(|c| m.capacity(c)).sum();
+        f.pour(&m, &mut water, [start, start + seg], all + 500.0, 0.0);
+        assert!((f.zone_water - all).abs() < 1e-6, "{} {all}", f.zone_water);
+        assert!((water.iter().sum::<f64>() - all).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pumps_leave_zone_water_and_it_lists_her_to_its_side() {
+        let m = c2();
+        let (mut f, mut water) = zoned(&m);
+        let seg = m.compartment_length();
+        let k = m.compartments / 2;
+        let start = -m.length / 2.0 + k as f64 * seg;
+        f.pour(&m, &mut water, [start, start + seg], 400.0, 1.0);
+        for _ in 0..(20 * 300) {
+            f.step(&m, &mut water);
+        }
+        assert!((water.iter().sum::<f64>() - 400.0).abs() < 1e-6);
+        assert!(f.list > 0.0, "list {}", f.list);
+        // Water the pumps may clear goes; the zones' stays.
+        water[k] += 50.0;
+        for _ in 0..(20 * 3600) {
+            f.step(&m, &mut water);
+        }
+        let left = water.iter().sum::<f64>();
+        assert!(left < 450.0 && left >= 400.0 - 1e-6, "{left}");
+        // To port it lists her the other way.
+        let (mut f, mut water) = zoned(&m);
+        f.pour(&m, &mut water, [start, start + seg], 400.0, -1.0);
+        for _ in 0..(20 * 300) {
+            f.step(&m, &mut water);
+        }
+        assert!(f.list < 0.0, "list {}", f.list);
     }
 }

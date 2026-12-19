@@ -316,6 +316,7 @@ impl Audio {
             is_folder: false,
             looping: false,
             autoplay: false,
+            level: 1.0,
             gain: 1.0,
             gain_var: 0.0,
             pitch: 1.0,
@@ -337,7 +338,9 @@ impl Audio {
         def: &SoundDef,
         p: PlayParams,
     ) -> Result<VoiceId, AudioError> {
-        let gain = (def.gain + def.gain_var * self.random()).clamp(0.0, 1.0) * p.volume.max(0.0);
+        // The volume is the table's every play; only the pitch varies (± the table's
+        // variation, uniformly).
+        let gain = def.gain.clamp(0.0, 1.0) * p.volume.max(0.0);
         let pitch = (def.pitch + def.pitch_var * self.random()).max(0.05) * p.pitch.max(0.01);
         let positional = def.is_3d || p.force_3d;
         let spatial = match (positional, p.position) {
@@ -558,5 +561,54 @@ impl Drop for Audio {
         for e in self.streams.values() {
             e.shared.stop.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bank::{MemoryFiles, SOUND_DIR, SoundFiles, level_gain};
+    use crate::pcm::encode_wav;
+    use opensh_formats::sdl::{SoundRecord, SoundTable};
+
+    /// A record at volume 90 with a wide volume variation: every play is heard at the
+    /// record's own level, the variation never applies.
+    #[test]
+    fn every_play_is_heard_at_the_tables_level() {
+        let mut files = MemoryFiles::default();
+        let flat = PcmBuffer {
+            sample_rate: 8000,
+            channels: 1,
+            samples: vec![16384; 100],
+        };
+        files.insert("data/Sound/flat.wav", encode_wav(&flat));
+        let table = SoundTable::from_records(vec![SoundRecord {
+            name: "Flat".into(),
+            wave_name: "flat.wav".into(),
+            category: 4,
+            volume: 90.0,
+            volume_var: 50.0,
+            ..SoundRecord::default()
+        }]);
+        let files: Arc<dyn SoundFiles> = Arc::new(files);
+        let listing = files.list(SOUND_DIR);
+        let bank = Arc::new(SoundBank::with_table(table, files, listing));
+        let settings = MixerSettings {
+            sample_rate: 8000,
+            max_voices: 4,
+            queue_capacity: 64,
+        };
+        let (mut audio, mut mixer) = Audio::offline(bank, settings);
+        let mut peaks = Vec::new();
+        for seed in 0..8 {
+            audio.set_seed(seed);
+            audio.play("Flat", PlayParams::default()).expect("plays");
+            let mut out = vec![0.0f32; 2 * 200];
+            mixer.render(&mut out, 2);
+            peaks.push(out[20]);
+        }
+        // Mono at the centre: the level's gain on each side at −3 dB.
+        let want = 0.5 * level_gain(0.9) * std::f32::consts::FRAC_1_SQRT_2;
+        assert!(peaks.iter().all(|p| (p - want).abs() < 1e-4), "{peaks:?}");
     }
 }

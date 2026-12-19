@@ -35,7 +35,7 @@ struct Params {
     local: vec4<f32>,
     // The under-water tint at the picture's top edge ([0]) and bottom edge ([1]): sRGB
     // colour (rgb) and opacity (a; 0 = none). Laid over the displayed picture
-    // (documentation/rendering/under-water.md, "Tint").
+    // (documentation/rendering/under-water/exposure-and-tint.md, "Tint").
     water_tint: array<vec4<f32>, 2>,
     // The waterline across the picture (NDC, y up): the tint lies where
     // x * water_cut.x + y * water_cut.y + water_cut.z > 0, the part under the water.

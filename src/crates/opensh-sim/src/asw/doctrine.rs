@@ -1,5 +1,5 @@
 //! The escorts' doctrine and how well a crew does it (owner: asw). Model and sources:
-//! `documentation/simulation/escorts.md`, "Escorts and depth charges".
+//! `documentation/simulation/escorts/hunt-and-plans.md`, "Escorts and depth charges".
 //!
 //! The data dates the equipment (sets, radar, launchers, hedgehog: `.sns`/`.eqp`) and
 //! rates the crews (`CrewRating`); the tactics follow twoteam/ai_escorts_spec_two_team.md
@@ -32,13 +32,12 @@ impl Default for Doctrine {
 
 /// How well a unit's crew fights (0.2 green .. 1 elite): one skill per unit drives its gun
 /// crews' aim and pause (`guns`) and its escorts' lead on the boat and offset approach
-/// (twoteam/ai_escorts_spec_two_team.md 1.2, 4.1, 4.2 (A); never the charges' depth). It
+/// (never the charges' depth). It
 /// changes no hunt's length: an attack lasts at most an hour, a search 20 minutes, in every
-/// year and for every crew (3.8 (A)).
+/// year and for every crew.
 ///
 /// From the unit's `CrewRating` 0..4 (`notes/formats/mis/README.md`; default 3) in even fifths,
-/// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0 (the observer, 2026-12-13,
-/// `notes/observed/combat/flak.md`).
+/// (rating + 1) / 5 = 0.2 / 0.4 / 0.6 / 0.8 / 1.0.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Skill(pub f64);
 

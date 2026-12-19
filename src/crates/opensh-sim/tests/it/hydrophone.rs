@@ -1,10 +1,7 @@
-//! The boat's hydrophone under the crew's detection rule (twoteam/ai_escorts_spec_two_team.md
-//! 2.5, the player's crew (A); `documentation/simulation/sensors.md`, "Detection rule"):
-//! a rate from the set's base rate and straight-line terms, no threshold. The observer's
-//! account of hearing ranges (2026-12-12: a merchant at 7–9 kn heard to about 8–12 km, a
-//! convoy no further than its loudest ship, a creeping destroyer at about 3 km) was the fit
-//! of the former model; the observer decided (2026-12-17) that the specification's rule
-//! wins over values fitted to observed detection timings (`notes/observed/`, detection).
+//! The boat's hydrophone under the crew's detection rule
+//! (`documentation/simulation/sensors.md`, "Detection rule"):
+//! a rate from the set's base rate and straight-line terms, no threshold. The rule wins
+//! over values fitted to detection timings.
 //! Stock constants (`AcousticConfig::default`), the boat's 20 km set.
 
 use glam::DVec3;

@@ -8,7 +8,7 @@
 //!
 //! - **Time**: key times are `f32` seconds as stored (Likely seconds: the gun clips span 2 s
 //!   and every track of all three data sets starts at 0). Sampling takes `f64` seconds and is
-//!   a pure function of its inputs (ADR 0013); a clip runs from 0 to [`Clip::duration`].
+//!   a pure function of its inputs; a clip runs from 0 to [`Clip::duration`].
 //! - **Interpolation**: positions linear, rotations spherical-linear (shortest arc). Before the
 //!   first key the first value holds, after the last key the last one. Nothing in the data
 //!   implies other curves (no tangents are stored).

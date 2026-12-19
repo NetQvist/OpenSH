@@ -1,5 +1,4 @@
-//! The battle's results (ADR 0025, "Results"; `notes/observed/ui/multiplayer.md`,
-//! "Results"): every machine builds them from its own simulation (the same state): per
+//! The battle's results: every machine builds them from its own simulation (the same state): per
 //! seated boat, the ships it sank with their type, tonnage and renown, from the kills the
 //! simulation credits to it (`opensh_sim::credit`, `Debriefing::of_boat`). The pages are
 //! the data's "WOLFPACK RESULTS" and RANKING (`opensh_ui::screens::frontend::net`).

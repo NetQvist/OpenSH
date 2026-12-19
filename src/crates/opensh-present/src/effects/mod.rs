@@ -103,55 +103,51 @@ pub const SUBMERGED_WAKE_DEPTH: f64 = 25.0;
 /// Seconds a torpedo's bubble trail lasts: the renderer has faded its oldest end to nothing
 /// by then (`opensh_render::effects::wake`, the `Bubbles` lifetime). A spent torpedo's
 /// trail (hit, ran out, sank) stays on the sea until its newest point is this old, then it
-/// is freed. *Open value* (no observed time; `documentation/open-values.md`).
+/// is freed. *Open value* (no data value; `documentation/open-values.md`).
 pub const TORPEDO_TRAIL_LIFETIME: f64 = 90.0;
 /// Bubble track strength of every torpedo: the data gives all types the same bubble
 /// emitter (`notes/content/units/weapon-models.md`); a steam torpedo's thin white line is its
-/// surface strip on top ([`EffectsTracker::set_torpedo_classes`]). Observed in the original
-/// (`notes/observed/combat/torpedo-camera.md`): the electric torpedo, which has only the bubbles,
+/// surface strip on top ([`EffectsTracker::set_torpedo_classes`]). The electric torpedo, which has only the bubbles,
 /// leaves a short, faint white streak, fainter than a steam torpedo's wake but visible
-/// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess* fitted to
-/// that.
+/// (historically "no wake", `notes/history/torpedoes.md`); the value is a *guess*, tuned
+/// to that.
 pub const BUBBLE_TRACK: f32 = 0.2;
 /// The engines' share of their rated revolutions (`UnitView::shaft_share`) at or below
 /// which a funnel gives no smoke: the engines stopped. *Ours.*
 const SMOKE_IDLE_SHARE: f64 = 0.02;
 /// Strength of a torpedo hit's water column (45 m × strength^(1/3) tall) and fire column,
-/// relative to the renderer's reference. Observed by an agent playing the original stock
-/// game (2026-12-12, `notes/observed/combat/sinking.md`): a huge white water column and a column
+/// relative to the renderer's reference: a huge white water column and a column
 /// of fire across the middle of a C2's hull, both reaching above the masts in the binocular
-/// view at 560 m. The values are *our fit* to those pictures.
+/// view at 560 m. The values are *tuned* (our fit).
 pub const IMPACT_COLUMN: f32 = 2.5;
 /// The impact's column stands this far outside the hull's side, back along the
-/// torpedo's run (m; *our fit*: the observed column hid the hull's side, in front of it).
+/// torpedo's run (m; *our fit*: the column hides the hull's side, in front of it).
 pub const IMPACT_STANDOFF: f64 = 5.0;
 /// The impact's water spreads along the hull: side columns this far fore and aft of the
-/// hit (m) at [`IMPACT_SIDE_COLUMN`] strength (*our fit*: the observed column covered about
+/// hit (m) at [`IMPACT_SIDE_COLUMN`] strength (*our fit*: the column covers about
 /// a third of the C2's length).
 pub const IMPACT_SPREAD: f64 = 14.0;
 /// Strength of the side columns.
 pub const IMPACT_SIDE_COLUMN: f32 = 1.5;
 /// A ship lost within this many seconds of a torpedo hit broke there: a second fireball
-/// and smoke at the hit (observed 2026-12-12: the C2 broke in two about 2 s after the
-/// impact, fire and smoke on the break, then flash and smoke filled the view).
+/// and smoke at the hit (the C2 breaks in two about 2 s after the
+/// impact, fire and smoke on the break, then flash and smoke fill the view).
 pub const BREAK_BURST_WINDOW: f64 = 10.0;
-/// Strength of that break burst (*our fit* to the observation's shots 2–10 s after the
-/// impact: flash and smoke filled the binocular view at 560 m, `tools/local/game/sinking/`
-/// comparisons kept locally).
-/// Was 2.5: a fireball filling the optic 2 s after the hit, where the observation shows
-/// grey smoke and some fire on the break.
+/// Strength of that break burst (*our fit*, tuned for the shots 2–10 s after the
+/// impact: flash and smoke fill the binocular view at 560 m).
+/// Was 2.5: a fireball filling the optic 2 s after the hit, where grey smoke and some
+/// fire on the break is wanted.
 pub const BREAK_FIRE: f32 = 1.2;
 /// Secondary blasts along the hull after the break burst: (metres from the hit along the
 /// hull, seconds after the break, strength). *Our fit* to the same shots: the smoke spread
 /// along the middle third of the hull within a few seconds, with burning wreckage thrown
-/// out (the "third burning piece" of the observation, `notes/observed/combat/sinking.md`).
+/// out (the third burning piece).
 pub const BREAK_SECONDARIES: [(f64, f64, f32); 3] =
     [(-14.0, 0.8, 0.8), (11.0, 1.7, 0.6), (-4.0, 3.2, 0.5)];
 /// The white-out after a break: a [`PointEffectKind::Flash`] with the last secondary blast
-/// (metres from the hit along the hull, seconds after the break). *Our fit* to the hit
-/// observed in the original stock game (`notes/observed/combat/sinking.md`, "White-out"):
-/// the binocular view turned white 5 to 10 s after the impact (the break about 2 s after
-/// it), not at the impact or the break; its cause is not known.
+/// (metres from the hit along the hull, seconds after the break). *Our fit*: the
+/// binocular view turns white 5 to 10 s after the impact (the break about 2 s after
+/// it), not at the impact or the break.
 pub const BREAK_FLASH: (f64, f64) = (-4.0, 3.2);
 /// Burning oil on the sea (`UnitView::burning_oil`, `Snapshot::removed_oil`) shows as fires at the sea surface,
 /// one per this many metres of the patch's radius (at most [`OIL_FIRES`]; *our choice*).

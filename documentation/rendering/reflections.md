@@ -6,8 +6,7 @@ waves, with the sky probe (`ocean/shading.md`, "Shading": the atmosphere along t
 wherever the picture shows nothing. Code: `src/reflection.rs` (the mirrored view, CPU),
 `src/pass/reflection.rs` (the pass, the picture, the ocean's bind group 2),
 `shaders/forward.wgsl` and `shaders/terrain.wgsl` (`REFLECTION` override), `shaders/ocean.wgsl`
-(`reflected_objects`). Look of the original's water beside a hull:
-`notes/observed/presentation/wake.md`.
+(`reflected_objects`).
 
 ## Technique
 

@@ -5,13 +5,13 @@ Hand-off note, 2026-12-17. Volatile state only; rules live in `CLAUDE.md` and
 
 ## Read first
 `CLAUDE.md`, `mistakes.md`, the instruction files the task needs (`instructions/README.md`),
-then `documentation/missing.md` (**the work list**, ranked, with the questions for the
-observer at the end), `documentation/status.md` and `documentation/open-values.md`.
+then `documentation/missing.md` (**the work list**, ranked, with the open questions at the
+end), `documentation/status.md` and `documentation/open-values.md`.
 
 ## Where we are
 - The game is feature complete in breadth (all but movies and the mission editor;
-  multiplayer is built, ADR 0025, `game/multiplayer.md`). Work fills gaps from `missing.md`
-  and matches the observations.
+  multiplayer is built, `game/multiplayer.md`). Work fills gaps from `missing.md`
+  and tunes the open values.
 - Skeleton phase: compile + tiny unit tests; the commit gate is fmt + clippy + name check
   (`instructions/test-runs.md`).
 - `main` equals `origin/main` after the last round (see `git log`).

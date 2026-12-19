@@ -32,9 +32,7 @@ Formats: [notes/formats/mis/README.md](../../formats/mis/README.md), [notes/form
   convoy routes drawn from a pool; suffix guess: random);
   `SCR` 13 580 sections: 1 942 `Unit`, 124 `OrdnanceUnit`, with waypoints (scripted/historical
   units; suffix guess: scripted). (our note; the file stems are the only evidence of the suffix meaning)
-  The manual notes confirm the suffixes: random layer = all naval traffic (convoys to fishing
-  boats), scripted layer = warship patrols, hunter-killer groups, task forces, minefields,
-  land layer = naval and air bases, coastal defences. How the keys behave (spawn intervals,
+  How the keys behave (spawn intervals,
   route jumps, radii, categories): `notes/formats/mis/campaign-layers.md`, "How the layers' keys behave";
   OpenSH's use: `documentation/campaign/README.md`.
 - What the layers contain (2026-12-12 survey). Random templates by name family (stock): 363
@@ -98,7 +96,7 @@ the course as log entries: `[Log Entry n]` with `Type` and `EntryText`).
 
 ## Museum (`data/Museum`)
 `Museum.mis` (17 sections: 3 units with waypoints; 3.5 KB stock, 4.3 KB mods) is the scenario
-for the in-game 3D unit viewer (seen in the observer's screenshots of the original, 2026-12-11, `notes/observed/ui/museum.md`), with a `Media.cfg`
+for the in-game 3D unit viewer, with a `Media.cfg`
 (`[Loading] Map=museum.tga`). The unit descriptions the viewer lists come from the unit
 folders' `.log` files (another note).
 
@@ -169,7 +167,7 @@ GWX adds `frenchNames.cfg`.
 - Mod packs grow the editor, effect and texture libraries (OAE `Misc` +26, GWX `Textures` x2.5).
 
 ## Open questions
-- How the original merges the layers at campaign start (whether random instances that would
+- How the game merges the layers at campaign start (whether random instances that would
   already be under way are placed along their routes, as OpenSH does, or start fresh).
 - Which `.mis` keys in the academy courses script the tutorial video (the videos have no stored
   link to a `.mis` besides the folder).

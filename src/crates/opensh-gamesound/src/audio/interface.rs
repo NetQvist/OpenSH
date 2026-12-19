@@ -51,7 +51,12 @@ impl GameAudio {
     pub(super) fn room_clock_volume(&self) -> Option<f32> {
         let d = self.interface.room_clock?;
         let def = self.audio.bank().get(interface::ROOM_CLOCK)?;
-        let g = opensh_audio::spatial::distance_gain(d, def.min_radius, def.max_radius);
+        let g = opensh_audio::spatial::distance_gain(
+            d,
+            def.min_radius,
+            def.max_radius,
+            opensh_audio::spatial::ROLLOFF_AIR,
+        );
         (g > 0.0).then_some(g)
     }
 

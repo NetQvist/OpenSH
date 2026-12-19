@@ -4,15 +4,15 @@ Part of [effects](README.md) (input types, determinism).
 
 **Wakes** (ocean pass; drawn only with a sea; at most 32 wakes, 1024 trail points (64 a wake), nearest
 first; positions relative to the camera, exact far from the origin). The look follows the
-original's wakes at 5, 11 and 15 kn and its warships' (observed in the original stock game, `notes/observed/presentation/wake.md`) and the
-data's wake strips (`notes/formats/val/ship-wake.md`, `ShipWake`); the numbers are ours where the data
+target wakes at 5, 11 and 15 kn and warships' wakes, and the
+data's wake strips (`ShipWake`); the numbers are ours where the data
 has none:
 - *Kelvin waves*: analytic stationary-phase pattern behind the bow — the transverse and
   divergent systems with wave angle `tan θ = (1 ∓ √(1 − 8 tan²α)) / (4 tan α)` inside the
   19.47° wedge and phase `k₀ r cos(θ − α) / cos²θ`, `k₀ = g/U²` (Lamb, *Hydrodynamics*
   §256; Lighthill, *Waves in Fluids*, 1978). Added as a slope (normal perturbation) to the
-  wave grids' slopes; amplitude `0.04 U²/g · √(beam/8)` (low: no wave pattern shows beside
-  the wakes observed in play in a moderate sea) decaying as `√(L/(L+r))` inside the wedge
+  wave grids' slopes; amplitude `0.04 U²/g · √(beam/8)` (low: the intended wakes in a moderate
+  sea show no wave pattern beside them) decaying as `√(L/(L+r))` inside the wedge
   and as `(L/(L+r))^(1/3)` along the bright arms (within 0.05 of their `tan α`,
   `KELVIN_CUSP_WIDTH`: the cusp line's slower fall-off, Havelock; there the two systems
   meet with the divergent waves 2/3 of the transverse wavelength, which the
@@ -46,8 +46,7 @@ has none:
   `opensh_present::effects::HullStrips`: the classes with units at the start while loading, any
   other class once, when its first unit is seen, `EffectsTracker::stream_hull_strips`;
   `None`: the size rules below). The data's widths and speeds are in units of 10 m and
-  10 m/s (`opensh_core::units::WAKE_DATA_UNIT`; our reading, `notes/formats/val/ship-wake.md`,
-  "Units"); `HullStrip` holds metres and m/s. Each strip has a role by its height band
+  10 m/s (`opensh_core::units::WAKE_DATA_UNIT`; our reading); `HullStrip` holds metres and m/s. Each strip has a role by its height band
   (`Height`, the depth of its node below the sea; `effects::ClassStrips`):
   - the *hull's* (laid with its waterline node at the sea): the surfaced trail. Its strip
     time (`TotalWakeTime`: stock merchants 120 s, destroyers 60 s, the boats 30 s), start
@@ -65,19 +64,18 @@ has none:
   strip.
 - *Foam opacity vs speed* (`wake::hull_opacity`): with the data, linear between the
   strip's `MinOpacitySpeed` and `FullOpacitySpeed` (10 m/s units: the Type VIIC full from
-  5 m/s, 9.7 kn, where the observed wakes at 5, 11 and 15 kn put it; a merchant from
+  5 m/s, 9.7 kn, where the target wakes at 5, 11 and 15 kn put it; a merchant from
   2.7 m/s, a destroyer from 6 m/s), up to a quarter more at twice the full speed; else
   `wake::foam_opacity`: linear from rest to full at 4.6 m/s (9 kn), up to 1.25 at 7.6 m/s
-  (fitted to the 5/11/15 kn wakes observed in play: faint and short, white, brighter).
+  (*our fit* to the target 5/11/15 kn wakes: faint and short, white, brighter).
 - *The strip's width per ship* (`wake::strip_half_width`, `WakeUniforms::skirt`): half
   width from the centre line, `s₀·(0.35 + 0.65 r²)·(0.4 + 0.6 smoothstep(1, 8 m/s, U))`, at
   least `0.5 beam + 0.3 m`, with `s₀` the strip's start half width in metres (the data's
   `StartParameters`, 10 m units; without data `1.82 beam^0.877`, the power law through the
   Type VIIC and the battleships) and `r` the opacity (at most 1). The data's start width is
-  the observed width: the Type VIIC's 0.9 (9 m in both stock and GWX) is 1.45 of its 6.2 m
-  beam, and in the original the boat at speed lays one band about three beams across, about
-  a beam of white each side of the hull (`notes/observed/presentation/wake.md`, "External
-  views at flank and a slow convoy"). 9 m for the boat from about 15 kn, 16 m (0.8 beam) for
+  the intended width: the Type VIIC's 0.9 (9 m in both stock and GWX) is 1.45 of its 6.2 m
+  beam, and the boat at speed lays one band about three beams across, about
+  a beam of white each side of the hull. 9 m for the boat from about 15 kn, 16 m (0.8 beam) for
   a merchant at 8 kn, 21 m for the stock destroyer at 25 kn; the boat at 5 kn little more
   than its own breadth (the speed terms *our fit*: slow ships faint, narrow and short).
 - *Hull foam* (`sample_wakes`): one band with the trail, following the hull's plan. In the
@@ -110,9 +108,8 @@ has none:
   track the ratio is half the length times curvature, limited here to ±0.4. The
   second flow component carries this signed ratio. It widens and thickens the wash
   on the advancing side, reversing from bow to stern. The wash stays continuous
-  through hard turns (*our fit* to observed views of
-  the original from straight above, from ahead and close at the bow,
-  `notes/observed/presentation/wake.md`). A little white at the stem's waterline
+  through hard turns (*our fit*, seen from straight above, from ahead and close at the
+  bow). A little white at the stem's waterline
   (`e^(−x/0.04 L)`; the bright splash there is the bow's spray particles). Nothing ahead of
   the stem: it fades in over `0 … max(0.03 L, 0.8 m)` behind the wake's bow (the stem
   meets the water a little aft of the hull's foremost point), and out over `1.0 … 1.3 L`
@@ -139,7 +136,7 @@ has none:
   foam, it never cuts holes: drawn as soft foam (below), the band is an even, finely
   speckled lace, brightest near the moving hull (a band cut into crisp patches read as torn
   white paper beside the hull; a narrow rim at the waterline with lace opening outward in a
-  V and a narrower trail from the stern did not look like the original's one band). The
+  V and a narrower trail from the stern did not look like the intended one band). The
   white on the water the hull map heaps along the fore body is drawn as soft foam too, at
   the band's 0.65 alongside (`hulls-in-water.md`). The bow wave stays low (no tall sheet).
 

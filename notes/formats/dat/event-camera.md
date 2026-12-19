@@ -7,8 +7,7 @@ and [../controllers/dat-weapons-sensors.md](../controllers/dat-weapons-sensors.m
 
 **Provenance.** Read by OpenSH's scene parser and controller decoder from `assets/stock`;
 `assets/oae` and `assets/gwx` hold a byte-identical file (39 400 bytes). Which engine event
-raises which shot is OpenSH's reading (the observer played the stock game's torpedo shots only,
-`notes/observed/combat/torpedo-camera.md`).
+raises which shot is OpenSH's reading.
 
 ## Layout (Confirmed)
 - One root node `EventCamera_Waypoints` with 16 children, one per event, each at an arbitrary
@@ -42,18 +41,17 @@ raises which shot is OpenSH's reading (the observer played the stock game's torp
 
 ## Frame and units (Likely)
 - Waypoints sit in the **subject's frame** with the model frame's axes (x starboard, y up, z ahead,
-  `rendering.md`) in the original length unit (10 m). Evidence: the torpedo run shot's four
+  `rendering.md`) in the data's length unit (10 m). Evidence: the torpedo run shot's four
   camera points lie 0.7 unit from the torpedo's origin ahead, abeam and astern (7 m, the torpedo's
   half length) and the `Torpedo_Launch_*` camera, 3.9-4.8 units (39-48 m) ahead of the firing
   boat with its target 3.5 units ahead, falls a few metres beyond a bow tube's mouth, looking
-  back, as the observed launch shot. The subject is the event's thing: the firing boat, the
+  back. The subject is the event's thing: the firing boat, the
   torpedo, the ship hit, the sinking ship, the aircraft, the depth charge, the escort, the
   player's boat (Likely for each; the node names say so).
 - `Left`/`Right` and `Front`/`Back` name the side and half of the boat or ship (cameras at
   negative x for `Left`); the data mirrors the launch pair about x.
 - `Speed` is read as m/s of the camera along the segment to the `Link`; 0 at the end holds; the
-  run shot's loop at 1 m/s takes about 10 s from ahead of the torpedo to its side, as observed
-  (2.25 s to about 9 s). Likely.
+  run shot's loop at 1 m/s takes about 10 s from ahead of the torpedo to its side. Likely.
 - `Tangent` values are as long as the chords (the aircraft shots' semicircle gives about twice the
   chord): read as the cubic Hermite derivative per segment in the same unit. Guess.
 - `FollowParent` (Likely): translation flags say which axes of the camera node follow the

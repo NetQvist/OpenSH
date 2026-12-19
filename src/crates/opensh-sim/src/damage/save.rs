@@ -1,4 +1,4 @@
-//! Patrol-save of the damage table (ADR 0021; `crate::save`).
+//! Patrol-save of the damage table (`crate::save`).
 //!
 //! Saved, per unit: structural damage, the flooded volume, inflow, leaks, breaches and
 //! shock damage per compartment, the compartments and equipment items destroyed, the

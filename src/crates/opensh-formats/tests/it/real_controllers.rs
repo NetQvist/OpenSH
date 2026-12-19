@@ -1,4 +1,4 @@
-//! Real-data tests of the typed controller reader (ADR 0004, `instructions/testing.md`):
+//! Real-data tests of the typed controller reader (`instructions/testing.md`):
 //! decode every controller of every container file of the data sets named by `OPENSH_DATA`,
 //! `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`. Ignored by default; run with
 //! `cargo test -p opensh-formats --release --test real_controllers -- --ignored --nocapture`.

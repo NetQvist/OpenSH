@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (values, meshes, textures and their mappings as stored); Likely (the tile grid, the far distance, the halo as the sun's glare); Our reading (how the engine combines them, marked below) |
-| **Provenance** | Bytes of `data/scene.dat`, `data/Env/SkyColors_{Atl,Med,Arct}.dat` and `data/Misc/{sunhalo,Senin,Nori00,Nori01,CloudsTransition}.tga` in stock, OAE and GWX (2026-12-14): controller trees decoded with `opensh-inspect scene --values`, meshes dumped with `opensh-inspect mesh`, embedded and loose textures decoded and viewed; read by `opensh_world::sky` and checked by the real-data test `real_world_sky_data`. Compared with the observer's screenshots of the original (`../observed/presentation/environment.md`, `daylight.md`). |
+| **Provenance** | Bytes of `data/scene.dat`, `data/Env/SkyColors_{Atl,Med,Arct}.dat` and `data/Misc/{sunhalo,Senin,Nori00,Nori01,CloudsTransition}.tga` in stock, OAE and GWX (2026-12-14): controller trees decoded with `opensh-inspect scene --values`, meshes dumped with `opensh-inspect mesh`, embedded and loose textures decoded and viewed; read by `opensh_world::sky` and checked by the real-data test `real_world_sky_data`. |
 | **Files** | `data/scene.dat` (one per set); the three sky domes per set (`env.md`); five textures in `data/Misc` per set. |
 | **OpenSH parser** | `opensh_world::sky` (`SkyScene`, `SkyDome`, `CloudLayers`); renderer: `documentation/rendering/sky.md`, "Sky from the data". |
 
@@ -19,7 +19,7 @@ The colour tables keyed by sun height: `env.md`.
 |---|---|---|---|
 | `fog` | 184 vertices: a ring of radius 920 from the horizon up to 2.5–3° and an apron at height 0 from radius 233 to 921 (stock) | `fog`, embedded `fog.tga` 64×128, white, alpha a vertical ramp | the haze band over the horizon; controllers `FogDistance` (`ZMin` 0, `ZMax` 10), `RangeFog`, `DisableTransparentSorting` |
 | `Clouds` | 1013 vertices: a dome, radius 900 at the zenith to 947 at its rim (stock), down to −6.9° | `Nori`, embedded `N00.tga` 16×16 (fully transparent: a placeholder) | the cloud layer; UVs planar near the top, 5.25·10⁻⁴ UV per unit (stock), steeply growing towards the rim ("Cloud dome mapping"); controllers `Clouds`, `WaterReflection`, `Environment` |
-| `Moon` | a quad, half edge 23.39, UVs one quarter of the texture each way | `Moon`, embedded `Moon.tga` 256² | the moon (a 4 × 4 atlas of 16 phases: viewed, the tiles run in cycle order, new moon first (a dark disc), the first quarter at tile 4, full around 8, last quarter at 12, a thin waning crescent last; Confirmed by viewing, stock; our reading that the original picks the tile by phase; drawn from it, `documentation/rendering/sky.md`) |
+| `Moon` | a quad, half edge 23.39, UVs one quarter of the texture each way | `Moon`, embedded `Moon.tga` 256² | the moon (a 4 × 4 atlas of 16 phases: viewed, the tiles run in cycle order, new moon first (a dark disc), the first quarter at tile 4, full around 8, last quarter at 12, a thin waning crescent last; Confirmed by viewing, stock; our reading that the game picks the tile by phase; drawn from it, `documentation/rendering/sky.md`) |
 | `Sun` | a quad, half edge 40.39 (stock, OAE), 121.16 (GWX) | `Sun`, embedded `sun_b.tga` 32² (stock, OAE) | the sun disc: white, alpha a round disc filling 0.84 of the texture with a soft 3-texel rim |
 
 The haze band (`fog` mesh × `fog.tga`; UV `v` = 0 at the top): opaque from the horizon to
@@ -47,8 +47,7 @@ objects and the dome stand just inside it in every set (stock dome 986–996, OA
 So the sun's angular half-size is `atan(half edge × size / SunRadius)`: stock 1.42° by day
 (0.6), 2.37° at 4° and from −9° down; OAE 0.34° by day (the real sun's 0.27°), 0.69° at 4°,
 0.92° at 0°; GWX 0.83° by day, 1.11° at 1°. With the disc 0.84 of the quad, OAE's sun is a
-third of its horizon size from 10° up and 1.6 / 0.9 × at −2° / 0°: as the observer saw the
-original's sun grow near the horizon.
+third of its horizon size from 10° up and 1.6 / 0.9 × at −2° / 0°.
 
 `Horizon`: `OverHorizon` 20, `UnderHorizon` 10, `LightOverHorizon` 25,
 `SunAltitudeAngleScale` 1, `SunReflectAngle` 55, `MaxUnderwaterSunLightAngle` 15,
@@ -74,9 +73,6 @@ grid (our inference: the smallest square-tile grid holding it). The sun-side lob
 sun at the tiles' +u side: Our reading: the engine turns the dome so +u faces the sun.
 Pictures, stock Atlantic tile 4 at 10° up: 182, 199, 209 towards the sun, 120, 141, 156
 away from it.
-The picture's colours are display colours: premultiplied by its alpha over black they
-equal the original's sky at almost every observed hour, and its horizon band is the
-tables' `FogColor` (Likely; `../observed/presentation/daylight.md`, "Display colours").
 
 ## Cloud layers
 
@@ -109,11 +105,7 @@ cumulus (158, 176, 202; alpha mean 52, at most 133); `Nori01` (2048²) an opaque
 (98, 101, 102). Stock's `Nori00` is pale blue-white (195, 216, 223) with soft blotches,
 alpha mean 49 (at most 199). OAE's `Senin` and `Nori00` RGB are flat (white, grey 200):
 all the pattern is in the alpha. In every non-flat texture the alpha follows the
-luminance (correlation 0.83–0.98): the bright parts are the opaque ones. Against g1/g3
-(the GWX overcast stills): their long pale streaks near the horizon and the soft blotches
-overhead have the character of `Senin` mapped by the dome (below), not of `Nori00`'s
-cumulus; GWX at 19:35 in the clear tables is weather type 0, so `Senin` is the texture in
-force there.
+luminance (correlation 0.83–0.98): the bright parts are the opaque ones.
 
 ### Cloud dome mapping
 
@@ -141,9 +133,7 @@ The colour tables' weather type (`env.md`) chooses the texture: `Clouds` 0/1/2 o
 mission → type 0/1/2; OpenSH's continuous index (`opensh/src/sky.rs` `weather_index`)
 gives type 1 from 0.4 cover and type 2 with the overcast deck, blending between them as
 the tables do. The texture follows the same index so the colours and the texture agree
-(*our reading*). Evidence: GWX at 19:35 with heavy fog matched the type-0 `FogColor`
-(`../observed/presentation/clouds.md`); the stock sunset at half cover showed clouds,
-although stock's type-0 texture is empty, so that run was type 1.
+(*our reading*).
 
 ### Sun glitter by weather (`SunReflectColor`)
 
@@ -154,9 +144,7 @@ every height. Stock types 0 and 1: 100, 136, 155 at 90° and 45°, 89, 98, 97 at
 13 at 2°; stock type 2: 50, 65, 78. OAE type 0: 69, 70, 71 at 20°, 68, 67, 56 at 6°; OAE
 type 2: 0. *Likely* (the name, the zeros in overcast). OpenSH scales the glitter by its
 linear luminance over the clear weather's at the same sun height, at most 1, keeping the
-sun's colour (`SkyLook::sun_reflect`; against the clear midday's the into-sun glitter of
-the daylight series grew weaker and bluer than the original's warm glitter, so the clear
-weather keeps our fitted glint).
+sun's colour (`SkyLook::sun_reflect`; the clear weather keeps OpenSH's fitted glint).
 `SunLightScale` (`Clouds` controller) is one value per set (0 / 0.2 / 0.5), not per type.
 
 The clear-weather texture (`CloudTextures[0]`, `Senin.tga`; bytes 2026-12-15, test
@@ -168,13 +156,11 @@ reading* (OpenSH): weather type 0 is clear sky (cover below a half, the colour t
 type 0), the layer at the deck's height and tiling, faded out towards half cover.
 
 `CloudsColor` (the colour tables, `env.md`; stock Atlantic weather 0): white from 15° of
-sun up, 175, 124, 122 at 2°, 120, 99, 92 at −2°, 69, 79, 89 at −9°, 61, 69, 78 at −15°;
-the observer's sunset cloud streaks are 190, 150, 150 at the 2° set
-(`../observed/presentation/environment.md`). *Likely*: a multiplier on the cloud texture's
+sun up, 175, 124, 122 at 2°, 120, 99, 92 at −2°, 69, 79, 89 at −9°, 61, 69, 78 at −15°.
+*Likely*: a multiplier on the cloud texture's
 colour (the overcast texture is itself grey-blue). OpenSH gives the deck that colour's hue
 at its own luminance (`documentation/rendering/weather.md`). `sunhalo.tga` is named by no data file (the sun's material
-names only `sun_b.tga`); the observer saw the original's halo disappear when something
-blocked the sun.
+names only `sun_b.tga`).
 
 ## Fog distances
 
@@ -183,12 +169,10 @@ stock 0.86/0.872 (levels 0, 1), 0.79/0.87, 0.75/0.85; `SkyRelativeZ` 2.0/2.1 eve
 Relative to the far distance (Likely) the sky dome (0.99 of it) lies before the sky's fog
 start: no fog on the sky. The cloud dome (0.90–0.95 of it) lies beyond the clouds' fog end,
 so it would be all fog if the distance were the range; as view depth (`z`) the clouds would
-fade into the fog colour below about 22–24° in the middle of a level view (our reading; the
-observer's clouds-1 noon side views show a clear sky near the horizon). The objects' and
-sea's ends × the far distance do not give the observed fog: in stock clear weather the sea
-would be all fog from 2.3 km (0.23 × 1000 units × 10 m), but the original's clear sea is
-darker than its sky up to the horizon (`../observed/presentation/daylight.md`). The scale of
-the relative distances is Unknown.
+fade into the fog colour below about 22–24° in the middle of a level view (our reading).
+Read the same way, the objects' and sea's ends × the far distance would make the stock sea
+in clear weather all fog from 2.3 km (0.23 × 1000 units × 10 m). The scale of the relative
+distances is Unknown.
 
 All three sets (real-data test `real_world_sky_data`, 2026-12-16), `CloudsRelativeZMin/Max`
 for levels 0–3: stock (0.86, 0.872), (0.86, 0.872), (0.79, 0.87), (0.75, 0.85); OAE (2.0,
@@ -197,14 +181,14 @@ for levels 0–3: stock (0.86, 0.872), (0.86, 0.872), (0.79, 0.87), (0.75, 0.85)
 (`EnvData.Camera[1]`: stock 1000, OAE 2700, GWX 3000): stock 0.947 at the rim to 0.90
 straight up, OAE 0.78 to 0.745, GWX 0.71 to 0.63. *Our reading* (drawn so,
 `documentation/rendering/weather.md`): a range fog over the dome, so stock's layer is all
-fog (its overcast sky the tables' `FogColor`, as observed), GWX's never fogged (its streaks
-keep their contrast in heavy fog, as observed), OAE's only at level 3 (from 0.333).
+fog (its overcast sky the tables' `FogColor`), GWX's never fogged, OAE's only at level 3
+(from 0.333).
 
 ## Cloud banks (`data/scene.sim`)
 
 Provenance: the bytes of `data/scene.sim` in stock, OAE and GWX (one file each, 2026-12-16),
 decoded with `opensh-inspect scene --full --values` and the real-data test
-`real_sky_banks`; pointer to the file from the observer, 2026-12-16. Confidence: Confirmed
+`real_sky_banks`. Confidence: Confirmed
 (values as stored), Likely (meanings from the names), our reading where marked.
 
 - **Stock**: 180 bytes, no nodes, one `_SimMan` controller: no banks.
@@ -266,8 +250,6 @@ the wake's colour (`env.md`, `ShipWakeAboveWaterColor`). OpenSH:
   (no such property in the file; OAE's `ParticleGenerator` sky effect has `Alignement` 2,
   flat-lying) and no aspect. Our reading: flat-lying, as the sizes as read (generator
   `SizeScale` × bitmap size × size curve 7 → 15–30) then give a horizon bank's puff as a
-  streak 20–57° long and 1–3° thick and the overhead bank's as wide patches, which is what
-  an agent playing the original with GWX sees (`notes/observed/presentation/clouds.md`).
-  Open: the overhead bank's puffs as read span most of the sky each, where the original's
-  blotches straight up are some 10–30° across; OpenSH fits their opacity
-  (`documentation/rendering/sky-banks.md`).
+  streak 20–57° long and 1–3° thick and the overhead bank's as wide patches.
+  Open: the overhead bank's puffs as read span most of the sky each; OpenSH fits their
+  opacity (`documentation/rendering/sky-banks.md`).

@@ -114,15 +114,12 @@ pub(super) const MOON_LIGHT_RATIO: f32 = 4.0e-4;
 /// albedo rises towards red).
 pub(super) const MOON_TINT: Vec3 = Vec3::new(1.0, 0.96, 0.90);
 /// Radiance of the moonless night sky (airglow and starlight), per unit of the sun's
-/// top-of-atmosphere illuminance. *Art direction*: with the exposure limit, the
-/// observed night sky of the original (about sRGB 4,5,7, `notes/observed/presentation/environment.md`);
-/// its blue lowered (2.5 to 2.0) after the daylight comparison's nights, near-grey in the
-/// original (`notes/observed/presentation/daylight.md`).
+/// top-of-atmosphere illuminance. *Art direction*: with the exposure limit, a night sky
+/// of about sRGB 4,5,7; its blue lowered (2.5 to 2.0), near-grey.
 pub(super) const NIGHT_SKY_RATIO: Vec3 = Vec3::new(1.4e-5, 1.6e-5, 2.0e-5);
 /// Twilight glow at a sun 4° below the horizon, per unit of the sun's top-of-atmosphere
-/// illuminance, and its fall per degree lower ([`twilight_glow`]). *Art direction*, fitted
-/// to the daylight comparison with the original (observed by an agent playing the original
-/// stock game, `notes/observed/presentation/daylight.md`): at 03:00 (sun about 9° down) the
+/// illuminance, and its fall per degree lower ([`twilight_glow`]). *Art direction*, tuned:
+/// at 03:00 (sun about 9° down) the
 /// whole picture is blue-grey with the sky about 36, 50, 62, at 04:00 (2.4° down) about
 /// 50, 63, 81; our clear-sky model gives the sky almost nothing below 6°.
 const TWILIGHT_AT_4: f32 = 1.5e-3;

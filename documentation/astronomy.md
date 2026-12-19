@@ -2,7 +2,7 @@
 
 Sun and moon positions, moon phase and twilight from date, time and place:
 `opensh-core::astro` (`src/crates/opensh-core/src/astro.rs`). Feeds the physically based sky
-(ADR 0009: "driven by real sun and moon positions") and gameplay light levels (night,
+(driven by real sun and moon positions) and gameplay light levels (night,
 moonlight). It does not depend on `coords`; it takes plain `f64` degrees and UTC.
 
 ## Sources
@@ -18,12 +18,12 @@ Espenak & Meeus 2006 polynomials. The NOAA solar calculator uses the same solar 
 |-------|------------|
 | Time | UTC (= UT/GMT before 1972; UT1−UTC of under 1 s ignored). No time zones: callers convert period zone and "summer" times to UTC. Proleptic Gregorian calendar. |
 | Internal time | `JulianDay` (UT, `f64`, resolves about 40 µs). Positions use TT = UT + ΔT. |
-| Simulation time | Integer ticks (ADR 0013) → seconds → `JulianDay::add_seconds(i64)` from a campaign epoch. No wall clock anywhere. |
+| Simulation time | Integer ticks → seconds → `JulianDay::add_seconds(i64)` from a campaign epoch. No wall clock anywhere. |
 | Place | `Observer { latitude_deg (N+), longitude_deg (E+), height_m }`, geodetic. |
 | Azimuth | Degrees from north through east, 0..360. Elevation: degrees above the horizon. |
 | Engine direction | `Horizontal::direction()` → unit `Vec3` in the local tangent frame: **north = −Z, east = +X, up = +Y** (right-handed: east × north = up). Same mapping as `opensh-render`'s `sky::sun_direction(azimuth, elevation)` (azimuth 0 = −Z, 90 = +X), so its output can be passed to the renderer directly. |
 | Refraction | `Refraction::Standard` (default): Sæmundsson's formula for 1010 hPa and 10 °C, about 0.48° at the horizon, faded to zero between −1° and −2°. `Refraction::None`: geometric. |
-| Determinism | Pure `f64` functions with a fixed evaluation order, no state. Identical across runs on one platform; cross-platform bit identity needs the deferred portable transcendentals (ADR 0013). |
+| Determinism | Pure `f64` functions with a fixed evaluation order, no state. Identical across runs on one platform; cross-platform bit identity needs the deferred portable transcendentals. |
 
 ## API
 

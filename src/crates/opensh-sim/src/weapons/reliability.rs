@@ -1,5 +1,5 @@
 //! Torpedo reliability (pure functions): pistols, duds and premature detonations, and the
-//! drive (steam or electric) that decides whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons.md`,
+//! drive (steam or electric) that decides whether a torpedo leaves a visible wake. Model and sources: `documentation/simulation/weapons/pistols-and-sightings.md`,
 //! "Weapons" (Pistols and failures); history: `notes/history/torpedoes.md`.
 //!
 //! The data has the realism switch `DudTorpedoes` but no rates. The torpedo types fall
@@ -202,16 +202,13 @@ pub const IMPACT_BANDS: [(f64, [f64; 3]); 4] = [
 /// all round, for every type, set and date (twoteam/behaviour_spec_two_team.md 2.18 (A); no
 /// data key).
 pub const MAGNETIC_REACH: f64 = 2.0;
-/// A surface counts as above or below the torpedo within this angle of the vertical (rad;
-/// 2.18 (A): about 45 degrees); beside it the pistol reads 0.
-pub const MAGNETIC_CONE: f64 = std::f64::consts::FRAC_PI_4;
-/// The pistol fires once its reading falls this share below the highest it has had on the
-/// run (2.18 (A): a twentieth).
-pub const MAGNETIC_FALL: f64 = 1.0 / 20.0;
-/// GUESS: an under-keel detonation acts as this many warheads on the hull (manual p. 41:
-/// it vents the whole blast into the ship; one such hit can sink a battleship). With the
-/// damage model's hit points three warheads break ships up to about 32 000 t.
-pub const UNDER_KEEL_FACTOR: f64 = 3.0;
+/// A surface counts as above or below the torpedo when the vertical part of the unit
+/// direction to it exceeds this (within about 45.6 degrees of straight up or down); beside it
+/// the pistol reads 0.
+pub const MAGNETIC_STEEP: f64 = 0.7;
+/// The pistol fires once its reading falls more than this below the highest it has had on
+/// the run (a fixed step of the 0..1 reading, not a share of the peak).
+pub const MAGNETIC_FALL: f64 = 0.05;
 /// The reliability of a torpedo of `family` fired on `date` (`YYYYMMDD`), the
 /// `DudTorpedoes` switch on. The drive plays no part in it (no depth error and no circular
 /// runs, twoteam/behaviour_spec_two_team.md 2.20 (A?)).

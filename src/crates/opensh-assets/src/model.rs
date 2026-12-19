@@ -1,7 +1,7 @@
 //! Engine-ready models built from scene files (`notes/formats/dat/rendering.md`, "Rendering a model").
 //!
 //! A [`Model`] is a flat list of [`Part`]s (a mesh with a model-space transform) in the engine
-//! frame (ADR 0011), plus the materials they use, the node hierarchy the parts hang in
+//! frame, plus the materials they use, the node hierarchy the parts hang in
 //! ([`ModelNode`], so animation can move subtrees) and the animation clips bound to it
 //! ([`crate::anim::ClipBinding`]). [`ModelBuilder`] assembles models from one or more scene
 //! files: whole files, node subtrees mounted on a mount point, and units with their equipment

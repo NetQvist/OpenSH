@@ -9,8 +9,8 @@ pub const LAND_LAYER: &str = "data/Campaigns/Campaign/Campaign_LND.mis";
 pub const NAVAL_BASE_TYPE: i64 = 407;
 
 /// Where the player's boat lies in a base when a patrol starts: the land layer's naval
-/// base unit of that name (a 1 × 1 m `NavalBase` marker, `Type` 407; observed: the first
-/// patrol starts at a quay in the base, `notes/observed/career/career.md`).
+/// base unit of that name (a 1 × 1 m `NavalBase` marker, `Type` 407; the first patrol
+/// starts at a quay in the base).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Berth {
     /// The unit's name (the base's).

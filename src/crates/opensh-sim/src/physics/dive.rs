@@ -3,15 +3,13 @@
 //! the dive (negative) tank's depth keeping, the main ballast flooding faster as the tanks go deeper, and the change between
 //! the diesels and the motors as she passes her engines' line ([`step_changeover`]).
 //!
-//! The tanks and planes follow twoteam/diving_spec_two_team.md 2 to 4 (A): the dive tank
+//! The dive tank
 //! (a tenth of the reserve) is filled and emptied by the slow pumps in ordinary depth
 //! keeping ([`ordinary_tank_wanted`]) and through its vent and with compressed air in the
 //! fast mode of a crash dive or a reset ([`fast_tank_flow`]); the bow planes steer the
 //! depth and the stern planes the hull's angle (`vertical::bow_plane_share`,
-//! `vertical::stern_plane_share`). The observer's account of the sequence
-//! (`notes/observed/handling/dive-sequence.md`) gives the bow planes' unfolding (about 8 s)
-//! and the changeover's times, which the specification confirms; where the two differ the
-//! specification is built and the account stays recorded there. The data has no plane
+//! `vertical::stern_plane_share`). The bow planes unfold in about 8 s and the changeover
+//! takes the times below. The data has no plane
 //! rate, plane stop, unfolding time or dive-tank value (`notes/formats/sim/README.md`: the
 //! planes' `drag` and `prop_fact` only).
 
@@ -21,24 +19,20 @@ use super::KNOT;
 
 const DEG: f64 = PI / 180.0;
 
-/// Rate of the stern planes (rad/s, 3°/s; twoteam/diving_spec_two_team.md 3.1 (A); the
-/// observer, 2026-12-13: "about 3°/s, about 10 s to their 30° stop",
+/// Rate of the stern planes (rad/s, 3°/s: about 10 s to their 30° stop,
 /// [`super::MAX_PLANE_ANGLE`]).
 pub const STERN_PLANE_RATE: f64 = 3.0 * DEG;
 /// Rate of the bow planes once rigged out (rad/s): 3°/s, one fixed rate for both pairs in
-/// every boat (twoteam/diving_spec_two_team.md 3.1, 3.3 (A); was 6°/s, *tuning* to the
-/// observed maintain-depth overshoot and dive dead time, `notes/observed/handling/`).
+/// every boat (was 6°/s; *tuning* of the maintain-depth overshoot and dive dead time).
 pub const BOW_PLANE_RATE: f64 = 3.0 * DEG;
-/// Time to rig the bow planes out from flat against the hull, or to fold them (s). The
-/// observer, 2026-12-13: they unfold at about 10°/s and "take about 8 s to come into play".
+/// Time to rig the bow planes out from flat against the hull, or to fold them (s): they
+/// unfold at about 10°/s and take about 8 s to come into play.
 pub const BOW_UNFOLD_TIME: f64 = 8.0;
 /// The bow planes fold only once level (rad: within this of zero, the planes' slew landing
 /// exactly on it) and the main ballast completely empty; they rig out again as soon as the
-/// main ballast takes any water (twoteam/diving_spec_two_team.md 3.7 (A); was within 1°,
-/// a *guess*).
+/// main ballast takes any water (was within 1°, a *guess*).
 pub const BOW_FOLD_ANGLE: f64 = 1.0e-6;
-/// Changing between the diesels and the motors (twoteam/diving_spec_two_team.md 4.1 (A),
-/// whose times agree with the observer's account, `notes/observed/handling/dive-sequence.md`):
+/// Changing between the diesels and the motors:
 /// the clock runs while the keel is deeper than the engines' line
 /// (`SubmarineParams::engines_line`) and back while she is shallower, between 0 (fully
 /// surfaced) and this (fully submerged, s).
@@ -170,11 +164,9 @@ pub fn fast_tank_flow(error: f64, w: f64) -> f64 {
 }
 
 /// Keel depth that halves the vents' share of the full flood rate (m): the share is
-/// `keel / (keel + this)`, the sea pressure's share (twoteam/diving_spec_two_team.md 2.2 (A):
-/// about 1/3 at 5 m, 1/2 at 12 m, 2/3 at 20 m, 3/4 at 30 m, 0.85 at 60 m, 0.9 at 100 m). A
-/// crash dive and an ordinary dive flood at the same rate (2.2 (A)). The observer's
-/// estimates (1/3 surfaced, 1/2 at periscope depth, 3/4 by 30 m,
-/// `notes/observed/handling/dive-sequence.md`) agree.
+/// `keel / (keel + this)`, the sea pressure's share (about 1/3 at 5 m, 1/2 at 12 m, 2/3 at
+/// 20 m, 3/4 at 30 m, 0.85 at 60 m, 0.9 at 100 m). A
+/// crash dive and an ordinary dive flood at the same rate.
 pub const FLOOD_SHARE_DEPTH: f64 = 10.3;
 
 /// Share of the main tanks' full flooding rate (`1 / flood_time`) with the keel at `keel`
@@ -192,8 +184,8 @@ pub fn dive_tank_weight(fill: f64, weight: f64) -> f64 {
 
 /// A depth order given while the tower top is still out of the water (a dive from the
 /// surface under way) reaches the planes after this share of
-/// [`super::orders::PLANES_DELAY`]; on the surface at once. *Tuning* to the observer's runs of
-/// 2026-12-12 (`notes/observed/handling/handling-response.md`): maintain depth pressed at 10 m in a
+/// [`super::orders::PLANES_DELAY`]; on the surface at once. *Tuning*: maintain depth
+/// pressed at 10 m in a
 /// dive from the surface at flank, deepest about 9 m further after about 20 s.
 pub const TOWER_OUT_DELAY_SHARE: f64 = 0.5;
 

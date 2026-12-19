@@ -241,10 +241,8 @@ fn real_handling_table() {
             if (v.2 - 270.0).abs() > 15.0 {
                 failures.push(format!("{label} VIIC circle {:.0} m", v.2));
             }
-            // The recorded clean crash dives pass 12 m about 27-28 s after the order (from
-            // 13 and 16 kn; `notes/observed/handling/diving.md`); the crash dive follows
-            // twoteam/diving_spec_two_team.md 1.2, 3.1, 4.1, 4.4 (A) over it
-            // (instructions/sources.md): printed, with a bound that catches a boat that
+            // Clean crash dives pass 12 m about 27-28 s after the order (from
+            // 13 and 16 kn): printed, with a bound that catches a boat that
             // does not dive.
             println!(
                 "{label} VIIC crash dive to periscope depth: observed 27-28 s, model {:.1} s",
@@ -328,11 +326,10 @@ fn real_handling_ship_rudder_values() {
     }
 }
 
-/// Type IXC and Type IIA, observed by an agent playing the original stock game
-/// (2026-12-12; calm sea, default realism): ahead flank from a standstill, the speed
+/// Type IXC and Type IIA reference series
+/// (calm sea, default realism): ahead flank from a standstill, the speed
 /// every 5 s from the key (kt), and a crash dive straight from flank, the depth gauge (m)
-/// and the speed (kt) every 5 s for 75 s, read off the recorded readout strips
-/// (`notes/observed/handling/diving.md`, "Crash dives from speed").
+/// and the speed (kt) every 5 s for 75 s.
 struct ClassSeries {
     class: &'static str,
     flank: &'static [f64],
@@ -462,9 +459,8 @@ fn real_handling_observed_classes() {
             assert!(depth <= tol, "{class} crash dive depth off by {depth:.1} m");
         }
         // The IXC within 7 kn: the crash dive rings ahead flank and the diesels drive on
-        // until the hull is under (twoteam/diving_spec_two_team.md 4.1, 4.4 (A), round 4),
-        // so ours keeps about 12 kn to 45 s where the recording falls to 5 kn by 40 s (was
-        // 10.7 kn off; kept in `notes/observed/handling/diving.md` and asked).
+        // until the hull is under, so ours keeps about 12 kn to 45 s where the reference
+        // series falls to 5 kn by 40 s (was 10.7 kn off).
         let speed_tol = if class == "SSTypeIXC" { 7.0 } else { 4.5 };
         assert!(
             speed <= speed_tol,

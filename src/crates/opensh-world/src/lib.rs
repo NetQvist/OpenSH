@@ -1,5 +1,5 @@
-//! The world from the original data (layer 2): terrain database, coastlines, sea regions.
-//! Design: `documentation/world.md`; coordinates: ADR 0014 and `opensh_core::coords`.
+//! The world from the game's data (layer 2): terrain database, coastlines, sea regions.
+//! Design: `documentation/world.md`; coordinates: `opensh_core::coords`.
 //!
 //! | Module | Content |
 //! |--------|---------|
@@ -18,7 +18,7 @@
 //! | [`locations`] | ports and settlements (`Locations.cfg`) |
 //!
 //! Everything here is `Send + Sync` or single-owner and free of global state, so terrain
-//! can be decoded on worker threads (ADR 0010).
+//! can be decoded on worker threads.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod coast;

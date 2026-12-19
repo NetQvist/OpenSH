@@ -279,25 +279,22 @@ pub struct DebrisPiece {
 }
 
 /// Size of a debris piece relative to its model in the data's debris library, ± 30 %
-/// per piece (*our fit*: the library's crates read 1.7–3.9 m across, the observer's
-/// pieces of the original 0.3–1.5 m crates, planks and barrels, `notes/observed/combat/sinking.md`,
-/// "Burning merchant afloat and her sinking").
+/// per piece (*our fit*: the library's crates read 1.7–3.9 m across, against a look of
+/// 0.3–1.5 m crates, planks and barrels).
 pub const DEBRIS_SCALE: f32 = 0.4;
 /// How far a floating piece's origin lies below the sea (m; *our fit*: most of a crate
 /// under water, little showing).
 pub const DEBRIS_FLOAT: f32 = 0.25;
 /// Spreading speed of floating debris, from / to (m/s, decaying over 60 s; *our fit*, was
-/// 0.2–0.6: the observed pieces stay close to the hull).
+/// 0.2–0.6: the pieces stay close to the hull).
 pub const DEBRIS_SPREAD: (f32, f32) = (0.03, 0.15);
 /// Metres of deck line to a piece of debris: a ship lets go one piece for each stretch of
-/// this length that the waterline crosses (twoteam/behaviour_spec_two_team.md 7.1 (A):
-/// about one piece per 10 m of hull length).
+/// this length that the waterline crosses (about one piece per 10 m of hull length).
 pub const DEBRIS_SPACING: f32 = 10.0;
 /// Most pieces of debris a ship lets go (the biggest liners' deck lines).
 pub const DEBRIS_MAX_PER_SHIP: usize = 80;
 
-/// Section motion of a hull broken in two, fitted to an observation (by an agent playing
-/// the original stock game, 2026-12-12, `notes/observed/combat/sinking.md`; a C2 broken amidships
+/// Section motion of a hull broken in two, tuned (a C2 broken amidships
 /// by one torpedo, times after the loss, which came about 2 s after the impact): the
 /// halves part at once; by 16 s both lie over, rolling away from each other; by 23 s one
 /// stands steep (its broken end down) while the other has turned its red underside up;

@@ -71,7 +71,7 @@ pub enum NetNotice {
     Full,
     /// Too many players: the server takes this many.
     TooMany(u32),
-    /// Wrong game version (another build or other data: ADR 0025, "Joining").
+    /// Wrong game version (another build or other data).
     WrongVersion,
     /// Cannot join to session.
     CannotJoin,

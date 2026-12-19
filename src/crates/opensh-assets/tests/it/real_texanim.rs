@@ -192,7 +192,7 @@ fn real_texanim_flags_stay_still() {
     });
 }
 
-/// The data's caustics (`documentation/rendering/under-water.md`, "Caustics"): the picture
+/// The data's caustics (`documentation/rendering/under-water/surfaces-and-caustics.md`, "Caustics"): the picture
 /// is a 1 × 4 flip-book whose frames pass the sheet check, and the sensors library, whose
 /// meshes carry `Caustics`, builds materials that carry the controller's placement.
 #[test]

@@ -53,6 +53,25 @@ pub fn cross_limit(skill: f64, height: f64) -> f64 {
     CROSS_LIMIT_BASE + (1.0 - skill.clamp(0.0, 1.0)) * CROSS_HEIGHT_SHARE * height.max(0.0)
 }
 
+/// Where a store let go now comes down (its height is the aircraft's). It leaves with the
+/// aircraft's own velocity (11.5 (A)): in a dive it falls the height in less time than from
+/// level flight.
+fn drop_point(body: &crate::state::Body) -> DVec3 {
+    let h = body.position.y.max(0.0);
+    let vy = body.vertical_speed;
+    let fall = (vy + (vy * vy + 2.0 * G * h).sqrt()) / G;
+    body.position + body.forward() * body.speed * fall
+}
+
+/// Where `target` lies from [`drop_point`]: metres beyond it along the aircraft's track and
+/// to starboard of it.
+pub fn drop_miss(body: &crate::state::Body, target: DVec3) -> (f64, f64) {
+    let fwd = body.forward();
+    let right = DVec3::new(-fwd.z, 0.0, fwd.x);
+    let d = target - drop_point(body);
+    (d.x * fwd.x + d.z * fwd.z, d.x * right.x + d.z * right.z)
+}
+
 /// Starts a run: the stick size, and for a level bomber how early in the window it goes.
 pub(super) fn start_run(state: &mut SimState, id: UnitId) {
     let i = id.index();
@@ -87,25 +106,14 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
     let body = state.bodies[i];
     let r = &state.air.rows[i];
     let Some(t) = r.target else { return };
-    let tb = state.bodies[t.index()];
-    let (tp, tv) = if holds(state, id, t) {
-        (tb.position, tb.forward() * tb.speed)
-    } else {
-        let age = (state.tick.0 - r.datum_at.0) as f64 * DT;
-        (r.datum + r.datum_velocity * age, r.datum_velocity)
-    };
-    // The store leaves with the aircraft's own velocity (11.5 (A)): in a dive it falls the
-    // height in less time than from level flight.
-    let h = body.position.y.max(0.0);
-    let vy = body.vertical_speed;
-    let fall = (vy + (vy * vy + 2.0 * G * h).sqrt()) / G;
+    // The crew judges the drop against where the target is now, not where it will be when
+    // the store comes down: only the lead of the dive ([`super::think::dive_lead`]) allows
+    // for its way, so a store falls short of a target running away and behind a crossing one
+    // by the target's way in the fall less that lead.
+    let (tp, _) = target_track(state, id);
+    let (ahead, across) = drop_miss(&body, tp);
+    let impact = drop_point(&body);
     let fwd = body.forward();
-    let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
-    let impact = body.position + fwd * body.speed * fall;
-    let future = tp + tv * fall;
-    let d = future - impact;
-    let ahead = d.x * fwd.x + d.z * fwd.z;
-    let across = d.x * right.x + d.z * right.z;
     let run = r.run;
     let level = level_bomber(state, id);
     let window = window_of(state, id, run.stick);
@@ -332,6 +340,81 @@ mod tests {
         assert!((release_half_width(0.2) - 410.0).abs() < 1e-9);
         assert!((release_half_width(1.0) - 50.0).abs() < 1e-9);
         assert!(release_half_width(0.6) < release_half_width(0.4));
+    }
+
+    #[test]
+    fn the_dive_leads_the_target_by_height_and_skill_only_inside_half_the_reach() {
+        use super::super::think::dive_lead;
+        // Beyond half the reach the run-in heads straight at the target.
+        assert_eq!(dive_lead(1300.0, 2500.0, 300.0, 0.8), 0.0);
+        // A veteran at 100 m leads by 5 s, a green crew by 2 s; higher, longer.
+        assert!((dive_lead(1000.0, 2500.0, 100.0, 0.8) - 5.0).abs() < 1e-9);
+        assert!((dive_lead(1000.0, 2500.0, 100.0, 0.2) - 2.0).abs() < 1e-9);
+        assert!(dive_lead(1000.0, 2500.0, 200.0, 0.8) > dive_lead(1000.0, 2500.0, 100.0, 0.8));
+        assert_eq!(dive_lead(1000.0, 2500.0, -5.0, 0.8), 0.0);
+    }
+
+    #[test]
+    fn the_drop_is_judged_against_the_target_where_it_is_now() {
+        // Level at 100 m, 100 m/s north: a store falls for about 4.5 s and lands about 452 m
+        // on.
+        let body = crate::state::Body {
+            position: DVec3::new(0.0, 100.0, 0.0),
+            heading: 0.0,
+            speed: 100.0,
+            ..Default::default()
+        };
+        let throw = 100.0 * (2.0 * 100.0 / G).sqrt();
+        let (ahead, across) = drop_miss(&body, DVec3::new(0.0, 0.0, -throw));
+        assert!(ahead.abs() < 1e-9 && across.abs() < 1e-9);
+        // A target 30 m to starboard of that point and 40 m short of it.
+        let (ahead, across) = drop_miss(&body, DVec3::new(30.0, 0.0, -(throw - 40.0)));
+        assert!((ahead + 40.0).abs() < 1e-9, "{ahead}");
+        assert!((across - 30.0).abs() < 1e-9, "{across}");
+        // In a dive the store is down sooner and lands nearer.
+        let diving = crate::state::Body {
+            vertical_speed: -40.0,
+            ..body
+        };
+        assert!(drop_miss(&diving, DVec3::ZERO).0 > drop_miss(&body, DVec3::ZERO).0);
+    }
+
+    #[test]
+    fn a_target_crossing_fast_enough_to_carry_the_drop_wide_is_dived_on_earlier() {
+        use super::super::think::{
+            attack_height, dive_start, drop_goes_wide, push_over_time, run_in,
+        };
+        use crate::physics::KNOT;
+        let p = AircraftParams::stand_in_patrol();
+        let reach = run_in(&p);
+        let approach = reach * APPROACH_HEIGHT_ANGLE.tan();
+        // Elevator travel (1 s), then the path turning at 10°/s.
+        assert!((push_over_time(0.0) - 1.0).abs() < 1e-9);
+        assert!((push_over_time(-20f64.to_radians()) - 3.0).abs() < 1e-9);
+        // A veteran crew (0.8): 17 kn across goes wide either way, 10 kn or a target coming
+        // straight on does not; a green crew's wider limit takes 17 kn too.
+        assert!(drop_goes_wide(&p, 0.8, 17.0 * KNOT));
+        assert!(drop_goes_wide(&p, 0.8, -17.0 * KNOT));
+        assert!(!drop_goes_wide(&p, 0.8, 10.0 * KNOT));
+        assert!(!drop_goes_wide(&p, 0.8, 0.0));
+        assert!(!drop_goes_wide(&p, 0.2, 17.0 * KNOT));
+        // Not wide: half the reach, whatever the height.
+        assert_eq!(dive_start(&p, approach, false), reach / 2.0);
+        assert_eq!(dive_start(&p, 100.0, false), reach / 2.0);
+        // Wide: earlier by the push-over into the dive from its height at half the reach.
+        let angle = (approach / (reach / 2.0)).atan();
+        let full = reach / 2.0 + push_over_time(angle) * p.max_speed;
+        assert!((dive_start(&p, approach, true) - full).abs() < 1e-6);
+        assert!(dive_start(&p, approach / 2.0, true) < full);
+        assert!((dive_start(&p, 0.0, true) - (reach / 2.0 + p.max_speed)).abs() < 1e-6);
+        // Outside the start the approach height (never below the floor); inside it the aim
+        // below the target's top.
+        assert_eq!(
+            attack_height(full + 1.0, 5.0, reach, full, 100.0),
+            approach.max(100.0)
+        );
+        let aim = attack_height(500.0, 5.0, reach, full, 100.0);
+        assert!((aim - (5.0 - DIVE_AIM_ANGLE.tan() * 500.0)).abs() < 1e-9);
     }
 
     #[test]

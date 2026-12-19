@@ -63,8 +63,7 @@ pub(super) fn switched_instances(
 
 pub(super) fn light_crew_like_room(scene: &mut SceneDesc, first: usize, level: &Vec3) {
     // Grey (the maps' warm tint would turn the uniforms brown), and four times the mean:
-    // the men stand in the lit middle of the room (matched to the original's crew,
-    // `notes/observed/presentation/interior-look.md`).
+    // the men stand in the lit middle of the room (tuned).
     let grey = CREW_LIGHT * opensh_core::color::luminance(*level);
     for m in scene.materials.iter_mut().skip(first) {
         if m.light_map.is_none() && m.emissive == Vec3::ZERO {

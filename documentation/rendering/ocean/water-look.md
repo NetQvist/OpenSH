@@ -8,22 +8,22 @@ Part of `rendering/ocean/README.md`.
   sun, `rendering/lighting.md` "Fill light"; black for none) and `reflect_min` (the bias added at
   every angle), `reflect_max` (the rise's intensity), `fresnel_power`. The renderer divides the body colours (linear) by the
   haze's luminance (at least 0.008, `HAZE_LUMINANCE_FLOOR`: the night tables' near-black haze
-  then leaves the night sea brighter than its sky, as observed) and scales them by `π·L_horizon/E` of the frame's clear-sky light
+  then leaves the night sea brighter than its sky) and scales them by `π·L_horizon/E` of the frame's clear-sky light
   (`ocean::body_scale`: the sky 1.5° above the horizon, 4 azimuths, over the sun and sky
   irradiance, both with the weather's direction-less glow added, the night sky and the
   twilight glow, `weather::twilight_glow`; under the overcast deck the scale goes to 1 with
   the deck's share, the deck being the even horizon light; cached per lighting, glow and
   deck), so a body of that reflectance shows the colour's
   brightness relative to the horizon, as the data's colours do, at every sun height and
-  exposure. Default: the original's noon sea as observed in screenshots of the original, `notes/observed/presentation/environment.md` (36,55,61 steep, horizon
+  exposure. Default: the target noon sea (36,55,61 steep, horizon
   165,177,187; dark 18,33,36 a guess), reflectance 0.02 straight down (the bias), intensity 0.9,
   exponent 10 (fitted like the data mapping below).
-  - From the data (`opensh_app::sea::WaterTables`, `notes/formats/env.md`): the sea
+  - From the data (`opensh_app::sea::WaterTables`): the sea
     region's `EnvColors` table (`WaterLightColor` → `light`, `WaterDarkColor` → `dark`,
     `FogColor` → `haze`, blended by sun altitude; weather type 0 clear, 1 broken cloud, 2
-    overcast/storm, our mapping), `EnvData.ReflBias` × `REFLECT_BIAS_SCALE` (0.1, our fit: OAE's 0.5 read as the reflectance itself made the whole sea a pale mirror of the sky; the spec adds `ReflBias` as it stands, its scale against ours unknown) → `reflect_min`, the wind band's
+    overcast/storm, our mapping), `EnvData.ReflBias` × `REFLECT_BIAS_SCALE` (0.1, our fit: OAE's 0.5 read as the reflectance itself made the whole sea a pale mirror of the sky) → `reflect_min`, the wind band's
     `ReflIntensity` → `reflect_max`, `EnvData.FresnelCoef` → `fresnel_power` (our reading,
-    fitted to observed screenshots of the original above; stock: 0, 0.9, 10).
+    *tuning* like the default above; stock: 0, 0.9, 10).
   - The game sets it every frame in `sky::MissionSky::apply` (region at the mission origin,
     sun elevation, wind); the viewer once from the Atlantic table at the `--sun-*` or
     `--clock` sun.

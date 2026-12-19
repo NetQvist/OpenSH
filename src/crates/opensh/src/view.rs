@@ -4,7 +4,7 @@
 //! from [`opensh_hud::periscope`]; the bridge and gun eyes and cameras from
 //! [`crate::station_eye`].
 //!
-//! Every frame is rendered relative to an `f64` origin (ADR 0013): the orbit target or the
+//! Every frame is rendered relative to an `f64` origin: the orbit target or the
 //! eye position. Unit positions are made relative to it in `f64` before converting to `f32`
 //! (see [`crate::world`]), so precision does not depend on the distance from the mission
 //! origin.
@@ -58,36 +58,33 @@ const DRAG_SPEED: f32 = 0.005;
 const LOOK_SPEED: f64 = 0.003;
 /// Orbit distance limits (metres).
 const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
-/// Free camera height limits (metres above sea level): the original's manual gives 50 m
-/// above and 300 m below the sea (`notes/manual/player-interface.md`).
+/// Free camera height limits (metres above sea level): 50 m above and 300 m below the sea.
 pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
 /// Free camera: acceleration of the forward / back movement while the key is held
-/// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Fitted to the observer's account
-/// (2026-12-13, `notes/observed/presentation/external-cameras.md`): 0.2 s still over the fore deck, 0.6 s
-/// just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
+/// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Tuned: 0.2 s still over the fore
+/// deck, 0.6 s just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
 pub const FREE_ACCEL: f64 = 156.0;
-/// Free camera: top speed of the held movement (m/s). *Our choice* (the account has no
-/// limit; the ramp reaches it after about one second).
+/// Free camera: top speed of the held movement (m/s). *Our choice* (the ramp reaches it after
+/// about one second).
 pub const FREE_MAX_SPEED: f64 = 150.0;
-/// Free camera turn rate (radians per second): 55 °/s, fitted to the observer's account
+/// Free camera turn rate (radians per second): 55 °/s, tuned
 /// (180° in about 3.3 s, 2.75 s fell short).
 pub const FREE_TURN: f64 = 0.96;
 /// Free camera: metres per wheel line, along the view direction (looking down and
-/// scrolling back moves back and up; the observer, 2026-12-13). *Our choice* of size.
+/// scrolling back moves back and up). *Our choice* of size.
 const FREE_WHEEL_STEP: f64 = 10.0;
 /// Free camera start: metres ahead of the boat's reference point (about amidships),
-/// looking forward along the boat. Fitted to the original's first frame
-/// (`notes/observed/presentation/external-cameras.md`): level view, the fore casing running
+/// looking forward along the boat. Tuned: level view, the fore casing running
 /// down to the bottom of the view and the stem about 10-15° below the horizon.
 pub const FREE_START_AHEAD: f64 = 0.0;
 /// Free camera start height above the sea (metres): above the deck, clear of the hull as
-/// it rides the waves (at 3 m it sat inside the hull in a seaway; the observer, 2026-12-13).
+/// it rides the waves (at 3 m it sat inside the hull in a seaway).
 pub const FREE_START_HEIGHT: f64 = 8.0;
 /// Free camera: height of one End / Home step (metres): from the start, one step is near
-/// the water, two the waterline, three under it. Fitted to the account.
+/// the water, two the waterline, three under it. Tuned.
 pub const FREE_STEP_HEIGHT: f64 = 1.5;
 /// Free camera: seconds of End / Home held per step (the first step comes after one interval).
-/// Fitted to the account ("about one per 0.1 s of key").
+/// Tuned (about one per 0.1 s of key).
 pub const FREE_STEP_SECONDS: f64 = 0.1;
 /// Ship camera: distance from the boat at the start (metres) before the ship's length is
 /// known ([`View::fit_ship_distance`]). *Our choice*.

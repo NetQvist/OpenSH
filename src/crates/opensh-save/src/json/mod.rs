@@ -1,4 +1,4 @@
-//! Saved state as JSON values (ADR 0021; `documentation/saves.md`, "Saving a subsystem's
+//! Saved state as JSON values (`documentation/saves.md`, "Saving a subsystem's
 //! state").
 //!
 //! State types derive `serde::Serialize` and `serde::Deserialize`; [`to_value`] turns one

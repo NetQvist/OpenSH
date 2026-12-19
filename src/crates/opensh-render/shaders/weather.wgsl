@@ -351,8 +351,7 @@ fn wx_banks_over(behind: vec3<f32>, b: vec4<f32>, view: vec3<f32>, deck_dist: f3
         // picture's is (keys × texture × the wake's colour), in the picture's radiance;
         // in fog (level 1 and up) and rain or snow they fade into the band's colour as the
         // scene's objects do, by the fog along their direction (the sky behind them is not
-        // fogged: the original's heavy-fog sky is fog-coloured puffs over its picture,
-        // notes/observed/presentation/clouds.md).
+        // fogged: the heavy-fog sky is fog-coloured puffs over its picture).
         var puff = albedo * frame.data_sky.sun.z;
         let w = frame.weather;
         if wx_on() {
@@ -492,9 +491,19 @@ fn wx_volume_over(behind: vec3<f32>, dir: vec3<f32>, cone: f32, k: f32) -> vec4<
     let size = vec2<f32>(textureDimensions(cloud_pano_tex));
     var uv = wx_pano_uv(dir);
     let lod = clamp(log2(max(cone, 1e-4) * size.x / (2.0 * WX_PI)), 0.0, f32(textureNumLevels(cloud_pano_tex)) - 1.0);
-    let rows = size.y / exp2(ceil(lod));
-    uv.y = clamp(uv.y, 0.5 / rows, 1.0 - 0.5 / rows);
-    let c = textureSampleLevel(cloud_pano_tex, cloud_samp, uv, lod);
+    // The sampler wraps in both axes. At the horizon clamp each mip
+    // separately so a varying wave slope never jumps a whole texel row.
+    let level = floor(lod);
+    let pad = 0.5 * exp2(level) / size.y;
+    var c: vec4<f32>;
+    if min(uv.y, 1.0 - uv.y) < 2.0 * pad {
+        let a = vec2<f32>(uv.x, clamp(uv.y, pad, 1.0 - pad));
+        let b = vec2<f32>(uv.x, clamp(uv.y, 2.0 * pad, 1.0 - 2.0 * pad));
+        c = mix(textureSampleLevel(cloud_pano_tex, cloud_samp, a, level),
+                textureSampleLevel(cloud_pano_tex, cloud_samp, b, level + 1.0), fract(lod));
+    } else {
+        c = textureSampleLevel(cloud_pano_tex, cloud_samp, uv, lod);
+    }
     let t = mix(1.0, clamp(c.a, 0.0, 1.0), k);
     // The air in front of the clouds (none under the data's clouds fog, as the march).
     var air = 1.0;
@@ -605,8 +614,8 @@ fn wx_layer_lod(dir: vec3<f32>, cone: f32) -> f32 {
 // `behind` with the layer `c` (premultiplied, `wx_layer_*`) in front along `dir`: its
 // colour shown as the data's sky picture is (`ds_display`), faded into the band's colour
 // (the tables' `FogColor`) by the data's clouds fog over the cloud dome (`ds_cloud_fog`;
-// stock's layer is all fog, so its overcast sky is its `FogColor` as the original's is,
-// notes/observed/presentation/clouds.md); without the data's fog ends, seen through the
+// stock's layer is all fog, so its overcast sky is its `FogColor`);
+// without the data's fog ends, seen through the
 // weather's fog along the view. The sky picture behind the clouds is not fogged.
 fn wx_layer_over(behind: vec3<f32>, c: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
     if c.a <= 1e-5 {

@@ -62,7 +62,7 @@ No properties; shore-defence marker.
 
 Ship physics: `obj_Hydro` (see there), `Propulsion` (`Propellers` = node-name list, `max_speed`, `max_force`, `eng_power`, `eng_rpm`), `Rudders` (`Objects` node-name list, `drag`, `prop_fact`). Cross-check with the paired unit `.cfg` (all sets, 457 bodies): `Propulsion.max_speed` equals `[Unit] MaxSpeed` (knots) in 355; `Surfaced.draught` equals `Draft` in 168 (many mod bodies hold 0); `Surfaced.displacement` equals `Displacement` in 46.
 
-Units (Likely, stock, 2026-12-11): `obj_Hydro.mass` is in tonnes on ships (it equals the displacement, e.g. 42343 for the largest battleship; submarines hold 0 and put the tonnage in `Surfaced`/`Submerged.displacement`, 761/865 for the VIIC, the manual's figures); `eng_power` is horsepower (Likely from the name `eng_power`: VIIC 3200 diesel / 750 electric, destroyers 19000-72100; plausibility check only: consistent with historical shaft-horsepower magnitudes); `max_speed` is knots. The mods retune `Propulsion.max_speed` without touching the cfg (VIIC: cfg 17.0 in all sets, `.sim` 17.0 / 17.7 / 18.2 in stock / OAE / GWX). `obj_Hydro.gc_height` reads as metres of the centre of gravity above the keel (Likely, stock 2026-12-12): all eight stock submarines hold half their surfaced draught (VIIC 2.4 at 4.8 m), merchants about their draught (2.5 at 2.4 m, 8.2 at 8.2 m, 6.5 at 7.8 m), large warships 0.9-1.6 times it (a carrier 13 at 8.3 m); some small civilian craft hold 0. Read by `opensh-sim::data` (`documentation/simulation/unit-data.md`, "Unit data"; used for roll in "Sea").
+Units (Likely, stock, 2026-12-11): `obj_Hydro.mass` is in tonnes on ships (it equals the displacement, e.g. 42343 for the largest battleship; submarines hold 0 and put the tonnage in `Surfaced`/`Submerged.displacement`, 761/865 for the VIIC); `eng_power` is horsepower (Likely from the name `eng_power`: VIIC 3200 diesel / 750 electric, destroyers 19000-72100; plausibility check only: consistent with historical shaft-horsepower magnitudes); `max_speed` is knots. The mods retune `Propulsion.max_speed` without touching the cfg (VIIC: cfg 17.0 in all sets, `.sim` 17.0 / 17.7 / 18.2 in stock / OAE / GWX). `obj_Hydro.gc_height` reads as metres of the centre of gravity above the keel (Likely, stock 2026-12-12): all eight stock submarines hold half their surfaced draught (VIIC 2.4 at 4.8 m), merchants about their draught (2.5 at 2.4 m, 8.2 at 8.2 m, 6.5 at 7.8 m), large warships 0.9-1.6 times it (a carrier 13 at 8.3 m); some small civilian craft hold 0. Read by `opensh-sim::data` (`documentation/simulation/unit-data.md`, "Unit data"; used for roll in "Sea").
 
 457 bodies.
 
@@ -169,8 +169,7 @@ used in `documentation/simulation/README.md`, "Per-boat handling"; per-boat valu
 `notes/content/units/boat-handling.md`):
 - `Rudders.prop_fact` and `Rear_diveplane.prop_fact` hold 0.05 on every submarine that has
   rudder and plane data; `Front_diveplane.prop_fact` is 0 on every boat. Read as the share
-  of a surface's authority left without the propellers' wash (the observer, 2026-12-12: without
-  wash the rudder is about 20 times weaker, the stern planes likewise; 1/20 = 0.05). The
+  of a surface's authority left without the propellers' wash. The
   rudder and the stern planes sit behind the screws, the bow planes do not, which matches
   0 on the bow planes; 0 is read as "no wash term" (full authority from the hull's speed).
   Ships: stock 49 of 56 hold 0.05 (with `Rudders.drag` 0.03), 7 hold 0; OAE mostly 0.05,
@@ -182,9 +181,7 @@ used in `documentation/simulation/README.md`, "Per-boat handling"; per-boat valu
   the ordering; the unit is unknown).
 - `Ballast.ManBT_flood_speed` (VIIC 10 000, VIIB/IID 9 000, IX 7 000, IIA 6 000, XXI
   20 000; OAE VIIC 8 000): a flow per second into the main tanks, Likely kg/s or l/s (the
-  VIIC's reserve buoyancy of about 104 t gives 10.4 s against the observed 10 s); for the
-  other boats it does not match the dives observed by an agent playing the original stock
-  game (2026-12-12), see `notes/content/units/boat-handling.md`.
+  VIIC's reserve buoyancy of about 104 t gives 10.4 s).
 - `Rudders.Objects`, `Front_diveplane.Objects` and `Rear_diveplane.Objects` name the
   nodes of the unit's `.dat` that turn (all three sets; OpenSH `opensh_assets::surfaces`;
   names and hinges: [../dat/unit-assembly.md](../dat/unit-assembly.md), "Control surfaces").

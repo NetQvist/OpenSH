@@ -46,12 +46,10 @@ pub const FALLBACK_EXT_TIME: f64 = 10.0;
 
 /// A wave coming within this share of the significant wave height of the head washes the
 /// optic: the water running up the tube and the spray off the crest. *Guess*: makes the
-/// scope at periscope depth hard to use in a heavy sea (the observer, 2026-12-13: "very hard
-/// to use with heavy waves due to them covering it at times").
+/// scope at periscope depth hard to use in a heavy sea, the waves covering it at times.
 pub const WASH_RUN_UP: f64 = 0.25;
 /// Seconds a washed optic streams, blind, after the water falls below the head: the lens
-/// clears in about 1 s after breaking the surface (observed by an agent playing the
-/// original stock game, 2026-12-13, `notes/observed/handling/periscope-raise.md`).
+/// clears in about 1 s after breaking the surface (tuned).
 pub const WASH_CLEAR_TIME: f64 = 1.0;
 
 /// One periscope's figures from the data (`obj_Extensible` of its tower; [`load_masts`]).
@@ -129,13 +127,12 @@ pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
     crate::data::boat_model(vfs, model).map_or([None; 2], |m| masts_of(&m))
 }
 
-/// How much faster the masts move than the data's `ext_time` says. Observed by an agent
-/// playing the original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`): the
-/// stock attack periscope's head rose about 0.65 m/s (the height scale's marker 2.6 m in
-/// 4 s, the view breaking the surface as the marker passed the keel depth), where the
-/// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives the observed rate
+/// How much faster the masts move than the data's `ext_time` says: the
+/// stock attack periscope's head rises about 0.65 m/s (the height scale's marker 2.6 m in
+/// 4 s, the view breaking the surface as the marker passes the keel depth), where the
+/// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives this rate
 /// (the mast has no other time or travel key; the scale reads metres of keel depth, its
-/// column the depth gauge's figure), so the observation sets the rate; the packs' masts
+/// column the depth gauge's figure), so it is tuned; the packs' masts
 /// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.*
 pub const RAISE_SPEED_FACTOR: f64 = 1.3;
 

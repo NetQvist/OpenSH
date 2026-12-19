@@ -295,7 +295,7 @@ impl Game {
     }
 
     /// Logs the memory now (`label`) with the details behind it
-    /// (`documentation/audio.md`, "Memory").
+    /// (`documentation/game/memory.md`).
     pub(super) fn log_memory(&self, renderer: &Renderer, label: &str) {
         crate::memory::log_report(label, renderer.gpu_memory());
         self.log_memory_details(renderer);

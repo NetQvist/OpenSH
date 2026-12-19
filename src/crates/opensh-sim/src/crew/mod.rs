@@ -1,11 +1,11 @@
 //! The boat's crew (design: `documentation/simulation/crew.md`, "Crew"; data:
-//! `notes/content/rules/crew.md`; manual: `notes/manual/crew-and-damage.md`).
+//! `notes/content/rules/crew.md`).
 //!
 //! The player's boat carries a [`Crew`]: men with rank, qualifications, morale, fatigue and
 //! health, each in one compartment. A compartment's efficiency comes from the sum of its
 //! men's effect compared with the `[COMPARTMENT]` thresholds (None / Minimal / Normal /
 //! High); other systems read it through [`efficiency`] (1.0 = normal, 1.0 for units without
-//! a crew). Fatigue follows `[FATIGUE_COEF]`; the manual's automatic moves (watch on the
+//! a crew). Fatigue follows `[FATIGUE_COEF]`; the automatic moves (watch on the
 //! bridge when surfaced, watch below while the guns are manned, engine crew to the electric
 //! room on diving) run in [`update`]; the player moves men with [`CrewCommand`]s.
 //!

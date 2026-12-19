@@ -25,14 +25,12 @@ pub const DEFAULT_T90: f64 = 90.0;
 /// ([`SpeedDynamics::new`]).
 pub const LOW_SPEED_DRAG: f64 = 0.3;
 /// Rate at which a submarine's engines follow a telegraph change (fraction of flank per
-/// second): stop to flank in 0.5 s. Observed (2026-12-12): after the crew's answer the
+/// second): stop to flank in 0.5 s. After the crew's answer the
 /// telegraph needle swings from stop to flank within a second, and a boat at rest already
-/// shows 1 kt 0.5 s after the answer (`notes/observed/handling/orders.md`; was 1.0/s, before that a
-/// 0.2/s *tuning*).
+/// shows 1 kt 0.5 s after the answer (*tuning*; was 1.0/s, before that 0.2/s).
 pub const THROTTLE_RATE: f64 = 2.0;
 /// A submarine's steady speed as a share of the telegraph fraction × the data's flank.
-/// *Tuning* to the recorded steady readings of the stock Type VIIC (an agent playing the
-/// original stock game and the observer, 2026-12-12, `notes/observed/handling/orders.md`):
+/// *Tuning* to the steady readings of the stock Type VIIC:
 /// the readout rounds to whole knots, and all ten steady readings surfaced and submerged
 /// fit a speed 0.74-1.3 % under the fraction × flank (ahead standard reads 13, not
 /// 0.80 × 17 = 13.6; the map's waypoint labels at standard fit 13.45-13.5 kn).
@@ -40,16 +38,16 @@ pub const STEADY_SPEED_SHARE: f64 = 0.99;
 /// Speeds below this (m/s) with the engines stopped snap to zero.
 pub const REST_SPEED: f64 = 0.005;
 
-/// Hard-over rudder angle of a submarine (40°). Observed (2026-12-12): the rudder readout
-/// of a Type VIIC stops at 40 port when put hard over (`notes/observed/handling/orders.md`; was the
+/// Hard-over rudder angle of a submarine (40°): the rudder readout
+/// of a Type VIIC stops at 40 port when put hard over (*tuning*; was the
 /// 1940 trials' 32°, *historical*). The trials' turning circles are kept: [`NOMOTO_K`] is
 /// scaled so that 40° turns as the trials' 32° did.
 pub const MAX_RUDDER: f64 = 40.0 * PI / 180.0;
 /// The hard-over angle of the 1940 Type VIIC turning trials (32°, *historical*,
 /// `notes/history/uboat-performance.md`) that [`NOMOTO_K`] was calibrated with.
 pub const TRIAL_RUDDER: f64 = 32.0 * PI / 180.0;
-/// Rudder slew rate (rad/s, 10°/s). Observed (2026-12-12): hard over and back to
-/// amidships both at about 10°/s, 0 to 40° in about 4 s (`notes/observed/handling/orders.md`; was
+/// Rudder slew rate (rad/s, 10°/s): hard over and back to
+/// amidships both at about 10°/s, 0 to 40° in about 4 s (*tuning*; was
 /// 4.4°/s, *historical*).
 pub const RUDDER_RATE: f64 = 9.7 * PI / 180.0;
 /// Nomoto gain K′ (non-dimensional) at rest (Froude number 0): steady turn rate
@@ -98,8 +96,7 @@ pub const COURSE_DEADBAND: f64 = 1.0e-4;
 /// Depth helmsman: ordered vertical speed = depth error / this (s). *Tuning.*
 pub const DEPTH_TAU: f64 = 16.0;
 /// Lag of the vertical speed behind the planes' rate (s); `DEPTH_TAU ≥ 4·VERTICAL_TAU`
-/// keeps the approach critically damped. *Tuning* (kept with the observed curves of
-/// 2026-12-12, `notes/observed/handling/diving.md`).
+/// keeps the approach critically damped. *Tuning*.
 pub const VERTICAL_TAU: f64 = 4.0;
 /// Reference-point depth (m) below which a submarine counts as submerged (electric
 /// propulsion, submerged mass).

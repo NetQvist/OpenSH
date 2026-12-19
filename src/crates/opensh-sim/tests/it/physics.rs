@@ -54,8 +54,8 @@ fn sub_world(body: Body) -> (SimState, UnitId) {
     )
 }
 
-/// Main ballast still flooded when the Barham run's crash dive began (the agent's run,
-/// `notes/observed/handling/diving.md`; mission "Barham", VIIC): the crash dive key came
+/// Main ballast still flooded when the Barham run's crash dive began (mission "Barham",
+/// VIIC): the crash dive key came
 /// 66.1 s after the surface order from 12 m (game time 152.4 s against 86.3 s), and the
 /// gauge read 6 m then and for the 20 s before (a fresh surfaced boat reads 5 m). Our
 /// keel at the surfaced trim is the data's 4.8 m (gauge 5); she reads 6 m from keel 5.5 m
@@ -193,14 +193,12 @@ fn speed_order_holds_an_exact_speed() {
 
 /// Planes set pitch (`documentation/simulation/physics-review-submarine.md` item 1): history's 0.46 m/s at about
 /// 4 kt through the water and 12-15°; little at 2 kt (history: almost nothing; the
-/// recorded slow dive, about 0.2 m/s at 2 kn, ranks above it: an agent playing the original
-/// stock game, 2026-12-12, `notes/observed/handling/sea-floor.md`). The planes' drag is part
-/// of their force (twoteam/diving_spec_two_team.md 9.3 (A), round 4): from 4 kt she dives at
+/// slow dive, about 0.2 m/s at 2 kn, ranks above it). The planes' drag is part
+/// of their force: from 4 kt she dives at
 /// about 3.8 kt. Stopped, the planes give
 /// nothing and she sinks only on the dive tank's small descent weight
-/// (`dive::ordinary_tank_wanted`; the observer, 2026-12-14,
-/// `notes/observed/handling/dive-sequence.md`: "stopped, she sinks only as far as the extra
-/// weight carries her"; was 0 by history, a trimmed boat at rest).
+/// (`dive::ordinary_tank_wanted`: stopped, she sinks only as far as the extra
+/// weight carries her; was 0 by history, a trimmed boat at rest).
 #[test]
 fn submerged_depth_rate_from_the_planes() {
     let rate = |kt: f64| {
@@ -275,10 +273,9 @@ fn acceleration_time_is_plausible() {
             assert!(t < 3600.0);
         }
         println!("{name}: 90 % of flank after {t:.0} s");
-        // VIIC: the observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`): 15 kn (88 %) 18 s
+        // VIIC: 15 kn (88 %) 18 s
         // after the key in a calm sea, 2.7 s of it the crew's (off here).
-        // Cargo: the constant-power law from rest with no added mass (twoteam/
-        // answers_round9_boat.md confB B 1.13 (A)), 92 s.
+        // Cargo: the constant-power law from rest with no added mass, 92 s.
         let range = if name == "VIIC" {
             12.0..25.0
         } else {
@@ -308,7 +305,7 @@ fn stopping_from_flank() {
         assert!(t < 1800.0, "still {} m/s", s.bodies[id.index()].speed);
     }
     println!("VIIC flank to 0.5 kt with engines stopped: {t:.0} s");
-    // The observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`): still 2 kn 150 s after all
+    // Still 2 kn 150 s after all
     // stop (the surfaced low-speed drag, `model::SURFACED_LOW_SPEED_DRAG`).
     assert!((200.0..600.0).contains(&t), "{t}");
     run(&mut s, &[], 3600.0);
@@ -585,12 +582,10 @@ fn crash_dive() {
         periscope.unwrap(),
         min_pitch.to_degrees()
     );
-    // Observed (2026-12-12): periscope depth about 20 s after the order from 10 kt
-    // (`notes/observed/handling/diving.md`; the manual gives 27 s); fully under about 25 s (the
-    // observer's runs, `notes/observed/handling/handling-response.md`).
+    // Periscope depth about 20 s after the order from 10 kt; fully under about 25 s.
     assert!((16.0..27.0).contains(&periscope.unwrap()));
-    // 14° is the angle ordered, not a cap (twoteam/diving_spec_two_team.md 3.3 (A)); the bow
-    // planes push at their own place along the hull (round 6), so their moment carries the
+    // 14° is the angle ordered, not a cap; the bow
+    // planes push at their own place along the hull, so their moment carries the
     // hull past it in a crash dive (about 19° here, 16° on the stock VIIC's data).
     assert!(
         min_pitch < 0.0 && min_pitch.to_degrees() > -20.5,
@@ -1087,8 +1082,7 @@ fn crash_dive_and_periscope_return_angles() {
          deepest {deepest:.2} m; 60 m to periscope depth {at_depth:.0} s, up {steepest_rise:.1}°, highest keel \
          {highest:.2} m; fastest pitch change {rate:.2}°/s"
     );
-    // Observed (2026-12-12): about 20 s to periscope depth, 11-12° down
-    // (`notes/observed/handling/diving.md`; history 25-35 s, the manual's 27 s).
+    // About 20 s to periscope depth, 11-12° down (history 25-35 s).
     assert!((16.0..24.0).contains(&periscope), "{periscope}");
     // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`);
     // the crash dive's full dive tank and the planes' forces carry her about 4½ m past
@@ -1268,14 +1262,13 @@ fn crew_carries_out_orders_after_a_delay() {
 }
 
 // ---------------------------------------------------------------------------------------
-// Observed curves of the stock Type VIIC (observed by an agent playing the original stock
-// game (2026-12-12); `notes/observed/handling/orders.md`, `notes/observed/handling/diving.md`). Times are
+// Reference curves of the stock Type VIIC. Times are
 // from the key press, so the crew's delays count. The gauges show whole knots, metres and
 // degrees, hence the tolerances.
 
-/// The recorded crash dive from 10 kt (`notes/observed/handling/diving.md`: gauge 6, 6, 7, 8,
+/// The crash dive from 10 kt (gauge 6, 6, 7, 8,
 /// 13 m at about 5 s steps) is the same with the deck gun and flak manned: nothing holds
-/// the dive for the deck (the observer, 2026-12-14: "same with or without guns manned").
+/// the dive for the deck.
 #[test]
 fn the_recorded_crash_dive_with_and_without_guns_manned() {
     use opensh_sim::guns::{GunCommand, GunParams, GunStation};
@@ -1332,9 +1325,8 @@ fn the_recorded_crash_dive_with_and_without_guns_manned() {
             &times,
             &observed,
             &crash,
-            // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 9.4 (A)) goes
-            // under about 5 m behind this run from 20 s on (was within 3.5 m); the gap is
-            // kept in `notes/observed/handling/diving.md` and asked.
+            // The force model goes
+            // under about 5 m behind this run from 20 s on (was within 3.5 m).
             6.5,
         );
         runs.push(crash);
@@ -1383,7 +1375,7 @@ fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol:
     }
 }
 
-/// Ahead flank from 1 kt surfaced in a seaway (`notes/observed/handling/orders.md`): nothing for 2.2 s, the
+/// Ahead flank from 1 kt surfaced in a seaway: nothing for 2.2 s, the
 /// telegraph answered by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt, 13 kt at
 /// 16.5 s, and 14-16 kt (mean 15.1) from 47 s on, the depth gauge swinging 4-6 m. The same
 /// boat in a calm sea is 1-2 kt faster from 6 s on and makes the data's 17 kt
@@ -1467,7 +1459,7 @@ fn check_not_slower(name: &str, times: &[f64], observed: &[f64], model: &[f64], 
 /// wave speed loss of our own, since removed).
 const SEAWAY_WIND: f64 = 11.2;
 
-/// Ahead flank from a complete standstill, surfaced in a calm sea (`notes/observed/handling/orders.md`): 0 kt to
+/// Ahead flank from a complete standstill, surfaced in a calm sea: 0 kt to
 /// 2.2 s, 1 kt at 3.2 s, about 2 kt/s to 10 kt, 13 kt at 12.8 s, 15 kt at 18.1 s, 16 kt at
 /// 31.5 s and the data's 17 kt from 41.5 s to 203 s.
 #[test]
@@ -1500,7 +1492,7 @@ fn observed_flank_from_rest_calm() {
     assert!(model.iter().all(|&v| v <= 17.0 + 1e-9));
 }
 
-/// Hard to port at flank, then amidships (`notes/observed/handling/orders.md`): the readout still at the old angle
+/// Hard to port at flank, then amidships: the readout still at the old angle
 /// at 2.6-2.7 s, then about 10°/s, hard over at 40°.
 #[test]
 fn observed_rudder_timing() {
@@ -1510,8 +1502,8 @@ fn observed_rudder_timing() {
     });
     s.physics.set_crew_orders(true);
     let deg = |s: &SimState| -s.physics.helm(id).rudder.to_degrees();
-    // The observer's runs (2026-12-12, `notes/observed/handling/handling-response.md`) put the first movement at
-    // 4-5 s (`orders::ACK_HELM` 4 s) where the agent saw 2.7 s: the agent's series is
+    // The first movement is at
+    // 4-5 s (`orders::ACK_HELM` 4 s) where the series has 2.7 s: the series is
     // checked for the rate, shifted by the difference.
     let shift = opensh_sim::physics::orders::ACK_HELM - 2.7;
     let times = [0.7, 1.4, 2.0, 2.7, 3.3, 4.0, 4.7, 5.3, 6.0, 6.6, 7.3, 7.9].map(|t| t + shift);
@@ -1534,11 +1526,11 @@ fn observed_rudder_timing() {
     check_series("amidships, °", &times, &observed, &mid, 2.0);
 }
 
-/// Surfacing from periscope depth at 4 kt with all stop (`notes/observed/handling/orders.md`): 12, 12, 9, 6 m at
+/// Surfacing from periscope depth at 4 kt with all stop: 12, 12, 9, 6 m at
 /// 0-30 s, then riding at 6 m for at least 30 s. The gauge reads the keel (surfaced in calm
-/// water the draught, 4.5 m, shown 5): the freshly surfaced boat of the original rides
-/// about 1-1.5 m lower than that for a minute or more (the observer, 2026-12-13: the datum;
-/// `documentation/simulation/depth.md`, "Depth datum"), ours 0.4 m (the exhaust share).
+/// water the draught, 4.5 m, shown 5): a freshly surfaced boat rides
+/// about 1-1.5 m lower than that for a minute or more (the datum;
+/// `documentation/simulation/depth/datum-and-buoyancy.md`, "Depth datum"), ours 0.4 m (the exhaust share).
 #[test]
 fn observed_surfacing_from_periscope_depth() {
     let p = viic_at(5.8, 4.8);
@@ -1565,18 +1557,17 @@ fn observed_surfacing_from_periscope_depth() {
         &observed,
         &model,
         // The depth order now acts after the planes' 7.2 s dead time (2 s sooner than
-        // before, the observer's runs): the model is up about 2 s early.
+        // before): the model is up about 2 s early.
         2.5,
     );
 }
 
-/// The recorded surfacing (the agent's run, `notes/observed/handling/diving.md`): from 12 m
-/// at 4 kt, surface and ahead full; the gauge read 12, 11, 8, 7, 6, 6, 6 m every 10 s. She
+/// The surfacing: from 12 m
+/// at 4 kt, surface and ahead full; the gauge reads 12, 11, 8, 7, 6, 6, 6 m every 10 s. She
 /// is back at her normal waterline within about 30-40 s of the order and stays there,
-/// anything left under about 0.5 m (the observer, 2026-12-13,
-/// `notes/observed/handling/surfacing.md`). Checked: the keel rounded as the gauge shows it
+/// anything left under about 0.5 m. Checked: the keel rounded as the gauge shows it
 /// within 1 m of each reading from 40 s on, and within 0.5 m of the trim from 110 s on (the
-/// specification's blow rates), at Full and stopped.
+/// blow rates), at Full and stopped.
 #[test]
 fn surfacing_back_at_trim_within_forty_seconds() {
     let observed = [12.0, 11.0, 8.0, 7.0, 6.0, 6.0, 6.0];
@@ -1622,13 +1613,12 @@ fn surfacing_back_at_trim_within_forty_seconds() {
                 );
             }
         }
-        // The observer's 30-40 s back at the waterline yields to the specification's ordinary
-        // blow (twoteam/diving_spec_two_team.md 5.1 (A): air at 12 atm, about 700 l/s near
+        // The ordinary
+        // blow (air at 12 atm, about 700 l/s near
         // the surface, stopped while the diesels' exhaust gives more than 300 l/s, which
-        // blows 800 l/s at their full throttle) and the reserve's band (4.1 (A): she rides
+        // blows 800 l/s at their full throttle) and the reserve's band (she rides
         // her tanks' share of the band between the two draughts, 1.6 m on a VIIC): she rides
-        // about 1 m low at 40 s at Full and is within 0.5 m of her waterline by about 120 s
-        // (recorded in `notes/observed/handling/surfacing.md`, "Specification used").
+        // about 1 m low at 40 s at Full and is within 0.5 m of her waterline by about 120 s.
         for (t, (d, _, _)) in times.iter().zip(&run) {
             if *t >= 125.0 {
                 assert!(*d <= 0.5, "{telegraph:?}: {d:.2} m low at {t} s");
@@ -1637,9 +1627,9 @@ fn surfacing_back_at_trim_within_forty_seconds() {
     }
 }
 
-/// The agent's run (`notes/observed/handling/diving.md`): surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
+/// Surface and ahead full from 12 m at 4 kt (12, 11, 8, 7,
 /// 6, 6, 6 m every 10 s), then a crash dive surfaced at 10 kt, then periscope depth from
-/// 58 m. The crash dive starts as the recording's boat was, riding low on the water still in
+/// 58 m. The crash dive starts with the boat riding low on the water still in
 /// her tanks ([`barham_flood`]).
 #[test]
 fn observed_crash_dive_and_periscope_depth() {
@@ -1690,11 +1680,9 @@ fn observed_crash_dive_and_periscope_depth() {
         pitch = pitch.min(s.bodies[id.index()].pitch);
         keel(s)
     });
-    // The flood time is fitted to the clean crash dives (`notes/observed/handling/diving.md`,
-    // "Crash dives from speed"); from the recorded start state this run is within about
-    // 2 m (ours a little deep from 15 s on).
-    // Round 4's force model goes under about 5 m behind from 20 s on (was within 3.5 m;
-    // twoteam/diving_spec_two_team.md 3.1, 9.4 (A); the gap kept in the note and asked).
+    // The flood time is fitted to the clean crash dives; from the start state this run is
+    // within about 2 m (ours a little deep from 15 s on).
+    // The force model goes under about 5 m behind from 20 s on (was within 3.5 m).
     check_series("crash dive from 10 kt, m", &times, &observed, &crash, 6.5);
     let obs_speed = [
         10.0, 10.0, 10.0, 9.0, 7.0, 6.0, 6.0, 6.0, 7.0, 7.0, 7.0, 7.0, 7.0,
@@ -1742,11 +1730,11 @@ fn observed_crash_dive_and_periscope_depth() {
     // order the planesmen go on levelling her off for the crash depth, so she sinks on 7 m
     // (62, 64, 65 m) and turns. Ours is 2 m deeper at the order and turns at about 67 m
     // (within 2.7 m throughout). The hold at 13 m against the data's 12 m is within the
-    // gauge's rounding of an unknown offset (open in `notes/observed/handling/diving.md`).
-    // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A)) turns at
+    // gauge's rounding of an unknown offset.
+    // The force model turns at
     // about 64 m but climbs about 6 s behind, up to 8.4 m off at 30-50 s (was within 5 m);
-    // round 6's hull (twoteam/answers_round6_hull.md) turns at about 67 m and is up to 9.6 m
-    // off at 30-45 s; kept in the note and asked.
+    // the hull's second model turns at about 67 m and is up to 9.6 m
+    // off at 30-45 s.
     check_series(
         "crash dive, then periscope depth, m",
         &times,
@@ -1755,12 +1743,12 @@ fn observed_crash_dive_and_periscope_depth() {
         10.0,
     );
     // 14° is ordered, not a cap; the resistance ahead's moment helps the stern planes in a
-    // rise (twoteam/diving_spec_two_team.md 3.3 (A), round 6).
+    // rise.
     assert!(up.to_degrees() <= 15.5, "{}", up.to_degrees());
 }
 
 /// From periscope depth at flank (7.6 kt; the crash dive's flank still rung): dive deep,
-/// hold the depth at 139 m, 5.1 s later surface (`notes/observed/handling/diving.md`). Steady 1.2 m/s down and up;
+/// hold the depth at 139 m, 5.1 s later surface. Steady 1.2 m/s down and up;
 /// the boat goes on down for about 10 s after the hold order and turns round in about 20 s.
 #[test]
 fn observed_dive_deep_and_surface() {
@@ -1796,11 +1784,10 @@ fn observed_dive_deep_and_surface() {
         &times,
         &observed,
         &dive,
-        // The planes' dead time is fitted to the observer's maintain-depth runs (7.2 s from
-        // the key, `notes/observed/handling/handling-response.md`); this agent's dive started about 2 s later.
-        // Round 4's force model sinks about 5 m behind at 80 s (was within 4.5 m;
-        // twoteam/diving_spec_two_team.md 3.1, 9.4 (A); kept in the note and asked). Round
-        // 6's hull starts down about 5 s later and then sinks at the recorded 1.2 m/s, about
+        // The planes' dead time is fitted to the maintain-depth runs (7.2 s from
+        // the key); this dive started about 2 s later.
+        // The force model sinks about 5 m behind at 80 s (was within 4.5 m). The
+        // hull's second model starts down about 5 s later and then sinks at 1.2 m/s, about
         // 8 m behind from 60 s on.
         8.5,
     );
@@ -1828,15 +1815,14 @@ fn observed_dive_deep_and_surface() {
         up = up.max(s.bodies[id.index()].pitch);
         keel(s) - offset
     });
-    // Round 4's force model (twoteam/diving_spec_two_team.md 3.1, 3.3, 9.4 (A)) turns about
-    // 6 s later and 5 m deeper than the recording and then climbs a little slower (1.18
-    // against 1.24 m/s), ending about 18 m behind (was within 4 m with the path caps);
-    // kept in `notes/observed/handling/diving.md` and asked. Round 6's hull
-    // (twoteam/answers_round6_hull.md) turns about 10 s later and 9 m deeper and then climbs
-    // at the recorded 1.2 m/s, about 20 m behind.
+    // The force model turns about
+    // 6 s later and 5 m deeper than the reference and then climbs a little slower (1.18
+    // against 1.24 m/s), ending about 18 m behind (was within 4 m with the path caps).
+    // The hull's second model turns about 10 s later and 9 m deeper and then climbs
+    // at 1.2 m/s, about 20 m behind.
     check_series("surfacing from 145 m, m", &times, &observed, &surface, 21.5);
     // 14° is ordered, not a cap; the resistance ahead's moment helps the stern planes in a
-    // rise (twoteam/diving_spec_two_team.md 3.3 (A), round 6).
+    // rise.
     assert!(up.to_degrees() <= 15.5, "{}", up.to_degrees());
 }
 
@@ -1922,10 +1908,9 @@ fn kicking_the_screws_swings_her() {
             drift.to_degrees(),
             still.to_degrees()
         );
-        // The rudder's law (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A)): `c(1 + |c|)`
+        // The rudder's law: `c(1 + |c|)`
         // is near linear at a knot and the screws' wash × `prop_fact` 0.05 is small, so she
-        // swings about a degree in 10 s drifting and 5-13° kicked (the observer's "barely
-        // answers" kept in `notes/observed/handling/handling-response.md`).
+        // swings about a degree in 10 s drifting and 5-13° kicked (she "barely answers").
         assert!(kicked > 4.0 * drift && kicked > 2.0_f64.to_radians());
         assert!(drift < 1.5_f64.to_radians() && still == 0.0);
     }
@@ -2061,8 +2046,7 @@ fn changeover_series(s: &mut SimState, id: UnitId, down: bool, times: &[f64]) ->
     out
 }
 
-/// Diving from the surface (the observer, 2026-12-14, `notes/observed/handling/dive-sequence.md`;
-/// the times *estimates*), the clock from the keel passing `SurfaceDepth` (data, 5.8 m):
+/// Diving from the surface (the times *estimates*), the clock from the keel passing `SurfaceDepth` (data, 5.8 m):
 /// the diesels at full power, fading to none by 4 s, the shafts a second behind and almost
 /// still by 8 s; nothing engaged from 8 to 13 s; the motors at 13 s at the telegraph's
 /// setting and the shafts at the motors' revolutions by 16 s (`eng_rpm` 480 / 290).

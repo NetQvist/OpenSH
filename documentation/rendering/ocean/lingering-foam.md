@@ -1,11 +1,11 @@
 # Rendering: lingering foam
 
-Part of `rendering/ocean/README.md`. **An enhancement beyond the original** (ADR 0009,
-"improve on the original"): the original's foam comes and goes with its sources (the
+Part of `rendering/ocean/README.md`. **An enhancement of ours**: the data's
+foam comes and goes with its sources (the
 whitecaps with their crests at the data's `SeaFoam` rates, the wakes along their trails,
-splashes with their particles). OpenSH leaves a thin foam on the water after a breaking
+splashes with their particles). OpenSH also leaves a thin foam on the water after a breaking
 crest, a hull's bow wave and wash, a wake, a splash or a sinking has passed, fading and
-drifting with the water. It is ours on purpose: do not remove it to match the original.
+drifting with the water. It is ours on purpose: do not remove it.
 It only changes the look: nothing reaches the simulation, and it never shows what the
 player could not see (see "What it never shows").
 
@@ -75,8 +75,8 @@ section 3, "The calm 'dark' wake", and "What this means for OpenSH", 3). In real
 the longest-lived and most widely seen part of a wake: the turbulence and then the
 surface films the wake sweeps together damp the short waves in a smooth band two to
 three beams wide that outlives the foam by minutes to an hour, fading sooner the stronger
-the wind, not seen at all in rough seas. The original draws nothing past its strips; this
-is ours on purpose, like the lingering foam: do not remove it to match the original.
+the wind, not seen at all in rough seas. The data's wake draws nothing past its strips;
+the band is ours on purpose, like the lingering foam: do not remove it.
 
 - **The trail is kept longer**: with the setting on a surface hull's trail is packed for
   the band's life (`CalmBand::kept`, up to the presentation's ten-minute track), the part

@@ -1,6 +1,6 @@
 //! A career's boat in the simulation (`documentation/game/patrols.md`, "Career patrols"): what the
 //! career bought and arranged in base, put on the patrol's boat. One description of the fit
-//! for everybody (`documentation/campaign/careers.md`, "Boat fit"): the career's
+//! for everybody (`documentation/campaign/careers/dockyard.md`, "Boat fit"): the career's
 //! [`opensh_campaign::refit::BoatFit`] goes to [`SimState::fit`] (the snorkel reads it), its
 //! sonar slot sets the boat's active sonar, and its radar, warning-receiver and decoy slots
 //! go through the sensors' equipment tables ([`library::EquipmentTable`], the same

@@ -243,8 +243,8 @@ fn real_hazards_brest_fields_by_owner() {
 /// small shallow field of the harbour approach) straight across, surfaced, at periscope
 /// depth and with its keel at 30 m: the mean over many crossings at different places and
 /// scenario seeds, by the hit rule of the simulation (`opensh_sim::hazards::update` with
-/// the boat moved along the track). The observer, 2026-12-14 (`notes/observed/combat/hazards.md`):
-/// a VIIC leaving Brest surfaced crossed these fields almost every time, about 0.05 mines
+/// the boat moved along the track). Expected: a VIIC leaving Brest surfaced crosses these
+/// fields almost every time, about 0.05 mines
 /// a crossing of `Minefield#23` and 0.08 of `#26`; at periscope depth about 1-1.5; at 30 m
 /// under them all; a small 1 km field at 1-3 m well under 0.1 a pass.
 #[test]

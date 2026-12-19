@@ -1,4 +1,4 @@
-//! One simulation tick in the fixed system order of ADR 0016:
+//! One simulation tick in the fixed system order:
 //! weather → daylight → detail levels → orders → AI (helmsmen, convoys, then escorts) → physics → sea floor → collisions → hazards (mines, nets, survivors) → aircraft → weapons → guns → land → searchlights → ASW (depth
 //! charges, aircraft stores in the water) → convoys' reactions → damage → AI alarm → fire → sensors → TDC → supplies (fuel,
 //! air) → crew → mission
@@ -17,7 +17,7 @@ pub fn step(state: &mut SimState, orders: &[Order], events: &mut Vec<SimEvent>) 
 }
 
 /// A hook called after each system of a tick with the system's name (performance tests
-/// time the systems with it; the simulation itself never reads a clock, ADR 0013). The
+/// time the systems with it; the simulation itself never reads a clock). The
 /// unit type `()` is the no-op probe of [`step`].
 pub trait StepProbe {
     /// The system `system` has just run.

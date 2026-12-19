@@ -1,6 +1,6 @@
 # Guns: numbers (tests, real data, rates of fire)
 
-Part of [guns.md](guns.md): the figures the gun tests print and what to measure in the original.
+Part of [guns.md](guns.md): the figures the gun tests print and what to measure.
 
 Numbers. Synthetic (`tests/it/guns.rs`): stand-in 8.8 cm against a stopped 78 m merchant
 (2300 t) broadside at 1.5 km: 52–71 rounds, nearly all hits, sunk after 3.5–5 min; a 4-inch
@@ -24,17 +24,12 @@ is judged right against a veteran crew). Real data
 (`real_shelling_slow_ten_minutes_at_900_m`, seeds 1–4, the slice's VIIC and C2, stopped broadside
 at 900 m, the boat surfaced and stopped; the C2 sees the boat, is alerted about 15 s in and
 makes 7 kt 60 s later; a stock C2 has no gun in its `.eqp`, so the stock Liberty's 4.7-inch
-stands in, as the observed stock merchant had one deck gun; each boat with its set's
+stands in (one deck gun); each boat with its set's
 compartment hit points, hull armour and hull points). Times are the first hit / first leak /
 first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
 - stock (armour 100; the 4.7-inch's effect 12–30 never reaches it): 67–73 rounds, 7–8 hits,
   first hit 54–126 s, no leak, men down on 3 of 4 seeds (bridge and deck crews); integrity
-  1.00 throughout. Observed in the original stock game: first
-  damage at 3–6 min, hull 93 % at about 5 min, 83 % with flooding at about 6 min, still 83 %
-  at 9 min; another run 90 % at 13 min. **Open conflict**: with the observed armour rule and
-  the data no stock merchant round can touch the hull, yet the observed hull lost 7–17 %
-  (perhaps the original compares the round's penetration, 20–25, with the armour level 25,
-  or the observed hull figure counts something else).
+  1.00 throughout.
 - OAE (armour 40; 5-inch AP 35–400, HE 80–250, 3-inch AP 10–250, 20 mm 5–40): 1770–1900
   rounds, 89–118 hits; first hit 19–38 s, leak 118–258 s, casualty 41–109 s; integrity
   0.66–0.81 at 3 min, 0.49–0.62 at 5 min, 0.12–0.41 at 10 min, afloat on every seed; held
@@ -42,19 +37,19 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
 - GWX (armour 40; 5-inch AP 20–80, HE 17–45, 3-inch AP 8–50, 20 mm 0.3–7): 1770–1850
   rounds, 101–133 hits; first hit 28–51 s, leak 119–239 s on 3 seeds, casualty 28–92 s;
   integrity 0.83–0.96 at 3 min, 0.69–0.87 at 5 min, 0.41–0.87 at 10 min; afloat. Lighter
-  than the observed ceiling (its 20 mm never and its 5-inch only sometimes reach the armour).
+  than the test's ceiling (its 20 mm never and its 5-inch only sometimes reach the armour).
 - `real_shelling_dive_after_hits` (dive to 40 m at Standard 90 s in): stock 0–2 hits before
   she is under, OAE 24–29, GWX 17–29; every boat survives but one GWX seed (sunk at 575 s).
 - With the crew-rated rate of fire and spread (first reading, since replaced
-  by the observed table; the default rating 3 laid within 0.44 of `Max error angle`): stock 74–80
+  by the crew table; the default rating 3 laid within 0.44 of `Max error angle`): stock 74–80
   rounds, 14–17 hits, integrity 1.00; OAE 917–1554 rounds, 202–264 hits, first hit 17–23 s,
   leak 68–141 s, integrity 0.65–0.79 at 3 min, 0.22–0.60 at 5 min, 0.00–0.22 at 10 min,
-  **sunk at 342 s and 514 s on 2 of 4 seeds** (within the observed ceiling of not lost
+  **sunk at 342 s and 514 s on 2 of 4 seeds** (within the test's ceiling of not lost
   before 5 min, past the earlier "afloat on every seed"; the stopgap is not refitted); GWX
   1465–1498 rounds, 184–219 hits, integrity 0.83–0.96 / 0.59–0.77 / 0.22–0.50, afloat. Dive
   test: stock 3–4 hits before she is under, OAE 46–77 (one seed sunk at 227 s), GWX 35–53.
   The figures above are from before.
-- With the observed crew table (default rating 3: skill 0.8, spread 0.2 of the
+- With the crew table (default rating 3: skill 0.8, spread 0.2 of the
   angle, pause up to 0.4 of `Max fire wait`): stock 89–90 rounds, 22–29 hits, integrity
   1.00; OAE 895–1531 rounds, 338–558 hits, first hit 17–18 s, leak 39–109 s, integrity
   0.65–0.69 at 3 min, **sunk on every seed: 234, 263, 461, 491 s** (two before 5 min, the
@@ -72,7 +67,7 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   run gave stock 1.00 throughout, OAE sunk at 234–491 s, GWX 0.05–0.25 at 10 min and
   afloat): stock 89–90 rounds, 22–29 hits, first leak 55–247 s, integrity 0.65–0.88 at
   3 min, 0.67–0.73 at 5 min, **0.51–0.62 at 10 min** (no flooding to speak of, afloat and
-  level; below the test's 0.75 bar from the observed 7–17 %: the stock check fails); OAE
+  level; below the test's 0.75 bar: the stock check fails); OAE
   661–1223 rounds, 229–473 hits, integrity 0.32–0.63 at 3 min, sunk at 205–452 s (seed 4
   at 205 s, 5 s inside the 210 s floor: fails); GWX 1029–1515 rounds, 394–486 hits,
   integrity 0.65 at 3 min, 0.45 at 5 min, 0.00–0.17 at 10 min, sunk on 2 of 4 seeds
@@ -80,7 +75,7 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   1.00); OAE 153–157, every boat lost after the dive; GWX one seed afloat. Comparing `AP`
   with the level alone (no factor, tried first): stock 0.02–0.33 at 10 min and one seed
   sunk after the dive, OAE sunk at 191–218 s.
-- With the observed aim and hit rules on top (a silhouette point per volley;
+- With the silhouette aim and hit rules on top (a silhouette point per volley;
   tower and casing hits spare the hull): stock 89–90 rounds, 22–28 hits, integrity
   0.69–0.81 / 0.44–0.70 / **0.31–0.51** at 3 / 5 / 10 min, afloat, level; OAE sunk at
   106–121 s on every seed; GWX sunk at 240–302 s on every seed. Most hull loss now comes
@@ -124,7 +119,7 @@ crew would fire between its first and last round, and props fire nothing).
 destroyer's light flak fires 300 m inside `[AI AA guns] Max fire range` and not 400 m beyond
 it while the main guns fire at both (stock also at 1.5 km: main guns only).
 
-With the observed crew table (default veteran crews, pause up to 0.4 of `Max fire
+With the crew table (default veteran crews, pause up to 0.4 of `Max fire
 wait`): per mount stock 4.7-inch singles 11–12 rounds a minute, 4-inch twins 16–18; OAE
 4-inch twins 21–25, 4.7-inch twins 17.5, 5-inch singles 6; 20 mm stock 75–248, OAE 243–365,
 GWX 143–235; 2-pdr quadruples 107–224; 40 mm twins 61–124. Whole ships: stock 185–1077
@@ -148,6 +143,6 @@ up to 60 in one second); OAE 20–1475 (23 classes, 8.4 rounds/s, up to 51); GWX
 classes, 7.8 rounds/s, up to 90, the GWX Fletcher's seven 20 mm). Before the props fix the
 same, plus the OAE and GWX props firing (2 rounds in 120 s per range finder).
 
-To measure in the original: rate of fire of the deck gun and flak with a normal crew, hit
+To measure: rate of fire of the deck gun and flak with a normal crew, hit
 rates by range and sea state, how many hits sink a merchant, damage of shell hits to the
 boat, the time gun crews need before a dive.

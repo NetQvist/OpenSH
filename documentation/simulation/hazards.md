@@ -3,8 +3,7 @@
 ## Hazards and aftermath
 
 Module `hazards` (`src/crates/opensh-sim/src/hazards/`: `field` minefields and nets, `survivors`,
-`save`), run after collisions. What the original does: observed account
-(`notes/observed/combat/hazards.md`): minefields guard harbour approaches and
+`save`), run after collisions. In play: minefields guard harbour approaches and
 channels, touching a mine does heavy damage and often sinks the boat; nets block entrances at
 depth, stop and damage the boat, the way past is the gap or over on the surface; a sinking
 ship puts out lifeboats and men in the water that drift for a while, atmosphere only (the
@@ -21,9 +20,8 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   the depth band `HeightIntervalMin/Max`, a net's `Height` (its
   top) and the window it is in place (`from` .. `until`, simulation seconds;
   `Field::active_at`). A field with no
-  line (or no density) is dropped: 2 stock, 2 OAE, 8 GWX of 124 / 503 / 580
-  (`notes/formats/mis/README.md`).
-- *Field shape and density* (*observed* reading, untested): a minefield is the band a
+  line (or no density) is dropped: 2 stock, 2 OAE, 8 GWX of 124 / 503 / 580.
+- *Field shape and density* (*our reading*, untested): a minefield is the band a
   circle sweeps along its line, the waypoint `Radius` the circle's radius (km; the band is
   twice as wide), with round ends; a one-point field is a disc. `Density` is mines per km².
   Where two segments' circles overlap (at a waypoint) a mine is the earlier segment's
@@ -46,23 +44,21 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   (keel to tower top or the ship's top; a ship's keel at its `Draft`, *data*) and its body
   comes within the mine's body radius (from `NavalMine.dat`, 1.91 m) of the hull's
   outline (length × beam) across: the swept width is the beam and the mine (OAE VIIC 5.3 +
-  3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays (the
-  *observed* reading). The specification's touch is different (twoteam/behaviour_spec_two_team.md 11.2
-  (A), round 5): the boat's or ship's `.zon` collision spheres (stock VIIC: 19 along the
-  centre line, radii about 0.7–3.3 m, none for the tower) against the mine model's own
-  surface; it makes contacts rarer and does not explain the observed surfaced hits (A?).
+  3.8 = 9.1 m), not a wider trigger radius, and a mine just below the keel stays. A finer touch would be the boat's or ship's `.zon` collision spheres
+  (stock VIIC: 19 along the centre line, radii about 0.7–3.3 m, none for the tower) against
+  the mine model's own surface; it would make contacts rarer and leave out the
+  surfaced hits.
   Not built: the spheres are read (`opensh_assets::unit::gun_zones::collision_spheres`) but
-  not yet placed in model space for hulls. **Everyone is hurt, only the field's dates matter** (twoteam/behaviour_spec_two_team.md 11.2 (A); a net still acts by side). The **depth band** is centred on
+  not yet placed in model space for hulls. **Everyone is hurt, only the field's dates matter** (a net still acts by side). The **depth band** is centred on
   `HeightIntervalMin` and as thick as the Min-Max gap (a field set -15 to -4 m lies 9.5 to
-  20.5 m down, so surfaced boats pass over; 11.2 (A)). **Blasts trigger mines too**
+  20.5 m down, so surfaced boats pass over). **Blasts trigger mines too**
   (`blast_triggers`, after the escorts' tick): a depth charge within its `range`, a torpedo
   warhead or other explosion within the mine's full-damage radius, a shell hit or splash
-  within a mine's body radius sets off the mines in reach (11.2 (A)); a mine's own blast sets off no other. Every mine that goes off **shoves ships**
-  and boats within its outer radius away from it, by at most `SHOVE_MAX_M` (3 m, *guess*:
-  the specification gives no size) falling to nothing at the radius. It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
+  within a mine's body radius sets off the mines in reach; a mine's own blast sets off no other. Every mine that goes off **shoves ships**
+  and boats within its outer radius away from it, by at most `SHOVE_MAX_M` (3 m, *guess*)
+  falling to nothing at the radius. It sets off: `MineDetonated { unit, position }` and an `Explosion` at the mine. Its damage is the
   mine's own record (*data*: `NavalMine.zon` `Explossive` `AmmoDamageInfo`, stock and GWX
-  effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m; observed
-  play agrees), the effect rolled in its range and applied by `damage` exactly as a depth
+  effect 200–320, full-damage radius 2 m, outer 40 m; OAE 150–200, 10 m, 40 m), the effect rolled in its range and applied by `damage` exactly as a depth
   charge's record (`boat_depth_charge_damage`: full within `MinRadius`, falling to the
   hull-damage edge; ships `ship_depth_charge_effect` out to `MaxRadius`). The mine is
   remembered as gone (`detonated()`); this tick's blasts are `blasts()`. The
@@ -75,7 +71,7 @@ in `#36`) and the arc read as 10 km wide, an OAE VIIC crossing it straight sets 
 average no mine surfaced (`#23`, `#26`: the keel at 4.6 m), 0.32 / 0.40 at periscope depth
 (the hull from 1.3 to 12 m), 0.15 / 0.14 with its keel at 30 m (the tower top at about 19 m,
 inside the band), and 0.091 through Brest's small `Minefield#36` surfaced (9.1 m swept,
-test `real_hazards_brest_field_crossings`). *Observed* (kept; the specification wins): about
+test `real_hazards_brest_field_crossings`). Earlier target (kept, not followed): about
 0.05 / 0.08 surfaced, 1–1.5 at periscope depth and none at 30 m, against the earlier band
 (4–15 m deep), which gave 0.049 / 0.066, 0.69 / 0.94 and none. No
   detection: no report, no sound contact, not on the map; the crew learns of a
@@ -104,7 +100,7 @@ test `real_hazards_brest_field_crossings`). *Observed* (kept; the specification 
   units): 0.11–0.22 → below 0.02 ms a tick under the bench lock (0.21–0.29 → 0.02–0.03
   ms on a loaded machine; `documentation/simulation/performance.md`, "Performance").
 - *Survivors* (`survivors()`; `hazards::data`): only when the data has the lifeboat models
-  (`HazardConfig::survivors`, OAE and GWX; stock has none, observed). A ship that sinks
+  (`HazardConfig::survivors`, OAE and GWX; stock has none). A ship that sinks
   puts out the lifeboats its `.val` names (*data*: one `Lifeboat<size>` node creating a
   group of `Main_dummyLB.dat` with 1-5 slots of two boats, each of the three models
   `Dmy_Raft01`, `Dmy_Raft02`, `Dummy_Rowboat` (variants 0-2; the rowing boat drifts like
@@ -119,15 +115,14 @@ test `real_hazards_brest_field_crossings`). *Observed* (kept; the specification 
 - *Count* (`survivor_tally()`, `tally_of(ship)`: `SurvivorTally { ship, launched, rescued,
   gone }`, `adrift()`): each sunk ship's lifeboats as they go: put out, taken aboard (below),
   gone at the end of their drift or past the 96. Ships without lifeboats are not listed.
-- *Rescue* (`survivors::rescue`, once a second; *ours*: neither the data nor the packs'
-  documents have a rescue, and the packs' documents say the player's boat cannot help
-  survivors): a living surface ship of the sunk ship's side, at most `RESCUE_SPEED` (4 m/s),
+- *Rescue* (`survivors::rescue`, once a second; *ours*: the data has none, and the
+  player's boat cannot help survivors): a living surface ship of the sunk ship's side, at most `RESCUE_SPEED` (4 m/s),
   whose hull box comes within `RESCUE_REACH` (15 m) of a lifeboat takes it aboard: the boat
   goes, and per rescuer and sunk ship `SurvivorsRescued { rescuer, ship, position,
   lifeboats }`. Ships do not steer for survivors (a convoy's slow ships take what lies in
   their track): no set's data has a rescue (no rescue-ship class or role, no key in any cfg,
   `.val` or library file; GWX's air-sea rescue launch is a roster entry with no rescue data)
-  and no approved pack document describes one, so going out of the way for them would be
+  so going out of the way for them would be
   ours alone. Submarines take nobody. No effect on the player (no report: the data has no
   line).
 - *Men in the water* are not the simulation's: in the packs' data the debris pieces put
@@ -184,8 +179,7 @@ the boats are set 30 m to leeward in 100 s; a ship in an unknown owner's field s
 at 60 s nothing before then and a mine after. Real data (`tests/it/real_hazards.rs`, three sets): the models measure as
 above in all sets; mine records stock / GWX 200-320, 2 / 40 m, OAE 150-200, 10 / 40 m,
 square 20 m, mine and net visible under water; 46 OAE and 91 GWX ship models with 2-10
-lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads (counts in
-`notes/formats/mis/README.md`); the slice boat at 3 m/s and 28 m keel into a field of density 1875 (as dense as the
+lifeboats, rafts 326 m / 7200 s (GWX second 540 m); every ordnance unit reads; the slice boat at 3 m/s and 28 m keel into a field of density 1875 (as dense as the
 data's 75 read as a share of squares)
 sets off a mine after 215-217 s: integrity stock 0.30, OAE 0.61, GWX 0.65 (the hull
 under the 6.5 fall-off and the 8.2 armour bar); running on at 28 m without orders, three
@@ -207,6 +201,6 @@ compartments of R / 2 and the crush-depth floor; the OAE and GWX figures predate
 always. Hit on the surface: OAE 0/4 lost to one or two; GWX 4/4 to one mine or one charge;
 stock 3/4 to a mine, 0/4 to a charge. The team on the surface is 3 men in GWX and 4 in stock
 against 8 in OAE (and 8 dived in every set; why the surfaced crew gives fewer men is not yet
-checked), and that, more than the blast, is why surfaced GWX and stock boats fare worse than dived ones here. Not yet
-as observed: GWX should usually be lost to one mine even when surfacing, and a boat hit
+checked), and that, more than the blast, is why surfaced GWX and stock boats fare worse than dived ones here. Open:
+GWX should usually be lost to one mine even when surfacing, and a boat hit
 on the surface should fare better than one hit dived.

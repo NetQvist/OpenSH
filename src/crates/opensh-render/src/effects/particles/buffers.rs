@@ -112,7 +112,7 @@ pub(crate) fn build_into<'b>(
                 s,
                 s.size,
                 true,
-                (time, &state.data),
+                (time, f32::INFINITY, &state.data),
                 density,
                 wind,
                 k,
@@ -120,7 +120,14 @@ pub(crate) fn build_into<'b>(
             )
         };
         if !data {
-            smoke(s, &state.funnel, time, density, wind, group);
+            smoke(
+                s,
+                &state.funnel,
+                (time, f32::INFINITY),
+                density,
+                wind,
+                group,
+            );
         }
         flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }

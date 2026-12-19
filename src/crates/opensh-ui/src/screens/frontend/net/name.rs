@@ -4,9 +4,9 @@
 use super::*;
 
 /// MULTIPLAYER's first page (`Page Net Main`): the `Player Name` box asks for the name
-/// first (observed: the name, then the game choice); OK takes it ([`NetAction::SetName`])
+/// first (the name, then the game choice); OK takes it ([`NetAction::SetName`])
 /// and shows LAN GAME, which opens the join page. The online service's button is hidden
-/// (the service is gone; ADR 0025). Cancel and back return to the main menu.
+/// (the service is gone). Cancel and back return to the main menu.
 #[derive(Debug, Default)]
 pub struct NetName {
     named: bool,

@@ -63,7 +63,7 @@ Five load → menu cycles of the first single mission (`cycles`), A and B alike:
 the first cycle the menu holds private 1.0 / 1.45 / 1.5–1.7 GB (stock / OAE / GWX), GPU
 291–295 / 623–627 / 592–600 MB and heap 78.7 / 110–112 / 201–203 MB, and each load ends
 at heap 320 / 393 / 366 MB, the same in cycles 2–5: no leak. What stays between missions
-by design: the original HUD's pages on the GPU (`game/loading.md`, about 150 / 450 / 420 MB
+by design: the station HUD's pages on the GPU (`game/loading.md`, about 150 / 450 / 420 MB
 with their fonts), the sound's decoded effects (heap `sound` 9 → 41 MB in OAE after the
 first mission), the land data. Each load reads the same megabytes again (679 / 4369 /
 3477 MB before, 536 / 3314 / 2561 after): nothing that survives a mission saves a read

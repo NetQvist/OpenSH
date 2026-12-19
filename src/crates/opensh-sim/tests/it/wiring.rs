@@ -526,7 +526,7 @@ fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent(
 fn flooding_makes_the_boat_heavy() {
     // Hold 40 m with `water` of the reserve buoyancy flooded at `telegraph` for 300 s: the
     // keel depth then and the deepest on the way. The pumps clear the water within the
-    // run and the dive tank then helps her back up (`documentation/simulation/depth.md`),
+    // run and the dive tank then helps her back up (`documentation/simulation/depth/dive-sequence.md`),
     // so how heavy she was shows in the deepest point, not the last.
     let hold = |water: f64, telegraph: EngineOrder| {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
@@ -563,7 +563,7 @@ fn flooding_makes_the_boat_heavy() {
         "{slow_deepest} {fast_deepest}"
     );
     // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.
-    // Deeper the same air moves less water (Boyle, `documentation/simulation/depth.md`): a
+    // Deeper the same air moves less water (Boyle, `documentation/simulation/depth/dive-sequence.md`): a
     // stopped boat with 40 % of her reserve flooded sinks faster than the blow catches her,
     // 30 % goes down to about 140 m before she turns.
     let surface = |water: f64| {

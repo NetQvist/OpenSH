@@ -248,6 +248,7 @@ impl BarracksPage {
                 .is_some_and(|m| m.wounded || m.wounded_last_patrol),
         );
         self.show_file_pictures(cx, m.as_ref());
+        self.show_file_decorations(cx, m.as_ref());
         for (k, (icon, label)) in FILE_QUALS.into_iter().enumerate() {
             let q = m.as_ref().and_then(|m| m.qualifications.get(k).copied());
             let (icon, label) = (cx.item(icon), cx.item(label));
@@ -259,6 +260,37 @@ impl BarracksPage {
                         .set_value(i, q.saturating_sub(QUALIFICATION_STRING) as usize);
                 }
                 cx.set_text(label, cx.string(q));
+            }
+        }
+    }
+
+    /// The file's decorations and bars of the chosen man (all hidden with nobody chosen):
+    /// every decoration place shows, with the medal's picture where he holds it and the
+    /// empty place where not; of the three grades of the Knight's Cross only the one he
+    /// holds shows, else only the first. The Morale, Endurance and Resilience labels sit
+    /// over their bars, the experience bar toward the next rank over the file's top.
+    pub(super) fn show_file_decorations(&self, cx: &mut ScreenCtx<'_>, m: Option<&ManView>) {
+        let on = m.is_some();
+        let label = cx.item(FILE_DECORATIONS_LABEL);
+        cx.show(label, on);
+        let places = decoration_places(m.map_or(&[][..], |m| &m.medal_icons));
+        for (k, item) in FILE_DECORATIONS.into_iter().enumerate() {
+            let id = cx.item(item);
+            cx.show(id, on && places[k]);
+            if let (Some(id), Some(m)) = (id, m) {
+                let held = m.medal_icons.contains(&k);
+                cx.state.set_value(id, usize::from(!held));
+            }
+        }
+        for item in FILE_BAR_LABELS {
+            let id = cx.item(item);
+            cx.show(id, on);
+        }
+        for (k, item) in FILE_BARS.into_iter().enumerate() {
+            let id = cx.item(item);
+            cx.show(id, on);
+            if let (Some(id), Some(m)) = (id, m) {
+                cx.state.set_slider(id, m.bars[k] as f32);
             }
         }
     }

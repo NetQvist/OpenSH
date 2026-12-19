@@ -68,6 +68,7 @@ struct VsOut {
     @location(5) @interpolate(flat) through_layer: vec4<f32>,
     @location(6) @interpolate(flat) inscatter_soft: vec4<f32>,
     @location(7) @interpolate(flat) light: vec4<f32>,
+    @location(8) @interpolate(flat) spray_fan: f32,
 };
 
 @vertex
@@ -87,6 +88,7 @@ fn billboard(vi: u32, inst: Instance) -> VsOut {
         + (fx.camera_right.xyz * rc.x + fx.camera_up.xyz * rc.y) * (0.5 * size);
     var corner = rc;
     var edge_fade = 1.0;
+    var spray_fan = 0.0;
     if dot(inst.sheet.xyz, inst.sheet.xyz) > 0.0 {
         // A sheet fixed in the world, spanned by the half-length (`streak`, along `v`) and
         // the half-height (`sheet`, `u` from its base at -sheet to its top): it stays where
@@ -120,26 +122,24 @@ fn billboard(vi: u32, inst: Instance) -> VsOut {
         } else {
             across = fx.camera_right.xyz;
         }
+        // Compute the projected direction BEFORE flipping the texture's transverse
+        // axis. Otherwise the minimum length correction can cancel the streak.
+        let up = normalize(cross(view, across));
         // The sprite's u runs upwards across a stretched quad (white water heaped on the
         // sea keeps its dense edge down).
         if dot(across, fx.camera_up.xyz) < 0.0 {
             across = -across;
         }
-        // The axis's direction on screen (`cross(view, across)` points along the axis, not
-        // against it: the reverse once made every short quad shorter than its width, a
-        // row of thin upright slivers seen broadside). The quad is at least as long on
-        // screen as it is wide (an end-on streak is a dot).
-        let up = normalize(cross(view, across));
         let extra = max(0.5 * size - axis_len * side_on, 0.0);
         let along = axis * c.y + up * (c.y * extra);
         world = inst.center_size.xyz + along + across * c.x * (0.5 * size);
-        // Screen-aligned corner for the puff normal.
-        let off = along + across * c.x;
-        let reach = max(axis_len * side_on + extra, 0.5 * size);
+        // Normal in the projected basis, independent of the streak's world size.
+        let off = up * c.y + across * c.x;
         corner = vec2<f32>(
-            dot(off, fx.camera_right.xyz) / reach,
-            dot(off, fx.camera_up.xyz) / (0.5 * size),
+            dot(off, fx.camera_right.xyz),
+            dot(off, fx.camera_up.xyz),
         );
+        spray_fan = select(0.0, 1.0, abs(inst.through_layer.w - 1.0) < 0.5);
         corner = clamp(corner, vec2<f32>(-1.0), vec2<f32>(1.0));
         // Flat sheets fade as the view turns along them (w: how much; tracers keep 0).
         edge_fade = mix(1.0, smoothstep(0.15, 0.6, side_on), inst.streak.w);
@@ -154,6 +154,7 @@ fn billboard(vi: u32, inst: Instance) -> VsOut {
     out.through_layer = inst.through_layer;
     out.inscatter_soft = inst.inscatter_soft;
     out.light = inst.light;
+    out.spray_fan = spray_fan;
     return out;
 }
 
@@ -168,6 +169,14 @@ fn shade(in: VsOut) -> Shaded {
     let tex = textureSample(sprites, sprite_samp, in.uv, i32(in.through_layer.w + 0.5));
     let size = in.emissive_size.w;
     var a = tex.a * in.albedo_opacity.a;
+    // Break up a stretched sheet of spray along its flight with the droplet
+    // texture. Blend to mean coverage when the fibres become subpixel.
+    let footprint = fwidth(in.uv);
+    if in.spray_fan > 0.0 {
+        let strands = textureSampleLevel(sprites, sprite_samp, in.uv, 5, 0.0).a;
+        let resolved = 1.0 - smoothstep(0.025, 0.12, max(footprint.x, footprint.y));
+        a *= mix(0.44, 0.25 + 1.6 * strands, resolved);
+    }
     // A single hull bubble transmits the background through the middle.
     // Beyond sin(theta) = 1/n the gas interface reflects the water instead.
     // Filter the rim across a pixel and fall back to its area for tiny bubbles.
@@ -302,6 +311,7 @@ struct MotionVsOut {
     @location(9) previous: vec4<f32>,
     // 1: the particle's motion is known.
     @location(10) @interpolate(flat) known: f32,
+    @location(11) @interpolate(flat) spray_fan: f32,
 };
 
 @vertex
@@ -332,6 +342,7 @@ fn vs_motion(@builtin(vertex_index) vi: u32, inst: Instance) -> MotionVsOut {
         current,
         motion.reproject * (motion.current * vec4<f32>(before, 1.0)),
         known,
+        b.spray_fan,
     );
 }
 
@@ -361,6 +372,7 @@ fn fs_motion(in: MotionVsOut) -> MotionOut {
         in.through_layer,
         in.inscatter_soft,
         in.light,
+        in.spray_fan,
     ));
     let own = in.known > 0.5 && s.coverage >= motion.params.y;
     var mv = vec2<f32>(0.0);

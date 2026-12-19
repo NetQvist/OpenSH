@@ -1,4 +1,4 @@
-//! The lobby's values (ADR 0025, "Joining"; `documentation/ui/multiplayer-pages.md`): the
+//! The lobby's values (`documentation/ui/multiplayer-pages.md`): the
 //! hello's checks from the running build and data, the boats a player may pick, the
 //! session settings between the pages' models (`opensh_ui::screens::frontend::net`) and
 //! the session's messages (`opensh_net`), the session room's rows.

@@ -53,9 +53,8 @@ transparent and the trees show bare trunks; read as opaque, they are coloured ca
 every pixel and under half (alpha 0–127: read by it, the whole surface is cut away), the background colour (the colour of most corners, at least two, covering at
 least 10 % of the pixels) is transparent and every other pixel opaque
 (`opensh-assets::textures::colour_key`, applied by the model material loading to every
-cut-out material). The original's own rule is not observed; the summer trees drawn this
-way look like full trees (headless still near the Brest narrows, forest agent,
-2026-12-17). The same textures are used by the harbour placements' trees, which get the
+cut-out material). The game's own rule is Unknown; the summer trees drawn this
+way look like full trees (OpenSH headless still near the Brest narrows, 2026-12-17). The same textures are used by the harbour placements' trees, which get the
 same cut-out (headless still off Brest, bare trunks before and foliage after, 2026-12-18).
 Restricted to an even alpha under half (fulltest2, 2026-12-18): a survey of every cut-out
 material of the three sets found, besides the kit's 25, cut-out materials in the packs with
@@ -86,15 +85,6 @@ Identical. (The mods did not touch vegetation patches; they only add `HSand/HRoc
 textures and a terrain type 9, `bfd.md`.)
 
 ## Open questions
-- Patch placement: the two-team specification (twoteam/behaviour_spec_two_team.md 5.16 (A),
-  corrected by the analysis team's answers) puts ONE copy of the type's patch on each
-  coastal 5 km terrain tile without buildings, its middle within 1 km of the tile's centre,
-  turned at random, trees on ground below 6 m dropped; hundreds to about two thousand trees
-  per patch. OpenSH does that (`documentation/rendering/forests.md`). The analysis team's
-  round-2 answers (twoteam/behaviour_spec_two_team.md 5.16 (A)) fix the rest: tiles of 5000 m
-  on multiples of 5000 m from the world origin (map 0/0), coastal when the highest of 26 x 26
-  samples 200 m apart (edges included) is at least 6 m and the lowest below 0 m (no share),
-  the type read at the tile's centre through the `Terrain.cfg` section whose dates hold the
-  mission date, any location model listed for the tile removes the forest, no slope limit.
-  The earlier repeating grid, slope rule, 20 x 20 samples and nearest-land-point type are gone.
+- Patch placement: the data does not say where a patch goes; OpenSH's own rule is in
+  `documentation/rendering/forests.md`.
 - Units (10 m per model unit assumed, Likely: see "Tree models").

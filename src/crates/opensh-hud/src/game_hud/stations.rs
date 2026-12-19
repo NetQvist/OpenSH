@@ -30,7 +30,7 @@ pub fn parse_station(s: &str) -> Option<Station> {
     })
 }
 
-/// The station of a key (the original's default keys, `notes/manual/controls.md`).
+/// The station of a key (the default keys).
 pub fn station_key(code: winit::keyboard::KeyCode) -> Option<Station> {
     use winit::keyboard::KeyCode as K;
     Some(match code {
@@ -64,8 +64,7 @@ pub fn station_scope(station: Station) -> Scope {
 }
 
 /// Whether the station's optic shows the world: at a periscope station while that
-/// periscope is working and out of its well (any share raised; lowered it is black, as
-/// observed by an agent playing the original stock game, `notes/observed/ui/stations.md`). A
+/// periscope is working and out of its well (any share raised; lowered it is black). A
 /// raised head under the water still shows the world, seen from the head's real height
 /// under the surface (`periscope::awash_note`; *open value*); the other optics always (the
 /// UZO's own blind reason is drawn by `periscope::blind_reason`).
@@ -115,9 +114,8 @@ pub fn on_deck(station: Station) -> bool {
 /// Whether the boat's bridge is above water: the reference point (the surfaced waterline,
 /// `Depths::reference_depth` of the gauge's keel depth) at most the simulation's surfaced
 /// tolerance under the sea, the same rule that sends the bridge watch and the gun crews
-/// below (`crew` `on_dive`). A dived boat's bridge is under: an agent playing the original
-/// stock game found the bridge, deck gun and flak keys doing nothing at 12 m
-/// (`notes/observed/ui/stations.md`, 2026-12-12). The sea's waves are not counted (the
+/// below (`crew` `on_dive`). A dived boat's bridge is under: the bridge, deck gun and flak
+/// keys do nothing at 12 m. The sea's waves are not counted (the
 /// simulation has none).
 pub fn bridge_above_water(p: &PlayerView) -> bool {
     p.depths.reference_depth(p.keel_depth) <= opensh_sim::sensors::SURFACED_MAX_DEPTH

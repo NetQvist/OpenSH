@@ -306,9 +306,8 @@ constant of our own is listed in `open-values/guesses-audit.md` ("Wake model fro
    (`trail_widens_and_fades`) and three in a steady turn with the sweep
    (`a_turning_trail_stays_where_it_was_laid_and_widens_smoothly`). Every point is laid
    where the stern was and stays there; a one-way turn lays a curve that bends one way only
-   past its first half length (same test). The original's band was observed not to widen
-   over its white strip; this follows the physics instead (the growth over a strip time is
-   a few tenths of the start width).
+   past its first half length (same test). The widening follows the physics (the growth
+   over a strip time is a few tenths of the start width).
 2. **The turn's sweep from geometry** (`wake::swept_width`, `wake-foam-trail.md`, "Trail
    curve", 2). The swept width `Δ = R − √(R² − x_s²)` (about `x_s² κ / 2`, `x_s = 2L/3`) is
    added inside the stern's path, which itself runs `Δ` outside the pivot's: seen from the
@@ -321,8 +320,8 @@ constant of our own is listed in `open-values/guesses-audit.md` ("Wake model fro
    of 127–133 m for its centre with a drift of 7–7.5° there and 21° at the stern (stock and
    GWX alike), the 21° of section 5, building up over about 15 s after the rudder's 4 s,
    with no outward kick of the whole hull.
-3. **The calm band outlives the foam** (`wake::CalmBand`, `ocean/lingering-foam.md`, "The
-   calm band"): an enhancement beyond the original drawn with the lingering foam setting.
+3. **The calm band outlives the foam** (`wake::CalmBand`, `../ocean/lingering-foam.md`, "The
+   calm band"): an enhancement of ours drawn with the lingering foam setting.
    The slick runs on past the foam's end for minutes (1/e in 300 s in light wind, gone by
    ten minutes, the trail the presentation keeps), sooner in stronger wind, none in a rough
    sea; seen from above the water only.

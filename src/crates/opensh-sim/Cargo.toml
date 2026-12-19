@@ -1,6 +1,6 @@
 [package]
 name = "opensh-sim"
-description = "Layer 4: the deterministic fixed-step simulation (ADR 0013, 0016)."
+description = "Layer 4: the deterministic fixed-step simulation."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -26,8 +26,7 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
 - *Likely*: sizes, speeds, the emission radius (`EmissionArea[0]`) and the root offsets are in
   model units of 10 m; `EmissionArea[1]` is the cone's half-angle in degrees; `Weight` is a
   share of g (negative: buoyant). Ground: the torpedo explosion's spray, speed 3 ± 2.5 at
-  weight 0.8, climbs 45–60 m in these units, the observed column's height
-  (`notes/observed/combat/sinking.md`); the gun flame's 0.03 is 0.3 m, a 3 cm flame
+  weight 0.8, climbs 45–60 m in these units; the gun flame's 0.03 is 0.3 m, a 3 cm flame
   otherwise.
 - *Likely*: `GlobalScale` (`LifeScale`, `DensityScale`, `VelocityScale`, `WeightScale`,
   `SizeScale`, `SpinScale`) multiplies the generator's bitmaps' values: the big shell's splash
@@ -35,8 +34,7 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
 - *Likely*: `GlobalScale.Distance` and `GlobalScaleFar.Distance` (the packs) are camera
   distances in the same length unit of 10 m: the near one is 10 in every one of the GWX
   library's 144 generators, the far ones 25–700 (the muzzle flashes and explosions 700, 7 km);
-  read as metres the propeller wash (10 → 35) would be gone at 35 m, where the observer saw it
-  dense (`notes/observed/presentation/underwater.md`). Read 2026-12-15 from the bytes.
+  read as metres the propeller wash (10 → 35) would be gone at 35 m. Read 2026-12-15 from the bytes.
 - *Likely*: `Blending` 1 additive, 0 alpha; `Alignement` 2 a sprite lying flat on the sea
   (the one-off rings `twirl_soft_big`, `expl_hallo`, `splash_donut` with rate 0.01 and
   `MaxParticles` 1: one at the start); `GlobalColorScale` an `f32` multiplier.
@@ -50,7 +48,7 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
   decoder leaves raw: 12-byte records of a size word (8; one reads 10), the share (`f32`) and
   the colour (`0xRRGGBBAA`); stock's same list decodes. *Likely* the same keys: the other
   records match the sibling bitmaps' (`0a0a0a`); OpenSH reads them (`raw_colours`).
-- *Unknown*: how the original scales the additive halos' brightness (the deck camera's gun
+- *Unknown*: how the additive halos' brightness is scaled (the deck camera's gun
   fire carries halos 20–30 units wide at opacity 0.05–0.7); `RandomMotion`, `InertiaCoef`,
   `LocalMovement`, `SequenceParameters` (not drawn by OpenSH).
 
@@ -127,7 +125,7 @@ in all three sets (identical); the packs' `Baza_FX` libraries for `EffectsProxim
 - *Confirmed*: `EventCamera.cfg` `[TorpedoImpact]` `ShakeMagnitude=0.02 ShakeFrequency=30
   ShakeDuration=2 BlurIntensity=0.01 BlurDuration=1`, the same in all three sets.
   *Likely*: seconds and hertz; the magnitude an angle in radians, the blur a share of the
-  picture's width (Unknown: the original's units).
+  picture's width (Unknown: the units).
 - *Confirmed*: OAE's `EffectsProximityCtrl` values: `DropletsPerSec` 3 (bow, bullets, hull
   water, the crests' spray), 5 (`DC_WaterImpact`), 8 (`BAZA_Splash_obuz`), 10
   (`DC_WaterExplosion`), 15 (`Torpedo_explosion`); `DropletsMaxDuration` and

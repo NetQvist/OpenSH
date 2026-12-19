@@ -1,5 +1,5 @@
 //! Which officer orders are carried out now (`documentation/ui/officer-orders.md`, "When an
-//! order is refused"; `notes/observed/ui/officers-bar.md`).
+//! order is refused").
 //!
 //! Every order of an officer needs his post held, else it is refused with his post's own
 //! line (strings 4970–4975: helm, charts, weapon officer, radioman, sound station, watch

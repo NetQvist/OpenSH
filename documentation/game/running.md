@@ -19,10 +19,10 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | Flag | Meaning |
 |------|---------|
 | `--data <dir>` (repeatable) | data roots, later overlay earlier; default `OPENSH_DATA` (with the `OPENSH_MODS` layers) |
-| `--mod <dir>` (repeatable) | a mod layer over the data (a folder laid out like a root), later layers win (ADR 0019, `opensh_app::data::open_layers`) |
+| `--mod <dir>` (repeatable) | a mod layer over the data (a folder laid out like a root), later layers win (`opensh_app::data::open_layers`) |
 | `--profile stock\|oae\|gwx` | the data set's profile (default `OPENSH_PROFILE`, else detected from the data); see "Data profile" |
 | `--mission <vpath>` | a `.mis` file (window default: the main menu; headless default: the built-in slice scenario) |
-| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario` (the data set's Flower-class corvette, `simulation/escorts.md`); `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
+| `--scenario slice\|escort\|air` | built-in scenario when no mission is given (headless default `slice`; `escort`: the slice with a hunting escort, `asw::slice_escort_scenario` (the data set's Flower-class corvette, `simulation/escorts/contacts-and-crews.md`); `air`: the slice with the data's longest-ranged depth-charge patrol aircraft 8 km north at 300 m flying south at 60 m/s, `session::air_scenario`) |
 | `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
@@ -40,7 +40,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--join <address[:port]>` | headless multiplayer: join the battle hosted there, follow it for `--seconds` and print the end state's hashes |
 | `--port N` | window: the port the multiplayer Create game listens on (default 47624, *our choice*) |
 | `--replay <file>` | play a replay back (`replays.md`): in the window, with free cameras and time compression, no orders taken; with `--verify` headless at full speed, printing `match` or the tick of the first difference (exit code 1) |
-| `--import-career <folder>` | import a career of the original game from its career folder into the careers folder next to the settings file, print the save and what was not carried over, and exit (`../campaign/career-import.md`) |
+| `--import-career <folder>` | import a career saved in the stock data set's format from a stock install's career folder into the careers folder next to the settings file, print the save and what was not carried over, and exit (`../campaign/career-import.md`) |
 | `--record <file>` | headless: record the run as a replay into this file (window games record themselves only with the setting `[Replays] Record=1`, off by default; `replays.md`) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
 | `--start-weather <weather>` | headless, start a fresh scenario at settled conditions using any preset or levels from `--weather-at`. Includes wind, mutually exclusive with `--wind`. Timed changes still follow their usual rates. |
@@ -53,8 +53,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
 | `--view external\|bridge\|periscope\|remote`, `--look <deg>`, `--look-pitch <deg>`, `--zoom` | start camera (`remote`: the remote camera on the newest of the player's weapons in flight, `game/event-camera.md`); `--look` is relative to the bow, `--look-pitch` the first-person view's elevation (+ up) |
-| `--station <name>` | start station of the original HUD (overrides `--view`; with neither, a windowed mission with the original's HUD starts in the command room, as the original's missions do): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
-| `--overlay-hud` | the interim text HUD instead of the original's HUD and station pages (a debugging aid) |
+| `--station <name>` | start station of the station HUD (overrides `--view`; with neither, a windowed mission with the station HUD starts in the command room): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
+| `--overlay-hud` | the interim text HUD instead of the station HUD and its pages (a debugging aid) |
 | `--yaw`, `--pitch`, `--distance`, `--focus <unit id>` | external camera |
 | `--width`, `--height`, `--backend`, `--msaa`, `--exit-after-frames`, `--show-controls` | as in the viewer; given on the command line, the size wins over the settings file's `[Video] Resolution` (`game/settings.md`) |
 | `--no-land` | no terrain and no harbours (open sea everywhere; a testing aid) |

@@ -1,4 +1,4 @@
-//! Shared application shell (ADR 0006, layer 5): the helpers every executable needs, so the
+//! Shared application shell (layer 5): the helpers every executable needs, so the
 //! game and the viewer do not each carry a copy.
 //!
 //! - [`logging`]: `tracing` subscriber setup.
@@ -6,7 +6,7 @@
 //! - [`data`]: opening the data roots and mod layers (`--data`/`OPENSH_DATA`,
 //!   `--mod`/`OPENSH_MODS`).
 //! - [`profile`]: which data set it is (stock, OAE, GWX, unknown), and OpenSH's per-profile
-//!   settings for differences the data cannot express (ADR 0019).
+//!   settings for differences the data cannot express.
 //! - [`mod_options`]: a data set's optional mods (catalogue, folders, layers at load).
 //! - [`image_io`]: writing screenshots (PNG / JPEG).
 //! - [`keys`]: the data's keyboard command files, the pack keys and the `keys.ini` overrides

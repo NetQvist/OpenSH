@@ -91,7 +91,7 @@ usually does not match the file on disk.
 
 **Texture-flag bits** (stock, 1344 textured materials; all inferred from correlations):
 
-| Bits | Observation | Reading |
+| Bits | Correlation | Reading |
 |------|-------------|---------|
 | 2, 3, 4 | set in 1235 / 1342 / 1336 | Unknown (filtering/mip-like defaults) |
 | 0 | 197; texture has 8 alpha bits in 189/196 (vs 430/1135 without) | "texture has an alpha channel" (Likely) |

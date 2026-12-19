@@ -8,8 +8,8 @@ disk clean-up: `build-folders.md`.
 | Model | Use for |
 |-------|---------|
 | **Haiku** | Mechanical, well-specified jobs: file sweeps and listings, grep/search summaries, format conversion, renaming/reformatting notes, checking files against a checklist, simple data extraction from text or tables. |
-| **Sonnet** | Most delegated work: reading and paraphrasing documents/manuals into notes, describing screenshots, inspecting data files and drafting format notes, simple well-scoped code (small parsers of simple formats, CLI wiring, tests), focused reviews. |
-| **Opus** (main session's model) | When the job needs it: architecture and ADRs, **code with advanced structures** (core data models, parsers of complex binary formats, renderer/simulation architecture, concurrency, public APIs other crates build on), tricky format reverse-engineering from data, cross-cutting design, ambiguous judgement calls, final review of important changes. |
+| **Sonnet** | Most delegated work: writing documentation, describing screenshots, inspecting data files and drafting format notes, simple well-scoped code (small parsers of simple formats, CLI wiring, tests), focused reviews. |
+| **Opus** (main session's model) | When the job needs it: architecture, **code with advanced structures** (core data models, parsers of complex binary formats, renderer/simulation architecture, concurrency, public APIs other crates build on), tricky format analysis from the data, cross-cutting design, ambiguous judgement calls, final review of important changes. |
 
 - **Opus subagents are allowed** (`model: "opus"`) for advanced tasks of the kinds above —
   e.g. a renderer, a complex binary-format reader, a data model — so several advanced pieces
@@ -45,18 +45,18 @@ disk clean-up: `build-folders.md`.
   invisible, unfocused window, never full screen, no cursor grab, sound to the null output
   with the mixer still running (`documentation/game/running.md`, "Quiet mode"). Scripts in
   `tools/` that launch the game set it themselves.
-- Exceptions only: the observer asks for a window to be opened for them, or a specific test
+- Exceptions only: the user asks for a window to be opened for them, or a specific test
   genuinely needs a visible window or real sound output; the agent then says why in its
   report.
 
 ## Briefs
 - Briefs must be self-contained: goal, exact input paths, the files the agent owns, and the
-  project's hard rules that apply (naming, clean-room, read-only `assets/`, no verbatim
-  copying of copyrighted text, provenance header, images saved as JPG). Agents don't read
+  project's hard rules that apply (naming, read-only `assets/`, no verbatim copying of
+  copyrighted text, value markers, images saved as JPG). Agents don't read
   `CLAUDE.md` reliably on their own: repeat what matters. Briefs frame the work as remaking a
   game's engine.
 - Every brief carries the line: "Run the game, viewer and examples headless; any windowed
-  run sets `OPENSH_QUIET=1` (no visible window, no sound) unless the observer asked for a
+  run sets `OPENSH_QUIET=1` (no visible window, no sound) unless the user asked for a
   window; say why if a test truly needs one."
 - Common briefs (local, gitignored, in `tools/local/analysis/`): `brief-code.md` for coding
   agents, `brief-common.md` for data-analysis agents. They may repeat the critical rules as

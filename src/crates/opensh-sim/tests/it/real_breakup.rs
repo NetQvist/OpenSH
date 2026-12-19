@@ -1,4 +1,4 @@
-//! Real-data tests for hull break-up (ADR 0004): the keel zones (`Zones.cfg` `Category=Keel`),
+//! Real-data tests for hull break-up: the keel zones (`Zones.cfg` `Category=Keel`),
 //! their `.zon` boxes and the hidden hull halves of every merchant class, and whether one
 //! torpedo breaks the keel amidships and at the stern. Ignored by default; run from `src/`
 //! with `cargo test -p opensh-sim --release --test real_breakup -- --ignored --nocapture`.
@@ -6,11 +6,11 @@
 use glam::DVec3;
 use opensh_sim::ai::{Route, Waypoint};
 use opensh_sim::damage::LossMode;
+use opensh_sim::damage::flotation::{self, Blast, FloatPlan, FloatTable, Reach, Strain, ZoneWater};
 use opensh_sim::damage::keel::{self, KeelTable, Section};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::ClassParams;
 use opensh_sim::weapons::WeaponsCommand;
-use opensh_sim::weapons::reliability::UNDER_KEEL_FACTOR;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
 };
@@ -118,8 +118,7 @@ fn real_breakup_merchant_sections() {
     }
 }
 
-/// The observed attack (by an agent playing the original stock game, 2026-12-12,
-/// `notes/observed/combat/sinking.md`): the boat stopped heading north, a stock C2 crossing from
+/// The attack: the boat stopped heading north, a stock C2 crossing from
 /// west to east at 7 kn about 500 m ahead, one torpedo from tube 1 straight ahead.
 /// The merchant starts at `start_x` metres east of the torpedo's track once the boat has
 /// opened tube 1's door (`Q`, [`opensh_sim::weapons::DOOR_SECONDS`]), so the shot leaves on the fire order.
@@ -301,23 +300,61 @@ fn attack(vfs: &Vfs, start_x: f64) -> Outcome {
     o
 }
 
-/// The magnetic pistol's under-keel blast ([`UNDER_KEEL_FACTOR`] × the warhead).
-const UNDER_KEEL: f64 = TORPEDO * UNDER_KEEL_FACTOR;
+/// The chance that one warhead of the set's mean effect at model-space `at` breaks a whole
+/// ship of `plan` in two, `length` m long: the plain blast, and the square hit on the
+/// critical zone it lands in at that zone's chance (armour bars left out: the warhead
+/// pierces the merchants' zones).
+fn break_chance(plan: &FloatPlan, at: DVec3, effect: f64, length: f64) -> f64 {
+    let Some(seam) = plan.seam else {
+        return 0.0;
+    };
+    let odds = |multiplier: f64, stretch: f64| {
+        let mut zones = vec![ZoneWater::default(); plan.boxes.len()];
+        let blast = Blast {
+            at,
+            effect: effect * multiplier,
+            reach: plan.reach,
+            stretch,
+        };
+        let load = flotation::strike(plan, &mut zones, blast, |q| q.y < 0.0, |_| 0.0);
+        let past = (blast.effect - plan.hull_points).max(0.0);
+        let strain = Strain {
+            at,
+            effect: blast.effect,
+            load: load + past,
+            spent: past / plan.hull_points,
+            settled: 0.0,
+        };
+        flotation::break_odds(&strain, seam, length)
+    };
+    let plain = odds(1.0, 1.0);
+    match plan.struck_zone(at) {
+        Some((_, z)) if z.critical_chance > 0.0 => {
+            let c = z.critical_chance;
+            (1.0 - c) * plain + c * odds(z.multiplier, 10.0 * z.multiplier)
+        }
+        _ => plain,
+    }
+}
 
-/// Break statistics per data set: one torpedo on contact amidships (4 m down at the side)
-/// against one detonating 1.5 m under the keel amidships (the magnetic pistol), on every
-/// merchant class with keel boxes. Observer input (the observer, 2026-12-12, from play): in the
-/// mod packs one contact hit amidships rarely breaks a medium merchant; breaking her back
-/// mostly comes from a magnetic shot under the keel or a cargo explosion; stock breaks
-/// far more often.
+/// Break statistics per data set by the flotation zones' rule: one warhead on contact
+/// amidships (4 m down at the side) against one fired under the keel amidships (it goes
+/// off where the hull's lowest zone lies above it), on every merchant class whose hull
+/// halves and zones the data has. The rule's outcome: a contact hit amidships breaks a
+/// merchant only now and then; the shot under the keel lands on the keel and breaks the
+/// classes whose keel is critical often (the packs' small merchants nearly always); stock's
+/// keels are critical at 5 % with five times the blast.
 #[test]
 #[ignore]
 fn real_breakup_contact_against_magnetic() {
     for (label, vfs) in data_sets() {
         let table = KeelTable::load(&vfs);
+        let floats = FloatTable::load(&vfs);
+        let reach = Reach::load(&vfs);
+        let effect = table.scale.torpedo_effect;
         let catalog = UnitCatalog::build(&vfs);
-        let (mut keeled, mut contact, mut magnetic) = (0usize, 0usize, 0usize);
-        let (mut medium, mut medium_contact) = (0usize, 0usize);
+        let (mut halved, mut contact, mut magnetic) = (0usize, 0.0, 0.0);
+        let (mut small, mut small_magnetic) = (0usize, 0.0);
         for e in catalog
             .entries()
             .iter()
@@ -333,45 +370,38 @@ fn real_breakup_contact_against_magnetic() {
                 continue;
             }
             let k = keel::keel_of(&vfs, &table, &class.model);
-            if !k.has_keel() {
+            let Some(plan) = flotation::plan_of(&vfs, &floats, &class.model, reach, k.break_z)
+            else {
                 continue;
-            }
-            keeled += 1;
-            let (b, t) = (p.hull.beam, p.hull.draught);
-            let side = DVec3::new(0.5 * b, -4.0f64.min(t), 0.0);
-            let keel_bottom = k
-                .boxes
-                .iter()
-                .map(|x| x.centre.y - x.half.y)
-                .fold(f64::MAX, f64::min);
-            let under = DVec3::new(0.0, keel_bottom - 1.5, 0.0);
-            let s_contact = k.strain(side, TORPEDO).map_or(0.0, |(_, r)| r);
-            let s_magnetic = k.strain(under, UNDER_KEEL).map_or(0.0, |(_, r)| r);
-            contact += usize::from(s_contact >= 1.0);
-            magnetic += usize::from(s_magnetic >= 1.0);
-            // Medium merchants: 4000-12 000 t (*our band*).
-            if (4.0e6..=12.0e6).contains(&p.mass) {
-                medium += 1;
-                medium_contact += usize::from(s_contact >= 1.0);
+            };
+            let Some(seam) = plan.seam else { continue };
+            halved += 1;
+            let (b, t, l) = (p.hull.beam, p.hull.draught, p.hull.length);
+            let side = DVec3::new(0.5 * b, -4.0f64.min(t), seam);
+            let under = plan.bottom_above(DVec3::new(0.0, -t - 1.5, seam), t);
+            let c = break_chance(&plan, side, effect, l);
+            let m = break_chance(&plan, under, effect, l);
+            contact += c;
+            magnetic += m;
+            // Small merchants: under 4000 t (*our band*).
+            if p.mass < 4.0e6 {
+                small += 1;
+                small_magnetic += m;
             }
         }
-        let share = |n: usize, of: usize| n as f64 / of.max(1) as f64;
+        let mean = |s: f64, n: usize| s / n.max(1) as f64;
         println!(
-            "{label}: {keeled} merchant classes with keel boxes; one torpedo breaks {contact} ({:.0} %) on contact amidships, {magnetic} ({:.0} %) under the keel; medium (4000-12 000 t): {medium_contact} of {medium} on contact",
-            100.0 * share(contact, keeled),
-            100.0 * share(magnetic, keeled),
+            "{label}: {halved} merchant classes with halves and zones; one torpedo at the seam breaks them at {:.1} % on contact, {:.1} % under the keel; small (under 4000 t): {:.1} % under the keel over {small}",
+            100.0 * mean(contact, halved),
+            100.0 * mean(magnetic, halved),
+            100.0 * mean(small_magnetic, small),
         );
-        assert!(keeled > 0, "{label}");
-        assert!(share(magnetic, keeled) >= 0.9, "{label}: under-keel breaks");
-        if label == "stock" {
-            assert!(share(contact, keeled) >= 0.6, "{label}: contact breaks");
-        } else {
-            assert!(share(contact, keeled) <= 0.35, "{label}: contact breaks");
-            assert!(
-                share(medium_contact, medium) <= 0.2,
-                "{label}: medium merchants"
-            );
-        }
+        assert!(halved > 0, "{label}");
+        assert!(mean(contact, halved) <= 0.15, "{label}: contact breaks");
+        assert!(
+            mean(magnetic, halved) >= mean(contact, halved),
+            "{label}: under the keel"
+        );
     }
 }
 
@@ -384,6 +414,8 @@ struct HitOutcome {
     timeline: Vec<(f64, f64, f64)>,
     max_list: f64,
     cargo_exploded: bool,
+    /// Share of the reserve buoyancy her flooded zones hold at the end (0..1).
+    held: f64,
 }
 
 /// A stopped C2 of the data set (`KLS`, the observed merchant) with the data's keel and
@@ -391,12 +423,27 @@ struct HitOutcome {
 /// (`magnetic`) one detonating 1.5 m under her keel. `cargo` is the mission's `CargoInt`
 /// (0 freight, 1 ammunition). Runs `seconds`.
 fn hit_c2(vfs: &Vfs, magnetic: bool, cargo: i64, seed: u64, seconds: f64) -> HitOutcome {
+    hit_ship(vfs, "KLS", &[(0.0, magnetic)], cargo, seed, seconds)
+}
+
+/// A stopped ship of class `name` with the data's keel, flotation and burn zones, hit at
+/// once by torpedoes at `hits` (metres forward of midships; `true`: under her keel, 1.5 m
+/// below it, else on contact 4 m down on her starboard side). `cargo` is the mission's
+/// `CargoInt` (0 freight, 1 ammunition). Runs `seconds`.
+fn hit_ship(
+    vfs: &Vfs,
+    name: &str,
+    hits: &[(f64, bool)],
+    cargo: i64,
+    seed: u64,
+    seconds: f64,
+) -> HitOutcome {
     let catalog = UnitCatalog::build(vfs);
-    let class = catalog.load(vfs, "KLS").expect("C2 class");
+    let class = catalog.load(vfs, name).expect("ship class");
     let mut state = SimState::new(seed);
     let cid = state.add_class(class);
     let ship = state.spawn(
-        "C2",
+        name,
         UnitKind::Ship,
         Side::Allies,
         cid,
@@ -412,28 +459,39 @@ fn hit_c2(vfs: &Vfs, magnetic: bool, cargo: i64, seed: u64, seconds: f64) -> Hit
     let body = state.bodies[ship.index()];
     let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());
     let hull = state.damage.hull(ship).expect("hull");
-    let (position, strength) = if magnetic {
-        (body.position - DVec3::Y * (hull.draft + 1.5), UNDER_KEEL)
-    } else {
-        (
-            body.position + right * hull.beam / 2.0 - DVec3::Y * 4.0,
-            TORPEDO,
-        )
-    };
-    let mut events = vec![
-        SimEvent {
+    let mut events = Vec::new();
+    for &(along, magnetic) in hits {
+        let ahead = body.position + body.forward() * along;
+        let position = if magnetic {
+            ahead - DVec3::Y * (hull.draft + 1.5)
+        } else {
+            ahead + right * hull.beam / 2.0 - DVec3::Y * 4.0
+        };
+        events.push(SimEvent {
             tick: state.tick,
             kind: SimEventKind::TorpedoHit {
                 torpedo: ship,
                 target: ship,
                 position,
             },
-        },
-        SimEvent {
+        });
+        events.push(SimEvent {
             tick: state.tick,
-            kind: SimEventKind::Explosion { position, strength },
-        },
-    ];
+            kind: SimEventKind::Explosion {
+                position,
+                strength: TORPEDO,
+            },
+        });
+        if magnetic {
+            events.push(SimEvent {
+                tick: state.tick,
+                kind: SimEventKind::TorpedoUnderKeel {
+                    torpedo: ship,
+                    target: ship,
+                },
+            });
+        }
+    }
     let mut o = HitOutcome::default();
     let marks = [60.0, 300.0, 600.0, 1200.0, 1800.0, 2700.0, 3600.0];
     let start = state.tick.seconds();
@@ -466,11 +524,70 @@ fn hit_c2(vfs: &Vfs, magnetic: bool, cargo: i64, seed: u64, seconds: f64) -> Hit
         }
     }
     o.mode = state.damage.loss_mode(ship);
+    o.held = state.damage.keel.plan(ship).map_or(0.0, |p| {
+        flotation::held(&p, state.damage.flotation_zones(ship))
+    });
     o
 }
 
+/// The flotation zones' outcome per data set for merchants of three sizes and two escorts:
+/// one contact hit amidships, one under the keel, two and three contact hits (printed:
+/// when she was lost and how, the share of her reserve her zones hold after 30 min). The
+/// rule's outcome: one contact hit on a medium merchant leaves her afloat, holding about a
+/// fifth of her reserve; three spend her hit points and she fills everywhere.
+#[test]
+#[ignore]
+fn real_breakup_flotation_survey() {
+    let cases: [(&str, &[(f64, bool)]); 4] = [
+        ("one contact", &[(0.0, false)]),
+        ("under the keel", &[(0.0, true)]),
+        ("two contact", &[(0.0, false), (-20.0, false)]),
+        (
+            "three contact",
+            &[(-20.0, false), (0.0, false), (20.0, false)],
+        ),
+    ];
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        for name in ["KSS", "KLS", "LL", "COFlower", "COFlowerV2", "DDFletcher"] {
+            if catalog.load(&vfs, name).is_err() {
+                continue;
+            }
+            let row: Vec<String> = cases
+                .iter()
+                .map(|(what, hits)| {
+                    let o = hit_ship(&vfs, name, hits, 0, 11, 1800.0);
+                    format!(
+                        "{what}: {} {:?} held {:.0} %",
+                        o.lost
+                            .map_or("afloat".into(), |t| format!("lost {:.1} min", t / 60.0)),
+                        o.mode,
+                        100.0 * o.held
+                    )
+                })
+                .collect();
+            println!("{label} {name}: {}", row.join("; "));
+        }
+        let one = hit_c2(&vfs, false, 0, 11, 1800.0);
+        assert!(one.lost.is_none(), "{label}: {one:?}");
+        if label != "stock" {
+            assert!(one.held > 0.1, "{label}: {one:?}");
+        }
+        let three = hit_ship(
+            &vfs,
+            "KLS",
+            &[(-20.0, false), (0.0, false), (20.0, false)],
+            0,
+            11,
+            1800.0,
+        );
+        assert!(three.lost.is_some(), "{label}: {three:?}");
+    }
+}
+
 /// The C2 through the whole damage path, per data set: contact amidships with freight and
-/// with ammunition aboard, and under the keel (a few seeds each, 120 s).
+/// with ammunition aboard, and under the keel (a few seeds each, 120 s; a run ends 5 s
+/// after she is lost, so a broken hull's zones have little time to fill).
 #[test]
 #[ignore]
 fn real_breakup_c2_contact_cargo_magnetic() {
@@ -482,29 +599,27 @@ fn real_breakup_c2_contact_cargo_magnetic() {
             ("contact, ammunition", false, 1),
             ("under the keel", true, 0),
         ] {
-            let (mut broken, mut cooked) = (0, 0);
+            let (mut broken, mut cooked, mut held) = (0, 0, 0.0);
             for seed in 0..runs {
                 let o = hit_c2(&vfs, magnetic, cargo, 40 + seed, 120.0);
                 broken += usize::from(o.mode == Some(LossMode::Break));
                 cooked += usize::from(o.cargo_exploded);
+                held += o.held / runs as f64;
             }
             println!(
-                "{label} C2 {name}: broken {broken} of {runs}, cargo exploded {cooked} of {runs}"
+                "{label} C2 {name}: broken {broken} of {runs}, cargo exploded {cooked} of {runs}, zones hold {:.0} % of her reserve",
+                100.0 * held
             );
-            row.push((broken, cooked));
+            row.push((broken, cooked, held));
         }
-        // Under the keel she always breaks; stock breaks on contact as observed.
-        assert_eq!(row[2].0, runs as usize, "{label}: under the keel");
-        if label == "stock" {
-            assert_eq!(row[0].0, runs as usize, "{label}: contact");
-        } else {
-            // The packs: contact with freight rarely (the critical roll only); with
-            // ammunition the hold cooks off; OAE's then breaks the keel, GWX's does not.
-            assert!(row[0].0 <= 1, "{label}: contact with freight");
-            assert!(row[1].1 > 0, "{label}: ammunition cooks off");
-            if label == "oae" {
-                assert!(row[1].0 >= runs as usize - 1, "{label}: ammunition breaks");
-            }
+        // Contact with freight breaks her only now and then, in every set; the shot under
+        // the keel holes more zones (both sides' bottoms and the keel) than a contact hit.
+        assert!(row[0].0 <= 2, "{label}: contact with freight");
+        assert!(row[2].2 > row[0].2, "{label}: under the keel");
+        // With ammunition the hold cooks off; OAE's then breaks the keel.
+        assert!(row[1].1 > 0, "{label}: ammunition cooks off");
+        if label == "oae" {
+            assert!(row[1].0 >= runs as usize - 1, "{label}: ammunition breaks");
         }
     }
 }

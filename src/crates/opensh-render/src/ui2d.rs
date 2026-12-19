@@ -1,4 +1,4 @@
-//! 2D interface layer (`documentation/rendering/ui-backend.md`, "2D interface"; ADR 0008): textured
+//! 2D interface layer (`documentation/rendering/ui-backend.md`, "2D interface"): textured
 //! quads, fills and side-area extension drawn at screen resolution into a premultiplied
 //! layer of sRGB-encoded values that the tonemap pass composites over the tonemapped frame
 //! in gamma space, as the original's 2D interface blended (the interface is not lit and not

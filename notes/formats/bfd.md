@@ -143,9 +143,8 @@ are only a plausibility check after the fact:
   above the mission units' range (next section). A stand-in fitted to general geography (a
   roughly logarithmic, strongly compressive scale) is listed with its values in
   `documentation/open-values.md` ("Format-note fits"); it is a fit, not an identification.
-  The 10 km `Map1` pixel averaging blurs peaks. Settling this needs the engine's own terrain
-  heights (black-box: land heights in a harbour scene, not yet observed; `Locations.cfg`
-  `MinBuildingTerrainHeight` = 3 m is a game-unit height).
+  The 10 km `Map1` pixel averaging blurs peaks. (`Locations.cfg`
+  `MinBuildingTerrainHeight` = 3 m is a game-unit height.)
 
 ### Relief heights (metres per byte)
 Two data sources, no recalled values:
@@ -176,11 +175,9 @@ Two data sources, no recalled values:
   south of it falls 46 → 44 → 39 → 33 within 2–3 km (25 × 25 samples printed by
   `real_seabed_academy_navigation_start`, opensh). The same course orders periscope depth
   (its zone 2, height −6 to −22 m) over that 46 water and 25 m over bytes 34–36, so the
-  original's floor there is well below sea level; the observer's side-by-side screenshot of the
-  original stock game (2026-12-12) shows the floor about 10–20 m under the surfaced boat's
-  keel at the start. OpenSH puts the floor under the sea mask a fill depth below the byte's
-  own depth (`relief::sea_floor_f`, `SEA_FILL` 15 m plus the tiles' 5 m shelf: 20 m at the
-  start; fill depth Low, one observation).
+  data's floor there is well below sea level. OpenSH puts the floor under the sea mask a fill
+  depth below the byte's own depth (`relief::sea_floor_f`, `SEA_FILL` 15 m plus the tiles' 5 m
+  shelf: 20 m at the start; fill depth Low).
 
 ## Terrain configs
 
@@ -241,4 +238,4 @@ Snow, Stone (01-05). OAE: 32 files (adds `HSand01`, `HRock01`, `HRock02` for ter
 - The remaining residual of the unit heights (cliffs and steep coasts at 1 km resolution).
 - Meaning of `TransparencyStart/End`; exact use of each `ZoomLevels` entry.
 - The mask is strictly 0/1 in stock and GWX. OAE also uses 255 for land (see the land mask
-  section). Does the original engine treat 255 differently from 1?
+  section). Does the game treat 255 differently from 1?

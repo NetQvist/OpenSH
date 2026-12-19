@@ -26,7 +26,7 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   her back each tick would hold her on the bottom). Either way
   she is lifted onto the floor, stops sinking and loses way with a 20 s time constant
   (`FRICTION_TIME`; her engines still push: 4 kn along the bottom at standard, 5 at
-  flank, *tuning* to the recorded runs): she rests on the bottom ("bottoming"). A floor that would lift her
+  flank, *tuning* to the reference runs): she rests on the bottom ("bottoming"). A floor that would lift her
   above the surface, one rising more than 0.25 m/m along her course (a wall), and any
   contact of a surfaced boat or a surface ship (they cannot rise) runs her **aground**: no
   way towards the shallower end (she can back off), turning damped. A contact ends 0.5 m
@@ -34,7 +34,7 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   `seabed::depth_under_keel(state, id)`.
 - *Impact speed*: boats submerged `hypot(sink rate + way × rise of the floor ahead, 0.3 ×
   way)`; aground or against a wall `hypot(sink rate, 0.4 × way)`; ships their way.
-- *Damage* (once per contact; twoteam/behaviour_spec_two_team.md 6.18 (A), the sea bed and
+- *Damage* (once per contact; the sea bed and
   land): the hull's figure is the energy it loses × the set's `Collision Factor` ÷ its own
   mass, `½·v²·10` whatever the hull (`seabed::impact_figure`; `collisions.md`), and it is
   damaged only above 0.1 (`collision::DAMAGE_FLOOR`: from about 0.14 m/s); the charge is 5 ×
@@ -44,18 +44,18 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   planes, rudder and screws at the touching end (stern: stern planes, rudder, screws; bow:
   bow planes) and a leak of 0.02 m³/s per m/s over; above 2.0 m/s a breach of 0.05 m³/s per
   m/s over (at 50 m). Ships take it as contact hits at the keel stations
-  (`damage::collision_hit`: hit points and a hole). The 5 is *ours*, calibrated by damage as
-  the item asks (6.18 (A?): the figure's unit is open) to the recorded settle onto 58 m at
+  (`damage::collision_hit`: hit points and a hole). The 5 is *ours*, calibrated by damage
+  (the figure's unit is open) to the reference settle onto 58 m at
   standard (97 % hull integrity; ours touches at 1.2 m/s, now about 96 %) and crash dive at
   flank onto 39 m (93 %; ours 1.6 m/s, now about 93 %); the outside gear's 67 is *tuning* to
   the same records, the rest *guesses* (`open-values.md`). A leak line comes only for a compartment that was dry.
 - *Pounding*: a submarine aground (her way stopped by the floor) takes a hit every 5 s of
   0.037 of her hull's hit points, shared by the touching compartments (`POUND_INTERVAL`,
-  `POUND_SHARE`, *tuning* to the recorded beaching at 10 kn: lost 130-140 s after the
-  impact; ours 88 % after the impact, 10 % at 110 s where the record read 27 %, lost at
+  `POUND_SHARE`, *tuning* to the reference beaching at 10 kn: lost 130-140 s after the
+  impact; ours 88 % after the impact, 10 % at 110 s where the reference read 27 %, lost at
   141 s). Test `real_handling_response_sea_floor`.
 - *AI ships* ground and take damage by the same rule as the boat (a ship's keel on the
-  floor is a hard contact; *ours*: nothing in the data or the observations exempts them).
+  floor is a hard contact; *ours*: nothing in the data exempts them).
   They keep off the banks instead: docked ships stay at their berths and every AI ship
   steers clear of water shallower than its keel (`simulation/ai.md`, "Docked ships" and
   "Collision avoidance", Shoals).
@@ -64,7 +64,7 @@ Module `seabed` (`src/crates/opensh-sim/src/seabed.rs`), run right after physics
   it has once been clear of it. So does a unit that comes into play (`detail`) below the
   floor: out of play no floor is looked at (`SeabedState::enter_play`).
 - *Wrecks*: a lost unit comes to rest with its keel on the floor under it (`damage`,
-  "Sinking motion"; without a floor at 500 m, `WRECK_REST_DEPTH`, twoteam/behaviour_spec_two_team.md 7.6 (A)) and stays there; its oil
+  "Sinking motion"; without a floor at 500 m, `WRECK_REST_DEPTH`) and stays there; its oil
   slick and debris stay on the surface ("Hazards and aftermath", "Aftermath").
 - *Outputs*: `SimEventKind::SeabedContact { unit, speed, damaged }` once per contact (a
   `Damaged` follows a damaging one); `PlayerView::depth_under_keel` (least along the hull,

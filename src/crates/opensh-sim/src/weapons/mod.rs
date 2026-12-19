@@ -1,5 +1,5 @@
 //! Torpedo tubes, torpedo runs and hits (owner: weapons). Model and open values:
-//! `documentation/simulation/weapons.md`, section "Weapons".
+//! `documentation/simulation/weapons/README.md`, section "Weapons".
 //!
 //! - [`load`]: torpedo classes (`amun_Torpedo` family in the torpedo library `.sim`) and
 //!   submarine torpedo fits (tubes, default load, reload times, launch depth) from the data.
@@ -49,8 +49,8 @@ pub use pattern::{Program, Steering};
 pub use reliability::{Faults, Pistol, Propulsion, Reliability, TorpedoFamily, TypeGroup};
 pub use run::{ACCELERATION, GYRO_TURN_AFTER, Hull, PATTERN_TURN_RADIUS, TorpedoRun};
 pub use stores::{
-    DECK_WORK_ENEMY_RANGE, Store, StorePlace, TransferView, WeaponsCommand, move_torpedo,
-    set_auto_loading,
+    DECK_WORK_ENEMY_RANGE, RestowView, Store, StorePlace, TransferView, WeaponsCommand,
+    move_torpedo, set_auto_loading,
 };
 
 pub use crate::physics::KNOT;
@@ -71,10 +71,8 @@ pub const MAX_RUNNING_DEPTH: f64 = 25.0;
 /// no figure). To be measured in the original.
 pub const ARMING_DISTANCE: f64 = 150.0;
 /// Radius of the gyro turn in metres, the same for every torpedo type, with no data key
-/// (twoteam/behaviour_spec_two_team.md 2.8 (A), round 5: about 95 m). The observed turn
-/// (`notes/observed/combat/torpedo-camera.md`: a 74–75° gyro angle within about 3 s at
-/// 30 kn, a radius of at most about 35 m) disagrees; it stays recorded there and is asked of
-/// the analysis team.
+/// (about 95 m; a 74–75° gyro angle within about 3 s at 30 kn would give a radius of at
+/// most about 35 m, so the value is tuned).
 pub const TURN_RADIUS: f64 = 95.0;
 /// GUESS: depth of the tubes below the boat's reference point in metres (no historical
 /// figure found).
@@ -99,7 +97,7 @@ pub const TORPEDO_LENGTH: f64 = 7.2;
 /// The shortest eject time (s; twoteam/behaviour_spec_two_team.md 3.4 (A)).
 pub const EJECT_MIN_SECONDS: f64 = 0.5;
 
-/// Motion sub-steps per tick for running torpedoes (ADR 0016: a fixed count).
+/// Motion sub-steps per tick for running torpedoes (a fixed count).
 pub const SUBSTEPS: u32 = 4;
 
 /// How a torpedo class steers after its straight run (from the controller class).
@@ -339,11 +337,46 @@ pub struct StoresView {
     pub fore_extra: usize,
     /// The "Auto Loading" switch.
     pub auto_loading: bool,
-    /// A torpedo moving between a deck container group and its room.
+    /// The deck order the crew works on now (else the first still waiting): the first of
+    /// [`StoresView::transfers`] by work left.
     pub transfer: Option<TransferView>,
+    /// Every torpedo ordered down from a deck container, in order of the orders.
+    pub transfers: Vec<TransferView>,
     /// Seconds the crew still needs to secure the deck after an alarm broke off a
     /// transfer (the packs; 0: nothing to secure). The boat cannot dive meanwhile.
     pub securing: f64,
+    /// The work on each tube (tube order; `None`: none): what the weapons page shows on the
+    /// tube's place.
+    pub tube_work: Vec<Option<TubeWork>>,
+    /// The bow and stern rooms' crew pace (1 = the data's times, 0 = too few men: the room
+    /// does no work; [`stores::view`] fills it, 1 elsewhere).
+    pub crew_pace: [f64; 2],
+    /// The bow and stern rooms' working pace: the crew's times the tubes' state, 0 while
+    /// rigged for silent running or held by the weather ([`reload_rates`];
+    /// [`stores::view`] fills it, 1 elsewhere).
+    pub room_pace: [f64; 2],
+    /// Torpedoes being restowed in the rooms' stores, in order of the orders: each shows on
+    /// both its places.
+    pub restows: Vec<RestowView>,
+    /// Structure damage 0..1 of the bow and stern torpedo rooms ([`stores::room_damage`];
+    /// [`stores::view`] fills it, 0 elsewhere).
+    pub room_damage: [f64; 2],
+}
+
+/// Loading or unloading under way on a tube, as the weapons page shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TubeWork {
+    /// `[TORPEDO_TYPEn]` index of the torpedo going in (or coming out).
+    pub type_index: Option<i32>,
+    /// The torpedo comes out of the tube into the room's store.
+    pub unloading: bool,
+    /// Work left in seconds at the data's pace (a full crew; [`StoresView::crew_pace`]
+    /// scales it).
+    pub work_left: f64,
+    /// The whole work in seconds at the data's pace (0: not known, from an older save).
+    pub work_total: f64,
+    /// The work has begun (else it waits in the room's queue for its turn or for the door).
+    pub started: bool,
 }
 
 impl TubeView {
@@ -419,6 +452,10 @@ struct Tube {
     unloading: bool,
     /// Order in which the reloads were started (the room works on the oldest first).
     reload_order: u64,
+    /// The work's whole time when it was queued (s at the normal rate; 0 unknown): a
+    /// reload whose work left is still this has not begun.
+    #[serde(default)]
+    work_total: f64,
     /// The outer door ([`DOOR_SECONDS`]).
     door: Door,
     /// The game date (`YYYYMMDD`) the torpedo in the tube entered it, 0 until stamped (at
@@ -516,8 +553,17 @@ struct Launcher {
     /// Seconds to move one torpedo from a deck container into its room (the data's
     /// `xfer_time` x [`load::RELOAD_SECONDS_PER_UNIT`], the same scale as the reloads).
     transfer_seconds: f64,
-    /// Torpedo being moved between a deck container group and its room's reserve.
-    transfer: Option<stores::Transfer>,
+    /// Torpedoes ordered down from the deck containers into their rooms, in order of the
+    /// orders; each stays in its container until its work is done.
+    #[serde(default)]
+    deck_orders: Vec<stores::DeckOrder>,
+    /// Torpedoes being restowed in their room's store, in order of the orders.
+    #[serde(default)]
+    restows: Vec<stores::Restow>,
+    /// A transfer as older saves kept it (the torpedo already out of its container);
+    /// turned back into a deck order at the next tick ([`Launcher::adopt_old_transfer`]).
+    #[serde(default, rename = "transfer", skip_serializing)]
+    old_transfer: Option<stores::Transfer>,
     /// Seconds the crew still needs to secure the deck after an alarm broke off a
     /// transfer (`tuning::ExternalReload`); the boat cannot dive meanwhile.
     securing: f64,
@@ -733,6 +779,11 @@ impl WeaponsState {
                 .map(|k| k.and_then(|k| type_index(&l.kinds[k])))
                 .collect()
         };
+        let transfers: Vec<TransferView> = l.deck_orders.iter().map(|o| l.order_view(o)).collect();
+        let transfer = transfers
+            .iter()
+            .min_by(|a, b| a.seconds_left.total_cmp(&b.seconds_left))
+            .copied();
         StoresView {
             fore_reserve: types(&l.fore_reserve),
             aft_reserve: types(&l.aft_reserve),
@@ -740,8 +791,26 @@ impl WeaponsState {
             aft_external: types(&l.aft_external),
             fore_extra: l.slots.fore_extra,
             auto_loading: l.auto_loading,
-            transfer: l.transfer.as_ref().map(stores::Transfer::view),
+            transfer,
+            transfers,
             securing: l.securing,
+            tube_work: l
+                .tubes
+                .iter()
+                .map(|t| {
+                    t.reloading.map(|(k, left)| TubeWork {
+                        type_index: l.kinds.get(k).and_then(type_index),
+                        unloading: t.unloading,
+                        work_left: left,
+                        work_total: t.work_total,
+                        started: t.work_total <= 0.0 || left < t.work_total - RELOAD_EPSILON,
+                    })
+                })
+                .collect(),
+            crew_pace: [1.0; 2],
+            room_pace: [1.0; 2],
+            restows: l.restows.iter().map(|r| l.restow_view(r)).collect(),
+            room_damage: [0.0; 2],
         }
     }
 

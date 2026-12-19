@@ -1,4 +1,4 @@
-//! Protection for the mixer against floods of one-shot sounds (`documentation/audio.md`,
+//! Protection for the mixer against floods of one-shot sounds (`documentation/audio/one-shot-limits.md`,
 //! "One-shot limits"): a ship's light flak fires several rounds a second per mount, and a
 //! destroyer carries many mounts, so the event sounds would start dozens of voices a second.
 //! The [`OneShotLimiter`] decides, before a one-shot starts, whether it plays:

@@ -1,4 +1,4 @@
-//! The host's session (ADR 0025): listens, takes hellos, keeps the lobby, broadcasts.
+//! The host's session: listens, takes hellos, keeps the lobby, broadcasts.
 //!
 //! Threads: one accepts; one per connection reads (it first takes the hello); one per
 //! connection writes from a queue, so a slow client never blocks the game's thread; one

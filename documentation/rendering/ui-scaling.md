@@ -2,7 +2,7 @@
 
 The data's 2D art (HUD dials, panels, buttons, menu backdrops, map art, bitmap fonts) is
 drawn for a 1024×768 canvas and is magnified 1.41× at 1080 lines, 1.88× at 1440 and 2.81×
-at 2160 (ADR 0008: uniform scale from the 4:3 canvas); many 3D textures are small for
+at 2160 (uniform scale from the 4:3 canvas); many 3D textures are small for
 today's close-ups. This file covers what the renderer does about it: the interface's
 magnifying filters, crisp text, sharpening of the 3D image, surface detail on textures,
 the texture filtering already in place, the measurements behind the choices, and the
@@ -216,8 +216,8 @@ with a deterministic CPU filter and keep the results under the build output root
 in the data. Measured with `ui_scaling --cache` (all 353 stock interface images under
 `data/Menu`, 39.9 Mpx; the prototype is unoptimised and single-threaded: per-tap `powf`,
 no SIMD, so a production pass on all cores would be one to two orders of magnitude
-faster): The cache would be a derived-data store and needs an ADR
-(location, key, invalidation, clean-up) before it is built.
+faster): The cache would be a derived-data store and needs its
+location, key, invalidation and clean-up settled before it is built.
 
 | Candidate | Time (one core) | Size, raw RGBA8 |
 |---|---|---|
@@ -235,7 +235,7 @@ before any use): Real-ESRGAN (BSD-3-Clause code and released weights; general mo
 about 64 MB, the anime-art model about 18 MB), waifu2x (MIT; small models for drawn
 art), Real-CUGAN (drawn art). Pure-Rust inference: `tract` (ONNX, MIT/Apache-2.0),
 `candle` and `burn` (MIT/Apache-2.0); `ort` wraps the C++ ONNX Runtime (not pure Rust).
-Not recommended now: the models invent detail (texture, lettering) that the original art
+Not recommended now: the models invent detail (texture, lettering) that the data's art
 does not have, which conflicts with a faithful default; the weights would be the largest
 files we ship; and a 4× pass over the interface takes seconds to minutes on a CPU. If
 wanted later: an optional, offline step that writes to the build cache, with the model

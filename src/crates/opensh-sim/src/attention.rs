@@ -1,11 +1,11 @@
-//! Attention: events that should slow time compression down (ADR 0010, "event-driven
+//! Attention: events that should slow time compression down ("event-driven
 //! slow-down"; design in `documentation/simulation/attention.md`, "Attention").
 //!
 //! The simulation decides, the game applies: at the end of every tick [`update`] looks at
 //! the tick's events (and physics reports completed depth orders) and appends a
 //! [`SimEventKind::Attention`] with the highest compression the situation allows. The game
 //! drops its compression to that value if it is higher ([`limit`]). Only situations of a
-//! player boat raise attention; with several player boats (multiplayer, ADR 0025) each
+//! player boat raise attention; with several player boats (multiplayer) each
 //! raises its own, naming the boat. The simulation never reads the compression itself, so
 //! runs stay identical at any compression.
 

@@ -1,4 +1,4 @@
-//! Unit and effect data turned into renderer inputs (ADR 0006, layer 5, beside the
+//! Unit and effect data turned into renderer inputs (layer 5, beside the
 //! application shell `opensh-app`): what the game (`opensh-present`) and the viewer read
 //! from a unit's `.dat`/`.val` and the particle library at load, in the renderer's types.
 //!

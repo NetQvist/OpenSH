@@ -1,7 +1,6 @@
 //! The event camera (`documentation/game/event-camera.md`, "Event camera"): a picture-in-picture window
 //! at the bottom left that follows the player's newest running torpedo, plus one torpedo
-//! icon per torpedo in the water at the top left. Observed in the original
-//! (`notes/observed/combat/torpedo-camera.md`): it opens on firing (periscope, UZO and the
+//! icon per torpedo in the water at the top left. It opens on firing (periscope, UZO and the
 //! external view alike), first watches the launch from a fixed point ahead of and below the
 //! tube mouth looking back at the boat, then moves around the torpedo over its run (from
 //! ahead and above looking back along it, then from the side), shows the hit (water column,

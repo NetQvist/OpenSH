@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for keys and values; Likely for semantics (key names and file comments only) |
-| **Provenance** | `data/Cfg/Sensors.cfg` of `assets/{stock,oae,gwx}` parsed and diffed (2026-12-11); the unit/meaning text is the comment written after each value in the file. Cross-read with `Sim.cfg` (`sim.md`) and `notes/manual/sensors-and-radio.md`, `notes/manual/enemy-threats.md`. |
+| **Provenance** | `data/Cfg/Sensors.cfg` of `assets/{stock,oae,gwx}` parsed and diffed (2026-12-11); the unit/meaning text is the comment written after each value in the file. Cross-read with `Sim.cfg` (`sim.md`). |
 | **Files** | `data/Cfg/Sensors.cfg` in all three sets (stock 3303 bytes, 1 section `[SensorParameters]`). |
 
 ## Layout
@@ -43,8 +43,6 @@ noise; the warning receiver and direction finder are plain range detectors with 
 (30 s). The visual "already tracking" bonus (600) is 30-60 times the others: once seen, a ship
 is very hard to lose by eye. The radar/visual `uses crew efficiency=false` means these two are
 not scaled by the compartment crew bars (stock), the hydrophone and active sonar are (Likely).
-Manual check (`notes/manual/sensors-and-radio.md`): radar range scales 4500 m / 15000 m on the display; no
-coefficient is printed there, so no numeric comparison is possible.
 
 ## Stock vs OAE vs GWX
 Only 7 keys differ in each mod, with identical structure:
@@ -69,11 +67,7 @@ charge disturbance); see `misc.md`.
 `;RadioDF` `[Sensor 5]` (node `D01`), and in every one `LinkName=NULL` (stock 36 files, OAE
 64, GWX 79); the sensor libraries' `SensorType`s are 0-4 (no type for a direction finder,
 `../../formats/controllers/dat-weapons-sensors.md`). So the `Radio DF` factors above have no
-set to act on: no unit of any set carries a direction finder. The stock readme
-(`readme EMEA EN.txt` at the root of the stock and OAE sets, §5.6 "Radio Communications")
-places the Allies' long-range direction finding in the dynamic campaign: radio messages
-sent on patrol make the AI send air patrols to the suspected area of the message source
-(the air sessions, `sim.md` "AirStrike.cfg").
+set to act on: no unit of any set carries a direction finder.
 
 ## Periscope detection (what the data says)
 Searched 2026-12-12 in all three sets: every `.cfg`, `.sim`, `.sns`, `.eqp`, `.zon`, `.val`,
@@ -111,54 +105,17 @@ temporary test). Findings:
   (Ctrl+PgUp), `Lower_periscope` (PgDn), `Lower_whole_periscope` (Ctrl+PgDn), `Stop_periscope`
   (no key), and the observation periscope's five (Insert, Ctrl+Insert, Delete, Ctrl+Delete):
   the periscope moves in steps or all the way and can be stopped part way.
-- Manual (`notes/manual/attack-stations.md`, `notes/manual/enemy-threats.md`): small attack head hard to
-  see, large observation head; a raised periscope is the easier to see the higher it stands,
-  so keep it low (the Papenberg meter) and up no longer than needed; an alert watch easily
-  spots periscopes at close range.
 - OAE and GWX: the packs' patch settings file at the data root (data, the executable patch's
   settings): the periscope view blurs above `Val18` kn (OAE 5.0, GWX 4.5) and the periscopes
   are lowered above `Val19` kn (OAE 7.5, GWX 7.0); night visibility × `Val2` (0.5 both). The
   OAE documents give the patch defaults 4.5 and 7 kn (`../mods/oae-behaviour.md`).
 
-OpenSH's model and its guesses: `documentation/simulation/sensors-periscopes-acoustic.md`, "Periscopes". It was
-calibrated by the observer's rule of thumb (2026-12-12, from play; not data); the analysis
-team's rule (twoteam/answers_round4_detect.md, AI 2.14: only the masts above the water, by
-their box's width, no feather) replaced that calibration on 2026-12-18 (the precedence rule,
-`instructions/sources.md`); the rule of thumb stays in `../observed/combat/night-escorts.md`.
-Round 5 (twoteam/answers_round5_detect.md AI 2.14 (A)) widened it: every raised mast's whole
-model box over the height its tip stands above the higher of the eye's band and the tower's
-top, the record's `MinSurface` subtracted (0 for the eyes, 0.03–1.5 m² for stock's escort
-radars, as read by the analysis team). The light table is chosen once per mission by its
-`SeaType` through `Env.cfg` `[EnvColors]` (`SeaType00`/`80`/`150` → `EnvColors_Atl`/`_Med`/
-`_Arct.dat` in all three sets, read by us), not by position (AI 2.6 (D, A)).
-
-Conformance round (twoteam/ai_escorts_spec_two_team.md 2.2, 2.6, 2.7, 2.8 (A), 2026-12-18):
-the enemy's eyes and the escorts' radar have no horizon (before: 3570 m × (√eye + √top) and
-4120 m × (√aerial + √top)); hulls between an enemy eye and the boat block the look; the enemy's
-sonar keeps a contact 3 s and slips at round ÷ `Lose time` (before: kept 30 s); a hunting
-escort regains a lost boat faster near its reckoned position. The detection model's
-decision stands: the specification wins over the earlier fitted values (the precedence rule,
-`instructions/sources.md`); the observations stay in `../observed/combat/night-escorts.md`.
-`active_sonar_holds_the_boat_inside_two_kilometres` (observed rule of thumb: active sonar
-reliably holds the boat inside about 1500–2000 m): before, gained at 1500 m in 270 s and held
-to 2100 m (the test counted a fix up to 30 s old); now gained in 48 s and held 33 % of the run
-from 1500 to 2000 m, regained 7 times, last at 1852 m; the test now asserts the spells.
-
-Round 7 (twoteam/answers_round7_weapons_detect.md r5detect AI 2.4, 2.5, 2.14 (A), 2026-12-18):
-other lights fall off as d ÷ (d + 20 m) from the light to the target's centre and weigh ½
-by their own upright axis (before: flat inside the radius); a fire aboard is no term of its
-own (we take its lights 40 m from her centre, × 0.67; before × 1); a ship's or boat's gun
-with a muzzle effect lights her 1, falling 0.1 a second; the seen area takes the main model's
-box, a ship's superstructure again from the `.sim` draught line and a boat's tower box
-stacked from her draught line (before: the silhouette's height, 2.5 m for a surfaced boat);
-the escorts' radar sees a surfaced boat by that same area in its own band (before: length ×
-2.5 m); the player's hand on the hydrophone turns it through a dead arc at 3× the sweep's rate
-(before: along the sectors, a dead-arc bearing at the nearest edge). The star shell's burst
-height (300 m) is our guess, needed by the distance term. The observations stay as recorded
-in `../observed/combat/night-escorts.md`.
+OpenSH's model and its guesses: `documentation/simulation/sensors-periscopes-acoustic.md`,
+"Periscopes". The light table per sea type: `Env.cfg` `[EnvColors]` maps `SeaType00`/`80`/`150`
+to `EnvColors_Atl`/`_Med`/`_Arct.dat` in all three sets (the mission's `SeaType`, `misc.md`).
 
 ## Open questions
 - Exact formula combining `Sim.cfg` base times/sensitivity with these multipliers.
 - Whether `range factor` multiplies a per-sensor max range stored in unit `.sns` files (`notes/formats/sns.md`).
 - What `SweepPeriod`, `SweepArc`, `ProbInsideArc` and `Surface` of the boats' sets do; whether
-  the AI's ships are capped at the `AI_Visual` `MaxRange` (OpenSH caps every AI lookout at it, by the two-team specification 2.1).
+  the AI's ships are capped at the `AI_Visual` `MaxRange` (OpenSH caps every AI lookout at it).

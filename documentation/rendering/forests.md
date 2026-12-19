@@ -1,7 +1,7 @@
 # Rendering: forests
 
-Trees on the land, from the data's vegetation patches (`Terrain/Forests/*.dat`, format
-`notes/formats/forests.md`) and the tree models of the library kit they point into.
+Trees on the land, from the data's vegetation patches (`Terrain/Forests/*.dat`) and the
+tree models of the library kit they point into.
 
 ## Data and choice of patch
 - `Terrain.cfg` names a patch per terrain type and date window (`ForestName`,
@@ -14,7 +14,7 @@ Trees on the land, from the data's vegetation patches (`Terrain/Forests/*.dat`, 
   and GWX each have 6 (667–2,192 trees, 5–14 tree models each).
 
 ## Stamping (`opensh_world::forests`)
-twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a type carries.
+The data says only which patch a type carries.
 - The map is cut into 5 km squares (`TILE`) with edges on multiples of 5000 m from the world
   origin (map 0/0). Each square on a coast gets ONE copy of its terrain type's patch:
   coastal means the highest of the square's heights, sampled every 200 m with both edges
@@ -28,10 +28,10 @@ twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a ty
   turned by a random angle; both come from a hash of the square, so the forest is the same
   at every visit (`tile_copy`).
 - A patch's trees keep their horizontal offsets (file units x 10 m, the shared container's
-  scale; one model unit is 10 m, spec 5.16) from the patch's north-west corner and turn with
+  scale; one model unit is 10 m) from the patch's north-west corner and turn with
   the copy about the patch's middle; the stored height (+-2 m) is dropped, the tree stands on
   the terrain (`tiles::height_at`). A tree on ground below 6 m (`ForestRules::min_height`,
-  the spec's number; no data key holds it) is dropped. There is no slope test.
+  no data key holds it) is dropped. There is no slope test.
 - Each stamped tree has a fixed random rank in `[0, 1)` (a hash of patch, tree and square),
   used for thinning.
 
@@ -46,7 +46,7 @@ twoteam/behaviour_spec_two_team.md 5.16 (A); the data says only which patch a ty
   same in every pixel and under half (so the stored alpha would cut it away whole) gets a
   copy cut out by that colour (the colour of most corners, at least two, covering at least
   10 % of the picture; `opensh_assets::textures::colour_key`), so the trees have their
-  foliage (`notes/formats/forests.md`, "Leaf textures"). An evenly opaque texture is drawn
+  foliage. An evenly opaque texture is drawn
   as stored: the packs' helmets, emblems, gun and glass textures on cut-out materials have
   flat corners too and lost faces when keyed; the kit's one 24-bit winter leaf texture is
   drawn as a card with them (open). The rule

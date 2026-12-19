@@ -16,6 +16,7 @@
 //! tower breaks the surface.
 
 pub mod acoustic;
+mod beamlight;
 pub mod blocking;
 pub mod clutter;
 pub mod daylight;
@@ -91,7 +92,7 @@ pub const HELD_RECHECK_TICKS: u64 = 5;
 /// The light a hull above the water is seen by at night, at least, by the shore defences'
 /// eyes (`land`; the sensors' own detection rule has no such floor since it follows
 /// twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)). *Fit* to the observation (by an
-/// agent playing the original stock game, 2026-12-12; `documentation/simulation/escorts.md`,
+/// agent playing the original stock game, 2026-12-12; `documentation/simulation/escorts/measurements.md`,
 /// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
 /// reported the ships at long range), which the stock light factors give only at this
@@ -574,8 +575,9 @@ struct Shown {
 
 /// The light on a target for the detection rules (`daylight::envlight`): the ambient
 /// light plus the sun's light weighted by the line of sight, then the data set's moonlight
-/// factor, plus the light of a fire or star shell on it (twoteam/ai_escorts_spec_two_team.md
-/// 2.4 "The light on the target" (A): each other light adds its own luminance × intensity).
+/// factor, plus the light of a fire, star shell or searchlight on it
+/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A): each other light
+/// adds its own luminance × intensity).
 #[derive(Debug, Clone, Copy)]
 struct TargetLight {
     /// Ambient luminance (or the sky's daylight without a light table).
@@ -590,6 +592,8 @@ struct TargetLight {
     /// The fires' and star shells' light on the target (luminance × intensity × the
     /// distance term, before [`LAMP_WEIGHT`]).
     lamp: f64,
+    /// The burning searchlights' light on the target, by the line of sight (`beamlight`).
+    beams: beamlight::BeamLight,
     /// Her own gun flash ([`GUN_FLASH_FADE`]), added whole.
     flash: f64,
 }
@@ -610,6 +614,7 @@ impl TargetLight {
         };
         pass::as_seen(self.ambient + self.sun * w, self.moonlit)
             + self.lamp * LAMP_WEIGHT
+            + self.beams.towards(bearing_deg)
             + self.flash
     }
 }
@@ -633,8 +638,8 @@ pub fn apply_electronics_order(
 }
 
 /// What lights a target and where it stands in the weather (`shown_target`): its raised
-/// periscopes (`periscope::exposure`), its own fire's glow, star shells over it and the
-/// visibility where it is (`None`: the environment's).
+/// periscopes (`periscope::exposure`), its own fire's glow, star shells over it, the
+/// searchlights on it and the visibility where it is (`None`: the environment's).
 #[derive(Debug, Clone, Copy)]
 struct Lit {
     scope: Option<(f64, f64, f64)>,
@@ -642,6 +647,8 @@ struct Lit {
     masts: [Option<periscope::RaisedMast>; 2],
     glow: f64,
     flare: f64,
+    /// The burning searchlights' light on it (`beamlight`).
+    beams: beamlight::BeamLight,
     /// Her own gun flash ([`SensorState::gun_flash`]).
     flash: f64,
     visibility: Option<f64>,

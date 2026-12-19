@@ -403,8 +403,8 @@ struct WaveSea {
     hs: f64,
     peak_period: Option<f64>,
     config: crate::sea::WaveConfig,
-    /// Each player boat's position (a detail range centre; several in multiplayer, ADR
-    /// 0025) with its sight: hulls farther than that from every boat are out of sight (m),
+    /// Each player boat's position (a detail range centre; several in multiplayer)
+    /// with its sight: hulls farther than that from every boat are out of sight (m),
     /// not sampled.
     viewers: Vec<(glam::DVec3, f64)>,
 }

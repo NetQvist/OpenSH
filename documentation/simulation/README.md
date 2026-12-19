@@ -1,15 +1,14 @@
 # Simulation (`opensh-sim`)
 
-Design of the simulation core (ADR 0016; maths rules ADR 0013; threads ADR 0010). Each
+Design of the simulation core. Each
 system module documents its own model in a file below; owners keep their file current.
 
 **Value sources.** Every constant follows one precedence (a user decision): (1) the
-original game's data files (and its manual), (2) black-box observation of the original
-(`notes/observed/`: our own first, then user-approved videos, ADR 0017), (3) real historical
-values from allowed sources (ADR 0012, facts in `notes/history/`), (4) a documented guess
-only where none of these exists. A historical value never overrides a data value; where they differ the data value is kept and
+data files OpenSH loads, (2) real historical
+values, (3) a documented guess
+only where neither exists. A historical value never overrides a data value; where they differ the data value is kept and
 the difference is recorded in the history note. In the files below values are marked
-*(data)*, *(historical: notes/history/<file>)* or *(guess)*; unmarked numbers in a sentence
+*(data)*, *(historical)* or *(guess)*; unmarked numbers in a sentence
 that names a data key are data.
 
 ## Files
@@ -22,16 +21,16 @@ that names a data key are data.
 | `detail-levels.md` | Detail levels: which units run the full model, which a cheap one; the watch, convoys as a group. | a system skips units out of play or a far unit behaves differently. |
 | `unit-data.md` | Unit data: module `data`, what the sim reads per unit class from the data files. | a unit value comes from the data or a class loads wrong. |
 | `physics.md` | Physics module; telegraph, speed/drag/thrust, machinery table, steering (Nomoto, helmsman). | changing speed, acceleration, stopping, turning or the telegraph. |
-| `depth.md` | Submarine depth: depth datum (keel gauge), vertical forces, ballast, dive sequence, per-boat handling, crash dive in shallow water, silent-running depth creep. | touching depth, diving, surfacing, trim or the depth gauge. |
+| `depth/README.md` | Submarine depth (folder): depth datum (keel gauge), vertical forces, ballast, dive sequence, per-boat handling, crash dive in shallow water, silent-running depth creep. | touching depth, diving, surfacing, trim or the depth gauge. |
 | `orders-and-power.md` | Order execution, attitude (heel, pitch), battery, diesel overload. | changing how orders are carried out, heel/pitch, battery drain or overload. |
-| `physics-validation.md` | Type VIIC in the model, observed curves, what to measure black-box in the original. | checking a physics constant against observation or planning a measurement. |
+| `physics-validation.md` | Type VIIC in the model, target curves, what to check. | checking a physics constant against a target or planning a measurement. |
 | `physics-review-ships.md` | Review of surface-ship physics against history; ranked problems, proposed model, validation numbers. | Read before reworking ship motion, stopping, rolling, flooding or ramming. |
 | `physics-review-submarine.md` | Review of the submarine motion model against real hydrodynamics; findings, proposed model. | Read before reworking submarine motion or depth keeping. |
 | `sea.md` | Sea state, wave field, data keys, hull response and motion in waves, speed loss, sea effects on sensors. | touching sea state, roll/pitch in waves or wave queries. |
 | `attention.md` | Attention: time-compression slow-down rules. | changing when time compression drops. |
 | `tuning.md` | Tuning per data set (stock/OAE/GWX). | a value differs per data set. |
 | `supplies.md` | Supplies: fuel, compressed (HP) air, breathing air (CO2, oxygen), engineer's reports. | changing consumables or their gauges. |
-| `weapons.md` | Weapons: torpedo data, tubes, stores and reloads, firing, runs, hits, run programmes, tube doors, launch depth, pistols and failures, homing, the packs' deck-container rules. | touching torpedoes in the sim. |
+| `weapons/README.md` | Weapons: torpedo data, tubes, stores and reloads, firing, runs, hits, run programmes, tube doors, launch depth, pistols and failures, homing, the packs' deck-container rules. | touching torpedoes in the sim. |
 | `tdc.md` | TDC: torpedo data computer model. | changing firing solutions. |
 | `damage.md` | Damage: the `damage` module, its data and constants, submarine damage. | touching hits, compartments, flooding, repairs. |
 | `damage-ships.md` | Damage of surface ships: compartments by cargo kind, flooding rules, loss modes. | touching how ships flood and sink. |
@@ -44,14 +43,14 @@ that names a data key are data.
 | `sensor-factors.md` | The data sets' extra sensor factors (enemy sensors by year, near the surface, shallow water, thermal layers, moonlight) and the `RealisticSensors` switch. | touching those factors or what realistic sensors changes. |
 | `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
-| `ai-behaviours.md` | Every AI behaviour against the data, the observations and its tests (escort search, depth charges, zig-zag, flight, scatter, aircraft, gunnery, the boat's gun crews, crew skill, packs). | checking whether an AI behaviour is data-driven, observed or tested. |
+| `ai-behaviours.md` | Every AI behaviour against the data and its tests (escort search, depth charges, zig-zag, flight, scatter, aircraft, gunnery, the boat's gun crews, crew skill, packs). | checking whether an AI behaviour is data-driven or tested. |
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |
 | `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck; their graphs' other triggers (reports, hits, guns, telegraph orders) and the deck crew's wave. | touching those keys, the triggers or what the radio needs to receive and send. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |
 | `guns-numbers.md` | Guns: the numbers the tests give (shelling, escort rates of fire) and what to measure. | checking a gunnery figure. |
 | `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer; shooting at them. | touching coastal guns or the deck gun against land. |
 | `searchlights.md` | Searchlights. | touching searchlights. |
-| `escorts.md` | Escorts and depth charges. | changing escort hunts or depth-charge attacks. |
+| `escorts/README.md` | Escorts and depth charges: the hunt and its plans, the attack run and the charges, contacts, crews and outputs, test numbers (a folder). | changing escort hunts or depth-charge attacks. |
 | `convoys.md` | Convoys. | changing convoy formation or behaviour. |
 | `sea-floor.md` | Sea floor: the seabed source, depth under the boat, contact with the bottom. | touching the seabed in the sim. |
 | `collisions.md` | Collisions between units, and of hulls with quays and piers. | changing collision handling. |

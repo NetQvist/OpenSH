@@ -2,10 +2,10 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference (one source); not knowledge about the original |
-| **Provenance** | uboat.net type pages, accessed 2026-12-11 (ADR 0012): `https://uboat.net/types/` and the pages `iia.htm`, `iid.htm`, `viib.htm`, `viic.htm`, `viic-41.htm`, `viic-42.htm`, `ixb.htm`, `ixc.htm`, `ixc40.htm`, `ixd.htm` (its table is for the IXD2), `xxi.htm`. Read by a fetch subagent; figures recorded as the pages give them, text paraphrased. |
+| **Status** | Historical reference (one source) |
+| **Provenance** | uboat.net type pages, accessed 2026-12-11: `https://uboat.net/types/` and the pages `iia.htm`, `iid.htm`, `viib.htm`, `viic.htm`, `viic-41.htm`, `viic-42.htm`, `ixb.htm`, `ixc.htm`, `ixc40.htm`, `ixd.htm` (its table is for the IXD2), `xxi.htm`. Read by a fetch subagent; figures recorded as the pages give them, text paraphrased. |
 
-Covers the eleven versions the data and the stock manual use (`../content/units/submarines.md`).
+Covers the eleven versions of the playable families (`../content/units/submarines.md`).
 Decimal commas of the source written as points. Ranges are nautical miles at the given speed
 in knots. "Max depth" is the source's own label (approximate); test/crush depths only where
 the source states them. The source gives no flak fit for any type.
@@ -53,29 +53,3 @@ built.
 | Crew | 48-56 | 48-56 | 48-56 | 55-63 | 57-60 |
 | Boats commissioned | 14 | 54 | 87 | 30 (IXD page) | 118 |
 | Built | 1937-40 | 1939-42 | 1940-44 | 1940-44 | 1943-45 |
-
-## Compared with the data
-
-Set beside the values already identified from the stock data and manual in
-`../content/units/submarines.md` (fields were identified there from the data, not from this page):
-
-- **Speeds and lengths** of the stock cfgs agree with history to within about 0.5 m and
-  0.3 kt for IIA, IID (surface), VIIC (submerged), IXB, IXC, IXD2 and XXI (surface). Notable
-  differences: IID submerged 7.9 (cfg and manual) vs 7.4; VIIB surface 17.2 vs 17.9; VIIC
-  surface 17.0 vs 17.7; XXI submerged 17.5 (stock) vs 17.2 (the value both mods use).
-- **Beam**: the cfg's VIIC 5.3 m and IXB/IXC 6.0 m are below both the historical overall beams
-  (6.20 / 6.76 m) and above the pressure-hull beams (4.70 / 4.40 m); the reason is unknown.
-  The XXI cfg draught 6.3 m matches 6.32 m.
-- **Max depth**: stock gives every boat 300 m; OAE's 150 m (II) matches the historical
-  approximate maximum, its 280 m (VII, IX) is above the historical 220-230 m. The stock
-  crash depth of 70 m is far shallower than any historical figure here.
-- **Tubes**: data and history agree on bow tubes (3 / 4 / 4+2 / 6); the VII stern tube is
-  historical but absent from the VII salvo table.
-- **Deck guns**: data has 88 mm on VII until 1942 and 105 mm on IX until 1944; history
-  matches the calibres, none on II, XXI and the VIIC/42.
-- **Numbers**: the stock roster hull counts (`../content/units/roster.md`, German submarine
-  rows) match the historical commissioned numbers exactly for IIA 6, IID 16, VIIB 24, IXB 14,
-  IXD2 30 and XXI 118; VIIC has 570 hulls vs 568 commissioned; and `SSTypeIXC` has 87 hulls,
-  the historical **IXC/40** count, not the IXC's 54 (the data has no separate IXC/40 class).
-- **Dates**: `Basic.cfg` introduction dates (e.g. VIIC/42 1944-01) include a version that was
-  never built historically.

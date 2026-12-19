@@ -8,8 +8,12 @@
 //! Torricelli's law, spreads over leaking bulkheads and deck openings, the pumps fight it,
 //! and the posture (sinkage, trim, list against the effective GM) follows the water. The ship
 //! is lost by founder, plunge, capsize or break, whichever the physics reaches first, and
-//! this module then drives the wreck's motion through `bodies`. Damage zones from
-//! `Zones.cfg` and the `.zon` boxes replace the uniform compartments later (see the doc).
+//! this module then drives the wreck's motion through `bodies`. A ship whose data marks out
+//! her buoyant spaces (`Zones.cfg` `Flotability` and the hull's `.zon` boxes,
+//! [`flotation`]) takes her water by those zones instead of by holes: each zone a blast
+//! wrecks under the sea fills at its own rate, holds its share of the reserve buoyancy, and
+//! the water goes into the compartments the zone spans, so the posture and the loss follow
+//! as above.
 //!
 //! Submarines have the boat compartments of `Zones.cfg` instead (hit points, buoyancy share,
 //! flooding time) with their repairable systems. Depth-charge explosions (an `Explosion`
@@ -32,6 +36,7 @@ mod apply;
 mod constants;
 pub mod equipment;
 mod flooding;
+pub mod flotation;
 mod hits;
 pub mod keel;
 pub mod overload;

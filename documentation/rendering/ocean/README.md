@@ -1,6 +1,6 @@
 # Rendering: ocean
 
-The sea surface (ADR 0009 "Ocean", first version) from the spectral wave model of ADR 0015
+The sea surface (first version) from the spectral wave model
 (`opensh-ocean`, `documentation/ocean.md`). The renderer takes only plain grids
 (`opensh_render::ocean`, `src/pass/ocean.rs`, `shaders/ocean.wgsl`); it does not depend on
 `opensh-ocean` (only its tests and example do), so the wave model can change or run on the
@@ -9,13 +9,13 @@ GPU later without touching the render API.
 **Per frame**, the caller (the game) does:
 
 ```rust
-let grids = field.evaluate(time, threads);            // opensh_ocean::WaveField (renderer copy, ADR 0015)
+let grids = field.evaluate(time, threads);            // opensh_ocean::WaveField (renderer copy)
 let ocean = OceanFrame {
     cascades: grids.cascades.iter().map(|c| OceanCascade {
         patch_size: c.patch_size, resolution: c.resolution as u32,
         displacement: &c.displacement, derivatives: &c.derivatives,
     }).collect(),
-    origin,            // DVec2: world (x, z) of the render frame's local origin (ADR 0014)
+    origin,            // DVec2: world (x, z) of the render frame's local origin
     sea_level: 0.0,    // local y of the mean surface
     wind_speed,        // U10 m/s: sub-grid ripples (Cox–Munk) and whitecap coverage
 };
@@ -38,7 +38,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
 | `grids.md` | The grids' preparation and upload, the blend of two sets, the polar grid geometry. | changing how the wave grids reach the GPU or the sea's mesh. |
 | `shading.md` | The sea's shading per pixel: normals, reflection, sun glitter, body colour, whitecaps and their foam rise and fade. | changing how the water looks lit. |
 | `water-look.md` | The data's water look (colours, haze) and the sea by position. | changing the sea's colours or a sea that differs by place. |
-| `lingering-foam.md` | The lingering foam (ours, beyond the original): foam left after crests, wakes, splashes and sinkings, fading and drifting; its setting, sources, values and cost. | changing foam that stays on the water, or the foam history's map. |
+| `lingering-foam.md` | The lingering foam (ours): foam left after crests, wakes, splashes and sinkings, fading and drifting; its setting, sources, values and cost. | changing foam that stays on the water, or the foam history's map. |
 
 ## Other parts
 
@@ -46,7 +46,7 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   just above it, so MSAA edge samples at the horizon show horizon sky, not the sky's ground.
 - **Boats** intersect the water through the depth test; water inside an open hull is not
   removed (no hull masking yet).
-- **Underwater**: `rendering/under-water.md`.
+- **Underwater**: `rendering/under-water/README.md`.
 - **Quality** (`OceanSettings`): `segments` 256 (cheap) / 512 (default) / 1024; `foam` 0
   turns foam off; `curvature`; no ocean at all = `set_ocean(None)`; the lingering foam
   (`GraphicsSettings::lingering_foam`, `lingering-foam.md`); the hull maps' count
@@ -72,13 +72,13 @@ camera-relative and exact anywhere in the world (tested 2,500 km from the origin
   tiling at the horizon, glitter path towards a low sun with the box's shadow on the water,
   whitecaps at 15 m/s, almost none at 5 m/s.
 - **Wakes** are part of the ocean shading (`rendering/effects/README.md`); a moving hull's lee and its wake damp the short ripples (`WAKE_CALM_DAMP`; `rendering/effects/wake-foam-trail.md`, "Calm water beside the hull").
-- **Comparison with the original** (`tools/local/render/ocean/cmp_*.jpg`, observed shots
-  of the original stock game, beside ours from similar views;
-  `crop_side_before_after.jpg` the mid-distance speckle before and after): steep water,
-  its gradient to mid distance and the soft wave shading match within a few levels (calm,
-  noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid distance); our sky is a
-  deeper blue and the weather haze whiter, so the far sea is brighter and bluer than the
-  original's; at 7 m/s our whitecaps still show where the original has none.
+- **Look check** (`tools/local/render/ocean/crop_side_before_after.jpg`: the mid-distance
+  speckle before and after): steep water,
+  its gradient to mid distance and the soft wave shading are within a few levels of the
+  target look (calm, noon: 27,43,52 vs 32,51,58 near, 50,72,90 vs 46,66,76 at mid
+  distance); our sky is a deeper blue and the weather haze whiter, so the far sea is
+  brighter and bluer than the target; at 7 m/s our whitecaps still show where the target
+  has none.
 - **Not yet**: refraction, GPU FFT, shallow water and
   shorelines, aerial perspective on other geometry, ocean on the `Background::Color` path
   reflects the flat `sky_color`.

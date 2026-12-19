@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for the keys, values and units annotated in the files; Likely for how the engine uses them (inferred from key names, the units written in the file comments, and `notes/manual/`) |
-| **Provenance** | `data/Cfg/{Sim,Contacts,CrewAI,AirStrike,Effects,EventCamera,Label}.cfg` and the `SIM.CFG` / `Airstrike.cfg` copies of `assets/{stock,oae,gwx}` read as bytes and diffed key by key (2026-12-11). Manual cross-checks: `notes/manual/officer-orders.md`, `notes/manual/torpedo-attacks.md`, `notes/manual/sensors-and-radio.md`. No outside documentation. |
+| **Status** | Confirmed for the keys, values and units annotated in the files; Likely for how the engine uses them (inferred from key names and the units written in the file comments) |
+| **Provenance** | `data/Cfg/{Sim,Contacts,CrewAI,AirStrike,Effects,EventCamera,Label}.cfg` and the `SIM.CFG` / `Airstrike.cfg` copies of `assets/{stock,oae,gwx}` read as bytes and diffed key by key (2026-12-11). |
 | **Files** | one copy per data set of each file below. Case variants: OAE and GWX name the sim file `SIM.CFG` (stock `Sim.cfg`); OAE `AirStrike.cfg`, GWX `Airstrike.cfg`. |
 
 Syntax: `notes/formats/cfg.md`. Sensor coefficients: `sensors.md`. Index: `overview.md`.
@@ -41,12 +41,12 @@ coefficients in `Sensors.cfg` multiply into this (see `sensors.md`).
 | | `Decay Time For Important Radio Contacts` | 172800 | s (2 days) | lifetime of an important contact marker |
 | | `Decay Time For Opportunity Radio Contacts` | 32400 | s (9 h) | |
 | | `Decay Time For Imprecise Sensor Contacts` | 600 | s | e.g. hydrophone bearing-only contacts (Likely) |
-| | `Decay Time For Precise Sensor Contacts` | 60 | s | \1(the navigation map drops a lost contact after this when it ever had a current fix, after the imprecise time otherwise: our reading; OAE and GWX the same values) |
+| | `Decay Time For Precise Sensor Contacts` | 60 | s | (the navigation map drops a lost contact after this when it ever had a current fix, after the imprecise time otherwise: our reading; OAE and GWX the same values) |
 | | `Single/Small/Medium/Large Contact Min Size` | 1 / 3 / 7 / 13 | units | group-size classes used for the contact report text ("single contact", "multiple contacts" in `Message_RA`); the menu strings name the classes in all three sets: 4255 `Ship`, 4256 `Small Convoy`, 4257 `Convoy`, 4258 `Large Convoy`, 4260 `Warship`, 4261 `Task Force` (the three `en_menu.txt`, read 2026-12-14; pairing the words with the size keys is our reading, Likely) |
 | `[ContactRange]` | `Short` / `Medium` / `Long` | 1000 / 3000 / 20000 | m | a contact is "short range" below 1000 m, "medium" below 3000 m, "long" below 20000 m; these are the three range words of the voice reports (`misc.md`) |
 | `[ContactSpeeds]` | `Merchant`, `Warship` (incl. U-boats), `Air`, `Convoy` | `0.1,8,12,35` / `0.1,8,19,35` / `0.1,8,19,35` / `0.1,8,12,35` | kt | thresholds: below value 1 stationary, below 2 slow, below 3 medium, below 4 fast, above the last very fast |
 
-## CrewAI.cfg (stock) and the manual
+## CrewAI.cfg (stock)
 
 | Key | Stock (m) | Meaning |
 |-----|----------:|---------|
@@ -57,12 +57,7 @@ coefficients in `Sensors.cfg` multiply into this (see `sensors.md`).
 | `Recomended Torpedo Range` | 2000 | range the weapons officer recommends firing at |
 | `Recomended Deck Guns Range` | 2000 | |
 
-Manual comparison (`notes/manual/officer-orders.md`): deck gun Short 1000 m, Medium 3000 m, Long "maximum 8000 m";
-flak Short 500 m, Medium 1000 m, Long "maximum 2000 m". **Agrees**: short and medium limits equal
-`range 1` and `range 2` for both gun kinds, and the manual's "maximum" equals the *Selection Range*
-(8000 / 2000). **Differs / open**: the third limit in the data (5000 / 1500) is not the manual's
-long range; the long order evidently means "up to the selection range" and `range 3` is used for
-something else (Unknown; maybe accuracy bands). OpenSH reads the orders so in every set:
+The use of the third limit (5000 / 1500) is Unknown (maybe accuracy bands). OpenSH reads the orders so in every set:
 short / medium `range 1 / 2`, long and firing at will the selection range
 (`documentation/simulation/guns.md`, "Crew orders").
 
@@ -87,12 +82,6 @@ more aircraft for a large target. Keys (all `[AirStrikeSettings]`):
 | `Enemy Air Strike Probability Increase on Player Detection` | 50 | | added when the enemy detects the boat |
 | `Atenuation Factor` | 10 | | step by which an increased probability falls back to default each session |
 | `Logic Steps Between Air Sessions` | 10 | steps; comment: 10 x logic interval (90 s) | so a session every 15 minutes of game time |
-
-Direction finding (the stock readme, `readme EMEA EN.txt` §5.6, read 2026-12-15): the
-Allies' long-range direction finding is simulated in the dynamic campaign; radio messages
-sent during a patrol make the AI send air patrols to the suspected area of the message
-source. Reading (ours): the radio increase above is that mechanism, and its aircraft search
-where the message was sent while the increase lasts.
 
 Link to missions (our note): the five rating names match the five values of `.mis` `CrewRating`
 0..4 (see `overview.md`, resolutions).

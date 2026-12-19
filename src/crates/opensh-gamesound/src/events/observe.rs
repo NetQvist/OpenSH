@@ -29,8 +29,8 @@ pub(super) fn flooding_line(fill: f64, _leaking: bool) -> Option<u8> {
 impl EventLog {
     /// A man of the crew newly wounded or killed (more men hurt than at the last look):
     /// the call for the medic, then "Men down on the deck!" (the weapons officer's file's
-    /// messages 7 and 6). The observer saw both called together after the boat ran
-    /// aground with many men hurt (`notes/observed/handling/sea-floor.md`); calling them
+    /// messages 7 and 6). Both are called together, e.g. after the boat ran
+    /// aground with many men hurt; calling them
     /// with each new casualty, not again within a minute, is *ours*. The first look only
     /// counts (a mission loaded with men hurt says nothing).
     fn observe_casualties(&mut self, p: &opensh_sim::snapshot::PlayerView, tick: Tick) {
@@ -85,8 +85,7 @@ impl EventLog {
         let tick = snapshot.tick;
         let ordered = (now.depth - before.depth).abs() > ORDER_EPSILON;
         // An ordered depth where the boat already is: "maintain depth" is answered with the
-        // depth (observed in the original stock game, `notes/observed/handling/diving.md`);
-        // the sim's initial "hold" (no depth ordered before) is no order.
+        // depth; the sim's initial "hold" (no depth ordered before) is no order.
         if ordered
             && (keel - now.depth).abs() <= DEPTH_TOLERANCE
             && before.depth > ORDER_EPSILON

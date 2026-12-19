@@ -176,4 +176,4 @@ Mods: OAE 24 models (adds IIB, VIIC 5-9, VIIF, IX generic, a US-style tower `Tur
 - Meaning of the `_FLG` / `_FLGC` / `_FLS` / `_FLSC` suffixes (size/state variants?).
 - Whether Library lookup is global (all roots of all files) and how clashes are resolved (OAE/GWX have duplicate root names across mod libraries: not counted).
 - Role of the 19 node-less data files (`CH`, `HELMA`, ...) and the 9 root `Phrases_Voice_*` vs the language-folder copies (sizes equal the German copies).
-- How the player picks a boat emblem and where it is stored (OpenSH's choice: `documentation/campaign/careers.md`, "Emblems").
+- How the player picks a boat emblem and where it is stored (OpenSH's choice: `documentation/campaign/careers/dockyard.md`, "Emblems").

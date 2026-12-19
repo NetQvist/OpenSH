@@ -95,6 +95,8 @@ pub(crate) enum GroupPlan {
     Search(UnitId),
     /// These escorts sweep ahead (3.6 (A)).
     Sweep(Vec<UnitId>),
+    /// These escorts attack a contact another unit holds firm or heard.
+    Attack(Vec<UnitId>),
 }
 
 /// Whether `id`'s own eyes or sonar hold `t` now (a fix within [`FRESH`]): the contact is
@@ -120,7 +122,7 @@ pub(crate) fn sweepers(
     contact: DVec3,
     holder: DVec3,
 ) -> Vec<UnitId> {
-    if state.sensors.environment.daylight >= NIGHT {
+    if !is_night(state) {
         return Vec::new();
     }
     let (Some(centre), Some(leader), Some(course)) = (
@@ -282,6 +284,76 @@ pub(crate) fn remembered_plan(
         .map(|u| (horizontal_hypot(state.bodies[u.index()].position - at), u))
         .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)))
         .map(|(_, u)| GroupPlan::Search(u))
+}
+
+/// The plan of group `g`'s leader for a contact at `fix` that another unit (a merchant, an
+/// aircraft, another group's ship) holds firm (`is_firm`: eyes or sonar) or heard (radar or
+/// hydrophone), passed on by the ship at `holder`: the attack by the [`attackers_for`] free
+/// escorts nearest the contact (one, two of two or three, three of four or more), or at
+/// night, for a contact that is not firm, possibly the sweep ([`sweepers`], [`sweep_wins`]);
+/// `None` when no escort is free.
+pub(crate) fn held_plan(
+    state: &SimState,
+    g: Group,
+    free: Vec<UnitId>,
+    (fix, holder): (DVec3, DVec3),
+    is_firm: bool,
+    salt: u64,
+) -> Option<GroupPlan> {
+    if !is_firm && let Group::Convoy(c) = g {
+        let sweep = sweepers(state, c, fix, holder);
+        if let Some(&first) = sweep.first()
+            && sweep_wins(state, state.convoy.leader(c).unwrap_or(first), salt)
+        {
+            return Some(GroupPlan::Sweep(sweep));
+        }
+    }
+    let mut near: Vec<(f64, UnitId)> = free
+        .into_iter()
+        .map(|u| (horizontal_hypot(state.bodies[u.index()].position - fix), u))
+        .collect();
+    if near.is_empty() {
+        return None;
+    }
+    near.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)));
+    let n = attackers_for(near.len());
+    Some(GroupPlan::Attack(
+        near.into_iter().take(n).map(|(_, u)| u).collect(),
+    ))
+}
+
+/// Starts the attack of `escorts` on boat `target` at `fix`, moving at `velocity`, a fix
+/// taken at `fix_at`: each runs at it as on a contact of its own, its lead point
+/// dead-reckoned until its own sensors find the boat; the first and the second share their
+/// fixes by voice radio, the others take the first's.
+pub(crate) fn start_held_attack(
+    state: &mut SimState,
+    escorts: &[UnitId],
+    target: UnitId,
+    (fix, velocity): (DVec3, DVec3),
+    fix_at: Tick,
+) {
+    let tick = state.tick;
+    for (k, &e) in escorts.iter().enumerate() {
+        let partner = if k == 0 {
+            escorts.get(1).copied()
+        } else {
+            escorts.first().copied()
+        };
+        let r = &mut state.asw.rows[e.index()];
+        r.set_mode(EscortMode::Attack, tick);
+        r.plan_since = tick;
+        if r.target != Some(target) {
+            r.depth = None;
+        }
+        r.target = Some(target);
+        r.datum = flat(fix);
+        r.velocity = flat(velocity);
+        r.fix_at = Some(fix_at);
+        r.alarm = None;
+        r.queued_alarm = None;
+        r.partner = partner;
+    }
 }
 
 /// A new plan after one ended while escort `id` still remembers its boat

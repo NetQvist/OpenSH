@@ -127,8 +127,9 @@ pub(super) fn boat_depth(state: &SimState, id: UnitId) -> Option<(f64, f64, bool
 }
 
 /// Whether an aircraft may attack `target` now: a live submarine surfaced or at periscope
-/// depth, or (with `last_shallow`, the last tick it was) dived less than [`DIVED_WINDOW`]
-/// ago.
+/// depth, or (with `last_shallow`, the last tick it was) dived less than the data's `Lost
+/// contact time` ago (a boat it attacks stays its target, dived or not, as long as the
+/// contact is remembered).
 pub(super) fn attackable(state: &SimState, target: UnitId, last_shallow: Option<Tick>) -> bool {
     let info = &state.units[target.index()];
     if !info.alive || info.kind != UnitKind::Submarine {
@@ -138,8 +139,25 @@ pub(super) fn attackable(state: &SimState, target: UnitId, last_shallow: Option<
         return false;
     };
     keel <= periscope
-        || last_shallow
-            .is_some_and(|t| state.tick.0.saturating_sub(t.0) as f64 * DT <= DIVED_WINDOW)
+        || last_shallow.is_some_and(|t| {
+            state.tick.0.saturating_sub(t.0) as f64 * DT <= state.asw.config.lost_contact_time
+        })
+}
+
+/// Where aircraft `id` takes its target to be now, and the target's velocity: the target
+/// itself while its eyes or radar hold it, else its last fix dead-reckoned as the ships
+/// reckon a lost contact, the remembered speed bleeding off to a stop
+/// (`asw::escort::reckon`).
+pub(super) fn target_track(state: &SimState, id: UnitId) -> (DVec3, DVec3) {
+    let r = &state.air.rows[id.index()];
+    if let Some(t) = r.target.filter(|&t| holds(state, id, t)) {
+        let tb = state.bodies[t.index()];
+        return (tb.position, tb.forward() * tb.speed);
+    }
+    let age = state.tick.0.saturating_sub(r.datum_at.0) as f64 * DT;
+    let (at, speed) = crate::asw::escort::reckon(r.datum, r.datum_velocity, age);
+    let dir = DVec3::new(r.datum_velocity.x, 0.0, r.datum_velocity.z).normalize_or_zero();
+    (DVec3::new(at.x, r.datum.y, at.z), dir * speed)
 }
 
 pub(super) fn prey_of(state: &SimState, t: UnitId) -> Option<Prey> {

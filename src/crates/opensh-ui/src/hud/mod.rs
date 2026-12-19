@@ -62,8 +62,9 @@ pub use model::{
     AttackCommand, AttackModel, AttackTarget, CompartmentModel, CrewModel, DamageClock,
     DamageCommand, DamageCompartmentModel, DamageModel, DamageSystemModel, GunPanel, HudCommand,
     HudModel, HydrophoneNotes, LogLine, Officer, OrdersModel, PageCommand, PatternModel,
-    RecognitionEntry, RecognitionModel, SharedList, StadimeterModel, Station, TargetCard, TdcModel,
-    TdcSetting, Telegraph, TubeLamp, TubeModel, WeaponsModel, WeaponsTube,
+    RecognitionEntry, RecognitionModel, SharedList, SlotWork, SlotWorkKind, StadimeterModel,
+    Station, TargetCard, TdcModel, TdcSetting, Telegraph, TubeLamp, TubeModel, WeaponsModel,
+    WeaponsTube,
 };
 pub use model::{
     LOOK_DEAD, LOOK_EMPTY, LOOK_HIGHLIGHT, LOOK_OFFICER, LOOK_SAILOR, LOOK_WOUNDED, crew_look,
@@ -281,12 +282,15 @@ pub struct Hud {
     object_tip: Option<u32>,
     /// The box that shows it: the one most of the HUD's buttons use (the officers' strip).
     object_tip_box: Option<ItemId>,
+    /// The control the pointer rests on, for the pointer tooltip of controls without a
+    /// `ToolTipBox` ([`crate::tooltip`]), and the pointer's last position.
+    pointer_tip: crate::tooltip::PointerTip,
+    pointer: Option<(f32, f32)>,
 }
 
-/// How long the station title stays up after a change of station (seconds). Observed in
-/// the observer's screenshots of the original stock game (2026-12-11, `notes/observed/ui/hud.md`):
-/// the title is there on the first shot after each switch and gone 3 to 5 s later, on every
-/// station; OpenSH takes 4 s and hides it at once (a fade was not seen; open). It shares
+/// How long the station title stays up after a change of station (seconds). The
+/// title is shown right after each switch and gone 3 to 5 s later, on every
+/// station; OpenSH takes 4 s (tuned) and hides it at once (no fade). It shares
 /// the top-left corner with the launched-torpedo icons and the mods' chart tabs.
 pub const TITLE_SECONDS: f32 = 4.0;
 
@@ -395,6 +399,8 @@ impl Hud {
             shown: layout::Shown::default(),
             object_tip: None,
             object_tip_box: None,
+            pointer_tip: Default::default(),
+            pointer: None,
         };
         hud.items.tooltip_boxes = hud.tooltip.values().map(|v| v.0).collect();
         hud.items.tooltip_boxes.sort_by_key(|i| i.0);
@@ -489,6 +495,7 @@ impl Hud {
     /// hammer while the team works.
     pub fn tick(&mut self, dt: f32) {
         self.clock += f64::from(dt.max(0.0));
+        self.pointer_tip.tick(dt);
         self.slides.tick(dt);
         self.slides.apply(&mut self.state);
         self.title_age += dt.max(0.0);
@@ -589,7 +596,67 @@ impl Hud {
         }
         self.instrument_overlay(ui, &list.placed, &mut list.cmds);
         self.dial_entry_overlay(ui, &mut list.cmds);
+        self.pointer_tooltip(ui, viewport, &list.placed, &mut list.cmds);
         list
+    }
+
+    /// The pointer tooltip of the control under the pointer (one without a `ToolTipBox`;
+    /// [`crate::tooltip`]), after the wait and faded, on top of everything.
+    fn pointer_tooltip(
+        &mut self,
+        ui: &mut Ui,
+        viewport: Viewport,
+        placed: &[Placed],
+        out: &mut Vec<crate::draw::DrawCmd>,
+    ) {
+        let (Some(id), Some(pointer)) = (self.pointer_tip.item(), self.pointer) else {
+            return;
+        };
+        let Some(p) = placed
+            .iter()
+            .rev()
+            .find(|p| ui.tree.layout.items[p.node].id == id)
+        else {
+            self.pointer_tip.hover(None);
+            return;
+        };
+        let text = match (self.hot.get(&id), self.model.weapons.as_ref()) {
+            // A torpedo place says what the crew is doing there.
+            (Some(&Hot::Weapon(g, s)), Some(w)) => {
+                weapons::slot_text(ui, w, g, usize::from(s)).unwrap_or_default()
+            }
+            (Some(Hot::Weapon(..)), None) => return,
+            _ => match crate::tooltip::pointer_text(&ui.tree, p.node) {
+                Some(tip) => ui.menu_string(tip),
+                None => return,
+            },
+        };
+        let scale = p.scale;
+        if text.trim().is_empty()
+            || self.bury_question
+            || self.spotting.open().is_some()
+            || self.weapon_drag().is_some()
+        {
+            return;
+        }
+        if let Some((at, alpha)) = self.pointer_tip.show(pointer) {
+            let screen = (viewport.width, viewport.height);
+            ui.cursor_tooltip(&text, at, scale, screen, alpha, out);
+        }
+    }
+
+    /// The topmost control at a point (from the last draw) when it has a pointer tooltip.
+    /// The weapons page's torpedo places carry a stand-in text: the page gives theirs while
+    /// the crew works on the place ([`weapons::slot_text`]).
+    fn pointer_tip_item(&self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
+        let p = self.placed.iter().rev().find(|p| {
+            p.rect.contains(x, y) && crate::tooltip::is_control(ui.tree.layout.items[p.node].kind)
+        })?;
+        let id = ui.tree.layout.items[p.node].id;
+        if matches!(self.hot.get(&id), Some(Hot::Weapon(..))) {
+            return Some(id);
+        }
+        crate::tooltip::pointer_text(&ui.tree, p.node).map(|_| id)
     }
 
     /// Puts the attack map's target symbol centred on the TDC's target (screen pixels of

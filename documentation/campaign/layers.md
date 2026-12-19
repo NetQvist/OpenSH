@@ -7,7 +7,7 @@
 | `Campaign::load(&Vfs)` | Reads `data/Campaigns/Campaign/Campaign_{LND,RND,SCR}.mis` and the roster (`data/Roster`, `DefSide.cfg`). A missing layer is skipped with a warning. |
 | `Campaign::spawns_in(t, &Area, seed) -> Vec<SpawnGroup>` | Every group alive at `t` whose reference point lies in the area, dead-reckoned to `t`. Deterministic: the same seed gives the same groups, keys, units and positions whatever the area. |
 | `Campaign::ordnance_in(t, &Area)` | Minefields and nets active at `t`. |
-| `Area` | `World`, `Circle { centre: GeoPos, radius_m }` (map metres, the gameplay metric of ADR 0014), `Box { west, east, south, north }` (degrees). |
+| `Area` | `World`, `Circle { centre: GeoPos, radius_m }` (map metres, the gameplay metric), `Box { west, east, south, north }` (degrees). |
 | `CampaignTime` | Minutes since 1938-01-01 00:00 UTC; `from_codes(YYYYMMDD, HHMM)`, `parse("1941-06-01T12:00")`. |
 | `SpawnGroup` | `key: GroupKey` (layer, template index, spawn attempt), name, category (sea/air/land), start time, reference position (`WorldPos`), course, speed, `MotionState`, units, remaining route (`Vec<MisWaypoint>`, placed, loop indices rebased), report settings. |
 | `SpawnUnit` | Class, type code and kind, origin, side at `t` (from `DefSide.cfg`, else the file's), escort/docked flags, position, heading, speed, crew rating, cargo, loadout, formation station. |
@@ -22,14 +22,14 @@ Example: `cargo run --release -p opensh-campaign --example traffic -- --data ../
 
 ## How the layers combine
 
-All three layers are active together (the manual: the campaign is the union of the layers;
+All three layers are active together (the campaign is the union of the layers;
 missions run on top of it). The rules below are what OpenSH implements; each is marked with
 its evidence level.
 
 ### Random layer (RND)
-- Spawn attempts at `entry + k * DelayMinInterv` (minutes) for `k = 1, 2, ...` (the first roll is one interval after the group's own entry date and time; `DelayMin` has no effect on a random group; twoteam/behaviour_spec_two_team.md 9.1 (A?); no interval: one attempt at `k = 0`)
+- Spawn attempts at `entry + k * DelayMinInterv` (minutes) for `k = 1, 2, ...` (the first roll is one interval after the group's own entry date and time; `DelayMin` has no effect on a random group; no interval: one attempt at `k = 0`)
   while inside `[GameEntry, GameExit)`; each succeeds with the group's `SpawnProbability`.
-  Likely, from the key names and value ranges (`notes/formats/mis/README.md`). Plausibility check
+  Likely, from the key names and value ranges. Plausibility check
   only: the intervals of the convoy templates are consistent with the historical sailing
   rates (stock homeward Halifax 1939 template 5.46 days; 377 such convoys over about 2070
   days gives 5.5; outward Liverpool 1939-41 template 2.96 days, 345 convoys in about 700
@@ -39,24 +39,24 @@ its evidence level.
   (see "Movement" below). Each waypoint is placed once per instance
   inside its `Radius` (km, Likely). It is removed at the last waypoint
   (`DeleteOnLastWaypoint`); without it the instance takes the last waypoint's speed and
-  sails straight on along its heading (twoteam/behaviour_spec_two_team.md 9.1 (A); at speed 0
+  sails straight on along its heading (at speed 0
   it stays; `PathEnd::Continue`; the sim's own route end holds course and speed the same
   way). Finite instances outlive the group's exit date (series templates hand over to the
   next year's template; OpenSH choice).
-- **Endless routes stack up** (twoteam/behaviour_spec_two_team.md 9.1 (A)): groups whose
+- **Endless routes stack up**: groups whose
   route never ends (a back jump of 100 %, a leg without speed, or no
   `DeleteOnLastWaypoint`; 44 stock / 8 OAE / 25 GWX templates by the first two, 0 / 5 / 14
   by the last) make a new instance at every successful roll and none goes (only
   `DeleteOnLastWaypoint=true` at the last waypoint or destruction removes one): a harbour
   patrol rolling every 3 hours at 40 % adds one about every 7 to 8 hours and keeps them all
-  (A?: whether anything else, the game's unit limits or loading a saved patrol, thins them
+  (*guess*: whether anything else, the game's unit limits or loading a saved patrol, thins them
   out). At a patrol start the head start places the rolls of one pass of the route before
   it: the straight run through the listed waypoints at the group's speed, then each
   waypoint's speed, back jumps not followed (`route::running_time`; three weeks,
   `HEAD_START_CAP_MIN`, only when none can be worked out: group speed 0, a waypoint before the
   last at speed 0, no waypoints); counted back from the patrol's start
   (`Campaign::with_head_start`; without one from the time asked), never before the group's
-  own entry; each roll placed as if sailed since it. Every later roll adds one. (A?: whether a
+  own entry; each roll placed as if sailed since it. Every later roll adds one. (*guess*: whether a
   loaded patrol brings back its instances or replays afresh was not traced; here the
   instances follow from the seed and the time.)
 - Routes that end only after chance back jumps (a `Loop` to an earlier or the same
@@ -68,8 +68,7 @@ its evidence level.
   A unit without `Class` gets a class of its `Origin` and `Type` from the roster, available
   on the spawn date (any date if none is); none was left unresolved in a world snapshot of
   any set. Names are roster hulls in service at the spawn date (classes with more than one
-  hull), else `<DisplayName>#<n>`. **The leader always comes** (twoteam/
-  behaviour_spec_two_team.md 9.1 (A)): the `CommandEntry` unit is raised to at least one
+  hull), else `<DisplayName>#<n>`. **The leader always comes**: the `CommandEntry` unit is raised to at least one
   when all its copies fail their roll (its first copy is made present), and it leads the
   group (its lowest present copy first); only a command entry with no class in the roster
   leaves the group without its leader, and then no instance is made. The other entries may
@@ -88,7 +87,7 @@ its evidence level.
 
 ### Scripted and land layers (SCR, LND)
 - A group (or stand-alone unit) exists while its command unit's `[GameEntry, GameExit)`
-  window contains `t` (dates with `HHMM` times; the exit is the first minute later than the exit date and time, so the window includes the exit minute, `Window::exit`, twoteam/behaviour_spec_two_team.md 9.4 (A)); the members are not checked one by one: a member's own window plays no part, the group goes whole when its command unit's exit passes, and the same check holds for single units, groups and random groups of the layers, the entry inclusive the same way (twoteam/answers_round5_misc.md B 9.4 (A)).
+  window contains `t` (dates with `HHMM` times; the exit is the first minute later than the exit date and time, so the window includes the exit minute, `Window::exit`); the members are not checked one by one: a member's own window plays no part, the group goes whole when its command unit's exit passes, and the same check holds for single units, groups and random groups of the layers, the entry inclusive the same way.
 - The command unit starts at its position at its entry time (plus `DelayMin`, always 0 in
   the layers) and follows its waypoints like a random instance (radii applied, jumps
   rolled per pass). Members without waypoints keep their start offset from it (the
@@ -105,7 +104,7 @@ order, area or thread count.
 ## Movement
 Positions are map metres (`Long`, `Lat`; 120 km per degree on both axes) and routes run on
 straight lines in map space, the same space the sim moves units in. A waypoint's `Speed`
-applies from that waypoint on; a missing `Speed` key keeps the current speed, a `Speed` of 0 stops the unit at that waypoint for good (twoteam/behaviour_spec_two_team.md 9.4 (A); in the layers as in a mission). `Loop = L` at waypoint `k` sends
+applies from that waypoint on; a missing `Speed` key keeps the current speed, a `Speed` of 0 stops the unit at that waypoint for good (in the layers as in a mission). `Loop = L` at waypoint `k` sends
 the unit to waypoint `L` (0-based) with `LoopProbability` percent, else to `k + 1`; most
 jumps in the random layer point forward (route alternatives), the rest back (patrol
 cycles). Deterministic cycles are fast-forwarded, so years of patrol loops cost one lap.
@@ -122,8 +121,8 @@ course there, with the rest of its route. When a convoy comes into play its zig-
 starts at its age (`opensh_sim::convoy::set_under_way`, saved with the convoy), so the
 phase follows from when it set out. Only the groups in the streaming bubble are spawned;
 the rest stay abstract until they enter (see "Streaming"). No set's data has a head start or
-pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); the *observed*
-"up to about three weeks" (`notes/observed/career/campaign-world.md`) is met by the routes'
+pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); a head start
+of "up to about three weeks" is met by the routes'
 own durations (most under three weeks) and sets the chance loops' cap.
 
 Random sea groups at sea world-wide at a patrol start, seed 1 (`real_campaign_head_start`):

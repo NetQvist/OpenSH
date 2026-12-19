@@ -1,8 +1,7 @@
 use super::*;
 
 /// Most rain streaks (heavy rain, density 1) and snow flakes drawn around the camera.
-/// Rain: *fit to the observation* (the original's rain is very many short streaks evenly
-/// over the picture; `notes/observed/presentation/daylight.md`, "Rain streaks").
+/// Rain: *tuned* (very many short streaks evenly over the picture).
 pub(crate) const MAX_RAIN_DROPS: f32 = 80_000.0;
 pub(crate) const MAX_SNOW_FLAKES: f32 = 16_000.0;
 /// Precipitation clock wrap (s): long enough that the repeat is never seen.

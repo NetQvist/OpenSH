@@ -1,5 +1,5 @@
-//! Sun and moon positions from date, time and place (ADR 0009: sky driven by real sun and moon
-//! positions; ADR 0013: deterministic, no wall clock). Documented in
+//! Sun and moon positions from date, time and place (the sky is driven by real sun and moon
+//! positions; deterministic, no wall clock). Documented in
 //! `documentation/astronomy.md`.
 //!
 //! Sources (public astronomy literature, equations re-derived and paraphrased): J. Meeus,
@@ -92,7 +92,7 @@ impl UtcDateTime {
 /// An instant as a Julian Day in Universal Time (days since 4713 BC January 1, 12:00).
 ///
 /// An `f64` Julian Day resolves about 40 µs, ample for sky positions. Simulation time
-/// (integer ticks, ADR 0013) maps to it with [`JulianDay::add_seconds`] from a campaign epoch.
+/// (integer ticks) maps to it with [`JulianDay::add_seconds`] from a campaign epoch.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct JulianDay(pub f64);
 
@@ -243,7 +243,7 @@ pub struct Horizontal {
 }
 
 impl Horizontal {
-    /// Unit direction in the engine frame (ADR 0011: right-handed, +Y up) for the local
+    /// Unit direction in the engine frame (right-handed, +Y up) for the local
     /// tangent frame: north = −Z, east = +X, up = +Y. Matches `opensh-render`'s
     /// `sky::sun_direction(azimuth, elevation)` (azimuth 0 = −Z, 90 = +X).
     pub fn direction(&self) -> Vec3 {

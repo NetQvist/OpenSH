@@ -1,5 +1,5 @@
 //! Running torpedoes as the target's lookouts see them (for the AI's evasion; pure apart
-//! from reading the state). Model: `documentation/simulation/weapons.md`, "Weapons" (Wakes).
+//! from reading the state). Model: `documentation/simulation/weapons/pistols-and-sightings.md`, "Weapons" (Wakes).
 //!
 //! The noticing-time rule (twoteam/ai_escorts_spec_two_team.md 6.2 (A);
 //! twoteam/behaviour_spec_two_team.md 2.9 (A)): a ship watches every torpedo closing on her
@@ -7,9 +7,11 @@
 //! least [`VIS_MIN`] and at most [`VIS_MAX`]; there is no shortest sighting distance and no
 //! near-miss distance. The average time to notice one is [`NOTICE_TIME`] × (distance ÷
 //! visibility) ÷ light × (1 + sea state), light 0..1 (about 15 s at 300 m in clear daylight
-//! and a calm sea); a ship busy with contacts takes 1 / [`BUSY_SHARE`] as long. The light
-//! is the scene's daylight alone (sky and sun or moon; star shells, fires and searchlights
-//! do not count), held at [`LIGHT_FLOOR`] at night. Only the `T_I` family is ever seen
+//! and a calm sea); a ship already holding contacts has her lookouts alert and takes only
+//! [`ALERT_TIME`] of that time (2.5 times as fast). The light
+//! is the sky's own sunlight from the mission's light table (`daylight::night_light`; no
+//! moon, and star shells, fires and searchlights do not count), held at [`LIGHT_FLOOR`] at
+//! night. Only the `T_I` family is ever seen
 //! (`TorpedoFamily::visible_track`, 6.2 (A)); other types are never seen and never dodged.
 //! A torpedo closing at a steady speed from beyond the visibility is therefore first seen at
 //! the distance where the rate summed over its run reaches the ship's fixed draw for it
@@ -21,7 +23,8 @@
 //! sighting distance at the ship's latest round (its place then taken back along the
 //! present courses and speeds), and as new at the round where it first did.
 //!
-//! Not modelled: the ×0.01 rate on a torpedo already dodged (6.2 (A)).
+//! A torpedo already seen is seen again at once on the following rounds (its time × 0.01,
+//! 6.2 (A)): the pair's fixed draw keeps it seen while it closes, which comes to the same.
 
 use glam::{DVec2, DVec3};
 
@@ -42,9 +45,10 @@ pub const VIS_MIN: f64 = 10.0;
 pub const NOTICE_TIME: f64 = 30.0;
 /// Only torpedoes closing faster than this are watched (m/s; 6.2 (A): "about 0.1 m/s").
 pub const CLOSING_MIN: f64 = 0.1;
-/// A ship already busy with contacts notices torpedoes at this share of the rate:
-/// twoteam/ai_escorts_spec_two_team.md 6.2 (A), "× 0.4" (2.5 times as long).
-pub const BUSY_SHARE: f64 = 0.4;
+/// A ship already holding contacts notices torpedoes in this share of the time (her
+/// lookouts are alert): twoteam/ai_escorts_spec_two_team.md 6.2 (A), "× 0.4" on the time,
+/// so 2.5 times as fast.
+pub const ALERT_TIME: f64 = 0.4;
 /// The daylight is held at least at this for torpedo sighting (and at most 1), so the time
 /// at night is enormous but not endless (twoteam/ai_escorts_spec_two_team.md 6.2 (A):
 /// 0.0001 of full daylight; a torpedo at 300 m in 600 m visibility in a calm takes about
@@ -94,7 +98,7 @@ pub fn sight_light(env: &SensorEnvironment) -> f64 {
 /// The rate (per s) at which lookouts notice a torpedo `distance` away (6.2 (A)): 1 /
 /// ([`NOTICE_TIME`] × (distance ÷ visibility) ÷ light × (1 + sea state)) within the
 /// visibility, none beyond it; light the daylight at least [`LIGHT_FLOOR`]; × `share`
-/// ([`BUSY_SHARE`] while busy).
+/// (1 / [`ALERT_TIME`] while the ship holds contacts).
 pub fn notice_rate(env: &SensorEnvironment, distance: f64, share: f64) -> f64 {
     let vis = sight_visibility(env);
     let light = sight_light(env);
@@ -121,15 +125,19 @@ pub fn sight_distance(env: &SensorEnvironment, closing: f64, share: f64, e: f64)
 }
 
 /// How far `observer`'s lookouts see `torpedo` closing at `closing` m/s (m; 0 when they do
-/// not see it at all): [`sight_distance`] for the pair's fixed draw, × [`BUSY_SHARE`] on
-/// the rate while the ship is busy with contacts.
+/// not see it at all): [`sight_distance`] for the pair's fixed draw, the rate × 1 /
+/// [`ALERT_TIME`] while the ship holds contacts.
 fn sight_range(state: &SimState, observer: UnitId, torpedo: UnitId, closing: f64) -> f64 {
-    let env = &state.sensors.environment;
+    // The lookouts read the sky's own sunlight (`daylight::night_light`): no moon, no
+    // ambient glow, so a torpedo at night is all but unseen.
+    let mut env = state.sensors.environment;
+    env.daylight = crate::sensors::daylight::night_light(state);
+    let env = &env;
     let key = Tick(u64::from(torpedo.0));
     let u = unit_random(state.seed, key, observer, SIGHT_SALT);
     let e = -(1.0 - u).max(1e-12).ln();
     let share = if crate::asw::busy_with_contacts(state, observer) {
-        BUSY_SHARE
+        1.0 / ALERT_TIME
     } else {
         1.0
     };
@@ -352,9 +360,12 @@ mod tests {
         };
         assert!((1.0 / notice_rate(&day, 300.0, 1.0) - 15.0).abs() < 1e-9);
         assert!(notice_rate(&day, 100.0, 1.0) > notice_rate(&day, 300.0, 1.0));
-        // Beyond the capped visibility nothing; busy 2.5 times as long; dark very slowly.
+        // Beyond the capped visibility nothing; alert (holding contacts) in 0.4 of the
+        // time; dark very slowly.
         assert_eq!(notice_rate(&day, 650.0, 1.0), 0.0);
-        assert!((notice_rate(&day, 300.0, BUSY_SHARE) * 15.0 - BUSY_SHARE).abs() < 1e-9);
+        assert!(
+            (1.0 / notice_rate(&day, 300.0, 1.0 / ALERT_TIME) - 15.0 * ALERT_TIME).abs() < 1e-9
+        );
         let night = SensorEnvironment {
             daylight: 0.1,
             ..day

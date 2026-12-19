@@ -11,7 +11,7 @@
 //! the streams need: when its node last came out or went under) and [`StreamMemory::step`]
 //! hands the renderer the nodes whose generators may still have water in the air.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use glam::{DVec2, DVec3, Mat3, Mat4, Quat, Vec3};
@@ -283,11 +283,37 @@ struct NodeState {
     /// The node's height above its level by the calm sea (the boat's own depth), at the
     /// last observed snapshot.
     calm: f64,
-    /// Above its level by the waves' surface at the last drawn frame (`None`: not seen).
-    wave: Option<bool>,
+    /// Signed clearance above its trigger at the last drawn frame.
+    wave: Option<f64>,
 }
 
 impl NodeState {
+    /// Interpolate between the two frames that straddle the waterline.
+    fn observe_wave(
+        &mut self,
+        time: f64,
+        previous: Option<f64>,
+        h: f64,
+        diving: bool,
+        past: &[f32],
+    ) {
+        if let Some(t0) = previous {
+            if let Some(before) = self.wave
+                && let Some(f) = crossing(before, h, diving)
+            {
+                let t = t0 + f * (time - t0);
+                if t - self.starts[0] > SAME_CROSSING {
+                    self.start(t);
+                }
+            }
+        } else {
+            for &age in past {
+                self.start(time - f64::from(age));
+            }
+        }
+        self.wave = Some(h);
+    }
+
     /// Records a start at `t` (the two newest are kept).
     fn start(&mut self, t: f64) {
         if t > self.starts[0] {
@@ -304,6 +330,21 @@ struct UnitStreams {
     calm_t: Option<f64>,
     wave_t: Option<f64>,
     nodes: Vec<NodeState>,
+    /// Snapshot heights and tilts, including wave motion. Heading does not affect height.
+    motion: VecDeque<(f64, f64, Quat)>,
+}
+
+impl UnitStreams {
+    fn height_and_tilt(&self, t: f64) -> Option<(f64, Quat)> {
+        let i = self.motion.partition_point(|s| s.0 < t);
+        let &(end, y, tilt) = self.motion.get(i)?;
+        if t >= end {
+            return Some((y, tilt));
+        }
+        let &(start, y0, tilt0) = self.motion.get(i.checked_sub(1)?)?;
+        let f = (t - start) / (end - start);
+        Some((y0 + (y - y0) * f, tilt0.slerp(tilt, f as f32)))
+    }
 }
 
 /// The boats' nodes' crossings, by unit. Two sources start a node's generator: the boat's
@@ -369,6 +410,21 @@ impl StreamMemory {
     pub fn observe(&mut self, time: f64, u: &UnitView, set: &StreamSet) {
         let calm_y = u.position.y - u.heave;
         let e = self.unit(u.id, set.nodes.len());
+        if e.calm_t.is_some_and(|t| time < t || time - t > GAP) {
+            e.motion.clear();
+        }
+        if e.motion.back().is_some_and(|s| s.0 >= time) {
+            e.motion.pop_back();
+        }
+        e.motion
+            .push_back((time, u.position.y, pose_rotation(0.0, u.pitch, u.roll)));
+        while e
+            .motion
+            .get(1)
+            .is_some_and(|s| s.0 < time - f64::from(set.reach))
+        {
+            e.motion.pop_front();
+        }
         let last = e.calm_t.filter(|t| time > *t && time - *t <= GAP);
         for (s, n) in e.nodes.iter_mut().zip(&set.nodes) {
             if n.precise {
@@ -376,13 +432,10 @@ impl StreamMemory {
                 continue;
             }
             let h = calm_y + f64::from(n.position.y) - f64::from(n.level);
-            if let Some(t0) = last {
-                let rose = s.calm <= 0.0 && h > 0.0;
-                let fell = s.calm > 0.0 && h <= 0.0;
-                if (rose && !n.diving) || (fell && n.diving) {
-                    let f = (-s.calm / (h - s.calm)).clamp(0.0, 1.0);
-                    s.start(t0 + f * (time - t0));
-                }
+            if let Some(t0) = last
+                && let Some(f) = crossing(s.calm, h, n.diving)
+            {
+                s.start(t0 + f * (time - t0));
             }
             s.calm = h;
         }
@@ -395,8 +448,8 @@ impl StreamMemory {
     /// waves, `sea`, and the boat's own water, `hull`: [`opensh_render::hull_water_height`])
     /// crosses its node's level between two frames in its direction. Without a recent frame
     /// (first seen, a still after a headless run) its last starts are looked for over the
-    /// last seconds instead: the boat as it rose or sank at its vertical speed through the
-    /// sea as it is now, passed at its speed (`lookback`).
+    /// last seconds instead, using its recorded vertical motion and the wave field
+    /// along its course (`lookback`).
     #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
@@ -414,10 +467,13 @@ impl StreamMemory {
             return;
         }
         let turn = pose_rotation(pose.heading, pose.pitch, pose.roll);
-        let follows = self.units.get(&u.id).is_some_and(|e| {
-            e.nodes.len() == set.nodes.len()
-                && e.wave_t.is_some_and(|t| time > t && time - t <= GAP)
-        });
+        let previous = self
+            .units
+            .get(&u.id)
+            .filter(|e| e.nodes.len() == set.nodes.len())
+            .and_then(|e| e.wave_t)
+            .filter(|&t| time >= t && time - t <= GAP);
+        let follows = previous.is_some();
         // The waves' field for the look-back: the simulation's (`Self::set_waves`), else
         // one built from the seed for the drawn sea state (about 20 ms, once per state).
         if !follows
@@ -455,6 +511,7 @@ impl StreamMemory {
         } else {
             lookback(&Lookback {
                 time,
+                history: e,
                 nodes: &set.nodes,
                 places: &places,
                 heights: &heights,
@@ -470,20 +527,14 @@ impl StreamMemory {
             let at = places[k];
             let wave = heights[k];
             if n.precise {
-                let above = wave > f64::from(n.level);
-                if follows {
-                    if s.wave.is_some_and(|w| w != above)
-                        && above != n.diving
-                        && time - s.starts[0] > SAME_CROSSING
-                    {
-                        s.start(time);
-                    }
-                } else {
-                    for &t in past.get(k).map_or(&[][..], |v| v.as_slice()) {
-                        s.start(time - f64::from(t));
-                    }
-                }
-                s.wave = Some(above);
+                let clearance = wave - f64::from(n.level);
+                s.observe_wave(
+                    time,
+                    previous,
+                    clearance,
+                    n.diving,
+                    past.get(k).map_or(&[], Vec::as_slice),
+                );
             }
             let age = |t: f64| (time - t).max(0.0) as f32;
             if age(s.starts[0]) > set.reach {
@@ -538,7 +589,12 @@ fn unit_of(units: &mut HashMap<UnitId, UnitStreams>, id: UnitId, n: usize) -> &m
     e
 }
 
-/// Steps (s) of [`lookback`] (*our choice*: a crossing timed within a quarter second).
+/// Fraction of the interval when the node crosses in the generator's direction.
+fn crossing(before: f64, after: f64, diving: bool) -> Option<f64> {
+    ((before > 0.0) != (after > 0.0) && (after > 0.0) != diving).then(|| before / (before - after))
+}
+
+/// Steps (s) of [`lookback`], interpolating the crossing within each step.
 const LOOKBACK_STEP: f32 = 0.5;
 /// Cells (m) within which [`lookback`] samples the waves once (*our choice*: the waves
 /// that lap a casing are tens of metres long; the nodes sit in rows of slots under a
@@ -551,6 +607,7 @@ const LOOKBACK_CELL: f64 = 2.0;
 /// now).
 struct Lookback<'a> {
     time: f64,
+    history: &'a UnitStreams,
     nodes: &'a [StreamNode],
     places: &'a [DVec3],
     heights: &'a [f64],
@@ -564,7 +621,7 @@ struct Lookback<'a> {
 
 /// Seconds ago (oldest first, at most two) each node following the waves crossed its level
 /// in its generator's direction within the last `reach` seconds, as far as the frame tells:
-/// the boat `τ` seconds ago lower by its vertical speed × `τ` (`hull.rise_rate`), its own
+/// the boat's observed heave and tilt (vertical speed outside the recorded interval), its own
 /// water as it was then (`hull` at that crossing age and deck), the waves as they were then
 /// where the node was (`at − velocity · τ`; the simulation's sampler of the same field, its
 /// difference from the drawn sea at the node now carried back). Only nodes that can cross
@@ -619,12 +676,13 @@ fn lookback(l: &Lookback<'_>) -> Vec<Vec<f32>> {
     let base: Vec<f64> = near.iter().map(|&k| (l.sea)(l.places[k])).collect();
     let offset: Option<Vec<f64>> =
         sampled(0.0, &now).map(|s| base.iter().zip(s).map(|(b, s)| b - s).collect());
-    let mut later: Vec<bool> = near
+    let mut later: Vec<f64> = near
         .iter()
-        .map(|&k| l.heights[k] > f64::from(l.nodes[k].level))
+        .map(|&k| l.heights[k] - f64::from(l.nodes[k].level))
         .collect();
     for i in 1..=steps {
         let tau = i as f32 * LOOKBACK_STEP;
+        let pose = l.history.height_and_tilt(l.time - f64::from(tau));
         // (Its stations too, each by its own deck's motion and crossing.)
         let past = l.hull.map(|h| h.earlier(tau));
         let then: Vec<DVec3> = now
@@ -644,13 +702,18 @@ fn lookback(l: &Lookback<'_>) -> Vec<Vec<f32>> {
             let n = &l.nodes[k];
             let p = then[j];
             let waves = waves_then.as_ref().map_or_else(|| (l.sea)(p), |w| w[j]);
-            let sea = waves + (l.own)(p, past.as_ref());
-            let y = now[j].y - f64::from(rate * tau);
-            let before = y - sea > f64::from(n.level);
+            // earlier() changes deck heights but keeps the hull in its current frame.
+            let sea = waves + (l.own)(now[j], past.as_ref());
+            let y = pose.map_or(now[j].y - f64::from(rate * tau), |(y, tilt)| {
+                y + f64::from((tilt * n.position).y)
+            });
+            let before = y - sea - f64::from(n.level);
             // From `before` (τ ago) to `later` (a step after): a crossing in the
             // generator's direction.
-            if before != later[j] && later[j] != n.diving && found[k].len() < 2 {
-                found[k].push(tau - 0.5 * LOOKBACK_STEP);
+            if found[k].len() < 2
+                && let Some(f) = crossing(before, later[j], n.diving)
+            {
+                found[k].push(tau - f as f32 * LOOKBACK_STEP);
             }
             later[j] = before;
         }
@@ -662,143 +725,4 @@ fn lookback(l: &Lookback<'_>) -> Vec<Vec<f32>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn set() -> Arc<StreamSet> {
-        let node = |diving: bool, precise: bool| StreamNode {
-            position: Vec3::new(-2.5, 1.5, -10.0),
-            rotation: Quat::IDENTITY,
-            emitter: 0,
-            level: 0.0,
-            diving,
-            precise,
-            attached: true,
-        };
-        Arc::new(StreamSet {
-            spray: opensh_render::HullSprayId(0),
-            // Out of the calm sea, out of the waves, under the calm sea.
-            nodes: vec![node(false, false), node(false, true), node(true, false)],
-            reach: 5.0,
-        })
-    }
-
-    fn boat(y: f64) -> (UnitView, UnitPose) {
-        let u = UnitView {
-            kind: opensh_sim::UnitKind::Submarine,
-            position: DVec3::new(0.0, y, 0.0),
-            ..UnitView::default()
-        };
-        let pose = UnitPose {
-            id: u.id,
-            position: DVec3::new(0.0, y, 0.0),
-            heading: 0.0,
-            pitch: 0.0,
-            roll: 0.0,
-        };
-        (u, pose)
-    }
-
-    fn runs(out: &[opensh_render::HullStream], k: usize) -> Option<[f32; 2]> {
-        // (The nodes all sit at the same place; their seeds tell them apart.)
-        let seed = (k as u32).wrapping_mul(0x85eb_ca77);
-        out.iter().find(|s| s.seed == seed).map(|s| s.runs)
-    }
-
-    #[test]
-    fn a_node_starts_its_generator_as_it_crosses() {
-        let set = set();
-        let mut m = StreamMemory::default();
-        let flat = |_: DVec3| 0.0;
-        let mut out = Vec::new();
-        // Rising through the calm sea, seen once a second: the calm node starts when it
-        // crossed (between two snapshots), the diving one does not.
-        for (t, y) in [(0.0, -5.0), (1.0, -3.0), (2.0, -1.0), (3.0, 0.0)] {
-            m.observe(t, &boat(y).0, &set);
-        }
-        // The first frame (a still): the waves' node looks back over the boat's rise.
-        let (u, pose) = boat(0.0);
-        let hull = opensh_render::HullWater {
-            position: Vec3::new(0.0, 0.0, -100.0),
-            heading: 0.0,
-            speed: 0.0,
-            length: 10.0,
-            beam: 2.0,
-            deck: 1.0,
-            rise_rate: 1.0,
-            crossing_age: 10.0,
-            tower: 0.0,
-            tower_height: 0.0,
-            seed: 0,
-            wash: 0.0,
-            pitch: 0.0,
-            roll: 0.0,
-            cut: None,
-        };
-        m.step(
-            3.0,
-            &u,
-            &pose,
-            &set,
-            DVec3::ZERO,
-            &flat,
-            None,
-            Some(&hull),
-            &mut out,
-        );
-        let calm = runs(&out, 0).expect("the calm node");
-        assert!((calm[0] - 1.25).abs() < 1e-5, "{calm:?}");
-        let waves = runs(&out, 1).expect("the waves' node");
-        assert!((waves[0] - 1.375).abs() < 0.2, "{waves:?}");
-        assert!(runs(&out, 2).is_none());
-        // A wave over the node of the surfaced boat, frame by frame: it starts again as the
-        // wave falls away.
-        let wave = |h: f64| move |_: DVec3| h;
-        for (t, h) in [(4.0, 0.0), (4.5, 2.0), (5.0, 0.0)] {
-            out.clear();
-            m.step(
-                t,
-                &u,
-                &pose,
-                &set,
-                DVec3::ZERO,
-                &wave(h),
-                None,
-                None,
-                &mut out,
-            );
-        }
-        assert_eq!(runs(&out, 1).unwrap()[0], 0.0);
-        // Going under: the diving node starts.
-        m.observe(5.9, &boat(0.0).0, &set);
-        let (u, pose) = boat(-5.0);
-        m.observe(6.0, &u, &set);
-        out.clear();
-        m.step(
-            6.0,
-            &u,
-            &pose,
-            &set,
-            DVec3::ZERO,
-            &flat,
-            None,
-            None,
-            &mut out,
-        );
-        assert!(runs(&out, 2).unwrap()[0] < 0.1, "{out:?}");
-        // Long after: nothing left.
-        out.clear();
-        m.step(
-            16.0,
-            &u,
-            &pose,
-            &set,
-            DVec3::ZERO,
-            &flat,
-            None,
-            None,
-            &mut out,
-        );
-        assert!(out.is_empty());
-    }
-}
+mod tests;

@@ -1,7 +1,7 @@
-//! The simulation state (ADR 0016): unit registry, kinematic bodies and one table per
+//! The simulation state: unit registry, kinematic bodies and one table per
 //! system, all dense and indexed by [`UnitId`].
 //!
-//! Frame: `f64` metres in the mission-local tangent frame with the engine axes (ADR 0011):
+//! Frame: `f64` metres in the mission-local tangent frame with the engine axes:
 //! +X east, +Y up (0 = sea level, negative = below), −Z north. Headings are compass
 //! radians: 0 = north, π/2 = east.
 
@@ -379,7 +379,7 @@ impl SimState {
     }
 
     /// Sets the data set's tuning (`tuning::Tuning`, resolved by the executable from the
-    /// data and its profile settings; ADR 0019).
+    /// data and its profile settings).
     pub fn set_tuning(&mut self, tuning: crate::tuning::Tuning) {
         self.tuning = tuning;
     }
@@ -440,7 +440,7 @@ impl SimState {
     }
 
     /// Every player boat: each unit flagged `player`, in id order (multiplayer seats several
-    /// in one state, ADR 0025; single play has one, [`SimState::player`] is the first).
+    /// in one state; single play has one, [`SimState::player`] is the first).
     /// Dead boats are included (as [`SimState::player`] gives a sunk boat). Cached as
     /// [`SimState::player`]: a cache whose units all keep the flag is used, otherwise the
     /// units are scanned.

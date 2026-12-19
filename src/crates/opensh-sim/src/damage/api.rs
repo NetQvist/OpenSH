@@ -290,6 +290,39 @@ impl DamageState {
         }
     }
 
+    /// Gives a ship the zone state of her flotation `plan` ([`super::flotation`]; `None`:
+    /// she floods by her holes). A ship that already has the same zones keeps their state
+    /// (fitted again after a load or when her group is set up anew).
+    pub(crate) fn fit_flotation(&mut self, id: UnitId, plan: Option<&flotation::FloatPlan>) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let (Some(hull), Some(flood)) = (row.hull, row.flood.as_mut()) else {
+            return;
+        };
+        let Some(m) = hull.ship else { return };
+        match plan {
+            Some(p) if flood.zones.len() == p.boxes.len() => {}
+            Some(p) => {
+                flood.zones = vec![flotation::ZoneWater::default(); p.boxes.len()];
+                flood.lean = vec![0.0; m.compartments];
+            }
+            None => {
+                flood.zones.clear();
+                flood.lean.clear();
+                flood.zone_water = 0.0;
+            }
+        }
+    }
+
+    /// The flotation zones' state of a ship (empty: she floods by her holes).
+    pub fn flotation_zones(&self, id: UnitId) -> &[flotation::ZoneWater] {
+        self.rows
+            .get(id.index())
+            .and_then(|r| r.flood.as_ref())
+            .map_or(&[], |f| f.zones.as_slice())
+    }
+
     /// The set's `Armor Level Factor` for `id` (4 without armour data).
     pub(crate) fn armour_factor(&self, id: UnitId) -> f64 {
         self.rows

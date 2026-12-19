@@ -1,7 +1,7 @@
 # Data content: mod-pack behaviour
 
-From the audited mod-pack documentation (ADR 0020, register `../../mod-docs/README.md`),
-checked against the data.
+From the mod packs' own documentation (register `../../mod-docs/README.md`), checked against
+the data.
 
 | File | Covers | Read when… |
 |------|--------|------------|

@@ -1,5 +1,4 @@
-//! Saving and loading a patrol on the original pages (`documentation/saves.md`;
-//! `notes/observed/presentation/exterior-rendering.md`, pause screen): the in-game pause menu
+//! Saving and loading a patrol on the game's pages (`documentation/saves.md`): the in-game pause menu
 //! (`Page SaveInGame`: Options, Save, Continue, Exit Patrol, Save and exit; Save opens the
 //! page's name box with the list of saves and OK; OpenSH adds "Save Replay" under the
 //! column, whose name box lists the replays, [`super::replays`]) and the list of saved

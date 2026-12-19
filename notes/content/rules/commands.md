@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for the grammar, the full command list and bindings; Likely for the key-code system (Windows virtual-key codes: letters and digits equal their upper-case ASCII value, F1 = 0x70) and for what some commands do (names only) |
-| **Provenance** | `data/Cfg/Commands_en.cfg`, `Commands_de.cfg` (stock), `Commands_en.cfg` (OAE), `Commands_en/de/fr.cfg` (GWX), parsed and diffed; string ids resolved in `data/Menu/en_menu.txt`; compared with `notes/manual/controls.md`, `notes/manual/officer-orders.md` and the keyboard help overlay recorded in `notes/observed/ui/stations.md`. |
+| **Provenance** | `data/Cfg/Commands_en.cfg`, `Commands_de.cfg` (stock), `Commands_en.cfg` (OAE), `Commands_en/de/fr.cfg` (GWX), parsed and diffed; string ids resolved in `data/Menu/en_menu.txt`. |
 | **Files** | stock 2 (en, de), OAE 1 (en), GWX 3 (en, de, fr); about 21 KB each. |
 
 ## Grammar
@@ -103,21 +103,13 @@ watch, radio, sonar), tube selection (`Select_tube_1..6`), TDC value setters, to
 gramophone control, patrol/contact reports, search patterns, knuckles (`Knuckle_port` ... ids 196-199), silent
 running rig/secure, hydrophone volume, sonar ping, radar controls.
 
-## Comparison with the manual and the help overlay (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`)
-- **Agrees** with `notes/manual/controls.md` for nearly every row: stations F2-F12 (command room, attack periscope,
-  bridge, navigation map, TDC, crew/damage, mission orders, radio room, deck gun, flak, free camera),
-  tools (U UZO, B binoculars, O observation periscope, F/T/G flak guns, H hydrophone, M messages, K log, N recognition
-  manual, I weapons management, J decoys, `,` `.`), attack (Enter fire torpedo, Space deck gun, Q/W tube
-  door, Y cycle tubes, L lock, Tab zoom, PgUp/PgDn attack periscope, Insert/Delete observation periscope), time compression
-  with keypad -/+, pause on **Backspace**, V and `/` for the event camera, the free-camera movement keys
-  and the Shift/Ctrl speed modifiers.
-- **Resolves** notes/manual/controls.md inconsistencies: (1) the astern keys are 6 Back slow, 7 Back standard, 8
-  Back full, 9 Back emergency (data = the in-game overlay in `notes/observed/ui/stations.md`; there is no "Back one third"
-  command, and `[EngineProperties]` has exactly those four back orders); (2) pause is Backspace; Delete
-  lowers the observation periscope (the card's diagram reading "Delete = pause" was wrong); (3) the
-  snorkel-depth key is the key right of `L` (`0xBA`, `;` on a US layout), matching the overlay.
-- **Adds** (not in the manual): Shift+F2 command-room free camera; Ctrl/Shift F12 variants; `-` / `+`
-  = view to heading / heading to view; Shift+Y / Ctrl+Y cycle only fore / aft tubes; Home/End strafing;
+## Notes on the bindings
+- The astern keys are 6 Back slow, 7 Back standard, 8 Back full, 9 Back emergency; there is no
+  "Back one third" command, and `[EngineProperties]` has exactly those four back orders.
+- Pause is Backspace; Delete lowers the observation periscope; the snorkel-depth key is the key
+  right of `L` (`0xBA`, `;` on a US layout).
+- Shift+F2 command-room free camera; Ctrl/Shift F12 variants; `-` / `+` = view to heading /
+  heading to view; Shift+Y / Ctrl+Y cycle only fore / aft tubes; Home/End strafing;
   `Order_maintain_depth` is a crew order (`C` flag) like the other navigation orders; R is the radar view,
   titled RADIO in the UI (`en_menu.txt` 3723), while the radio room is F9.
 - Esc (options) has no entry in this table (handled outside).
@@ -150,7 +142,7 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   Ctrl+U on `Rise_UZO` / `Lower_whole_UZO`. OAE's layout has stations-column buttons "DF
   Antenna Up / Down", "Flag Up / Down", "UZO Up / Down", "Radar Up / Down" whose item ids are
   the `MnID`s of those officer commands and of the radar commands. The OAE documentation
-  (register, ADR 0020) names Shift/Ctrl+V the D/F aerial up / down.
+  names Shift/Ctrl+V the D/F aerial up / down.
 - **Hydrophone operator** (ids 480–486): OAE binds `Hydrophone_normal_sweep` Shift+S,
   `Follow_nearest_sound_contact` Shift+C, `Follow_nearest_warship_sound_contact` Shift+W;
   stock and GWX bind none (menu only). Their answers are menu strings 4900 "Sweeping!",
@@ -160,7 +152,7 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   stock none.
 
 ## Which file and the mouse flags
-- The file's language: the settings file the original writes for the player (a `main.cfg`
+- The file's language: the player's settings file (a `main.cfg`
   in the player's own folder, one captured in the stock set's assets outside `data/`) has
   `[SETTINGS] KeybLanguage=0` beside `TextsLanguage` and `VoicesLanguage`; the packs'
   `data/Cfg/Main.cfg` has only the latter two (all 0). Read as an index in the
@@ -179,12 +171,12 @@ running rig/secure, hydrophone volume, sonar ping, radar controls.
   `Toggle_lock_target` L. The view's turns are `To_left` / `To_right` / `To_up` /
   `To_down` on the arrows with `R`, their `_fast` on Shift and `_slow` on Ctrl; the file
   gives no rates. Our reading (Likely): a held PgUp / PgDn moves the scope only while held.
-- **Observer decision** (the observer, 2026-12-14; changed 2026-12-17: Insert / Delete follow the
-  file, `Rise_obs_periscope` / `Lower_obs_periscope`; OpenSH's torpedo speed and periscope stop
-  keep them only where a set leaves them unbound): keep PgUp / PgDn as the raise / lower keys; align
-  the rest of the periscope station with the stock file: the scope moves while PgUp / PgDn
-  is held, the arrows turn and tilt the view at normal, Shift fast and Ctrl slow speed at
-  both scopes, `Unlock_target` and `Toggle_TDC_autoupdate` bindable.
+- **OpenSH's periscope keys**: PgUp / PgDn raise / lower; Insert / Delete follow the file
+  (`Rise_obs_periscope` / `Lower_obs_periscope`; OpenSH's torpedo speed and periscope stop
+  keep them only where a set leaves them unbound); the rest of the periscope station follows
+  the stock file: the scope moves while PgUp / PgDn is held, the arrows turn and tilt the
+  view at normal, Shift fast and Ctrl slow speed at both scopes, `Unlock_target` and
+  `Toggle_TDC_autoupdate` bindable.
 
 ## Event, remote and replay cameras
 Read 2026-12-14 from the bytes of every set's `Commands_en.cfg`, `data/Library/Cameras.dat`
@@ -225,7 +217,6 @@ names `Page final` (`Page=0x20000000`); `Radio_room_free_camera` and
 nothing beyond their names.
 
 ## Open questions
-- Which commands are shown in the in-game help pages beyond the navigation page (only that page was
-  observed, in the observer's screenshots of 2026-12-11); the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
+- Which commands are shown in the in-game help pages; the use of `Key1..5` secondary bindings; precedence between the arrow-key look and move
   commands (`m`/`n` mouse-capture flags).
 - Meaning of the `MnID` hex values (menu item ids 0x3F...).

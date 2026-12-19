@@ -147,7 +147,7 @@ Wraps `amun_Torpedo` plus `straight_run`.
 
 #### `amun_Torpedo`
 
-Torpedo ammunition. `type` enum (stock base class 0, 2, 3, 10), `depth` (4), `max_dive_angle` (3 or 20), `Speeds[]` = (`speed` 28..45, `range` 3000..12500) per speed setting, `max_turn_angle` (90/135), `Detonating.impulse` (2000/3000) and five effect-node links (`splash`, `dud_effect`, `water_explosion`, `under_explosion`, `above_explosion`; 12/12 resolve to nodes). Subclasses wrap this struct: `amun_FaTorpedo` (type 1/4, adds `Ladder[].leg_length` 800..1600), `amun_LuTorpedo` (type 7/8, adds `straight_run`), `amun_AcousticTorpedo` (type 5/6/9, adds `straight_run`). Speed/range pairs agree with the manual's torpedo table (about 24.5 kt and 30 kt rows; `notes/manual/torpedoes.md`), so speed is in knots and range in metres (Likely).
+Torpedo ammunition. `type` enum (stock base class 0, 2, 3, 10), `depth` (4), `max_dive_angle` (3 or 20), `Speeds[]` = (`speed` 28..45, `range` 3000..12500) per speed setting, `max_turn_angle` (90/135), `Detonating.impulse` (2000/3000) and five effect-node links (`splash`, `dud_effect`, `water_explosion`, `under_explosion`, `above_explosion`; 12/12 resolve to nodes). Subclasses wrap this struct: `amun_FaTorpedo` (type 1/4, adds `Ladder[].leg_length` 800..1600), `amun_LuTorpedo` (type 7/8, adds `straight_run`), `amun_AcousticTorpedo` (type 5/6/9, adds `straight_run`). Speed is read in knots and range in metres (Likely).
 
 12 bodies.
 

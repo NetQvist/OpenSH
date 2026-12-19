@@ -1,8 +1,8 @@
-//! OpenSH renderer: wgpu (Vulkan first, ADR 0001), headless-capable (ADR 0006), growing
-//! towards the modern HDR/PBR renderer of ADR 0009. Design and conventions:
+//! OpenSH renderer: wgpu (Vulkan first), headless-capable, growing
+//! towards a modern HDR/PBR renderer. Design and conventions:
 //! `documentation/rendering/README.md`.
 //!
-//! Inputs are engine-neutral CPU types in the engine frame (ADR 0011: right-handed, +Y up,
+//! Inputs are engine-neutral CPU types in the engine frame (right-handed, +Y up,
 //! metres, CCW front faces); the renderer knows nothing about the original game's data.
 //!
 //! | Module | Content |

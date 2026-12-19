@@ -10,24 +10,22 @@ cargo build --release
 cargo run -p opensh -- --data <path to data root>
 ```
 
-No game data is included. Point `--data` (or `OPENSH_DATA`) at an original install or a mod
-pack root (`decisions/0003-data-roots-and-mods.md`). Mods go on top as layers: `--mod <dir>`
+No game data is included. Point `--data` (or `OPENSH_DATA`) at a stock install or a mod
+pack root. Mods go on top as layers: `--mod <dir>`
 (repeatable, later wins; or `OPENSH_MODS`), each laid out like a root (`<dir>/data/...`) and
 holding only the files it adds or replaces. A pack's optional mods (OAE, GWX) are chosen on the
 options' "Mod options" page instead and laid on top of these at the next start
 (`game/front-end.md`, "Mod options"). The data set is detected (stock, OAE, GWX or
 unknown) and logged; OpenSH's per-profile settings are in `src/crates/opensh-app/profiles/`,
-and a user can override them with `profiles/<id>.ini` next to the settings file
-(`decisions/0019-data-profiles.md`).
+and a user can override them with `profiles/<id>.ini` next to the settings file.
 
 ## Environment variables
 | Variable | Meaning |
 |----------|---------|
 | `OPENSH_DATA` | Data root for OpenSH (stock or a mod pack). |
-| `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given (`decisions/0019-data-profiles.md`). Read-only like the data. |
-| `OPENSH_TWOTEAM` | Optional: the analysis team's behaviour specifications (`decisions/0026-two-team-clean-room.md`; read its `README.md` first). Read-only; never copied into the repository. |
-| `OPENSH_MOD_DOCS` | Optional: the audited clean-room rewrites of the mod packs' documentation (`decisions/0020-audited-mod-pack-documentation.md`, register `notes/mod-docs/README.md`). Read-only; never copied into the repository. |
-| `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it (ADR 0019). |
+| `OPENSH_MODS` | Optional mod layers over the base root, bottom to top (path list: `;`-separated on Windows, `:` elsewhere); used only when neither `--data` nor `--mod` is given. Read-only like the data. |
+| `OPENSH_MOD_DOCS` | Optional: the mod packs' documents, checked by `tools/mod_docs_check.py`. Read-only; never copied into the repository. |
+| `OPENSH_PROFILE` | Optional: force the data profile (`stock`, `oae`, `gwx`, `unknown`) instead of detecting it. |
 | `OPENSH_FULL_DETAIL` | Optional: `1` runs every unit at full detail, also those nobody can perceive (`simulation/detail-levels.md`, "Detail levels"; comparisons and debugging). |
 | `OPENSH_BUILD` | Optional: root for build output outside the repo (agents' target folders `<root>/<task>`, the commit check `<root>/check`); on the development machine a Dev Drive folder. Clean-up rules: `instructions/build-folders.md`. |
 | `OPENSH_QUIET` | Optional: `1` is quiet mode for automated runs (also the `--quiet` flag): no visible window, no sound, no full screen (`opensh_core::quiet`). |
@@ -35,10 +33,10 @@ and a user can override them with `profiles/<id>.ini` next to the settings file
 | `OPENSH_BENCH_PHASES` | Optional: any value makes the game's load benchmark (`opensh/src/bench.rs`) print the heap and its peaks of each load phase. |
 | `OPENSH_REQUIRE_DATA` | Optional, tests only: the data sets whose variables must be set (`1`/`all`, or `stock,oae,gwx`); a real-data test of a required set without its variable fails instead of skipping. `tools/test.py full` sets it (`instructions/testing.md`). |
 | `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` | Optional extra data roots for real-data tests. |
-| `OPENSH_GAME` | The original game install currently being observed: stock, OAE or GWX. Switch it per run. Black-box observation only, read-only. |
+| `OPENSH_GAME` | The game install a run uses: stock, OAE or GWX. Switch it per run. Read-only. |
 | `OPENSH_FORBIDDEN_NAMES` | Forbidden terms for `tools/name_check.py`, run by hand before commits (private; `instructions/naming.md`). |
-| `OPENSH_IMPORT_CAREERS` | Optional: folders (path-list) searched for careers of the original game to import (its user-data folder, its `Careers` folder or one career's folder); the documents folder is searched too (`campaign/career-import.md`). Read only. |
-| `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game/settings.md`, "Settings file"). Never inside the data or the original install. |
+| `OPENSH_IMPORT_CAREERS` | Optional: folders (path-list) searched for careers in the stock format to import (its user-data folder, its `Careers` folder or one career's folder); the documents folder is searched too (`campaign/career-import.md`). Read only. |
+| `OPENSH_CONFIG` | Optional: the game's settings file (default `%APPDATA%\OpenSH\settings.ini`, else `$XDG_CONFIG_HOME/opensh/settings.ini` or `~/.config/opensh/settings.ini`; `game/settings.md`, "Settings file"). Never inside the data or a game install. |
 
 ### Test-only variables
 Read only by tests and the tools that run them (`instructions/test-speed.md`; `tools/soak.py`).
@@ -123,7 +121,7 @@ Dependency trimming (current state):
 - `symphonia` keeps `ogg` and `vorbis` besides `mp3`: it is the Ogg Vorbis fallback for the
   few streams `lewton` refuses (`opensh-audio`, `pcm::decode_vorbis`). It is not a full
   replacement for `lewton`: it decodes every file but leaves the end padding untrimmed
-  (`audio.md`, "Vorbis decoder fallback").
+  (`audio/vorbis-fallback.md`, "Vorbis decoder fallback").
 - `rayon` (with `rayon-core`, `crossbeam-deque`, `crossbeam-epoch`, `either`) is the shared
   worker pool of `opensh_core::parallel`: persistent threads with scoped borrows, which our
   own code cannot give without `unsafe` (forbidden outside `opensh-memtrack`).

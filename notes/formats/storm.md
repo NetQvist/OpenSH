@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (values and textures as stored, in all three sets); Likely (the light's colour byte order, the units); Our reading (how the engine combines them, marked below) |
-| **Provenance** | Bytes of `data/scene.dat` (`Rain`, `Flash`, `Clouds` controllers), `data/Library/particles.dat`, `data/Library/Materials.dat`, `data/Cfg/Effects.cfg`, `data/Misc/WaterDroplets*.tga`, `data/Misc/CloudsTransition.tga` and the packs' effect libraries in stock, OAE and GWX (2026-12-15): controller trees decoded with `opensh-inspect scene --values`, textures decoded and viewed; read by `opensh_world::storm` and checked by the real-data test `real_storm_data` (`opensh-world`, its images in `tools/local/rain/data/<set>/`). The sound table's thunder records: the real-data test `real_sound_thunder_of_each_lightning_effect` (`opensh-gamesound`). Compared with the observer's rain and storm screenshots of the original (`../observed/presentation/storm.md`). |
+| **Provenance** | Bytes of `data/scene.dat` (`Rain`, `Flash`, `Clouds` controllers), `data/Library/particles.dat`, `data/Library/Materials.dat`, `data/Cfg/Effects.cfg`, `data/Misc/WaterDroplets*.tga`, `data/Misc/CloudsTransition.tga` and the packs' effect libraries in stock, OAE and GWX (2026-12-15): controller trees decoded with `opensh-inspect scene --values`, textures decoded and viewed; read by `opensh_world::storm` and checked by the real-data test `real_storm_data` (`opensh-world`, its images in `tools/local/rain/data/<set>/`). The sound table's thunder records: the real-data test `real_sound_thunder_of_each_lightning_effect` (`opensh-gamesound`). |
 | **Files** | the five above per set; `EffectsProximityCtrl` in the packs' effect libraries (OAE one library, GWX one). |
 | **OpenSH parser** | `opensh_world::storm` (`RainData`, `LightningData`, `DropletData`, `Strike`); game side `opensh_app::storm`; renderer: `documentation/rendering/storm.md`. |
 
@@ -22,8 +22,8 @@ Container and controller classes: `dat/README.md`, `controllers/dat-rendering.md
 | `TailAlpha` | 0 | 0.12 | 0 |
 
 Also a `RandomWind` structure. Units: model units (10 m, Likely) and seconds. The renderer's
-rain (`documentation/rendering/weather.md`) keeps its own observed fit; these values are
-read but not yet used for the streaks (our choice: the observed fit matches the shots).
+rain (`documentation/rendering/weather.md`) keeps its own fit; these values are
+read but not yet used for the streaks (our choice).
 
 ## `Flash` controller: lightning
 
@@ -60,9 +60,6 @@ Our reading: the bolt's `RefPoint` is the texture point standing at the flash's 
 the sea under it. The sound table plays `Particles.P21_@Lightning01` …
 `P24_@Lightning04` (`Thunder_1` … `Thunder_4`; OAE also `_hyd` variants) for the effects.
 
-No observation shows lightning: the observer's storm shots (external camera, day) have
-none (`../observed/presentation/storm.md`).
-
 ## Cloud transition (`Clouds` controller)
 
 `CloudsTransitionTextureName` `CloudsTransition.tga`: 64², white, alpha a horizontal ramp
@@ -88,6 +85,3 @@ our reading is a mask the deck's change sweeps along, at the pace the weather ch
   `DropletsMaxDuration` 1; `DropletsPerSec` 3 (the 1-unit ones and `water_interaction`), 5,
   8, 10 and 15 (growing with the distance). OpenSH uses the distances as the reach of
   spray at the lens (`documentation/rendering/storm.md`, "Lens droplets").
-
-No observation shows drops on a lens: the observer's rain shots are from the external
-camera, which shows none.

@@ -26,9 +26,9 @@ impl Env {
             for k in Compartment::ALL {
                 local[k.id()] = c.factor(k);
                 if c.layout.has(k) {
-                    // Only men at the place repair it (manual: "crew present at a location
-                    // repair any minor damage there"; observed: the deck casing nobody
-                    // stood on stayed damaged for minutes, `notes/observed/crew/repair.md`):
+                    // Only men at the place repair it ("crew present at a location
+                    // repair any minor damage there"; a deck casing nobody
+                    // stands on stays damaged for minutes):
                     // the bridge officer's share in the deck stations, which leads their
                     // guns, repairs nothing.
                     strength[k.id()] = if count[k.id()] > 0 {

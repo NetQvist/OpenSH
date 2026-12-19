@@ -161,7 +161,7 @@ impl Role {
         }
     }
 
-    /// The officer's code in the event log (`notes/observed/reference/video1-message-log.md`).
+    /// The officer's code in the event log.
     pub fn log_code(self) -> &'static str {
         match self {
             Self::ChiefEngineer => "CE",
@@ -790,7 +790,7 @@ pub fn whole_degrees(radians: f64) -> u32 {
 ///
 /// The periscope-depth report only for the periscope-depth order itself, which orders exactly the
 /// boat's `PeriscopeDepth`; a depth clicked on the dial near it (11.6, 12.4 m) is repeated
-/// as a depth in metres (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
+/// as a depth in metres.
 pub fn depth_order(ordered: f64, p: &PlayerView) -> Report {
     const EPSILON: f64 = 0.5;
     /// The periscope-depth key orders the data's value exactly (the game's `controls`).

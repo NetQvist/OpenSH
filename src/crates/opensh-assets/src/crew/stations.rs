@@ -58,8 +58,7 @@ impl Station {
         self.compartment() == 1 || self.compartment() == 2
     }
 
-    /// Wears the headset (the radio and sound men; observed in the radio room,
-    /// `notes/observed/presentation/interior.md`).
+    /// Wears the headset (the radio and sound men).
     pub fn headset(self) -> bool {
         matches!(self, Station::Radio | Station::Sonar)
     }

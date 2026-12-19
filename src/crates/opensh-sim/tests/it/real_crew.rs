@@ -93,10 +93,10 @@ fn real_crew_all_rosters_load() {
     }
 }
 
-/// The stock Type IIA's tier-1 start crew has 5 men in its 11-place bow room (as the
-/// original's career start, `notes/observed/crew/crew-screen.md`): when its sum is below the
-/// data's `Interval1` (the None state) the room reloads nothing, no reduced pace
-/// (twoteam/crew_spec_two_team.md 7.1 (A)); at or above it the room reloads at least at
+/// The stock Type IIA's tier-1 start crew has 5 men in its 11-place bow room (as at
+/// career start): when its sum is below the
+/// data's `Interval1` (the None state) the room reloads nothing, no reduced pace;
+/// at or above it the room reloads at least at
 /// Minimal. The result is printed: the stock start crew's level is the question.
 #[test]
 #[ignore]

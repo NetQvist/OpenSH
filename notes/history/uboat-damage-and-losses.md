@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | General history sources only (ADR 0012), all accessed 2026-12-12. Text paraphrased; figures as the pages give them, tagged **[X]**. |
+| **Status** | Historical reference |
+| **Provenance** | General history sources only, all accessed 2026-12-12. Text paraphrased; figures as the pages give them, tagged **[X]**. |
 | | [U1] uboat.net, "Losses by cause": `https://uboat.net/fates/losses/cause.htm` |
 | | [U2] uboat.net, losses per year: `https://uboat.net/fates/losses/` and `.../1939.htm`, `1940.htm`, `1941.htm`, `1942.htm`, `1943.htm`, `1944.htm`, `1945.htm` (same folder) |
 | | [U3] uboat.net, loss chart: `https://uboat.net/fates/losses/chart.htm` |

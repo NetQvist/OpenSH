@@ -1,4 +1,4 @@
-//! Direct point queries for the simulation (ADR 0015).
+//! Direct point queries for the simulation.
 //!
 //! The simulation needs the surface at a few points per unit (buoyancy, deck wash, periscope
 //! and sensor checks), at any tick, without running FFTs: at high time compression that
@@ -9,7 +9,7 @@
 //! `√(dropped variance)` ([`SurfaceSampler::kept_fraction`]).
 //!
 //! Positions are world `f64` `(x, z)`; each cascade reduces them exactly into its periodic
-//! patch, so far-from-origin queries are as precise as near ones (ADR 0013).
+//! patch, so far-from-origin queries are as precise as near ones.
 
 use crate::fft::Complex;
 use crate::field::{MAX_CASCADES, WaveField};

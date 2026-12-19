@@ -1,7 +1,6 @@
 # The game executable (`opensh`)
 
-`crates/opensh` is the game: started without a mission it opens the original's menus (see "Front end"), and it plays single missions and career patrols, in a window or headless. Threads:
-ADR 0010; simulation contract: ADR 0016; maths: ADR 0013. The crate is a thin `main.rs`
+`crates/opensh` is the game: started without a mission it opens the stock menus (see "Front end"), and it plays single missions and career patrols, in a window or headless. The crate is a thin `main.rs`
 over a library (`src/lib.rs`), so the logic can be unit-tested and used by integration tests.
 
 ## Files
@@ -12,7 +11,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
 | `settings.md` | Settings file. | adding a persisted setting. |
 | `languages.md` | Text, speech and keyboard languages: what a set offers, defaults, which files switch, OpenSH's German table, fonts. | touching a per-language file or OpenSH's own strings. |
-| `threads.md` | Threads (ADR 0010). | touching the sim/render threads or their hand-off. |
+| `threads.md` | Threads. | touching the sim/render threads or their hand-off. |
 | `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |
 | `rendering.md` | How the game feeds the renderer: models, sea, sky, weather, land, cameras. | connecting a sim value to something drawn. |
 | `rendering-effects.md` | How the game feeds the renderer's effects: wakes, tracks, explosions, smoke, sinking ships, gunfire and air combat. | connecting a sim value to an effect. |
@@ -20,7 +19,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `controls.md` | Controls: keys and mouse. | adding or changing a key binding. |
 | `controls-stations.md` | Controls: the console, the gun stations and the deck stations. | touching the console, the guns' controls or the deck stations. |
 | `script.md` | Scripted orders (`--script`). | writing headless scripts. |
-| `hud.md` | HUD: contact dialog, original HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
+| `hud.md` | HUD: contact dialog, station HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
 | `event-camera.md` | Event camera, remote camera (weapon follow), replay camera status. | changing the event or remote camera. |
 | `event-log.md` | Event log. | adding log messages. |
 | `periscope-and-tdc.md` | Periscope and TDC stations. | changing aiming and firing in the game. |

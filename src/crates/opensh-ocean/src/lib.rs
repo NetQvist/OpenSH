@@ -1,5 +1,5 @@
-//! The ocean wave model shared by simulation and rendering (ADR 0015,
-//! `documentation/ocean.md`).
+//! The ocean wave model shared by simulation and rendering
+//! (`documentation/ocean.md`).
 //!
 //! A directional wave spectrum (Pierson–Moskowitz / JONSWAP with Mitsuyasu spreading, plus
 //! optional swell) is sampled on a few periodic cascades with seeded random phases. The
@@ -16,7 +16,7 @@
 //! | [`fft`] | Radix-2 complex FFT (`f32`, fixed order) |
 //! | `rng`, `trig` | Counter-based Gaussian numbers; reproducible `sin`/`cos` in turns |
 //!
-//! Frame: engine frame (ADR 0011), +Y up; the wave plane is `(x, z)`.
+//! Frame: engine frame, +Y up; the wave plane is `(x, z)`.
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod fft;

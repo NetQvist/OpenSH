@@ -1,0 +1,81 @@
+# Campaign: careers, getting home and renown
+
+## Careers: getting home, renown and the patrol's end (`career`)
+
+- **Getting home** (ending a patrol, being sent to another flotilla
+  or base, the orders' grid and whether it was reached feed renown and promotions): ending is
+  the player's choice: the end page opens only
+  from the pause page's Exit Patrol, and only while the boat is surfaced. It offers "Dock at"
+  a naval base of the player's side within 25 km (`world::END_REACH_M`; the home base too, at
+  once, with no approach and no speed limit): the first of the world's list, not the nearest
+  (`world::end_page_base`, `world::WorldOrder`: stand-alone units of every layer before the
+  units in groups; then random, scripted, land layer; then record order), so in the packs a
+  scripted U-tanker or supply ship of class `NavalBase` in reach is named before a land base;
+  else Return to base, or at 100 % realism Abandon Career ("Requests and outcomes at sea"
+  below; `living-world.md`, "Resupply").
+  `PatrolTracker::arrival_ends` (off in the game) keeps the older rule: the tracker ends
+  the patrol itself at the orders' base, surfaced within `BASE_RADIUS_M` of the departure
+  point after being twice that far away;
+  given the flotilla's bases
+  (`PatrolTracker::with_bases`, the game does), a boat at sea when its flotilla moves gets
+  the new base as its orders' base (`PatrolEvent::SentHome`, no message of ours: the
+  campaign's radio messages announce new bases, e.g. Brest on 1940-08-28), and the old base
+  still ends the patrol (`PatrolTracker::old_base`; no personal
+  "flotilla moved" message, the player may return to the old or the new base); the boat
+  and the flotilla stay, the next patrol leaves from the flotilla's base, and the patrol
+  record names the base it came home to. Transfers to another flotilla: "Between patrols".
+- **Logged tonnage** (`career::logged_tonnage`): a
+  warship exactly its `Displacement`; a merchant (`UnitType` 100-104) the displacement in whole
+  tons plus a share worked out from its mission name, the same name always the same tonnage:
+  the range is 5 % of the displacement rounded down in whole tons (5 000 t: 0-249 t; under 20 t
+  none), every character of the name counts by its code (digits, spaces, punctuation; case
+  matters; 8-bit characters above 127 negative, *guess*), 71 % of the range (rounded down) is
+  added and the share is the remainder after dividing by the range.
+- **Renown accounting** (sunk tonnage, warship bonuses, orders
+  carried out, losses with their deductions, from the data's rules):
+  `RenownAccount::of(rules, kills, aircraft, objectives, lost)` gives the patrol's renown item by
+  item: merchants, warships and submarines, other kills (count, tonnage, renown: the unit's
+  `RenownAwarded` × the side's `[RENOWN]` factor `NEUTRAL`/`ALLIED`/`AXIS`; the data's
+  warship bonus is the warships' larger `RenownAwarded`, no separate key), own-side ships
+  sunk with their deduction (the `AXIS` multiple only: `WrongShipSunk` is read but has no
+  effect), the orders carried out
+  (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
+  (only for a patrol that ended docked at a friendly base and sank at least one ship or
+  aircraft; `finish_patrol_as` pays it only for a `completed` patrol). The aircraft the
+  player shot down (`PatrolTracker::add_aircraft`, `AircraftKill`) pay like a ship, their
+  class's `RenownAwarded` × the side's factor, scaled by the realism, in the account's
+  `aircraft` line (`RenownAccount::with_aircraft`, the values *data*;
+  stock 20 for fighters to 100 for large bombers); they add no tonnage, are not listed among
+  the ships and count for crew experience and the completed-patrol bonus.
+  `RenownAccount::positive` is the sum of the positive items (aircraft included). The data
+  has no deduction for crew lost or damage. `TransferFlotilla` is the days a transfer adds to
+  the calendar ("Office"). `FirstRankRenown`/`SecondRankRenown` are read into `CareerRules`
+  (zeros kept) but unused, `MedalSettings` stays unused (meaning unknown). Every rules key is read from the set's `Basic.cfg`, a key
+  it lacks from the base layer's copy (`Vfs::read_hidden_base`), only then from the stock
+  constants; a value of 0 (OAE's `FirstRankRenown`, `NbMonthsInFlotilla`) is a value.
+- **Realism scales renown**: every line of the
+  account (kills, orders, `CompletedPatrol`, deductions) is paid at
+  `0.25 + 0.75 × realism %` of its value (`CareerRules::realism_scale`, `RenownAccount::scaled`):
+  a quarter at 0 %, all at 100 %, about 0.47 at "normal" (29 %). The percentage is the sum of
+  the `GameplaySettings.cfg` `[RealismPercentage]` weights (`CareerRules::realism_weights`,
+  read by `CareerData::load` through the layers) of the career's realism switches; the straight
+  line between the three points is *ours*.
+- `CareerData::finish_patrol` runs at the end of a patrol. Renown is the account's total
+  (above, scaled by the realism); the captain's rank follows the current renown balance,
+  tested at the career's start and after each patrol's renown is added
+  (`CareerRules::rank_after`): two promotions only: a balance above `RankLevel1`
+  up to `RankLevel2` gives the first, above `RankLevel2` up to `RankLevel3` the second
+  (both lower bounds strict); nothing above `RankLevel3` (no third promotion; a jump from
+  below `RankLevel2` past `RankLevel3` in one patrol promotes nobody) and nothing below
+  `RankLevel1`; but a captain with the second promotion whose balance lies in the first band
+  (he spent renown) is set back to the first (*guess*: whether the pages show it; the log notes
+  promotions only). `TOP_RANK` (3) is the rank above them, which renown never gives and a
+  test never takes. The crew's promotions and medals follow the patrol's renown and tonnage
+  ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
+  scores the captain's decorations. The
+  next date is the return day plus the stay (below, "Time in base"), at a random hour and
+  minute (below). The boat follows the
+  flotilla's dated entry when that boat is newer; the torpedo load is the year's default
+  load. The next orders are set. The career ends when the boat is lost, when a single patrol
+  scores below `EndCampaign` (the patrol's own renown, not the balance), when the next patrol would leave on the war's last day, 8 May 1945 (`WAR_END`), or later (`CareerEnd::WarOver`, no orders; a patrol leaving on 7 May still goes; test `the_war_ends_careers_from_its_last_day`), or at sea by capture after abandoning ship in the packs
+  (below; `CareerEnd::Captured`, saved as `Ended=captured`).

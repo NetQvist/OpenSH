@@ -71,7 +71,7 @@ No properties (3 bodies).
 
 #### `ShipSound`
 
-`StdByMaxRpm` (0.5..0.8), `LodDistance` (25..100; stock ship models 30). Ship engine-sound parameters (names, Likely). `LodDistance`: nearer than it the ship's separate engine, propeller and wake sources, farther its `_mix` source (Likely; agrees with the observer's account, `notes/observed/presentation/ambience-music-speech.md`).
+`StdByMaxRpm` (0.5..0.8), `LodDistance` (25..100; stock ship models 30). Ship engine-sound parameters (names, Likely). `LodDistance`: nearer than it the ship's separate engine, propeller and wake sources, farther its `_mix` source (Likely).
 
 406 bodies.
 

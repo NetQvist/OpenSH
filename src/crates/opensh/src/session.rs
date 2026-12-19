@@ -41,7 +41,7 @@ pub fn periscope_camera_height(p: &PlayerView, mode: crate::view::ViewMode) -> f
 }
 
 /// Opens the data roots: `--data` values (later overlay earlier), else `OPENSH_DATA` (with
-/// `OPENSH_MODS` layered on top; `opensh_app::data::open_layers`, ADR 0019).
+/// `OPENSH_MODS` layered on top; `opensh_app::data::open_layers`).
 pub fn open_vfs(roots: &[PathBuf]) -> Result<Vfs> {
     opensh_app::data::open_layers(roots, &[])
 }

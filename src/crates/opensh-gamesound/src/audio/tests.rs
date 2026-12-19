@@ -45,7 +45,7 @@ fn lp(name: &str) -> Loop {
         lod: crate::unit_sounds::Lod::Any,
         own: sound_map::OwnLoop::of(name),
         gains: ChannelGains::default(),
-        table_gain: 1.0,
+        table_level: 1.0,
         table_pitch: 1.0,
         radius: 1000.0,
         offset: None,
@@ -130,27 +130,62 @@ fn own_boat_engines_follow_the_state() {
     let electric = lp("Submarine.UB9.Engine.ElectricEx");
     let wake = lp("Submarine.Shipwake");
     let above = Listening::AboveWater;
-    assert!(own_loop(&diesel, Some(&p), 6.0, above).0 > 0.5);
-    assert_eq!(own_loop(&electric, Some(&p), 6.0, above).0, 0.0);
-    assert!(own_loop(&wake, Some(&p), 6.0, above).0 > 0.5);
+    // (The third argument: the boat's depth, m.)
+    assert!(own_loop(&diesel, Some(&p), 0.0, above).0 > 0.5);
+    assert_eq!(own_loop(&electric, Some(&p), 0.0, above).0, 0.0);
+    assert!(own_loop(&wake, Some(&p), 0.0, above).0 > 0.5);
     // Submerged on the motors (the simulation's switch), heard inside.
     p.surfaced = false;
     p.on_diesels = false;
     p.rated_rpm = 290.0;
     p.keel_depth = 40.0;
     let inside = Listening::Interior;
-    assert_eq!(own_loop(&diesel, Some(&p), 3.0, inside).0, 0.0);
-    assert!(own_loop(&electric, Some(&p), 3.0, inside).0 > 0.5);
-    assert_eq!(own_loop(&wake, Some(&p), 3.0, inside).0, 0.0);
+    assert_eq!(own_loop(&diesel, Some(&p), 35.0, inside).0, 0.0);
+    assert!(own_loop(&electric, Some(&p), 35.0, inside).0 > 0.5);
+    assert_eq!(own_loop(&wake, Some(&p), 35.0, inside).0, 0.0);
     p.shaft_share = 0.0;
-    assert_eq!(own_loop(&electric, Some(&p), 0.0, inside).0, 0.0);
-    // Faster ships: higher engine pitch, louder propellers.
+    assert_eq!(own_loop(&electric, Some(&p), 35.0, inside).0, 0.0);
+    // Ships: faster shafts, higher engine note and screw beat, a little louder; silent at
+    // all stop. A ship rated 120 rpm recorded at half of it.
     let engine = lp("Ship.Cargo.Engine");
     let prop = lp("Ship.Cargo.Propeller");
-    let slow = unit_loop(&engine, UnitKind::Ship, 2.0, 0.8, false);
-    let fast = unit_loop(&engine, UnitKind::Ship, 8.0, 0.8, false);
-    assert!(fast.1 > slow.1);
-    assert_eq!(unit_loop(&prop, UnitKind::Ship, 0.0, 0.8, false).0, 0.0);
+    let ship = |share: f64| opensh_sim::snapshot::UnitView {
+        kind: UnitKind::Ship,
+        shaft_rpm: 120.0 * share,
+        shaft_share: share,
+        ..Default::default()
+    };
+    let deck = Listening::Deck;
+    let slow = unit_loop(&engine, &ship(0.3), 0.5, false, deck);
+    let fast = unit_loop(&engine, &ship(1.0), 0.5, false, deck);
+    assert!(fast.1 > slow.1 && fast.0 > slow.0);
+    assert!((fast.1 - 1.45).abs() < 1e-6 && (fast.0 - 1.0).abs() < 1e-6);
+    let screws = unit_loop(&prop, &ship(1.0), 0.5, false, deck);
+    assert!(screws.1 > unit_loop(&prop, &ship(0.3), 0.5, false, deck).1);
+    assert_eq!(unit_loop(&prop, &ship(0.0), 0.5, false, deck).0, 0.0);
+    // Heard inside the boat a touch lower.
+    let inside = unit_loop(&engine, &ship(1.0), 0.5, false, Listening::Interior);
+    assert!((inside.0 - 0.99).abs() < 1e-6);
+    // Her wake: at her engine's level, a touch lower heard under the water, silent for a
+    // submerged unit.
+    let wake = lp("Ship.Cargo.Wake");
+    assert_eq!(wake.kind, crate::unit_sounds::LoopKind::Wake);
+    assert_eq!(unit_loop(&wake, &ship(1.0), 0.5, false, deck), (1.0, 1.0));
+    let under = unit_loop(&wake, &ship(1.0), 0.5, false, Listening::BelowWater);
+    assert!((under.0 - 0.97).abs() < 1e-6 && under.1 == 1.0);
+    assert_eq!(unit_loop(&wake, &ship(1.0), 0.5, true, deck), (0.0, 1.0));
+    // Aircraft: a steady cruise note on the engine, whatever the shafts say.
+    let plane = opensh_sim::snapshot::UnitView {
+        kind: UnitKind::Aircraft,
+        ..Default::default()
+    };
+    let aero = lp("Plane.Engine");
+    assert_eq!(aero.kind, crate::unit_sounds::LoopKind::Engine);
+    assert_eq!(
+        unit_loop(&aero, &plane, 0.5, false, deck),
+        sound_map::AIRCRAFT_ENGINE
+    );
+    assert_eq!(unit_loop(&aero, &plane, 0.5, false, deck), (1.0, 1.15));
 }
 
 fn p_depths() -> opensh_sim::physics::Depths {

@@ -5,7 +5,7 @@
 | **Status** | Confirmed for the structure (all three files parse; counts below); Likely for the three timing values and for "one playlist per situation" (inferred from the names); Unknown for the playback order within a playlist and for the loop rule (nothing in the file says). |
 | **Provenance** | The three `data/Sound/Music/music.cfg` files read as bytes (stock, OAE, GWX), the file names in the same folder, and the music file lengths from decoding. No documentation, no binary analysis. |
 | **Files** | One per data set, in `data/Sound/Music/`, next to the music `.ogg` files. Plain text in the shared INI dialect (`cfg.md`): CRLF, `;` comments, no non-ASCII bytes. Stock 1 440 bytes. |
-| **OpenSH parser** | `opensh_formats::music::MusicConfig`; played by `opensh_audio::music::MusicPlayer` (`documentation/audio.md`). Real-data test `real_audio_music_config`. |
+| **OpenSH parser** | `opensh_formats::music::MusicConfig`; played by `opensh_audio::music::MusicPlayer` (`documentation/audio/README.md`). Real-data test `real_audio_music_config`. |
 
 ## Layout
 
@@ -13,7 +13,7 @@ Three kinds of section:
 
 | Section | Keys | Meaning |
 |---------|------|---------|
-| `[GENERAL]` | `CertainityTime` (sic), `MinDuration`, `FadeTime` — numbers, seconds | Stock 1, 20, 2. Likely: the time a new situation must hold before the music follows it (debounce), the minimum time a piece plays before another situation may replace it, and the cross-fade length. Names only; not observed in play. |
+| `[GENERAL]` | `CertainityTime` (sic), `MinDuration`, `FadeTime` — numbers, seconds | Stock 1, 20, 2. Likely: the time a new situation must hold before the music follows it (debounce), the minimum time a piece plays before another situation may replace it, and the cross-fade length. Names only. |
 | `[STATES]` | `States=N`, `State1` .. `StateN` — situation names | Stock 8: `BEGIN`, `NORMAL`, `BATTLE`, `TENSION`, `HIGH TENSION` (with a space), `VICTORY`, `DEFEAT`, `JOY`. Each name is also the name of a later section. |
 | `[<state name>]` | `Tracks=N`, `Track1` .. `TrackN` — file names | Playlist of the situation. File names are relative to `data/Sound/Music/` and may contain spaces (`Victory_1_Master LOOP.ogg`). |
 
@@ -52,5 +52,5 @@ GWX also has a duplicate menu file (`Menu_Master_LOOP.ogg`, underscore) that not
 
 ## Open questions
 - What exactly `CertainityTime`, `MinDuration` and `FadeTime` do (only the names and values are known).
-- Whether the original shuffles or plays the playlist in order, and whether it starts the next piece before the old one ends.
-- How the game chooses the situation (needs observation of the original in play).
+- Whether the game shuffles or plays the playlist in order, and whether it starts the next piece before the old one ends.
+- How the game chooses the situation.

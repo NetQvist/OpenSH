@@ -5,7 +5,7 @@ Split by topic from the .mis note; status, provenance, file counts and open ques
 ## Campaign layers (MissionDataType=1)
 
 The three files in `data/Campaigns/Campaign/` are the campaign's world data, one per layer
-(manual: layers Land, Random and Scripted; file suffixes LND, RND, SCR). Each is a normal
+(file suffixes LND, RND, SCR). Each is a normal
 `.mis` with `MissionDataType=1`, `MissionType=0`, no player unit, empty title/briefing, and no
 objectives/triggers/events/zones.
 
@@ -52,14 +52,13 @@ settle.
   6277 non-zero stock random-layer radii is smaller than the shorter of its two legs (largest
   ratio 0.95); OAE 8 of 30 590 and GWX 10 of 30 884 exceed it (largest 8.8). Values 15..400
   on legs of 100+ km would be meaningless as metres. Mid-ocean convoy waypoints carry the
-  largest radii (300-400), harbour approaches 0. (Minefield waypoint radii are the field width
-  per the manual, not checked against this.)
+  largest radii (300-400), harbour approaches 0.
 - **Random group start**: an instance starts at the group's `Long`/`Lat` (never equal to
   waypoint 1: 0 of 1716 / 2651 / 2849; median 45 km before it) heading for waypoint 1; the
   group `Heading` points at waypoint 1 (median difference 0.5 degrees stock, 0.1 OAE, 1.9 GWX,
   ignoring the 295 stock groups with `Heading=0`). Group `Speed` equals waypoint 1's speed in
   1642/1716 stock (1776/2651 OAE, 1365/2849 GWX).
-- **Waypoint `Speed`**: knots from that waypoint on (manual); 0 occurs (46 stock random
+- **Waypoint `Speed`**: knots from that waypoint on (Likely); 0 occurs (46 stock random
   waypoints) and is read as "keep speed", as for missions.
 - **`DelayMin` / `DelayMinInterv` / `SpawnProbability`** (random groups): `DelayMin` is always
   60; `DelayMinInterv` 60..54 000 minutes. Reading: spawn attempts every `DelayMinInterv`

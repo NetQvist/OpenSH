@@ -5,8 +5,7 @@
 `interior.rs`: the command room (F2, library camera 3), the radio room (F9, camera 8; in
 boats whose radio room is part of the command room model, the command room's camera 8) and
 the command room's free camera (Shift+F2, below) of the player's boat type (`data/Interior/<type>`: 2, 7, 9, 21 from
-the class name). Both main views were compared with the original
-(`notes/formats/interior.md`, "Cameras"). The boat's rooms are read and built on a
+the class name). The boat's rooms are read and built on a
 worker thread while the mission loads and uploaded behind the loading screen
 (`documentation/ui/gpu-backend.md`, "Preloading the stations"); they stay loaded for the mission. A
 station change asks for the room; the next frame shows it (a room not preloaded loads
@@ -25,7 +24,7 @@ option `FloodWater`; `rendering/interiors.md`, "Flood water"). Headless:
 Free camera (Shift+F2, the keyboard file's `Command_room_free_camera`; `Place::CommandFree`):
 the library's command room free camera (camera 0, which no room places) starts on camera
 4's dummy, looking along it, 0.7 m right, 0.35 m forward and turned 14° left
-(`FREE_START`, fitted to the original's first frame: the periscope column at the left, the
+(`FREE_START`, tuned so the first frame shows the periscope column at the left, the
 ladder in the middle, the battery ammeters at the right; else on the conning tower's first
 eye). `Interiors::fly` moves it each frame with the data's free-camera movement commands
 (`KeyMap::free_move`, the same as the external free camera's; the keys give no other order
@@ -41,9 +40,9 @@ The radio room's and the conning tower's free cameras (the keyboard file's
 `Radio_room_free_camera` / `Conning_tower_free_camera`, no key in any set: the controls page
 binds them; `Place::RadioFree` / `Place::TowerFree`) fly the same way with their rooms'
 library free cameras (`_Dummy_Cam_FreeRadioRoom` / `_Dummy_Cam_FreeConningTower`), starting
-at the room's eye point (cameras 8 / 15), looking along it (*ours*: not observed).
+at the room's eye point (cameras 8 / 15), looking along it (*ours*).
 
-Clickable objects (`Focusable3DObj` of a `.cam`, `notes/formats/cam.md`, "Rooms"): the
+Clickable objects (`Focusable3DObj` of a `.cam`): the
 bridge's UZO and the rooms' objects.
 
 The bridge (`opensh::bridge_pick`, `documentation/game/controls.md`): the unit loader keeps
@@ -108,9 +107,8 @@ buttons show theirs in (the strip above the officers, `Tip text` of `Group offic
 three sets: `Hud::set_object_tooltip`), while no HUD button with a tooltip is hovered; the
 objects with a tooltip only (the gauges: `FUEL`, `WATER LEVEL`) show it too,
 without the hover cursor, and never hide an object a click works on. The bridge's UZO shows
-its own ("UZO"). Where the original draws its 3D objects' tooltips is not observed (the
-office's beside the cursor: `notes/observed/career/career-menus.md`); the HUD's box is
-*ours*.
+its own ("UZO"). A 3D object's tooltip is drawn in the HUD's box (*ours*; the
+office's tooltip is beside the cursor).
 
 An object answers at the eye points its `CamerasList` names (all of them at the free
 camera, which is no one's seat). The mouse picks by a ray from the room's camera (the eye's
@@ -120,8 +118,7 @@ the chart table; *ours*), never one holding the eye. An officer's socket has no 
 box is a standing man's (0.4 m square round the socket, 1.8 m high; *ours*), picked only
 where no object of the data is (it would hide the type 2 command room's chart tables and log
 from the main eye). Hovering shows the data's highlight cursor and a click (press and
-release within 4 px) acts, as on the bridge (no observation of the original's room clicks:
-the bridge's behaviour).
+release within 4 px) acts, as on the bridge.
 Picking reads the camera only; a click changes the world only by its own command.
 `tests/it/real_room_pick.rs`: every room of the three sets; every object with a command
 leads somewhere but `NOT_DONE`'s; every tooltip has its text in the set's `en_menu.txt`

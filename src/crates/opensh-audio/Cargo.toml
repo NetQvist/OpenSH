@@ -1,6 +1,6 @@
 [package]
 name = "opensh-audio"
-description = "Sound playback: the original sound table, decoding, a real-time mixer with 3D sound, device and null backends (ADR 0018)."
+description = "Sound playback: the game's sound table, decoding, a real-time mixer with 3D sound, device and null backends."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

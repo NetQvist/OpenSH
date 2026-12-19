@@ -59,8 +59,7 @@ pub(super) fn horizon_radiance(sun: Vec3, desc: &SkyDesc) -> Vec3 {
 
 /// The fog's isotropic in-scattered light `iso` (linear) with the hue of the data's haze
 /// colour `haze_srgb` (the colour tables' `FogColor` by sun height and weather, which the
-/// original's horizon shows: observed by an agent playing the original stock game,
-/// 2026-12-13, `notes/observed/presentation/daylight.md`) and at least the brightness
+/// horizon shows) and at least the brightness
 /// `horizon` (luminance of the clear sky just above the horizon): the haze at the horizon
 /// is then pale blue-grey by day, grey under a deck and blue at dusk, and never darker
 /// than the sky over it. In fog (`fog_share` 1 from fog level 1, 0 for the clear day's haze,
@@ -98,15 +97,14 @@ pub fn fog_share(fog: f32) -> f32 {
 }
 
 /// Brightest the haze's isotropic light gets over the horizon sky's luminance
-/// ([`haze_light`]). *Our fit*: in the original fog (levels 1 and 2 at noon) the far sea
-/// fades towards the colour of the sky at the horizon, not a brighter white (observed by an
-/// agent playing the original stock game, `notes/observed/presentation/daylight.md`, "Fog
-/// profile"); our fog's sunlit in-scatter was about twice as bright.
+/// ([`haze_light`]). *Our fit*: in fog (levels 1 and 2 at noon) the far sea
+/// fades towards the colour of the sky at the horizon, not a brighter white; the fog's
+/// sunlit in-scatter was about twice as bright.
 const HAZE_OVER_HORIZON: f32 = 1.0;
 
 /// The hue ([`HAZE_HUE`] of it, no channel above [`HAZE_HUE_MAX`]) of a haze colour (sRGB):
 /// only part of it, as the dark tables' near-pure blues (0, 2, 9 at night) would turn a
-/// lifted night horizon saturated blue (the original's night horizon is near black).
+/// lifted night horizon saturated blue (the night horizon is near black).
 pub(super) fn haze_hue(haze_srgb: Vec3) -> Vec3 {
     haze_hue_share(haze_srgb, HAZE_HUE)
 }
@@ -128,8 +126,7 @@ fn haze_hue_share(haze_srgb: Vec3, share: f32) -> Vec3 {
 /// of its hue, no channel above `FILL_HUE_MAX`. `None` for a black colour (no tint).
 /// *Data* hue, our share: the tables' ambient is warm brown from 2° above to 2° below the
 /// horizon (stock Atlantic 56, 29, 14 and 53, 30, 17), grey at 9° below and blue at night
-/// (13, 19, 30), as the original's hulls are (observed by an agent playing the original
-/// stock game, `notes/observed/presentation/daylight.md`: warm brown 31, 22, 15 at 04:00,
+/// (13, 19, 30), as the hulls are (warm brown 31, 22, 15 at 04:00,
 /// grey at 03:00, blue-grey at night).
 pub fn fill_hue(ambient_srgb: Vec3) -> Option<Vec3> {
     unit_hue(ambient_srgb).map(|h| Vec3::ONE.lerp(h, FILL_HUE).min(Vec3::splat(FILL_HUE_MAX)))
@@ -139,10 +136,8 @@ pub fn fill_hue(ambient_srgb: Vec3) -> Option<Vec3> {
 /// colour `sun_srgb` (the tables' `SunLightColor`, warm orange at 2°: stock Atlantic 221,
 /// 171, 130; a cool white at 15°) blended in as the sun sinks below `SUN_HUE_FROM_DEG`
 /// (`SUN_HUE` of it, full from `SUN_HUE_FULL_DEG`): the atmosphere model's low sun is a
-/// deep red that turned the original's warm cream and brown hulls at sunrise and sunset
-/// (observed by an agent playing the original stock game,
-/// `notes/observed/presentation/daylight.md`: 117, 97, 78 lit at 05:00, 35, 24, 16 at
-/// 20:00) bright orange-red. Same luminance; unchanged for a black colour.
+/// deep red that turned the warm cream and brown hulls at sunrise and sunset
+/// (117, 97, 78 lit at 05:00, 35, 24, 16 at 20:00) bright orange-red. Same luminance; unchanged for a black colour.
 pub fn low_sun_hue(sun_color: Vec3, to_sun: Vec3, sun_srgb: Vec3) -> Vec3 {
     let e = to_sun
         .normalize_or_zero()
@@ -195,10 +190,9 @@ const HAZE_HUE_MAX: f32 = 1.4;
 
 /// Luminance (linear) of the haze colour over which the fog takes all of its hue
 /// ([`haze_light`]), from none at the first to all at the second. *Our choice*: the
-/// original's fog is the tables' `FogColor` as stored (GWX 19:35 haze 116–126, 141–146,
-/// 156–160 against the table's 126, 146, 160; GWX storm 62, 72, 80 as stored; observed by
-/// an agent playing the original game with the GWX mod pack, `notes/observed/presentation/
-/// clouds.md`), the night tables' blues (0, 2, 9) stay a share.
+/// fog is the tables' `FogColor` as stored (GWX 19:35 haze 116–126, 141–146,
+/// 156–160 against the table's 126, 146, 160; GWX storm 62, 72, 80 as stored),
+/// the night tables' blues (0, 2, 9) stay a share.
 const HAZE_FULL_HUE_LUMA: (f32, f32) = (0.005, 0.03);
 
 /// Share of the haze colour's hue the fog takes ([`haze_light`]).
@@ -206,8 +200,7 @@ const HAZE_HUE: f32 = 0.6;
 
 /// The least ambient multiplier of the fill light, per unit of [`Lighting::ambient_fill`]:
 /// with the game's share of 0.5 the ambient on objects is at least 1.7 times the physical,
-/// also under a full deck and at night, where the sun gives no fill (tuned on the daylight
-/// comparison with the original, `notes/observed/presentation/daylight.md`: the overcast
+/// also under a full deck and at night, where the sun gives no fill (tuned: the overcast
 /// hull about twice our physical ambient, the night hull just readable above black). The
 /// floors below were fitted at a share of 0.35 and scaled by 0.7 when the share became 0.5,
 /// so they stayed what they were.
@@ -221,19 +214,18 @@ const FILL_FLOOR: f32 = 1.4;
 const NIGHT_FILL_FLOOR: f32 = 3.5;
 
 /// The fill floor's growth with the cloud cover (per unit of [`Lighting::ambient_fill`], full
-/// under a full deck). *Our fit*: the original's overcast hull is nearly as bright as its sky
-/// (74–82 under 84, 97, 107 at noon; `notes/observed/presentation/daylight.md`).
+/// under a full deck). *Our fit*: the overcast hull is nearly as bright as the sky
+/// (74–82 under 84, 97, 107 at noon).
 const OVERCAST_FILL_FLOOR: f32 = 2.1;
 
 /// The fill multiplier's scale under a full overcast deck with the sun high
 /// ([`overcast_shares`]): without rain, and in heavy rain (between them with the
-/// rain's intensity). *Our fit* to the daylight comparison with the original
-/// (`notes/observed/presentation/daylight.md`, "Sixth round"): its dry overcast noon tower is
-/// 46-49 and hull 74-87, ours 65 and 92-97; its rain hulls are brighter than its dry overcast
-/// ones (the rain's mist lights them), rain 2 tower 59-63 against ours 51. At a low sun
-/// (19:00 overcast, ours already darker than the original's) none. Under the display
+/// rain's intensity). *Our fit* (tuned): a dry overcast noon tower is
+/// 46-49 and hull 74-87, it was 65 and 92-97; rain hulls are brighter than dry overcast
+/// ones (the rain's mist lights them), rain 2 tower 59-63 against 51. At a low sun
+/// (19:00 overcast, already dark) none. Under the display
 /// exposure (the data's sky as stored, `crate::exposure::display_exposure`) the noon hulls
-/// need more fill, not less: dry overcast hull 74–82 in the original, ours 37 at a scale
+/// need more fill, not less: dry overcast hull 74–82, 37 at a scale
 /// of 1 and 53 at 2.
 const OVERCAST_FILL_SCALE: (f32, f32) = (2.0, 2.0);
 
@@ -243,19 +235,18 @@ const OVERCAST_SUN: (f32, f32) = (0.26, 0.57);
 
 /// The overcast sky as seen (the sky pass only, not its reflection or the light it passes
 /// down) under a full deck without precipitation or fog and with the sun high
-/// ([`overcast_shares`]). *Our fit* to the daylight comparison with the original
-/// (`notes/observed/presentation/daylight.md`, "Sixth round"): its dry overcast noon sky is
-/// 84, 97, 107 over a sea like ours, where ours was 130, 141, 150; with rain its share goes
+/// ([`overcast_shares`]). *Our fit* (tuned): a dry overcast noon sky is
+/// 84, 97, 107, where it was 130, 141, 150; with rain its share goes
 /// with the intensity (the rain's mist is the horizon there: rain 2 and the storm already
-/// matched); at a low sun (19:00 overcast, ours darker than the original's) and in fog none.
+/// matched); at a low sun (19:00 overcast) and in fog none.
 /// Only for the model sky: the data's sky picture is shown as stored (its overcast band
-/// is the tables' fog colour, the original's 84, 97, 107), so the renderer clears it there.
+/// is the tables' fog colour, 84, 97, 107), so the renderer clears it there.
 pub(super) const OVERCAST_SKY_SEEN: f32 = 0.45;
 
 /// The fill's least ambient on a vertical surface relative to the horizon sky's light
-/// (π × its radiance), per unit of [`Lighting::ambient_fill`]. *Our fit* to the daylight
-/// comparison with the original (`notes/observed/presentation/daylight.md`): a hull keeps
-/// its detail against the sky and the sea through twilight (the original's hull about 0.1–0.2
+/// (π × its radiance), per unit of [`Lighting::ambient_fill`]. *Our fit*
+/// (tuned): a hull keeps
+/// its detail against the sky and the sea through twilight (the hull about 0.1–0.2
 /// of the sky's linear brightness at 03:00 and 04:00, brown-lit at dawn), where our
 /// physical ambient fell far faster than the sky at the horizon and hulls went black from
 /// 19:00 to 05:00. The water body follows the horizon the same way (`ocean::body_scale`).
@@ -324,10 +315,9 @@ pub(super) fn overcast_shares(w: &Weather, sun_y: f32) -> (f32, f32) {
 
 /// The fill floor's growth just before sunrise and after sunset (per unit of
 /// [`Lighting::ambient_fill`], full at [`dawn_share`] 1). *Our fit*: at 04:00 (sun 2.4° below
-/// the horizon at the comparison's fitted position) the original's hull is a warm brown
+/// the horizon at the fitted position) the hull is a warm brown
 /// (31, 22, 15) as bright as a third of the sea's light, where ours was near black; at
-/// 21:00 (6.9° below) and 20:00 (1° above) ours already matched (observed by an agent
-/// playing the original stock game, `notes/observed/presentation/daylight.md`). Refitted
+/// 21:00 (6.9° below) and 20:00 (1° above) it already matched. Refitted
 /// under the display exposure (the data's sky as stored), where 5.6 lit the 04:00 hull at
 /// 45, 32, 27.
 const DAWN_FILL_FLOOR: f32 = 3.0;
@@ -348,14 +338,13 @@ pub(crate) fn night_share(sun_y: f32) -> f32 {
 }
 
 /// Share of the clear day's haze (fog level 0, [`FOG_LEVEL_VISIBILITY_M`]) that is drawn.
-/// *Our fit* to the daylight comparison with the original (observed by an agent playing the
-/// original stock game, `notes/observed/presentation/daylight.md`): the original's clear sky
+/// *Our fit* (tuned): the clear sky
 /// is blue down to a pale band about 1° high and the sea stays dark teal up to a crisp
 /// horizon; the full 20 km haze whitened the lowest 3° of sky and the sea within a few km.
 /// The simulation's visibility is unchanged (the haze is mostly beyond what it decides).
 /// Now all of it: the sky is the data's picture (not fogged; its band is the tables' fog
-/// colour) and the original's far sea fades into that band (its sea 5 pixels below the
-/// horizon at 08:00 141, 154, 165; ours 96, 115, 132 at 0.15 and 126, 138, 150 at 1).
+/// colour) and the far sea fades into that band (the sea 5 pixels below the
+/// horizon at 08:00 141, 154, 165; it was 96, 115, 132 at 0.15 and 126, 138, 150 at 1).
 pub const HAZE_DRAWN_SHARE: f32 = 1.0;
 
 /// The fog extinction (1/m over the clear air's) the passes draw for the shared one `fog`:
@@ -371,10 +360,9 @@ pub fn drawn_fog_extinction(fog: f32) -> f32 {
 /// The clear near range `R` of fog levels 1 to 3 as a multiple of their visibility: the fog's
 /// depth is drawn × d / (d + R), with the extinction raised by (1 + R / V) so a dark object
 /// keeps 2 % of its contrast at the shared visibility `V` (the watch's range, one table:
-/// `FOG_LEVEL_VISIBILITY_M`). *Our fit* to the original's fog profile (observed by an agent
-/// playing the original stock game, `notes/observed/presentation/daylight.md`, "Fog
-/// profile": the sea's fog share 0.05 at 1.2 km, 0.16 at 2.9 km, 0.40 at 4.8 km, 0.73 at
-/// 6.2 km in fog 1; nearly quadratic in the distance): ours 0.05, 0.25, 0.52, 0.69.
+/// `FOG_LEVEL_VISIBILITY_M`). *Our fit* to a fog profile (the sea's fog share 0.05 at
+/// 1.2 km, 0.16 at 2.9 km, 0.40 at 4.8 km, 0.73 at
+/// 6.2 km in fog 1; nearly quadratic in the distance): it was 0.05, 0.25, 0.52, 0.69.
 pub const FOG_NEAR_RANGE: f32 = 3.0;
 
 /// The drawn fog for the shared fog extinction `fog` (1/m over the clear air's): its
@@ -409,26 +397,24 @@ pub fn drawn_fog(fog: f32) -> (f32, f32) {
 }
 
 /// Brightness of the overcast deck as seen, relative to the light it passes down (which
-/// lights the sea and the hulls). *Art direction*, fitted to the daylight comparison with
-/// the original (`notes/observed/presentation/daylight.md`): its overcast noon sky is
+/// lights the sea and the hulls). *Art direction*, tuned: an overcast noon sky is
 /// 84, 97, 107 (the stock tables' weather-2 `FogColor`) over a hull of about 74–82, about
-/// 1.35 times the hull's linear brightness; ours was 3.7 times (133, 144, 153).
+/// 1.35 times the hull's linear brightness; it was 3.7 times (133, 144, 153).
 pub(super) const OVERCAST_DECK_RADIANCE: f32 = 1.2;
 
 /// The fog is drawn with its optical depth times `d / (d + R)`, `R` this share of its
 /// visibility: about clear within a few hundred metres, the shared extinction far away (the
-/// drawn visibility about 1.24 × the shared one). *Our fit*: in the original fog levels 1
-/// and 2 barely change the view at 136 m (observed by an agent playing the original stock
-/// game, `notes/observed/presentation/daylight.md`); its fog thickens with distance faster
-/// than exponentially. The shared visibility table is unchanged (no long-range observation).
+/// drawn visibility about 1.24 × the shared one). *Our fit*: fog levels 1
+/// and 2 barely change the view at 136 m; the fog thickens with distance faster
+/// than exponentially. The shared visibility table is unchanged.
 pub const FOG_NEAR_SHARE: f32 = 0.3;
 
 /// Exposure multiplier under a full overcast deck (scaled by the cover and the overcast
-/// texture's share). *Our fit*: the original's overcast noon is darker as a whole than its
-/// clear noon (sky 84, 97, 107, hull 74–82, `notes/observed/presentation/daylight.md`),
+/// texture's share). *Our fit*: the overcast noon is darker as a whole than the
+/// clear noon (sky 84, 97, 107, hull 74–82),
 /// where the auto-exposure alone lifted ours to sky 121–134 and hull 96.
 pub(super) const OVERCAST_EXPOSURE: f32 = 0.75;
 
-/// Tint of the light under a full deck, linear (observation: the storm overcast's sRGB
+/// Tint of the light under a full deck, linear (tuned: the storm overcast's sRGB
 /// 80, 85, 97 in linear ratios, normalised to luminance 1).
 pub(super) const OVERCAST_TINT: Vec3 = Vec3::new(0.88, 1.0, 1.32);

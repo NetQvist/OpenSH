@@ -1,12 +1,12 @@
-//! The settings the front-end option pages edit (`notes/observed/ui/front-end-menus.md`:
-//! Options, Sound settings, Video settings; `notes/observed/career/career-menus.md`: Difficulty settings). Plain
+//! The settings the front-end option pages edit (Options, Sound settings, Video settings,
+//! Difficulty settings). Plain
 //! data: the game applies them (renderer, audio buses, simulation realism) and stores
 //! them; the screens only read and write this struct.
 //!
 //! The realism switches are those of `data/Cfg/GameplaySettings.cfg` in the order the
 //! simulation reads them (`opensh_sim::realism::KEYS`); the game hands the data set's
 //! presets and weights over as a [`RealismModel`] (this crate does not depend on the
-//! simulation, ADR 0006).
+//! simulation).
 
 /// Number of realism switches (`GameplaySettings.cfg`, `opensh_sim::realism::KEYS`).
 pub const REALISM_OPTIONS: usize = 17;

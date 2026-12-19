@@ -71,6 +71,8 @@ pub(crate) struct Batches {
     /// The reflection pass's draw calls (opaque and masked instances in the mirrored
     /// view; `documentation/rendering/reflections.md`).
     pub reflection: Vec<Batch>,
+    /// Nearby visible geometry for the camera's contact depth.
+    pub contact: Vec<Batch>,
 }
 
 impl Batches {
@@ -83,6 +85,7 @@ impl Batches {
             batches,
             shadow,
             reflection,
+            contact,
         } = self;
         order.clear();
         order.extend(0..items.len());
@@ -100,7 +103,27 @@ impl Batches {
         transforms.clear();
         shadow.iter_mut().for_each(Vec::clear);
         reflection.clear();
+        contact.clear();
         emit(order, items, transforms, batches, |it| it.in_view);
+    }
+
+    /// Include a margin beyond the 75 m fade for samples beside a receiver.
+    pub(crate) fn build_contact(&mut self, items: &[DrawItem], eye: Vec3) {
+        emit(
+            &self.order,
+            items,
+            &mut self.transforms,
+            &mut self.contact,
+            |it| {
+                it.in_view
+                    && it.key.pass != PassKind::Blend
+                    && !it.bounds.is_empty()
+                    && eye
+                        .clamp(it.bounds.min, it.bounds.max)
+                        .distance_squared(eye)
+                        < 80.0 * 80.0
+            },
+        );
     }
 
     /// Instances in the view's batches.

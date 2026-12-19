@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Survey. "Stated" items are documented behaviour; values are checked against the GWX data where the data holds it (the data wins) |
-| **Provenance** | Mod-pack documentation (clean-room rewrite, `gwx/gwx3-legacy/manual`, `gwx/gwx3-legacy/changelog`, `gwx/kc-manual`, `gwx/kc-revised-game-manual`, `gwx/kc-gui-guide`), read 2026-12-12 under ADR 0020 (all fingerprints matching); the mission, ship and aircraft lists and the history chapters were skimmed only. `gwx/mod-enabler` read 2026-12-14 (the optional mods' folder layout). Compared with the GWX data notes (`../rules/career.md`, `../rules/crew.md`, `../rules/realism.md`, `notes/formats/menu-ini/README.md`). Our own words throughout. |
+| **Provenance** | Mod-pack documentation (`gwx/gwx3-legacy/manual`, `gwx/gwx3-legacy/changelog`, `gwx/kc-manual`, `gwx/kc-revised-game-manual`, `gwx/kc-gui-guide`), read 2026-12-12 (all fingerprints matching); the mission, ship and aircraft lists and the history chapters were skimmed only. `gwx/mod-enabler` read 2026-12-14 (the optional mods' folder layout). Compared with the GWX data notes (`../rules/career.md`, `../rules/crew.md`, `../rules/realism.md`, `notes/formats/menu-ini/README.md`). Our own words throughout. |
 | **Files** | `data/Cfg/Main.cfg`, `Basic.cfg`, `GameplaySettings.cfg`, `Sensors.cfg`, `Commands_*.cfg`, the menu layout, unit and campaign files. The KC edition's executable-patch settings (an options selector and its settings file) and its launcher are **not** part of the data set in `assets/gwx`. |
 
 Columns as in `oae-behaviour.md`: **Data**, **OpenSH** (*data*, *profile*, *done*, *partial*,
@@ -19,7 +19,7 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 ## Realism and options
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers, ADR 0019) | S |
+| Optional mods off by default (16 km atmosphere, light harbour traffic, open hatch, damage effects, integrated orders, regional campaigns) | L | layers a user adds | data (`--mod` layers) | S |
 | The KC edition's 15 optional mods (names and effects in section 6), enabled with the mod enabler from a `MODS` folder in the game folder, each mod folder holding game-style folders, later enabled wins (gwx/mod-enabler) | KC | none in our data set (no mod folders) | done: profile catalogue `[MOD OPTION LIST]` in `gwx.ini`, the "Mod options" page, layers at the next start (`documentation/game/front-end.md`, "Mod options"); exclusive groups ours | S |
 | Presets: `[Hard]` gains realistic sinking time; `[Realistic]` without map-update and noise-meter switches | – | `GameplaySettings.cfg` | data | D |
 | The stock hull-integrity percentage not shown (L); a coloured ring grey 90–100 %, yellow 60–89 %, red below (KC), coloured only with the launcher's "Hull Integrity %" text setting on Show (Hide: the ring stays grey; KC recommends Show); no realism switch is tied to it | L, KC | layout: a paper mask with a ring cut out over the hull text (item `0x…0406`, GWX only) (D) | done: with the mask the hull text takes the band's colour, as with Show (`documentation/game/hud.md`) | S, D |
@@ -38,24 +38,24 @@ that edition (all on except the torpedo failure model); the GWX profile follows 
 |---|---|---|---|---|
 | An "8-hour" fatigue model: about one shift change a day instead of about 16 (stock reaches minimum efficiency about 80 minutes after going on duty) | L, KC | `Basic.cfg [FATIGUE_COEF]` | data | S, D |
 | Rates per compartment surfaced / submerged: torpedo rooms 0.045 / 0.045, quarters −0.0000003, radio and control room 0.01 / 0.01, bridge 0.01, diesels 0.01 / 0.00075, motors 0.00075 / 0.01, guns 0.05, damage control 0.02 / 0.02 | L, KC | the same values in `[FATIGUE_COEF]` | data | S, D |
-| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | the original's own rule in every set (twoteam/crew_spec_two_team.md 5.3 (A)): every holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0, whatever his rank; the wound badge lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (A?); no profile key, no compartment boost (the "efficiency bonus" is this same rule) | D |
-| The idle engine room serves as rest space | L, KC | – | not built: only the quarters rest in every set; GWX's engine rooms merely gain 0.00075 per 10 min in calm surface running (`SpecificFactor`, data; twoteam/crew_spec_two_team.md 4.4 (A)) | D |
+| Awards raise resilience; the German Cross in Gold makes a man immune to fatigue; the Knight's Cross raises his compartment's efficiency | KC | – | the game's rule in every set: every holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0, whatever his rank; the wound badge lowers the fatigue ceiling by the data's `DecreaseFatigueMax` 0.1 (*Likely*); no profile key, no compartment boost (the "efficiency bonus" is this same rule) | D |
+| The idle engine room serves as rest space | L, KC | – | not built: only the quarters rest in every set; GWX's engine rooms merely gain 0.00075 per 10 min in calm surface running (`SpecificFactor`, data) | D |
 
 The stock statement (minimum efficiency after about 80 minutes on duty) bears on OpenSH's guessed
-time unit of the fatigue rates (per hour, `documentation/simulation/crew.md` Crew); it is about stock, so observation
-of the original decides (`documentation/open-values.md`).
+time unit of the fatigue rates (per hour, `documentation/simulation/crew.md` Crew); the unit stays open
+(`documentation/open-values.md`).
 
 ## Air, battery
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | `Dials.cfg` names the type-39 dial "O2 level" (`RealVal=1,0`) (D) | **profile** `[AIR] OxygenModel=true`, `RenewableFactor=2`, `BottledFactor=2.5` (`supplies`, per type by twoteam/crew_spec_two_team.md 7.7 (A) since 2026-12-18: 17 % after 12.5 h, bottles 110 h for the VIIC with its reference 37 men; `../rules/supplies.md`) | S, D |
+| Oxygen model: 21 % falling to 17 % in about 5–7 h submerged, then bottled oxygen (about 30–100 h, never refilled at sea); consumption by crew, repairs, flooding work, reloading, less silent; the CO2 gauge shows the bottled supply; the edition ships the duration factors at 2.0 and 2.5 | KC | `Dials.cfg` names the type-39 dial "O2 level" (`RealVal=1,0`) (D) | **profile** `[AIR] OxygenModel=true`, `RenewableFactor=2`, `BottledFactor=2.5` (`supplies`, per type since 2026-12-18: 17 % after 12.5 h, bottles 110 h for the VIIC with its reference 37 men; `../rules/supplies.md`) | S, D |
 | Batteries drain fully and the boat stops | KC | – | done (OpenSH's battery runs down to empty; the stock residue is not modelled) | S |
 
 ## Repair and damage
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
-| Diesels damaged by running hard (shipped off) | – | the packs' patch settings file (data) `Val9`..`Val16`: chance per second 2e-4 × factor × telegraph^exponent (1 / 4 / 8, 200 / 20 / 10 by damaged diesels), below 1e-6 never | done: values from the data, on only with the profile's `[DAMAGE] DieselOverload` (the pack ships the rule off; `damage::overload`, twoteam/behaviour_spec_two_team.md 1.14 (A)) | D |
-| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | done: the packs' patch settings file `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace (the observer, 2026-12-12: 15 s at 10 %, 45 s at 30 %, 1¾ min at 70 %, 2½ min at 95 %, so 15 min / 45 min / 1¾ h / 2½ h here, twice that with realistic repair); the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`documentation/simulation/damage-control.md` Damage control) | S |
+| Diesels damaged by running hard (shipped off) | – | the packs' patch settings file (data) `Val9`..`Val16`: chance per second 2e-4 × factor × telegraph^exponent (1 / 4 / 8, 200 / 20 / 10 by damaged diesels), below 1e-6 never | done: values from the data, on only with the profile's `[DAMAGE] DieselOverload` (the pack ships the rule off; `damage::overload`) | D |
+| Equipment repair times × 60; flooding and compartment work unchanged; estimates in 1 h steps | KC | – | done: the packs' patch settings file `Val1` = 60 (data) as `Tuning::equipment_repair_factor` on equipment repairs only, over OpenSH's stock pace; the 1 h steps: `[REPAIR] EstimateStep=3600` rounds the page's estimates up to whole hours (`documentation/simulation/damage-control.md` Damage control) | S |
 | Ships ramming the player's boat do 8× hull damage | KC | the patch settings file `Val17` = 8 | done: `Tuning::boat_collision_factor` from the patch settings file (profile stand-in `[REPAIR] BoatCollisionFactor=8` when the file is missing), on the boat's hull damage in any collision with a ship (`collision.rs`) | D |
 | Deck-gun hits do about half the damage; only hits at or below the waterline flood | L | zone and gun data | data in part | S |
 | Near depth charges move the boat up or down; heavy seas slow the boat | L | – | **profile** `[DIVING] ChargePush=3` (m at full jolt, a guess; `documentation/simulation/damage.md` Jolt): searched 2026-12-14, no number in the GWX data (its patch settings file has no such key), the KC documents or the GWX 3 manual, which says only that a charge below "may throw the boat temporarily to the surface" and one just above may drive her deeper; heavy seas: wave drag | S |
@@ -75,7 +75,7 @@ of the original decides (`documentation/open-values.md`).
 |---|---|---|---|---|
 | Failure model as OAE (wind/4 and 0.4 × wind depths, 98 %, period rates 25/15, 10/10, 3/2 %, failed runs at 25 m), **optional and off by default** | KC | – | profile keys exist, off in `gwx.ini` (commented values for a user override) | S |
 | Internal reloads stop in a storm unless below 16 m | KC | – | **profile** `StormReloadWind=15`, `StormReloadDepth=16` | S |
-| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | menu strings 4819–4824 (D) | **profile** `[TORPEDOES] ExternalReloadSlowOnly=true`, `ExternalReloadSecure=240,780`, as OAE (`documentation/simulation/weapons.md`) | S, D |
+| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | menu strings 4819–4824 (D) | **profile** `[TORPEDOES] ExternalReloadSlowOnly=true`, `ExternalReloadSecure=240,780`, as OAE (`documentation/simulation/weapons/torpedo-room.md`) | S, D |
 | Pistol change applies to the whole salvo | KC | – | done | S |
 | Loadouts (Type II 5, IXB 22, external reserves G7a) and availability dates | L | `Basic.cfg`, upgrade data | data | S |
 | Torpedo ranges and speeds | L, KC | torpedo data | data (the documents disagree with each other; the data decides) | S |
@@ -84,8 +84,8 @@ of the original decides (`documentation/open-values.md`).
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Snorkelling limited by the wind | – | the packs' patch settings file (data) `Val20`/`Val21` (see `notes/formats/patch-settings.md`) | done from the data: `Tuning::snorkel_wind` (above the first wind at most Ahead Slow while snorkelling, above the second no snorkel) | D |
-| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the packs' patch settings file (data) `Val22`/`Val23`: fog 3, storm 5 intervals | yes, by twoteam/behaviour_spec_two_team.md 5.1 (A) since 2026-12-18 (confB): stock's seasonal intervals with the first one's clock at a random point, a wind walk past 15 m/s folded twice within 72 h of a storm's start, then 3 m/s and light fog, no wind under 3 m/s (**profile** `[WEATHER] RandomFirstChange`, `WindPastMax=Fold`, `LeastWind=3`); `Val22`/`Val23` read but used by no rule (5.1 (A?)) | S, D |
-| Computer-controlled ships' and boats' ordered speed cut by the wind: 0.85 from 10 m/s, 0.70 from 14 m/s | – | – | done from twoteam/behaviour_spec_two_team.md 1.12 (A; A? for sparing the player): **profile** `[WEATHER] WindCutsOrders=true` (`physics::heavy_weather`) | S |
+| Weather changes more often (L); storms and fog cannot persist beyond 5 and 3 periods, the weather timer starts at a random point (KC) | L, KC | the packs' patch settings file (data) `Val22`/`Val23`: fog 3, storm 5 intervals | yes, since 2026-12-18: stock's seasonal intervals with the first one's clock at a random point, a wind walk past 15 m/s folded twice within 72 h of a storm's start, then 3 m/s and light fog, no wind under 3 m/s (**profile** `[WEATHER] RandomFirstChange`, `WindPastMax=Fold`, `LeastWind=3`); `Val22`/`Val23` read but used by no rule (*Likely*) | S, D |
+| Computer-controlled ships' and boats' ordered speed cut by the wind: 0.85 from 10 m/s, 0.70 from 14 m/s | – | – | done: **profile** `[WEATHER] WindCutsOrders=true` (`physics::heavy_weather`); that the player's boat is spared: *Likely* | S |
 
 ## Renown and campaign
 | Behaviour | Ed. | Data | OpenSH | Conf. |
@@ -94,10 +94,10 @@ of the original decides (`documentation/open-values.md`).
 | Career start 1 August 1939; new flotillas and bases by date | L | `Flotilla.cfg`, campaign files | data | S |
 | Longer boat ranges (+25 %, Type II +33 %) | L, KC | unit cfgs | data | S |
 | Engine upgrades give no speed | L | upgrade data | data | S |
-| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done; "smoke on the horizon" by **profile** `[REPORTS] SmokeInterval` (in place of a first sighting; twoteam/crew_reports_spec_two_team.md 10.1 (A)) with the pack's voice file (`documentation/campaign/living-world.md`, `careers.md` "Requests and outcomes at sea") | S |
+| Wolfpack contact reports, headquarters replies, patrol-grid change, abandon / surrender, U-tanker resupply, "smoke on the horizon" | KC | menu strings 2919–2925, 2905, 4809, 4838–4850, 4863–4892 (D) | done; "smoke on the horizon" by **profile** `[REPORTS] SmokeInterval` (in place of a first sighting) with the pack's voice file (`documentation/campaign/living-world.md`, `documentation/campaign/careers/requests-at-sea.md` "Requests and outcomes at sea") | S |
 | Wolfpack (KC manual 7.13): as OAE's (the same patch), but contact reports "about hourly, minimum interval about 25 minutes"; headquarters orders the attack when dark and no fog; no pack boats in 1939; from 1943 more lost on the way; north and south Atlantic only, not near land; higher wind, more late arrivals | KC | menu strings 4863–4892 (D) | done, as OAE (`documentation/campaign/living-world.md`, "The packs' other wolfpack rules"; numbers ours): **profile** `[REPORTS] ContactReportInterval=25` | S |
 | U-tanker (KC manual 7.9): 1–4 G7a into the first 4 places of the bow room's internal store, some hull repair (not equipment), fuel up to 30 %; not in heavy fog, wind at most 10 m/s; again after 2 weeks; not at ports | KC | menu strings 4830–4833 (D) | done (`documentation/campaign/living-world.md`, "Resupply") | S |
-| Air bases send no aircraft in medium fog; the layers' scripted aircraft fly in all weather (KC manual 8.9, the visibility report) | KC | – | done for GWX only: **profile** `[CAMPAIGN WORLD] GroundingFogLevel=2` (`AirPatrols::grounding_fog_level`, `documentation/campaign/air-patrols.md`); stock's file has no fog term and the observer (2026-12-14) knows none in stock | S |
+| Air bases send no aircraft in medium fog; the layers' scripted aircraft fly in all weather (KC manual 8.9, the visibility report) | KC | – | done for GWX only: **profile** `[CAMPAIGN WORLD] GroundingFogLevel=2` (`AirPatrols::grounding_fog_level`, `documentation/campaign/air-patrols.md`); stock's file has no fog term | S |
 
 ## Interface and keys
 | Behaviour | Ed. | Data | OpenSH | Conf. |

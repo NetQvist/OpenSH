@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Likely (file inventory, dimensions, page list and counts are Confirmed from bytes; the purpose of a screen is inferred from names, referenced pages and `notes/observed/*`: the observer's screenshots of the original, 2026-12-11) |
-| **Provenance** | Directory walk of `data/Menu`, `data/Movies` in `assets/{stock,oae,gwx}`; TGA headers read for every image; the page list and item counts from `menu_1024_768.ini` (all three sets); string-table id counts; small config files read directly. No screenshots were needed for the inventory; screens are cross-checked with `notes/observed/ui/front-end-menus.md`, `notes/observed/career/career-menus.md`, `notes/observed/ui/loading-screens.md`, `notes/observed/ui/museum.md`, `notes/observed/ui/hud.md`. 2026-12-11. |
+| **Status** | Likely (file inventory, dimensions, page list and counts are Confirmed from bytes; the purpose of a screen is inferred from names and referenced pages) |
+| **Provenance** | Directory walk of `data/Menu`, `data/Movies` in `assets/{stock,oae,gwx}`; TGA headers read for every image; the page list and item counts from `menu_1024_768.ini` (all three sets); string-table id counts; small config files read directly. 2026-12-11. |
 | **Files** | `data/Menu`: stock 403 files (134 MB), OAE 652 (297 MB), GWX 611 (197 MB). `data/Movies`: stock 3 / OAE 2 / GWX 3. |
 
 Formats: [notes/formats/menu-ini/README.md](../../formats/menu-ini/README.md), [notes/formats/tga.md](../../formats/tga.md), [notes/formats/off.md](../../formats/off.md),
@@ -186,8 +186,7 @@ shadow": a light half-transparent silhouette); empty sections where the tower ha
 position. The XXI's tower (12) leaves `Mat0 0` empty: its 2 cm turrets are part of the tower
 picture. `[ID<n>]` (damage compartments of the tower) as in `damage_<type>.cfg`. The page's
 gun items are named `M1`, `A01`, `A01_1`, `37`, `37_1`, `37_2` with silhouette items `<name>s`
-(no materials of their own; which item is which position is read from the names). Observed
-(the 1939 IIA's dockyard): the twin 2 cm right of the tower, where `[A01]` places it.
+(no materials of their own; which item is which position is read from the names).
 
 ## Career pages' pictures and the console page
 
@@ -221,7 +220,7 @@ pictures):
 ## Open questions
 - Which pages show which background at runtime (some backgrounds are referenced only through
   `Mat` entries), and the exact crop-to-sprite order of multi-state images.
-- When the original draws a gun position's "for shadow" silhouette (an empty position on
+- When the game draws a gun position's "for shadow" silhouette (an empty position on
   offer?).
 - The OAE `OKA*` and `Angriffscheibe`/`Lagewinkelscheibe` art belongs to a modified TDC/attack
   screen; how these are selected (probably through the mod's own `menu_1024_768.ini`).

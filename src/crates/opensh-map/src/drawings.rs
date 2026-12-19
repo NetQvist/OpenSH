@@ -23,6 +23,7 @@ impl MapState {
             scale: self.text_scale(),
             line: if newest { PENDING } else { DRAW },
             text: if newest { PENDING } else { DRAW_TEXT },
+            style: self.tool_style,
         }
     }
 
@@ -159,6 +160,7 @@ pub(super) struct Ink<'a> {
     pub(super) scale: f64,
     pub(super) line: Rgba,
     pub(super) text: Rgba,
+    pub(super) style: super::ToolStyle,
 }
 
 impl Ink<'_> {
@@ -175,9 +177,9 @@ impl Ink<'_> {
     }
 }
 
-/// Kilometres with one decimal, as the ruler writes them (`0.0`, `43.5`, `50.0`).
-pub(super) fn km_text(metres: f64) -> String {
-    format!("{:.1}", metres / 1000.0)
+/// Kilometres with `decimals` decimals, as the tools write them (one: `0.0`, `43.5`, `50.0`).
+pub(super) fn km_text(metres: f64, decimals: usize) -> String {
+    format!("{:.*}", decimals, metres / 1000.0)
 }
 
 /// The ruler, as observed: a thin line, `0.0` at the start, the length in km at the end, and
@@ -196,13 +198,17 @@ pub(super) fn ruler(c: &mut Canvas, ink: Ink, sa: DVec2, sb: DVec2, a: DVec2, b:
     let label = |c: &mut Canvas, s: DVec2, text: &str| {
         ink.write(c, s - DVec2::new(ink.width(text) + 2.0, h + 1.0), text);
     };
-    label(c, sa, "0.0");
+    let [start, marks, end, _, _] = ink.style.decimals;
+    label(c, sa, &km_text(0.0, start));
     let length = (b - a).length();
-    label(c, sb, &km_text(length));
+    label(c, sb, &km_text(length, end));
+    if !ink.style.ruler_marks {
+        return;
+    }
     for d in ruler_dots(length, step) {
         let s = sa.lerp(sb, d / length);
         c.disc(s, 2.0, ink.line);
-        label(c, s, &km_text(d));
+        label(c, s, &km_text(d, marks));
     }
 }
 
@@ -227,7 +233,7 @@ pub(super) fn dividers(c: &mut Canvas, ink: Ink, sc: DVec2, se: DVec2, radius: f
     arrowhead(c, sc, se, 8.0, ink.line);
     c.line(sc - DVec2::X * 3.0, sc + DVec2::X * 3.0, 1.0, ink.line);
     c.line(sc - DVec2::Y * 3.0, sc + DVec2::Y * 3.0, 1.0, ink.line);
-    let text = km_text(radius);
+    let text = km_text(radius, ink.style.decimals[3]);
     let at = sc - DVec2::new(ink.width(&text) + 6.0, ink.height() * 0.5);
     ink.write(c, at, &text);
 }
@@ -253,5 +259,9 @@ pub(super) fn protractor(
     // The mark: a short chord between the arms near the corner.
     c.line(st + u * 7.0, st + v * 7.0, 1.0, ink.text);
     let angle = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
-    ink.write(c, st + DVec2::new(3.0, 2.0), &format!("{angle:.0}°"));
+    ink.write(
+        c,
+        st + DVec2::new(3.0, 2.0),
+        &format!("{angle:.*}°", ink.style.decimals[4]),
+    );
 }

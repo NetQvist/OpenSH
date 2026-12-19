@@ -25,7 +25,7 @@ camera following a torpedo (`documentation/game/event-camera.md`, "Event camera"
   exposure metering — it is tonemapped with the main view's auto-exposure state (manual
   exposure when the world is given, as the main view's is then the room's), lifted by
   `ocean::SECONDARY_UNDERWATER_EV` (4 EV) while its camera is under water (the main view
-  is usually above it; fitted to the original's torpedo-camera inset), no overlay or
+  is usually above it; *our fit* for the torpedo-camera inset), no overlay or
   interface. MSAA is the renderer's (the pipelines are shared); with TAA it keeps a history
   of its own (`temporal.md`). Its picture format
   needs a tonemap pipeline variant of its own; `prepare_secondary_view()` makes it ahead

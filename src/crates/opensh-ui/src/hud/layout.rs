@@ -118,9 +118,9 @@ fn readout(
 }
 
 /// The station title's dark box (`Title`'s `Bkgr`): the layout gives it 200 of 1024
-/// canvas pixels whatever the title; the original draws it as wide as the text with the
-/// text's inset on both sides (observed: "NAVIGATION MAP" in a box from x 0.045 to 0.17
-/// of the screen, `notes/observed/ui/hud.md`, "Station title label").
+/// canvas pixels whatever the title; OpenSH draws it as wide as the text with the
+/// text's inset on both sides ("NAVIGATION MAP" in a box from x 0.045 to 0.17
+/// of the screen).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct TitleBox {
     /// The box item.

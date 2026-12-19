@@ -1,4 +1,4 @@
-//! The FFT wave field: spectrum cascades and their evaluation into grids (ADR 0015).
+//! The FFT wave field: spectrum cascades and their evaluation into grids.
 //!
 //! Each cascade is a square periodic patch of `n × n` cells over `patch_size` metres. Its
 //! wavevectors `k = 2π m / L` (`m` integer, `|m| < n/2`) carry the spectrum only inside the
@@ -85,7 +85,7 @@ pub struct OceanParams {
 impl OceanParams {
     /// Default cascades: 2000 m, 270 m and 37.5 m patches of 256² cells (band edges at
     /// 62.5 m and 8.4 m wavelength; the smallest waves are 0.29 m). Every size divides the
-    /// world's 43,200 km east-west circumference (ADR 0014), so the surface is continuous
+    /// world's 43,200 km east-west circumference, so the surface is continuous
     /// across the date-line wrap; keep that property when changing them.
     pub fn new(sea: SeaState) -> Self {
         Self {

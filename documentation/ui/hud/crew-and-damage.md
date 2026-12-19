@@ -3,52 +3,51 @@
 ## Crew and damage pages
 - Crew page (`Page barracks`, one flat page for the barracks in base and the crew screen
   at sea; `Crew::show` serves both, at sea hiding the base's items, in base used by the
-  barracks screen, `ui/screens.md` "Career pages"): with `HudModel.crew` the compartments the model names show with their
+  barracks screen, `ui/screens/career.md` "Career pages"): with `HudModel.crew` the compartments the model names show with their
   green bars (`ProgressBar` items are drawn from `UiState::slider`; the game fills them
   with the simulation's `CompartmentView::bar`, the men's effect against `Interval3`), the
   portrait seats (a box's leader seat, the command room's CE/NO/WP posts) take only the
   officers (`CompartmentModel::officers`; a room without one shows the empty seat, the
-  petty officers stand among the figures in the brown officer's figure, observed; at sea the man's portrait: a 32 × 40 cell of the data's strips
+  petty officers stand among the figures in the brown officer's figure; at sea the man's portrait: a 32 × 40 cell of the data's strips
   `Menu/Data/ofaces/Off0<a><b>_0`, the face by the man's number and the peaked cap for
   officers (*our choice*: the simulation's men carry no looks), lit under the pointer, framed
   red when wounded, all red when dead; an empty seat the silhouette; in base the barracks'
   own portraits), the layout's figure places the others in reading order (`crew` = figure look
   per man: officer or sailor, wounded with a red outline, dead all red; the figure sheet's
-  cells, `notes/content/rules/crew.md`), the places up to the box's `capacity` (less the
+  cells), the places up to the box's `capacity` (less the
   seats) show the empty silhouette, the rest stay hidden. The top right shows the boat line
-  alone at sea (`U-99 TypeVIIC`, observed: no date); the six squares at the bottom right
+  alone at sea (`U-99 TypeVIIC`, no date); the six squares at the bottom right
   (`CrewIcon.tga`, four looks: disabled, normal, hover, down; tooltip strings 423 Damage
   Control, 424 Submerged Attack, 425 Submerged Cruise Mode, 426 Surface Attack, 427 Surface
   Cruise Mode, 428 Surface Anti-Air Cruise Mode; stock only, the mods dropped them) show at
-  sea, the arrangements of the other state disabled (surfaced: 424 and 425, observed;
+  sea, the arrangements of the other state disabled (surfaced: 424 and 425;
   dived: 426-428, *our reading*; the boat counts as dived while the bridge cannot be
   manned, `HudModel::unavailable`), the rest normal and in the hover look under the
-  pointer; in base they are hidden (observed on the barracks page). A click on an
+  pointer; in base they are hidden (on the barracks page). A click on an
   enabled square emits `PageCommand::ArrangeCrew(string id)` (`Hud::crew_preset_press`,
   `hud/crew_page.rs`), which the game turns into `CrewCommand::Arrange`
   (`simulation/crew.md`, "Arrangements"; no square mans the bridge and a gun together); a greyed square's click does nothing and gives no
   message. `Hud::crew_presets` (tests). The
   team's silhouette panel (`MatFlags=0x0`) is drawn opaque (`assets::mark_material_blends`,
   `documentation/ui/pipeline.md`). The team's title shows the layout's hammer badge
-  (`0x6700_031B`, a `QBig.tga` cell) at its left, as observed; the panel's hammer
+  (`0x6700_031B`, a `QBig.tga` cell) at its left; the panel's hammer
   (`0x6700_0325`, `ciocan.tga`, `Display=5`) shows at its layout place right of the
   silhouette only while the team works somewhere (`DamageModel::team`, the same condition
   as the target text) and swings about its centre (`DamagePage::swing` from `Hud::tick`;
-  30° either side, 0.8 s a stroke, *ours*); idle it is hidden, as on every observed screen. The team's target text says
-  "No repair team available" only once something is damaged (observed: only "assigned
+  30° either side, 0.8 s a stroke, *ours*); idle it is hidden. The team's target text says
+  "No repair team available" only once something is damaged (only "assigned
   to" at the start). The layout lays the boxes out for
   a boat without a stern torpedo room and parks the boxes the engine sizes at zero width
   (`Crew::boxes`, `place_box`): Types II, VII and IX (`CrewModel::boat_type` 0-2) put the
-  lower row's boxes where the original's crew screens put them (`ROW_SPANS`, measured on the
-  eight stock boats, `notes/observed/crew/crew-screen.md`; a box keeps the layout's top, short
+  lower row's boxes where the stock crew screens put them (`ROW_SPANS`, measured on the
+  eight stock boats; a box keeps the layout's top, short
   when its men fit two rows, the Type II's always), the XXI and unknown types keep the
   layout's row (a stern torpedo room then opens the row with the stern boxes in equal
   widths); the seats and texts of a moved box move with it, its own places map into it
   (`map_into`), places that overlap an earlier one are dropped (the XXI electric room's
   second arrangement); the
-  flak and deck casing boxes are 20 + 20 px per place wide with their bar over the box (as
-  observed in the original stock game, Type VIIC: flak 40 px, casing
-  80 px, `notes/observed/crew/crew-screen.md`); boxes moved so get their figures in the
+  flak and deck casing boxes are 20 + 20 px per place wide with their bar over the box (Type VIIC: flak 40 px, casing
+  80 px); boxes moved so get their figures in the
   layout's place grid (`Grid`, read from the bow torpedo room's places: first row after the
   leader seat, later rows from the left edge, wrapping at the right edge) from their own
   places, then the parked pool, then places other boxes leave unused. The flak and casing
@@ -61,12 +60,12 @@
   listed twice taken once), y-up on the page's canvas; the pictures are read once per fit
   and preloaded with the page (`tower_picture_paths`). The page's dark `bb00` swatches (2x2 texels, `No stretch`) are stretched over
   their items (`UiState::set_image`): the boxes, the team's panel and the panels below the
-  row show dark as observed; the page's swatches are `TexFmt=0x5` items, so their alpha
-  127 loads as 7/15 and they keep 8/15 of the background (matches the eight observed crew
+  row show dark; the page's swatches are `TexFmt=0x5` items, so their alpha
+  127 loads as 7/15 and they keep 8/15 of the background (matches the eight stock crew
   screens within a level). Each figure shows the man's qualification badge at his feet
   (`CompartmentModel::badges`, a `QSmall` cell: the figure's partner item `0x276…` for
   figure `0x277…`, moved with a placed figure 8 px right and 29.5 px down; the game fills
-  it with `Qualification::badge`; seats show none; observed on the barracks pages).
+  it with `Qualification::badge`; seats show none; also on the barracks pages).
   `Hud::crew_badges` (tests). A man is dragged to another box
   (his figure follows the pointer with the sheet's light outline; a drop on the box's title,
   bar, frame or a figure in it sends `PageCommand::MoveCrewman{member, to}`, the game's
@@ -82,8 +81,7 @@
   panel below the row (the first scroll text, widened over the second) shows its title
   and description (strings 180-191) until another title is pointed at; a double click on
   a title (two presses within 0.5 s) sends `PageCommand::ManStation(name)`, the game's
-  `CrewCommand::Station` (observed screenshots). Mouse actions (twoteam/
-  behaviour_spec_two_team.md 8.13, A): a press on a title also selects that room (its check box ticked, the selected look; the title is lit only under the pointer);
+  `CrewCommand::Station`. Mouse actions: a press on a title also selects that room (its check box ticked, the selected look; the title is lit only under the pointer);
   a double click on a living man (two clicks within 0.5 s, no drag) sends
   `PageCommand::FreeSlot` to the first other room of the page with a free place (*ours*: which
   room; the simulation checks the move); a right click on a title sends
@@ -101,8 +99,8 @@
   base-only items (buttons, radio rows, crewman details, the title, the crew counts
   `TOTAL CREW` and their header `Min Max Crt`), place
   markers, the badges of figures without one and compartment overlays are hidden. Matches the stock IIA
-  screen observed in screenshots of the original (`notes/observed/ui/stations.md`) except the items listed under gaps.
-- Damage page (`hud::damage`, over the crew page; `notes/content/rules/damage-page.md`): with
+  screen except the items listed under gaps.
+- Damage page (`hud::damage`, over the crew page): with
   `HudModel.damage` (its locations the boat's own compartments: the Type II's and XXI's
   seven, no stern torpedo room, `simulation/damage.md` "Boat compartments") the crew page's overlay templates take the picture, crop and place of
   `data/Menu/cfg/game/damage_<boat_type>.cfg` (`UiState::set_image` with
@@ -156,7 +154,7 @@ stills to `tools/local/ui-hud/crewdamage/`.
 `real_ui_damage_silhouette_panel_opacity`: the team's silhouette pictures load opaque in
 stock and OAE (`MatFlags=0x0`), keep their alpha in GWX (`0x21`).
 `tests/it/real_ui_crew_team.rs` (ignored, all three sets): the team title's badge left
-of the title (stock: at the observed 55, 9), the hammer hidden idle, at its layout place
+of the title (stock: at 55, 9), the hammer hidden idle, at its layout place
 and swinging at work (stills in `tools/local/team/`), the lower panel letting
 `1 - round(15 a) / 15` of the background through (stock 8/15).
 `tests/it/real_ui_crew.rs` (ignored, all three sets): a crew model of four compartments
@@ -167,10 +165,9 @@ closes it, Yes sends `BuryDead`; `real_ui_crew_top_row`: a Type VII's whole page
 the sets' own compartment names: 12 boxes, flak half the casing's width below the bridge,
 the stern torpedo room opening the lower row with the stern boxes in equal widths, all 44
 men placed (seats included), a man dragged to the flak, casing, bridge, team and an empty
-casing place, and the gunner back below (stills in `tools/local/game/crewlife/`, with
-`stock-crew-page-vs-observed.jpg`). `tests/it/real_ui_crew_classes.rs` (ignored, all three
-sets): per boat type the lower row's boxes at the observed places and heights, the six
-squares at their observed places and looks surfaced and dived
+casing place, and the gunner back below (stills in `tools/local/game/crewlife/`). `tests/it/real_ui_crew_classes.rs` (ignored, all three
+sets): per boat type the lower row's boxes at the stock places and heights, the six
+squares at their stock places and looks surfaced and dived
 (`real_ui_crew_classes_item_squares`, none in the mods), and for every
 tower file the tower picture at its `[CT]` place plus one picture per fitted gun, none
 without a fit. `opensh-sim` `tests/it/crew.rs`
@@ -185,4 +182,4 @@ team panel's texts (`Min Max Crt`, `TOTAL CREW`)
 show their layout defaults, the lower info panel draws empty; per-type leader seats are the
 layout's template; the six squares have no action and no tooltip (the page's items name no
 `ToolTipBox`). Against the eight stock boats' crew screens: a
-campaign start places the men differently from the observed single missions.
+campaign start places the men differently from the single missions.

@@ -48,9 +48,8 @@ struct Storm {
 const RAIN_BOX: f32 = 24.0;
 const SNOW_BOX: f32 = 16.0;
 // Exposure time a rain streak stands for (s): a drop at 7 m/s draws about 0.2 m, a
-// streak of a few per cent of the picture's height at a few metres (*fit to the
-// observation*: the original's rain is many short thin streaks,
-// notes/observed/presentation/daylight.md, "Rain streaks").
+// streak of a few per cent of the picture's height at a few metres (tuned: rain is
+// many short thin streaks).
 const STREAK_TIME: f32 = 0.03;
 // Distance (m) from the eye over which streaks fade in: nearer ones would draw as long
 // strokes across the picture.
@@ -59,9 +58,9 @@ const RAIN_NEAR: vec2<f32> = vec2<f32>(1.5, 4.0);
 const DROP_WIDTH: f32 = 0.003;
 const FLAKE_SIZE: f32 = 0.02;
 // Opacity of a rain streak's core and its brightness over the sky's at night (sun 12°
-// and more below the horizon). *Fit to the observation*: by day the original's streaks are
-// about 20 levels over a grey sky (sRGB 94), at night about 40 over a black one
-// (notes/observed/presentation/daylight.md, "Rain streaks"); the drops stand in for the
+// and more below the horizon). *Tuned*: by day the streaks are
+// about 20 levels over a grey sky (sRGB 94), at night about 40 over a black one;
+// the drops stand in for the
 // dark-adapted eye catching every glint.
 const RAIN_ALPHA: f32 = 0.5;
 const RAIN_NIGHT_GAIN: f32 = 16.0;

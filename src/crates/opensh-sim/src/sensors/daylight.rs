@@ -262,6 +262,43 @@ pub fn update(state: &mut SimState) {
     place::refresh(state, &clock, bucket);
 }
 
+/// The sun's own light in the mission's light table at the last update: the table's
+/// sun-light term (`envlight`: its luminance × multiplier; no ambient light, no moon) at
+/// the sun's elevation where the light was taken, for the mission's cloud cover. This is the
+/// measure the enemy's night rules compare with their threshold (about 0.21): night falls
+/// soon after sunset under a clear sky. A table whose overcast sun gives no light even at
+/// noon (a pack that lights its overcast sky by the ambient term alone) is read with its
+/// broken-cloud sun instead, so that an overcast day is still day for the enemy. `None`
+/// without a sky clock, before its first update, or without a light table.
+pub fn table_sun_light(state: &SimState) -> Option<f64> {
+    let clock = state.sensors.sky?;
+    let light = clock.light?;
+    let table = state.sensors.env_light.as_ref()?;
+    let mut weather = envlight::weather_type(clock.cloud_cover);
+    if weather == OVERCAST_TYPE
+        && table
+            .sample(OVERCAST_TYPE, 90.0)
+            .is_some_and(|(_, sun)| sun <= DARK_SUN)
+    {
+        weather = OVERCAST_TYPE - 1;
+    }
+    table
+        .sample(weather, light.sun_elevation_deg)
+        .map(|(_, sun)| sun)
+}
+
+/// The light the enemy's night rules read (escort night plans, torpedo-wake lookouts):
+/// [`table_sun_light`] when the mission has a light table, else the environment's daylight
+/// (scenarios and tests that set the light by hand).
+pub fn night_light(state: &SimState) -> f64 {
+    table_sun_light(state).unwrap_or(state.sensors.environment.daylight)
+}
+
+/// The light table's overcast sky (`envlight::weather_type`).
+const OVERCAST_TYPE: usize = 2;
+/// A table sun at or below this gives no light (`table_sun_light`).
+const DARK_SUN: f64 = 1e-6;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +410,17 @@ mod tests {
         update(&mut state);
         assert_eq!(state.sensors.environment.daylight, 1.0);
         assert!(SkyClock::from_mission((1941, 13, 1, 0, 0, 0), origin, 0, 0).is_none());
+    }
+
+    #[test]
+    fn night_light_reads_the_table_or_falls_back_to_the_daylight() {
+        use crate::asw::escort::{NIGHT, is_night};
+        // Without a light table: the daylight as set by hand, night below the threshold.
+        let mut state = SimState::new(1);
+        state.sensors.environment.daylight = 0.5;
+        assert_eq!(night_light(&state), 0.5);
+        assert!(!is_night(&state));
+        state.sensors.environment.daylight = NIGHT - 0.01;
+        assert!(is_night(&state));
     }
 }

@@ -21,8 +21,8 @@ applied live (`opensh::graphics::apply`); a headless still takes it from `--conf
 ## Density (`shaders/clouds.wgsl` `cl_extinction`)
 
 - The layer runs from the deck's base up by the cloud kind's thickness
-  (`CloudKind::thickness_m`: broken 700 m, overcast 900 m, storm 2000 m, blended by the
-  deck's mix; *our fit*: flat cumulus, several times wider than high), in spherical
+  (`CloudKind::thickness_m`: broken 1500 m, overcast 900 m, storm 2000 m, blended by the
+  deck's mix, *our fit*), in spherical
   shells round the earth.
 - Coverage: one smooth field, never the map's sharp mask (the mask extruded upward drew
   cloud sides as curtains of vertical streaks). The map blurred to about
@@ -36,6 +36,13 @@ applied live (`opensh::graphics::apply`); a headless still takes it from `--conf
   scaled by the remaining span after lifting the underside. The rounded top lies at
   30–100 % by coverage (`cl_top`). The lighting and density use the same local height
   between that base and the actual top, including storm towers.
+- In broken cloud, a broad Perlin field groups billows into taller, denser
+  cores. The local top takes 30 % of the coverage height plus up to 58 % from
+  that field and 12 % from the smaller billows. The top leans downwind by up
+  to 45 seconds of wind travel, tapering quadratically to zero at the base.
+  The density ramp widens to 0.4, detail erosion falls to 75 % strength and
+  columns below 55 % coverage thin towards wisps. This grades out under
+  overcast and in the data's cloud fog.
 - Lower-layer turbulence follows the approach in takram's
   [sampleMedia](https://github.com/takram-design-engineering/three-geospatial/blob/main/packages/clouds/src/shaders/clouds.glsl).
   The detail texture's spare alpha stores three octaves of signed Perlin noise starting
@@ -71,7 +78,7 @@ Driven by the weather's deck (`Weather::cloud_kind`, `cloud_mix`: the overcast s
 `overcast_blend`, the storm share `storm_blend`, the base and thickness blended between the
 kinds), so a change from broken through overcast to storm and back has no step
 (`gpu_clouds_weather_changes_without_a_step`: in sixteenths of a deck the picture's cover
-moves at most 0.09 and its light 16 % a step).
+moves at most 0.079 and its light 17.9 % a step).
 
 - **A full deck has no holes**: the coverage is the steeper ramp of the map, under the
   data's sky the layer's opacity × 1.6 (cloud wherever the flat layer draws any); the
@@ -125,15 +132,22 @@ within `CL_SHADE_RANGE` 0.18–3. The reference is, for broken clouds, a cloud i
 direct light, less of it for a low light), and under a full deck the light the base sends
 down × `CL_REFERENCE_OVERCAST` 1.5 (the eye sees a little into the deck's brighter
 inside). The data gives the clouds their colour and level. The volume shades the
-texture according to the shape of the cloud bank.
+texture according to the shape of the cloud bank. A 160 m minimum colour
+footprint keeps small baked highlights from sparkling during a pan.
+
+In daylight under broken clouds the direct beam fraction along the sun ray
+sets the colour between the upper sky's fill and the sun at cloud height.
+The hue contributes up to 48 % and fades out in the data's fog. A gain of
+0.74–1.34 distinguishes the light passing through thin edges from the shade
+under dense cores, including in the data's fog.
 
 **The data's clouds fog** (`cl_layer_fog`, `wx_layer_data_fog`): with the data's clouds fog
 ends known (`SkyLook::cloud_fog` and the dome's distances), each march sample's light is
 mixed into the tables' `FogColor` (the band's colour) by `ds_cloud_fog` at the elevation of
 the column's base from the eye, the direction in which the flat layer draws that column's
 clouds. The data's fog then
-replaces the volume's own air fade and the weather's fog on it, and where a sample is all
-fog its light march is skipped. Stock's dome lies beyond every fog level's end, so its
+replaces the weather's fog on it. A fully fogged sample only needs the light
+march for broken clouds in daylight. Stock's dome lies beyond every fog level's end, so its
 volume clouds are its `FogColor`; GWX's lies before every start, so its volume keeps its
 full lighting; OAE's fogs only in heavy fog.
 
@@ -146,7 +160,7 @@ layer's opacity spread over the column's height (`CL_FOG_FILL` 0.31 of it, the p
 share) times the sine of the elevation the column's base is seen at, so the volume is as
 opaque along any view as the flat layer is there
 (`gpu_clouds_fogged_volume_is_as_opaque_as_the_flat_layer`: layer opacities 0.2 / 0.5 /
-0.8 give 0.18 / 0.48 / 0.77 at 35° and 0.19 / 0.50 / 0.79 at 70° up). The fog colour
+0.8 give 0.17 / 0.44 / 0.73 at 35° and 0.19 / 0.48 / 0.78 at 70° up). The fog colour
 keeps diffuse relief from the local height and bank density, bounded to 0.65–1.35.
 A full deck also keeps `CL_FOG_SHADE` 0.3 of the model shading. Partial fog blends
 the two densities by the fog's share.
@@ -216,17 +230,26 @@ sky pass (group 1) composites it in front of the sky, stars, moon and sun (`sky.
   1 km), a resize, new cloud textures or sky pictures (`Clouds::invalidate`), or a jump of
   the weather, the light or the clock (`Slow::jumped`) marches every pixel with 96 steps
   and no history.
-- The steps grow with the square of the distance out to 60 km (`CL_MAX_MARCH`); beyond the
-  deck's far distance (150 km) the flat deck or layer is drawn; the air in front fades the
-  clouds as the flat deck fades.
+- The steps grow with the square of the distance out to 60 km (`CL_MAX_MARCH`).
+  In the data sky, the cloud picture and panorama lose contrast beyond 3.5 km
+  as exp(−((distance − 3.5 km) / 26 km)²), using the opacity-weighted distance.
+  The model sky keeps the flat deck beyond 150 km.
 - A frame with the same inputs as the last (camera, weather, volume light, the data's layer
   and sky blocks) keeps its picture, so headless stills are deterministic.
 
 Ghosting (`gpu_clouds_turning_leaves_little_ghosting`, broken cloud, a 1024 × 576 frame, 24
 frames against a fresh march of the last view). The transmittance differs on average by
-0.009 standing still, 0.012 panning 0.3° a frame, 0.013 at 0.9° and 0.014 turning 3° a
-frame. The largest single-pixel errors at cloud edges reach 0.88. A cut leaves nothing
+0.0085 standing still, 0.0105 panning 0.3° a frame, 0.0122 at 0.9° and 0.0105 turning 3° a
+frame. The largest single-pixel errors at cloud edges reach 0.744. A cut leaves nothing
 of the old view (`gpu_clouds_a_cut_leaves_no_ghost`).
+
+Two tests freeze the weather and use a patterned data layer to separate rotation
+from translation. Panning 6° and back through both march modes gives a mean
+absolute transmittance difference of 0.0095
+(`gpu_clouds_panning_back_recovers_the_same_data_sky`). Moving the eye 625 m
+sideways and 300 m up changes which side of the 0.9 light threshold 75 of
+65 536 fixed sun rays fall on, down from 20 288 with the eye-centred projection
+(`gpu_clouds_camera_motion_keeps_the_same_world_columns`).
 
 ## Reflection (`pass/clouds/pano.rs`, `weather.wgsl` `wx_volume_over`)
 
@@ -256,7 +279,7 @@ the light's height. `cloud_shadow.wgsl` finishes it into the map the frame group
   flat layer's shadow). `wx_cloud_shadow` reads it for the sea, ships, the boat, the land
   and the particles in place of the flat lookups; beyond the map's edge the mean. Against
   the view's march (`gpu_clouds_shadow_map_matches_the_march`, the sun overhead): a mean
-  difference of 0.061.
+  difference of 0.064.
 - g, the light against its mean (mean 1): **light shafts**. It is r's scaled light over
   the deck's mean; where the volume shades less of the map than that mean asks (few dense
   clouds, so the scale would clip at black and lift the mean), the volume's own light over
@@ -277,8 +300,9 @@ the deck's.
 
 ## Cost
 
-Lower-layer turbulence adds a small-volume lookup per covered sample. In total
-fog the march skips the layer colour and fine erosion lookups.
+Lower-layer turbulence adds a small-volume lookup per covered sample and
+broken clouds another for their broad shape. In total fog the march skips
+the layer colour and fine erosion lookups.
 
 `cargo test -p opensh-render --profile realtest --test it stress_weather_volumetric_clouds_cost --
 --ignored --nocapture` (1920×1080, MSAA 4×, the camera turning 0.2° a frame so every frame
@@ -287,10 +311,10 @@ shared with other work, so runs differ by some tenths of a millisecond):
 
 | Sky | Flat | Volumetric | Extra time |
 |---|---|---|---|
-| partly cloudy | 2.415 ms | 2.799 ms | 0.384 ms |
-| overcast | 2.486 ms | 2.714 ms | 0.228 ms |
-| storm | 2.596 ms | 2.930 ms | 0.334 ms |
-| partly cloudy + 2 700 bank puffs (`sky-banks.md`) | 2.744 ms | 3.071 ms | 0.327 ms |
+| partly cloudy | 1.847 ms | 2.184 ms | 0.337 ms |
+| overcast | 1.834 ms | 2.072 ms | 0.238 ms |
+| storm | 1.879 ms | 2.093 ms | 0.214 ms |
+| partly cloudy + 2 700 bank puffs (`sky-banks.md`) | 1.926 ms | 2.305 ms | 0.379 ms |
 
 This test keeps the eye still, so the
 panorama and the shadow map are marched once and kept; in play they follow the boat

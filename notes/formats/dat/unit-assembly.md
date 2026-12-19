@@ -42,9 +42,7 @@ boxes, z −41..48 m); a box's position comes from the node tree like a mesh's. 
 class (`real_breakup_merchant_sections`): stock 12 of 23 have both halves and 13 keel
 boxes; OAE 71 of 124 and 103; GWX 37 of 86 and 65. The models' `.zon` also name a
 `SinkingEffects` controller (no properties here). What breaks a ship and how its sections
-move is not in the data; `documentation/simulation/damage.md` ("Damage", keel) and `documentation/rendering/sinking.md` ("Sinking
-ships") give OpenSH's rule, fitted to the break-up observed by an agent playing the original
-stock game (2026-12-12, `notes/observed/combat/sinking.md`).
+move is not in the data.
 
 #### The waterline (Likely, 2026-12-13)
 A unit's model origin is its reference point, at the waterline when the unit floats; the
@@ -91,7 +89,7 @@ scanned. Whole hulls are among them (OAE: a trawler, a merchant, a cargo ship an
 material byte 1 on a node with one material). **One material** (Likely): the out-of-range
 faces take it, whatever the wrap rule would be (wrapping and clamping agree). **Several**
 (Unknown): indices run up to 14 on a node with two materials (an OAE coaster), up to 158 on
-a land model; whether they wrap or clamp is not observed, so OpenSH draws them in the neutral
+a land model; whether they wrap or clamp is not in the data, so OpenSH draws them in the neutral
 grey. Crew figures (255 on all faces of a two-material node) are assembled separately
 (`opensh_assets::crew`, `documentation/rendering/animation.md`). OpenSH: `opensh_assets::model`, `ModelBuilder::mesh_for`.
 
@@ -126,8 +124,7 @@ node's −z, the training turns about the training node's up axis and the elevat
 the elevating node's x axis. Every turret of the eight playable boats at 13 dates 1939–1945
 (stock 222, OAE 243, GWX 237 turret placements) has its barrel's geometry centred on −z of
 that node (`real_units_slow_playable_guns_by_date`). The 2 cm guns on the type VIIC's tower
-platform rest facing aft (their slot is turned half round), matching the flak view
-observed by an agent playing the original stock game (2026-12-12, `notes/observed/ui/stations.md`).
+platform rest facing aft (their slot is turned half round).
 The controller's `Fire.barrel` names a mesh node under the `Barrel` node (stock
 `88mm_UDeck_Gun_High_Barrel`, `20mmSingle_UFlak_High_Barrel `, ships' `…_barrel`), and
 `Fire.Muzzles[].position` one entry per barrel: zero for single barrels, `±0.1` / `0.3`
@@ -205,11 +202,7 @@ model of the three sets (`opensh-assets` real-data group `real_surfaces`; stock 
   turn lays it flat along the casing, tip aft: the folded pose. No controller, track,
   state graph or `.sim`/`.val`/`.zon` entry of any set moves these nodes or names a fold;
   the `.sim` lists them in `Front_diveplane.Objects` as any bow plane. Read as: the model
-  holds them folded, undoing the node's turn rigs them out (Likely). Agrees with the
-  original stock game as seen by the observer (screenshot of a dived XXI, 2026-12-14: the
-  plate stands out from the bow casing) and with the observer's account of the dive
-  (`notes/observed/handling/dive-sequence.md`: folded flat surfaced, unfold at about
-  10°/s in about 8 s, i.e. this 80°). No observation of a surfaced XXI.
+  holds them folded, undoing the node's turn rigs them out (Likely).
 - **Counts.** Rudders found on every submarine but two mod midget boats (their rudder
   nodes have no geometry); planes on every stock boat type in every set; none on five mod
   boats (two midgets, two small coastal boats, one with a rudder node only). Ships: 49/56
@@ -289,7 +282,7 @@ Tower sets (`Library/Sensors.dat`, the set's root node mounted on a tower's `cfg
   `<fmo_ant>` and a `StateMachineCtl` graph (`Library/FMO_30.dat`) on the set roots. No
   rotation track or turning controller: the aerial node is the revolving sensor itself.
   Read as: `<fmo_ant>` turns about its own up axis with the set's beam (OpenSH's reading;
-  the node's origin as the axis is not checked against the original).
+  the node's origin as the axis is not confirmed).
 
 Ships: no ship `.sim` has a turning controller (the classes are `obj_Turret`, `obj_Funnel`,
 `unit_Ship`, `cmdr_AIShip`, `obj_Hydro`…). A few pack ships carry keyframe tracks (track
@@ -384,7 +377,7 @@ VIIB tower. The line's graphs `TROS` (II), `TRS_V` (VII, IX), `TRS_S`: up on
 `AAGuns_Update_target` (the flak's target key, Shift+K), down on the depth orders and
 `DGuns_Update_target`; `trs_Up` holds 12 s, then the line jumps 7.9 m up and turns 100°
 about X (`trs_v_Up` / `trs_s_Up` 90°, 8.2 / 7.3 m, unused by the graphs), so it hangs from
-the raised periscope's head (Likely: with the periscope housed it lies inside the tower); `trs_Dn` back at once. How the original picks a kill's pennant
+the raised periscope's head (Likely: with the periscope housed it lies inside the tower); `trs_Dn` back at once. How a kill's pennant is picked
 and how many it flies: Unknown.
 
 ## Emblem slots

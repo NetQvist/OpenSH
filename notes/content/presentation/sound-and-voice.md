@@ -144,8 +144,8 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   menu strings hold the same four texts. The data names no trigger (no message file,
   command file or script cites them), so when they play is unknown. By their wording they
   belong to a harbour departure or arrival under an escort (escort ready, follow it, docking).
-  The observer (2026-12-12, from play) does not remember hearing them in stock, and stock does
-  not stage escorts in or out of port, so they are probably unused there (mod territory).
+  Stock does not stage escorts in or out of port, so they are probably unused there (mod
+  territory).
   OpenSH implements no trigger for them until the data defines one.
 - `Main.cfg` `VoicesLanguage=0` / `TextsLanguage=0` (OAE, GWX; stock has no `Main.cfg`) is
   index 0 of `Localization.cfg` = English (OAE ships only English menu text, which fits).
@@ -155,7 +155,7 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
   German stock tree has "Enemy ship engaging us" only for `WeO` (message `SO` 3 names the
   sound man; English has it for `SoM`, pressed mood only); GWX's English tree lacks three
   phrases its own message table adds (`SoM` muffled whispers, two `WeO` panic lines).
-- How OpenSH maps reports to lines (our choices, `documentation/audio.md` "Crew speech"):
+- How OpenSH maps reports to lines (our choices, `documentation/audio/crew-speech.md` "Crew speech"):
   text and voice come from one report; priority and timeout from the message that offers
   the line's first phrase in the officer's file, else orders 3 / 6 s and other reports 5 /
   20 s; orders without a phrase are answered with `Yes_Sir`.
@@ -166,7 +166,7 @@ two new situations, not in the nine voice folders); the speech volume is 4.0 h (
 ### Coverage of digits and moods (stock, from the file names)
 - Digit files (`0`..`9`, `<n>_end`) exist only for `ChE`, `SoM` and `RaM`; `WaO` and `WeO` have
   none in any voice set, although `Message_WA.cfg`'s sighting message has a number slot
-  after `Bearing`. How the original speaks that bearing is Unknown (OpenSH leaves the number
+  after `Bearing`. How the game speaks that bearing is Unknown (OpenSH leaves the number
   out).
 - The English voice sets are not complete per mood: e.g. set 1 has 89 `ChE_K_*` files against
   116 `ChE_P_*` (no calm `Crash_dive`, flooding or critical-depth lines; `SoM_K` lacks
@@ -219,16 +219,7 @@ and bomb "shake/scream/breathe" cues, many `Particles.*`, a `Land` group, `7DD_E
 | `DEFEAT` (loop) | 2 | 1 | 2 |
 | `JOY` | 3 | 1 | 1 |
 
-The data names no trigger for any state. The situations that pick each set are from the
-two-team specification (twoteam/behaviour_spec_two_team.md 8.4 (A); how each situation is
-recognised A?): Battle while the boat attacks, after a failed attack and under attack on the
-surface; Tension down to 15 m and High Tension deeper while hunted or attacked submerged; Joy
-after a successful attack (a target destroyed); Victory for a mission ended with its goals met,
-Defeat for every other end; a new set waits for `MinDuration` raised to at least `FadeTime` +
-4 s, only Victory and Defeat cut in (after about 4 s). (The 15 m switch of the two tension moods
-is the observer's, 2026-12-14, above.) Where the specification disagrees with an earlier OpenSH
-reading (Joy never chosen, Victory after a sinking, High Tension cutting in) the specification
-is built. OAE's eight states all name `Empty.ogg`, which OAE does not ship (silence); GWX's
+The data names no trigger for any state. OAE's eight states all name `Empty.ogg`, which OAE does not ship (silence); GWX's
 `JOY` is `Happy_Times_4`.
 Extra stock files outside the states: `Menu_Master LOOP` (main menu) and `Credits_Master LOOP`
 (credits); 34 `.ogg` stereo 44.1 kHz, 0.84 h, 68 MB. OAE reduces the playlist to one track
@@ -255,10 +246,9 @@ Per-boat engine sounds are the `Submarine.UB9.*` and (OAE) `7DD_Engine`/`9DD_Eng
   3, 4 and 5, 6; OAE 6, 1, 3, 2 and 5, 6; GWX 6, 4, 3, 2 and 5, 6 (real-data test
   `real_sound_events_officers_speak_in_their_roster_voices`).
 - What `Torpedo_in_the_water` (`WeO`) announces: our own torpedo running (OpenSH's reading) or
-  an incoming one; the user's observation of the original would settle it.
-- How the original plays a message's `Priority`/`Timeout`: answered in part by the observer
-  (`notes/observed/presentation/crew-report-queue.md`: a list per officer, priority first,
-  timeout in game minutes); still open: the list's size and how a repeated report is merged.
+  an incoming one.
+- How the game plays a message's `Priority`/`Timeout`: the queue's order and size and how a
+  repeated report is merged.
 - The table mapping order commands to speech files and the mapping from `Category` values and
   `Priority` to the mixer; how the engine picks among the three recordings of the same phrase.
 - Whether voice folders 7-9 are chosen by the random-name generator or only by mods.

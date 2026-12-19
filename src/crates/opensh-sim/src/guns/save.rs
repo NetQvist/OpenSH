@@ -1,4 +1,4 @@
-//! Patrol-save of the gun table (ADR 0021; `crate::save`).
+//! Patrol-save of the gun table (`crate::save`).
 //!
 //! Saved, per unit: every mount's rounds left per magazine slot, rounds in the clip and
 //! volley, health, cooldown, target, land-site target, laying time, training,

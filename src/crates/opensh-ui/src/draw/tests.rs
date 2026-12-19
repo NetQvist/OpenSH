@@ -237,6 +237,67 @@ fn source_clipping_keeps_scale() {
     .unwrap();
     assert_eq!(s, Rect::new(128.0, 0.0, -128.0, 8.0));
     assert_eq!(d, Rect::new(0.0, 0.0, 64.0, 8.0));
+    // Starting right at the far edge: wraps to the start (the empty-place outline crops
+    // `0, 1, -1, 0.59375`: its top rows, mirrored).
+    let (s, d) = clip_source(
+        Rect::new(0.0, 32.0, -64.0, 19.0),
+        Rect::new(0.0, 0.0, 128.0, 19.0),
+        64.0,
+        32.0,
+    )
+    .unwrap();
+    assert_eq!(s, Rect::new(64.0, 0.0, -64.0, 19.0));
+    assert_eq!(d, Rect::new(0.0, 0.0, 128.0, 19.0));
+}
+
+/// A bitmap array with a fill draws the second cell over the first, cut at the share of
+/// its width.
+#[test]
+fn a_fill_draws_the_second_cell_over_part_of_the_first() {
+    use crate::assets::{FontStore, Texture, TextureStore};
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::{MenuLayout, StringTable};
+    const L: &str = "[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G31 I2]\r\nType=1031\r\nItemID=0x31000001\r\nParentID=0x31000000\r\nPos=10,758,100,20\r\n\
+        Materials=2\r\nDisplay=2;Linear\r\nMat 0=data/a.tga\r\nCrop 0=0,0,1,0.5\r\n\
+        Mat 1=data/a.tga\r\nCrop 1=0,0.5,1,0.5\r\n";
+    let mut ui = Ui {
+        vfs: opensh_vfs::Vfs::default(),
+        tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
+        strings: StringTable::default(),
+        own: StringTable::default(),
+        textures: TextureStore::default(),
+        fonts: FontStore::default(),
+        help: Default::default(),
+    };
+    let key = opensh_vfs::normalise("data/a.tga");
+    let texture = Texture::from_rgba(&key, 16, 16, vec![255; 16 * 16 * 4]);
+    ui.textures.add_decoded(vec![key], vec![Ok(texture)]);
+    let page = ui.tree.node(ItemId(0x3100_0000)).expect("page");
+    let id = ItemId(0x3100_0001);
+    let images = |ui: &mut Ui, state: &UiState| -> Vec<DrawCmd> {
+        ui.draw(&[page], Viewport::new(1024, 768), state, &HashMap::new())
+            .cmds
+            .into_iter()
+            .filter(|c| matches!(c, DrawCmd::Image { .. }))
+            .collect()
+    };
+    let mut state = UiState::default();
+    state.set_value(id, 0);
+    assert_eq!(images(&mut ui, &state).len(), 1);
+    state.set_fill(id, Some((1, 0.25)));
+    let filled = images(&mut ui, &state);
+    assert_eq!(filled.len(), 2, "{filled:?}");
+    let DrawCmd::Image { src, clip, dst, .. } = filled[1] else {
+        panic!("{filled:?}");
+    };
+    assert_eq!(src.y, 8.0);
+    let clip = clip.expect("cut");
+    assert!((clip.x - dst.x).abs() < 1.0, "{clip:?} {dst:?}");
+    assert!((clip.w - dst.w * 0.25).abs() < 1.0, "{clip:?} {dst:?}");
+    // An empty fill draws nothing more.
+    state.set_fill(id, Some((1, 0.0)));
+    assert_eq!(images(&mut ui, &state).len(), 1);
 }
 
 /// The stock binoculars' quarter pieces: a crop half a texel past the picture's edge

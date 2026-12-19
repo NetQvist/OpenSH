@@ -1,7 +1,7 @@
 //! What the game plays when: simulation events → sound-table names, where the listener is,
 //! the mixer environment, engine curves and the ambience beds (hull creaks:
 //! `opensh_audio::creaks`)
-//! (`documentation/audio.md` "Event → sound", `documentation/game/sound.md` "Sound"). Pure
+//! (`documentation/audio/event-mapping.md` "Event → sound", `documentation/game/sound.md` "Sound"). Pure
 //! functions; [`crate::audio`] plays the results.
 //!
 //! The thresholds and curves here are ours (marked *our choice*): the data gives the sound
@@ -10,7 +10,7 @@
 use glam::DVec3;
 use opensh_audio::Environment;
 use opensh_audio::spatial::{SPEED_OF_SOUND_AIR, SPEED_OF_SOUND_WATER};
-use opensh_sim::{Command, EngineOrder, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
+use opensh_sim::{Command, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
 use crate::unit_sounds::Listening;
 
@@ -19,8 +19,60 @@ use crate::unit_sounds::Listening;
 pub const NEAR_CHARGE: f64 = 300.0;
 /// A depth charge deeper than this uses the deep-water blast (metres, *our choice*).
 pub const DEEP_CHARGE: f64 = 60.0;
-/// Seconds a sunk ship's sinking noise plays (*our choice*).
-pub const SINKING_SECONDS: f64 = 45.0;
+/// A sunk ship's sinking sounds (her noise going down and her hull in the headphones) play
+/// while she goes down ([`WreckWatch::sounds`]), but no longer than this many seconds after
+/// the loss (a safety cap, *our choice*).
+pub const SINKING_SOUND_CAP_S: f64 = 1800.0;
+/// A lost ship this deep (m) is gone: her sounds end there.
+pub const WRECK_GONE_DEPTH_M: f64 = 500.0;
+/// A wreck that went down less than [`WRECK_REST_DROP_M`] over [`WRECK_REST_WINDOW_S`] ...
+pub const WRECK_REST_WINDOW_S: f64 = 10.0;
+/// ... (m) ...
+pub const WRECK_REST_DROP_M: f64 = 0.1;
+/// ... once she is this much (m) deeper than she floated has come to rest: her sounds end.
+/// A ship still afloat, or hanging at the surface before she goes, sounds on (*our
+/// choice*, as the two above).
+pub const WRECK_UNDER_M: f64 = 5.0;
+
+/// Follows a lost ship's depth to tell when her sinking sounds end.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WreckWatch {
+    /// Her depth when first seen (m).
+    floated: Option<f64>,
+    /// Her depth by time (simulation seconds, m): the newest one at least
+    /// [`WRECK_REST_WINDOW_S`] old and all later ones.
+    track: std::collections::VecDeque<(f64, f64)>,
+}
+
+impl WreckWatch {
+    /// Whether a ship lost at `lost` still sounds at `now` (simulation seconds) with her
+    /// calm-water `depth` (m; `None`: she left the scene): within [`SINKING_SOUND_CAP_S`]
+    /// of the loss, above [`WRECK_GONE_DEPTH_M`] and not at rest ([`Self::at_rest`]).
+    pub fn sounds(&mut self, lost: f64, now: f64, depth: Option<f64>) -> bool {
+        let Some(depth) = depth else {
+            return false;
+        };
+        if now - lost > SINKING_SOUND_CAP_S || depth >= WRECK_GONE_DEPTH_M {
+            return false;
+        }
+        !self.at_rest(now, depth)
+    }
+
+    /// Notes her `depth` at `now`; true once she has gone [`WRECK_UNDER_M`] under and sank
+    /// less than [`WRECK_REST_DROP_M`] over the last [`WRECK_REST_WINDOW_S`].
+    pub fn at_rest(&mut self, now: f64, depth: f64) -> bool {
+        let floated = *self.floated.get_or_insert(depth);
+        self.track.push_back((now, depth));
+        let since = now - WRECK_REST_WINDOW_S;
+        while self.track.get(1).is_some_and(|&(t, _)| t <= since) {
+            self.track.pop_front();
+        }
+        let Some(&(then, before)) = self.track.front() else {
+            return false;
+        };
+        then <= since && depth - floated >= WRECK_UNDER_M && depth - before < WRECK_REST_DROP_M
+    }
+}
 
 /// Interior damage sounds on hits (3D, 2-30 m: placed in the hull).
 const HIT_SOUNDS: [&str; 6] = [
@@ -51,10 +103,24 @@ pub struct Cue {
     /// Rings on: loops for this long (seconds from its start) and is then stopped; `None`
     /// plays as the table has it.
     pub ring: Option<f32>,
+    /// Volume level on top of the table's (1: as the table has it), heard on the table's
+    /// decibel scale (`opensh_audio::factor_gain`).
+    pub volume: f32,
 }
 
+/// The boat's own fittings (the dive, breaking the surface, the tube door) heard from
+/// inside the hull at this share of their level.
+pub const FITTINGS_HEARD_INSIDE: f32 = 0.85;
+/// The sounds [`FITTINGS_HEARD_INSIDE`] lowers.
+const FITTING_SOUNDS: [&str; 3] = [
+    "Submarine.DiveIn",
+    "Submarine.ToSurface",
+    "Submarine.TorpDoor",
+];
+
 impl Cue {
-    fn at(sound: &'static str, at: DVec3) -> Self {
+    /// A sound from a place in the mission.
+    pub fn at(sound: &'static str, at: DVec3) -> Self {
         Self {
             sound,
             at: Some(at),
@@ -62,22 +128,40 @@ impl Cue {
             delay: 0.0,
             source: None,
             ring: None,
+            volume: 1.0,
         }
     }
 
-    fn inside(sound: &'static str, at: Option<DVec3>) -> Self {
+    /// A sound heard inside the hull (at the listener with no place).
+    pub fn inside(sound: &'static str, at: Option<DVec3>) -> Self {
         Self {
-            sound,
-            at,
             interior: true,
-            delay: 0.0,
-            source: None,
-            ring: None,
+            at,
+            ..Self::at(sound, DVec3::ZERO)
         }
     }
 
     fn after(self, delay: f32) -> Self {
         Self { delay, ..self }
+    }
+
+    /// At `volume` of the table's level.
+    pub fn level(self, volume: f32) -> Self {
+        Self {
+            volume: volume.max(0.0),
+            ..self
+        }
+    }
+
+    /// As heard from `at`: the boat's own fittings a little lower from inside the hull
+    /// ([`FITTINGS_HEARD_INSIDE`]); everything else unchanged.
+    pub fn heard_from(self, at: Listening) -> Self {
+        if at == Listening::Interior && FITTING_SOUNDS.contains(&self.sound) {
+            let volume = self.volume * FITTINGS_HEARD_INSIDE;
+            self.level(volume)
+        } else {
+            self
+        }
     }
 
     fn ringing(self, seconds: f32) -> Self {
@@ -152,7 +236,8 @@ fn weapon_cues(kind: &SimEventKind, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
                 Cue {
                     interior: inside,
                     ..Cue::at("Submarine.TorpDoor", at)
-                },
+                }
+                .heard_from(ctx.listening),
                 Cue {
                     interior: inside,
                     ..Cue::at("Submarine.TorpPush", at)
@@ -197,6 +282,24 @@ fn weapon_cues(kind: &SimEventKind, snap: &Snapshot, ctx: &CueContext) -> Vec<Cu
     }
 }
 
+/// An enemy ping heard at the hydrophone station is this many points (of 100) louder.
+pub const PING_HEADPHONES_LIFT: f64 = 3.0;
+
+/// An enemy ping's volume level (0..1) from the loudness the simulation gave it (0–100,
+/// `opensh_sim::sensors::acoustic::ping_loudness`: fainter the farther and while her sonar
+/// has not caught the boat); `on_headphones`: [`PING_HEADPHONES_LIFT`] louder, at most full.
+pub fn ping_level(loudness: f64, on_headphones: bool) -> f32 {
+    let lift = if on_headphones {
+        PING_HEADPHONES_LIFT
+    } else {
+        0.0
+    };
+    if loudness.is_nan() {
+        return 0.0;
+    }
+    ((loudness + lift).clamp(0.0, 100.0) / 100.0) as f32
+}
+
 /// Damage, leaks and sonar heard inside the boat.
 fn hull_cues(kind: &SimEventKind, ctx: &CueContext) -> Vec<Cue> {
     match kind {
@@ -216,12 +319,21 @@ fn hull_cues(kind: &SimEventKind, ctx: &CueContext) -> Vec<Cue> {
             vec![Cue::inside("Interior.PipeBreak", ctx.in_hull()).after(0.6)]
         }
         // Each escort ping the boat hears (`PingHeard`, one per ping; the `Pinged` report
-        // is silent here); through the hull ("coat") when submerged.
-        SimEventKind::PingHeard { target, .. } if ctx.is_player(*target) => {
+        // is silent here), as loud as the simulation heard it; through the hull ("coat")
+        // when submerged. Only heard inside the boat: on the bridge or from outside the
+        // sea covers it.
+        SimEventKind::PingHeard {
+            target, loudness, ..
+        } if ctx.is_player(*target) && ctx.listening == Listening::Interior => {
+            let level = ping_level(*loudness, false);
             let submerged = ctx.player.is_some_and(|(_, p)| p.y < -2.0);
-            let mut cues = vec![Cue::inside("Sonar.Ping", None)];
+            let mut cues = vec![Cue::inside("Sonar.Ping", None).level(level)];
             if submerged {
-                cues.push(Cue::inside("Sonar.Ping_Coat", None).after(0.35));
+                cues.push(
+                    Cue::inside("Sonar.Ping_Coat", None)
+                        .after(0.35)
+                        .level(level),
+                );
             }
             cues
         }
@@ -407,7 +519,9 @@ pub fn listening(vantage: Vantage, eye_y: f64) -> Listening {
     }
 }
 
-/// The mixer environment for a listening place (*our choice* of cut-offs and gains).
+/// The mixer environment for a listening place (*our choice* of cut-offs and gains; a
+/// camera under water hears distant sounds fall off more slowly,
+/// [`opensh_audio::spatial::ROLLOFF_WATER`]).
 pub fn environment(l: Listening) -> Environment {
     match l {
         Listening::AboveWater | Listening::Deck => Environment::default(),
@@ -415,11 +529,13 @@ pub fn environment(l: Listening) -> Environment {
             exterior_cutoff_hz: 1200.0,
             exterior_gain: 0.8,
             speed_of_sound: SPEED_OF_SOUND_WATER,
+            rolloff: opensh_audio::spatial::ROLLOFF_WATER,
         },
         Listening::Interior => Environment {
             exterior_cutoff_hz: 800.0,
             exterior_gain: 0.55,
             speed_of_sound: SPEED_OF_SOUND_AIR,
+            rolloff: opensh_audio::spatial::ROLLOFF_AIR,
         },
     }
 }

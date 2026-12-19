@@ -34,6 +34,10 @@ pub enum Lod {
     Far,
 }
 
+/// Metres per unit of a model's `LodDistance`: it is given in the scene's units of 10 m
+/// (30, the usual value, hands over at 300 m).
+pub const LOD_UNIT_M: f32 = 10.0;
+
 /// Share of the LOD distance by which a sounding loop may stray into the other band before
 /// it hands over (*ours*: no flapping at the line).
 pub const LOD_HYSTERESIS: f32 = 0.1;
@@ -150,6 +154,11 @@ mod tests {
         assert!(Lod::Near.sounds(32.0, 30.0, true) && !Lod::Near.sounds(34.0, 30.0, true));
         assert!(Lod::Far.sounds(28.0, 30.0, true) && !Lod::Far.sounds(26.0, 30.0, true));
         assert!(Lod::Any.sounds(1.0e4, 30.0, false));
+        // A model's 30 is in scene units: the close-up sources hand over at 300 m.
+        let metres = 30.0 * LOD_UNIT_M;
+        assert_eq!(metres, 300.0);
+        assert!(Lod::Near.sounds(290.0, metres, false) && !Lod::Far.sounds(290.0, metres, false));
+        assert!(!Lod::Near.sounds(310.0, metres, false) && Lod::Far.sounds(310.0, metres, false));
     }
 
     #[test]

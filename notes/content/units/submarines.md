@@ -3,14 +3,14 @@
 | | |
 |-|-|
 | **Status** | Confirmed for files, cfg values and the 8-folder / 11-version structure; Likely for how the three extra versions are served by the existing models |
-| **Provenance** | Every folder of `data/Submarine` in `assets/{stock,oae,gwx}` (cfg parsed, files hashed and listed with inline Python), `Cfg/Basic.cfg` `[SUBMARINEn]`/`[CONING_TYPEn]` (read as text), `Objects`/`Interior` folder listings, and the stock manual summary `notes/manual/uboat-types.md`. Scratch scripts only. |
+| **Provenance** | Every folder of `data/Submarine` in `assets/{stock,oae,gwx}` (cfg parsed, files hashed and listed with inline Python), `Cfg/Basic.cfg` `[SUBMARINEn]`/`[CONING_TYPEn]` (read as text), `Objects`/`Interior` folder listings. Scratch scripts only. |
 | **Files** | `Submarine/`: stock 8 / OAE 22 / GWX 23 unit folders (+ names files). `Interior/`: 4 folders in each set (stock). |
 
 Content summary of the submarine units; general unit tables are in [unit-folders.md](unit-folders.md) and [inventory.md](inventory.md), conning towers in [library.md](library.md) (Objects), formats in `notes/formats/`.
 
-## Stock: eight folders for the manual's eleven types
+## Stock: eight folders for eleven versions
 
-The manual (`notes/manual/uboat-types.md`) lists 11 types: IIA, IID, VIIB, VIIC, VIIC/41, VIIC/42, IXB, IXC, IXC/40, IXD2, XXI. The data has **8 unit folders** (all `HumanPlayable=YES`) and `Cfg/Basic.cfg` lists exactly the **11 versions** in four families (`[SUBMARINE0]` II: IIA, IID; `[SUBMARINE1]` VII: VIIB, VIIC, VIIC/41, VIIC/42; `[SUBMARINE2]` IX: IXB, IXC, IXC/40, IXD2; `[SUBMARINE3]` XXI), each with an introduction month/year:
+The data has **8 unit folders** (all `HumanPlayable=YES`) and `Cfg/Basic.cfg` lists **11 versions** in four families (`[SUBMARINE0]` II: IIA, IID; `[SUBMARINE1]` VII: VIIB, VIIC, VIIC/41, VIIC/42; `[SUBMARINE2]` IX: IXB, IXC, IXC/40, IXD2; `[SUBMARINE3]` XXI), each with an introduction month/year:
 
 | Family (Basic.cfg) | Version (index) | In stock `Basic.cfg` from | Unit folder that models it |
 |--------------------|-----------------|---------------------------|----------------------------|
@@ -26,32 +26,29 @@ The manual (`notes/manual/uboat-types.md`) lists 11 types: IIA, IID, VIIB, VIIC,
 | IX | IXD2 (3) | 1943-01 | `NSS_Uboat9d2` (`SSTypeIXD2`) |
 | XXI | XXI (0) | 1944-04 | `NSS_Uboat21` (`SSTypeXXI`) |
 
-Evidence that the versions without a folder reuse the nearest model: the 13 `[CONING_TYPEn]` conning-tower variants in `Basic.cfg` list for each variant the (type, version) pairs it fits, and the VIIC variants list versions 1, 2 and 3 together (`SubNb=3`: VIIC, VIIC/41, VIIC/42 all take the same tower/gun configurations), the IX variants list versions 0-3 together (`SubNb=4`), the XXI one version 0. There is no `NSS_Uboat7c41` / `9c40` / `7c42` folder in stock (a `7c41` folder exists only in the mods as an AI unit). In the data the version names have month/year only; the dimensions of the manual's variants (e.g. VIIC/42: 999 t, 18.6 kt) are not in any stock cfg. Mods keep the same 11 versions (introduction dates differ slightly: OAE IXB 1940, XXI 1945; GWX like stock).
+Evidence that the versions without a folder reuse the nearest model: the 13 `[CONING_TYPEn]` conning-tower variants in `Basic.cfg` list for each variant the (type, version) pairs it fits, and the VIIC variants list versions 1, 2 and 3 together (`SubNb=3`: VIIC, VIIC/41, VIIC/42 all take the same tower/gun configurations), the IX variants list versions 0-3 together (`SubNb=4`), the XXI one version 0. There is no `NSS_Uboat7c41` / `9c40` / `7c42` folder in stock (a `7c41` folder exists only in the mods as an AI unit). In the data these versions have a name and month/year only; no stock cfg holds dimensions of their own. Mods keep the same 11 versions (introduction dates differ slightly: OAE IXB 1940, XXI 1945; GWX like stock).
 
 Per-boat files (identical set in all 8; `Interior` and `.cam` are extra to the other unit categories):
 `.cfg .dat .dsd .eqp .sim .sns .val .zon .cam _en.log _ge.log _shp.tga` = 12 files each (98 files in the stock folder tree = 8 x 12 + 2 names files). **All 8 are complete: no missing companions.**
 
 ## Stock cfg values (per boat)
 
-All eight share `UnitType=200`, one common `[EngineProperties]` table (AllStop 0, AheadSlow 0.4, AheadOneThird 0.57, AheadStandard 0.8, AheadFull 0.94, AheadFlank 1.0, BackSlow -0.26, BackStandard -0.4, BackFull -0.53, BackEmergency -0.66), `CrashDepth=70` m, `MaxDepth=300` m, `StormConditions=7,0.1` (max wind m/s, max rain 0..1 by the data's own comment; the data's readme calls them the boats' storm parameters; OpenSH reads the wind as the limit for manning the guns and for deck work, `documentation/simulation/guns.md`, "Guns"; OAE 7-13, GWX 8-13 by boat). Speeds in knots, lengths in metres. Stock cfgs have no `Displacement` or `Mast`; `Draft` exists only in the XXI cfg (6.3). The manual's values are shown for comparison.
+All eight share `UnitType=200`, one common `[EngineProperties]` table (AllStop 0, AheadSlow 0.4, AheadOneThird 0.57, AheadStandard 0.8, AheadFull 0.94, AheadFlank 1.0, BackSlow -0.26, BackStandard -0.4, BackFull -0.53, BackEmergency -0.66), `CrashDepth=70` m, `MaxDepth=300` m, `StormConditions=7,0.1` (max wind m/s, max rain 0..1 by the data's own comment; OpenSH reads the wind as the limit for manning the guns and for deck work, `documentation/simulation/guns.md`, "Guns"; OAE 7-13, GWX 8-13 by boat). Speeds in knots, lengths in metres. Stock cfgs have no `Displacement` or `Mast`; `Draft` exists only in the XXI cfg (6.3).
 
-| Folder | ClassName | Speed surf/sub (cfg) | Manual | Length (cfg / manual) | Beam (cfg / manual) | Renown | Periscope / snorkel / surface depth | Torp. launch max depth | Salvo presets | Tubes (max tube index) | Interior |
-|--------|-----------|---------------------:|-------:|----------------------:|--------------------:|-------:|-------------------------------------|-----------------------:|--------------:|-------------:|----------|
-| `NSS_Uboat2A` | SSTypeIIA | 13.0 / 6.9 | 13.0 / 6.9 | 40.9 / 40.9 | 4.1 / 4.1 | 110 | 10.5 / 8 / 5 | 16 | 4 | 3 | `Interior/NSS_Uboat2` |
-| `NSS_Uboat2D` | SSTypeIID | 12.7 / 7.9 | 13 / 7.9 | 43.9 / 44.0 | 4.9 / 5.0 | 110 | 10.5 / 8 / 5 | 16 | 4 | 3 | `Interior/NSS_Uboat2` |
-| `NSS_Uboat7b` | SSTypeVIIB | 17.2 / 8.0 | 17.2 / 8.0 | 66.5 / 66.5 | 6.2 / 6.2 | 130 | 12 / 10 / 5.8 | 20 | 7 | 4 | `Interior/NSS_Uboat7` |
-| `NSS_Uboat7c` | SSTypeVIIC | 17.0 / 7.6 | 17.2 / 7.6 | 67.4 / 67.1 | 5.3 / 6.2 | 130 | 12 / 10 / 5.8 | 20 | 7 | 4 | `Interior/NSS_Uboat7` |
-| `NSS_Uboat9b` | SSTypeIXB | 18.2 / 7.3 | 18.2 / 7.3 | 76.9 / 76.5 | 6.0 / 6.8 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
-| `NSS_Uboat9c` | SSTypeIXC | 18.3 / 7.3 | 18.3 / 7.3 | 76.9 / 76.8 | 6.0 / 6.8 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
-| `NSS_Uboat9d2` | SSTypeIXD2 | 19.3 / 6.9 | 19.2 / 6.9 | 87.7 / 87.6 | 7.6 / 7.5 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
-| `NSS_Uboat21` | SSTypeXXI | 15.6 / 17.5 | 15.6 / 17.5 | 76.7 / 76.7 | 6.6 / 6.6 | 200 | 15 / 14 / 8 | 50 | 8 | 6 | `Interior/NSS_Uboat21` |
+| Folder | ClassName | Speed surf/sub | Length | Beam | Renown | Periscope / snorkel / surface depth | Torp. launch max depth | Salvo presets | Tubes (max tube index) | Interior |
+|--------|-----------|---------------:|-------:|-----:|-------:|-------------------------------------|-----------------------:|--------------:|-------------:|----------|
+| `NSS_Uboat2A` | SSTypeIIA | 13.0 / 6.9 | 40.9 | 4.1 | 110 | 10.5 / 8 / 5 | 16 | 4 | 3 | `Interior/NSS_Uboat2` |
+| `NSS_Uboat2D` | SSTypeIID | 12.7 / 7.9 | 43.9 | 4.9 | 110 | 10.5 / 8 / 5 | 16 | 4 | 3 | `Interior/NSS_Uboat2` |
+| `NSS_Uboat7b` | SSTypeVIIB | 17.2 / 8.0 | 66.5 | 6.2 | 130 | 12 / 10 / 5.8 | 20 | 7 | 4 | `Interior/NSS_Uboat7` |
+| `NSS_Uboat7c` | SSTypeVIIC | 17.0 / 7.6 | 67.4 | 5.3 | 130 | 12 / 10 / 5.8 | 20 | 7 | 4 | `Interior/NSS_Uboat7` |
+| `NSS_Uboat9b` | SSTypeIXB | 18.2 / 7.3 | 76.9 | 6.0 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
+| `NSS_Uboat9c` | SSTypeIXC | 18.3 / 7.3 | 76.9 | 6.0 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
+| `NSS_Uboat9d2` | SSTypeIXD2 | 19.3 / 6.9 | 87.7 | 7.6 | 140 | 12 / 10 / 5.8 | 20 | 8 | 6 | `Interior/NSS_Uboat9` |
+| `NSS_Uboat21` | SSTypeXXI | 15.6 / 17.5 | 76.7 | 6.6 | 200 | 15 / 14 / 8 | 50 | 8 | 6 | `Interior/NSS_Uboat21` |
 
-(The XXI draft of 6.3 m equals the manual's; the other seven stock boats have no draft key.)
-
-Observations:
-- Speeds, lengths and beam of II, VIIB, IX and XXI agree with the manual to within 0.4 m / 0.2 kt; the large deviations are the **VIIC beam 5.3 vs 6.2** and the **IXB/IXC beam 6.0 vs 6.8** (unexplained). The cfg therefore looks like a game-tuned copy of historical figures, with a few deviations.
-- `MaxDepth=300` m for every stock boat (the manual gives 150-350 m limits per type): the stock cfg does not differentiate boats by depth (OAE does, see below). Crash depth 70 m is also the same for all.
-- Tubes: the highest tube number in `[Salvo]` is 3 (II), 4 (VII), 6 (IX, XXI). This matches the manual's bow tubes 3 / 4 / 4+2 stern / 6 bow (our note: stern tubes of VII are not in the salvo table, IX has them as tubes 5-6). `[Salvo]` entries are tube-number lists of 2-4 (up to 6 for the XXI) tubes: 4 presets for II, 7 for VII, 8 for IX/XXI.
+From the cfgs:
+- `MaxDepth=300` m for every stock boat: the stock cfg does not differentiate boats by depth (OAE does, see below). Crash depth 70 m is also the same for all.
+- Tubes: the highest tube number in `[Salvo]` is 3 (II), 4 (VII), 6 (IX, XXI). `[Salvo]` entries are tube-number lists of 2-4 (up to 6 for the XXI) tubes: 4 presets for II, 7 for VII, 8 for IX/XXI.
 - Renown awarded for sinking a boat: 110 (II), 130 (VII), 140 (IX), 200 (XXI).
 - Families share assets: `Interior/NSS_Uboat2` (IIA+IID), `NSS_Uboat7` (VIIB+VIIC), `NSS_Uboat9` (IXB/IXC/IXD2), `NSS_Uboat21`; `_shp.tga` pictures are byte-identical within a family (IIA = IID and VIIB = VIIC at 1068 bytes; IXB = IXC = IXD2 at 2092 bytes; XXI has its own 2092-byte picture); the `.sns` file is identical for XXI, IID and VIIC (and for the other five identical to each other): all eight boats have the same sensor slots (11 slots: `O01` visual, `O02`/`O03` periscopes, `H01` hydrophone; `H02 N01 R01 R02 D01 D02 C01` are `NULL` placeholders for later refits).
 - Each boat has its own `.dat` (3.5-6.8 MB; XXI 6.2 MB and listed with extension `.DAT`), `.sim`, `.zon` (7-14 KB), `.val` (10-18 KB), `.dsd` (2.1 KB each, same size in all eight), `.cam`.
@@ -78,7 +75,7 @@ Submarine folders: OAE 22, GWX 23. The eight stock boats stay (same folder names
 
 | Folder / class | Type | OAE | GWX | Note |
 |----------------|-----:|:---:|:---:|------|
-| `NSS_Uboat2B` / SSTypeIIB | 200 | yes | yes | the boat the manual mentions only in passing (Type IIB); AI; `[Loadout 1] Crew on Deck`; 254 t |
+| `NSS_Uboat2B` / SSTypeIIB | 200 | yes | yes | Type IIB; AI; `[Loadout 1] Crew on Deck`; 254 t |
 | `NSS_Uboat7c41` / SSTypeVIIC/41 | 200 | yes | yes | AI; loadouts `Uflak`, `Crew on Deck`; 761 t |
 | `NSS_Uboat7f` / SSTypeVIIF | 200 | yes | yes | AI VIIF; speed 11 (OAE) / 8 (GWX) |
 | `NSS_Uboat9b4` / `Resupply Uboat` | 200 | yes | yes | IX-based supply boat; loadout `Monsun`; 1051 t |
@@ -95,7 +92,7 @@ New submarine classes: OAE 14 (SSTypeIIB, VIIC/41, VIIF, the IX resupply boat, X
 
 Differences of the eight playable boats between sets (cfg level):
 - `[EngineProperties]`: OAE lowers four ahead steps (AheadSlow 0.2, OneThird 0.4, Standard 0.6, Full 0.85) on all 8; GWX keeps the stock table.
-- `[Properties]`: OAE gives boat-specific depths: MaxDepth 150 (II, matching the manual's 150 m limit) and 280 (VII, IX), SurfaceDepth 8, SnorkelDepth 11-12.5, crash depth 80 for VIIC, storm 8-9 m/s wind; GWX leaves MaxDepth 300 but changes SurfaceDepth (5 -> 8 for II), snorkel/periscope depths and storm values (`8,0.4` .. `13,0.6`), and CrashDepth 80 for VII and IX.
+- `[Properties]`: OAE gives boat-specific depths: MaxDepth 150 (II) and 280 (VII, IX), SurfaceDepth 8, SnorkelDepth 11-12.5, crash depth 80 for VIIC, storm 8-9 m/s wind; GWX leaves MaxDepth 300 but changes SurfaceDepth (5 -> 8 for II), snorkel/periscope depths and storm values (`8,0.4` .. `13,0.6`), and CrashDepth 80 for VII and IX.
 - Speeds: OAE tunes IID 12.7 -> 13.7, VIIB 17.2 -> 17.3, IXB 18.2 -> 18.3, and XXI submerged 17.5 -> 17.2 (GWX also 17.2). 
 - `[Salvo]`: OAE keeps the stock salvos; GWX rewrites them for VII (8 presets instead of 7), XXI and gives different tube groupings.
 - Files: for each of the 8 boats the `.cfg .dat .eqp .sim .val .zon` and `_shp.tga` differ from stock in both mods (re-authored models and effects); only 1-4 of the 12 files per boat are byte-identical (typically `.cam`, `.dsd` and some logs; OAE also rewrites `.sns` for four boats).
@@ -103,7 +100,7 @@ Differences of the eight playable boats between sets (cfg level):
 - Roster: stock files only German boats (8 classes, 6 + 16 + 24 + 570 + 14 + 87 + 30 + 118 hulls); the mods file the AI boats under German (II..XXIII, VIIC/41, VIIF, supply boats), American (Gato), British (S, T, GWX U class; also Dutch/Greek hulls), Russian, Italian. Hull counts of `SSTypeVIIC` are 570 (stock, GWX) and 567 (OAE).
 
 ## Open questions
-- Which model the VIIC/41, VIIC/42 and IXC/40 versions really use in game (our note: the VIIC and IXC models plus Basic.cfg tower/gun variants; to be confirmed by observation).
+- Which model the VIIC/41, VIIC/42 and IXC/40 versions really use in game (our note, Likely: the VIIC and IXC models plus Basic.cfg tower/gun variants).
 - `Basic.cfg` per-version data (`Year`/`Month`, renown) vs the date windows in the `.eqp` files: how they combine for a career date.
 - The `[Loadout N]` names `Uflak`, `Monsun`, `Crew`, `No_crew` (mod AI boats) and the unused `Type` field.
 - Whether `MaxDepth=300` in stock is a real limit or a placeholder.

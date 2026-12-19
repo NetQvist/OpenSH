@@ -1,4 +1,4 @@
-//! The game's sound and speech (ADR 0018, ADR 0023): what the simulation's snapshots and
+//! The game's sound and speech: what the simulation's snapshots and
 //! events sound like and what the crew says about them, as sound, voice lines and log
 //! text. Built on the sound engine (`opensh-audio`); knows nothing of windows, cameras or
 //! the renderer: the game hands in the listener ([`audio::Ears`]) and the shown poses.

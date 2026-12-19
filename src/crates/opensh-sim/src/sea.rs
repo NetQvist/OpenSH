@@ -1,5 +1,5 @@
 //! The simulation's sea (owner: physics; model in `documentation/simulation/sea.md`, "Sea";
-//! wave model ADR 0015, `documentation/ocean.md`).
+//! wave model: `documentation/ocean.md`).
 //!
 //! [`Sea`] holds the sea state of the scenario (wind from the mission weather) and the seed
 //! of its wave field. The field is the same `opensh_ocean::WaveField` the renderer draws:
@@ -124,8 +124,8 @@ pub fn peak_wavenumber(peak_period: Option<f64>) -> f64 {
 }
 
 /// The direction the wind blows towards for a mission `WindHeading` (compass degrees), as a
-/// world `(x, z)` unit vector (`x` east, `z` south; ADR 0014). Whether the files' heading is
-/// where the wind comes from or where it goes is not known (ADR 0015); it is taken as the
+/// world `(x, z)` unit vector (`x` east, `z` south). Whether the files' heading is
+/// where the wind comes from or where it goes is not known; it is taken as the
 /// direction of travel, the wave model's convention. The game's renderer uses the same
 /// mapping (it must, or the hulls ride other waves than the drawn ones).
 pub fn wind_direction(heading_deg: f64) -> DVec2 {

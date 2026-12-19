@@ -10,7 +10,7 @@
 //! runtime loops them on game time; all placements of a part move in step, as a ship
 //! class's flags do. Morph nodes without a track stay plain parts (their stored shape).
 //!
-//! Placement: the location's position (degrees → map metres, ADR 0014) and heading (read
+//! Placement: the location's position (degrees → map metres) and heading (read
 //! as clockwise from north, `Location::yaw`), the instance chain of the placement file
 //! converted by `opensh_assets::frame`. Heights: harbour pieces keep their stored height
 //! above sea level, except that a piece standing on land is lifted onto the terrain;
@@ -329,7 +329,7 @@ impl HarbourKit {
 
     /// Drops the built library files (meshes and the textures they hold); the next build
     /// builds the ones it needs again. For a long-lived builder that builds now and then
-    /// (`documentation/audio.md`, "Memory").
+    /// (`documentation/game/memory.md`).
     pub fn trim(&mut self) {
         self.kits.clear();
     }

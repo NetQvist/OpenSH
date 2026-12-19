@@ -1,6 +1,6 @@
 //! The text HUD: time, compression, the boat's instruments, tubes, contacts, view and the
 //! event log, plus the F1 controls list, drawn with `opensh_render::overlay`. A plain
-//! readable stand-in until the styled UI of ADR 0008. In the optic views it adds the optic
+//! readable stand-in until the styled UI. In the optic views it adds the optic
 //! ([`crate::periscope`]), the TDC panel (`crate::tdc_panel`) and the recognition manual
 //! (`crate::recognition_ui`).
 
@@ -496,7 +496,7 @@ fn draw_attack_panel(
     height: u32,
 ) -> Vec<Button> {
     let mut buttons = Vec::new();
-    // Panel anchored to the right edge (ADR 0008: anchored, never stretched).
+    // Panel anchored to the right edge (anchored, never stretched).
     let ps = scale;
     let input = PanelInput {
         snap,

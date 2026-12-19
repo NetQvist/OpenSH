@@ -86,12 +86,14 @@ fn sky_banked(behind: vec3<f32>, view: vec3<f32>, deck_dist: f32, frag: vec2<f32
     return wx_banks_over(behind, b, view, deck_dist);
 }
 
-// The sun disc from the data's texture (its alpha) at the data's size by sun height.
-fn ds_sun(view: vec3<f32>) -> vec3<f32> {
+// A filtered photosphere inside the data's bright spot. Use a chord for
+// sub-degree angles (acos loses precision in a magnified view).
+fn ds_sun(view: vec3<f32>, pixel: f32) -> vec3<f32> {
     let ds = frame.data_sky;
     let sun = frame.sun_dir.xyz;
-    let d = dot(view, sun);
-    if ds.sun.x <= 0.0 || d <= 0.0 {
+    let radius = ds.sun.x;
+    let theta = distance(view, sun);
+    if radius <= 0.0 || theta > 0.5 || sun.y < -radius {
         return vec3<f32>(0.0);
     }
     var side = cross(sun, vec3<f32>(0.0, 1.0, 0.0));
@@ -100,12 +102,27 @@ fn ds_sun(view: vec3<f32>) -> vec3<f32> {
     }
     let e1 = normalize(side);
     let e2 = cross(e1, sun);
-    let p = vec2<f32>(dot(view, e1), dot(view, e2)) / (d * ds.sun.x);
-    if abs(p.x) >= 1.0 || abs(p.y) >= 1.0 {
-        return vec3<f32>(0.0);
+    let edge = 0.68 * pixel;
+    var disc = 0.0;
+    if theta < radius + edge {
+        let p = vec2<f32>(dot(view, e1), dot(view, e2)) / radius;
+        let a = ds_tile(ds.band_color.w, 0.0, p * (0.36 / max(1.0, length(p))) + 0.5).a;
+        let limb = 0.55 + 0.45 * sqrt(max(1.0 - dot(p, p), 0.0));
+        disc = a * limb * (1.0 - smoothstep(radius - edge, radius + edge, theta));
     }
-    let a = ds_tile(ds.band_color.w, 0.0, p * 0.5 + 0.5).a;
-    return ds.sun_color.rgb * a;
+    // The solar beam reddens over the long path at dawn and dusk.
+    let air = transmittance(EARTH_RADIUS + MIE_SCALE_HEIGHT, max(sun.y, 0.0));
+    let tint = air / max(air.r, 1e-4);
+    let warm = mix(tint, vec3<f32>(1.0), 0.18);
+    // Keep the bright inner shoulder tight at sunset. At higher elevations
+    // a broader scattering lobe joins the glare to the daylight sky.
+    let high = smoothstep(0.04, 0.35, sun.y);
+    let x = theta / (radius + 0.003);
+    let shoulder = mix(0.30, 0.75, high) / (1.0 + x * x);
+    let scatter = 0.012 * high / (1.0 + 48.0 * theta * theta);
+    let veil = (shoulder + scatter) * (1.0 - smoothstep(0.28, 0.50, theta));
+    let beam = 3.2 * disc * warm + veil * tint * smoothstep(-radius, radius, sun.y);
+    return min(ds.sun_color.rgb * beam, vec3<f32>(SUN_DISC_MAX));
 }
 
 // The moon from the data's phase picture: the quad at the moon's direction at the data's
@@ -226,24 +243,35 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // The data's sky picture replaces the model's sky, its haze band over the horizon
         // in the tables' fog colour, the stars behind the picture's transparent parts; no
         // haze or fog on the sky (the data's sky fog ends lie beyond the far distance), but
-        // rain or snow veil it towards the band's colour as stored (the original's storm
-        // sky is the tables' `FogColor`, notes/observed/presentation/clouds.md). The data's
+        // rain or snow veil it towards the band's colour as stored (the storm
+        // sky is the tables' `FogColor`). The data's
         // cloud layer over the sun (`wx_layer_*`; in the main view with volumetric clouds the
-        // volume drawn from it, clouds.wgsl); the flat deck under the sun disc.
+        // volume drawn from it, clouds.wgsl).
         let el = degrees(asin(clamp(mu, -1.0, 1.0)));
         let pic = ds_sky(view);
         let air = transmittance(r, mu);
         let ray = vec3<f32>(view.x, mu, view.z);
         var sky = pic.rgb * pic.a + (sky_night(view, mu, pixel, air, false) + ds_moon_or_disc(view, pixel) * air) * (1.0 - pic.a);
+        // Put a little of the atmosphere's angular scattering behind broken
+        // clouds. Retain the atlas exposure and the data's own horizon band.
+        if sky_clouds.on.x > 0.5 && wx_layer_on() {
+            let scatter_rgb = light * sun_e;
+            let hue = scatter_rgb / max(luminance(scatter_rgb), 1e-8);
+            let daylight = smoothstep(0.03, 0.3, mu_s) * (1.0 - w.clouds.w);
+            let clear = 1.0 - smoothstep(0.00025, 0.001, w.fog.x);
+            let weight = 0.42 * daylight * clear * smoothstep(0.0, 0.08, w.layer.z) * pic.a;
+            let gradient = mix(1.65, 0.68, smoothstep(0.0, 0.7, mu));
+            sky = mix(sky, hue * luminance(sky) * gradient, weight);
+        }
         sky = mix(sky, frame.data_sky.band_color.rgb, ds_band(el));
         sky += ds_low_sun(ray);
-        if wx_layer_on() {
-            sky += ds_sun(view);
-        }
+        let beam = ds_sun(view, pixel);
         if wx_layer_on() && sky_clouds.on.x < 0.5 {
-            sky = wx_layer_over(sky, wx_layer_grad(layer_uv, layer_dx, layer_dy), ray);
+            sky = wx_layer_over(sky + beam, wx_layer_grad(layer_uv, layer_dx, layer_dy), ray);
         } else if sky_has_clouds(deck) {
-            let clouded = sky_clouded(sky, view, deck, deck_dx, deck_dy, in.clip.xy);
+            let volume = sky_clouds.on.x > 0.5;
+            let behind = select(sky + beam, sky, volume);
+            let clouded = sky_clouded(behind, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not: the deck's
             // mean cover, or the volume's own opacity where it is drawn from the data's
@@ -258,6 +286,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             } else {
                 sky = clouded;
             }
+            // Only direct transmission preserves the sharp solar image.
+            // Including it in the foreground haze paints a white dot on
+            // even an opaque bank. Thin cloud diffuses the beam first.
+            if volume && any(beam > vec3<f32>(0.0)) {
+                let t = 1.0 - sky_cloud_opacity(in.clip.xy);
+                sky += beam * t * smoothstep(0.04, 0.68, t);
+            }
+        } else {
+            sky += beam;
         }
         if wx_on() && w.precip.y > 0.0 {
             // The precipitation's own mist (as thick as it falls), not the fog's.
@@ -272,9 +309,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             }
             sky = mix(sky, veil, 1.0 - exp(-mist));
             sky *= wx_storm_light(ray, WX_FAR);
-        }
-        if !wx_layer_on() {
-            sky += ds_sun(view);
         }
         // The data's cloud banks in front of the weather's clouds and the fog (as the
         // original draws them: readable over its overcast sky and in heavy fog).
@@ -305,8 +339,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         color = wx_fog_ray(color, vec3<f32>(view.x, mu, view.z), dist);
     }
     if !ground {
-        // The data's cloud banks in front of the clouds and of the fog (the original keeps
-        // them readable in heavy fog: notes/observed/presentation/clouds.md).
+        // The data's cloud banks in front of the clouds and of the fog (they stay
+        // readable in heavy fog).
         color = sky_banked(color, view, deck.z, in.clip.xy);
     }
     // The overcast sky as seen (src/weather.rs OVERCAST_SKY_SEEN; 1 minus it in stars_y.w).

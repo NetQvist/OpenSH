@@ -1,4 +1,4 @@
-//! Sun shafts under water (`documentation/rendering/under-water.md`, "Sun shafts"): while the
+//! Sun shafts under water (`documentation/rendering/under-water/shafts-and-checks.md`, "Sun shafts"): while the
 //! camera is below the sea in daylight, a full-screen pass marches each under-water pixel's
 //! view ray and adds the bright and dim columns the moving surface casts down the refracted
 //! sun direction (`shaders/sun_shafts.wgsl`). Drawn into the resolved HDR image after the

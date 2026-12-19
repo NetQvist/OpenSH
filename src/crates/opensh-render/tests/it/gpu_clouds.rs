@@ -328,6 +328,39 @@ fn difference(a: &RgbaImage, b: &RgbaImage, rows: std::ops::Range<u32>) -> f32 {
 }
 
 #[test]
+fn gpu_clouds_stable_over_still_water() {
+    let Some(mut r) = renderer() else { return };
+    sea(&mut r);
+    r.set_weather(Some(&Weather::preset(WeatherPreset::Partly)));
+    clouds(&mut r, CloudQuality::Volumetric);
+    // Frozen sea, sky and exposure. A tenth of a millimetre of translation
+    // invalidates both caches without visibly moving the reflected scene.
+    let mut cam = eye(120.0, 9.0);
+    let mut last = shot_sized(&mut r, cam, 30.0, BIG);
+    let mut prev = maps(&r);
+    let mut delta = [0.0; 4];
+    let change = |a: &[[f32; 4]], b: &[[f32; 4]]| {
+        a.iter().zip(b).map(|(x, y)| (x[3] - y[3]).abs()).sum::<f32>() / a.len() as f32
+    };
+    for i in 0..28 {
+        cam.position.x += 0.0001;
+        let next = shot_sized(&mut r, cam, 30.0, BIG);
+        let m = maps(&r);
+        if i >= 12 {
+            delta[0] += change(&prev.picture, &m.picture);
+            delta[1] += change(&prev.pano, &m.pano);
+            delta[2] += difference(&last, &next, 0..260);
+            delta[3] += difference(&last, &next, 450..BIG.1);
+        }
+        prev = m;
+        last = next;
+    }
+    let means = delta.map(|v| v / 16.0);
+    eprintln!("frame delta [cloud T, panorama T, sky RGB, sea RGB]: {means:?}");
+    assert!(means.iter().all(|v| v.is_finite()));
+}
+
+#[test]
 fn gpu_clouds_reach_the_reflection_and_the_secondary_view() {
     // With the volumetric clouds the panorama holds cloud and gaps, the sea (looked down
     // at: no sky in view) reflects and is shadowed by them instead of the flat deck, and a

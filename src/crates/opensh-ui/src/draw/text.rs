@@ -189,8 +189,8 @@ impl TextStyle {
     }
 }
 
-/// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), measured on the observed
-/// office screens (`notes/observed/career/career-menus.md`): the box's top-left corner from
+/// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), tuned on the
+/// office screens: the box's top-left corner from
 /// the pointer's tip (canvas units of a 1024x768 page), the text's padding inside the box,
 /// and the colours (a 1 px grey frame, a near-opaque black box, light grey text).
 pub const TOOLTIP_OFFSET: (f32, f32) = (23.0, 8.0);

@@ -2,7 +2,7 @@
 
 ## Backends and adapters
 
-`BackendChoice::Auto` uses `WGPU_BACKEND` if set, else Vulkan (ADR 0001); `--backend
+`BackendChoice::Auto` uses `WGPU_BACKEND` if set, else Vulkan; `--backend
 vulkan|dx12|gl|metal` overrides. Only the wanted backends are initialised. Adapters are
 ranked discrete > integrated > virtual > other > CPU. If the wanted backend has no adapter,
 any backend is tried with a logged warning (`ContextOptions::allow_fallback`); with none at

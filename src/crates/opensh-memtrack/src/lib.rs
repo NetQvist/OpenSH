@@ -1,4 +1,4 @@
-//! Memory accounting for reports and budgets (`documentation/audio.md`, "Memory").
+//! Memory accounting for reports and budgets (`documentation/game/memory.md`).
 //!
 //! Two measures:
 //! - [`Tracking`], a counting global allocator that charges every live heap byte to the

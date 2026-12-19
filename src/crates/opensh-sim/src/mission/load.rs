@@ -201,11 +201,10 @@ pub fn load_mission_bytes(
 /// The nautical time zone of longitude `lon_deg`: hours ahead of UTC, the longitude over
 /// 15° rounded (−12..=12).
 ///
-/// A mission file's start time is this local clock, not UTC: observed by an agent playing
-/// the original stock game (2026-12-13, a mission on 1 July 1941 in the open North Atlantic):
-/// sunrise between 04:00 and 05:00, sunset between 20:00 and 21:00, darkness 22:00–02:00 and
-/// the glitter under a sun due east at 08:00, south at noon and west at 16:00, i.e. local
-/// noon near 12:00 by the game clock (`notes/observed/presentation/daylight.md`).
+/// A mission file's start time is this local clock, not UTC: on 1 July 1941 in the open
+/// North Atlantic the sun rises between 04:00 and 05:00, sets between 20:00 and 21:00, it is
+/// dark 22:00–02:00 and the glitter lies under a sun due east at 08:00, south at noon and
+/// west at 16:00, i.e. local noon near 12:00 by the game clock.
 pub fn clock_zone_hours(lon_deg: f64) -> i32 {
     (lon_deg / 15.0).round().clamp(-12.0, 12.0) as i32
 }

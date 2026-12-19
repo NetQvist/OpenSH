@@ -3,7 +3,7 @@
 ## Map pages, sheets and slide-out panels
 - `map_view` (after `draw`, navigation and attack map): `chart`, the screen rectangle for
   the game's chart (the page's night-filter area above the table art), and `tools`, the
-  original's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
+  page's tool buttons with their drawn rectangles (`None` = slid out); clicks on them
   come as `HudCommand::MapTool(MapTool)`, the tool resolved once from the button's layout
   name when the page binds (`MapTool::from_layout_name`: the stock names Zoom in/out,
   Waypoints, Ruler, Range, Marks, Angle, Eraser, Clear map, Help; a name without a tool
@@ -14,6 +14,9 @@
   `GameHud::set_under` (borrowed, written into the same texture while the size stays) at
   each redraw: only the bands of 16 rows that differ from the last upload are written
   (a moved contact or cursor a few bands, not the 8 MB screen; `changed_rows`).
+- The plotting tools' digits and the ruler's dots follow the data set: `opensh_map::ToolStyle`
+  (profile `[MAP]` `ToolDecimals`, `RulerMarks`; `game/maps.md`, "The tools' digits by data
+  set"), handed to the map when a mission loads; the HUD's tool buttons are not affected.
 - Night filter on the navigation map: `map_view`'s `night_filter` (`NightFilter`) is set at
   night when the page's `… night filter` picture has no alpha (stock and OAE: an opaque
   24-bit lamp glow over the whole chart); the page then leaves the item undrawn and the
@@ -46,8 +49,7 @@
   minutes scale; a press within 10 picture pixels of a scale's line slides the line's
   point there (on the km scale the line turns about its speed end, so the time follows),
   and speed, time and the distance crossed (kn × min × 1.852 / 60 km) show beside it
-  (`Hud::nomograph`). The scales are those of the picture's marks
-  (`notes/content/presentation/menu-assets.md`); the line is drawn over the page, left out
+  (`Hud::nomograph`). The scales are those of the picture's marks; the line is drawn over the page, left out
   while another sheet lies on the nomograph.
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
@@ -56,8 +58,7 @@
   (attack disc, big compass, rudder/depth, GWX TDC dials), so the stock buttons are free.
 
 Gaps: the slide-out reading (collapsed by default, open on hover) is from the stock
-stations column and map strip observed in screenshots of the original
-(`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`); for the mods' panels it is
+stations column and map strip; for the mods' panels it is
 Likely (nothing else in the layout toggles them); the OAE navigation map's pull-out handles
 are not bound.
 

@@ -1,4 +1,4 @@
-//! Headless visual check (ADR 0015): writes the summed height field and a normal map of the
+//! Headless visual check: writes the summed height field and a normal map of the
 //! default cascades as PNGs.
 //!
 //! `cargo run -p opensh-ocean --release --example ocean_png -- <out dir> [wind m/s] [time s]`

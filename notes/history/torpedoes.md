@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | All accessed 2026-12-12 (ADR 0012). **[T]** uboat.net "Torpedoes", `https://uboat.net/technical/torpedoes.htm`. **[C]** uboat.net "The torpedo crisis", `https://uboat.net/history/torpedo_crisis.htm`. **[W]** Wikipedia "G7a torpedo", `https://en.wikipedia.org/wiki/G7a_torpedo` (figures without inline citations; its bibliography lists Bekker, Blair, Rössler and German manuals). **[R]** Admiralty "Report on U-570 (H.M.S. Graph)", C.B. 4318, 1943, `https://uboatarchive.net/U-570/U-570BritishReport.htm`. **[H]** Hezlet, *British and Allied Submarine Operations in World War II*, ch. XXXIII, `https://www.rnsubmusfriends.org.uk/hezlet/volume1/chapter33.htm`. **[E]** Wikipedia "G7e torpedo", `https://en.wikipedia.org/wiki/G7e_torpedo` (accessed 2026-12-12; few inline citations, cites Rössler and Morgan). Text in our own words. |
+| **Status** | Historical reference |
+| **Provenance** | All accessed 2026-12-12. **[T]** uboat.net "Torpedoes", `https://uboat.net/technical/torpedoes.htm`. **[C]** uboat.net "The torpedo crisis", `https://uboat.net/history/torpedo_crisis.htm`. **[W]** Wikipedia "G7a torpedo", `https://en.wikipedia.org/wiki/G7a_torpedo` (figures without inline citations; its bibliography lists Bekker, Blair, Rössler and German manuals). **[R]** Admiralty "Report on U-570 (H.M.S. Graph)", C.B. 4318, 1943, `https://uboatarchive.net/U-570/U-570BritishReport.htm`. **[H]** Hezlet, *British and Allied Submarine Operations in World War II*, ch. XXXIII, `https://www.rnsubmusfriends.org.uk/hezlet/volume1/chapter33.htm`. **[E]** Wikipedia "G7e torpedo", `https://en.wikipedia.org/wiki/G7e_torpedo` (accessed 2026-12-12; few inline citations, cites Rössler and Morgan). Text in our own words. |
 
 ## Speeds, ranges, warhead
 
@@ -23,7 +23,7 @@
 - Arming distance of the Pi 1 / Pi 2 pistols **[W]**: set by the arming impeller: 100 m
   (shore batteries), 150 m (U-boats), 300 m (surface ships). Contact firing needs at least
   16° impact angle.
-- Tube reload time: no figure found in an allowed source.
+- Tube reload time: no figure found in the sources.
 
 ## Failures
 
@@ -50,15 +50,3 @@
   much more reliable. No failure rates are given ([C] gives none per year either).
 - Comparison **[H]**: British submarine torpedoes 1940s had a defect rate of about 2.2 %
   (107 of the torpedoes fired).
-
-## Compared with the data
-
-Stock `Torpedo.sim` (read from the data, `../../documentation/simulation/weapons.md`, Weapons): G7a
-30 kn 12 500 m, 40 kn 7500 m, 44 kn 5000 m (between the two histories; data wins); G7e T II
-28 kn 3000 m (the cold setting), T III 30 kn 5000 m; gyro limit 135° (history 90°; GWX 90°);
-default depth 4 m; the manual's depth dial 0–25 m (history 0–12 / 15 m). **Used by OpenSH**
-(no data value): arming distance 150 m; the dated failure periods and the 1.8 m depth error
-of `weapons::reliability` (`../../documentation/simulation/weapons.md`, "Pistols and failures"):
-rates per torpedo of 30 % to mid-1940 read from the Norwegian figure, later rates guessed
-between that and the British 2 %; the 16° impact angle; prematures worse at high
-latitudes.

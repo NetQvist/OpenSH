@@ -114,3 +114,16 @@ fn attention_takes_the_data_limits() {
     assert_eq!(l.attention(&depth, 8, |_| false), 8);
     assert_eq!(CompressionLimits::default().render_3d, 32);
 }
+
+/// The plotting tools' digits: stock and GWX keep the defaults, OAE writes more digits and
+/// leaves the ruler unmarked.
+#[test]
+fn map_tool_style_from_the_built_in_profiles() {
+    use opensh_app::profile::ProfileId;
+    let style = |id| tool_style(&ProfileSettings::built_in(id));
+    assert_eq!(style(ProfileId::Stock), opensh_map::ToolStyle::default());
+    assert_eq!(style(ProfileId::Gwx), opensh_map::ToolStyle::default());
+    let oae = style(ProfileId::Oae);
+    assert_eq!(oae.decimals, [1, 2, 3, 3, 1]);
+    assert!(!oae.ruler_marks);
+}

@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for the dialect and the unit/roster/names/terrain/env/sound structure (every file parsed); Likely for the meaning of many gameplay keys (inferred from names, ranges and the stock manuals) |
-| **Provenance** | All `*.cfg`, `*.eqp`, `*.sns`, `*.ini`, `*.log` files of `assets/{stock,oae,gwx}/data` read as bytes and parsed with inline Python (no saved scripts on protected paths); key/section catalogues are statistics over every file. Cross-checks against paired files (same base name) and against `notes/manual/` and `notes/observed/` where cited. No outside documentation, no binary analysis. |
+| **Status** | Confirmed for the dialect and the unit/roster/names/terrain/env/sound structure (every file parsed); Likely for the meaning of many gameplay keys (inferred from names and ranges) |
+| **Provenance** | All `*.cfg`, `*.eqp`, `*.sns`, `*.ini`, `*.log` files of `assets/{stock,oae,gwx}/data` read as bytes and parsed with inline Python (no saved scripts on protected paths); key/section catalogues are statistics over every file. Cross-checks against paired files (same base name). No outside documentation, no binary analysis. |
 | **Files** | `.cfg`: stock 575 / OAE 2487 / GWX 2287 (5349 files). Folders: root 1 (`Zones.cfg`), `Air`, `Cfg`, `Env`, `Land`, `Menu`, `Museum`, `NavalAcademy`, `Ordnance`, `Roster`, `Sea`, `SingleMissions`, `Sound`, `Submarine`, `Terrain`. Per-folder counts in the table under "Where the files are". |
 | **OpenSH parser** | `opensh-formats::ini` — lenient, records strict-grammar deviations as warnings; finds exactly the 47 non-strict files of the table below (stock 15, OAE 15, GWX 17; test `real_ini_all_files`) |
 
@@ -15,7 +15,7 @@ Companion notes: `eqp.md`, `sns.md`, `log.md`, `ini.md`, `txt.md`. UI layout/str
 Verified over every file of the six extensions in all three data sets (cfg 5349, eqp 731,
 sns 718, ini 7, log 1195 files = 8000).
 
-| Aspect | Rule observed | Evidence |
+| Aspect | Rule found | Evidence |
 |--------|---------------|----------|
 | Encoding | Single-byte text (cp1252/Latin-1 compatible). ASCII in cfg 5314/5349, eqp 729/731, sns 718/718, ini 6/7; the rest carry bytes >= 0x80 (accented letters, a few 0x80-0x9F typographic characters), so **do not decode as UTF-8**. Two OAE/GWX mod-edited cfg files (`Menu/cfg/Dials.cfg`, `Cfg/Commands_de.cfg`) contain a few genuine UTF-8 multi-byte sequences inside comments/quoted strings; a lenient decoder must tolerate this. No BOM, no NUL byte, no Ctrl-Z in any file. | byte scan, all files |
 | Line endings | CRLF. cfg 5349/5349, eqp 727 CRLF (+4 single-line files without any newline), sns 718/718, ini 7/7. `.log` is mixed: 833 CRLF, 362 LF-only (all in OAE/GWX). A lone CR never occurs. Final newline is usually present but not required (cfg 4791/5349). | byte scan |
@@ -73,7 +73,7 @@ data (in `.log` Text values `;` is not used as comment, see `log.md`). Quoted st
 | `Terrain` | 3 / 3 / 3 | `Locations.cfg`, `TerMaps.cfg`, `Terrain.cfg` |
 | `Env`, `Sound`, `Museum` | 1 each | `Env/Env.cfg`, `Sound/Music/music.cfg`, `Museum/Media.cfg` |
 | `NavalAcademy`, `SingleMissions` | 10+20 / 5+7 / 15+37 | `Media.cfg` per lesson / mission language folder (loading screen map) |
-| `Media.cfg` `Path=` | | `x,y` points on the 1024x768 canvas; the file's own comment gives the default `59,690 250,690 550,690` (first point = the stock frame's top-left, last x about 12 % short of the frame's right edge: the same ratio in GWX's `211..749`). Stock/OAE lines are commented out (several other values with y 660/675/740 too); GWX's active museum line has y 1001, outside the canvas and not at its picture's frame (frame outline rows 964-997 of 1440), so its meaning is unclear; its x 211 is that frame's left edge on the 1024 canvas (`notes/observed/ui/loading-screens.md`, 2026-12-18) |
+| `Media.cfg` `Path=` | | `x,y` points on the 1024x768 canvas; the file's own comment gives the default `59,690 250,690 550,690` (first point = the stock frame's top-left, last x about 12 % short of the frame's right edge: the same ratio in GWX's `211..749`). Stock/OAE lines are commented out (several other values with y 660/675/740 too); GWX's active museum line has y 1001, outside the canvas and not at its picture's frame (frame outline rows 964-997 of 1440), so its meaning is unclear; its x 211 is that frame's left edge on the 1024 canvas |
 
 ### Unit identity: how cfg ties to the other files
 A **unit** is a folder `data/<Type>/<Base>/` (Type in `Sea Air Land Submarine`; `Ordnance` units
@@ -109,14 +109,14 @@ sets), `[2DCompartments]` (Sea, Submarine in GWX), `[Loadout N]`, `[AirGroup N]`
 |-----|------|----------------|------:|---------|
 | `ClassName` | string | unique class id (e.g. `SSTypeXXI`, `DDFletcher`, `FBHurricaneMk1`) | all | the class id used by names/roster/missions |
 | `UnitType` | int | Sea 0-16 and 100-105; Submarine 200, 203; Air 300-306; Land 403-408; Ordnance 500 (mine field), 501 (anti-submarine net) | all | unit category. Roster `German.cfg`/`English.cfg` give names: Sea 0 patrol boat, 1 corvette, 2 frigate, 3 escort destroyer, 4 destroyer, 5 minesweeper, 6 light cruiser, 7 heavy cruiser, 8 escort carrier, ...; Air 300 fighter, 301 bomber, 302 dive bomber, 303 torpedo bomber, 304 patrol, 305 helicopter, 306 environment; Land 400-408 incl. 406 air base, 407 naval base, 408 environment (see "Roster" below) |
-| `MaxSpeed` | float | Sea 0-44, Air 0-390, Sub 0-20.25, Land 0 | all | knots (comparable with the manual's speeds; Likely) |
+| `MaxSpeed` | float | Sea 0-44, Air 0-390, Sub 0-20.25, Land 0 | all | knots (Likely) |
 | `MinSpeed` | float | Air 0-100, Land 0 | Air, Land | stall/minimum speed |
 | `MaxSpeedSubmerged` | float | 4-17.5 | 42 sub files | knots |
 | `Length` `Width` `Mast` `Draft` | float | metres: ship length 2.1-310, beam 2.1-40, mast 0-59.7, draft 0.2-13.6 | most Sea/Sub | hull dimensions (the museum text echoes them, `log.md`) |
 | `Beam` | float | 13.3 | 1 GWX file | alias of `Width` in one file |
 | `Displacement` | int | 1-81237 (ships), 234-100000 (subs) | 409 Sea, 24 Sub | tonnes |
 | `DisplacementVariation` | int | 5 | 1 OAE file | unknown, percent? |
-| `RenownAwarded` | int | Sea 0-6850, Air 0-100, Sub 0-592, Land 0-10 | most | renown for sinking/destroying (Likely; see `notes/manual/career.md`) |
+| `RenownAwarded` | int | Sea 0-6850, Air 0-100, Sub 0-592, Land 0-10 | most | renown for sinking/destroying (Likely) |
 | `MaxRadius` | int | 100-2300 | 110 Air | operating radius, km (Likely; AirStrike settings use km) |
 | `HumanPlayable` | YES/NO | | 41 Sub | whether the player may select this boat |
 | `Interior` | path | `data/Interior/<Dir>/<Prefix>` | 24 Sub | interior model directory (Interior assets belong to other notes) |
@@ -138,7 +138,7 @@ sets), `[2DCompartments]` (Sea, Submarine in GWX), `[Loadout N]`, `[AirGroup N]`
 | `[AirGroup N] StartDate` / `EndDate` | YYYYMMDD | validity window of the group |
 | `[Properties]` | `PeriscopeDepth 10.5-15`, `SnorkelDepth 8-15`, `CrashDepth 70-80`, `MaxDepth 150-300`, `SurfaceDepth 5-10`, `TorpLaunchMaxDepth 16-50`, `StormConditions n,f` | metres; storm pair (7,0.1) etc. (Submarine, 24 files = 8 per set) |
 | `[EngineProperties]` | `AllStop`=0, `AheadSlow` 0.2-0.4, `AheadOneThird` 0.4-0.57, `AheadStandard` 0.6-0.8, `AheadFull` 0.85-0.94, `AheadFlank` 1, `BackSlow` -0.26, `BackStandard` -0.4, `BackFull` -0.53, `BackEmergency` -0.66 | engine-order speed fractions |
-| `[Salvo]` | keys `1..N` (164 entries, 24 files): 2-6 comma numbers | torpedo salvo presets: each a list of 1-based tube numbers; row n is position n of the TDC's salvo knob (`Dials.cfg` type 32, 8 positions), whose face shows the list as written ("I, III, II, IV"; observed, `observed/ui/stations.md`); whether the list order is also the firing order is Unknown |
+| `[Salvo]` | keys `1..N` (164 entries, 24 files): 2-6 comma numbers | torpedo salvo presets: each a list of 1-based tube numbers; row n is position n of the TDC's salvo knob (`Dials.cfg` type 32, 8 positions); whether the list order is also the firing order is Unknown |
 
 Ordnance cfgs hold only `[Unit] ClassName`, `UnitType` (500/501), `MaxSpeed=0`.
 
@@ -187,12 +187,12 @@ localized type names: the authoritative UnitType name table.
 | `CrewAI.cfg` | `[CrewAI]` `Cannon range 1..3`, `AA guns range 1..3`, selection ranges (m) | crew gun AI |
 | `Sensors.cfg` | `[SensorParameters]`: per sensor family (Visual, Radar, Hydrophone, Sonar, ...) the same 12 keys: `<S> range/fog/light/waves/speed/noise/sensor height factor`, `<S> aspect`, `<S> enemy speed`, `<S> already tracking modifier`, `<S> decay time`, `<S> uses crew efficiency` | detection model coefficients |
 | `Sim.cfg` | `[Mech]`, `[AI Cannons]`, `[AI AA guns]`, `[AI detection]`, `[Visual]`, `[Radar]`, `[Hydrophone]`, `[Sonar]` with time/sensitivity/factor keys | simulation constants (OAE/GWX ship a second copy `SIM.CFG`) |
-| `GameplaySettings.cfg` | `[Easy] [Normal] [Hard] [Realistic]`, each the same 17 booleans (`LimitedBatteries`, `LimitedO2`, `RealisticSensors`, `DudTorpedoes`, `NoExternalView`, ...) | difficulty presets; matches the difficulty options in `notes/manual/game-modes-and-menus.md` (Likely) |
+| `GameplaySettings.cfg` | `[Easy] [Normal] [Hard] [Realistic]`, each the same 17 booleans (`LimitedBatteries`, `LimitedO2`, `RealisticSensors`, `DudTorpedoes`, `NoExternalView`, ...) | difficulty presets (Likely) |
 | `Effects.cfg`, `EventCamera.cfg` | `[WaterDroplets]`, `[BlurEffect]`, `[Glare]`; `[TorpedoImpact]` shake/blur floats | rendering/camera effect tuning |
 | `Label.cfg` | header comment documents the format: `[<Label>] AddNo=n Add0..` / `CheckNo=n Check0..`, `[-SETTINGS-] Check=Yes` | per runtime-category (Ship, Submarine, Airplane, Gun) lists of controllers/user-data to attach |
 | `Localization.cfg` | `[Speech] [LipsSync] [SingleMissions] [MultiMissions] [NavalAcademy] [NavalAcademyManual]` with `0=<path>`, `1=<path>` per language index, `[NbLang] Nb` | language -> folder table (path with `\` separators; trailing `; English` comment) |
 | `Message_CH/NA/RA/SO/WA/WE.cfg` | `[MsgN] MsgId, Priority, Timeout, ParamK=<count>, MsgOggKJ=<sound-name>`, with commented-out `;..._P_Name.ogg` lines | crew voice message tables (per officer: CH chief engineer, NA navigator, RA radioman, SO sonar operator, WA watch officer, WE weapons officer; Likely from the 2-letter codes and phrases). Each `ParamK` says how many alternative sound names follow in slot K; a message is spoken as a sequence of slots (e.g. "Contact" + type + range). The names have no extension; `.ogg` is implied (the comment shows the real name). |
-| `Commands_en/de(/fr).cfg` | `[Contexts]` (`ContextsNb`, `Context0..`), `[Commands]` (`CommandsNb=500`, `MaxKeyCommandsNb=170`), `[CmdN]`: `Name`, `Ctxt=` (list of context indices), `MnID`, `Str` (string id in the `*_menu.txt` file), `KeyK=<keycode>,<flags>,"<help text>"` (`C`,`R`,`c`... flags per the header comment), `Page=<page>,<title>`, `GoBack` | command table and default key bindings; cross-reference `notes/manual/controls.md` |
+| `Commands_en/de(/fr).cfg` | `[Contexts]` (`ContextsNb`, `Context0..`), `[Commands]` (`CommandsNb=500`, `MaxKeyCommandsNb=170`), `[CmdN]`: `Name`, `Ctxt=` (list of context indices), `MnID`, `Str` (string id in the `*_menu.txt` file), `KeyK=<keycode>,<flags>,"<help text>"` (`C`,`R`,`c`... flags per the header comment), `Page=<page>,<title>`, `GoBack` | command table and default key bindings |
 | `medals.cfg` | `[AWARDED_MEDAL_N] Idx, Cantity` | player's medal counts (a save-game-like state file shipped as data) |
 | `submarine.cfg` | `[EQUIPMENT_N] Idx, Idx_Version, Cantity` | player's current equipment (state file) |
 | `progress.cfg` | `[Intro]`, `[data/SingleMissions/.../X.mis]` with `DataSize=<bytes>` | loading progress calibration: bytes to load per mission (section name is a data path). The same three entries (intro, Lorient, MaltaConvoy) in stock, OAE and GWX, so no other mission has a size; OpenSH's bar follows its load steps and does not use it |
@@ -217,7 +217,7 @@ Coef*, `QualEffect`, `Hp`, `Wounded`, `Dead`, `Experience`), `[FATIGUE_COEF]`, `
 (gun-mount upgrade kits: `Idx`, `Dummy<K>` = mount/model name, `DaysSpent`, `NbGuns`; `Dummy` values equal the `LinkName`/`dummy` names used in submarine `.eqp` files and the conning-tower object names such as `data/objects/Turm..._hd`),
 `[COLOR_n]` (RGB ints). Eight keys repeat inside a section in stock (copy slips).
 `Basic.cfg` is the schedule of what the dockyard offers per date and renown; semantics are
-Likely (from names and `notes/manual/career.md`).
+Likely (from names).
 
 
 ## Terrain, Env, Sound, Museum, Media and menu cfg
@@ -242,7 +242,7 @@ Moved to [cfg/terrain-env-menu.md](cfg/terrain-env-menu.md).
 - **New files in `Cfg`**: OAE and GWX add `Main.cfg` (player settings: `[SETTINGS]`, `[TIME COMPRESSION]`, `[VIDEO]`, `[SOUND]`,
   `[PLAYER]` current-state keys such as boat type/name/year and equipment counters `M01`/`A01`..., plus an online-service section with URL/port - not used by OpenSH),
   GWX `Commands_fr.cfg`, and OAE a large global-key tuning file (no section header; ~115 settings with prose key names such as moon-light multipliers, thermal-layer and sensor-impact
-  switches; a mod-specific extension) whose file name contains the original game's abbreviation plus a number.
+  switches; a mod-specific extension) whose file name contains the game's abbreviation plus a number.
   Case-variant duplicates `SIM.CFG` / `Airstrike.cfg` in OAE/GWX.
 - OAE/GWX `Locations.cfg` have 740 / 747 locations vs 209 (stock), many with `ShowOnMap`/`LocationName`.
 

@@ -96,6 +96,12 @@ pub struct ManView {
     /// Extra hit points, morale and fatigue his medals give (the file's resilience,
     /// morale and endurance).
     pub bonuses: [f64; 3],
+    /// Which of the file's nine decoration pictures he holds (0 Iron Cross second class
+    /// .. 3 Knight's Cross, 6 front clasp, 7 war badge, 8 wound badge).
+    pub medal_icons: Vec<usize>,
+    /// The file's bars, each 0..1: morale, endurance, resilience and the experience
+    /// toward the next rank.
+    pub bars: [f64; 4],
 }
 
 /// A compartment of the boat in the barracks' pictures.

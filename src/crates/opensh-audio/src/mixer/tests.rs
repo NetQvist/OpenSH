@@ -237,6 +237,28 @@ fn spatial_pan_attenuation_and_lowpass() {
     assert!(out[2 * 100].abs() < 1e-6, "left silent");
     assert!((out[2 * 100 + 1] - 0.5 * 0.25).abs() < 1e-3, "{}", out[201]);
 
+    // A listener under water: the same source falls off more slowly with distance,
+    // 10 / (10 + 0.7 × 30) at 40 m.
+    let (mut m, mut link) = Mixer::new(settings());
+    let mut s = start(1, buffer(8000, 1, vec![16384; 8000]));
+    s.spatial = Some(Spatial {
+        position: Vec3::new(40.0, 0.0, 0.0),
+        velocity: Vec3::ZERO,
+        min_radius: 10.0,
+        max_radius: 1000.0,
+        doppler: 0.0,
+    });
+    link.commands.push(Command::Play(s)).unwrap();
+    link.commands
+        .push(Command::SetEnvironment(Environment {
+            rolloff: crate::spatial::ROLLOFF_WATER,
+            ..Environment::default()
+        }))
+        .unwrap();
+    m.render(&mut out, 2);
+    let want = 0.5 * 10.0 / 31.0;
+    assert!((out[2 * 100 + 1] - want).abs() < 1e-3, "{}", out[201]);
+
     // Environment low-pass on an exterior voice smooths a square wave.
     let (mut m, mut link) = Mixer::new(settings());
     let square: Vec<i16> = (0..8000)

@@ -1,5 +1,5 @@
 //! Lingering foam (`documentation/rendering/ocean/lingering-foam.md`), an enhancement beyond
-//! the original (ADR 0009): foam left on the water after a breaking crest, a hull's bow
+//! our own: foam left on the water after a breaking crest, a hull's bow
 //! wave and wash, a wake, a splash or a sinking has passed, kept in two channels of the
 //! foam history's map round the camera (`foam_history`). The map's step feeds them from
 //! the sea's own foam terms (the whitecaps' folds, the hull wakes, the hull map, the

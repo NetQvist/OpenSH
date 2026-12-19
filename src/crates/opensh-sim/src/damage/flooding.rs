@@ -115,6 +115,35 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     }
 }
 
+/// One tick of a ship's flotation zones ([`flotation`]): the blasts on their way reach their
+/// zones, the holed zones fill while their lowest point is under the sea, and their water
+/// goes into the compartments they span (`water`), on their side. True once the zones hold
+/// all her reserve between them: she can no longer float, whatever room the compartments
+/// have left.
+fn flood_zones(
+    plan: &flotation::FloatPlan,
+    flood: &mut ship::Flood,
+    m: &ship::ShipModel,
+    water: &mut [f64],
+    body: &Body,
+    pace: f64,
+) -> bool {
+    flotation::land(&mut flood.zones, DT);
+    let wet = |b: &flotation::FloatBox| {
+        let low = DVec3::new(b.centre.x, b.bottom(), b.centre.z);
+        crate::fire::world_position(body, low).y < 0.0
+    };
+    let reserve = m.reserve();
+    for (k, share) in flotation::fill(plan, &mut flood.zones, wet, DT, pace) {
+        let b = &plan.boxes[k];
+        // Model z runs aft; the compartments count forward of midships.
+        let span = [-(b.centre.z + b.half.z), -(b.centre.z - b.half.z)];
+        let side = (b.centre.x / (0.25 * m.beam)).clamp(-1.0, 1.0);
+        flood.pour(m, water, span, share * reserve, side);
+    }
+    flotation::swamped(plan, &flood.zones)
+}
+
 /// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
 /// unit lost when the physics says so (ships: [`ship::Flood::loss`]; submarines: flooded
 /// volume beyond the reserve buoyancy).
@@ -128,10 +157,16 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
     } else {
         1.0
     };
+    let plan = state.damage.keel.plan(id);
+    let body = state.bodies[i];
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     let mode = match (hull.ship, row.flood.as_mut()) {
         (Some(m), Some(flood)) => {
+            let swamped = plan
+                .as_deref()
+                .filter(|_| flood.zoned())
+                .is_some_and(|p| flood_zones(p, flood, &m, &mut row.flooded, &body, pace));
             if flood.holes.is_empty() && row.flooded.iter().all(|w| *w <= 0.0) {
                 return;
             }
@@ -143,6 +178,8 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
             match flood.loss(&m) {
                 Some(mode) => mode,
                 None if keel_loss => LossMode::Break,
+                None if swamped && flood.broken => LossMode::Break,
+                None if swamped => LossMode::Founder,
                 None => return,
             }
         }

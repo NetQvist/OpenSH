@@ -1,4 +1,4 @@
-//! Reproducible sine and cosine for wave phases (ADR 0013, ADR 0015).
+//! Reproducible sine and cosine for wave phases.
 //!
 //! The time evolution of every wave component needs `sin`/`cos` of a phase. Platform maths
 //! libraries may differ in the last bit between systems, so phases use this polynomial

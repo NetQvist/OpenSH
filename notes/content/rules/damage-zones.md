@@ -3,9 +3,9 @@
 | | |
 |-|-|
 | **Status** | Confirmed for the file grammar, the zone list, ids, key sets and the cross-links (Zones.cfg <-> `.zon` box types, `Basic.cfg` equipment slots, unit `[2DCompartments]` names); Likely for the meaning of each numeric key |
-| **Provenance** | `data/Zones.cfg` of `assets/{stock,oae,gwx}` parsed (stock 195 sections, 192 zone-list entries; every key counted, value ranges and distributions computed); the file's own header comment (documents the structure and the effect key); cross-checked against `notes/formats/zon.md` (box types), `Basic.cfg` slot tables (`boats.md`) and `notes/manual/crew-and-damage.md`. |
+| **Provenance** | `data/Zones.cfg` of `assets/{stock,oae,gwx}` parsed (stock 195 sections, 192 zone-list entries; every key counted, value ranges and distributions computed); the file's own header comment (documents the structure and the effect key); cross-checked against `notes/formats/zon.md` (box types), `Basic.cfg` slot tables (`boats.md`). |
 | **Files** | `data/Zones.cfg` (one per set). Sections: stock 195, OAE 232, GWX 215. |
-| **OpenSH parser** | `opensh-sim::fire::data::ZoneTable` (`[Zones List]`, `HitPoints`, `Multiplier`, `CargoType`, every `Effect<n>=#name, percent` line with its start share (`#Fire_small`/`#Fire_big` start the fire model, any other name raises a `ZoneEffect` event), `Critical` / `Critical Chance`, the global `CargoExplosionRange`, `AmmoExplosion`, `FuelExplosion` (an absent or commented-out line, GWX's fuel one, is no effect), `AmmoForceMultiplyer`, `FuelForceMultiplyer`; used as: a ship zone's fire starts at its first fire line and its size follows the damage past the highest line reached, no dice, growth, spread or burn-out (twoteam/behaviour_spec_two_team.md 6.6, 6.7 (A)); a cargo explosion reaches `CargoExplosionRange` × the force factor and names its effect (6.8 (A))); `damage::keel::KeelTable` (keel category zones); `damage::equipment` (`Flotability`, `HitPoints`, `FloodingTime`, `Critic Flotation`, `Armor Level`, `Destructible`, `Father`, `[Global Params]` armour rule); `air::parts` (the aircraft zones' `HitPoints`, `Multiplier`, `Armor Level` with the same armour rule: the parts aircraft are damaged by, `documentation/simulation/aircraft.md` Damage). Read but not used: `Crash Depth` (the sinking model has no per-zone collapse; ships sink by their flooding and keel rules) and the ship zones' `Flotability` (ships flood by their hull model, not by zone buoyancy). Burnable zones (a fire effect or a cargo type): stock 39 of 190, OAE 44 of 227, GWX 46 of 210; zones tracked by the fire rows also include those with another named effect or `Critical`. Burnable zones (a fire effect or a cargo type): stock 39 of 190, OAE 44 of 227, GWX 46 of 210. Use: `documentation/simulation/fires.md`, "Fires". |
+| **OpenSH parser** | `opensh-sim::fire::data::ZoneTable` (`[Zones List]`, `HitPoints`, `Multiplier`, `CargoType`, every `Effect<n>=#name, percent` line with its start share (`#Fire_small`/`#Fire_big` start the fire model, any other name raises a `ZoneEffect` event), `Critical` / `Critical Chance`, the global `CargoExplosionRange`, `AmmoExplosion`, `FuelExplosion` (an absent or commented-out line, GWX's fuel one, is no effect), `AmmoForceMultiplyer`, `FuelForceMultiplyer`; used as: a ship zone's fire starts at its first fire line and its size follows the damage past the highest line reached, no dice, growth, spread or burn-out; a cargo explosion reaches `CargoExplosionRange` × the force factor and names its effect); `damage::keel::KeelTable` (keel category zones); `damage::equipment` (`Flotability`, `HitPoints`, `FloodingTime`, `Critic Flotation`, `Armor Level`, `Destructible`, `Father`, `[Global Params]` armour rule); `air::parts` (the aircraft zones' `HitPoints`, `Multiplier`, `Armor Level` with the same armour rule: the parts aircraft are damaged by, `documentation/simulation/aircraft.md` Damage). Read but not used: `Crash Depth` (the sinking model has no per-zone collapse; ships sink by their flooding and keel rules) and the ship zones' `Flotability` (ships flood by their hull model, not by zone buoyancy). Burnable zones (a fire effect or a cargo type): stock 39 of 190, OAE 44 of 227, GWX 46 of 210; zones tracked by the fire rows also include those with another named effect or `Critical`. Use: `documentation/simulation/fires.md`, "Fires". |
 
 ## Grammar
 `[Zones List]`: `<index>=<zone name>` for index 0..191 (stock), the list order is the zone **id**
@@ -43,8 +43,7 @@ explodes four times as hard as its hit points suggest, fuel half as hard.
 Effects used (all `#`-prefixed names): `plane_on_fire` 30/60/70/75 %, `plane_damaged` 20-40 %,
 `dc_bubbles` 10-50 % (boat compartments, leaking after depth-charge damage), `Fire_small` 30-90 %,
 `Fire_big` 20 %, `Oil_trace` 20 %, `Splinter_explosion` / `Small_splinter_explosion(_no_halo)` /
-`..crewmans..` at 100 %, `sink_bubbles` 1 %. Manual (`notes/manual/crew-and-damage.md`) has three severity levels
-(moderate, serious, critical) for compartments; the data only carries effect start percents, no named
+`..crewmans..` at 100 %, `sink_bubbles` 1 %. The data only carries effect start percents, no named
 severity cut-offs.
 
 ## Zone families (ids, stock)
@@ -71,11 +70,7 @@ stock `NKeel` 120 hp × 5 critical chance 0.05 (`NSKeel` 1.0); OAE `NKeel` 200 h
 about 7 times weaker than OAE's and 15 times weaker than GWX's. With one torpedo taken as
 effect 150 at the box (OpenSH's scale), a stock merchant's keel breaks when hit on its keel
 boxes (11 of 13 stock classes with keel boxes amidships) and an OAE or GWX C2's does not
-(strain 0.38, 0.22). That one torpedo amidships broke a stock C2 in two was observed by an
-agent playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`); the packs'
-behaviour is not observed, but matches the observer's input (the observer, 2026-12-12, from play:
-in the packs one torpedo amidships rarely breaks a medium merchant; a magnetic shot under
-the keel or exploding cargo does). OpenSH reads a keel zone's `HitPoints` as a pool that hits
+(strain 0.38, 0.22). OpenSH reads a keel zone's `HitPoints` as a pool that hits
 use up (Likely), so a cargo explosion inside the hull adds to a torpedo's strain: a pack C2
 carrying ammunition breaks when the hit hold cooks off (OAE; GWX's keel is too strong).
 No under-keel multiplier is in the data (`Zones.cfg` and the torpedo `.sim` carry none; the
@@ -135,19 +130,16 @@ of `DeckGun` (43); the flak guns of `Flak` (44), except the XXI's, whose `FlakGu
 `FlakGunXXI` (122), a child of `FlakXXI` (116: 200 hit points, `Armor Level` -1, in all three
 sets) and whose `FlakGun2` slot maps to `FuelTanksII` (123), a child of the control room (a
 slip, like the other types' `FlakGun2` slot on zone 65, which has no section). Our reading:
-the three zones are the structure of those places (what the original reports as "Watch
-Tower" and "Forward Deck"); OpenSH: `opensh-sim::damage::OUTER_ZONES`,
+the three zones are the structure of those places; OpenSH: `opensh-sim::damage::OUTER_ZONES`,
 `equipment::outer_zones`, `outer_spans` (`documentation/simulation/damage.md`, "Tower, deck
 casing, flak").
 
 The boat's hull as a whole: the `ColisionableObject` on the root node of the class `.zon`
 (read 2026-12-12; Type VIIC): stock `ArmorLevel` 25, `Hit_Points` 250, `CrashDepth` 346;
 OAE 10, 500, 350; GWX 10, 500, 371. `[Global Params] Armor Level Factor` is 4 in all three
-sets. The observer (2026-12-12): light rounds do nothing to the hull. A first reading held the
-round's damage effect against the armour level × the factor (stock VIIC 100, the packs'
-40); but no stock round short of the 14- and 15-inch has an effect of 100 (the 8-inch
-coastal twin 30–50), and the observer (2026-12-13) reports that stock shore batteries do hurt
-the hull (a handful of heavy hits about 0.9, as in the packs). The zone table calls the
+sets. A first reading held the round's damage effect against the armour level × the factor
+(stock VIIC 100, the packs' 40); but no stock round short of the 14- and 15-inch has an
+effect of 100 (the 8-inch coastal twin 30–50). The zone table calls the
 armour level "compared with the projectile's penetration", and every `AmmoDamageInfo`
 carries one (`AP`, the third value): stock 20 mm 9, 8.8 cm and 3-inch 22, 4-inch and
 4.7-inch 25, 5-inch and 6-inch 30, 8-inch 50, 14- and 15-inch 60–65; the packs' 20 mm: OAE
@@ -176,7 +168,7 @@ the deck gun, snorkel (VII/IX) and external storage; `Flak` (44) the flak guns.
 
 The equipment-zone ids are linked to the equipment-slot indexes of the upgrade tables in
 `Basic.cfg` (`<zone id>=<slot index>` lines, `boats.md`), so damaging a zone damages the
-matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: the observer (2026-12-12) gives one pace for every repair (`documentation/simulation/damage-control.md`, "Damage control").
+matching repairable system; `TimeRecovery` there was read as its repair-time class (Confirmed link, mechanism Likely). OpenSH does not use it for the time: one pace for every repair (`documentation/simulation/damage-control.md`, "Damage control").
 
 ## Cross-links
 - `.zon` files: `Boxes[]/Type` = the zone id of this list (`notes/formats/zon.md`, 4104/4104 stock boxes); zone ids
@@ -186,12 +178,10 @@ matching repairable system; `TimeRecovery` there was read as its repair-time cla
   `Engines Room` (42), `Fuel Bunkers` (42), `Fore Ammo Bunker` (30), `Aft Ammo Bunker` (28); the zone file also
   has `Batteries`, `Command Deck`, `Radio`, `ASW Weapons`, `Heavy/Light Weapons`, `Command Room`,
   `Compressor` (for the boat damage screen and weapons screens of ships).
-- Manual (`notes/manual/crew-and-damage.md`): "if any compartment inside the pressure hull is destroyed, the boat
-  is lost". Data: the compartments carry `Critic Flotation` 0.05-0.3 and flood in 60-120 s while the
-  equipment children are repairable; the loss threshold itself (`Critical=No` for every boat
-  compartment, `Critical=Yes` for keels/engine/fuel/ammo of ships) is not explained by the numbers
-  (Unknown). Non-repairable hull integrity (manual) has no key here; likely held by the keel/flotation
-  zones of the boat.
+- Loss of the boat: the compartments carry `Critic Flotation` 0.05-0.3 and flood in 60-120 s
+  while the equipment children are repairable; `Critical=No` for every boat compartment,
+  `Critical=Yes` for keels/engine/fuel/ammo of ships; what loses the boat is not explained by
+  the numbers (Unknown).
 
 ## Stock vs OAE vs GWX
 - Sections 195 / 232 / 215; list entries 192 / 231 / 213. New zones are appended (OAE +38: mine and
@@ -209,5 +199,5 @@ Boat equipment (slots, repair classes) and the damage page's data: `damage-page.
 - Exact semantics of `Critic Flotation` and `Critical Chance` for sinking.
 - Whether `Crash Depth` applies to unit collapse when sinking. It does not set the boat's
   crush depth: the `Crash Depth` keys belong to surface ships' flooding zones and do not
-  apply to the boat's compartments (the observer, 2026-12-13; `notes/observed/combat/hazards.md`).
+  apply to the boat's compartments.
 - Role of the sections without list ids (`SRRadio` ...) and of zone names without sections.

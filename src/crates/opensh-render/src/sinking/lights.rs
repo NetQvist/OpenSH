@@ -111,6 +111,8 @@ pub(crate) enum ShipParticles {
         intensity: f32,
         /// The big fire effect rather than the small one.
         big: bool,
+        /// No smoke can predate the first damage to this ship.
+        damaged_for: f32,
         seed: u32,
     },
     /// Oil burning on the water: low flames over a disc.

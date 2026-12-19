@@ -42,7 +42,7 @@ opensh-assets = { workspace = true, features = ["test-util"] }
 
 [features]
 # Counting global allocator: live heap bytes by subsystem in the memory reports
-# (`documentation/audio.md`, "Memory").
+# (`documentation/game/memory.md`).
 memtrack = []
 # wgpu's own work per frame in the performance log (`documentation/rendering/frame-cost.md`,
 # "Measuring"): its profiling scopes become `tracing` spans, counted by `perf::spans`.

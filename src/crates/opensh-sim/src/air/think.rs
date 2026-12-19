@@ -81,9 +81,12 @@ pub(super) fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
             }
             let row = &state.air.rows[i];
             let prey = t.and_then(|t| prey_of(state, t));
+            // The target is kept the data's `Lost contact time` after its last detection,
+            // as the ships keep a contact (a dived boat too: its datum is dead-reckoned).
+            let forget = state.asw.config.lost_contact_time;
             let lost = t.zip(prey).is_none_or(|(t, prey)| {
                 !prey_alive(state, t, prey, Some(row.shallow_at))
-                    || (!holds(state, id, t) && (tick.0 - row.datum_at.0) as f64 * DT > LOST_TIME)
+                    || (!holds(state, id, t) && (tick.0 - row.datum_at.0) as f64 * DT > forget)
             });
             let spent = prey.is_none_or(|prey| !can_attack(&row.stores, role, guns, prey));
             if lost || spent {
@@ -113,6 +116,50 @@ pub(super) fn think(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
     }
 }
 
+/// A contact passed to aircraft `id` by a unit of its side (the side's detections and
+/// torpedo alarms spread one unit a detection round, `asw::escort`): an armed aircraft on
+/// patrol takes boat `target` at `fix`, moving at `velocity`, as its target as if its own
+/// eyes had found it, and attacks the dead-reckoned datum while the contact is remembered
+/// (the data's `Lost contact time` after `fix` was taken, now). Returns whether it did.
+pub(crate) fn take_contact(
+    state: &mut SimState,
+    id: UnitId,
+    target: UnitId,
+    fix: DVec3,
+    velocity: DVec3,
+) -> bool {
+    let i = id.index();
+    let Some(row) = state.air.rows.get(i).filter(|r| r.aircraft) else {
+        return false;
+    };
+    let Some(p) = row.params.clone() else {
+        return false;
+    };
+    let u = &state.units[target.index()];
+    let usable = row.mode == AirMode::Patrol
+        && state.units[i].alive
+        && u.alive
+        && !u.removed
+        && hostile(state.units[i].side, u.side)
+        && prey_of(state, target).is_some_and(|prey| {
+            prey != Prey::Aircraft && can_attack(&row.stores, p.role(), has_guns(state, id), prey)
+        });
+    if !usable {
+        return false;
+    }
+    let tick = state.tick;
+    let r = &mut state.air.rows[i];
+    r.mode = AirMode::Attack;
+    r.phase = AttackPhase::Approach;
+    r.target = Some(target);
+    r.datum = DVec3::new(fix.x, 0.0, fix.z);
+    r.datum_velocity = DVec3::new(velocity.x, 0.0, velocity.z);
+    r.datum_at = tick;
+    r.shallow_at = tick;
+    r.announced = false;
+    true
+}
+
 /// The reach (m): [`APPROACH_TIME`] of flight at the aircraft's top speed; a run starts
 /// within it.
 pub(super) fn run_in(p: &AircraftParams) -> f64 {
@@ -120,18 +167,97 @@ pub(super) fn run_in(p: &AircraftParams) -> f64 {
 }
 
 /// The height (m) an attacking aircraft (not a level bomber) is sent to at horizontal
-/// distance `dist` from a target whose top is at `top`, with a reach of `reach` and a floor
-/// of `floor` (twoteam/behaviour_spec_two_team.md 11.5 (A)): beyond half the reach the
-/// approach height, the reach × tan [`APPROACH_HEIGHT_ANGLE`] (never below the floor);
-/// within it a straight dive from the present height at a point [`DIVE_AIM_ANGLE`] ×
-/// distance below the top (the aim point itself, never floored: the elevator steers at it,
-/// `flight::fly_with`; the floor acts on the aircraft, its pull-up in `tick`, 11.5 (A)).
-pub fn attack_height(dist: f64, top: f64, reach: f64, floor: f64) -> f64 {
-    if dist > reach / 2.0 {
+/// distance `dist` from a target whose top is at `top`, with a reach of `reach`, its dive
+/// starting `start` m out ([`dive_start`]) and a floor of `floor`
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A)): farther out the approach height, the reach
+/// × tan [`APPROACH_HEIGHT_ANGLE`] (never below the floor); nearer a straight dive from the
+/// present height at a point [`DIVE_AIM_ANGLE`] × distance below the top (the aim point
+/// itself, never floored: the elevator steers at it, `flight::fly_with`; the floor acts on
+/// the aircraft, its pull-up in `tick`, 11.5 (A)).
+pub fn attack_height(dist: f64, top: f64, reach: f64, start: f64, floor: f64) -> f64 {
+    if dist > start {
         (reach * APPROACH_HEIGHT_ANGLE.tan()).max(floor)
     } else {
         top - DIVE_AIM_ANGLE.tan() * dist
     }
+}
+
+/// Seconds an aircraft needs to pitch over from level flight into a dive of `angle` (rad):
+/// the elevator's travel to full deflection, then the flight path turning down at the
+/// full-deflection rate.
+pub fn push_over_time(angle: f64) -> f64 {
+    flight::ELEVATOR_LIMIT / flight::ELEVATOR_RATE + angle.abs() / flight::PITCH_RATE_FULL
+}
+
+/// The height (m above the target's top) of the dive line from the approach height at half
+/// the reach where an aircraft of `p` may first let its stores go: the larger of 3 s of
+/// flight at top speed and 250 m from the target.
+fn drop_height(p: &AircraftParams) -> f64 {
+    let gate = (RELEASE_GATE_TIME * p.max_speed).max(RELEASE_GATE_MIN);
+    gate * 2.0 * APPROACH_HEIGHT_ANGLE.tan()
+}
+
+/// Whether a crew of `skill` diving on a target that crosses its line of sight at `crossing`
+/// m/s would see its stores go wide: at its drop height ([`drop_height`]) the lead of its
+/// aim ([`dive_lead`]) carries its track farther from the target than its cross-track limit
+/// ([`super::attack::cross_limit`]) allows. Then it must come lower, where both lead and
+/// limit let it go.
+pub fn drop_goes_wide(p: &AircraftParams, skill: f64, crossing: f64) -> bool {
+    let h = drop_height(p);
+    let lead = dive_lead(0.0, run_in(p), h, skill) * crossing.abs();
+    lead > super::attack::cross_limit(skill, h)
+}
+
+/// How far from its target (m) an aircraft of `p`, `above` m over the target's top, begins
+/// its dive: half the reach. On a target it would miss wide ([`drop_goes_wide`]) it pushes
+/// over earlier, by the ground it covers at top speed in [`push_over_time`] for the dive
+/// from its height at half the reach: on the dive line from there rather than lagging it,
+/// it comes down to the drop point low enough for the lead to fall within the limit, where
+/// from half the reach it would pass over too high to let go. A dive on any other target
+/// keeps the lag: started earlier it would meet the floor short of the drop point and level
+/// out there, too low and flat to let go.
+pub fn dive_start(p: &AircraftParams, above: f64, wide: bool) -> f64 {
+    let half = run_in(p) / 2.0;
+    if !wide {
+        return half;
+    }
+    let angle = (above.max(0.0) / half).atan();
+    half + push_over_time(angle) * p.max_speed
+}
+
+/// [`dive_start`] for attacking aircraft `id` of `p` on its target, taken to be at `tp`
+/// making `tv` ([`target_track`]): its height over the target's top, and whether the
+/// target's way across the line of sight would carry the drop wide.
+pub(super) fn dive_start_on(
+    state: &SimState,
+    id: UnitId,
+    p: &AircraftParams,
+    tp: DVec3,
+    tv: DVec3,
+) -> f64 {
+    let body = &state.bodies[id.index()];
+    let to = tp - body.position;
+    let dist = horizontal(to);
+    let crossing = if dist > 0.0 {
+        (tv.x * to.z - tv.z * to.x) / dist
+    } else {
+        0.0
+    };
+    let wide = drop_goes_wide(p, crate::asw::crew_skill(state, id), crossing);
+    let top = tp.y.max(0.0) + target_top(state, state.air.rows[id.index()].target);
+    dive_start(p, body.position.y - top, wide)
+}
+
+/// The lead time (s) an attacking aircraft at `height` with a crew of `skill` points ahead
+/// of a ship or boat at horizontal distance `dist`, with a reach of `reach`: none beyond
+/// half the reach, within it [`DIVE_LEAD_PER_HEIGHT`] × height × (skill +
+/// [`DIVE_LEAD_SKILL_OFFSET`]). The aim is a fixed lead, not an intercept: a fast target
+/// or a low dive leaves the stores behind it.
+pub fn dive_lead(dist: f64, reach: f64, height: f64, skill: f64) -> f64 {
+    if dist >= reach / 2.0 {
+        return 0.0;
+    }
+    DIVE_LEAD_PER_HEIGHT * height.max(0.0) * (skill.clamp(0.0, 1.0) + DIVE_LEAD_SKILL_OFFSET)
 }
 
 /// Where the aircraft flies this tick.
@@ -157,42 +283,42 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             }
         }
         AirMode::Attack => {
+            let (tp, tv) = target_track(state, id);
             let r = &state.air.rows[i];
             let t = r.target;
-            let (tp, tv) = match t {
-                Some(t) if holds(state, id, t) => {
-                    let tb = state.bodies[t.index()];
-                    (tb.position, tb.forward() * tb.speed)
-                }
-                _ => {
-                    let age = (state.tick.0 - r.datum_at.0) as f64 * DT;
-                    (r.datum + r.datum_velocity * age, r.datum_velocity)
-                }
-            };
             let to = tp - body.position;
             let dist = horizontal(to);
-            let lead = tp + tv * (dist / body.speed.max(1.0));
-            let heading_to = flight::bearing(body.position, lead);
             if t.is_some_and(|t| state.units[t.index()].kind == UnitKind::Aircraft) {
                 // A fighter on an aircraft: lead pursuit at its height, flat out; its guns
                 // fire within reach (`guns`). No run, no stores.
+                let lead = tp + tv * (dist / body.speed.max(1.0));
                 return Goal {
-                    heading: heading_to,
+                    heading: flight::bearing(body.position, lead),
                     height: tp.y.max(p.min_height),
                     speed: p.max_speed,
                     bank: ATTACK_BANK,
                 };
             }
+            let run_in = run_in(&p);
+            let skill = crate::asw::crew_skill(state, id);
+            let aim = tp + tv * dive_lead(dist, run_in, body.position.y, skill);
+            let heading_to = flight::bearing(body.position, aim);
             let error = flight::angle_to(body.heading, heading_to).abs();
             let phase = r.phase;
-            let run_in = run_in(&p);
             // A level bomber keeps its waypoint height and never dives; any other aircraft
-            // flies the approach height and dives within half the reach.
+            // flies the approach height and dives from its dive start on. Once diving it
+            // stays in the dive: the start moves in as it comes down or the target turns,
+            // and would otherwise call it back up to the approach height.
             let height = if p.level_bomber {
                 cruise_height.max(floor)
             } else {
                 let top = tp.y.max(0.0) + target_top(state, t);
-                attack_height(dist, top, run_in, floor)
+                let start = if body.vertical_speed < -flight::DESCENT_RATE {
+                    f64::INFINITY
+                } else {
+                    dive_start_on(state, id, &p, tp, tv)
+                };
+                attack_height(dist, top, run_in, start, floor)
             };
             let attack = Goal {
                 heading: heading_to,

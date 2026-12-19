@@ -1,25 +1,21 @@
 use super::*;
 
 /// Brightness of a torpedo column's flash (its life from the data, [`SplashLook`]): *our
-/// fit* to the observed hit, a white burst in the binocular view at 560 m.
+/// fit*: a white burst in the binocular view at 560 m.
 const WATER_FLASH: f32 = 30.0;
 /// A torpedo's white curtain ([`curtain`]): the time constant of its rise (s), how long it
 /// stands at full height before it falls (s) and when it has fallen into mist (s). *Our
-/// fit* to the hits observed in the original stock game (`notes/observed/combat/sinking.md`,
-/// "White curtain"): low at the hit, a tall fan above the masts 2 s later, a white wall
+/// fit*: low at the hit, a tall fan above the masts 2 s later, a white wall
 /// hiding the hull, gone (a low grey haze left) 3–4 s after the hit.
 pub(crate) const CURTAIN_RISE: f32 = 0.4;
 pub(crate) const CURTAIN_HOLD: f32 = 1.7;
 pub(crate) const CURTAIN_GONE: f32 = 3.2;
 /// "Albedo" of a curtain, above 1: a wall of white water is lit from all round (light
 /// scattered on through the sheet, the sea's glare below) where a puff takes the light of
-/// one sphere facing the camera. *Our fit*: the observed wall read pure white in daylight,
+/// one sphere facing the camera. *Our fit*: the wall reads pure white in daylight,
 /// 233 in sRGB under a clear noon sky, about the data's spray colour (226, 233, 233,
 /// `$torp_great_explosion`); lit as spray (0.87) it drew grey, 150–160.
-const CURTAIN_WHITE: Vec3 = Vec3::new(1.55, 1.6, 1.6);
-/// Share of a curtain's puffs in its solid white body low down (the rest are streaks of
-/// falling water over its whole height).
-const CURTAIN_CORE: f32 = 0.5;
+const CURTAIN_BRIGHTNESS: f32 = 1.6;
 /// Half width of a curtain's top over its height (the fan flaring out as it rises; *our
 /// fit*: three columns of a hit span about 60 m at the top, observed).
 const CURTAIN_FLARE: f32 = 0.22;
@@ -34,69 +30,71 @@ pub(super) fn curtain(
     height: f32,
     count: u32,
     wind: Vec3,
+    look: &SplashLook,
     out: &mut Vec<Particle>,
 ) {
     let c = e.strength.cbrt();
     let (seed, age) = (e.seed, e.age);
     let big = e.strength.max(1.0).sqrt();
+    let white = look.spray_albedo * (CURTAIN_BRIGHTNESS / SplashLook::SPRAY_BRIGHTNESS);
     for j in 0..count {
         let r = |k| rand3(seed, j, k);
-        let t = age - 0.12 * r(1);
+        // Keep the foot, shaft and crown of each jet together even when the
+        // density setting cuts the number of jets. Vary their reach and pitch.
+        let jet = |k| rand3(seed, j / 4, k);
+        let t = age - 0.12 * jet(1);
         if t <= 0.0 {
             continue;
         }
-        // A solid white body low down (soft puffs) and streaks of falling water over the
-        // whole height (observed: a white base, vertical streaks above it).
-        let core = r(9) < CURTAIN_CORE;
-        let u = if core {
-            0.55 * r(0).powf(1.2)
-        } else {
-            r(0).powf(0.7)
-        };
-        let hold = CURTAIN_HOLD + 0.4 * r(6);
-        let ang = TAU * r(2);
+        let tier = j % 4;
+        let u = (tier as f32 + 0.25 + 0.6 * r(0)) * 0.25;
+        let hold = CURTAIN_HOLD + 0.4 * jet(6);
+        let ang = TAU * jet(2);
         let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
-        // Its height, size (before a streak narrows it) and rise at `t`, then its place.
+        let reach = height * (0.66 + 0.37 * jet(8));
+        let flare = CURTAIN_FLARE * (0.35 + 1.2 * jet(3));
+        let foot = c * (1.0 + 3.5 * jet(4));
+        // The visible top runs down the jet as the water breaks into fine
+        // spray. Individual drops sag under gravity while the sheet disperses.
         let shape = |t: f32| {
-            // Lower parts reach their place sooner; the top keeps climbing a little longer.
             let rise = 1.0 - (-t / (CURTAIN_RISE * (0.5 + 0.7 * u))).exp();
             let fall = (t - hold).max(0.0);
-            let y = height * u * (0.85 + 0.15 * r(8)) * rise - 0.5 * 0.45 * G * fall * fall;
-            let size = c * big * (2.0 + 2.5 * r(5)) * (0.45 + 0.55 * rise) + 1.2 * t;
-            (y, size, rise)
+            let collapse = smoothstep(hold, CURTAIN_GONE + 0.5, t);
+            let y = reach * u * rise * (1.0 - 0.64 * collapse) - 0.5 * G * fall * fall;
+            (y, rise, collapse)
         };
         let place = |t: f32| {
-            let (y, size, rise) = shape(t);
-            let dist = c * (2.0 + 2.5 * r(4)) + CURTAIN_FLARE * height * u.powf(1.5) * rise;
-            let drift = wind * (t - 1.0).max(0.0) * 0.5;
-            let drawn = if core { size } else { size * 0.6 };
-            e.position + dir * dist + Vec3::Y * y.max(0.2 * drawn) + drift
+            let (y, rise, collapse) = shape(t);
+            let dist = foot + flare * reach * u * rise + 3.0 * collapse;
+            let drift = wind * (t - 0.7).max(0.0) * (0.12 + 0.32 * u);
+            e.position + dir * dist + Vec3::Y * y + drift
         };
-        let (y, mut size, _) = shape(t);
-        if y < -0.3 * size {
+        let (y, rise, collapse) = shape(t);
+        let size = c
+            * big
+            * (3.4 + 2.2 * r(5))
+            * (0.55 + 0.45 * rise)
+            * (1.15 - 0.58 * u + 0.25 * collapse);
+        if y < -0.5 * size {
             continue;
         }
-        let layer = if core {
-            SpriteLayer::Puff
-        } else {
-            SpriteLayer::Droplets
+        let layer = match tier {
+            0 => SpriteLayer::Puff,
+            1 | 2 if jet(9) < 0.45 => SpriteLayer::Spray,
+            _ => SpriteLayer::Droplets,
         };
-        let mut streak = Vec3::ZERO;
-        if !core {
-            // Long and narrow along the fall line.
-            streak = Vec3::Y * (0.9 * size);
-            size *= 0.6;
-        }
         let mut p = Particle::new(place(t), size, layer);
         p.velocity = Some(path_velocity(place, t));
-        p.streak = streak;
-        p.opacity =
-            smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(hold, CURTAIN_GONE + 0.3 * r(3), t));
-        p.albedo = CURTAIN_WHITE;
+        let axis = Vec3::Y + dir * (flare * (1.0 - smoothstep(hold - 0.5, hold + 0.6, t)));
+        let length = reach * rise * (0.20 + 0.10 * r(7)) * (1.0 - 0.52 * collapse);
+        p.streak = axis * if tier == 0 { 0.62 * length } else { length };
+        p.opacity = smoothstep(0.0, 0.08, t)
+            * (1.0 - smoothstep(hold, CURTAIN_GONE + 0.3 * r(3), t))
+            * (0.74 + 0.26 * r(10));
+        p.albedo = white;
         // Sunlit white water scattering on: it hardly shadows itself.
         p.extinction = 0.0;
         p.forward = 0.3;
-        p.rotation = TAU * r(7);
         out.push(p);
     }
 }
@@ -132,7 +130,7 @@ pub(crate) fn water_column(
     // A torpedo's: a white curtain standing as one sheet; its mist comes as it falls.
     let torpedo = e.strength >= 1.0;
     let mist_start = if torpedo {
-        curtain(e, height, counts[0], wind, out);
+        curtain(e, height, counts[0], wind, look, out);
         CURTAIN_HOLD
     } else {
         0.4 * apex_time
@@ -217,14 +215,26 @@ fn mist(
     // Mist from the collapsing column, drifting with the wind.
     for j in 0..count {
         let r = |k| rand3(seed ^ 0x6d69_7374, j, k);
-        let t = age - mist_start * (1.0 + 2.5 * r(0));
+        let torpedo = e.strength >= 1.0;
+        let t = age - mist_start * (1.0 + if torpedo { 0.75 } else { 2.5 } * r(0));
         if t <= 0.0 {
             continue;
         }
         let ang = TAU * r(1);
         let place = |t: f32| {
-            base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (4.0 * c * r(2))
-                + Vec3::Y * (height * (0.15 + 0.7 * r(3)) - 0.3 * t).max(0.0)
+            let (radius, y) = if torpedo {
+                // Mist settles and spreads with the falling sheet, leaving a
+                // thin bank at the surface instead of spawning high in clear air.
+                let settle = (-t / 1.35).exp();
+                (
+                    c * (13.0 - 7.0 * settle),
+                    height * (0.04 + 0.45 * r(3) * settle),
+                )
+            } else {
+                (4.0 * c, (height * (0.15 + 0.7 * r(3)) - 0.3 * t).max(0.0))
+            };
+            base + Vec3::new(ang.cos(), 0.0, ang.sin()) * (radius * r(2))
+                + Vec3::Y * y
                 + wind * t * 0.8
         };
         let mut p = Particle::new(
@@ -233,7 +243,8 @@ fn mist(
             SpriteLayer::Puff,
         );
         p.velocity = Some(path_velocity(place, t));
-        p.opacity = 0.35 * smoothstep(0.0, 1.5, t) * (-t / 7.0).exp();
+        let decay = if torpedo { 3.5 } else { 7.0 };
+        p.opacity = 0.35 * smoothstep(0.0, 1.5, t) * (-t / decay).exp();
         p.albedo = Vec3::splat(0.85);
         p.extinction = 0.12;
         p.forward = 0.5;
@@ -277,9 +288,8 @@ fn base_surge(e: &PointEffect, count: u32, wind: Vec3, out: &mut Vec<Particle>) 
 }
 
 /// Radius of an explosion's fireball at strength 1 (m), the time constant of its cooling
-/// from orange (s) and its glow (radiance at full heat). *Our fit* to the ship broken by a
-/// torpedo observed in the original stock game (`notes/observed/combat/sinking.md`,
-/// "Orange balls"): orange balls of fire a few metres to a deck house across at the
+/// from orange (s) and its glow (radiance at full heat). *Our fit* to a ship broken by a
+/// torpedo: orange balls of fire a few metres to a deck house across at the
 /// break and along the hull, with yellow cores, among grey smoke, for seconds; was 9 m
 /// with a white-hot ball cooling within a second (a white-yellow ball filling the optic).
 pub(crate) const FIREBALL_RADIUS: f32 = 6.0;
@@ -371,8 +381,7 @@ pub(crate) fn explosion(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec
 /// A [`PointEffectKind::Flash`]: full from 0.2 s to [`FLASH_HOLD`], gone by [`FLASH_GONE`]
 /// (s); it overexposes the view by up to [`FLASH_EV`] stops, by the square of the share
 /// of the view's height a disc of [`FLASH_REACH`] m × strength^(1/3) round it fills. *Our
-/// fit* to the hit observed in the original stock game (`notes/observed/combat/sinking.md`,
-/// "White-out"): 5 to 10 s after the impact the whole binocular view at 560 m was
+/// fit*: 5 to 10 s after the impact the whole binocular view at 560 m was
 /// overexposed (the sea 96 → 228 in sRGB, the hull's dark paint 70 → 155, the clear sky
 /// near white, the black smoke still dark: about 2.5 stops), not at the impact nor at the
 /// break 2 s after it, normal again by 18 s; from the bridge or outside, a flash 500 m off
@@ -404,7 +413,10 @@ pub(crate) fn flash_overexposure(points: &[PointEffect], camera: &crate::camera:
         let seen = 1.0 - smoothstep(edge, edge + radius, off);
         sum += profile * (radius / half).min(1.0).powi(2) * seen;
     }
-    FLASH_EV * (1.0 - (-6.0 * sum).exp())
+    // The long white-out was observed through binoculars. A nearby burst can
+    // fill a wide external view too, but the eye adapts to the surrounding sky.
+    let optic = 1.0 - smoothstep(0.26, 0.70, camera.fov_y);
+    FLASH_EV * (0.18 + 0.82 * optic) * (1.0 - (-6.0 * sum).exp())
 }
 
 /// Radius of the gas bubble of a blast under water at strength 1 (m). *Guess* in the
@@ -586,8 +598,8 @@ pub(crate) const FRAGMENT_STRENGTH: f32 = 0.5;
 
 /// Burning wreckage thrown out by a big explosion: pieces on ballistic arcs (launched at
 /// 35–75° and 14–26 m/s × the strength's cube root), each a flame trailing black smoke,
-/// burning on for a few seconds where it falls (*our fit* to the observation of a C2
-/// breaking in two, `notes/observed/combat/sinking.md`: a third burning piece beside the two
+/// burning on for a few seconds where it falls (*our fit* to a C2
+/// breaking in two: a third burning piece beside the two
 /// halves 5–10 s after the break).
 fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>) {
     let c = e.strength.cbrt();
@@ -610,20 +622,30 @@ fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>)
         if age > t_land + burn {
             continue;
         }
-        let head = at(age);
         let landed = age >= t_land;
         let fade = if landed {
             1.0 - smoothstep(0.0, burn, age - t_land)
         } else {
             1.0
         };
-        // The flame.
-        let size = (1.6 + 1.2 * r(4)) * c * if landed { 1.4 } else { 1.0 };
+        // A short incandescent trail follows the piece in flight. Once down,
+        // a smaller orange flame rises from the water and bends in the wind.
+        let size = (1.6 + 1.2 * r(4)) * c;
         let flick = 0.75 + 0.25 * (19.0 * age + TAU * r(5)).sin();
-        let mut p = Particle::new(head + Vec3::Y * (0.4 * size), size, SpriteLayer::Flame);
-        p.velocity = Some(path_velocity(at, age));
+        let down = smoothstep(t_land - 0.08, t_land + 0.16, age);
+        let flow = horizontal(wind).clamp_length_max(9.0);
+        let tail = |t: f32| {
+            let flight = (at(t - 0.12) - at(t)) * 0.5;
+            let upright = (Vec3::Y + flow * 0.07) * size * 0.65;
+            flight.lerp(upright, smoothstep(t_land - 0.08, t_land + 0.16, t))
+        };
+        let centre = |t| at(t) + tail(t) * 0.7;
+        let width = size * (0.35 + 0.22 * down) * (0.65 + 0.35 * fade);
+        let mut p = Particle::new(centre(age), width, SpriteLayer::Flame);
+        p.velocity = Some(path_velocity(centre, age));
+        p.streak = tail(age) * (0.55 + 0.65 * flick);
         p.albedo = Vec3::ZERO;
-        p.emissive = fire_color(0.8) * 14.0 * flick * fade;
+        p.emissive = fire_color(0.12 + 0.38 * (1.0 - down)) * 3.2 * flick * fade;
         p.opacity = 0.8 * fade;
         p.occlusion = 0.2;
         out.push(p);
@@ -634,13 +656,16 @@ fn fragments(e: &PointEffect, density: f32, wind: Vec3, out: &mut Vec<Particle>)
                 break;
             }
             let since = age - left;
-            let pos = at(left) + Vec3::Y * (1.5 * since) + horizontal(wind) * (0.8 * since);
-            let mut q = Particle::new(pos, c * (1.5 + 1.2 * since), SpriteLayer::Puff);
+            let pos = at(left) + Vec3::Y * (2.4 * since) + horizontal(wind) * (0.8 * since);
+            let mut q = Particle::new(pos, c * (1.0 + 1.2 * since), SpriteLayer::Puff);
+            // Bridge the distance between successive points on the arc.
+            q.streak = (at(left) - at(left - 0.3)) * 0.68;
             // The k-th puff is always the one left 0.3·k s ago: it follows the arc.
             q.velocity = Some(path_velocity(at, left));
             q.albedo = Vec3::splat(0.06);
             q.extinction = 1.0;
-            q.opacity = 0.7 * (1.0 - since / 3.2).max(0.0) * if left > t_land { fade } else { 1.0 };
+            q.opacity =
+                0.55 * (1.0 - since / 3.2).max(0.0) * if left > t_land { fade } else { 1.0 };
             q.rotation = TAU * r(6 + k);
             out.push(q);
         }

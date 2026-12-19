@@ -284,8 +284,7 @@ pub(super) fn place_unit(
     position: DVec3,
 ) -> UnitId {
     // A submarine's negative `Height` is her depth on the gauge (the keel): the stock
-    // single mission with `Height=-12` starts the boat at about 12 m on the gauge (an agent
-    // playing the original stock game, 2026-12-12, `notes/observed/handling/diving.md`),
+    // single mission with `Height=-12` starts the boat at about 12 m on the gauge,
     // the depth a `Depth(12)` order holds.
     let mut position = position;
     if unit.height < 0.0

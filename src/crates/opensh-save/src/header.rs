@@ -1,4 +1,4 @@
-//! The header every save starts with (ADR 0021 points 2 and 3): the top-level members
+//! The header every save starts with: the top-level members
 //! `format`, `kind`, `profile`, `layers`, `build` and `written` of the save's JSON object.
 
 use std::fmt;
@@ -48,8 +48,8 @@ impl fmt::Display for Kind {
     }
 }
 
-/// The data a save was made with: the profile id (`stock`, `oae`, `gwx`, `unknown`; ADR
-/// 0019) and the folder names of the layers above the base data root, bottom to top
+/// The data a save was made with: the profile id (`stock`, `oae`, `gwx`, `unknown`)
+/// and the folder names of the layers above the base data root, bottom to top
 /// (names only: a save never holds a path).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaveProfile {

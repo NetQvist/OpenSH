@@ -1,8 +1,8 @@
 # Simulation modelling
 
 Rules for building and fitting the simulation's physical models (the boat's motion, its
-buoyancy and planes, and other force models). The values themselves come from the data and
-the specification (`provenance.md`, `code-conventions.md`).
+buoyancy and planes, and other force models). The values themselves come from the data
+(`provenance.md`, `code-conventions.md`).
 
 ## Signs and directions
 - When a sign convention names an effect rather than a direction (the planes' "+ = rise"),
@@ -18,5 +18,5 @@ the specification (`provenance.md`, `code-conventions.md`).
 
 ## Probes after a change
 - After any change to the pitch or vertical model, probe a crash dive from flank and an
-  ordinary dive to periscope depth on the stock VIIC and compare with the recorded runs in
-  `notes/observed/handling/`.
+  ordinary dive to periscope depth on the stock VIIC and compare with the reference runs of
+  the real-data handling tests (`documentation/simulation/depth/README.md`).

@@ -5,12 +5,9 @@
 Code: `src/screws.rs` (input types, derivation; unit tests in `src/screws/tests.rs`), the particle groups join the
 effects pass (`renderer/prepare/groups.rs`), the surface boil is a sea patch of `shaders/ocean.wgsl`
 (the same `Boil` patch "Sinking ships" uses); the data's generator is read by
-`opensh_fxdata::prop_wash`. Observations: the cloud of fine bubbles round the screws of a dived
-boat (`notes/observed/presentation/underwater.md`, "Propeller wash of the dived boat"),
-bubbles and turbulence behind the screw (`notes/observed/presentation/environment.md`,
-`notes/observed/presentation/exterior-rendering.md`). The bubbles under water come from the
-particle library's propeller wash generator (`#Propeller_wake`,
-`notes/formats/controllers/dat-particle-generator.md`); the surface's churn, boil and
+`opensh_fxdata::prop_wash`. The intended look: the cloud of fine bubbles round the screws
+of a dived boat, bubbles and turbulence behind the screw. The bubbles under water come from the
+particle library's propeller wash generator (`#Propeller_wake`); the surface's churn, boil and
 spray, and the bubbles of a data set without the generator, are ours (*guess*) with the
 physical trend of cavitation (strong at the surface and at high tip speed, faint at depth).
 
@@ -54,16 +51,16 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   at flank) of its `Velocity` (in the data's 10 m unit: 2 m/s up) and `Weight` (−0.1 × 9.81
   m/s²); its width is `Size × SizeScale` (± variation) × the size curve in the same unit
   (2.7 m growing to 6.75 m: at 8 kn dived the cloud reaches 15–20 m aft and a few metres
-  up, as observed), its opacity `Opacity` (± variation) × the opacity curve × 0.12
+  up), its opacity `Opacity` (± variation) × the opacity curve × 0.12
   (`WASH_DATA_OPACITY`, *our fit*: drawn as given the overlapping metre-wide sprites were a
-  white blob, the observed cloud a soft veil), its albedo the first
+  white blob, the intended cloud a soft veil), its albedo the first
   `Color` key (linear) × `GlobalColorScale`, its rotation ± `Spin.Variation`; gone within
   0.15 m of the surface. Each particle is drawn as `WASH_SPLIT` (3) sprites: born three
   times as often at a third of the opacity (*our choice*; the mean cover kept). One sprite
   each left the bitmaps' cluster textures (`cloud_w_small_spots` a swirl, `bubbles_01` a
   ring of bubbles round a hole) legible as single rings, plainest while young (the opacity
   curve starts at 2.5 × its value at 0.3 of the life); split, the cloud is an even field of
-  fine bubbles as observed (two still showed faint swirls; sprite widths of 1 and 1.4 ×
+  fine bubbles (two still showed faint swirls; sprite widths of 1 and 1.4 ×
   `Size` instead of 2 × left the rings apart, sharper). About 200 sprites a screw at full
   throttle (about 0.5 ms at 1080p with the cloud over a fifth of the view).
 - Procedural bubbles (no generator in the data): a spiral of 26/s from three tip strands (radius `0.85 r + 0.3 r √a`, swirl
@@ -75,7 +72,7 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   ship's speed, ragged at its edge, little pale water round it (so the hull wake's own foam
   takes over behind it). It once used the sinking ships' `Boil` disc (radius the half
   length, a ring of foam and a pale haze out to about 9 ring widths): a pale cap with a
-  darker smooth middle, wider than the foam band, round the stern (observed).
+  darker smooth middle, wider than the foam band, round the stern.
 - Stateless like the other effect sets: closed form in age and seeded random numbers, same
   input, same bytes (`gpu_screws_deterministic_without_history`); `set_screws(None)`, an
   empty frame, a stopped screw or `EffectsSettings::OFF` leave frames byte-identical
@@ -87,7 +84,7 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
   nothing (premultiplied, discarded at zero), so no quad shows over the hull
   (`gpu_wash_sprite_never_darkens_a_bright_hull_outside_its_alpha`, the real-data
   `real_prop_wash` checks the alpha). The dark rectangle at the stern in close side views
-  is the rudder, not a sprite (the original's view shows the same slab).
+  is the rudder, not a sprite.
 - Seen from below the bubbles use the under-water light, fog and near veil of "Under water"
   (`water_veil`, as the hulls and the sea bed: with the fog alone near bubbles kept their
   full daylight and read white against the veiled hull).
@@ -97,8 +94,7 @@ renderer.set_effect_sprite(EffectSprite::Wash(i), Some((&texture, SpriteAlpha::A
 strings of single small bubbles rising off a dived boat's casing, tower and fore deck.
 - **Data**: every boat's model carries 15–17 nodes along its casing, tower rails and fore
   deck with a `ParticleGenerator` seen under water (`VisibleUnderWater` `Under`; the node
-  names start `@Secondary_bubbles_`; format: `notes/formats/controllers/dat-trail-particles.md`,
-  "Torpedo bubbles", "Hull"). Read per boat class when its first unit is seen, the nodes'
+  names start `@Secondary_bubbles_`). Read per boat class when its first unit is seen, the nodes'
   places in the model (the waterline lift taken off) and their generators registered with
   the classes' hull sprays (`HullSprayBook::add_set`, sprites resolved as the sprays'),
   equal generators once.
@@ -126,8 +122,7 @@ strings of single small bubbles rising off a dived boat's casing, tower and fore
   every frame next to the hull streams (window and museum).
 - **Checked**: unit tests of the reader (units in metres) and of the drawing (capped,
   under the sea, left behind under way, same input same bubbles); stills of a dived Type
-  VII from beside and from behind (`tools/local/effects5/bubbles-*.png`, local) against
-  the observed picture of the original (`notes/observed/presentation/underwater.md`).
+  VII from beside and from behind (`tools/local/effects5/bubbles-*.png`, local).
 
 **Game call** (`opensh` crate): each frame, for every screw of every visible ship or
 submarine (the model's propeller nodes posed with the hull; the player's and AI units),

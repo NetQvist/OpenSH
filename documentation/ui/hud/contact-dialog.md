@@ -10,10 +10,9 @@ fixes their order. `Hud::show_spotting(ui, kind)` opens it (the tick box clear),
 `Hud::spotting()` tells what it is open for, `Hud::take_spotting_answers()` returns
 `SpottingAnswer { kind, choice, set_default }`, `close_spotting` closes it unanswered. While
 it is open `Hud::handle` swallows every input (keys included) and only its lines and tick
-box react. Its look (stock: Engage at the top, then Maintain, Dive, the tick box) matches the
-observation in the original stock game. Drawn as the data
+box react. Its look (stock: Engage at the top, then Maintain, Dive, the tick box): drawn as the data
 defines it (same in the three sets): `Msg bkgr` fills the 450×300 box with the 50 % black
-swatch `bkgr.tga` (crop `0,0,4,4`: a repeat, `notes/formats/menu-ini/README.md`); the title is a
+swatch `bkgr.tga` (crop `0,0,4,4`: a repeat); the title is a
 scroll text with a transparent `Color` and white state colours (centred, wrapped); the
 answer lines are buttons with `Color` alpha 0x32 over the same swatch (a faint darker bar)
 and text in their state colours (grey `0xAAAAAA`, white under the pointer); the tick box

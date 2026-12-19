@@ -24,10 +24,7 @@ profile around 25 km).
   with the ocean they are clamped to the horizon, see "Ocean").
   The sun disc (limb darkening) is added through the air. Its apparent radius is
   `SkyDesc::sun_angular_radius`, default 0.55° (`sky::DEFAULT_SUN_RADIUS_DEG`, about twice
-  the real 0.27°, so it reads at game fields of view; our inference: the original also draws
-  its sun larger than life, from a disc about 80 px across at 1920 px in the observed
-  screenshots of the original, `notes/observed/presentation/environment.md`, field of view
-  not known); its radiance is the sun illuminance over the disc's solid angle, so the size
+  the real 0.27°, so it reads at game fields of view, *our choice*); its radiance is the sun illuminance over the disc's solid angle, so the size
   does not change the light, and is capped at 30 000 (half-float range). The viewpoint altitude is the camera's y, clamped to 1 m–90 km.
 - **One model, two copies**: `sky.rs` (CPU) and `atmosphere.wgsl` (GPU, shared by the sky
   and the ocean through `integrate_scattering`) share constants and
@@ -39,9 +36,9 @@ profile around 25 km).
 - **After sunset** (`sky::twilight_scatter`, *art direction*): the model's scattered sunlight
   (sky, aerial perspective, the sky's ambient; the GPU through `frame.sun_illuminance`, the
   CPU in `radiance` and `aerial`) fades out as the sun sinks from the horizon to 3.5° below
-  it (`TWILIGHT_SCATTER_DEG`). Once the sun is down the original's sky is the same
-  blue-grey all round, where the model kept a pink glow over the set sun
-  (`notes/observed/presentation/daylight.md`); the weather's twilight glow lights the sky
+  it (`TWILIGHT_SCATTER_DEG`). Once the sun is down the intended sky is the same
+  blue-grey all round, where the model kept a pink glow over the set sun; the weather's
+  twilight glow lights the sky
   from there on (`weather.md`).
 - **Units**: `SkyDesc::sun_illuminance` defaults to 3.4 (white), which gives a noon sun colour
   close to the v1 default. A clear sky is physically much darker than sunlit surfaces (the
@@ -51,13 +48,13 @@ profile around 25 km).
   a sky-view table for a cheaper per-pixel cost on weak GPUs (the cheap path today is
   `Background::Color`). Clouds, fog, moon and stars: "Weather and night". The sun position
   from date, time and place comes from `opensh-core::astro` (the viewer's `--clock`; the
-  game from the simulation, ADR 0009).
+  game from the simulation).
 
 ## Sky from the data
 
 With the data's pictures set (`Renderer::set_sky_images`, `opensh_render::data_sky`; the
 game: `opensh_app::sky_data`, `MissionSky` in `opensh::sky`) the sky pass draws the data
-set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
+set's sky instead of the model's sky radiance:
 
 - **Picture**: the sea region's sky dome picture (`SkyColors_*.dat`), two tiles blended by
   the sun's altitude through the sky scene's `EnvSim.Sky[]` keys (keys without a tile are
@@ -69,10 +66,10 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   tile 8; `SkyImages::moon`, an atlas layer like the sun's). The tile follows the moon's
   place in its cycle (`data_sky::moon_tile`, `NightSky::moon_cycle`); the picture's opacity
   follows the sun: none at 10° above the horizon, half at the horizon, full from 10° below, a
-  straight line between (`moon_opacity`; twoteam/behaviour_spec_two_team.md 5.5 (A)); the sun's
+  straight line between (`moon_opacity`); the sun's
   height is its only input, weather, cloud cover and fog do not change the disc's opacity (the
-  cloud layer is drawn over it like over the rest of the sky; whether fog tints it is not
-  settled, 5.5 (A?), so it is not), "up" towards the zenith,
+  cloud layer is drawn over it like over the rest of the sky; fog does not tint it), "up"
+  towards the zenith,
   its radiance the old disc's. It lights nothing (`weather.md`, "Night"). Without the data's
   sky the model's shaded disc is drawn.
 - **Haze band**: the sky scene's `fog` mesh and texture give the band's opacity by
@@ -88,13 +85,18 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   exposure), and the picture goes through the inverse of the tone curve
   (`frame.wgsl` `ds_tone_inverse`, scaled so the band's luminance is unchanged): every
   texel of the picture premultiplied by its alpha over black comes out on the screen as
-  stored. That is the original's sky at every observed hour, its horizon band the tables'
-  `FogColor` (`notes/observed/presentation/daylight.md`).
+  stored. That is the intended sky at every hour, its horizon band the tables'
+  `FogColor`.
 - **Sun**: the sky scene's `Sun` quad and texture (`sun_b.tga`'s alpha) at
   `atan(half edge × SunRelativeSize / SunRadius)` by sun altitude (stock 1.42° half-size by
-  day, 2.37° at 4°; OAE 0.34° by day, 0.92° at the horizon; GWX 0.83°), in `SunColor` at
-  `SUN_DISC_GAIN` 12 × the horizon (*our choice*: clipped white, as observed). The model's
-  disc is not drawn.
+  day, 2.37° at 4°, OAE 0.34° by day, 0.92° at the horizon, GWX 0.83°).
+  The angular size drives both the glare and the bright core. Above the solar radius
+  (0.00465 rad) the core grows more slowly. The atlas supplies its opacity and
+  `SunColor` sets its base radiance at `SUN_DISC_GAIN` 12 × the horizon scale. The
+  centre peaks at 3.2 times that level with a 30,000 radiance cap. The shader softens
+  the limb over a pixel and reddens the beam using the atmosphere's transmittance.
+  The direct beam fades through the volume separately from the foreground haze
+  so opaque clouds cannot reproduce the solar disc in scattered light.
 - **Low sun** (`atmosphere.wgsl`, `ds_low_sun`): the dome and the sea's
   reflection both add forward scattering before the clouds. For this
   approximation the sun path starts one aerosol scale height above the sea.
@@ -102,21 +104,18 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   phase function sets the angular spread. The effect fades with cloud cover,
   below the horizon and as the sun climbs above about 14°.
 - **Halo and glare** (`pass/glare.rs`, `shaders/glare.wgsl`): `data/Misc/sunhalo.tga` as a
-  sprite round the sun (half-size `HALO_SIZE` 6.5 sun quads, *fit to the observation*: disc
-  about 80 px, halo 400–600 px at 1920 px) in `SunHaloColor` as stored × the data's halo fade (full at the sun's 0°, gone at −1°) ×
-  the sun's transmittance (the data's cloud layer's opacity at the sun when it is drawn,
-  else the deck's mean; none with the clouds off), added in display colours: the halo's sRGB value is added to the
-  sRGB value of the sky behind it (the sky picture and band at the pixel, `ds_dome_stored`)
-  and the pass adds the radiance that takes the pixel there (*our reading*: the original's
-  halo brightens a sunset's sky as a screen-colour addition, a soft glow that runs into
-  white near the sun; added as radiance the stored colours vanished in a bright sky). Drawn
+  modulation of a smooth radial falloff around the sun. The angular spread combines
+  `HALO_SIZE` (6.5 sun quads) with 0.16 rad of atmospheric spread in quadrature.
+  The pass adds linear HDR light using `SunHaloColor`, the sky brightness scale,
+  the data's halo fade (full at 0°, gone at −1°) and cloud transmission towards
+  the sun. This keeps the normal highlight rolloff through bloom and tonemapping. Drawn
   after the particles. The vertex shader reads the scene depth at 13 points over the sun's
-  disc: the halo shows by the share nothing covers, so a hull, mast or the sea's horizon in
-  front of the sun takes it away whole; the disc itself is hidden per pixel.
+  disc. Only visible sky samples contribute, so the glare fades as the sun moves
+  behind a mast or across the screen edge. Depth hides the disc per pixel.
 - **The sea's reflection** (`SkyImages::reflection`, the dome material's `specular` map
-  `reflex_*`, `notes/formats/env.md`): the sea's reflected sky (`ocean.wgsl`
+  `reflex_*`): the sea's reflected sky (`ocean.wgsl`
   `data_sky_reflected`) is that picture along the ray flattened as for the model's sky
-  (`REFLECTION_FLATTEN` 0.5: the original's sea brightens towards the horizon), mapped
+  (`REFLECTION_FLATTEN` 0.5: the sea brightens towards the horizon), mapped
   over the dome as the sky picture is (same tiles by sun height, same turn to the sun,
   same brightness scale, the same inverse tone curve with its display value capped at
   0.6, `DS_REFLECTION_TOP`, so the painted glitter is not lifted far above the sky), its
@@ -134,15 +133,19 @@ set's sky instead of the model's sky radiance (`notes/formats/sky-scene.md`):
   (each weather type's texture mapped as the data's cloud dome maps it, `weather.md`
   "Clouds from the data"), seen through the fog along the view (the data's clouds fog ends
   lie inside the cloud dome), in front of the sun disc; with the volumetric clouds the
-  deck fades into the fog towards the horizon by its cover. The sea reflects the layer (or
+  deck drawn in world space, distant banks fade into the horizon haze.
+  In clear daylight under broken clouds, the atmospheric scattering model
+  contributes up to 42 % of the sky hue and a vertical brightness gradient
+  before the band's colour and sun are added. It fades out with fog, overcast,
+  low sun or a clear cloud texture. The sea reflects the layer (or
   the volume's panorama, `clouds.md`) by `CloudsReflection` and its glint takes the tables' `SunReflectColor` (`ocean/README.md`). The
   picture itself is not fogged (the data's sky fog ends
   lie beyond the far distance) but in rain or snow, veiled towards the band's colour by
   the precipitation's own mist along the view (a drizzle a little, a storm wholly: the
-  original's storm sky is the tables' `FogColor`, `notes/observed/presentation/clouds.md`).
+  storm sky is the tables' `FogColor`).
   In fog the data's cloud banks over it fade into that colour (`sky-banks.md`). Under the
   deck the sun disc is drawn after the clouds and the precipitation's veil: a small crisp
-  disc through heavy fog, as the original shows it.
+  disc through heavy fog.
 - Below the horizon without an ocean the model's ground stays; under water nothing changes.
 
 Without the pictures (the viewer without data, tests) the model's sky is drawn.
@@ -155,7 +158,7 @@ with a warning (`RendererOptions::msaa_samples`). Samplers: trilinear, 16× anis
 The night sky (`shaders/sky_stars.wgsl`, prepended to the sky pass only, its group 3) is
 drawn behind the clouds, the haze band and the fog, under the data's sky picture where it
 lets the night through (the picture's alpha) and over the model's night glow without it.
-Graphics are our own choice here (the observer's rule): the aim is a clear night at sea as
+Graphics are our own choice here: the aim is a clear night at sea as
 the eye sees it. Its pieces:
 
 - **The stars**: `opensh_core::stars::night_sky_stars` (`NIGHT_SKY_STARS`), the 5 044 real
@@ -200,7 +203,7 @@ the eye sees it. Its pieces:
   No crosses or spikes (the naked eye sees none). Colour from B-V (blue-white, white,
   yellowish, orange, red-orange), subtle and only on the bright stars (faint light is seen
   without colour; none from magnitude 4).
-- **Shimmer** (twoteam/behaviour_spec_two_team.md 5.4 (A)): every frame each star has a one in
+- **Shimmer**: every frame each star has a one in
   five chance (a hash of the star's catalogue index and the frame's animation clock,
   `wx_hash`) of being drawn smaller, at a random 60-100 % of its size; while the game clock
   stands still the shimmer stands still too.
@@ -210,7 +213,7 @@ the eye sees it. Its pieces:
   eye 1 + 11 × its phase brightness × its height (full up to 25°). The limiting magnitude is
   6 + 1.25 log10 of it (about 4.6 under a high full moon, 3 at the end of nautical twilight):
   fainter stars fade out, and the Milky Way fades by it. The moon still lights nothing in
-  stock and GWX (5.5 (A), `weather.md`), so the moonlit sky's own brightening is not drawn;
+  stock and GWX (`weather.md`), so the moonlit sky's own brightening is not drawn;
   only what it washes out.
 - **The Milky Way** (`sky_milky_way`): procedural in galactic coordinates
   (`stars::EQUATORIAL_TO_GALACTIC`, J2000): a band along the galactic plane, wider and

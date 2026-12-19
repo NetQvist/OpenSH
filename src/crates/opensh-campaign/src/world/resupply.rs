@@ -1,4 +1,4 @@
-//! Resupply at sea and in port (the observer, 2026-12-13, `notes/observed/career/campaign-world.md`):
+//! Resupply at sea and in port:
 //!
 //! - **U-tankers** (none in stock; OAE and GWX): a boat alongside a U-tanker that chooses
 //!   "Continue mission" at the dock prompt gets 1–4 torpedoes, some hull repair and fuel
@@ -20,7 +20,7 @@
 //! - U-tankers: submarines of the U-tanker classes ([`is_tanker`]) of the player's side
 //!   ([`DockKind::Tanker`]), met as units in the simulation.
 //!
-//! Docking (the observer, 2026-12-14, estimates; no data holds a distance or speed: the naval
+//! Docking (tuned; no data holds a distance or speed: the naval
 //! base unit is a 1 × 1 m point at the flotilla's departure point, searched): alongside a
 //! U-tanker or supply ship within about 300 m at 2 kn or less, in port inside the harbour
 //! (well within 3 km: ours 1.5 km). The supply then takes [`SUPPLY_MINUTES`] (ours) and is

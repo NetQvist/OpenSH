@@ -1,6 +1,6 @@
 //! Memory budget of a campaign patrol (`#[ignore]`, `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX`; relative roots are resolved against `src/`; see
-//! `documentation/audio.md`, "Memory").
+//! `documentation/game/memory.md`).
 //!
 //! The headless patrol of the observer's measurement (54.2N 7.5E, the default date and boat,
 //! 200 km of traffic) with the sea floor, plus the CPU side of the window's unit models:

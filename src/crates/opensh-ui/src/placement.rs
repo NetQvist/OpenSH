@@ -1,4 +1,4 @@
-//! Canvas → screen mapping for modern displays (ADR 0008).
+//! Canvas → screen mapping for modern displays.
 //!
 //! The layout data is absolute pixels on a fixed canvas (1024x768 stock, 1920x1080 for the
 //! mods' rebuilt pages) with no anchors. OpenSH places it on any screen from 4:3 to 21:9:
@@ -135,8 +135,8 @@ pub enum PageMode {
 
 /// Pages placed as HUD overlays (anchored pieces), by listed name without the `Page`
 /// prefix. Everything else is a screen page, centred whole. This is OpenSH layout data
-/// (ADR 0008: "the anchoring of each original element is data in OpenSH"), not from the
-/// original files: the always-present in-game HUD and the camera/console overlays.
+/// (the anchoring of each element is data in OpenSH), not from the
+/// game's files: the always-present in-game HUD and the camera/console overlays.
 pub const HUD_PAGES: &[&str] = &[
     "layout",
     "console",

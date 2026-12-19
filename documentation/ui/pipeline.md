@@ -70,18 +70,18 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
 
 ## Drawing quality
 - Texels filtered in linear light with premultiplied alpha; layers blended in gamma space
-  (sRGB-encoded values, premultiplied), as the original's 2D (`documentation/rendering/ui-backend.md`,
+  (sRGB-encoded values, premultiplied) (`documentation/rendering/ui-backend.md`,
   "Blending"); output sRGB RGBA8. Items whose `MatFlags` lack bit 0 draw their pictures
   opaque; the pictures of `TexFmt=0x5` items are loaded with 4 bits per channel, rounded
   (`assets::to_rgba4`; the crew page's half-black boxes so let 8/15 of the background
-  through, as observed); both by texture key prefixes (`assets::mark_material_blends`).
+  through); both by texture key prefixes (`assets::mark_material_blends`).
 - Downscaling: trilinear over the mip chain (`opensh_render::mipmap`, alpha-weighted).
 - Upscaling: Catmull-Rom bicubic on level 0, clamped to the premultiplied range (the GPU
   can use an edge-directed or a sharp-bilinear filter instead, and crisp text:
   `documentation/rendering/ui-scaling.md`; the CPU raster always draws Catmull-Rom).
 - Sampling never reads outside the quad's crop (no bleeding between sprite cells); quad
   edges are anti-aliased by pixel coverage. Unturned pictures of the layout are placed on
-  whole screen pixels (`draw::snap_to_pixels`), as the original's lay at its native
+  whole screen pixels (`draw::snap_to_pixels`), as the stock layout lies at its native
   resolution: pieces that meet on the canvas meet on screen at any scale (with fractional
   edges both covered part of the shared pixel and the clear colour showed through a 1-px
   seam: the stock binoculars at 1920 × 1080 and 2492 × 1319, CPU and GPU alike). Turned
@@ -90,17 +90,17 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
   nothing but stays placed (its rectangle still counts, e.g. for an optic's opening).
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other
   sprite (magnified, with their shape fields: "Shape fields"). Metrics not in the files: line height = tallest glyph; advance = the glyph
-  rectangle's width, no letter spacing (fitted to the original's station titles:
-  `notes/observed/ui/hud.md`, "Station title label"); space = the common width of
+  rectangle's width, no letter spacing (fitted to the stock station titles); space = the common width of
   a fixed-pitch face, else the width of the digit `0` (fitted), else 40 % of the line
   height. The fixed-pitch
-  typewriter face matches the main-menu text width observed in screenshots of the original (`notes/observed/ui/front-end-menus.md`) to about 1 canvas px.
+  typewriter face matches the main-menu text width to about 1 canvas px.
   Typographic quotes no face has (cp1252 „ ‘ ’ “ ”, used by some German and French
   strings) borrow the plain `"` / `'` glyphs (ours); a code without a glyph (the no-break
   space) advances by a space (`game/languages.md`, "Fonts").
 
 ## Shape fields
-ADR 0008 preferences 1 and 2 for the art that is an outline: the font glyphs and the
+Geometric elements are redrawn at native resolution and text is drawn as a distance field;
+this is the outline treatment for the art that is an outline: the font glyphs and the
 turning pieces (`Display=5`: dial needles, pointers, rings, knobs). The data's art is
 bitmaps with anti-aliased edges; OpenSH keeps drawing the data's pictures (colours, layout,
 advances, line heights, TABs, `TextStyle` all unchanged) and only redraws their outline:

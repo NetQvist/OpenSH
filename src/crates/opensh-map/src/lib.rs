@@ -2,12 +2,11 @@
 //! boat, its contacts, the plotted course, torpedo tracks and the TDC's solution, with the plotting
 //! tools (`documentation/game/maps.md`, "Maps").
 //!
-//! Sources: `notes/manual/sensors-and-radio.md` (navigation map, its tools),
-//! `notes/manual/attack-stations.md` (attack map: contacts, the solution as a red line,
-//! pan by drag, zoom by Tab or wheel), `notes/observed/ui/stations.md` (chart look: pale sea,
+//! The navigation map has its tools; the attack map shows contacts, the solution as a red
+//! line, pans by drag and zooms by Tab or wheel. Chart look: pale sea,
 //! cream land, blocky coasts, scale bar lower left, compass rose lower right, a tool strip
 //! along the top right; the attack map as pale blue paper without a grid, a red solution
-//! line and a green time-stamped line). Layout and symbols are ours (ADR 0008's styled UI
+//! line and a green time-stamped line. Layout and symbols are ours (a styled UI
 //! comes later).
 //!
 //! - [`MapState::update`] runs for every new snapshot, map open or not: it records the
@@ -91,7 +90,7 @@ pub enum MapScreen {
 }
 
 impl MapScreen {
-    /// Title as the original's screen label (`notes/observed/ui/hud.md`): the data's line.
+    /// Title as the screen label: the data's line.
     pub fn title_id(self) -> u32 {
         match self {
             MapScreen::Navigation => crate::text_ids::NAVIGATION_MAP,
@@ -113,6 +112,25 @@ impl Default for MapRealism {
     fn default() -> Self {
         Self {
             contact_vectors: true,
+        }
+    }
+}
+
+/// How many decimals the plotting tools write, and whether the ruler marks its line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolStyle {
+    /// Decimals of: the ruler's start label, the marks along the ruler (km), the ruler's
+    /// length (km), the dividers' radius (km), the protractor's angle (degrees).
+    pub decimals: [usize; 5],
+    /// The ruler carries a labelled dot every scale-bar length.
+    pub ruler_marks: bool,
+}
+
+impl Default for ToolStyle {
+    fn default() -> Self {
+        Self {
+            decimals: [1, 1, 1, 1, 0],
+            ruler_marks: true,
         }
     }
 }
@@ -244,6 +262,8 @@ pub struct MapState {
     pub last_measurement: Option<Measurement>,
     /// What the realism settings allow.
     pub realism: MapRealism,
+    /// The plotting tools' digits and marks (a data set's own, see [`ToolStyle`]).
+    pub tool_style: ToolStyle,
     /// The original HUD's map page shows its own tool buttons (`Hud::map_view`): the
     /// chart then leaves out OpenSH's tool strip and info panel.
     pub original_tools: bool,

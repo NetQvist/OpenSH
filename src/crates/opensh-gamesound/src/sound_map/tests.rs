@@ -1,5 +1,5 @@
 use super::*;
-use opensh_sim::Tick;
+use opensh_sim::{EngineOrder, Tick};
 
 fn snap() -> Snapshot {
     Snapshot {
@@ -20,20 +20,200 @@ fn snap() -> Snapshot {
 
 #[test]
 fn the_hydrophone_hears_best_on_its_bearing() {
-    let on = hydrophone_mix(0.0, 0.5, 0.5, 1.0);
-    let near = hydrophone_mix(8f64.to_radians(), 0.5, 0.5, 1.0);
-    let off = hydrophone_mix(90f64.to_radians(), 0.5, 0.5, 1.0);
-    assert!(
-        on.gain > near.gain && near.gain > 4.0 * off.gain,
-        "{on:?} {near:?} {off:?}"
-    );
+    let contact = |offset_deg: f64, distance: f64| HydrophoneContact {
+        offset: offset_deg.to_radians(),
+        distance,
+        margin: 0.5,
+        engine_level: 1.0,
+        pitch: 1.1,
+        size: 20.0,
+    };
+    let on = hydrophone_mix(&contact(0.0, 5000.0), 1.0);
+    let near = hydrophone_mix(&contact(8.0, 5000.0), 1.0);
+    let off = hydrophone_mix(&contact(90.0, 5000.0), 1.0);
+    // 1 − 0.4 × 5/40 on the bearing; 0.7 on the cone's edge; nothing outside it. At 8°:
+    // (cos 8° − cos 10°) / (1 − cos 10°) = 0.359 of the way in, 0.808 of the level.
+    assert!((on.level - 0.95).abs() < 1e-5, "{on:?}");
+    assert!((near.level - 0.95 * 0.8078).abs() < 1e-3, "{near:?}");
+    assert_eq!(off.level, 0.0);
     assert!(on.occlusion < near.occlusion && near.occlusion < off.occlusion);
-    // Nearer inside the range: louder; the volume knob scales it; faster: higher.
-    assert!(hydrophone_mix(0.0, 0.9, 0.5, 1.0).gain > on.gain);
-    assert!((hydrophone_mix(0.0, 0.5, 0.5, 0.5).gain - 0.5 * on.gain).abs() < 1e-6);
-    assert!(hydrophone_mix(0.0, 0.5, 1.0, 1.0).pitch > on.pitch);
-    // At the range's edge still faintly heard.
-    assert!(hydrophone_mix(0.0, 0.0, 0.0, 1.0).gain > 0.1);
+    assert_eq!(on.pitch, 1.1, "the contact's own note");
+    // Far out: 0.6 of the level from 40 km on; half-way 0.8.
+    assert!((hydrophone_level(0.0, 80_000.0, 0.0) - 0.6).abs() < 1e-6);
+    assert!((hydrophone_level(0.0, 20_000.0, 0.0) - 0.8).abs() < 1e-6);
+    // Right beside the boat it is heard from any side: 0.97 → 0.70 over 100 m.
+    let behind = std::f64::consts::PI;
+    assert!((hydrophone_level(behind, 0.0, 0.0) - 0.97).abs() < 1e-6);
+    assert!((hydrophone_level(behind, 50.0, 0.0) - 0.835).abs() < 1e-5);
+    assert_eq!(hydrophone_level(behind, 150.0, 0.0), 0.0);
+    // The knob turns it between 0.8 and 1 of the level; a stopped engine is silent.
+    let low = hydrophone_mix(&contact(0.0, 5000.0), 0.0);
+    assert!((low.level - 0.8 * on.level).abs() < 1e-5);
+    let stopped = HydrophoneContact {
+        engine_level: 0.0,
+        ..contact(0.0, 5000.0)
+    };
+    assert_eq!(hydrophone_mix(&stopped, 1.0).level, 0.0);
+}
+
+#[test]
+fn a_big_contact_close_by_fills_more_of_the_dial() {
+    let ten = 10f64.to_radians();
+    // From 1 km out the cone is its own 10°, whatever the size.
+    assert_eq!(cone_half_width(1000.0, 30.0), ten);
+    assert_eq!(cone_half_width(5000.0, 30.0), ten);
+    assert_eq!(cone_half_width(500.0, 0.0), ten);
+    // Nearer it opens by the angle the contact takes up: 20 m at 500 m, 2.29°.
+    assert!((cone_half_width(500.0, 20.0) - (ten + 0.04f64.atan())).abs() < 1e-12);
+    assert!(cone_half_width(200.0, 20.0) > cone_half_width(500.0, 20.0));
+    // 11° off: missed at 1 km, heard at 500 m (just inside the opened edge, near 0.7).
+    let eleven = 11f64.to_radians();
+    assert_eq!(hydrophone_level(eleven, 1000.0, 20.0), 0.0);
+    let heard = hydrophone_level(eleven, 500.0, 20.0);
+    assert!(heard > 0.74 && heard < 0.77, "{heard}");
+    assert_eq!(hydrophone_level(eleven, 500.0, 0.0), 0.0);
+    // Never past a right angle: a contact behind is not heard by the cone.
+    assert_eq!(hydrophone_level(std::f64::consts::PI, 200.0, 500.0), 0.0);
+}
+
+#[test]
+fn a_sinking_hull_fades_as_she_goes_deeper() {
+    // Full while she settles and down to 20 m, then evenly down to 0.6 at 200 m and below.
+    for depth in [-3.0, 0.0, 12.0, 20.0] {
+        assert_eq!(sinking_hull_level(depth), 1.0, "{depth}");
+    }
+    assert!((sinking_hull_level(65.0) - 0.9).abs() < 1e-6);
+    assert!((sinking_hull_level(110.0) - 0.8).abs() < 1e-6);
+    assert!((sinking_hull_level(155.0) - 0.7).abs() < 1e-6);
+    for depth in [200.0, 350.0, 5000.0] {
+        assert!((sinking_hull_level(depth) - 0.6).abs() < 1e-6, "{depth}");
+    }
+    assert_eq!(sinking_hull_level(f64::NAN), 1.0);
+    // As a headphone contact: her hull at that level and its own pitch, more muffled far out.
+    let near = sinking_hull_contact(0.0, 2000.0, 110.0, 20.0);
+    assert!((near.engine_level - 0.8).abs() < 1e-6);
+    assert_eq!(near.pitch, 1.0);
+    assert!((near.margin - 0.95).abs() < 1e-12);
+    assert_eq!(sinking_hull_contact(0.0, 60_000.0, 0.0, 20.0).margin, 0.0);
+    let deep = hydrophone_mix(&sinking_hull_contact(0.0, 2000.0, 250.0, 20.0), 1.0);
+    let shallow = hydrophone_mix(&sinking_hull_contact(0.0, 2000.0, 10.0, 20.0), 1.0);
+    assert!((deep.level / shallow.level - 0.6).abs() < 1e-5);
+    assert_eq!(deep.pitch, 1.0);
+}
+
+/// Follows a ship lost at 0 s every half second from 0 s up to `end` s with her depth by
+/// time; the first time she goes quiet (`None`: she sounds throughout).
+fn quiet_at(end: f64, depth: impl Fn(f64) -> f64) -> Option<f64> {
+    let mut w = WreckWatch::default();
+    (0..=(end * 2.0) as usize)
+        .map(|k| k as f64 * 0.5)
+        .find(|&t| !w.sounds(0.0, t, Some(depth(t))))
+}
+
+#[test]
+fn a_wreck_that_comes_to_rest_goes_quiet() {
+    // Down 1 m/s for 30 s, then resting on the bottom at 30 m: quiet once she has held
+    // still for the window, not before.
+    let settles = |t: f64| t.min(30.0);
+    let quiet = quiet_at(120.0, settles).expect("goes quiet");
+    assert!(
+        quiet > 30.0 + WRECK_REST_WINDOW_S - 1.0 && quiet <= 30.0 + WRECK_REST_WINDOW_S + 0.5,
+        "{quiet}"
+    );
+    // Gone at 500 m, where she leaves the scene, even still going down.
+    let plunges = |t: f64| 5.0 * t;
+    assert_eq!(quiet_at(200.0, plunges), Some(WRECK_GONE_DEPTH_M / 5.0));
+}
+
+#[test]
+fn a_wreck_still_going_down_sounds_on() {
+    // A slow founder: 6 cm a second for ten minutes (0.6 m every window).
+    assert_eq!(quiet_at(600.0, |t| 0.06 * t), None);
+    // Down in steps: 2 m at once, then still for nearly the window, again and again.
+    assert_eq!(quiet_at(300.0, |t| 2.0 * (t / 10.0).ceil()), None);
+}
+
+#[test]
+fn a_ship_hanging_at_the_surface_sounds_on() {
+    // Lost but still afloat (a merchant settling slowly): not at rest at the surface, for
+    // the first minute and beyond, and not settled 3 m down either.
+    assert_eq!(quiet_at(120.0, |_| 0.0), None);
+    assert_eq!(quiet_at(120.0, |t| 0.4 * (t * 0.3).sin()), None);
+    assert_eq!(quiet_at(120.0, |t| (0.5 * t).min(3.0)), None);
+    // Within the safety cap only, and never once she left the scene.
+    let mut w = WreckWatch::default();
+    assert!(w.sounds(100.0, 100.0 + SINKING_SOUND_CAP_S, Some(0.0)));
+    assert!(!w.sounds(100.0, 101.0 + SINKING_SOUND_CAP_S, Some(0.0)));
+    assert!(!WreckWatch::default().sounds(0.0, 5.0, None));
+    // A depth not known: sounding on.
+    assert_eq!(quiet_at(60.0, |_| f64::NAN), None);
+}
+
+#[test]
+fn enemy_pings_by_loudness_and_place() {
+    // The level is the simulation's loudness on the table's scale; at the hydrophone 3 more,
+    // at most full.
+    assert_eq!(ping_level(100.0, false), 1.0);
+    assert!((ping_level(79.0, false) - 0.79).abs() < 1e-6);
+    assert!((ping_level(79.0, true) - 0.82).abs() < 1e-6);
+    assert_eq!(ping_level(99.0, true), 1.0);
+    assert_eq!(ping_level(-5.0, false), 0.0);
+    assert_eq!(ping_level(f64::NAN, true), 0.0);
+    let s = snap();
+    let ping = ev(SimEventKind::PingHeard {
+        by: UnitId(1),
+        target: UnitId(0),
+        loudness: 85.0,
+    });
+    // Inside the submerged boat: the ping and its echo through the hull, both at 0.85.
+    let cues = event_cues(&ping, &s, &ctx(Listening::Interior));
+    assert_eq!(names(&cues), ["Sonar.Ping", "Sonar.Ping_Coat"]);
+    assert!(cues.iter().all(|c| (c.volume - 0.85).abs() < 1e-6));
+    // On the bridge or outside: not heard.
+    for at in [
+        Listening::Deck,
+        Listening::AboveWater,
+        Listening::BelowWater,
+    ] {
+        assert!(event_cues(&ping, &s, &ctx(at)).is_empty(), "{at:?}");
+    }
+}
+
+#[test]
+fn the_boats_fittings_are_lower_from_inside() {
+    let at = DVec3::ZERO;
+    for name in [
+        "Submarine.DiveIn",
+        "Submarine.ToSurface",
+        "Submarine.TorpDoor",
+    ] {
+        let cue = Cue::at(name, at);
+        assert_eq!(cue.volume, 1.0);
+        assert_eq!(cue.heard_from(Listening::Interior).volume, 0.85, "{name}");
+        assert_eq!(cue.heard_from(Listening::Deck).volume, 1.0, "{name}");
+        assert_eq!(cue.heard_from(Listening::AboveWater).volume, 1.0, "{name}");
+    }
+    // Other sounds keep their level inside; a level already set is lowered from there.
+    assert_eq!(
+        Cue::at("Submarine.TanksFlood", at)
+            .heard_from(Listening::Interior)
+            .volume,
+        1.0
+    );
+    let half = Cue::at("Submarine.DiveIn", at).level(0.5);
+    assert!((half.heard_from(Listening::Interior).volume - 0.425).abs() < 1e-6);
+    assert_eq!(Cue::at("X", at).level(-1.0).volume, 0.0);
+    // The tube door of a torpedo fired from inside.
+    let fired = ev(SimEventKind::TorpedoFired {
+        shooter: UnitId(0),
+        torpedo: UnitId(5),
+        tube: 0,
+    });
+    let cues = event_cues(&fired, &snap(), &ctx(Listening::Interior));
+    assert_eq!(cues[0].volume, 0.85);
+    assert_eq!(cues[1].volume, 1.0, "the launch itself is not a fitting");
+    let outside = event_cues(&fired, &snap(), &ctx(Listening::AboveWater));
+    assert_eq!(outside[0].volume, 1.0);
 }
 
 fn ctx(listening: Listening) -> CueContext {
@@ -239,14 +419,25 @@ fn places_curves_and_bands() {
     assert_eq!(listening(Vantage::Outside, 5.0), Listening::AboveWater);
     assert_eq!(listening(Vantage::Outside, -3.0), Listening::BelowWater);
     assert_eq!(environment(Listening::Interior).exterior_cutoff_hz, 800.0);
-    let (p0, v0) = engine_curve(0.3);
-    let (p1, v1) = engine_curve(1.0);
-    assert!(p1 > p0 && v1 > v0 && (p1 - 1.15).abs() < 1e-6);
+    assert_eq!(
+        environment(Listening::BelowWater).rolloff,
+        opensh_audio::spatial::ROLLOFF_WATER
+    );
+    assert_eq!(environment(Listening::Deck).rolloff, 1.0);
     assert_eq!(compression_mix(1), (1.0, 1.0));
     assert_eq!(compression_mix(32), (0.0, 0.0));
     let b = beds(Listening::Deck, 10.0, 2);
     assert_eq!(b[0].0, "Ambient.OceanSkyline");
+    assert!((b[0].1 - crate::ambience::sea_level(10.0)).abs() < 1e-6);
+    assert_eq!(
+        beds(Listening::Deck, 3.0, 0)[0],
+        ("Ambient.OceanSkylineLight", 1.0)
+    );
     assert_eq!(b[2], ("Ambient.RainLocal", 1.0));
+    assert_eq!(
+        beds(Listening::AboveWater, 10.0, 1)[2],
+        ("Ambient.Rain", 1.0)
+    );
     assert_eq!(
         beds(Listening::Interior, 10.0, 2),
         [("Ambient.Interior", 1.0)]
@@ -349,95 +540,211 @@ fn a_crash_dive_rings_the_bell_with_the_dive_sequence() {
     assert!(order_cues(&Command::Telegraph(EngineOrder::Flank), &surfaced, at, true).is_empty());
 }
 
-/// A stock Type VIIC-like boat: draught 4.8 m, tower top 5.7 m above the waterline,
-/// diesels 480 rpm, motors 290 rpm.
-fn boat(on_diesels: bool, share: f32, keel: f64) -> OwnBoat {
-    let rated = if on_diesels { 480.0 } else { 290.0 };
+/// A boat whose shafts turn at `rpm` on the diesels or the motors, `depth` m down.
+fn boat(on_diesels: bool, rpm: f32, depth: f64) -> OwnBoat {
     OwnBoat {
         submarine: true,
         on_diesels,
-        shaft_share: share,
-        shaft_rpm: share * rated,
-        keel_depth: keel,
-        surfaced_keel: 4.8,
-        hull_under: 10.5,
-        speed_share: share,
+        shaft_rpm: rpm,
+        reference_rpm: if on_diesels {
+            DIESEL_REFERENCE_RPM
+        } else {
+            MOTOR_REFERENCE_RPM
+        },
+        depth,
+        hull_under: depth > 8.0,
     }
 }
 
-/// Through the change from the diesels to the motors (the observer, 2026-12-14) the
-/// note follows the shafts: falling with them to the idle floor, silent once they
-/// nearly stop, rising again with the motors' revolutions.
+/// Through the change from the diesels to the motors the note follows the shafts:
+/// falling with them towards two thirds of the recording, silent once they nearly stop,
+/// rising again with the motors' revolutions.
 #[test]
 fn engine_note_follows_the_shafts_through_the_changeover() {
     // Shaft revolutions as the simulation gives them: 0.8 of 480 fading to nothing, then
     // the motors at 0.8 of 290.
     let diesel = [384.0f32, 250.0, 120.0, 40.0, 6.0, 2.0];
     let motors = [2.0f32, 100.0, 200.0, 232.0];
-    let mix = |rpm: f32, rated: f32, on_diesels: bool| {
-        let b = boat(on_diesels, rpm / rated, 0.0);
+    let mix = |rpm: f32, on_diesels: bool| {
+        let b = boat(on_diesels, rpm, 0.0);
         b.mix(b.engine_loop(Listening::Interior), Listening::Interior)
     };
-    let fade: Vec<_> = diesel.iter().map(|r| mix(*r, 480.0, true)).collect();
+    let fade: Vec<_> = diesel.iter().map(|r| mix(*r, true)).collect();
     assert!(fade.windows(2).all(|w| w[1].1 <= w[0].1), "{fade:?}");
-    assert!((fade[3].1 - DEAD_SLOW_PITCH).abs() < 1e-6, "idle floor");
+    assert!((fade[3].1 - (0.66 + 0.34 * 40.0 / 240.0)).abs() < 1e-5);
     assert_eq!(fade[5].0, 0.0, "silent as the shafts nearly stop");
-    let rise: Vec<_> = motors.iter().map(|r| mix(*r, 290.0, false)).collect();
+    let rise: Vec<_> = motors.iter().map(|r| mix(*r, false)).collect();
     assert_eq!(rise[0].0, 0.0);
     assert!(
         rise.windows(2)
             .all(|w| w[1].1 >= w[0].1 && w[1].0 >= w[0].0)
     );
-    assert!((rise[3].1 - engine_pitch(0.8)).abs() < 1e-3);
+    assert!((rise[3].1 - engine_pitch(MOTOR_REFERENCE_RPM, 232.0)).abs() < 1e-6);
 }
 
 #[test]
 fn engine_pitch_and_volume_follow_the_revolutions() {
-    // About 2/3 of the recorded pitch at Ahead Slow (0.40), exactly it at full.
-    assert!((engine_pitch(0.40) - 0.67).abs() < 1e-4);
-    assert!((engine_pitch(1.0) - 1.0).abs() < 1e-6);
-    assert!(engine_pitch(0.6) > engine_pitch(0.4));
-    // Past the rating it keeps climbing, to about 1.45 at twice rated, then holds.
-    assert!((engine_pitch(2.0) - 1.45).abs() < 1e-6);
-    assert!(engine_pitch(1.5) > 1.0 && engine_pitch(1.5) < 1.45);
-    assert_eq!(engine_pitch(3.0), engine_pitch(2.0));
-    // Volume barely changes: 90 % at a crawl, 98 % at full; cut out under 3 rpm.
-    assert!((engine_volume(0.0, 3.0) - 0.90).abs() < 1e-6);
-    assert!((engine_volume(1.0, 480.0) - 0.98).abs() < 1e-6);
-    assert_eq!(engine_volume(0.004, 2.0), 0.0);
-    // Motors and diesels at the same telegraph step: the same relative pitch.
-    let standard = opensh_sim::physics::Telegraph::STOCK.fraction(EngineOrder::Standard);
-    let d = boat(true, standard as f32, 4.8).mix(OwnLoop::DieselEx, Listening::Deck);
-    let e = boat(false, standard as f32, 40.0).mix(OwnLoop::ElectricEx, Listening::Interior);
-    assert_eq!(d.1, e.1);
-    // Inside the hull everything at 86 %.
-    let full = boat(true, 1.0, 4.8);
-    assert!((full.mix(OwnLoop::DieselEx, Listening::Interior).0 - 0.86 * 0.98).abs() < 1e-6);
-    assert!((full.mix(OwnLoop::DieselEx, Listening::AboveWater).0 - 0.98).abs() < 1e-6);
-    // The screws share the engine's pitch and volume.
+    // 0.66 at rest, the recording at the reference revolutions, 1.45 at twice them and on.
+    assert!((engine_pitch(240.0, 0.0) - 0.66).abs() < 1e-6);
+    assert!((engine_pitch(240.0, 120.0) - 0.83).abs() < 1e-6);
+    assert!((engine_pitch(240.0, 240.0) - 1.0).abs() < 1e-6);
+    assert!((engine_pitch(240.0, 360.0) - 1.225).abs() < 1e-6);
+    assert!((engine_pitch(240.0, 480.0) - 1.45).abs() < 1e-6);
+    assert_eq!(engine_pitch(240.0, 900.0), engine_pitch(240.0, 480.0));
+    assert_eq!(engine_pitch(240.0, -240.0), 1.0, "astern alike");
+    // A boat diesel (rated 480 rpm) at the telegraph's steps.
+    let telegraph = opensh_sim::physics::Telegraph::STOCK;
+    let at = |o| engine_pitch(DIESEL_REFERENCE_RPM, 480.0 * telegraph.fraction(o) as f32);
+    assert!((at(EngineOrder::Slow) - 0.932).abs() < 1e-3);
+    assert!((at(EngineOrder::Flank) - 1.45).abs() < 1e-6);
+    // The boat's level: 0.90 at a crawl, 0.98 at the reference, 1 at twice it; silent at
+    // 4 rpm and below.
+    assert!((boat(true, 4.5, 0.0).engine_level() - (0.9 + 0.08 * 4.5 / 240.0)).abs() < 1e-6);
+    assert!((boat(true, 240.0, 0.0).engine_level() - 0.98).abs() < 1e-6);
+    assert_eq!(boat(true, 480.0, 0.0).engine_level(), 1.0);
+    assert_eq!(boat(true, 4.0, 0.0).engine_level(), 0.0);
+    // Inside the hull the engine and screws at 86 %.
+    let full = boat(true, 480.0, 0.0);
+    assert!((full.mix(OwnLoop::DieselEx, Listening::Interior).0 - 0.86).abs() < 1e-6);
+    // Outside above the water the diesels at 0.97 of the screws; under the water both in
+    // full.
+    assert!((full.mix(OwnLoop::DieselEx, Listening::AboveWater).0 - 0.97).abs() < 1e-6);
+    assert_eq!(full.mix(OwnLoop::Propeller, Listening::AboveWater).0, 1.0);
+    assert_eq!(full.mix(OwnLoop::DieselUw, Listening::BelowWater).0, 1.0);
+    // Deeper, a little lower outside (to 0.97), silent once the hull is under.
+    let low = boat(true, 480.0, 5.0)
+        .mix(OwnLoop::Propeller, Listening::AboveWater)
+        .0;
+    assert!((low - 0.9775).abs() < 1e-5);
+    assert_eq!(
+        boat(true, 480.0, 9.0)
+            .mix(OwnLoop::Propeller, Listening::AboveWater)
+            .0,
+        0.0
+    );
+    // The screws share the engine's pitch and level inside.
     assert_eq!(
         full.mix(OwnLoop::Propeller, Listening::Interior),
         full.mix(OwnLoop::DieselEx, Listening::Interior)
     );
     // All stop: quiet.
-    let stopped = boat(true, 0.0, 4.8);
+    let stopped = boat(true, 0.0, 0.0);
     assert_eq!(stopped.mix(OwnLoop::DieselEx, Listening::Deck).0, 0.0);
     assert_eq!(stopped.mix(OwnLoop::Propeller, Listening::Deck).0, 0.0);
+}
+
+#[test]
+fn the_own_boat_from_the_players_view() {
+    // A boat rated 480 rpm on the diesels at half revolutions: 240 rpm, the diesels'
+    // reference, so the recording's own pitch.
+    let mut p = opensh_sim::snapshot::PlayerView {
+        on_diesels: true,
+        shaft_share: 0.5,
+        rated_rpm: 480.0,
+        keel_depth: 4.8,
+        hull_under_depth: 10.5,
+        ..Default::default()
+    };
+    let b = OwnBoat::of(&p, 1.0);
+    assert!(b.submarine && b.on_diesels && !b.hull_under);
+    assert_eq!((b.shaft_rpm, b.reference_rpm, b.depth), (240.0, 240.0, 1.0));
+    assert_eq!(b.pitch(), 1.0);
+    // On the motors (rated 290) at full: 290 against 150.
+    p.on_diesels = false;
+    p.rated_rpm = 290.0;
+    p.shaft_share = -1.0;
+    let m = OwnBoat::of(&p, 20.0);
+    assert_eq!((m.shaft_rpm, m.reference_rpm), (290.0, 150.0));
+    assert!((m.pitch() - (1.0 + 0.45 * 140.0 / 150.0)).abs() < 1e-6);
+    // The whole hull under.
+    p.keel_depth = 11.0;
+    assert!(OwnBoat::of(&p, 20.0).hull_under);
+    // A ship as the player's unit: its note at half its rating, no depth.
+    let ship = opensh_sim::snapshot::PlayerView {
+        shaft_share: 0.5,
+        rated_rpm: 120.0,
+        ..Default::default()
+    };
+    let s = OwnBoat::of(&ship, 7.0);
+    assert!(!s.submarine && !s.hull_under);
+    assert_eq!((s.shaft_rpm, s.reference_rpm, s.depth), (60.0, 60.0, 0.0));
+}
+
+#[test]
+fn wake_and_wave_lap_by_depth() {
+    // The wake rides on the screws: full to 2 m, gone past about 5.9 m.
+    let w = |depth: f64| {
+        boat(true, 480.0, depth)
+            .mix(OwnLoop::Wake, Listening::AboveWater)
+            .0
+    };
+    assert_eq!(w(1.0), 1.0);
+    // At 4 m: the wake's share times the screws' (a little lower outside, 1 − 2 × 0.0075).
+    assert!((w(4.0) - (1.0 - 2.0 * 0.1525) * 0.985).abs() < 1e-5);
+    assert!(w(5.9) > 0.39);
+    assert_eq!(w(6.0), 0.0);
+    // Heard from under the water a touch lower.
+    let uw = boat(true, 480.0, 1.0)
+        .mix(OwnLoop::Wake, Listening::BelowWater)
+        .0;
+    assert!((uw - 0.97).abs() < 1e-6);
+    // The waves lap only lying still and shallow, for an ear above the water.
+    let lap =
+        |rpm: f32, depth: f64, at: Listening| boat(true, rpm, depth).mix(OwnLoop::WaveLap, at).0;
+    assert_eq!(lap(0.0, 0.0, Listening::Deck), 1.0);
+    assert!((lap(0.0, 4.0, Listening::AboveWater) - 0.8).abs() < 1e-6);
+    assert!((lap(0.0, 5.9, Listening::AboveWater) - 0.705).abs() < 1e-6);
+    assert_eq!(lap(0.0, 6.5, Listening::AboveWater), 0.0);
+    assert_eq!(lap(5.0, 0.0, Listening::Deck), 0.0);
+    assert_eq!(lap(0.0, 0.0, Listening::Interior), 0.0);
+}
+
+#[test]
+fn ship_engines_and_screws_follow_the_shafts() {
+    // A ship rated 100 rpm, recorded at half of it.
+    let reference = ship_reference_rpm(100.0, DEFAULT_STANDBY_SHARE);
+    assert_eq!(reference, 50.0);
+    assert_eq!(ship_engine(reference, 0.0), (0.0, 0.66));
+    assert_eq!(ship_engine(reference, 2.0).0, 0.0, "cut out at 2 rpm");
+    let (level, pitch) = ship_engine(reference, 50.0);
+    assert!((level - 0.98).abs() < 1e-6 && (pitch - 1.0).abs() < 1e-6);
+    let (level, pitch) = ship_engine(reference, 100.0);
+    assert!((level - 1.0).abs() < 1e-6 && (pitch - 1.45).abs() < 1e-6);
+    assert!((ship_engine(reference, 25.0).0 - 0.96).abs() < 1e-6);
+    // The screw beat: 0.66 up to 12 rpm, then 0.84 per 36 rpm, at most 1.5; a fast engine
+    // (reference 100 rpm or more) counts a tenth.
+    assert_eq!(screw_beat_pitch(50.0, 10.0), 0.66);
+    assert!((screw_beat_pitch(50.0, 48.0) - 1.5).abs() < 1e-5);
+    assert!((screw_beat_pitch(50.0, 30.0) - (0.66 + 18.0 * 0.84 / 36.0)).abs() < 1e-5);
+    assert!((screw_beat_pitch(150.0, 300.0) - (0.66 + 18.0 * 0.84 / 36.0)).abs() < 1e-5);
+    assert_eq!(
+        screw_beat_pitch(99.0, 300.0),
+        1.5,
+        "a slow engine counts every rpm"
+    );
+    assert_eq!(screw_beat_pitch(150.0, 100.0), 0.66);
+    assert_eq!(screw_beat_pitch(50.0, -48.0), screw_beat_pitch(50.0, 48.0));
+    // Aircraft: as heard from the boat.
+    assert_eq!(aircraft_heard(Listening::Deck, 0.0), 1.0);
+    assert_eq!(aircraft_heard(Listening::BelowWater, 0.0), 0.0);
+    assert!((aircraft_heard(Listening::Interior, 2.0) - 0.88).abs() < 1e-6);
+    assert!((aircraft_heard(Listening::Interior, 10.0) - 0.44).abs() < 1e-6);
+    assert_eq!(aircraft_heard(Listening::Interior, 20.0), 0.0);
 }
 
 #[test]
 fn the_switch_between_diesels_and_motors_is_instant() {
     // One tick on the diesels, the next on the motors (the simulation's switch): the
     // diesel loop goes silent and the motors' loop sounds at once, at its own scale.
-    let before = boat(true, 0.8, 12.0);
-    let after = boat(false, 0.8, 12.0);
+    // At the same share of each plant's reference revolutions: the same note.
+    let before = boat(true, 0.8 * DIESEL_REFERENCE_RPM, 12.0);
+    let after = boat(false, 0.8 * MOTOR_REFERENCE_RPM, 12.0);
     let at = Listening::Interior;
     assert!(before.mix(OwnLoop::DieselEx, at).0 > 0.8);
     assert_eq!(before.mix(OwnLoop::ElectricEx, at).0, 0.0);
     assert_eq!(after.mix(OwnLoop::DieselEx, at).0, 0.0);
     assert!(after.mix(OwnLoop::ElectricEx, at).0 > 0.8);
-    assert_eq!(
-        before.mix(OwnLoop::DieselEx, at).1,
-        after.mix(OwnLoop::ElectricEx, at).1
+    assert!(
+        (before.mix(OwnLoop::DieselEx, at).1 - after.mix(OwnLoop::ElectricEx, at).1).abs() < 1e-6
     );
 }

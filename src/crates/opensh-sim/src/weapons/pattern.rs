@@ -1,17 +1,17 @@
 //! Torpedo run programmes (pure functions): the course a torpedo steers after its gyro turn,
-//! by guidance family. Model: `documentation/simulation/weapons.md`, "Weapons" (Patterns, Homing).
+//! by guidance family. Model: `documentation/simulation/weapons/firing-and-runs.md`, "Weapons" (Patterns, Homing).
 //!
 //! - [`Program::Straight`]: hold the gyro course.
-//! - [`Program::Ladder`] (FaT, `amun_FaTorpedo`): after the straight run a 180° turn to the
-//!   chosen side, then legs of `leg` metres, each followed by a 180° turn to the other side
-//!   (manual p. 52: "rungs of a ladder"). The first leg after the straight run is half the
-//!   set leg, the later ones whole, and the turns between legs run on a circle of
-//!   `run::PATTERN_TURN_RADIUS` (twoteam/behaviour_spec_two_team.md 2.20 (A)); the same for
-//!   the LuT.
-//! - [`Program::Zigzag`] (LuT, `amun_LuTorpedo`): after the straight run, legs of `leg`
-//!   metres alternating between `base ± angle`, so the pattern advances along `base` (the
-//!   second gyro course); `angle` = 90° is a ladder across `base`. Our model of the manual's
-//!   four LuT dials (p. 20); the manual gives no geometry.
+//! - [`Program::Ladder`]: after the straight run a 180° turn to the chosen side, then legs
+//!   of `leg` metres, each followed by a 180° turn to the other side. No longer built at
+//!   launch (a FaT runs as a [`Program::Zigzag`] at 90°); kept so older saves still load.
+//! - [`Program::Zigzag`] (LuT, `amun_LuTorpedo`, and FaT, `amun_FaTorpedo`): after the
+//!   straight run a turn onto the nearer of `base ± angle`, then legs of `leg` metres
+//!   alternating between the two, so the pattern advances along `base` (a LuT's second gyro
+//!   course); `angle` = 90° is a ladder across `base` (a FaT's: its legs run ahead and astern
+//!   along the launch axis, "rungs of a ladder", manual p. 52, advancing to the chosen side).
+//!   The first leg after the straight run is half the set leg, the later ones whole, and the
+//!   turns run on a circle of `run::PATTERN_TURN_RADIUS`.
 //! - [`Program::Homing`] (acoustic, `amun_AcousticTorpedo`): after the straight run (at
 //!   least [`HOMING_START`]) it listens every [`LISTEN_INTERVAL`] for the loudest ship
 //!   ([`listen`]) and turns at its full rate towards that ship's side until the next listen
@@ -253,9 +253,8 @@ pub fn steer(
     wrap_pi(*course - body.heading).clamp(-limit, limit)
 }
 
-/// The loudness scale: a ship's steady loudness is v²(1 + v) ÷ this (v in m/s;
-/// twoteam/behaviour_spec_two_team.md 2.19 (A), round 9: about 67).
-pub const LOUDNESS_SCALE: f64 = 67.0;
+/// The loudness scale: a ship's steady loudness is v²(1 + v) ÷ this (v in m/s).
+pub const LOUDNESS_SCALE: f64 = 67.4;
 /// A ship or boat below this loudness is not heard at all (2.19 (A), round 9).
 pub const LOUDNESS_FLOOR: f64 = 0.1;
 
@@ -404,6 +403,16 @@ mod tests {
             "{}",
             loudness(7.2 * kt)
         );
+    }
+
+    #[test]
+    fn loudness_is_the_push_over_67_4() {
+        // 10 m/s: 100 × 11 / 67.4.
+        assert_eq!(LOUDNESS_SCALE, 67.4);
+        assert!((loudness(10.0) - 1100.0 / 67.4).abs() < 1e-12);
+        // 1.607 m/s pushes 6.73: under the floor at 67.4 (over it at 67); 1.61 m/s is heard.
+        assert_eq!(loudness(1.607), 0.0);
+        assert!((loudness(1.61) - 1.61 * 1.61 * 2.61 / 67.4).abs() < 1e-12);
     }
 
     #[test]

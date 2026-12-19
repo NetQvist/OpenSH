@@ -36,7 +36,7 @@ The museum's preload, which runs in the menu, now finishes before the launch: 0.
 0.45–0.50 s in OAE (1.2–2.8 s when a load started beside it), 0.56–0.64 → 0.51–0.56 s
 in GWX, about 0.2 s either way in stock. For that reason the table counts the menu's
 reads together with the load's. The longest loading frame left in the mod packs is the
-original HUD's load (78–123 ms, once per run), not a mission step. Every
+station HUD's load (78–123 ms, once per run), not a mission step. Every
 mission step stays at or under its budget: `Game::new` 38–54 ms, the upload steps
 31–45 ms.
 
@@ -71,7 +71,7 @@ GPU in the menu stays at 292 / 624–632 / 608 MB.
 
 ## The HUD on a worker, the heap peak, the library rereads
 
-A = the code before (with the accounting below), B = after (`game/loading.md`): the original
+A = the code before (with the accounting below), B = after (`game/loading.md`): the station
 HUD loads on a worker from the load's start; the station HUD's textures decode once the
 unit models are in; the load's hold of the shared data ends when no worker reads it
 (`Game::load_reads_done`) instead of at land in, and keeps only what was made or found
@@ -114,7 +114,7 @@ run (later ones keep the HUD), so the save loaded, without them, peaks where it 
 (+25–50 MB in the mod packs: the library files the readers now share stay held for the
 load). The price of the lower peak is the first mission's stations: the HUD's textures
 decode and upload after the models instead of beside them (+150–200 ms to playable in
-the mod packs, +40 ms stock); the models are in 70–170 ms sooner. The original HUD's load
+the mod packs, +40 ms stock); the models are in 70–170 ms sooner. The station HUD's load
 left the main thread (78–123 ms there before): the longest loading frame left is a
 budgeted upload step or `Game::new` plus a GPU-bound present (95–123 ms in OAE).
 

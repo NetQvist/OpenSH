@@ -4,7 +4,7 @@
 // Vertex: tile-local grid position plus the tile's offset from the camera-relative origin
 // (computed in f64 on the CPU), morphed towards the coarser grid's height near the far end
 // of the tile's LOD range (CDLOD), skirts lowered, and dropped by d^2 / 2R on the map sphere
-// like the sea (ADR 0014).
+// like the sea.
 //
 // Fragment: per terrain type a low-ground, a plain-ground and a slope layer of a texture
 // array, chosen by height and slope as the data's Terrain.cfg describes, blended between

@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for syntax, section types and key sets (parsed in 302/302 files); Likely for most field meanings; a few fields Unknown (see Open questions). |
-| **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/` and against the shipped mission-editor manual notes (`notes/manual/mission-editor/*.md`). No community documentation used. |
+| **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/`. No community documentation used. |
 | **Files** | Stock 45, OAE 19, GWX 238 (302 total). Under `data/SingleMissions/<Language>/<Mission>/`, `data/MultiMissions/<Language>/<Mission>/`, `data/NavalAcademy/<Course>/<Language>/<Mission>/`, `data/Campaigns/Campaign/` (3 layer files), `data/Menu/Patterns/` (3), `data/Museum/` (1). |
 | **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation/missions.md`, "Mission script"). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood (`real_missions_slow_script_kinds`; survey below, "Mission script survey"; the one `ObjState=-1` read as unset, below). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/it/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/it/real_campaign.rs`). |
 
@@ -73,7 +73,7 @@ within 300 m, 0–5 at neighbouring scales), stock mission positions fall on sea
 map 96.6 % of the time (Mercator 71 %), and the terrain maps use the same 120 km/degree.
 An earlier reading as spherical Mercator (R = 6 378 137 m) was superseded: at the latitudes
 first checked (about 36 N) the two give nearly the same northing, which hid the difference.
-Observed ranges (all sets, positions only): `Long` -18.95 M .. +21.05 M (about -158 .. +175
+Ranges in the data (all sets, positions only): `Long` -18.95 M .. +21.05 M (about -158 .. +175
 degrees), `Lat` -8.8 M .. +10.2 M (about -73 .. +85 degrees). `Height` is metres: 0 = sea
 level, negative = depth (submarines -8..-150, ordnance -13..0), aircraft up to 5000.
 

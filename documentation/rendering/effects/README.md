@@ -2,14 +2,10 @@
 
 ## Effects
 
-Wakes, torpedo tracks, explosions, water columns, funnel smoke and fire (ADR 0009 "Ocean":
-foam from wakes, Kelvin wakes, spray; "Weather": wind-driven smoke). Code:
+Wakes, torpedo tracks, explosions, water columns, funnel smoke and fire (foam from wakes, Kelvin wakes, spray,
+wind-driven smoke). Code:
 `opensh_render::effects` (input types, `wake.rs`, `particles.rs`, `sprites.rs`),
 `src/pass/effects.rs`, `shaders/effects.wgsl`, the wake part of `shaders/ocean.wgsl`.
-Observations of the original used for art direction only: `notes/observed/presentation/environment.md`
-and `notes/observed/presentation/exterior-rendering.md` (observed screenshots of the original; white bow wash and stern foam bed at 13 kn, a long narrow pale
-wake, a torpedo's bubble trail, smoke puffs on ships), `notes/observed/presentation/wake.md` (the boat's wake, bow wave
-and deck wash at 5, 11 and 15 kn, warships' wakes).
 
 **Input** (engine-neutral, render frame, metres; no simulation types). Each frame:
 
@@ -34,14 +30,14 @@ renderer.set_effects(Some(&EffectsFrame {
   of a steam torpedo, from its model's wake strip in the data (stock 5 s, OAE 7 s, GWX
   30 s, half width 0.15 in the data's 10 m units, 1.5 m; laid while the torpedo runs
   within the strip's height band, 0 to 100 m deep, so at any running depth; electric
-  types have none, `notes/content/units/weapon-models.md`). The strip is packed as its own
+  types have none). The strip is packed as its own
   wake entry (kind 3) along the young part of the same curve, half width constant,
   intensity `laid·(1 − a/time)^1.3` (`laid` fading in between the data's opacity speeds,
   `GlobalTransparency` 0.2 and 5 in 10 m/s: a torpedo at 30–44 kn lays a third to half
   of full white, a faint line; a spent, stopped torpedo lays none); the
   shader widens a line thinner than 0.6 pixel footprints to that and dims it by as much
   (no flicker, no gaps).
-  `heading` is compass radians (0 = −Z = north, ADR 0014). `trail` = recent hull-centre
+  `heading` is compass radians (0 = −Z = north). `trail` = recent hull-centre
   positions with ages, newest first (empty: a straight track along the heading; for
   `Bubbles` none: a torpedo's track starts at its launch). A spent torpedo's trail is given
   with `speed` 0 at the point where it ended (see the game mapping in [quality-cost.md](quality-cost.md)).

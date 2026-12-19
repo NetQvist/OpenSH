@@ -93,9 +93,7 @@ with the same node's `CameraParams.AngularAngle` (degrees):
 
 The stock periscope `CameraParams.Viewport` (Left 0.065, Right 0.642, Top 0.941, Bottom
 0.173 of the screen) is square at 4:3, so `AngularAngle` most likely spans the optic's
-viewport (Likely); the stock UZO viewport is wider than tall (the binocular frame). The
-stock magnifications match the manual's reticle table (1×/1.5× and 4×/6× periscope, 7× UZO;
-`notes/manual/torpedo-attacks.md`).
+viewport (Likely); the stock UZO viewport is wider than tall (the binocular frame).
 
 The surfaced station camera nodes (decoded 2026-12-12; the station's `.cam` `Camera` index
 and the boat model's camera dummies pick them; values along the node's single-child chain

@@ -1,4 +1,4 @@
-//! The sea for executables: a wave field (`opensh-ocean`, ADR 0015) evaluated into grids
+//! The sea for executables: a wave field (`opensh-ocean`) evaluated into grids
 //! for the renderer's ocean pass (`documentation/rendering/ocean/README.md`, "Ocean").
 //!
 //! - **Window**: a [`SeaWorker`] thread runs the FFT (5–12 ms) off the render thread and
@@ -158,7 +158,7 @@ impl SeaGrids {
     }
 
     /// The renderer input of the (first) grids for a render frame whose local origin is
-    /// `origin` (world, engine axes; ADR 0014). For a blend use [`SeaUpload`].
+    /// `origin` (world, engine axes). For a blend use [`SeaUpload`].
     pub fn ocean_frame(&self, origin: DVec3) -> OceanFrame<'_> {
         frame_of(&self.grids, &self.sea, origin)
     }

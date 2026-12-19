@@ -12,7 +12,7 @@
 //! player may raise it again at once
 //! (twoteam/behaviour_spec_two_team.md 1.6 (A), twoteam/crew_reports_spec_two_team.md 2.6
 //! (A); those cuts are the attention events, `CompressionLimits::limit`, and
-//! `crate::sim_thread` for the reports). ADR 0010: the simulation never reads the compression; this
+//! `crate::sim_thread` for the reports). The simulation never reads the compression; this
 //! watch only reads the state (the floor through the state's `SeabedSource`, the detection
 //! through `opensh_sim::attention::player_detected`, the player's sensor tracks, damage and
 //! crew) and never changes it, so a run's results are the same with or without it.

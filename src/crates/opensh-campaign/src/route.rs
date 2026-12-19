@@ -11,7 +11,7 @@
 //! (`DeleteOnLastWaypoint`), stops there or, for a random group's instance, sails straight on
 //! at the last waypoint's speed.
 //!
-//! Positions are map metres (`Long` east, `Lat` north; ADR 0014: map space is flat and is
+//! Positions are map metres (`Long` east, `Lat` north; map space is flat and is
 //! the gameplay metric), so dead reckoning matches what the sim does with the same route.
 
 use opensh_core::angle::compass_degrees;

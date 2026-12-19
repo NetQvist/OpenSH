@@ -23,7 +23,7 @@ camera (left drag, wheel zoom) and a first-person fly camera (`Tab`/`F`; hold a 
 to look, `WASD` move, `E`/`Q` up/down, `Shift`/`Alt` faster/slower, wheel = speed, movement
 in m/s independent of frame rate). `Ctrl+F` or `/` opens the model search: every `.dat` in
 the data roots, case-insensitive substring match on all typed words, `Enter` swaps the model
-in. The load runs on a worker thread (`opensh-app/src/worker.rs`, ADR 0010: one observer
+in. The load runs on a worker thread (`opensh-app/src/worker.rs`: one observer
 thread for the loader and its asset cache, which is reused across loads); the window stays
 responsive, the result arrives as a winit user event and is uploaded on the main thread, and
 a newer choice supersedes one still loading. `--unit` at start still loads before the window
@@ -65,8 +65,8 @@ and unit screenshots are byte-identical to before).
   world-anchored wake foam pass along the hull. Smoke gets zero source velocity and the
   relative wind `w − v`, which gives exactly the world-frame plume seen from the ship;
   hit effects drift aft at the ship's speed.
-- *Waterline*: ship models are built with the waterline at y = 0 (`notes/formats/dat/unit-assembly.md`;
-  a merchant's wake node sits at y = 0 too). The hull rides the waves cosmetically: heave =
+- *Waterline*: ship models are built with the waterline at y = 0 (a merchant's wake node
+  sits at y = 0 too). The hull rides the waves cosmetically: heave =
   mean wave height over the waterplane (9 × 3 samples), pitch and roll = least-squares
   slopes along and across it (roll halved). No hydrodynamics.
 - *Anchors*: funnels by node name — mount points `…dummy_funnel…`, else nodes whose last

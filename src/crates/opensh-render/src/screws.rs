@@ -55,10 +55,9 @@ const WASH_MAX_PARTICLES: u32 = 400;
 /// Sprites drawn per particle of the data's wash: born this many times as often at this
 /// share of the opacity, so the cloud keeps its mean cover (*our choice*). One sprite each
 /// left the data's cluster textures (a swirl, a ring of bubbles with a hole) legible as
-/// single rings, brightest while young (the opacity curve's start); the original's cloud is
-/// an even field of fine bubbles (`notes/observed/presentation/underwater.md`, "Propeller
-/// wash"; 2 still showed faint swirls, 3 cost about 0.5 ms at 1080p with the cloud filling
-/// a fifth of the view).
+/// single rings, brightest while young (the opacity curve's start); the aim is
+/// an even field of fine bubbles (2 still showed faint swirls, 3 cost about 0.5 ms at 1080p
+/// with the cloud filling a fifth of the view).
 const WASH_SPLIT: f32 = 3.0;
 /// The data bubbles' opacity against the data's (*our fit*: their sprites are metres wide in
 /// the data's length unit and hundreds overlap; drawn as given the cloud was a white blob, the

@@ -1,12 +1,12 @@
 # Physics review: surface ships (merchants, escorts, warships)
 
 Review of how `opensh-sim` moves, turns, rolls, floods and sinks surface ships, against real
-1939–45 ship behaviour (`notes/history/ship-hydrodynamics.md`, plus the class notes it links),
+1939–45 ship behaviour (*historical*),
 with a ranked list of problems and a proposed 20 Hz model. Most ranked items are now in
 `simulation/physics.md`; the rest stay proposals. Current model: `documentation/simulation/physics.md` (Physics, Sea, Damage, AI, Escorts),
 code in `src/crates/opensh-sim/src/physics/`, `damage.rs`, `ai.rs`, `asw/`.
 
-Value precedence stays as `simulation/README.md` states: data, then black-box observation, then
+Value precedence stays as `simulation/README.md` states: data, then
 history, then a guess. Every proposal below says which.
 
 ## What the data gives per class
@@ -30,9 +30,8 @@ loader, read only): length, beam, draught, mass (`obj_Hydro.mass`, t), flank spe
 
 - The data has **no manoeuvring values**: `Rudders.drag` is 0.03 and `drag.LR` 0.5 for every
   stock ship, `UD` 0.3 or 1.0. Turning, rudder rate, astern power and machinery type must
-  come from history (or from black-box measurement of the original).
-- Machinery type is not in the data either; it follows from the class (history:
-  `merchant-ships.md`, `escort-ships.md`, `capital-ships.md`).
+  come from history.
+- Machinery type is not in the data either; it follows from the class (history).
 - The cfg `Displacement` and the `.sim` mass differ for some merchants (`KLS` 6200 vs
   14 225 t, `LL` 7170 vs 11 000 t; the cfg value matches the gross tonnage of the type). The
   loader rightly prefers the `.sim` mass.
@@ -75,7 +74,7 @@ rudder 4.4°/s to 32°) for the classes above, starting at flank, hard over:
   of ±30° (a plausible plan; it costs 13 % of the speed of advance).
 - **Heave and pitch periods** (C2 7.3 / 7.2 s) agree with the 2.4·√T rule (6.7 s).
 - **Damage aggregates** (one hit sinks about half, two hits about nine in ten; most sinkings
-  within 15 min) are already calibrated (`notes/history/sinking.md`).
+  within 15 min) are already calibrated.
 
 ## What is wrong or missing, ranked
 
@@ -116,8 +115,8 @@ Ranked by how much it changes what the player sees and does.
    T2 0.38 m (24.6 s). History: destroyers about 0.6–1.2 m (roll about 8–10 s), battleships
    1.5–3 m (about 14–16 s), laden merchants about 10–14 s, ballast 6–8 s; the Flower rolled
    40° each way. Either the KG reading is wrong for warships or the overall beam / `C_b`
-   clamp spoil BM. Since the reading is Likely, not Confirmed, measure roll periods in the
-   original before trusting it.
+   clamp spoil BM. Since the reading is Likely, not Confirmed, check roll periods in play
+   before trusting it.
 6. **Heel in a turn** misses the lever: the model heels `u·r/g` rad (Fletcher 5.6°, merchants
    under 1.5°). The standard formula tan φ = u·r·(KG − T/2)/(g·GM) gives about 6–15° for
    destroyers at speed with a sane GM; the brief initial inward heel is missing (cosmetic).
@@ -275,14 +274,13 @@ Further targets once the other parts exist:
 - One torpedo: ore/dense-cargo `KSS` under water within 1–3 min; laden C2 or Liberty
   survives or sinks within 10–30 min; T2 floats for hours (fire aside); liner 1 hit hours,
   2 hits about 1 h by the bow; Flower or destroyer amidships breaks and sinks within 1–5 min;
-  battleship 3–4 hits capsizes in 4–15 min. The aggregate checks in `notes/observed/combat/sinking.md` must still
+  battleship 3–4 hits capsizes in 4–15 min. The damage aggregates above must still
   hold.
 - Ramming: see above.
 
-Everything here is a candidate for black-box measurement in the original first (list in
-`simulation/physics-validation.md`, "To measure"): turning circles and crash stops of a merchant and a
-destroyer, roll periods, and time to sink by type. Where the original differs, its
-behaviour wins over these historical targets.
+Everything here is to check in play first (list in
+`simulation/physics-validation.md`, "To check"): turning circles and crash stops of a merchant and a
+destroyer, roll periods, and time to sink by type.
 
 ## Open questions
 

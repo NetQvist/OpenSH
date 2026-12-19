@@ -34,7 +34,7 @@ Building blocks of the lowest layers: `opensh-formats`, `opensh-vfs`, `opensh-co
 
 | Need | Use | Crate |
 |------|-----|-------|
-| World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` (ADR 0014) | `opensh-core` |
+| World positions, lat/long, mission coordinates, origin rebasing, distance/bearing | `coords::{WorldPos, GeoPos, LocalFrame}` | `opensh-core` |
 | Angles: wrap to (−π, π] / [−π, π) / [0, 2π) (f64; the f32 variants keep their own edges), signed difference, bearing of a vector, heading → unit vector (3D or x,z), radians → compass or signed degrees, horizontal length; never a local wrap or `to_degrees().rem_euclid(360.0)` | `angle::{wrap_pi, wrap_pi_shifted, wrap_pi_f32, wrap_pi_shifted_f32, wrap_tau, angle_diff, bearing_of, heading_vector, heading_xz, compass_degrees, signed_degrees, horizontal, horizontal_hypot}` (`coords::bearing_vector` for degrees) | `opensh-core` |
 | Quiet mode for automated runs (invisible window, null sound; never read `OPENSH_QUIET` by hand) | `quiet::{from_env, is_on, ENV}` (the game's `Args::quiet`) | `opensh-core` |
 | Knots, nautical miles | `units::{KNOT, KNOT_F32, MS_TO_KNOTS, NAUTICAL_MILE}` | `opensh-core` |
@@ -58,7 +58,7 @@ Building blocks of the lowest layers: `opensh-formats`, `opensh-vfs`, `opensh-co
 
 | Need | Use | Crate |
 |------|-----|-------|
-| Save files: JSON header, upgrade steps, atomic write, members with errors naming the path (ADR 0021) | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
+| Save files: JSON header, upgrade steps, atomic write, members with errors naming the path | `opensh_save::{Schema, load, compose, write_atomic, SaveDoc, SaveProfile}`; kinds define their own save types (`opensh_campaign::save`) | `opensh-save` |
 | Saving running state (each subsystem one member; how to add one: `documentation/saves.md`, "Saving a state type") | `#[derive(serde::Serialize, serde::Deserialize)]` with `#[serde(skip)]` for what the rebuild sets; `opensh_save::{to_value, from_value, load_into, Mirror, mirror_serde!}` (in-place loads, exact floats, a saved mirror type where a type cannot derive); the simulation's members `opensh_sim::save::{save, restore, subsystems!, round_trip, differences}` | `opensh-save`, `opensh-sim` |
 
 ### opensh-testkit
@@ -72,4 +72,4 @@ Building blocks of the lowest layers: `opensh-formats`, `opensh-vfs`, `opensh-co
 
 | Need | Use | Crate |
 |------|-----|-------|
-| Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math (ADR 0013) | workspace dep |
+| Vector/matrix math | `glam` (no hand-written matrix code); world positions `DVec3`, local hot math `f32` SIMD types, no fast-math | workspace dep |

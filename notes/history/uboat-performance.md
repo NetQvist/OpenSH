@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | All accessed 2026-12-12 (ADR 0012). **[P]** "Preliminary U-boat Information for U-boat Type VIIC" (German navy instruction, in force from 1940-07-15; English translation hosted by the U-boat Archive), `https://uboatarchive.net/Manual/Manual.htm`, sections and pages as given below. **[I]** "Interrogation of U-Boat Survivors, Cumulative Edition", chapter IV "Diving" (British, wartime; it cites C.B. 4050 of June 1942), `https://uboatarchive.net/KTB/KTBNotesDivingCumulativeEdition.htm`. **[R]** Admiralty "Report on U-570 (H.M.S. Graph)", C.B. 4318, January 1943, `https://uboatarchive.net/U-570/U-570BritishReport.htm`. **[N]** U-boat Archive "Terms and Notes: Diving and Depth", `https://uboatarchive.net/KTB/KTBNotesDiving.htm`. **[B]** uboat.net Type VII page (see `uboat-types.md`). Read by fetch tools; figures as the sources give them, text in our own words. |
+| **Status** | Historical reference |
+| **Provenance** | All accessed 2026-12-12. **[P]** "Preliminary U-boat Information for U-boat Type VIIC" (German navy instruction, in force from 1940-07-15; English translation hosted by the U-boat Archive), `https://uboatarchive.net/Manual/Manual.htm`, sections and pages as given below. **[I]** "Interrogation of U-Boat Survivors, Cumulative Edition", chapter IV "Diving" (British, wartime; it cites C.B. 4050 of June 1942), `https://uboatarchive.net/KTB/KTBNotesDivingCumulativeEdition.htm`. **[R]** Admiralty "Report on U-570 (H.M.S. Graph)", C.B. 4318, January 1943, `https://uboatarchive.net/U-570/U-570BritishReport.htm`. **[N]** U-boat Archive "Terms and Notes: Diving and Depth", `https://uboatarchive.net/KTB/KTBNotesDiving.htm`. **[B]** uboat.net Type VII page (see `uboat-types.md`). Read by fetch tools; figures as the sources give them, text in our own words. |
 
 ## Turning and rudder
 
@@ -52,20 +52,3 @@
 - Battery **[R]**: two sections of 62 cells, about 8000 Ah at the 8-hour rate. Submerged
   endurance 80 nm at 4 kn **[B]** (about 20 h). No historical recharge time found.
 - Air **[P]** pp. 84–85: oxygen and CO₂ absorbent for 72 h submerged.
-
-## Compared with the data
-
-Data values (`../content/units/submarines.md`) win; history only fills values the data lacks.
-
-- **Used by OpenSH** (no data value): hard-over rudder 32°, rudder rate 32° in 7.3 s,
-  turning circles 270 m at full and 230 m at slow and the times to the reciprocal heading
-  (70 s, 143 s) as the turning calibration (the model gives the stock VIIC 269 m / 68 s and
-  231 m / 145 s), tower top 4.7 m above the waterline.
-- Crash dive: the stock manual's 27 s to periscope depth is kept; history (about 30 s, 25–30 s)
-  agrees.
-- Periscope depth: data 12 m keel depth vs historical 14.8 m (forward periscope).
-- Max depth: data 300 m vs historical 100 m design, 200 m in practice.
-- Model differences: submerged turning circles use the surfaced calibration (about 230 m at
-  7.6 kt vs history 280 m at AK to 180 m at KF). Submerged depth change: the model gives the
-  historical 0.46 m/s at 3 kt (0.54 m/s at 4 kt, 0.69 m/s at standard 6.1 kt); the source
-  states no speed, so the model is kept (`documentation/simulation/physics.md`, physics).

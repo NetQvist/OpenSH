@@ -1,4 +1,4 @@
-//! The dockyard between patrols (`documentation/campaign/careers.md`, "Between patrols"):
+//! The dockyard between patrols (`documentation/campaign/careers/dockyard.md`, "Between patrols"):
 //! what can be bought for renown, when, for which boat, and what a purchase changes.
 //!
 //! Everything comes from `Basic.cfg` (`notes/content/rules/boats.md`): boat versions with

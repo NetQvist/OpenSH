@@ -227,15 +227,13 @@ impl KeelData {
     }
 }
 
-/// Seconds from the hit that breaks a keel to the loss of the ship. Observed by an agent
-/// playing the original stock game (2026-12-12, `notes/observed/combat/sinking.md`): a C2 hit
-/// amidships by one torpedo was broken in two, "Enemy Unit Destroyed", within about 2 s
-/// of the impact.
+/// Seconds from the hit that breaks a keel to the loss of the ship: a C2 hit amidships by
+/// one torpedo breaks in two, "Enemy Unit Destroyed", within about 2 s of the impact (tuned).
 pub const BREAK_LOSS_DELAY: f64 = 2.0;
 
 /// Seconds after the loss within which the sections of a ship broken in two have gone
-/// under (the wreck's reference point then goes down; observed 2026-12-12: the overturned
-/// part of the C2 still stood high 40 s after the loss, two small burning pieces left at
+/// under (the wreck's reference point then goes down; tuned: the overturned
+/// part of the C2 still stands high 40 s after the loss, two small burning pieces left at
 /// 42 s; the renderer's last half goes under between 44 and 70 s,
 /// `opensh_render::sinking::breakup::CAPSIZED_SINKS`).
 pub const SECTIONS_GONE: f64 = 70.0;
@@ -265,6 +263,15 @@ pub struct KeelState {
     loss_at: Vec<Option<Tick>>,
     /// Strain taken so far per keel box of each unit (the zone's hit points are a pool).
     taken: Vec<Vec<f64>>,
+    /// The zones' flotation values and the warhead's reach (set by [`equip`]).
+    #[serde(skip)]
+    float_table: Option<Arc<(super::flotation::FloatTable, super::flotation::Reach)>>,
+    /// Flotation plans per model (`None`: the model has none).
+    #[serde(skip)]
+    plan_classes: HashMap<String, Option<Arc<super::flotation::FloatPlan>>>,
+    /// Each unit's flotation plan ([`super::flotation`]; `None`: she floods by her holes).
+    #[serde(skip)]
+    plans: Vec<Option<Arc<super::flotation::FloatPlan>>>,
 }
 
 impl KeelState {
@@ -273,11 +280,17 @@ impl KeelState {
         self.units.push(None);
         self.loss_at.push(None);
         self.taken.push(Vec::new());
+        self.plans.push(None);
     }
 
     /// The keel data of a unit.
     pub fn of(&self, id: UnitId) -> Option<&KeelData> {
         self.units.get(id.index())?.as_deref()
+    }
+
+    /// The flotation plan of a unit (`None`: she floods by her holes).
+    pub fn plan(&self, id: UnitId) -> Option<Arc<super::flotation::FloatPlan>> {
+        self.plans.get(id.index())?.clone()
     }
 
     /// Sets a unit's keel data (tests and scripts; [`equip`] for the data's).
@@ -287,6 +300,14 @@ impl KeelState {
         }
         if let Some(t) = self.taken.get_mut(id.index()) {
             t.clear();
+        }
+    }
+
+    /// Sets a unit's flotation plan (tests and scripts; [`equip`] for the data's). The
+    /// ship's zone state is set with it ([`super::DamageState::fit_flotation`]).
+    pub(crate) fn set_plan(&mut self, id: UnitId, plan: Option<Arc<super::flotation::FloatPlan>>) {
+        if let Some(slot) = self.plans.get_mut(id.index()) {
+            *slot = plan;
         }
     }
 
@@ -402,6 +423,17 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
         .get_or_insert_with(|| Arc::new(KeelTable::load(vfs)))
         .clone();
     state.damage.scale = table.scale;
+    let floats = state
+        .damage
+        .keel
+        .float_table
+        .get_or_insert_with(|| {
+            Arc::new((
+                super::flotation::FloatTable::load(vfs),
+                super::flotation::Reach::load(vfs),
+            ))
+        })
+        .clone();
     for &id in ids {
         if state.units[id.index()].kind != UnitKind::Ship {
             continue;
@@ -420,6 +452,18 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
         if let Some(slot) = keel.units.get_mut(id.index()) {
             *slot = data.has_keel().then(|| data.clone());
         }
+        // The hull's zones, where the data marks out her buoyant spaces: she then floods by
+        // them ([`super::flotation`]).
+        let plan = keel
+            .plan_classes
+            .entry(model.clone())
+            .or_insert_with(|| {
+                super::flotation::plan_of(vfs, &floats.0, &model, floats.1, data.break_z)
+                    .map(Arc::new)
+            })
+            .clone();
+        keel.set_plan(id, plan.clone());
+        state.damage.fit_flotation(id, plan.as_deref());
         // Ships have a hull armour level as boats do (twoteam/behaviour_spec_two_team.md 6.8
         // (A), round 5): the cargo blasts' bar ([`super::explode`]).
         if let Some(level) = data.armour {
@@ -564,7 +608,10 @@ fn halves(scene: &Scene) -> (Vec<SectionSpan>, Option<f64>) {
 }
 
 /// Engine-frame model transform of a node: its local transforms up the parent chain.
-fn node_transform(scene: &Scene, id: opensh_formats::container::ObjectId) -> Option<Mat4> {
+pub(super) fn node_transform(
+    scene: &Scene,
+    id: opensh_formats::container::ObjectId,
+) -> Option<Mat4> {
     let mut node = scene.node(id)?;
     let mut m = opensh_assets::frame::local_transform(node.translation, node.rotation);
     for _ in 0..64 {
@@ -578,7 +625,7 @@ fn node_transform(scene: &Scene, id: opensh_formats::container::ObjectId) -> Opt
 }
 
 /// A node-space box (original units, corners in any order) as a model-space AABB.
-fn placed_box(m: Mat4, a: [f32; 3], b: [f32; 3]) -> (DVec3, DVec3) {
+pub(super) fn placed_box(m: Mat4, a: [f32; 3], b: [f32; 3]) -> (DVec3, DVec3) {
     let mut lo = DVec3::splat(f64::MAX);
     let mut hi = DVec3::splat(f64::MIN);
     for k in 0..8 {

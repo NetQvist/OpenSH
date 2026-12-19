@@ -5,7 +5,7 @@
 | **Status** | Unknown (content not decoded). Only statistics and negative results are recorded. |
 | **Provenance** | Bytes of all 6 `.crd` files; simple decoding hypotheses tested with inline scripts (see below). No documentation used. |
 | **Files** | `data/Menu/credits.crd` in all three sets; `credits_ge.crd` in stock and GWX; `credits_fr.crd` in GWX. Stock 2, OAE 1, GWX 3 (6 total). |
-| **OpenSH parser** | none: the credits page rolls OpenSH's own credits instead (`documentation/ui/screens.md`, "Credits page") |
+| **OpenSH parser** | none: the credits page rolls OpenSH's own credits instead (`documentation/ui/screens/help-credits.md`, "Credits page") |
 
 ## Layout
 
@@ -34,7 +34,7 @@ Nothing is known about an internal layout. Facts:
 | XOR with one constant byte (all 256) | no key gives more than 50 % printable output |
 | XOR/subtract with the previous byte | printable fraction 37 %, same as raw |
 | Repeating-key XOR, key length 1..1199 (autocorrelation of equal bytes at that lag) | no lag above chance; best lag 985 (0.81 % vs 0.39 % expected) vanishes at its multiples (1970, 2955, ...): noise |
-| zlib stream, raw deflate, bzip2, lzma, starting at offsets 0..11 | none decompress |
+| zlib stream, raw deflate, bzip2, lzma, starting at offsets 0..11 | none unpacks |
 | Rotation/bit-plane bias | all 8 bit planes balanced |
 
 Conclusion: the data looks like the output of a strong stream cipher or of a compressor/cipher
@@ -51,6 +51,4 @@ No differences: the same file, byte for byte, in every set and language.
 - Whether the engine decodes it with a fixed key (the identical bytes across languages hint
   that text for other languages is stored elsewhere, e.g. the `*_menu.txt` files in the same folder, and
   that this blob may be a layout/scroll script).
-- Possible next steps (black-box only): observe the credits screen in the original install and
-  compare what is shown against the blob; check whether the menu text files hold the visible
-  strings.
+- Possible next step: check whether the menu text files hold the credits strings.

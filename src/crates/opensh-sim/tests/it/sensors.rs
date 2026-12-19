@@ -394,3 +394,229 @@ fn any_fog_factor_switches_the_fog_term_on() {
     assert!(stock < clear);
     assert_eq!(strength(0.0, 800.0), clear);
 }
+
+/// The enemy's eyes divide the light on the target by the data's light factor before
+/// holding it to full strength: a light of 1.3 under a factor of 1.3 counts as full light
+/// (as 1 under a factor of 1), more than 1 under 1.3. The player's watch reads at most
+/// full light either way.
+#[test]
+fn light_above_full_counts_for_the_enemy_under_a_light_factor() {
+    let eta = |daylight: f64, factor: f64| {
+        let (mut state, boat, merchant) = scenario(6000.0, 0.0);
+        state.sensors.visual.light_factor = factor;
+        state.sensors.environment.daylight = daylight;
+        let mut events = Vec::new();
+        run(&mut state, 2.0, &mut events);
+        (
+            state
+                .sensors
+                .time_to_detect(merchant, boat)
+                .expect("in reach"),
+            state.sensors.time_to_detect(boat, merchant),
+        )
+    };
+    let (bright, watch_bright) = eta(1.3, 1.3);
+    let (plain, _) = eta(1.0, 1.0);
+    let (dimmed, watch_dimmed) = eta(1.0, 1.3);
+    assert!(bright > 0.0 && dimmed > 0.0, "{bright} {dimmed}");
+    assert!((bright - plain).abs() < 1e-9 * plain, "{bright} {plain}");
+    assert!(dimmed > bright * 1.05, "{dimmed} {bright}");
+    assert_eq!(watch_bright, watch_dimmed);
+}
+
+/// Real data: how far and how fast an enemy destroyer's eyes find a stopped surfaced boat
+/// and a periscope, and the boat's watch a merchant, through a day and two nights (clear
+/// noon, overcast noon,
+/// sunset, the ends of civil and nautical dusk, a full-moon night, a moonless night, an
+/// overcast night), from both sides (looking south and looking north), in every data set.
+/// Prints the mean time to the first sighting (s) by range; nothing is asserted (a scan for
+/// tuning the light). Run: `cargo test -p opensh-sim --release --test it -- --ignored
+/// --nocapture real_sensors_light_scan`.
+#[test]
+#[ignore]
+fn real_sensors_light_scan() {
+    use opensh_core::astro::{JulianDay, UtcDateTime};
+    use opensh_sim::data::UnitCatalog;
+    use opensh_sim::sensors::daylight::{SkyClock, envlight, light_at};
+
+    const RANGES: [f64; 9] = [
+        500.0, 1000.0, 1500.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 8000.0,
+    ];
+    let jd = |y: i32, mo: u8, d: u8| UtcDateTime::new(y, mo, d, 0, 0, 0.0).unwrap().julian_day();
+    for (label, vfs) in opensh_testkit::fresh_sets() {
+        let base = opensh_sim::mission::slice_scenario(&vfs, 1)
+            .expect("slice scenario")
+            .state;
+        let boat = base.player().expect("boat");
+        let merchant = base
+            .ids()
+            .find(|&id| id != boat && base.units[id.index()].kind == UnitKind::Ship)
+            .expect("merchant");
+        let origin = base.sensors.sky.expect("sky clock").origin;
+        let geo = origin.to_geo();
+        let (lat, lon) = (geo.lat, geo.lon);
+        // Instants for the conditions: a June day and a January night here.
+        let scan =
+            |from: JulianDay,
+             days: i64,
+             pick: &dyn Fn(&opensh_sim::sensors::daylight::Light) -> bool| {
+                (0..days * 24 * 6)
+                    .map(|k| from.add_seconds(k * 600))
+                    .find(|&t| pick(&light_at(t, lat, lon, 0.0)))
+            };
+        let june = jd(1941, 6, 1);
+        let noon = (0..24 * 6)
+            .map(|k| june.add_seconds(k * 600))
+            .max_by(|a, b| {
+                light_at(*a, lat, lon, 0.0)
+                    .sun_elevation_deg
+                    .total_cmp(&light_at(*b, lat, lon, 0.0).sun_elevation_deg)
+            })
+            .unwrap();
+        let after = |el: f64| {
+            (0..24 * 60)
+                .map(|k| noon.add_seconds(k * 60))
+                .find(|&t| light_at(t, lat, lon, 0.0).sun_elevation_deg <= el)
+                .expect("dusk")
+        };
+        let winter = jd(1941, 1, 1);
+        let full = scan(winter, 120, &|l| {
+            l.sun_elevation_deg < -20.0 && l.moon_illuminated > 0.97 && l.moon_elevation_deg > 30.0
+        })
+        .expect("full-moon night");
+        let dark = scan(winter, 120, &|l| {
+            l.sun_elevation_deg < -20.0 && l.moon_elevation_deg < -10.0
+        })
+        .expect("moonless night");
+        let conditions = [
+            ("clear noon", noon, 0.0),
+            ("overcast noon", noon, 1.0),
+            ("sunset", after(0.0), 0.0),
+            ("civil dusk -6", after(-6.0), 0.0),
+            ("nautical dusk -12", after(-12.0), 0.0),
+            ("full moon night", full, 0.0),
+            ("moonless night", dark, 0.0),
+            ("overcast night", dark, 1.0),
+        ];
+        let catalog = UnitCatalog::build(&vfs);
+        let destroyer = catalog
+            .entries()
+            .iter()
+            .filter(|e| e.kind == UnitKind::Ship)
+            .filter_map(|e| catalog.load(&vfs, &e.class_name).ok())
+            .find(|c| matches!(&c.params, ClassParams::Ship(p) if p.unit_type == 4))
+            .expect("a destroyer class");
+        println!(
+            "== {label}: destroyer {} at {lat:.1} N {lon:.1} E",
+            destroyer.name
+        );
+        for (name, at, cover) in conditions {
+            let l = light_at(at, lat, lon, cover);
+            let mut prepared = base.clone();
+            prepared.weather = None;
+            prepared.sensors.sky = Some(SkyClock::new(at, origin, cover));
+            let table = prepared
+                .sensors
+                .env_light
+                .as_ref()
+                .and_then(|t| t.sample(envlight::weather_type(cover), l.sun_elevation_deg));
+            let c = prepared.add_class(destroyer.clone());
+            let eye = prepared.spawn(
+                "destroyer",
+                UnitKind::Ship,
+                Side::Allies,
+                c,
+                false,
+                Body {
+                    // Beyond her eyes' band, within the boat's own reach (so in play).
+                    position: DVec3::new(0.0, 0.0, -12_000.0),
+                    ..Body::default()
+                },
+            );
+            // Her eyes from her fit; her hydrophone and sonar off (the eyes alone are read).
+            opensh_sim::asw::equip_units(&vfs, &mut prepared, 19410601, &[eye]);
+            prepared.sensors.acoustic.set_sets(eye, None, None);
+            for id in [boat, merchant] {
+                prepared.bodies[id.index()] = Body {
+                    position: DVec3::new(if id == boat { 0.0 } else { 30_000.0 }, 0.0, 0.0),
+                    heading: std::f64::consts::FRAC_PI_2,
+                    ..Body::default()
+                };
+            }
+            let mut events = Vec::new();
+            run(&mut prepared, 5.0, &mut events);
+            let surfaced = prepared.clone();
+            let mut scoped = prepared.clone();
+            step(
+                &mut scoped,
+                &[
+                    Order {
+                        unit: boat,
+                        command: Command::Depth(11.0),
+                    },
+                    Order {
+                        unit: boat,
+                        command: Command::Periscope {
+                            scope: Scope::Attack,
+                            extension: 1.0,
+                        },
+                    },
+                ],
+                &mut events,
+            );
+            run(&mut scoped, 180.0, &mut events);
+            let tips: Vec<f64> = opensh_sim::sensors::periscope::masts(&scoped, boat)
+                .unwrap_or_default()
+                .iter()
+                .flatten()
+                .map(|m| m.tip)
+                .collect();
+            println!(
+                "-- {name}: sun {:.1} deg, moon {:.1} deg lit {:.2}, cover {cover}, scene daylight \
+                 {:.3}, table (ambient, sun) {table:?}, night light {:.3}, boat depth {:.1} m, \
+                 mast tips {tips:?}",
+                l.sun_elevation_deg,
+                l.moon_elevation_deg,
+                l.moon_illuminated,
+                prepared.sensors.environment.daylight,
+                opensh_sim::sensors::daylight::night_light(&prepared),
+                scoped.bodies[boat.index()].depth(),
+            );
+            // The destroyer's eyes on the boat; the boat's watch on the merchant (the
+            // merchant `r` m off the boat, the destroyer out of the way).
+            for (what, from, looker, target) in [
+                ("surfaced boat", &surfaced, eye, boat),
+                ("periscope", &scoped, eye, boat),
+                ("merchant (watch)", &surfaced, boat, merchant),
+            ] {
+                for (side, sign) in [("looking south", -1.0), ("looking north", 1.0)] {
+                    let times: Vec<String> = RANGES
+                        .iter()
+                        .map(|&r| {
+                            let mut s = from.clone();
+                            if looker == boat {
+                                s.bodies[eye.index()].position = DVec3::new(-9000.0, 0.0, 0.0);
+                                let p = s.bodies[boat.index()].position;
+                                s.bodies[target.index()].position =
+                                    p - DVec3::new(0.0, 0.0, sign * r);
+                            } else {
+                                let p = s.bodies[target.index()].position;
+                                s.bodies[eye.index()].position = p + DVec3::new(0.0, 0.0, sign * r);
+                                s.bodies[eye.index()].heading = 0.0;
+                            }
+                            let mut ev = Vec::new();
+                            run(&mut s, 4.0, &mut ev);
+                            match s.sensors.time_to_detect(looker, target) {
+                                Some(t) if t == 0.0 => "held".to_string(),
+                                Some(t) => format!("{t:.0}"),
+                                None => "-".to_string(),
+                            }
+                        })
+                        .collect();
+                    println!("   {what:13} {side}: {}", times.join(" "));
+                }
+            }
+        }
+    }
+    println!("ranges (m): {RANGES:?}");
+}

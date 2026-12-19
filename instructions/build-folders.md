@@ -14,7 +14,7 @@ below allows.
   edit loop while the drive has more than the 15 GB free.
 
 ## Where builds go
-- **Build root:** `OPENSH_BUILD` (on the observer's machine a Dev Drive folder; see
+- **Build root:** `OPENSH_BUILD` (on the user's machine a Dev Drive folder; see
   `documentation/building.md`). Outside the repo, so nothing there can show up in git.
 - **Compile cache:** `sccache` is the rustc wrapper for this repo (local, gitignored
   `.cargo/config.toml`; its cache folder and its size cap are in sccache's own config, local
@@ -40,7 +40,7 @@ below allows.
   `CARGO_TARGET_DIR`.
 
 ## What is disposable
-| Output | Observer | Delete when |
+| Output | Owner | Delete when |
 |---|---|---|
 | An agent's target folder (`$OPENSH_BUILD/<task>`, or an old `src/target/<task>`) | the agent (the coordinator each round for finished agents) | at the end of its task, always |
 | An agent's private `git checkout-index` copy (`tools/local/wt-<task>`) | the agent | at the end of its task, after porting back |
@@ -49,12 +49,12 @@ below allows.
 | The full-run export (`tools/local/fullrun`) and its target (`$OPENSH_BUILD/full`) | the coordinator | after the full run (`test-runs.md`) |
 | `incremental/` inside any target folder | anyone | when the folder is not in use; it is rebuilt on demand and is often half the folder |
 | The check target (`$OPENSH_BUILD/check`) | the coordinator | when it passes about 40 GB (old crate versions pile up in `deps/`); sccache makes the rebuild cheap |
-| `src/target/debug`, `src/target/release` | the observer's own builds | only when the observer agrees, or for `incremental/` as above |
+| `src/target/debug`, `src/target/release` | the user's own builds | only when the user agrees, or for `incremental/` as above |
 | Stills and analysis output in `tools/local/game/`, `tools/local/analysis/` | whoever made them | once the topic is committed and no open question needs them; keep the newest set per topic |
 | Stray build folders anywhere in the repo (`**/target/` outside `src/target`) | the coordinator | at once (they are ignored by git, but waste space) |
 
 ## Keep
-- `assets/` and the original install: never touched (`assets.md`).
+- `assets/` and the game install: never touched (`assets.md`).
 - `tools/local/venv/`, `tools/local/analysis/brief-*.md`, the sccache cache (it limits itself).
 - Anything a running agent uses: before deleting a task folder, check the agent list; a task
   folder whose agent is still running is not yours to delete.
@@ -64,7 +64,7 @@ below allows.
 - **Agents:** last step of every task: delete your target folder, private copy and scratch
   output; say in the report what you kept and where.
 - **Coordinator:** after each commit (copy, entry lists); as soon as each agent reports, its
-  build folders, worktrees and any it left behind (the observer, 2026-12-18: never let old
+  build folders, worktrees and any it left behind (the user, 2026-12-18: never let old
   folders pile up until the drive fills); at a quiet point once a day, a size check:
   `du -sh src/target/* tools/local/* "$OPENSH_BUILD"/*` and remove what the table allows.
 - Spell paths out literally in delete commands (no `$(...)` around them), delete only inside `src/target`, `tools/local` and `$OPENSH_BUILD`, and never

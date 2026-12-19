@@ -1,4 +1,4 @@
-//! Orders: the only way to steer units (player and AI alike; ADR 0016).
+//! Orders: the only way to steer units (player and AI alike).
 
 use crate::state::UnitId;
 pub use crate::tdc::TdcCommand;

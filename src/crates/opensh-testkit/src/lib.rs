@@ -1,4 +1,4 @@
-//! Shared support for OpenSH's integration tests (`instructions/testing.md`, ADR 0004): the
+//! Shared support for OpenSH's integration tests (`instructions/testing.md`): the
 //! data roots of the real-data tests and a process-wide cache, so that the tests of one
 //! binary index each data set once instead of once per test.
 //!

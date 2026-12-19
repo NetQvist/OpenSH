@@ -1,7 +1,6 @@
 //! The boat lost: what the results page says and shows (`documentation/game/patrols.md`,
-//! "Debriefing"; observed by an agent playing the original stock game: "U-Boat destroyed."
-//! after the escorts' gunfire, `notes/observed/combat/night-escorts.md`, and "U-Boat
-//! destroyed by collision." after running aground, `notes/observed/handling/sea-floor.md`;
+//! "Debriefing"; "U-Boat destroyed." after the escorts' gunfire, and "U-Boat
+//! destroyed by collision." after running aground;
 //! the page lies over the live scene, the camera circling the wreck).
 //!
 //! [`LossWatch`] follows the player's damage: the damage of a tick in which the boat

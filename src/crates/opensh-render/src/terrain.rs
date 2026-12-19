@@ -6,7 +6,7 @@
 //!
 //! Retained: [`crate::Renderer::add_terrain_tile`] uploads a tile under the caller's id,
 //! [`crate::Renderer::set_terrain`] names the tiles to draw each frame and where the local
-//! frame sits in the world (`f64`, ADR 0014), [`crate::Renderer::set_terrain_look`] sets the
+//! frame sits in the world (`f64`), [`crate::Renderer::set_terrain_look`] sets the
 //! texture layers and the table of terrain types.
 
 use glam::{DVec2, DVec3};
@@ -25,7 +25,7 @@ pub const MAX_LAYER_SIZE: u32 = 1024;
 pub struct TerrainTileDesc<'a> {
     /// The caller's id (replaces a tile with the same id).
     pub id: u64,
-    /// World (x, z) of vertex (0, 0), map metres (ADR 0014).
+    /// World (x, z) of vertex (0, 0), map metres.
     pub origin: DVec2,
     /// Metres between neighbouring vertices.
     pub spacing: f32,
@@ -217,7 +217,7 @@ impl TerrainLook {
 #[derive(Debug, Clone, Copy)]
 pub struct TerrainFrame<'a> {
     /// World position of the render frame's local origin (camera and instances are
-    /// relative to it), map metres (ADR 0014).
+    /// relative to it), map metres.
     pub origin: DVec3,
     /// Ids of uploaded tiles to draw (unknown ids are skipped).
     pub tiles: &'a [u64],
@@ -226,7 +226,7 @@ pub struct TerrainFrame<'a> {
 /// Terrain quality.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TerrainSettings {
-    /// Drop the terrain by `d² / 2R` on the map sphere like the sea (ADR 0014).
+    /// Drop the terrain by `d² / 2R` on the map sphere like the sea.
     pub curvature: bool,
     /// Morph tiles towards their coarser neighbour (no popping between levels).
     pub morph: bool,

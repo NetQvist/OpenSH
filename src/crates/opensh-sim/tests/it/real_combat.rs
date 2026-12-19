@@ -1,4 +1,4 @@
-//! Real-data tests for aircraft and guns (ADR 0004): every aircraft class loads, the gun
+//! Real-data tests for aircraft and guns: every aircraft class loads, the gun
 //! library and unit gun fits load, missions spawn their aircraft, and two stock scenarios:
 //! a surfaced Type VIIC attacked by a patrol aircraft, and a deck-gun action against a lone
 //! merchant. Ignored by default; run from `src/` with
@@ -124,6 +124,30 @@ fn real_combat_aircraft_classes_and_libraries() {
         );
         assert!(fit.iter().any(|g| g.role == GunRole::Surface), "deck gun");
         assert!(fit.iter().any(|g| g.role == GunRole::AntiAircraft), "flak");
+    }
+}
+
+/// The aircraft fly at their flight model's top speed: the patrol flying boat, which one
+/// mod's unit list rewrites to 350 kn, keeps the under 200 kn of its `.sim` in every set.
+#[test]
+#[ignore]
+fn real_combat_aircraft_fly_at_their_flight_models_top_speed() {
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let planes = aircraft(&vfs, &catalog);
+        let Some((name, p)) = planes
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("LBSPBYCatalina"))
+        else {
+            println!("{label}: no patrol flying boat");
+            continue;
+        };
+        let knots = p.max_speed / KNOT;
+        println!("{label}: {name} {knots:.0} kn");
+        assert!(
+            (150.0..200.0).contains(&knots),
+            "{label}: {name} {knots:.0} kn"
+        );
     }
 }
 

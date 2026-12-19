@@ -26,6 +26,8 @@ const RING_HEIGHT: f32 = 0.45;
 const RING_MAX: f32 = 1.5;
 const TRAIL_WIDTH: f32 = 2.0;
 const TRAIL_SPREAD: f32 = 0.08;
+const WAVE_REFLECTION: f32 = 0.55;
+const RUNUP_LIMIT: f32 = 0.75;
 
 struct Hull {
     // bow (relative to the map's centre, m), forward unit vector
@@ -53,6 +55,8 @@ struct Hull {
     stations: array<vec4<f32>, STATIONS>,
     // and their looks
     station_looks: array<vec4<f32>, STATIONS>,
+    // Wave height relative to the moving deck, four stations per vector.
+    waves: array<vec4<f32>, STATIONS / 4u>,
 };
 
 struct Params {
@@ -136,13 +140,15 @@ fn outline_distance(k: u32, x: f32, y: f32) -> f32 {
 // (`hullwater::Local`, `hullwater::looks`: welling, film, shed, white).
 struct Local {
     deck: f32,
+    wave: f32,
     rise: f32,
     age: f32,
     looks: vec4<f32>,
 };
 
 fn is_rising(c: Local) -> bool {
-    return c.rise > 0.05 && c.deck < 0.5 && c.deck > -6.0;
+    let freeboard = c.deck - c.wave;
+    return c.rise > 0.05 && freeboard < 0.5 && freeboard > -6.0;
 }
 
 // `hullwater::local_terms` (with `crossing_terms`): on top of the steady waves' height and
@@ -150,9 +156,11 @@ fn is_rising(c: Local) -> bool {
 fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32, inside: f32, u: f32) -> vec4<f32> {
     let l = params.hulls[k].size.x;
     let b = params.hulls[k].size.y;
-    let deck = c.deck;
-    var height = base.x;
-    var foam = base.y;
+    let deck = c.deck - c.wave;
+    let piercing = step3(-2.0, 0.3, deck);
+    let exposed = 1.0 - exp(-outside / b) * (1.0 - piercing);
+    var height = base.x * exposed;
+    var foam = base.y * exposed;
     var aerated = 0.0;
     var film = 0.0;
     var has_film = false;
@@ -168,14 +176,18 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
     }
     if t < SETTLE_TIME {
         let fade = 1.0 - step3(0.6 * SETTLE_TIME, SETTLE_TIME, t);
-        if deck >= 0.0 {
+        if c.deck >= 0.0 {
             let shed = looks.z;
             let off = min(shed, 1.0) * exp(-t / 4.0) * exp(-outside / 2.5);
             foam = max(foam, off * fade);
             if looks.y > FILM_SHOWN {
-                film = deck + looks.y;
+                let draining = step3(FILM_SHOWN, 2.0 * FILM_SHOWN, looks.y);
+                let support = min(deck, c.deck + looks.y);
+                film = max(support + looks.y, 0.0) * draining;
                 has_film = true;
                 foam = max(foam, inside * min(looks.y / FILM_WHITE, 1.0));
+                let runoff = looks.y * draining * step3(-0.5, 0.0, deck);
+                height += runoff * (1.0 - inside) * gauss(outside / 2.0);
             }
             aerated = max(aerated, min(shed, 1.0) * exp(-t / 8.0) * exp(-outside / 6.0) * fade);
             let stopped = max(1.0 - u / RING_SPEED, 0.0);
@@ -196,7 +208,13 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
             let pale = 0.25 + 0.75 * white;
             aerated = max(aerated, pale * max(shallow, 0.4 * exp(-t / 15.0)) * over * fade);
             let sink = clamp(-c.rise, 0.0, 1.5);
-            height -= 0.25 * sink * shallow * over;
+            let width = 0.5 * b + 1.0;
+            let front = max(0.5 * b - RING_SPEED * t, 0.0);
+            let shoulder = gauss((ay - front) / (0.5 * width)) + gauss((ay + front) / (0.5 * width));
+            let surge = white * shallow * exp(-t / 2.0) * fade
+                * step3(0.0, 0.5 * b, x) * (1.0 - step3(l - 0.5 * b, l, x));
+            height += 0.25 * sink * (surge * shoulder - shallow * over);
+            foam = max(foam, surge * shoulder);
             let tower_height = params.hulls[k].motion.w;
             if tower_height > 0.0 {
                 let top = deck + tower_height;
@@ -218,21 +236,33 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
         foam = max(foam, 0.9 * rim);
         aerated = max(aerated, rim);
     }
-    if height > 0.0 && deck > 0.0 {
-        height *= 1.0 - inside;
+    if c.wave > 0.0 && piercing > 0.0 {
+        let runup = min(WAVE_REFLECTION * c.wave, RUNUP_LIMIT) * piercing;
+        let width = max(0.32 * b, 1.5);
+        let r = outside / width;
+        let lip = gauss(r);
+        height += runup * (lip - 0.4 * gauss((r - 2.0) / 1.4)) * (1.0 - inside);
+        let spill = 1.0 - step3(-0.3, 0.1, deck - runup);
+        let broken = (runup / RUNUP_LIMIT) * lip * (1.0 - inside * (1.0 - spill));
+        foam = max(foam, broken);
+        aerated = max(aerated, broken);
+    }
+    if height > 0.0 {
+        height *= 1.0 - inside * step3(-0.25, 0.15, deck);
     }
     if has_film {
         height = max(height, film * inside);
     }
     // Visual only. The fourth channel follows the displaced hull footprint,
     // growing with the wash and fading away as the deck submerges.
-    let contact = step3(-2.0, 0.3, deck) * step3(0.0, 2.0, u) * (1.0 - step3(0.0, clamp(0.45 * b, 2.0, 5.0), outside));
+    let contact = piercing * step3(0.0, 2.0, u) * (1.0 - step3(0.0, clamp(0.45 * b, 2.0, 5.0), outside));
     return vec4<f32>(height, clamp(foam, 0.0, 1.0), clamp(aerated, 0.0, 1.0), contact);
 }
 
 fn station_local(k: u32, i: u32) -> Local {
     let s = params.hulls[k].stations[i];
-    return Local(s.y, s.z, s.w, params.hulls[k].station_looks[i]);
+    let wave = params.hulls[k].waves[i / 4u][i % 4u];
+    return Local(s.y, wave, s.z, s.w, params.hulls[k].station_looks[i]);
 }
 
 // `hullwater::trail_terms`: the shed water falling behind a hull under way.
@@ -280,7 +310,7 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
     }
     let o = outline_distance(k, x, y);
     let outside = max(o, 0.0);
-    let whole = Local(deck, motion.x, motion.y, params.hulls[k].looks);
+    let whole = Local(deck, 0.0, motion.x, motion.y, params.hulls[k].looks);
     var age = max(motion.y, 0.0);
     var any_rising = is_rising(whole);
     if has_cut(k) {

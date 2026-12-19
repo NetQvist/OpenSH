@@ -1,4 +1,4 @@
-//! The station pages under the HUD (`notes/observed/ui/stations.md`): which layout pages a
+//! The station pages under the HUD: which layout pages a
 //! station shows and how their items follow the [`HudModel`]. Bound by item names, which
 //! the mods keep.
 //!

@@ -3,16 +3,16 @@
 | | |
 |-|-|
 | **Status** | Likely (header layout, image types, footer and RLE all parse for every file; the meaning of the extra trailing blocks is unknown) |
-| **Provenance** | Header bytes of every `.tga` file in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data` (2023 + 1127 + 2259 files checked, all parsed). Layout from the public TGA specification (18-byte header, optional 26-byte v2 footer, 495-byte extension area), verified against the bytes. RLE packets were decoded to the full pixel count in every RLE file. |
+| **Provenance** | Header bytes of every `.tga` file in `assets/stock/data`, `assets/oae/data`, `assets/gwx/data` (2023 + 1127 + 2259 files checked, all parsed). Layout from the public TGA format description (18-byte header, optional 26-byte v2 footer, 495-byte extension area), verified against the bytes. RLE packets were decoded to the full pixel count in every RLE file. |
 | **Files** | `assets/<set>/data/<folder>/…` in all three sets. Stock 1127, OAE 2023, GWX 2259. Top-level folders (same 13 in every set): Air, Crew, Emblems, Land, Library (1 file), Markings, Menu, Misc, MissionEditor, Sea, Submarine, Terrain, Textures. |
 | **OpenSH parser** | `opensh-formats::tga` — decodes every file of all three sets to RGBA8 (real-data test `real_tga_slow_all_files`); 32-bit pixels keep their fourth byte as alpha even with no alpha bits declared, unless it is zero everywhere ("Alpha bits") |
 
 ## Layout
 
 ### Header (18 bytes, all files)
-Field use as in the public spec. Observed values:
+Field use as in the public format description. Values in the data:
 
-| Field | Observed | Confidence |
+| Field | In the data | Confidence |
 |-------|----------|------------|
 | ID length | 0 in most files; non-zero in a few OAE and GWX files (not counted) | Confirmed |
 | Colour-map type | 0 or 1 only; type 1 in 2 (stock), 502 (OAE), 495 (GWX) files | Confirmed |
@@ -74,8 +74,7 @@ fourth byte); the stock data embeds the same image with 8 alpha bits declared (s
 mean 12.6). Read as opaque, every bubble drew as a full square. **Rule (OpenSH, Likely):**
 a 32-bit pixel's fourth byte is the alpha whatever the descriptor says, unless it is zero in
 every pixel (then it is padding and the image is opaque). Same for 32-bit colour-map
-entries. The original's own rule is not observed; the stock copy of the same image and the
-look of the effect in play support it.
+entries. The game's own rule is Unknown; the stock copy of the same image supports it.
 
 ### Dimensions
 

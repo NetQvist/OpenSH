@@ -1,4 +1,4 @@
-//! Opening the data roots as layers (ADR 0003, ADR 0019).
+//! Opening the data roots as layers.
 //!
 //! A data set is a base root plus optional mod layers on top (later layers win, like mod
 //! packs installed over an install). Where they come from, first match per list:

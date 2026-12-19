@@ -60,7 +60,7 @@ impl ExposureScene {
             Self::Night => s.brighten_speed *= NIGHT_BRIGHTEN_SHARE,
             Self::UnderWater => {
                 // The water shows its fog colour whatever the daylight (the original's
-                // look; documentation/rendering/under-water.md, "Exposure").
+                // look; documentation/rendering/under-water/exposure-and-tint.md, "Exposure").
                 s.adaptation_strength = 1.0;
                 s.compensation_ev = crate::ocean::UNDERWATER_EXPOSURE_EV;
                 s.max_ev += crate::ocean::UNDERWATER_MAX_EV_RAISE;

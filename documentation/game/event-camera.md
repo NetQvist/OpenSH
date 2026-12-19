@@ -3,16 +3,15 @@
 ### Event camera (`opensh_hud::event_cam`)
 The module and its files (`shake`, `shots`, `window`) are under `src/crates/opensh-hud/src/event_cam/`; the per-frame wiring stays in the game crate (`Scene3d::update_event_cam` in `opensh/src/window/scene/compose.rs` renders the secondary view and fills `EventCamHud`, which `opensh_hud::game_hud::GameHud` draws).
 A picture-in-picture window at the bottom left following the player's torpedo, and one
-torpedo icon per own torpedo in the water at the top left. Observed in the
-original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/combat/sinking.md`).
+torpedo icon per own torpedo in the water at the top left.
 - **When.** A launch by the player opens it on the new torpedo (the newest is followed).
   When the followed torpedo ends it moves to the newest one still running or closes: a
   hit is watched for `HIT_LINGER_S` = 5 s first (*guess*), a dud, premature detonation,
   end of run or a torpedo vanishing from the snapshot closes at once. The layout's close
   button (or `/`) closes it until the next launch; the icons stay while torpedoes run.
   Switched by the `EventCamera` video option and the `NoEventCamera` realism setting
-  (icons off too). Only with the original HUD; the text HUD shows nothing.
-- **Fallback camera** (without the data file; *guesses* fitted to the observed shots): first the launch shot, 0–2.25 s,
+  (icons off too). Only with the station HUD; the text HUD shows nothing.
+- **Fallback camera** (without the data file; *guesses*): first the launch shot, 0–2.25 s,
   fixed in the boat's frame ahead of and below the tube mouth along the torpedo's launch
   course (`LAUNCH_EYE`: 11 m ahead, 3 m to starboard, 3 m down) looking back at a point
   4 m behind the mouth (`LAUNCH_LOOK`), so the hull end, the puff and the torpedo coming
@@ -22,8 +21,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   port, 2 m up: warhead nearest, the bubbles and the boat behind it), then the side (11 m
   off) — kept 1 m under the local wave height while submerged; the hit from 28 m back,
   14 m off and 5 m above the sea, looking 6 m above the impact. Vertical field 55°.
-- **Data shots** (`event_cam::script`, `event_cam::play`; the set's `data/Library/EventCamera.dat`, the same in all sets, layout in
-  `notes/formats/dat/event-camera.md`): each event has a camera path and a target path of waypoints in the subject's frame
+- **Data shots** (`event_cam::script`, `event_cam::play`; the set's `data/Library/EventCamera.dat`, the same in all sets): each event has a camera path and a target path of waypoints in the subject's frame
   (the 10 m unit, converted at load), with the data's priority, same-priority cut and life time. A higher priority cuts the
   running shot, an equal one only when the new event's `IntrSamePrio` is set, the same event on the same subject does not restart;
   a shot ends at its life, a run shot also when its torpedo ends. The camera follows the segment speeds (m/s) on Hermite curves,
@@ -31,7 +29,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   Events raised by the engine: the player's torpedo launch (`Torpedo_Launch_Left/Right` by the tube's side, on the boat in the
   launch course's frame), 2.25 s later the run shot (`Torpedo_Cruise` on the torpedo), the player's torpedo hit (the four
   impact shots by front/back and side of the hit point in the ship's frame, with the `[TorpedoImpact]` shake and blur), a ship or
-  boat sinking (the shot starts once the hull's reference point is a little under the sea, `SINK_SHOT_DEPTH_SHARE` 2 % of her length, at least 2 m, *guess*, or 240 s after the loss at the latest; twoteam/behaviour_spec_two_team.md 7.5 (A)), an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
+  boat sinking (the shot starts once the hull's reference point is a little under the sea, `SINK_SHOT_DEPTH_SHARE` 2 % of her length, at least 2 m, *guess*, or 240 s after the loss at the latest), an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
   player's boat, and a failed or lost mission (the end shots, by whether the boat is dived). Other units' events show only within
   `EVENT_RANGE_M` (4 km, *guess*) of the player. `Torpedo_Target_Left` is not raised. Without the file the torpedo-only shots
   described next run as before (and the hit lingers `HIT_LINGER_S`).
@@ -50,32 +48,32 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
   the view gets the outdoor world's draw list and lighting: the units, the mines, nets
   and survivors, the land sites and the land (`window/scene.rs`, `draw_unhidden`).
 - **Icons.** On the optics pages (periscopes, UZO) the layout's own `Launched torp` icons
-  show (`documentation/ui/hud/strip.md`; on stock where the original showed the icon, OAE moves
+  show (`documentation/ui/hud/strip.md`; on stock where the layout showed the icon, OAE moves
   them to canvas 285,18); the event camera's icons are drawn only on other stations. They
   are a row of the weapons screen's torpedo sprite sheet (`Gui/Layout/tmstor00.tga`,
   rows as high as the layout's items on the sheet crop it: 0.0742 of its height in stock, `event_cam::icon_row`;
   crops reaching the sheet's foot, height 1, such as the optics' `Torp1..6`, are no row and
   are skipped, or each icon would be the whole sheet): the first row (silvery,
-  blue-green warhead) for steam torpedoes — the observed icon — and the yellowish third row
+  blue-green warhead) for steam torpedoes and the yellowish third row
   for electric ones (*guess*), drawn 1:1 at 768 lines with the row's corner at 54,5, the
-  next ones 12 px lower (*guess*: one icon observed). The HUD's black `torpsh.tga` is the
+  next ones 12 px lower (*guess*). The HUD's black `torpsh.tga` is the
   sprites' shadow, not the icon.
 - **Mods.** OAE and GWX rebuild the page: OAE puts the window at the left a fifth of the
   way down (canvas 2,197), GWX at the bottom left (9,748), each with the close button in
   the frame's top right (GWX also a `Full screen` button, not bound). Read from the
-  layout's bytes; the mods' window was not observed in the original.
-- The external view's next-unit keys (`,` `.`) skip torpedoes (observed).
-- **Focus** (the data's `Focus_on_event_cam`, V in all sets; the packs' documents:
-  "Maximise/minimise event camera view"): V puts the picture over the whole screen, without
+  layout's bytes; the mods' window is still to check in play.
+- The external view's next-unit keys (`,` `.`) skip torpedoes.
+- **Focus** (the data's `Focus_on_event_cam`, V in all sets): V puts the picture over the
+  whole screen, without
   the frame and its button (`EventCam::toggle_focus`, `WindowLayout::full_screen`); V again
   gives the window back, `/` closes it; the focus ends with the window (the next launch
   opens the small window). Nothing while the window is closed; at the gun stations V stays
-  the next ammunition. How the original's enlarged view looks is not observed (*ours*: the
-  whole screen).
+  the next ammunition. The enlarged view is *ours*: the
+  whole screen.
 - **Commands without a key** (in every set's key table, bindable on the controls page):
   `Activate_event_cam` opens the window on the newest torpedo still running, and while it
-  follows one steps it to the next older one, wrapping (`EventCam::activate`; *ours*: how
-  the original uses the command was not observed; the data has no command to cycle
+  follows one steps it to the next older one, wrapping (`EventCam::activate`; *ours*: the
+  data has no command to cycle
   events); `Deactivate_event_cam` and `Try_deactivate_event_cam` close it as `/` does.
 - **Impact shake and blur** (`EventCam::set_impact`, `ImpactShake`): the data's
   `data/Cfg/EventCamera.cfg` `[TorpedoImpact]` (the same in every set): for
@@ -89,7 +87,7 @@ original stock game (`notes/observed/combat/torpedo-camera.md`, `notes/observed/
 ### Remote camera (`remote_cam.rs`)
 The data's `Remote_camera` (every set: no key, the external cameras' page `0x34`; the
 camera library has no camera for it) read as a full-screen camera riding one of the
-player's weapons in flight (`ViewMode::Remote`, *ours*: not observed in the original).
+player's weapons in flight (`ViewMode::Remote`, *ours*).
 - **Start.** The command (bind it on the controls page) puts the camera on the newest
   weapon in flight: a running torpedo of the player's or a round of the boat's guns. With
   nothing in flight nothing happens. Barred by the realism setting "No external view" (a
@@ -114,7 +112,7 @@ player's weapons in flight (`ViewMode::Remote`, *ours*: not observed in the orig
 
 ### Replay camera
 The data's `Replay_camera` belongs to the `Replay` key context only and has no key, page or
-camera dummy in any set (`notes/content/rules/commands.md`); what it shows is *ours*. In a
+camera dummy in any set; what it shows is *ours*. In a
 replay played back (`game/replays.md`, opt-in recording) it puts the ship camera on the next
 ship or boat afloat: the player's boat first, then the others in id order, round again
 (`replay::next_watched`); outside a playback it does nothing (`KeyOp::ReplayCamera`). A

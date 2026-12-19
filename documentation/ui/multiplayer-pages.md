@@ -1,7 +1,6 @@
 # Multiplayer pages (`screens::frontend::net`)
 
-`screens::frontend::net` drives the data's `Net …` pages (ADR 0025;
-`notes/observed/ui/multiplayer.md`) with plain models and no knowledge of the network or the
+`screens::frontend::net` drives the data's `Net …` pages with plain models and no knowledge of the network or the
 simulation. The game keeps `FrontEndData::net` (`NetData`: one model per page), calls
 `net::refresh(stack, ui)` after changing it (the page on top is entered again and shows the
 model; typed text stays) and `net::open(stack, ui, NetPage::…)` to bring up a page the

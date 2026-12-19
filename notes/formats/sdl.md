@@ -4,8 +4,8 @@
 |-|-|
 | **Status** | Confirmed for the container (all 1008 records in 3 files parse to the byte with no leftovers); Likely for field meanings (inferred from names, value ranges and file references). |
 | **Provenance** | Bytes of the three `.sdl` files, cross-checked against the contents of `data/Sound/` in each data set. No documentation used. |
-| **Files** | One per data set: `data/Sound/<abbreviation>.sdl` (the stem is the original game's abbreviation, so the name is not written here). Stock 77 617 bytes / 264 records; OAE 127 353 / 437; GWX 90 156 / 307. |
-| **OpenSH parser** | `opensh_formats::sdl::SoundTable` (record tree, lookup by name, unknown keys kept); played by `opensh-audio` (`documentation/audio.md`). Real-data test `real_sdl_all_tables` confirms the counts below on all three sets. |
+| **Files** | One per data set: `data/Sound/<abbreviation>.sdl` (the stem is the game's abbreviation, so the name is not written here). Stock 77 617 bytes / 264 records; OAE 127 353 / 437; GWX 90 156 / 307. |
+| **OpenSH parser** | `opensh_formats::sdl::SoundTable` (record tree, lookup by name, unknown keys kept); played by `opensh-audio` (`documentation/audio/README.md`). Real-data test `real_sdl_all_tables` confirms the counts below on all three sets. |
 
 ## Layout
 
@@ -30,7 +30,7 @@ A property is:
 The value type is implied by the key (no type tag; the value length is the only hint). Every
 record has exactly these 16 properties in this order (1008/1008 records, identical order):
 
-| Key | Value | Observed |
+| Key | Value | In the data |
 |-----|-------|----------|
 | `Name` | cstring | unique within a file (264/437/307 distinct, 0 duplicates); dotted hierarchical path, e.g. `Ship.<class>`; up to 52 chars; latin-1 text |
 | `WaveName` | cstring | file name of a sound under `data/Sound/` (see below); `sample.wav` as a placeholder in folder nodes |
@@ -116,7 +116,7 @@ for inside/outside the hull.
   `Creaks_Level1`..`Creaks_Level4` files (Likely hull creaks by depth: the table's
   `Interior.Playlist.DepthCranks` record points to `none`; the interiors' `.dsd` playlist of
   that name lists the four files, `dsd.md`), door-closing sounds, a
-  bad-weather wave loop and a few one-offs. Whether the original picks random variants
+  bad-weather wave loop and a few one-offs. Whether the game picks random variants
   of a series is Unknown.
 - Voice lines: `data/Sound/Speech/<n>/` (stock: folders 1-9, 1101-1103 files each) and
   `Speech_En/<n>/` hold `.ogg` files named `<Role>_<Mood>_<Line>.ogg`: a three-letter role
@@ -126,8 +126,7 @@ for inside/outside the hull.
   as lines with and without an `_end` suffix (Likely for reading out numbers, the last
   digit with the closing intonation). A few files are crowd sounds (`Cheers01`,
   `Coughing01`, `Screams01` …). Role lines per set (parser count over all 9 sets): stock
-  9803, OAE 9900, GWX 9804. The role codes match the message-log prefixes `SO`, `WE`, `CE`
-  (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/hud.md`). Confidence: Likely (file names only).
+  9803, OAE 9900, GWX 9804. Confidence: Likely (file names only).
 - `data/Sound/Music/` holds the music `.ogg` files and a `music.cfg` with the playlists per situation: see `music-cfg.md`. The one MP3 (folder `Gramophone`, the `WaveName` of `Music.Gramophone`) is decoded by `opensh-audio` (`media.md`).
 
 ## Stock vs OAE vs GWX

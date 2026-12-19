@@ -50,7 +50,7 @@ proximity burst); `AP` = penetration (not used yet). Stock bodies by name:
 
 `ArmorLevel` (0..500), `Hit_Points` (1..10000), `CrashDepth` (0..410), `CrashSpeed` (0..100), `Rebound` (0..0.45). Names parallel `Zones.cfg` keys `HitPoints`, `Armor Level`, `Crash Depth`. `CrashDepth` is not the unit cfg `[Properties] CrashDepth` (24 of 24 comparable cases differ).
 
-Ships' hull `ArmorLevel` (the `ColisionableObject` read by OpenSH's `HullArmour::load`, every ship class of the unit catalogue, 2026-12-18): stock 3–96 (most merchants 10–20; escorts: Flower 15, the escort carriers and destroyer escorts 20, the Hunts, Clemson and V&W 25, the Fletcher, Tribal and C class 30; a few heavy hulls 60, 90 and 96), OAE 0–96 (most 8–15; escorts 15–50), GWX 0–500 (most 9–25; escorts 15–30; three classes 500, one without the object). Used as the bar a cargo blast meets (twoteam/behaviour_spec_two_team.md 6.8 (A); `documentation/simulation/fires.md`).
+Ships' hull `ArmorLevel` (the `ColisionableObject` read by OpenSH's `HullArmour::load`, every ship class of the unit catalogue, 2026-12-18): stock 3–96 (most merchants 10–20; escorts: Flower 15, the escort carriers and destroyer escorts 20, the Hunts, Clemson and V&W 25, the Fletcher, Tribal and C class 30; a few heavy hulls 60, 90 and 96), OAE 0–96 (most 8–15; escorts 15–50), GWX 0–500 (most 9–25; escorts 15–30; three classes 500, one without the object). Used as the bar a cargo blast meets (`documentation/simulation/fires.md`).
 
 On the root node of the ship and boat classes' `.zon` (read 2026-12-15, the classes of the unit
 catalogue, 184 hull objects over the three sets): `Rebound` is 0.45 on all but three
@@ -125,8 +125,7 @@ No properties in any of 514 bodies; marker on effect nodes (name only).
 x 10 m, as the boxes; in the target node's space). Read 2026-12-18: the library gun files'
 `.zon` (stock `GUNS_SUB` and `guns`, OAE and GWX likewise, GWX also `GUNS_SUB_DG` and the
 other gun libraries) carry **no spheres at all** (their `Spheres` arrays are empty), so no
-library gun has collision spheres of its own in any set (twoteam/behaviour_spec_two_team.md 7.4,
-A?); the ship, aircraft and building files do (stock 89 unit files with 3,546 collision
+library gun has collision spheres of its own in any set; the ship, aircraft and building files do (stock 89 unit files with 3,546 collision
 spheres, OAE 275 with 12,635, GWX 297 with 12,787; `real_gun_zones`). A few radii are
 negative (stock `NCUS`: -4.6); kept as stored.
 

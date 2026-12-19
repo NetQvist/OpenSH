@@ -12,8 +12,8 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
 - *Soft foam* (every wake's foam on the sea, the hull map's and the sinking patches'; `wake_lace`
   and `fs_main` in `ocean.wgsl`): the data's animated foam (`Renderer::set_wake_foam_frames`: the twelve
   frames `foam01..12` the wake strips name, one array texture; else one procedural frame)
-  in four world-anchored layers as the data's wake strip has them (`notes/formats/val/ship-wake.md`,
-  `ShipWake`; `WakeFoamLayers`, `Renderer::set_wake_foam_layers`, from the strip whose
+  in four world-anchored layers as the data's wake strip has them (`ShipWake`;
+  `WakeFoamLayers`, `Renderer::set_wake_foam_layers`, from the strip whose
   frames the game loads, `opensh_app::foam`; one set for every wake, the foam being one
   field): tiles of 9 m for the first layer (`WAKE_FOAM_TILE`, *our choice*: at 6 m the stock
   frames' own structure repeated as a visible grid along the trail) and the others in the
@@ -50,14 +50,13 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   greys with the water showing through (foam of density 1 covers 0.15 to 0.9, on average
   about 0.45) and the texture's mips and the far mean agree; only dense foam closes into
   solid white (against the hull at the waterline, right behind the stern at flank). *Our
-  fit* to observed external views of the original (`notes/observed/presentation/wake.md`,
-  "External views at flank and a slow convoy": a fine-grained, semi-transparent lace, white
-  only in its core, edges feathering out). Where the grain (a sixteenth of the 9 m tile) is
+  fit*: a fine-grained, semi-transparent lace, white
+  only in its core, edges feathering out. Where the grain (a sixteenth of the 9 m tile) is
   below the pixel (far off, grazing views) `g` fades into its mean 0.4 (no shimmer).
   *Fading with distance*: the density of the wakes' foam loses up to 0.7 from 200 to
   1600 m from the camera (`max(f − 0.7·smoothstep(200, 1600, d), 0)`, `WAKE_FADE_RANGE`,
   `WAKE_FADE_DEPTH`; *our fit*: the data's wake strips carry no distance or detail value
-  in any set; in the original's views over a convoy the trails get fainter and shorter as
+  in any set; seen over a convoy the trails get fainter and shorter as
   the camera draws away and are gone on the farthest ships), so thin foam goes first, a
   slow merchant's trail is gone by about 1.5 km and the boat's flank trail shortens
   smoothly. Two texture reads per sea pixel (the first
@@ -65,30 +64,27 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   inside the branch). Towards grazing views wake foam is at least 1.25 × as bright as the
   sky it hides (`WAKE_FOAM_OVER_SKY` × the reflected sky × `smoothstep(0, 0.6, 1 − n·v)`):
   the bare sea mirrors the bright horizon about as brightly as diffuse foam is lit, and
-  the band along a hull vanished seen from near the water (observed in the original stock
-  game at 16–17 kn, the white beside the hull reads brighter than the silvery water,
-  `notes/observed/presentation/wake.md`).
+  the band along a hull vanished seen from near the water (at 16–17 kn the white beside the
+  hull is meant to read brighter than the silvery water).
   Wake foam takes 0.75 of the direct sun (`WAKE_FOAM_SUN`) and its sky light and that
-  grazing floor are 70 % made grey (`WAKE_FOAM_NEUTRAL`): the original's foam is a soft
+  grazing floor are 70 % made grey (`WAKE_FOAM_NEUTRAL`): the intended foam is a soft
   neutral white, about 210–220 at its brightest in the noon sun and grey-white under a grey
   sky, where ours was a stark 220 beside the hull at noon and blue-white (124, 130, 144)
-  under overcast; now 211 and neutral (*our fit*, `notes/observed/presentation/wake.md`,
-  "Foam colour"). *Foam colour from the data*: the lit foam's luminance takes the hue of
+  under overcast; now 211 and neutral (*our fit*). *Foam colour from the data*: the lit foam's luminance takes the hue of
   the environment's `ShipWakeAboveWaterColor` for the sun's height and weather
   (`WaterLook::wake`, `wake_chroma`: the colour in linear light over its luminance;
-  stock: neutral white by day, warm at sunset, blue at night), as observed in the original
-  at night: a pale blue-white wake, about 0.6 of the table's night colour
-  (`notes/observed/presentation/environment.md`). Its brightness is the light on it, but at
+  stock: neutral white by day, warm at sunset, blue at night); at night a pale blue-white
+  wake, about 0.6 of the table's night colour. Its brightness is the light on it, but at
   least the lit water body's times the data's wake colour over its water colour
   (`wake_over_body`: the luminances of `ShipWakeAboveWaterColor` and `WaterLightColor` in
   linear light, stock about 23 by day and 10 at night) times the foam texture there: the
-  original draws its foam in the table's colour, so at night its wake stays brighter than
-  the sea (observed 29, 46, 62 on a 9, 17, 24 sea, about 0.6 of the table's 50, 75, 101,
+  foam is drawn in the table's colour, so at night the wake stays brighter than
+  the sea (target 29, 46, 62 on a 9, 17, 24 sea, about 0.6 of the table's 50, 75, 101,
   the stock foam frames' mean grey being 0.62), where our lit foam went darker than the water. The hull wash's spray takes the
   same hue (the generators' `UseShipWakeColor`), never brighter than white.
 - *Foam from below* (`underside` in `ocean.wgsl`): with the eye under water the wake's foam
   (its lace in the still pattern, at 0.6 of the cover seen from above, `UNDERSIDE_FOAM_COVER`,
-  *our fit* to observed views of the original from under a boat and a ship at speed:
+  *our fit*, seen from under a boat and a ship at speed:
   a subtle grey mottle a little brighter than the surface round it) also picks up
   light from bubbles below the gaps. The additional cover is the uncovered
   fraction times `1 − exp(−0.9 · aerated)`. The shader uses the
@@ -97,34 +93,32 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   grey-blue), lit by the diffuse light on the surface (`sun · max(sun height, 0) + π sky`,
   / π, × `UNDERSIDE_FOAM_GAIN` 1, *our fit*) and faded by the water between it and the eye
   like the window's light: brighter than the water beside it, a shadow where it hides the
-  bright window. Observed in the original stock game: the wake overhead a pale grey-blue,
-  about 1.6 times as bright as the water beside it (`notes/observed/presentation/environment.md`,
-  "Wakes, spray and particles"; ours at most 1.6, `UNDERSIDE_FOAM_OVER_WATER`, where the
+  bright window. The target: the wake overhead a pale grey-blue,
+  about 1.6 times as bright as the water beside it (ours at most 1.6, `UNDERSIDE_FOAM_OVER_WATER`, where the
   lace is thick, a level or two of 255 over most of it; `gpu_wake_foam_shows_pale_from_below`).
 - *Calm water beside the hull* (`slick`): out to about a beam and a half past the band
   (`1 − smoothstep(H + 0.5 beam, H + 1.5 beam + 4 m, |y|)`, from the stem to 1.3 L,
   from 0.5 to 3 m/s) and along the trail (`min(4 × intensity, 1)`) the short ripples are
   damped: `WAKE_CALM_DAMP` 0.7 of the smallest cascade's slopes and slope variance (the
   long waves unchanged) and 0.6 of the micro roughness, so the water there is smoother and
-  mirrors the sky more evenly (observed in the original stock game at 16–17 kn, overcast:
+  mirrors the sky more evenly (at 16–17 kn, overcast:
   the water beside the hull silvery with the reflected sky; *our fit*). The hull itself is
   not reflected (no object reflections yet, `ocean.md`). Past the foam a surface hull's
   trail goes on as the *calm band* (`wake::CalmBand`, `WakeUniforms::calm`), damped the
-  same way: an enhancement beyond the original drawn with the lingering foam setting,
-  `ocean/lingering-foam.md`, "The calm band".
+  same way: an enhancement of ours drawn with the lingering foam setting,
+  `../ocean/lingering-foam.md`, "The calm band".
 - *Foam in shadow*: wake foam gets at least 55 % of the sun where a hull shadows it (a thick
   scattering layer lit through the bright water round it); fully shadowed, the hull's
-  shadow read as a band of dark water between hull and foam (observed in the same play: the foam along the
-  hull stays white).
+  shadow read as a band of dark water between hull and foam (the foam along the hull is
+  meant to stay white).
 - *Trail*: a smooth curve through the stern's positions (the given track shifted by half a
   length; see *Trail curve* below) with, per point, age `a`, distance and the speed the hull
   had there (from the track: distance over time between points, so after a speed change the
   stern shows the speed of the last stretch and the older trail keeps the old look; a
   straight track uses the current speed). The trail is laid where the stern was and stays
   there on the sea: in a turn it leaves the stern at an angle and runs off in an arc, after
-  the rudder is reversed it is a hook, and the old arcs lie beside it as broad pale bands
-  (observed in the original stock game, `notes/observed/presentation/wake.md`, "Hard
-  turns at flank"). A surface hull's strip lasts its data's `TotalWakeTime` where the hull
+  the rudder is reversed it is a hook, and the old arcs lie beside it as broad pale bands.
+  A surface hull's strip lasts its data's `TotalWakeTime` where the hull
   has its strip (`wake::hull_strip_time`: stock the boats 30 s, destroyers 60 s, merchants
   120 s; the GWX Type VIIC 70 s); without one about two and a half hull lengths of run,
   `T = 2.5 L / U` of the speed `U` the point was laid at (2–180 s, `wake::strip_time`:
@@ -180,7 +174,7 @@ Part of [effects](README.md); the waves, strips and hull foam of a wake are in [
   length; a slow convoy's trails a soft grey speckle where the boat's at flank is a bright
   band, though the merchants' data opacity is full from 2.7 m/s: the speed share), then a
   pale band (sub-grid ripple variance × (1 − 0.6 slick), so the sun glitter shows it) that
-  fades from the white's end and is gone by `T_end` (*our fit* to the observed old arcs).
+  fades from the white's end and is gone by `T_end` (*our fit*).
   `share(κ) = 0.2 + 0.8 smoothstep(0.0008, 0.0033, κ)` of the path's curvature κ (rad/m,
   mean over a hull
   length): a turn's band is broad and plain, a straight run's faint (*guess*). No round

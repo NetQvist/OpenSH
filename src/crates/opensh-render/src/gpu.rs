@@ -128,7 +128,7 @@ pub(crate) struct FrameUniforms {
     /// The point lights (fires, flashes, a room's lamps) and the grids selecting them
     /// (`sinking::LightUniforms`).
     pub point_lights: LightUniforms,
-    /// x: wet hull box count.
+    /// x: wet hull box count, y: boat film count (five rows each, after the boxes).
     pub wet_params: [f32; 4],
     /// Per box: three rows of world → model, (min, wetness), (max, 0).
     pub wet: [[f32; 4]; 5 * MAX_WET_BOXES],
@@ -378,7 +378,7 @@ pub(crate) struct TonemapUniforms {
     /// above the frame's level, the largest change (EV).
     pub local: [f32; 4],
     /// The under-water tint at the picture's top and bottom edges (sRGB colour, opacity;
-    /// opacity 0 = none; `documentation/rendering/under-water.md`, "Tint").
+    /// opacity 0 = none; `documentation/rendering/under-water/exposure-and-tint.md`, "Tint").
     pub water_tint: [[f32; 4]; 2],
     /// The waterline across the picture (NDC, y up): the tint lies where
     /// `x·[0] + y·[1] + [2] > 0`, the part under the water.

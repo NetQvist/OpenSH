@@ -1,4 +1,4 @@
-//! The simulation thread (ADR 0010, 0016).
+//! The simulation thread.
 //!
 //! It owns the [`SimState`], runs fixed 1/20 s ticks at 20 Hz × time compression, takes
 //! orders, career requests and settings from a channel and hands the newest [`Snapshot`]
@@ -33,8 +33,7 @@ use opensh_sim::{Command, Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND,
 
 use opensh_hud::game_hud::PatrolRequest;
 
-/// Selectable time compression levels (the original's range is ×1 to ×1024,
-/// `notes/manual/player-interface.md`).
+/// Selectable time compression levels (the range is ×1 to ×1024).
 pub const COMPRESSION_LEVELS: [u32; 11] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
 /// Most ticks run between two publishes.
 pub const MAX_TICKS_PER_BATCH: u64 = 2048;
@@ -726,7 +725,7 @@ impl Runner {
         }
         let dropped = behind > MAX_TICKS_PER_BATCH && !following;
         if dropped {
-            // Too slow for this compression: drop the backlog (budget, ADR 0010).
+            // Too slow for this compression: drop the backlog (budget, not breakage).
             self.pacer = Pacer::new(clock(), self.state.tick.0, self.compression);
         }
         // Behind: a full batch that could not keep up, or the next tick already due.

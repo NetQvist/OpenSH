@@ -36,7 +36,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   gives the normal, the depth and the contact point (halfway between the two boxes'
   nearest points, at the middle of their vertical overlap); the struck zones of each hull
   are its boxes touching any box of the other.
-- *Response* (twoteam/behaviour_spec_two_team.md 6.18 (A)): the bodies are pushed apart along
+- *Response*: the bodies are pushed apart along
   that pair's axis of least overlap, by inverse mass (a vertical contact moves only the
   submarine: ships never heave). The closing velocity along that axis exchanges a bounce with
   restitution `e`, the lower of the two hulls' `ColisionableObject` `Rebound` *(data: 0.45 on
@@ -47,7 +47,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   changes by the push's moment over its own inertia (a box of its length and beam about the
   vertical, *ours*), so a glancing blow drags and turns both hulls. The part of each push
   along the heading changes the speed; a submarine keeps the part across her heading as her
-  sideways speed (the physics' sway, 6.18 (A): the sideways part is kept; `PhysicsState::
+  sideways speed (the physics' sway,: the sideways part is kept; `PhysicsState::
   add_sway`) and the vertical part as heave, so a boat struck beam-on is pushed aside and the
   water's resistance stops her; a ship has no sway or heave state, so hers is lost (not built
   for ships). The closing speed is the hulls' velocities at the contact point (way, turn,
@@ -55,8 +55,8 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
   can answer there (`response`: a ship along her heading and by turning, a submarine also
   sideways and up), so after the bounce the contact point parts at `e` × its closing speed
   and the pair does not close again on the next tick unless something drives it on.
-- *Damage* (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9): every tick the pair touches
-  and closes is a new bounce and a new blow with its own figure ("More than one touch"; a
+- *Damage*: every tick the pair touches
+  and closes is a new bounce and a new blow with its own figure (a
   destroyer driving on through a boat strikes again each time she closes after a rebound,
   each blow smaller); a tick in which they touch but already part gives none. The
   `Collision` event comes once per contact (`state.collisions` keeps the pairs in contact).
@@ -69,15 +69,15 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
     `DamageState::flood_mass`): J/kg × 10. Both share one energy, the lighter takes the larger
     figure, with no bow-on discount and no energy floor. Through both centres of mass it is
     5 × (1 − e²) × closing speed² × the other's mass ÷ both masses.
-  - *Which pairs are damaged* ("Which pairs are damaged", A; A? at a mission's start): both
+  - *Which pairs are damaged* (*guess* at a mission's start): both
     hulls or neither, decided by the older hull's figure alone: the hull that joined the
     world later counts first, the older second (ids are never reused, so the lower id is the
-    older; units placed at a mission's start are taken in spawn order, A?). When the older
+    older; units placed at a mission's start are taken in spawn order, *guess*). When the older
     hull's figure exceeds 0.1 (`DAMAGE_FLOOR`) both take their own figures, the newer even
     below 0.1; otherwise neither.
-  - *The hull* (`damage::hull_collision_hit`, "The armour against a collision's blow", A):
-    the figure is taken straight off the hull's `.zon` `Hit_Points` ("The figure's unit",
-    A): OpenSH's hull hit points are those × 4 (`damage::HULL_POINT_HIT_POINTS`; a ship's
+  - *The hull* (`damage::hull_collision_hit`):
+    the figure is taken straight off the hull's `.zon` `Hit_Points`:
+    OpenSH's hull hit points are those × 4 (`damage::HULL_POINT_HIT_POINTS`; a ship's
     size-rule hull about the same: stock `DDJClass` 1066 against her `.zon` 250), so a
     figure costs 4 charge units each (`CHARGE_PER_FIGURE`). The blow has no armour
     piercing: the hull's own bar `ArmorLevel` × 4 applies in full; a figure below it leaves
@@ -90,11 +90,11 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
     the zone's own bar (`fire::zone_bar`: its zone type's `Armor Level` × 4; none for an
     armour of 0 or less, so rooms, magazines and bunkers with -1 meet no bar; the boxes' own
     armour is not read). Her burn zones take the blow as it stands, a part of their
-    `HitPoints` with no `Multiplier` (`fire::collision_hit`; "The figure's unit": no further
-    scale): their effects and fires follow their damage (6.6 (A)) and a
-    cargo box brought to whole explodes (6.8 (A): any cause), so a ram can set off the
-    rammer's magazine when its box lies near her stem ("The rammer's magazines": a stock
-    `[AmmoBunker]`, 50 hit points, goes whole from a figure of 97 within about 1.5 m; A? per
+    `HitPoints` with no `Multiplier` (`fire::collision_hit`; no further
+    scale): their effects and fires follow their damage and a
+    cargo box brought to whole explodes (any cause), so a ram can set off the
+    rammer's magazine when its box lies near her stem (a stock
+    `[AmmoBunker]`, 50 hit points, goes whole from a figure of 97 within about 1.5 m; *guess* per
     class). Her keel boxes take the same blow, also without `Multiplier`
     (`damage::keel_collision`, `KeelState::load_with`; a keel loaded past its hit points
     breaks as under a contact hit, "Keel" in `damage-ships.md`). A fire or blast on the
@@ -102,7 +102,7 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
     beam-on at 25 kt first loses her hull (figure 266, her whole 250 × 4 ÷ 4) and then,
     lying against the boat, takes small blows (figures 0.1–0.6) on her side about 35 m from
     midships, where her `FireMedium` spot (20 hit points, no bar) lies at the contact and
-    starts a fire by 6.6; no magazine is reached.
+    starts a fire; no magazine is reached.
   - *A boat's rooms* take it the same way: each compartment by the distance to the nearest
     point of its own box (`compartment_distances`: the boat's compartment spans with the hull
     box's beam and height), against its whole `HitPoints` (stock 200; rooms have `Armor
@@ -115,10 +115,10 @@ Module `collision` (`src/crates/opensh-sim/src/collision.rs`), run after physics
     `opensh::profile` reads it, with the profile key `[REPAIR] BoatCollisionFactor` as the
     stand-in when the file is missing) on her hull and rooms; the ship's damage is unchanged.
 
-  *A destroyer ramming a Type XXI* (an observation of OpenSH's rammer bursting into fire:
-  `notes/observed/combat/ramming.md`; `real_collision_destroyer_rams_a_type_xxi`, both
+  *A destroyer ramming a Type XXI* (a playtest of OpenSH's rammer bursting into fire;
+  `real_collision_destroyer_rams_a_type_xxi`, both
   `DDJClass` and `DDTribal` in all three sets, surfaced and at periscope depth, beam-on and
-  30° glancing, 15–30 kt). The worked example of 6.18 (A; values as read by OpenSH): stock
+  30° glancing, 15–30 kt). A worked example (values as read by OpenSH): stock
   `DDJClass` (2 367 t, `.zon` hull armour 30, 250 hit points) against the surfaced XXI
   (1 647 t, 28 / 450) beam-on at 15 kt: figures 97 / 140. The destroyer's 97 is under her
   bar of 120, so her hull is untouched; the boat's 140 clears her bar of 112 and costs 140
@@ -168,10 +168,9 @@ cfg boxes, 3.3–4.8 µs with the data's hulls (the same within the noise; boxes
 only for pairs whose bounds touch); the whole tick and the contacts gained and lost
 unchanged.
 
-No collision or ram between hulls has been observed in the original (`OpenSHData` has
-only the boat running aground, "Sea floor"). The observer saw OpenSH's surfaced VIIC pass
+A playtest saw OpenSH's surfaced VIIC pass
 stern first through a quay wall with no stop and no damage before the harbours' quays
-had any collision (`notes/observed/handling/quays.md`); "Quays and piers" below.
+had any collision; "Quays and piers" below.
 
 Tests (`tests/it/collision.rs`, hulls without boxes or armour data): head-on 8 + 8 kt (two
 14 000 t cargo ships, 8.2 m/s closing): both stop and back off slightly, integrity 0.70
@@ -218,8 +217,7 @@ piers, moles, breakwaters, pens, piles).
   box's corners behind the face, brought onto it, at the middle of the spans' overlap (two
   corners equally deep, a square blow, turn nothing). The struck zones are the boxes
   behind any face.
-- *Response* (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9, "The sea bed, land and
-  harbour works"): harbour works are solid, as land. The hull is set back out along the
+- *Response*: harbour works are solid, as land. The hull is set back out along the
   face's normal by the deepest overlap (the structure does not move), and her velocity along
   the normal is turned back with a fixed restitution of 0.4 (`statics::WALL_RESTITUTION`,
   not her `Rebound`). Friction along the face as between hulls (`FRICTION_SHARE` 0.4 of the
@@ -227,8 +225,8 @@ piers, moles, breakwaters, pens, piles).
   turn rate changes by the push's moment over her inertia, so a blow at an angle turns her
   (backing into a quay at a few degrees off square, the engines held astern swing her along
   it); a submarine keeps the sideways part as her sway, a ship loses it. The shape is the
-  hull's boxes against the pieces' drawn faces (the item's is the hull's `.zon` spheres
-  against each piece's collision spheres or model surface, A? drawn or stored mesh).
+  hull's boxes against the pieces' drawn faces (the hull's `.zon` spheres against each
+  piece's collision spheres or model surface are not used).
 - *Damage*: every tick she closes on a face is a new blow (as between hulls); her figure is
   the energy of motion she loses per kg × the set's `Collision Factor` (10), her way,
   turning, sway and heave before the push less after it (the push sized by how she can
@@ -246,12 +244,12 @@ piers, moles, breakwaters, pens, piles).
   drawn yet.
 - *No exemption*: a hull overlapping a wall when first tested (a ship moored alongside, a
   boat starting in her pen) is set back out of it at once, with no blow unless she moves
-  into it (6.18 (A), round 9; A? whether any placement overlaps).
+  into it (*guess* whether any placement overlaps).
 - *Held fast*: a ship (never a boat) that keeps taking blows from the walls, with no pause
   longer than three ticks (`GRIND_PAUSE`), for more than 30 s (`GRIND_HOLD`) is held where
   she is for good (speed and turn rate 0 every tick, `WallContacts::held`, saved). Whether
   one wholly under water at that moment is counted destroyed is left to her flooding (not
-  built), and what follows for one held above water was not traced (A?).
+  built), and what follows for one held above water was not traced.
 - Two hulls out of play never meet a wall (as they never meet each other).
 
 Tests: `tests/it/collision.rs` `a_boat_driven_into_a_quay_stops_at_its_face` (the boat

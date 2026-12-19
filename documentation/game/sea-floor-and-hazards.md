@@ -3,7 +3,7 @@
 ## Depths
 
 The simulation's body position is the boat's reference point, at sea level when surfaced;
-depth orders and the depth gauge use keel depth (`simulation/depth.md`, physics). The game takes
+depth orders and the depth gauge use keel depth (`simulation/depth/datum-and-buoyancy.md`, physics). The game takes
 them from the snapshot's `PlayerView`: `keel_depth` for the gauge, the dump and the order
 echoes, `depths.periscope` for the periscope-depth order (11 m when the class gives none,
 `opensh_sim::orders::periscope_depth`); the optic camera stands at the head of the periscope looked
@@ -25,8 +25,7 @@ metres of travel (`simulation/sea-floor.md`, "Sea floor").
 
 Messages and sound: a damaging `SeabedContact` of the player's boat brings "We're taking
 damage, sir!" and its `Damaged` event "Hull damaged, sir!", the damaged compartments' and
-systems' lines and the damage sounds as for collisions, as recorded in the original
-(`notes/observed/handling/sea-floor.md`; no "shallow waters" line there). A boat aground
+systems' lines and the damage sounds as for collisions, (there is no "shallow waters" line). A boat aground
 pounds and reports new damage every few seconds. Inside
 the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
 `audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
@@ -43,8 +42,7 @@ the shelf ramp), the Paris basin −38 m (land); about 0.1-0.5 ms for a query in
 322 ships and boats, 0 start below the floor, 0 contacts; OAE 7 / 134 / 0 / 0; GWX 153 /
 2758 / 2 exempt / 0 contacts. Player boats start with about 1000 m median water under the
 keel (minimum stock 7 m, OAE 85 m, GWX −2 m). The academy navigation course (stock) starts
-over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; the
-original shows 10–20 m, `world.md` Heights).
+over 20 m of water, 14.2 m under the keel (`real_seabed_academy_navigation_start`; `world.md` Heights).
 
 ## Quays and piers
 

@@ -4,7 +4,7 @@
 //! from about 10 m, about every 30 s; louder past 100 m, again past 150 m, worst past
 //! 200 m; heard only inside the boat. The depths are kept as shares of the class's
 //! `MaxDepth` so other classes and data sets scale; the faster creaking deeper and the
-//! volumes are **guesses** (`documentation/audio.md`). The model is pure and seeded: same
+//! volumes are **guesses** (`documentation/audio/event-mapping.md`). The model is pure and seeded: same
 //! inputs and seed, same creaks.
 
 use crate::audio::{Audio, PlayParams};

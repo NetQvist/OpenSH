@@ -68,9 +68,7 @@ fn boat() -> HullWater {
     }
 }
 
-#[test]
-fn gpu_hull_water_deforms_the_sea_round_the_hull_only() {
-    let Some(mut r) = renderer() else { return };
+fn set_sea(r: &mut Renderer) {
     r.set_exposure_settings(ExposureSettings::MANUAL);
     let sea = opensh_ocean::SeaState::wind(4.0, DVec2::new(0.6, 0.8));
     let field =
@@ -92,6 +90,62 @@ fn gpu_hull_water_deforms_the_sea_round_the_hull_only() {
         wind_speed: 4.0,
     }))
     .unwrap();
+}
+
+#[test]
+fn gpu_hull_water_paint_film_stays_on_the_boat() {
+    use opensh_render::MaterialDesc;
+    use opensh_render::primitives::cuboid;
+
+    let Some(mut r) = renderer() else { return };
+    set_sea(&mut r);
+    r.set_bloom_settings(opensh_render::BloomSettings::OFF);
+    let mut scene = SceneDesc {
+        lighting: Lighting::daylight(sun_direction(0.0, 40.0), SkyDesc::default()),
+        ..Default::default()
+    };
+    let plate = scene.add_mesh(cuboid(Vec3::new(2.0, 1.0, 8.0)));
+    let paint = scene.add_material(MaterialDesc {
+        base_color_factor: Vec4::new(0.1, 0.1, 0.1, 1.0),
+        ..Default::default()
+    });
+    scene.add_instance(plate, paint, glam::Mat4::from_translation(Vec3::Y));
+    let up = r.upload_scene(&scene).unwrap();
+    let eye = Camera::look_at(
+        Vec3::new(10.0, 5.0, 0.0),
+        Vec3::Y * 2.0,
+        DEFAULT_FOV_Y,
+        0.1,
+        100_000.0,
+    );
+    let deck = |r: &mut Renderer| {
+        r.render_image(&up.frame(eye), 96, 96)
+            .unwrap()
+            .pixel(48, 48)
+    };
+    let dry = deck(&mut r);
+    let mut h = HullWater {
+        crossing_age: 0.0,
+        speed: 0.0,
+        ..boat()
+    };
+    r.set_hull_water(Some(&HullWaterFrame { hulls: &[h] }));
+    let wet = deck(&mut r);
+    assert!(
+        (0..3).any(|c| wet[c].abs_diff(dry[c]) > 2),
+        "{wet:?} {dry:?}"
+    );
+    h.position.x += 50.0;
+    r.set_hull_water(Some(&HullWaterFrame { hulls: &[h] }));
+    assert_eq!(deck(&mut r), dry);
+    r.set_hull_water(None);
+    assert_eq!(deck(&mut r), dry);
+}
+
+#[test]
+fn gpu_hull_water_deforms_the_sea_round_the_hull_only() {
+    let Some(mut r) = renderer() else { return };
+    set_sea(&mut r);
     let plain = render(&mut r);
     // No hulls: byte-identical.
     r.set_hull_water(Some(&HullWaterFrame { hulls: &[] }));

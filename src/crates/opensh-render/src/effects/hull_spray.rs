@@ -32,6 +32,9 @@ use super::sprites::SpriteLayer;
 use super::{OwnedWake, WakeKind, hash_triple, heading_forward, rand3};
 use opensh_core::math::smoothstep;
 
+mod flight;
+pub(crate) use flight::{in_cone, integrate};
+
 #[cfg(test)]
 mod tests;
 
@@ -221,8 +224,6 @@ const PIXELS_MIN: f32 = 2.0;
 /// Farthest hull drawn (m) and most hulls (nearest kept).
 const RANGE: f32 = 12_000.0;
 const MAX_HULLS: usize = 64;
-/// Steps of the integration of a particle's flight over its curves.
-const STEPS: usize = 6;
 /// How far (m) a hull lies below its mean waterline before its generators' heights follow
 /// it down (*our fit*: a seaway's heave and pitch are within it).
 const SINK_SLACK: f32 = 0.5;
@@ -605,15 +606,21 @@ fn launch(
     let rho = e.radius * r(3).sqrt();
     let mut start = node - ctx.velocity * a + Vec3::new(phi.cos(), 0.0, phi.sin()) * rho;
     // The height window: the node's height above the sea where it was born.
+    let water = surface(start.x, start.z);
     let gate = match e.heights {
         Some([lo, hi]) => {
-            let h = node.y - surface(start.x, start.z);
+            let h = node.y - water;
             smoothstep(lo - HEIGHT_SOFT, lo, h) * (1.0 - smoothstep(hi, hi + HEIGHT_SOFT, h))
         }
         None => 1.0,
     };
     if gate <= 1e-3 {
         return None;
+    }
+    // The generator gates the spray, but a rising bow leaves the source of
+    // the white water at the sea. Do not lift it clear of a passing trough.
+    if e.part == HullPart::Bow {
+        start.y = start.y.min(water);
     }
     // Thrown along its direction (within the cone), slowed by the speed curve,
     // pulled by its weight along the weight curve, drifting with the generator's
@@ -631,17 +638,7 @@ fn launch(
     // ([`LOCAL_WIND`]); it carries the exhaust's smoke as the data says.
     let wind_share = if e.local { LOCAL_WIND } else { 1.0 };
     let carry = ctx.drift + frame.wind * (b.wind * wind_share);
-    let dt = a / STEPS as f32;
-    let mut vy = 0.0;
-    let mut fall = 0.0;
-    let mut along = 0.0;
-    for j in 0..STEPS {
-        let tm = (j as f32 + 0.5) * dt / life;
-        along += curve_at(&b.speed_curve, tm) * dt;
-        let acc = -G * b.weight * s.weight * curve_at(&b.weight_curve, tm);
-        fall += (vy + 0.5 * acc * dt) * dt;
-        vy += acc * dt;
-    }
+    let (vy, fall, along) = integrate(b, &s, a, life);
     start += throw * along + carry * a + Vec3::Y * fall;
     Some(Launch {
         id,
@@ -669,13 +666,7 @@ fn sprite(
     let surface = frame.surface;
     let r = |j: u32| rand3(lat.key, launch.id, j);
     let Launch {
-        weight,
-        gate,
-        t,
-        throw,
-        carry,
-        vy,
-        ..
+        weight, gate, t, ..
     } = *launch;
     let mut start = launch.start;
     // The stem's spray rides out along the fore body as the hull widens behind it:
@@ -707,7 +698,7 @@ fn sprite(
     // bright mound at the waterline). The sea hides the sprite's lower half.
     let sea = surface(start.x, start.z);
     start.y = start.y.max(sea);
-    let mut launch_vy = 0.0;
+    let mut launch_vy = None;
     if e.part == HullPart::Bow {
         // The faster fringe of the sheet leaves the crest. Separate the
         // airborne drops from the water sliding aft along the hull.
@@ -719,7 +710,7 @@ fn sprite(
         let height = (up - 0.5 * G * age) * age;
         if height > start.y - sea {
             start.y = sea + height;
-            launch_vy = up - G * age;
+            launch_vy = Some(up - G * age);
         }
         size *= 1.0 - 0.56 * fringe * fringe;
     }
@@ -750,27 +741,15 @@ fn sprite(
         return None;
     }
     let mut p = Particle::new(start, size, lat.layer);
+    p.opacity = opacity.min(1.0);
     if e.part == HullPart::Bow {
-        // Follow the throw relative to the moving stem. Once the spray
-        // lands, flatten its downward motion into a surface streak.
-        let mut velocity =
-            throw * curve_at(&b.speed_curve, t) + carry - Vec3::new(fwd.x, 0.0, fwd.y) * w.speed;
-        velocity.y += vy;
-        if launch_vy != 0.0 {
-            velocity.y = launch_vy;
-        }
-        if start.y <= sea {
-            velocity.y = velocity.y.max(0.0);
-        }
-        p.streak = (velocity * 0.06).clamp_length_max(0.45 * size);
-        p.edge_fade = 0.35;
+        flight::bow_streak(&mut p, ctx, launch, b, sea, launch_vy, [r(13), r(14)]);
     }
     p.albedo = if e.part == HullPart::Exhaust {
         b.colour_at(t)
     } else {
         white_water(frame.tint) * b.colour_at(t)
     };
-    p.opacity = opacity.min(1.0);
     // A random turn of the sprite (*our choice*: the data's spin is 0, and one
     // texture the same way up repeats visibly).
     p.rotation = TAU * r(9) + b.spin_variation * (2.0 * r(10) - 1.0);
@@ -781,18 +760,4 @@ fn sprite(
         0.02
     };
     Some(p)
-}
-
-/// A vector within `cone` radians of `dir`, as long as `dir`.
-pub(crate) fn in_cone(dir: Vec3, cone: f32, u: f32, v: f32) -> Vec3 {
-    let len = dir.length();
-    if len <= 1e-6 || cone <= 1e-4 {
-        return dir;
-    }
-    let d = dir / len;
-    let cos_t = 1.0 - u * (1.0 - cone.min(std::f32::consts::PI).cos());
-    let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
-    let phi = TAU * v;
-    let (a, b) = d.any_orthonormal_pair();
-    (d * cos_t + (a * phi.cos() + b * phi.sin()) * sin_t) * len
 }

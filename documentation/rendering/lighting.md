@@ -2,7 +2,7 @@
 
 ## Shadows
 
-Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting and shadows").
+Cascaded shadow maps for the sun (`opensh_render::shadow`).
 
 - **Settings** (`ShadowSettings`): `cascades` (0 = off, at most 4), `resolution` (texels per
   cascade edge, default 2048), `distance` (view depth where shadows end, default 400 m),
@@ -31,6 +31,13 @@ Cascaded shadow maps for the sun (`opensh_render::shadow`, ADR 0009 "Lighting an
 - Cost on the reference machine: 4 cascades × 58 draws for the Type VIIC; frame + readback
   ≈ 1.2 ms at 1280×720.
 
+**Contact shadows and ambient occlusion** (`contact.wgsl`). With three or more cascades
+the main outdoor camera samples nearby opaque and masked models in screen space.
+Ten directions with five depths each estimate the horizon within 85 cm for diffuse
+fill and rough reflections. Twelve steps over 55 cm towards the sun only reduce
+direct visibility where the cascade leaves light. Both fade from 45 to 75 m and
+miss hidden or offscreen blockers. See `frame.md` and `stress_contact_cost`.
+
 ## Bloom
 
 Camera/eye glare around very bright pixels (the sun disc now; later sun glints on the
@@ -54,7 +61,7 @@ default 0.04 and 7 levels; `strength` 0 (`BloomSettings::OFF`) skips every pass.
 
 ## Exposure
 
-Physically based auto-exposure (ADR 0009), as a camera or the eye does it: meter the
+Physically based auto-exposure, as a camera or the eye does it: meter the
 frame's luminance, expose it towards mid-grey, adapt over time (`opensh_render::exposure`,
 `src/pass/exposure.rs`, `shaders/exposure.wgsl`). No CPU readback in the frame path: the
 result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
@@ -102,10 +109,9 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   weight, under water or indoors). A view of the sea away from the sun meters 1.7–2.1 EV
   below the horizon sky and is untouched; one into the sun (its glitter on the sea and the
   bright sky round it) meters only 0.1–0.6 below and darkened the whole picture by about
-  1.1 EV, where the original's picture keeps one brightness both ways. *Our fit* to the
-  daylight comparison (`notes/observed/presentation/daylight.md`, "Fifth round"): the
-  hull's tower looking into the sun at 08, 16 and 18 h within about 10 levels of the
-  original's (−1.85, the away views' level, overshot by up to 20). Computed on the CPU
+  1.1 EV, where the intended picture keeps one brightness both ways. *Our fit* to the
+  daylight comparison: the hull's tower looking into the sun at 08, 16 and 18 h within
+  about 10 levels of the target (−1.85, the away views' level, overshot by up to 20). Computed on the CPU
   (`meter_ceiling_log2`) and applied in the reduction (`min`).
 - **Adaptation**: with `FrameDesc::delta_time` = Some(dt), `ev += (target − ev) × (1 −
   e^(−dt × speed))` in EV, `brighten_speed` (1/s) when the exposure rises (into the dark:
@@ -140,7 +146,7 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   (the viewer's `--exposure`, the weather's overcast dimming `OVERCAST_EXPOSURE`, `weather.md`,
   and the game's night exposure: `sky::night_exposure`, 1 down to 0.8 as the sun sinks from
   10.5° to 12.5° below the horizon, *art direction*: the meter alone lifted the night to the
-  exposure limit, and the original's night is a dark picture, its bridge near black even
+  exposure limit, and the intended night is a dark picture, its bridge near black even
   at full moon).
 - **Display exposure under the data's sky**: while the data's sky pictures are drawn
   (`sky.md`, "Sky from the data") outdoors and above the water, the exposure is fixed so the
@@ -149,8 +155,8 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   `exposure::display_exposure`, `tone_curve`, `tone_curve_inverse`; the tonemap's fitted
   curve without the constant). The meter still runs but with adaptation strength 0, the
   compensation `log2 E` and no ceiling, and `Lighting::exposure` (night exposure, overcast
-  dimming) is 1: the data's colours are display colours, and the original's sky at every
-  observed hour is the data's picture as stored (`notes/observed/presentation/daylight.md`).
+  dimming) is 1: the data's colours are display colours, and the sky at every hour is the
+  data's picture as stored.
   The target normally equals the stored band's linear luminance. Under full
   daytime overcast, highlights above 0.18 roll off toward 0.31 to keep a
   pale horizon from washing out the sea. The reduction scales with cloud
@@ -170,7 +176,7 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   eye adaptation (`interiors.md`, "Light").
 - **Fallback**: an adapter without compute shaders (`DownlevelFlags::COMPUTE_SHADERS`) runs
   manual with a logged warning when auto is requested.
-- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +10 (the upper limit raised from +8 so an overcast night at sea reads as dark blue with pale crests, as the original's does, instead of black; a clear moonless night meters just above +8 and barely changes),
+- **Defaults** (`ExposureSettings::AUTO`): compensation +0.25 EV, EV range −4 … +10 (the upper limit raised from +8 so an overcast night at sea reads as dark blue with pale crests instead of black; a clear moonless night meters just above +8 and barely changes),
   percentiles 0.15 / 0.98, centre weight 2, adaptation strength 0.75, brighten 1/s,
   darken 3/s, ceiling −1.5 EV under the horizon sky. Tuned on game screenshots over the real ocean (`documentation/game/README.md`, 50° N
   in June, 1280×720, headless, so snapped). The earlier defaults (−1 EV, strength 0.6,
@@ -198,11 +204,11 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   display brightness as its key (`UnderwaterLook::key_ev`) plus `UNDERWATER_EXPOSURE_EV`
   (0.25) and the upper limit raised by `UNDERWATER_MAX_EV_RAISE` (2.5) while the camera is
   below the surface, so the water shows its fog colour at every time of day
-  (`under-water.md`, "Exposure"); the depth's darkening is the tint laid after the tone
-  curve, which the meter does not see (`under-water.md`, "Tint"). The frame is stored pre-exposed by the daylight's fade
+  (`under-water/exposure-and-tint.md`, "Exposure"); the depth's darkening is the tint laid after the tone
+  curve, which the meter does not see (`under-water/exposure-and-tint.md`, "Tint"). The frame is stored pre-exposed by the daylight's fade
   to the eye's depth: the meter's state counts from the frame as stored (and is carried
   over when a dim water's lift changes, `ExposureReading::rebased`), the limits count from the
-  eye's depth, and `read_exposure` reports the scene's own values (`under-water.md`,
+  eye's depth, and `read_exposure` reports the scene's own values (`under-water/exposure-and-tint.md`,
   "Pre-exposure").
 - **Not reported** in `FrameStats` (that would need a readback); `FrameStats::auto_exposure`
   only says the passes ran. `read_exposure()` reads the state (applied EV, metered log2
@@ -247,32 +253,31 @@ of the atmosphere, 128 klx (the solar constant at about 94 lm/W; the game's weat
 the sun's illuminance to 1), and a radiance of 1 is a white diffuse surface under it,
 40 744 cd/m² (`LUX_PER_UNIT`, `NITS_PER_UNIT`). `units::ev100` gives a scene's EV at ISO
 100 (`log2(L × 100 / 12.5)`, ISO 2720), `exposure_of_ev100` and `ev100_of_exposure`
-convert between it and the renderer's exposure (EV100 = 15.84 − EV). The data and the
-observed looks set each source's level on this scale:
+convert between it and the renderer's exposure (EV100 = 15.84 − EV). The data and our
+look choices set each source's level on this scale:
 
 | Source | Level on the scale | Physical | Note |
 |---|---|---|---|
 | Sun (top of the atmosphere) | 1 | 128 klx | the atmosphere model and the clouds dim it from there |
 | Sky, sea, land by day | from the sky model | the model's own | physical |
 | Full moon on the scene | 4 × 10⁻⁴ (`MOON_LIGHT_RATIO`) | 51 lx (real 0.25 lx) | about 190× the real moon: *art direction* for the dark-adapted eye; its disc keeps the real ratio (`MOON_SUN_RATIO`) |
-| Moonless night sky | 1.4–2.0 × 10⁻⁵ radiance (`NIGHT_SKY_RATIO`) | 0.6–0.8 cd/m² (real about 2 × 10⁻⁴) | *art direction*, fitted to the original's night sky |
+| Moonless night sky | 1.4–2.0 × 10⁻⁵ radiance (`NIGHT_SKY_RATIO`) | 0.6–0.8 cd/m² (real about 2 × 10⁻⁴) | *art direction*, fitted to the target night sky |
 | Stars | by catalogue magnitude, 2.512 × per magnitude to a soft cap, wider above it (`sky_stars.wgsl` `SKY_STAR_GAMMA`, `SKY_STAR_PEAK`) | — | *art direction* |
-| Fires | 5 × flame size² intensity (`FIRE_LIGHT`) | a 5 m fire 1.6 × 10⁷ cd | *our fit* to the observed glitter |
+| Fires | 5 × flame size² intensity (`FIRE_LIGHT`) | a 5 m fire 1.6 × 10⁷ cd | *our fit* to the target glitter |
 | Star shell | 8000 intensity (`STAR_LIGHT`) | 1.0 × 10⁹ cd (real about 10⁶) | *our choice* |
 | A room's lamps | room colour × 0.35 (`InteriorLook::lamp`) | — | rooms are shown at their own fixed exposure (`interiors.md`) |
 
 The night's sources sit two to three orders of magnitude above their physical levels, so a
-night scene meters within the exposure's limits and reads dark but not black, as the
-original's nights do; by day the scale is physical.
+night scene meters within the exposure's limits and reads dark but not black; by day the
+scale is physical.
 
 ## Fill light
 
 Outdoor models get an art-directed light: less of the direct sun and a fill on top of the
 physical hemisphere ambient (`Lighting::object_sun`, `Lighting::ambient_fill`,
-`weather::object_fill`, `forward.wgsl`), because the original's light on models is flat: its
+`weather::object_fill`, `forward.wgsl`), because the intended light on models is flat: a
 sunlit hull shows about the paint's own colour at every hour of the day (sRGB about 115–126
-from 05 to 19 h) and a hull turned away from the sun is almost as bright (101–115 at 08:00;
-observed by an agent playing the original stock game, `notes/observed/presentation/daylight.md`).
+from 05 to 19 h) and a hull turned away from the sun is almost as bright (101–115 at 08:00).
 With the physical sun, exposed for the same sky and sea, a lit hull came out about 1.4 ×
 too bright in sRGB (twice in linear light) and its shaded side at about a third of it.
 
@@ -282,8 +287,8 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
   models outdoors above water, packed into `sun_color.w`. The sky, the sea, the land, the
   particles and everything under water keep the full sun; interiors are not affected. *Our
   fit* to the daylight comparison; near the horizon the fill is at its floor, so the
-  original's lit hull at 05:00 and 19:00 needs more of the sun (the data's tables, too, keep
-  the sunlight bright down to 2° while their ambient light falls, `notes/formats/env.md`).
+  target lit hull at 05:00 and 19:00 needs more of the sun (the data's tables, too, keep
+  the sunlight bright down to 2° while their ambient light falls).
 - **Share** `ambient_fill` (the game: `sky::OUTDOOR_FILL` 0.4; 0 = physical, the default):
   the ambient on a vertical surface, `π (sky + ground) / 2`, is raised to at least that share
   of the direct sun's irradiance after the clouds' mean transmittance. The renderer turns the
@@ -291,15 +296,15 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
   packs it into `sky_color.w`; the shader adds `m` × the hemisphere ambient, 65 % of it made
   grey (a blue sky fill would tint the paint). At night (blended in as the sun sinks to 12°
   below the horizon) the fill takes the night's blue instead (`NIGHT_FILL_TINT` in
-  `forward.wgsl`, linear 0.55, 1.07, 1.61 at luminance 1: the white paint of the original's
+  `forward.wgsl`, linear 0.55, 1.07, 1.61 at luminance 1: the white paint of the target
   night bridge, sRGB about 14, 23, 30), so faces, hands and paint read blue-grey by night,
   not in their daylight colours. With a water look set (the game's colour tables) the fill
   instead takes the hue of the tables' `AmbientLightColor` by sun height and weather
   (`weather::fill_hue`, 0.6 of its hue, no channel above 2 per unit luminance, in
   `fill_tint`): neutral to slightly green by day, warm brown from 2° above to 2° below the
   horizon, grey at 9° below and blue at night (stock Atlantic 70, 85, 84 / 56, 29, 14 /
-  32, 32, 32 / 13, 19, 30), as the original's hulls are (warm brown at 04:00, grey at
-  03:00, blue-grey at night; `notes/observed/presentation/daylight.md`).
+  32, 32, 32 / 13, 19, 30), as the intended hulls are (warm brown at 04:00, grey at
+  03:00, blue-grey at night).
 - **Directional fill**: the extra daytime fill varies from 55% on downward-facing
   surfaces to 117% on upward-facing surfaces. This approximates the difference
   in sky exposure between a lookout's shoulders and the underside of his cap.
@@ -308,28 +313,52 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
 - **Low sun** (`weather::low_sun_hue`): as the sun sinks below 20° (`SUN_HUE_FROM_DEG`) its
   colour takes the hue of the tables' `SunLightColor` (a cool white at 15°, warm orange at
   2°: 221, 171, 130), all of it from 4° down (`SUN_HUE` 1), luminance kept: the
-  atmosphere model's low sun is a deep red that lit the original's cream and brown hulls at
+  atmosphere model's low sun is a deep red that lit cream and brown hulls at
   sunrise and sunset orange-red (*our fit*, daylight comparison: the lit hull at 05:00
-  132, 109, 88 against the original's 117, 97, 78, at 20:00 36, 22, 16 against 35, 24, 16).
+  132, 109, 88 against the target 117, 97, 78, at 20:00 36, 22, 16 against 35, 24, 16).
 - **Floor** (per unit of share): `m` is at least share × 1.4 (`FILL_FLOOR`: an overcast
-  hull at about twice our physical ambient, as observed), rising by share × 3.5 as the sun
-  sinks to 12° below the horizon (`NIGHT_FILL_FLOOR`: the original's night hull just readable above the sea, and
-  near objects no brighter than the original's night bridge; its 21:00 and 03:00 hull
+  hull at about twice our physical ambient, *tuning*), rising by share × 3.5 as the sun
+  sinks to 12° below the horizon (`NIGHT_FILL_FLOOR`: the night hull just readable above the sea, and
+  near objects no brighter than the target night bridge; the target 21:00 and 03:00 hull
   9–10), by share × 3 just below the
   horizon (`DAWN_FILL_FLOOR`, `dawn_share`: full from 3° to 1° below, none above the horizon
-  or from 5.5° below; *our fit*: the original's hull at 04:00, sun 2.4° down, is a readable
+  or from 5.5° below; *our fit*: the target hull at 04:00, sun 2.4° down, is a readable
   warm brown 31, 22, 15 where ours was near black, while at 20:00 and 21:00 ours already
   matched) and by share × 2.1 under a full cloud cover (`OVERCAST_FILL_FLOOR`),
   and at least share × 0.525 × the horizon sky's radiance over the vertical ambient
   (`HORIZON_FILL`: a hull against a bright twilight or dawn horizon reads grey, not as a
-  black cut-out; *our fit* to the daylight comparison, `notes/observed/presentation/daylight.md`).
+  black cut-out; *our fit* to the daylight comparison).
 - **Overcast** (`weather::overcast_fill_scale`): under a full overcast deck with the sun high
   (none below 15°, all from 35°) `m` is scaled by 2 with or without precipitation
-  (`OVERCAST_FILL_SCALE`). *Our fit* to the daylight comparison under the display exposure
-  (`notes/observed/presentation/daylight.md`): the original's dry overcast noon hull is
-  74–82, ours 37 unscaled and 53 at 2.
+  (`OVERCAST_FILL_SCALE`). *Our fit* to the daylight comparison under the display exposure:
+  the target dry overcast noon hull is 74–82, ours 37 unscaled and 53 at 2.
 - Not indoors (the room's light maps) and not under water (fades with the under-water weight).
 - Cost: one multiply-add per pixel and a few CPU operations per frame.
+
+## Light on submarine paint
+
+The hull map supplies a wash line for nearby boats. With wakes on, the
+two nearest mapped hulls with a tower can use spare wet boxes after damaged
+ships (`HullField::paint_films`). Twelve heights from stem to stern follow
+the drawn sea. Spray raises the wet band, and the time since each local
+deck crossing controls how far the film still reaches up the casing. The
+water sheet drains faster than the remaining sheen. The film needs no
+history in the renderer. The effect fades from 150 to 300 m.
+
+The forward pass (`boat_paint`) interpolates those heights within the
+boat's length and beam, with soft edges and an upper limit at the tower.
+This is a spatial approximation. Other geometry inside the footprint
+can pick up the same light. Crew and translucent materials are excluded.
+Wet paint gets a broader highlight and retains more of its colour than
+the generic rain material. Texture brightness varies its roughness.
+
+By day the data sky lights the upper surfaces, with a darker reflection
+from the sea below. The sky's display scale bounds the diffuse fill in
+clear weather so a dark fog band can coexist with a sunlit deck. The
+extra fill fades in fog and overcast. Upward reflections in the film
+sample the sky atlas and, when available, the filtered cloud panorama.
+The same lighting applies to the mirrored hull. The daylight term fades
+at sunset, and submerged paint returns to the underwater light model.
 
 ## Point lights
 

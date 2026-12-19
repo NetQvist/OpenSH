@@ -1,5 +1,5 @@
-//! Real output through `cpal` (WASAPI on Windows, ALSA/PulseAudio/PipeWire on Linux;
-//! ADR 0018). The mixer moves into the device callback, which runs on the driver's
+//! Real output through `cpal` (WASAPI on Windows, ALSA/PulseAudio/PipeWire on Linux).
+//! The mixer moves into the device callback, which runs on the driver's
 //! high-priority audio thread.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};

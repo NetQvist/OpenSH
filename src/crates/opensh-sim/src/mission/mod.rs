@@ -149,7 +149,7 @@ pub enum MissionError {
 }
 
 /// A mission file position (`Long`, `Lat` in map metres, `Height` in metres) in the mission
-/// frame whose origin is `origin` (ADR 0014: map space is flat, so this is the wrapped
+/// frame whose origin is `origin` (map space is flat, so this is the wrapped
 /// difference; `y` = height).
 pub fn mission_frame_position(origin: WorldPos, long: f64, lat: f64, height: f64) -> DVec3 {
     origin.delta_to(WorldPos::from_mission(long, lat, height))

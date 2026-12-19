@@ -125,7 +125,7 @@ pub(crate) fn alarms(
     }
     sightings(state, hits, running, seen_wakes);
     detections(state, hits, subs);
-    let night = state.sensors.environment.daylight < NIGHT;
+    let night = is_night(state);
     let mut flares: Vec<(UnitId, DVec3)> = Vec::new();
     for (k, a) in hits.iter().enumerate() {
         // The victim's own group: its leader plans at once (an escort that found the boat
@@ -140,6 +140,20 @@ pub(crate) fn alarms(
         // The spread: other groups' leaders that take the contact plan a hunt, at once,
         // the sweep's 5 km measured from the ship that passed it (3.6 (A), round 9).
         for (due, leader, from) in spread(state, a.victim) {
+            // An aircraft that takes the contact attacks its datum (a boat seen moves on
+            // at the speed it had; a torpedo's fix is a still point).
+            if state.units[leader.index()].kind == UnitKind::Aircraft {
+                if let Some(boat) = a.shooter {
+                    let velocity = if a.found {
+                        let b = &state.bodies[boat.index()];
+                        b.forward() * b.speed
+                    } else {
+                        DVec3::ZERO
+                    };
+                    crate::air::take_contact(state, leader, boat, a.fix, velocity);
+                }
+                continue;
+            }
             let group = group_of(state, leader);
             if group == own {
                 continue;
@@ -161,6 +175,18 @@ pub(crate) fn alarms(
                     start_sweep(state, c, &escorts, a.fix, a.shooter, tick);
                 }
                 (GroupPlan::Sweep(_), Group::Alone(_)) => {}
+                // The attack starts at once (*ours*: not held to the leader's round).
+                (GroupPlan::Attack(escorts), _) => {
+                    if let Some(boat) = a.shooter {
+                        let velocity = if a.found {
+                            let b = &state.bodies[boat.index()];
+                            b.forward() * b.speed
+                        } else {
+                            DVec3::ZERO
+                        };
+                        start_held_attack(state, &escorts, boat, (a.fix, velocity), tick);
+                    }
+                }
             }
         }
         // 6.1 (A): at night the hit ship fires an illumination round over the fix.
@@ -236,6 +262,14 @@ fn group_plan(
     let free = free_of(state, g);
     let salt = salt * 64 + u64::from(a.victim.0 % 64);
     let from = state.bodies[holder.index()].position;
+    // A unit's own detection is held firm or heard: the attack (or at night the sweep);
+    // a torpedo's fix is only remembered: the search.
+    if a.found
+        && let Some(boat) = a.shooter
+    {
+        let is_firm = firm(state, a.victim, boat);
+        return held_plan(state, g, free, (a.fix, from), is_firm, salt);
+    }
     remembered_plan(state, g, free, at, (a.fix, from), salt)
 }
 
@@ -258,7 +292,9 @@ pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
 /// The side's ordinary detections (2.11, 3.2 (A)): a live AI unit whose own sensors now
 /// hold a hostile boat (a fix within [`FRESH`]) and held none at the last tick offers it to
 /// its group's leader and passes it on ([`spread`]) like an alarm, the boat's position as
-/// its fix. Merchants and aircraft pass it like any unit.
+/// its fix. Merchants and aircraft pass it like any unit. Held firm or heard, it brings a
+/// group's attack ([`held_plan`]: up to three escorts at full speed), not a search; an
+/// armed aircraft on patrol that takes it attacks it.
 fn detections(state: &mut SimState, out: &mut Vec<Attacked>, boats: &mut Vec<UnitId>) {
     let tick = state.tick;
     boats.clear();

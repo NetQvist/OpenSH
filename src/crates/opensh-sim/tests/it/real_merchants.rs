@@ -81,7 +81,7 @@ fn first_at(curve: &[f64], v: f64) -> Option<usize> {
 
 /// Cruise to full: the time to make up 1 kn (the visible pick-up) and to come within
 /// 0.5 kn of the top speed (the speed card shows full); from a stop, the speed after 60 s
-/// (the observed C2 made 7 kn, `notes/observed/combat/sinking.md`).
+/// (a C2 makes 7 kn).
 #[test]
 #[ignore]
 fn real_merchants_acceleration_table() {
@@ -161,9 +161,9 @@ fn real_merchants_acceleration_table() {
              soonest; not at full within \
              20 min: {slow:?}\n"
         );
-        // The ships follow the spec's law with no ramp (1.13 (A)); the observer's rule of
-        // thumb (visible within 1–2 min, full after 3–5 min) and the observed C2 (7 kn after
-        // 60 s) stay recorded in `notes/observed/combat/sinking.md` and are printed here, not
+        // The ships follow the law with no ramp; the rule of
+        // thumb (visible within 1–2 min, full after 3–5 min) and the C2 (7 kn after
+        // 60 s) are printed here, not
         // checked: the pick-up comes within a minute.
         if let Some(pick) = pick {
             assert!(pick <= 120.0, "{label}: visible pick-up after {pick} s");
@@ -175,8 +175,8 @@ fn real_merchants_acceleration_table() {
 /// twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the fit), round 9: carrying out an
 /// order (the error law), sailing her waypoints (the fixed share of her mission speed) and
 /// keeping station 300 m behind a group at 7 kn (the group's law). Printed: the speed after
-/// 60 s and the run in 85 s (observed in the original stock game: 7 kn after 60 s and about
-/// 200 m in 85 s, `notes/observed/combat/sinking.md`). Checked: the fixed throttle gathers
+/// 60 s and the run in 85 s (7 kn after 60 s and about
+/// 200 m in 85 s). Checked: the fixed throttle gathers
 /// way more slowly than the order.
 #[test]
 #[ignore]

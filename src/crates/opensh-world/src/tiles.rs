@@ -1,4 +1,4 @@
-//! Terrain tiles for rendering: a quadtree of square tiles in map metres (ADR 0014) around
+//! Terrain tiles for rendering: a quadtree of square tiles in map metres around
 //! the camera, finer near it (`documentation/world.md`, "Terrain tiles").
 //!
 //! - [`select_tiles`] picks the tiles for an eye position: top-level tiles cover a square

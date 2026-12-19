@@ -2,7 +2,7 @@
 //!
 //! | Module | Content |
 //! |--------|---------|
-//! | [`coords`] | World positions and coordinate frames (ADR 0013) |
+//! | [`coords`] | World positions and coordinate frames |
 //! | [`angle`] | Angle wrapping and differences, bearings, heading vectors, compass degrees, horizontal lengths |
 //! | [`math`] | Small scalar helpers (smooth steps) |
 //! | [`color`] | sRGB transfer curve, relative luminance |

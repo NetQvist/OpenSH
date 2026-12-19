@@ -16,7 +16,7 @@
   `silent_running`, `noise` (0..1, own radiated noise), `detection_time` (seconds until an
   enemy gains the boat, `opensh_sim::attention::player_detection_time`: the stealth meter
   shows the first level whose name's minutes reach it, `3 min - highest` .. `1000 min -
-  lowest`, the quietest with no enemy in reach; observed green at flank alone),
+  lowest`, the quietest with no enemy in reach; green at flank alone),
   `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
@@ -57,13 +57,23 @@
   when empty. The notepad's row labels are transparent `Display=0` buttons with their own
   `StatesColors`; `draw` gives such labels the state colour alone.
 - `HudModel.weapons` (`WeaponsModel`: boat type, auto loading, bow and stern tubes as
-  `WeaponsTube` {torpedo type, lamp}, bow/stern stores and external containers place by
+  `WeaponsTube` {torpedo type, lamp, work}, bow/stern stores and external containers place by
   place as `Option<type>`, `fore_extra` (the bow room's last places, drawn on red plates in
   the "Extra Reserves" row; `WeaponGroup::place` maps screen slots to store places), the
   open card): shows `Page torpedo` (`hud::weapons`) over the station; slot pictures are
   cell = type of `tmstor00.tga`, the card is menu string 622 + type. Torpedoes are dragged
   (`PageCommand::MoveTorpedo`; the picture follows the pointer through `UiState::set_offset`)
   and the tick sends `PageCommand::ToggleAutoLoading` (`game/weapons-screen.md`, "Weapons screen").
+  The work under way on a place comes as `SlotWork {kind: Loading / Unloading / Moving /
+  Arriving, torpedo, queued, seconds_left, stern, done}` on the tubes (`WeaponsTube::work`) and in
+  `fore_external_work`, `aft_external_work`, `fore_reserve_work`, `aft_reserve_work` (the game
+  builds them in `opensh_hud::game_hud::weapons_model` from the simulation's stores: nothing
+  moves instantly, every move or swap is work done at the room's pace); the model also carries
+  the two torpedo rooms' structure damage (`room_damage`; above 0.6, `WRECKED_ROOM_DAMAGE`, every tube of that room shows a stand-in
+  picture, loaded or not, and opens no card) and `submerged` (the deck containers show stand-ins while dived). What the
+  page does with them, its pictures and its tooltips: `game/weapons-screen.md`;
+  `UiState::set_fill(id, Some((cell, share)))` draws a second cell over a bitmap array's left
+  `share` of its width (a place's picture changing over as the work goes on).
 - `UiState::set_tint(id, Some(rgba))`: draws a bitmap item in that colour instead of its
   `Color` (the red extra-reserve plates).
 - `recognition::load_book(&vfs, lang)`: the manual's pages, one per sea unit with a

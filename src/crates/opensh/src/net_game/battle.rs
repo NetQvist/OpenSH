@@ -1,4 +1,4 @@
-//! The battle (ADR 0025, "Start" and "Seats"): the multiplayer missions of the data, the
+//! The battle: the multiplayer missions of the data, the
 //! host's building of the battle from the session (a multiplayer mission with the
 //! occupied seats, or a generated one), the start save every machine rebuilds it from.
 //!

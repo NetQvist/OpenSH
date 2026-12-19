@@ -1,4 +1,4 @@
-//! Patrol-save of the anti-submarine table (ADR 0021; `crate::save`).
+//! Patrol-save of the anti-submarine table (`crate::save`).
 //!
 //! Saved: every escort's row (`escort/save.rs`), the depth charges in the water, the star
 //! shells burning, the detonations of the tick, the jolt kicks still to come, the last

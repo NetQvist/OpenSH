@@ -528,7 +528,7 @@ pub fn mod_selection(path: Option<&Path>) -> ModSelection {
         .unwrap_or_default()
 }
 
-/// The sound bus volumes for the settings (`documentation/audio.md`: General → master,
+/// The sound bus volumes for the settings (`documentation/audio/mixing-rules.md`: General → master,
 /// Music → music, FX → effects and ambience, Speech → speech; music off → 0).
 pub fn audio_options(s: &Settings) -> opensh_gamesound::audio::AudioOptions {
     let a = &s.audio;

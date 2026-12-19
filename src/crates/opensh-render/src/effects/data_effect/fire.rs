@@ -4,12 +4,12 @@ use super::*;
 /// density setting).
 pub const MAX_FIRE_PER_BITMAP: u32 = 600;
 /// Flame sources per burning zone at most: the zone's footprint is covered by up to this
-/// many of the effect's flames (*our reading*: the original plays a zone's effect at each of
-/// its boxes, and the observer's burning holds show a cluster of fireballs about a deck
-/// house across, `notes/observed/combat/sinking.md`, "Burning merchant afloat").
+/// many of the effect's flames (*our choice*: a zone's effect plays at each of
+/// its boxes, and a burning hold shows a cluster of fireballs about a deck
+/// house across).
 pub const MAX_FLAME_SOURCES: f32 = 4.0;
 /// Radiance of a fire's additive sprites per unit of their colour × opacity (*our fit* to
-/// the observer's burning merchants: orange fireballs with yellow cores, bright against an
+/// burning merchants: orange fireballs with yellow cores, bright against an
 /// overcast sky without whiting it out; the data's other additive sprites use
 /// [`ADDITIVE_RADIANCE`]).
 pub const FIRE_RADIANCE: f32 = 3.0;
@@ -69,6 +69,8 @@ pub(crate) struct FireEmit {
     pub intensity: f32,
     /// The effects clock (s).
     pub time: f64,
+    /// Oldest possible birth, in seconds before this frame.
+    pub max_age: f32,
     pub seed: u32,
     /// Particle density setting.
     pub density: f32,
@@ -131,7 +133,8 @@ pub(crate) fn emit_fire(
             let interval = 1.0 / rate;
             let cap = ((MAX_FIRE_PER_BITMAP as f32 * density).ceil() as u32).max(1);
             let count = ((life_max / interval).ceil() as u32 + 1).min(cap);
-            for (k, a) in super::super::particles::emitted(e.time, interval, life_max, count) {
+            let oldest = life_max.min(e.max_age);
+            for (k, a) in super::super::particles::emitted(e.time, interval, oldest, count) {
                 let ctx = FireCtx {
                     e,
                     intensity,
@@ -256,7 +259,7 @@ fn fire_particle(
             0.4 * (w2 * a + p1).cos(),
             (w2 * a + p2).sin(),
         ) * swing;
-        opacity *= smoothstep(0.0, 0.04, s)
+        opacity *= smoothstep(0.0, (0.04 * life).min(1.0), a)
             * (1.0 - smoothstep(0.75, 1.0, s))
             * (1.0 - SMOKE_THINNING * s)
             * (SMOKE_FADE_WIDTH / size.max(1e-3)).min(1.0)
@@ -268,8 +271,20 @@ fn fire_particle(
     let colour = b.colour_at(s);
     let mut p = Particle::new(pos, size, layer);
     if b.additive {
+        // Give each tongue a hot foot and a thinner, cooling tip. Stretch
+        // along the updraft with a limited lean into the relative airflow.
+        let breeze = (e.wind * b.wind - moved).clamp_length_max(10.0);
+        let sway = (a * 6.0 + phi).sin() * 0.22;
+        let axis = Vec3::Y + breeze * 0.045 + Vec3::new(phi.cos(), 0.0, phi.sin()) * sway;
+        // A wide glow bitmap can span several times the burning footprint.
+        // Keep its centre at the foot of the fire.
+        let height = size.min(10.0) * (0.55 + 0.55 * r(14)) * (0.8 + 0.35 * s);
+        p.streak = axis * height;
+        p.pos += axis * (height * (0.13 + 0.29 * s));
+        p.size *= (0.48 + 0.38 * r(15)) * (1.0 - 0.48 * s);
         p.albedo = Vec3::ZERO;
         p.emissive = colour
+            * Vec3::new(1.4, 1.25 - 0.88 * s, 0.85 - 0.68 * s)
             * (opacity
                 * FIRE_RADIANCE
                 * flame_scale
@@ -277,7 +292,6 @@ fn fire_particle(
                 * (1.0 + FLAME_FLICKER * (2.0 * r(18) - 1.0)));
         p.opacity = 1.0;
         p.occlusion = 0.0;
-        p.rotation = std::f32::consts::TAU * r(14);
     } else {
         // Each puff its own shade (a darker core, lighter wisps).
         p.albedo = colour * (0.6 + 0.8 * r(16));

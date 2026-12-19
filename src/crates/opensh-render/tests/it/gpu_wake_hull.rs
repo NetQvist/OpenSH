@@ -5,7 +5,7 @@
 //! on the undisplaced sea grid, so the waves' horizontal displacement moved it metres off
 //! the hull (two detached sheets, and foam ahead of the bow). No hull model is drawn: the
 //! sea itself is measured. Also the foam seen from under the water: the wake's fogged with
-//! the distance, the whitecaps as pale patches (`documentation/rendering/under-water.md`).
+//! the distance, the whitecaps as pale patches (`documentation/rendering/under-water/shafts-and-checks.md`).
 //! Skips cleanly without a GPU adapter.
 
 use crate::common::luma;
@@ -273,7 +273,7 @@ fn render_below(r: &mut Renderer, depth: f32, ahead: f32, gain: f32) -> RgbaImag
     img
 }
 
-/// The whitecaps seen from under the water (`documentation/rendering/under-water.md`, "The
+/// The whitecaps seen from under the water (`documentation/rendering/under-water/surfaces-and-caustics.md`, "The
 /// surface from below"): pale patches over the dark surface outside Snell's window, in the
 /// foam's colour from below (the data's `ShipWakeUnderWaterColor`); none without foam.
 #[test]
@@ -313,7 +313,7 @@ fn gpu_whitecaps_show_pale_from_below() {
 }
 
 /// The wake's foam seen from under the water fades into the water with the distance like
-/// the rest of the view (`documentation/rendering/under-water.md`): a hull 150 m ahead
+/// the rest of the view (`documentation/rendering/under-water/water-volume.md`): a hull 150 m ahead
 /// heading away, its trail overhead from the camera on; the foam's contrast against the
 /// surface beside it is lower far off (towards the stern, where the trail is densest) than
 /// close overhead.
@@ -369,7 +369,7 @@ fn gpu_wake_foam_from_below_fogs_with_distance() {
     eprintln!("wake from below, contrast by band (top = overhead): {bands:?}");
     // (About 11 overhead and over most of the trail, 8 near its end, 0.2 at the far end.)
     // The view fades by the data's under-water fog distances
-    // (`documentation/rendering/under-water.md`), the foam gone where they end: the
+    // (`documentation/rendering/under-water/water-volume.md`), the foam gone where they end: the
     // farthest band is fogged against the overhead one.
     assert!(bands[1] > 1.5, "the wake shows overhead: {bands:?}");
     assert!(

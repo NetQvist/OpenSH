@@ -1,4 +1,4 @@
-//! Lockstep on the simulation thread (ADR 0025, "Model"; `documentation/game/multiplayer.md`):
+//! Lockstep on the simulation thread (`documentation/game/multiplayer.md`):
 //! the host's thread leads ([`Role::Lead`]: it runs at its pace, applies every player's
 //! orders at its ticks and tells the clients after each batch how far it got, with the
 //! orders of each tick and a state hash every [`HASH_EVERY`] ticks), a client's thread
@@ -32,7 +32,7 @@ pub fn lock(host: &SharedHost) -> std::sync::MutexGuard<'_, Host> {
 }
 
 /// The host runs at most this many wall seconds of game time past the slowest client's
-/// acknowledged tick (ADR 0025, "Time compression").
+/// acknowledged tick.
 pub const LEAD_WINDOW_S: f64 = 2.0;
 /// A client acknowledges the tick it reached this often.
 pub const ACK_EVERY: Duration = Duration::from_millis(250);
@@ -182,7 +182,7 @@ pub enum OrderRefusal {
 }
 
 /// Reads a client's order text and checks that it commands the sender's own boat
-/// (ADR 0025, "Orders from clients").
+/// (orders from clients).
 pub fn check_order(text: &str, from: PlayerId, seats: &[Seat]) -> Result<Order, OrderRefusal> {
     let order =
         opensh_sim::order_text::read(text).map_err(|e| OrderRefusal::Unreadable(e.to_string()))?;

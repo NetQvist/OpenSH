@@ -1,7 +1,7 @@
 //! The help page (`Page help`, every set's layout; the key table's `Help`, F1): the data's
 //! help file (`data/Menu/<lang>_help.txt`, [`crate::Ui::help`]) shown one section at a
 //! time in the page's `Help list`, chosen by the page's buttons, closed by its `Close`
-//! (`documentation/ui/screens.md`, "Help page").
+//! (`documentation/ui/screens/help-credits.md`, "Help page").
 //!
 //! A section button's item id ends in the section's number (stock `0x22000001` NAVIGATION
 //! … `0x22000004`, the packs to `0x22000008`; each label's string id is 3950 plus the same

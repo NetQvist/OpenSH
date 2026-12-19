@@ -51,8 +51,7 @@ pub fn thin_cloud_mean(map: &TextureData) -> Option<f32> {
 /// (the tables' `CloudsColor` by sun height and weather type), its luminance kept: white
 /// by day leaves it as it is, the tables' pink at sunset (stock 175, 124, 122 at 2°) and
 /// blue-grey at night tint it. Each channel at most `CLOUD_HUE_MAX` times the luminance.
-/// *Data* hue; the original's sunset cloud streaks are 190, 150, 150 (observed,
-/// `notes/observed/presentation/environment.md`).
+/// *Data* hue.
 pub fn cloud_hue(light: Vec3, clouds_srgb: Vec3) -> Vec3 {
     let Some(hue) = unit_hue(clouds_srgb) else {
         return light;

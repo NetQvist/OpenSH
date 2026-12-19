@@ -1,8 +1,7 @@
 # State-driven materials
 
 Materials whose look follows a state of the game rather than a clock (the clocked ones:
-`texture-animation.md`): indicator bulbs, cracked gauge glass and lit windows. Data side and
-readings: `notes/formats/controllers/state-materials.md`. Code: `opensh_assets::statetex`
+`texture-animation.md`): indicator bulbs, cracked gauge glass and lit windows. Code: `opensh_assets::statetex`
 (decoding), `opensh_assets::interior` (`MaterialSwitch`), `ModelBuilder` (lit windows),
 `opensh_render::interior` (switching), `forward.wgsl` (`city_lights_on`, the untinted glow),
 `opensh::interior` (`lamp_states`, `glass_cracked`).
@@ -19,7 +18,7 @@ GWX harbour kit, the packs' coastal town and naval memorial and GWX's AC-4.
   room's red night light does not tint it). Variants are shared between bulbs of the same
   material and colour; the walls that share the bulbs' materials keep theirs.
 - State: `InteriorState::lamps` (by the data's `Variable`; unset: the first colour). The game
-  fills it (`opensh::interior::lamp_states`, readings in the note): tubes 1–6 (variables 0–5)
+  fills it (`opensh::interior::lamp_states`): tubes 1–6 (variables 0–5)
   empty / reloading / loaded, the pattern-torpedo lamp (6) for a FaT or LuT in the selected
   tube, the telegraph lamps (7, 8) astern, the battery lamps (9, 10) while the motors draw on
   the battery, the torpedo computer's automatic update (11) off / on.
@@ -55,8 +54,8 @@ takes their handles; `prepare` sets each instance's material to its state's
   0 from `DayIntensity` up, linear between (`CityLights::on_at`, the same on the CPU; *our
   reading*): on the harbour the windows light up as the sun sinks from 13° to 6°.
 - `CITY_GLOW` 0.003 (*our choice*): with the auto-exposure of a harbour at night (sun 15°
-  under) the lit windows come out at a mean 165, 164, 147 on screen against the original's
-  163, 168, 138 (`notes/observed/presentation/environment.md`). The glow follows the
+  under) the lit windows come out at a mean 165, 164, 147 on screen against the target
+  163, 168, 138. The glow follows the
   exposure, so a darker view (a lone ship at sea) shows its windows brighter.
 - The windows' picture is never multiplied as a light map: that would black the facades out
   by day (dark patches across the harbour kit's buildings, a nearly black AC-4).

@@ -17,7 +17,7 @@
 //! ([`RATES`]); hulls out of the player's sight ([`DETAIL_RANGE`], the visibility at the
 //! player) and dived boats are not sampled for motion: their motion dies out with the
 //! hull's own damping. Plain `f64` in unit order,
-//! sea queries bit-reproducible (ADR 0015): deterministic.
+//! sea queries bit-reproducible: deterministic.
 //!
 //! The resulting pose is an offset on top of the unit's calm-water pose in `Body`: other
 //! systems keep reading the calm pose (depth, surfaced, hit boxes); the snapshot adds the
@@ -39,14 +39,14 @@ use crate::time::{DT, Tick};
 /// Ticks between two samples of the sea at a hull (4 Hz).
 pub const SAMPLE_TICKS: u64 = 5;
 /// Units farther than this from the player's boat (m) are not sampled (their pose is
-/// cosmetic and too far to see; ADR 0010 multi-rate). Every unit is sampled when there is
+/// cosmetic and too far to see; multi-rate). Every unit is sampled when there is
 /// no player.
 pub const DETAIL_RANGE: f64 = 15_000.0;
 /// The sample rates by distance from the player's boat: (from this distance (m), ticks
 /// between two samples). Near hulls are sampled at 4 Hz, farther ones every second and
 /// every 1.5 s: at a distance the rolling and pitching are seen only coarsely, and the hull's own
-/// response smooths the slower samples (each a multiple of [`SAMPLE_TICKS`]). *Guess*, ADR
-/// 0010 multi-rate. The player's boat, and every hull when there is no player, is sampled
+/// response smooths the slower samples (each a multiple of [`SAMPLE_TICKS`]). *Guess*
+/// (multi-rate). The player's boat, and every hull when there is no player, is sampled
 /// at the first rate.
 pub const RATES: [(f64, u64); 3] = [(0.0, SAMPLE_TICKS), (1_500.0, 20), (6_000.0, 30)];
 /// Hulls are out of the player's sight beyond the sea-level visibility at the player's boat

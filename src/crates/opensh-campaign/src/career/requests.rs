@@ -1,5 +1,5 @@
 //! The captain's requests to headquarters and the ends a career can take at sea: asking for
-//! a new patrol grid, abandoning (scuttling) the boat (`documentation/campaign/careers.md`,
+//! a new patrol grid, abandoning (scuttling) the boat (`documentation/campaign/careers/requests-at-sea.md`,
 //! "Requests and outcomes at sea"). Surrender is no request: it is how leaving a mission at
 //! sea ends while the enemy has the boat detected (`documentation/game/patrols.md`,
 //! "Leaving a mission").
@@ -10,7 +10,7 @@
 //! strings carry the lines for it (*data*: the grid-change answers 2920–2925 and the
 //! abandon lines 2905, 4809 are in OAE and GWX, not stock).
 //!
-//! Rules from the register's OAE description (ADR 0020, `notes/content/mods/oae-behaviour.md`,
+//! Rules from the register's OAE description (`notes/content/mods/oae-behaviour.md`,
 //! S): a new grid is asked for surfaced, with more than half the fuel, after the first grid's
 //! day on station, once a patrol; the answer comes about two hours later; about half are
 //! refused; reaching the new grid counts as patrolling it. Abandoning ship: the order is

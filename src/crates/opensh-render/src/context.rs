@@ -1,4 +1,4 @@
-//! GPU context: instance, adapter selection (Vulkan first, ADR 0001) and device.
+//! GPU context: instance, adapter selection (Vulkan first) and device.
 
 use std::fmt;
 use std::str::FromStr;

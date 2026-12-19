@@ -12,7 +12,9 @@ needles, dial drags and the wheel), `input.rs` (`handle`, hover and tooltips, cl
 `log.rs` (message log and captain's log) and `modal.rs` (contact dialog, burial question).
 The 2D pages are in `pages/` (`mod.rs`: captain's log, radio, recognition manual;
 `crew.rs` with its binding in `crew/bind.rs`: the crew and damage screen). Items are
-found by name only through `hud::find` (also for the screens).
+found by name only through `hud::find` (also for the screens). The pointer tooltip of every
+control without a tooltip box (`opensh-ui/src/tooltip.rs`, `Hud::pointer_tooltip`) is shared with
+the front end's screens (`ui/screens/front-end.md`, "Pointer tooltips").
 
 Per frame:
 ```rust
@@ -27,7 +29,7 @@ for cmd in hud.take_page_commands() { /* PageCommand: manual, stadimeter, log, r
 for cmd in hud.take_damage_commands() { /* DamageCommand::AssignTeam → CrewCommand::Repair */ }
 for c in hud.damage_clocks(&ui, viewport) { /* draw c.text in c.rect (crew station) */ }
 if let Some(v) = hud.view_area(&ui) { /* render the 3D optics view into v.rect */ }
-if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are the original's tool buttons */ }
+if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are the page's tool buttons */ }
 ```
 
 ## Files
@@ -35,12 +37,12 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | File | Covers | Read when |
 |------|--------|-----------|
 | `model.md` | `HudModel`, the command lists (`AttackCommand`, `PageCommand`), target card, weapons screen, recognition book; `HudCommand` → simulation. | adding a field the HUD shows or a command it sends. |
-| `strip.md` | Station title, bottom strip, launched-torpedo icons, hover and officer menus, tube lamps, instrument pairs, stealth meter / visibility report. | changing the always-present HUD pieces. |
+| `strip.md` | Station title, bottom strip, launched-torpedo icons, hover, pointer tooltips and officer menus, tube lamps, instrument pairs, stealth meter / visibility report. | changing the always-present HUD pieces. |
 | `map-and-sheets.md` | `map_view` and map tools, chart sheets, protractor, nomograph, slide-out panels. | touching the map pages or draggable sheets. |
 | `pages.md` | 2D pages: captain's log, radio, recognition manual, notepad sheets, hydrophone notepad. | changing a 2D page. |
 | `crew-and-damage.md` | Crew page (at sea and barracks) and the damage page over it. | changing the crew or damage screen. |
 | `optics.md` | `view_area`, engine-drawn optic overlays, gun sights, periscope lever, height scale, cover and reticle, scene blur. | changing a periscope, UZO, binocular or gun page. |
-| `dials-and-tdc.md` | Dials, the TDC page (pattern, salvo), gun page input, typed dial entry. | changing a dial or the TDC page. |
+| `dials-and-tdc.md` | Dials (the logarithmic range face), the TDC page (pattern, salvo), gun page input, typed dial entry. | changing a dial or the TDC page. |
 | `contact-dialog.md` | The contact dialog (`hud::spotting`). | touching the contact dialog. |
 
 Tests (general): `tests/it/real_ui_hud.rs` (ignored, real data): three

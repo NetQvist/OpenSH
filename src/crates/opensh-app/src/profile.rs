@@ -1,4 +1,4 @@
-//! Data profiles (ADR 0019): which data set a VFS shows (stock, OAE, GWX or unknown), told
+//! Data profiles: which data set a VFS shows (stock, OAE, GWX or unknown), told
 //! from characteristic values of the data, and OpenSH's own per-profile settings for the
 //! few differences the data cannot express.
 //!

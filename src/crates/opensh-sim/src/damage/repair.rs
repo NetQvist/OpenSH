@@ -1,17 +1,16 @@
 //! Damage control on a boat (design: `documentation/simulation/damage.md`, "Damage control";
-//! manual: `notes/manual/crew-and-damage.md`; the damage page's data:
-//! `notes/content/rules/damage-page.md`).
+//! the damage page's data: `notes/content/rules/damage-page.md`).
 //!
 //! Each tick, per location (the eight pressure-hull compartments, the bridge and the two
 //! gun positions): the compartment's own crew repairs at a pace proportional to its
 //! strength (`Crew::strength`; unmanned: nothing), the damage-control team adds to it where
 //! the player sent it or, without an order, where it is needed most. The men of a place do
-//! all its work at once, each job at the place's full pace (twoteam/
-//! damage_control_spec_two_team.md 4.6 (A)): leaks, the water standing in the room, the
+//! all its work at once, each job at the place's full pace: leaks, the water standing in
+//! the room, the
 //! structure and its hole, every damaged item. Every repair follows one basic pace
-//! ([`base_time`], the observer, 2026-12-12), slowed by the realism switch "Realistic repair
+//! ([`base_time`]), slowed by the realism switch "Realistic repair
 //! time"; the packs' patch settings file factor stretches equipment repairs only. A place
-//! needs [`MIN_MEN`] living men ([`MIN_MEN_DIESEL`] in the diesel room; spec 4.2 (A)).
+//! needs [`MIN_MEN`] living men ([`MIN_MEN_DIESEL`] in the diesel room).
 //! Destroyed equipment, items at whole damage, rooms 99 % damaged or flooded, destroyed
 //! compartments and the hull's integrity are not repaired at sea (they wait for port);
 //! nothing is repaired or cleared while rigged for silent running (spec 4.5 (A)), nor outside
@@ -38,14 +37,12 @@ pub use work::*;
 
 /// The basic repair pace: seconds a full bar needs per whole item of damage (damage share
 /// 1), "Realistic repair time" off: two fifths of the bar per minute, the same at every
-/// damage level (twoteam/damage_control_spec_two_team.md 5.1 (A); the observer, 2026-12-12:
-/// ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %). Every repair (equipment, structure,
+/// damage level (~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %). Every repair (equipment, structure,
 /// water) runs at this pace; see [`base_time`].
 pub const BASE_PACE: f64 = 150.0;
 /// Seconds a full fresh crew needs to clear a wholly flooded room (the crew clears flood
 /// water linearly in the room's share, at the basic repair pace [`BASE_PACE`]: a tenth-
-/// flooded room about 15 s). twoteam/behaviour_spec_two_team.md 6.15 (A); the observation
-/// that the clock follows the men in the room (`notes/observed/crew/repair.md`) agrees.
+/// flooded room about 15 s); the clock follows the men in the room.
 pub const FLOOD_CLEAR_PACE: f64 = BASE_PACE;
 /// The work is done in steps of one second's worth, taken once a whole second of game time
 /// has gathered, the rest dropped (twoteam/damage_control_spec_two_team.md 5.1 (A)): every

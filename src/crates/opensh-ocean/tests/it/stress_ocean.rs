@@ -1,4 +1,4 @@
-//! Perf group `stress_ocean_*` (ADR 0015): FFT evaluation and direct sampling timings.
+//! Perf group `stress_ocean_*`: FFT evaluation and direct sampling timings.
 //! Run: `cargo test -p opensh-ocean --release -- --ignored --nocapture stress_ocean`.
 
 use glam::DVec2;

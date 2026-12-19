@@ -14,4 +14,7 @@
   and `Accept` give `PageCommand::HydrophoneNextType` / `HydrophoneAccept`,
   `game/controls.md`).
 
+The weapons page (`Page torpedo`, `hud::weapons`) is described in `game/weapons-screen.md`; its
+places give a pointer tooltip with the work there and the time left (`ui/hud/strip.md`).
+
 Gaps: the radio page's lower list has no known use (left empty).

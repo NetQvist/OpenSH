@@ -10,8 +10,7 @@ chief engineer, WO watch officer, WE weapons officer, SO sonar man. Sensor and d
 `Menu/en_menu.txt`): SO sound contact with type, speed word, aspect word, bearing and
 range class (815, 821/822, 4240+, 840–842; the aspect by where the contact points: "Closing!"
 when the boat lies within 60° of its bow, "Moving away!" within 60° of its stern, else
-"Constant distance!", a stopped contact included; `opensh_sim::sensors::acoustic::aspect_of`,
-twoteam/crew_reports_spec_two_team.md 5.4 (D/A)), "Enemy is pinging us" (598), "Depth charges in
+"Constant distance!", a stopped contact included; `opensh_sim::sensors::acoustic::aspect_of`), "Enemy is pinging us" (598), "Depth charges in
 the water" (603), sonar echo (fallback text); CE flooding in a compartment (635 with the
 compartment names 636+ of the hull compartment's location, for a leak and for a
 compartment's flooding rising, `FloodingChanged`; the same line is said once), compartment
@@ -27,7 +26,7 @@ officer whose voice line it is: periscopes,
 tubes and guns the weapons officer, radio and radar the radio man, hydrophone the sound man,
 the rest the chief), "We cannot stop the flooding!!!" (4518, `FloodingUncontrolled`; the
 weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), each room's flooding level
-rising once per level (twoteam/behaviour_spec_two_team.md 6.14 (A): under a third full, from a third, from 60 %; `observe::flooding_line`, from 2 % full as before; the damage page's own levels unchanged) (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
+rising once per level (under a third full, from a third, from 60 %; `observe::flooding_line`, from 2 % full as before; the damage page's own levels unchanged) (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
 crush depth (515), CE the diesel overload warning when Flank is ordered with the diesels running under the packs' rule (4893, `Report::OverloadWarning`, text only, after the telegraph echo; stock has no such line, then nothing is shown), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
 rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
 ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
@@ -36,11 +35,10 @@ attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with
 wounded or killed (590/591, `game/sound.md` "Casualty calls"); SO "Enemy ship engaging us" when a warship fires at the boat (599). Reports: WO sightings of ships, submarines and aircraft
 ("Ship spotted, sir! Bearing 045! Medium range!", 810–812; the range class comes from the contact
 range word of a first report is fixed: short below 1000 m, medium below 3000 m, else long, at
-any distance, twoteam/crew_reports_spec_two_team.md 3.3 (A); `Contacts.cfg [ContactRange]` serves only
-the sound man's reports on request, 6.7), radar contacts of
-ships and aircraft (814; a radar-only submarine is not reported,
-twoteam/crew_reports_spec_two_team.md 4.1 (A)). **One report per new contact**
-(twoteam/crew_reports_spec_two_team.md 2.1–2.3 (A)): a contact is reported only when no sense
+any distance; `Contacts.cfg [ContactRange]` serves only
+the sound man's reports on request), radar contacts of
+ships and aircraft (814; a radar-only submarine is not reported). **One report per new contact**:
+a contact is reported only when no sense
 of the boat (lookouts, radar, hydrophone) held it at the look before
 (`EventLog::observe` notes what they hold, `EventLog::extend` compares), by the first sense
 in the order lookouts, radar, hydrophone when several gain it at once; a ship first heard and
@@ -63,15 +61,15 @@ Mod-pack lines (the two files at the root of OAE's and GWX's speech folder; no d
 names them): SO "Incoming torpedo, sir!" when an aircraft drops a homing torpedo at the boat
 (`IncomingTorpedo`; the packs only, `ReportRules::incoming_torpedo`, profile `[REPORTS]
 IncomingTorpedo=1`; stock says its own drop line; a ship's torpedo gives no warning in any
-set; twoteam/crew_reports_spec_two_team.md 10.2 (A)); WO "Smoke on the horizon, sir!"
+set); WO "Smoke on the horizon, sir!"
 (`SmokeOnHorizon`; the packs only, `ReportRules::smoke`, profile `[REPORTS]
 SmokeInterval=12`) in place of a new contact's "Ship spotted"
-(twoteam/crew_reports_spec_two_team.md 10.1 (A); no range limit), when it is day (not while
-the game's sun clock says night, `EventLog::set_night`; the packs' documents), the boat is
+(no range limit), when it is day (not while
+the game's sun clock says night, `EventLog::set_night`), the boat is
 surfaced, the weather at the boat is clear or light fog (fog level 0 or 1; without a weather,
 a visibility of at least 10 km), the ship sails with enough enemy ships within 4 km (the
 radius *ours*) to make a group of at least `Small Contact Min Size` ships (the data's
-`Contacts.cfg`: stock 3, the packs 4; twoteam/crew_reports_spec_two_team.md 10.1 (A)), and the last
+`Contacts.cfg`: stock 3, the packs 4), and the last
 smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one: the career's radio contact plot, each standing report's ship count, given to `EventLog::set_radio_groups` whenever the plot changes) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
 (text only there). Ranges the officers report in metres (the sound man's
 sonar echo) are rounded by the data set's `ReportRules::range_steps` (profile `[REPORTS]
@@ -87,18 +85,16 @@ the crew's acknowledgements (`SimEventKind::OrderAcknowledged`, after the crew's
 boat", "Periscope depth", "Snorkel depth" (1033), "New depth 25 meters!" (4427), "Crash
 dive", "Rising/Lowering snorkel!" (4415/4416); only from the acknowledgements (the snapshot
 shows an order at once, the crew answers seconds later: echoing both said the first order
-twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth; as recorded in the original, `notes/observed/handling/diving.md`). Identical lines are not repeated within 10 s (*ours*; 60 s for pinging,
+twice). "Current depth 11 meters" when an ordered depth is reached, "Current depth 20 meters" each time the keel passes a multiple of 10 m on the way down or up, and the depth at once when a depth order is for where she already is (maintain depth). Identical lines are not repeated within 10 s (*ours*; 60 s for pinging,
 engaging, under attack, spotted and the casualty calls; 30 s for star shells, hedgehogs and uncontrolled
 flooding).
 
 A ship of another unit lost: "Enemy Unit Destroyed" / "Friendly Unit Destroyed" / "Neutral
 Unit Destroyed" (strings 4140–4142, Navigator "NA", no voice; `Report::UnitDestroyed`,
-`events::allegiance`: a neutral side, a side other than the player's, else friendly), as
-observed in the original stock game: "NA: Enemy Unit
+`events::allegiance`: a neutral side, a side other than the player's, else friendly): "NA: Enemy Unit
 Destroyed" about 2 s after "WE: Torpedo Impact!" on a C2 broken in two, and no "Ship
 sinking" or tonnage line. `Report::ShipSinking` (SO) stays in the speech table but is no
-longer sent. The TDC card blanks when its target is lost (the lock is released), as
-observed: the card still showed the target at the impact and was blank with the message.
+longer sent. The TDC card blanks when its target is lost (the lock is released): the card still shows the target at the impact and is blank with the message.
 
 Window mode builds its log the same
 way and calls `EventLog::observe` for every published snapshot.

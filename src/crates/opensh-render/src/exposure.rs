@@ -194,13 +194,12 @@ pub fn anchored(metered_log2: f32, anchor_log2: Option<f32>, share: f32) -> f32 
     }
 }
 
-/// Default [`ExposureSettings::horizon_ceiling_ev`]. *Our fit* to the daylight comparison
-/// with the original (`notes/observed/presentation/daylight.md`): its picture keeps one
-/// brightness looking into the sun and away from it; ours metered a view of the sea away
-/// from the sun 1.7–2.1 EV below the horizon sky, and one into the sun only 0.1–0.6 below,
+/// Default [`ExposureSettings::horizon_ceiling_ev`]. *Our fit* (tuned): the picture keeps one
+/// brightness looking into the sun and away from it; metering a view of the sea away
+/// from the sun gave 1.7–2.1 EV below the horizon sky, and one into the sun only 0.1–0.6 below,
 /// so the glitter darkened the whole picture by about 1.1 EV. At −1.5 the hull looking into
-/// the sun (08, 16, 18 h) matches the original's within about 10 levels; at −1.85 (the views
-/// away from the sun) it came out brighter than the original's.
+/// the sun (08, 16, 18 h) stays within about 10 levels of the target; at −1.85 (the views
+/// away from the sun) it came out brighter.
 pub const HORIZON_CEILING_EV: f32 = -1.5;
 /// How far (EV) the ceiling rises as the sun's glitter fades ([`glitter_weight`] 1 → 0):
 /// enough to leave a low sun's or an overcast sky's metering alone.
@@ -398,7 +397,7 @@ pub struct ExposureReading {
 
 impl ExposureReading {
     /// The same state for a frame stored `2^ev` times brighter (an under-water frame's
-    /// pre-exposure, `documentation/rendering/under-water.md`, "Exposure"): the metered
+    /// pre-exposure, `documentation/rendering/under-water/exposure-and-tint.md`, "Exposure"): the metered
     /// level rises by `ev`, the exposure and its target fall by it, the picture stays.
     pub fn rebased(self, ev: f32) -> Self {
         Self {

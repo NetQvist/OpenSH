@@ -1,4 +1,4 @@
-//! Events: what happened in a tick, for UI messages, sound and effects (ADR 0016).
+//! Events: what happened in a tick, for UI messages, sound and effects.
 
 use glam::DVec3;
 
@@ -644,9 +644,9 @@ pub enum SimEventKind {
         refused: bool,
     },
     /// Something the player should see: the game lowers time compression to at most
-    /// `max_compression` (ADR 0010; `crate::attention`).
+    /// `max_compression` (`crate::attention`).
     Attention {
-        /// The player boat it concerns (every player boat raises its own, ADR 0025; the
+        /// The player boat it concerns (every player boat raises its own; the
         /// game applies the limits of the boats it runs).
         boat: UnitId,
         /// Why.

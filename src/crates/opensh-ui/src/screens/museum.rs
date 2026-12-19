@@ -1,5 +1,4 @@
-//! The MUSEUM (`Page Museum`; `notes/observed/ui/museum.md`, `notes/manual/game-modes-and-menus.md`,
-//! "Museum"): the units of the data browsed by Nationality, Category, Class and Versions
+//! The MUSEUM (`Page Museum`): the units of the data browsed by Nationality, Category, Class and Versions
 //! (Year), with the unit's museum text in Info and its model in the 3D view above the
 //! lists.
 //!
@@ -275,8 +274,7 @@ pub fn info_text(vfs: &Vfs, folder: &str, lang: &str) -> String {
 }
 
 /// The list order of a `UnitType` (lower first). Warships from the largest down, the
-/// auxiliary cruiser (13) and minelayer (12) after the light cruisers (Likely, from the
-/// observed lists, `notes/observed/ui/museum.md`: American escort carriers, destroyers,
+/// auxiliary cruiser (13) and minelayer (12) after the light cruisers (our choice, by example: American escort carriers, destroyers,
 /// destroyer escorts, then patrol craft; British battleships, fleet carrier, escort carrier,
 /// light cruisers, auxiliary cruiser, destroyers; names in order within a type); other
 /// kinds by their code.

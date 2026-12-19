@@ -1,4 +1,4 @@
-//! Memory reports (`documentation/audio.md`, "Memory"): the process's private bytes
+//! Memory reports (`documentation/game/memory.md`): the process's private bytes
 //! and, in a build with the `memtrack` feature, the live heap by subsystem
 //! ([`opensh_memtrack`]).
 

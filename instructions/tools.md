@@ -3,9 +3,9 @@
 ## The tools folder
 - All scripts and helpers live in `tools/`, each listed in `tools/README.md`.
 - Repo tooling is Python 3 (stdlib only) or shell. Engine-related tools that need parsing,
-  and reusable inspection code, become Rust binaries in the workspace (`opensh-inspect`,
-  ADR 0006) that reuse `opensh-formats`, not ad-hoc scripts in the repo.
-- Tools never write into the data or the original install (`assets.md`).
+  and reusable inspection code, become Rust binaries in the workspace (`opensh-inspect`)
+  that reuse `opensh-formats`, not ad-hoc scripts in the repo.
+- Tools never write into the data or the game install (`assets.md`).
 - Scripts that launch the game, the viewer or a window example set `OPENSH_QUIET=1` in the
   child's environment (`agents.md`, "No visible windows, no sound").
 - `tools/local/` is gitignored for local-only files. Prefer environment variables for

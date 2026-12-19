@@ -3,10 +3,12 @@
 One note per extension (from `_template.md`); shared structures are documented once and
 linked. Method: `instructions/format-analysis.md`.
 
-Provenance in this folder: **byte inspection of the data files only** (plus cross-checks
-named in each note). The five largest notes are split into subfolders with their own index:
-`dat/`, `controllers/`, `sim/`, `mis/`, `menu-ini/`; each has an `overview.md` holding the
-status, provenance and open questions.
+Provenance in this folder: **what the data's bytes show**. A note records which data sets
+(stock, OAE, GWX) and how many files it covers, and its confidence (Unknown / Likely /
+Confirmed); cross-checks against other data files are named in the note. The five largest
+notes are split into subfolders with their own index: `dat/`, `controllers/`, `sim/`,
+`mis/`, `menu-ini/`; each has an `overview.md` holding the status, provenance and open
+questions.
 
 Inventory: file listing and first-bytes comparison of `assets/*/data` (2026-12-11);
 counts and sizes recounted from a read-only listing on 2026-12-12 and checked against the
@@ -42,8 +44,7 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 
 ## Cross-cutting open questions
 - Resolved: world coordinates are 120 000 m per degree, equirectangular, for missions,
-  terrain and locations (`mis/README.md`, `env.md`, `../content/world/world.md`). Still to confirm by
-  black-box timing that in-game distances use it directly.
+  terrain and locations (`mis/README.md`, `env.md`, `../content/world/world.md`).
 - Euler axis order/handedness of node rotations (`dat/README.md`).
 - Resolved: controller property trees have per-class schemas, catalogued in
   `controllers/README.md` (159 classes, strict parse 100 % stock); meanings of many numeric
@@ -69,14 +70,14 @@ Per-set details are in each note; the counts above agree with them (recount 2026
 | `mis/README.md` | `.mis` missions and campaign layers: syntax, section keys, campaign semantics. | you load a mission or the campaign layers. |
 | `ini.md` | `.ini` UI layout and rank-badge tables (other than the menu layout). | you read a small `.ini` file. |
 | `menu-ini/README.md` | The menu layout ini and `<lang>_menu.txt` strings: items, widgets, the in-game HUD pages. | you lay out or draw any 2D UI. |
-| `career-files.md` | The original's career folder in the player's documents: career, patrol history and crew files. | you read or import a career of the original. |
-| `patch-settings.md` | The packs' patch settings file (OAE/GWX, ADR 0024). | you handle a mod pack's patch settings. |
+| `career-files.md` | The game's career folder in the player's documents: career, patrol history and crew files. | you read or import a career. |
+| `patch-settings.md` | The packs' patch settings file (OAE/GWX). | you handle a mod pack's patch settings. |
 | `music-cfg.md` | `music.cfg` playlists per situation. | you play music. |
 | `txt.md` | `.txt` language strings, help, radio messages, briefs. | you load text other than the menu strings. |
 | `sdl.md` | `.sdl` sound definition table. | you look up a sound by name or its parameters. |
 | `media.md` | Ogg, WAV, MP3, WMV, BIK, BMP, DDS, JPG. | you load audio, video or non-TGA images. |
 | `tga.md` | TGA images as used by the data. | you load textures. |
-| `off.md` | `.off` bitmap-font glyph tables. | you draw text with the original fonts. |
+| `off.md` | `.off` bitmap-font glyph tables. | you draw text with the game's fonts. |
 | `crd.md` | `.crd` credits (undecoded). | you meet a credits file. |
 | `bfd.md` | `.BFD/.BFI` tiled terrain archive. | you work on world terrain or coastlines. |
 | `rl.md` | `.RL/.RL2` run-length grids and world-map tiles. | you draw the world map. |

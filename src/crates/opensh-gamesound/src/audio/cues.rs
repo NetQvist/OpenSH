@@ -70,6 +70,7 @@ impl GameAudio {
             Decision::Play => {}
         }
         let params = PlayParams {
+            volume: opensh_audio::factor_gain(def.level, cue.volume),
             position: cue.at.map(to_f32),
             force_3d: cue.at.is_some(),
             exterior: cue.interior.then_some(false),
@@ -128,12 +129,8 @@ impl GameAudio {
         };
         let before = self.cues.limiter.stats().played;
         let cue = sound_map::Cue {
-            sound: "",
-            at: Some(at),
-            interior: false,
             delay: delay.max(0.0),
-            source: None,
-            ring: None,
+            ..sound_map::Cue::at("", at)
         };
         self.play_cue(&cue, Some(&name));
         self.cues.limiter.stats().played > before
@@ -176,7 +173,8 @@ impl GameAudio {
             match &e.kind {
                 SimEventKind::Sunk { unit } => self.loops.sinking.push(Sinking {
                     unit: *unit,
-                    until: e.tick.seconds() + sound_map::SINKING_SECONDS,
+                    lost: e.tick.seconds(),
+                    watch: sound_map::WreckWatch::default(),
                     voice: None,
                 }),
                 SimEventKind::DepthChargeDetonated { .. } | SimEventKind::Damaged { .. } => {
@@ -230,7 +228,17 @@ impl GameAudio {
                     .map(|r| sound_map::report_sound(r, &self.cues.effect_sounds).to_string()),
                 _ => None,
             };
-            for cue in sound_map::event_cues(e, snap, &ctx) {
+            // At the hydrophone station an enemy ping comes in a little louder.
+            let ping_on_headphones = match e.kind {
+                SimEventKind::PingHeard { loudness, .. } if self.headphones.worn.is_some() => {
+                    Some(sound_map::ping_level(loudness, true))
+                }
+                _ => None,
+            };
+            for mut cue in sound_map::event_cues(e, snap, &ctx) {
+                if let Some(level) = ping_on_headphones {
+                    cue = cue.level(level);
+                }
                 // One burst of interior damage at a time (a shock damages many systems).
                 if cue.sound.starts_with("Interior.") {
                     let now = e.tick.seconds() + f64::from(cue.delay);

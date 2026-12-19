@@ -2,50 +2,170 @@
 
 use super::*;
 
-/// Half-width of the hydrophone's listening beam (degrees): a contact this far off the
-/// dial's bearing is heard at 1/e of the full strength. *Our choice.*
-pub const HYDROPHONE_BEAM_DEG: f64 = 12.0;
-/// Share of the full strength heard from any other side (the array's side lobes). *Our
-/// choice.*
-pub const HYDROPHONE_SIDE_LOBE: f32 = 0.05;
-/// Off the beam the sound is also muffled: occlusion 1 − e^−(offset / this)² (degrees).
+/// Half-width of the hydrophone's listening cone (degrees): a contact further off the
+/// dial's bearing is not heard (unless it is right beside the boat).
+pub const HYDROPHONE_CONE_DEG: f64 = 10.0;
+/// On the cone's edge a contact is heard at this share of its level on the bearing.
+pub const HYDROPHONE_CONE_EDGE: f32 = 0.7;
+/// Within this distance (m) a contact is heard from any bearing ...
+pub const HYDROPHONE_NEAR_M: f64 = 100.0;
+/// ... at this level beside the boat, falling to [`HYDROPHONE_NEAR_EDGE`] at that distance.
+pub const HYDROPHONE_NEAR_FULL: f32 = 0.97;
+/// See [`HYDROPHONE_NEAR_FULL`].
+pub const HYDROPHONE_NEAR_EDGE: f32 = 0.70;
+/// On the bearing the level falls from 1 beside the boat to [`HYDROPHONE_FAR_LEVEL`] at
+/// this distance (m) and holds there.
+pub const HYDROPHONE_FAR_M: f64 = 40_000.0;
+/// See [`HYDROPHONE_FAR_M`].
+pub const HYDROPHONE_FAR_LEVEL: f32 = 0.6;
+/// Nearer than this (m) a contact fills more of the dial: the cone opens by the angle its
+/// size takes up at that distance ([`cone_half_width`]).
+pub const HYDROPHONE_WIDE_M: f64 = 1000.0;
+/// The volume knob turns the contacts between these level shares (knob 0 and 1).
+pub const HYDROPHONE_KNOB: (f32, f32) = (0.8, 1.0);
+/// Off the bearing the sound is also muffled: occlusion 1 − e^−(offset / this)² (degrees).
 /// *Our choice.*
 pub const HYDROPHONE_MUFFLE_DEG: f64 = 25.0;
-/// A contact at the edge of the model's range is heard at this share of one beside the
-/// boat. *Our choice.*
-pub const HYDROPHONE_FAINTEST: f32 = 0.15;
-/// The station's own bed (`Ambient.Hydrophone`, the table's hydrophone background) at the
-/// headphones' volume.
+/// The station's own bed (`Ambient.Hydrophone`, the table's hydrophone background).
 pub const HYDROPHONE_BED: &str = "Ambient.Hydrophone";
+/// The hydrophone bed's level falls by this much per metre of the boat's depth ...
+pub const HYDROPHONE_BED_LOSS_PER_M: f32 = 0.001;
+/// ... down to this depth (m).
+pub const HYDROPHONE_BED_DEEPEST: f64 = 60.0;
 
 /// One contact's voice in the headphones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HydrophoneMix {
-    /// Gain on top of the table's.
-    pub gain: f32,
+    /// Volume level on top of the table's (0..1; the knob, the bearing, the distance and
+    /// the contact's own engine level).
+    pub level: f32,
     /// Occlusion 0..1 (the mixer's low-pass, `opensh_audio::spatial::cutoff`).
     pub occlusion: f32,
-    /// Pitch factor (faster screws turn faster).
+    /// Pitch factor: the contact's engine note or screw beat.
     pub pitch: f32,
 }
 
-/// A contact heard `offset` radians off the dial's bearing, `margin` inside the acoustic
-/// model's range (`opensh_sim::sensors::acoustic::HydrophoneSignal::margin`: 1 beside the
-/// boat, 0 at the edge), moving at `speed_share` of a fast ship (0..1), with the
-/// headphones at `volume`: louder and clearer on the beam and the nearer inside the
-/// range; muffled off the beam and far out; pitch 0.85 → 1.15 with speed.
-pub fn hydrophone_mix(offset: f64, margin: f64, speed_share: f32, volume: f32) -> HydrophoneMix {
-    let off = offset.abs().to_degrees();
-    let beam = (-(off / HYDROPHONE_BEAM_DEG).powi(2)).exp() as f32;
-    let beam = HYDROPHONE_SIDE_LOBE + (1.0 - HYDROPHONE_SIDE_LOBE) * beam;
-    let m = margin.clamp(0.0, 1.0) as f32;
-    let level = HYDROPHONE_FAINTEST + (1.0 - HYDROPHONE_FAINTEST) * m;
-    let muffle = 1.0 - (-(off / HYDROPHONE_MUFFLE_DEG).powi(2)).exp() as f32;
-    HydrophoneMix {
-        gain: volume.clamp(0.0, 1.0) * level * beam,
-        occlusion: (1.0 - (1.0 - muffle) * (1.0 - 0.5 * (1.0 - m))).clamp(0.0, 1.0),
-        pitch: 0.85 + 0.3 * speed_share.clamp(0.0, 1.0),
+/// What the headphones hear of one contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HydrophoneContact {
+    /// Radians off the dial's bearing.
+    pub offset: f64,
+    /// Distance from the boat (m).
+    pub distance: f64,
+    /// How deep inside the acoustic model's range it is
+    /// (`opensh_sim::sensors::acoustic::HydrophoneSignal::margin`: 1 beside the boat, 0 at
+    /// the edge): far out it is more muffled.
+    pub margin: f64,
+    /// The contact's own engine level (0 with its shafts stopped; [`ship_engine`]).
+    pub engine_level: f32,
+    /// The pitch of its sound (its engine note or screw beat).
+    pub pitch: f32,
+    /// How big it sounds (m): its hydrophone sound's minimum radius in the table.
+    pub size: f64,
+}
+
+/// Half-width (radians) of the listening cone for a contact of `size` m at `distance` m:
+/// [`HYDROPHONE_CONE_DEG`], opened inside [`HYDROPHONE_WIDE_M`] by the angle the contact
+/// takes up there (a big ship close by is heard over a wider turn of the dial).
+pub fn cone_half_width(distance: f64, size: f64) -> f64 {
+    let half = HYDROPHONE_CONE_DEG.to_radians();
+    if distance >= HYDROPHONE_WIDE_M || size <= 0.0 || distance.is_nan() {
+        return half;
     }
+    half + size.atan2(distance.max(0.0))
+}
+
+/// The level share of a contact of `size` m by bearing and distance: inside the cone
+/// ([`cone_half_width`]) 1 on the bearing falling to [`HYDROPHONE_CONE_EDGE`] at its edge,
+/// times the distance's share (1 beside the boat, [`HYDROPHONE_FAR_LEVEL`] from
+/// [`HYDROPHONE_FAR_M`]); right beside the boat at least the near level from any bearing.
+pub fn hydrophone_level(offset: f64, distance: f64, size: f64) -> f32 {
+    let distance = distance.max(0.0);
+    let near = if distance < HYDROPHONE_NEAR_M {
+        let s = (1.0 - distance / HYDROPHONE_NEAR_M) as f32;
+        HYDROPHONE_NEAR_EDGE + (HYDROPHONE_NEAR_FULL - HYDROPHONE_NEAR_EDGE) * s
+    } else {
+        0.0
+    };
+    // Measured on the cosine, as the dial's pointer and the contact's direction meet.
+    let cos_edge = cone_half_width(distance, size)
+        .min(std::f64::consts::FRAC_PI_2)
+        .cos();
+    let along = offset.cos();
+    if along <= cos_edge || along.is_nan() {
+        return near;
+    }
+    let on = ((along - cos_edge) / (1.0 - cos_edge)) as f32;
+    let cone = HYDROPHONE_CONE_EDGE + (1.0 - HYDROPHONE_CONE_EDGE) * on;
+    let far = (distance / HYDROPHONE_FAR_M).min(1.0) as f32;
+    let range = 1.0 - (1.0 - HYDROPHONE_FAR_LEVEL) * far;
+    near.max(range * cone)
+}
+
+/// A contact `c` with the volume knob at `knob` (0..1): its level by bearing and distance
+/// ([`hydrophone_level`]) times the knob's share and its own engine level; muffled off the
+/// bearing and far out in the acoustic model's range.
+pub fn hydrophone_mix(c: &HydrophoneContact, knob: f32) -> HydrophoneMix {
+    let off = c.offset.abs().to_degrees();
+    let m = c.margin.clamp(0.0, 1.0) as f32;
+    let muffle = 1.0 - (-(off / HYDROPHONE_MUFFLE_DEG).powi(2)).exp() as f32;
+    let (lo, hi) = HYDROPHONE_KNOB;
+    let knob = lo + (hi - lo) * knob.clamp(0.0, 1.0);
+    let level =
+        knob * c.engine_level.clamp(0.0, 1.0) * hydrophone_level(c.offset, c.distance, c.size);
+    HydrophoneMix {
+        level: level.clamp(0.0, 1.0),
+        occlusion: (1.0 - (1.0 - muffle) * (1.0 - 0.5 * (1.0 - m))).clamp(0.0, 1.0),
+        pitch: c.pitch,
+    }
+}
+
+/// What a sinking ship sounds like in the headphones (the table's sinking hull), in place of
+/// her engines and screws.
+pub const SINKING_HULL_SOUND: &str = "Ship.Sink_hyd";
+/// A sinking ship's hull is heard at full level down to this depth (m) ...
+pub const SINKING_HULL_FULL_M: f64 = 20.0;
+/// ... and fades to [`SINKING_HULL_DEEP_LEVEL`] by this depth (m), holding there.
+pub const SINKING_HULL_DEEP_M: f64 = 200.0;
+/// See [`SINKING_HULL_DEEP_M`].
+pub const SINKING_HULL_DEEP_LEVEL: f32 = 0.6;
+
+/// A sinking ship's volume level with her `depth` m down: 1 down to [`SINKING_HULL_FULL_M`],
+/// falling evenly to [`SINKING_HULL_DEEP_LEVEL`] at [`SINKING_HULL_DEEP_M`] and below.
+pub fn sinking_hull_level(depth: f64) -> f32 {
+    if depth.is_nan() {
+        return 1.0;
+    }
+    let span = SINKING_HULL_DEEP_M - SINKING_HULL_FULL_M;
+    let gone = ((depth - SINKING_HULL_FULL_M) / span).clamp(0.0, 1.0) as f32;
+    1.0 - (1.0 - SINKING_HULL_DEEP_LEVEL) * gone
+}
+
+/// A sinking ship `depth` m down as a contact in the headphones: `offset` radians off the
+/// dial's bearing, `distance` m away, its sound `size` m big. Her hull sound replaces her
+/// engine, at the level of [`sinking_hull_level`] and its own pitch. The acoustic model no
+/// longer tracks a lost ship, so she is heard out to [`HYDROPHONE_FAR_M`], more muffled the
+/// farther (*our choice*).
+pub fn sinking_hull_contact(
+    offset: f64,
+    distance: f64,
+    depth: f64,
+    size: f64,
+) -> HydrophoneContact {
+    HydrophoneContact {
+        offset,
+        distance,
+        margin: (1.0 - distance / HYDROPHONE_FAR_M).clamp(0.0, 1.0),
+        engine_level: sinking_hull_level(depth),
+        pitch: 1.0,
+        size,
+    }
+}
+
+/// The hydrophone bed's level with the boat `depth` m down: a little lower the deeper.
+pub fn hydrophone_bed_level(depth: f64) -> f32 {
+    let d = depth.clamp(0.0, HYDROPHONE_BED_DEEPEST) as f32;
+    1.0 - HYDROPHONE_BED_LOSS_PER_M * d
 }
 
 /// What sounds in the game's mix, by the headphones' rule ([`heard_on_headphones`]).
@@ -101,29 +221,33 @@ pub fn compression_mix(compression: u32) -> (f32, f32) {
     }
 }
 
-/// The ambience beds for a place and the weather: (table name, volume factor). Wind in m/s,
-/// precipitation 0..2 (mission weather).
+/// The ambience beds for a place and the weather: (table name, volume level factor). Wind
+/// in m/s, precipitation 0..2 (mission weather).
 pub fn beds(l: Listening, wind: f64, precip: i64) -> Vec<(&'static str, f32)> {
     let wind_level = crate::ambience::wind_level(wind);
     let mut v = Vec::new();
     match l {
         Listening::AboveWater | Listening::Deck => {
+            // The sea swells with the wind. Below 7 m/s the calm sea's own recording plays
+            // at its table level: it is already about as quiet as the full sea lowered for
+            // a wind just under 7 m/s, so the change of loop is not heard as a step.
             v.push(if wind >= 7.0 {
-                ("Ambient.OceanSkyline", 1.0)
+                ("Ambient.OceanSkyline", crate::ambience::sea_level(wind))
             } else {
                 ("Ambient.OceanSkylineLight", 1.0)
             });
-            // In steps from 5 m/s; the gusts move it (`crate::ambience`).
+            // From 5 m/s, louder with the wind; the gusts move it (`crate::ambience`).
             if wind_level > 0.0 {
                 v.push((crate::ambience::WIND_BED, wind_level));
             }
+            // The rain at its table level whenever it rains.
             if precip > 0 {
                 let rain = if l == Listening::Deck {
                     "Ambient.RainLocal"
                 } else {
                     "Ambient.Rain"
                 };
-                v.push((rain, (precip as f32 / 2.0).min(1.0)));
+                v.push((rain, 1.0));
             }
         }
         Listening::BelowWater => v.push(("Ambient.Underwater", 1.0)),

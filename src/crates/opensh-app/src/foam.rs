@@ -59,9 +59,9 @@ pub fn apply(vfs: &Vfs, renderer: &mut Renderer) -> Result<bool> {
 }
 
 /// Wind (m/s) up to which a set's sea has no whitecaps: stock 9, OAE 7, GWX 5
-/// (twoteam/behaviour_spec_two_team.md 5.10 (A); no data key holds them: `SeaFoam.WindSpeed`
-/// is 0.03 / 0.01 / 0.01). Another set takes stock's. Observed in the stock game: none at
-/// 3 m/s, patches at 10 m/s (`notes/observed/presentation/sea-state.md`).
+/// (no data key holds them: `SeaFoam.WindSpeed`
+/// is 0.03 / 0.01 / 0.01). Another set takes stock's. With stock's value there are none at
+/// 3 m/s and patches at 10 m/s.
 pub fn whitecap_onset(id: ProfileId) -> f32 {
     match id {
         ProfileId::Oae => 7.0,

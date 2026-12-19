@@ -1,4 +1,4 @@
-//! Real-data tests for `.off`, `.RL` and `.raw` (ADR 0004). Ignored by default; run with
+//! Real-data tests for `.off`, `.RL` and `.raw`. Ignored by default; run with
 //! `cargo test -p opensh-formats --release -- --ignored --nocapture`. Expected counts come
 //! from `notes/formats/off.md`, `rl.md`, `raw.md`.
 

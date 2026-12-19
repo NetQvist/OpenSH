@@ -2,7 +2,7 @@
 //! bars and the latitude/longitude grid.
 //!
 //! Positions on the maps are mission-frame plane points `(east, north)` in metres
-//! (`opensh_sim::tdc::solve::plane`). The chart is the data's flat map space (ADR 0014):
+//! (`opensh_sim::tdc::solve::plane`). The chart is the data's flat map space:
 //! world `x` = mission `east` + origin, so distances on the map are map metres, the
 //! simulation's metric, and the latitude/longitude grid is a set of straight lines.
 

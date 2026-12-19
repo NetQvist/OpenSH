@@ -72,7 +72,7 @@ reading of the controller's name). GWX's ship guns (`WW_USN`) name roots such as
 resolves to no node in any set. The separate `Damage_*` library files (stock: 2 cm twin,
 3.7 cm M, 8.8 cm; the mods carry no file of their own) are named by no `Object`: OpenSH no
 longer uses them. The wreck is the model the gun's `ObjectRemains` entry names, looked up
-among all library files (twoteam/behaviour_spec_two_team.md 7.4 (A), analysis team's answer);
+among all library files;
 the dangling `Damage_37mmSA_UFlak_High_Body` is on a child node, which OpenSH does not read
 (`documentation/rendering/moving-parts.md`, "Wrecked guns").
 

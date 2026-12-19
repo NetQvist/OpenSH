@@ -1,4 +1,4 @@
-//! The data's caustics picture for the renderer (`documentation/rendering/under-water.md`,
+//! The data's caustics picture for the renderer (`documentation/rendering/under-water/surfaces-and-caustics.md`,
 //! "Caustics"): `data/Misc/caustics.tga`, a 1 × 4 flip-book drawn on the materials of the
 //! nodes carrying the data's `Caustics` controller ([`opensh_assets::caustics`]).
 

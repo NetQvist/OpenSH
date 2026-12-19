@@ -155,9 +155,8 @@ pub(crate) fn read(
 /// The running trails' bubble speeds in metres a second as the data has them, not in its
 /// length unit (*our reading*, as the propeller wash's bubbles, `crate::prop_wash`): read in
 /// the unit, the trail's bubbles shot up 2.4 m/s and the trail climbed steeply behind the
-/// torpedo, where the observed trail rises slowly
-/// (`notes/observed/combat/torpedo-camera.md`, 2026-12-15). The eject cloud keeps the unit
-/// reading: so read it stands 2–3 m across at the mouth as observed; in m/s it was a thin
+/// torpedo, where the trail should rise slowly. The eject cloud keeps the unit
+/// reading: so read it stands 2–3 m across at the mouth; in m/s it was a thin
 /// column.
 pub(crate) fn bubble_speeds(bubbles: &TorpedoBubbles, effects: &mut [(String, DataEffect)]) {
     let mut ids: Vec<DataEffectId> = bubbles.trails.iter().map(|(_, id)| *id).collect();

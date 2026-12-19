@@ -1,6 +1,6 @@
 # Game: debug views of the units
 
-Testing aids of our own, beyond the original, for watching what every unit is doing: labels
+Testing aids of our own, beyond the game's stock features, for watching what every unit is doing: labels
 over the units in the 3D views, a unit list, and a reveal of every unit on the navigation and
 attack maps. All are off by default and work only with `--debug` or `[Debug] Enabled=1` in
 the settings file (`settings.md`), so normal players cannot switch them on by accident.

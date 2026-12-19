@@ -92,6 +92,9 @@ impl Hud {
             .hit(ui, x, y)
             .or_else(|| self.crew_title_hover(ui, x, y));
         self.hover(ui, hovered);
+        self.pointer = Some((x, y));
+        let tip = self.pointer_tip_item(ui, x, y);
+        self.pointer_tip.hover(tip);
         if slid && hovered.is_none() {
             return true;
         }
@@ -371,9 +374,14 @@ impl Hud {
             // Held, not clicked (`Hud::lever_press`): a click does nothing.
             Hot::ScopeLever | Hot::GunRange(_) => {}
             Hot::Weapon(g, i) => {
-                if let Some(w) = self.model.weapons.as_ref() {
-                    let t = g.torpedo(w, usize::from(i));
-                    let card = if t == w.card { None } else { t };
+                // Only a torpedo shown with its own picture opens its card (an empty place
+                // or a stand-in does nothing); a second click closes it.
+                // The card closes by itself once the place it came from is empty.
+                if let Some(w) = self.model.weapons.as_ref()
+                    && let Some(t) = g.card(w, usize::from(i))
+                {
+                    let card = (self.weapons_view.card_open(w) != Some(t)).then_some(t);
+                    self.weapons_view.card_place = card.map(|t| (g, i, t));
                     self.page_commands.push(PageCommand::TorpedoCard(card));
                 }
             }
@@ -474,6 +482,21 @@ mod tests {
         assert_eq!(order_command("Rise snorkel"), None);
         assert_eq!(DialKind::of(12), DialKind::Compass);
         assert_eq!(Station::from_button("Crew control"), Some(Station::Crew));
+        // Both namings of the periscope buttons.
+        for (name, station) in [
+            ("Periscope", Station::AttackPeriscope),
+            ("AtkScope", Station::AttackPeriscope),
+            ("ObsScope", Station::ObsPeriscope),
+            (" NightScope ", Station::ObsPeriscope),
+        ] {
+            assert_eq!(Station::from_button(name), Some(station), "{name}");
+        }
+        assert_eq!(
+            Station::from_button("UZO"),
+            Some(Station::Uzo),
+            "the UZO station; its up and down buttons are orders"
+        );
+        assert_eq!(Station::from_button("UZO Up"), None);
         assert_eq!(
             Officer::from_button("&>Helmsman orders"),
             Some(Officer::ChiefEngineer)

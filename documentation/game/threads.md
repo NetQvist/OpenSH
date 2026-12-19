@@ -1,6 +1,6 @@
 # Game: threads
 
-## Threads (ADR 0010)
+## Threads
 
 - **Simulation thread** (`sim_thread.rs`) owns the `SimState`. It computes the ticks due
   from the wall time since an anchor (20 Hz × compression; re-anchored on every compression
@@ -15,8 +15,7 @@
   of released units still in play (spent torpedoes, wrecks at rest), which no longer change
   but for their burning oil, and copies them instead of building them again
   (`simulation/performance.md`, "Long patrols"). If it falls behind by more than one batch the backlog is dropped and
-  the HUD shows the lower achieved rate ("running x…") instead of stalling (ADR 0010,
-  "budget, not breakage"). Between batches it sleeps on the order channel until the next
+  the HUD shows the lower achieved rate ("running x…") instead of stalling. Between batches it sleeps on the order channel until the next
   tick is due (at least 4 ms, which keeps batches and publishes few at high compression), so
   an order applies at the next tick. A batch that ended behind its pacing (the next tick
   already due, or a backlog dropped) does not sleep: the next batch starts at once, the
@@ -133,13 +132,13 @@ the packs' sets; stock has no land group there) and two in the Strait of Dover o
 coast batteries (land sites met on all three sets: 8 on stock, 55 on each pack), and checks
 that nothing is read on the ticking thread and that stock meets sites off Dover.
 
-Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the original's range,
-`notes/manual/player-interface.md`). As in the original, values above ×32 can be set only
+Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the stock range).
+Values above ×32 can be set only
 while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window
 mode, `window/sim_link.rs`). The ×32 and ×1024 limits are the data set's `3DRender` and `Maximum`
 where it has them ("Data profile").
 
-**Event-driven slow-down** (ADR 0010): the simulation decides, the game applies. Each tick
+**Event-driven slow-down**: the simulation decides, the game applies. Each tick
 can end with `SimEventKind::Attention` events (enemy contact, damage, explosions or torpedo
 launches nearby, the player's torpedo hitting, a sinking, a depth order reached; reasons and
 limits in `simulation/attention.md`, "Attention"), each with the highest compression it allows. The

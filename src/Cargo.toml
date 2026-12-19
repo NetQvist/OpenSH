@@ -33,11 +33,11 @@ opensh-player = { path = "crates/opensh-player" }
 opensh-present = { path = "crates/opensh-present" }
 opensh-hud = { path = "crates/opensh-hud" }
 opensh-net = { path = "crates/opensh-net" }
-# External crates (licences must be GPL-3-compatible, ADR 0002)
+# External crates (licences must be GPL-3-compatible, `instructions/sources.md`)
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.34", features = ["serde"] }
-# Saves (ADR 0021): derives, shared names (`rc`), JSON with exact float reading, and the
+# Saves (`documentation/saves.md`): derives, shared names (`rc`), JSON with exact float reading, and the
 # derive's in-place loading (`opensh_save::json`).
 serde = { version = "1", features = ["derive", "rc"] }
 serde_derive = { version = "1", features = ["deserialize_in_place"] }
@@ -54,7 +54,7 @@ profiling = { version = "1", default-features = false }
 thiserror = "2"
 # The shared worker pool (`opensh_core::parallel`): persistent threads, scoped borrows.
 rayon = "1"
-# Audio (ADR 0018)
+# Audio
 cpal = "0.18"
 lewton = { version = "0.10", default-features = false, features = ["ogg"] }
 rtrb = "0.4"

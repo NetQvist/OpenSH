@@ -289,7 +289,7 @@ fn start_session(
         crate::memory::with_tag(crate::memory::Tag::TERRAIN, || LandData::open(vfs))
     };
     crate::seabed::install(&mut scenario.state, floor.as_ref());
-    // The data set's tuning (data first, then the profile; ADR 0019).
+    // The data set's tuning (data first, then the profile).
     let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
     scenario
         .state

@@ -1,4 +1,4 @@
-//! The Naval Academy (`notes/observed/ui/front-end-menus.md`, "Naval Academy"): the course
+//! The Naval Academy: the course
 //! menu (`Page NavalAcademy`: five courses and the certificate) and the course page
 //! (`Page Academy`: Training / Exam, View Tutorial, the paged technical manual, Start).
 //!

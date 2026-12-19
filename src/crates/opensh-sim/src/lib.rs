@@ -1,4 +1,4 @@
-//! OpenSH simulation core (ADR 0016, design: `documentation/simulation/README.md`).
+//! OpenSH simulation core (design: `documentation/simulation/README.md`).
 //!
 //! Deterministic and headless: a fixed step of 1/20 s counted in integer ticks
 //! ([`time`]), all state in [`SimState`] (dense tables indexed by [`UnitId`]), player and
@@ -43,7 +43,7 @@
 //! | [`collision`] | unit-unit hull collisions on the data's `.zon` boxes: separation, impulse, damage to the struck zones | core |
 //! | `broad` | the spatial broad phase of the pairwise queries: points sorted along x, id sets | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
-//! | [`tuning`] | per-data-set values the data cannot express (ADR 0019) | core |
+//! | [`tuning`] | per-data-set values the data cannot express | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`credit`] | credit for deaths: which units the player's weapons or hull hit | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |

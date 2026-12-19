@@ -18,6 +18,7 @@ impl Launcher {
                 reloading: None,
                 unloading: false,
                 reload_order: 0,
+                work_total: 0.0,
                 door: Door::default(),
                 loaded_on: 0,
             })
@@ -42,7 +43,9 @@ impl Launcher {
             fore_reload_seconds: seconds(fit.fore_reload_seconds),
             aft_reload_seconds: seconds(fit.aft_reload_seconds),
             transfer_seconds: seconds(fit.transfer_seconds),
-            transfer: None,
+            deck_orders: Vec::new(),
+            restows: Vec::new(),
+            old_transfer: None,
             securing: 0.0,
             next_order: 0,
             slots,
@@ -64,6 +67,18 @@ impl Launcher {
         }
         if let Some(k) = self.take_last(t.stern) {
             self.begin_work(tube, k, false, realistic);
+        }
+    }
+
+    /// With "Auto Loading" on (at sea) every empty tube takes the last torpedo of its
+    /// room's store ([`Launcher::start_reload`]): a torpedo that reaches an empty store
+    /// later (down from the deck, or out of another tube) is loaded too.
+    pub(super) fn auto_reload(&mut self, realistic: bool) {
+        if !self.auto_loading || self.in_port {
+            return;
+        }
+        for i in 0..self.tubes.len() {
+            self.start_reload(i, realistic);
         }
     }
 
@@ -106,6 +121,7 @@ impl Launcher {
         let seconds = self.tube_seconds(self.tubes[tube].stern, realistic);
         let t = &mut self.tubes[tube];
         t.reloading = Some((kind, seconds));
+        t.work_total = seconds;
         t.unloading = unloading;
         t.reload_order = self.next_order;
         self.next_order += 1;
@@ -142,7 +158,7 @@ impl Launcher {
                 if left <= RELOAD_EPSILON {
                     t.reloading = None;
                     if std::mem::take(&mut t.unloading) {
-                        unloaded.push((t.stern, k));
+                        unloaded.push((i, k));
                     } else {
                         t.loaded = Some(k);
                         t.loaded_on = 0;
@@ -155,9 +171,13 @@ impl Launcher {
         }
         // A torpedo taken out of a tube goes to the first free place of its room's store
         // (observed by an agent playing the original stock game, 2026-12-12; the place was
-        // kept free when the work started).
-        for (stern, k) in unloaded {
-            stores::put_first_free(self.room(stern), k);
+        // kept free when the work started). Should the store have filled meanwhile, the
+        // torpedo stays in its tube.
+        for (i, k) in unloaded {
+            let stern = self.tubes[i].stern;
+            if !self.put_in_room(stern, k) {
+                self.tubes[i].loaded = Some(k);
+            }
         }
         done
     }

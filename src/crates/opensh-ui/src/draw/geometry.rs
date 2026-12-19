@@ -5,7 +5,8 @@ use super::*;
 /// width or height mirrors the image (crops like `u, v, -1.0, 1.0` reuse one corner piece
 /// for the opposite corner); the result keeps the sign. A mirrored span lying wholly
 /// before the texture's start wraps round to its far edge (the weapons page's bow-facing
-/// torpedo pictures crop `0, v, -1, h`: the whole row, mirrored).
+/// torpedo pictures crop `0, v, -1, h`: the whole row, mirrored), and a span starting at
+/// the far edge to the start.
 pub(super) fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rect, Rect)> {
     fn axis(s0: f32, sw: f32, limit: f32) -> Option<(f32, f32, f32, f32)> {
         if sw == 0.0 {
@@ -13,6 +14,10 @@ pub(super) fn clip_source(src: Rect, dst: Rect, tw: f32, th: f32) -> Option<(Rec
         }
         let s0 = if sw < 0.0 && s0 <= 0.0 && s0 + sw < 0.0 {
             s0 + limit
+        } else if sw > 0.0 && (s0 - limit).abs() < 0.5 {
+            // A span starting right at the far edge wraps round to the start (the weapons
+            // page's empty-place outline crops `0, 1, -1, h` of its picture: the top rows).
+            0.0
         } else {
             s0
         };

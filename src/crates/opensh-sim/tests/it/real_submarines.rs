@@ -286,11 +286,10 @@ fn real_submarine_slow_telegraph_speeds() {
 
 /// The periscopes and the tower against the water at the data's periscope depth on the
 /// gauge, calm sea, under the keel datum (`Depths::reference_depth`: the gauge's zero the
-/// surfaced draught below the waterline; `documentation/simulation/depth.md`, "Depth datum"), for
+/// surfaced draught below the waterline; `documentation/simulation/depth/datum-and-buoyancy.md`, "Depth datum"), for
 /// every boat with masts, per set: the attack head fully raised and a third raised, the
 /// observation head, the tower top, and the gauge at which the tower top breaks the
-/// surface. Asserts the observer's figures for the stock Type VIIC (the observer, 2026-12-13;
-/// `notes/observed/handling/periscope-exposure.md`): the housed head about level with the bridge,
+/// surface. Asserts the figures for the stock Type VIIC: the housed head about level with the bridge,
 /// 5 m above the waterline mark; fully raised 2.5-3.2 m above calm water at 12 m; the tower
 /// top 1-2 m under there and at the surface at about 10.5 m; the observation scope about
 /// the same. Every boat's raised attack head clears the water (≥ 0.3 m).

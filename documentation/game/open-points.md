@@ -2,13 +2,13 @@
 
 ## Open points
 
-- Music: how the original picks situations (Joy's back-in-harbour and mission-accomplished
+- Music: which situations pick which tracks is open (Joy's back-in-harbour and mission-accomplished
   rules are ours).
 - Front end: texture quality is stored but changes nothing (`game/settings.md`: vertical
   sync, particle density, full screen and the window resolution apply); the voice
   and keyboard languages are stored only; texts already on screen change language when
   their page is entered again; the in-game menu is the main menu, whose OPTIONS opens the
-  layout's `Page Ingame Options` dialog while a mission runs, as the original does ("Reset default action" wired, the multiplayer group hidden). OpenSH
+  layout's `Page Ingame Options` dialog while a mission runs ("Reset default action" wired, the multiplayer group hidden). OpenSH
   adds one button the layout lacks there, "Options" (string 1928, a copy of the reset
   button placed to its right, item id 0x3D010002), opening the full settings; opened
   mid-mission they grey out (disabled, still shown) what cannot change before a restart
@@ -17,8 +17,8 @@
   camera, full screen and particle density stay live; no start-up
   logo screen (`Intro.tga`) and no intro video; multiplayer is built
   (`game/multiplayer.md`); career: the barracks' compartment pictures and awards mode, the personnel files'
-  layout (`missing.md`); the new-career chart's projection is fitted per set (stock to the
-  observed markers, within 14 px; the packs' charts unobserved: `ui/screens.md`); the
+  layout (`missing.md`); the new-career chart's projection is fitted per set (stock within
+  14 px of the chart's markers; the packs' charts still to check: `ui/screens/career.md`); the
   departure hour is ours (08:00); a new career is saved only when its first patrol starts; academy: no tutorial video, the
   which middle level starts Average is ours; loading pictures of the mod packs are drawn by the stock
   frame position.
@@ -38,9 +38,9 @@
   one rate for all of a unit's shafts (no set's data has more than one `Propulsion` per
   unit: one plant, its screws a list of nodes).
 - Sound: the escort's ping interval is our reading of the data's sonar detection time
-  (not observed); no periscope/bridge up-down sounds (the table has none outside the 2D menu
+  (to check in play); no periscope/bridge up-down sounds (the table has none outside the 2D menu
   sounds); a career crew's men carry no voice (the barracks keep no `VoiceIdx`: our cast
-  speaks); the original's mood
+  speaks); the stock mood
   selection, mix levels and attention rules for sound are not known.
 - Combat effects: the gun sprites (`EffectSprite::Spray`, `Glow`) are not set by the game
   (their loader is in the viewer's `gunfire.rs`; move it to `opensh-app` and call it once

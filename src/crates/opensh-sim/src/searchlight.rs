@@ -2,9 +2,7 @@
 //! `L` mounts of their `.eqp`, *data*: 33 stock classes, escorts and warships) and of the
 //! coastal searchlight sites (`land`).
 //!
-//! The rule (the observer, 2026-12-13, `notes/observed/career/campaign-world.md`;
-//! twoteam/behaviour_spec_two_team.md 11.1 (A); twoteam/ai_escorts_spec_two_team.md 11.1
-//! (A)):
+//! The rule:
 //! - off by day; at night a light comes on when a contact its owner knows of is within
 //!   [`REACH_M`], a fixed pointing limit in every set (the lamp's own range only sets how far
 //!   its beam is drawn, [`BeamView::reach`]); with several, the highest preference
@@ -22,8 +20,9 @@
 //! - the beam aims at the contact's last known position (the owner's fix) and the lamp
 //!   trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
 //!   [`ELEVATION_MAX_DEG`]; a sweep runs at a rate drawn afresh at each re-aim;
-//! - spotting comes first: the light shows the boat she has been seen, it does not help
-//!   anyone see her (night spotting stays the lookouts' and the sites' own sight).
+//! - spotting comes first: a lamp only turns on a contact already held, but once burning
+//!   its beam lights what it falls on for every enemy eye (`sensors::beamlight`), as any
+//!   lamp does.
 
 mod data;
 mod save;

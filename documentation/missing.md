@@ -1,40 +1,39 @@
 # Missing features (backlog)
 
-Everything still missing, partial or known to differ from the original, ranked by value.
+Everything still missing, partial or open, ranked by value.
 `status.md` tracks what is done; this file tracks what is not. Remove a line when it lands.
-Pack items are behaviour from the packs' data, the patch settings file and their audited
-documentation (ADR 0020), never from how the packs patch the original program.
+Pack items are behaviour from the packs' data, the patch settings file and the profiles,
+never from how the packs patch the game program.
 
 Each item: what is missing, where it is recorded, size (**S** a day or less, **M** a few days,
-**L** more), the crates it touches, and **Blocked** when only an observation of the original
-can settle it (the questions are gathered in "Open questions" at the end).
-Constants that observation could confirm, by priority: `open-values.md`.
+**L** more), the crates it touches, and **Open** when only a check in play can settle it
+(the questions are gathered in "Open questions" at the end).
+Constants that a playtest could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
 1. **Data presentation not read** (main rule): the GWX sky banks' `ClipHeight` (0, below every
    puff) and `IsDensityModifierActive` (0) are read but not applied (`rendering/sky-banks.md`);
    everything else the data carries for the look is read. S; `opensh-render`.
-6. **Daylight look against the observed series** (`notes/observed/presentation/daylight.md`,
-   "Open"): the sky is the data's picture as stored at every hour; the sea is not yet: at
-   twilight brighter and bluer than the original's, by day darker near the horizon away
+6. **Daylight look**: the sky is the data's picture as stored at every hour; the sea is not
+   yet: at twilight brighter and bluer than intended, by day darker near the horizon away
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit
-   sides darker than the original's by day; the overcast hulls darker; the stock sunset
-   sea is a teal body with a narrow glitter where the original's is a wide warm silvery
-   sheen, and the halo shows a faint edge; GWX's storm sky is bluer than the original's
-   grey and OAE's storm sky darker (`notes/observed/presentation/clouds.md`). M (tuning);
+   sides darker than intended by day; the overcast hulls darker; the stock sunset
+   sea is a teal body with a narrow glitter where the aim is a wide warm silvery
+   sheen, and the halo shows a faint edge; GWX's storm sky is bluer than the intended
+   grey and OAE's storm sky darker. M (tuning);
    `opensh-render`.
 11. **Credits page** (`game/languages.md`): the page rolls only OpenSH's own credits; the
-    data's `credits.crd` is not readable (`notes/formats/crd.md`), **Blocked** (see the
+    data's `credits.crd` is not readable, **Open** (see the
     questions).
 18. **Radar, warning receivers, decoys, partial** (`simulation/sensors-radar.md` "Radar, warning
     receivers and decoys"): the radar page is OpenSH's own scope (the data has no layout for
     it, only the radio room's view). (The enemy's radar and radio intercept and
-    weather clutter are off by default, decoys last their `life_time`: twoteam/behaviour_spec_two_team.md
-    2.13-2.15 (A).) M; `opensh-sim`, `opensh-ui`.
+    weather clutter are off by default, decoys last their `life_time`:
+    .) M; `opensh-sim`, `opensh-ui`.
 20. **Rendering not yet drawn** (each file's "Not yet"): reflections of blended geometry,
     particles and crests, refraction (`rendering/reflections.md`, `rendering/ocean/README.md`); under
-    water the waterline meniscus and dark specks (`rendering/under-water.md`); with clouds Off the halo is still dimmed by the deck's mean sun transmittance; the volumetric clouds' far light from their shadow map and shadows under a very low sun
+    water the waterline meniscus and dark specks (`rendering/under-water/shafts-and-checks.md`); with clouds Off the halo is still dimmed by the deck's mean sun transmittance; the volumetric clouds' far light from their shadow map and shadows under a very low sun
     (`rendering/clouds.md`), snow cover
     (`rendering/weather.md`);
     hull marks fading or washing off (`rendering/hull-marks.md`); steam where
@@ -51,19 +50,19 @@ Constants that observation could confirm, by priority: `open-values.md`.
     data's effects, hull spray, the combat's and the sinkings' particles) carry no velocity yet
     and count only by the reactive mask (`rendering/temporal.md`, "Motion vectors", 6); HDR
     output is not yet checked on an HDR display. S–M; `opensh-render`.
-22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"; ADR 0008): soft art gets an
+22. **2D interface quality** (`ui/pipeline.md`, "Shape fields"): soft art gets an
     outline and soft layers on the GPU and the CPU raster. Left, small gain: a fading tail's
     part below one half keeps soft sides; soft art over 256² texels (the mods' dial discs, the
     map's target mark) and the glyphs the check turns down keep their bitmaps; the CPU raster
     magnifies with Catmull-Rom only. S; `opensh-ui`.
 23. **Keys** (`game/controls.md`, "The rest of the key table"): every command of the data's
     keyboard files has a function except `keymap::UNHANDLED`:
-    `Watch_view` (blocked: the data names it only),
+    `Watch_view` (open: the data names it only),
     the observation periscope's Insert / Delete (OpenSH's own there),
     `Fire_gun` and `Cam_wheel_zoom` (OpenSH's Space and wheel). The console's commands are
     OpenSH's own (the data gives its page and key only).
 24. **Interiors and crew** (`game/interiors.md`, `simulation/fittings.md`): the control room,
-    conning tower and radio room are the original's only walk-around rooms; the torpedo rooms,
+    conning tower and radio room are the only walk-around rooms; the torpedo rooms,
     engines and quarters are 2D (the crew page's boxes, the weapons page). Some crew reports are
     text only (the data has no voice line); the walking clip is the deck-gun crew's (the data
     has no other). S each; `opensh`, `opensh-sim`.
@@ -71,47 +70,47 @@ Constants that observation could confirm, by priority: `open-values.md`.
 ## Open checks and known failures
 - **Career soak** (`opensh::stress_soak stress_soak_career_patrol`, real data): a combat loss is a valid outcome (`ended=lost_in_combat`); only engine faults fail. Stock 1940/1942/1943 and OAE 1943 (seed 1) pass. Not finished (cut at 90 min on a loaded machine, no fault seen): OAE and GWX 1940 and 1942; GWX 1943 never ran; run them one or two at a time. Heap growth +2.4 MB per simulated day before the spent units' release (not re-measured): spent torpedoes, wrecks at rest, formations whose members are all gone and released ships' and removed land sites' searchlights now give back their rows; lifeboats expire on their own (`simulation/performance.md`, "Long patrols"). Removed land sites give back their rows; the snapshot holds only the units in play (an id index, the removed units' burning oil as its own list), so a publish follows the units in play. Open: re-measure with the soak.
 - **`real_combat_game_deck_gun_action` fails on OAE** (its armed merchant fires first and wrecks the deck); the test is meant for stock.
-- **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); not yet compared with an observed pack dockyard (whether the packs' tower files are y-up on the 1080 canvas).
-- **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) needs one observed Flooding Recovery time for a room of known size.
+- **Dockyard picture placement on the packs:** the tower, gun and emblem pictures flip with the dockyard page's canvas (stock 768, OAE and GWX 1080); open: whether the packs' tower files are y-up on the 1080 canvas.
+- **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) is to be checked in play with one Flooding Recovery time for a room of known size.
 - **Replays** are opt-in (`[Replays] Record=1`, a Graphics options row; `--record`/`--replay` always work).
 - The one function over about 120 lines is `role` in `opensh-gamesound` (`speech/classify.rs`, 123 lines), kept whole on purpose: one exhaustive match, so the compiler checks that every report is covered.
 
-## Partial, waiting on observation (Blocked)
+## Partial, open points
 
-- **Career between patrols** (`campaign/careers.md` "Between patrols"): the dockyard,
+- **Career between patrols** (`campaign/careers/dockyard.md` "Between patrols"): the dockyard,
   barracks with its awards mode, aces, transfer and captain's log work from the data with
   guessed rules (`open-values.md`); petty officers and seamen have no faces in any set (the
   twelve officer faces only): their files show the data's large figures; the patrol history
-  page has no chart in any set's layout. Not compared with the original: the barracks of the
-  other observed starts (VIIB 1939, IXC 1943, XXI), the dockyard's other tabs, the awards mode
+  page has no chart in any set's layout. To check in play: the barracks of the
+  other starts (VIIB 1939, IXC 1943, XXI), the dockyard's other tabs, the awards mode
   and the personnel files. M;
-  `opensh-campaign`, `opensh-ui`. Blocked.
+  `opensh-campaign`, `opensh-ui`. Open.
 - **Campaign world** (`campaign/living-world.md`): air patrols, shore batteries and flak,
   contact reports, intercept orders (packs only), U-tanker and port resupply, other boats
-  attacking, ending a patrol at a port and the career requests follow the *observed* answers
-  for stock, with estimates for the docking distances and the air traffic; the supply's
+  attacking, ending a patrol at a port and the career requests follow stock's rules,
+  with estimates for the docking distances and the air traffic; the supply's
   duration, the air coverage formula and the AI boats' tactics are ours; the friendly aircraft
-  a contact report brings only search; the packs' wolfpack rules use numbers of our own. No
-  observation of the original's campaign world yet. M; `opensh-campaign`, `opensh-sim`. Blocked.
+  a contact report brings only search; the packs' wolfpack rules use numbers of our own. All
+  to check in play. M; `opensh-campaign`, `opensh-sim`. Open.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
-  grouping thresholds not observed; whether finishing a plot with a point other than the
-  boat selected starts following. S–M; `opensh-map`, `opensh`. Blocked.
-- **Ship sinking and damage** (`simulation/damage.md` "To measure", `open-values.md` A):
+  grouping thresholds are open; whether finishing a plot with a point other than the
+  boat selected starts following. S–M; `opensh-map`, `opensh`. Open.
+- **Ship sinking and damage** (`simulation/damage-control.md`, `open-values.md` A):
   hits and time to sink per class, the slow sinking of a ship hit once (list, trim, bow or
-  stern first), the tonnage message; leaks after depth charges and their sealing time
-  (observation list item 22, not obtained). M; `opensh-sim`. Blocked.
+  stern first), the tonnage message; leaks after depth charges and their sealing time.
+  Ships with zone data now flood by their
+  flotation zones (`simulation/damage-ships.md`); still open there: the sink credit comes at
+  the physical loss, not when the hull's hit points run out; aircraft torpedoes use the
+  torpedo record's reach; small coastal steamers capsize quickly. M; `opensh-sim`. Open.
 - **Handling and sensors values** (`open-values.md` priority A): ordered 40 m dive, heel in a
   turn, snorkel orders, crash dives at equal speed for other classes, detection ranges and
-  times, escort search and hunting, aircraft patrol and attack. S each once observed;
-  `opensh-sim`. Blocked.
-- **HUD and interface unknowns** (`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`):
-  the small dark-red button by the gyro angle; the time readout while paused. S each;
-  `opensh-ui`. Blocked.
-- **Sound** (`audio.md` "Open items", `game/sound.md`): how the original picks music
+  times, escort search and hunting, aircraft patrol and attack. S each once checked;
+  `opensh-sim`. Open.
+- **Sound** (`audio/open-items.md` "Open items", `game/sound.md`): how the game picks music
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
-  levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Blocked.
+  levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Open.
 - **Watch view**: `Watch_view` shows the bridge (its page id is the conning deck's); the
-  WATCH title (3725) and camera dummy are not read. S; `opensh`. Blocked.
+  WATCH title (3725) and camera dummy are not read. S; `opensh`. Open.
 
 ## Out of scope until asked for
 The mission editor and video playback (intro, tutorials, the start-up logo
@@ -126,20 +125,20 @@ screen), kept possible (`instructions/code-conventions.md`, `roadmap.md`).
   waves are not offered.
 
 ## GWX (on top of the shared gaps)
-- Partial: the push of near depth charges has a guessed size (no number in the pack's data
-  or documents).
+- Partial: the push of near depth charges has a guessed size (no number in the pack's
+  data).
 - Interface and content: the optional mods have OpenSH's "Mod options" page
   (`game/front-end.md`) but no data of their own in our data set (no mod folders, no
-  selector data): the catalogue comes from the documents, the folders from the player's
+  selector data): the catalogue comes from the profile, the folders from the player's
   install; the launcher's other settings (Commander tool) are not offered; some naval-grid
   squares guessed.
 
 ## Open questions
-Gathered from the blocked items above; answers go to `notes/observed/` and then here.
+Gathered from the open items above; to be checked in play, then settled here.
 - Career: the barracks at the other starts, the dockyard's other tabs, the awards mode, the
   personnel files; how emblems show.
-- Campaign world: any observation of air traffic, contact reports, resupply and other boats.
-- Navigation map: (the patrol area is intentionally not drawn, twoteam/behaviour_spec_two_team.md 8.11 (A)); warship and stale contacts; whether finishing a plot with a
+- Campaign world: air traffic, contact reports, resupply and other boats in play.
+- Navigation map: (the patrol area is intentionally not drawn); warship and stale contacts; whether finishing a plot with a
   point other than the boat selected starts following.
 - Damage: hits and time to sink per class; a ship's slow sinking; a depth-charge leak timed;
   the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
@@ -151,19 +150,18 @@ Gathered from the blocked items above; answers go to `notes/observed/` and then 
 - Radar and decoys: whether escorts and aircraft home on the boat's radar, from how far and
   after how long; whether any message tells the player; how long an escort follows a Bold
   before it sees through it (no set's data has an AI warning receiver or a decoy rule).
-- HUD: the dark-red button by the gyro angle (a close crop); the help page: how a run
-  of TABs in a help line is spaced; whether keys work behind it (expected, not tested).
+- HUD: the help page: how a run of TABs in a help line is spaced; whether keys work behind
+  it (expected, not tested).
 - Credits: what the list holds (the data's `credits.crd` cannot be read).
 - Sound: music situation choice and order; the voice variants.
 - The moon at night: the moon is a picture that lights nothing in stock and GWX and fades in
-  once the sun is more than about 10° below the horizon (twoteam/behaviour_spec_two_team.md
-  5.5 (A); the picture is drawn from the data's phase atlas, `rendering/sky.md`); the
-  observation of 15 January 1941, 22:00 shows no moonlit scene, which agrees; whether the
-  moon picture itself shows at that hour from the bridge is not observed (to observe).
-  OAE's own moonlight: how it looks in the original is not observed.
-- The WATCH view (3725): what it shows, if the original has it at all.
+  once the sun is more than about 10° below the horizon (the picture is drawn from the data's phase atlas, `rendering/sky.md`); the
+  run at 15 January 1941, 22:00 shows no moonlit scene, which agrees; whether the
+  moon picture itself shows at that hour from the bridge is open (to check in play).
+  OAE's own moonlight: how it looks is open.
+- The WATCH view (3725): what it shows, if the game has it at all.
 - Weather (`open-values.md`, all ours): the fog is uniform and follows the sky, and there are no fronts or patches
-  (twoteam/behaviour_spec_two_team.md 5.2, 5.3 (A); to observe); whether a ship is sighted farther against the afterglow after sunset or in the moon's path
+  (to check in play); whether a ship is sighted farther against the afterglow after sunset or in the moon's path
   on the sea than on the dark side; whether air patrols still come in a storm, in heavy rain
   or under a low deck; when the radar screen fills with sea or rain clutter and whether a
   periscope or snorkel is lost in it.

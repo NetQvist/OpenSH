@@ -119,7 +119,7 @@ to run noise. The variation between runs is whether the boat turned the ring to 
 not cached. No duplicate uploads were found (one texture per path).
 
 GPU rotation: turned items are now turned by the GPU from their own texture
-(`DrawCmd::Rotated`, `ui/screens.md`), so no rotated sprites exist. The old path rotated the ring
+(`DrawCmd::Rotated`, `ui/screens/front-end.md`), so no rotated sprites exist. The old path rotated the ring
 on the CPU at every new 0.25° step: with the boat turning (full ahead, rudder 30°) the
 bearing dials changed step every frame, about 20 sprites a frame (~0.75 Gpx rotated in
 20 s on OAE), which was the "periscope screen is extremely bad" report. Window, attack

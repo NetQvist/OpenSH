@@ -44,8 +44,8 @@ pub const CAVITATION_NOISE: f64 = 2.0;
 /// Speed at which a submerged propeller starts to cavitate at the surface (m/s); it rises
 /// with √(1 + depth / 10 m) (pressure). *Guess.*
 pub const CAVITATION_SPEED: f64 = 4.0 * KNOT;
-/// Noise multiplier of a boat rigged for silent running. *Guess*; the manual only says it
-/// lowers the noise (`notes/manual/enemy-threats.md`).
+/// Noise multiplier of a boat rigged for silent running. *Guess*; running silent lowers
+/// the noise.
 pub const SILENT_RUNNING_NOISE: f64 = 0.25;
 
 /// The player's boat's noise divisor per watt of electric-motor power
@@ -165,13 +165,11 @@ pub fn ping_loudness(range: f64, max_range: f64, caught: bool, roll: f64) -> f64
     }
 }
 
-/// Shortest interval between two "Enemy is pinging us" reports (s). *Weak observation*:
-/// repeated after about 3 game minutes in an old third-party video
-/// (`notes/observed/reference/video1-message-log.md`); to be re-observed.
+/// Shortest interval between two "Enemy is pinging us" reports (s). *Guess*: about 3 game
+/// minutes.
 pub const PING_REPORT_INTERVAL: f64 = 180.0;
 /// After a depth-charge explosion the water is too disturbed for hydrophone and sonar
-/// within this radius (m). *Guess*; the stock manual says only "for some time"
-/// (`notes/manual/enemy-threats.md`).
+/// within this radius (m). *Guess*: the disturbance lasts "for some time".
 pub const DISTURBANCE_RADIUS: f64 = 400.0;
 /// How long the disturbance lasts (s), stock default of `tuning::Tuning::disturbance_time`.
 /// *Guess* for stock, taken from the OAE tuning file's value (60 s,
@@ -404,7 +402,7 @@ pub struct AcousticState {
     /// What the player's hydrophone hears this tick ([`HydrophoneSignal`]): the first
     /// player boat's ([`SimState::player`]).
     heard: Vec<HydrophoneSignal>,
-    /// What the other player boats' hydrophones hear this tick (multiplayer, ADR 0025),
+    /// What the other player boats' hydrophones hear this tick (multiplayer),
     /// by boat; empty in single play.
     heard_others: Vec<(UnitId, HydrophoneSignal)>,
 }

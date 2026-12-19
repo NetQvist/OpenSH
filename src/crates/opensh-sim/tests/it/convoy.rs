@@ -604,6 +604,44 @@ fn a_convoy_escort_calls_a_partner() {
     );
 }
 
+#[test]
+fn a_merchants_sighting_brings_the_attack_of_the_nearest_escorts() {
+    // A contact a merchant holds firm is planned like an escort's own: the free escorts
+    // nearest the contact attack it (two of two or three, three of four or more), not one
+    // escort searching it.
+    let mut c = convoy(2, 2, 4, 7.0, 19_410_601, 24);
+    // The screen 12 km astern, beyond its own sight of the boat.
+    for &e in &c.escorts {
+        c.state.bodies[e.index()].position.z += 12_000.0;
+    }
+    let m = c.merchants[3];
+    let mp = c.state.bodies[m.index()].position;
+    // Creeping at 1 kn: too quiet for the screen's hydrophones.
+    let boat = add_boat(&mut c.state, mp + DVec3::new(250.0, 0.0, 0.0), 0.0, 1.0);
+    let mut attacking = Vec::new();
+    for _ in 0..600 {
+        c.run(1.0, |_| {});
+        let hunting: Vec<(UnitId, EscortMode)> = c
+            .escorts
+            .iter()
+            .filter_map(|&e| c.state.asw.escort(e).map(|v| (e, v.mode)))
+            .filter(|(_, mode)| *mode != EscortMode::Patrol)
+            .collect();
+        if !hunting.is_empty() {
+            attacking = hunting;
+            break;
+        }
+    }
+    let called = c.count(|k| matches!(k, SimEventKind::EscortCalled { .. }));
+    eprintln!("{attacking:?}, {called} called");
+    assert_eq!(called, 0, "no escort found the boat itself");
+    assert_eq!(attacking.len(), 3, "{attacking:?}");
+    for (e, mode) in attacking {
+        assert_eq!(mode, EscortMode::Attack);
+        assert_eq!(c.state.asw.escort(e).unwrap().target, Some(boat));
+    }
+}
+
 fn single_escort(fit: AswFit, boat_at: DVec3, rating: i64) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(31);
     let e = state.add_class(asw::stand_in_escort_class());

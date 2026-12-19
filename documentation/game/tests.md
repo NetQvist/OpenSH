@@ -50,7 +50,7 @@
   chart, each scale different), the course
   (ended by a right click, then followed) with a waypoint a plain drag does not move, marks
   and the patrol square at 10/100/500/2000/10 000; `real_map_observed_bight`: the boat put
-  at the German Bight place observed in the original stock game, the grid labels within 16 px of the observed ones at
+  at a German Bight place, the grid labels within 16 px of reference positions at
   500 and 2000, the ruler, dividers, protractor and marker by mouse, a course plotted and
   ended (ahead standard ordered); writes JPGs to `tools/local/game/map_*.jpg`,
   `tools/local/game/map/` and `tools/local/game/map2/` (the side-by-sides are made from
@@ -106,7 +106,7 @@
   parsing and the player unit.
 - HUD: `game_hud::tests` (role split, telegraph mapping, HUD commands → actions, stations
   ↔ cameras, camera aim onto the opening, the mask). `tests/it/real_hud.rs` (`#[ignore]`,
-  stock): the slice with the original HUD; a click on the telegraph's ahead-full notch and
+  stock): the slice with the station HUD; a click on the telegraph's ahead-full notch and
   a drag of the depth dial to 20 m go through the HUD's input path into the simulation,
   which speeds up and dives; a station button switches the station. Station screenshots
   by `--station <name> --screenshot ../tools/local/game/hud-<name>.png`.
@@ -143,12 +143,11 @@ after an hour if she does not rise, and not tried again for 6 hours), the watche
 (`crew rest <room>; crew man <room>` for the diesel, electric, command and bridge rooms
 when their mean fatigue reaches 60 % of the men's maximum or the room's level
 is None, at most once an hour per room, counted as `reliefs`: an engine room at None stops
-its drive, twoteam/crew_spec_two_team.md 7.2 (A), and OAE's diesel watch gets there after
+its drive, and OAE's diesel watch gets there after
 about 21 hours on the surface; the torpedo rooms are sent to the quarters on the way, so
 the quarters hold rested men to relieve the watches with, and the bow room is manned for an attack), the damage-control team called (`crew man damage-control`,
 at most once an hour) while water comes in (damage water over 0.5 % of the reserve buoyancy:
-a room's own men alone may not clear a hole, an empty room clears nothing,
-twoteam/damage_control_spec_two_team.md 5.4, 5.5 (A)),
+a room's own men alone may not clear a hole, an empty room clears nothing),
 the patrol grid kept on its points with more than 40 m of water, a visit to a U-tanker in reach, the
 radio reports the set offers; a boat stuck for 3 hours is towed on (counted). After the
 patrol: the history and office pages drawn and the next patrol loaded from the office.

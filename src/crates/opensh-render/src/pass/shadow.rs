@@ -102,7 +102,7 @@ impl ShadowPass {
                 count: None,
             }],
         });
-        let pipelines = shadow_pipelines(device, &cascade_layout, material_layout);
+        let pipelines = depth_pipelines(device, &cascade_layout, material_layout, false);
         let cascade_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("shadow cascades"),
             size: CASCADE_STRIDE * MAX_CASCADES as u64,
@@ -213,41 +213,49 @@ impl ShadowPass {
                 &self.cascade_bind_group,
                 &[(i as u64 * CASCADE_STRIDE) as u32],
             );
-            pass.set_vertex_buffer(1, cx.instances.slice(..));
-            let mut current: Option<PipelineKey> = None;
-            let mut current_material = None;
-            let mut bound = crate::mesh_pool::BoundMesh::default();
             let Some(batches) = cx.shadow_batches.get(i) else {
                 continue;
             };
-            for b in batches {
-                // Blended materials cast no shadow.
-                let Some(pipeline) = self.pipelines.get(&b.key) else {
-                    continue;
-                };
-                if current != Some(b.key) {
-                    pass.set_pipeline(pipeline);
-                    current = Some(b.key);
-                    current_material = None;
-                }
-                if b.key.pass == PassKind::Mask && current_material != Some(b.material) {
-                    let m = cx.materials.get(b.material).expect("checked above");
-                    pass.set_bind_group(1, &m.bind_group, &[]);
-                    current_material = Some(b.material);
-                }
-                let mesh = cx.meshes.get(b.mesh).expect("checked above");
-                bound.draw(&mut pass, mesh, b.instances.clone());
-                stats.shadow_draw_calls += 1;
-            }
+            draw_depth(&mut pass, cx, &self.pipelines, batches);
+            stats.shadow_draw_calls += batches.len() as u32;
             stats.shadow_cascades += 1;
         }
     }
 }
 
-fn shadow_pipelines(
+/// Both sets of batches contain only opaque and alpha-tested geometry.
+pub(super) fn draw_depth(
+    pass: &mut wgpu::RenderPass<'_>,
+    cx: &PassContext<'_>,
+    pipelines: &HashMap<PipelineKey, wgpu::RenderPipeline>,
+    batches: &[crate::batch::Batch],
+) {
+    pass.set_vertex_buffer(1, cx.instances.slice(..));
+    let mut current: Option<PipelineKey> = None;
+    let mut current_material = None;
+    let mut bound = crate::mesh_pool::BoundMesh::default();
+    for b in batches {
+        if current != Some(b.key) {
+            pass.set_pipeline(&pipelines[&b.key]);
+            current = Some(b.key);
+            current_material = None;
+        }
+        if b.key.pass == PassKind::Mask && current_material != Some(b.material) {
+            let m = cx.materials.get(b.material).expect("checked above");
+            pass.set_bind_group(1, &m.bind_group, &[]);
+            current_material = Some(b.material);
+        }
+        let mesh = cx.meshes.get(b.mesh).expect("checked above");
+        bound.draw(pass, mesh, b.instances.clone());
+    }
+}
+
+/// The camera and cascade blocks both start with the view-projection matrix.
+pub(super) fn depth_pipelines(
     device: &wgpu::Device,
     cascade_layout: &wgpu::BindGroupLayout,
     material_layout: &wgpu::BindGroupLayout,
+    camera: bool,
 ) -> HashMap<PipelineKey, wgpu::RenderPipeline> {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("shadow.wgsl"),
@@ -284,15 +292,23 @@ fn shadow_pipelines(
                     ..Default::default()
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
-                    format: SHADOW_FORMAT,
+                    format: if camera {
+                        super::DEPTH_FORMAT
+                    } else {
+                        SHADOW_FORMAT
+                    },
                     depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    depth_compare: Some(if camera {
+                        wgpu::CompareFunction::Greater
+                    } else {
+                        wgpu::CompareFunction::Less
+                    }),
                     stencil: Default::default(),
                     // Receivers are offset along their normal in forward.wgsl; a small slope
                     // bias here covers the rest.
                     bias: wgpu::DepthBiasState {
                         constant: 0,
-                        slope_scale: 1.0,
+                        slope_scale: if camera { 0.0 } else { 1.0 },
                         clamp: 0.0,
                     },
                 }),

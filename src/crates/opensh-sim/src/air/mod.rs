@@ -29,6 +29,7 @@ pub mod torpedo;
 pub(crate) use attack::*;
 pub use loadout::*;
 pub use targets::*;
+pub(crate) use think::take_contact;
 use think::*;
 pub use tick::*;
 
@@ -64,6 +65,14 @@ pub const APPROACH_HEIGHT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Within half the reach it dives at a point this angle × distance below the target's top
 /// (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): 1.5°, about 2.6 % of the distance).
 pub const DIVE_AIM_ANGLE: f64 = 1.5 * std::f64::consts::PI / 180.0;
+/// In the dive the aircraft points ahead of a moving target by a lead time of this many
+/// seconds per metre of its height, scaled by the crew's skill plus
+/// [`DIVE_LEAD_SKILL_OFFSET`]: a veteran crew (0.8) at 100 m leads by 5 s, about a store's
+/// fall time from there, a green one (0.2) by 2 s. Farther out than half the reach it flies
+/// at the target itself, without lead.
+pub const DIVE_LEAD_PER_HEIGHT: f64 = 0.05;
+/// Added to the crew's skill for the dive lead (a crew without skill still leads a little).
+pub const DIVE_LEAD_SKILL_OFFSET: f64 = 0.2;
 /// After a pass the aircraft climbs out to this many reaches before it turns in again
 /// (twoteam/behaviour_spec_two_team.md 11.5 (A): 1.1).
 pub const BREAKAWAY_REACHES: f64 = 1.1;
@@ -105,12 +114,11 @@ pub const RELEASE_GATE_MIN: f64 = 250.0;
 /// The release rate inside the window is at most this (per s; twoteam/behaviour_spec_two_team.md
 /// 11.5 (A): for the aircraft that are not level bombers; a level bomber's stick has no cap).
 pub const RELEASE_RATE_MAX: f64 = 4.0;
-/// Seconds after a boat dives during which an aircraft still attacks the swirl
-/// (*historical*: aircraft attacked boats still visible or dived less than about half a
-/// minute).
-pub const DIVED_WINDOW: f64 = 30.0;
-/// An aircraft holding no contact on its target this long gives up (s). *Guess.*
-pub const LOST_TIME: f64 = 120.0;
+/// An aircraft's radar keeps a track it no longer paints this long (s) before the track's
+/// progress is forgotten. *Guess.* (Its attack keeps the target the data's `Lost contact
+/// time` after the last detection, dived or not, as the ships keep a contact: it makes its
+/// passes over the dead-reckoned datum while it has stores.)
+pub const RADAR_TRACK_MEMORY: f64 = 30.0;
 /// Damage share at which an aircraft breaks off and returns (*guess*: damaged aircraft
 /// usually broke off their attack).
 pub const ABORT_DAMAGE: f64 = 0.5;
@@ -519,6 +527,13 @@ impl AirState {
             .get(id.index())
             .and_then(|r| r.radar.as_ref())
             .map_or(0.0, |s| s.max_range)
+    }
+
+    /// Whether `aircraft` is attacking (it has a target contact, held or remembered).
+    pub fn attacking(&self, aircraft: UnitId) -> bool {
+        self.rows
+            .get(aircraft.index())
+            .is_some_and(|r| r.aircraft && r.mode == AirMode::Attack)
     }
 
     /// Whether `aircraft` holds `target` on its radar.

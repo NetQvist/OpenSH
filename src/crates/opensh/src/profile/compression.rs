@@ -29,8 +29,7 @@ pub struct CompressionLimits {
     pub character_anim: u32,
     /// `Particles`: above it no particle effect is drawn.
     pub particles: u32,
-    /// `3DRender`: while a 3D view shows (Likely: the original allows more only on the
-    /// navigation map; `notes/manual/player-interface.md`).
+    /// `3DRender`: while a 3D view shows (more is allowed only on the navigation map).
     pub render_3d: u32,
     /// `Maximum`: the highest compression at all.
     pub maximum: u32,

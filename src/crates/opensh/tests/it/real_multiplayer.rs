@@ -1,4 +1,4 @@
-//! Multiplayer (`opensh::net_game`, ADR 0025) over loopback on the stock data: a host and a
+//! Multiplayer (`opensh::net_game`) over loopback on the stock data: a host and a
 //! client, each with its own simulation thread in lockstep, play a multiplayer mission
 //! with two seats; orders come from both sides; the state hashes stay equal and the
 //! client's orders move its boat on both machines. A disturbed client resyncs. Ignored by

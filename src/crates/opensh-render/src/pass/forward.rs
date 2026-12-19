@@ -30,6 +30,7 @@ fn array_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 /// Group 0 (frame) and group 1 (material) layouts, the forward pipelines and the sky.
 #[derive(Debug)]
 pub(crate) struct ForwardPass {
+    contact: super::contact::ContactPass,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     forward_layout: wgpu::PipelineLayout,
@@ -63,13 +64,20 @@ struct DrawBundle {
     draws: Vec<(Batch, wgpu::BindGroup)>,
     /// What the bundle binds for all draws: the frame's group and the instance buffer.
     shared: Option<(wgpu::BindGroup, wgpu::Buffer, u32)>,
+    contact: Option<wgpu::BindGroup>,
     bundle: Option<wgpu::RenderBundle>,
 }
 
 impl DrawBundle {
     /// Compares `batches` with the last frame's draws and keeps them; `true` when they
     /// are the same (the bundle, if made, is still valid).
-    fn same(&mut self, cx: &PassContext<'_>, batches: &[Batch], samples: u32) -> bool {
+    fn same(
+        &mut self,
+        cx: &PassContext<'_>,
+        batches: &[Batch],
+        samples: u32,
+        contact: &wgpu::BindGroup,
+    ) -> bool {
         let material = |b: &Batch| {
             &cx.materials
                 .get(b.material)
@@ -80,6 +88,7 @@ impl DrawBundle {
             frame == cx.frame_bind_group && instances == cx.instances && *s == samples
         });
         if shared
+            && self.contact.as_ref() == Some(contact)
             && self.draws.len() == batches.len()
             && self
                 .draws
@@ -90,6 +99,7 @@ impl DrawBundle {
             return true;
         }
         self.bundle = None;
+        self.contact = Some(contact.clone());
         self.shared = Some((cx.frame_bind_group.clone(), cx.instances.clone(), samples));
         self.draws.clear();
         self.draws
@@ -158,13 +168,18 @@ impl ForwardPass {
             ],
         });
 
+        let contact = super::contact::ContactPass::new(device, &frame_layout, &material_layout);
         let forward_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("forward.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(with_frame!("forward.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(with_frame!("forward.wgsl", "contact.wgsl").into()),
         });
         let forward_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("forward"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            bind_group_layouts: &[
+                Some(&frame_layout),
+                Some(&material_layout),
+                Some(&contact.layout),
+            ],
             immediate_size: 0,
         });
         let sky_clouds_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -185,6 +200,7 @@ impl ForwardPass {
             samples,
         );
         let mut pass = Self {
+            contact,
             frame_layout,
             material_layout,
             forward_layout,
@@ -272,6 +288,7 @@ impl ForwardPass {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         cx: &PassContext<'_>,
+        nearby: &[Batch],
         clear: Vec3,
         sky: Option<(&wgpu::BindGroup, &wgpu::BindGroup)>,
         terrain: Option<&TerrainPass>,
@@ -280,6 +297,7 @@ impl ForwardPass {
         bundle: bool,
         stats: &mut FrameStats,
     ) {
+        let contact = self.contact.record(device, encoder, cx, nearby).clone();
         let targets = cx.targets;
         let (view, resolve) = match &targets.hdr_msaa {
             Some(msaa) => (msaa, Some(&targets.hdr)),
@@ -329,7 +347,7 @@ impl ForwardPass {
         let (depth_writing, blended) = batches.split_at(first_blend);
         let replay = bundle && !depth_writing.is_empty() && {
             let samples = self.samples;
-            self.bundle.same(cx, depth_writing, samples)
+            self.bundle.same(cx, depth_writing, samples, &contact)
         };
         if replay {
             if self.bundle.bundle.is_none() {
@@ -346,6 +364,7 @@ impl ForwardPass {
                         multiview: None,
                     });
                 enc.set_bind_group(0, cx.frame_bind_group, &[]);
+                enc.set_bind_group(2, &contact, &[]);
                 enc.set_vertex_buffer(1, cx.instances.slice(..));
                 self.draw_batches(&mut enc, cx, depth_writing, &mut FrameStats::default());
                 self.bundle.bundle = Some(enc.finish(&wgpu::RenderBundleDescriptor {
@@ -359,6 +378,7 @@ impl ForwardPass {
             pass.set_bind_group(0, cx.frame_bind_group, &[]);
             pass.set_vertex_buffer(1, cx.instances.slice(..));
         } else {
+            pass.set_bind_group(2, &contact, &[]);
             self.draw_batches(&mut pass, cx, depth_writing, stats);
         }
         // Terrain, ocean and sky after the last opaque or masked batch, before blended ones.
@@ -375,7 +395,10 @@ impl ForwardPass {
             pass.set_bind_group(3, &self.sky_stars, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.draw_batches(&mut pass, cx, blended, stats);
+        if !blended.is_empty() {
+            pass.set_bind_group(2, &contact, &[]);
+            self.draw_batches(&mut pass, cx, blended, stats);
+        }
     }
 
     /// Records `batches` (state set from scratch: pipeline, material, mesh buffers).
@@ -464,7 +487,7 @@ fn forward_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module,
-            entry_point: Some("fs_main"),
+            entry_point: Some("fs_contact"),
             compilation_options: wgpu::PipelineCompilationOptions {
                 constants: &constants,
                 ..Default::default()

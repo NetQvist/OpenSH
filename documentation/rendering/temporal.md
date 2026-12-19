@@ -49,7 +49,7 @@ written):
 1. **Camera**, a full-screen triangle: every pixel taken as fixed in the world, from the
    depth buffer (sample 0 under MSAA) through one matrix, this frame's unjittered clip
    space to the previous frame's, made in `f64` on the CPU, with the render origin's move
-   (`Renderer::set_view_origin`; the game passes its `f64` origin every frame, ADR 0013).
+   (`Renderer::set_view_origin`; the game passes its `f64` origin every frame).
    The sky, sea and terrain move with the camera only.
 2. **Moved instances**: an instance whose transform changed in the world (beyond 1 mm or
    1e-5, after the origin's shift) is drawn again with this and the previous frame's

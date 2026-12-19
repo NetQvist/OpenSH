@@ -65,18 +65,18 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
     fore and aft along the hull (1.5; the ship's last heading), no fireball (the data's
     torpedo explosion, `@ref_torp_great_explosion`, is white water and a white splash with
     no fire of its own; a fire burst at the hit was an orange ball in front of the column)
-    *(fitted to the C2 hit observed in the original stock game: a white column over about
+    *(tuned to a white column over about
     a third of the hull)*; a
-    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 1.2, `BREAK_FIRE`; was 2.5, an orange ball filling the optic where the observation shows grey smoke)
+    ship lost within 10 s of its hit (a keel break) bursts again at the hit (strength 1.2, `BREAK_FIRE`; was 2.5, an orange ball filling the optic, now grey smoke)
     and three times more along the hull (14 m aft at 0.8 s, 11 m forward at 1.7 s, 4 m aft
-    at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit to the observation's
-    shots 2–10 s after the impact: flash and smoke filled the binocular view, burning
+    at 3.2 s; strengths 0.8, 0.6, 0.5; `BREAK_SECONDARIES`) *(our fit: flash and smoke
+    filling the binocular view in the 2–10 s after the impact, burning
     wreckage thrown out)*;
     `DepthChargeLaunched` → a small splash; `DepthChargeDetonated` (at the charge's
     depth: the simulation places it there, test `a_charge_goes_off_at_its_set_depth_after_sinking_there`)
     → `depth_charge_bursts`: at once an `UnderwaterBlast` at the charge itself, strength 0.5
     (a 290 lb amatol charge against the 280 kg torpedo warhead,
-    `notes/history/convoy-escort-practice.md`): flash, gas bubble, rising bubbles, a lit
+    *historical*): flash, gas bubble, rising bubbles, a lit
     patch on the sea over a shallow one; never a fireball. Then on the sea above it,
     lower and later the deeper: a white `Dome` (8 m × e^(−d/25 m) high, after
     0.1 s + d / 150 m/s, none below 90 m), a column above 40 m (6 + 34 × (1 − d/40 m)² m)
@@ -97,7 +97,7 @@ Part of [rendering.md](rendering.md) (how the game feeds the renderer).
     `Snapshot::removed_oil`, `simulation/fires.md` "Fires"): fire
     emitters (`SmokeKind::Fire`) at the sea surface, one per 15 m of the patch's radius, at
     most three (the centre and seeded points at 0.55 of the radius), each `0.6 × radius / n`
-    wide (3–8 m; *our fit* to the observed fire on the water: one tall column) × √intensity
+    wide (3–8 m; *our fit*: one tall column) × √intensity
     (the flames shrink as it dies down), density the patch's intensity; the flames burn
     after the ship has gone until the patch begins to die down, 80 s from the spill
     (the patch's `BurningOil::burn`, from the data's burning-oil life), then its black column drifts off

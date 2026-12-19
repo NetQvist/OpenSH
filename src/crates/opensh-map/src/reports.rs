@@ -1,7 +1,6 @@
 //! The navigator's reports of the plotted course and the fuel, his search patterns and
 //! "Plot course" (his menu; the data's `Report_time_to_turn`, `Report_time_to_course_end`,
-//! `Report_range_to_course_end`, `Search_pattern_1..3`, `Plot_course`; the stock manual's
-//! navigator orders, `notes/manual/officer-orders.md`).
+//! `Report_range_to_course_end`, `Search_pattern_1..3`, `Plot_course`).
 //!
 //! **Search patterns:** the data's `Menu/Patterns/Patterns.cfg` names three mission files
 //! whose one unit has a start and waypoints; the pattern is the waypoints' offsets from

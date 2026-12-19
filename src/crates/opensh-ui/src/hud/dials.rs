@@ -433,8 +433,8 @@ impl Hud {
     }
 }
 
-/// The deepest keel reading (m) of a boat lying surfaced (observed: a surfaced Type VIIC
-/// reads 4 to 7 m on the depth gauge, `notes/observed/handling/orders.md`).
+/// The deepest keel reading (m) of a boat lying surfaced (a surfaced Type VIIC
+/// reads 4 to 7 m on the depth gauge).
 const SURFACED_READING: f32 = 7.0;
 
 /// Signed difference `a - b` wrapped to -180..180.
@@ -446,7 +446,7 @@ pub(super) fn angle_diff(a: f32, b: f32) -> f32 {
 fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     let tdc = m.tdc.as_ref();
     match d.kind {
-        // Surfaced with the surface ordered: one needle (observed: a surfaced boat's gauge
+        // Surfaced with the surface ordered: one needle (a surfaced boat's gauge
         // shows only the black needle at its 4-7 m reading, no ordered needle at 0).
         DialKind::Depth => (
             Some(m.depth.max(0.0)),
@@ -458,7 +458,7 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
             m.ordered_speed.map(|s| s.abs() * MS_PER_KNOT),
         ),
         // The answering needle (`CrtVal`) at the engine room's answer, the order handle
-        // (`NewVal`) at the order (`notes/observed/handling/orders.md`).
+        // (`NewVal`) at the order.
         DialKind::Throttle => (
             Some(telegraph_value(m.answered_telegraph)),
             Some(telegraph_value(m.telegraph)),
@@ -516,27 +516,30 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     }
 }
 
-/// A dial value → the value its face shows linearly. `Logarithmic` dials (the TDC range,
-/// 300–10 000 m) have a logarithmic face: observed labels 3–10 hm over about a third of
-/// the sweep and 20–100 hm over the rest (Likely: the angle is linear in ln(value); the
-/// parameter's own meaning is Unknown).
+/// A dial value → the value its face shows linearly. `Logarithmic=f` dials (the TDC range,
+/// 300–10 000 m, f = 30) bend the share `t` of the way through the value range to
+/// `ln(t f + 1) / ln(f + 1)` before it is laid over the sweep; a factor of zero or less
+/// leaves the dial linear.
 fn to_face(d: &BoundDial, v: f32) -> f32 {
     let (v0, v1) = d.def.values;
-    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+    let f = d.def.logarithmic.unwrap_or(0.0);
+    if f <= 0.0 || v1 == v0 {
         return v;
     }
-    let v = v.clamp(v0, v1);
-    v0 + (v1 - v0) * (v / v0).ln() / (v1 / v0).ln()
+    let t = ((v - v0) / (v1 - v0)).clamp(0.0, 1.0);
+    let bent = (t * f + 1.0).ln() / (f + 1.0).ln();
+    v0 + (v1 - v0) * bent
 }
 
-/// Inverse of [`to_face`].
+/// Inverse of [`to_face`]: `((f + 1)^u - 1) / f` for the share `u` of the sweep.
 fn from_face(d: &BoundDial, f: f32) -> f32 {
     let (v0, v1) = d.def.values;
-    if d.def.logarithmic.is_none() || v0 <= 0.0 || v1 <= v0 {
+    let k = d.def.logarithmic.unwrap_or(0.0);
+    if k <= 0.0 || v1 == v0 {
         return f;
     }
-    let t = ((f - v0) / (v1 - v0)).clamp(0.0, 1.0);
-    v0 * (v1 / v0).powf(t)
+    let u = ((f - v0) / (v1 - v0)).clamp(0.0, 1.0);
+    v0 + (v1 - v0) * (((k + 1.0).powf(u) - 1.0) / k)
 }
 
 /// Turns (or, for linear dials, moves) a dial's needles to the model's values.
@@ -623,9 +626,9 @@ mod tests {
             needle_rect: None,
             group_rect: None,
         };
-        // 1000 m sits a third of the way round (ln 3.33 / ln 33.3).
+        // 1000 m is 7.2 % through the range: ln(0.0722 * 30 + 1) / ln(31) = 0.3357.
         let t = (to_face(&d, 1000.0) - 300.0) / 9700.0;
-        assert!((t - 0.3434).abs() < 1e-3, "{t}");
+        assert!((t - 0.3357).abs() < 1e-3, "{t}");
         for v in [300.0, 1000.0, 2500.0, 10_000.0] {
             assert!((from_face(&d, to_face(&d, v)) - v).abs() < 0.5, "{v}");
         }

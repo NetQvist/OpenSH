@@ -167,6 +167,11 @@ fn gpu_data_sky_sun_disc_from_the_atlas() {
         with.pixel(80, 45),
         without.pixel(80, 45)
     );
+    // Even the deliberately oversized, solid square test tile must
+    // resolve to a compact core and a weaker, continuous shoulder.
+    let lift = |x| lum(with.pixel(x, 45)) as i32 - lum(without.pixel(x, 45)) as i32;
+    let (core, near, far) = (lift(80), lift(83), lift(95));
+    assert!(core > near && near > far, "{core} {near} {far}");
 }
 
 #[test]

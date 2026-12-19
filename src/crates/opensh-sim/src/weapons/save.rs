@@ -1,4 +1,4 @@
-//! Patrol-save of the weapons table (ADR 0021; `crate::save`).
+//! Patrol-save of the weapons table (`crate::save`).
 //!
 //! Saved: the config; per boat the launcher (every tube with its load, reload under way
 //! and its work left, unloading flag and reload order, its outer door and a shot waiting

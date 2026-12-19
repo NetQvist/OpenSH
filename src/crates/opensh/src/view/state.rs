@@ -258,8 +258,7 @@ impl View {
     }
 
     /// Switches to the ship camera (F12, then `,`) on the player's boat: its starboard
-    /// side, bow to the right, a little above the water, riding with it (observed,
-    /// `notes/observed/presentation/external-cameras.md`). Without a boat the frame falls
+    /// side, bow to the right, a little above the water, riding with it. Without a boat the frame falls
     /// back to the external orbit.
     pub fn enter_ship(&mut self) {
         self.set_mode(ViewMode::Ship);
@@ -310,8 +309,7 @@ impl View {
     }
 
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
-    /// accelerates with the time held ([`free_ramp_distance`]), along the view direction
-    /// (observed: `notes/observed/presentation/external-cameras.md`);
+    /// accelerates with the time held ([`free_ramp_distance`]), along the view direction;
     /// Home / End move the height smoothly ([`FREE_STEP_HEIGHT`] per [`FREE_STEP_SECONDS`]). A key
     /// released (a call with no movement) resets its ramp.
     #[expect(clippy::float_cmp, reason = "the held direction is exactly ±1")]

@@ -378,9 +378,9 @@ mod tests {
     use super::*;
     use data::{EfficiencyRow, RosterEntry};
 
-    /// The observed bars of a stock VIIC's top stations with only the watch officer
-    /// (`notes/observed/crew/crew-screen.md`: bridge 0.27, deck casing 0.36, flak 0.76)
-    /// follow from his worth (3.1) and the seat rules (2.2, 3.3) with the stock rank values.
+    /// The bars of a stock VIIC's top stations with only the watch officer
+    /// (bridge 0.27, deck casing 0.36, flak 0.76)
+    /// follow from his worth and the seat rules with the stock rank values.
     #[test]
     fn the_watch_officer_alone_gives_the_observed_bars() {
         let officer = RankParams {

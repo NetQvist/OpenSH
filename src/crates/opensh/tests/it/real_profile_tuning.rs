@@ -1,4 +1,4 @@
-//! The simulation tuning of each data set (`opensh::profile::load_tuning`, ADR 0019) on the
+//! The simulation tuning of each data set (`opensh::profile::load_tuning`) on the
 //! real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`, relative roots
 //! against `src/`): stock keeps the simulation's defaults but for the environment data's wind
 //! rates, OAE reads its disturbance time

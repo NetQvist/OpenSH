@@ -205,13 +205,13 @@ fn derive_fires(
     let sinking = ship.loss.is_some();
     // Fires: above the water they burn, light and soot; under it they go out.
     let mut burning = 0.0f32;
-    for (j, f) in ship.fires.iter().enumerate() {
+    for f in &ship.fires {
         let mut pos = v.part_pose(f.position.z).transform_point3(f.position);
         let height = pos.y - sea_level;
         if height < 0.3 {
             // A sinking hull's fire just gone under burns on at the waterline beside
-            // it (*guess*, the observed C2's fire on the water by her overturned half,
-            // `notes/observed/combat/sinking.md`); deeper it is out.
+            // it (*guess*: a C2's fire on the water by her overturned half); deeper it
+            // is out.
             if !sinking || height < -FIRE_AT_WATERLINE {
                 continue;
             }
@@ -219,17 +219,25 @@ fn derive_fires(
         }
         burning = burning.max(f.intensity);
         let size = f.size * f.intensity.clamp(0.0, 1.0).sqrt();
+        // The list is sorted by intensity every frame. Keep the flicker and
+        // particle stream with their model-space source when two zones swap.
+        let seed = f.position.to_array().into_iter().fold(ship.seed, |key, x| {
+            (key ^ x.to_bits())
+                .wrapping_mul(0x0100_0193)
+                .rotate_left(11)
+        });
         d.particles.push(ShipParticles::Fire {
             position: pos,
             velocity: ship.velocity,
             size: f.size,
             intensity: f.intensity.clamp(0.0, 1.0),
             big: f.big,
-            seed: ship.seed.wrapping_mul(13).wrapping_add(j as u32),
+            damaged_for: ship.damaged_for,
+            seed,
         });
         d.lights.push(FireLight {
             position: pos + Vec3::Y * (0.6 * size),
-            color: fire_light(size, f.intensity, state.time, j as f32),
+            color: fire_light(size, f.intensity, state.time, (seed % 1000) as f32),
             soot_radius: 1.2 * f.size,
         });
     }

@@ -1,4 +1,4 @@
-//! Virtual file system over original data roots (ADR 0003).
+//! Virtual file system over original data roots.
 //!
 //! A *data root* is a folder that contains the game's `data/` directory. A [`Vfs`] is an
 //! ordered list of roots; later roots override earlier ones (overlays, like mods applied on
@@ -6,7 +6,7 @@
 //! because the original data was authored on Windows and its text files refer to paths
 //! with arbitrary case.
 //!
-//! Each root is a *layer* (ADR 0019): a full data set (`assets/stock`) is one layer; a mod
+//! Each root is a *layer*: a full data set (`assets/stock`) is one layer; a mod
 //! installed over it is a second layer holding only the files it adds or replaces, laid out
 //! like the base (`<layer>/data/...`). [`Vfs::provenance`] tells which layer a file comes
 //! from and which lower layers it hides.

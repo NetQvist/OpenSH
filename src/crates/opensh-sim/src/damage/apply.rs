@@ -92,12 +92,9 @@ pub(crate) fn explode(
                 None => explosion_effect(strength, d),
             };
             (charge > 0.0 && cargo_blast_lands(state, id, charge, salt)).then_some(Hit {
-                unit: id,
-                position,
-                charge,
                 contact: d <= CONTACT_RADIUS,
-                shock: false,
-                keel: 0.0,
+                blast: true,
+                ..Hit::plain(id, position, charge)
             })
         })
         .collect();
@@ -152,6 +149,17 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     let body = state.bodies[i];
     // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
     let charge = hit.charge * vulnerability(state, hit.unit);
+    // A ship with flotation zones takes a blast by them ([`zoned_hit`]).
+    if hit.blast
+        && let Some(plan) = state.damage.keel.plan(hit.unit)
+        && state.damage.rows[i]
+            .flood
+            .as_ref()
+            .is_some_and(ship::Flood::zoned)
+    {
+        zoned_hit(state, hit, &plan, charge, salt);
+        return;
+    }
     let roll = unit_random(
         state.seed,
         state.tick,
@@ -221,6 +229,104 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
         for c in 0..hull.compartments {
             row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
         }
+    }
+}
+
+/// Salts of a zoned hit's draws within its hit stream: the square hit, its armour check, the
+/// zones' armour bar and the break.
+const SQUARE_SALT: u64 = 0x5351_5541;
+const SQUARE_PIERCE_SALT: u64 = 0x5351_5550;
+const ZONE_BAR_SALT: u64 = 0x5A4F_4E45;
+const BREAK_SALT: u64 = 0x4252_4B31;
+
+/// A blast of `charge` (damage-model units, the vulnerability included) on a ship with
+/// flotation zones ([`flotation`]): the hull wears by its effect there against her data hit
+/// points, the zones within its reach are wrecked and holed (by the blast's own record where
+/// it has one, [`Hit::burst`]: its reach and its effect at the burst; else the torpedo's),
+/// and the strain may break her in two at the seam of her hull halves. A torpedo's warhead
+/// under her keel goes off where the hull's lowest zone lies above it. A torpedo striking
+/// inside a critical zone may hit it squarely ([`flotation::FloatPlan::square_hit`]): the
+/// blast then counts the zone's `Multiplier` times and reaches ten times as far for every
+/// unit of it. Spent hit points wreck every zone: she fills everywhere.
+fn zoned_hit(state: &mut SimState, hit: &Hit, plan: &flotation::FloatPlan, charge: f64, salt: u64) {
+    let i = hit.unit.index();
+    let body = state.bodies[i];
+    let Some(hull) = state.damage.rows[i].hull else {
+        return;
+    };
+    let Some(m) = hull.ship else { return };
+    let hit_points = hull.hit_points;
+    let (_, along, _) = hull_relation(&body, &hull.dims, hit.position);
+    let draw = |k: u64| {
+        unit_random(
+            state.seed,
+            state.tick,
+            hit.unit,
+            Stream::HitKeel.salt() + salt + k,
+        )
+    };
+    // The hull wears by the blast where it meets her; the zones take it from the burst.
+    let wear = state.damage.scale.effect(charge.max(0.0));
+    let (reach, burst) = hit
+        .burst
+        .map_or((plan.reach, wear), |b| (b.reach, b.effect.max(0.0)));
+    let mut at = crate::fire::model_position(&body, hit.position);
+    if hit.under_keel {
+        at = plan.bottom_above(at, m.draft);
+    }
+    let rule = plan.penetration;
+    let square = hit
+        .torpedo
+        .then(|| {
+            plan.square_hit(
+                at,
+                reach.piercing,
+                draw(SQUARE_SALT),
+                draw(SQUARE_PIERCE_SALT),
+            )
+        })
+        .flatten();
+    let times = square.unwrap_or(1.0);
+    let blast = flotation::Blast {
+        at,
+        effect: burst * times,
+        reach,
+        stretch: square.map_or(1.0, |k| 10.0 * k),
+    };
+    let bar_draw = draw(ZONE_BAR_SALT);
+    let break_draw = draw(BREAK_SALT);
+    let under = |p: DVec3| crate::fire::world_position(&body, p).y < 0.0;
+    let row = &mut state.damage.rows[i];
+    row.damage += charge * times;
+    let Some(flood) = row.flood.as_mut() else {
+        return;
+    };
+    let mut load = flotation::strike(plan, &mut flood.zones, blast, under, |armour| {
+        hull_bar(armour, reach.piercing, &rule, bar_draw)
+    });
+    flood.wear += wear * times;
+    let past = flood.wear - plan.hull_points;
+    if past >= 0.0 {
+        // Her hit points are spent: every zone is wrecked and she fills everywhere.
+        flotation::wreck_hull(plan, &mut flood.zones);
+        load += past;
+    }
+    let strain = flotation::Strain {
+        at,
+        effect: blast.effect,
+        load,
+        spent: past.max(0.0) / plan.hull_points,
+        settled: -body.position.y,
+    };
+    let odds = plan
+        .seam
+        .map_or(0.0, |seam| flotation::break_odds(&strain, seam, m.length));
+    if odds > 0.0 && break_draw < odds && !row.broken {
+        flood.break_hull(&m, along);
+        row.broken = true;
+        row.damage = row.damage.max(hit_points);
+        state.damage.keel.broke(hit.unit, state.tick);
+        crate::fire::break_fires(state, hit.unit, at);
     }
 }
 
@@ -343,18 +449,14 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
         row.damage += charge;
     }
     // Every compartment takes the record's effect at the distance to the nearest point of its
-    // own box (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "The distance for a
-    // zone"; nil inside it), with the blast fall-off of every record ([`hull_blast_fall`], 6.5
-    // (A), round 5), against its whole `HitPoints`: share effect × fall / `HitPoints`, the
-    // same share added to its hole when the blast lies below the sea (6.5 (A), round 9, "A
-    // close charge and the boat's neighbouring rooms"). The bar: 6.5 (A), round 5, "The bar
-    // for zones", gives a zone whose box and type carry no armour (rooms: -1 in all three
-    // sets) the hull's level, the same bar as the hull's above; 6.5's round-9 point reads the
-    // rooms' -1 as no bar at all. The spec disagrees with itself there, so the observation
-    // decides (`notes/observed/combat/hazards.md`: a dozen charges 20 m off leave the boat
-    // untouched, which only the hull's bar gives) and the question is asked. A close charge
-    // clears that bar either way. Without a record (none known) the nearest takes the hull's
-    // share.
+    // own box (nil inside it), with the blast fall-off of every record
+    // ([`hull_blast_fall`]), against its whole `HitPoints`: share effect × fall /
+    // `HitPoints`, the same share added to its hole when the blast lies below the sea. The
+    // bar: a zone whose box and type carry no armour (rooms: -1 in all three sets) gets the
+    // hull's level, the same bar as the hull's above, rather than no bar at all. Our choice:
+    // a dozen charges 20 m off leave the boat untouched, which only the hull's bar gives. A
+    // close charge clears that bar either way. Without a record (none known) the nearest
+    // takes the hull's share.
     let distances = compartment_distances(&body, &hull.dims, &row.spans, hit.position);
     let nearest = (0..distances.len())
         .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))

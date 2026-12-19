@@ -2,8 +2,7 @@
 //! `notes/content/world/naval-grid.md`), the fine net of the close zooms and the prime meridian
 //! and equator.
 //!
-//! As observed on the original's navigation map (an agent playing the original stock game,
-//! 2026-12-12; `notes/observed/ui/navigation-map.md`):
+//! The look of the navigation map:
 //! - Thin dark green lines, one pixel wide, in three strengths: the two-digit squares
 //!   faint (about a quarter of the green), the blocks of nine (first digit) about half, the
 //!   large squares' outlines solid.
@@ -12,7 +11,7 @@
 //!   squares carry only their digits (grey, `45`); below it each square carries its whole
 //!   name (`AN95`). Labels that do not fit their square are left out (at 10 000 m per layout
 //!   pixel only the letters show).
-//! - Below 50 m per layout pixel (observed: 50 shows the squares' labels, 20 the net; *the
+//! - Below 50 m per layout pixel (50 shows the squares' labels, 20 the net; *the
 //!   threshold between is ours*) no squares: a fine net of thin dark lines 50 layout pixels
 //!   apart (`Maps.cfg` `PixPerUnit`), every fifth darker (`MinorSqrs`), which moves with the
 //!   chart and keeps its spacing on screen at every zoom.
@@ -31,9 +30,9 @@ pub const GRID_LINE: Rgba = [40, 108, 80, 255];
 /// Line strengths: two-digit squares, blocks, large squares (measured: a quarter, half and
 /// all of the green over the chart).
 pub const GRID_ALPHA: [f64; 3] = [0.25, 0.48, 1.0];
-/// Two-digit labels (grey, as observed).
+/// Two-digit labels (grey).
 pub const GRID_LABEL: Rgba = [80, 86, 82, 190];
-/// The large squares' letters (black, as observed).
+/// The large squares' letters (black).
 pub const SQUARE_LABEL: Rgba = [10, 10, 10, 255];
 /// The fine net (measured: a dark slate at 23 % for the thin lines, 54 % every fifth).
 pub const NET: Rgba = [30, 40, 45, 255];

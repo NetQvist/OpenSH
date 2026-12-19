@@ -416,7 +416,7 @@ impl Game {
                 }
             }
             KeyCode::F2 => self.view.set_mode(ViewMode::External),
-            // Closes the event camera (`notes/manual/controls.md`).
+            // Closes the event camera.
             KeyCode::Slash => self.scene.event_cam.close(),
             // The data's `Focus_on_event_cam`: its window to the whole screen and back (at
             // the guns V is the next ammunition, taken before).

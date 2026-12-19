@@ -60,8 +60,7 @@ Details:
   or the row pitch is the natural line height (Likely).
 - Horizontal advance is not stored. Natural choice, consistent with the packed 1 px gaps:
   advance = w (+ optional letter-spacing). For the fixed-pitch faces w is the pitch. Not
-  verifiable from data alone; the original's station titles show advance = w with no
-  letter spacing (`notes/observed/ui/hud.md`, "Station title label"). The rectangles are cut
+  verifiable from data alone. The rectangles are cut
   tight to the ink in the stock proportional faces (alpha above 0: no blank left column in
   nearly all glyphs, a blank right column in 0–20 of 121–144), except the pencil face,
   whose rectangles keep one blank column on the right in 104 of 119 glyphs: its gap is in
@@ -77,7 +76,7 @@ Details:
 
 ## Font image (.tga)
 
-Standard TGA (public spec). In all 14 stock fonts: image type 2 (uncompressed truecolor),
+Standard TGA (public format). In all 14 stock fonts: image type 2 (uncompressed truecolor),
 no colour map, 32 bits per pixel, image descriptor 0x08 (8 alpha bits, bottom-left origin,
 so rows are stored bottom-up and y in the .off counts from the top of the *displayed*
 image after flipping), no image ID, followed by a TGA 2.0 footer (26 bytes: two zero offsets, then the standard signature). Dimensions are powers of two: 64x16, 16x16, 64x32, 128x64, 128x128, 256x64, 256x128,
@@ -118,10 +117,7 @@ different versions of the font. Counts outside the atlas: stock 1, OAE 1, GWX 29
   alpha-only; tint multiply (colour * texel) still works.
 
 ## Open questions
-- Space width, inter-glyph spacing and line gap are not in the file. Observed on the
-  station titles (`notes/observed/ui/hud.md`, "Station title label"): no inter-glyph
-  spacing (advance = rectangle width), a space of about 8 px in the 18-px condensed face
-  (its `0` is 8 px wide). Other faces not checked.
+- Space width, inter-glyph spacing and line gap are not in the file.
 - Meaning of header flag at offset 4.
 - Exact mapping of codes above 127 to Unicode (assumed cp1252; the glyph shapes in the paired atlases agree).
 - Whether the engine applies a half-pixel or 1-px offset when sampling rect edges.

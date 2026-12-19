@@ -1,7 +1,7 @@
 //! Engine-neutral, GPU-agnostic scene description (`documentation/rendering/frame.md`, "Scene
 //! API").
 //!
-//! Everything here is plain CPU data in the engine frame (ADR 0011): right-handed, +Y up,
+//! Everything here is plain CPU data in the engine frame: right-handed, +Y up,
 //! metres, counter-clockwise front faces. Texture coordinates have (0, 0) at the top-left
 //! texel of the image (rows stored top to bottom). The renderer knows nothing about the
 //! original game's conventions; `opensh-assets` converts into these types.
@@ -301,7 +301,7 @@ pub struct MaterialDesc<T> {
     /// ([`crate::Renderer::set_material_clock`]; `documentation/rendering/texture-animation.md`).
     pub animation: Option<opensh_assets::TextureAnimation>,
     /// The data's under-water light pattern on this material (`Caustics`; the picture
-    /// is [`crate::Renderer::set_caustics_texture`]; `documentation/rendering/under-water.md`,
+    /// is [`crate::Renderer::set_caustics_texture`]; `documentation/rendering/under-water/surfaces-and-caustics.md`,
     /// "Caustics").
     pub caustics: Option<opensh_assets::caustics::Caustics>,
     /// Offset of the base texture's UVs (texture widths; a still tile of an atlas: the
@@ -377,7 +377,7 @@ impl<T> MaterialDesc<T> {
 
 /// Scene lighting, v1: one directional sun plus a hemispheric ambient term. Values are
 /// relative linear-RGB radiometric units (1.0 = "bright white" before exposure); physical
-/// units (ADR 0009) are not used yet.
+/// units are not used yet.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lighting {
     /// Unit direction from the scene towards the sun (engine frame).

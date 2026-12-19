@@ -1,4 +1,4 @@
-//! Real-data tests for data profiles and layering (ADR 0019): each data set named by
+//! Real-data tests for data profiles and layering: each data set named by
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` is detected as its profile, and a
 //! synthetic mod layer over the stock root overrides files with provenance. Ignored by
 //! default; run with

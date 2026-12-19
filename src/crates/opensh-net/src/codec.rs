@@ -1,4 +1,4 @@
-//! The wire format (ADR 0025): frames and the messages' binary encoding.
+//! The wire format: frames and the messages' binary encoding.
 //!
 //! A frame is a `u32` little-endian payload length, then the payload. A payload is a `u8`
 //! tag, then the message's fields: integers little-endian at fixed width, strings as a `u32`

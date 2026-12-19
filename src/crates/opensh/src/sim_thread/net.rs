@@ -1,5 +1,5 @@
 //! The multiplayer lockstep on the simulation thread ([`ReplayMode::Net`],
-//! `crate::net_game::lockstep`, ADR 0025): the lockstep's messages, the batch's limits and
+//! `crate::net_game::lockstep`): the lockstep's messages, the batch's limits and
 //! what a client shows.
 
 use super::*;

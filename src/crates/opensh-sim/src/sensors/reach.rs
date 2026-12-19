@@ -204,6 +204,8 @@ impl Reach {
             flare: state
                 .asw
                 .illumination(state.bodies[ti].position, state.tick),
+            // The bound reads only the target's height: no searchlight needed.
+            beams: Default::default(),
             flash: state.sensors.gun_flash(t, state.tick),
             visibility: None,
             moonlit: look.moonlit,

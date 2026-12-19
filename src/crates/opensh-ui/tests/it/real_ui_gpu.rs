@@ -1,4 +1,4 @@
-//! GPU backend against the CPU reference on real pages (ADR 0004). Ignored by default; run
+//! GPU backend against the CPU reference on real pages. Ignored by default; run
 //! with `cargo test -p opensh-ui --release -- --ignored --nocapture real_ui_gpu`. Writes
 //! both images of every page to `tools/local/ui-gpu/` for inspection.
 

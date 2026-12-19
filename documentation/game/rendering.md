@@ -11,7 +11,7 @@
   land site and weapon and the land around the eye loaded before the frame (the window
   streams them), its sea evaluated synchronously and held by `SeaWorker::fixed`, the
   session's effects, sinking ships, hull marks and gunfire moved into the scene. Only the
-  HUD differs: the still draws the original HUD once (`HudShot`) or the text HUD
+  HUD differs: the still draws the station HUD once (`HudShot`) or the text HUD
   (`--overlay-hud`); the window keeps its HUD layer. `--flash-age` (`Scene3d::flash_age`)
   is the still's one extra input. The still logs what each part holds
   (`Scene3d::log_parts`).
@@ -22,7 +22,7 @@
   unit is one set of instances at its pose. A unit whose model fails to load is drawn as a
   magenta box. Sunk units keep being drawn at the pose the simulation gives them (they go
   under).
-- **Weapon models** (`world/weapons.rs`, `notes/content/units/weapon-models.md`): a running
+- **Weapon models** (`world/weapons.rs`): a running
   torpedo is its class's root node of the torpedo library (`UnitView::model`, the root
   whose designation is `UnitView::class`), cut out with its origin at the root, at the
   torpedo's pose (heading, pitch); its two screws (`…_propeller01`/`02`) counter-rotate
@@ -86,15 +86,15 @@
   (hub, shaft axis, radius from the node's bounds).
 
 - **Frame**: the mission frame has the engine axes, so a pose becomes `translate(position −
-  origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z, ADR 0011). The subtraction is
+  origin) · Ry(−heading) · Rx(pitch) · Rz(−roll)` (bow = −Z). The subtraction is
   done in `f64` against the camera's origin (orbit target or eye) before converting to
-  `f32` (ADR 0013).
+  `f32`.
 - **Sea** (`sea.rs`): the renderer's ocean pass (`rendering/ocean/README.md`, "Ocean") fed with wave grids
-  from `opensh-ocean` (`ocean.md`, ADR 0015).
+  from `opensh-ocean` (`ocean.md`).
   - Sea state: a fully developed wind sea, `U₁₀` = the mission's `WindSpeed` (m/s),
     direction from `WindHeading`. Whether that heading is where the wind comes from or goes
-    to is not known (ADR 0015); we take it as the direction of travel, the wave model's
-    convention (`wind_direction`), until an observation settles it. The built-in slice
+    to is not known; we take it as the direction of travel, the wave model's
+    convention (`wind_direction`), until it is checked in play. The built-in slice
     scenario sets no weather; the game gives it 5 m/s (the mission editor's default)
     blowing south (`sea::scenario_weather`) until the slice carries its own. `--wind`
     overrides the speed. Seed: the simulation's seed. The field is rebuilt
@@ -114,7 +114,7 @@
     deterministic; the scene shows it through `SeaWorker::fixed` (no thread, nothing
     asked for), scaled by position as the snapshot says.
   - Every frame `Renderer::set_ocean` gets the grids with `origin` = the render frame's
-    mission-frame `(x, z)` origin in `f64` and `sea_level = −origin.y` (ADR 0013, 0014; the
+    mission-frame `(x, z)` origin in `f64` and `sea_level = −origin.y` (the
     mission frame's `(x, z)` stand in for world coordinates). It is skipped when grids and
     origin are both unchanged.
   - Wave motion of units: the simulation's heave, pitch and roll in the snapshot poses
@@ -210,9 +210,9 @@
     `PeriscopeView::head_above_reference` (`session::periscope_camera_height`, the camera
     straight above the reference point for a model without that mast). Under water when
     lowered or deeper (the camera then sits under the sea level: the under-water look,
-    "Under water" in `rendering/under-water.md`). The scope's own tube stays below the eye and out of
+    "Under water" in `rendering/under-water/water-volume.md`). The scope's own tube stays below the eye and out of
     its view (VIIC stock, OAE, GWX, fore and aft); the own boat is
-    drawn (its deck, bow, stern and wake when looking fore or aft, as in the original); UZO (`U`): the bridge eye (below), own boat drawn (hidden
+    drawn (its deck, bow, stern and wake when looking fore or aft); UZO (`U`): the bridge eye (below), own boat drawn (hidden
     only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
     `Tab` or the wheel step the zoom. The eye rides with the boat's pose (the view tilts with part of it, above)
@@ -221,9 +221,8 @@
   - eyes from the boat's model (`HullShape::of`, `station_eye.rs` in `opensh-present`, `View::set_eyes`): the
     bridge eye at the conning-deck dummy (`Dummy_…conning_deck…`; of two, as on the type II
     hulls whose own dummy sits on the deck under the tower's, the higher), with the UZO
-    straight ahead as in the original's stock bridge view and the watch officer's "turn to
-    the captain" clip facing it (`notes/content/presentation/interior-and-crew.md`, "Bridge
-    watch"), else 1.6 m
+    straight ahead as in the stock bridge view and the watch officer's "turn to
+    the captain" clip facing it, else 1.6 m
     above the watch mount point (`DMY_…Watch…`); the deck gun at its `DMY_…Deck_Gun…_Camera`
     and, zoomed, its `…_ZoomCamera` dummy (a plain `DMY_Camera` / `DMY_ZoomCamera` counts
     for the gun above it, as on GWX's deck gun); each flak gun at its `DMY_…Flak…_Camera` dummy
@@ -235,18 +234,18 @@
     stands where the gun's `.cam` places it (`EditObjPos` with `UseInitialLocalPos`, read
     when the gun is mounted, `opensh_assets::unit`): the stock 2 cm guns' eye at the ring
     sight, 0.25 m higher and 0.7 m nearer the shield than the dummy is modelled, so the
-    barrel runs away from the eye on its left, as in the original (the 3.7 cm and quad
+    barrel runs away from the eye on its left (the 3.7 cm and quad
     eyes move by a centimetre; the deck gun's eye stays as modelled, the 10.5 cm sight's
     moves).
   - station cameras (`station_eye::read_cameras`, `data/Library/Cameras.dat`, the camera
     nodes `_Dummy_Cam_ConningDeck`, `_DeckGun`, `_DeckGunZoom`, `_AA20mmPortGun`,
     `_AA37mmGun`): `CameraParams.AngularAngle` is the horizontal field at 4:3 (stock 75°;
     OAE 69°, GWX 72°; Hor+ from the vertical field that gives; unlike the rooms, whose 75°
-    is the vertical field: the original's unzoomed bridge and deck gun frames match this
-    reading, `notes/observed/ui/stations.md`), `Optical.ZoomLevels` the zoom steps (stock deck gun 1/2/4, 20 mm
+    is the vertical field: the stock unzoomed bridge and deck gun frames match this
+    reading), `Optical.ZoomLevels` the zoom steps (stock deck gun 1/2/4, 20 mm
     1/2), `RestrictedRotation`/`AxisRotation` the look-up/down limits (stock deck gun
     −10..70°, bridge −30..90°), `CameraParams.Clip` the near plane. The deck gun's zoom
     steps: 1× at the gun camera, then the sight camera's steps above 1× with the page's
-    sight frame (our reading; the 1× observed in the original stock game, has no frame).
+    sight frame (our reading; the 1× has no frame).
 
 Effects, sinking ships, gunfire and air combat, star shells and hedgehogs: `rendering-effects.md`.

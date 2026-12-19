@@ -1,4 +1,4 @@
-//! Real-data tests for the 2D interface (ADR 0004). Ignored by default; run with
+//! Real-data tests for the 2D interface. Ignored by default; run with
 //! `cargo test -p opensh-ui --release -- --ignored --nocapture real_ui`.
 
 use crate::common::data;

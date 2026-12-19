@@ -1,10 +1,10 @@
-# Career folder — the original's careers in the player's documents
+# Career folder — the game's careers in the player's documents
 
 | | |
 |-|-|
 | **Status** | Likely (one career read; most values zero) |
-| **Provenance** | Byte inspection of one career folder of the original stock game, written by the observer's own play (a career started in March 1941, its first patrol saved at sea and not finished), read 2026-12-15; compared with the data's crew rosters `data/Cfg/crew_config_VII_2.cfg` and with `Flotilla.cfg` / `Basic.cfg` of `assets/stock`. No program code. |
-| **Files** | The original's user-data folder in the player's documents (one per data set: the stock game's and each mod pack's have their own), `data/cfg/Careers/<captain>/`; an empty `Player` folder beside it. |
+| **Provenance** | Byte inspection of one career folder of the stock set (a career started in March 1941, its first patrol saved at sea and not finished), read 2026-12-15; compared with the data's crew rosters `data/Cfg/crew_config_VII_2.cfg` and with `Flotilla.cfg` / `Basic.cfg` of `assets/stock`. No program code. |
+| **Files** | The game's user-data folder in the player's documents (one per data set: the stock set's and each mod pack's have their own), `data/cfg/Careers/<captain>/`; an empty `Player` folder beside it. |
 | **OpenSH parser** | `opensh_campaign::import` (`documentation/campaign/career-import.md`). |
 
 ## Layout

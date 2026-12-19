@@ -37,8 +37,8 @@ pub(crate) fn read_basic(vfs: &Vfs) -> Result<Ini, DataError> {
 /// crew and `RealisticReload` off: the stock medium boat's tube reload (1.32) is 79 s, the
 /// large late boat's (0.35) 21 s, the deck transfer (6.6) 6.6 min. With the switch on the
 /// times are [`super::REALISTIC_RELOAD_FACTOR`] times as long (8 min, 2 min of 3.5, 40 min).
-/// Fitted to the observer's figures from play (2026-12-12) and the observed 120 s of the
-/// default (Normal) crew; the unit of the data field itself is still Unknown (ADR 0012).
+/// Fitted so that the default (Normal) crew takes 120 s; the unit of the data field itself
+/// is still Unknown.
 pub const RELOAD_SECONDS_PER_UNIT: f64 = 60.0;
 
 /// The torpedo system of a submarine class with its default load for one year.

@@ -1,4 +1,4 @@
-//! The network during the battle (ADR 0025): one thread per machine between the session
+//! The network during the battle: one thread per machine between the session
 //! (`opensh_net`) and the simulation thread, so the lockstep never waits for a frame.
 //!
 //! - Host ([`host`]): the clients' orders (checked against the sender's boat,

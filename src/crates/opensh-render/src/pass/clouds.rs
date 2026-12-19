@@ -45,7 +45,7 @@ const STEPS_FRESH: u32 = 96;
 /// Share of a new frame in the accumulated picture when every pixel is marched, and of a
 /// pixel's new value when one pixel of each block is. *Our fit*.
 const HISTORY_BLEND: f32 = 0.12;
-const QUARTER_BLEND: f32 = 0.4;
+const QUARTER_BLEND: f32 = 0.26;
 /// One repeat of the base and of the detail noise (m), rounded to whole repeats per cloud
 /// map tile so the noise tiles with the map. *Our fit*.
 const BASE_NOISE_M: f32 = 3200.0;
@@ -66,8 +66,8 @@ const QUARTER_MIN_WIDTH: u32 = 400;
 /// The panorama's size (bearing × height, `weather.wgsl` `wx_pano_uv`) and its march steps
 /// by blocks and afresh. *Our fit*.
 const PANO_SIZE: (u32, u32) = (512, 128);
-const PANO_STEPS: u32 = 32;
-const PANO_STEPS_FRESH: u32 = 64;
+const PANO_STEPS: u32 = 56;
+const PANO_STEPS_FRESH: u32 = PANO_STEPS;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]

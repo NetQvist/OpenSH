@@ -24,7 +24,7 @@
 //! Slutsky, "Simple analytical expressions for the height of the highest bow wave",
 //! J. Ship Research 50, 2006; the wave pattern: Lighthill, *Waves in Fluids*, 1978, ch. 3)
 //! and the
-//! observations of the original (`notes/observed/presentation/wake.md`, `notes/observed/handling/diving.md`: low bow waves,
+//! look we aim for (low bow waves,
 //! foam hugging the hull, a pale patch of white water over a hull going under); the
 //! amplitudes and times are our choices (*guess*) within those.
 
@@ -86,8 +86,8 @@ pub const SETTLE_TIME: f32 = 40.0;
 /// catching its crests at random (spikes that came and went with the camera distance).
 pub const MAP_LEVELS: usize = MAP_SIZE.trailing_zeros() as usize + 1;
 /// Share of the highest bow wave (the run-up on the stem face) the map holds along the fore
-/// body. *Our fit* to the original stock game at 16–17 kn (the water heaped along a Type
-/// VIIC's fore body, its saddle tanks partly awash: `notes/observed/presentation/wake.md`).
+/// body. *Our fit* at 16–17 kn (the water heaped along a Type
+/// VIIC's fore body, its saddle tanks partly awash).
 const BOW_SHARE: f32 = 1.0;
 /// The heaped water saturates towards this height (m): the original's big ships keep a low
 /// bow wave at speed (a short curl at the stem, no tall sheet; same note).
@@ -208,6 +208,9 @@ pub struct HullStation {
     /// The deck's height above the sea level here (m; negative under water), of the
     /// calm-water pose as [`HullWater::deck`].
     pub deck: f32,
+    /// Wave height relative to the moving deck (m). Subtract from the calm freeboard
+    /// to get the actual cut. Zero without a wave sample.
+    pub wave: f32,
     /// The deck's vertical speed here (m/s, positive rising).
     pub rise_rate: f32,
     /// Seconds since the deck here last crossed the sea level ([`f32::INFINITY`]: long ago).
@@ -246,6 +249,7 @@ impl HullCutStations {
                     && s.half_breadth >= 0.0
                     && [
                         s.deck,
+                        s.wave,
                         s.rise_rate,
                         s.crossing_rate,
                         s.crossing_speed,

@@ -240,8 +240,7 @@ fn stock_crew_data() -> Option<(BarracksRules, CrewRules, Rosters)> {
     Some((BarracksRules::parse(&basic), crew, rosters))
 }
 
-/// The four career starts observed on the original's barracks page (an agent playing the
-/// original stock game, `notes/observed/career/career-menus.md`): (boat, `[SUBMARINEn]`
+/// The four career starts of the barracks page: (boat, `[SUBMARINEn]`
 /// index, start year, men per room: 0 bridge, 1 sonar/radio, 2 command room, 3 diesel,
 /// 5 bow torpedo, 6 bow quarters, 7 stern quarters, 8 stern torpedo; every other room
 /// empty).

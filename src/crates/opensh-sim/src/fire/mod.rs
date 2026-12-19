@@ -73,8 +73,8 @@ pub const OIL_SPREAD: f64 = 0.3;
 /// the value. *Data*: the particle library's `#Burnning_oil` generator runs once
 /// (`RunMode` 0) for `LifeTime` 110 s in all three sets (its flame and smoke parts 90 s in
 /// stock); the executable reads it at load and hands it over
-/// ([`FireState::set_oil_life`]). Fits the observed broken C2, whose oil still burned on
-/// the sea after her sections had gone (`notes/observed/combat/sinking.md`).
+/// ([`FireState::set_oil_life`]). Fits a broken C2, whose oil still burns on
+/// the sea after her sections have gone.
 pub const OIL_LIFE: f64 = 110.0;
 /// Seconds burning oil takes to die down at the end of [`OIL_LIFE`] (flames shrink, the
 /// smoke thins). *Our choice.*

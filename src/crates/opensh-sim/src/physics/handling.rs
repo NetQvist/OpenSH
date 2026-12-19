@@ -40,9 +40,8 @@ pub const SHIP_ASTERN: f64 = 0.9;
 pub const SHIP_SPEED_GAIN: f64 = 1.0;
 
 /// A submarine's steady astern speed as a share of the data's speed at the telegraph
-/// fraction (`SpeedDynamics::astern_speed`). *Tuning* to the recorded runs on the stock
-/// Type VIIC (the observer and an agent playing the original stock game, 2026-12-12,
-/// `notes/observed/handling/orders.md`): Back slow about 4 kn (data −0.26 of 17 kn, still
+/// fraction (`SpeedDynamics::astern_speed`). *Tuning* on the stock
+/// Type VIIC: Back slow about 4 kn (data −0.26 of 17 kn, still
 /// rising), Back standard 6 (−0.40), Back full 7 (−0.53), Back emergency 9 (−0.66); whole
 /// knots on the gauge, so the four shares overlap at 0.81-0.84 of the data's speed. Was
 /// 0.54 of the thrust, fitted to full and emergency only (Back slow 2.9 kn).

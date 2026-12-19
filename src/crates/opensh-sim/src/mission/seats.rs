@@ -1,4 +1,4 @@
-//! Multiplayer seats (ADR 0025, decision 6; design in `documentation/simulation/missions.md`,
+//! Multiplayer seats (design in `documentation/simulation/missions.md`,
 //! "Multiplayer seats").
 //!
 //! A multiplayer mission (`data/MultiMissions/<language>/<name>/<name>.mis`) is an ordinary

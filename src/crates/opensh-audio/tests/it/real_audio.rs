@@ -1,4 +1,4 @@
-//! Real-data tests for the sound bank, decoders and offline mixing (ADR 0004). Ignored by
+//! Real-data tests for the sound bank, decoders and offline mixing. Ignored by
 //! default; run with
 //! `cargo test -p opensh-audio --release -- --ignored --nocapture real_audio`.
 //! Expected counts come from `notes/formats/sdl.md` and `media.md`. No sound is played.

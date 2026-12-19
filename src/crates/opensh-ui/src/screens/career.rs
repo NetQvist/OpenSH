@@ -1,4 +1,4 @@
-//! The career flow as observed (`notes/observed/career/career.md`, `notes/observed/career/career-menus.md`): CAREER
+//! The career flow: CAREER
 //! opens the profiles page (`Page SetPlayerName`: the profiles list, Delete profile, a new
 //! name and Accept), then the career page (`Page career new`: NEW CAREER / SAVED CAREER,
 //! CONTINUE CAREER only when a career can go on), the new-career page (`Page career main`:

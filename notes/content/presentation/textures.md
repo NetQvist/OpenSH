@@ -80,7 +80,7 @@ accept.
 
 ## Open questions
 - How the engine chooses between the two tiers (a video quality option? always `TNormal`
-  first?). Observation in the original with a mod would answer it.
+  first?).
 - Meaning of the `_T01..T04` suffix (likely camouflage/paint variants chosen per unit instance)
   and of the `Complete` maps versus the `_Alpha` ones.
 - The 48 external names that resolve nowhere in stock (probably unused leftovers).

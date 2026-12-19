@@ -103,6 +103,42 @@ pub struct WeaponsTube {
     pub torpedo: Option<u8>,
     /// The lamp beside it (grey, red, green as on the optics' panels).
     pub lamp: TubeLamp,
+    /// Loading or unloading under way.
+    pub work: Option<SlotWork>,
+}
+
+/// What the crew is doing on a place of the weapons screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotWorkKind {
+    /// A torpedo goes into the tube.
+    Loading,
+    /// The tube's torpedo goes back into the room's store.
+    Unloading,
+    /// The place's torpedo is carried away: from a deck container down into the room, or
+    /// to another place of the room's store (the place ends up empty).
+    Moving,
+    /// A torpedo from another place of the room's store is carried to this place (a swap:
+    /// on both places).
+    Arriving,
+}
+
+/// Work under way on a place of the weapons screen: the place shows a stand-in picture
+/// and its pointer tooltip says how long the work still takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotWork {
+    /// Which work.
+    pub kind: SlotWorkKind,
+    /// `[TORPEDO_TYPEn]` index of the torpedo worked on.
+    pub torpedo: Option<u8>,
+    /// Not begun yet: waiting in the room's queue.
+    pub queued: bool,
+    /// Seconds left; `None`: the room has too few men to work.
+    pub seconds_left: Option<f32>,
+    /// The stern torpedo room does it (else the bow room).
+    pub stern: bool,
+    /// Share of the work done, 0..=1: the place's picture changes over from the left as
+    /// the work goes on ([`super::super::weapons::WeaponGroup::fill`]).
+    pub done: f32,
 }
 
 /// The weapons screen (`Page torpedo`, key `I` in the command room; observed by an agent
@@ -128,6 +164,23 @@ pub struct WeaponsModel {
     pub fore_external: Vec<Option<u8>>,
     /// External containers, stern group.
     pub aft_external: Vec<Option<u8>>,
+    /// Transfers from the bow group's containers, container by container (`None`: none;
+    /// the torpedo stays in [`WeaponsModel::fore_external`] until it is down).
+    pub fore_external_work: Vec<Option<SlotWork>>,
+    /// Transfers from the stern group's containers.
+    pub aft_external_work: Vec<Option<SlotWork>>,
+    /// Restowing in the bow room's store, place by place (`None`: none; both places of a
+    /// restow show it, the torpedoes stay in [`WeaponsModel::fore_reserve`] until it is
+    /// done).
+    pub fore_reserve_work: Vec<Option<SlotWork>>,
+    /// Restowing in the stern room's store.
+    pub aft_reserve_work: Vec<Option<SlotWork>>,
+    /// Structure damage 0..1 of the bow and stern torpedo rooms: the tubes of a badly
+    /// damaged room show stand-ins ([`super::super::weapons::WeaponGroup::wrecked`]).
+    pub room_damage: [f32; 2],
+    /// The boat is dived: the deck containers show stand-in pictures instead of their
+    /// torpedoes' and nothing is brought down.
+    pub submerged: bool,
     /// The bow room's extra places (`ForeResExtra`, the red "Extra Reserves" plates), the
     /// last of `fore_reserve`.
     pub fore_extra: usize,

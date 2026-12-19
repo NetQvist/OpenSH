@@ -10,9 +10,9 @@ Checks `documentation/`, `notes/` and `instructions/` (never `assets/`):
           path, and paths starting with `instructions/`, `documentation/`, `notes/` or
           `tools/`. Resolved from the repository root, the file's folder, and the tree's
           own root (documentation/ inside documentation/, notes/ inside notes/)
-  date    an ISO date (YYYY-MM-DD) in `documentation/` outside `decisions/`: the engine
+  date    an ISO date (YYYY-MM-DD) in `documentation/`: the engine
           documentation describes the current state; dates belong in `notes/`
-  attrib  an attribution phrase in `documentation/` outside `decisions/` ("the observer's
+  attrib  an attribution phrase in `documentation/` ("the observer's
           account / decision / choice / priority", "as the observer ..."): the documentation
           keeps the fact and its status tag, provenance lives in `notes/`. The sensor sense of
           "observer" (a unit that observes a target) is not matched
@@ -52,10 +52,6 @@ CRATE_TOKEN = re.compile(r"^src/crates/[\w./-]*$")
 
 # file -> {token: reason}: findings of kind link/crate on these tokens are known-harmless.
 ALLOW: dict[str, dict[str, str]] = {
-    "documentation/decisions/0022-remove-enforcement-tooling.md": {
-        "tools/claude-hooks/": "history: the removed tool folder",
-        "tools/git-hooks/": "history: the removed tool folder",
-    },
     "instructions/agents.md": {
         "brief-code.md": "gitignored local brief (tools/local/)",
         "brief-common.md": "gitignored local brief (tools/local/)",
@@ -68,6 +64,7 @@ ALLOW: dict[str, dict[str, str]] = {
     },
     "instructions/documentation-workflow.md": {
         "simulation/core.md": "example of a documentation-relative path",
+        "periscope-raise.md": "example of a file name",
     },
 }
 
@@ -122,8 +119,7 @@ def check_index(tree: str, out: list[str]) -> None:
             continue
         text = readme.read_text(encoding="utf-8", errors="replace")
         for f in files:
-            numbered = re.match(r"\d{4}-", f.name) and f.name[:4] in text  # ADRs are listed by number
-            if f.name not in text and not numbered:
+            if f.name not in text:
                 out.append(f"{rel(f)}:1: index: not mentioned in {rel(readme)}")
         for s in subs:
             if s.name + "/" not in text and s.name not in text:
@@ -212,8 +208,6 @@ def check_crates(files: list[Path], out: list[str]) -> None:
 def check_dates(files: list[Path], out: list[str]) -> None:
     for p in files:
         r = rel(p)
-        if r.startswith("documentation/decisions/"):
-            continue
         text = p.read_text(encoding="utf-8", errors="replace")
         for n, line in prose_lines(text):
             m = DATE.search(line)
@@ -224,8 +218,6 @@ def check_dates(files: list[Path], out: list[str]) -> None:
 def check_attrib(files: list[Path], out: list[str]) -> None:
     for p in files:
         r = rel(p)
-        if r.startswith("documentation/decisions/"):
-            continue
         text = p.read_text(encoding="utf-8", errors="replace")
         for n, line in prose_lines(text):
             m = ATTRIB.search(line)

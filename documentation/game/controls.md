@@ -2,14 +2,14 @@
 
 ## Controls
 
-The original's default keys (`notes/manual/controls.md`, `notes/observed/ui/stations.md`) are
-kept where the function exists. F1 shows the data's help page (`ui/screens.md`, "Help page"):
+The default keys are
+kept where the function exists. F1 shows the data's help page (`ui/screens/help-credits.md`, "Help page"):
 `Help` is one command listed in ten contexts, and each context OpenSH has opens the page
-(none is left in `keymap::UNHANDLED`); the contact dialog alone swallows it (observed: no key
+(none is left in `keymap::UNHANDLED`); the contact dialog alone swallows it (no key
 works until a line is clicked).
 
 **The data's own keys** (`opensh_present::keymap`, re-exported as `opensh::keymap`; the files read as bindings by `opensh_app::keys`): the game reads the data set's keyboard command file
-(`Cfg/Commands_<language>.cfg`, `notes/content/rules/commands.md`) into one table, command to
+(`Cfg/Commands_<language>.cfg`) into one table, command to
 keys with Shift/Ctrl, so each set and pack binds its own keys (for example the packs' Ctrl+Enter
 for "fire torpedo", their radar sweep keys R / Shift+R / Ctrl+R and snorkel keys Shift+G /
 Ctrl+G). **Language:** the settings' keyboard language (`[Languages] Keyboard`, the options'
@@ -24,7 +24,7 @@ modifiers (stock: Up/Down and numpad 8/2 forward/back, Left/Right turn, Ctrl+Lef
 captured Left/Right strafe, Home/End and numpad 7/1 up/down, numpad 9/3 tilt; the `_fast`
 commands, Shift, move five times as fast; the data's Ctrl variants are the same commands at
 normal speed); the wheel moves it 10 m a line along the view direction, so looking down and
-scrolling back climbs as it backs away (*observed*). **Mouse look (never inverted):** in every look and orbit view (external, ship and
+scrolling back climbs as it backs away. **Mouse look (never inverted):** in every look and orbit view (external, ship and
 free cameras, bridge, binoculars, UZO, both periscopes, the deck and flak guns and a gun
 laid by hand, the rooms' eye points and free camera, the viewer's orbit and fly cameras) a
 held-button drag turns the view the way the mouse moves: left turns the view left, right
@@ -32,7 +32,7 @@ turns it right, up looks up, down looks down. An orbit camera swings its eye so 
 that way (a drag down lifts the eye over the target to look down at it). The arrow keys at an
 optic turn it the same way. There is no invert option. One place does the sign: `view::drag_turn` (first-person views and the laid
 gun), `Orbit::drag` and `FlyCamera::drag` (`opensh-render::camera`). **The cursor during a
-drag (*observed*):** once the mouse moves with the button down the cursor disappears and
+drag:** once the mouse moves with the button down the cursor disappears and
 stays where the drag started (locked where the platform has a lock, else confined and put
 back at the start after each move, as on Windows); the view turns by the mouse's raw motion,
 so a drag is not stopped by the screen edge. Letting the button go, losing the focus,
@@ -49,7 +49,7 @@ place does it: `opensh_app::drag_look::DragLook` (the game's `window/input.rs`, 
 `Toggle_radar_view` (the packs' R, which also starts a sweep), `Radar_one_sweep`,
 `Radar_continuous_sweep`, `Radar_turn_off`, `Rise_snorkel`, `Lower_snorkel`, `Deploy_decoys`,
 GWX's `Rise_UZO` / `Lower_whole_UZO` (Shift+U the UZO view, Ctrl+U back to the bridge; *ours*),
-OAE's UZO keys on its watch-officer commands (the profile's `[KEYS] Aliases`, ADR 0019), the
+OAE's UZO keys on its watch-officer commands (the profile's `[KEYS] Aliases`), the
 gun orders `DGuns_*` / `AAGuns_*` `Fire_at_will`, `Hold_fire`, `Update_target` (OAE Ctrl+L,
 Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (Ctrl+C),
 `Send_weather_report`, GWX's `WP_Solution_to_target` (Ctrl+L), and the packs'
@@ -72,12 +72,12 @@ base on a career patrol it raises or lowers the victory pennants,
 `Report_nearest_warship_sound_contact` and `Repeat_last_report` have no key in any set, the
 sonar operator's menu gives all six): `opensh::sonar_watch`, the sound man answers with the
 data's lines (4900 "Sweeping!", 4912 / 4922 the nearest (warship) contact, 4913 / 4923 none,
-4919 "Following contact …": kind, bearing, the change word 4230 / 4231 / 4232 (speed against the sound man's previous look at any contact, more than 1 kn: slowing or increasing, else constant), aspect; twoteam/crew_reports_spec_two_team.md 6.2, 6.5 (A)). Following, he looks every 10 s of game time: with no contact
+4919 "Following contact …": kind, bearing, the change word 4230 / 4231 / 4232 (speed against the sound man's previous look at any contact, more than 1 kn: slowing or increasing, else constant), aspect). Following, he looks every 10 s of game time: with no contact
 followed he takes the nearest one within 25 km heard in the last 30 s (4919) or says 4913 /
 4923 and stops following; then 4920 "… now on Bearing …" only when the bearing in whole
 degrees changed or the speed changed by more than 1 kn since the look before, and 4921 "…
 lost on Bearing …" once it was not heard for 30 s, after which the next look takes a new
-one (twoteam/crew_reports_spec_two_team.md 6.1–6.4 (A); `open-values.md`). The nearest for
+one (`open-values.md`). The nearest for
 a report order is the nearest held contact. The order is not saved.
 **The packs' officer keys** (`[KEYS] Aliases` of the profiles, onto OpenSH's own command names
 `Raise_radio_aerial` / `Lower_radio_aerial`, `Open_hatches` / `Close_hatches`, `Raise_flag` /
@@ -101,17 +101,15 @@ Space also serve the open screens (contact dialog, stadimeter, recognition manua
 screen): where a set moved or replaced their command they reach such a screen first and only
 then do the set's command, so Enter no longer fires in the packs.
 **Camera zoom** (`View::zoom_step`, `View::cycle_zoom`): each camera steps through its
-library camera's `Optical.ZoomLevels` (`data/Library/Cameras.dat`,
-`notes/formats/controllers/dat-cameras.md`): `Cam_zoom_cycle` (Tab) the next level, back to
+library camera's `Optical.ZoomLevels` (`data/Library/Cameras.dat`): `Cam_zoom_cycle` (Tab) the next level, back to
 the first after the last; `Cam_zoom_in` / `Cam_zoom_out` (OAE Ctrl+= / Ctrl+-; no key in
 stock and GWX, whose file comments them out) one level in or out, held at the ends;
 `Cam_wheel_zoom` (the wheel) the same. The periscopes, the UZO and the binoculars have their
-optic's low and high power (stock attack periscope 1.5× / 6×, observation 1× / 4×, as
-the manual's reticle table and the observed periscope; on the bridge the high power is the
+optic's low and high power (stock attack periscope 1.5× / 6×, observation 1× / 4×; on the bridge the high power is the
 binoculars, as Tab and the wheel did before); the guns their levels (the deck gun above the
 first: its sight); the ship camera (`_Dummy_Cam_ObjectView`, camera 14: our reading of the
 camera that rides and orbits a unit) the packs' 1, 2, 3, 4× (narrowing the Graphics page's
-field), none in stock (the wheel there does nothing, observed); the rooms OpenSH's own
+field), none in stock (the wheel there does nothing); the rooms OpenSH's own
 steps 1, 1.75, 3×. The external and free cameras have no levels in any set (the wheel
 moves them). **The main block's `+` / `-`** (stock and both packs: `Heading_to_view`,
 `View_to_heading`): `=` orders the course to the view's compass bearing
@@ -150,7 +148,7 @@ of the settings file, lines `Command=Key, Key` (command names as in the data, an
 `F5`, `Shift+F9`, `Ctrl+PageUp`, `A`, `Numpad4`, `Comma`..., `Mouse+Left` only while the mouse
 is captured, `NoMouse+Left` only while it is not; an empty list unbinds; a listed command's keys
 replace the set's; `;` comments). The options' **Controls** page writes it
-(`ui/screens.md`): every command OpenSH implements with its keys; a command's other lines and
+(`ui/screens/front-end.md`): every command OpenSH implements with its keys; a command's other lines and
 comments in the file stay. **Print Screen** writes a PNG of the frame under
 `$OPENSH_BUILD/screenshots/` (else `tools/local/screenshots/`); the data has no screenshot
 command and binds no Print Screen. **Keys the help page lists outside the command file** (`en_help.txt`; the data has no command for them): the right mouse button returns to the previous view, the view its command's `GoBack=` line names in the set's file, else the station shown before (`window/go_back.rs`); NumPad Del hides / shows the interface; Ctrl+F11 takes a screenshot (as Print Screen); Ctrl+F8 shows the performance overlay with the frame rate; Escape opens the options. Insert / Delete are the observation periscope's up / down (`Rise_obs_periscope` / `Lower_obs_periscope`, held); OpenSH's torpedo speed and periscope stop use them only where a set leaves them unbound. `Watch_view` shows the bridge. **OpenSH's own commands** (no set's file has them):
@@ -165,7 +163,7 @@ torpedo, again the next older one), `Deactivate_event_cam` / `Try_deactivate_eve
 flight; `,` / `.` there step between the weapons; refused with "No external view"),
 `Replay_camera` (in a replay played back only, the data's `Replay` context: the ship
 camera on the next ship or boat afloat, the player's first; `game/replays.md`).
-**The last keyed commands** (the packs' documents name them, ADR 0020): `Focus_on_event_cam`
+**The last keyed commands**: `Focus_on_event_cam`
 (V, all sets): the event camera's picture over the whole screen and back
 (`game/event-camera.md`, "Focus"). `Go_back_to_prev_cam` (the packs' numpad 0; stock has
 no key): back to the station shown before, again forward (the two swap; the game keeps the
@@ -180,7 +178,7 @@ graphs' `Report_weather` order to the simulation (OAE's aerial goes up,
 officer's "Nearest visual contact"): "Nearest visual contact at bearing NNN, range N
 meters!" (string 4616: the nearest ship or boat held in sight, true bearing, the range
 rounded as the set's officers round it) or "No visual contact!" (4617; also while dived:
-the packs' documents give the report on the surface); no voice line in the data. OAE's
+the report is for the surface); no voice line in the data. OAE's
 `Radar_rotate` (the wheel, key code `0x05`, "M.wheel"; `KeyMap::wheel_bound`): on the radar
 page the wheel turns the beam 10° a notch (focus mode, as the radio room's turn buttons;
 *ours*), elsewhere the wheel zooms as before; sets without the binding keep the wheel's
@@ -204,9 +202,9 @@ of the dials that send them, `Menu/cfg/Dials.cfg`): `Set_course`, `Set_depth` (a
 dials' box) on the shown dial that sends the command: course in degrees, depth in metres
 (up to the deepest depth dial), speed in knots, rudder in degrees (`15P` / `15S` or a sign,
 starboard positive), the telegraph on its dial's 0–10 scale, the notepad's angle on bow;
-Enter gives the order as a drag of that dial does (*ours*: the original sets them by the
+Enter gives the order as a drag of that dial does (*ours*: the stock layout sets them by the
 dial only). `Report_nearest_radio_contact`: the radio man's "Report contacts" (stock's
-nearest radio contact heard, `campaign/careers.md`). `Camera_on_unit`: the ship camera on
+nearest radio contact heard, `campaign/careers/requests-at-sea.md`). `Camera_on_unit`: the ship camera on
 the TDC's locked target, else on the external camera's unit, else on the boat (with "No
 external view" only the boat). `Cam_tight_toggle`: the ship camera between riding with the
 ship's heading (as it starts) and holding its compass bearing while the ship turns (*our

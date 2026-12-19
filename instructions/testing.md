@@ -2,7 +2,7 @@
 
 How tests are organised and written. Running them (commands, who runs what, the checks
 before reporting or committing): `test-runs.md`. Fast tests and measured costs:
-`test-speed.md`. Test-data policy: ADR 0004. Keep these files current when a new test group
+`test-speed.md`. Keep these files current when a new test group
 or tool is introduced.
 
 ## Tiers and grouping
@@ -60,7 +60,7 @@ or tool is introduced.
 - Test placements and data-derived looks on every data set, never stock alone (the packs use
   other canvases and records).
 - Never loosen a look test's bound to make it pass: measure the pixels against the data's
-  texels first (`notes/observed/ui/ui-blending.md`).
+  texels first.
 - A test of an image difference exposes the frame so the difference spans several 8-bit
   levels; a comparison of sub-level values in a near-black frame passes or fails by noise.
 

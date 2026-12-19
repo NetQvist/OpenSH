@@ -26,8 +26,7 @@ const SECONDS: f64 = 120.0;
 /// The most rounds a mount can fire in `window` seconds by its data: clips of `clip`
 /// rounds `round_interval` apart, a clip's reload between clips, plus one clip (the first
 /// is loaded at the start).
-/// The longest time one ready-use load takes under the rate model (the observer,
-/// 2026-12-13, `notes/observed/combat/flak.md`): its rounds `round_interval` apart, the reload, and
+/// The longest time one ready-use load takes under the rate model: its rounds `round_interval` apart, the reload, and
 /// the crew's longest pause before each volley of at most `VOLLEY_MAX` rounds (`wait`, the
 /// set's `Max fire wait`, times the green crew's factor).
 fn longest_cycle(g: &GunParams, wait: f64) -> f64 {
@@ -353,7 +352,7 @@ fn engage(
     (state.guns.ai, mounts, rounds, held)
 }
 
-/// The observer, 2026-12-13 (`notes/observed/combat/flak.md`): light flak opens fire at
+/// Light flak opens fire at
 /// `[AI AA guns] Max fire range` (stock 1 km, OAE 2.5 km, GWX 3.5 km) at a surfaced boat as
 /// at aircraft, main guns at `[AI Cannons] Max fire range` (6 / 20 / 31 km); spread 5° and
 /// the longest pause between flak bursts 7 / 4 / 6 s. Per set: the block as read, and the
@@ -628,5 +627,129 @@ fn real_gunfire_escort_searchlights() {
             );
             assert_eq!(lit_at.is_some(), night, "{label} {name}: night {night}");
         }
+    }
+}
+
+/// The boat's own flak against an attacking aircraft, on every set: the slice's Type VIIC
+/// with its set's flak for [`DATE`], surfaced and stopped; the set's longest-ranged patrol
+/// aircraft with depth charges comes in from 8 km at 300 m. The flak is manned and set to
+/// fire at will in one order batch (as the spotting dialog's "engage" gives them): the fire
+/// order must stand while the men go up, and the flak must fire at the aircraft once it is
+/// within the flak's selection range.
+#[test]
+#[ignore]
+fn real_gunfire_boat_flak_at_aircraft() {
+    use opensh_sim::guns::{FireMode, GunCommand, GunRole, GunStation};
+    for (label, vfs) in data_sets() {
+        let catalog = UnitCatalog::build(&vfs);
+        let plane_class = catalog
+            .entries()
+            .iter()
+            .filter(|e| e.kind == UnitKind::Aircraft)
+            .filter_map(|e| {
+                let class = catalog.load(&vfs, &e.class_name).ok()?;
+                let ClassParams::Aircraft(p) = &class.params else {
+                    return None;
+                };
+                let charges = p.asw_loadout().is_some_and(|l| {
+                    l.stores
+                        .iter()
+                        .any(|s| s.to_ascii_lowercase().contains("depth"))
+                });
+                charges.then_some((p.radius, class))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, c)| c)
+            .unwrap_or_else(|| panic!("{label}: an aircraft with depth charges"));
+        let mut state = opensh_sim::mission::slice_scenario(&vfs, 1)
+            .expect("slice scenario")
+            .state;
+        let boat = state.player().expect("boat");
+        for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
+            state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 90_000.0);
+        }
+        let c = state.add_class(plane_class.clone());
+        let plane = state.spawn(
+            "Aircraft",
+            UnitKind::Aircraft,
+            Side::Allies,
+            c,
+            false,
+            Body {
+                position: DVec3::new(0.0, 300.0, -8000.0),
+                heading: std::f64::consts::PI,
+                speed: 60.0,
+                ..Body::default()
+            },
+        );
+        opensh_sim::guns::equip_units(&vfs, &mut state, DATE, &[plane, boat]);
+        opensh_sim::air::equip_units(&vfs, &mut state, DATE, &[plane]);
+        let flak = state
+            .guns
+            .mounts(boat)
+            .iter()
+            .filter(|m| m.gun.role == GunRole::AntiAircraft)
+            .count();
+        assert!(flak > 0, "{label}: the boat has flak in {DATE}");
+        let orders: Vec<Order> = [
+            GunCommand::Man {
+                station: GunStation::Flak,
+                manned: true,
+            },
+            GunCommand::Mode {
+                station: GunStation::Flak,
+                mode: FireMode::FireAtWill,
+            },
+        ]
+        .into_iter()
+        .map(|g| Order {
+            unit: boat,
+            command: Command::Guns(g),
+        })
+        .collect();
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        let refused = events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::OrderRefused { unit, .. } if unit == boat));
+        assert!(!refused, "{label}: the fire order stands");
+        assert_eq!(
+            state.guns.mode(boat, GunStation::Flak),
+            FireMode::FireAtWill,
+            "{label}"
+        );
+        let selection = state.guns.crew.flak_selection;
+        let (mut closest, mut in_reach_at, mut fired_at) = (f64::INFINITY, None, None);
+        for _ in 0..(240 * opensh_sim::TICKS_PER_SECOND) {
+            events.clear();
+            step(&mut state, &[], &mut events);
+            let t = state.tick.seconds();
+            let d = (state.bodies[plane.index()].position - state.bodies[boat.index()].position)
+                .length();
+            closest = closest.min(d);
+            if d <= selection && in_reach_at.is_none() {
+                in_reach_at = Some(t);
+            }
+            let fired = events.iter().any(|e| {
+                matches!(e.kind, SimEventKind::GunFired { unit, target, .. }
+                    if unit == boat && target == Some(plane))
+            });
+            if fired && fired_at.is_none() {
+                fired_at = Some(t);
+            }
+        }
+        println!(
+            "{label}: {} flak mount(s); aircraft {} closest {closest:.0} m, within {selection:.0} m \
+             at {in_reach_at:?} s; first round at it {fired_at:?} s",
+            flak, plane_class.name
+        );
+        assert!(
+            in_reach_at.is_some(),
+            "{label}: the aircraft comes within reach"
+        );
+        assert!(
+            fired_at.is_some(),
+            "{label}: the flak fires at the aircraft"
+        );
     }
 }

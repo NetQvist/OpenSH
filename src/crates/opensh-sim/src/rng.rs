@@ -1,4 +1,4 @@
-//! The simulation's shared deterministic draws (ADR 0016): every random decision is a hash
+//! The simulation's shared deterministic draws: every random decision is a hash
 //! of the scenario seed, the tick, a unit and a salt, so results never depend on call order
 //! or thread count.
 //!

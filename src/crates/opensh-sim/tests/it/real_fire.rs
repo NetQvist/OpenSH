@@ -1,4 +1,4 @@
-//! Real-data tests for fires (ADR 0004): the burn zones of every ship class from
+//! Real-data tests for fires: the burn zones of every ship class from
 //! `Zones.cfg` and the `.zon` boxes, and a tanker torpedoed in a stock convoy mission.
 //! Ignored by default; run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_fire -- --ignored --nocapture`.

@@ -1,4 +1,4 @@
-//! Cost of a whole simulation tick on a real mission, per system (ADR 0013: measure before
+//! Cost of a whole simulation tick on a real mission, per system (measure before
 //! optimising). Ignored by default; run from `src/` with
 //! `cargo test -p opensh-sim --release --test stress_sim -- --ignored --nocapture`
 //! (data roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; skips when unset).

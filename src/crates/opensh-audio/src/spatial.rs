@@ -3,7 +3,7 @@
 //!
 //! All pure functions, so the curves are unit-tested directly. Positions are `f32` metres in
 //! one engine frame shared by the listener and the sources (the game passes positions
-//! relative to its local origin, ADR 0014); right-handed, +Y up (ADR 0011).
+//! relative to its local origin); right-handed, +Y up.
 
 use glam::Vec3;
 
@@ -15,8 +15,15 @@ pub const SPEED_OF_SOUND_WATER: f32 = 1500.0;
 pub const LOWPASS_OFF_HZ: f32 = 20_000.0;
 /// Cut-off of a fully occluded source.
 pub const OCCLUDED_CUTOFF_HZ: f32 = 400.0;
-/// Fraction of the min..max range over which the gain tapers to zero at `max_radius`.
-pub const EDGE_TAPER: f32 = 0.2;
+/// Fraction of the min..max range over which the gain tapers to zero at `max_radius` (the
+/// game cuts a sound off at its `MaxRadius`; the short taper only keeps the cut from
+/// clicking).
+pub const EDGE_TAPER: f32 = 0.05;
+/// Distance roll-off factor for a listener in air: the inverse-distance law as it is.
+pub const ROLLOFF_AIR: f32 = 1.0;
+/// Distance roll-off factor for a listener under water: sounds fall off more slowly
+/// with distance (0.7 of the law's rate past the near radius).
+pub const ROLLOFF_WATER: f32 = 0.7;
 
 /// The listener: where the ears are and which way they face.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,10 +59,11 @@ impl Listener {
 /// Gain for a source at `distance` metres with the table's `MinRadius`/`MaxRadius`
 /// (inferred meaning, `notes/formats/sdl.md`: Likely).
 ///
-/// Our curve: full gain inside `min`; inverse-distance roll-off `min / d` beyond it (−6 dB
-/// per doubling, the physical law for a point source); and a linear taper over the last
-/// [`EDGE_TAPER`] of the range so the sound reaches exactly zero at `max`.
-pub fn distance_gain(distance: f32, min_radius: f32, max_radius: f32) -> f32 {
+/// Full gain inside `min`; beyond it the inverse-distance law `min / (min + rolloff × (d −
+/// min))` (with `rolloff` 1 that is `min / d`, −6 dB per doubling, the physical law for a
+/// point source; [`ROLLOFF_WATER`] for a listener under water); silent from `max` on, with
+/// a linear taper over the last [`EDGE_TAPER`] of the range so the cut does not click.
+pub fn distance_gain(distance: f32, min_radius: f32, max_radius: f32, rolloff: f32) -> f32 {
     let min = min_radius.max(0.01);
     let max = max_radius.max(min);
     if distance <= min {
@@ -64,7 +72,7 @@ pub fn distance_gain(distance: f32, min_radius: f32, max_radius: f32) -> f32 {
     if distance >= max {
         return 0.0;
     }
-    let roll = min / distance;
+    let roll = min / (min + rolloff.max(0.0) * (distance - min));
     let taper_len = (max - min) * EDGE_TAPER;
     let taper = if taper_len > 0.0 {
         ((max - distance) / taper_len).clamp(0.0, 1.0)
@@ -93,8 +101,9 @@ pub fn pan_gains(pan: f32) -> [f32; 2] {
     [angle.cos(), angle.sin()]
 }
 
-/// Playback-rate factor from relative motion, scaled by the table's `DopplerFactor`
-/// (0 = none, 1 = physical). Clamped to 0.5..2.
+/// Playback-rate factor from relative motion: the table's `DopplerFactor` scales the
+/// velocities (0 = none, 1 = physical, 0.5 = as if moving at half the speed), then the
+/// physical shift `(c + v_listener) / (c − v_source)`. Clamped to 0.5..2.
 pub fn doppler(
     listener: &Listener,
     source: Vec3,
@@ -113,10 +122,9 @@ pub fn doppler(
     let dir = rel / d; // listener -> source
     let c = speed_of_sound.max(1.0);
     // Speeds along the line, positive when moving towards the other party.
-    let v_listener = listener.velocity.dot(dir).clamp(-0.9 * c, 0.9 * c);
-    let v_source = (-source_velocity.dot(dir)).clamp(-0.9 * c, 0.9 * c);
-    let raw = (c + v_listener) / (c - v_source);
-    (1.0 + factor * (raw - 1.0)).clamp(0.5, 2.0)
+    let v_listener = (factor * listener.velocity.dot(dir)).clamp(-0.9 * c, 0.9 * c);
+    let v_source = (-factor * source_velocity.dot(dir)).clamp(-0.9 * c, 0.9 * c);
+    ((c + v_listener) / (c - v_source)).clamp(0.5, 2.0)
 }
 
 /// Cut-off frequency of a source given the environment low-pass (`env_cutoff`, applied to
@@ -149,25 +157,36 @@ mod tests {
 
     #[test]
     fn attenuation_curve() {
-        assert_eq!(distance_gain(0.0, 10.0, 1000.0), 1.0);
-        assert_eq!(distance_gain(10.0, 10.0, 1000.0), 1.0);
-        assert!((distance_gain(20.0, 10.0, 1000.0) - 0.5).abs() < 1e-6);
-        assert!((distance_gain(40.0, 10.0, 1000.0) - 0.25).abs() < 1e-6);
-        // Inside the taper (last 20 % = 802..1000 m): below the pure roll-off.
-        let g = distance_gain(901.0, 10.0, 1000.0);
-        assert!(g > 0.0 && g < 10.0 / 901.0 * 0.51);
-        assert_eq!(distance_gain(1000.0, 10.0, 1000.0), 0.0);
-        assert_eq!(distance_gain(5000.0, 10.0, 1000.0), 0.0);
+        let air = ROLLOFF_AIR;
+        assert_eq!(distance_gain(0.0, 10.0, 1000.0, air), 1.0);
+        assert_eq!(distance_gain(10.0, 10.0, 1000.0, air), 1.0);
+        assert!((distance_gain(20.0, 10.0, 1000.0, air) - 0.5).abs() < 1e-6);
+        assert!((distance_gain(40.0, 10.0, 1000.0, air) - 0.25).abs() < 1e-6);
+        // The plain law up to the short taper (last 5 % = 950.5..1000 m) ...
+        assert!((distance_gain(901.0, 10.0, 1000.0, air) - 10.0 / 901.0).abs() < 1e-6);
+        // ... inside it below the law, silent from the far radius on.
+        let g = distance_gain(976.0, 10.0, 1000.0, air);
+        assert!(g > 0.0 && g < 10.0 / 976.0 * 0.51);
+        assert_eq!(distance_gain(1000.0, 10.0, 1000.0, air), 0.0);
+        assert_eq!(distance_gain(5000.0, 10.0, 1000.0, air), 0.0);
         // Monotonic.
         let mut last = 1.0;
         for i in 0..2000 {
-            let g = distance_gain(i as f32, 10.0, 1000.0);
+            let g = distance_gain(i as f32, 10.0, 1000.0, air);
             assert!(g <= last);
             last = g;
         }
+        // Under water the fall-off is slower: at 20 m 10 / (10 + 0.7 × 10).
+        let w = distance_gain(20.0, 10.0, 1000.0, ROLLOFF_WATER);
+        assert!((w - 10.0 / 17.0).abs() < 1e-6);
+        assert!(
+            distance_gain(500.0, 10.0, 1000.0, ROLLOFF_WATER)
+                > distance_gain(500.0, 10.0, 1000.0, air)
+        );
         // Degenerate radii never divide by zero.
-        assert_eq!(distance_gain(5.0, 0.0, 0.0), 0.0);
-        assert_eq!(distance_gain(5.0, 10.0, 5.0), 1.0);
+        assert_eq!(distance_gain(5.0, 0.0, 0.0, air), 0.0);
+        assert_eq!(distance_gain(5.0, 10.0, 5.0, air), 1.0);
+        assert_eq!(distance_gain(50.0, 10.0, 1000.0, 0.0), 1.0);
     }
 
     #[test]
@@ -194,8 +213,12 @@ mod tests {
         assert!((f - 1.0 / 0.9).abs() < 1e-4);
         assert!(doppler(&l, src, -toward, 1.0, SPEED_OF_SOUND_AIR) < 1.0);
         assert_eq!(doppler(&l, src, toward, 0.0, SPEED_OF_SOUND_AIR), 1.0);
+        // The factor scales the speed: half the factor, the shift of half the speed.
         let half = doppler(&l, src, toward, 0.5, SPEED_OF_SOUND_AIR);
-        assert!((half - (1.0 + 0.5 * (1.0 / 0.9 - 1.0))).abs() < 1e-4);
+        assert!((half - 1.0 / 0.95).abs() < 1e-4);
+        // An aircraft's 0.9 at 100 m/s straight at the listener.
+        let plane = doppler(&l, src, Vec3::new(0.0, 0.0, 100.0), 0.9, SPEED_OF_SOUND_AIR);
+        assert!((plane - 343.0 / (343.0 - 90.0)).abs() < 1e-4);
     }
 
     #[test]

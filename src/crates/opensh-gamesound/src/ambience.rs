@@ -4,11 +4,12 @@
 //!
 //! The sound table gives each bed one looping file, its volume and radii and nothing about
 //! fades, gusts or ducking (`notes/formats/sdl.md`: no fade or modulation field; the stock
-//! `Ambient.Wind` has no pitch variation). The shapes follow the observer's account of the
-//! original (2026-12-14): beds cross-fade smoothly from one place to the next; the wind
-//! starts only above about 5 m/s, comes and goes in gusts with a shifting pitch and gets
-//! louder in steps; the hydrophone's background gets quieter as the contacts get louder.
-//! The numbers are *ours*.
+//! `Ambient.Wind` has no pitch variation). Beds cross-fade smoothly from one place to the
+//! next (the fade's length and shape are *ours*); the sea above the water swells a little
+//! with the wind; the wind starts above 5 m/s, gets louder with its speed and comes and
+//! goes in gusts that raise its level and its pitch; the hydrophone's background is a
+//! little lower the deeper the boat and under loud contacts. Levels are on the sound
+//! table's volume scale (`opensh_audio::level_gain`).
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -25,29 +26,63 @@ pub const BED_FADE: f32 = 2.0;
 /// replaces the room's and the old bed then stops (the observer, 2026-12-15: quickly; the
 /// length *ours*).
 pub const HYDROPHONE_FADE: f32 = 0.25;
-/// No wind is heard below this speed (m/s; the observer: "only above about 5 m/s").
+/// No wind is heard at or below this speed (m/s).
 pub const WIND_START: f64 = 5.0;
-/// Width of one loudness step of the wind (m/s, *ours*): 5-7.5 m/s a quarter, 7.5-10
-/// half, 10-12.5 three quarters, 12.5 and more full.
-pub const WIND_STEP: f64 = 2.5;
-/// Number of loudness steps of the wind.
-pub const WIND_STEPS: f64 = 4.0;
-/// Share of the wind's level left in the lull between gusts (*ours*).
-pub const GUST_FLOOR: f32 = 0.3;
-/// Pitch of the wind in a lull and at a gust's peak (playback-rate factors, *ours*).
-pub const GUST_PITCH: (f32, f32) = (0.9, 1.1);
+/// The wind's volume level just above [`WIND_START`] ...
+pub const WIND_LEVEL_START: f32 = 0.85;
+/// ... rising this much per m/s (full at 15 m/s).
+pub const WIND_LEVEL_PER_MS: f32 = 0.015;
+/// The wind's level share in the lull between gusts and at a gust's peak (the product is
+/// held to full level).
+pub const GUST_LEVEL: (f32, f32) = (0.8, 1.15);
+/// The wind's pitch: this playback-rate factor in a lull at [`WIND_START`] ...
+pub const GUST_PITCH_LOW: f32 = 0.7;
+/// ... rising by this share of the gust's strength (0..1) plus [`GUST_PITCH_PER_MS`] per m/s
+/// above the start.
+pub const GUST_PITCH_RANGE: f32 = 0.3;
+/// See [`GUST_PITCH_RANGE`].
+pub const GUST_PITCH_PER_MS: f32 = 0.02;
 /// Seconds one gust or lull takes to build or die away (*ours*).
 pub const GUST_SECONDS: (f32, f32) = (2.0, 6.0);
-/// How much of the hydrophone bed the loudest contact takes away at full level (*ours*).
-pub const HYDROPHONE_DUCK: f32 = 0.7;
+/// How much of the hydrophone bed's level the loudest contact takes away at full level
+/// (*ours*: about 3 dB, gentle enough that turning onto a contact always makes the
+/// headphones louder).
+pub const HYDROPHONE_DUCK: f32 = 0.03;
+/// The sea's bed above the water: its level share in a calm ...
+pub const SEA_CALM_LEVEL: f32 = 0.82;
+/// ... rising with the wind from [`SEA_CALM_WIND`] to [`SEA_ROUGH_WIND`] m/s to full.
+pub const SEA_CALM_WIND: f64 = 4.0;
+/// See [`SEA_CALM_WIND`].
+pub const SEA_ROUGH_WIND: f64 = 15.0;
 
-/// The wind's loudness, in steps (0: none below [`WIND_START`]).
+/// The wind's volume level (0: none at or below [`WIND_START`]).
 pub fn wind_level(wind: f64) -> f32 {
-    if wind.is_nan() || wind < WIND_START {
+    if wind.is_nan() || wind <= WIND_START {
         return 0.0;
     }
-    let step = ((wind - WIND_START) / WIND_STEP).floor() + 1.0;
-    (step.min(WIND_STEPS) / WIND_STEPS) as f32
+    (WIND_LEVEL_START + WIND_LEVEL_PER_MS * (wind - WIND_START) as f32).min(1.0)
+}
+
+/// The sea bed's level share above the water for the wind (m/s).
+pub fn sea_level(wind: f64) -> f32 {
+    let w = wind.clamp(SEA_CALM_WIND, SEA_ROUGH_WIND);
+    let s = ((w - SEA_CALM_WIND) / (SEA_ROUGH_WIND - SEA_CALM_WIND)) as f32;
+    if s.is_nan() {
+        return SEA_CALM_LEVEL;
+    }
+    SEA_CALM_LEVEL + (1.0 - SEA_CALM_LEVEL) * s
+}
+
+/// The wind's level share at gust strength `gust` (0 lull ..= 1 peak).
+pub fn gust_level(gust: f32) -> f32 {
+    GUST_LEVEL.0 + (GUST_LEVEL.1 - GUST_LEVEL.0) * gust.clamp(0.0, 1.0)
+}
+
+/// The wind's pitch at gust strength `gust` (0..1) in a wind of `wind` m/s: higher in the
+/// gusts and in a stronger wind.
+pub fn gust_pitch(wind: f64, gust: f32) -> f32 {
+    let above = (wind - WIND_START).max(0.0) as f32;
+    GUST_PITCH_LOW + GUST_PITCH_RANGE * (GUST_PITCH_PER_MS * above + gust.clamp(0.0, 1.0))
 }
 
 /// The gain of a bed `level` of the way through its cross-fade (0 out, 1 in): equal power,
@@ -56,10 +91,12 @@ pub fn crossfade_gain(level: f32) -> f32 {
     (level.clamp(0.0, 1.0) * FRAC_PI_2).sin()
 }
 
-/// The hydrophone bed's level under the headphones: the knob, lowered by the loudest
-/// contact's share of it (`loudest`: its gain over the knob, 0..1).
-pub fn hydrophone_bed(knob: f32, loudest: f32) -> f32 {
-    knob.clamp(0.0, 1.0) * (1.0 - HYDROPHONE_DUCK * loudest.clamp(0.0, 1.0))
+/// The hydrophone bed's level under the headphones with the boat `depth` m down
+/// ([`crate::sound_map::hydrophone_bed_level`]), lowered under the loudest contact
+/// (`loudest`: its level, 0..1).
+pub fn hydrophone_bed(depth: f64, loudest: f32) -> f32 {
+    crate::sound_map::hydrophone_bed_level(depth)
+        * (1.0 - HYDROPHONE_DUCK * loudest.clamp(0.0, 1.0))
 }
 
 /// The wind's gusts: a smooth envelope moving to a new random strength every few seconds.
@@ -109,17 +146,14 @@ impl Gusts {
         self.from + (self.to - self.from) * s
     }
 
-    /// Advances by `dt` seconds; the wind's volume share and pitch factor.
-    pub fn update(&mut self, dt: f32) -> (f32, f32) {
+    /// Advances by `dt` seconds; the gust's strength now, 0 (lull) ..= 1 (peak)
+    /// ([`gust_level`], [`gust_pitch`]).
+    pub fn update(&mut self, dt: f32) -> f32 {
         self.at += dt.max(0.0);
         if self.at >= self.length {
             self.next();
         }
-        let e = self.envelope();
-        (
-            GUST_FLOOR + (1.0 - GUST_FLOOR) * e,
-            GUST_PITCH.0 + (GUST_PITCH.1 - GUST_PITCH.0) * e,
-        )
+        self.envelope()
     }
 }
 
@@ -128,16 +162,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wind_starts_at_five_and_rises_in_steps() {
+    fn wind_starts_above_five_and_rises_with_its_speed() {
         assert_eq!(wind_level(0.0), 0.0);
-        assert_eq!(wind_level(4.9), 0.0);
+        assert_eq!(wind_level(5.0), 0.0);
         assert_eq!(wind_level(f64::NAN), 0.0);
-        assert_eq!(wind_level(5.0), 0.25);
-        assert_eq!(wind_level(7.0), 0.25, "flat within a step");
-        assert_eq!(wind_level(8.0), 0.5);
-        assert_eq!(wind_level(11.0), 0.75);
+        assert!((wind_level(5.1) - 0.8515).abs() < 1e-4);
+        assert!((wind_level(10.0) - 0.925).abs() < 1e-5);
         assert_eq!(wind_level(15.0), 1.0);
         assert_eq!(wind_level(40.0), 1.0);
+        // The sea swells a little with the wind: 0.82 in a calm, full at 15 m/s.
+        assert!((sea_level(0.0) - 0.82).abs() < 1e-6);
+        assert!((sea_level(9.5) - 0.91).abs() < 1e-5);
+        assert_eq!(sea_level(20.0), 1.0);
+        // Gusts: 0.8 .. 1.15 of the level; the pitch 0.7 in a lull at 5 m/s, higher in a
+        // gust and in a stronger wind.
+        assert_eq!(gust_level(0.0), 0.8);
+        assert!((gust_level(1.0) - 1.15).abs() < 1e-6);
+        assert!((gust_pitch(5.0, 0.0) - 0.7).abs() < 1e-6);
+        assert!((gust_pitch(15.0, 1.0) - 1.06).abs() < 1e-5);
     }
 
     #[test]
@@ -153,9 +195,12 @@ mod tests {
 
     #[test]
     fn loud_contacts_lower_the_hydrophone_bed() {
-        assert_eq!(hydrophone_bed(0.8, 0.0), 0.8);
-        assert!(hydrophone_bed(0.8, 1.0) < 0.25);
-        assert!(hydrophone_bed(0.8, 0.5) < hydrophone_bed(0.8, 0.2));
+        // A little lower the deeper (to 60 m), and under a loud contact.
+        assert_eq!(hydrophone_bed(0.0, 0.0), 1.0);
+        assert!((hydrophone_bed(30.0, 0.0) - 0.97).abs() < 1e-6);
+        assert_eq!(hydrophone_bed(200.0, 0.0), hydrophone_bed(60.0, 0.0));
+        assert!((hydrophone_bed(0.0, 1.0) - 0.97).abs() < 1e-6);
+        assert!(hydrophone_bed(0.0, 0.5) < hydrophone_bed(0.0, 0.2));
     }
 
     #[test]
@@ -167,21 +212,15 @@ mod tests {
         let a = run(7);
         assert_eq!(a, run(7), "deterministic");
         assert_ne!(a, run(8));
-        let (lo, hi) = a.iter().fold((1.0f32, 0.0f32), |(lo, hi), (v, _)| {
-            (lo.min(*v), hi.max(*v))
-        });
-        assert!(lo < 0.55 && hi > 0.8, "{lo}..{hi}: gusts and lulls in 60 s");
-        assert!(
-            a.iter().all(|(v, p)| (GUST_FLOOR..=1.0).contains(v)
-                && (GUST_PITCH.0..=GUST_PITCH.1).contains(p))
-        );
+        let (lo, hi) = a
+            .iter()
+            .fold((1.0f32, 0.0f32), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+        assert!(lo < 0.35 && hi > 0.7, "{lo}..{hi}: gusts and lulls in 60 s");
+        assert!(a.iter().all(|v| (0.0..=1.0).contains(v)));
         // Smooth: no jump between 50 ms steps.
-        assert!(a.windows(2).all(|w| (w[0].0 - w[1].0).abs() < 0.05));
-        // Pitch rises with the gust.
-        let (calm, gust) = (
-            a.iter().min_by(|x, y| x.0.total_cmp(&y.0)),
-            a.iter().max_by(|x, y| x.0.total_cmp(&y.0)),
-        );
-        assert!(gust.unwrap().1 > calm.unwrap().1);
+        assert!(a.windows(2).all(|w| (w[0] - w[1]).abs() < 0.05));
+        // Level and pitch rise with the gust.
+        assert!(gust_level(hi) > gust_level(lo));
+        assert!(gust_pitch(8.0, hi) > gust_pitch(8.0, lo));
     }
 }

@@ -4,7 +4,7 @@
 //! others wait, depth charges, K-guns and the hedgehog over the boat); a search of a
 //! remembered datum (after a hit, a sighted torpedo or a lost contact: run there, then a
 //! widening spiral); and give up. Model, numbers and sources:
-//! `documentation/simulation/escorts.md`, "Escorts and depth charges".
+//! `documentation/simulation/escorts/README.md`, "Escorts and depth charges".
 
 use glam::DVec3;
 use opensh_core::angle::{angle_diff, bearing_of, heading_vector, horizontal_hypot};
@@ -164,11 +164,12 @@ pub const HEDGEHOG_PAIRS: u32 = 12;
 /// twoteam/ai_escorts_spec_two_team.md 4.6 (A)), kept within [`DEPTH_SETTING`]; its own
 /// `depth_precision` comes on top ([`super::launch`]).
 pub const DEPTH_SPREAD: f64 = 25.0;
-/// Racks and K-guns set no charge shallower than the first; the second is the deepest
-/// setting of a ship set up in play in 1941 or earlier (m; twoteam/ai_escorts_spec_two_team.md
-/// 4.6 (A), twoteam/behaviour_spec_two_team.md 2.4 (A): 20 m and 100 m; later ships
-/// [`DEEP_SETTING`], [`charge_depth_limit`]).
-pub const DEPTH_SETTING: (f64, f64) = (20.0, 100.0);
+/// Racks and K-guns set no charge shallower than the first (the surface: a boat at
+/// periscope depth gets settings spread from 0 m, the charge's own precision and its 2 m
+/// floor coming on top in [`super::launch`]); the second is the deepest setting of a ship set
+/// up in play in 1941 or earlier (m; 100 m; later ships [`DEEP_SETTING`],
+/// [`charge_depth_limit`]).
+pub const DEPTH_SETTING: (f64, f64) = (0.0, 100.0);
 /// The deepest setting of a ship set up in play from [`DEEP_SETTING_FROM_YEAR`] on (m;
 /// twoteam/ai_escorts_spec_two_team.md 4.6 (A), settled); charges below [`super::LOST_DEPTH`]
 /// never go off, so in practice they reach a boat to about 300 m.
@@ -203,18 +204,23 @@ pub const HEDGEHOG_BOMBS: u32 = 2 * HEDGEHOG_PAIRS;
 /// An approach that has not come over the boat after this long runs out and tries again
 /// (s). *Guess* (no escort circles a datum it cannot reach).
 const APPROACH_LIMIT: f64 = 600.0;
-/// Night for the escorts' plans and star shells: the scene's daylight below this (0..1;
-/// twoteam/ai_escorts_spec_two_team.md 3.4, 3.6 (A) "night", taken at the level 6.2 (A)
-/// names for the searchlights, about 0.21).
+/// Night for the escorts' plans and star shells: the sky's own sunlight
+/// (`sensors::daylight::night_light`) below this (0..1; twoteam/ai_escorts_spec_two_team.md
+/// 3.4, 3.6 (A) "night", taken at the level 6.2 (A) names for the searchlights, about 0.21).
+/// An overcast day stays day.
 pub const NIGHT: f64 = 0.21;
+
+/// Whether it is night for the escorts ([`NIGHT`]).
+pub fn is_night(state: &SimState) -> bool {
+    crate::sensors::daylight::night_light(state) < NIGHT
+}
 /// One illumination round per hunting escort on average this often, at random (s;
 /// twoteam/ai_escorts_spec_two_team.md 3.7 (A): "on average every 10 minutes"), ...
 const STAR_INTERVAL: f64 = 600.0;
 /// ... towards the hunted contact, this far from the escort (m; 3.7 (A): 1–2.5 km).
 pub const STAR_DISTANCE: (f64, f64) = (1000.0, 2500.0);
-/// One a minute while the escort attacks, the pace of the observed night engagement: two
-/// shells within about 70 s (`notes/observed/combat/night-escorts.md`; observation ranks
-/// above 3.7). *Guess* for the interval itself.
+/// One a minute while the escort attacks: two shells within about 70 s. Tuned for the
+/// interval itself.
 const STAR_INTERVAL_ENGAGED: f64 = 60.0;
 
 /// What an escort is doing.
@@ -984,5 +990,16 @@ mod tests {
         let (far, s) = reckon(DVec3::ZERO, v, 600.0);
         assert_eq!(s, 0.0);
         assert!((far.x - 0.5 * 6.0 * KNOT * 20.0).abs() < 1e-6, "{far}");
+    }
+
+    #[test]
+    fn charge_settings_spread_from_the_surface_to_the_ships_limit() {
+        // A boat at periscope depth: settings from 0 m (no 20 m floor) to 37 m.
+        assert_eq!(depth_setting(12.0, 0.0, 100.0), 0.0);
+        assert!((depth_setting(12.0, 0.5, 100.0) - 12.0).abs() < 1e-12);
+        assert!((depth_setting(12.0, 1.0, 100.0) - 37.0).abs() < 1e-12);
+        // Deep boats: 100 m at most up to 1941, 500 m from 1942.
+        assert_eq!(depth_setting(200.0, 0.5, 100.0), 100.0);
+        assert!((depth_setting(200.0, 0.5, DEEP_SETTING) - 200.0).abs() < 1e-12);
     }
 }

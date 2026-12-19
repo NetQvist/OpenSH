@@ -1,4 +1,4 @@
-//! Real-data tests (ADR 0004): run every parser over every file of the data sets named by
+//! Real-data tests: run every parser over every file of the data sets named by
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`. Ignored by default; run with
 //! `cargo test -p opensh-formats --release -- --ignored --nocapture real_` (or one group,
 //! e.g. `real_tga`). Expected counts come

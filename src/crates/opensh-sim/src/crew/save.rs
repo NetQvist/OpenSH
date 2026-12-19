@@ -1,4 +1,4 @@
-//! Patrol-save of the crews (ADR 0021; `crate::save`).
+//! Patrol-save of the crews (`crate::save`).
 //!
 //! Saved, per unit with a crew: every man (name, rank, qualifications, experience, renown,
 //! patrols, morale, fatigue, health, hit points, place, post, roster slot), the men ashore,

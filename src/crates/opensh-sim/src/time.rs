@@ -1,4 +1,4 @@
-//! Simulation time (ADR 0013 rule 2, ADR 0016): integer ticks of a fixed length.
+//! Simulation time: integer ticks of a fixed length.
 
 /// Ticks per simulated second.
 pub const TICKS_PER_SECOND: u32 = 20;

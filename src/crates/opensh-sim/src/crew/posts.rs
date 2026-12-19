@@ -1,5 +1,5 @@
 //! Officers' posts and the orders that need a man at his post (`documentation/simulation/crew.md`,
-//! "Crew"; `notes/observed/crew/crew-screen.md`, `notes/observed/ui/officers-bar.md`).
+//! "Crew").
 //!
 //! An officer's post is the roster's `Index` (`notes/content/rules/crew.md`): 5 the watch officer on
 //! the bridge, 3 / 13 / 8 the command room's three posts, read as CE / NO / WP in that
@@ -256,17 +256,41 @@ fn engineer_refusal(state: &SimState, order: &Order) -> Option<CrewRefusal> {
 /// the orders are applied.
 pub fn refuse_orders(state: &SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
-    orders.retain(|o| match refusal(state, o) {
-        Some(reason) => {
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::OrderRefused {
-                    unit: o.unit,
-                    reason,
-                },
-            });
-            false
+    // Guns sent to their station earlier in the same batch (the spotting dialog's "engage":
+    // man, target, fire at will): their fire order stands and waits for the men.
+    let mut sent: Vec<(crate::state::UnitId, GunStation)> = Vec::new();
+    orders.retain(|o| {
+        let reason = refusal(state, o).filter(|r| {
+            let waits = matches!(
+                r,
+                CrewRefusal::DeckGunNotCrewed
+                    | CrewRefusal::FlakNotActive
+                    | CrewRefusal::FlakCrewShort
+            ) && matches!(o.command, Command::Guns(GunCommand::Mode { station, .. })
+                    if sent.contains(&(o.unit, station)));
+            !waits
+        });
+        match reason {
+            Some(reason) => {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::OrderRefused {
+                        unit: o.unit,
+                        reason,
+                    },
+                });
+                false
+            }
+            None => {
+                if let Command::Guns(GunCommand::Man {
+                    station,
+                    manned: true,
+                }) = o.command
+                {
+                    sent.push((o.unit, station));
+                }
+                true
+            }
         }
-        None => true,
     });
 }

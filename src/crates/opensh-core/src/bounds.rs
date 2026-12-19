@@ -1,4 +1,4 @@
-//! Axis-aligned bounding boxes (engine frame, ADR 0011).
+//! Axis-aligned bounding boxes (engine frame).
 
 use glam::{Mat4, Vec3};
 

@@ -68,9 +68,8 @@ pub const AI_ELEVATION_ERROR: f64 = 0.0015;
 /// AI gunners find the range on a new target by the fall of shot: the first volley's
 /// bearing and elevation errors ([`AI_ELEVATION_ERROR`], the data's `Max error angle`) are
 /// this many times the settled ones, falling linearly to them over
-/// [`AI_RANGING_VOLLEYS`] volleys ([`ranging_factor`]). *Guess*, fitted to the observation
-/// (an agent playing the original stock game; `notes/observed/crew/repair.md`) of a stock
-/// merchant shelling a surfaced boat at 900 m: the first damage only after 3–6 minutes,
+/// [`AI_RANGING_VOLLEYS`] volleys ([`ranging_factor`]). *Guess*, fitted so that a stock
+/// merchant shelling a surfaced boat at 900 m does its first damage only after 3–6 minutes,
 /// then bursts every minute or two. Counted in volleys, so a gun that fires faster (the
 /// data's round time and `Max fire wait`) finds the range sooner. Surface guns only: light
 /// flak walks its tracer onto the target within a burst (*our choice*).
@@ -128,11 +127,11 @@ pub fn tower_half_span(k: f64) -> f64 {
 }
 /// Visible share of a ship's highest point that shells can hit (as `sensors`' silhouette).
 pub const SHIP_TARGET_HEIGHT: f64 = 0.4;
-/// The engagement ranges of the stock manual's officer orders (m): deck gun short / medium /
-/// long (`notes/manual/officer-orders.md`). The interface names the orders by these; the
+/// The engagement ranges of the officer orders (m): deck gun short / medium /
+/// long. The interface names the orders by these; the
 /// ranges set are the data's (`CrewAI.cfg`, [`super::CrewGunnery::engage_range`]).
 pub const DECK_ENGAGE_RANGES: [f64; 3] = [1000.0, 3000.0, 8000.0];
-/// The same for the flak: short / medium / long (m; the manual).
+/// The same for the flak: short / medium / long (m).
 pub const FLAK_ENGAGE_RANGES: [f64; 3] = [500.0, 1000.0, 2000.0];
 /// The command-deck aim point as a share of a ship's hull height. *Guess*: it must stay
 /// below the share shells can hit ([`SHIP_TARGET_HEIGHT`], 0.4) so the round can still

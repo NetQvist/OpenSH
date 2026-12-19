@@ -2,8 +2,8 @@
 
 The renderer's display options (`opensh_render::graphics::GraphicsSettings`,
 `Renderer::set_graphics`) and the compose pass. The game's Graphics page and its file keys:
-`documentation/game/settings.md`, "Graphics"; the page: `documentation/ui/screens.md`.
-Graphics settings are OpenSH's own (the original's video options are not followed), and the
+`documentation/game/settings.md`, "Graphics"; the page: `documentation/ui/screens/front-end.md`.
+Graphics settings are OpenSH's own, and the
 assets always load at full quality: there is no texture-quality option, mip chains are full
 and textures are never capped.
 
@@ -21,7 +21,7 @@ and textures are never capped.
 | Sharpen | 0–1, contrast-adaptive sharpening of the 3D image in the compose pass (`ui-scaling.md`) | at once |
 | Surface detail | 0–1, relief from the base texture close up (forward pass, `ui-scaling.md`) | at once |
 | Reflections (`Reflections`) | `Off`, `Low` (half size), `High`: hulls and the coast mirrored in the sea (`reflections.md`) | at once (picture made on the next frame) |
-| Lingering foam (`lingering_foam`) | on (default), off: foam left on the sea after crests, wakes, splashes and sinkings (ours, beyond the original; `ocean/lingering-foam.md`) | at once (off forgets it; on builds it up again from the next frames) |
+| Lingering foam (`lingering_foam`) | on (default), off: foam left on the sea after crests, wakes, splashes and sinkings (ours; `ocean/lingering-foam.md`) | at once (off forgets it; on builds it up again from the next frames) |
 | Interface filter (`UiFilter`), crisp text | the 2D layer's magnifying filter and font edges (`ui-scaling.md`) | at once (layer redrawn) |
 | MSAA (`RendererOptions::msaa_samples`, `Renderer::set_msaa_samples`) | 1, 2, 4, 8 where the adapter supports the HDR and depth formats | at once (pipelines and targets remade) |
 | Shadows (`ShadowSettings`) | cascades, map size, distance | at once (`lighting.md`) |

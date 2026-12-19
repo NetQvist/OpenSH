@@ -1,4 +1,4 @@
-//! Directional wave spectra from wind and swell (ADR 0015, `documentation/ocean.md`).
+//! Directional wave spectra from wind and swell (`documentation/ocean.md`).
 //!
 //! Public physical-oceanography literature only:
 //! - Pierson & Moskowitz (1964), fully developed sea: `S(ω) = α g² ω⁻⁵ exp(−β (ω₀/ω)⁴)`,
@@ -39,8 +39,7 @@ pub enum Fetch {
         /// Fetch in metres (> 0).
         metres: f64,
     },
-    /// The sea of the original's look at this wind (fitted to observations of the original,
-    /// `notes/observed/presentation/sea-state.md`): `H_s` and peak wavelength from
+    /// The game's sea look at this wind (fitted, `documentation/open-values.md`): `H_s` and peak wavelength from
     /// [`observed_hs`] and [`observed_peak_wavelength`], JONSWAP shape (`γ = 3.3`). A young,
     /// steep sea: shorter and higher waves than a fully developed sea of the same wind.
     Observed,
@@ -125,8 +124,7 @@ impl SeaState {
 }
 
 impl Default for SeaState {
-    /// 5 m/s towards +x: the mission editor's default wind speed
-    /// (`notes/manual/mission-editor/mission-parameters.md`).
+    /// 5 m/s towards +x: the mission editor's default wind speed.
     fn default() -> Self {
         Self::wind(5.0, DVec2::X)
     }
@@ -164,9 +162,9 @@ fn jonswap_peak_omega(u10: f64, fetch_m: f64) -> f64 {
     22.0 * (GRAVITY * GRAVITY / (u10 * fetch_m)).cbrt()
 }
 
-/// The observed sea per wind speed: `(U₁₀ m/s, H_s m, peak wavelength m)`, fitted to the
-/// original's sea at the observed wind steps (3, 10 and 15 m/s; between them interpolated,
-/// *our fit*; `notes/observed/presentation/sea-state.md`, `documentation/open-values.md`).
+/// The game's sea per wind speed: `(U₁₀ m/s, H_s m, peak wavelength m)`, fitted at the
+/// wind steps 3, 10 and 15 m/s (between them interpolated,
+/// *our fit*; `documentation/open-values.md`).
 const OBSERVED_SEA: [(f64, f64, f64); 8] = [
     (1.0, 0.08, 10.0),
     (3.0, 0.45, 18.0),

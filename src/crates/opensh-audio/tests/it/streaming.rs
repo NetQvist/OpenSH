@@ -1,4 +1,4 @@
-//! Streaming decode, the music player and cross-fades on the offline backend (ADR 0018).
+//! Streaming decode, the music player and cross-fades on the offline backend.
 //! Synthetic WAV files in memory; nothing is played. The decoder threads are real, so the
 //! rig waits for them to stay ahead of the render exactly as a device callback would.
 

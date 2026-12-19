@@ -6,22 +6,22 @@ Split by topic from the .mis note; status, provenance, file counts and open ques
 
 All 20 keys present in 302/302 files, always in this order.
 
-| Key | Type / range observed | Meaning |
+| Key | Type / range | Meaning |
 |-----|----------------------|---------|
-| `Title` | text; empty in 17 files | mission name (shown in lists; manual: not used in play) |
-| `MissionType` | 0 / 1 (231 / 71) | 0 = single player, 1 = multiplayer. Confirmed: every type-0 file has exactly 1 unit with `Commander=1` (222/222 non-layer), every type-1 file 1..8 (stock 7 or 8). Matches the manual's radio-button order. |
+| `Title` | text; empty in 17 files | mission name |
+| `MissionType` | 0 / 1 (231 / 71) | 0 = single player, 1 = multiplayer. Confirmed: every type-0 file has exactly 1 unit with `Commander=1` (222/222 non-layer), every type-1 file 1..8 (stock 7 or 8). |
 | `MissionDataType` | 0 / 1 (283 / 19) | 0 = playable mission, 1 = campaign layer (see [campaign-layers.md](campaign-layers.md)). 9 of the 19 are the 3x3 layer files; the other 10 are GWX multiplayer missions with 6 player units each (unexplained, see Open questions). |
 | `Year` `Month` `Day` | 1939..1945; 1..12; 1..30 | start date |
-| `Hour` `Minute` | 0..23; 0..57 | start time (manual: Mission Start `YYYY:MM:DD HH:MM`) |
+| `Hour` `Minute` | 0..23; 0..57 | start time |
 | `Fog` | 0..3 (222/68/8/4) | starting fog level |
-| `FogRand` `CloudsRand` `PrecipRand` `WindRand` | 0..2 | variation level of the matching weather item (manual: "Variation": e.g. Small Changes; `MisHeader::weather_rand`) |
+| `FogRand` `CloudsRand` `PrecipRand` `WindRand` | 0..2 | variation level of the matching weather item (`MisHeader::weather_rand`) |
 | `Clouds` | 0..2 | starting cloud cover |
 | `Precip` | 0..2 | starting precipitation |
 | `WindHeading` | 0..320 (integer degrees) | wind direction (0 in 206 files) |
-| `WindSpeed` | float 0..15 | m/s; manual says max 15 (observed max = 15) |
-| `WeatherRndInterval` | 0..96 (5 in 195) | hours between weather changes; manual says min 2, max 96 (observed min 0 and 1, so not enforced in data; OpenSH clamps to 2..96, `MisHeader::weather_interval_h`) |
-| `SeaType` | 0 / 80 / 150 (247/19/36) | not in the manual; meaning Unknown (sea-state or region preset?) |
-| `Briefing` | text, `|` = newline | briefing, including the author's headings (manual: free text) |
+| `WindSpeed` | float 0..15 | m/s; max 15 in the data |
+| `WeatherRndInterval` | 0..96 (5 in 195) | hours between weather changes; 0 and 1 occur in the data; OpenSH clamps to 2..96 (`MisHeader::weather_interval_h`) |
+| `SeaType` | 0 / 80 / 150 (247/19/36) | meaning Unknown (sea-state or region preset?) |
+| `Briefing` | text, `|` = newline | briefing, including the author's headings |
 
 Weather level names (data: the menu string table `en_menu.txt`, strings 4100–4103 "None,
 Light, Medium, Heavy" for fog, 4110–4112 "Clear, Partial, Overcast" for clouds, 4120–4122
@@ -54,13 +54,13 @@ flies as one formation behind its command unit.
 | `Class` | text, 237+338 distinct | unit class = file stem under `data/Roster/<Origin>/<Cat>/` (see "References"). |
 | `Type` | int (see table below) | numeric unit type; equals `UnitType` in the roster file in 42 332/42 355 resolved units (stock 3839/3839). |
 | `Origin` | text, 45 values | nationality = a folder name of `data/Roster/` (e.g. `British`, `German`, `Environmental`). |
-| `Side` | 0 / 1 / 2 | allegiance. 0 neutral, 1 Allied, 2 Axis, from the manual (green / red / blue colouring) and the stock data: over stock non-layer files, all 450 `Side=1` units are British/American/Canadian/Free French and all 127 `Side=2` units German/Italian; the 89 `Side=0` units are British/German/American mixes (neutral or unaligned). |
+| `Side` | 0 / 1 / 2 | allegiance. 0 neutral, 1 Allied, 2 Axis, from the stock data: over stock non-layer files, all 450 `Side=1` units are British/American/Canadian/Free French and all 127 `Side=2` units German/Italian; the 89 `Side=0` units are British/German/American mixes (neutral or unaligned). |
 | `Commander` | 0 / 1 | 1 = player-controlled. Only ever set on submarine units (Type 200/203): 720 units, all in playable missions; never in layer files. |
 | `CargoExt` `CargoInt` | -1..32 / -1..2 | `CargoExt`: 0-based index into `data/Sea/CargoDef.cfg`, the deck cargo (`notes/content/units/deck-cargo.md`); `CargoInt`: the holds' cargo kind (`notes/content/rules/overview.md`); -1 = none. Likely. |
-| `CfgDate` | `YYYYMMDD` | class/refit date: selects which dated version of the class applies (manual: version varies by date). Equals the roster `AppearanceDate` in only 29 % of units, so it is a chosen version date, not always the first one. One file has a typo (7 digits). Against the mission's own date (units of playable and layer files, 2026-12-15): mostly earlier (stock 666 earlier; OAE 190 earlier, 8 later; GWX 4805 earlier, 226 the same day; 2 GWX values not a date). |
+| `CfgDate` | `YYYYMMDD` | class/refit date: selects which dated version of the class applies. Equals the roster `AppearanceDate` in only 29 % of units, so it is a chosen version date, not always the first one. One file has a typo (7 digits). Against the mission's own date (units of playable and layer files, 2026-12-15): mostly earlier (stock 666 earlier; OAE 190 earlier, 8 later; GWX 4805 earlier, 226 the same day; 2 GWX values not a date). |
 | `DeleteOnLastWaypoint` | bool | remove unit when it finishes its path |
 | `DockedShip` | bool | present in most units (absent in some groups); `true` for 10 420 units, mostly harbour objects. Meaning Likely: unit is moored/docked. Docked units by set (all `.mis`, 2026-12-14): stock 432 (422 with exactly one waypoint, 10 with five; 402 first waypoints at speed 0, 20 at 5 kn), OAE 9468 (1238 with waypoints, 1220 of them one, 1142 first waypoints at speed 0; 38 units with a `Speed` > 0), GWX 10 940 (1306 with one waypoint, 1300 at speed 0); the first waypoint lies a median 360–465 m off (a heading mark, Likely). OpenSH: `MisUnit::docked` (`documentation/simulation/ai.md`, "Docked ships"). |
-| `GameEntryDate`, `GameEntryTime`, `GameExitDate`, `GameExitTime` | date, `HHMM` | active window of the unit (manual: entry/exit dates). Dates 1936..1947; defaults `19451231` / `0` and `19380101`. |
+| `GameEntryDate`, `GameEntryTime`, `GameExitDate`, `GameExitTime` | date, `HHMM` | active window of the unit. Dates 1936..1947; defaults `19451231` / `0` and `19380101`. |
 | `EvolveFromEntryDate` | bool | Likely: whether `CfgDate` follows the entry date over time (class "evolves"). Over every `.mis` (2026-12-15) mostly false; see the group survey above. |
 | `Long`, `Lat`, `Height` | float | start position (see coordinates) |
 | `Heading` | float 0..360 | degrees |
@@ -88,10 +88,9 @@ All waypoint sections have the same 7 keys: `Speed` (float), `Radius` (float, 0.
 - `Loop=-1` in 164 324 of 192 050 waypoints; otherwise it is an index <= the number of waypoints of
   that path (27 726 cases, 0 violations), so it names the waypoint to jump back to (Likely),
   taken with `LoopProbability` percent.
-- `Radius` = random placement radius of the waypoint (manual: "random placement radius"). For
-  minefields it is the field width (manual); units of radius are not established (small values
-  such as 0.3 and 15.0 occur). OpenSH reads a minefield's as half the width in km (the
-  observer's reading, 2026-12-14; `[OrdnanceUnit N]` below).
+- `Radius`: units are not established here (small values such as 0.3 and 15.0 occur; the
+  campaign layers read as km, [campaign-layers.md](campaign-layers.md)). OpenSH reads a
+  minefield's as half the width in km (`[OrdnanceUnit N]` below).
 - Ordnance waypoints always have `Speed=0`, `Loop=-1`, `LoopProbability=100`.
 - A group's waypoints belong to the group's units: almost only unit 1 (the command unit)
   of a group carries waypoints (18 128 of 18 178 group-unit waypoints; stock layer: 478 for 101 groups).
@@ -121,8 +120,7 @@ Keys: `Name`, `Class` (`Minefield` 692 / `AntiSubNet` 515, over all sets), `Type
 `Origin`, `Side`, `GameEntryDate/Time`, `GameExitDate/Time`, `Long`, `Lat`, `Height` (<= 0,
 -13..0), `Heading`, `RandStartRadius`, `Density` (0..200; mines per area, Likely; 0 for nets),
 `HeightIntervalMin` (-75..-1) and `HeightIntervalMax` (-25..0) (depth band of the field), `NextWP`.
-Geometry is entirely in the waypoints (manual: minefields defined by waypoints, nets start at
-the entity).
+Geometry is entirely in the waypoints.
 
 Counts over all `.mis` incl. the campaign layers (2026-12-13, `opensh_sim::hazards`):
 stock 78 minefields / 46 nets (all in the campaign layers; stock single missions have none),
@@ -132,9 +130,7 @@ with density and a line or radius, a net with a line): stock 122, OAE 501, GWX 5
 reading). OpenSH's reading, all *Likely* or guesses (`documentation/open-values.md`):
 minefield waypoint `Radius` in km as half the width of the field (the circle swept along
 the line; circles that overlap at a waypoint do not double the density); `Density` as mines
-per km², drawn square by square of the minefield object's `SquareLength` (20 m): the
-observer's reading, 2026-12-14 (`notes/observed/combat/hazards.md`, "Crossing a wide field";
-before, read as the percent of squares holding a mine, 25× as dense). Values over all sets:
+per km², drawn square by square of the minefield object's `SquareLength` (20 m). Values over all sets:
 stock mostly 75 (57 of 78) and 1 (12); OAE and GWX 3..100, with 65 and 75 the commonest; 200
 in 2 stock fields. Large waypoint radii (5-20 km) go with low
 densities (3-15), harbour approaches (0.2-0.5 km) with high ones. Example (OAE scripted
@@ -158,23 +154,23 @@ entity's `Long`/`Lat` through the waypoints, `Height` (-13..0) the depth of the 
 Keys: `ObjName` (text, the identifier other sections use), `Obj` (kind), `ObjType`
 (importance), `RenownAwarded` (0..7000; 0 in 208/375), then kind-specific keys.
 
-| `Obj` | Kind (per manual fields) | Extra keys | Count |
+| `Obj` | Kind | Extra keys | Count |
 |-------|---------------------------|------------|-------|
 | 0 | destroy N of a class | `ClassName`, `No` (1..50) | 194 (3 GWX use the key `Class` instead of `ClassName`) |
 | 1 | reach a map zone | `ZoneName` | 47 |
 | 2 | sink tonnage | `Tonnage` (30..52000), `TonnageType` (0..2) | 134 |
 
-`ObjType`: 0 (256) primary, 1 (87) secondary, 2 (2) hidden, 3 (30) unknown, per the manual's
-three importance types in the order listed. Evidence for 2: the only `Show` event (Cmd=1 on an
+`ObjType`: 0 (256) primary, 1 (87) secondary (Likely), 2 (2) hidden, 3 (30) unknown.
+Evidence for 2: the only `Show` event (Cmd=1 on an
 objective) targets a type-2 objective. 3: 25 of 31 events with `Cmd=5` (show and complete)
 target type-3 objectives; in the stock convoy mission both type-3 objectives (a troop
 transport, two tankers) are completed only by such events, three alternative events for the
 tankers (two of one tanker class, two of the other, one of each). Reading: an optional bonus
-objective that appears when achieved (Likely; OpenSH shows it when completed). The manual's
-`TonnageType` (Merchant ... Any) option order is not shown; statistically 0 any, 1 merchant,
-2 warship (Likely, `notes/content/rules/overview.md`).
+objective that appears when achieved (Likely; OpenSH shows it when completed).
+`TonnageType`: statistically 0 any, 1 merchant, 2 warship (Likely,
+`notes/content/rules/overview.md`).
 
-`RenownAwarded` (0..7000) is the objective's reward (manual: "Renown Awarded"); OpenSH sums it
+`RenownAwarded` (0..7000) is the objective's reward; OpenSH sums it
 over the completed objectives in the debriefing.
 
 The objective's goal is self-contained (class and count, zone, tonnage), and events can also
@@ -188,7 +184,7 @@ objective either way (Likely).
 
 Keys: `TrigName` (identifier, referenced by events), `Type` (0..5), then:
 
-| `Type` | Manual name | Extra keys | Count |
+| `Type` | Name | Extra keys | Count |
 |--------|-------------|------------|-------|
 | 0 | Reach Zone | `ZoneName` | 39 |
 | 1 | Time | `Time` (int, -5..150) | 26 |
@@ -197,9 +193,8 @@ Keys: `TrigName` (identifier, referenced by events), `Type` (0..5), then:
 | 4 | Class destroyed | `ClassName`, `No` (1..5) | 73 |
 | 5 | Tonnage | `Tonnage`, `TonnageType` | 35 |
 
-Type codes follow the manual's list order (Reach Zone, Time, Unit destroyed, Class destroyed,
-Objective, Tonnage) only partly: the key sets prove the mapping 0 zone, 2 objective, 3 unit, 4
-class, 5 tonnage; 1 is Time by elimination. `Time` reads as minutes since the start (Likely,
+The key sets prove the mapping 0 zone, 2 objective, 3 unit, 4 class, 5 tonnage; 1 is Time by
+elimination. `Time` reads as minutes since the start (Likely,
 weak: values -5..150, mostly 1..12; the stock air-cover mission launches its air groups at 5;
 `notes/content/rules/overview.md`).
 
@@ -221,9 +216,8 @@ count equals `TriggersNo` in 268/268 events), then:
 | 1 | objective update | `Obj` (objective name), `Cmd` (1, 4 or 5) | 70 |
 | 2 | instance update | `Inst` (unit or group name), `Cmd` (always 1) | 30 |
 
-`Cmd` is likely a bit mask matching the manual's check boxes (Show, Fail, Complete): 1 = Show,
-4 = Complete (Cmd=4 events use triggers such as "objective done"), 5 = Show+Complete, 2 would
-be Fail (never seen). For type 2, 1 = Spawn (manual: Spawn, Delete; Delete = 2 presumably).
+`Cmd` is likely a bit mask: 1 = Show, 4 = Complete (Cmd=4 events use triggers such as
+"objective done"), 5 = Show+Complete; 2 never occurs. For type 2, 1 = Spawn (Likely).
 
 Several triggers: **all** must have fired (Likely, strong). The flak course's four "5 planes"
 events list class triggers whose counts add up to five (5 of A; 4 of A and 1 of B; 3 and 2;
@@ -238,6 +232,5 @@ nothing to do).
 
 ### [EditorParams]
 
-`InitLongOff`, `InitLatOff` (floats), `ZoomIndex` (0..7, 0 in 238). Editor view state only
-(manual: map position and zoom). 262 of the 604 offset values are far outside the world range
+`InitLongOff`, `InitLatOff` (floats), `ZoomIndex` (0..7, 0 in 238). Editor view state only. 262 of the 604 offset values are far outside the world range
 (|v| > 3e7, up to 1.1e10): uninitialised-looking, ignore them.

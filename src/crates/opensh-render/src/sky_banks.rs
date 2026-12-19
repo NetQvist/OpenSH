@@ -14,11 +14,10 @@ use crate::effects::data_effect::{DataBitmap, curve_at};
 use crate::effects::rand3;
 use crate::scene::TextureData;
 
-/// The puffs' opacity against the data's. *Our fit* to an agent playing the original with
-/// the GWX mod pack (`notes/observed/presentation/clouds.md`): read as the data gives it,
+/// The puffs' opacity against the data's. *Our fit* (with the GWX mod pack): read as the data gives it,
 /// the overhead bank's hundreds of flat puffs (each wider than its height above the eye)
 /// sum to an even pale veil that hides the data's cloud layer (straight up in heavy fog at
-/// 19:35 sRGB 156, 165, 172 ± 2 even at 0.15 of it) where the original's sky is its picture
+/// 19:35 sRGB 156, 165, 172 ± 2 even at 0.15 of it) where the wanted sky is its picture
 /// and cloud layer with soft grey blotches (106, 129, 143 ± 14); without the banks 96, 118,
 /// 132 ± 7; at this share 116, 134, 145 ± 5, the layer's streaks seen through the banks.
 const OPACITY_FIT: f32 = 0.03;

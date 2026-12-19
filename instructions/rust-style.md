@@ -9,7 +9,7 @@ reporting or committing: `test-runs.md`.
   (the executable crate is `opensh`).
 - Edition 2024, MSRV 1.95 (`rust-version` in the workspace), x86-64.
 - `unsafe` only in `opensh-memtrack`, each use justified in a comment and in the docs.
-- Crate layout and layering per ADR 0006 (`documentation/architecture.md`). Create crates
+- Crate layout and layering (`documentation/architecture.md`). Create crates
   when first needed. A crate depends only on lower layers.
 - Create a new crate's `src/lib.rs` (or `main.rs`) **before** its `Cargo.toml`: the workspace
   takes every folder under `crates/`, and a manifest without a target breaks the build for
@@ -31,9 +31,9 @@ reporting or committing: `test-runs.md`.
   exactly (`clippy.toml`; `#![cfg_attr(test, allow(clippy::float_cmp))]` at each crate root,
   `#![allow(clippy::float_cmp, clippy::unwrap_used)]` atop each test binary: add them to a
   new crate or test binary).
-- Licences of new dependencies must be GPL-3-compatible (ADR 0002). New or updated
+- Licences of new dependencies must be GPL-3-compatible. New or updated
   dependencies must pass `cargo deny check` (policy `src/deny.toml`) and `cargo audit`; do not
-  add allowed licences without checking the ADR.
+  add allowed licences without checking the policy.
 
 ## Errors and logging
 - Parsers never panic on bad input; return `Result` with descriptive errors (`thiserror`

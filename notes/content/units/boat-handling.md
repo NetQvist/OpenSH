@@ -3,10 +3,9 @@
 What each submarine's data says about its handling, and what OpenSH derives from it
 (`documentation/simulation/README.md`, "Per-boat handling"). Boats are named by type; values from
 the unit's `.sim` (`notes/formats/sim/README.md`) and `.cfg` (`notes/formats/cfg.md`). The English museum
-text's "Dive time" (`notes/formats/log.md`) is listed for reference only: it is description text the
-game does not use (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
+text's "Dive time" (`notes/formats/log.md`) is listed for reference only: it is description text.
 
-| **Provenance** | Read through `opensh-sim::data` (`cargo test`, group `real_handling`: `real_handling_derived_terms`, `real_handling_table`) on stock, OAE and GWX, 2026-12-12. Observations: by an agent playing the original stock game (2026-12-12); observer input: the observer, 2026-12-12. |
+| **Provenance** | Read through `opensh-sim::data` (`cargo test`, group `real_handling`: `real_handling_derived_terms`, `real_handling_table`) on stock, OAE and GWX, 2026-12-12. |
 |---|---|
 
 ## Data (stock)
@@ -26,11 +25,10 @@ game does not use (the observer, 2026-12-13, `notes/observed/handling/dive-seque
   every bow plane (read as the authority left without the screws' wash; 0 = no wash term).
 - Hull drag `LR`: 0.3 surfaced on every stock boat but the XXI (0.97); 0.2 submerged
   (Type II 0.5).
-- Rudder angle and rate: no data value; every boat uses the observed VIIC's 40° and
-  9.7°/s (the observer, 2026-12-12: about 40° and 10°/s on every boat). Centre of gravity:
-  no longitudinal value in the data (`gc_height` is vertical); OpenSH assumes mid-length
-  for every boat (the observer, 2026-12-12) and uses no lever from it.
-- The museum's dive times (description text, not used) are the same in all three sets for
+- Rudder angle and rate: no data value. Centre of gravity: no longitudinal value in the
+  data (`gc_height` is vertical); OpenSH assumes mid-length for every boat and uses no
+  lever from it.
+- The museum's dive times (description text) are the same in all three sets for
   the boats they share; the mods add boats with 9-42 s.
 
 ### Set differences
@@ -56,23 +54,18 @@ game does not use (the observer, 2026-12-13, `notes/observed/handling/dive-seque
 | XXI | 0.40 | 0.40 | 1.87 | 4.1 |
 
 Every boat: rudder and stern planes 0.05 without wash, stern planes' share 0.5 (the speed
-law has no bollard terms since round 6: the screws' push follows the plant's power,
-`documentation/simulation/depth.md`). The flood time (at the full rate; near the
+law has no bollard terms: the screws' push follows the plant's power,
+`documentation/simulation/depth/dive-sequence.md`). The flood time (at the full rate; near the
 surface the tanks fill at a third of it, `physics::dive::flood_share`) is the main ballast
-(submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.41 (the observer,
-2026-12-13: what sets the dive; one constant fit so that the VIIC's 104 t / 10 000 gives
-the 4.29 s fitted with the observer's filling curve to the observer's estimates from play on the stock game at
-1×, default realism, 2026-12-12, `notes/observed/handling/handling-response.md`, the agent's
-crash dive from 10 kt a minute after surfacing and a clean surfaced crash dive from 17 kt;
-was × 0.55 and 5.72 s until the near-surface refit, when the tanks still held 40 % at the
-agent's crash order). OAE: IID 2.5 s, IIA 3.4, VIIC 4.9, IXC 5.1, IXD2 9.7; GWX: IID
+(submerged less surfaced displacement) over `ManBT_flood_speed`, × 0.41 (one constant for
+every boat; the VIIC's 104 t / 10 000 gives 4.29 s; was × 0.55 and 5.72 s until the
+near-surface refit). OAE: IID 2.5 s, IIA 3.4, VIIC 4.9, IXC 5.1, IXD2 9.7; GWX: IID
 2.2, IIA 3.4, VIIC 4.3, IXC 5.1, IXD2 6.4. Boats without a flood speed (OAE and GWX IIB,
 OAE VIIC/41, the XXIII) keep the VIIC's 4.29 s. Until 2026-12-13 the flood time came from
-the museum's dive time (`13 s + 2.3 × (museum − 27 s)`, IIA 31.4 s, IXC 36 s), fit to the
-IXC and IIA crash dives from flank; under the ballast law those dives are far too fast
-(below). Before the filling curve (same day) the constant was 1.25 and the VIIC 13 s.
+the museum's dive time (`13 s + 2.3 × (museum − 27 s)`, IIA 31.4 s, IXC 36 s). Before the
+filling curve (same day) the constant was 1.25 and the VIIC 13 s.
 
-## The model against the data and observations
+## The model's results
 
 Stock, test `real_handling_table` (turning circle at flank, hard over; time to 90 % of
 flank from rest surfaced; crash dive from flank: deck under (keel 1.3 m below the surfaced
@@ -93,9 +86,8 @@ trim), periscope depth, 50 m; periscope depth in gauge terms under the keel datu
 OAE and GWX give the same circles; their dive times differ by the periscope depths and OAE's
 lower submerged drag on its IX and XXI.
 
-Round 9 (2026-12-19; the turn by the rudder's force at its own place, twoteam/
-answers_round9_boat.md r7dive DIV 9.4 (A)), stock, the same test (the dive columns as the
-current dive law gives them):
+Since 2026-12-19 (the turn by the rudder's force at its own place), stock, the same test
+(the dive columns as the current dive law gives them):
 
 | Type | Circle surfaced / at 30 m | 90 % flank | Deck under / periscope depth / 50 m |
 |---|---:|---:|---:|
@@ -107,37 +99,17 @@ current dive law gives them):
 | IXD2 | 359 / 314 m (4.1 / 3.6 L) | 27.9 s | 20.9 / 39.8 / 78.0 s |
 | XXI | 763 / 427 m (9.9 / 5.6 L) | 26.7 s | 20.1 / 33.4 / 54.6 s |
 
-Against observations (by an agent playing the original stock game, 2026-12-12; test
-`real_handling_observed_classes`):
-- Flank from a standstill: IXC within 0.8 kt, IIA within 1.3 kt (after the 2026-12-12
-  refit of the power ramp and surfaced drag to the observer's VIIC runs).
-- Crash dive from flank: the agent's depth series (IXC and IIA barely deeper for 20-30 s,
-  45 and 46 m at 75 s) and the same figures in the observer's figures of 2026-12-12 are
-  estimates, not measurements (the observer, 2026-12-13,
-  `notes/observed/handling/dive-sequence.md`, "Crash dives by class"); the test prints
-  them only. The observer's relation instead: not clearly different, the IXC a few metres
-  behind the VIIC at 75 s (sluggish in the first seconds), the IIA level or slightly ahead
-  (under first); the gap from getting under. Model under the ballast law (test
-  `real_handling_response_crash_dive`, from flank): VIIC 67.4 m at 75 s, IXC 63.4 m (4.0 m
-  behind), IIA 65.5 m (1.9 m behind; her motors make 6.9 kt to the VIIC's 7.6); fully
-  under VIIC 21.0 s, IXC 26.5 s, IIA 18.8 s. Each class's ballast (submerged less surfaced
-  displacement) and `ManBT_flood_speed` set its flood time, and every class fills at the
-  same near-surface share (`physics::dive::flood_share`); no per-boat constant. The
-  observed boats keep more way on the surface (IXC 18 → 10 kt in 30 s, IIA 13 → 8 kt in
-  20 s; open).
-- The VIIC's observed crash dive from 10 kt a minute after surfacing stays within 3.25 m
-  (tolerance 3.5; `notes/observed/handling/surfacing.md`).
+Crash dive from flank under the ballast law (test `real_handling_response_crash_dive`):
+VIIC 67.4 m at 75 s, IXC 63.4 m (4.0 m behind), IIA 65.5 m (1.9 m behind; its motors make
+6.9 kt to the VIIC's 7.6); fully under VIIC 21.0 s, IXC 26.5 s, IIA 18.8 s. Each class's
+ballast (submerged less surfaced displacement) and `ManBT_flood_speed` set its flood time,
+and every class fills at the same near-surface share (`physics::dive::flood_share`); no
+per-boat constant. VIIC periscope depth 23.1 s from 10 kt; circle 272 m (the 1940 trials:
+270 m).
 
-Observer figures (the observer, 2026-12-12, approximate, from play; checks only, below the
-observations): VIIC tanks about 10 s, periscope depth 35-45 s, 50 m about
-1.5 min; IID quickest, IX slowest; turning circle at flank about 300-400 m. Ours: VIIC
-periscope depth 23.1 s from 10 kt (observed about 20 s); circle 272 m, slightly below the
-observer's feel and on the 1940 trials' 270 m. (The observer's later timed runs,
-`notes/observed/handling/handling-response.md`, supersede these figures where they overlap.)
-
-Periscope depth (P) from the surface at Standard (the dive sequence of 2026-12-13,
-`notes/observed/handling/dive-sequence.md`; test `real_handling_response_dive_sequence`; s from the
-order: deck under / fully under / motors / periscope depth, overshoot):
+Periscope depth (P) from the surface at Standard (test
+`real_handling_response_dive_sequence`; s from the order: deck under / fully under /
+motors / periscope depth, overshoot):
 
 | Type | Stock | OAE |
 |---|---|---|
@@ -148,9 +120,8 @@ order: deck under / fully under / motors / periscope depth, overshoot):
 | XXI | 25.1 / 40.2 / 45.2 / 45.3 s, 0.65 m | |
 
 The stock VIIC at Flank 42.2 s, stopped 75.8 s; from 50 m at Standard 69.1 s without a
-blow. The observer's order IID, IIA, VIIC, IXs holds in stock; in OAE the VIIC (59.1 s, a
-slower Standard and 96 t / 8 000) comes after the IXC (55.4 s), open; the test stops
-there, before GWX.
+blow. In stock the order is IID, IIA, VIIC, IXs; in OAE the VIIC (59.1 s, a slower
+Standard and 96 t / 8 000) comes after the IXC (55.4 s); the test stops there, before GWX.
 
 Open:
 - The XXI's circle (10 L surfaced, 5.6 L at 30 m under the rudder's force) follows its

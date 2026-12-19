@@ -164,9 +164,11 @@ pub(super) fn stations(
         match calm {
             Some((history, heave_rate)) => {
                 let crossing = history.crossed(now, p);
+                let deck = now.height(p) as f32;
                 HullStation {
                     half_breadth,
-                    deck: now.height(p) as f32,
+                    deck,
+                    wave: deck - cut.station(k).margin(),
                     rise_rate: (heave_rate + history.pitch_rate * now.lever(p)) as f32,
                     crossing_age: crossing.map_or(f32::INFINITY, |c| (now.t - c.t).max(0.0) as f32),
                     crossing_rate: crossing.map_or(0.0, |c| c.rate as f32),

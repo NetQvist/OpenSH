@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed (`SeaInf.raw`, `SeaInf.bmp`, `Env.cfg`, `EnvColors_*.dat` structure, `SkyColors_*.dat` structure); Likely (colour byte order, which sky tile / weather index is used when); Unknown (selection logic) |
-| **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat/README.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1`, mission `SeaType` keys (`mis/README.md`) and `notes/observed/presentation/exterior-rendering.md`. |
+| **Provenance** | Bytes of every file in `data/Env/` of all three sets (9 files each); `Env.cfg` and `Cfg/Sim.cfg` text; container walk per `dat/README.md`; property trees parsed (171/171 colour sets); embedded textures decoded and viewed; `SeaInf.raw` rendered; compared with `Maps/Map1` and mission `SeaType` keys (`mis/README.md`). |
 | **Files** | `data/Env/`: `Env.cfg`, `SeaInf.raw`, `SeaInf.bmp`, `EnvColors_{Atl,Med,Arct}.dat`, `SkyColors_{Atl,Med,Arct}.dat`: 9 files in each of stock, OAE, GWX. |
 | **OpenSH parser** | `opensh_world::environment` (`EnvColors` for `EnvColors_*.dat`, `SeaConstants` for `EnvData`/`EnvSim` of `scene.dat`); `regions` for `SeaInf.raw`. All 9 colour tables of the three sets load (3 weather types; 7 or 6 sets each). Used for the sea's colours (`documentation/rendering/README.md`, "Water look"). |
 
@@ -166,37 +166,17 @@ i at column i mod 4, row i div 4), the same picture in every weather type
   attenuation 0.06; GWX fog 1.25, light 2.0, waves 1.0, amplitude 0.5 (details `cfg.md`). These scale
   how fog/light/waves affect detection, not the colours.
 
-## Relation to the observed rendering (`notes/observed/presentation/exterior-rendering.md`)
-Observations here are the observer's screenshots of the original (2026-12-11).
-- Water "dark blue-green/teal, desaturated" matches `WaterLightColor` 26,39,44 / `WaterDarkColor`
-  10,23,23 (stock Atl, high sun) and lighter fog toward the horizon (`FogColor` 208,226,239 at 90
-  deg, 166,176,187 at 45/15 deg): consistent with the observed pale grey-blue haze (our note).
-- Underwater "grey-teal fog" matches `UnderwaterFogColor` 50,84,103 and Up/Down colours with the
-  extra factors; "silvery surface from below" has no obvious counterpart.
-- The sky sheen visible in the water comes from the `reflex_*` map (Likely; type-13 `specular`
-  channel), the "no sharp planar reflection" observation fits a texture lookup instead of mirror
-  rendering, but `WaterReflection` with `Reflection=true` suggests a reflection pass exists
-  (our note; Open).
-- Ship wake colours (`ShipWake*Color`: near white above water, greyer below) match the white foam
-  observed.
-
 ## Sea constants in `scene.dat` (as loaded)
 `EnvData` (one body per set): `LightColor` 57,80,94 and `DarkColor` 3,11,12 in all three
 sets; `FresnelCoef` 10 in all; `ReflIntensity` 0.9 stock, 1.0 OAE/GWX; `ReflBias` 0 stock,
 0.5 OAE, 0.027 GWX; `Fog` 300, 1000, 878016 in all. `EnvSim.Wind.WavesProperties`: four bands
 at wind 0, 4, 8, 15 m/s; stock `FresnelCoef` 5, 5, 5, 6 and `ReflIntensity` 0.9, 0.9, 0.9,
 0.8; OAE/GWX `FresnelCoef` 8, 8, 8, 10 (GWX 12) and `ReflIntensity` 1.0 (GWX 0.95 at
-15 m/s). The bands' `Scale` (X / Y / Z) and the `SeaFoam` keys per set, with the sea
-seen at those winds: `../observed/presentation/sea-state.md`.
+15 m/s).
 
-Our reading (Likely, fitted to the observer's screenshots of the original, 2026-12-11,
-`notes/observed/presentation/environment.md`, and to the wake and station views observed by an agent
-playing the original stock game, 2026-12-12, `notes/observed/presentation/wake.md`, `notes/observed/ui/stations.md`; not confirmed): the sea's reflectance rises from a tenth of `ReflBias` straight down (read at full value OAE's 0.5 turns the sea into a pale sky mirror, so the factor is our fit; the true use is Unknown) to
+Our reading (Likely, not confirmed): the sea's reflectance rises from a tenth of `ReflBias` straight down (read at full value OAE's 0.5 turns the sea into a pale sky mirror, so the factor is our fit; the true use is Unknown) to
 the band's `ReflIntensity` at grazing angles with `EnvData.FresnelCoef` as the exponent of
-`(1 − cos θ)`. With the band's `FresnelCoef` (5) as the exponent the sea at a few hundred
-metres came out much brighter than observed; its meaning is Unknown. Steep views of the
-sea in the observer's screenshots (36,55,61 at noon) match `WaterLightColor` (38,57,68 at 45–90°), so the water
-colours are display colours of the water body.
+`(1 − cos θ)`. The meaning of the band's `FresnelCoef` (5) is Unknown.
 
 Stock Atlantic, weather 0, `WaterLightColor`/`WaterDarkColor`/`FogColor`: 90° and 45°
 38,57,68 / 16,35,35 / 208,226,239 and 166,176,187; 2° 33,46,52 / 16,27,27 / 98,81,90;
@@ -215,13 +195,10 @@ GWX; rise 0.8 s stock, 0.5 s OAE, 1.1 s GWX); the angles bound the slope angle (
 or the slope itself, near-equal here) over which foam builds when `UseSlope` is on;
 `TextureScale` the metres of a foam tile (30 in all sets); `AnimationSpeed` the foam
 frames a second (0: no animation in the mod sets). `MaskTextureScale` and `WindSpeed`: names
-only (Unknown, not used). The two-team specification 5.10 (A) says the foam fades about
-4 s after the crest passes and animates at about 9 frames a second; the data's numbers
-(2.5 s / 1.7 s, 16 / 0 frames a second) differ and win. Used by `opensh-render` (slope
+only (Unknown, not used). Used by `opensh-render` (slope
 gate, texture scale, frame rate, and the speeds as the whitecap foam history's rise and fall,
-`documentation/rendering/ocean/shading.md` "Foam rise and fade"). The spec's corrected 5.10 (A) now
-also reads the rates from this block. No key of the block holds the wind from which
-whitecaps appear (spec 5.10 (A): about 9 / 7 / 5 m/s); those are constants of ours.
+`documentation/rendering/ocean/shading.md` "Foam rise and fade"). No key of the block holds
+the wind from which whitecaps appear; that is a constant of ours.
 
 ### Under water (`EnvData.Underwater`, `EnvSim.FogDistances`)
 Values as loaded (`real_world_environment_colours`, 2026-12-12): `Underwater.FresnelCoef`
@@ -239,7 +216,7 @@ order, one per fog level 0..3 Likely), objects / sea / sky, (min, max): stock (0
 (−0.01, 0.04) / (0.005, 0.035) / (2, 2.1). OAE: objects 0.8 / 0.45 / 0.25 / 0.05, sea 0.7 /
 0.4 / 0.25 / 0.05. GWX: objects and sea 0.838 (sea 0.6) / 0.475 / 0.267 / 0.076. Our reading
 (Low): relative fog ends for objects, the sea and the sky (the sky's beyond 1: no fog drawn
-on the sky, as the original's fog pictures show), relative to a far distance not known;
+on the sky), relative to a far distance not known;
 OpenSH draws its fog levels 2 and 3 with the stock sea ratios to level 1
 (`documentation/rendering/weather.md`).
 
@@ -247,21 +224,10 @@ Our reading (Low): the three `Underwater.Fog` floats are a fog start, end and de
 as model units of about 10 m (`notes/content/world/world.md`) the start/end give fog from behind
 the camera to about 180 m, and `UnderwaterObjectsRelativeZMax` 0.018 of a 10 km far
 distance is also 180 m; read as 1/m the density 0.0121 gives the same order (half the
-contrast gone at 57 m, 1 % left at 380 m). The two-team specification
-(twoteam/behaviour_spec_two_team.md 5.14 (A), answers_round6_water, 2026-12-18) reads the
-start and end in tens of metres (a straight-line fade from 40 m behind the eye to 180 m, GWX
-150 m) and the third value as a packed colour (60,70,80), a start value the tables replace
-like `UpLight` / `DownLight` (A?); `UnderwaterObjectsRelativeZMin/Max` have no use found (A?).
-OpenSH follows that reading since then (it used the third value as an extinction in 1/m
-before). The observer's side-by-side screenshot of the original stock game (2026-12-12, academy
-navigation course, 16:50 in June, camera under water beside the surfaced boat) shows the far
-water at 15,24,29: the hue of `UnderwaterFogColor` 50,84,103 at about 0.3 of its
-brightness, the whole hull and the floor 10–20 m below the keel clearly visible.
-In the open Atlantic beside a surfaced boat (observed by an agent playing the original stock
-game, 2026-12-13, `notes/observed/presentation/underwater.md`) the deep water is the fog
-colour at about its own display values by day (58,87,107 against 50,84,103), in clear and
-overcast weather alike: so the academy's darker water is Likely another region's table or a
-deeper camera (Unknown).
+contrast gone at 57 m, 1 % left at 380 m). OpenSH's reading (Low): the start and end in
+tens of metres (a straight-line fade from 40 m behind the eye to 180 m, GWX 150 m) and the
+third value as a packed colour (60,70,80), a start value the tables replace like `UpLight` /
+`DownLight`; `UnderwaterObjectsRelativeZMin/Max` have no use found.
 
 ## Open questions
 - Selection logic: which of the 3 weather sets and the altitude bracket (the sky tile:

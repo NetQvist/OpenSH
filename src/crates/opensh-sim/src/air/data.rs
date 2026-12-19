@@ -8,7 +8,8 @@
 //!   (radius of action, km; Likely), `Length`/`Width` (fuselage length, wing span),
 //!   `[Loadout N] Name`.
 //! - `.sim`: `cmdr_AIAirplane` `min_height` (m; lowest flying height, used as the attack
-//!   height) and `level_bomber` (`notes/formats/sim/README.md`).
+//!   height) and `level_bomber` (`notes/formats/sim/README.md`); `unit_Airplane`'s propulsion
+//!   `max_speed` (knots), the top speed it flies at, before the cfg's `MaxSpeed`.
 //! - `.zon`: the largest `ColisionableObject` `Hit_Points` (the fuselage; stock patrol
 //!   aircraft 50) on the scale of the shells' `AmmoDamageInfo` effects
 //!   (`notes/formats/zon.md`), the damage pool of a class without crash parts; the damage
@@ -335,6 +336,29 @@ impl AircraftParams {
     }
 }
 
+/// The top speed (knots) of the flight model in `<stem>.sim`: the `unit_Airplane` record's
+/// propulsion `max_speed` (the record nests the ship record it builds on), if positive.
+fn sim_top_speed(vfs: &Vfs, stem: &str) -> Option<f64> {
+    let bytes = vfs.read(&format!("{stem}.sim")).ok()?;
+    let scene = Scene::parse(&bytes).ok()?;
+    scene
+        .controllers
+        .iter()
+        .filter(|c| c.class == "unit_Airplane")
+        .find_map(tree)
+        .and_then(|t| {
+            t.number("unit_Ship.Propulsion.max_speed")
+                .or_else(|| t.number("Propulsion.max_speed"))
+        })
+        .filter(|v| v.is_finite() && *v > 0.0)
+}
+
+/// The top speed (m/s) from the flight model's figure (`sim`, knots), else the unit list's
+/// (`listed`, knots), else `stand_in` (m/s).
+fn top_speed(sim: Option<f64>, listed: Option<f64>, stand_in: f64) -> f64 {
+    sim.or(listed).map_or(stand_in, |kn| kn * KNOT)
+}
+
 /// Loads an aircraft class from its cfg (`ini`, `[Unit]` section `unit`) and the companion
 /// files `<stem>.sim/.zon/.eqp/.sns`. Missing values fall back to the stand-in's.
 pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams {
@@ -344,7 +368,11 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
             .and_then(opensh_formats::ini::parse_f64_comma)
             .filter(|x| x.is_finite() && *x > 0.0)
     };
-    let max_speed = cfg("MaxSpeed").map_or(d.max_speed, |v| v * KNOT);
+    // The top speed the aircraft flies at is its flight model's (the `.sim`'s `unit_Airplane`
+    // propulsion `max_speed`, knots); the cfg's `MaxSpeed` is the unit list's figure and only
+    // stands in without one. The two agree in most data sets, but a mod may rewrite the cfg
+    // figure alone (a patrol flying boat listed at 350 against the 190 it flies).
+    let max_speed = top_speed(sim_top_speed(vfs, stem), cfg("MaxSpeed"), d.max_speed);
     let min_speed = cfg("MinSpeed")
         .map_or(d.min_speed, |v| v * KNOT)
         .min(max_speed);
@@ -528,4 +556,29 @@ pub struct AirLibrary {
     pub radars: BTreeMap<String, RadarSet>,
     /// Aircraft torpedoes by lower-case link (the `T` pylons of the sets' aircraft).
     pub torpedoes: BTreeMap<String, AirTorpedo>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_flight_models_top_speed_wins_over_the_listed_one() {
+        let stand_in = 50.0;
+        assert_eq!(top_speed(Some(190.0), Some(350.0), stand_in), 190.0 * KNOT);
+        assert_eq!(top_speed(None, Some(350.0), stand_in), 350.0 * KNOT);
+        assert_eq!(top_speed(None, None, stand_in), stand_in);
+    }
+
+    #[test]
+    fn an_aircraft_without_a_flight_model_flies_at_its_listed_speed() {
+        // No `.sim` in an empty file system: the cfg's figure stands.
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).expect("empty vfs");
+        assert_eq!(sim_top_speed(&vfs, "Air/Nothing/Nothing"), None);
+        let ini = Ini::parse_str("[Unit]\nMaxSpeed=150\nMinSpeed=80\n", Comments::Inline);
+        let unit = ini.section("Unit").expect("unit");
+        let p = load(&vfs, &ini, unit, "Air/Nothing/Nothing");
+        assert!((p.max_speed - 150.0 * KNOT).abs() < 1e-9);
+        assert!((p.min_speed - 80.0 * KNOT).abs() < 1e-9);
+    }
 }

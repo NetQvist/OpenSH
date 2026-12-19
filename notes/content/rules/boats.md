@@ -3,12 +3,12 @@
 | | |
 |-|-|
 | **Status** | Confirmed for structure, cross-references (zone ids, string ids, gun/ammo/torpedo indices) and values; Likely for the economic meaning (price = renown cost, dates = earliest availability) |
-| **Provenance** | `[SUBMARINE0..3] [SUBMARINE_AMMO0..10] [SUBMARINE_AMMOLIMITS1..4] [TORPEDO_TYPE0..9] [CONING_TYPE0..12] [AMMO_TYPE0..10] [Z01] [M01] [A01] [A02] [S01..S03] [EQUIP0..6] [SPECIAL0..2] [COLOR_0..2]` of `data/Cfg/Basic.cfg`, plus `submarine.cfg`, of `assets/{stock,oae,gwx}`; string ids resolved in `data/Menu/en_menu.txt`; zone ids resolved in `data/Zones.cfg`; compared with `notes/manual/uboat-types.md`, `notes/manual/torpedoes.md`, `notes/manual/deck-and-flak-guns.md`, `notes/manual/career.md` and the observed U-boat screen in `notes/observed/career/career-menus.md`. |
+| **Provenance** | `[SUBMARINE0..3] [SUBMARINE_AMMO0..10] [SUBMARINE_AMMOLIMITS1..4] [TORPEDO_TYPE0..9] [CONING_TYPE0..12] [AMMO_TYPE0..10] [Z01] [M01] [A01] [A02] [S01..S03] [EQUIP0..6] [SPECIAL0..2] [COLOR_0..2]` of `data/Cfg/Basic.cfg`, plus `submarine.cfg`, of `assets/{stock,oae,gwx}`; string ids resolved in `data/Menu/en_menu.txt`; zone ids resolved in `data/Zones.cfg`. |
 | **Files** | `data/Cfg/Basic.cfg`, `data/Cfg/submarine.cfg` (state dump). |
 
 Boat type index (`Type`): 0 type II, 1 type VII, 2 type IX, 3 type XXI. Version index (`Version`)
-within a type is the order of the versions below. "Renown" is the in-game currency of
-`notes/manual/career.md`.
+within a type is the order of the versions below. "Renown" is the in-game currency
+(`career.md`).
 
 ## `[SUBMARINEn]`: boat type, versions, crew complement, compartment/equipment table
 
@@ -22,12 +22,10 @@ within a type is the order of the versions below. "Renown" is the in-game curren
 Keys per version `k`: `Version<k>`, `Name<k>`, `Month<k>`, `Year<k>`; plus `NbVersion`,
 `DaysSpentInBase`, `NrMin/MaxOff`, `NrMin/MaxPO`, `NrMin/MaxSeamen`.
 
-- The IIA barracks bars (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) (officers 4/4, petty 6/9, sailors 13/14) match the stock maxima
-  (4/9/14, total 27). The manual gives no crew size (new fact).
-- Dates are the dockyard availability month in the career. The manual's "first launched" years differ
-  (IID 1940, VIIC/42 1943, IXC 1939, IXC/40 1941, IXD2 1942): the data lags the launch year by 0 to
-  2 years, and the flotilla start table (`flotillas.md`) can put a player in a boat before its
-  purchase date (e.g. the 7th flotilla 1943 start boat VIIC/41, available from 1943-10).
+- The IIA's stock maxima are 4/9/14 (total 27).
+- Dates are the dockyard availability month in the career (Likely). The flotilla start table
+  (`flotillas.md`) can put a player in a boat before its purchase date (e.g. the 7th flotilla
+  1943 start boat VIIC/41, available from 1943-10).
 - The second half of each block is a **compartment/equipment table**: `NbComp`, then per compartment k:
   `Comp<k>=<compartment id>; <name>`, `Nb<k>` (number of equipment slots), and per slot j
   `Subs<kj>=<slot name>`, `<slot name>=<slot index>; <E_slot name>`, `TimeRecovery<kj>` (1, 2 or 3:
@@ -72,23 +70,10 @@ the file comment names them). Header keys: `Type`, `Version`, `ForeTubes`, `AftT
 | IXD2 | 4 / 2 | 4 / 8 / 2 | 2 / 4 | 16 |
 | XXI | 6 / 0 | 17 / 0 / 0 | 0 / 0 | 10 |
 
-Manual check (`notes/manual/uboat-types.md`): tubes bow/stern IIA 3/0, IID 3/0, VII 4/1, IX 4/2, XXI 6/0: **agrees**
-for all. Reloads: VII internal 7 / external 2 (data: fore 4 + aft 1 internal = 5, plus external 1+1
-= 2, plus 2 "extra" fore: the manual's 7 internal appears as 4 + 1 + 2), IXB 8/7 vs data 4+2 internal +
-2 extra = 8, external 5-6 + 2 = 7-8, IXC 8/8, IXD2 8/12 (data external 8 + 4 = 12), VIIC/42 7/4 (external 3 + 1), XXI 17 internal
-**agrees**; type II reloads 2 (data) vs manual 3 (IIA) / 2 (IID): IIA differs by one (the data's
-2 = IID). So `ForeResExtra` counts torpedoes beyond the internal rack (Likely).
-
-`ForeResExtra` = the bow room's **extra reserves**: torpedoes stowed under the forward room's
-floor plates, shown on red plates on the weapons page ("Extra Reserves", string 621; label
-`extra reserves` of `Page torpedo`, beside the outer row of the bow reserve columns). Observed
-by an agent playing the original stock game (2026-12-12): they are the last places of the bow
-room's store (VIIC: 4 normal + 2 extra = 6), loaded with the same time and crew; a tube
-reloaded by itself takes the last filled place (so the extra ones first), whatever the type;
-a torpedo taken out of a tube goes to the first free place; the page treats red places like
-any other (swaps, loading, refilling from the deck containers); the yearly entries
-(`ForeResExtra<y><i>`) fill them too (a 1939-41 VIIC leaves with T I in both, the XXI has
-none). The original draws the extra torpedoes among the normal reserves on the page.
+`ForeResExtra` = the bow room's **extra reserves**, torpedoes beyond the internal rack
+(Likely; "Extra Reserves", string 621; label `extra reserves` of `Page torpedo`, beside the
+outer row of the bow reserve columns). The yearly entries (`ForeResExtra<y><i>`) fill them too
+(a 1939-41 VIIC leaves with T I in both, the XXI has none).
 Counts (`ForeResIntern` + `ForeResExtra`, aft, deck fore + aft), stock: II 2+0, 0, 0+0; VIIB
 and VIIC 4+2, 1, 1+1; IX 4+2, 2, 5-8 + 2-4; XXI 17+0, 0, 0+0 (table above). OAE and GWX
 (1941 fits, printed by `opensh-sim/tests/it/real_weapons_page.rs`): as stock except IXB deck 5+3,
@@ -96,7 +81,7 @@ IXD2 4+4 extra and deck 6+4 (both mods); VIIC 4+2 in all three sets.
 
 Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start later):
 - `ForeTube<y><i>`, `AftTube<y><i>`, `ForeResIntern<y><i>`: the torpedo type index (see below) that
-  the **default load** puts in each tube/rack for that year (the manual: the basic load is free).
+  the **default load** puts in each tube/rack for that year.
   The default moves with the year: all type 0 (steam) in 1939, type 2 (electric) from 1940-41, type 3
   from 1943 (1944 for type II), types 1/4 (pattern runners) from 1943-44, type 6 in 1945.
 - `Z01_<y>` conning tower variant, `A01_<y>` `A02_<y>` light flak, `M01_<y>` deck gun, `S01_<y>`
@@ -105,8 +90,7 @@ Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start late
   `Batteries_` (1263 = first battery), `AftBatteries_`, `Hydrophone_` (1270), `Radar_`,
   `RadarWarningReceiver_`, `Decoy_Launcher_`, `Sonar_`, `Snorkel_` (1262 = snorkel), `SonarCoatings_`,
   `RadarCoatings_`; -1 none.
-- `Renown<y>`: **purchase price in renown** of the boat that year (Likely; observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`: the IIA shows
-  "Renown 0", `Renown<y>=0` for IIA).
+- `Renown<y>`: **purchase price in renown** of the boat that year (Likely; `Renown<y>=0` for IIA).
 
 | Boat | Price by year 1939..1945 |
 |------|--------------------------|
@@ -121,24 +105,17 @@ Per year Y (`Year<y>=<year>`, `NbYears` rows, 1939..1945; later boats start late
 | IXD2 | 12000 (1942), 5000, 6000 |
 | XXI | 30000 flat |
 
-Agrees with the manual: getting a newer boat **early** costs a lot of renown, the price falls as the
-boat gets older (type IX) or rises with capability (XXI 30000).
+The price falls as the boat gets older (type IX) or rises with capability (XXI 30000).
 
 ### The single missions' boat list (Likely)
 
 The single-missions page's boat list is these sections' rows: one entry per `[SUBMARINE_AMMOn]` year
 row, labelled with the version's `[SUBMARINE<Type>]` `Name<k>` and the year, in section order.
-Evidence: the observed labels "VIIC (1939)", "VIIC (1940)", "VIIC (1941)" (the VIIC section starts in
-1939 although the VIIC's roster class appears in 1940 and its `[SUBMARINE1]` version in April 1940;
-`notes/observed/ui/front-end-menus.md`); the manual's screenshot shows "IID (1945)" directly above
-"VIIB (1939)" (`notes/manual/game-modes-and-menus.md`): the IID section's last row, then the VIIB
-section's first, on a 1940 mission; the observer (2026-12-15) saw the XXI mission offer at least two
-XXI versions and another boat: stock's XXI section has 1943, 1944 and 1945, and the window of three
-rows ending on the mission year shows "IXD2 (1945)", "XXI (1943)", "XXI (1944)"; the menu layout's
-list declares `NumItems=60`, stock's row count (7+7+7+7+4+3+7+6+5+4+3; OAE and GWX 59, their XXI
-section starting in 1944). Every mission therefore offers the same list in a set; the mission's class
-in the mission year is the one first chosen (observed for a 1941 VIIC mission whose unit `CfgDate` is
-1940). Mission files carry no alternative boats (`notes/formats/mis/sections.md`).
+Evidence: the menu layout's list declares `NumItems=60`, stock's row count
+(7+7+7+7+4+3+7+6+5+4+3; OAE and GWX 59, their XXI section starting in 1944). The VIIC section
+starts in 1939 although the VIIC's roster class appears in 1940 and its `[SUBMARINE1]` version in
+April 1940. Every mission therefore offers the same list in a set. Mission files carry no
+alternative boats (`notes/formats/mis/sections.md`).
 
 ## `[SUBMARINE_AMMOLIMITS1..4]` (rounds per shell slot, by gun calibre)
 1 = 105 mm, 2 = 88 mm, 3 = 37 mm, 4 = 20 mm (the section comments; stock 20 / 40 / 400 / 1000,
@@ -149,7 +126,7 @@ calibre (88 mm AP 40, HE 160, SS 40 = 1, 4, 1 slots; 105 mm AP 40, HE 60, SS 20 
 SK C/30 AP 400, AA 800; 20 mm 1000 per barrel, the quad 4000), so a type's load is a number of
 slots. OAE and GWX loads are not multiples (OAE 37 mm AP 495 over 400; GWX 105 mm HE 218 over
 140), so the limit is not a clamp on a default load. Nothing in our data lets the player
-re-allocate slots; the unobserved base loadout screen is the likely user. We read the four
+re-allocate slots; the base loadout screen is the likely user. We read the four
 limits layered (`CareerRules::ammo_limits`, `max_ammo_per_slot`, `shell_slots_for`) and apply
 no clamp to the default loads.
 
@@ -169,9 +146,7 @@ no clamp to the default loads.
 | 9 | T XI (G7es) acoustic homing | 1944-07 | 1943-11 | 1000 |
 
 Likely: "available" is the normal supply date and the prototype date the earliest purchase date
-(for more renown/limited numbers; not stated). Manual (`notes/manual/torpedoes.md`): the T III variant was
-"developed 1942" (**agrees**, 1942-06), the LuT "only about 70 built" (1944 entries), the basic
-steam load free (idx 0 and 2 cost 0). OAE adds `[TORPEDO_TYPE10]` (1944-05, prototype 1943-12,
+(for more renown/limited numbers; not stated). Idx 0 and 2 cost 0. OAE adds `[TORPEDO_TYPE10]` (1944-05, prototype 1943-12,
 key spelled `PrototypMonth`) and cuts all prices (e.g. 1 -> 50, 9 -> 250); GWX adds type 10 at
 cost 500 and keeps the prices.
 
@@ -195,9 +170,7 @@ versions that can mount it), gun kit defaults `A01`, `A02`, `M01`, `S01`, `Renow
 | 11 | IX/3 | 1942-01 | IX | M1 A1 A2 S1 | 1000 |
 | 12 | XXI/1 | 1944-04 | XXI | A1 A2 (no deck gun) | 0 |
 
-Observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`): conning tower tab "IIA/1", sheet "deck gun none, heavy flak none, light
-flak 1 emplacement, renown 0": **exactly** `CONING_TYPE0`. Manual: XXI has no deck gun (agrees). The
-upgrade of the tower is the big refit: `[Z01] DaysSpent=21`.
+The upgrade of the tower is the big refit: `[Z01] DaysSpent=21`.
 
 ## Gun kits `[Z01]`, `[M01]`, `[A01..A02]`, `[S01..S03]`
 `[Z01]` (`DaysSpent=21`, `NbGuns=13`): `Idx<k>`/`Dummy<k>` = the 3D object of each conning-tower
@@ -229,8 +202,7 @@ Idx, `Year`, `Month` (gun available from), rounds carried per type `AP`, `HE`, `
 | 9 | 2 cm twin, type XXI | 1944-04 | AP 2000 |
 | 10 | 2 cm twin shielded | 1943-07 | AP 2000 |
 
-(`SS` is probably "star shell" or "special"; Unknown.) Manual (`notes/manual/deck-and-flak-guns.md`): the type VII
-carries an 88 mm and the IX a 105 mm gun; 37 mm only on larger boats; consistent.
+(`SS` is probably "star shell" or "special"; Unknown.)
 
 ## `[EQUIP0..6]` and `[SPECIAL0..2]` (system upgrades)
 Common keys per item k: `NameIdx<k>` (string id of `en_menu.txt`, ids 1260-1305: resolved, the
@@ -250,13 +222,10 @@ install). Special fields: `SpeedBoost` (diesel), `Energy` (battery capacity fact
 | `EQUIP6` | sonar decoys | 5 models, 1942-03 .. 1945-01; cost 250 / 350 / 450 / 550 / 650 |
 | `SPECIAL0` | anti-sonar coating | 1941-08, 1000; improved 1944-02, 2000 |
 | `SPECIAL1` | anti-radar coating | 1944-01, 1500 |
-| `SPECIAL2` | emblems | `DaysSpent=0`, `Nb=1`, `Renown0=0`, `Name0=` empty in all three sets: no pictures, dates or rights (manual: emblem rights depend on patrol performance, not renown); menu string 1302 "Side Emblem" (GWX "Conning Tower Emblem"), 1306–1308 "Emblem 1/2/3", 1607/1642 "Current Emblem: " |
+| `SPECIAL2` | emblems | `DaysSpent=0`, `Nb=1`, `Renown0=0`, `Name0=` empty in all three sets: no pictures, dates or rights; menu string 1302 "Side Emblem" (GWX "Conning Tower Emblem"), 1306–1308 "Emblem 1/2/3", 1607/1642 "Current Emblem: " |
 
-Observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`): U-boat > Equipment tab for the IIA in 1939 lists only **Batteries** and
-**Hydrophones** (and no radar/sonar/engine items). Data: IIA (type 0) can fit batteries and
-hydrophones from 1939; radar from 1942-02, sonar from 1942-04, decoys 1942-03, snorkel 1943-07 are
-VII/IX only (types 1/2): **agrees**. Manual list (engine upgrades, snorkel, batteries, hydrophones,
-sonar, radar, radar warning, sonar decoys) equals the seven `EQUIP` categories.
+The IIA (type 0) can fit only batteries and hydrophones in 1939; radar from 1942-02, sonar from
+1942-04, decoys 1942-03, snorkel 1943-07 are VII/IX only (types 1/2).
 
 `submarine.cfg`: `[EQUIPMENT_N]` N=0..19 (`Idx`, `Idx_Version=0`, `Cantity=2`): a state dump of the
 player's equipment counts, not a rule table. `[COLOR_0..2]`: RGB triplets 255/216/0 (yellow),

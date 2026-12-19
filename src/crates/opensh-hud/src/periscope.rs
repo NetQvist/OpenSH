@@ -1,14 +1,12 @@
 //! Optical attack stations: the attack and observation periscopes, the UZO and the bridge
-//! binoculars (`documentation/game/periscope-and-tdc.md`, "Periscope and TDC"; manual:
-//! `notes/manual/attack-stations.md`, `notes/manual/torpedo-attacks.md`; observed:
-//! `notes/observed/ui/stations.md`).
+//! binoculars (`documentation/game/periscope-and-tdc.md`, "Periscope and TDC").
 //!
 //! - **Optics**: zoom levels and field angle come from the data set's camera library
 //!   (`data/Library/Cameras.dat`: `Optical.ZoomLevels` and `CameraParams.AngularAngle` of the
 //!   optic camera nodes; `notes/formats/controllers/dat-cameras.md`, `Optical`), read at start
 //!   (`opensh::profile::read_optics`, held by each view, `opensh::view::View::optics`); the
 //!   stock values below are the fallback.
-//! - **Geometry** (ADR 0008): the optic circle is centred and sized by the screen height
+//! - **Geometry**: the optic circle is centred and sized by the screen height
 //!   ([`OPTIC_RADIUS`]); the field across its diameter is the data's angle divided by the
 //!   magnification (Likely: the original's optic viewport is square at 4:3 and the angle
 //!   spans it). Reticle marks, the lock and the stadimeter use the same projection as the
@@ -31,8 +29,8 @@ use opensh_sim::{Snapshot, UnitKind};
 
 use crate::camera::{CameraView, ViewMode};
 
-/// Optic circle radius as a fraction of the screen height (ADR 0008: optics sized by the
-/// screen height; the observed attack periscope's circle is about 0.37 of the height).
+/// Optic circle radius as a fraction of the screen height (optics sized by the
+/// screen height; the attack periscope's circle is about 0.37 of the height, tuned).
 pub const OPTIC_RADIUS: f64 = 0.36;
 /// Smallest optic radius (fraction of the height) when the TDC panel needs the room.
 pub const MIN_OPTIC_RADIUS: f64 = 0.26;
@@ -42,7 +40,7 @@ const PANEL_GAP: f64 = 6.0;
 /// The optic radius (fraction of the screen height) on a `width` × `height` screen:
 /// [`OPTIC_RADIUS`], or smaller (down to [`MIN_OPTIC_RADIUS`]) on narrow screens (4:3 at
 /// small heights) so the TDC panel anchored to the right edge at its smallest scale does
-/// not cover the optic (ADR 0008: panels anchored and scaled uniformly; the optic gives way).
+/// not cover the optic (panels are anchored and scaled uniformly; the optic gives way).
 /// The field across the circle stays the optic's, so the camera's field of view follows
 /// ([`fov_y`]).
 pub fn optic_radius(width: u32, height: u32) -> f64 {
@@ -67,8 +65,7 @@ const MASK: [f32; 3] = [10.0, 11.0, 13.0];
 pub enum Reticle {
     /// Periscope graduations (manual p. 39: 1°/5° at low, 0.25°/1.25° at high power).
     Periscope,
-    /// UZO graduations (manual p. 39: 0.2° small, 1° large; the manual's minute form
-    /// disagrees, `notes/manual/torpedo-attacks.md`).
+    /// UZO graduations (0.2° small, 1° large).
     Uzo,
     /// A plain cross (hand binoculars).
     Cross,

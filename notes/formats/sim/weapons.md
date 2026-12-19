@@ -35,7 +35,7 @@ heavy turrets slower than light flak) and `Fire.trav_tolerance` / `Fire.elev_tol
 how far off the solution the gun still fires (degrees, Likely by the names; read
 2026-12-17 over the library mounts that fire: stock deck guns 5, boat flak 15 (the quad
 5 / 3), ships' guns 1; OAE as stock with some light flak 0.2–0.75; GWX deck guns 0.75 and
-the boats' flak 0.5), read by `guns::data` (twoteam/behaviour_spec_two_team.md 6.10 (A)).
+the boats' flak 0.5), read by `guns::data`.
 `Fire.effect` links a node of the particle library (`data/Library/particles.dat`) named after
 the muzzle flash: in all three sets the light flak links `$MGun_muzzle_flash` (stock 20 mm
 quadruple `$AA_Gun_muzzle_flash`), 3- to 8-inch guns `$Gun_muzzle_flash`, 14- and 15-inch

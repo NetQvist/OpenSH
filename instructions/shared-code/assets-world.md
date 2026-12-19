@@ -10,7 +10,7 @@ Building blocks of layer 1: `opensh-assets`, `opensh-world`, `opensh-ocean`, `op
 | Finding the library files that hold a controller class (instead of reading every library file for a byte search) | `opensh_assets::library_scan::{LibraryScan, Mark}` (`LibraryScan::shared(vfs).may_hold(path, &[Mark::..])`; add a `Mark` for a new class) | `opensh-assets` |
 | Reading many files on all cores with a bounded number of bytes in flight | `library_scan::read_in_runs` (crate-private; the library scan, the embedded-texture index) | `opensh-assets` |
 | Library nodes by name, a node id's library file (instead of scanning the library's `.dat` files) | `unit::library_index` → `LibraryIndex::{find, nodes_named, file_of, name_of}` | `opensh-assets` |
-| Original → engine frame/units conversion | `frame::{point, direction, local_transform}` (ADR 0011) — nowhere else | `opensh-assets` |
+| Original → engine frame/units conversion | `frame::{point, direction, local_transform}` — nowhere else | `opensh-assets` |
 | Keeping a moving eye inside a model's triangles (grid, sphere clearance, sliding) | `interior::RoomCollider` | `opensh-assets` |
 | Keyframe clips, poses, binding to model nodes | `anim::{Clip, ClipBinding, Pose}`, `AssetCache::clips` | `opensh-assets` |
 | The particle library's generators as typed values (curves, bitmaps, `GlobalScale`) and an effect's generators below its node; whether an effect is seen under water | `particle_gen::{ParticleGen, effect, effect_by_name, under_water}` | `opensh-assets` |

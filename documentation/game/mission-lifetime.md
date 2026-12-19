@@ -3,7 +3,7 @@
 The window (`opensh/src/window/`) has two scopes. **Window-wide** (`Shell`, `window/shell/`): the renderer
 and its surface, the data (`Vfs`), the settings, the front end, the sound output
 (`GameAudio`, with its loaded sounds and music playlists), the world data for the land
-(`LandData`), the original HUD's loaded interface (kept between missions), the data
+(`LandData`), the station HUD's loaded interface (kept between missions), the data
 profile's limits and tuning, the performance overlay. **Per mission** (`Game`, held as
 `Shell::game: Option<Game>`): everything else, created by `Game::new` at the start and
 dropped on leaving: the simulation thread (stopped and joined on drop), the sea worker

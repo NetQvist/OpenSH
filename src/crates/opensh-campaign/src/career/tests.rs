@@ -360,6 +360,30 @@ fn the_flotilla_re_equips_by_date() {
     assert_eq!(c.crew.seamen, 30);
 }
 
+/// A patrol that would leave on the war's last day or later is not given: the career ends
+/// with the war. One that leaves the day before still goes.
+#[test]
+fn the_war_ends_careers_from_its_last_day() {
+    let d = data();
+    let finish = |end: &str| {
+        let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+        let o = c.orders.clone().unwrap();
+        let t = PatrolTracker::new(o, RadioSchedule::default());
+        // 28 days in base for an undamaged boat.
+        d.finish_patrol(&mut c, &t, CampaignTime::parse(end).unwrap(), 1.0, false);
+        c
+    };
+    let last_day = finish("1945-04-10T12:00");
+    let (y, m, dd, ..) = last_day.date.ymd_hm();
+    assert_eq!((y, m, dd), WAR_END);
+    assert_eq!(last_day.ended, Some(CareerEnd::WarOver));
+    assert!(last_day.orders.is_none());
+    let day_before = finish("1945-04-09T12:00");
+    let (y, m, dd, ..) = day_before.date.ymd_hm();
+    assert_eq!((y, m, dd), (1945, 5, 7));
+    assert_ne!(day_before.ended, Some(CareerEnd::WarOver));
+}
+
 #[test]
 fn a_rescued_captain_starts_a_new_career_from_the_loss_date() {
     let d = data();

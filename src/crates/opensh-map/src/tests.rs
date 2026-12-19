@@ -191,6 +191,55 @@ fn ruler_dots_every_scale_bar_length() {
 }
 
 #[test]
+fn tool_labels_take_their_decimals() {
+    use super::drawings::km_text;
+    assert_eq!(km_text(43_500.0, 1), "43.5");
+    assert_eq!(km_text(43_512.0, 3), "43.512");
+    assert_eq!(km_text(0.0, 2), "0.00");
+    assert_eq!(ToolStyle::default().decimals, [1, 1, 1, 1, 0]);
+    assert!(ToolStyle::default().ruler_marks);
+}
+
+/// The ruler drawn with a style: without marks it is the bare line with its two labels,
+/// and more digits write longer labels.
+#[test]
+fn the_ruler_follows_its_style() {
+    use super::draw::Canvas;
+    use super::drawings::{Ink, ruler};
+    let draw = |style: ToolStyle, step: f64| {
+        let mut c = Canvas::new(400, 60, [255, 255, 255, 255]);
+        let ink = Ink {
+            font: None,
+            scale: 1.0,
+            line: [0, 0, 0, 255],
+            text: [0, 0, 0, 255],
+            style,
+        };
+        // 30 km drawn over 300 px, a mark every 10 km.
+        let (a, b) = (DVec2::ZERO, DVec2::new(30_000.0, 0.0));
+        let (sa, sb) = (DVec2::new(60.0, 40.0), DVec2::new(360.0, 40.0));
+        ruler(&mut c, ink, sa, sb, a, b, step);
+        c.into_image()
+    };
+    let plain = ToolStyle::default();
+    let unmarked = ToolStyle {
+        ruler_marks: false,
+        ..plain
+    };
+    assert_ne!(draw(plain, 10_000.0), draw(plain, 0.0), "marks drawn");
+    assert_eq!(draw(unmarked, 10_000.0), draw(plain, 0.0), "no marks");
+    let longer = ToolStyle {
+        decimals: [1, 1, 3, 1, 0],
+        ..unmarked
+    };
+    assert_ne!(
+        draw(longer, 0.0),
+        draw(unmarked, 0.0),
+        "the length's digits"
+    );
+}
+
+#[test]
 fn scale_bar_labels_follow_the_observed_rule() {
     let labels = |zoom: f64| {
         let (l, unit) = scale_labels(zoom * 250.0 / 5.0);

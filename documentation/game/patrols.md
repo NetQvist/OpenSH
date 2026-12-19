@@ -38,9 +38,9 @@ or when the boat is lost. The patrol starts at the berth in harbour (8.6 km from
 departure point at Wilhelmshaven), so the boat must first leave past 16 km; the departure
 point is where the patrol leaves and comes back. When the flotilla moves base while the
 boat is at sea, the run's tracker (given the flotilla's bases) sends the boat to the new
-base (`campaign/careers.md`, "Getting home").
+base (`campaign/careers/getting-home-and-renown.md`, "Getting home").
 
-**Between patrols** (`campaign/outfit.rs`, `campaign/desk.rs`; `campaign/careers.md` "Between
+**Between patrols** (`campaign/outfit.rs`, `campaign/desk.rs`; `campaign/careers/dockyard.md` "Between
 patrols"): a career patrol's boat carries the career's outfit. `menu::load_career` builds
 the scenario with `campaign::patrol_scenario_with` (a patrol without a career, `--campaign`
 alone, gets the year's default fit of its class: `mission::fit_class_boat`, with
@@ -68,7 +68,7 @@ the message log. When the patrol ends it goes back to the menus with the report.
 Requests from the interface go to the simulation thread with the orders
 (`BoardReader::request` → `SimControl::Patrol`, `PatrolRequest`: a new grid, abandon ship,
 ending the patrol at the port docked at, a contact report); the streamer hands them to the
-run or the world after the next tick (`game/threads.md`) (`campaign/careers.md`,
+run or the world after the next tick (`game/threads.md`) (`campaign/careers/requests-at-sea.md`,
 "Requests and outcomes at sea"; the radio man's menu and the dock prompt post them,
 `game/hud.md`). Surrender is no request but a way of leaving (below, "Leaving a mission").
 
@@ -87,18 +87,17 @@ report.
 
 The page is the data's own: the menu layout's `Page final` (group 0x20), filled by
 `opensh_ui::screens::debrief::Debrief` from a `DebriefModel` the game fills from the
-`Debriefing` (`documentation/ui/screens.md`): the summary lines of string
+`Debriefing` (`documentation/ui/screens/career.md`): the summary lines of string
 582 ("Mission ended", Allied / Axis / Neutral tonnage sunk, units lost, starting and ending
 crew) with the six numbers in the right-hand column (string 583) and the crew lines of
 string 513 ("%2d healthy, %2d wounded, %2d dead", start and end) beside the crew labels
-(item 0x20000020; twoteam/behaviour_spec_two_team.md 4.4 (A)), "Primary Objectives" and
+(item 0x20000020), "Primary Objectives" and
 "Secondary Objectives" (577, 578) over scroll texts listing each objective with its state
 (579..581), the headline in place of "MISSION RESULTS" by how the patrol ended (the loss,
 560 / 561; a boat left at sea "U-Boat lost." 569 outside a career, 546 / 568 in one; the
-career's normal end 547; none for an accomplished mission: 4.4 (A)), the mission title on
+career's normal end 547; none for an accomplished mission:), the mission title on
 the line under it *(ours)*, "Continue mission" (575;
-hidden once the mission has ended) and the second button relabelled "Exit To Menu" (175), as
-in the observed single-mission summary (`notes/observed/ui/front-end-menus.md`). Continue sends
+hidden once the mission has ended) and the second button relabelled "Exit To Menu" (175), in the single-mission summary. Continue sends
 `ResumeGame`; Exit goes to the main menu with no mission running.
 
 The game (`menu::debrief_model` turns a `Debriefing` into the page's `DebriefModel`:
@@ -110,24 +109,24 @@ crew as healthy/wounded/dead):
 - Leaving: Escape opens the pause menu over a game that can be saved, whose Exit Patrol
   asks first and ends on the debriefing ("Leaving a mission" below); otherwise the main
   menu, where over a running mission with a script EXIT GAME opens the debriefing (the page
-  observed on leaving a mission, with "Continue mission" and "Exit To Menu"; reaching it
+  shown on leaving a mission, with "Continue mission" and "Exit To Menu"; reaching it
   through EXIT GAME is *ours*). Continue goes back to the paused game; Exit To
   Menu ends the mission (`Action::EndMission`: the game is released and its debriefing,
   ended `Quit`, is logged) and shows the main menu. An accomplished or failed mission plays
   on until the player leaves this way.
 - The boat lost: the debriefing opens by itself 8 s (wall time, *ours*) after the loss is
   published, without Continue; Exit To Menu (or Escape) ends the mission. The line under
-  "MISSION RESULTS" names the loss as observed (`debrief::LostCause`): "U-Boat destroyed."
+  "MISSION RESULTS" names the loss (`debrief::LostCause`): "U-Boat destroyed."
   (560) or, when the last damage before the loss came in a tick in which the boat hit a
-  hull or the sea floor, "U-Boat destroyed by collision." (561; observed after running
+  hull or the sea floor, "U-Boat destroyed by collision." (561; after running
   aground; `crate::loss::LossWatch`, *our reading* of the two lines). The page lies over the
-  live game (observed: the night scene round the wreck, star shell and searchlight in view):
+  live game (the night scene round the wreck, star shell and searchlight in view):
   the simulation runs on, the HUD is not drawn, the ship camera circles the wreck's place
   on the surface (`View::ship_surface`) a turn a minute (`loss::WRECK_ORBIT_RATE`, *ours*; the window's `Game::show_wreck`).
   Headless, `--debrief` after a loss renders the page over the scene from the ship camera
   on the wreck.
 - Message log (`EventLog::mission_lines`): a mission message is the radio man's
-  `RA: Radio Message Received` (string 4191; observed line) followed by `RA: <text>`
+  `RA: Radio Message Received` (string 4191) followed by `RA: <text>`
   (*ours*), and the text also goes to the radio messages page with the radio man's code; an
   objective shown is `Mission objectives: <name>` (2719), completed or failed
   `<name> - Complete|Failed` (580, 581, as the page lists it); the mission accomplished
@@ -154,10 +153,10 @@ The pause menu's Exit Patrol (`Page SaveInGame`, `opensh_ui::screens::saves::Pau
 "Abandon mission?" (102) with a warning line as the message box's title: "You will abandon
 mission." (545), or "You will surrender your U-Boat." (566) while an enemy has the boat
 detected. Yes ends the mission on the debriefing (`Debrief::left`, without Continue) under
-its headline (twoteam/behaviour_spec_two_team.md 4.4 "The end page's layout" (A)): outside a
+its headline: outside a
 career "U-Boat lost." (569) either way, in a career "U-Boat abandoning mission." (546) or,
 while detected, "U-Boat surrenders." (568) (`debrief::Leaving`; which career mark picks which
-A?); its Exit To Menu ends the game (`Action::EndMission`). Nothing else follows: no scene,
+is a *guess*); its Exit To Menu ends the game (`Action::EndMission`). Nothing else follows: no scene,
 no capture. A game without a mission script (a campaign or career patrol) shows the page
 with the headline only; a career's page is the question form (objectives hidden, the crew
 lines and "Mission Summary" 200 units higher). The packs reuse 566 for their scuttling line,
@@ -167,8 +166,8 @@ Detected (`opensh_sim::attention::player_detected`, read-only, published with ev
 as `Published::player_detected` and given to the pause menu as `FrontEndData::detected` when
 it opens): a live unit of the other side (not neutral) holds the boat on its sensors (sight,
 radar, sonar, hydrophone), an escort hunts it (`EscortView::target`, not on patrol) or an
-aircraft attacks it or holds it on radar (*ours*: the original only shows that the enemy
+aircraft attacks it or holds it on radar (*ours*: the enemy
 having detected the boat decides). A career patrol left at sea records nothing in the career
-either way; the career effect of a surrender in the original is open (`open-values.md`).
+either way; the career effect of a surrender is open (`open-values.md`).
 Tests: `saves::tests::exit_patrol_abandons_or_surrenders_as_the_enemy_has_the_boat_detected`,
 `attention::tests::the_boat_is_detected_when_an_enemy_holds_it`.

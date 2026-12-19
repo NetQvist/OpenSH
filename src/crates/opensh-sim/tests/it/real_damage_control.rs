@@ -243,7 +243,7 @@ fn real_damage_control_type_ii_compartment_floods() {
 
 /// The slice (its Type VIIC with the data crew, surfaced, realistic repair on as the
 /// Normal preset), every other unit sent far away, the gun crews below as they start and as in the
-/// observed shelling runs (`notes/observed/crew/repair.md`: nobody on the deck casing, at
+/// shelling runs (nobody on the deck casing, at
 /// the flak, in the electric room or the stern quarters).
 fn slice_alone(vfs: &opensh_vfs::Vfs) -> (opensh_sim::SimState, opensh_sim::UnitId) {
     use opensh_sim::crew::{Compartment, CrewCommand};
@@ -278,7 +278,7 @@ fn slice_alone(vfs: &opensh_vfs::Vfs) -> (opensh_sim::SimState, opensh_sim::Unit
     (s, boat)
 }
 
-/// Long-lasting damage as observed (`notes/observed/crew/repair.md`, stock, realism 29 %):
+/// Long-lasting damage (stock, realism 29 %):
 /// small damage in the manned rooms (bow torpedo room, the hydrophone in the radio room,
 /// command room) is repaired within about 10 s, while the electric engines, the
 /// compressor, the stern quarters and the deck casing stay damaged for 9 minutes and more

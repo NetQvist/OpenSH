@@ -31,19 +31,17 @@ use opensh_vfs::Vfs;
 use crate::session::MissionInfo;
 
 /// The fill light on outdoor models (`Lighting::ambient_fill`): the ambient on a hull side
-/// turned away from the sun at least 0.4 of the direct sun's irradiance. Observed by an agent
-/// playing the original stock game (2026-12-13, `notes/observed/presentation/daylight.md`):
-/// a hull side turned away from the morning sun is only a little darker than the lit
+/// turned away from the sun at least 0.4 of the direct sun's irradiance, so that a hull side
+/// turned away from the morning sun is only a little darker than the lit
 /// side (sRGB about 101–115 against 114–121), where the physical sky alone leaves it at
-/// about a third. *Our fit* with [`OBJECT_SUN`] to the daylight comparison, under the
+/// about a third. *Tuned* with [`OBJECT_SUN`], under the
 /// display exposure that shows the data's sky as stored (`opensh_render::exposure`).
 pub const OUTDOOR_FILL: f32 = 0.4;
 
 /// The share of the direct sun on outdoor models (`Lighting::object_sun`, [`object_sun`];
 /// the sky, the sea and the land keep the full sun) with the sun [`LOW_SUN_RANGE`]`.1` or
-/// more above the horizon. *Our fit* to the daylight comparison (observed by an agent
-/// playing the original stock game, `notes/observed/presentation/daylight.md`): the
-/// original's sunlit hull shows about its paint's colour at every hour from 05 to 19
+/// more above the horizon. *Tuned*: the
+/// sunlit hull shows about its paint's colour at every hour from 05 to 19
 /// (sRGB about 115–126) and its shaded side about 0.85 of that, a flat light, where the
 /// physical sun on our hulls (exposed for the same sky and sea) gave 150–172 with the sun
 /// 15–40° up, abeam. Fitted under the display exposure that shows the data's sky as stored.
@@ -51,7 +49,7 @@ pub const OBJECT_SUN: f32 = 0.5;
 
 /// The share of the direct sun on outdoor models with the sun [`LOW_SUN_RANGE`]`.0` or less
 /// above the horizon. *Our fit*: there the fill is at its floor (the physical sun is weak),
-/// so the original's lit hull at 05:00 and 19:00 (117, 97, 78 and 122, 107, 88 at a sun 6°
+/// so the lit hull at 05:00 and 19:00 (117, 97, 78 and 122, 107, 88 at a sun 6°
 /// and 9.5° up) needs more of the sun than by day; the tables' sunlight also stays bright
 /// down to 2° while their ambient light falls (`notes/formats/env.md`). More than the full
 /// sun: under the display exposure (the data's sky as stored) a low sun's physical light
@@ -70,14 +68,13 @@ pub fn object_sun(sun_elevation_deg: f32) -> f32 {
     LOW_SUN_OBJECT_SUN + (OBJECT_SUN - LOW_SUN_OBJECT_SUN) * t
 }
 
-/// Exposure multiplier at night ([`night_exposure`]), on top of the auto-exposure. *Our fit*:
-/// at night the original's picture is about half as bright as ours was in sRGB everywhere
-/// near the camera (observed by an agent playing the original stock game: its bridge lit by
-/// nothing, the sea 7, 13, 17, `notes/observed/presentation/daylight.md`), where the eye-like
+/// Exposure multiplier at night ([`night_exposure`]), on top of the auto-exposure. *Tuned*:
+/// at night the picture is about half as bright as it was in sRGB everywhere
+/// near the camera (the bridge lit by nothing, the sea 7, 13, 17), where the eye-like
 /// auto-exposure lifts a dark scene by 0.75 of its darkness.
 pub const NIGHT_EXPOSURE: f32 = 0.8;
 /// Sun elevations (degrees) over which the exposure falls from 1 to [`NIGHT_EXPOSURE`]: twilight
-/// keeps the day's exposure (the original's 03:00 is still blue-grey).
+/// keeps the day's exposure (03:00 is still blue-grey).
 pub const NIGHT_EXPOSURE_RANGE: (f32, f32) = (-10.5, -12.5);
 
 /// The exposure multiplier for a sun elevation (degrees): 1 by day and through twilight,
@@ -91,7 +88,7 @@ pub fn night_exposure(sun_elevation_deg: f32) -> f32 {
 /// Simulated seconds between lighting updates.
 pub const UPDATE_SECONDS: f64 = 10.0;
 
-/// World position (map metres, ADR 0014) of the mission frame's origin.
+/// World position (map metres) of the mission frame's origin.
 pub fn world_origin(info: &MissionInfo) -> DVec3 {
     let (lat, lon) = info.origin_lat_lon;
     WorldPos::from_geo(GeoPos::new(lon, lat, 0.0)).0

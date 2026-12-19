@@ -3,8 +3,7 @@
 Part of [effects](README.md) (input types, determinism).
 
 **Quality** (`EffectsSettings`): `wakes`, `kelvin_waves`, `particles`,
-`particle_density` (0.1–1, scales every particle count and emission rate, like the
-original's particle density slider, `notes/observed/ui/front-end-menus.md`).
+`particle_density` (0.1–1, scales every particle count and emission rate).
 
 **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x; 10 wakes, 2 water columns + 1 explosion,
 3 funnels + 2 fires = 1,095 particles; `stress_render_effects_cost` and `effects_shot`):
@@ -73,12 +72,11 @@ from the weather, `time` = sim time in seconds.
 
 **Not yet**: a
 simulated world-space foam field that persists and spreads (the frame is stateless),
-original effect textures for the explosion masks and the wake streak textures (`notes/content/world/missions-and-misc.md`; one foam frame and the four
+the data's effect textures for the explosion masks and the wake streak textures (one foam frame and the four
 particle sprites can be passed in, the viewer passes the foam frame, "Sinking ships" the
 smoke, flame and bubbles; the streak textures' shape is followed analytically), per-class
 strip widths from the data's wake strips (the renderer derives them from beam and length), lighting by flashes (fires light
 the scene, "Sinking ships"),
 shadows of ships on smoke and of smoke on the sea, foam memory when a wake's trail is not
-supplied (a straight track is drawn), wake foam seen from below, rain/snow particles, bioluminescent or night-lit wakes (the original's wakes are brighter than the boat and
-the sea at night: observed in screenshots of the original,
-`notes/observed/presentation/environment.md`) and GPU-side particle generation.
+supplied (a straight track is drawn), wake foam seen from below, rain/snow particles, bioluminescent or night-lit wakes (wakes brighter than the boat and
+the sea at night) and GPU-side particle generation.

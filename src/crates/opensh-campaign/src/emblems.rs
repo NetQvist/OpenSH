@@ -1,4 +1,4 @@
-//! Tower emblems (`documentation/campaign/careers.md`, "Emblems"): the dockyard's
+//! Tower emblems (`documentation/campaign/careers/dockyard.md`, "Emblems"): the dockyard's
 //! `Specials` tab (`Basic.cfg` `[SPECIAL2]`, menu string 1302) offers the data's emblem
 //! pictures, the chosen one goes into the boat's fit ([`crate::refit::BoatFit::emblem`]) and
 //! is drawn on the tower's emblem faces (`cfg#E01`) and over the dockyard's tower picture.

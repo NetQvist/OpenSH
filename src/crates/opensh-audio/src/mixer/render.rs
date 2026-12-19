@@ -15,7 +15,7 @@ impl Mixer {
         let gains = match &v.spatial {
             Some(s) => {
                 let d = s.position.distance(self.listener.position);
-                g *= spatial::distance_gain(d, s.min_radius, s.max_radius);
+                g *= spatial::distance_gain(d, s.min_radius, s.max_radius, self.env.rolloff);
                 rate *= spatial::doppler(
                     &self.listener,
                     s.position,

@@ -131,11 +131,14 @@ const FILE_LABELS: [u32; 6] = [
     0x6700_AAAF,
     0x6700_0023,
 ];
-/// The file's items OpenSH does not fill (decorations, skill bars and stars), hidden; the
-/// pictures among them ([`FILE_PHOTO`], [`FILE_FIGURE`], the boards) are shown again for a
-/// chosen man.
-const FILE_UNFILLED: [u32; 23] = [
-    0x6700_0008,
+/// The file's items nothing fills in the barracks, always hidden: the boat's emblem (it
+/// belongs to the conning tower's picture) and the line the file leaves empty.
+const FILE_UNFILLED: [u32; 2] = [0x6700_0024, 0x6700_0033];
+/// The file's "Decorations" label and the nine decoration pictures (the crosses, the
+/// Knight's Cross and its two higher grades, the clasp, the badges): cell 0 shows the
+/// medal a man holds, cell 1 the empty place.
+const FILE_DECORATIONS_LABEL: u32 = 0x6700_0008;
+const FILE_DECORATIONS: [u32; 9] = [
     0x6700_0012,
     0x6700_0013,
     0x6700_0014,
@@ -145,20 +148,14 @@ const FILE_UNFILLED: [u32; 23] = [
     0x6700_0018,
     0x6700_0019,
     0x6700_001A,
-    0x6700_0024,
-    0x6700_0027,
-    0x6700_0028,
-    0x6700_0029,
-    0x6700_0033,
-    0x6700_0073,
-    0x6700_00A3,
-    0x6700_0130,
-    0x6700_0131,
-    0x2707_0001,
-    0x2708_0001,
-    0x2750_0001,
-    0x2755_0001,
 ];
+/// The decoration pictures of the three grades of one cross: a man holds one grade, the
+/// others of the three stay out.
+const FILE_DECORATION_GRADES: [usize; 3] = [3, 4, 5];
+/// The file's labels (Morale, Endurance, Resilience) and their bars: morale, endurance,
+/// resilience, then the experience bar (210 wide) toward the next rank.
+const FILE_BAR_LABELS: [u32; 3] = [0x6700_0027, 0x6700_0028, 0x6700_0029];
+const FILE_BARS: [u32; 4] = [0x6700_0073, 0x6700_00A3, 0x6700_0131, 0x6700_0130];
 /// Items of the page's use at sea (the crew and damage screen), not in the barracks
 /// (observed): the damage-control team's box (title, bar, panel, seat, icon), the top
 /// left panel's dark swatch, "assigned to" and its target, the hammer, Validate, the
@@ -264,6 +261,22 @@ const COMPARTMENT_STRING: u32 = 245;
 const SELECT_FOR_MEDAL: u32 = 1761;
 /// A seat portrait's cell in the strip (32 × 40 of 256 × 64).
 const SEAT_CELL: (f32, f32) = (32.0 / 256.0, 40.0 / 64.0);
+
+/// Which of the file's decoration places show for a man holding the pictures `held`:
+/// all but the three grades of the Knight's Cross, of which only the grade he holds shows
+/// (the first when he holds none).
+fn decoration_places(held: &[usize]) -> [bool; 9] {
+    let grade = FILE_DECORATION_GRADES
+        .iter()
+        .position(|g| held.contains(g))
+        .unwrap_or(0);
+    std::array::from_fn(|k| {
+        FILE_DECORATION_GRADES
+            .iter()
+            .position(|&g| g == k)
+            .is_none_or(|i| i == grade)
+    })
+}
 
 impl BarracksPage {
     /// The barracks of a career save.
@@ -424,6 +437,120 @@ impl BarracksPage {
             }
             Some(_) => {}
             None => self.group = old,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cross_shows_only_the_grade_held() {
+        // None held: every place but the higher two grades.
+        let none = decoration_places(&[]);
+        assert_eq!(
+            none,
+            [true, true, true, true, false, false, true, true, true]
+        );
+        // The second grade held: it takes the first grade's place in the row.
+        let second = decoration_places(&[0, 4]);
+        assert_eq!(
+            second,
+            [true, true, true, false, true, false, true, true, true]
+        );
+        let third = decoration_places(&[5]);
+        assert!(!third[3] && !third[4] && third[5]);
+    }
+
+    /// The chosen man's file: his medals' pictures (cell 0 held, 1 the empty place), one
+    /// grade of the cross, the bars at his values; nothing of it with nobody chosen.
+    #[test]
+    fn the_file_shows_the_mans_medals_and_bars() {
+        use crate::Ui;
+        use crate::assets::{FontStore, TextureStore};
+        use crate::state::UiState;
+        use crate::tree::{CanvasPolicy, UiTree};
+        use opensh_formats::menu::{MenuLayout, StringTable};
+        let mut layout = String::from(
+            "[G67 I0]\r\nType=1027\r\nItemID=0x67000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n",
+        );
+        let items = std::iter::once(FILE_DECORATIONS_LABEL)
+            .chain(FILE_DECORATIONS)
+            .chain(FILE_BAR_LABELS)
+            .chain(FILE_BARS);
+        for (k, id) in items.enumerate() {
+            layout.push_str(&format!(
+                "[G67 I{}]\r\nType=1031\r\nItemID=0x{id:08X}\r\nParentID=0x67000000\r\nPos=0,{},10,10\r\n",
+                k + 1,
+                700 - 12 * k
+            ));
+        }
+        let mut ui = Ui {
+            vfs: opensh_vfs::Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(layout.as_bytes()), CanvasPolicy::Auto),
+            strings: StringTable::default(),
+            own: StringTable::default(),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+            help: Default::default(),
+        };
+        let page = ui.tree.node(ItemId(0x6700_0000)).expect("page");
+        let mut state = UiState::default();
+        let mut data = FrontEndData::default();
+        let mut actions = Vec::new();
+        let pages = [page];
+        let mut cx = ScreenCtx {
+            ui: &mut ui,
+            state: &mut state,
+            data: &mut data,
+            pages: &pages,
+            actions: &mut actions,
+        };
+        let barracks = BarracksPage::new(PathBuf::new());
+        // The Iron Cross second class, the Knight's Cross' second grade, the wound badge.
+        let man = ManView {
+            medal_icons: vec![0, 4, 8],
+            bars: [0.5, 1.0, 0.25, 0.75],
+            ..ManView::default()
+        };
+        barracks.show_file_decorations(&mut cx, Some(&man));
+        let id = ItemId;
+        assert!(cx.state.is_visible(id(FILE_DECORATIONS_LABEL)));
+        let shown: Vec<bool> = FILE_DECORATIONS
+            .iter()
+            .map(|&k| cx.state.is_visible(id(k)))
+            .collect();
+        assert_eq!(
+            shown,
+            [true, true, true, false, true, false, true, true, true]
+        );
+        let cells: Vec<usize> = FILE_DECORATIONS
+            .iter()
+            .map(|&k| cx.state.value(id(k)))
+            .collect();
+        assert_eq!(cells, [0, 1, 1, 1, 0, 1, 1, 1, 0]);
+        for (k, want) in FILE_BARS.into_iter().zip([0.5, 1.0, 0.25, 0.75]) {
+            assert!(cx.state.is_visible(id(k)));
+            assert_eq!(cx.state.slider(id(k)), Some(want));
+        }
+        assert!(FILE_BAR_LABELS.iter().all(|&k| cx.state.is_visible(id(k))));
+        // Nobody chosen: the whole of it hidden.
+        barracks.show_file_decorations(&mut cx, None);
+        let all = std::iter::once(FILE_DECORATIONS_LABEL)
+            .chain(FILE_DECORATIONS)
+            .chain(FILE_BAR_LABELS)
+            .chain(FILE_BARS);
+        for k in all {
+            assert!(!cx.state.is_visible(id(k)), "{k:#x}");
+        }
+    }
+
+    #[test]
+    fn the_unfilled_items_stay_out_of_the_filled_ones() {
+        for k in FILE_UNFILLED {
+            assert!(!FILE_DECORATIONS.contains(&k) && !FILE_BARS.contains(&k));
+            assert!(!FILE_BAR_LABELS.contains(&k) && k != FILE_DECORATIONS_LABEL);
         }
     }
 }

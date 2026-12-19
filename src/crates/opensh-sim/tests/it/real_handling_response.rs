@@ -1,10 +1,10 @@
-//! Handling response of the stock boats against the observer's runs on the stock game at 1×,
-//! default realism, Type VIIC unless stated, 2026-12-12 (`notes/observed/handling/handling-response.md`;
-//! `documentation/simulation/physics.md`, "Physics"): speed after telegraph orders, the coast after
+//! Handling response of the stock boats against reference runs at 1×,
+//! default realism, Type VIIC unless stated
+//! (`documentation/simulation/physics.md`, "Physics"): speed after telegraph orders, the coast after
 //! all stop, astern, the rudder's delay and rate, and the depth orders (dive, maintain depth,
 //! periscope depth, surface, crash dive). Times are from the key, with the crew's delays on;
 //! the gauges show whole knots, metres and degrees, hence the tolerances. Every point prints
-//! observed against model; the OAE and GWX boats are printed for comparison only (their data
+//! reference against model; the OAE and GWX boats are printed for comparison only (their data
 //! differ). `#[ignore]`; roots from `OPENSH_DATA` (and `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`).
 
 use std::sync::Arc;
@@ -185,8 +185,8 @@ impl Table {
         });
     }
 
-    /// An observed point the specification overrides: printed against the model, not
-    /// asserted (the observation stays recorded, `notes/observed/handling/`).
+    /// A reference point the model deliberately differs from: printed against the model,
+    /// not asserted.
     fn spec(&mut self, what: impl Into<String>, observed: f64, model: f64) {
         self.add(
             format!("{} (specification)", what.into()),
@@ -258,8 +258,7 @@ fn real_handling_response_speed() {
             1.0,
         );
     }
-    // Ahead slow from rest, every 15 s: 0, 4, 6, 6, 6, 7, 7 (an agent playing the original
-    // stock game, 2026-12-12, `notes/observed/handling/orders.md`; whole knots).
+    // Ahead slow from rest, every 15 s: 0, 4, 6, 6, 6, 7, 7 (whole knots).
     let mut r = Run::new(&class, &p, p.depths.surface, 0.0);
     r.order(Command::Telegraph(EngineOrder::Slow));
     for (i, kt) in [0.0, 4.0, 6.0, 6.0, 6.0, 7.0, 7.0].into_iter().enumerate() {
@@ -394,8 +393,7 @@ fn real_handling_response_stop_and_astern() {
     let built = r.until(300.0, |r| -r.kt() >= 0.9 * 7.0);
     t.add("VIIC back full, 90 % of 7 kn (s)", 37.5, built, 7.5);
     t.add("VIIC back full, kn", 7.0, -r.to(240.0).kt(), 0.7);
-    // The recorded low steps (an agent playing the original stock game, 2026-12-12,
-    // `notes/observed/handling/orders.md`; the gauge unsigned, whole knots, every 15 s):
+    // The low steps (the gauge unsigned, whole knots, every 15 s):
     // Back slow from 2 kn ahead 2, 1, 2, 3, 3, 3, 3, 3, 4; then Back standard 4, 4, 5, 5,
     // 5, 5, 6, 6, 6; Back full from 2 kn ahead 2, 4, 6, 7, 7, 7. Within 1 kn (rounding
     // and the shot's timing).
@@ -542,8 +540,7 @@ fn real_handling_response_depth() {
     let deep = r.to(123.6).keel();
     t.spec("D from 13 m: keel at 123.6 s (m)", 139.0, deep);
 
-    // A pressed in the three recorded runs (an agent playing the original stock game,
-    // 2026-12-12, `notes/observed/handling/diving.md`), as they were run: at 10 m in a dive
+    // A pressed in three runs: at 10 m in a dive
     // from the surface at ahead one third (A 40 s after D), at 23 and 42 m in dives from
     // periscope depth at ahead standard (A 30 and 55 s after D). Deepest 19 / 38 / 59 m at
     // 20-25 s, back within 1-2 m of the pressed depth after about a minute. At 10 m the
@@ -614,9 +611,9 @@ fn real_handling_response_depth() {
         );
     }
 
-    // P from the surface at ahead slow (6.8 kn surfaced). The observer's run of 2026-12-12
-    // ("under after about 20 s, about 1 m per 10 s, 12 m after about 2 min") was not a timed
-    // run (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`), so it is judged by its
+    // P from the surface at ahead slow (6.8 kn surfaced). The reference run
+    // ("under after about 20 s, about 1 m per 10 s, 12 m after about 2 min") is not timed,
+    // so it is judged by its
     // effect: at slow the planes do almost nothing and she goes down mostly on her tanks;
     // she gets under slowly (about 25-40 s), sinks faster as the tanks fill faster with
     // depth, eases off near periscope depth as the crew trims her back, and never sinks a
@@ -675,7 +672,7 @@ fn real_handling_response_depth() {
         1.0,
     );
 
-    // P at 58 m in a crash dive from 10 kn (the agent's run, `notes/observed/handling/diving.md`): sinks another
+    // P at 58 m in a crash dive from 10 kn: sinks another
     // 7 m, rises at about 1.2 m/s, at 13-14 m on the gauge from about 70 s.
     let mut r = Run::new(&class, &p, p.depths.surface, 10.0);
     r.order(Command::CrashDive);
@@ -740,8 +737,7 @@ fn real_handling_response_depth() {
     t.check("depth");
 }
 
-/// Crash dives of a clean surfaced VIIC recorded by an agent playing the original stock
-/// game (2026-12-12, `notes/observed/handling/diving.md`, "Crash dives from speed"; whole
+/// Crash dives of a clean surfaced VIIC (whole
 /// metres and knots on the gauge, shots about every 5 s, hence ±4 m and ±2 kn): from
 /// flank (16 kn, 25 s after ahead flank from rest) the depth 5, 6, 8, 14, 25, 36 m and the
 /// speed 16, 15, 11, 6, 6, 6 kn at 0, 10, 20, 31, 41, 51 s; from ahead standard (13 kn)
@@ -891,8 +887,8 @@ fn real_handling_response_sets() {
     }
 }
 
-/// One periscope-depth (or other depth) order followed tick by tick: what the observer's
-/// account of the dive sequence names (`notes/observed/handling/dive-sequence.md`).
+/// One periscope-depth (or other depth) order followed tick by tick: the stages of the
+/// dive sequence.
 #[derive(Debug, Default)]
 struct Timeline {
     /// The deck under (the reference point past [`vertical::AWASH_DEPTH`]) (s).
@@ -1036,8 +1032,7 @@ fn periscope_from_surface(class: &UnitClass, p: &SubmarineParams, order: EngineO
     timeline(&mut r, p.depths.periscope, 240.0)
 }
 
-/// The make-depth sequence of a periscope-depth order (the observer's account, 2026-12-13,
-/// `notes/observed/handling/dive-sequence.md`), on every set: the VIIC from the surface at standard
+/// The make-depth sequence of a periscope-depth order, on every set: the VIIC from the surface at standard
 /// reaches periscope depth in 40-60 s, faster at flank, much slower stopped; IID, IIA,
 /// VIIC and IXC in that order; overshoot at most 1.5 m; the stern planes at
 /// their 30° stop by about 10 s and the bow planes rigged out in about 8 s; the dive tank
@@ -1097,11 +1092,9 @@ fn real_handling_response_dive_sequence() {
                 tl.motors,
                 tl.engines,
             );
-            // The observer's "full dive by about 10 s": within 5° (the recorded ordinary dives,
-            // `notes/observed/handling/diving.md`, rank first: a quicker flooding than the
-            // account's leaves the helmsman less to ask of the planes on a small boat).
-            // The stern planes follow the spec's easing (angle gap and pitch rate,
-            // twoteam/diving_spec_two_team.md 3.3 (A), round 4) over the account: printed,
+            // "Full dive by about 10 s": within 5° (a quicker flooding than that
+            // leaves the helmsman less to ask of the planes on a small boat).
+            // The stern planes follow the easing (angle gap and pitch rate): printed,
             // and asserted only to be well over to dive.
             println!(
                 "{label} {name}: stern planes at 10 s: observed {:.0}°, model {:.1}°",
@@ -1213,7 +1206,7 @@ fn real_handling_response_dive_sequence() {
     }
 }
 
-/// The hull's attitude going down (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`):
+/// The hull's attitude going down:
 /// a crash dive puts her at most about 14° bow down while she sinks bodily, the angle
 /// building as the bow planes unfold (about 8 s) and the stern planes reach full (about
 /// 10 s). From flank a quick nose-down may lift the screw tips out for a moment; from slow
@@ -1278,8 +1271,7 @@ fn real_handling_response_dive_attitude() {
     }
 }
 
-/// The largest pitch angles and the blow (the observer, 2026-12-13, screenshots of the stock
-/// game, `notes/observed/handling/dive-sequence.md`): a VIIC crash-diving from flank about 13°
+/// The largest pitch angles and the blow: a VIIC crash-diving from flank about 13°
 /// bow-down at 51 m; ballast blown at 60 m, about 15° bow-up rising through 47 m and 18 m;
 /// the bow breaks the surface first, steeply, and she is about level some 7 s later; up
 /// within about a minute.
@@ -1396,14 +1388,13 @@ fn real_handling_response_crash_and_blow_angles() {
 /// 25 m: never steeper than the crash dive's cap and the screws' hub at least most of
 /// [`vertical::SCREW_COVER`] under (the blades' tips under the calm surface) from the
 /// order on. Level (within 1°) at periscope depth (within 1 m): in the packs, whose fix sets
-/// the dive tank to half when the order ends the crash dive (twoteam/diving_spec_two_team.md
-/// 4.4 (A), `Tuning::crash_tank_fix`, set here as the packs' profiles set it), within 80 s
-/// of an order given up to 20 s into the dive (*our limit*: the recorded boat ordered to
-/// periscope depth from 58 m was at 13-14 m about 70 s later,
-/// `notes/observed/handling/diving.md`) and within 120 s from deeper (40 s into the dive,
+/// the dive tank to half when the order ends the crash dive
+/// (`Tuning::crash_tank_fix`, set here as the packs' profiles set it), within 80 s
+/// of an order given up to 20 s into the dive (*our limit*: a boat ordered to
+/// periscope depth from 58 m is at 13-14 m about 70 s later) and within 120 s from deeper (40 s into the dive,
 /// some 40 m down), off the floor too. In stock the order ends the fast mode with the dive
-/// tank still flooded and only the pumps empty it (4.4 (A), "the stock fault"): she hangs
-/// a metre or two deep, as the recorded boat did at 13-14 m; printed, and asserted only to
+/// tank still flooded and only the pumps empty it: she hangs
+/// a metre or two deep, at 13-14 m; printed, and asserted only to
 /// be within 2.5 m of the depth after 150 s.
 #[test]
 #[ignore = "needs real data"]
@@ -1489,8 +1480,7 @@ fn real_handling_response_crash_then_periscope() {
     assert!(slow.is_empty(), "{slow:#?}");
 }
 
-/// The sea floor, recorded by an agent playing the original stock game (2026-12-12,
-/// `notes/observed/handling/sea-floor.md`) on a VIIC in a calm sea: ahead standard from a
+/// The sea floor on a VIIC in a calm sea: ahead standard from a
 /// standstill and D 3 s later onto a 58 m floor, on the bottom 93-98 s after D (whole
 /// metres, 5 s shots; printed), 97 % hull integrity, 4 kn along the bottom; ahead flank from a standstill and
 /// a crash dive 25 s later onto 39 m, 93 %; run aground at ahead one third (10 kn) on a

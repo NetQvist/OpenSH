@@ -260,10 +260,12 @@ impl MapLayout {
             let (age, rising) = transients(h);
             let mut stations = [[0.0f32; 4]; STATIONS];
             let mut looks = [[0.0f32; 4]; STATIONS];
+            let mut waves = [[0.0f32; 4]; STATIONS / 4];
             if let Some(c) = &h.cut {
-                for ((s, k), c) in stations.iter_mut().zip(&mut looks).zip(&c.stations) {
-                    *s = [c.half_breadth, c.deck, c.rise_rate, finite(c.crossing_age)];
-                    *k = looks_of(h, Local::station(c)).to_array();
+                for (i, c) in c.stations.iter().enumerate() {
+                    stations[i] = [c.half_breadth, c.deck, c.rise_rate, finite(c.crossing_age)];
+                    looks[i] = looks_of(h, Local::station(c)).to_array();
+                    waves[i / 4][i % 4] = c.wave;
                 }
             }
             *g = HullUniforms {
@@ -291,6 +293,7 @@ impl MapLayout {
                 trail: p.trail.to_array(),
                 stations,
                 station_looks: looks,
+                waves,
             };
         }
         u

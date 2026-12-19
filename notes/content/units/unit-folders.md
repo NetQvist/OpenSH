@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for counts, files and cfg values (every unit folder of all three sets was parsed); Likely for the meaning of type codes beyond the roster names |
-| **Provenance** | All unit folders under `data/{Sea,Air,Land,Submarine,Ordnance}` of `assets/{stock,oae,gwx}` listed and their `[Unit]` cfg parsed with inline Python (scratch only); nationality from `Roster` (`roster.md`); names from `<Type>/EnglishNames.cfg`; cross-checked with `notes/formats/{cfg,eqp,sns}.md` and `notes/manual/uboat-types.md`. |
+| **Provenance** | All unit folders under `data/{Sea,Air,Land,Submarine,Ordnance}` of `assets/{stock,oae,gwx}` listed and their `[Unit]` cfg parsed with inline Python (scratch only); nationality from `Roster` (`roster.md`); names from `<Type>/EnglishNames.cfg`; cross-checked with `notes/formats/{cfg,eqp,sns}.md`. |
 | **Files** | Unit folders: stock 100 / OAE 304 / GWX 338 (Sea 56/200/186, Air 13/32/69, Land 21/48/58, Submarine 8/22/23, Ordnance 2/2/2). |
 
 What the data *contains*; the file formats are in `notes/formats/`. Playable boats: [submarines.md](submarines.md).
@@ -168,4 +168,4 @@ Resolution of the open points from `notes/formats/cfg.md` (our notes, each with 
 - `Length`/`Width` of aircraft: fuselage and wing span is inferred from magnitudes (`9.8 x 12` fighter vs `26 x 34.4` flying boat).
 - Meaning of `[Loadout N] Type` and the `_T0n.tga` texture variants (how a variant is chosen).
 - Whether the mods re-assigned `UnitType` on purpose (e.g. to change spawn/AI behaviour) or because their roster names diverge.
-- How the engine picks the model for class versions that share one folder (e.g. `SSTypeVIIC` serving three manual versions; `submarines.md`).
+- How the engine picks the model for class versions that share one folder (e.g. `SSTypeVIIC` serving three `Basic.cfg` versions; `submarines.md`).

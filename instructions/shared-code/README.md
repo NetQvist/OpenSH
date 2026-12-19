@@ -9,8 +9,8 @@ on a tie, the crate listed first in the row).
 - Before adding a helper, search the workspace (`Grep` for the concept, read the crate's
   `lib.rs` docs and `documentation/architecture.md`) and the tables in this folder. Extend the existing
   helper rather than writing a second one.
-- Something needed by two crates moves down to the lowest layer that both may depend on
-  (ADR 0006). Never copy code between crates; if a lower crate lacks it, add it there.
+- Something needed by two crates moves down to the lowest layer that both may depend on.
+  Never copy code between crates; if a lower crate lacks it, add it there.
 
 ## Crate to file
 

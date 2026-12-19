@@ -120,13 +120,11 @@ tower strip, 17 mast strips; OAE 21 / 13 / 24; GWX 22 / 12 / 18.
 ### Units and height bands (our reading, Likely, 2026-12-14)
 
 - **Lengths and speeds in 10 m and 10 m/s.** A merchant's start ±2.8 read as metres would
-  be a strip narrower than its own beam; as ±28 m it is about the band of foam observed
-  beside a medium merchant (0.7–0.8 beam each side of a 19.5 m beam); the Type VIIC's
-  opacity 0.01 → 0.5 is then 0.1 → 5 m/s, full white from about 10 kn as observed at 5, 11
-  and 15 kn (`notes/observed/presentation/wake.md`); a torpedo's 0.2 → 5 then makes a line
+  be a strip narrower than its own beam; as ±28 m it is a plausible band of foam beside
+  the hull; the Type VIIC's
+  opacity 0.01 → 0.5 is then 0.1 → 5 m/s; a torpedo's 0.2 → 5 then makes a line
   a third to half as bright at its running speeds. `FastGenSpeedControl` windows are read
-  in the same unit (the Type VIIC's bow pair 0.2 → 0.5: 2 → 5 m/s). The observer gave the
-  same reading as an estimate (below). OpenSH: `opensh_core::units::WAKE_DATA_UNIT`.
+  in the same unit (the Type VIIC's bow pair 0.2 → 0.5: 2 → 5 m/s). OpenSH: `opensh_core::units::WAKE_DATA_UNIT`.
 - **`ShipWake.Height` is the depth of the strip's node below the sea** (positive down):
   the hull's band −0.45 … 0.15 holds its waterline node at the surface; a torpedo's 0 … 10
   holds any running depth; a periscope's 0.1 … 0.5 holds the raised scope at periscope

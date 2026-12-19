@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for the data values listed (read 2026-12-12); Likely for the dials' meaning; the stock air endurance is a documented statement, not observed |
-| **Provenance** | `unit_Submarine.Ranges` of every submarine `.sim` (read through `cargo run -p opensh-sim --example units`), the boats' English museum logs (`notes/formats/log.md`), `data/Menu/cfg/Dials.cfg`, `data/Cfg/Basic.cfg`, `data/Cfg/GameplaySettings.cfg` and the packs' patch settings file of `assets/{stock,oae,gwx}`; mod-pack documentation (clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `gwx/kc-manual`, `gwx/kc-gui-guide`, `gwx/kc-revised-game-manual`, `gwx/stock-manual`, `gwx/stock-1.4-readme`), read 2026-12-12 under ADR 0020 (fingerprints matching). Our own words. |
+| **Status** | Confirmed for the data values listed (read 2026-12-12); Likely for the dials' meaning; the stock air endurance is a documented statement |
+| **Provenance** | `unit_Submarine.Ranges` of every submarine `.sim` (read through `cargo run -p opensh-sim --example units`), the boats' English museum logs (`notes/formats/log.md`), `data/Menu/cfg/Dials.cfg`, `data/Cfg/Basic.cfg`, `data/Cfg/GameplaySettings.cfg` and the packs' patch settings file of `assets/{stock,oae,gwx}`; mod-pack documentation (`oae/hsie-patch-v16b1`, `oae/oae-edition-manual`, `oae/oae-1.5-readme`, `gwx/kc-manual`, `gwx/kc-gui-guide`, `gwx/kc-revised-game-manual`), read 2026-12-12. Our own words. |
 | **OpenSH** | `opensh_sim::supplies` (`documentation/simulation/supplies.md`, "Supplies"); the air model per data set in `opensh-app/profiles/<id>.ini` `[AIR]` |
 
 ## What the data holds
@@ -77,15 +77,9 @@ lines count the breathing cartridges (bottles), which OpenSH's packs reserve is.
 
 ## What the documents state
 
-- Stock (`gwx/stock-manual`): the engineer reports fuel, the range at the current speed
-  ("faster running burns fuel faster"), the battery, compressed air ("replenished
-  automatically on the surface") and the CO2 level ("oxygen is replenished automatically on
-  the surface"); blowing ballast uses a lot of air. The stock patch notes
-  (`gwx/stock-1.4-readme`): oxygen is now renewed while snorkelling; docking at a friendly
-  port refuels and rearms.
 - Stock, as the GWX KC manual describes it: oxygen is fully renewable, "after 40 h dived,
-  surfacing allows another 40 h". A statement about the stock game in a pack's document:
-  to be checked by observation (`documentation/open-values.md`).
+  surfacing allows another 40 h". A statement about the stock game in a pack's document
+  (`documentation/open-values.md`).
 - The packs' oxygen model (`oae/hsie-patch-v16b1`, `gwx/kc-manual`): renewable air for
   about 5–7 h submerged (21 % down to 17 %), restored to 21 % on surfacing; at 17 % the
   engineer opens bottled oxygen, lasting about 30–100 h by boat type at the default factor
@@ -107,11 +101,10 @@ lines count the breathing cartridges (bottles), which OpenSH's packs reserve is.
 - Only one speed per boat is in the data, so the fuel law's speed exponent comes from
   history (`documentation/simulation/supplies.md`, "Supplies").
 - GWX alone marks its type-39 dial as an oxygen gauge in the data; OAE keeps the stock
-  "CO2 level" dial for the bottles. The air model per set is a profile key (ADR 0019 step 3).
+  "CO2 level" dial for the bottles. The air model per set is a profile key.
 
 ## Open questions
-- Stock air endurance and venting time (observe a long dive and a surfacing on the CO2
-  gauge); whether the stock CO2 effects tire or hurt the crew.
+- Stock air endurance and venting time; whether the stock CO2 effects tire or hurt the crew.
 - What the packs' type-39 dial shows exactly (bottles used or left; the GWX face's
   direction).
 - Why some pack classes (IIB, VIIC/41, XIV, XXIII) have no range point.

@@ -1,4 +1,4 @@
-//! Multiplayer networking (ADR 0025): host-led lockstep over direct TCP.
+//! Multiplayer networking: host-led lockstep over direct TCP.
 //!
 //! Layer 0, `std` only. The crate knows no simulation: orders travel as order text, the
 //! battle's start as save text. The game (`opensh::net_game`) runs the lockstep.

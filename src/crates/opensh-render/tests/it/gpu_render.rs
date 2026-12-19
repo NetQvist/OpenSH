@@ -274,6 +274,52 @@ fn gpu_render_shadow_darkens_ground() {
 }
 
 #[test]
+fn gpu_render_contact_light_is_local_and_tracks_the_sun() {
+    let Some(mut r) = renderer() else { return };
+    r.set_exposure_settings(ExposureSettings::MANUAL);
+    r.set_bloom_settings(BloomSettings::OFF);
+    let mut scene = SceneDesc::default();
+    let deck = scene.add_mesh(quad(Vec3::ZERO, Vec3::X * 3.0, -Vec3::Z * 3.0, 1.0));
+    let fitting = scene.add_mesh(cuboid(Vec3::new(0.18, 0.08, 0.45)));
+    let mat = scene.add_material(MaterialDesc::default());
+    scene.add_instance(deck, mat, Mat4::IDENTITY);
+    scene.add_instance(fitting, mat, Mat4::from_translation(Vec3::Y * 0.08));
+    let scene = r.upload_scene(&scene).unwrap();
+    let eye = Camera::look_at(Vec3::Y * 3.0, Vec3::ZERO, DEFAULT_FOV_Y, 0.05, 100.0);
+    // At 280 px the deck spans 1 cm per pixel. Make the cascades too
+    // coarse to resolve the foot of the fitting and check both sides.
+    let mut shot = |settings, sun: f32, size| {
+        r.set_shadow_settings(settings);
+        let mut f = scene.frame(eye);
+        f.lighting.sun_color = Vec3::splat(3.0 * sun.abs());
+        // Looking straight down with +Z up puts world +X on the left.
+        let screen_right = eye.rotation * Vec3::X;
+        f.lighting.direction_to_sun = (Vec3::Y + sun * screen_right).normalize();
+        let image = r.render_image(&f, size, size).unwrap();
+        let value = |x| luma(image.pixel(x, size / 2));
+        [value(size / 2 - 24), value(size / 2 + 23), value(12)]
+    };
+    let on = ShadowSettings {
+        resolution: 8,
+        ..ShadowSettings::default()
+    };
+    let plain = shot(ShadowSettings::OFF, 0.0, 280);
+    let ambient = shot(on, 0.0, 280);
+    let left = shot(on, -1.0, 280);
+    let right = shot(on, 1.0, 280);
+    eprintln!("plain {plain:?}, ambient {ambient:?}, sun left {left:?}, right {right:?}");
+    for i in 0..2 {
+        assert!(ambient[i] < 0.96 * plain[i]);
+    }
+    assert!((ambient[2] - plain[2]).abs() < 1.1);
+    assert!(left[1] < left[0] * 0.9 && right[0] < right[1] * 0.9);
+    // A replayed bundle must follow a resized target and the off switch.
+    shot(on, 0.0, 176);
+    assert_eq!(ambient, shot(on, 0.0, 280));
+    assert_eq!(plain, shot(ShadowSettings::OFF, 0.0, 280));
+}
+
+#[test]
 fn gpu_render_shadows_deterministic() {
     let Some(mut r) = renderer() else { return };
     let a = render_shadow_scene(&mut r, ShadowSettings::default());

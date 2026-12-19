@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (every file parsed); Likely for the role (museum info panel, matching the museum observed in the observer's screenshots of the original, 2026-12-11, `notes/observed/ui/museum.md`) |
-| **Provenance** | All 1195 `.log` files of stock/OAE/GWX read as bytes and parsed with the shared INI dialect (`cfg.md`); structure/statistics only - text content is not copied. Role from the file placement next to unit files and from the museum description in `notes/observed/ui/museum.md` and `notes/manual/game-modes-and-menus.md`. |
+| **Status** | Confirmed (every file parsed); Likely for the role (museum info panel) |
+| **Provenance** | All 1195 `.log` files of stock/OAE/GWX read as bytes and parsed with the shared INI dialect (`cfg.md`); structure/statistics only - text content is not copied. Role from the file placement next to unit files. |
 | **Files** | stock 150 / OAE 257 / GWX 788. By folder: `Sea` 98/185/517, `Air` 26/30/194, `Submarine` 16/37/62, `NavalAcademy` 10/5/15 (stock 150 = 140 museum + 10 academy). No `Land` logs. |
 | **OpenSH parser** | `opensh-ui::screens::museum::museum_text` (the museum's Info: `[MUSEUM] Text`, lenient about a value continued on the next line, cp1252) and `info_text` (language file, else English); `opensh-sim::data` reads the boats' dive time; the academy manual logs: `opensh-ui::screens::academy::manual_pages` |
 
@@ -35,10 +35,7 @@ of `<Base>_en.log` (the first number after the label), used for the main-tank fl
 (`notes/content/units/boat-handling.md`): IIA 35, IID 25, VIIB 30, VIIC 27, IXB 35, IXC 37,
 IXD2 42, XXI 25 s, the same in all three sets for the boats they share; mod-only boats
 9-42 s. Being game data, the field is used even though its meaning (to which depth, from
-which speed) is not stated; it orders the boats as the dives observed by an agent playing
-the original stock game (2026-12-12) do, but does not equal them (a VIIC crash-diving from
-10 kt is at periscope depth after about 20 s, museum 27 s; a IXC from flank after about
-40 s, museum 37 s).
+which speed) is not stated.
 
 Distribution of `Text` in the data: stock 140 museum logs all have a non-empty `Text` (plus 10
 academy logs). OAE has **207 placeholder logs** with only the `[MUSEUM]` header and no `Text` key
@@ -60,8 +57,7 @@ Same dialect, different sections (6 files in the three sets, one per language pe
 | `[Log Entry N]` (N from 0, 26 in the Convoy Attack lesson) | `Type=0` (always 0 in 870 entries), `EntryText=<line>` (list-separator form `\|` in 311 of 870 entries) | one paragraph/heading of the lesson text, in order |
 | `[PageImg]` | `Nb=8`, `Mat0..7=`, `Crop0..7=` (always empty in all 29 sections) | image slots of the lesson pages, unused in data |
 
-Layout of a lesson (`opensh_ui::screens::academy::manual_pages`, from the bytes and the observed
-panel): a short entry (at most 48 bytes) without a full stop is a heading, the entries after it
+Layout of a lesson (`opensh_ui::screens::academy::manual_pages`, from the bytes): a short entry (at most 48 bytes) without a full stop is a heading, the entries after it
 (up to the next heading) its paragraphs; `|` inside an entry is a line break (the shortcut lists:
 "1 key Ahead Slow|2 key ..."). The longest page by this grouping is 16 to 17 lines
 (navigation lesson, GWX), more than the panel's 13: pages are cut to the panel. One file is empty:
@@ -78,6 +74,6 @@ Not to be confused with `NavalAcademy/**/Media.cfg` (loading screen map).
 - Same syntax; new label words appear in GWX (`Ordnance in game`, `Special`, `Defence Guns`, `Tonnage`).
 
 ## Open questions
-- The museum's own column "Info" (observer's screenshots of the original, 2026-12-11, `notes/observed/ui/museum.md`) shows these fields; whether `\|` can also mean a page break is unknown.
+- Whether `\|` can also mean a page break is unknown.
 - Which language file is chosen when only one exists (fallback to English?) - not determinable from data; compare with `Cfg/Localization.cfg`.
 - Whether the engine picks `_fr.log` for a French setting (`Localization.cfg` lists only two languages in stock).

@@ -4,7 +4,7 @@
 |------|--------|------------|
 | `unit-folders.md` | Unit folder layout and naming, companion files per category, unit cfg keys, unit type codes (`UnitType`), stock vs mods summary, open questions. | you load a unit folder or interpret a type code. |
 | `inventory.md` | Stock inventory (sea, air, land, ordnance, submarine: names, speeds, sizes, missing files) and the OAE and GWX unit lists. | you look up a specific unit or what the mods add. |
-| `submarines.md` | The 8 playable boats (and the manual's 11 versions), AI submarines. | you work on the player's boat types or versions. |
+| `submarines.md` | The 8 playable boats (and the 11 versions in `Basic.cfg`), AI submarines. | you work on the player's boat types or versions. |
 | `roster.md` | Countries, classes, hulls, sides and availability by date. | you need a unit's nation, side or service dates. |
 | `library.md` | Shared components (Library, Objects/conning towers, Markings, Emblems). | you mount towers, guns or markings shared between units. |
 | `boat-electronics.md` | The boats' radar, warning receivers and sonar decoys: sets, fits, strings. | you work on the boat's radar, radar warning or decoys. |

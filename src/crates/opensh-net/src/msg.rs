@@ -1,4 +1,4 @@
-//! The message set (ADR 0025). Encoded by [`crate::codec`]; every variant's tag is fixed
+//! The message set. Encoded by [`crate::codec`]; every variant's tag is fixed
 //! once released (a new variant takes a new tag; [`PROTOCOL_VERSION`] rises when an
 //! existing one changes).
 
@@ -8,7 +8,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Default TCP port (*our choice*).
 pub const DEFAULT_PORT: u16 = 47624;
 
-/// Most players in one session (the original's LAN limit, `notes/observed/ui/multiplayer.md`).
+/// Most players in one session.
 pub const MAX_PLAYERS: u8 = 8;
 
 /// A player's number in the session: 0 is the host; others in join order, never reused.

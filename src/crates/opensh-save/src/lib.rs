@@ -1,4 +1,4 @@
-//! Save files as structured, versioned JSON documents (ADR 0021, `documentation/saves.md`).
+//! Save files as structured, versioned JSON documents (`documentation/saves.md`).
 //!
 //! Every save is one UTF-8 JSON object, written pretty (two spaces, keys sorted):
 //!
@@ -116,7 +116,7 @@ pub enum SaveError {
     /// The text is not a JSON object: the file was damaged.
     #[error("save is damaged: {0}")]
     Syntax(String),
-    /// Made with another data profile or other mod layers (ADR 0021 point 2).
+    /// Made with another data profile or other mod layers.
     #[error("this save was made with {saved}; the game is running {running}")]
     ProfileMismatch {
         /// The save's profile.

@@ -1,4 +1,4 @@
-//! Patrol-save of the periscope masts (ADR 0021; `crate::save`).
+//! Patrol-save of the periscope masts (`crate::save`).
 //!
 //! Saved: each submarine's two masts (extension and ordered extension).
 //!

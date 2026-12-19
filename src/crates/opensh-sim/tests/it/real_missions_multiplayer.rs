@@ -1,4 +1,4 @@
-//! Real-data tests (ADR 0004, 0025): every multiplayer mission of the data sets named by
+//! Real-data tests: every multiplayer mission of the data sets named by
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` loads with 1, 4 and 8 seats taken
 //! (fewer where the mission has fewer), each seat a crewed player boat, and runs a few
 //! seconds: every mission in the slow test (about two minutes on GWX), the first few of

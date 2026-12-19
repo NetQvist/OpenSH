@@ -3,7 +3,9 @@
 
 use glam::{DVec3, Vec3};
 use opensh_gamesound::audio::{AudioFrame, AudioOptions, Ears, GameAudio, Output};
-use opensh_gamesound::sound_map::{OwnLoop, engine_pitch};
+use opensh_gamesound::sound_map::{
+    DIESEL_REFERENCE_RPM, MOTOR_REFERENCE_RPM, OwnLoop, engine_pitch,
+};
 use opensh_gamesound::unit_sounds::Listening;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::physics::Telegraph;
@@ -15,7 +17,7 @@ const UPDATES: u32 = 10;
 
 /// The stock Type VIIC per telegraph order, surfaced (diesels, heard on the bridge) and at
 /// 30 m (motors, heard inside): the own engine loop's and the screws' playback rate in the
-/// mixer, 12 s after the order, equals [`engine_pitch`] of the order's revolutions share.
+/// mixer, 12 s after the order, equals [`engine_pitch`] of the order's revolutions.
 #[test]
 #[ignore]
 fn real_sound_engine_pitch_follows_the_telegraph() {
@@ -107,7 +109,13 @@ fn real_sound_engine_pitch_follows_the_telegraph() {
                 audio.render_until(time);
             }
             let share = Telegraph::STOCK.fraction(order).abs() as f32;
-            let want = engine_pitch(share);
+            let diesels = engine == OwnLoop::DieselEx;
+            let reference = if diesels {
+                DIESEL_REFERENCE_RPM
+            } else {
+                MOTOR_REFERENCE_RPM
+            };
+            let want = engine_pitch(reference, share * p.rated_rpm(diesels) as f32);
             let pitches = audio.loop_pitches(id);
             let of = |which: OwnLoop| {
                 pitches

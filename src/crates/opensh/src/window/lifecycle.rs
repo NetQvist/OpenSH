@@ -388,6 +388,7 @@ impl Game {
         let (messages, book, mut map) = texts
             .join()
             .map_err(|_| anyhow::anyhow!("the game's texts failed"))?;
+        map.tool_style = rules.map_tools;
         map.seed_course(player_course);
         map.goal = board.as_ref().and_then(|b| b.goal());
         let mut log = EventLog::new(messages, rules.reports.clone());

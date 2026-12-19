@@ -114,8 +114,7 @@ fn grid_variance_matches_parseval_and_spectrum() {
 }
 
 /// The observed sea (the game's sea, `Fetch::Observed`) at the observed wind steps: `H_s`
-/// and peak wavelength as fitted to the original (`documentation/ocean.md`, "Spectrum";
-/// `notes/observed/presentation/sea-state.md`), the spectrum and the drawn field carrying
+/// and peak wavelength as fitted (`documentation/ocean.md`, "Spectrum"), the spectrum and the drawn field carrying
 /// them, and higher and shorter than a fully developed sea of the same wind.
 #[test]
 fn observed_sea_per_wind_step() {
@@ -185,7 +184,7 @@ fn field_tiles_in_space_and_time() {
     assert!((near.height - later.height).abs() < 1e-5);
 }
 
-/// The world wraps east-west after 43,200 km (ADR 0014); default patches must tile it so the
+/// The world wraps east-west after 43,200 km; default patches must tile it so the
 /// sea has no seam at the date line.
 #[test]
 fn default_patches_tile_the_world_wrap() {
@@ -289,7 +288,7 @@ fn four_point_height_and_slope_equal_full_samples_bit_for_bit() {
         let at = sampler.at(time);
         for i in 0..200 {
             let base = DVec2::new(i as f64 * 37.3 - 3000.0, (i * 17 % 500) as f64 * 3.1);
-            // Near and far from the origin (ADR 0013), one point repeated.
+            // Near and far from the origin, one point repeated.
             let far = DVec2::new(-7.5e6, 2.0e6) + base;
             let points = [base, base + DVec2::new(40.0, -12.5), far, base];
             let four = at.height_slope4(points);

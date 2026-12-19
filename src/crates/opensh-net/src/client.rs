@@ -1,4 +1,4 @@
-//! A connection to a host (ADR 0025): connects, says hello, then receives on a thread.
+//! A connection to a host: connects, says hello, then receives on a thread.
 
 use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};

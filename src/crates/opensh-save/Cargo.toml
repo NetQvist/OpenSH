@@ -1,6 +1,6 @@
 [package]
 name = "opensh-save"
-description = "Layer 1: save files as structured, versioned JSON documents (ADR 0021): header, upgrade chain, in-place loading of derived state, atomic writes."
+description = "Layer 1: save files as structured, versioned JSON documents: header, upgrade chain, in-place loading of derived state, atomic writes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

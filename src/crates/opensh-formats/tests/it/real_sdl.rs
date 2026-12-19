@@ -1,4 +1,4 @@
-//! Real-data tests for the sound definition table (`notes/formats/sdl.md`, ADR 0004).
+//! Real-data tests for the sound definition table (`notes/formats/sdl.md`).
 //! Ignored by default; run with
 //! `cargo test -p opensh-formats --release -- --ignored --nocapture real_sdl`.
 

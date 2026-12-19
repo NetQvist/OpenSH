@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Likely (file inventory, counts and node/camera/animation names are Confirmed from bytes; the mapping of station codes to roles is our inference) |
-| **Provenance** | Byte inspection of `data/Interior`, `data/Crew`, `data/Animations` in `assets/{stock,oae,gwx}` (2026-12-11) with throw-away inline Python (record walker from [notes/formats/dat/README.md](../../formats/dat/README.md), property strings of `.cam`), compared with `notes/observed/presentation/interior.md` and `notes/observed/ui/stations.md`. No community documentation. Nothing was rendered; names come from the type-8 name records and the property trees. |
+| **Provenance** | Byte inspection of `data/Interior`, `data/Crew`, `data/Animations` in `assets/{stock,oae,gwx}` (2026-12-11) with throw-away inline Python (record walker from [notes/formats/dat/README.md](../../formats/dat/README.md), property strings of `.cam`). Nothing was rendered; names come from the type-8 name records and the property trees. |
 | **Files** | `data/Interior/<boat>/` stock 37 files / OAE 39 / GWX 38; `data/Crew/` stock 55 / OAE 69 / GWX 63; `data/Animations/` stock 18 / OAE 28 / GWX 30. |
 
 Formats: [notes/formats/dat/README.md](../../formats/dat/README.md) (container, nodes, controllers), [notes/formats/cam.md](../../formats/cam.md),
@@ -113,9 +113,7 @@ border, range steps and a log factor. Officers are also `Focusable3DObj`s (`Navi
   `UO`/`UOR` (the watch officer with binocular animations) ~ `WaO`. `HA`, `HF` (helm aft/fore?)
   and `PM` (planes man?) have no speech role of their own.
 - Rooms: CR hosts `CH`, `HA`, `HF`, `N`, `PM`, `WP`; RR hosts `RA`, `SN` (type 2: all in CR); the
-  `UO` observer works on the conning tower / deck (`Dmy_cam_*` in the CT).
-- This matches the screens in `notes/observed/presentation/interior.md` (observed in the observer's screenshots of the original (2026-12-11) (helmsman at the wheel and the officer in
-  the peaked cap in the command room, operator with headphones in the radio room).
+  `UO` watch works on the conning tower / deck (`Dmy_cam_*` in the CT).
 
 ### Stock vs OAE vs GWX
 - Same four boat folders and room suffixes in all three sets. OAE and GWX enlarge the 7 and 9 CR
@@ -377,30 +375,13 @@ OpenSH's graph reader; Confirmed as data, meanings Likely unless marked):
   UZO stands straight ahead of that dummy (0.02 m off its line). Every playable boat's
   `UZO` socket faces starboard in the three sets; on the stock type IID it stands to
   starboard of the UZO, elsewhere to port.
-- Observed (an agent playing the original stock game, 2026-12-12; stations, bridge F4 by
-  day and surfaced at flank): the UZO with its binoculars in the middle of the view; the
-  watch officer at the left edge (about 30° off the line ahead), his binoculars raised,
-  looking out to port in one shot and to port-forward in the other, never toward the
-  centre. Our reading: the eye is the conning-deck dummy, and the officer scans out over
-  his side of the bridge (the lookouts' sockets all face outboard), turning from his
-  socket's inboard facing; the sweep's width (±45° here) is a guess.
-
-The observer, 2026-12-13 (the stock original): when a new contact is spotted on the surface,
-the bridge crew stop their slow scanning, swing round toward its bearing and raise their
-binoculars: a deliberate swing over a second or two (much faster than the scanning sweep,
-not a snap), then binoculars up. Each lookout covers his own sector: the one whose sector
-includes the bearing ends up facing the contact squarely; the others turn only as far as
-their sector lets them (not all four staring over the same rail). When the contact is no
-longer the one they watch, they go back to the slow scanning. In harbour (`UboatState
-InHarbor` / `InHarborNeutral`) they stop rotating and stand idle; nobody turns to contacts
-in port.
 
 ## Open questions
-- Which way the original's watch officer scans on boats whose `UZO` socket stands to
+- Which way the watch officer scans on boats whose `UZO` socket stands to
   starboard (stock type IID), and how wide; whether he ever sweeps across the bow.
 - When the `POSR_*` / `UZOR` second set is used; the `TimerElapsed` conditions in play; how
   close the eye must be for `Camera on`; the second value of `StartRotate 6,0`; the sweep's
-  width; which contact the original's watch looks at when several are in sight.
+  width; which contact the watch looks at when several are in sight.
 - Exact meaning of `K`/`P`/`S`-like pose codes (`h4`, `p4`, `pz4`, `s1`, `s2` ...) in clip names.
 - Whether the `HA`/`HF`/`PM` stations are helm and planes crew (their sockets are in the CR).
 - How the mod CR models choose between the radio/sonar sockets they now contain (no RR file for types 7/9).

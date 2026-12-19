@@ -79,8 +79,7 @@ const FREE_SPEED_PER_UNIT: f32 = 15.0;
 /// choice*, the stock data gives the interior free cameras no collider).
 const FREE_RADIUS: f32 = 0.15;
 /// Free camera start on camera 4's dummy, in the dummy's frame: metres to the right and
-/// forward, and degrees turned to the left (fitted to the original's first Shift+F2 frame,
-/// `notes/observed/presentation/interior-look.md`, "Free camera": the periscope column at
+/// forward, and degrees turned to the left (fitted so that the periscope column is at
 /// the left, the ladder in the middle, the battery ammeters at the right edge).
 const FREE_START: (f32, f32, f32) = (0.7, 0.35, 14.0);
 /// Free camera movement when the library has no `FreeMove` for the room's free camera: the

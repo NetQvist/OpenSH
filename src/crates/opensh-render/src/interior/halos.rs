@@ -1,8 +1,7 @@
 use super::*;
 
 /// The fixed indoor exposure: the stock command room's walls, gauges and dark corners then
-/// reach the screen at the levels of the original's (observer's screenshots, three views;
-/// `notes/observed/presentation/interior-look.md`).
+/// reach the screen at the intended levels (tuned).
 pub(super) const INTERIOR_EXPOSURE: f32 = 0.85;
 
 /// The crew's light as a multiple of the room's mean baked light level (*our choice*).

@@ -33,7 +33,7 @@ pub fn hull_of(names: &[String], seed: u64) -> String {
     let z = splitmix64(seed.wrapping_add(GOLDEN));
     names[(z % names.len() as u64) as usize].clone()
 }
-/// The war ends in May 1945 whatever the start (`notes/manual/career.md`).
+/// The war ends in May 1945 whatever the start.
 pub const WAR_END: (i32, u32, u32) = (1945, 5, 8);
 /// Menu string of the weapons page's card of torpedo type 0: type `t`'s card is this + `t`,
 /// its first line the torpedo's name (`622=T I (G7a)||Propulsion: ...`).
@@ -66,7 +66,7 @@ pub struct BoatType {
     /// `DaysSpentInBase`: days in the yard when the career takes this boat type (*ours*:
     /// the packs changed `[TIME] NbDaysInBase`, not this key, to change the stay between
     /// patrols, so this is read as the new boat's commissioning time;
-    /// `documentation/campaign/careers.md`, "Between patrols").
+    /// `documentation/campaign/careers/dockyard.md`, "Between patrols").
     pub days_in_base: Option<u32>,
 }
 

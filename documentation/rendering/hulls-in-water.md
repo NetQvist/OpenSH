@@ -10,10 +10,13 @@ draining particles, `spray.rs` the spray thrown at the crossings; unit tests in
 `tests.rs`), the map's texture and uniforms in `src/pass/ocean.rs` (bindings 6
 and 7), its build on the GPU in `src/pass/ocean/hull_map.rs` and `shaders/hull_map.wgsl`, the sampling in
 `shaders/ocean.wgsl` (`hull_map_at`), the call `Renderer::set_hull_water` (a separate
-per-frame call; the effects, draw and frame inputs are unchanged). Observations used:
-the low bow wave and foam hugging the hull (`notes/observed/presentation/wake.md`) and the pale patch of
-white water over a boat going under and the boat awash for 10–15 s in a crash dive
-(`notes/observed/handling/diving.md`), observed in the original stock game; the rise and sink rates (about 1.2 m/s) from the same note.
+per-frame call; the effects, draw and frame inputs are unchanged). The intended look:
+the low bow wave and foam hugging the hull and the pale patch of
+white water over a boat going under and the boat awash for 10–15 s in a crash dive;
+the rise and sink rates about 1.2 m/s.
+
+The same cut and crossing ages drive the wet sheen on a nearby submarine
+(`lighting.md`, "Light on submarine paint").
 
 - **Input.** Per hull: centre at the waterline, heading, speed, length, beam, the deck's
   height above the sea level (negative: under water), the vertical speed, seconds since
@@ -46,7 +49,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   against the surface (heave rate plus pitch rate times its lever; the waves' own rise is
   not known there); per hull the waterline's first and last slices and how far the
   tower's top stands out. Every fourth slice is a station (32): the map gets each
-  station's half breadth from the drawn cut, and its deck, vertical speed and crossing
+  station's half breadth and relative wave height from the drawn cut, and its deck, vertical speed and crossing
   timed against the calm sea level (the boat's calm-water pose, `UnitView::wave_pitch`
   and `wave_roll` taken off like the heave: a storm's waves do not make her surface
   again), each crossing interpolated between the calm poses of the last 42 s
@@ -56,7 +59,9 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   stern's breadth at the ends) instead of the fixed boat-like plan, the steady waves on
   the part piercing the sea (its ends from the game's piercing span) instead of the whole
   length, and the surfacing, diving, wash, contact and deck mask of each station, blended
-  between the two round a point. Amplitudes and times are the whole hull's as before.
+  between the two round a point. The instantaneous freeboard is the calm deck height
+  less the relative wave height. It controls the wash, contact, steady-wave weights,
+  welling and deck mask. The calm crossing still selects the draining or diving effects.
   Hulls without a profile (placeholders) keep the whole-hull scalars and the generic plan.
   `--hull-cut` (headless, with `--screenshot`) draws the player's boat's cut over the
   still and prints its summary. Unit tests: the profile of a synthetic boat with a tower
@@ -77,8 +82,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   the hulls' bounding boxes are rasterised); no hulls, or no sea,
   or `EffectsSettings::wakes` off: the shader skips it (frames are byte-identical to frames
   without the call, `tests/it/gpu_hull_water.rs`).
-- **More than one map** (an enhancement beyond the original, which deforms the sea round
-  one hull only; do not reduce it back to one map to match it). Up to
+- **More than one map** (an enhancement of ours; do not reduce it back to one map). Up to
   `GraphicsSettings::hull_maps` maps (graphics option `HullMaps`, 1–8, 4 by default; 1 is
   the nearest hull's map alone), each a layer of the texture (`hullwater::MAX_MAPS` = 8
   layers, 5.5 MiB with their mips). The first is the map above, round the hull nearest
@@ -108,23 +112,23 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   sides of the fore body, steep at the stem (rising over 0.07 L to its top at 0.1 L), then
   running aft over about 0.2 L (to about the tower) and falling off outboard over `0.35 beam
   + 0.02 L` (a steep outer face, so the cut foam on it reads as a broad white band from near
-  the water; observed in the original stock game at 16–17 kn: the water heaped along the
-  fore body, the saddle tanks partly awash, `notes/observed/presentation/wake.md`), a
+  the water; at 16–17 kn the water heaped along the
+  fore body, the saddle tanks partly awash), a
   trough along the after body (−0.45 `A`, 0.3 … 0.92 L; −0.6 bared the hull's dark
   bottom below the saddle tanks along the whole after body), the stern wave (0.5 `A`, its crest one crest length
   behind the stern so it rises from the transom) and diverging crests from
   the shoulders (0.44 and 0.32 `A`) at the Kelvin slope; the map holds nothing more than
   2 % of the length ahead of the stem beyond the bow wave's own rise (unit test). The
-  height `A` (`hullwater::bow_wave_height`) is a share (1.0, *our fit* to observed
-  screenshots of the original at 16–17 kn, the water heaped to about the saddle tanks'
+  height `A` (`hullwater::bow_wave_height`) is a share (1.0, *our fit*:
+  at 16–17 kn the water heaped to about the saddle tanks'
   top along the fore body; it was 0.8) of the highest bow
   wave on the stem, `2.2 tan α · U²/g / (1 + F_D)` (Noblesse, Hendrix, Faul and Slutsky,
   J. Ship Research 50, 2006; `α` the waterline's half entrance angle, `beam / (0.6 L)`,
   `F_D = U / √(g D)` the draught Froude number with the draught estimated as 0.45 beam,
   0.8 … 9 m), divided past hull speed by `1 + ((F_L − 0.5) / 0.4)²` (`F_L = U / √(g L)`:
   a light fast craft rides over its waves). It was `0.5 · U²/2g` times a size factor,
-  which heaped a 33 m motor boat at 35 kn into a 9 m mound. The share saturates towards 1.0 m (`tanh(a / 1 m)`, *our fit*: the
-  original's big ships keep a low bow wave at speed) before the fall-off past hull speed.
+  which heaped a 33 m motor boat at 35 kn into a 9 m mound. The share saturates towards 1.0 m (`tanh(a / 1 m)`, *our fit*:
+  big ships keep a low bow wave at speed) before the fall-off past hull speed.
   Results: 33 m craft at 35 kn about 0.4 m, destroyer at 30 kn about 1.0 m, merchant at
   10 kn about 0.7 m and a 67 m boat at 16 kn about 0.7 m. Bounds (unit test `bow_wave_height_stays_within_its_froude_bounds`): the
   highest and lowest water round a hull stay within 1.0 m below `F_L` 0.3, 1.2 m up to
@@ -150,8 +154,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   `gpu_a_churning_bow_wave_whitens_the_stem`),
   and on the stern wave's top; the ocean shader cuts it like the wake's foam (crisp
   patches, not a translucent lace). Its outer face looks towards a camera near the
-  water, so the white along the fore body shows from water level (observed in the original
-  stock game at 16–17 kn, `notes/observed/presentation/wake.md`); the band of foam beside the
+  water, so the white along the fore body shows from water level (at
+  16–17 kn); the band of foam beside the
   hull is the wake's (Effects).
 - **Waves washing along the waterline** (`HullWater::wash`, 0 … 1; at rest or under way):
   white water `0.9 · rim` and aerated water `rim = wash · smoothstep(−1, 0.3 m, deck) ·
@@ -160,14 +164,20 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   `waves_wash_a_white_rim_along_a_stopped_hull`). The game measures it from the sea: the
   spread of the sea's height at six points beside the hull (bow, middle and stern, each
   side), `0.8 · smoothstep(0.3, 2 m)` (`opensh_present::effects::waterline_wash`, *our fit*:
-  observed in the original stock game, two boats stopped in a 10 m/s wind show a faint
-  rim of disturbed water at the waterline, in a storm some white water round the hull;
-  `notes/observed/presentation/wake.md`), a function of the sea at the game's time.
+  two boats stopped in a 10 m/s wind show a faint
+  rim of disturbed water at the waterline, in a storm some white water round the hull),
+  a function of the sea at the game's time.
+- **Run-up on a boat**. Where a crest rises against a station, the hull diverts
+  55 % of that rise (up to 0.75 m) into a ridge along its side with a shallower
+  trough outside it. The ridge follows the cut, fades with immersion and spills
+  foam over the casing as it overtops the local freeboard. The steady heap and
+  trough lose strength near drowned stations over a lateral distance of one beam.
+  This local surface model does not feed forces back into the boat's motion.
+  `a_crest_diverts_round_the_casing_then_spills_over_it` checks the ridge, trough,
+  dry and awash deck and the disappearance of run-up when deeply submerged.
 - **Placement.** The model's origin is the surfaced waterline (the sim's surfaced draught is
-  the model's keel, `documentation/simulation/depth.md`) and the renderer draws the hull where
-  the game puts it: no draught offset of its own. Seen beside the original the boat's
-  freeboard amidships matches; the difference was the water heaped along the fore body and
-  the trough aft (above).
+  the model's keel, `documentation/simulation/depth/datum-and-buoyancy.md`) and the renderer draws the hull where
+  the game puts it: no draught offset of its own.
 - **Surfacing.** While a station rises within 6 m of the surface the water wells up over
   it and turns pale, the first foam showing as the casing nears the top. After its deck
   breaks the surface: water left on the deck draining off (drawn as the sea surface over
@@ -181,7 +191,7 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   the hull, `v = √(w² + (u sin θ)²)` (`w` its vertical speed through the calm surface
   when it crossed, `u` the forward speed and `θ` the pitch then, all timed by the game,
   "The cut"), how deep it lies and how fast the water drains off it. Hulls without a cut
-  cross at the observed 1.2 m/s (`REFERENCE_RATE`, `notes/observed/handling/diving.md`),
+  cross at the reference 1.2 m/s (`REFERENCE_RATE`),
   which draws the old fixed looks. Laws (constants *our fit* to that rise and to stills
   of the five cases below):
   - *Welling*, while rising with the deck under (−6 … 0.5 m): a dome `0.8 v (R/(R+D))²
@@ -193,7 +203,12 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     breadth, a quarter of the beam: the depth that runs off the deck in the time the deck
     takes to rise through it), at most 0.8 m (`FILM_MAX`; 0.45 m at 1.2 m/s, the old fixed
     sheet). It drains over `2 b / (√(g h) + 0.5 u)` s (over the sides at the gravity-wave
-    speed of its depth, aft with the flow at speed), shown while deeper than 3 cm.
+    speed of its depth, aft with the flow at speed). The film rides on the actual
+    deck above the wave and drains into a 2 m shoulder at its edge. A falling
+    wave can draw the sea away from the film. The sheet bridges at most one
+    film depth of extra drop, then the falling streams take over. It fades out
+    between 6 and 3 cm. The dome tapers in from 6 to 5 m below and out over the
+    first 0.5 m above the local surface.
   - *Shed water*, `h / 0.45 m`: the foam and aerated water off the deck edges, the draining
     particles (their rate `shed`, at most 2, falling over 3 s; carried aft with 0.7 of the
     forward speed) and, at rest, the rings (times `1 − u / 2.2 m/s`: under way the hull
@@ -202,7 +217,10 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     the sea closes over the deck at `√(v² + (0.2 u)²)` (the flow over the deck at speed):
     the foam over the hull, the tower's swirl and inward ring and the aerated water
     (0.25 + 0.75 of it) scale with its white water, so a crash dive at speed goes under in
-    white water and a slow dive quietly.
+    white water and a slow dive quietly. Two crests close in from half a beam
+    either side at 2.2 m/s, decaying over 2 s. The station's sink rate sets the
+    central drawdown and the height returned at the crests
+    (`a_diving_deck_draws_the_two_crests_together`).
   - *Trail*: under way (`smoothstep(0.5, 2 m/s, u)`) the shed water of the stations that
     broke the surface falls behind the hull, a foam and aerated band beside and behind it
     (2 m wide at its front, widening 0.08 m per metre aft) from the youngest shed water,
@@ -225,11 +243,10 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     1.2 km, scaled by `particle_density`. The data's bow spray and bow splashes are left
     as the data has them.
   - *Streams*: a stream set's node coming out of the sea runs its generator at a share of
-    the data's rate, the water its station carried out against the observed surfacing's
+    the data's rate, the water its station carried out against the reference surfacing's
     (whose look the data's rates draw), `0.2 … 1` (`stream_strength`); nodes going under
     run the data's rate (its speed windows gate them).
-  The five cases (GWX Type VIIC, the observer's view of the original's handling in the
-  notes): *surfacing stopped* (0.3 kn, the whole deck breaks level at about 1.1 m/s):
+  The five cases (GWX Type VIIC): *surfacing stopped* (0.3 kn, the whole deck breaks level at about 1.1 m/s):
   a 0.6 m dome before the break, 0.35 m of water over the casing, white all round, rings,
   no trail; *at 3 kn* the same with a trail of shed water along and behind the hull; *at flank* (7 kn, bow 8° up) the bow
   stations come out first at only about 0.25 m/s (the boat levels before the deck
@@ -242,9 +259,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
   stopped rise with rings and no trail and a moving one with a trail and no rings, more
   water on a deck that came out faster, the steady waves on the wet entry, the spray's
   cap, the streams' share.
-- **Streams from the hull.** Where a set's boats carry a stream set (the packs' boats: a
-  `<class>StreamSet` node under the model, `notes/formats/controllers/dat-water.md`, "Stream
-  sets"; stock's boats carry none and show none), each of its nodes starts its library
+- **Streams from the hull.** Where a set's boats carry a stream set (the other sets' boats: a
+  `<class>StreamSet` node under the model; stock's boats carry none and show none), each of its nodes starts its library
   generator as the node crosses its level (`Depth` × 10 m) in the generator's direction
   (`WaterSurfaceTransition`: `Diving` false, coming out; true, going under), against the
   sea as drawn (`UsePreciseWaterHeight`: the waves plus the boat's own water,
@@ -263,20 +279,26 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     their links into the library, each with its bitmaps as the hull spray reads them);
     `StreamMemory` keeps each node's last two starts. Calm-sea crossings are timed on the
     simulation's snapshots (`EffectsTracker::observe`), each between two snapshots by
-    interpolation. Crossings of the waves are timed frame by frame
-    (`EffectsTracker::build`); on a boat's first frame (a still after a headless run, a
-    boat coming into range) each node looks back over the generators' reach in half
-    seconds: the boat lower by its vertical speed, its own water as it was, and the waves
-    as they were, from the simulation's point sampler of the same field (the session's
+    interpolation. Wave crossings use each node's signed clearance interpolated
+    between frames (`EffectsTracker::build`). On a boat's first frame, including a
+    headless still, each node looks back over the generators' reach in half-second
+    steps. The snapshot history supplies the boat's height, pitch and roll, so a
+    bow that dipped and rose starts its own drains. Outside the recorded interval
+    the hull's vertical speed estimates the earlier height. The boat's own water
+    stays in the hull frame. The waves are sampled along the estimated track
+    with the simulation's point sampler of the same field (the session's
     sea, `EffectsTracker::set_sea`; in a window one built from the scenario's seed,
     `set_sea_seed`, once per sea state), its difference from the drawn sea at the node
-    now carried back, sampled once per 2 m cell. Stills after a headless run and the
-    window show the same streams.
+    now carried back, sampled once per 2 m cell. Short dips between samples can be missed.
   - *Renderer* (`effects/hull_streams.rs`, `HullStream`): stateless like the hull spray,
     whose flight, merging and distance rules it shares; each particle's birth within the
     run is kept only where the run's rate allows it; the particles hide under the sea as
-    drawn. The bitmaps are drawn upright (the data turns them only by its spin: the
-    streaked and splash textures fall down their height), white at 1.4 of the data's
+    drawn. Each node has a stable seed and staggered emission times, independent
+    of which other drains are running. Attached sideways jets start narrow and
+    curve under gravity. As the rate curve falls, their reach shortens. Thin jets
+    spread the same coverage over more drops to reduce flicker. The streaks follow
+    local flow and take the hull's motion as well for temporal rendering.
+    The drops are white at 1.4 of the data's
     colour (`WATER_WHITE`: thin falling water lit through, near white even on the shaded
     side), with none of the wake's tint, and only 0.025 of the world's wind on the water
     moving with the hull (`LocalMovement`; the hull spray's `LOCAL_WIND`). Bitmaps the data
@@ -286,9 +308,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
     beyond, as the hull spray's), with the full 24 sprites a bitmap within 60 m.
     Larger airborne drops narrow, fade and stretch along their velocity so
     closely spaced emitters merge less into bright clumps. Flat surface rings
-    retain their original shape. The
-    streams nearest the camera within 800 m, at most 12 000 particles, scaled by
-    `particle_density`.
+    keep their own shape. The nearest streams within 800 m share a hard
+    limit of 12 000 particles, with emission scaled by `particle_density`.
   - *Cost* (headless, release, the OAE Type VIIC surfacing, one frame): up to about 120
     nodes running at once and 100–1 300 particles close up; laying them out about 1.3 ms;
     the first frame's look-back about 4.5 ms for the boat's 242 nodes (once per boat as it
@@ -299,7 +320,8 @@ white water over a boat going under and the boat awash for 10–15 s in a crash 
 - **On the GPU.** The CPU lays the map out each frame (`hullwater::MapLayout`: the hulls
   in range, each with its stem and heading relative to the map's centre, its bow wave
   height, the texels it reaches, its whole-hull looks, trail and steady-wave weights and
-its cut's 32 stations with their looks, about 18.5 KiB of uniforms); a compute pass recorded
+  its cut's 32 stations with their looks and relative wave heights, about 20.4 KiB
+  of uniforms). A compute pass recorded
   before the forward pass (`hull_map.wgsl`, `build`) evaluates every hull's footprint on
   the even texels round each texel and interpolates (the footprint's features are wider
   than a few texels), sums the heights, keeps the most foam and aerated water of any hull

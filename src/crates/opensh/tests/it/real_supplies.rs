@@ -1,5 +1,5 @@
 //! The breathing-air model of each data set on the real data (`opensh::profile::air_model`,
-//! ADR 0019; `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Breathing air"):
+//! `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Breathing air"):
 //! stock's fixed 36 hours for the Type VII, the OAE and GWX oxygen timelines (renewable air
 //! to 17 %, then the bottles, by the men aboard over the type's reference crew) for the
 //! data's Type VIIC with its roster crew (twoteam/crew_spec_two_team.md 7.7 (A)). `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,

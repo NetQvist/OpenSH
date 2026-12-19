@@ -3,8 +3,7 @@
 ## The living world (`world`; the game's `opensh::campaign::world`)
 
 What happens around a patrol besides the traffic: aircraft, shore defences, other boats' and
-headquarters' contact reports, orders to intercept, and resupply. The observed account of
-the original (`notes/observed/career/campaign-world.md`) sets the frame; the data gives
+headquarters' contact reports, orders to intercept, and resupply. The data gives
 the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 
 | Item | API |
@@ -48,11 +47,11 @@ searchlights, bases and those structures).
 `[RESUPPLY] PackTanker`: `world::WorldRules`, read when the data is opened
 (`opensh::profile::SetRules::world`) and given to the patrol's `WorldRun`). Stock has no intercept orders, no wolfpack
 gathering, assembly or attack messages, no reports of other boats' sinkings and no
-grid-change request (*observed*; the grid change is off where the set lacks its
-strings 2919–2925). The packs keep what their documents and data support: intercept orders
+grid-change request (the grid change is off where the set lacks its
+strings 2919–2925). The packs keep: intercept orders
 and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, the
 U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`); no set
-radios the other boats' sinkings (`BoatKillReports=false`: no data line, no document).
+radios the other boats' sinkings (`BoatKillReports=false`: no data line).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
 `[ContactSettings]` and `[ContactRange] Long`), and for the navigation map's remembered sensor contacts `Decay Time For Precise` / `Imprecise Sensor Contacts` (`RadioContacts::precise_decay_s`, `imprecise_decay_s`; `game/maps.md`). A group's `ReportPosMin` / `ReportPosProbability` (the
@@ -66,7 +65,7 @@ from the small, medium and large sizes. The reporter: a friendly
 submarine in the same group (the packs place German boats, `VIIC/41` and `Resupply Uboat`,
 inside Allied convoy templates as shadowers: *data*), else the nearest friendly boat
 within the long contact range (`[ContactRange] Long`, *data*), else headquarters. Ranges
-(*data* keys, the rule by target kind twoteam/behaviour_spec_two_team.md 4.6 (D/A)):
+(*data* keys, the rule by target kind):
 ordinary ships and convoys are reported within `Display Range To Opportunity Radio
 Contacts`, warships (a single warship, a task force) within `Display Range To Important
 Radio Contacts` (`RadioContacts::range_m`, `ContactReport::warship`); a boat's own report is
@@ -80,26 +79,25 @@ ships and a boat's own report in "Radio Report Received! %s %s, %s, Course %s, S
 KTS!" (816, all sets); every headquarters message is from BdU (string 4193), laid out by 4192 (`From|To|text`, the boat's
 name as receiver) and headed on the radio messages page by 4194 for a radio contact report and 4190
 for any other, with 4191 as the message log's line for those (`WorldTexts::hq_line`,
-`hq_contact_line`, `RadioFormat`; twoteam/crew_reports_spec_two_team.md 8.3 (A)); the weather reply is a plain
+`hq_contact_line`, `RadioFormat`); the weather reply is a plain
 entry. Radio news of an entry whose sensor mark (sight, radar, hydrophone, sonar; game time) is under
 90 s old is ignored: not logged, not heard, no order. A ship's mark follows its sensors; a group's
-stays from the sighting that made its entry (A?; `HeldGroups`; twoteam/crew_reports_spec_two_team.md 2.4
-(A)). A radio report cuts the time compression only when it creates a new entry of the radio plot
-(2.6 (A)). The plot (one entry per group, its latest standing report: `world::radio_plot`) is
+stays from the sighting that made its entry (*guess*; `HeldGroups`). A radio report cuts the time compression only when it creates a new entry of the radio plot
+. The plot (one entry per group, its latest standing report: `world::radio_plot`) is
 drawn on the navigation map in a career patrol (`game/maps.md`, "Radio contacts"). Stock has no friendly boats at
 sea: every report is headquarters'.
 
-**Orders and wolfpacks** (the packs only: `InterceptOrders`, `Wolfpacks`; observed; texts
-*data*; the packs' rules from their documents, `notes/content/mods/`; the rest ours). A
+**Orders and wolfpacks** (the packs only: `InterceptOrders`, `Wolfpacks`; texts
+*data*; the rest ours). A
 convoy or task force report within 500 km (`INTERCEPT_RANGE_M`, *guess*) when no order is
 open gives an order "Intercept the convoy reported in grid ...". It stands as long as the
 reported contact: `Decay Time For Important Radio Contacts` (*data*), counted again from
 each new report of the group (our reading). It is done within the long contact range of the
 group (*data*) and failed when it lapses or the group is gone. The order comes with any
 report of the group; the **pack** is the player's own shadowing episode
-(`world::pack_episode`, `world::pack_gate`; twoteam/behaviour_spec_two_team.md 4.14 (A); the
-numbers are the specification's, never observed, `open-values/audio-ui-campaign.md`; the packs'
-documents and the data carry none). It forms whole or fails whole: there is no roll per boat
+(`world::pack_episode`, `world::pack_gate`; the
+numbers are *guess*es, `open-values/audio-ui-campaign/campaign.md`; the data
+carries none). It forms whole or fails whole: there is no roll per boat
 and no boat lost on the way.
 - *Never* (the report starts nothing, no answer of the packs, no wait): the convoy speed the
   player's report carries (the estimate sent, whole knots) above 13 kt; wind of
@@ -107,29 +105,27 @@ and no boat lost on the way.
   opening roll included (`WorldOrders::episode_end`). `pack_gate::refused`.
 - *Opening roll* (a report with no episode running, or more than a day after the previous
   report): 80 % in 42 to 67° N and 40 % in 27 to 42° N, both 12 to 50° W, none elsewhere
-  (`zone_chance`, the player boat's position, A?), times the window's: none before 20 August
+  (`zone_chance`, the player boat's position, *guess*), times the window's: none before 20 August
   1940 or from 30 September 1943, half from 20 August 1940 to 14 July 1942 and from 30 April
   1943, full between (steps, not a fade); the open-sea rule (no land within 150 km of the
   contact, `OpenSea`, *guess*) stays. A failed roll is answered with the data's "attack
   alone" line (4863–4866) and starts the three-day wait.
-- *The waiting boats* (twoteam/answers_round5_misc.md B 4.14 (A)): not boats near the contact
+- *The waiting boats*: not boats near the contact
   but the reserve units the data parks at one fixed spot off the map (`WorldOrders::reserve`,
   `RESERVE_SPOT_M`; the layers' `Wolf1`.. units, side of the player: GWX 12, OAE 36, stock none).
   Up to twelve sitting exactly there are listed when the patrol's world is built
   (`WorldOrders::set_reserve`), at every start and every load; the list is not saved
-  (twoteam/behaviour_spec_two_team.md 4.14 (A), round 7: the reading the item recommends; the
-  original makes it once per run of the game), and a load leaves out the boats a saved pack
-  already took (`WorldOrders::drop_placed_from_reserve`; whether the original puts them back on
-  the spot is A?). Each pack moves up to four, last listed first, so with twelve listed three
+  (the list is made once per run of the game), and a load leaves out the boats a saved pack
+  already took (`WorldOrders::drop_placed_from_reserve`; whether they should be put back on
+  the spot is *guess*). Each pack moves up to four, last listed first, so with twelve listed three
   packs form before none is left. Two reports are rare: the report count is drawn evenly from 2 to
   24 (1 in 23, about 1 in 25 before 1943 with the fail mark and the first call-off roll;
   the packs' fewer-reports option makes it 1 in 11), the usual wait about a dozen reports.
   The pack's line comes with headquarters' ordinary reply to the report (below, "The player's
-  contact report"), at least 10 game minutes later; the few minutes the observed pack took fit
-  only as real time at a raised time compression (A?, twoteam/behaviour_spec_two_team.md 4.14,
-  round 7).
+  contact report"), at least 10 game minutes later; a pack that forms within a few minutes fits
+  only as real time at a raised time compression (*guess*).
 - *The episode*: a success draws the number of reports it takes (2 to 24, the first
-  included; the packs' fewer-reports option, 2 to 12, not built, A?) and whether the pack will
+  included; the packs' fewer-reports option, 2 to 12, not built, *guess*) and whether the pack will
   fail at the end (5 % before 15 January 1943, 40 % to 15 June 1943, 80 % after;
   `Episode`, saved with the orders). The opening answer is a "keep shadowing" line
   (4867–4870), each later report one of 4871–4878. At each later report the pack may be
@@ -142,16 +138,16 @@ and no boat lost on the way.
   (the reserve list, below: up to 4, the last listed first, whatever their distance from the
   contact) are set straight to their places 25 km from the player's boat on the course the player
   entered (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`,
-  `PackBoat::place`; A?) with no travel and no later arrival (`PackBoat::arrives` is the
+  `PackBoat::place`; *guess*) with no travel and no later arrival (`PackBoat::arrives` is the
   report's time; only the position changes, afterwards the boat follows its own unit
-  entry's orders, A?), headquarters says "Pack has assembled" (4881–4884) and the boats
+  entry's orders, *guess*), headquarters says "Pack has assembled" (4881–4884) and the boats
   attack ("Other boats attacking"). In a storm the episode goes on, report by report, with
   the call-off roll each time. With no waiting boat left the opening roll answers "attack alone" (a failed roll). Every end
   starts the three-day wait. The pack is attached to the open order of the reported group.
   The wind and the boat's place are set by the game each update (`WorldOrders::conditions`,
   not saved). The `Wolfpacks` switch is off in stock.
 
-**The packs' other wolfpack rules** (`world::PackRules`; the documents give the rules, the
+**The packs' other wolfpack rules** (`world::PackRules`; the
 numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackEpisode` /
 `PackCallOff` / `PackRadio`, and saved with the orders):
 - *Open sea*: see above (`open_sea_m`, read from the set's `Map1` relief,
@@ -162,9 +158,9 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackE
   does not count against the least interval between reports. Headquarters' pack lines are
   not late or lost of their own: the pack's decision is taken when the report is sent (the
   boats placed at once) and its line (`OrderEvent::Reply`) is held for headquarters' reply
-  to the report (twoteam/behaviour_spec_two_team.md 4.14, 4.15 (A), round 7).
+  to the report.
   `WorldOrders::pending` only delivers lines a save of an earlier version queued.
-- Dropped by twoteam/answers_round4_misc.md (B 4.14): the per-boat loss roll
+- Dropped: the per-boat loss roll
   (5 / 25 / 40 %), the pack losing the convoy after 3 h, the 48 h wait, the half-lost
   "strong enemy activity" and the "tomorrow" reinforcements triggers, the wait for the dark
   and for no fog, and no pack boats in 1939 (the window starts on 20 August 1940). The
@@ -175,30 +171,28 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackE
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
 contact report", 2906): the group in play nearest the boat within the long contact range is
 reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
-%s, Speed %d KTS!" (4195; *observed*: the player's message), then "Report sent!"
+%s, Speed %d KTS!" (4195: the player's message), then "Report sent!"
 (4811). In the packs the order and pack rules follow (with the contact holder's replies and
 lost reports above); headquarters answers once for all reports sent since its last answer, counted from the latest
-(`hq::contact_reply_delay`; twoteam/behaviour_spec_two_team.md 4.15 (A), rounds 7 and 9):
+(`hq::contact_reply_delay`):
 checked every 91 s of game time at every time compression, the first possible answer at 11
 whole minutes after the report (the eighth check, 728 s), with 3 in 100 per check (median
 about 45 minutes after the report, mean about 61), forced at the first check after six
 hours. In the packs the answer is the pack line chosen at the latest report; otherwise
 (stock, a single ship, a report that starts nothing) and always when forced it is "Contact
-report received. Good work!" (4196; the packs' own wording of 4196). The observer's "within
-a few minutes" stays recorded (`notes/observed/career/campaign-world.md`); the specification
-is used. It goes out only surfaced (kept until a recording shows otherwise: unconfirmed) and not sooner than the profile's `[REPORTS] ContactReportInterval`
-after the last (stock 12 h, twoteam/crew_reports_spec_two_team.md 9.2 (A); documents: OAE 55 min, GWX about 25 min); else, or with nothing in reach,
+report received. Good work!" (4196; the packs' own wording of 4196). It goes out only surfaced (open: to check in play) and not sooner than the profile's `[REPORTS] ContactReportInterval`
+after the last (profiles: stock 12 h, OAE and GWX 55 min); else, or with nothing in reach,
 "Could not send report!" (4812). Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
-(`wolfpack-oae.jpg`; observed before the episode rule: a pack assembled 4 min after the second message, which the episode's two to 24 reports and the call-off do not reproduce for every run; the specification calls two reports a rare draw, about 1 in 25, and the observation stays recorded, a question for the analysis team).
+(a pack can assemble 4 min after the second message; the episode's two to 24 reports and the call-off do not reproduce this for every run, as two reports are a rare draw, about 1 in 25; open).
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio
 Messages Sent` (a status, weather or grid request sent surfaced, a contact report), and
 while that raise lasts the enemy's aircraft search where the message was sent (direction
-finding, the stock readme §5.6; `campaign/air-patrols.md`, "Direction finding"); a
+finding; `campaign/air-patrols.md`, "Direction finding"); a
 contact report also raises the friendly side's by `Friendly ... on Contact Report Sent`, and
 while that increase lasts the friendly bases' sessions send their aircraft to the reported
 ships (a contact report brings friendly aircraft), with bombs, and
@@ -207,7 +201,7 @@ attack the ships they find there (`campaign/air-patrols.md`); the enemy detectin
 Detection`, once per detection; each session takes `Atenuation Factor` off again
 (`campaign/air-patrols.md`).
 
-**Resupply** (observed + *data*). Supply points: naval bases (`Type` 407) of the player's
+**Resupply** (*data* + ours). Supply points: naval bases (`Type` 407) of the player's
 side in the land layer open on the date, the player's own country's (`Base`) or another's
 (`ForeignPort`: the allies' ports and the packs' Spanish secret ports, Cadiz in OAE and
 GWX, Las Palmas in GWX); the packs' scripted `NavalBase` "U-<ship> Supply Ship" units
@@ -226,37 +220,36 @@ layout's "Dock at" button); then "We're docking, sir!" (4615) and "Transferring 
 supply takes 30 minutes (`SUPPLY_MINUTES`, ours). Moving off, diving or the enemy detecting
 the boat breaks it off: "Re-supply operation interrupted!" (4610), nothing handed over, a new
 prompt once she lies beside again; else "Re-supply operation completed!" (4611) and the
-goods. Two groups of lines stay unused, for want of a rule in any set's data or the mods'
-notes: "Re-supply operation on going!" (4609) would repeat a state the crew already announces
+goods. Two groups of lines stay unused, for want of a rule in any set's
+data: "Re-supply operation on going!" (4609) would repeat a state the crew already announces
 (4608 at the start, 4610/4611 at the end) with no cue for when; the harbour escort lines
 (4612–4614) answer the "Escort to base" request (2913), which no set's layout gives a button
-(the radio man's "Request" button, 2901, is hidden by the data in every set) and the manual
-offers only near a German base.
-**The patrol's end** (twoteam/behaviour_spec_two_team.md 4.4 (A); `WorldRun::offer_end`): the
+(the radio man's "Request" button, 2901, is hidden by the data in every set).
+**The patrol's end** (`WorldRun::offer_end`): the
 surfaced boat within `END_REACH_M` = 25 km of a naval base of the player's side (a land base,
 home or foreign port, the home base included, at once; in the packs also a scripted U-tanker or
 supply ship of class `NavalBase`) is offered "Dock at" whatever its speed: no approach, no
 speed limit, no wait. With several in reach it names the first of the world's list, not the
 nearest (`world::end_page_base`): stand-alone units of every layer before the units in
 groups, then the layers random, scripted, land, then record order (the patrol's own file,
-last in the original's list, holds no base); so a pack's U-tanker in reach comes before any
+last in the list, holds no base); so a pack's U-tanker in reach comes before any
 land base. The end page opens only from the pause page's Exit
 Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`; `PatrolRequest::LeaveAtSea`
-ends the patrol there, completed). Docked at a port for supplies (the observed dock prompt,
+ends the patrol there, completed). Docked at a port for supplies (the dock prompt,
 `WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record names the port;
 the career's base rules give the next orders from the flotilla's base, "Careers").
-The supply operation is separate and stays as observed (the harbour range, speed and minute
+The supply operation is separate (the harbour range, speed and minute
 above). Supply ships and U-tankers cannot end a patrol. With no base in reach, leaving the
 patrol is the pause page's Exit Patrol ("Careers", "Requests and outcomes at sea").
 A port or supply ship: a full refit (`supplies::refit`: `replenish`, every empty reserve
 place loaded, hull repaired) and the guns stocked as at a patrol's start
-(`supplies::rearm_guns`). A U-tanker by stock's rule (*observed*; any set
+(`supplies::rearm_guns`). A U-tanker by stock's rule (any set
 without `[RESUPPLY] PackTanker`; `supplies::tanker_refill`): fuel full, the reserve back to
 the loadout (the same types), deck and flak ammunition; no repairs, no crew, in any
-weather. By the packs' documented rules (`PackTanker=true`; `supplies::top_up`): 1–4
+weather. By the packs' rules (`PackTanker=true`; `supplies::top_up`): 1–4
 torpedoes (rolled) of the boat's air (`G7a`) kind into the empty places among the first
 four of the bow room's internal store (`WeaponsState::restock_tanker`), a quarter of the
-hull damage repaired (*guess*: "some hull repair"), fuel up to 30 % (never lowered; no HP
+hull damage repaired (*guess*), fuel up to 30 % (never lowered; no HP
 air or oxygen); refused when the wind is above 10 m/s or in heavy fog (4831), within 14
 days of the last U-tanker supply (4832), or for Type II and XXI boats (4833); the data's
 "Repairs and refuelling at U-Tanker finished. N Torpedoes loaded." (4830). Stock has no
@@ -277,8 +270,8 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 
 ## Other boats attacking (`world::attacks`; the game's `WorldRun`)
 
-Observed: "AI boats sometimes join an attack". The rules are ours (`open-values.md`), but
-for the packs' documents' "attack when dark" for the pack.
+AI boats sometimes join an attack. The rules are ours (`open-values.md`), but
+for the packs' rule that the pack attacks at night.
 
 **Away from the player** (abstract, at each report scan): a friendly boat of the layers meets
 a hostile convoy when it sails in the convoy's own group (the packs' shadowers, *data*) or is
@@ -288,8 +281,8 @@ assembled", in the dark without fog) and attack only while it is dark at the con
 A convoy is a group the data's sizes call one (`ContactSizes`). A boat meeting a convoy attacks with 50 % once per
 12 h (one attack a night), at most 3 times a patrol, and sinks 1–2 of the convoy's merchants
 (rolled from the seed, `Purpose::BoatAttack`); the tonnage is the unit cfg's `Displacement`.
-No set radios these sinkings (the profile's `BoatKillReports=false`: *observed*,
-for stock; no data line or document for the packs); with it on, the log gets "<boat>:
+No set radios these sinkings (the profile's `BoatKillReports=false`
+for stock; no data line for the packs); with it on, the log gets "<boat>:
 Convoy attacked in grid <grid>. N ships sunk, T tons." (ours). The ships sunk stay gone: a convoy that streams
 into the bubble later comes without them (`BoatAttacks::strip`); ships the player sinks are
 recorded the same way, so a group that leaves and comes back no longer brings them back.
@@ -309,12 +302,12 @@ from a loaded tube whose gyro can bear, aimed with lead for the target's course 
 3 m (`opensh_sim::weapons::fire`; the sim has no AI torpedo attack of its own, so the game
 aims). Each AI torpedo is followed every tick; one that ends within 120 m of a ship struck it:
 that ship is the boat's kill when it sinks (radioed as "<boat>: <ship> sunk, T tons." only
-with `BoatKillReports`) and is the player's only if the player also hit it (`opensh_sim::credit`; careers.md, "Kills"). The pack boats of an order whose attack is ordered and whose convoy is
+with `BoatKillReports`) and is the player's only if the player also hit it (`opensh_sim::credit`; careers/flotilla-and-grids.md, "Kills"). The pack boats of an order whose attack is ordered and whose convoy is
 in the bubble come into play 6 km from it, heading for it (`WorldRun::spawn_pack`, class from
 the last report scan). The AI torpedoes running and the ships they struck are not saved.
 
 The requests reach the interface through the data's own buttons (`game/hud.md`, "Requests
-from the radio room"; `careers.md`, "Requests and outcomes at sea"): the radio man's report
+from the radio room"; `careers/requests-at-sea.md`, "Requests and outcomes at sea"): the radio man's report
 menu sends contact (2906) and patrol (2908) reports in every set; its 2905 button reads
 "Report contacts" in stock (the nearest contact heard) and "Abandon" in the packs; GWX's `&Request_New_grid` and OAE's fixed Shift+M (the profile's `[KEYS]
 Fixed`) ask for a new grid; the dock prompt ends a patrol at a port. The requests 2910–2913

@@ -1,4 +1,4 @@
-//! Real-data tests (ADR 0004): every single mission of the data sets named by
+//! Real-data tests: every single mission of the data sets named by
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` parses and loads. Ignored by default;
 //! run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_missions -- --ignored --nocapture`.
@@ -826,8 +826,7 @@ fn real_missions_academy_convoy_sunk() {
 
 /// A player submarine that starts submerged starts at her `Height` on the gauge (the
 /// keel): the stock single mission with `Height=-12` starts the boat at about 12 m on the
-/// gauge (an agent playing the original stock game, 2026-12-12,
-/// `notes/observed/handling/diving.md`), and her helm holds that depth.
+/// gauge, and her helm holds that depth.
 #[test]
 #[ignore]
 fn real_missions_submerged_start_on_the_gauge() {

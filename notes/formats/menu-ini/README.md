@@ -8,4 +8,4 @@ provenance and file counts are in `overview.md`. What the menu assets contain:
 |------|--------|------------|
 | `overview.md` | Status/provenance, ini basics, `[Fonts]`, `[Settings]`, the page list, the `<lang>_menu.txt` string files, stock vs mods, OpenSH layout implications, open questions. | you load the menu layout or the strings. |
 | `items.md` | Item sections `[G<page> I<n>]`: coordinates (parent-relative, the mods' 1920x1080 canvas), textures and crops, text, interaction/state keys. | you place or draw a UI item. |
-| `widgets-and-hud.md` | Widgets at runtime (dials, sliders, buttons) and the in-game HUD and station pages, checked against renders and observations. | you build the in-game HUD, a dial or a station page. |
+| `widgets-and-hud.md` | Widgets at runtime (dials, sliders, buttons) and the in-game HUD and station pages, checked against renders. | you build the in-game HUD, a dial or a station page. |

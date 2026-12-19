@@ -6,7 +6,7 @@ Split by topic from the .dat note; status, provenance, file counts and open ques
 
 Everything a renderer needs, verified by assembling and rendering whole stock models
 (submarines with conning towers and deck guns mounted from `.eqp`, battleship, carrier,
-corvette, aircraft, interior panels) and comparing with the user's museum screenshots.
+corvette, aircraft, interior panels).
 
 ### Frame and units (Confirmed)
 - **+X = starboard (right), +Y = up, +Z = forward (bow / aircraft nose).** Viewed from behind
@@ -14,13 +14,12 @@ corvette, aircraft, interior panels) and comparing with the user's museum screen
   Evidence: part names with left/right tokens (rudder, propeller, wing, wheel, guns) sit at
   −X for "L/left" and +X for "R/right" (e.g. all stock submarine rudders/propellers);
   bow planes, torpedo-door nodes `…F…` and deck guns are at +Z, propellers at −Z; the escort
-  carrier's island is at +X and appears on the starboard side in the museum screenshot
-  (19-22-53, bow to the right, island on the near side), so +X is starboard with no mirroring.
+  carrier's island is at +X, the starboard side, so +X is starboard with no mirroring.
 - **1 unit = 10 m.** Stock `Sea`+`Submarine` units: the main mesh's Z extent × 10 equals the
   unit `.cfg` `Length` within 5 % in 52/57 units (median ratio 1.001); `Mast` (highest vertex
   × 10) within 5 % in 33/49 (median 1.010); `Width` median 1.006. Examples: KGV battleship
   24.7 units vs 244 m, escort carrier 15.2 vs 152 m, Flower corvette 6.03 vs 60.6 m, Type VIIC
-  hull 6.74 vs 67.1 m (manual) / 67.4 m (cfg). Kit houses (~1.3 units) and depots (~6 units)
+  hull 6.74 vs 67.4 m (cfg). Kit houses (~1.3 units) and depots (~6 units)
   in harbour files fit the same scale.
 - **Waterline at y = 0** for ships and boats (draft ≈ −min y × 10, median ratio 1.04).
   Interiors are modelled far above the origin (e.g. a control room around y ≈ 300).

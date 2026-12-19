@@ -1,7 +1,7 @@
 # Rendering: the data's cloud banks on the sky
 
-The sky scene's particle emitters (`data/scene.sim`, `notes/formats/sky-scene.md`, "Cloud
-banks") drawn as faint soft sprites ("puffs") around the viewer. Only a set whose file
+The sky scene's particle emitters (`data/scene.sim`, its cloud banks) drawn as faint soft
+sprites ("puffs") around the viewer. Only a set whose file
 carries cloud emitters has them (GWX today: 18 banks); stock's file is empty and OAE's holds
 another sky effect only, so neither draws any. Nothing is keyed to a set: the reader takes
 every emitter whose bitmaps are all named `cloud_puff`.
@@ -40,8 +40,8 @@ viewer).
 - `Weight` is not applied: as a share of gravity in these units it would drop every puff
   out of the sky within its 600 s life.
 - The puffs lie flat (level quads). The generator (`FastParticleGenerator`) stores no
-  alignment and no aspect; flat-lying puffs at the data's sizes give what an agent playing
-  the original with GWX sees (`notes/observed/presentation/clouds.md`): a horizon bank's
+  alignment and no aspect; flat-lying puffs at the data's sizes give the intended GWX
+  look: a horizon bank's
   puff (385–1100 units at 1100 out, 33–70 up) is a streak 20–57° long and 1–3° thick low
   over the level view, the overhead bank's puffs are wide soft patches straight up.
   Sizes, the textures' own alpha (mean 0.1–0.35) and the size and opacity curves are
@@ -49,7 +49,7 @@ viewer).
 - Opacity × `OPACITY_FIT` 0.03 (*our fit*): as read, the overhead bank's hundreds of flat
   puffs, each wider than its height, sum to an even pale veil straight up that hides the
   data's cloud layer (sRGB 156, 165, 172 ± 2 in GWX's heavy fog at 19:35 even at 0.15,
-  where the original shows its sky picture and cloud layer with soft grey blotches, 106,
+  where the target is the sky picture and cloud layer with soft grey blotches, 106,
   129, 143 ± 14); without the banks 96, 118, 132 ± 7, at 0.03 116, 134, 145 ± 5 with the
   layer's streaks seen through.
 - `SphereRadius` is the emitter's bounds, used to keep a bank out of a view its sphere
@@ -59,7 +59,7 @@ viewer).
   3000 on the sky's banks, the far distance of GWX's sky scene (`EnvData.Camera` 3000), so
   every bank's sphere holds the viewer and no bank is ever left out (GWX draws as before).
   It does not scale or move the puffs: placed on a sphere of 3000 they would shrink to 0.4
-  of the angles that match the original (below).
+  of the angles of the intended look (above).
 - The puffs keep their data spin (0 in every bank: no random turn).
 - The wake's colour (`UseShipWakeColor`; the colour tables' `ShipWakeAboveWaterColor`,
   linear, as the foam takes it) multiplies the puffs of the banks that ask for it.
@@ -75,12 +75,12 @@ colour as the picture's (keys × texture × wake colour, in the picture's radian
 (level 1 and up, `fog_share`) and in rain or snow it fades into the band's colour (the
 tables' `FogColor` as stored) by the fog along the view, as the scene's objects do, while
 the sky picture behind is not fogged (the data's sky fog ends lie beyond the far distance):
-GWX's heavy fog then shows fog-coloured banks over its picture, as the original does. With
+GWX's heavy fog then shows fog-coloured banks over its picture. With
 the model sky it is lit as the flat deck is (its light from above over π ×
 `SKY_BANK_LIGHT` 1.6, *our fit*: the streaks a little paler than the cover, and the sun's
 forward lobe through it), then faded by the air out to the deck's distance along the view
 (`wx_over_sky`). The banks stand in front of the sky picture, sun, moon, stars, both cloud
-layers and the fog on the sky (the original keeps them readable in heavy fog), behind all
+layers and the fog on the sky (so they stay readable in heavy fog), behind all
 world geometry. Not in the secondary view.
 
 **In the sea** (`ocean.wgsl` `reflected_banks`): the banks the data reflects

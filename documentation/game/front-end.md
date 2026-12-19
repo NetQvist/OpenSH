@@ -5,15 +5,15 @@
 Window mode has three screens (`window/shell/`, `Shell`): the menus, the loading screen and the
 game, all on one renderer and one sound output.
 
-- **Menus** (`menu.rs`, `FrontEnd`): the original's pages through `opensh_ui::screens`
-  (`documentation/ui/screens.md`, "Screens and the front end"): a `ScreenStack` rooted at
+- **Menus** (`menu.rs`, `FrontEnd`): the data's pages through `opensh_ui::screens`
+  (`documentation/ui/screens/front-end.md`, "Screens and the front end"): a `ScreenStack` rooted at
   `MainMenu`, its draw list set with `GpuUi::set_over` (opaque black under it) over
   `ui2d::blank_frame()`. Window input goes in as `Input`s (pointer, wheel, Escape, Enter,
   Backspace, text); the menu ticker runs on `Input::Tick`. The menu data: settings from
   the settings file, realism presets and weights of the data (`GameplaySettings.cfg` via
   `opensh_sim::realism`), the single missions of the text language.
 - **Music**: the menu track is the sound table's `Menu.Music.Track1` (a ` LOOP` file of
-  `data/Sound/Music`, `notes/formats/music-cfg.md`), played looping through
+  `data/Sound/Music`), played looping through
   `MusicPlayer::play_file` when a menu opens and through the loading screen; the
   situation music takes over in the game by the config's timing. Game sounds stop while a
   menu shows (`GameAudio::enter_menu`, `update_menu`). Playing a file (the menu track)
@@ -42,18 +42,16 @@ game, all on one renderer and one sound output.
   The menu's textures are dropped while a game runs (when it begins or resumes) and read
   again as the menu draws them; their CPU pixels are freed once uploaded.
 - **Mod options** (`opensh_app::mod_options`, page `screens/mod_options.rs`, *ours*: in the
-  original install a pack's optional mods are enabled by a separate launcher): the
+  stock install a pack's optional mods are enabled by a separate launcher): the
   profile's catalogue `[MOD OPTION LIST]` (`<name>=<exclusive group or -> | <description>`,
-  in layer order; GWX: the 15 optional mods of the KC manual; OAE: the 23 optional mods and
-  submods of the edition manual, the 1.5 readme, the sound update, the patch kit and the
-  add-on's tower fix; mod-pack documentation, clean-room rewrite, described in our own
+  in layer order; GWX: 15 optional mods; OAE: 23 optional mods and submods; described in our own
   words; stock has none) matched with the
   mod folders on disk: the settings file's `[ModOptions] Folder=`, else the profile's
   `[MOD OPTIONS] Folder` (GWX and OAE `MODS`, the mod enabler's default) inside each data root next
   to its `data/`; each folder below it is one mod laid out like a data root
   (`<mod>/data/...`) and belongs to the entry with the longest name its own name contains
   (letters and digits, any case); folders outside the catalogue are listed under their
-  own names. Exclusive groups (*ours*, from the documents' descriptions): `crew badges`
+  own names. Exclusive groups (*ours*): `crew badges`
   (No Medals on Crew, No Medals or Ranks on Crew) and `aircraft skins` (the North Africa
   and RAAF packs, one theatre each); OAE `campaign` (the Black Sea, Indian Ocean and
   Mediterranean campaigns), `environment` (the Arctic and Atlantic waters and the pack's
@@ -67,20 +65,20 @@ game, all on one renderer and one sound output.
   `--mod`/`OPENSH_MODS` layers, at most one per group (the first named); what each adds
   and replaces is logged. Nothing in a data root or mod folder is written. The GWX and
   OAE data sets in `assets/` hold no optional-mod folders and no selector data (the packs'
-  options selectors are programs; its documented switches are executable-patch settings, which
+  options selectors are programs; its switches are executable-patch settings, which
   the patch settings file covers), so there the page lists the catalogue as not installed. Real-data
   tests: `opensh-app` `real_mod_options` (the GWX list; one per group; a chosen option's
   file overrides the data; for OAE each option alone swaps in its own file, none leaves the
-  data, one per group; mod folders made in the temporary folder, named as the documents
-  spell them).
+  data, one per group; mod folders made in the temporary folder, named as the catalogue
+  spells them).
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
-  single mission; `notes/formats/cfg.md`) in `data/Menu/Loading/`, placed like a stock
+  single mission) in `data/Menu/Loading/`, placed like a stock
   screen page (4:3, centred, sides extended). The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
   the stock position as fallback) for the caption under the bar only. The progress is a
-  route (`loading::route_spec`, `curve_dots`; twoteam/behaviour_spec_two_team.md 10.5 (A)):
+  route (`loading::route_spec`, `curve_dots`):
   a smooth curve through the points (a Catmull-Rom spline, the bends *ours*), x from the
   left and y **downwards from the top** of the screen, filled with one `Point.tga` dot per
   screen unit that is revealed from the first point with the progress, each dot at its
@@ -88,22 +86,21 @@ game, all on one renderer and one sound output.
   tinted by the section's `Color` (`r,g,b,a`, white when missing), with `EndZone.tga` at
   `EndZone=x,y` (none when empty): its top-left corner on the spot, y lines below the
   picture's top, at its own 64x64 size in the top-left corner of its 76x76 box, not
-  stretched (A). In the original the picture is drawn unscaled with its bottom-left corner
+  stretched. The picture is drawn unscaled with its bottom-left corner
   in the screen's, while the route counts in screen pixels from the screen's top, so on a
-  screen H lines high a point at y lies y − (H − picture height) down the picture
-  (twoteam/answers_round7_misc_water.md r5misc B 10.5 (A; A? the observation's screen)).
-  OpenSH scales the picture with the 2D interface (ADR 0008, *our choice*) and lays the
-  route on it as the original does on a screen of the data set's own height
+  screen H lines high a point at y lies y − (H − picture height) down the picture.
+  OpenSH scales the picture with the 2D interface (*our choice*) and lays the
+  route on it as on a screen of the data set's own height
   (`loading::screen_lines`: the tallest page canvas of the layout, stock 768, the packs
   1080; `loading::route_on_picture`); dots and marker scale with the picture. The route is
-  the museum `Media.cfg`'s active `Path` (GWX's, y 1001) or, with none, the original's
+  the museum `Media.cfg`'s active `Path` (GWX's, y 1001) or, with none, the
   built-in default (`loading::default_path`): stock and OAE `59,690 250,690 550,690`, GWX
   `59,999 250,999 550,999` (999 as read in the pack, its change of stock's 690). The route
-  is laid on the picture reduced to the 1024-wide canvas, as the original reduces every
-  picture to a power of two when it loads it (a 1440 picture to 1024, its top 1080 lines on
-  the 768 shown), and is scaled with the picture (twoteam/answers_round9_misc.md loadbar
-  (A?): `loading::lay_route`). So stock's line lies on stock's painted frame (690), OAE's 378
-  down its pictures inside OAE's frame (376-416, as the observer saw it), and GWX's 18-line
+  is laid on the picture reduced to the 1024-wide canvas, as every
+  picture is reduced to a power of two when it loads (a 1440 picture to 1024, its top 1080 lines on
+  the 768 shown), and is scaled with the picture (loadbar
+: `loading::lay_route`). So stock's line lies on stock's painted frame (690), OAE's 378
+  down its pictures inside OAE's frame (376-416), and GWX's 18-line
   dots (999 and the museum's 1001 at 1080 lines) at about line 966 and 969 of the 1440
   pictures, inside the 30-line frames at 964-993 and 966-995, the first dot's x 59 at about
   83 against the frame's 80. The fit to the frame found in the picture (`frame_offset`;
@@ -111,7 +108,7 @@ game, all on one renderer and one sound output.
   The loading pictures are 4:3 in every set (the top 1024 × 768 or 1440 × 1080 of the
   square texture, black below; OAE's round seal stays round only at 4:3), so they are drawn
   at 4:3 also where the packs' menu pages are 16:9. The pictures' one-bit alpha is clear everywhere,
-  so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg` (see `notes/formats/cfg.md`): 20 % when the mission file is read (on a
+  so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg`: 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
   starts paused and runs once everything is loaded. A load error returns to the menu
@@ -137,23 +134,23 @@ click:4010; click:Mission; click:4010` a new career with the first year and flot
 the orders; stock: September 1939, Type IIA from Wilhelmshaven). A script's launch is a `menu::Launch`: `Mission` (a mission
 file, as single missions and the academy) or `Career` (a campaign patrol, below).
 
-- **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui/screens.md`): the five courses start
+- **Naval academy** (`opensh-ui` `screens/academy.rs`, `ui/screens/academy-museum.md`): the five courses start
   the course's mission from `data/NavalAcademy/<course>/<language>/` like a single
   mission (the player's realism, the mission's boat; an exam's boat carries what its course gives,
   `AcademyFit` (`AcademyFit::of_course`, applied by `menu::load_launch` through
-  `opensh_sim::mission::retain_player_guns`; twoteam/behaviour_spec_two_team.md 10.3 (A):
+  `opensh_sim::mission::retain_player_guns`;:
   the boat first gets its type's standard fit for 1939 (`fit_class_boat`: tower, the six
   gun slots and the dated equipment, replacing the mission's; which type the academy sets
-  up is A?, the mission's own class is used), then only the gun slots change: Navigation and Torpedoes none, Naval Artillery the deck gun only,
+  up is a *guess*, the mission's own class is used), then only the gun slots change: Navigation and Torpedoes none, Naval Artillery the deck gun only,
   Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; training and exam
   alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
-  minute (`opensh_sim::mission::set_start_clock`; A?
+  minute (`opensh_sim::mission::set_start_clock`;
   which the course page's check box chooses); the crew is one fixed set-up for every course: every course sets the boat family to the
   Type VII and loads `data/Cfg/crew_config_VII_1.cfg` directly (`menu::ACADEMY_CREW_FAMILY`,
   `ACADEMY_CREW_TIER`, `crew::load_player_crew_roster`), exactly that file's entries (ranks,
   qualifications, experience, morale, fatigue, hit points), not the roster of the course
   date's or the mission's year (OAE dates two courses 1942 and one 1941) nor the mission's boat; the dated fit is the Type VII
-  family's 1939 fit (which variant of the family A?; 10.3 (A))), as
+  family's 1939 fit (which variant of the family: *guess*)), as
   Training or Exam
   (`MissionLaunch::exam` = the course). When an exam ends (Exit To Menu on the
   debriefing, after the boat's loss too) `modes::record_exam` scores it from the
@@ -163,31 +160,29 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   grade comes from the first three of the course's four `Basic.cfg` `[NAVAL_ACADEMY]` levels
   (strings 1411..1414): below level 0 Not satisfactory, from level 0 Satisfactory, from
   level 1 Average, from level 2 Excellent (stock Navigation 100/200/350/500: 350 is
-  Excellent; the fourth value is unused; twoteam/behaviour_spec_two_team.md 10.1 (D, A) and
-  10.2 (A)); a lost boat fails (*ours*);
+  Excellent; the fourth value is unused); a lost boat fails (*ours*);
   the profile's best result per course is kept in the settings file (`[Academy]`
   `<profile>=<grade:score per course>`) and shown on the certificate and the course page.
   Every course passed (Satisfactory or better): a new career starts with `[PLAYER_RENOWN]
-  AcademyBonus` more renown (1000 in all sets; `campaign/careers.md`). Evidence and open points:
-  `notes/content/rules/career.md`, "[NAVAL_ACADEMY]".
-- **Museum** (`screens/museum.rs`, `modes::MuseumView`, `museum_world.rs`, `ui/screens.md`): the
+  AcademyBonus` more renown (1000 in all sets; `campaign/careers/flotilla-and-grids.md`).
+- **Museum** (`screens/museum.rs`, `modes::MuseumView`, `museum_world.rs`, `ui/screens/academy-museum.md`): the
   data's units by country, category, class and year with their museum text; the game
   draws the chosen model under the page's open top (`Capture mouse` area) in the live
-  scene of the data's museum mission (`data/Museum/Museum.mis`, as in the original): its date, time and weather, its sea and sky, its units moving
+  scene of the data's museum mission (`data/Museum/Museum.mis`): its date, time and weather, its sea and sky, its units moving
   (stepped on the render thread) with the game's smoke, wakes and hull washes
   (`EffectsTracker`) and the surfaced boat's bridge watch (`world::crew::Crews`). A ship or aircraft is a unit of the scene itself (`MuseumWorld::show`, spawned from the
   chosen class by `spawn_group` and fitted for the version's date, neutral, heading north, starting 8 km west of the scene's origin so it never meets the mission's own boat and merchant, *ours*)
   under way on a straight course: ships at 0.4 of their top speed, aircraft at their top
-  speed 130 m up (twoteam/behaviour_spec_two_team.md 10.4 (A); `UnitCatalog` of the scene's
+  speed 130 m up (`UnitCatalog` of the scene's
   load), with the wake and spray of every unit; the camera follows it. Until its model has
   built on its own thread, the page's model stands at the scene's origin (aircraft 20 m over
-  its own size above the sea, *ours*), as a U-boat does throughout (the spec's 40 m depth is
-  to be observed first). An orbit
+  its own size above the sea, *ours*), as a U-boat does throughout (a 40 m depth is
+  to be checked first). An orbit
   camera aimed into the area turns slowly (0.15 rad/s, *ours*) until the player drags it
   (left button) or zooms (wheel, 0.3–3× the framing distance); the data's `Museum_camera` key
   (none in any set; the controls page binds it) returns it to the framed view and the
   turntable (*ours*); the model carries the
-  equipment of the chosen year (1 June, inside the class's dates; twoteam/behaviour_spec_two_team.md 10.4 (A)). The mission (about 0.5 s
+  equipment of the chosen year (1 June, inside the class's dates). The mission (about 0.5 s
   stock, 2–3 s in the mods; most of it the unit catalogue's weapon and sensor libraries:
   the gun range tables are worked out in parallel, the sensor sets the electronics library
   lacks are searched for once each, never the decoys, and the aircraft and gun libraries
@@ -215,8 +210,7 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   60 frames per second before the one kept, so the turntable, the scene and the temporal
   history run as on the live page; the graphics of `--config`, TAA included, as the window
   applies them).
-- **Career** (`screens/career.rs`, `menu.rs` `career_of`/`patrol_of`; flow observed in the
-  original stock game, `notes/observed/career/career.md`): CAREER → PROFILES (the profiles list, Delete profile, a new
+- **Career** (`screens/career.rs`, `menu.rs` `career_of`/`patrol_of`): CAREER → PROFILES (the profiles list, Delete profile, a new
   name, Accept; the profile names are kept in the settings file) → NEW CAREER → year and
   flotilla (`data/Cfg/Flotilla.cfg`) → Start (the new career is made and saved at once
   through the desk, `CareerDesk::new_career`: its boat one of the flotilla entry's names,
@@ -224,9 +218,9 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   first patrol) → the office of the new career (captain = the profile's name) → the wall map → the patrol orders page (the first grid drawn from
   the pool's first row) → Start loads the campaign (as `--campaign`) with a `PatrolStart`:
   the 1st of the entry's month at a time of day drawn from the career's seed
-  (`departure_minute`; observed starts at 11:34 and 13:46),
+  (`departure_minute`),
   **in harbour**: at the base's naval base unit of the campaign's land layer
-  (`CareerData::berth`, `menu::start_point`; observed in that play: the boat lies at a quay in
+  (`CareerData::berth`, `menu::start_point`: the boat lies at a quay in
   Wilhelmshaven), stopped, with its heading (else the base's departure point and heading),
   its boat class and name, the campaign radius 200 km (*our choice*). The loading picture is `data/Menu/Loading/Map.tga`
   when present. The patrol then runs as a career patrol
@@ -236,7 +230,9 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   Save). In the office the wall map opens the next patrol's orders page, the desk the logs
   (the patrol history; transfer, awards, personal files, aces and career history as
   stubs), the radio the sound and video settings, the door the main menu, the small desk the
-  U-boat page and the filing cabinets the barracks (`ui/screens.md`, "Career pages"; both
-  work on a new career before its first patrol, as observed). Saves live in
+  U-boat page and the filing cabinets the barracks (`ui/screens/career.md`, "Career pages"; both
+  work on a new career before its first patrol). Every control of these screens
+  that has a tooltip text shows it beside the pointer after half a second (`ui/screens/front-end.md`,
+  "Pointer tooltips"). Saves live in
   `careers/` next to the settings file (`OPENSH_CONFIG`, else `%APPDATA%\OpenSH`), never
   in the data; scripted runs without `OPENSH_CONFIG` use no careers folder.

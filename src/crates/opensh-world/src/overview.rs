@@ -1,7 +1,7 @@
 //! Low-resolution whole-world relief (`notes/formats/raw.md`): `Map1` (12 samples per
 //! degree, 9.3 MB) and `Map2` (60 per degree, 233 MB), the same relief byte scale as the
 //! terrain cells. The overview layer for the strategic map and the fallback where no cell
-//! is loaded yet (ADR 0010: placeholders instead of stalls).
+//! is loaded yet (placeholders instead of stalls).
 
 use opensh_core::coords::GeoPos;
 use opensh_formats::raw::Raster;
@@ -61,7 +61,7 @@ impl ReliefOverview {
 
 /// Land or sea per sample of an overview raster, one bit each: what the charts need of
 /// `Map2` in an eighth of its size. Built from the file in chunks, so the whole raster is
-/// never held (`documentation/audio.md`, "Memory").
+/// never held (`documentation/game/memory.md`).
 #[derive(Debug, Clone)]
 pub struct LandBits {
     width: u32,

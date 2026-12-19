@@ -219,7 +219,7 @@ impl ShipParams {
 /// 4½ m surfaced; at 12 m on the gauge the surfaced waterline mark is about 7½ m under).
 /// [`Depths::keel_depth`] and [`Depths::reference_depth`] are the only conversions between
 /// gauge and reference depth; physics, the gauge, the orders and the sensors go through
-/// them (`documentation/simulation/depth.md`, "Depth datum").
+/// them (`documentation/simulation/depth/datum-and-buoyancy.md`, "Depth datum").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Depths {
     /// `SurfaceDepth` (stock VIIC 5.8): the shallowest ordered depth (an order at or above
@@ -380,7 +380,7 @@ pub struct SubmarineParams {
     pub dive_plane_prop_fact: [f64; 2],
     /// The museum's `Dive time` (s; the unit's English museum log, `notes/formats/log.md`):
     /// description text only (stock VIIC 27 s); the game does not use it and neither does
-    /// the handling (the observer, 2026-12-13, `notes/observed/handling/dive-sequence.md`).
+    /// the handling.
     pub museum_dive_time: Option<f64>,
     /// Handling terms derived from the values above at load
     /// ([`SubmarineHandling::derive`](super::handling::SubmarineHandling::derive); the

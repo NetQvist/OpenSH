@@ -68,12 +68,9 @@ each the same, `documentation/rendering/effects/wake-wash-and-cost.md`, "Mast fe
 
 Whatever the unit, whether `Size` is a width or a radius and whether the growth curve is a
 multiplier, the merchant's bow sprites come out about four times the boat's (0.35 × 2.5
-against 0.3 × 0.7), while the observed merchants and warships show a low mound (1–1.5 m)
-and the boat a low wide band of spray at the waterline, about 1–1.5 m high at the stem and
-reaching 3–4 m out (`notes/observed/presentation/exterior-rendering.md`, refs 27 and 28; an
-earlier reading of a 2–3 m plume was wrong). The boat's bow bitmaps carry no upward throw
+against 0.3 × 0.7). The boat's bow bitmaps carry no upward throw
 (direction flat, the weight curve 10, −2, 2, 9, 4 pulling them down but briefly), which
-fits that band; their single throw speed (0.9 ± 0.1) and the 30° cone alone draw it as a
+fits a low wide band; their single throw speed (0.9 ± 0.1) and the 30° cone alone draw it as a
 thin line at its reach. Every bitmap of these generators has `WindCoef` 1 (VIIC, KLS,
 Flower). OpenSH's readings and fits: `documentation/open-values.md`, "Hull spray".
 

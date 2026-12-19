@@ -1,5 +1,5 @@
-//! Multiplayer: co-operative wolfpack battles over direct TCP (ADR 0025;
-//! `documentation/game/multiplayer.md`; the original's: `notes/observed/ui/multiplayer.md`).
+//! Multiplayer: co-operative wolfpack battles over direct TCP
+//! (`documentation/game/multiplayer.md`).
 //!
 //! One machine hosts (`opensh_net::host`), the others join by address
 //! (`opensh_net::client`); every machine runs the whole simulation in lockstep on the

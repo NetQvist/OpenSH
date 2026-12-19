@@ -62,7 +62,7 @@ impl ForestSettings {
 /// A tree to draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ForestTree {
-    /// World position of its origin (f64, ADR 0013).
+    /// World position of its origin (f64).
     pub position: DVec3,
     /// Its rotation.
     pub rotation: Quat,

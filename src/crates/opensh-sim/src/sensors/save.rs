@@ -1,4 +1,4 @@
-//! Patrol-save of the sensor table (ADR 0021; `crate::save`).
+//! Patrol-save of the sensor table (`crate::save`).
 //!
 //! Saved: the environment (daylight, visibility, sea state), the sky clock's changing part
 //! and the light by place of its last update (`daylight/save.rs`), every observer's visual tracks and last positions, and the

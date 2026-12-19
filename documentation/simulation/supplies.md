@@ -12,7 +12,7 @@ torpedoes into the empty places, part of the hull damage), both returning the to
 taken aboard (`campaign/living-world.md`, "Resupply"); a career patrol ends in base and the
 next starts full.
 Each realism switch off makes its supply unlimited (`GameplaySettings.cfg`; the `[Normal]`
-preset limits only O2 of the three). Data and sources: `notes/content/rules/supplies.md`.
+preset limits only O2 of the three).
 
 **Fuel** (`supplies::fuel`; `Realism::limited_fuel`). While the diesels run (surfaced on
 diesels, or on the snorkel) the tank loses `(u / u_ref)^k / t_ref` per second, the battery
@@ -21,14 +21,13 @@ model's form: `u_ref` and the range `R_ref` of the boat's `Ranges.Surfaced` (*da
 output as a speed (throttle × surfaced flank; on the snorkel the surfaced speed of the same
 share of the motors' power, `V_s·(u/V_e)·∛(P_e/P_d)`), so the data's range at its speed
 comes out exactly and the range at `u` is `R_ref·(u/u_ref)^(1−k)`. `k` = 3 (the burn goes
-as the cube of the revolutions, so the range as the inverse square of the speed;
-twoteam/behaviour_spec_two_team.md 1.8 (A), corrected from the square). The rated burn is the
+as the cube of the revolutions, so the range as the inverse square of the speed). The
+rated burn is the
 burn at the diesels' flank speed; a running diesel never burns below `fuel::IDLE_BURN` = 0.1
 of it, which the cube reaches below about 46 % of the revolutions (about 8 kt on a Type VIIC),
-also while engaged without power (spec 1.8 (A); the observed "burning fuel at the least
-rate" of a diving boat, `notes/observed/handling/dive-sequence.md`); `fuel::range_at`
+also while engaged without power; `fuel::range_at`
 includes the floor. Damaged screws (`BoatSystem::Propellers` health) scale the propulsion
-burn down with their health, never below the floor (`fuel::burn_rate_damaged`, spec 1.8 (A)).
+burn down with their health, never below the floor (`fuel::burn_rate_damaged`).
 VIIC (`real_supplies_viic_fuel_range`): stock 6 500 nm at 12 kt (the data), about 9 400 at
 10, about 3 000 at flank (the other sets scale with their data range). A diesel charging the
 battery (battery below full) burns 0.7 × the 12-kt rate on top (*guess*). Since the output,
@@ -38,7 +37,7 @@ diesels, the motors drive the surfaced hull on the battery (as when diving,
 (OAE and GWX IIB, VIIC/41, XIV, XXIII) never run dry. A damaged fuel tank (`Basic.cfg` slot
 `FuelTank`, equipment health from "Damage control") leaks while the fuel is above its
 remaining health (its hit points alone, `damage::equipment_condition`: 0.3 keeps 30 %, no
-"not working" cut-off): a tenth of the excess per second (`FUEL_LEAK_RATE`; spec 1.8 (A)), so
+"not working" cut-off): a tenth of the excess per second (`FUEL_LEAK_RATE`), so
 the tanks fall to that share within about half a minute and stay there; only a destroyed tank
 empties.
 
@@ -48,11 +47,10 @@ VIIC). Used by blowing the main tanks (physics, Boyle: more at depth; a stopped 
 up from 50 m used 29 % of the bank in `tests/it/supplies.rs`), blowing the dive (negative)
 tank (physics: its volume, `NEGATIVE_SHARE` of the mass, at the depth's pressure, on the
 same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 % and each
-diesel start 0.5 % of the capacity (*guesses*; the OAE manual names the three uses, no
-amounts). The compressor refills it whenever the boat counts as surfaced (the keel above
+diesel start 0.5 % of the capacity (*guesses*). The compressor refills it whenever the boat counts as surfaced (the keel above
 the engines' line, or on the snorkel), whether the diesels drive or not: empty to full in
 8 h for a stock VIIC, the time in proportion to the boat's reserve (`vertical::air_recharge`;
-twoteam/diving_spec_two_team.md 5.4 (A; A? for the 8 h)), × the compressor's health (`Basic.cfg` slot `Compressor`;
+*guess* for the 8 h), × the compressor's health (`Basic.cfg` slot `Compressor`;
 `supplies::compressor_health`; the fuel tank's and the compressor's slots are found by name
 once per boat fit, `SupplyItem`); a damaged compressor also loses (1 − health) × 2 % of the
 capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive
@@ -63,15 +61,14 @@ compressor rate or an air cost (`Basic.cfg`, the boat `.cfg`/`.sim`/`.upc` and t
 settings files searched in all three sets: only the realism switch `LimitedCompressedAir`
 and the `Compressor` equipment slot), so the amounts above stay ours (`open-values.md`).
 
-**Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`, ADR 0019;
-twoteam/crew_spec_two_team.md 7.7, 7.8 (A)). The air is used in steps of 10 minutes of game
+**Breathing air** (`supplies::atmosphere`; `Realism::limited_o2`; `Tuning::air`). The air is used in steps of 10 minutes of game
 time while the boat does not count as surfaced (on the snorkel she counts as surfaced) and
 the realism option is on; surfaced, on the snorkel or with the option off each step is a
 reset instead, so the air comes back at the next 10-minute step, not gradually.
 - **Stock**: one fixed time per boat type, by the boat's family (the crew layout's
   `Basic.cfg` `[SUBMARINE0..3]`, the same in all three sets: II = IIA, IID; VII = VIIB, VIIC,
   VIIC/41, VIIC/42; IX = IXB, IXC, IXC/40, IXD2; XXI): Type II 30 h, VII 36 h, IX 40 h, XXI
-  46 h (A; a boat in no family, the packs' XXIII, takes the VII's: ours, A? for a single
+  46 h (a boat in no family, the packs' XXIII, takes the VII's: ours, *guess* for a single
   mission's boat). The men aboard, the hull's
   size, silent running, reloading and repairs change nothing. A reset clears it. The
   type-39 dial (`Dials.cfg` "CO2 level", 0..1) shows the share used.
@@ -88,11 +85,11 @@ reset instead, so the air comes back at the next 10-minute step, not gradually.
 - **The end**: when the air is spent (stock: the type's hours; the packs: the bottles
   empty) every man aboard is lost at once (`SimEventKind::AirSpent`; the log line is the
   data's string 1950, stock and GWX "No more oxygen!", OAE "Can't breathe!"). Nothing harms
-  the men before that moment (7.8 (A)). The air rule ends nothing else: the air stays at its
+  the men before that moment. The air rule ends nothing else: the air stays at its
   end, the line comes again at every 10-minute step while the boat stays submerged, and the
-  boat stays with every station empty (no drive, crew_spec 7.2); no rule sinks her or ends
-  the patrol or career for this (7.8 (A)). The separate patrol end "Not enough crew." (414)
-  is not built (A?: whether the men lost to the air count for it).
+  boat stays with every station empty (no drive); no rule sinks her or ends
+  the patrol or career for this. The separate patrol end "Not enough crew." (414)
+  is not built (*guess*: whether the men lost to the air count for it).
 
 Views: `PlayerView::supplies` (`SuppliesView`: fuel, HP air share, the air model and the
 air (the share used, oxygen percent, bottles left), the type-39 dial value, the range left
@@ -114,8 +111,7 @@ bottles 47.9 h; GWX 42 men, 11.0 h and 96.9 h).
 
 **Engineer's reports** (`opensh-gamesound`: `events.rs`, `speech.rs`; text only, the data has no
 voice lines for them). Unasked, the chief reports fuel, HP air and the air reserve passing
-50, 25 and 10 % downwards and empty (*our choice*; the OAE manual: half and critical
-fuel), with the data's strings 4418–4425 ("Diesel fuel reserve down to %d%%", "Oxygen down
+50, 25 and 10 % downwards and empty (*our choice*), with the data's strings 4418–4425 ("Diesel fuel reserve down to %d%%", "Oxygen down
 to %d%%", OAE "Resource balance of breathing cartridges %d%%", "Compressed air down to
 %d%%" and the "out of" lines). Asked (`EventLog::engineer_report` with `SupplyReport`, the
 chief's "Fuel Level", "CO2 Level" and "Compressed Air Level" menu entries 2819, 2821,
@@ -126,8 +122,7 @@ model the chief also reports the oxygen content (`EventLog::observe_oxygen`, str
 "19", "18"), the limit at 17 % where the bottles take over (4817: OAE asks whether to surface
 or use the breathing cartridges, GWX says the supply is in use; the bottles open on their
 own either way), each further percent once they are empty, and the return to 21 % after
-venting (4816); rising he says nothing until normal (*our choice*; the documents: "the Chief
-Engineer reports the oxygen content"). Asked through stock's and
+venting (4816); rising he says nothing until normal (*our choice*). Asked through stock's and
 OAE's report dials in the chief's menu, GWX's gauges on its station pages (`Fuel gauge`,
 `CA dial`, the bottled-oxygen `O2 dial`, string 4989; `opensh_ui::hud::layout::
 bind_supply_gauges`) and OpenSH's own keys Ctrl+Shift+F / O / A (`game/controls.md`).

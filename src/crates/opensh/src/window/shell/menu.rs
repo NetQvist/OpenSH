@@ -24,7 +24,7 @@ impl Shell {
                         None => Ok(()),
                     }
                 }
-                // Multiplayer pages: `crate::net_game` (ADR 0025), `net.rs`.
+                // Multiplayer pages: `crate::net_game`, `net.rs`.
                 UiAction::Net(a) => self.net_action(a),
                 UiAction::ResumeGame => {
                     self.resume_game();

@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Unknown / Likely / Confirmed |
-| **Provenance** | How this was learned (files inspected, black-box observation, shipped stock manual). |
+| **Provenance** | What the data's bytes show: the data sets (stock / OAE / GWX) and files covered, how many, how checked. |
 | **Files** | Where they occur; counts in stock / OAE / GWX. |
 | **OpenSH parser** | `opensh-formats::<module>` or "not yet". |
 
@@ -11,7 +11,7 @@
 Field tables: offset, size, type, meaning, confidence.
 
 ## Stock vs OAE vs GWX
-Differences observed between data sets.
+Differences between data sets.
 
 ## Open questions
 - ...

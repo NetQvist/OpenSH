@@ -396,27 +396,26 @@ const AERIAL_STEPS: u32 = 8u;
 // Cap of the glint radiance (half-float target).
 const GLINT_MAX: f32 = 30000.0;
 // The sun glint's soft upper limit, relative to the luminance of the sky just above the
-// horizon, and a broad, faint second lobe (its extra roughness alpha^2 and weight): *our fit*
-// to the daylight comparison with the original (notes/observed/presentation/daylight.md): its
-// glitter is a wide, soft silver sheen, never clipped (peak about 206, 208, 206 against a
-// 171-185 horizon), still there with the sun at 50-57 degrees; ours was a clipped white
+// horizon, and a broad, faint second lobe (its extra roughness alpha^2 and weight): *our fit*.
+// The glitter is a wide, soft silver sheen, never clipped (peak about 206, 208, 206 against a
+// 171-185 horizon), still there with the sun at 50-57 degrees; it was a clipped white
 // column at a low sun and nothing at mid-day.
 const GLINT_OVER_HORIZON: f32 = 2.0;
 const GLINT_BROAD_A2: f32 = 0.03;
 const GLINT_BROAD_WEIGHT: f32 = 0.35;
-// Share of the capped glint's colour taken by its brightness alone: the original's glitter is
-// silver even with a warm low sun (the stock tables' `SunReflectColor` is a grey at 15
+// Share of the capped glint's colour taken by its brightness alone: the glitter is
+// silver even with a warm low sun (the tables' `SunReflectColor` is a grey at 15
 // degrees and above).
 const GLINT_NEUTRAL: f32 = 0.5;
 // The glint's soft cap falls towards steeper views as (1 − sin depression)^this: *our fit*
-// to the daylight comparison (notes/observed/presentation/daylight.md, "Sixth round"): the
-// original's glitter is brightest just under the horizon and a dim sheen close below the
-// camera (sRGB 72-104 about 12 degrees down at every sun height from 9.5 to 35 degrees),
-// where ours stayed at the cap down to the sun's mirror point (148 at 08:00, 205 at 18:00).
+// to the daylight look: the glitter is brightest just under the horizon and a dim sheen close
+// below the camera (sRGB 72-104 about 12 degrees down at every sun height from 9.5 to 35
+// degrees), where it had stayed at the cap down to the sun's mirror point (148 at 08:00, 205
+// at 18:00).
 const GLINT_CAP_VIEW_POWER: f32 = 8.0;
 // The moon's glitter path's soft upper limit (radiance) per unit of the moonlight's
 // illuminance (luminance of `weather.moon_light`), without the sun's fall towards steeper
-// views. *Our choice* (the original draws no moon, notes/observed/presentation/daylight.md):
+// views. *Our choice*:
 // under the sun's cap (2 x the night horizon, near black) the path was gone; at 0.5 a full
 // moon 21 degrees up over a 6 m/s sea draws a clear silver path (sRGB 56 against the sea's
 // 25) that never clips.
@@ -439,17 +438,15 @@ const STEEP_DARK: f32 = 0.35;
 // of the Sea of Thieves talk (Ang, SIGGRAPH 2018), lumped into the body.
 const BODY_GAIN: f32 = 1.6;
 // Wake foam seen towards grazing is at least this bright relative to the sky it hides
-// (*our fit* to the original's white along a hull seen from near the water).
+// (*our fit* to white along a hull seen from near the water).
 const WAKE_FOAM_OVER_SKY: f32 = 1.25;
 // Share of the direct sun on wake foam, and share of the sky's light on it taken by its
-// brightness alone (*our fit* to the original's wakes, notes/observed/presentation/wake.md,
-// "Foam colour"): its foam is a soft neutral white, about 210-220 at its brightest in the
-// noon sun and grey-white, not blue, under a grey sky, where ours was a stark 220 beside the
-// hull at noon and blue-white (124, 130, 144) under overcast.
+// brightness alone (*our fit*): the foam is a soft neutral white, about 210-220 at its
+// brightest in the noon sun and grey-white, not blue, under a grey sky; it was a stark 220
+// beside the hull at noon and blue-white (124, 130, 144) under overcast.
 const WAKE_FOAM_SUN: f32 = 0.75;
 const WAKE_FOAM_NEUTRAL: f32 = 0.7;
-// Wake foam as a soft lace (wake_lace; *our fit* to the original's external views at flank,
-// notes/observed/presentation/wake.md, "External views at flank and a slow convoy"): the
+// Wake foam as a soft lace (wake_lace; *our fit* to external views at flank): the
 // cover of foam of density 1 runs from WAKE_LACE_THIN where the foam sheet is thinnest to
 // 0.9 where it is thickest (the water showing through, a continuous range of greys), and
 // closes into solid white between WAKE_LACE_CORE's densities (only against the hull and
@@ -461,9 +458,8 @@ const WAKE_LACE_THIN: f32 = 0.15;
 // out to this share of its half width, falling smoothly to nothing at it. Along the hull
 // it is the hull's half breadth plus 0.3 m and this share of the beam over the fore body,
 // widening to the trail's width between these shares of the length behind the stem, and
-// this much as dense alongside as behind the stern (*our fit* to the original's band from
-// above and from ahead, notes/observed/presentation/wake.md, "External views at flank and
-// a slow convoy": nothing ahead of the stem, narrow and fainter along the fore body, the
+// this much as dense alongside as behind the stern (*our fit* to the band seen from
+// above and from ahead: nothing ahead of the stem, narrow and fainter along the fore body, the
 // trail's width about the after body, straight soft edges behind).
 const WAKE_STRIP_EDGE: f32 = 0.45;
 const WAKE_STRIP_FORE_MARGIN: f32 = 0.15;
@@ -500,9 +496,8 @@ const NORMAL_BIAS: f32 = 1.0;
 const REFLECTION_FLATTEN: f32 = 0.5;
 // Share of the reflected sky taken from above the haze band at the horizon, per unit of the
 // twilight glow's extra gain (src/weather.rs twilight_sky_gain, full gain 5: all of it).
-// *Our fit* to the daylight comparison with the original (observed by an agent playing the
-// original stock game, notes/observed/presentation/daylight.md): at 21:00 its far sea
-// (76, 82, 89) is twice as bright as its dark horizon band (40, 56, 69) and about 0.6 of
+// *Our fit*: at 21:00 the far sea
+// (76, 82, 89) is twice as bright as the dark horizon band (40, 56, 69) and about 0.6 of
 // the sky over it (86, 108, 120), as if the haze band were not reflected; by day the two
 // skies are alike.
 const TWILIGHT_REFLECTION_CLEAR: f32 = 0.25;
@@ -726,8 +721,8 @@ const REFLECTION_TAIL: f32 = 2.5;
 // 1 / (1 + 22.7 sigma^1.5) lowers it where the pixel holds many unresolved slopes (facets
 // turned away from the eye or hidden behind crests): the far sea reflects about 0.6 of the
 // sky, the near, resolved water keeps the look's full rise. Without it the far sea was the
-// horizon's colour and the horizon vanished (the original keeps the sea dark teal up to a
-// crisp horizon line: tools' daylight comparison, notes/observed/presentation/daylight.md).
+// horizon's colour and the horizon vanished (the sea stays dark teal up to a
+// crisp horizon line).
 fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     let f = ocean.look[2];
     let sigma = sqrt(max(var_v, 0.0));
@@ -844,6 +839,29 @@ fn glint_of(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, a2: f32, n_dot_v: f32, e: 
             * fresnel_water(max(dot(v, h), 0.0)) * n_dot_l * e,
         vec3<f32>(GLINT_MAX),
     );
+}
+
+// The data's reflection paints the broad sky glow. Resolve the direct
+// solar image on wave facets separately, with a Gaussian slope density.
+// Variance already includes the unresolved ripples and the finite disc.
+fn solar_glitter(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, variance: f32, nv: f32) -> vec3<f32> {
+    let nl = dot(n, l);
+    if nl <= 0.0 || l.y <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let h = normalize(v + l);
+    let nh = clamp(dot(n, h), 0.0, 1.0);
+    let nh2 = max(nh * nh, 1e-4);
+    let slope2 = (1.0 - nh2) / nh2;
+    let density = exp(-slope2 / variance) / (PI * variance * nh2 * nh2);
+    let brdf = density * v_smith_ggx_correlated(nv, nl, variance) * fresnel_water(dot(v, h));
+    // Limit peak radiance before visibility so a partly shaded facet dims
+    // even when a clear-sky highlight would have saturated the shoulder.
+    let sky = max(frame.weather.night_sky.w, 1e-6);
+    let cap = min(GLINT_MAX, sky * mix(8.0, 3.5, smoothstep(0.0, 0.75, l.y)));
+    let beam = frame.sun_color.rgb * (0.32 * brdf * nl);
+    let limited = beam * (cap / (cap + luminance(beam)));
+    return limited * frame.data_sky.sun_reflect.rgb * smoothstep(0.0, 0.025, l.y);
 }
 
 struct WakeSample {
@@ -1143,8 +1161,7 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         // margin over the fore body, widening along the after body to the trail's half width
         // at the stern (wake::strip_half_width, from the strip's start width), evenly dense
         // across with soft edges (WAKE_STRIP_EDGE), a little fainter alongside than behind
-        // (the original's band at speed from above and from ahead:
-        // notes/observed/presentation/wake.md, "External views at flank and a slow convoy").
+        // (the band at speed seen from above and from ahead).
         // A small wash right at the stem.
         // (The flow frame: along the heading and across from the bow, plus the way the bow
         // has run, wake::run_coordinate: the foam stays with the water as the hull runs on
@@ -1399,10 +1416,9 @@ fn sample_wakes(p: vec2<f32>, hp: vec2<f32>, footprint: f32, pattern: f32, patch
         } else if kind == 0u {
             // A surface hull's white strip, fading over its time, then a broad pale band:
             // an even band of lace, a little thicker and thinner along long streaks and
-            // large patches, as bright as the band along the hull (the original's flank
+            // large patches, as bright as the band along the hull (the flank
             // trail: evenly bright and finely textured along most of its length, fading
-            // softly at its end; notes/observed/presentation/wake.md, "External views at
-            // flank").
+            // softly at its end).
             // New foam is a little denser, still a lace the water shows through like the
             // band along the hull (closed into a sheet it lay as a flat pale slab with a
             // round end at the stern). As the recorded intensity falls, gaps open first
@@ -1532,7 +1548,7 @@ fn fire_glint(pos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, a2: f32, n_dot_v: f32)
 // The surface seen from under water along `ray` (unit, from the camera) at `dist` metres:
 // inside Snell's window the sky and sun refracted through the waves, outside it total
 // internal reflection of the water below; then the water between the camera and the
-// surface (documentation/rendering/under-water.md, "The surface from below").
+// surface (documentation/rendering/under-water/surfaces-and-caustics.md, "The surface from below").
 const UNDERSIDE_FLATTEN: f32 = 0.5;
 // Brightness of the window's sky and sun against the water (the radiance gain n² on
 // entering the water, 1.8, made the window a blown-out white disc over a black rim looking
@@ -1557,16 +1573,14 @@ const UNDERSIDE_SUN_MAX: f32 = 4.0;
 const UNDERSIDE_IMAGE_FADE: f32 = 0.6;
 
 // Brightness of the wake's foam seen from below against the diffuse light on the surface
-// (fitted: the original's wake overhead about 1.6 times as bright as the water beside it,
-// a pale grey-blue; observed in the original stock game, notes/observed/presentation/
-// environment.md "Wakes, spray and particles").
+// (fitted: the wake overhead about 1.6 times as bright as the water beside it,
+// a pale grey-blue).
 const UNDERSIDE_FOAM_GAIN: f32 = 1.0;
-// Share of the lace's cover the wake shows from below (*our fit* to the observer's views of
-// the original from under a boat and a ship at speed, 2026-12-15: a mottled grey a little
+// Share of the lace's cover the wake shows from below (*our fit* to views
+// from under a boat and a ship at speed: a mottled grey a little
 // brighter than the surface beside it, not a sheet).
 const UNDERSIDE_FOAM_COVER: f32 = 0.6;
-// The wake from below is at most this many times as bright as the water beside it (the
-// observed ratio: notes/observed/presentation/environment.md, "Wakes, spray and particles").
+// The wake from below is at most this many times as bright as the water beside it (tuned).
 const UNDERSIDE_FOAM_OVER_WATER: f32 = 1.6;
 
 // Foam seen from below (the wake's and the whitecaps'): a pale sheet of bubbles that sends
@@ -2127,9 +2141,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     // Calm water beside a moving hull and along its wake (`wake.slick`): the hull and its
     // turbulence damp the short ripples, so the water there is smoother and mirrors the sky
-    // more evenly (glossy), the long waves unchanged (observed in the original stock game
-    // at 16–17 kn, overcast: the water beside the hull silvery with the reflected sky,
-    // `notes/observed/presentation/wake.md`).
+    // more evenly (glossy), the long waves unchanged (at 16–17 kn, overcast: the water
+    // beside the hull silvery with the reflected sky).
     // The calm band past the foam, from above the water only (from below its smoother
     // surface would show through the water's fog).
     let glassy = max(wake.slick, select(wake.calm, 0.0, eye_underwater(in.rel / max(length(in.rel), 1e-3))));
@@ -2244,20 +2257,23 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Hulls, buildings and the coast in front of the sky (the reflection pass's picture),
     // the sky where it shows none.
     var mirrored = sky_r;
+    var reflected_sky = 1.0;
     if reflection.params.x > 0.5 {
         let objects = reflected_objects(surface_pos, r, in.clip.xy);
-        mirrored = sky_r * (1.0 - objects.a) + objects.rgb;
+        reflected_sky = 1.0 - objects.a;
+        mirrored = sky_r * reflected_sky + objects.rgb;
     }
     let reflected = mirrored * fresnel;
-    var glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
-        + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
+    var glint: vec3<f32>;
     if data_sky_reflects() {
-        // Under the data's sky the sun's glitter is the reflection picture's own (`reflex_*`,
-        // chosen by the sun's height, broken up by the ripples through the reflected
-        // rays): no separate highlight (twoteam/behaviour_spec_two_team.md 5.13 (A); the
-        // original shows strong glitter where the tables' `SunReflectColor` is black,
-        // notes/observed/presentation/environment.md).
-        glint = vec3<f32>(0.0);
+        // Integrate unresolved normal changes across the pixel. Rain
+        // roughens the capillaries in a2 and precipitation veils the beam.
+        let variance = min(1.0, a2 + normal_spread * normal_spread / 6.0);
+        let cover = (1.0 - frame.weather.clouds.w) * (1.0 - frame.weather.precip.y);
+        glint = solar_glitter(n, v, l, variance, n_dot_v) * shadow * reflected_sky * cover;
+    } else {
+        glint = glint_of(n, v, l, a2, n_dot_v, e_sun)
+            + GLINT_BROAD_WEIGHT * glint_of(n, v, l, a2 + GLINT_BROAD_A2, n_dot_v, e_sun);
     }
     if wx_on() {
         // In fog (level 1 and up, its share in thin.y) the sun's light reaches the sea
@@ -2277,7 +2293,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // Soft cap relative to the sky at the horizon: a broad silver sheen with the swell in it,
     // never a clipped white column (and the meter no longer exposes for it).
     let view_falloff = pow(1.0 - clamp(v.y, 0.0, 1.0), GLINT_CAP_VIEW_POWER);
-    glint = soft_glint_cap(glint, GLINT_OVER_HORIZON * frame.weather.night_sky.w * view_falloff);
+    if !data_sky_reflects() {
+        glint = soft_glint_cap(glint, GLINT_OVER_HORIZON * frame.weather.night_sky.w * view_falloff);
+    }
     // The moon's path has its own cap, relative to the moonlight (the night's horizon is
     // too dark to hold it): a grey sheen with the swell in it, not an orange column.
     let moon_l = luminance(frame.weather.moon_light.rgb);
@@ -2363,8 +2381,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // others breaking up its tiling and keeping it moving), drawn as a soft lace: a
         // continuous range of greys over the sheet, the water showing through the thin
         // parts, solid white only where the foam is dense (against the hull, right behind
-        // the stern); the original's look (notes/observed/presentation/wake.md, "External
-        // views at flank and a slow convoy"). Where the sheet's grain is finer than the
+        // the stern). Where the sheet's grain is finer than the
         // pixel the lace takes its mean cover (no shimmer far off or at grazing views).
         let layers = foam_layers_234(foam_base, foam_dbx, foam_dby, foam_patch_tiles, wake.drift);
         // Mixed 0.45 / 0.25 / 0.15 / 0.15 over the layers the wakes draw (DisplayLayerN).
@@ -2383,8 +2400,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Towards grazing views the bare sea mirrors the bright horizon about as brightly as
         // diffuse foam is lit, and the white along a hull seen from near the water vanished.
         // Foam is a rough, standing layer that catches that low sky light too: at least a
-        // little brighter than the sky it replaces (the original's foam reads white beside
-        // the hull from near the water: notes/observed/presentation/wake.md, 16–17 kn).
+        // little brighter than the sky it replaces (foam reads white beside
+        // the hull from near the water).
         let sky_r_grey = vec3<f32>(luminance(sky_r));
         wake_light = max(wake_light, WAKE_FOAM_OVER_SKY * mix(sky_r, sky_r_grey, WAKE_FOAM_NEUTRAL)
             * smoothstep(0.0, 0.6, 1.0 - n_dot_v));
@@ -2392,9 +2409,8 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // at night); its brightness stays the light on it.
         wake_light = luminance(wake_light) * wakes.foam[4].xyz;
         // At least the data's wake colour against its water colour, times the foam
-        // texture (the original draws the foam in that colour, about as bright against the
-        // water as the tables give: at night a pale blue-white wake brighter than the sea,
-        // observed in the original stock game, notes/observed/presentation/environment.md).
+        // texture (the foam is drawn in that colour, about as bright against the
+        // water as the tables give: at night a pale blue-white wake brighter than the sea).
         let body_lum = BODY_GAIN / PI * luminance(ocean.look[0].rgb)
             * luminance(body_light);
         wake_light = max(wake_light, body_lum * wakes.foam[4].w * pattern * wakes.foam[4].xyz);

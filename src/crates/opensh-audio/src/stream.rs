@@ -1,8 +1,8 @@
-//! Streaming decode for long files (music, long ambience), ADR 0018.
+//! Streaming decode for long files (music, long ambience).
 //!
 //! A [`Pump`] decodes a file chunk by chunk into a wait-free ring of stereo `i16` samples;
-//! the mixer's stream voices only read that ring, they never decode (audio-thread rule,
-//! ADR 0010). [`spawn`] runs the pump on its own thread; tests drive [`Pump::step`] by hand.
+//! the mixer's stream voices only read that ring, they never decode (audio-thread rule).
+//! [`spawn`] runs the pump on its own thread; tests drive [`Pump::step`] by hand.
 //! Looping restarts the decoder at the end of the file and keeps pushing, so the ring holds
 //! one continuous signal and the loop has no gap beyond what the file itself contains.
 

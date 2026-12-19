@@ -3,8 +3,8 @@
 //!
 //! The map is redrawn a few times per second at most and handed to the renderer as the
 //! overlay (`Renderer::set_overlay`), like the HUD. Text uses the overlay's 8×8 font and
-//! glyph walk ([`text_pixels`], as [`OverlayCanvas::text`]) with this canvas's own blend. ADR 0008 wants vector/SDF
-//! drawing on the GPU for the styled UI later; this is the plain stand-in.
+//! glyph walk ([`text_pixels`], as [`OverlayCanvas::text`]) with this canvas's own blend. Vector/SDF
+//! drawing on the GPU is wanted for the styled UI later; this is the plain stand-in.
 
 use glam::DVec2;
 use opensh_render::RgbaImage;

@@ -15,7 +15,7 @@ pub const STATIONS: usize = 32;
 pub const SLICES_PER_STATION: usize = (PROFILE_SLICES - 1) / (STATIONS - 1);
 const _: () = assert!(SLICES_PER_STATION * (STATIONS - 1) == PROFILE_SLICES - 1);
 
-/// One slice across a hull (model frame, metres; `documentation/simulation/depth.md`: the
+/// One slice across a hull (model frame, metres; `documentation/simulation/depth/datum-and-buoyancy.md`: the
 /// origin on the surfaced waterline, the bow towards −z).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullSlice {

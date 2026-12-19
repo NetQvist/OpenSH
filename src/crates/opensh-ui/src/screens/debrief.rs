@@ -12,8 +12,8 @@
 //! "Mission Summary" (584), "Primary Objectives" (577) and "Secondary Objectives" (578)
 //! over two scroll texts listing each objective with Incomplete / Complete / Failed
 //! (579..581), and the buttons "Continue mission" (575) and a second one written
-//! "Return to base" (576) that the observed single-mission page labels "Exit To Menu"
-//! (string 175; `notes/observed/ui/front-end-menus.md`, "Mission Summary").
+//! "Return to base" (576) that the single-mission page labels "Exit To Menu"
+//! (string 175).
 //!
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission

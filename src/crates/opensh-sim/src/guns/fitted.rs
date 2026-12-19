@@ -1,4 +1,4 @@
-//! The player's guns from the boat fit (`documentation/campaign/careers.md`, "Boat fit"): a
+//! The player's guns from the boat fit (`documentation/campaign/careers/dockyard.md`, "Boat fit"): a
 //! career's tower and gun choices replace the guns the class's `.eqp` gives. Each mount
 //! position of the fit (`M01`, `A01`, `A02`, `S01`..`S03`) holds an `[AMMO_TYPE<i>]` index;
 //! the position's `Basic.cfg` section (`[M01]`, `[A01]`, ...) names the mount of that index

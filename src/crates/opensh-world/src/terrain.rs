@@ -3,7 +3,7 @@
 //!
 //! [`TerrainDatabase`] holds only the parsed index and an open file handle; it reads one
 //! cell's entries with positional reads (no shared cursor), so it is `Send + Sync` and many
-//! worker threads can decode cells at once (ADR 0010). [`CellCache`] is a small LRU of
+//! worker threads can decode cells at once. [`CellCache`] is a small LRU of
 //! decoded cells for a single owner (e.g. the streaming thread), handing out `Arc`s.
 //!
 //! Cell geometry (degrees; `x` east, rows north first):

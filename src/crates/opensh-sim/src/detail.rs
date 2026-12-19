@@ -466,7 +466,7 @@ fn perceive(state: &SimState, players: &[UnitId], lists: &mut CheckLists) {
     let pos = |i: usize| state.bodies[i].position;
     refill(in_play, (0..n).map(|i| !managed(state, UnitId(i as u32))));
     // Each player boat's sensors on the unit and the unit's on the boat (several boats in
-    // multiplayer, ADR 0025: in play for any of them).
+    // multiplayer: in play for any of them).
     for &player in players {
         let p = player.index();
         for id in state.live_ids() {

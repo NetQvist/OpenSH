@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | Each source was opened and read on 2026-12-12 (ADR 0012); text paraphrased, tag **[X]** on every figure. |
+| **Status** | Historical reference |
+| **Provenance** | Each source was opened and read on 2026-12-12; text paraphrased, tag **[X]** on every figure. |
 | | **[W-GRID]** Wikipedia, "German Naval Grid System", `https://en.wikipedia.org/wiki/German_Naval_Grid_System` (accessed 2026-12-12). The page itself is flagged as thinly cited. |
 | | **[UA-NAV]** uboatarchive.net, KTB notes on navigation, `https://www.uboatarchive.net/KTB/KTBNotesNavigation.htm` (accessed 2026-12-12) |
 | | **[UA-WX]** uboatarchive.net, KTB notes on weather (also covers time keeping), `https://uboatarchive.net/KTB/KTBNotesWeather.htm` (accessed 2026-12-12) |

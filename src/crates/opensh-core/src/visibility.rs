@@ -13,12 +13,11 @@
 /// object keeps 2 % of its contrast at exactly this range (`opensh_render::weather::drawn_fog`).
 /// - 0: 20 km, the simulation's default visibility (*guess*; the picture draws the clear
 ///   day's haze thinner, `documentation/rendering/weather.md`).
-/// - 1: 12 km, *observed*: in the original's fog 1 the sea fades with distance to about 2 %
-///   contrast at 12 km (an agent playing the original stock game,
-///   `notes/observed/presentation/daylight.md`, "Fog profile").
+/// - 1: 12 km, *tuned*: in fog 1 the sea fades with distance to about 2 %
+///   contrast at 12 km.
 /// - 2, 3: level 1 scaled by the data's sea fog ends (`EnvSim.FogDistances[]`
 ///   `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035 for levels 1 / 2 / 3,
-///   `notes/formats/env.md`): 9 km eased to 10 km (the original's fog 1 and 2 look alike
+///   `notes/formats/env.md`): 9 km eased to 10 km (fog 1 and 2 look alike
 ///   near the boat) and 2.1 km.
 pub const FOG_LEVEL_VISIBILITY_M: [f64; 4] = [20_000.0, 12_000.0, 10_000.0, 2_100.0];
 /// Precipitation intensity for `Precip` levels 0..2, named None, Medium, Heavy (data:

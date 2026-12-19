@@ -1,7 +1,7 @@
 use super::*;
 
 /// A gun page (`Page deckgun`, `Page 37mm gun`, `Page 20mm gun`): the shells, the sight's
-/// frame and the loading bar's place (`notes/observed/ui/stations.md`, "Surfaced stations").
+/// frame and the loading bar's place.
 #[derive(Debug, Default)]
 pub(crate) struct GunPage {
     pub(super) page: Option<ItemId>,

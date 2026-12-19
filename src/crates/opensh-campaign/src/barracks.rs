@@ -1,4 +1,4 @@
-//! The barracks between patrols (`documentation/campaign/careers.md`, "Barracks and awards"): the
+//! The barracks between patrols (`documentation/campaign/careers/barracks.md`, "Barracks and awards"): the
 //! crew of the career by name, the men in base who can be enlisted, and what the captain
 //! does with them: enlist and dismiss, move men between compartments, qualify them
 //! (training ashore), promote them and award them medals, with the promotions and medals
@@ -251,9 +251,8 @@ impl Crewman {
         self.qualifications.len() >= self.max_qualifications().max(1)
     }
 
-    /// The price to enlist him (renown): his experience (*ours*, matching the observed
-    /// value 400 of first-lieutenant recruits, whose rank's `Experience` is 400;
-    /// `notes/observed/career/career-menus.md`).
+    /// The price to enlist him (renown): his experience (*ours*; 400 for first-lieutenant
+    /// recruits, whose rank's `Experience` is 400).
     pub fn value(&self) -> f64 {
         self.experience.round()
     }
@@ -451,8 +450,7 @@ impl Barracks {
     }
 }
 
-/// Recruits on offer per group (observed: three officers in base on each of four boats'
-/// barracks pages, `notes/observed/career/career-menus.md`).
+/// Recruits on offer per group: three officers in base for each boat.
 pub const RECRUITS_PER_GROUP: usize = 3;
 
 /// The roster tier recruits come from: tier 2 (observed: officer recruits are lieutenants

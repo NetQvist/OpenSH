@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for keys, counts, ranges and resolved links; Likely for use |
-| **Provenance** | `data/Cfg/Message_{CH,NA,RA,SO,WA,WE}.cfg`, `UboatAces.cfg`, `Localization.cfg`, the OAE-only global tuning file in `data/Cfg` (its file name contains the original game's abbreviation and a number, not reproduced), `data/Env/Env.cfg`, and the matching sound folders of `assets/{stock,oae,gwx}`. Person names in `UboatAces.cfg` are not recorded. OAE tuning file: its key list and value ranges from the bytes (1 file, OAE only); every statement marked "its comment" (and the key groups' meanings) comes from the mod authors' comments in that data file, written in our own words (allowed by ADR 0024: what the mod sets, never how the original's code works). |
+| **Provenance** | `data/Cfg/Message_{CH,NA,RA,SO,WA,WE}.cfg`, `UboatAces.cfg`, `Localization.cfg`, the OAE-only global tuning file in `data/Cfg` (its file name contains the game's abbreviation and a number, not reproduced), `data/Env/Env.cfg`, and the matching sound folders of `assets/{stock,oae,gwx}`. Person names in `UboatAces.cfg` are not recorded. OAE tuning file: its key list and value ranges from the bytes (1 file, OAE only); every statement marked "its comment" (and the key groups' meanings) comes from the mod authors' comments in that data file, written in our own words. |
 | **Files** | per set: 6 message files, `UboatAces.cfg`, `Localization.cfg`, `Env/Env.cfg`; OAE 1 tuning file. |
 
 ## Message_*.cfg: crew voice messages
@@ -15,7 +15,7 @@ watch officer, `WE` weapons officer (from the voice-file prefixes `ChE`, `NaO`, 
 |-----|---------|
 | `MsgId` | n |
 | `Priority` | 1 = most urgent ... 10 least (stock CH: critical flooding 1, heavy flooding 2, "we are taking damage" 5, low-crew warnings 10; WE torpedo impact 1) |
-| `Timeout` | stock 20 (5 for short tube-status messages; the packs' weapons officer also 30): game minutes the message may wait to be said, then dropped silently (the observer, 2026-12-15, `notes/observed/presentation/crew-report-queue.md`) |
+| `Timeout` | stock 20 (5 for short tube-status messages; the packs' weapons officer also 30) |
 | `Param<k>=<n>` | slot k has n alternative sound names |
 | `MsgOgg<kj>=<name>` | the sound name of alternative j in slot k (no extension; `;<prefix>_<K/P/S>_<name>.ogg` comment lines show the file); name `0` with comment "Number -> always put 0" marks a slot filled with a spoken number (bearing, depth) |
 
@@ -49,7 +49,7 @@ against the aces); a table, no rules.
 Language index tables: `[Speech]` (0 = `data\Sound\Speech_En\`, 1 = `data\Sound\Speech\`), `[LipsSync]` (0 =
 `data\Library\English\`, 1 = `...German\`), `[SingleMissions]`, `[MultiMissions]`, `[NavalAcademy]`
 (language sub folder), `[NavalAcademyManual]` (0-2 = `NavalAcademyManual_en/ge/fr.log`), `[NbLang]
-Nb`. Stock `Nb=2` (English, German) although the manual list has a French entry; OAE and GWX `Nb=3`
+Nb`. Stock `Nb=2` (English, German) although the `[NavalAcademyManual]` list has a French entry; OAE and GWX `Nb=3`
 with entries 2 for the missions folders (`French\`). Language 0 is the English text/voice set; the
 OAE/GWX `Main.cfg` keys `TextsLanguage`/`VoicesLanguage` are indexes into this table (Likely); the
 player's own settings file also has `KeybLanguage` (`commands.md`, "Which file and the mouse flags").
@@ -64,7 +64,7 @@ So sea type 0 = Atlantic colour set, 80 = Mediterranean, 150 = Arctic. This reso
 
 ## OAE-only global tuning file
 About 115 `key=value ;[range]` lines with no section header (the only `.cfg` with global keys),
-documented by the mod authors' comment block (ADR 0024). Key groups (names are English sentences; not stock behaviour):
+documented by the mod authors' comment block. Key groups (names are English sentences; not stock behaviour):
 moonlight multiplier and cloudy-moon fraction; night light factors for clear/cloudy/overcast/rain;
 moon-phase fog distances and visual fog factors; northern lights (on/off, brightness, interval,
 duration, opacity, altitude zone); convoy lane spacing used when a convoy is rearranged (metres);

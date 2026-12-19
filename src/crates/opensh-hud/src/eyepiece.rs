@@ -1,7 +1,6 @@
 //! What the periscope's eyepiece shows while the scope rises and goes down, besides the 3D
 //! view: the height scale's marker, the cover over the view and the water running off the
-//! lens after it breaks the surface. Observed by an agent playing the
-//! original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`); the look of the
+//! lens after it breaks the surface. The look of the
 //! effects is ours (`documentation/rendering/periscope.md`, "Periscope eyepiece").
 //!
 //! - The height scale's red marker stands at the keel depth at which the head would be at

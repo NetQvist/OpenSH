@@ -3,8 +3,7 @@
 ## Periscope masts
 
 The boats' attack and observation periscopes rise and lower on the model with the
-simulation's periscopes (game side, `opensh/src/world/masts.rs`; data: `notes/formats/dat/unit-assembly.md`,
-"Periscope masts", and `notes/formats/sim/objects.md`, `obj_Extensible`). The masts come from the conning tower's
+simulation's periscopes (game side, `opensh/src/world/masts.rs`). The masts come from the conning tower's
 `obj_Extensible` controllers (`opensh_assets::masts::periscope_masts`: `type` 0 attack, 1
 observation, the travel `max_height` and the time `ext_time`), shared with the simulation so
 the drawn head, the periscope view and the sensors' exposure use the same figures.
@@ -13,7 +12,7 @@ towers also the rotating sleeve and the pennant line).
 
 - **Source**: `UnitView::periscopes` (every unit; the raised share 0..1 of each mast,
   `sensors::periscope::Mast::extension`), the same share the periscope view and the sensors
-  use, moved by the simulation over the mast's `ext_time` sped up to the observed rate
+  use, moved by the simulation over the mast's `ext_time` sped up to the target rate
   (`MastSpec::full_time`: stock 7.7 s; GWX attack 12.8 s, observation 6.4 s on the VIIC/II;
   `simulation/sensors-periscopes-acoustic.md` Periscopes). A periscope can stop part way (`periscope stop`). AI
   boats' masts move too.
@@ -40,8 +39,8 @@ towers also the rotating sleeve and the pennant line).
   head's forward side to starboard; the same in every camera (the scopes' state, not the
   camera's). The pennant line on the attack mast turns with it. AI boats' masts stay at
   their rest train.
-- **Waterline**: a model stands on its waterline (`opensh_assets::unit::waterline_lift`,
-  `notes/formats/dat/unit-assembly.md` "The waterline"): the type II models came 8.1 m up (keel 4.3 m
+- **Waterline**: a model stands on its waterline (`opensh_assets::unit::waterline_lift`):
+  the type II models came 8.1 m up (keel 4.3 m
   above the water) and the XXI's 1.7–2.4 m; lowered to their hull's wake node, their keels
   reach 3.8 m (II) and 5.7–6.2 m (XXI, `.cfg` `Draft` 6.3 m), and their periscope heads
   4.2–4.8 m above the reference point like the VII/IX's.
@@ -53,8 +52,7 @@ towers also the rotating sleeve and the pennant line).
 ## Periscope eyepiece
 
 What the periscope stations show besides the 3D view while the scope rises and goes down
-(observed in the original stock game,
-`notes/observed/handling/periscope-raise.md`; game side `src/crates/opensh-hud/src/eyepiece.rs`, the page's parts in
+(game side `src/crates/opensh-hud/src/eyepiece.rs`, the page's parts in
 `opensh-ui` `hud::scope`, `ui/hud/optics.md`):
 
 - **Under water**: the camera at the drawn head ("Periscope masts") shows the water volume
@@ -64,8 +62,8 @@ What the periscope stations show besides the 3D view while the scope rises and g
   `propeller-wash.md`, "Hull bubbles"); nothing is drawn on the lens (flat rings over the
   optic read as marks on the glass).
 - **Breaking the surface**: the camera passes the waterline (the split view of "Under
-  water"); then, for `WET_SECONDS` (1 s, observed: the waterline over the lens settled and
-  cleared over about a second), the lens is milky (a pale veil fading out), runnels of water
+  water"); then, for `WET_SECONDS` (1 s, *tuning*: the waterline over the lens settles and
+  clears over about a second), the lens is milky (a pale veil fading out), runnels of water
   slide down it and a wavy white front runs from the upper third to the bottom, all fading
   out. The time since the head came out is tracked per frame (`Eyepiece::observe`); a still
   of a rising scope (headless) takes it from the head's height over its climb rate.
@@ -77,14 +75,14 @@ What the periscope stations show besides the 3D view while the scope rises and g
 - The effects are UI commands of `GameHud::present` inside the optic's opening (under the
   circle mask and the page), two procedural textures made once (runnels, front).
 - **Still sequence** (`tools/local/game/scope/raise/`, a local helper renders the attack
-  periscope headless every 0.2 s while raising 4 s and lowering 5 s as observed, stock VIIC
-  settled 150 s at periscope depth, calm): black to 0.6 s (observed 0.4 s), the glow from the
+  periscope headless every 0.2 s while raising 4 s and lowering 5 s, stock VIIC
+  settled 150 s at periscope depth, calm): black to 0.6 s (target 0.4 s), the glow from the
   top at 0.8 s, under water with the bow and bubbles from 1.0 s, the surface broken at 3.4 s
-  (observed 2.4 s: our boat settles at about 12 m on the gauge against the observed 11.3, so
+  (target 2.4 s: our boat settles at about 12 m on the gauge against the target 11.3, so
   the head has about 0.65 m more to rise), the lens clearing to 4.4 s; lowered from 2.6 m,
-  under water from 0.8 s (observed 1.4 s, the same depth difference), darkening from the
-  bottom at 3.2 s, black from 3.4 s (observed 2.8–3.2 s and 3.4 s). Differences left: our
-  water is darker and bluer than the original's green-blue, the own bow is lit pale grey
-  where the original's is a dark shape, the sky at the crossing is overexposed white, and
-  the reticle's `10` labels and bearing strip keep the layout's green where the original's
-  are dark.
+  under water from 0.8 s (target 1.4 s, the same depth difference), darkening from the
+  bottom at 3.2 s, black from 3.4 s (target 2.8–3.2 s and 3.4 s). Differences left against
+  the intended look: our water is darker and bluer than the intended green-blue, the own bow
+  is lit pale grey where it should be a dark shape, the sky at the crossing is overexposed
+  white, and the reticle's `10` labels and bearing strip keep the layout's green where they
+  should be dark.

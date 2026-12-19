@@ -96,10 +96,8 @@ zero. Stock: used for the 2 cm single, twin, shielded single and twin (stored (0
 −0.100), placed (0.045, 0.016, −0.026..−0.036): 0.25 m higher and about 0.7 m further
 forward, at the ring sight), the quad and the 3.7 cm guns (within 0.01 of the stored
 place) and the 10.5 cm sight; not for the 8.8 cm deck gun's two cameras or the 10.5 cm gun
-camera. *Likely*: the original puts the dummy at `InitialLocalPos` when `UseInitialLocalPos`
-is set (the stock flak view, `../observed/ui/stations-keys-and-bridge.md` "Surfaced bridge, deck gun and
-flak", shows the ring sight at the screen centre with the barrel low on the left, as the
-placed dummy gives and the stored one does not). Byte inspection of the three sets'
+camera. *Likely*: the game puts the dummy at `InitialLocalPos` when `UseInitialLocalPos`
+is set. Byte inspection of the three sets'
 library `.cam`/`.dat` pairs, 2026-12-15; OAE stores the placed x and y in the `.dat` already.
 
 245 bodies.
@@ -225,7 +223,7 @@ No binoculars or other bridge object has a command. The `UZO camera` target per 
 | | |
 |-|-|
 | **Status** | Confirmed (bytes) for commands, cameras and targets; what each command leads to Likely (the tooltip text of the same object names it) |
-| **Provenance** | Byte inspection of the `.cam`/`.dat` pairs of `data/Interior` in all three sets, 2026-12-14 (`opensh-inspect scene --full --values`; the loaded rooms: `opensh` test `real_room_pick`); tooltip texts from the data's `Menu/en_menu.txt`. No observation of the original's room clicks exists. |
+| **Provenance** | Byte inspection of the `.cam`/`.dat` pairs of `data/Interior` in all three sets, 2026-12-14 (`opensh-inspect scene --full --values`; the loaded rooms: `opensh` test `real_room_pick`); tooltip texts from the data's `Menu/en_menu.txt`. |
 
 Every room `.cam` holds `Focusable3DObj` objects (stock: command room 64 to 74, conning tower
 53 to 63, radio room 23; OAE and GWX command rooms up to 98). Many have no command (tooltip
@@ -268,8 +266,8 @@ objects sit on invisible pick meshes such as `Dummy_Pick_NO`, `Dummy_Pick_CE`);
 Same 13 classes. OAE has 9 `.cam` files with extra nodes (type 4) and names (2 empty files in OAE/GWX); targets outside the same-name `.dat` in OAE 8, GWX 8 files.
 
 ## Open questions
-- How the original shows a room's clickable object under the mouse (cursor, highlight, the
-  tooltip) and whether a click on an officer opens his orders: not observed.
+- How the game shows a room's clickable object under the mouse (cursor, highlight, the
+  tooltip) and whether a click on an officer opens his orders.
 
 - `Focusable3DObj.Param` values and `Command` strings that are not command-table names (242 of 871).
 - Camera index meaning (0 and 4 are used without definition).

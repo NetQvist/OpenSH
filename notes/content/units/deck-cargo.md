@@ -5,7 +5,7 @@ that picks an entry, the ship models that have places for it, and the cargo mode
 
 | **Provenance** | Data files, read from the bytes, all three sets: `data/Sea/CargoDef.cfg` (1 file per set); every `.mis` file below `data/` (stock 45, OAE 19, GWX 238 files; every unit section with a `CargoExt` key: stock 6412, OAE 20 860, GWX 30 801); every `.dat`, `.sim` and `.eqp` of `data/Sea` searched for the text `cargo` (stock 195 MB, OAE 552 MB, GWX 682 MB), the hits parsed as scenes; the cargo library files `data/Library/incarcatur*.dat`. Scratch scripts and the tests `real_cargo_survey`, `real_cargo_mounts` (opensh-assets) and `real_deck_cargo_missions` (opensh-sim), 2026-12-15. |
 |---|---|
-| **Status** | Confirmed: the table's layout, the node names and their zero transforms, which models have them, the value ranges. Likely: `CargoExt` is a 0-based index. Unknown: where the original places the cargo (see "Open questions"). |
+| **Status** | Confirmed: the table's layout, the node names and their zero transforms, which models have them, the value ranges. Likely: `CargoExt` is a 0-based index. Unknown: where the game places the cargo (see "Open questions"). |
 
 ## The cargo table (`data/Sea/CargoDef.cfg`)
 
@@ -65,7 +65,7 @@ read).
 
 ## Open questions
 
-- Where the original shows the cargo: with the nodes at the origin, the cargo would sit
+- Where the game shows the cargo: with the nodes at the origin, the cargo would sit
   inside the hull. OpenSH places it on the deck (`documentation/simulation/missions.md`,
-  "Deck cargo"). Needs an observation of the original with a pack's convoy.
+  "Deck cargo").
 - Whether `CargoExt` also chooses anything on ships without the nodes.

@@ -87,10 +87,9 @@ pub(super) const BREACH_MAX_HEIGHT: f64 = 1.0;
 /// [`LOST_COMPARTMENTS`]).
 pub(super) const PERMEABILITY: f64 = 0.85;
 /// A boat's floodable compartments together hold this many times half her reserve
-/// buoyancy: with that many average compartments full she is lost. *Fitted* to the observer,
-/// 2026-12-13 (`notes/observed/combat/hazards.md`: lost for good only with two compartments
-/// fully flooded; one part-flooded compartment surfaces heavy). Each compartment's share
-/// follows its `Flotability` (data).
+/// buoyancy: with that many average compartments full she is lost. *Fitted*: lost for good
+/// only with two compartments fully flooded; one part-flooded compartment surfaces heavy.
+/// Each compartment's share follows its `Flotability` (data).
 pub(super) const LOST_COMPARTMENTS: f64 = 2.0;
 /// Reserve buoyancy of a surfaced submarine as a share of its displacement.
 pub(super) const RESERVE_SUBMARINE: f64 = 0.12;
@@ -131,8 +130,8 @@ pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 pub const ZONE_HP_SCALE: f64 = 2.5;
 /// Damage the player's boat takes × this with the realism switch `RealisticVulnerability`
 /// (string 2344: "Damage taken by the submarine will be more severe"; [`vulnerability`]).
-/// Off (the Easy and Normal presets) the damage is the one fitted to the observed play at
-/// the Normal preset (the shelling runs at 29 %, `notes/observed/crew/repair.md`). *Guess*:
+/// Off (the Easy and Normal presets) the damage is the one fitted at
+/// the Normal preset (the shelling runs at 29 %). *Guess*:
 /// the data gives no amount (`open-values.md`).
 pub const REALISTIC_VULNERABILITY: f64 = 1.5;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency

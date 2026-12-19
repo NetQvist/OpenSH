@@ -1,7 +1,7 @@
 //! A data set's optional mods (`documentation/game/front-end.md`, "Mod options"): the
 //! profile's catalogue (`[MOD OPTION LIST]`: name, exclusive group, description, in layer
 //! order) matched with the mod folders found on disk, and the chosen ones laid over the
-//! data as mod layers at load (ADR 0019's layering; later layers win).
+//! data as mod layers at load (later layers win).
 //!
 //! Where the folders are: the settings file's `[ModOptions] Folder=` when given, else the
 //! profile's `[MOD OPTIONS] Folder` (GWX and OAE: `MODS`) inside each data root, next to its

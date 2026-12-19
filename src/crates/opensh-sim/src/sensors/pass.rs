@@ -193,6 +193,8 @@ fn visual_terms(
     });
     let night_visibility = state.tuning.night_visibility;
     let moonlit = moonlit(state);
+    // The burning searchlights light what lies within their reach (`beamlight`).
+    let beams = crate::searchlight::beams(state);
     // What each target shows, whoever looks (nothing, removed or out of play).
     shown.fill(n, None, play.iter().copied(), |id| {
         let t = id.index();
@@ -208,6 +210,7 @@ fn visual_terms(
                 masts: scopes[t].unwrap_or_default(),
                 glow: glow.get(t).copied().unwrap_or(0.0),
                 flare: flare.get(t).copied().unwrap_or(0.0),
+                beams: super::beamlight::BeamLight::on(&beams, state.bodies[t].position),
                 flash: state.sensors.gun_flash(UnitId(t as u32), tick),
                 visibility: local_visibility.get(t).copied(),
                 moonlit,
@@ -467,7 +470,8 @@ pub(super) fn shown_target(
     // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
     // Each fire light or star shell adds its own light by its distance (2.4 (A); the fires'
-    // already weighted, `firelight::lamp`).
+    // already weighted, `firelight::lamp`); each searchlight by its distance and the line of
+    // sight (`beamlight`).
     let lamp = lit_by.max(0.0) + flared.max(0.0);
     let mut light = TargetLight {
         ambient: env.daylight,
@@ -476,6 +480,7 @@ pub(super) fn shown_target(
         sun_altitude: 0.0,
         moonlit: None,
         lamp,
+        beams: lit.beams,
         flash: lit.flash,
     };
     if let Some(p) = place {

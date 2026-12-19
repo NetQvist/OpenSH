@@ -1,13 +1,11 @@
 # Analysing data formats
 
-How to learn the original's file formats clean-room (`clean-room.md`). Results go in
-`notes/formats/<ext>.md` (one file per format, from the template `_template.md`), indexed in
-`notes/formats/README.md`.
+How to learn the data's file formats. Results go in the format's reader in code and its page
+in `documentation/` (the page of the crate or system that loads it).
 
 ## Method
-- Evidence only from the bytes of the data files in `assets/` (stock, OAE, GWX) and from
-  black-box observation. **Never** use recalled or searched knowledge about these formats;
-  if you "already know" a layout, ignore it and derive it from the data, or leave it out.
+- Evidence from the bytes of the data files in `assets/` (stock, OAE, GWX). If you "already
+  know" a layout, verify it against the data or leave it out.
 - Form a hypothesis on a few files, then **verify it against every file** of that type (and
   in all three data sets). Record how many files were checked and how many matched.
 - Compare stock with both mod packs: mods often push formats beyond stock values and reveal
@@ -16,7 +14,7 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 - Document each field: offset/size/type, meaning, confidence (Confirmed / Likely / Unknown,
   defined in `provenance.md`) and the evidence (e.g. "equals file size − 8 in 293/293 files").
 - Cross-check meaning with related data: paired files (same base name, other extension),
-  text configs referring to binary files, names inside the data, manual/observation notes.
+  text configs referring to binary files, names inside the data, OpenSH's own renders.
 - Check assembled results against the data that defines them (equipment against the `.eqp`),
   by test, not by eye.
 - Shared structures (e.g. a container used by several extensions) are documented once, in
@@ -33,11 +31,12 @@ How to learn the original's file formats clean-room (`clean-room.md`). Results g
 - Python packages for analysis (e.g. PyMuPDF for rendering/JPG) live in the gitignored venv
   `tools/local/venv/`; never give it paths in the data or the install (extract data with the system Python
   first).
-- Reusable inspection code belongs in the Rust tools (`opensh-inspect`, ADR 0006), not in
+- Reusable inspection code belongs in the Rust tools (`opensh-inspect`), not in
   ad-hoc scripts in the repo (`tools.md`).
 
-## Notes content
+## Writing it down
 - No copied content: describe structures and statistics; short strings like chunk tags,
   key names and file names are fine (asset names containing the abbreviation: `naming.md`).
 - Don't record personal names found in data (author/tool strings): say "a person's name".
-- Provenance with data sets and file counts: `provenance.md`.
+- Name the data sets and file counts a field was checked against; markers and confidence:
+  `provenance.md`.

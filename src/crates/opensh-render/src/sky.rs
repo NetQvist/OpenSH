@@ -23,7 +23,7 @@
 //! Rayleigh (scale height 8 km) and Mie (1.2 km) layers and a tent-shaped ozone layer around
 //! 25 km; coefficients are the paper's clear-sky Earth values. Radiance is in the renderer's
 //! relative units: the sun's illuminance at the top of the atmosphere is
-//! [`SkyDesc::sun_illuminance`]. The engine frame (ADR 0011) has +Y up and y = 0 at sea
+//! [`SkyDesc::sun_illuminance`]. The engine frame has +Y up and y = 0 at sea
 //! level; altitudes are clamped to at least [`MIN_ALTITUDE`].
 
 use std::f32::consts::PI;
@@ -436,9 +436,8 @@ pub const TWILIGHT_SCATTER_DEG: (f32, f32) = (-3.5, 0.0);
 
 /// Share of the atmosphere model's scattered sunlight (sky, aerial perspective, the sky's
 /// ambient) kept for a sun at height `sun_y` (sine of its elevation): 1 with the sun up,
-/// fading to 0 between [`TWILIGHT_SCATTER_DEG`] below the horizon. *Art direction* after the
-/// original (observed by an agent playing the original stock game,
-/// `notes/observed/presentation/daylight.md`): once the sun is down its sky is the same
+/// fading to 0 between [`TWILIGHT_SCATTER_DEG`] below the horizon. *Art direction*: once
+/// the sun is down the sky is the same
 /// blue-grey all round (04:00 and 21:00 alike looking east and west), where the model kept
 /// a pink glow over the set sun; the weather's twilight glow (`weather::twilight_glow`, in
 /// the data's fog colour) lights the sky from there on.

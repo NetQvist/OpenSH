@@ -1,4 +1,4 @@
-//! Under-water looks drawn by passes of their own (`documentation/rendering/under-water.md`):
+//! Under-water looks drawn by passes of their own (`documentation/rendering/under-water/README.md`):
 //! the sun shafts.
 
 use crate::common::{luma, renderer_manual_no_bloom};

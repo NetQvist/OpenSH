@@ -39,9 +39,14 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         // aim point below the target is steep at first (twoteam/behaviour_spec_two_team.md
         // 11.5 (A)).
         let diving = attacking && !breaking_away && !p.level_bomber;
+        // Measured to where the aircraft takes the target to be (a dived boat's reckoned
+        // datum), the point the goal steers at, so the dive starts as far out of that point
+        // as `think::goal` begins it.
+        let (tp, tv) = target_track(state, id);
         let target_at = state.air.rows[i]
             .target
-            .map(|t| horizontal(state.bodies[t.index()].position - state.bodies[i].position));
+            .map(|_| horizontal(tp - state.bodies[i].position));
+        let dive_start = think::dive_start_on(state, id, &p, tp, tv);
         // The floor acts on the aircraft, never on the aim point (twoteam/behaviour_spec_two_team.md
         // 11.5 (A), round 4): while it attacks the larger of 50 m and `min_height`, once it has
         // left the attack (its last store gone) `min_height` alone.
@@ -66,8 +71,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         } else {
             flight::DESCENT_RATE
         };
-        let steering =
-            (diving && target_at.is_some_and(|d| d <= think::run_in(&p) / 2.0)) || in_dive;
+        let steering = (diving && target_at.is_some_and(|d| d <= dive_start)) || in_dive;
         let mut look = target_at.unwrap_or(flight::DIVE_LOOK_MAX);
         let mut goal = goal;
         // The pull-up (11.5 (A)): when its height less twice its sink rate falls below
@@ -249,7 +253,7 @@ pub(super) fn radar_sweep(state: &mut SimState, id: UnitId) {
         }
     }
     row.radar_tracks
-        .retain(|k| (tick.0 - k.last_seen.0) as f64 * DT <= LOST_TIME / 4.0);
+        .retain(|k| (tick.0 - k.last_seen.0) as f64 * DT <= RADAR_TRACK_MEMORY);
     state.scratch.air = scratch;
 }
 

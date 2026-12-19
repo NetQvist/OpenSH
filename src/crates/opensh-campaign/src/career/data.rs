@@ -359,7 +359,8 @@ impl CareerData {
         let next = CampaignTime(day0 * MINUTES_PER_DAY + departure_minute(career.seed, number));
         career.date = next;
         let (y, m, d, ..) = next.ymd_hm();
-        if (y, m, d) > WAR_END {
+        // The war is over for a patrol that would leave on its last day or later.
+        if (y, m, d) >= WAR_END {
             career.ended = Some(CareerEnd::WarOver);
             career.orders = None;
             return record;

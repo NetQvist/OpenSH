@@ -206,6 +206,7 @@ pub struct UiState {
     crops: HashMap<ItemId, [f32; 4]>,
     highlight: HashMap<ItemId, (usize, [u8; 4])>,
     tints: HashMap<ItemId, [u8; 4]>,
+    fills: HashMap<ItemId, (usize, f32)>,
     tabs: HashMap<ItemId, f32>,
     tabs_second: HashMap<ItemId, f32>,
     boxed: HashSet<ItemId>,
@@ -552,6 +553,21 @@ impl UiState {
     /// The run-time tint of a bitmap item, if any.
     pub fn tint(&self, id: ItemId) -> Option<[u8; 4]> {
         self.tints.get(&id).copied()
+    }
+
+    /// Draws a second cell of a bitmap array over its shown one, from the left edge across
+    /// `fraction` (0..=1) of the item's width (the weapons page's progress on a place at
+    /// work); `None` removes it.
+    pub fn set_fill(&mut self, id: ItemId, fill: Option<(usize, f32)>) {
+        match fill {
+            Some((cell, f)) => self.fills.insert(id, (cell, f.clamp(0.0, 1.0))),
+            None => self.fills.remove(&id),
+        };
+    }
+
+    /// The second cell drawn over a bitmap array and the share of its width, if any.
+    pub fn fill(&self, id: ItemId) -> Option<(usize, f32)> {
+        self.fills.get(&id).copied()
     }
 
     /// Sets the tab stops of a text item (every `px` canvas pixels: the help page's key

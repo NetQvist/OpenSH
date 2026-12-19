@@ -2,7 +2,7 @@
 //! game (`documentation/game/README.md`).
 //!
 //! The simulation (`opensh-sim`) runs on its own thread at 20 Hz × time compression and
-//! publishes snapshots ([`sim_thread`], ADR 0010); the main thread renders the newest two
+//! publishes snapshots ([`sim_thread`]); the main thread renders the newest two
 //! interpolated ([`interp`]), turns keys into orders ([`controls`]) and draws the data's
 //! stations and HUD (`opensh_hud::game_hud`, its GPU layer `GameHud` and the event camera `opensh_hud::event_cam`; the interim text HUD of `--overlay-hud` is `opensh_hud::overlay_hud`; what
 //! they show is built in `opensh_hud`, whose modules (`periscope`, `tdc_panel`, `guns_ui`, `crew_ui`, ...) are used from there). Headless runs ([`headless`]) step the same simulation directly from a scripted

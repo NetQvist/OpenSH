@@ -3,7 +3,7 @@
 ## Settings file
 
 `config.rs`: what the options pages edit (languages, video, sound, realism switches,
-profile), as a small INI file written by the game, never in a data root or the original
+profile), as a small INI file written by the game, never in a data root or a game
 install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path),
 `%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/settings.ini`,
 `$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
@@ -13,18 +13,17 @@ DefaultVoice` (German on OAE, German speech only, and GWX, English on stock), wi
 `Keyboard` entry the data's keyboard language: `game/languages.md`), `[Video]` (`EventCamera`, `FullScreen`, `VSync`, `HighTextures` 0/1,
 `ParticleDensity` 0..100: `VSync` and `ParticleDensity` apply at once, `FullScreen` too;
 `HighTextures` is kept but changes nothing: graphics settings are OpenSH's own, not the
-original's options, and the textures are never reduced (no lower mip levels or size caps);
-`Resolution=<w>x<h>` (OpenSH's own key, not the original's options value): the window's
+stock options, and the textures are never reduced (no lower mip levels or size caps);
+`Resolution=<w>x<h>` (OpenSH's own key, not the stock options value): the window's
 size, or the exclusive full-screen mode's, written only when set; `--width`/`--height` on
 the command line win at start, headless runs use only them; the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
 `Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
-(`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player",
-observed in the original stock game, `notes/observed/career/career.md`;
+(`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player";
 an empty `Name` keeps it), `[Spotting]` (the contact dialog's default answers set
 with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `GroundUnit` =
 `Engage`/`Maintain`/`Dive`; a missing key asks; written only when one is set; the
 in-game options' "Reset default action" clears them all), `[Maps]` (OpenSH's own:
-`AttackAids` 0/1, default 0: the attack map's plotting aids the original does not draw,
+`AttackAids` 0/1, default 0: the attack map's extra plotting aids,
 `game/maps.md`; written only when set), `[ModOptions]` (OpenSH's own: `Folder=` another
 folder of optional-mod folders, `<data profile>=<name>|<name>` the chosen optional mods,
 bottom layer first; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
@@ -33,7 +32,7 @@ written only when set; the Graphics page's "Record replays" row edits it), `[Deb
 own, the units' debug views, `game/debug.md`: `Enabled` 0/1, default 0: their keys work
 without `--debug`; `UnitLabels` `Off`/`Compact`/`Detailed`, `UnitList` 0/1, `MapReveal` 0/1:
 on at the start (only while the keys work); `UnitRange` 1–500 km, default 20: the labels' and
-the list's range; written only when set; no options page edits it). Missing or malformed values keep the defaults: the menus' values in screenshots of the original (`notes/observed/ui/front-end-menus.md`),
+the list's range; written only when set; no options page edits it). Missing or malformed values keep the defaults: the menus' own values,
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`, atomically (a temporary file renamed
 over the old one, `opensh_save::write_atomic`); headless runs read it only with
@@ -45,7 +44,7 @@ Controls page.
 
 ## Graphics
 
-OpenSH's own options (the Graphics page, `ui/screens.md`; the renderer side
+OpenSH's own options (the Graphics page, `ui/screens/front-end.md`; the renderer side
 `rendering/graphics.md`), in `[Video]`; mapped to the renderer in `graphics.rs` and applied
 by the window (`window/shell/display.rs`). Everything applies at once, the MSAA count too
 (the renderer remakes its pipelines and targets). Missing or malformed values keep the
@@ -53,7 +52,7 @@ defaults; out-of-range ones are clamped.
 
 | Key | Values (default) | Effect |
 |-----|------------------|--------|
-| `FullScreen` | 0/1 (0) | the original page's switch: a window, or full screen in `FullScreenMode` |
+| `FullScreen` | 0/1 (0) | the stock page's switch: a window, or full screen in `FullScreenMode` |
 | `FullScreenMode` | `Borderless`, `Exclusive` (`Borderless`) | borderless: a frameless window the monitor's size; exclusive: the monitor's mode of `Resolution` (else its own size) with the highest refresh rate |
 | `VSync`, `AdaptiveVSync` | 0/1 (0, 0) | off (present at once), on (`Fifo`), adaptive (`FifoRelaxed` where the surface offers it, else on) |
 | `FrameCap` | 0 or 10–1000 fps (0) | frames no closer than 1/cap (the event loop waits until the next is due; steady pacing); the page steps Off, 10–60 by 5, 70–240 by 10 with 144 and 165, 250–500 by 50, 1000 |
@@ -74,9 +73,9 @@ defaults; out-of-range ones are clamped.
 | `UiFilter` | `Smooth`, `Edges`, `Pixels` (`Edges`) | how the interface's images are magnified ("Interface scaling") |
 | `CrispText` | 0/1 (1) | the interface fonts magnified with sharp edges |
 | `SurfaceDetail` | 0/1 (0) | relief from the models' textures close up |
-| `LingeringFoam` | 0/1 (1) | foam left on the sea after crests, wakes, splashes and sinkings, fading and drifting, and the calm band a ship leaves behind its foam for minutes (enhancements beyond the original, `rendering/ocean/lingering-foam.md`) |
-| `HullMaps` | 1–8 (4) | how many of the ships nearest the camera raise their own bow crest, trough and stern wave in the sea ("Bow waves"); 1 is the nearest hull's surroundings alone, as the original; more is an enhancement beyond it (`rendering/hulls-in-water.md`, "More than one map") |
-| `FloodWater` | 0/1 (1) | water in the walk-around rooms as the damage screen reports their compartments' flooding, lamps flickering as it reaches them (an enhancement beyond the original, `rendering/interiors.md`, "Flood water"); off, the rooms stay dry and their lamps steady |
+| `LingeringFoam` | 0/1 (1) | foam left on the sea after crests, wakes, splashes and sinkings, fading and drifting, and the calm band a ship leaves behind its foam for minutes (OpenSH enhancements, `rendering/ocean/lingering-foam.md`) |
+| `HullMaps` | 1–8 (4) | how many of the ships nearest the camera raise their own bow crest, trough and stern wave in the sea ("Bow waves"); 1 is the nearest hull's surroundings alone; more is an OpenSH enhancement (`rendering/hulls-in-water.md`, "More than one map") |
+| `FloodWater` | 0/1 (1) | water in the walk-around rooms as the damage screen reports their compartments' flooding, lamps flickering as it reaches them (an OpenSH enhancement, `rendering/interiors.md`, "Flood water"); off, the rooms stay dry and their lamps steady |
 
 There is no texture option (the assets always load at full quality).
 Headless runs and tests never read these: they keep the renderer's fixed defaults.

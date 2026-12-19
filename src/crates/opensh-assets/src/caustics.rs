@@ -1,6 +1,6 @@
 //! Under-water light on a model: the `Caustics` controller
 //! (`notes/formats/controllers/dat-water.md`, "`Caustics`";
-//! `documentation/rendering/under-water.md`, "Caustics").
+//! `documentation/rendering/under-water/surfaces-and-caustics.md`, "Caustics").
 //!
 //! A node carrying the controller shows the data's caustics picture
 //! ([`TEXTURE`], a 1 × 4 flip-book of four alike frames) on its meshes while under water,

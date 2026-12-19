@@ -9,36 +9,31 @@
 //! [`detect_frame`] finds it in the pixels (a dark rectangle with a thin lighter outline,
 //! wide and short) and the result is cached per picture; the stock position is the fallback.
 //! Frames on the 1024×768 canvas, inside rectangle x, y, w, h (`notes/formats/cfg.md`):
-//! stock (59, 690, 555, 14), OAE (59, 378, 532, 36), GWX (57, 686, 535, 21); the observed
-//! loading screens (`notes/observed/ui/loading-screens.md`) show a thin outlined bar with a
-//! dark red fill growing from the left, no text. OpenSH fills the inside of the frame; the
-//! picture is placed like a stock screen page
-//! (ADR 0008: uniform scale, centred, sides extended).
+//! stock (59, 690, 555, 14), OAE (59, 378, 532, 36), GWX (57, 686, 535, 21); the bar is a
+//! thin outlined frame with a dark red fill growing from the left, no text. OpenSH fills the
+//! inside of the frame; the picture is placed like a stock screen page
+//! (uniform scale, centred, sides extended).
 //!
 //! The progress is a route ([`route_spec`], [`curve_dots`]): a smooth curve through the
 //! points filled with one `point.tga` dot per screen unit, revealed from the first point with
-//! the progress, tinted by `Color`, with `endzone.tga` at `EndZone` (twoteam/
-//! behaviour_spec_two_team.md 10.5 (A)). In the original the picture is drawn at its own size
-//! with its bottom-left corner in the screen's, while the route counts in screen pixels from
-//! the screen's top: on a screen `H` lines high a route point at `y` lies `y − (H − h)` lines
-//! down the picture's screen part `h` lines high (twoteam/answers_round7_misc_water.md r5misc
-//! B 10.5 (A; A? the observation's screen)). OpenSH scales the picture (ADR 0008), so it lays
-//! the route on the picture as the original does on the screen the data set's art is made
-//! for: `H` is the tallest page canvas of the data's layout (stock 768, the packs 1080;
-//! [`screen_lines`]; twoteam/answers_round9_misc.md r7misc B 10.5 (A): stock 768, the packs as
-//! installed 1080). A picture wider than 1024 is reduced to 1024 when loaded (a power of two),
-//! so its screen part is 768 lines of the reduced picture and the route lies on that
-//! 1024 × 768 canvas, scaled with the picture (twoteam/answers_round9_misc.md loadbar B 10.5
-//! (A?)): so stock's default line (690) lies on stock's frame, OAE's (690 at 1080 lines) 378
+//! the progress, tinted by `Color`, with `endzone.tga` at `EndZone`. The picture is drawn at
+//! its own size with its bottom-left corner in the screen's, while the route counts in screen
+//! pixels from the screen's top: on a screen `H` lines high a route point at `y` lies
+//! `y − (H − h)` lines down the picture's screen part `h` lines high. OpenSH scales the
+//! picture, so it lays the route on the picture as it would lie on the screen the data set's
+//! art is made for: `H` is the tallest page canvas of the data's layout (stock 768, the packs
+//! 1080; [`screen_lines`]). A picture wider than 1024 is reduced to 1024 when loaded (a power
+//! of two), so its screen part is 768 lines of the reduced picture and the route lies on that
+//! 1024 × 768 canvas, scaled with the picture: so stock's default line (690) lies on stock's frame, OAE's (690 at 1080 lines) 378
 //! down the picture inside OAE's frame, and GWX's (999, its museum's 1001) at about 966 and
 //! 969 of its 1440-line pictures, inside their frames (964-993, 966-995), x 59 and 211 at 83
 //! and 297 against the frames' 80 and 295. A route still outside the frame found in the
-//! picture would be fitted to it ([`lay_route`], [`frame_offset`]; ours, the observer's look),
+//! picture would be fitted to it ([`lay_route`], [`frame_offset`]; ours),
 //! which no set's route needs. The
-//! dots keep their picture size (each dot's top-left corner on the curve, A); the end marker
+//! dots keep their picture size (each dot's top-left corner on the curve); the end marker
 //! stands with its top-left corner `y` lines below the top of the picture, at its own 64 × 64
-//! size in the top-left corner of its 76 × 76 box, not stretched (A). Without a `Path` the
-//! original's built-in default route is used ([`default_path`]): stock and OAE
+//! size in the top-left corner of its 76 × 76 box, not stretched. Without a `Path` the
+//! built-in default route is used ([`default_path`]): stock and OAE
 //! `59,690 250,690 550,690`, GWX `59,999 250,999 550,999`; GWX's museum `Path` is at 1001.
 
 use opensh_formats::ini::{Comments, Ini};
@@ -356,8 +351,8 @@ fn load_small(ui: &mut Ui, name: &str) -> Option<(TextureId, (f32, f32))> {
 }
 
 /// The data set's screen height in the original's pixels: the tallest page canvas of the
-/// data's layout (stock 768, the packs 1080; ADR 0008), the screen its loading art is made
-/// for (twoteam/answers_round7_misc_water.md r5misc B 10.5 (A)).
+/// data's layout (stock 768, the packs 1080), the screen its loading art is made
+/// for.
 pub fn screen_lines(ui: &Ui) -> f32 {
     (0..ui.tree.nodes.len())
         .map(|n| ui.tree.canvas(n).height)
@@ -416,9 +411,8 @@ pub fn lay_route(
 /// none where the dots' band has its middle inside the frame's rows and its ends within the
 /// frame's sides (stock's and OAE's routes); else the band's middle onto the frame's middle
 /// row, and the band moved sideways only as far as it takes to lie between the sides (its
-/// left end on the left side when it is wider). Presentation, the observer's choice
-/// (`notes/observed/ui/loading-screens.md`): by the rule alone GWX's routes lie under and
-/// left of its frames.
+/// left end on the left side when it is wider). Presentation, our choice: by the rule alone
+/// GWX's routes lie under and left of its frames.
 pub fn frame_offset(dots: &[(f32, f32)], dot: (f32, f32), (fx, fy, fw, fh): Bar) -> (f32, f32) {
     if dots.is_empty() {
         return (0.0, 0.0);
@@ -601,8 +595,8 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
 }
 
 /// The route's dots revealed from the first point on with the progress, tinted, and the end
-/// marker (twoteam/answers_round7_misc_water.md r5misc B 10.5 (A)). Dots and marker are laid on
-/// the picture in its own pixels and scaled with it (ADR 0008): a dot's top-left corner on its
+/// marker. Dots and marker are laid on
+/// the picture in its own pixels and scaled with it: a dot's top-left corner on its
 /// spot at its picture's own size; the marker's top-left corner on its spot at its own size
 /// (not stretched into its 76 × 76 box). What falls outside the screen (`screen` is its width
 /// and height) is not drawn.

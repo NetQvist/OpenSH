@@ -279,19 +279,25 @@ impl Ui {
             .unwrap_or(1)
     }
 
-    /// A tooltip beside the pointer as the front end's hotspots show theirs (observed: the
-    /// office's MISSION and the desk's TRANSFER, `notes/observed/career/career-menus.md`):
+    /// A tooltip beside the pointer as the front end's hotspots show theirs (the
+    /// office's MISSION and the desk's TRANSFER):
     /// a dark box with a thin grey frame and the label in the tooltip font, its top-left
     /// corner `TOOLTIP_OFFSET` canvas units right of and below the pointer at `at` (screen
-    /// pixels); `scale` is canvas → screen. Kept inside `screen` (w, h).
+    /// pixels); `scale` is canvas → screen. Kept inside `screen` (w, h). `alpha` (0..1)
+    /// fades the whole box ([`crate::tooltip::tip_alpha`]).
     pub fn cursor_tooltip(
         &mut self,
         text: &str,
         at: (f32, f32),
         scale: f32,
         screen: (f32, f32),
+        alpha: f32,
         out: &mut Vec<DrawCmd>,
     ) {
+        let fade = |c: [u8; 4]| {
+            let a = (f32::from(c[3]) * alpha.clamp(0.0, 1.0)).round() as u8;
+            [c[0], c[1], c[2], a]
+        };
         let font = self.tooltip_font();
         let codes = cp1252(text);
         let Some(f) = self
@@ -309,13 +315,13 @@ impl Ui {
         let line = scale.max(1.0);
         out.push(DrawCmd::Fill {
             dst: frame,
-            color: TOOLTIP_FRAME,
+            color: fade(TOOLTIP_FRAME),
         });
         out.push(DrawCmd::Fill {
             dst: Rect::new(x + line, y + line, w - 2.0 * line, h - 2.0 * line),
-            color: TOOLTIP_FILL,
+            color: fade(TOOLTIP_FILL),
         });
-        let style = TextStyle::new(0x5, scale, TOOLTIP_TEXT);
+        let style = TextStyle::new(0x5, scale, fade(TOOLTIP_TEXT));
         layout_text(f, text, frame, &style, out);
     }
 }

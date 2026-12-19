@@ -60,6 +60,12 @@ impl Renderer {
             self.room_water
                 .prepare(&self.ctx.queue, None, glam::Mat4::IDENTITY, (1, 1));
             frame_uniforms.set_ships(&ships.lights, &ships.wet);
+            let first = frame_uniforms.wet_params[0] as usize * 5;
+            frame_uniforms.wet_params[1] = scratch.hull_field.paint_films(
+                camera.position,
+                |x, z| self.ocean.surface_height(x, z),
+                &mut frame_uniforms.wet[first..],
+            ) as f32;
             frame_uniforms.marks = self.hull_marks.uniforms(camera.position);
         }
         self.prepare_precipitation(v);
@@ -202,8 +208,8 @@ impl Renderer {
         if self.display_exposure.is_some() {
             // The data's sky sets exposure: no extra dimming of the sky pass
             // (`weather::OVERCAST_SKY_SEEN` is the model sky's), and the fog is the tables'
-            // colour without the sun's forward glow (the original's heavy fog and storm
-            // haze are its `FogColor` as stored: notes/observed/presentation/clouds.md).
+            // colour without the sun's forward glow (the heavy fog and storm
+            // haze are the `FogColor` as stored).
             frame_uniforms.weather.stars_y[3] = 0.0;
             frame_uniforms.weather.fog_light[3] = 0.0;
         }

@@ -26,7 +26,7 @@ with many units: `performance.md` and `detail-levels.md`.
 
 ## Several player boats
 
-Every unit flagged `UnitInfo::player` is a player boat (multiplayer seats, ADR 0025;
+Every unit flagged `UnitInfo::player` is a player boat (multiplayer seats;
 `mission::seats`). `SimState::players()` gives them in id order (dead boats included);
 `SimState::player()` is the first, the boat of single play and the anchor of the few
 things the state has once (below). With one flagged unit every system behaves exactly as

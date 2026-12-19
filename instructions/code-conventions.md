@@ -19,12 +19,12 @@ add it here in the same change; remove rules that no longer hold.
 - Where code lives: `main.rs` only parses arguments and dispatches; the game crate (`opensh`)
   holds wiring and per-frame orchestration only; anything that turns simulation state into
   pictures, sound or text belongs in a library crate.
-- Per-set differences (ADR 0019): lower crates never branch on the profile; the executable
+- Per-set differences: lower crates never branch on the profile; the executable
   passes values down (`shared-code/ui-app.md`, `profile`).
 - Values the data carries are read from the data at load (through the mod layers), never
-  copied into the code as constants, even when a note or the observer quotes the number: a
+  copied into the code as constants, even when a note or the user quotes the number: a
   mod pack or an edited file must change the game. Constants are only for values with no
-  data source (our own or observed), named and listed in `documentation/open-values/`.
+  data source (our own or tuned), named and listed in `documentation/open-values/`.
   When touching code that holds a copy of a data value, switch it to the data. This is the
   home of the main rule (`CLAUDE.md`, hard rule 5).
 - Reading a value "from the first item that has it": check what the first item is in each
@@ -36,8 +36,8 @@ add it here in the same change; remove rules that no longer hold.
 - Multiplayer is in scope: a basic implementation exists (`documentation/game/multiplayer.md`)
   and keeps the simulation deterministic with commands in and snapshots out. It is not tested
   for now: changes to it compile and pass clippy, but no multiplayer test runs unless the
-  observer asks.
-- Video playback and the mission editor are not built unless the observer asks, but nothing
+  user asks.
+- Video playback and the mission editor are not built unless the user asks, but nothing
   may block them: missions load as data through one path that a writer could share (editor),
   and menus and loading leave room for a video stage.
 
@@ -94,7 +94,7 @@ provided what is shown is rebuilt from the game's state when it is seen.
 - Borrow instead of copy when parsing (`&[u8]` slices, `Record<'a>`); copy only into the
   owned model that outlives the buffer.
 - Iterators and `impl Iterator` returns over building temporary `Vec`s.
-- Concurrency (ADR 0010): immutable data shared by `Arc`, work split into independent jobs,
+- Concurrency: immutable data shared by `Arc`, work split into independent jobs,
   no locks on hot paths; anything stateful has a single observer thread; no global mutable
   state. Results must not depend on thread count.
 - No process globals for per-set or per-session values (the profile, its rules, the optics,
@@ -114,7 +114,7 @@ provided what is shown is rebuilt from the game's state when it is seen.
   2024 idioms) and the standard library over extra dependencies.
 
 ## Readable, testable code
-- One concept per module; a module's doc comment says which note/ADR it implements.
+- One concept per module; a module's doc comment says which note it implements.
 - Every public item has a doc comment; confidence from the notes ("Likely") is repeated in
   docs where semantics are inferred.
 - Pure functions for logic (easy unit tests); I/O and GPU at the edges.
@@ -129,4 +129,4 @@ provided what is shown is rebuilt from the game's state when it is seen.
 
 ## Close enough
 - A fit that is inside its tolerances and looks right is done: move on, don't chase an exact
-  match. How to make a fit in the first place: `provenance.md`, "Fitting to observations".
+  match. How to make a fit in the first place: `provenance.md`, "Fitting to targets".

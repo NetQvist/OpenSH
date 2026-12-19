@@ -1,16 +1,14 @@
 # Texture animation
 
 Materials whose texture changes with time: the data's `AnimatedTexture` flip-book over a
-sheet of tiles. Data side: `notes/formats/controllers/dat-rendering.md`, "`AnimatedTexture`"
-and "Texture animation in the data" (which controllers move textures, where, how often).
-Code: `opensh_assets::texanim` (decoding, tile at a time, the sheet check),
+sheet of tiles. Code: `opensh_assets::texanim` (decoding, tile at a time, the sheet check),
 `opensh_render` `texanim.rs` (the animated materials and their clock).
 
 Status: **v1** — the flip-book works for units, rooms and stations alike (every model goes
 through `ModelBuilder`). The data's only `AnimatedTexture` uses, the packs' flag library,
 stay still: their textures are single pictures, not sheets (below). The caustics picture
 plays as a 1 × 4 flip-book at each `Caustics` controller's `FPS` (below, and
-`under-water.md`, "Caustics").
+`under-water/surfaces-and-caustics.md`, "Caustics").
 
 ## Data to material
 

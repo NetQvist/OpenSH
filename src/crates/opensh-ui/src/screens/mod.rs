@@ -215,34 +215,35 @@ pub struct FrontEndData {
     pub net: frontend::net::NetData,
 }
 
-/// The hovered item's tooltip beside the `pointer` ([`Screen::cursor_tooltips`]).
+/// The tooltip of the topmost control under the `pointer` ([`Screen::cursor_tooltips`],
+/// [`crate::tooltip`]; any control, also a picture that takes no clicks, such as a
+/// decoration in a personnel file): after the wait, faded, where the pointer was when it
+/// came.
 fn cursor_tooltip(
     ui: &mut Ui,
     placed: &[Placed],
-    hovered: Option<ItemId>,
+    tip: &mut crate::tooltip::PointerTip,
     pointer: Option<(f32, f32)>,
     viewport: Viewport,
     out: &mut Vec<crate::draw::DrawCmd>,
 ) {
-    let (Some(id), Some(at)) = (hovered, pointer) else {
+    let found = pointer.and_then(|(x, y)| {
+        let p = placed.iter().rev().find(|p| {
+            p.rect.contains(x, y) && crate::tooltip::is_control(ui.tree.layout.items[p.node].kind)
+        })?;
+        let text = ui.menu_string(crate::tooltip::pointer_text(&ui.tree, p.node)?);
+        let id = ui.tree.layout.items[p.node].id;
+        (!text.trim().is_empty()).then_some((id, p.scale, text))
+    });
+    tip.hover(found.as_ref().map(|f| f.0));
+    let (Some((_, scale, text)), Some(pointer)) = (found, pointer) else {
         return;
     };
-    let Some(p) = placed
-        .iter()
-        .rev()
-        .find(|p| ui.tree.layout.items[p.node].id == id)
-    else {
+    let Some((at, alpha)) = tip.show(pointer) else {
         return;
     };
-    let Some(tip) = ui.tree.layout.items[p.node].tooltip_text else {
-        return;
-    };
-    let text = ui.menu_string(tip);
-    if text.trim().is_empty() {
-        return;
-    }
-    let scale = p.scale;
-    ui.cursor_tooltip(&text, at, scale, (viewport.width, viewport.height), out);
+    let screen = (viewport.width, viewport.height);
+    ui.cursor_tooltip(&text, at, scale, screen, alpha, out);
 }
 
 /// A modal message box (the layout's `Page message` group: title, text and up to four
@@ -371,10 +372,11 @@ pub trait Screen: std::fmt::Debug {
     /// The hovered item changed (for help texts).
     fn hover(&mut self, _cx: &mut ScreenCtx<'_>, _item: Option<ItemId>) {}
 
-    /// The hovered item's `ToolTipText` shows beside the pointer
-    /// ([`crate::Ui::cursor_tooltip`]; observed on the office's hotspots).
+    /// The hovered control's `ToolTipText` shows beside the pointer
+    /// ([`crate::Ui::cursor_tooltip`], [`crate::tooltip`]); every screen's controls have
+    /// them unless a screen turns them off.
     fn cursor_tooltips(&self) -> bool {
-        false
+        true
     }
 
     /// The answer to a message box: the button index.
@@ -457,7 +459,7 @@ mod tests {
         [G63 I1]\r\nType=1027\r\nItemID=0x63000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
         [G63 I2]\r\nType=1032\r\nItemID=0x63000001\r\nParentID=0x63000000\r\nPos=0,768,200,40\r\nText=1\r\n\
         [G63 I3]\r\nType=1032\r\nItemID=0x63000004\r\nParentID=0x63000000\r\nPos=0,700,200,40\r\nText=4\r\n\
-        [G63 I4]\r\nType=1032\r\nItemID=0x63000009\r\nParentID=0x63000000\r\nPos=0,600,200,40\r\nText=71\r\n\
+        [G63 I4]\r\nType=1032\r\nItemID=0x63000009\r\nParentID=0x63000000\r\nPos=0,600,200,40\r\nText=71\r\nToolTipText=1960\r\n\
         [G1F I1]\r\nType=1027\r\nItemID=0x1F000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
         [G1F I2]\r\nType=1032\r\nItemID=0x1F000005\r\nParentID=0x1F000000\r\nPos=0,768,200,40\r\nText=1941\r\n\
         [G1F I3]\r\nType=1032\r\nItemID=0x1F00001C\r\nParentID=0x1F000000\r\nPos=0,40,40,40\r\nName=BackB\r\n\
@@ -572,5 +574,30 @@ mod tests {
         s.draw(&mut ui, Viewport::new(1024, 768));
         s.click_item(&mut ui, ItemId(0x1F00_001C));
         assert_eq!(s.current(), "main menu");
+    }
+
+    /// A screen's control with a `ToolTipText` takes the pointer tooltip: it waits while
+    /// the pointer rests there, shows at full strength after a second, and ends as the
+    /// pointer leaves.
+    #[test]
+    fn a_screen_control_shows_its_tooltip_after_the_wait() {
+        let mut ui = ui();
+        let mut s = stack(&mut ui);
+        let id = ItemId(0x6300_0009);
+        let r = s.item_rect(id, &ui).expect("drawn");
+        let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        s.handle(&mut ui, Input::PointerMoved { x, y });
+        s.draw(&mut ui, Viewport::new(1024, 768));
+        assert_eq!(s.tip.item(), Some(id));
+        assert!(s.tip.show((x, y)).is_none(), "not at once");
+        s.handle(&mut ui, Input::Tick(1.0));
+        s.draw(&mut ui, Viewport::new(1024, 768));
+        assert_eq!(s.tip.show((x, y)), Some(((x, y), 1.0)));
+        // A control without a text takes none.
+        let quiet = s.item_rect(ItemId(0x6300_0004), &ui).expect("drawn");
+        let at = (quiet.x + quiet.w * 0.5, quiet.y + quiet.h * 0.5);
+        s.handle(&mut ui, Input::PointerMoved { x: at.0, y: at.1 });
+        s.draw(&mut ui, Viewport::new(1024, 768));
+        assert_eq!(s.tip.item(), None);
     }
 }

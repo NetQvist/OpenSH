@@ -62,7 +62,7 @@ impl Renderer {
     }
 
     /// Sets the render origin of the following frames: where the local frame of the
-    /// cameras and instances lies in the world (`f64`, ADR 0013). The motion vectors take a
+    /// cameras and instances lies in the world (`f64`). The motion vectors take a
     /// moved origin as a move of everything drawn; without it a moving origin reads as the
     /// world moving (only the temporal history and motion blur use it).
     pub fn set_view_origin(&mut self, origin: glam::DVec3) {

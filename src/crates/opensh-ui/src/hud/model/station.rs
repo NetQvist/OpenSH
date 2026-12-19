@@ -61,8 +61,9 @@ impl Station {
     pub fn from_button(name: &str) -> Option<Station> {
         Some(match name.trim().to_ascii_lowercase().as_str() {
             "command room" => Station::CommandRoom,
-            "periscope" => Station::AttackPeriscope,
-            "obsscope" => Station::ObsPeriscope,
+            // GWX names the same two buttons `AtkScope` and `NightScope`.
+            "periscope" | "atkscope" => Station::AttackPeriscope,
+            "obsscope" | "nightscope" => Station::ObsPeriscope,
             "bridge" => Station::Bridge,
             "uzo" => Station::Uzo,
             "navigation map" => Station::NavigationMap,

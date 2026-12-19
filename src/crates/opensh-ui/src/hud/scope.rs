@@ -1,5 +1,4 @@
-//! The periscope pages' up/down lever, sliding cover and stock reticle, as observed by an
-//! agent playing the original stock game (2026-12-13, `notes/observed/handling/periscope-raise.md`).
+//! The periscope pages' up/down lever, sliding cover and stock reticle.
 //!
 //! - **Lever** (`Periscope move`, the tooltip area, and `Periscope btn`, the handle with
 //!   three frames: 0 level, 1 tipped up, 2 tipped down): held on the upper half it raises

@@ -1,4 +1,4 @@
-//! Procedural effect textures, made once at start-up (OpenSH ships no art, ADR 0009): the
+//! Procedural effect textures, made once at start-up (OpenSH ships no art): the
 //! particle sprites (soft smoke puff, clumpy spray, flame tongue, bubble cluster, glow,
 //! droplet streak) and a
 //! tiling foam pattern for wakes. Both can be replaced by textures from the user's data
@@ -196,17 +196,15 @@ pub(crate) fn particle_sprites() -> Vec<u8> {
                         (0.9, (0.15 * (1.0 - r * r).max(0.0) + g).min(1.0))
                     }
                     5 => {
-                        // Droplets: a few thin filaments along v (the streak's axis)
-                        // inside a slim ellipse, opaque white in the middle, with fine
-                        // drops round them; tapering at both ends.
-                        let e = (x / 0.5).powi(2) + y * y;
-                        let fall = (1.0 - e).max(0.0);
-                        let fil = fbm(u, v * 0.12, 16, 2, 71);
-                        let filaments = ((fil - 0.42) * 4.0).clamp(0.0, 1.0);
-                        let core = (1.0 - (x / 0.16).powi(2)).max(0.0);
-                        let (d1, _) = worley(u, v, 14, 73);
-                        let drops = (1.0 - d1 * 3.2).clamp(0.0, 1.0) * (1.0 - e * e).max(0.0);
-                        let a = fall.powf(0.5) * (0.55 * core + 0.75 * filaments) + 0.9 * drops;
+                        // Broken filaments along v, with beads separating towards the
+                        // edges. A solid centre repeats as a row of white dashes.
+                        let fall = (1.0 - r * r).max(0.0);
+                        let fil = fbm(u, v * 0.18, 30, 2, 71);
+                        let filaments = ((fil - 0.49) * 5.0).clamp(0.0, 1.0);
+                        let core = (1.0 - x.abs()).powi(2);
+                        let (d1, _) = worley(u, v, 23, 73);
+                        let drops = (1.0 - d1 * 3.6).max(0.0);
+                        let a = fall * (core * (0.12 + filaments) + 0.8 * drops);
                         (0.9 + 0.1 * filaments, a.min(1.0))
                     }
                     _ => {

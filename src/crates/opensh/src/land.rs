@@ -4,8 +4,8 @@
 //! ([`opensh_app::harbour`]) and uploaded once, released when far.
 //!
 //! Frames: the mission frame's `(x, z)` are map metres from the mission origin
-//! (`MissionInfo::origin_lat_lon`, ADR 0014), so a mission-frame point `p` is at world
-//! `origin + p`. Both are `f64` until the frame's origin is subtracted (ADR 0013).
+//! (`MissionInfo::origin_lat_lon`), so a mission-frame point `p` is at world
+//! `origin + p`. Both are `f64` until the frame's origin is subtracted.
 //!
 //! Harbour areas: the map is cut into squares of [`AREA_SIZE`]; every location with a
 //! placement file belongs to the square holding its position. Squares within

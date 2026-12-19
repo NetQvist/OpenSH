@@ -2,11 +2,11 @@
 
 Status: review and proposal; most ranked items are now in `simulation/physics.md`, the rest stay proposals. Compares the current model
 (`src/crates/opensh-sim/src/physics/{mod,model,params,waves}.rs`, `sea.rs`; described in
-`simulation/physics.md`, "Physics" and "Sea") with the physics and WWII figures collected in
-`../../notes/history/submarine-hydrodynamics.md` (sources there; `[H]` below points to it).
-Value precedence stays: the original's data, then history, then guesses
+`simulation/physics.md`, "Physics" and "Sea") with real submarine physics and WWII figures
+(*historical*; `[H]` below marks them).
+Value precedence stays: the game data, then history, then guesses
 (`simulation/README.md`). Every proposal keeps the existing data-driven calibrations (crash dive
-27 s from the manual, VIIC turning trials) and stays cheap at 20 Hz: a few flops per boat
+27 s, VIIC turning trials) and stays cheap at 20 Hz: a few flops per boat
 per tick, no extra sea queries except where noted.
 
 ## What the data gives per boat
@@ -31,16 +31,15 @@ submerged (0.2/0.15; II 0.5/0.15), `Rudders.drag` (0.02-0.05), dive plane `drag`
 
 **Data finding (stock, Likely):** the IXD2 `.sim` is a different file from the IXC's but
 holds the IXC's physics values (1120 / 1232 t, 18.3 / 7.3 kt, ranges), while its cfg says
-19.3 / 6.9 kt and the manual 1616 / 1804 t. Because the `.sim` speed wins, OpenSH's IXD2
-runs as an IXC with a longer, wider hull (and the IXB is an IXC throughout, as in the
-manual's near-identical figures). Black-box item 1 of `simulation/physics-validation.md` (which speed the
-original uses) decides it; record in `../../notes/content/units/submarines.md` when confirmed.
+19.3 / 6.9 kt. Because the `.sim` speed wins, OpenSH's IXD2
+runs as an IXC with a longer, wider hull (and the IXB is an IXC throughout). Item 1 of
+`simulation/physics-validation.md` (which speed applies) decides it.
 
 **`ManBT_flood_speed` (Unknown):** across the eight boats, larger values go with the
-manual's shorter dive times (XXI 20000 / 25 s, VIIC 10000 / 27 s, IX 7000 / 35-42 s, IIA
-6000 / 35 s; IID 9000 / 25 s and VIIB 9000 / 30 s fit too). That is two pieces of the
-original's data agreeing, not a field identification: a candidate for the flood rate
-(proposal 1), to be tested against black-box dive times per class.
+shorter target dive times (XXI 20000 / 25 s, VIIC 10000 / 27 s, IX 7000 / 35-42 s, IIA
+6000 / 35 s; IID 9000 / 25 s and VIIB 9000 / 30 s fit too). That is two sets of figures
+agreeing, not a field identification: a candidate for the flood rate
+(proposal 1), to check in play against the dive times per class.
 
 ## Ranked findings
 
@@ -72,7 +71,7 @@ Rank = effect on what the player sees and does × how wrong the current model is
 - **Nomoto steering with the Froude correction**, calibrated to the VIIC surfaced trials
   (270 / 230 m, 70 / 143 s); the times are confirmed as surfaced by a kinematic check
   (`[H]` §3). Rudder rate and limits from the trials.
-- **Crash dive** calibrated to the manual's 27 s (history 25-30 s); depth rate 0.46-0.54 m/s
+- **Crash dive** calibrated to 27 s (history 25-30 s); depth rate 0.46-0.54 m/s
   at 3-4 kt matches history, and history's 12-15° at 0.46 m/s itself implies about 4 kt.
 - Plant switch diesel/electric at the surface; flat battery = no thrust.
 - Heel directions (outward surfaced, inward submerged).
@@ -113,9 +112,9 @@ pumped water), `pitch` becomes dynamic (no longer purely cosmetic), `vertical_sp
    nothing).
 4. **Dive**: opening the vents floods the MBT at `dflood/dt = 1/t_flood`, `t_flood` from
    the class (*tuning*, shared default 20 s; candidate `∝ R / ManBT_flood_speed` once
-   checked black-box); the crash dive also floods the negative tank (+ about 2-4 t on a
+   checked in play); the crash dive also floods the negative tank (+ about 2-4 t on a
    VIIC, *historical* tank volume) and blows it automatically below periscope depth. The
-   calibration target stays the manual's dive time per class (*data*).
+   calibration target stays the dive time per class (*data*).
 5. **Surface**: blowing empties the MBT at a rate limited by the air (item 2) to about
    `flood = 0.3` (*tuning*), then exhaust blowing finishes over about 3 min (*tuning*, the
    boat rides low meanwhile).
@@ -184,7 +183,7 @@ rest then about 79 s instead of 64 s.
   `k_p = (2π/T_p)²/g` from the sea's peak period (`Sea::peak_period`). Storms keep the data
   value (0.03 ≈ k_p at 15 m/s, as `simulation/sea.md` notes); moderate seas lose their motion
   at depth as physics says. This changes the reading of the data key (an assumption, not a
-  fact), so it must go through a black-box check (boat motion at periscope depth and at
+  fact), so it must be checked in play (boat motion at periscope depth and at
   50 m in 5 and 10 m/s wind, already on the list in `simulation/sea.md`).
 - Submerged response: heave without stiffness (follow the attenuated excitation through a
   first-order lag of about 2 s), roll and pitch with `BG = 0.6·GM_surf` (*historical*
@@ -229,7 +228,7 @@ depth; steady speeds within 2 %). New or changed, stock VIIC unless stated:
 | Depth rate from planes at 2 kt | < 0.1 m/s; at rest, trimmed: 0 | physics |
 | Out-of-trim drift, stopped, 1 t / 5 t heavy | about 0.2 / 0.5 m/s down | physics estimate |
 | 10 t heavy: holds depth at 6 kt (≤ 10° up), sinks at 2 kt | yes / yes | tuning target |
-| Crash dive to periscope depth | 27 s ± 3 (manual); IX 35-42 s, XXI 25 s | data |
+| Crash dive to periscope depth | 27 s ± 3; IX 35-42 s, XXI 25 s | data |
 | Emergency blow from 100 m, all air | 73 m³ of tank volume at depth; boat rises | history + Boyle |
 | Battery: hours at 4 / 7.6 / 2 / 1 kt | 20 / 2-3 / 60-70 / 80-95 | data + history |
 | Recharge 0 → 100 % surfaced | 7 h ± 0.5; 0 → 80 % about 4.4 h | history |
@@ -239,10 +238,10 @@ depth; steady speeds within 2 %). New or changed, stock VIIC unless stated:
 | Wave heave at keel depth 12 m, 10 m/s wind | ≤ 0.6 × the surfaced heave | physics |
 | Same at 15 m/s wind | unchanged from today (± 5 %) | data reading |
 | Heel hard over at flank: surfaced / submerged | ≤ 1.5° outward / 0.5-1.5° inward | physics |
-| IXD2 max speeds | whichever the black-box check shows (18.3 or 19.3 kt) | data |
-| Determinism | bit-identical replay (unchanged test) | ADR 0016 |
+| IXD2 max speeds | whichever the playtest shows (18.3 or 19.3 kt) | data |
+| Determinism | bit-identical replay (unchanged test) | — |
 
-## Black-box items to add to `simulation/physics-validation.md`
+## Items to check, to add to `simulation/physics-validation.md`
 
 - Depth change rate at 1, 2, 4 kt and at flank submerged; can the boat change depth when
   stopped?

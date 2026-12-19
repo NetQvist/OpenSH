@@ -1,4 +1,4 @@
-//! A single background thread that runs load jobs one at a time (ADR 0010: the stateful
+//! A single background thread that runs load jobs one at a time (the stateful
 //! loader has one owner thread; the window never blocks on I/O or parsing). Shared by the
 //! viewer (model files) and the game's museum (model and year).
 //!

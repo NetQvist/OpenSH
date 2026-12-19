@@ -42,7 +42,7 @@ impl GameAudio {
                 self.boat.surface_change = Some(frame.time);
             }
             for cue in sound_map::dive_cues(before, now, boat.position, aboard, settled) {
-                self.play_cue(&cue, None);
+                self.play_cue(&cue.heard_from(frame.ears.listening), None);
             }
         }
         // Hull creaks: inside the hull, submerged, at 1× only (the observer, 2026-12-12: heard

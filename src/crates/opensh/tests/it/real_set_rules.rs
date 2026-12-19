@@ -1,4 +1,4 @@
-//! The data set's values live in their owners, not in process globals (ADR 0010): stock and
+//! The data set's values live in their owners, not in process globals: stock and
 //! the packs, opened at once on threads of their own (as the real-data tests run), each see
 //! their own profile, report rules, living-world switches, optics and station cameras.
 

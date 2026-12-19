@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference (one source); not knowledge about the original |
-| **Provenance** | uboat.net flotilla pages, accessed 2026-12-11 (ADR 0012): index `https://uboat.net/flotillas/` and `1flo.htm`, `2flo.htm`, `7flo.htm`, `9flo.htm`, `10flo.htm`, `11flo.htm`, `12flo.htm`, `29flo.htm`, `33flo.htm`. Read by a fetch subagent; paraphrased. Commanders not recorded. |
+| **Status** | Historical reference (one source) |
+| **Provenance** | uboat.net flotilla pages, accessed 2026-12-11: index `https://uboat.net/flotillas/` and `1flo.htm`, `2flo.htm`, `7flo.htm`, `9flo.htm`, `10flo.htm`, `11flo.htm`, `12flo.htm`, `29flo.htm`, `33flo.htm`. Read by a fetch subagent; paraphrased. Commanders not recorded. |
 
 All nine are combat (front) flotillas. Dates are month.year as the source gives them; where
 the page header and its history text disagree, the history text is used and the conflict
@@ -20,25 +20,3 @@ noted.
 | 12th | 1942-10 - 1944-08 | Bordeaux 10.42-08.44 | VIIF, IXD, XB, XIV | 46 | Long-range: South Atlantic and Indian Ocean |
 | 29th | 1941-12 - 1944-09 | La Spezia 12.41-08.43; Toulon 08.43-09.44 (also Pola, Marseille, Salamis) | VIIB, VIIC | 52 | Mediterranean only; last boats scuttled at Salamis in Sept 1944 |
 | 33rd | 1944-09 - 1945-05 | Flensburg 09.44-05.45 (some boats in Penang and Djakarta) | VIIC, IXC, IXC/40, IXD, XB | 76 | Late-war long-range boats back from France; some in East Asia |
-
-## Compared with the data
-
-Set beside the stock `Flotilla.cfg` tables in `../content/rules/flotillas.md`:
-
-- **Same set of flotillas, except the 9th:** the stock data has the 1st, 2nd, 7th, 10th, 11th,
-  29th, 12th and 33rd; the 9th is not among them.
-- **Bases agree in place, dates differ.** The data moves the 1st to Brest in 1940-08 (history
-  06.41) and starts it at Wilhelmshaven (history: Kiel); the 2nd to Lorient in 1940-09
-  (history 06.40-06.41, a transition); the 7th to St. Nazaire in 1940-09 (history 09.40) and
-  to Bergen in 1944-08 (history: St. Nazaire until 05.45, most boats to Norway in 1944). The
-  10th and 11th start in 1941-01 in the data, a year before history (01.42, 05.42). The 12th
-  (Bordeaux 10.42-08.44) matches exactly. The 29th's La Spezia starts in 1941-09 (history
-  12.41) and Toulon in 1943-09 (history 08.43).
-- **The 33rd**: data gives Flensburg 1944-09 to 1945-06 (history 05.45) with theatre string
-  "Mediterranean Sea"; historically it was a long-range flotilla with boats in East Asia.
-  OAE/GWX move it to the Black Sea (`notes/content/rules/flotillas.md`). The mods also add Penang and
-  Jakarta as bases, which matches the source's East-Asia note.
-- **Boat types**: the data's start boats (VIIB/VIIC/VIIC/41 for the 1st, 7th, 11th, 29th;
-  IXB/IXC for the 2nd, 10th, 12th) fall within the types the source lists, except the 1st's
-  1939 IIA (history: II types before 1941, but IIB/IIC/IID, not IIA) and the 12th's IXB/IXC
-  (history: VIIF, IXD, XB, XIV).

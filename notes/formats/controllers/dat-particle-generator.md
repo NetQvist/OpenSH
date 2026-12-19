@@ -6,7 +6,7 @@ Split by topic from the controller-classes note; status, provenance, file counts
 
 Full particle emitter (schema below). Revision 1001 headers (112 bodies) are exactly the bodies with `DepthTestBias`, `UseInteriorStencilTest`, `TimeToStart`. `OverLife` = curve of (time, value) f32 keys.
 
-`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents; the original's draw not observed for each). OpenSH draws its data sprites that way (`opensh_fxdata::sinking::sprite_alpha_of_blending`).
+`BitmapParticles[].Blending` (here and in `FastParticleGenerator`): 1 goes with the additive-looking sprites, 0 with the alpha-blended ones. In the particle library's fire, smoke, oil, foam and bubble generators of all three sets (16 generators surveyed by the viewer's `real_sink` test), every bitmap with `Blending` 1 is a fire, flash or spray bitmap whose material's texture is named `*_add` or is a fire texture, and every one with 0 is smoke, oil, foam or bubbles (textures with a real alpha channel). Reading: 1 = additive (colour added, no alpha), 0 = blended by the texture's alpha. *Likely* (pairing with texture names and contents). OpenSH draws its data sprites that way (`opensh_fxdata::sinking::sprite_alpha_of_blending`).
 
 **Funnel smoke** (`#funnel_smoke` in the particle library; read with `controllers::decode`,
 the app's `funnel_smoke_look_from_data` test, 2026-12-14): stock and OAE have it, GWX's
@@ -29,8 +29,7 @@ are `GlobalColorFactor`'s (−1, −3); meaning a colour multiplier (*Likely*).
 **Propeller wash** (`#Propeller_wake` in the particle library; read with `controllers::decode`
 and `opensh_fxdata::prop_wash`, the fxdata crate's `real_prop_wash` test, 2026-12-14). No unit file names
 it (byte search over all three sets: only the particle library holds the name); the screws
-carry it (Likely: the boats' and ships' models have no generator at the propellers, and the
-observed wash, `notes/observed/presentation/underwater.md`, matches it). A
+carry it (Likely: the boats' and ships' models have no generator at the propellers). A
 `ParticleGenerator`, `LifeTime` 0, `RunMode` 2, `IsDensityModifierActive` true,
 `EmissionArea` (0, 0) (a point), `GlobalScale` LifeScale 1.4, DensityScale 0.5, SizeScale 4.5,
 Velocity/Weight/Spin scales 1; the packs add `GlobalScale.Distance` 10 and `GlobalScaleFar`
@@ -57,11 +56,8 @@ Readings (OpenSH, `opensh_fxdata::prop_wash`):
   first key carries the colour, the rest white padding (Likely). `GlobalColorScale` 0 read as
   unset (1).
 - `Weight` a share of gravity, negative rising (Likely: −0.1 × 9.81 m/s² with the 0.2 m/s
-  start lifts a bubble about 2.6 m in its 2.1 s, about the observed rise from the screws
-  over the after casing).
-- `Size` half the sprite's width (*our reading*, fitted to the observed screenshot: at that
-  size the textures' bubbles come out at the observed one or two pixels; at the full width
-  they read twice too coarse and the cloud too sparse).
+  start lifts a bubble about 2.6 m in its 2.1 s).
+- `Size` half the sprite's width (*our reading*).
 - `IsDensityModifierActive`: the rate follows the throttle (the share of the plant's rated
   revolutions), none at all stop (*our reading*; `MaxParticles` caps it at the data's rate).
 - The packs' far scale: the density falls from `DensityScale` at 10 m from the camera to 0
@@ -80,8 +76,7 @@ fires (`#Fire_big`, `#Fire_small`, their smoke) and the funnel smoke have `LifeT
 sets, its smoke 90 s (stock) or 110 s (OAE, GWX), its flames 90 s (stock only); the oil spots
 60–90 s, `RunMode` 0. Reading: `RunMode` 1 repeats the generator's life while its effect
 plays (a damage effect burns as long as the zone is damaged), 0 runs it once, so burning oil
-on the water lasts about 110 s. *Likely* (the pairing with what the effects are; the
-original's burning oil not timed).
+on the water lasts about 110 s. *Likely* (the pairing with what the effects are).
 
 The ship fires' values (read with `controllers::decode` through the app's
 `data_effects::DataEffectSet`, real test `real_sprites::ship_fire_effects_from_data`,

@@ -294,6 +294,14 @@ pub(super) fn shortcut(name: &str) -> Vec<HudOp> {
             HudOp::Order(Action::RadarFocus(false)),
         ],
         "radar down" => vec![HudOp::Order(Action::Radar(Some(false)))],
+        // The pack's UZO buttons: as its keys `Rise_UZO` and `Lower_whole_UZO` (the UZO
+        // view, and back to the bridge).
+        "uzo up" => vec![HudOp::Game(GameOp::Command("rise_uzo"))],
+        "uzo down" => vec![HudOp::Game(GameOp::Command("lower_whole_uzo"))],
+        // The pack's periscope buttons beside the periscope stations: down all the way, as
+        // the captain's own orders.
+        "lower attack periscope" => vec![HudOp::Game(GameOp::Command("lower_whole_periscope"))],
+        "lower obs periscope" => vec![HudOp::Game(GameOp::Command("lower_whole_obs_periscope"))],
         _ => vec![HudOp::Game(GameOp::Unavailable(name.to_string()))],
     }
 }

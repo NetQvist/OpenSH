@@ -151,4 +151,60 @@ mod tests {
         assert_eq!(weather_type(0.5), 1);
         assert_eq!(weather_type(1.0), 2);
     }
+
+    #[test]
+    fn the_tables_sun_light_follows_the_clock_and_the_cloud() {
+        use super::super::{SkyClock, table_sun_light, update};
+        use opensh_core::coords::{GeoPos, WorldPos};
+        // A clear table whose sun lights until 2° below the horizon; an overcast one
+        // without sun.
+        let table = EnvLight {
+            weathers: vec![
+                vec![
+                    (30.0, 0.4, 1.2),
+                    (0.0, 0.2, 0.3),
+                    (-2.0, 0.15, 0.1),
+                    (-15.0, 0.05, 0.0),
+                ],
+                vec![(30.0, 0.5, 0.6), (-15.0, 0.05, 0.0)],
+                vec![(30.0, 0.8, 0.0), (-15.0, 0.04, 0.0)],
+            ],
+        };
+        let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
+        let at_with = |table: &EnvLight, hour: u32, clouds: i64| {
+            let mut state = crate::state::SimState::new(1);
+            state.sensors.env_light = Some(Arc::new(table.clone()));
+            assert_eq!(table_sun_light(&state), None);
+            state.sensors.sky = SkyClock::from_mission((1941, 6, 1, hour, 0, 0), origin, clouds, 0);
+            update(&mut state);
+            table_sun_light(&state).unwrap()
+        };
+        let at = |hour: u32, clouds: i64| at_with(&table, hour, clouds);
+        // 50 N 20 W, 1 June 1941: noon clear (sun about 62° high) the top key; 01:00
+        // (the sun far below) none; an overcast sky whose table sun never lights reads the
+        // broken sky's sun, so an overcast noon is still day.
+        assert!((at(13, 0) - 1.2).abs() < 1e-12);
+        assert_eq!(at(1, 0), 0.0);
+        assert!((at(13, 2) - 0.6).abs() < 1e-12);
+        assert_eq!(at(1, 2), 0.0);
+        // An overcast sun that gives some light keeps its own value.
+        let mut lit = table.clone();
+        lit.weathers[2] = vec![(30.0, 0.8, 0.3), (-15.0, 0.04, 0.0)];
+        assert!((at_with(&lit, 13, 2) - 0.3).abs() < 1e-12);
+        // The enemy's night reads the table's sun, whatever the scene daylight says: a
+        // night clock is night though the daylight (moon, sky glow) is set high, and an
+        // overcast noon under the dark-sun table is day.
+        use super::super::night_light;
+        use crate::asw::escort::is_night;
+        let mut state = crate::state::SimState::new(1);
+        state.sensors.env_light = Some(Arc::new(table.clone()));
+        state.sensors.sky = SkyClock::from_mission((1941, 6, 1, 1, 0, 0), origin, 0, 0);
+        update(&mut state);
+        state.sensors.environment.daylight = 0.9;
+        assert_eq!(night_light(&state), 0.0);
+        assert!(is_night(&state));
+        state.sensors.sky = SkyClock::from_mission((1941, 6, 1, 13, 0, 0), origin, 2, 0);
+        update(&mut state);
+        assert!(!is_night(&state));
+    }
 }

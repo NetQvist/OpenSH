@@ -4,8 +4,7 @@
 //! the lighting under clouds and by the moon, and the uniform block that `weather.wgsl`
 //! reads.
 //!
-//! Engine-neutral like the rest of the renderer: directions in the engine frame (ADR 0011,
-//! +Y up, north −Z, east +X), metres, seconds. Sun and moon positions come from the caller
+//! Engine-neutral like the rest of the renderer: directions in the engine frame (+Y up, north −Z, east +X), metres, seconds. Sun and moon positions come from the caller
 //! (the game uses `opensh-core::astro`); [`celestial_rotation`] turns latitude and local
 //! sidereal time into the star field's orientation.
 //!
@@ -141,7 +140,7 @@ pub struct Weather {
     /// time, any origin. Held as `f64` so long sessions stay smooth.
     pub time_s: f64,
     /// World position (x, z, metres) of the render frame's origin, so the clouds stay put
-    /// in the world when the origin is moved (ADR 0014). Zero for a fixed frame.
+    /// in the world when the origin is moved. Zero for a fixed frame.
     pub origin: DVec2,
 }
 

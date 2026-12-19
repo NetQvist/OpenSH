@@ -26,7 +26,7 @@ consecutive date windows: a sensor refit (e.g. an early and a late radar model o
 
 | NodeName prefix | Entries | LinkName values | Reading (Likely) |
 |-----------------|--------:|-----------------|------------------|
-| `O` | 785 | `AI_Visual` 476, `Periscope` 68, `M_Visual` 40, `Visual` 30, NULL 132 | visual observation points (lookout / periscope / mast) |
+| `O` | 785 | `AI_Visual` 476, `Periscope` 68, `M_Visual` 40, `Visual` 30, NULL 132 | visual sighting points (lookout / periscope / mast) |
 | `R` | 1170 | `Type286`, `Type273`, `ASVMarkIII`, `Type271`, `TypeSC`, `TypeSG`, NULL 658 | radar sets (named by mark/type; NULL = none yet) |
 | `H` | 830 | `Type123P`, `Type128P`, `Hydrophone`, `Type138P`, NULL 545 | passive hydrophone/sonar listening (suffix `P` = passive) |
 | `N` | 761 | `Type123A`, `Type128A`, `Type147A`, `QCeA`, `QClA`, NULL 540 | active sonar (suffix `A` = active) |
@@ -44,7 +44,6 @@ In an escort's file the passive entries sit on node `H01` and the matching activ
 - `LinkName` -> a sensor definition: 186/261 (stock), 383/631 (OAE), 492/778 (GWX) non-NULL names appear as strings inside
   `Library/AI_Sensors.dat` (and neighbours). `AI_Visual` and a few others do not appear (built-in or defined elsewhere).
   Sensor performance coefficients themselves are in `Cfg/Sensors.cfg` and `Cfg/Sim.cfg` (see `cfg.md`), per sensor *family* (Visual, Radar, Hydrophone, Sonar).
-  Cross-reference: `notes/manual/sensors-and-radio.md`.
 
 ## Stock vs OAE vs GWX
 - Files 98 / 292 / 328; entries 743 / 1865 / 2175. Path-matched: stock vs OAE 38 identical, 47 differ, 13 only stock, 207 only OAE;

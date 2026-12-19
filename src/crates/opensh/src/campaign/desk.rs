@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use opensh_campaign::barracks::{CrewRefusal, Crewman, Group, Medal};
+use opensh_campaign::barracks::{BarracksRules, CrewRefusal, Crewman, Group, Medal};
 use opensh_campaign::career::{Career, CareerData, LogEvent, TORPEDO_CARD_STRING};
 use opensh_campaign::refit::{
     GUN_CATEGORY_STRINGS, GunPos, Item, Offer, Refusal, describe, parse_item, ym_parts,
@@ -266,8 +266,51 @@ fn type_name(t: usize) -> &'static str {
     ["II", "VII", "IX", "XXI"].get(t).copied().unwrap_or("?")
 }
 
+/// A bar of the file never shows emptier than this share when it is not empty.
+const BAR_LEAST: f64 = 0.0125;
+
+/// The bars of a man's file: morale (a man with the German Cross or the Knight's Cross
+/// has it full), endurance (in base nobody is tired), resilience (his hit points of the
+/// highest rank's) and the experience toward the next rank (the highest rank's toward
+/// itself).
+fn file_bars(m: &Crewman, rules: &BarracksRules) -> [f64; 4] {
+    let rank = rules.crew.rank(m.grade.min(8));
+    let top = rules.crew.rank(8).hit_points;
+    let next = rules.experience_of(if m.grade >= 8 { 8 } else { m.grade + 1 });
+    let least = |v: f64| {
+        if v > 0.0 && v < BAR_LEAST {
+            BAR_LEAST
+        } else {
+            v
+        }
+    };
+    let decorated =
+        m.medals.contains(&Medal::GermanCross) || m.medals.contains(&Medal::KnightsCross);
+    let morale = if decorated { 1.0 } else { rank.morale_max };
+    [
+        least(morale.clamp(0.0, 1.0)),
+        1.0,
+        if top > 0.0 {
+            ((rank.hit_points + m.hp_bonus) / top).clamp(0.0, 1.0)
+        } else {
+            1.0
+        },
+        if next > 0.0 {
+            (m.experience / next).clamp(0.0, 1.0)
+        } else {
+            1.0
+        },
+    ]
+}
+
 /// Man `m` of a career whose last patrol is number `patrol`.
-fn man_view(m: &Crewman, patrol: u32, aboard: bool, price: Option<f64>) -> ManView {
+fn man_view(
+    m: &Crewman,
+    patrol: u32,
+    aboard: bool,
+    price: Option<f64>,
+    rules: &BarracksRules,
+) -> ManView {
     let held: Vec<Qualification> = m
         .qualifications
         .iter()
@@ -299,6 +342,13 @@ fn man_view(m: &Crewman, patrol: u32, aboard: bool, price: Option<f64>) -> ManVi
         // Officers wear one of the data's officer faces, by career id (*ours*).
         portrait: (m.group() == Group::Officer).then_some((m.id % PORTRAITS) as usize),
         bonuses: [m.hp_bonus, m.morale_bonus, m.fatigue_bonus],
+        // The file's pictures run in the order of the medals' strings.
+        medal_icons: m
+            .medals
+            .iter()
+            .map(|&x| (medal_choice(x) - medal_choice(Medal::IronCross2)) as usize)
+            .collect(),
+        bars: file_bars(m, rules),
     }
 }
 
@@ -315,12 +365,12 @@ pub fn barracks(data: &CareerData, c: &Career) -> BarracksView {
         men: b
             .men
             .iter()
-            .map(|m| man_view(m, patrol, true, None))
+            .map(|m| man_view(m, patrol, true, None, &data.crew))
             .collect(),
         recruits: b
             .recruits
             .iter()
-            .map(|m| man_view(m, patrol, false, Some(m.value())))
+            .map(|m| man_view(m, patrol, false, Some(m.value()), &data.crew))
             .collect(),
         counts,
         promotions: b.tokens.promotions,
@@ -483,7 +533,7 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
         .barracks
         .men
         .iter()
-        .map(|m| man_view(m, c.patrols.len() as u32, true, None))
+        .map(|m| man_view(m, c.patrols.len() as u32, true, None, &data.crew))
         .collect();
     let mut flotillas = vec![];
     if let Some(f) = data.flotillas.flotillas.get(c.flotilla) {
@@ -530,7 +580,7 @@ pub fn logs(data: &CareerData, c: &Career) -> LogsView {
 
 /// The new-career chart's projection of a profile: `[CAREER CHART]` `Lon=<x at 0°>,<per
 /// degree east>` and `Lat=<y at 0°>,<per degree north>` in the page's canvas units (the
-/// data has no answer: fitted per set, `documentation/ui/screens.md`); `None` without them.
+/// data has no answer: fitted per set, `documentation/ui/screens/career.md`); `None` without them.
 pub fn chart_projection(
     settings: &opensh_app::profile::ProfileSettings,
 ) -> Option<opensh_ui::screens::career::ChartProjection> {
@@ -670,6 +720,82 @@ impl CareerDesk for GameDesk {
             path.display()
         );
         Ok((path, report.lines()))
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::{BAR_LEAST, Crewman, Medal, file_bars, man_view};
+    use opensh_campaign::barracks::BarracksRules;
+    use opensh_sim::crew::data::RankParams;
+
+    fn man(grade: u8, medals: Vec<Medal>) -> Crewman {
+        Crewman {
+            id: 1,
+            name: "A".into(),
+            grade,
+            experience: 50.0,
+            patrols: 0,
+            qualifications: vec![],
+            medals,
+            compartment: 0,
+            wounded: false,
+            wounded_at: None,
+            hp_bonus: 0.0,
+            morale_bonus: 0.0,
+            fatigue_bonus: 0.0,
+            qualified_at: None,
+            head: 0,
+        }
+    }
+
+    fn rules() -> BarracksRules {
+        let mut r = BarracksRules::default();
+        let rank = |hp: f64, exp: f64, morale: f64| RankParams {
+            hit_points: hp,
+            experience: exp,
+            morale_max: morale,
+            ..RankParams::default()
+        };
+        r.crew.ranks = (0..9u32)
+            .map(|g| rank(10.0 + f64::from(g) * 10.0, 100.0 * f64::from(g), 0.5))
+            .collect();
+        r
+    }
+
+    #[test]
+    fn bars_follow_the_rank_and_the_medals() {
+        let r = rules();
+        // Seaman: hit points 10 of the top 90, 50 of the next rank's 100 experience.
+        let b = file_bars(&man(0, vec![]), &r);
+        assert_eq!(b[0], 0.5);
+        assert_eq!(b[1], 1.0);
+        assert!((b[2] - 10.0 / 90.0).abs() < 1e-9);
+        assert_eq!(b[3], 0.5);
+        // The two highest crosses give full morale; the top rank's progress is its own.
+        let b = file_bars(&man(8, vec![Medal::KnightsCross]), &r);
+        assert_eq!(b[0], 1.0);
+        assert_eq!(b[2], 1.0);
+        assert_eq!(b[3], 50.0 / 800.0);
+    }
+
+    #[test]
+    fn a_nearly_empty_bar_keeps_a_sliver() {
+        let mut r = rules();
+        r.crew.ranks[0].morale_max = 0.001;
+        assert_eq!(file_bars(&man(0, vec![]), &r)[0], BAR_LEAST);
+    }
+
+    #[test]
+    fn medals_pick_their_picture() {
+        let v = man_view(
+            &man(0, vec![Medal::IronCross2, Medal::Badge, Medal::Wound]),
+            0,
+            true,
+            None,
+            &rules(),
+        );
+        assert_eq!(v.medal_icons, vec![0, 7, 8]);
     }
 }
 

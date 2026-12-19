@@ -5,20 +5,20 @@ and measured run costs: `test-speed.md`; headless runs: `agents.md`, "No visible
 sound".
 
 ## Current phase: the skeleton phase
-The observer's policy while the project is a skeleton: little time testing, most time
+The user's policy while the project is a skeleton: little time testing, most time
 writing code.
 
-| Role | Runs | Never, unless the observer asks |
+| Role | Runs | Never, unless the user asks |
 |------|------|---------------------------------|
 | Agent, while coding and before reporting | compile the crates it touched (`cargo check -p` / `cargo clippy -p <crates> --all-targets -- -D warnings`), `cargo fmt` of its files, and at most a unit test or two for new logic (`python tools/test.py quick <crate>`); after a `.wgsl` edit one headless `gpu_*` test of the pass (`rendering.md`) | real-data suites, surveys, tuning loops, screenshot sheets, GPU runs, `--workspace` runs |
 | Coordinator, before every commit (the gate) | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `python tools/name_check.py` (`naming.md`) | — |
-| Coordinator, when the observer asks or at a milestone | `python tools/test.py full` or `real-fast` (`documentation-workflow.md`, "Milestone review") | — |
+| Coordinator, when the user asks or at a milestone | `python tools/test.py full` or `real-fast` (`documentation-workflow.md`, "Milestone review") | — |
 
 - **Agents test only what they change.** If an agent suspects its change breaks something
   elsewhere, it says so in its report instead of running more. A change to saves, the
   scenario preparation or what the campaign adds at run time is named in the report, so the
   coordinator can run `tools/soak.py` (it checks five save points a patrol) when the
-  observer wants a real-data run.
+  user wants a real-data run.
 - **Agents skip the documentation examples (doctests):** test with `--lib`, `--tests` or
   `--test <name>` (or `tools/test.py`), never a bare `cargo test -p <crate>`. Each doctest
   builds a throwaway `rust_out.exe` in the temp folder, which the virus scanner may
@@ -56,7 +56,7 @@ the test may assume from stock (an armed merchant shelling the boat once read as
 propulsion bug).
 
 ## After the skeleton phase
-Kept for when the observer ends the skeleton phase; not in force now.
+Kept for when the user ends the skeleton phase; not in force now.
 
 | Who / when | Command |
 |------------|---------|

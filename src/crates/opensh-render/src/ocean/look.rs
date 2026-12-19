@@ -51,7 +51,7 @@ pub struct WaterLook {
     pub underwater: UnderwaterLook,
 }
 
-/// Optics of the water volume, per channel R, G, B (`documentation/rendering/under-water.md`,
+/// Optics of the water volume, per channel R, G, B (`documentation/rendering/under-water/water-volume.md`,
 /// "Under water"): the share of the extinction that scatters light into a view ray
 /// (`albedo`), which sets the far water's glow, how daylight fades with depth
 /// (`light_falloff`), the straight-line fade with distance towards that glow (`fade`) and
@@ -94,7 +94,7 @@ pub const UNDERWATER_TINT_REACH: f32 = 100.0;
 /// Scale from the luminance of the data's under-water fog colour (linear light) to the
 /// water's single-scattering albedo in [`UnderwaterLook::from_fog`] (fitted with
 /// [`UNDERWATER_EXPOSURE_EV`]: the far water shows about the fog colour's display values,
-/// as in the original, `notes/observed/presentation/underwater.md`).
+/// as in the tables).
 pub const UNDERWATER_FOG_GAIN: f32 = 3.0;
 /// Exponent from the fog colour's display values to the albedo's hue in
 /// [`UnderwaterLook::from_fog`] (fitted like [`UNDERWATER_FOG_GAIN`]).
@@ -108,12 +108,11 @@ pub const UNDERWATER_FOG_FLOOR: glam::Vec3 =
     glam::Vec3::new(12.0 / 255.0, 21.0 / 255.0, 24.0 / 255.0);
 /// Auto-exposure while the camera is under water: the frame is metered in full
 /// (adaptation strength 1, so the water shows its fog colour at every time of day and in
-/// every weather, as the original's does, instead of a fraction of the daylight's change)
+/// every weather, instead of a fraction of the daylight's change)
 /// and its average shown at the fog colour's own display brightness
-/// ([`UnderwaterLook::key_ev`]) plus this compensation (EV; fitted by rendering the views
-/// beside a surfaced boat against an agent's screenshots of the original stock game,
-/// `notes/observed/presentation/underwater.md`: the stock day's water, 50,84,103 in the
-/// tables, shows at 58,91,107 against the original's 58,87,107).
+/// ([`UnderwaterLook::key_ev`]) plus this compensation (EV; tuned by rendering the views
+/// beside a surfaced boat: the stock day's water, 50,84,103 in the
+/// tables, shows at 58,91,107).
 pub const UNDERWATER_EXPOSURE_EV: f32 = 0.25;
 /// Raise of the auto exposure's upper limit (EV) while the camera is under water: the
 /// water at sunrise and dusk is shown in full like the day's; only night stays darker
@@ -135,9 +134,8 @@ pub const UNDERWATER_STORE_GAIN_MAX: f32 = 1_048_576.0;
 /// keep in step).
 pub const WATER_NIGHT_LIGHT: f32 = 0.009;
 /// Exposure lift (EV) of a secondary view (the event camera) whose camera is under water
-/// while it borrows the main view's above-water exposure (fitted by rendering the torpedo
-/// camera's inset at noon against an agent's screenshots of the original stock game,
-/// `notes/observed/combat/torpedo-camera.md`: about 60/90/110 over the water).
+/// while it borrows the main view's above-water exposure (tuned by rendering the torpedo
+/// camera's inset at noon: about 60/90/110 over the water).
 pub const SECONDARY_UNDERWATER_EV: f32 = 4.0;
 
 impl Default for UnderwaterLook {
@@ -344,11 +342,11 @@ impl UnderwaterLook {
 }
 
 impl Default for WaterLook {
-    /// The original's open sea at noon as observed (`notes/observed/presentation/environment.md`: steep
+    /// The open sea at noon (tuned: steep
     /// water 36,55,61, the horizon 165,177,187; the dark faces a guess) with water's
     /// reflectance straight down (0.02) and the grazing rise fitted to the same
-    /// observations (at most 0.9, exponent 10; Schlick's 5 made the sea at a few hundred
-    /// metres far brighter than observed).
+    /// values (at most 0.9, exponent 10; Schlick's 5 made the sea at a few hundred
+    /// metres far too bright).
     fn default() -> Self {
         let c = |r: u8, g: u8, b: u8| glam::Vec3::new(r.into(), g.into(), b.into()) / 255.0;
         Self {

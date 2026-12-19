@@ -2,12 +2,12 @@
 
 ## HUD
 
-The default is the original's HUD and station pages (`opensh_hud::game_hud` on `opensh_ui::hud`,
+The default is the data's HUD and station pages (`opensh_hud::game_hud` on `opensh_ui::hud`,
 `documentation/ui/hud/README.md`); `--overlay-hud` keeps the interim
 text HUD described further below.
 
 ### Contact dialog (`spotting.rs`)
-The rules are observed ones (they rank above guesses). When the boat's lookouts
+When the boat's lookouts
 gain sight of a hostile unit (`ContactGained` with the player as observer; neutral units
 and torpedoes excepted) the game asks whether to fight it on the surface: the HUD's
 contact dialog ("WARSHIP / MERCHANT / SUBMARINE / AIRCRAFT SPOTTED!",
@@ -23,21 +23,19 @@ get it (the "GROUND UNIT SPOTTED!" string exists but is unused). One box at a ti
 contact seen while a box is open is not asked about (it may be on a later sighting); a
 contact that slips out of sight (`ContactLost`) or sinks before the answer closes its box
 quietly, nothing happens. A unit is asked about again each time the boat sights it anew
-(after it was out of sight), answered before or not (observed with the night escorts:
-"WARSHIP SPOTTED!" came back after it was answered; `notes/observed/combat/night-escorts.md`).
+(after it was out of sight), answered before or not ("WARSHIP SPOTTED!" comes back after it was answered).
 While the dialog is open no key
-works and pointer input reaches only its three lines and the tick box (observed by an
-in the original stock game: modal, up for 12 minutes, the game
+works and pointer input reaches only its three lines and the tick box (modal, it can stay up for minutes, the game
 running on behind it; it does not pause the game).
 
 Answers: "Engage target!" sends the gun crew up to fight that contact (`GunCommand::Man`,
 `Target` = the contact, `Mode` fire at will; deck gun for ships and submarines, flak for
 aircraft); "Maintain current orders!" closes it and changes nothing; "Dive to periscope
 depth!" orders periscope depth at once. "Set as default action" is kept per kind
-(warship, merchant, submarine, aircraft) and does not stop the box (observed: ticking it
-did not stop it): ticked, the answer is saved in the settings file (`[Spotting]`) and given
+(warship, merchant, submarine, aircraft) and does not stop the box (ticking it
+does not stop it): ticked, the answer is saved in the settings file (`[Spotting]`) and given
 at once on each later sighting of that kind, and the box still opens, its tick shown ticked
-(*our reading* of what the tick does: the observation shows only that the box came back);
+(*our choice* of what the tick does);
 the box's answer then is carried out too and saved again or, unticked, clears the kind's
 saved answer. A unit sighted while another's box is open gets the kind's saved answer
 without a box. "Reset default action" in the in-game options dialog (the
@@ -49,7 +47,7 @@ dialog drops compression to ×1; later ones within 6 game hours of it only cap i
 (the situation's own cap, `EnemyDetected`, already applied); an aircraft dialog always
 drops to ×1. The player's minimum (Shift+N in the packs, `simulation/attention.md`) keeps
 any dialog from dropping compression below it on the navigation map. Whether
-the original's dialog also opens for sound contacts or only for sightings, and whether it
+the stock dialog also opens for sound contacts or only for sightings, and whether it
 opens while submerged, is not known (OpenSH asks whenever the rules above allow it).
 Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate, one box
 at a time, asked again on a new sighting, lost contact, defaults given with the box
@@ -58,7 +56,7 @@ box opened ticked),
 `config/tests.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
 `real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
 
-### The original HUD (`opensh_hud::game_hud`)
+### The station HUD (`opensh_hud::game_hud`)
 The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side lives there too (`opensh_hud::game_hud::{GameHud, Under, EventCamHud}`, file `opensh-hud/src/game_hud/gpu.rs`: texture upload and preload, the image under the pages, the optic mask, the event camera on screen; the renderer is passed in as a parameter). The game crate keeps the per-frame wiring. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
   clock (the mission clock, like the log: a mission file's zone time, `MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
@@ -99,7 +97,7 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   only the row bands that changed, `GameHud::set_under`). The navigation and attack map pages
   (tool buttons, the TDC dials) lie over our chart; the crew page (`Page barracks`) shows
   the crew model (see "Pages"; OpenSH's crew screen only for a boat without one). The
-  recognition manual (our pages, when the original book lacks the class) and the F1 list
+  recognition manual (our pages, when the data's book lacks the class) and the F1 list
   are on the overlay above.
 - **Optics.** The camera's field follows the opening (`optic_radius_of`: its radius as a
   share of the screen height, `periscope::fov_y`), and the camera is turned so its view
@@ -138,8 +136,15 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   the realism switch `NoWeaponOfficerAssist`, string 2356); the others log "Not available
   in OpenSH yet". Stations-column buttons that are not stations (OAE's "DF Antenna Up /
   Down", "Flag Up / Down": `Command::Fitting`, `simulation/fittings.md`; "Radar Up / Down":
-  a continuous sweep / radar off) do their order; the others ("UZO Up / Down") log "Not
-  available in OpenSH yet".
+  a continuous sweep / radar off), the UZO buttons ("UZO Up" the UZO view as the key `U`, "UZO
+  Down" back to the bridge as F4), "Lower Attack Periscope" / "Lower Obs Periscope" (the whole
+  mast down, as the keyed `lower_whole_periscope` / `lower_whole_obs_periscope` orders) do their
+  order, and GWX's periscope station buttons "AtkScope" / "NightScope" are the attack and the
+  observation periscope stations like the others' "Periscope" / "ObsScope" (`Station::from_button`);
+  any other still logs "Not available in OpenSH yet" (`opensh_hud::game_hud::ops::shortcut`; tests
+  `sonar_orders_and_fitting_buttons`, `real_officer_orders_not_carried_out`, which clicks every
+  officer order and the column's other buttons in all three sets and lists those the game does
+  not carry out).
 - **Requests from the radio room** (`Game::patrol_request`): the radio man's "Report"
   menu is what the layouts offer (the "Request" and "Radio" buttons have no menu in any
   set; the strings 2910–2913, air reconnaissance, air strike, supply, escort to base,
@@ -149,12 +154,12 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   patrol the page's line only); "Send weather report" (2907) is the radio man's weather
   report. The 2905 button: stock's "Report contacts" posts `NearestContact`, the radio
   man naming the nearest radio contact heard ("Nearest radio contact at bearing …, range
-  … Km!", 4809, or "No radio messages received!", 4810; `campaign/careers.md`); the
+  … Km!", 4809, or "No radio messages received!", 4810; `campaign/careers/requests-at-sea.md`); the
   packs label it "Abandon U-boat!" / "Abandon the boat!" (OAE `&Report contacts`, GWX
   `&Abandon`) and it posts `AbandonShip`. GWX's `&Request_New_grid` (2919) and the fixed
   key Shift+M (OAE's help file names it; its layout and keyboard file have neither button
   nor key: the profile's fixed key on `Request_New_grid`, `game/controls.md`) post `NewGrid`. Each is posted only where the set's
-  `CareerSwitches` offers it (`campaign/careers.md`, "Requests and outcomes at sea");
+  `CareerSwitches` offers it (`campaign/careers/requests-at-sea.md`, "Requests and outcomes at sea");
   elsewhere the button logs "Not available". Surrender has no button or key: it is how
   leaving a mission ends while the enemy has the boat detected (`game/patrols.md`,
   "Leaving a mission").
@@ -163,35 +168,32 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   <port>" (string 151): Continue mission (575) back to the game, Return to base (576)
   posts `PatrolRequest::EndAtPort` (`Action::EndPatrolAtPort`) and resumes until the
   patrol ends there.
-- **Stations and keys** (original defaults): F2 command room, F3 attack periscope, F4
+- **Stations and keys** (default keys): F2 command room, F3 attack periscope, F4
   bridge, F5 navigation map, F6 attack map, F7 crew, F8 mission orders, F9 radio room, F10
   deck gun, F11 flak gun, F12 free camera, U UZO, O observation periscope, B binoculars, M
   radio messages, K captain's log; X raises/lowers the snorkel, Page Up/Down raise/lower
   the station's periscope a step (Ctrl: all the way; Shift: volume), the HUD lever, held,
   raises (upper half) or lowers (lower half) it and stops it where it is when let go, a
   click does nothing (`ui/hud/optics.md`, Periscope lever); the periscope stations' cover slides over
-  the view below 0.3–0.8 m of raised travel and while out of action (observed: black before
-  the scope rose, opening from the top, `notes/observed/handling/periscope-raise.md`); once it leaves the well the
+  the view below 0.3–0.8 m of raised travel and while out of action (black before
+  the scope rose, opening from the top); once it leaves the well the
   view shows, from the head's real height: water while the head is under (rising, a wave
   over it, or the boat deeper than periscope depth; *open value*), the world above once it
   clears the surface (`game_hud::optic_open`, `mast_shows`), Esc closes a 2D page before opening the menu. The command
   room and radio room show the boat's interior (see "Interiors"; a boat without the room
   keeps the external camera and the log says so once); the deck and flak gun look from
   the gun (see "Cameras"). The UZO page gets the engine-drawn reticle, the scrolling
-  bearing strip and the lock triangle fitted to the observation in the
-  original stock game (`notes/observed/ui/stations.md`) (`UzoPage`); the
+  bearing strip and the lock triangle (`UzoPage`); the
   periscope and binocular pages' bearing strips scroll with the look too (relative
   bearing, `documentation/ui/hud/optics.md`). The station shown is the last one picked while the camera is
   still the one it set.
-- **Free camera** (F12, label EXTERNAL VIEW; `view.rs` `ViewMode::Free`; the
-  observed account in `notes/observed/presentation/external-cameras.md`, key names in
-  `notes/content/rules/commands.md`): starts 3 m over the fore deck (5 m ahead of the
+- **Free camera** (F12, label EXTERNAL VIEW; `view.rs` `ViewMode::Free`): starts 3 m over the fore deck (5 m ahead of the
   reference point) looking along the heading, and keeps its place in the water when the boat
   drives on; F12 again flies it back to that start above the player's boat. Up/Down (numpad 8/2) move along the view direction (*our choice*) with a ramp
   that accelerates with the hold time (`FREE_ACCEL` 156 m/s2, distance 78 t^2: 3 / 28 /
   38 m after 0.2 / 0.6 / 0.7 s; top 150 m/s), Left/Right (numpad 4/6) turn at 55 deg/s,
-  Home/End (numpad 7/1) move the height smoothly at the original's average rate, 1.5 m per
-  0.1 s held (15 m/s; the original steps, smooth movement is wanted),
+  Home/End (numpad 7/1) move the height smoothly at the stock average rate, 1.5 m per
+  0.1 s held (15 m/s; the stock keys step, smooth movement is wanted),
   numpad 9/3 tilt, a held left drag turns left/right and tilts up/down with the mouse, not
   inverted, the wheel moves 10 m (*ours*); the keys are the data set's movement commands
   (`game/controls.md`, "The data's own keys"); kept
@@ -209,30 +211,28 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   hull integrity and the cutaway by class: Type II/VII/IX/XXI; where the layout has the
   hull-integrity ring, GWX's paper mask item `0x…0406` with a ring cut out over the hull
   text, the text takes the ring's colour: grey from 90 %, yellow from 60 %, red below,
-  mod-pack documentation, the shades *our choice*, `hud::pages::hull_ring_colour`; no
-  realism switch governs it: the pack ties the colours to its launcher's "Hull Integrity %"
-  text setting, Show colouring the ring and Hide keeping it grey, and recommends Show, which
-  OpenSH follows), drawn with
+  the shades *our choice*, `hud::pages::hull_ring_colour`; no
+  realism switch governs it: OpenSH always colours the ring), drawn with
   `Hud::draw_except` only for a boat without a crew model (then OpenSH's crew screen shows
   under it); `GameHud::tick` runs the slide-out panels every frame; the recognition page
-  shows the original book (`recognition::load_book`) for the open class of our manual
-  (ticked when identified; our overlay manual only for a class the original book lacks);
+  shows the data's book (`recognition::load_book`) for the open class of our manual
+  (ticked when identified; our overlay manual only for a class the data's book lacks);
   the notepad's range sheet gets the mast and range (`StadimeterModel`); the 2D pages'
   commands (`take_page_commands`) turn pages, identify, start the stadimeter, add a captain's
   log entry, and send a status or contact report (a radio message line plus a log line);
-  on a map page with the original tool buttons (`Hud::map_view`, `MapState::set_page`) our
+  on a map page with the data's tool buttons (`Hud::map_view`, `MapState::set_page`) our
   chart leaves out its own tool strip and info panel and fits its paper, scale bar and zoom
   to the page's chart rectangle.
 - **Gaps.** The mods' extra optic and TDC panels all show (their toggles are unknown) and
   the GWX observation periscope has no opening, so it shows the scene without a mask; no
-  stadimeter line or optic reticle of ours in the original's optics (the page art has its
+  stadimeter line or optic reticle of ours in the stock optics (the page art has its
   own); the gun pages' ammunition buttons and range dial are not bound (keys and officer
   orders do it); radio messages are only the reports the player sent; the right mouse
   button does not leave a station yet.
 
 ### The interim text HUD (`--overlay-hud`)
 
-Plain overlay text (ADR 0008's styled UI comes later): mission clock time and elapsed time,
+Plain overlay text (the styled UI comes later): mission clock time and elapsed time,
 compression (or PAUSED, or the achieved rate when lower), speed in knots, heading, ordered
 course, rudder, depth and ordered depth, telegraph, tubes (`>` marks the selected one;
 ready / reload seconds / empty) with the torpedo settings, up to four contacts (bearing and

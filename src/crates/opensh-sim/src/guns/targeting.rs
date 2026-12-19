@@ -84,8 +84,7 @@ pub(super) fn usable(state: &SimState, id: UnitId, station: GunStation) -> bool 
 }
 
 /// How far an AI unit's surface guns reach a boat (m): `Sim.cfg [AI Cannons] Max fire
-/// range`, the AI's open-fire distance, whatever the guns' own rated range (the observer,
-/// 2026-12-13, `notes/observed/combat/flak.md`); `None` without a surface gun that fires
+/// range`, the AI's open-fire distance, whatever the guns' own rated range; `None` without a surface gun that fires
 /// (`ai::alarm`: an armed merchant that sees a surfaced boat within it is alerted).
 pub fn surface_reach(state: &SimState, id: UnitId) -> Option<f64> {
     state

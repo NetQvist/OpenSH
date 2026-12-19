@@ -1,4 +1,4 @@
-//! The career between patrols (`documentation/ui/screens.md`, "Screens and the front end"):
+//! The career between patrols (`documentation/ui/screens/front-end.md`, "Screens and the front end"):
 //! the dockyard (`Page Uboat`), the barracks (`Page barracks`) and the log pages (`Page_CareerHist`,
 //! `Page_Awards`, `Page_UboatAces`, `Page_PersFiles`, `Page_Transfer`).
 //!

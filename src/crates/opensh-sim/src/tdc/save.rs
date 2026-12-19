@@ -1,4 +1,4 @@
-//! Patrol-save of the TDC table (ADR 0021; `crate::save`).
+//! Patrol-save of the TDC table (`crate::save`).
 //!
 //! Saved: the config (`manual_targeting`), every boat's TDC (target data, lock, torpedo
 //! settings, tube selection, salvo, spread, pattern dials) and the pending salvo shots

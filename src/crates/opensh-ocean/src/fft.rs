@@ -1,4 +1,4 @@
-//! Radix-2 complex FFT in `f32` with a fixed operation order (ADR 0013, ADR 0015).
+//! Radix-2 complex FFT in `f32` with a fixed operation order.
 //!
 //! Iterative decimation in time (Cooley–Tukey 1965, as in any signal-processing textbook):
 //! bit-reversal permutation, then `log2 N` butterfly stages. Twiddles are computed once per

@@ -1,5 +1,5 @@
 //! CPU-drawn 2D overlay for tools and debugging (viewer help, search box, stats): panels and
-//! monospaced ASCII text from an embedded public-domain 8×8 font (`font8x8`, ADR 0011).
+//! monospaced ASCII text from an embedded public-domain 8×8 font (`font8x8`).
 //! Not the game UI, which will use the original's fonts and menu layouts.
 //!
 //! Draw into an [`OverlayCanvas`] the size of the output, then hand

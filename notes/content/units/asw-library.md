@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Confirmed for values (parsed by OpenSH); Likely for semantics (property names only) |
-| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh_sim::asw::AswLibrary::load` and the real-data group `real_asw` (`src/crates/opensh-sim/tests/it/real_asw.rs`); controller trees from `opensh-assets`' `.sim`/`.dat` reader, unit fits from `opensh_assets::unit::select_equipment`. Cross-read with `../rules/sensors.md`, `../rules/sim.md`, `../rules/damage-zones.md` and the manual (`notes/manual/enemy-threats.md`). |
+| **Provenance** | OpenSH's own parsers on `assets/{stock,oae,gwx}` (2026-12-12): `opensh_sim::asw::AswLibrary::load` and the real-data group `real_asw` (`src/crates/opensh-sim/tests/it/real_asw.rs`); controller trees from `opensh-assets`' `.sim`/`.dat` reader, unit fits from `opensh_assets::unit::select_equipment`. Cross-read with `../rules/sensors.md`, `../rules/sim.md`, `../rules/damage-zones.md`. |
 | **Files** | `data/Library/AI_Sensors.dat`, `Sensors.dat`, `DepthCharges.sim/.dat`, `DC_R_KG.sim/.dat`, `DC_X_H.sim/.dat`, `Bombs.sim`; unit folders' `.sns` and `.eqp`. |
 
 ## Acoustic sets (stock)
@@ -46,8 +46,7 @@ explosion range m, impulse; the torpedo's impulse is 2000).
 The charges' damage records (`AmmoDamageInfo` in the library's damage-zone files, under the
 charge's node id; read by OpenSH's `AswLibrary::load` and `AirLibrary::load`, 2026-12-12),
 with OpenSH's hull-damage edge for ships `MinRadius + 0.183 × (MaxRadius − MinRadius)`
-(boats take the 1 / s² fall-off of twoteam/behaviour_spec_two_team.md 6.5 (A);
-`documentation/simulation/damage.md` Damage, Shock):
+(OpenSH's boats take a 1 / s² fall-off; `documentation/simulation/damage.md` Damage, Shock):
 
 | Set | Charge | Effect | `MinRadius` | `MaxRadius` | Edge | Range | Impulse |
 |-----|--------|--------|------------:|------------:|-----:|------:|--------:|
@@ -65,9 +64,7 @@ with OpenSH's hull-damage edge for ships `MinRadius + 0.183 × (MaxRadius − Mi
 | GWX | air depth charge | 100–200 | 1 | 30 | 6.3 | 30 | 1000 |
 | GWX | Japanese air charges (4 depths) | 170–220 | 15 | 25 | 16.8 | 55 | 1500 |
 
-The stock effect matches the observer's figure (2026-12-12: 170–230 points off a hull of about
-250 within about 4–5 m). OpenSH takes the damage from the record alone; the impulse only
-jolts the boat (the observer, 2026-12-12). So the OAE charges hit about as hard as stock on
+OpenSH takes the damage from the record alone; the impulse only jolts the boat. So the OAE charges hit about as hard as stock on
 average, with a wider deadly core, and shove half as hard.
 
 The hedgehog's 2500 m detonation depth reads as "contact only".
@@ -114,7 +111,6 @@ sonar factors: `../rules/sensors.md`.
 ## Open questions
 
 - What the named sets' `Sensitivity` and the boat's `RPMDetLevel` scale.
-- ~~How the original shapes the fall between `MinRadius` and `MaxRadius`~~: answered,
-  twoteam/behaviour_spec_two_team.md 6.5 (A), round 5 (1 / s², s from 1 to 4 between the
-  radii). OpenSH's ships keep the linear fit to 0.183 of the way (an open question).
-- How the original uses the throw `ranges` (one per thrower position, or a choice).
+- How the game shapes the fall between `MinRadius` and `MaxRadius`. OpenSH's ships use a
+  linear fit to 0.183 of the way, its boats a 1 / s² fall-off.
+- How the game uses the throw `ranges` (one per thrower position, or a choice).

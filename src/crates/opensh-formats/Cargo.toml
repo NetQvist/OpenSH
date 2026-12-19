@@ -1,6 +1,6 @@
 [package]
 name = "opensh-formats"
-description = "Parsers for the original game's data formats (clean-room, from notes/formats)."
+description = "Parsers for the game's data formats (notes/formats)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -137,9 +137,8 @@ fn splash_look_from_data() {
 
 /// The debris library's kinds as read: every set has the same eight one-piece boxes, 1.5 to
 /// 4 m across at scale 1 (no node scales them down), so the renderer's own scale
-/// (`opensh_render::sinking::DEBRIS_SCALE`, *our fit* to the observer's screenshots of the
-/// original, `notes/observed/combat/sinking.md`, "Burning merchant afloat") is what makes
-/// them the observed small crates and planks.
+/// (`opensh_render::sinking::DEBRIS_SCALE`, *tuned*) is what makes
+/// them small crates and planks.
 #[test]
 #[ignore]
 fn debris_kinds_are_metre_sized_boxes() {

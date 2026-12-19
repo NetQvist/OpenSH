@@ -256,7 +256,7 @@ with its target, keys and frame size) and `real_morph` (`opensh-assets/tests/it/
 
 ## Open questions
 - Flag bits in the kind word; whether `qr` (the parent pivot angles) precede or follow `T(q)`.
-- What picks the face's speech set (mood) and expression in the original beyond the state
+- What picks the face's speech set (mood) and expression in the game beyond the state
   graphs' `FacialChangeSet` / `LipsChangeSet` actions.
 - What the kind-0 scalar tracks on light nodes animate (intensity, range?).
 - How `.anm` files are bound to models beyond node names (OpenSH binds the crew clips named

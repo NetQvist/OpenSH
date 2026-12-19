@@ -1,6 +1,6 @@
 # 2D interface: placement on modern screens
 
-## Placement on modern screens (ADR 0008)
+## Placement on modern screens
 - Scale `s = min(screen_h / canvas_h, screen_w / canvas_w)`, uniform. On screens at least
   as wide as the canvas that is the height ratio; a 16:9 page on a 4:3 screen fits the
   width (bars above and below).
@@ -13,7 +13,7 @@
   (radius = screen size / 12), opaque and darkened from 45 % next to the page to 10 % at
   the screen edge. No black bars.
 - Screen pages are cut to their canvas rectangle (`draw::clip_to_page`; ours): the
-  original's screen was the canvas, so whatever lies off it was never seen, but beside a
+  stock screen was the canvas, so whatever lies off it was never seen, but beside a
   centred page on a wider (or above it on a taller) screen it would show. The mods' chart
   sheets on the attack periscope lie almost wholly left of the canvas with only their tabs
   on it (OAE x −1244 to −67, tabs in the top-left 0–434 × 0–55); uncut they showed as a
@@ -51,11 +51,10 @@ hide GO TO GAME without a mission, and the game's menu has no overlap
 (`real_ui_main_menu_entries_and_version`, images in `tools/local/ui/menu-main/`).
 
 ## Status (checked by screenshot at 4:3, 16:9, 21:9 on all three data sets)
-- Correct: main menu (positions, fonts, colours, hover, title alignment match the original as
-  observed in screenshots of the original), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
+- Correct: main menu (positions, fonts, colours, hover, title alignment match
+  the screenshots), periscope and TDC screens, HUD pieces (stations column, officers, dials) at the
   screen edges, crew screen frame and texts; the front-end flow below.
-- Behaviour per widget (format findings in `notes/formats/menu-ini/README.md`, "Widgets at
-  runtime"): `Display` 1/3/4/5, check boxes, list boxes (rows, selection, arrows, wheel),
+- Behaviour per widget: `Display` 1/3/4/5, check boxes, list boxes (rows, selection, arrows, wheel),
   horizontal selectors, sliders (drag, steps), knobs and needles (drag or set angle),
   edit boxes, word wrap and scrolling, the main-menu ticker, `|` line breaks, printf
   placeholders, modal groups hidden at start, the message box.
@@ -63,4 +62,4 @@ hide GO TO GAME without a mission, and the game's menu has no overlap
   rolls OpenSH's own), multiplayer logic
   (page shown as a stub). The crew/damage cutaway by class, the logarithmic dial and the
   office's crew, boat and awards pages exist (`game/hud.md`, `ui/hud/dials-and-tdc.md`,
-  `ui/screens.md`).
+  `ui/screens/README.md`).

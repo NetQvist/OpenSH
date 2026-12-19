@@ -31,8 +31,8 @@ pub(super) fn check_fast_unit_damping(global: Option<&GlobalTuning>) {
     }
 }
 
-/// The breathing-air model (`opensh_sim::supplies::AirModel`): the data has no answer
-/// (ADR 0019 step 3). `[AIR] OxygenModel=true` selects the packs' oxygen model with its
+/// The breathing-air model (`opensh_sim::supplies::AirModel`): the data has no answer.
+/// `[AIR] OxygenModel=true` selects the packs' oxygen model with its
 /// duration factors `RenewableFactor` and `BottledFactor` (mod-pack documentation,
 /// clean-room rewrite, `oae/hsie-patch-v16b1`, `oae/oae-1.5-readme`, `gwx/kc-manual`;
 /// `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`); otherwise stock's CO2 model.
@@ -54,7 +54,7 @@ pub fn air_model(settings: &ProfileSettings) -> AirModel {
     AirModel::oxygen(factor("RenewableFactor"), factor("BottledFactor"))
 }
 
-/// The simulation's tuning for a data set (`opensh_sim::tuning`, ADR 0019): each value from
+/// The simulation's tuning for a data set (`opensh_sim::tuning`): each value from
 /// the data where the data holds it, else the profile's key (`profiles/<id>.ini`, sections
 /// `[TIME COMPRESSION]`, `[SENSORS]`, `[REPAIR]`, `[TORPEDOES]`, `[AIR]`), else the stock default;
 /// each logged with its source. `limits` gives the attention caps the data names.

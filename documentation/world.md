@@ -1,12 +1,11 @@
 # The world crate (`opensh-world`)
 
-Layer 2 (ADR 0006): the world from the original data. It has the terrain database,
+Layer 2: the world from the game data. It has the terrain database,
 coastlines, sea regions and low-resolution overview maps. It depends on `opensh-core`
 (coordinates), `opensh-formats` (parsers) and `opensh-vfs` (file lookup). It has no GPU and
-no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format details are in
-`notes/formats/bfd.md`, `raw.md`, `rl.md` and `env.md`.
+no simulation. Coordinates follow `opensh_core::coords`.
 
-## Coordinates (`opensh_core::coords`, ADR 0014)
+## Coordinates (`opensh_core::coords`)
 - `WorldPos(DVec3)`: `f64` map metres in engine axes:
   - `x` east = lon × 120,000;
   - `y` up = height in metres;
@@ -28,7 +27,7 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
   - keeps the `.BFD` open read-only.
 - `load_cell(CellId)` reads the two entries of the cell with **positional reads**. There is
   no shared cursor, so the database is `Send + Sync` and any number of worker threads can
-  decode cells at once (ADR 0010). A cell takes about 0.1–0.5 ms to read and decode.
+  decode cells at once. A cell takes about 0.1–0.5 ms to read and decode.
 - `TerrainCell` is immutable; share it with `Arc`. It holds:
   - `mask()`: 601 × 601 bytes, north row first, pixel `(x, y)` at
     `lon = west + x/600`, `lat = north − y/600`. The last row and column repeat the
@@ -40,7 +39,7 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
     `land_fraction`, `coastlines`.
 - Land is any **non-zero** mask value. Stock, GWX and most OAE cells use 0 and 1. In OAE,
   15 cells hold 255: the land around western Lake Ontario and Lake Erie (where OAE turned
-  the lakes into water, `bfd.md`), plus a few pixels elsewhere. `MaskClass` keeps the raw
+  the lakes into water), plus a few pixels elsewhere. `MaskClass` keeps the raw
   value.
 - `CellCache`: an LRU of `Arc<TerrainCell>` with a single observer (e.g. the streaming thread;
   workers decode and `insert`). One decoded cell is about 0.45 MB.
@@ -50,8 +49,7 @@ no simulation. Coordinates follow ADR 0014 (`opensh_core::coords`). Format detai
 
 ## Heights (`relief`)
 The relief byte is mapped through one table, `relief::metres` (`metres_f` for fractional
-bytes, linear between table entries). Evidence and the fits are in
-`notes/formats/bfd.md`, "Relief heights":
+bytes, linear between table entries):
 - **46 = sea level** (Confirmed).
 - **Land** (bytes above 46): a piecewise table, log-linear between knots taken from lake
   surfaces of known elevation (the mode of the relief over each lake; 21 lakes, stock) and
@@ -62,12 +60,12 @@ bytes, linear between table entries). Evidence and the fits are in
   bytes of shelf seas of known depth (Dogger Bank, North Sea, Channel, Baltic, Gulf);
   byte 0 is the deep ocean (`DEEP_OCEAN`, −1,000 m: deeper than any shelf and enough for
   the renderer, which hides it under the sea). Confidence **Low** (the mods re-made the
-  shelf, `bfd.md`).
+  shelf).
 - **Under the sea mask** the floor is `relief::sea_floor_f`: the byte's sea depth plus
   `SEA_FILL` (15 m), bytes 46 and above counting as 46. Inner waters carry no bathymetry
-  (whole sounds and bays hold exactly 46, **Likely**, `bfd.md`, "Sea floor"); the fill depth
-  is fitted to side-by-side screenshot of the original stock game (the floor 10–20 m under the surfaced boat's keel at the start of the academy navigation
-  course; we give 20 m, 14 m under the keel), **Low**. `metres` keeps the raw byte scale (sea
+  (whole sounds and bays hold exactly 46, **Likely**); the fill depth
+  is tuned so the floor lies 10–20 m under the surfaced boat's keel at the start of the academy navigation
+  course (we give 20 m, 14 m under the keel), **Low**. `metres` keeps the raw byte scale (sea
   level 0 m at 46) for maps and other users.
 
 **Sample positions**: relief index `i` lies at `(i − 3)/120` degrees from the west or
@@ -103,8 +101,7 @@ cells on demand:
   positive relief faded in over the first 100 m inland plus a 2 % beach slope; sea is the
   sea floor (`relief::sea_floor_f`, at least 15 m deep) faded in over 100 m plus a 5 %
   shelf slope, so open water is at least 20 m deep. So the 0 m line follows the
-  mask exactly and the ocean (0 m) meets the land there. Engine choice (the original's own
-  rule is unknown).
+  mask exactly and the ocean (0 m) meets the land there. Engine choice (to check in play).
 - `height_at(source, x, z)`: the same heights at a point (placement of objects).
 - Missing cells (outside the database) are deep sea.
 
@@ -134,10 +131,10 @@ A coastal view at 120 km range resides 300–370 tiles: about 45–56 MB of vert
 detail factor, low-ground height limit, slope start and end) and the terrain-type raster
 (class per pixel → terrain type, by season with `MMDD` ranges that may wrap the year). It
 gives `type_at(pos)`, `def_for(type, mmdd)` (the type's four textures: low, plain, slope,
-detail) and `max_type()`. See `notes/formats/env.md` and `notes/formats/raw.md`.
+detail) and `max_type()`.
 
 ## Locations (`locations`)
-`Locations::open(vfs)` parses the harbour and settlement list (`notes/formats/locations.md`):
+`Locations::open(vfs)` parses the harbour and settlement list:
 position, heading, on-land flag, placement file, name, map flag; plus the building rules
 (`MinBuildingTerrainHeight`, `MaxBuildingSlope`). `find(query)` (exact name, then
 substring), `near(centre, radius)`. The placement files hold instances of library pieces;
@@ -187,7 +184,7 @@ of:
 - `Arctic` (150, north of about 66 N);
 - `Land` (255).
 
-The id selects the environment colour and sky tables (`env.md`).
+The id selects the environment colour and sky tables.
 
 ## Environment colours and sea constants (`environment`)
 - `EnvColors::load(vfs, region)` reads `data/Env/EnvColors_{Atl,Med,Arct}.dat` (land and
@@ -206,7 +203,7 @@ The id selects the environment colour and sky tables (`env.md`).
 `ReliefOverview::open_map1` (12 samples per degree, 9.3 MB) and `open_map2` (60 per
 degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. Uses:
 - the strategic map;
-- the placeholder where a cell is not loaded yet (ADR 0010).
+- the placeholder where a cell is not loaded yet.
 
 ## Tests
 - Unit tests: synthetic grids (coastline orientation, saddles, open and closed lines, LRU,
@@ -227,8 +224,8 @@ degree, 233 MB) give the whole-world relief, with `relief_at` and `height_at`. U
 - Format tests are in `opensh-formats` (`real_bfd`).
 
 ## Open
-- Relief metres above 2,000 m and the sea floor (black-box: observed terrain heights and
-  depths; the fill depth of water without bathymetry from one observation). The remaining height residual at cliffs (1 km relief).
-- How the original combines mask and relief at the coast (our rule: "Terrain tiles").
+- Relief metres above 2,000 m and the sea floor (to check in play: terrain heights and
+  depths; the fill depth of water without bathymetry rests on one reference point). The remaining height residual at cliffs (1 km relief).
+- How mask and relief combine at the coast in play (our rule: "Terrain tiles").
 - Whether the mods' 255 mask value means anything beyond "land".
-- The gameplay metric (ADR 0014, Open).
+- The gameplay metric (Open).

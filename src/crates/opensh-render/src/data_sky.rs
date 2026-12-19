@@ -22,15 +22,14 @@ use crate::scene::TextureData;
 #[cfg(test)]
 mod tests;
 
-/// The disc's radiance over the horizon's for the data's sun colour (white): the original's
-/// disc is clipped white with a glow (observed in screenshots of the original,
-/// `notes/observed/presentation/environment.md`, "Time of day and sun"). *Our choice*: bright
+/// The disc's radiance over the horizon's for the data's sun colour (white): the
+/// disc is clipped white with a glow. *Our choice*: bright
 /// enough to clip and to feed the bloom.
 pub const SUN_DISC_GAIN: f32 = 12.0;
 
 /// The halo sprite's half-size in sun quads (the data's halo texture has no size).
-/// *Fit to the observation*: in the original the disc is about 80 px across and the halo
-/// 400–600 px at 1920 px (`notes/observed/presentation/environment.md`); the disc fills
+/// *Tuned*: the disc is about 80 px across and the halo
+/// 400–600 px at 1920 px; the disc fills
 /// 0.84 of the sun texture and the halo fades out at 0.81 of its texture's half-size.
 pub const HALO_SIZE: f32 = 6.5;
 
@@ -125,7 +124,7 @@ pub(crate) struct DataSkyUniforms {
     pub tiles: [f32; 4],
     /// Columns, rows, azimuth sign, the band's top (degrees).
     pub grid: [f32; 4],
-    /// x: tan of the sun quad's half-angle (0 = no sun texture), y: halo strength × the
+    /// x: tan of the bright core's radius (0 = no sun texture), y: halo strength × the
     /// deck's sun transmittance (1 under the data's cloud layer, whose own opacity towards
     /// the sun the glare pass applies), z: radiance per linear unit of the data's colours,
     /// w: the halo's half-size (tan).
@@ -134,8 +133,7 @@ pub(crate) struct DataSkyUniforms {
     pub sun_color: [f32; 4],
     /// rgb: the band's radiance (linear); w: the atlas layer of the sun texture.
     pub band_color: [f32; 4],
-    /// rgb: the halo's colour as stored (sRGB `0..1`: the glare pass adds it to the sky's
-    /// display colour, `glare.wgsl`); w: the atlas layer of the sea's reflection picture
+    /// rgb: the halo's linear colour (`glare.wgsl`); w: the atlas layer of the sea's reflection picture
     /// (0 = none: the sea reflects the model's sky).
     pub halo_color: [f32; 4],
     /// The ring table: distance from a tile's middle at [`RING_SAMPLES`] elevations evenly
@@ -248,16 +246,21 @@ impl DataSkyState {
         let (a, b, t) = look.tiles;
         u.tiles = [a as f32, b as f32, t.clamp(0.0, 1.0), 1.0];
         u.grid = [columns as f32, rows as f32, sign, self.band_top];
-        let tan_half = look.sun_half_angle.clamp(0.0, 0.5).tan();
+        // The data scales the whole bright spot. Compress its opaque part
+        // towards the solar radius and leave the full spread to the glare.
+        let angle = look.sun_half_angle.clamp(0.0, 0.5);
+        let core = 0.84 * angle;
+        let excess = (core - 0.00465).max(0.0);
+        let radius = core.min(0.00465) + excess / (1.0 + excess / 0.007);
         u.sun = [
-            if self.has_sun { tan_half } else { 0.0 },
-            if self.has_halo {
+            if self.has_sun { radius.tan() } else { 0.0 },
+            if self.has_halo && angle > 0.0 {
                 look.halo.clamp(0.0, 1.0) * sun_through_deck.clamp(0.0, 1.0)
             } else {
                 0.0
             },
             k,
-            (look.sun_half_angle * HALO_SIZE).clamp(0.0, 1.2).tan(),
+            (angle * HALO_SIZE).hypot(0.16).min(1.2).tan(),
         ];
         let layers = self.layers;
         u.sun_color = (srgb_to_linear_rgb_clamped(look.sun_color) * k * SUN_DISC_GAIN)
@@ -266,9 +269,7 @@ impl DataSkyState {
         u.band_color = (srgb_to_linear_rgb_clamped(look.band_color) * k)
             .extend(layers.sun as f32)
             .to_array();
-        u.halo_color = look
-            .halo_color
-            .clamp(Vec3::ZERO, Vec3::ONE)
+        u.halo_color = srgb_to_linear_rgb_clamped(look.halo_color)
             .extend(layers.reflection as f32)
             .to_array();
         for (i, c) in self.rings.chunks(4).enumerate() {

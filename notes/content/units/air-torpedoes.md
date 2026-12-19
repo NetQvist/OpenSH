@@ -61,9 +61,8 @@ from the rack, its range the gun's.
 
 ## What OpenSH takes
 
-`documentation/simulation/aircraft.md`, "Aircraft torpedoes". Since round 4 (r4weap), by the
-analysis team's answer (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read); precedence
-in `instructions/sources.md`): only bomb-type stores are dropped, so no aerial torpedo runs.
+`documentation/simulation/aircraft.md`, "Aircraft torpedoes". Only bomb-type stores are
+dropped, so no aerial torpedo runs.
 `AirTorpedo` is a bomb-type store with its own damage record; the `AiR_torp_rack` and
 `_FIDO` links are gun mounts, read from their own library file beside the `.sim`
 (`wpn_Cannon` controllers: a drop barrel whose shell speed is nearly 0 and a rack barrel at

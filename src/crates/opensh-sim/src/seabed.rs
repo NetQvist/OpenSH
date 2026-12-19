@@ -103,20 +103,16 @@ pub const GROUNDING_SHARE: f64 = 0.4;
 /// about 14°). *Guess.*
 pub const STEEP_SLOPE: f64 = 0.25;
 /// Charge units per (m/s above [`HARD_SPEED`])² per (1000 t)^(2/3) of a submarine's mass
-/// against the outside gear at the touching end (planes, rudder, screws). *Tuning* to the
-/// two bottom contacts observed by an agent playing the original stock game (2026-12-12,
-/// `notes/observed/handling/sea-floor.md`).
+/// against the outside gear at the touching end (planes, rudder, screws). *Tuning* to two
+/// bottom contacts.
 pub const SUB_CHARGE: f64 = 67.0;
 /// Charge units per unit of a hull's damage figure ([`impact_figure`]) against the hull (a
-/// boat's touching compartments, a ship's keel). *Ours*, calibrated by damage as
-/// twoteam/behaviour_spec_two_team.md 6.18 (A?) asks: fitted to the two bottom contacts
-/// observed by an agent playing the original stock game (2026-12-12,
-/// `notes/observed/handling/sea-floor.md`; a VIIC settling at about 1.2 m/s kept 97 % hull
-/// integrity, one at about 1.6 m/s 93 %): here about 96 % and 93 %.
+/// boat's touching compartments, a ship's keel). *Ours*, calibrated by damage: fitted so
+/// that a VIIC settling at about 1.2 m/s keeps about 96 % hull integrity and one at about
+/// 1.6 m/s 93 %.
 pub const SEABED_CHARGE_PER_FIGURE: f64 = 5.0;
 /// Time constant in which a hull on the floor loses its way by friction (s); the engines
-/// still push against it. *Tuning* to the boats creeping along the bottom observed by an
-/// agent playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`):
+/// still push against it. *Tuning* to boats creeping along the bottom:
 /// 4 kn at ahead standard (5 kn diving), 5 kn at flank after a crash dive (6 kn); was a 5 s
 /// *guess*.
 pub const FRICTION_TIME: f64 = 20.0;
@@ -124,11 +120,9 @@ pub const FRICTION_TIME: f64 = 20.0;
 /// planes can pitch her, so the floor wins). *Guess.*
 pub const PITCH_RATE: f64 = 5.0;
 /// A submarine aground (her way stopped by the floor) pounds on it: every this many
-/// seconds (s) a hit on the touching compartments ([`POUND_SHARE`]). Observed by an agent
-/// playing the original stock game (2026-12-12, `notes/observed/handling/sea-floor.md`): a VIIC run
-/// onto a beach at 10 kn reported new damage every few seconds, read 27 % hull integrity
-/// about 110 s after the impact and was lost ("destroyed by collision") 130-140 s after it.
-/// *Tuning*.
+/// seconds (s) a hit on the touching compartments ([`POUND_SHARE`]). *Tuning*: a VIIC run
+/// onto a beach at 10 kn reports new damage every few seconds, reads 27 % hull integrity
+/// about 110 s after the impact and is lost ("destroyed by collision") 130-140 s after it.
 pub const POUND_INTERVAL: f64 = 5.0;
 /// Share of the hull's hit points each pounding hit takes, spread over the touching
 /// compartments. *Tuning* to the same run: the hull breaks about 125 s after the impact and

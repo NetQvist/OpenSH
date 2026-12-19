@@ -19,8 +19,10 @@ use std::f32::consts::TAU;
 use glam::{Mat3, Vec3};
 
 use super::data_effect::{DataBitmap, curve_at};
-use super::hull_spray::{HullEmitter, HullSprayId, HullSprays, SprayFrame, SprayScales, in_cone};
-use super::particles::{G, Particle, ParticleGroups, emitted};
+use super::hull_spray::{
+    HullEmitter, HullSprayId, HullSprays, SprayFrame, SprayScales, in_cone, integrate,
+};
+use super::particles::{Particle, ParticleGroups, emitted};
 use super::sprites::SpriteLayer;
 use super::{hash_triple, rand3};
 use opensh_core::math::smoothstep;
@@ -89,19 +91,16 @@ const GROW_MAX: f32 = 4.0;
 const THIN_RANGE: f32 = 150.0;
 /// Narrowest sprite (pixels; wider and as much fainter below it).
 const PIXELS_MIN: f32 = 1.5;
-/// Steps of the integration of a particle's flight over its curves.
-const STEPS: usize = 6;
 /// Soft edge (m) of a height window and of the sea hiding a particle.
 const SOFT: f32 = 0.3;
 const SEA_SOFT: f32 = 0.15;
 /// The sprites' width against the data's `Size` read in the 10 m unit (*our fit*, as the
 /// hull spray's `SIZE_FIT`: the casing streams' streaked bitmap, 2 m in the data, draws
-/// 1.2 m tall and its streaks about 0.5 m wide, the observed falls 1–2 m and a slot wide).
+/// 1.2 m tall and its streaks about 0.5 m wide, the falls 1–2 m and a slot wide).
 const SIZE_FIT: f32 = 0.6;
 /// Brightness of the falling water over the data's white (*our fit*, as the torpedo
 /// curtain's white: thin falling water lit through and from the sea's glare reads near
-/// white even on the hull's shaded side; observed, `notes/observed/presentation/
-/// exterior-rendering.md`, "Water streaming from the casing").
+/// white even on the hull's shaded side).
 const WATER_WHITE: f32 = 1.4;
 
 /// Particles drawn this frame by the streams (counts for the report).
@@ -146,7 +145,7 @@ pub(crate) fn streams(
             break;
         }
         let before = group.len();
-        stream(&list[i], i as u32, d, data, frame, group);
+        stream(&list[i], d, data, frame, group);
         count.streams += u32::from(group.len() > before);
     }
     count.particles = group.len() as u32;
@@ -157,7 +156,6 @@ pub(crate) fn streams(
 /// The particles of stream `s` (`dist` m from the camera).
 fn stream(
     s: &HullStream,
-    index: u32,
     dist: f32,
     data: &HullSprays,
     frame: SprayFrame<'_>,
@@ -195,7 +193,7 @@ fn stream(
     let lag = if s.attached && e.local { 0.0 } else { 1.0 };
     let drift = s.basis * e.drift_low.lerp(e.drift, f);
     let px = frame.per_px.max(1e-5) * dist.max(1.0);
-    let seed = hash_triple(s.seed, index, u32::from(s.emitter));
+    // The active list changes each time another drain starts or stops.
     let ctx = StreamCtx {
         s,
         e,
@@ -206,7 +204,7 @@ fn stream(
         lag,
         drift,
         px,
-        seed,
+        seed: s.seed,
         dist,
     };
     for (bi, b) in e.bitmaps.iter().enumerate() {
@@ -240,6 +238,10 @@ struct Lattice {
     fade: f32,
     step: f32,
     layer: SpriteLayer,
+    /// An attached sideways jet has a continuous core between the scattered drops.
+    jet: bool,
+    /// Persistent variation of the outflow between neighbouring holes.
+    discharge: f32,
 }
 
 /// The particles of bitmap `bi` (`b`) of a stream's generator.
@@ -285,8 +287,15 @@ fn bitmap_particles(
         fade,
         step,
         layer,
+        jet: s.attached && ctx.e.local && !b.flat && b.direction.x.abs() > b.direction.y.abs(),
+        discharge: 0.75 + 0.25 * rand3(s.seed, 0, 18),
     };
-    for (k, a) in emitted(frame.time, interval, longest, n) {
+    // Stagger adjacent slots so a whole row cannot pulse on the same tick.
+    let phase = f64::from(rand3(key, 0, 17) * longest / base);
+    for (k, a) in emitted(frame.time + phase, interval, longest, n) {
+        if out.len() >= BUDGET {
+            break;
+        }
         if let Some(q) = particle(ctx, &lattice, b, k, a) {
             out.push(q);
         }
@@ -302,20 +311,8 @@ fn particle(
     k: u32,
     a: f32,
 ) -> Option<Particle> {
-    let StreamCtx {
-        s,
-        e,
-        frame,
-        scales,
-        gate,
-        run,
-        lag,
-        drift,
-        px,
-        dist,
-        ..
-    } = *ctx;
-    let surface = frame.surface;
+    let (s, e, scales) = (ctx.s, ctx.e, ctx.scales);
+    let surface = ctx.frame.surface;
     let id = k.wrapping_mul(lat.step as u32);
     let r = |j: u32| rand3(lat.key, id, j);
     let (weight, stays) = if k.is_multiple_of(2) {
@@ -328,11 +325,13 @@ fn particle(
     }
     // The run it was born in: the newest started by then; an earlier one ends where
     // the next began.
-    let since = born_in(s.runs, a, run)?;
-    let keep =
-        scales.density * b.rate * s.strength.clamp(0.0, 1.0) * curve_at(&b.rate_curve, since / run)
-            / lat.max_rate;
-    if r(0) >= keep {
+    let since = born_in(s.runs, a, ctx.run)?;
+    let rate = b.rate * curve_at(&b.rate_curve, since / ctx.run) / lat.max_rate;
+    let keep = (scales.density * s.strength * rate).clamp(0.0, 1.0);
+    // For the jet, carry thinning in the coverage as well as the number of
+    // drops. Otherwise a weak pour flickers between isolated puffs and gaps.
+    let chance = if lat.jet { (keep * 4.0).min(1.0) } else { keep };
+    if r(0) >= chance {
         return None;
     }
     let life = ((b.life + b.life_variation * (2.0 * r(1) - 1.0)) * scales.life).max(0.05);
@@ -341,12 +340,27 @@ fn particle(
     }
     let t = a / life;
     let phi = TAU * r(2);
-    let rho = e.radius * r(3).sqrt();
+    let coherence = if lat.jet {
+        1.0 - smoothstep(0.0, 0.6, t)
+    } else {
+        0.0
+    };
+    let spread = 1.0 - 0.85 * coherence;
+    let rho = e.radius * r(3).sqrt() * spread;
     let disc = s.basis * Vec3::new(phi.cos() * rho, 0.0, phi.sin() * rho);
-    let mut p = s.position - s.velocity * (a * lag) + disc;
+    let mut p = s.position - s.velocity * (a * ctx.lag) + disc;
+    // As the generator's discharge falls, so does the head driving the jet.
+    // The last water clings closer to the casing.
+    let pressure = if lat.jet {
+        lat.discharge * (0.45 + 0.55 * rate.clamp(0.0, 1.0).sqrt())
+    } else {
+        1.0
+    };
     let throw = s.basis
-        * in_cone(b.direction, e.cone, r(4), r(5))
-        * ((b.speed + b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0) * scales.velocity);
+        * in_cone(b.direction, e.cone * spread, r(4), r(5))
+        * ((b.speed + spread * b.speed_variation * (2.0 * r(6) - 1.0)).max(0.0)
+            * scales.velocity
+            * pressure);
     // Water moving with the hull takes only a little of the world's wind (as the
     // hull spray's, `LOCAL_WIND`): the falls drop down the side, not blow off.
     let wind_share = if e.local {
@@ -354,7 +368,7 @@ fn particle(
     } else {
         1.0
     };
-    let carry = drift + frame.wind * b.wind * wind_share;
+    let carry = ctx.drift + ctx.frame.wind * b.wind * wind_share;
     let (vy, fall, along) = integrate(b, &scales, a, life);
     p += throw * along + carry * a + Vec3::Y * fall;
     // Not drawn under the sea (`VisibleUnderWater` false).
@@ -374,19 +388,19 @@ fn particle(
         return None;
     }
     let m = lat.per_slot * weight;
-    let grow = if dist < THIN_RANGE {
+    let grow = if ctx.dist < THIN_RANGE {
         1.0
     } else {
         (m / MERGE_FREE).sqrt().clamp(1.0, GROW_MAX)
     };
     let mut opacity = 1.0 - (1.0 - alpha.min(0.999)).powf(m / (grow * grow));
     size *= grow;
-    let floor = PIXELS_MIN * px;
+    let floor = PIXELS_MIN * ctx.px;
     if size < floor {
         opacity *= (size / floor).powi(2);
         size = floor;
     }
-    let opacity = opacity * gate * wet;
+    let opacity = opacity * ctx.gate * wet * (keep / chance);
     if opacity <= 2e-3 {
         return None;
     }
@@ -404,32 +418,28 @@ fn particle(
         q.sheet = Vec3::Z * (0.5 * size);
         q.size = super::data_effect::FLAT_SOFT;
         q.pos.y = q.pos.y.max(surface(q.pos.x, q.pos.z)) + super::data_effect::FLAT_LIFT;
-    }
-    if !b.flat && size > floor {
-        // A drain sheds narrow falling strands. Keep horizontal rings
-        // and subpixel drops on their existing paths.
+    } else {
         let flow = throw * curve_at(&b.speed_curve, t) + carry + Vec3::Y * vy;
-        let sheet = smoothstep(0.25, 1.1, size);
-        q.size = (size * (1.0 - 0.55 * sheet)).max(floor);
-        q.streak = (flow * 0.075).clamp_length_max(0.48 * size);
-        q.opacity *= 1.0 - 0.45 * sheet;
+        if lat.jet {
+            shape_jet(&mut q, flow, s.velocity, a, coherence, floor);
+        } else if size > floor {
+            let sheet = smoothstep(0.25, 1.1, size);
+            q.size = (size * (1.0 - 0.55 * sheet)).max(floor);
+            q.streak = (flow * 0.075).clamp_length_max(0.48 * size);
+            q.opacity *= 1.0 - 0.45 * sheet;
+        }
     }
     Some(q)
 }
 
-/// The vertical speed, the fall and the distance along the throw after `a` seconds of a
-/// `life`-second particle: `STEPS` midpoint steps of the data's curves.
-fn integrate(b: &DataBitmap, scales: &SprayScales, a: f32, life: f32) -> (f32, f32, f32) {
-    let dt = a / STEPS as f32;
-    let (mut vy, mut fall, mut along) = (0.0f32, 0.0f32, 0.0f32);
-    for j in 0..STEPS {
-        let tm = (j as f32 + 0.5) * dt / life;
-        along += curve_at(&b.speed_curve, tm) * dt;
-        let acc = -G * b.weight * scales.weight * curve_at(&b.weight_curve, tm);
-        fall += (vy + 0.5 * acc * dt) * dt;
-        vy += acc * dt;
-    }
-    (vy, fall, along)
+/// A narrow neck, curving down and separating into strands. The top of the
+/// texture points against the flow. Limit its length near the drain.
+fn shape_jet(q: &mut Particle, flow: Vec3, hull: Vec3, age: f32, coherence: f32, floor: f32) {
+    let width = q.size * (0.32 - 0.10 * coherence);
+    q.streak = (-flow * age.min(0.105)).clamp_length_max(0.7 * q.size);
+    q.size = width.max(floor);
+    q.opacity *= width / q.size;
+    q.velocity = Some(hull + flow);
 }
 
 /// Seconds into its run a particle born `a` seconds ago was born, for runs that started
@@ -537,6 +547,25 @@ mod tests {
         let early = run(&[node([0.8, f32::INFINITY])], 100.0).1.len();
         let late = run(&[node([3.2, f32::INFINITY])], 100.0).1.len();
         assert!(late < early, "{late} {early}");
+    }
+
+    #[test]
+    fn a_jet_keeps_its_pattern_as_neighbouring_drains_start() {
+        let s = node([0.6, f32::INFINITY]);
+        let mut other = s;
+        other.position.z += 5.0;
+        other.seed += 1;
+        let drops = |list: &[HullStream]| {
+            run(list, 100.0)
+                .1
+                .into_iter()
+                .filter(|p| p.pos.z < -9.0)
+                .map(|p| (p.pos, p.streak, p.opacity))
+                .collect::<Vec<_>>()
+        };
+        let alone = drops(&[s]);
+        assert!(alone.iter().any(|(_, axis, _)| axis.y > 0.0));
+        assert_eq!(alone, drops(&[other, s]));
     }
 
     #[test]

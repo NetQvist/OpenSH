@@ -233,17 +233,16 @@ fn cloud_deck(
         // Two-stream diffuse transmittance of a slab with asymmetry g = 0.85 (physics).
         let diffuse = 1.0 / (1.0 + 0.75 * tau * (1.0 - 0.85));
         let under = top * diffuse / PI;
-        // Cloud light is grey with a little blue left: the storm observation samples the
-        // overcast at about RGB 80, 85, 97 (notes/observed/presentation/storm.md; tint = observation).
+        // Cloud light is grey with a little blue left: the overcast at about
+        // RGB 80, 85, 97 (the tint is tuned).
         let grey = Vec3::splat(luminance(under)) * OVERCAST_TINT;
         let under = under.lerp(grey, 0.75);
         under_deck = under;
         sky_color = clear_sky.lerp(under, cover);
         // At night the deck keeps the night's base glow (the twilight and the moonless
         // sky's light, which stand in for the dark-adapted eye) and only takes the
-        // moonlight away, greyed: *art direction* after the original, whose storm night
-        // is as bright as its clear night (sea sRGB 7, 13, 17 against 7, 14, 18,
-        // `notes/observed/presentation/daylight.md`). Physically the deck would dim it
+        // moonlight away, greyed: *art direction*, a storm night
+        // as bright as a clear night (sea sRGB 7, 13, 17 against 7, 14, 18). Physically the deck would dim it
         // 10-20 times, more than the exposure can make up, and the frame went black.
         let glow = lighting.sky_color + night_sky;
         let night_deck = glow.lerp(Vec3::splat(luminance(glow)) * OVERCAST_TINT, cover);
@@ -349,9 +348,9 @@ fn fog_and_precipitation(
         );
     }
     // The sun forward-scattered round its direction only in fog: the clear day's haze
-    // is as bright towards the sun as away from it, as the original's horizon is
-    // (`FogColor`, 166, 176, 187 both ways at 08:00 and 16:00; ours 207 into the sun;
-    // *our fit*, `notes/observed/presentation/daylight.md`, "Sixth round").
+    // is as bright towards the sun as away from it
+    // (`FogColor`, 166, 176, 187 both ways at 08:00 and 16:00; it was 207 into the sun;
+    // *our fit*).
     // How far fog veils the data sky's clouds (`sky.wgsl`).
     u.thin[1] = fog_share(fog_shared);
     let forward = ALBEDO * 0.5 * mean_t * fog_share(fog_shared);

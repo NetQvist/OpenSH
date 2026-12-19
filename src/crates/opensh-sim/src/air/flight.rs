@@ -116,11 +116,25 @@ pub fn pitch_rate(elevator: f64, speed: f64, max_speed: f64) -> f64 {
     PITCH_RATE_FULL * (elevator / ELEVATOR_LIMIT) * v * v
 }
 
-/// The stand-in for the size of the rudder command (0..1) at a heading error `error` (rad):
-/// 0 on course, growing in a straight line to 1 at [`TURN_PULL_FULL`] and full beyond
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the stand-in), round 5).
-pub fn turn_pull(error: f64) -> f64 {
-    (error.abs() / TURN_PULL_FULL).min(1.0)
+/// How much of the turn share [`turn_pull`] a turn already under way takes off, per rad/s
+/// of turn rate towards the wanted heading (s/rad). *Guess*: the rudder eases as the nose
+/// swings, so a steady turn in the attack bank at top speed (about 0.1 rad/s) leaves next
+/// to no pull for a 12° error; only a heading error the aircraft is not yet turning to
+/// pulls the nose up.
+pub const TURN_PULL_EASE: f64 = 7.7;
+
+/// The stand-in for the size of the rudder command (0..1) at a heading error `error` (rad)
+/// while turning at `turn_rate` (rad/s, positive to starboard like the error): 0 on course,
+/// growing in a straight line to 1 at [`TURN_PULL_FULL`] and full beyond
+/// (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the stand-in), round 5), less
+/// [`TURN_PULL_EASE`] × the rate of a turn towards the error.
+pub fn turn_pull(error: f64, turn_rate: f64) -> f64 {
+    let easing = if error * turn_rate > 0.0 {
+        TURN_PULL_EASE * turn_rate.abs()
+    } else {
+        0.0
+    };
+    (error.abs() / TURN_PULL_FULL - easing).clamp(0.0, 1.0)
 }
 
 /// [`fly`] with the speed range `(min, max)` (m/s) and the largest climb and sink rates
@@ -162,8 +176,8 @@ pub fn fly_with(
     if let Some((look, elevator)) = dive {
         let wanted = (goal.height - body.position.y).atan2(look.clamp(1.0, DIVE_LOOK_MAX));
         let rate = pitch_rate(*elevator, body.speed, max_speed);
-        let command =
-            elevator_command(wanted - body.pitch, rate, turn_pull(error)) * ELEVATOR_LIMIT;
+        let command = elevator_command(wanted - body.pitch, rate, turn_pull(error, body.turn_rate))
+            * ELEVATOR_LIMIT;
         *elevator += (command - *elevator).clamp(-ELEVATOR_RATE * dt, ELEVATOR_RATE * dt);
         let path = body.pitch + pitch_rate(*elevator, body.speed, max_speed) * dt;
         body.vertical_speed = (body.speed * path.tan()).clamp(-sink, climb);
@@ -248,9 +262,15 @@ mod tests {
         assert!((elevator_command(0.0, 0.0, 0.1) - 0.6).abs() < 1e-12);
         assert_eq!(elevator_command(0.0, 0.0, -1.0), 1.0);
         // The turn share: nothing on course, full from 12 degrees off (round 5).
-        assert_eq!(turn_pull(0.0), 0.0);
-        assert!((turn_pull(-6f64.to_radians()) - 0.5).abs() < 1e-12);
-        assert_eq!(turn_pull(40f64.to_radians()), 1.0);
+        assert_eq!(turn_pull(0.0, 0.0), 0.0);
+        assert!((turn_pull(-6f64.to_radians(), 0.0) - 0.5).abs() < 1e-12);
+        assert_eq!(turn_pull(40f64.to_radians(), 0.0), 1.0);
+        // A turn under way towards the error eases it; one away from it does not.
+        assert!(
+            (turn_pull(-6f64.to_radians(), -0.03) - (0.5 - TURN_PULL_EASE * 0.03)).abs() < 1e-12
+        );
+        assert!((turn_pull(-6f64.to_radians(), 0.03) - 0.5).abs() < 1e-12);
+        assert_eq!(turn_pull(12f64.to_radians(), 0.2), 0.0);
         // Full deflection at top speed: 10 deg/s of path; at half speed a quarter.
         let full = pitch_rate(ELEVATOR_LIMIT, 100.0, 100.0);
         assert!((full - PITCH_RATE_FULL).abs() < 1e-12);

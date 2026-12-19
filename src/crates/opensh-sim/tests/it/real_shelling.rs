@@ -1,8 +1,7 @@
 //! Real-data group `real_shelling`: an armed merchant stopped broadside 900 m ahead of a
 //! surfaced, stopped Type VIIC; the merchant sees the boat, gets under way and shells it
-//! for ten minutes (the boat fires a torpedo that misses). Observed by an agent playing the
-//! original stock game (2026-12-12; `notes/observed/combat/sinking.md`): an armed merchant engaged
-//! the surfaced boat before any shot; it made 7 kn 60 s after starting; the boat stayed afloat and level, items were damaged and repaired within one
+//! for ten minutes (the boat fires a torpedo that misses). An armed merchant engages
+//! the surfaced boat before any shot; it makes 7 kn 60 s after starting; the boat stays afloat and level, items are damaged and repaired within one
 //! to two minutes. `#[ignore]`; roots from `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots resolved against `src/`). Run from `src/` with
 //! `cargo test -p opensh-sim --release --test real_shelling -- --ignored --nocapture`
@@ -147,10 +146,8 @@ fn real_shelling_merchant_gets_under_way() {
         let start = s.bodies[ship.index()].position;
         let mut events = Vec::new();
         let mut waited = 0.0;
-        // The sighting itself follows the detection rule (twoteam/ai_escorts_spec_two_team.md
-        // AI 2.3-2.5, the spec over the observation, instructions/sources.md): it may take a
-        // minute or more at 900 m; the observed game had the merchant engaging at the
-        // mission start, before any shot (kept in notes/observed/, printed below).
+        // The sighting itself follows the detection rule: it may take a
+        // minute or more at 900 m (printed below).
         while !s.ai.alerted(ship) && waited < 600.0 {
             step(&mut s, &[], &mut events);
             waited += 0.05;

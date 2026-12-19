@@ -288,6 +288,21 @@ impl Ui {
                 state.turn(node)
             };
             self.draw_bitmap(node, slot, rect, scale, angle, out);
+            // A second cell over part of the picture, from its left edge
+            // (`UiState::set_fill`).
+            if kind == ItemKind::BitmapArray
+                && let Some((cell, f)) = state.fill(id)
+                && f > 0.0
+            {
+                let over = out.len();
+                self.draw_bitmap(node, cell, rect, scale, angle, out);
+                let shown = Rect::new(rect.x, rect.y, rect.w * f, rect.h);
+                for c in &mut out[over..] {
+                    if let DrawCmd::Image { clip, .. } | DrawCmd::Rotated { clip, .. } = c {
+                        *clip = Some(shown);
+                    }
+                }
+            }
             if let Some(t) = state.tint(id) {
                 // A clear tint draws nothing; the item stays placed.
                 if t[3] == 0 {

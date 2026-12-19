@@ -12,9 +12,10 @@ pub(super) fn class_hull(class: &UnitClass) -> Option<Hull> {
     }
 }
 
-/// GUESS: straight run of a FaT in metres when neither the player nor the TDC sets one (the
-/// data has none for FaT; the TDC normally sets the solution's run distance).
-pub const DEFAULT_STRAIGHT_RUN: f64 = 1000.0;
+/// Straight run of a FaT in metres when neither the player nor the TDC sets one (the data
+/// has none for FaT; the TDC normally sets the solution's run distance): the same 2500 m
+/// as a LuT's ([`LUT_STRAIGHT_RUN`]).
+pub const DEFAULT_STRAIGHT_RUN: f64 = 2500.0;
 /// A LuT's straight run when none is set and its data leave `straight_run` unset (m;
 /// twoteam/behaviour_spec_two_team.md 2.20 (A?)).
 pub const LUT_STRAIGHT_RUN: f64 = 2500.0;
@@ -57,14 +58,27 @@ impl Default for PatternSettings {
 }
 
 /// The programme of a torpedo class at launch. `aim_run` = the TDC solution's run
-/// distance (the automatic straight run); `range` = the speed setting's range.
+/// distance (the automatic straight run); `course` = the gyro course it runs after its gyro
+/// turn; `range` = the speed setting's range.
+///
+/// Both pattern families run legs on either side of an advance course, and the first leg
+/// after the straight run is the one of the two directions nearer the gyro course (the
+/// shorter turn). A FaT's legs lie along the launch axis (ahead and astern of the tube), its
+/// ladder advancing to the chosen side; a LuT's at the pattern angle either side of the
+/// second gyro course (its side follows from the shorter turn alone).
 pub fn program(
     guidance: &Guidance,
     settings: &PatternSettings,
     aim_run: Option<f64>,
-    launch_heading: f64,
+    (launch_heading, course): (f64, f64),
     range: f64,
 ) -> Program {
+    use opensh_core::angle::wrap_pi;
+    use std::f64::consts::FRAC_PI_2;
+    // The side (`starboard`) whose leg, `base` ± `angle`, lies nearer the gyro course.
+    let nearer = |base: f64, angle: f64| {
+        wrap_pi(base + angle - course).abs() <= wrap_pi(base - angle - course).abs()
+    };
     let straight = |class: Option<f64>| {
         settings
             .straight_run
@@ -84,23 +98,33 @@ pub fn program(
                     .unwrap_or(want),
                 None => legs.first().copied().unwrap_or(DEFAULT_LEG),
             };
-            Program::Ladder {
+            // Legs ahead and astern along the launch axis, the ladder advancing square to it
+            // on the chosen side (its turns between legs go that way).
+            let side = if settings.starboard { 1.0 } else { -1.0 };
+            let base = wrap_pi(launch_heading + side * FRAC_PI_2);
+            Program::Zigzag {
                 straight_run: straight(None),
+                base,
                 leg: leg.max(1.0),
-                starboard: settings.starboard,
+                angle: FRAC_PI_2,
+                starboard: nearer(base, FRAC_PI_2),
             }
         }
-        Guidance::Programmed { straight_run } => Program::Zigzag {
-            straight_run: straight(Some(if *straight_run > 0.0 {
-                *straight_run
-            } else {
-                LUT_STRAIGHT_RUN
-            })),
-            base: opensh_core::angle::wrap_pi(launch_heading + settings.second_gyro),
-            leg: settings.leg.unwrap_or(DEFAULT_LEG).max(1.0),
-            angle: settings.angle.clamp(0.0, std::f64::consts::PI),
-            starboard: settings.starboard,
-        },
+        Guidance::Programmed { straight_run } => {
+            let base = wrap_pi(launch_heading + settings.second_gyro);
+            let angle = settings.angle.clamp(0.0, std::f64::consts::PI);
+            Program::Zigzag {
+                straight_run: straight(Some(if *straight_run > 0.0 {
+                    *straight_run
+                } else {
+                    LUT_STRAIGHT_RUN
+                })),
+                base,
+                leg: settings.leg.unwrap_or(DEFAULT_LEG).max(1.0),
+                angle,
+                starboard: nearer(base, angle),
+            }
+        }
         // Homing after the larger of the data's straight run and 400 m (2.19 (A)).
         Guidance::Acoustic { straight_run } => Program::Homing {
             straight_run: straight_run.max(pattern::HOMING_START),
@@ -326,7 +350,7 @@ pub fn fire(
         &params.guidance,
         &shot.pattern,
         shot.aim_run,
-        launch_heading,
+        (launch_heading, launch_heading + gyro),
         range,
     );
     let mut run = TorpedoRun {
@@ -410,7 +434,7 @@ fn tube_start(
 const MIN_MOUTH_DEPTH: f64 = 0.5;
 
 /// The failures of a torpedo just spawned as `torpedo`: none without a mission date; else
-/// rolled (from the seed, the tick and the torpedo, ADR 0016) against
+/// rolled (from the seed, the tick and the torpedo) against
 /// [`reliability::reliability`] for the date, the torpedo's type family and drive (a quarter
 /// of the chances with the realism switch `DudTorpedoes` off), the premature hazard from
 /// the sea state and the speed setting's `range` ([`Reliability::premature_hazard`]: a
@@ -518,5 +542,84 @@ pub(super) fn torpedo_class_id(state: &mut SimState, class: &UnitClass) -> Class
     match found {
         Some(i) => ClassId(i as u32),
         None => state.add_class(class.clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    #[test]
+    fn a_fat_runs_2500_m_unset_and_ladders_along_the_launch_axis() {
+        let fat = Guidance::Pattern {
+            legs: vec![800.0, 1600.0],
+        };
+        let dials = PatternSettings::default();
+        // Fired north, no dial and no solution: 2500 m straight, then legs north and south
+        // advancing east (the starboard dial), the first leg the one nearer the gyro course.
+        let ahead = program(&fat, &dials, None, (0.0, 0.0), 10_000.0);
+        assert_eq!(DEFAULT_STRAIGHT_RUN, 2500.0);
+        assert_eq!(
+            ahead,
+            Program::Zigzag {
+                straight_run: 2500.0,
+                base: FRAC_PI_2,
+                leg: 800.0,
+                angle: FRAC_PI_2,
+                starboard: false,
+            }
+        );
+        // A gyro course astern makes the first leg the one back along the axis.
+        let astern = program(&fat, &dials, None, (0.0, PI), 10_000.0);
+        assert!(matches!(
+            astern,
+            Program::Zigzag {
+                starboard: true,
+                ..
+            }
+        ));
+        // The port dial advances the ladder west; the solution's run and the range bound it.
+        let port = PatternSettings {
+            starboard: false,
+            ..dials
+        };
+        let p = program(&fat, &port, Some(1200.0), (0.0, 0.0), 1000.0);
+        assert!(matches!(
+            p,
+            Program::Zigzag { straight_run, base, .. }
+                if straight_run == 1000.0 && (base + FRAC_PI_2).abs() < 1e-12
+        ));
+    }
+
+    #[test]
+    fn a_luts_first_leg_is_the_one_nearer_its_gyro_course() {
+        let lut = Guidance::Programmed { straight_run: 0.0 };
+        let dials = PatternSettings {
+            angle: FRAC_PI_4,
+            ..PatternSettings::default()
+        };
+        // Legs at 45° either side of north: a gyro course of 30° turns onto 45°, of -30° onto
+        // -45°, whatever the side dial says; no data run: 2500 m.
+        let right = program(&lut, &dials, None, (0.0, 30f64.to_radians()), 10_000.0);
+        assert_eq!(
+            right,
+            Program::Zigzag {
+                straight_run: LUT_STRAIGHT_RUN,
+                base: 0.0,
+                leg: DEFAULT_LEG,
+                angle: FRAC_PI_4,
+                starboard: true,
+            }
+        );
+        assert_eq!(LUT_STRAIGHT_RUN, 2500.0);
+        let left = program(&lut, &dials, None, (0.0, -30f64.to_radians()), 10_000.0);
+        assert!(matches!(
+            left,
+            Program::Zigzag {
+                starboard: false,
+                ..
+            }
+        ));
     }
 }

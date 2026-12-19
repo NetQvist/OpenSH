@@ -39,6 +39,35 @@ pub(super) struct Hit {
     /// Charge a collision puts on the keel boxes it strikes (0: none; a contact hit loads
     /// the keel with its whole charge).
     pub(super) keel: f64,
+    /// A blast (a warhead, charge, mine or cargo going off), not a collision: it acts on a
+    /// ship's flotation zones ([`super::flotation`]).
+    pub(super) blast: bool,
+    /// The warhead of a torpedo that struck this unit (on contact or under her keel).
+    pub(super) torpedo: bool,
+    /// A magnetic pistol fired the warhead under her keel.
+    pub(super) under_keel: bool,
+    /// The blast's own damage record, where it has one (a depth charge, mine or bomb): how
+    /// it reaches a ship's flotation zones and the effect it brings to them.
+    pub(super) burst: Option<super::flotation::Burst>,
+}
+
+impl Hit {
+    /// A plain hit of `charge` at `position`: no contact, shock, keel load or blast (a
+    /// collision as it is; the other kinds set what they are on top).
+    pub(super) fn plain(unit: UnitId, position: DVec3, charge: f64) -> Self {
+        Self {
+            unit,
+            position,
+            charge,
+            contact: false,
+            shock: false,
+            keel: 0.0,
+            blast: false,
+            torpedo: false,
+            under_keel: false,
+            burst: None,
+        }
+    }
 }
 
 /// Effective charge of a depth charge of `strength` at `distance` metres from a hull: the
@@ -110,17 +139,22 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                 }) if t.impulse > 0.0 => t.impulse,
                 _ => DEFAULT_TORPEDO_CHARGE,
             };
+            // A warhead fired under the keel does more than one on the side only by where
+            // it goes off: the zones it reaches (`flotation`).
+            let under_keel = now().any(|k| {
+                matches!(k, SimEventKind::TorpedoUnderKeel { torpedo: t, target: u }
+                    if t == torpedo && u == target)
+            });
             let charge = matched.map_or(warhead, |i| explosions[i].1);
             if let Some(i) = matched {
                 spared.push((i, *target));
             }
             hits.push(Hit {
-                unit: *target,
-                position: *position,
-                charge,
                 contact: true,
-                shock: false,
-                keel: 0.0,
+                blast: true,
+                torpedo: true,
+                under_keel,
+                ..Hit::plain(*target, *position, charge)
             });
         }
     }
@@ -130,6 +164,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
     let scale = state.damage.scale;
     for (i, (position, strength)) in explosions.iter().enumerate() {
         let dc = shock_record(state, detonations, *position);
+        let burst = blast_record(state, events, *position, *strength, dc);
         // A depth charge (not a mine) damages ships by its record's taper too.
         let charge_blast = detonations
             .iter()
@@ -176,16 +211,56 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
             };
             if charge > 0.0 {
                 hits.push(Hit {
-                    unit: id,
-                    position: *position,
-                    charge,
                     contact: distance <= CONTACT_RADIUS,
                     shock: dc.is_some(),
-                    keel: 0.0,
+                    blast: true,
+                    burst,
+                    ..Hit::plain(id, *position, charge)
                 });
             }
         }
     }
+}
+
+/// The own damage record of the blast at `position` this tick, as the flotation zones take
+/// it: a depth charge's or mine's (`dc`, [`shock_record`]: its rolled effect), or a bomb's
+/// that struck a hull there (the air library's contact-fused store of that `strength`: its
+/// mean effect). `None` for a torpedo's warhead, a cargo going off or a store the library
+/// does not tell apart.
+pub(super) fn blast_record(
+    state: &SimState,
+    events: &[SimEvent],
+    position: DVec3,
+    strength: f64,
+    dc: Option<(f64, crate::guns::data::AmmoDamage, f64)>,
+) -> Option<super::flotation::Burst> {
+    use super::flotation::{Burst, Reach};
+    if let Some((effect, record, _)) = dc {
+        return Reach::of(&record).map(|reach| Burst { reach, effect });
+    }
+    let bomb = events.iter().any(|e| {
+        e.tick == state.tick
+            && matches!(e.kind, SimEventKind::StoreHit { position: p, .. }
+                if p.distance(position) <= 0.5)
+    });
+    if !bomb {
+        return None;
+    }
+    let library = state.air.library.as_ref()?;
+    let mut records = library
+        .stores
+        .values()
+        .filter(|s| s.contact_fuse && s.charge.impulse == strength)
+        .map(|s| s.damage.unwrap_or(s.charge.damage));
+    let record = records.next()?;
+    // Stores of the same strength but different records: no telling which fell.
+    if records.any(|r| r != record) {
+        return None;
+    }
+    Reach::of(&record).map(|reach| Burst {
+        reach,
+        effect: record.mean_effect(),
+    })
 }
 
 /// The rolled effect, damage record and range of this tick's depth charge (or mine,
@@ -255,14 +330,7 @@ pub(crate) fn collision_hit(
     if state.damage.rows[unit.index()].hull.is_none() || charge <= 0.0 {
         return;
     }
-    let hit = Hit {
-        unit,
-        position,
-        charge,
-        contact: false,
-        shock: false,
-        keel: 0.0,
-    };
+    let hit = Hit::plain(unit, position, charge);
     apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
     events.push(SimEvent {
         tick: state.tick,
@@ -576,14 +644,7 @@ pub(crate) fn hull_collision_hit(
     let factor = row.penetration.factor;
     let level = (row.armour > 0.0).then(|| row.armour / factor.max(1e-9));
     let hull_takes = blow.effect >= armour_bar(level, piercing, factor);
-    let hit = Hit {
-        unit,
-        position,
-        charge,
-        contact: false,
-        shock: false,
-        keel: 0.0,
-    };
+    let hit = Hit::plain(unit, position, charge);
     if !hull.submarine {
         if hull_takes {
             apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);

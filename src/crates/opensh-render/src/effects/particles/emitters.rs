@@ -38,8 +38,7 @@ const FLAME_GLOW: f32 = 22.0;
 /// Seconds between two funnel smoke puffs (*our choice*).
 const FUNNEL_INTERVAL: f32 = 0.12;
 /// Our puffs per the data's opacity: we draw about a tenth of the data's particles
-/// (90 a second), each larger, so each carries more of the plume's cover (*fit to the
-/// observed wisps*, `notes/observed/presentation/wake.md`, "Funnel smoke").
+/// (90 a second), each larger, so each carries more of the plume's cover (*tuned*).
 const FUNNEL_OPACITY_GAIN: f32 = 2.5;
 /// Time (s) over which a funnel puff loses its ship's speed (*our choice* for the data's
 /// inertia 0: the gas leaves the funnel with some of it).
@@ -48,7 +47,7 @@ const FUNNEL_INERTIA_S: f32 = 0.6;
 pub(super) fn smoke(
     s: &SmokeEmitter,
     funnel: &FunnelSmokeLook,
-    time: f64,
+    (time, max_age): (f64, f32),
     density: f32,
     wind: Vec3,
     out: &mut Vec<Particle>,
@@ -94,14 +93,13 @@ pub(super) fn smoke(
         }
         SmokeKind::Fire => {
             // Flames: licking tongues, mostly additive; a big fire's reach higher and live
-            // longer (about 3 × its size tall: 20 m for an 8 m hold fire; *our fit* to the
-            // observed burning C2, `notes/observed/combat/sinking.md`, where the flames on the
-            // break stood above the deck houses).
+            // longer (about 3 × its size tall: 20 m for an 8 m hold fire; *our fit*: the
+            // flames on a burning C2's break stand above the deck houses).
             let (interval, life) = (0.06, 0.9 + 0.08 * s.size.min(20.0));
             let rise = 5.0 + 0.9 * s.size.min(20.0);
             let count = scaled((life / interval) as u32, density);
             let flicker_seed = s.seed ^ 0x666c_616d;
-            for (k, a) in emitted(time, interval / density, life, count) {
+            for (k, a) in emitted(time, interval / density, life.min(max_age), count) {
                 // Born after the source went out: never.
                 if a < s.out_for {
                     continue;
@@ -116,8 +114,8 @@ pub(super) fn smoke(
                 let size = s.size * 0.75 * (1.0 - 0.5 * f) * (0.7 + 0.6 * r(2));
                 let mut p = Particle::new(pos, size, SpriteLayer::Flame);
                 p.albedo = Vec3::ZERO;
-                // Yellow-white over most of the tongue, orange only at its tip (observed:
-                // the burning C2's fires had yellow-white cores, `notes/observed/combat/sinking.md`).
+                // Yellow-white over most of the tongue, orange only at its tip (a
+                // burning C2's fires have yellow-white cores).
                 p.emissive =
                     fire_color(1.0 - f * f) * FLAME_GLOW * (1.0 - f).powf(1.5) * (0.7 + 0.6 * r(3));
                 p.opacity = 0.65 * (1.0 - f) * d.min(1.0);
@@ -130,7 +128,7 @@ pub(super) fn smoke(
             // level off at about 60 m and swell into one opaque ball there).
             let (interval, life) = (0.3, super::super::FIRE_SMOKE_LIFE);
             let count = scaled((life / interval) as u32, density);
-            for (k, a) in emitted(time, interval / density, life, count) {
+            for (k, a) in emitted(time, interval / density, life.min(max_age), count) {
                 // Born after the source went out: never.
                 if a < s.out_for {
                     continue;
@@ -204,7 +202,7 @@ pub(super) fn data_fire(
     s: &SmokeEmitter,
     spread: f32,
     big: bool,
-    (time, data): (f64, &super::super::data_effect::DataEffects),
+    (time, max_age, data): (f64, f32, &super::super::data_effect::DataEffects),
     density: f32,
     wind: Vec3,
     smoke_share: f32,
@@ -222,6 +220,7 @@ pub(super) fn data_fire(
             spread,
             intensity: s.density.clamp(0.0, 1.0),
             time,
+            max_age,
             seed: s.seed,
             density,
             wind,
@@ -267,6 +266,7 @@ fn ship_fire(
         size,
         intensity,
         big,
+        damaged_for,
         seed,
     } = *src
     else {
@@ -285,7 +285,7 @@ fn ship_fire(
         &source,
         size,
         big,
-        (time, data),
+        (time, damaged_for, data),
         density,
         wind,
         smoke_share,
@@ -294,7 +294,7 @@ fn ship_fire(
         smoke(
             &source,
             &FunnelSmokeLook::default(),
-            time,
+            (time, damaged_for),
             density,
             wind,
             out,

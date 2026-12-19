@@ -1,11 +1,10 @@
 # Animation
 
-Keyframe animation of model nodes from the original data's controller tracks. Data side:
-`notes/formats/anm.md` (tracks, quaternions, pivots, which controller plays which clip) and
-`notes/formats/controllers/dat-motion.md` (`ExtAnimCtl`, `MngExtAnim`). Code: `opensh-assets::anim`
+Keyframe animation of model nodes from the data's controller tracks (`ExtAnimCtl`,
+`MngExtAnim`). Code: `opensh-assets::anim`
 (data model, sampling, binding, poses), `opensh-render::import::ModelInstances` (part →
 instance map), `opensh-viewer/src/anim.rs` (playback). Frame conversion only in
-`opensh-assets::frame` (ADR 0011); time and determinism per ADR 0013.
+`opensh-assets::frame`.
 
 Status: **v1** — node transform clips play (gun traverse and elevation). Crew figures
 (below) play their station's idle loop, including the body's vertex morph (decoded and baked).
@@ -51,7 +50,7 @@ parent, track }` per door (shutter, cap) and poses a leaf relative to its first 
 - Hierarchy: `Pose::compose` multiplies parent world × local in node order; parts read the world
   transform of their node.
 - Time is `f64` seconds into the clip; sampling is a pure function of (clip, t), so results are
-  reproducible (ADR 0013). A simulation will turn its integer ticks into clip time.
+  reproducible. A simulation will turn its integer ticks into clip time.
 
 ## Loading and binding
 
@@ -96,7 +95,7 @@ cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Subma
 ## Vertex morphs (`opensh_assets::morph`, `opensh_render` morph pass)
 
 Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
-(`notes/formats/anm.md`, "Mesh morphs in `.dat` files"; `morph::is_morph_class`). Six drivers:
+(`morph::is_morph_class`). Six drivers:
 
 - **Own loop**: the morph track of the mesh's own file (target = the mesh record), looped
   on game time from a phase by the node (*ours*: a ship's flags do not wave in step):

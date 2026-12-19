@@ -1,4 +1,4 @@
-//! Immutable views of the state for render, UI and audio (ADR 0010, 0016).
+//! Immutable views of the state for render, UI and audio.
 //!
 //! A snapshot holds the units in play only ([`Snapshot::units`], id order; a unit taken
 //! out of the scenario leaves it), found by id through [`Snapshot::unit`]; the burning oil
@@ -602,7 +602,7 @@ impl Snapshot {
     }
 
     /// [`Self::capture_with`] seen from player boat `viewer` (a multiplayer machine's own
-    /// boat, ADR 0025; `None`: no player view, no contacts): [`Self::player`], the
+    /// boat; `None`: no player view, no contacts): [`Self::player`], the
     /// contacts, the sea's scale grid and the mines and nets shown are the viewer's. A
     /// sunk viewer (an observer after a loss) still gets its player view, of the wreck, as
     /// a single player whose boat was lost does.
@@ -928,7 +928,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         answered_telegraph: state.physics.answered(id).telegraph,
         ordered_rudder: state.physics.ordered_rudder(id),
         tubes: player_tubes(state, id),
-        stores: state.weapons.stores(id),
+        stores: weapons::stores::view(state, id),
         tdc: tdc::view(state, id),
         keel_depth: depths.keel_depth(body.depth()),
         depth_under_keel: crate::seabed::depth_under_keel(state, id),

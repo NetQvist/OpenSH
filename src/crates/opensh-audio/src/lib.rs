@@ -1,4 +1,4 @@
-//! Sound for OpenSH (ADR 0018, `documentation/audio.md`).
+//! Sound for OpenSH (`documentation/audio/README.md`).
 //!
 //! Plays the original game's own sound files the way its sound table describes them
 //! (`notes/formats/sdl.md`): the table gives every sound a dotted name, a file, loop and 3D
@@ -15,7 +15,7 @@
 //! | [`speech`] | index of crew voice lines (not in the table), the crew message table |
 //! | [`speaker`] | the crew's utterances: priority queue, playback, intercom filter |
 //!
-//! Threads (ADR 0010): the game thread owns [`Audio`] and sends commands through a
+//! Threads: the game thread owns [`Audio`] and sends commands through a
 //! lock-free ring; the [`Mixer`] runs on the audio thread and never blocks, allocates or
 //! decodes; decoding happens on the game thread or on workers via [`SoundBank::preload`].
 #![cfg_attr(test, allow(clippy::float_cmp))]
@@ -38,7 +38,9 @@ pub mod speech;
 pub mod stream;
 
 pub use audio::{Audio, PlayParams, StreamInfo, StreamParams};
-pub use bank::{Bus, MemoryFiles, SoundBank, SoundDef, SoundFiles, SoundId};
+pub use bank::{
+    Bus, MemoryFiles, SoundBank, SoundDef, SoundFiles, SoundId, factor_gain, level_gain,
+};
 #[cfg(feature = "device")]
 pub use device::DeviceOutput;
 #[cfg(feature = "device")]

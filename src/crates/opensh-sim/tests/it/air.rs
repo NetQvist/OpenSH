@@ -153,16 +153,76 @@ fn patrol_aircraft_attacks_a_surfaced_boat_with_depth_charges() {
 }
 
 #[test]
-fn deep_boat_is_not_attacked() {
+fn a_boat_crossing_at_speed_gets_her_stores_within_three_passes() {
+    // The boat runs east at 17 kn across the aircraft's southward approach: the aircraft
+    // sees its drop would go wide, pushes over early enough to come down low near the drop
+    // point and lets go on its third pass at the latest (it took six when it pushed over at
+    // half the reach).
     let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
+    w.order(Command::Speed(17.0 * KNOT));
+    let plane = w.plane;
+    let mut runs = 0;
+    let mut last = None;
+    let mut released_on = None;
+    for _ in 0..(600 * 20) {
+        step(&mut w.state, &[], &mut w.events);
+        let phase = w.state.air.view(plane).map(|v| v.phase);
+        if phase != last && phase == Some(opensh_sim::air::AttackPhase::Run) {
+            runs += 1;
+        }
+        last = phase;
+        if w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0 {
+            released_on = Some(runs);
+            break;
+        }
+    }
+    eprintln!("first release on pass {released_on:?}");
+    assert!(
+        released_on.is_some_and(|n| (1..=3).contains(&n)),
+        "{released_on:?}"
+    );
+}
+
+#[test]
+fn deep_boat_is_not_attacked() {
+    // Deep before the aircraft could see her: nothing to find, nothing dropped.
+    let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
+    w.state.bodies[w.boat.index()].position.y = -80.0;
     w.order(Command::Depth(80.0));
-    w.run_until(120.0, |_| false);
-    w.events.clear();
-    w.run_until(300.0, |_| false);
+    w.run_until(420.0, |_| false);
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::AircraftAttacking { .. })),
+        0
+    );
     assert_eq!(
         w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })),
         0
     );
+}
+
+#[test]
+fn a_crash_dive_does_not_shake_off_an_attacking_aircraft() {
+    // The aircraft keeps its target the data's `Lost contact time` after the last sighting
+    // and makes its passes over the dead-reckoned datum, the boat dived or not.
+    let mut w = World::new(7, 7000.0, 300.0, 1_000_000.0);
+    let plane = w.plane;
+    w.run_until(300.0, |w| {
+        w.count(
+            |k| matches!(k, SimEventKind::AircraftAttacking { aircraft, .. } if *aircraft == plane),
+        ) > 0
+    })
+    .expect("the aircraft sees the boat and attacks");
+    // She is at once deep, far below anything the aircraft can see.
+    let boat = w.boat;
+    w.state.bodies[boat.index()].position.y = -60.0;
+    w.order(Command::Depth(60.0));
+    let t = w.run_until(600.0, |w| {
+        w.count(|k| matches!(k, SimEventKind::StoreReleased { .. })) > 0
+    });
+    let deep = w.state.bodies[boat.index()].depth();
+    eprintln!("first release {t:?} s after the dive order, boat at {deep:.0} m");
+    assert!(t.is_some(), "stores go down on the datum");
+    assert!(deep > 20.0, "released on the dived boat: {deep:.0} m");
 }
 
 #[test]

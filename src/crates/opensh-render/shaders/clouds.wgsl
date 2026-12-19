@@ -373,12 +373,16 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
     // The noise drifting with the cloud map (world-anchored, tiling with it). Far away it
     // fades out and the clouds keep the map's smooth shapes.
     let fade = 1.0 - smoothstep(CL_NOISE_FAR.x, CL_NOISE_FAR.y, dist);
-    let uv = wx_cloud_uv(frame.camera_pos.xz + p.xz);
+    // Lean the upper billows downwind. The displacement depends on height
+    // above the cloud base, shared by every eye and the shadow march.
+    let shear = frame.weather.wind.xz * (45.0 * hf * hf * (1.0 - over));
+    let advected = frame.camera_pos.xz + p.xz - shear;
+    let uv = wx_cloud_uv(advected);
     let cell = 1.0 / (frame.weather.cloud_map.z * clouds.shape.x);
     let uvw = vec3<f32>(uv.x * clouds.shape.x, hb / cell * CL_NOISE_SQUASH, uv.y * clouds.shape.x);
     // Take an oblique slice through the small volume. Adjacent base repeats sample
     // different eddies. Integer strides on the macro map keep it seamless at wraps.
-    let macro_uv = wx_macro_uv(frame.camera_pos.xz + p.xz);
+    let macro_uv = wx_macro_uv(advected);
     let slice = dot(macro_uv, vec2<f32>(5.0, -3.0)) + 0.5;
     let eddy = textureSampleLevel(noise_detail, noise_samp, vec3<f32>(uvw.x, slice, uvw.z), 0.0);
     let resolved = 1.0 - smoothstep(0.25 * CL_DETAIL_FAR, CL_DETAIL_FAR, dist);
@@ -406,7 +410,7 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
     // (tops narrower than bases); the overcast deck fills the layer, its underside uneven
     // (hanging lower where the noise's cells are dense); a storm deck's tops stand as
     // towers by the macro noise.
-    var top = cl_top(c) * mix(1.0, 0.32 + 0.68 * crown, broken);
+    var top = cl_top(c) * mix(1.0, 0.30 + 0.58 * crown + 0.12 * pw, broken);
     if storm > 0.0 {
         top = mix(top, mix(CL_STORM_TOPS, 1.0, smoothstep(0.35, 0.75, cl_macro(p))), storm);
     }
@@ -450,7 +454,7 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
         let near = 1.0 - smoothstep(CL_DETAIL_FAR * 0.5, CL_DETAIL_FAR, dist);
         // (The density doubled before the erosion, as takram three-geospatial's detail
         // step does: the core stays solid, the edges fray.)
-        let amount = near * fade * (1.0 - 0.4 * broken);
+        let amount = near * fade * (1.0 - 0.25 * broken);
         d = cl_remap(d * mix(1.0, 2.0, amount), dmod * CL_DETAIL * amount, 1.0);
     }
     // A very thin column can contribute a wisp but never an opaque speck.

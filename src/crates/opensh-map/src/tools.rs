@@ -1,5 +1,4 @@
-//! Plotting tools of the navigation and attack maps (`notes/manual/sensors-and-radio.md`,
-//! "Navigation map"; `notes/manual/torpedo-attacks.md`, "Angle on bow" and "Speed"):
+//! Plotting tools of the navigation and attack maps:
 //! marks, the liner (range and bearing), the compass (circles), the course plotter, a
 //! protractor for the angle on bow, a timed-speed tool (two fixes of the target and the time
 //! between them) and the eraser.

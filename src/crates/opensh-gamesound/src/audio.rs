@@ -1,4 +1,4 @@
-//! The game's sound (`documentation/game/sound.md` "Sound", `documentation/audio.md`): opens the
+//! The game's sound (`documentation/game/sound.md` "Sound", `documentation/audio/README.md`): opens the
 //! sound bank and an output (device, none, or offline into a WAV file), places the listener
 //! at the camera, keeps looping voices on the units (engines, propellers, wakes, running
 //! torpedoes, sinking ships), plays one-shots for simulation events ([`crate::sound_map`]),
@@ -66,16 +66,14 @@ const CROWD_SPEAKER: u32 = 64;
 /// soon or not).
 const CROWD_PRIORITY: u8 = 6;
 const CROWD_TIMEOUT: f32 = 4.0;
-/// Reference speed for ship engine and propeller curves (m/s; *our choice*, the snapshot has
-/// no class maximum for other ships).
-const SHIP_REFERENCE_SPEED: f64 = 9.0;
 /// Interior damage sounds closer together than this are dropped (seconds).
 const DAMAGE_SPACING: f64 = 0.35;
 /// Leaving or reaching the surface again within this many seconds is not voiced again
 /// (a boat at the surface line).
 const SURFACE_SETTLE: f64 = 20.0;
-/// Idle share of full revolutions when a model gives none (`ShipSound.StdByMaxRpm`).
-const DEFAULT_STANDBY: f32 = 0.6;
+/// The share of full revolutions a ship's engine is recorded at when its model gives none
+/// (`ShipSound.StdByMaxRpm`).
+const DEFAULT_STANDBY: f32 = sound_map::DEFAULT_STANDBY_SHARE;
 /// Loops start inside this share of their sound's audible radius and stop beyond the next.
 const START_RADIUS_SHARE: f32 = 1.0;
 const STOP_RADIUS_SHARE: f32 = 1.15;
@@ -674,6 +672,12 @@ impl GameAudio {
             .player
             .as_ref()
             .map_or(0.0, |p| p.layer_quiet);
+        self.ambience.depth = frame
+            .snapshot
+            .player
+            .as_ref()
+            .and_then(|p| frame.snapshot.unit(p.id))
+            .map_or(0.0, |u| -u.position.y);
         self.update_beds(ears.listening, dt.max(0.0));
         self.update_boat_state(frame);
         self.stop_rung();
@@ -773,6 +777,16 @@ impl GameAudio {
             .iter()
             .filter(|(v, _)| self.audio.is_playing(*v))
             .count()
+    }
+
+    /// The lost ships whose sinking noise plays now. Tests and traces.
+    pub fn sinking_sounding(&self) -> Vec<UnitId> {
+        self.loops
+            .sinking
+            .iter()
+            .filter(|s| s.voice.is_some_and(|v| self.audio.is_playing(v)))
+            .map(|s| s.unit)
+            .collect()
     }
 
     /// Offline output: renders the mix up to simulation time `seconds`.

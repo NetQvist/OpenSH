@@ -18,6 +18,29 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — side of a contact shadow in a downward view
+- What happened: the directional test expected the dark side of the fitting on the opposite side.
+- Cause: the test assumed that screen right followed world positive X.
+- Fix: derive the light directions from the camera rotation.
+- Prevention / migrated to: use the screen basis when asserting a left or right pixel difference.
+
+### 2026-12-19 — too sharp a reflection across the saddle tanks
+- What happened: the first wet-paint pass left a narrow bright stripe along the curved tank.
+- Cause: the wash used the rain film's smooth finish across the whole painted surface.
+- Fix: broaden the highlight and vary roughness with the existing paint texture.
+- Prevention / migrated to: check paint in side light and at a grazing angle, including
+  the dark hulls in OAE and GWX.
+
+### 2026-12-19 — cloud shapes followed the moving eye
+- What happened: moving the camera changed the cloud banks and their shadows in frozen weather.
+- Cause: the coverage texture followed the eye while the billows used world coordinates.
+  Changes to the march step count also disturbed edges during turns.
+- Fix: sample the layer and noise in the same wind-driven world space and keep the step
+  count steady across slow and fast turns.
+- Prevention / migrated to: test fixed sunlight rays in
+  `gpu_clouds_camera_motion_keeps_the_same_world_columns` and a return pan in
+  `gpu_clouds_panning_back_recovers_the_same_data_sky`.
+
 ### 2026-12-19 — a full run found stress and real-data tests stale for several commits
 - What happened: of the 12 opensh-sim failures in the full run after round 9, 9 already failed before it
   (stale expectations: the leak time, the ping interval, the default sea state, the boat's
@@ -26,9 +49,9 @@ has the history. With no open entries, the section just says _None._
   pings heard between its rounds read it, so a resumed game and a resync differed.
 - Cause: the stress tests are run only in the full run; a state was skipped in saves on the
   assumption that it is re-made before anything reads it.
-- Fix: the looks are saved; each test follows the spec item it checks.
+- Fix: the looks are saved; each test follows the rule it checks.
 - Prevention / migrated to: a state skipped in saves must be either re-made before its first
-  read or listed in `SimState::apply_load_resets`; after a spec change run the stress tests
+  read or listed in `SimState::apply_load_resets`; after a rule change run the stress tests
   of the area (`tools/test.py area <area> --slow`). Two worktrees must never share one
   `CARGO_TARGET_DIR`: the same crate at two paths gets the same artifact names and one
   worktree's build is then taken as fresh for the other.

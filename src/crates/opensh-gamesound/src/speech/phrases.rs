@@ -367,8 +367,7 @@ fn weapon_phrase(slot: u16, state: EquipmentState) -> Option<(Role, &'static str
 /// ([`equipment_phrase`]: the engines, tubes, guns and periscopes are "ready", the pumps,
 /// fuel tanks, compressor, batteries, planes, rudders and snorkel "intact", the radio,
 /// radar and hydrophones "repaired"); "repaired" where the data has no line (*our
-/// reading*, matching the observed ready and intact lines for a diesel engine and a fuel
-/// tank, `notes/observed/crew/repair.md`).
+/// reading*, matching the ready and intact lines for a diesel engine and a fuel tank).
 pub(super) fn repaired_template(slot: u16) -> u32 {
     use crate::messages::id;
     let word = equipment_phrase(slot, EquipmentState::Repaired)

@@ -13,7 +13,8 @@ pub(super) struct Loop {
     /// What it is on the own boat (`sound_map::OwnBoat::mix`).
     pub(super) own: sound_map::OwnLoop,
     pub(super) gains: ChannelGains,
-    pub(super) table_gain: f32,
+    /// The table's volume level (the loop's level factors multiply it before it is heard).
+    pub(super) table_level: f32,
     pub(super) table_pitch: f32,
     pub(super) radius: f32,
     /// Position of the source's node on the model (model space), if known.
@@ -28,17 +29,21 @@ pub(super) struct Loop {
 pub(super) struct UnitLoops {
     pub(super) loops: Vec<Loop>,
     pub(super) standby: f32,
-    /// The model's `ShipSound.LodDistance` (metres) when its loops have bands.
+    /// The model's `ShipSound.LodDistance` in metres ([`unit_sounds::LOD_UNIT_M`]) when its
+    /// loops have bands.
     pub(super) lod_distance: f32,
     /// The own boat's voices were started as heard inside the hull.
     pub(super) interior: bool,
 }
 
-/// A sinking ship sounding until `until` (simulation seconds).
+/// A sinking ship sounding while she goes down ([`sound_map::WreckWatch::sounds`]).
 #[derive(Debug, Clone)]
 pub(super) struct Sinking {
     pub(super) unit: UnitId,
-    pub(super) until: f64,
+    /// When she was lost (simulation seconds).
+    pub(super) lost: f64,
+    /// Her depth so far.
+    pub(super) watch: sound_map::WreckWatch,
     pub(super) voice: Option<VoiceId>,
 }
 
@@ -129,8 +134,12 @@ impl GameAudio {
                         .map(|c| (format!("Ship.{class}.{c}"), ChannelGains::default(), None))
                         .collect();
                 }
-                // Only ships switch to their distant sound.
-                let lod = s.lod_distance.filter(|_| u.kind == UnitKind::Ship);
+                // Only ships switch to their distant sound (the model gives the distance
+                // in scene units).
+                let lod = s
+                    .lod_distance
+                    .filter(|_| u.kind == UnitKind::Ship)
+                    .map(|d| d * unit_sounds::LOD_UNIT_M);
                 (v, s.standby_rpm, lod)
             }
         };
@@ -153,7 +162,7 @@ impl GameAudio {
                     lod: unit_sounds::Lod::of(&name, lod, has_mix),
                     own: sound_map::OwnLoop::of(&name),
                     gains,
-                    table_gain: def.gain,
+                    table_level: def.level,
                     table_pitch: def.pitch,
                     radius: def.max_radius,
                     offset,
@@ -253,12 +262,19 @@ impl GameAudio {
             standby,
             lod_distance,
         } = *c;
+        // Volume level factors (on the table's level) and pitch factors.
         let (vol, pitch) = if !u.alive {
             (0.0, 1.0)
         } else if is_player {
-            own_loop(l, player, u.speed, ears.listening)
+            own_loop(l, player, -pose.position.y, ears.listening)
         } else {
-            unit_loop(l, u.kind, u.speed, standby, submerged)
+            unit_loop(l, u, standby, submerged, ears.listening)
+        };
+        let vol = match (u.kind, player) {
+            (UnitKind::Aircraft, Some(p)) => {
+                vol * sound_map::aircraft_heard(ears.listening, p.keel_depth - p.depths.keel)
+            }
+            _ => vol,
         };
         let vol = vol * l.gains.gain(submerged, ears.listening);
         // On the hydrophone the 3D engine noise is muted (the contacts' hydrophone
@@ -314,7 +330,8 @@ impl GameAudio {
                     0.0
                 };
                 let params = PlayParams {
-                    volume: vol / opensh_audio::spatial::occlusion_gain(occlusion),
+                    volume: opensh_audio::factor_gain(l.table_level, vol)
+                        / opensh_audio::spatial::occlusion_gain(occlusion),
                     pitch,
                     position: Some(position),
                     velocity,
@@ -336,14 +353,15 @@ impl GameAudio {
             }
             (Some(v), true) => {
                 self.audio.set_position(v, position, velocity);
-                if (vol - l.volume).abs() > 0.01 {
+                if (vol - l.volume).abs() > LEVEL_STEP {
                     let occlusion = if is_player && inside {
                         sound_map::INTERIOR_OCCLUSION
                     } else {
                         0.0
                     };
                     let gain = opensh_audio::spatial::occlusion_gain(occlusion);
-                    self.audio.set_volume(v, l.table_gain * vol / gain, 0.5);
+                    let heard = opensh_audio::level_gain(l.table_level * vol);
+                    self.audio.set_volume(v, heard / gain, 0.5);
                     l.volume = vol;
                 }
                 // Fine enough that the note settles on the curve (a coarser step
@@ -379,13 +397,15 @@ impl GameAudio {
                 },
                 |s| (s.name.clone(), s.gains),
             );
-        let radius = self
+        let (radius, level) = self
             .audio
             .bank()
             .get(&name)
-            .map_or(0.0, |d| f64::from(d.max_radius));
+            .map_or((0.0, 1.0), |d| (f64::from(d.max_radius), d.level));
         let gain = gains.gain(false, ears.listening);
         let inside = gain <= 0.0;
+        // The place's share multiplies the record's level.
+        let gain = opensh_audio::factor_gain(level, gain);
         let near: Vec<(u64, DVec3)> = frame
             .snapshot
             .hazards
@@ -427,8 +447,10 @@ impl GameAudio {
         let now = frame.time;
         let mut sinking = std::mem::take(&mut self.loops.sinking);
         sinking.retain_mut(|s| {
-            let pos = frame.snapshot.unit(s.unit).map(|u| to_f32(u.position));
-            if now > s.until || pos.is_none() {
+            let unit = frame.snapshot.unit(s.unit);
+            let pos = unit.map(|u| to_f32(u.position));
+            let depth = unit.map(|u| u.heave - u.position.y);
+            if !s.watch.sounds(s.lost, now, depth) {
                 if let Some(v) = s.voice.take() {
                     self.audio.stop(v, 3.0);
                 }
@@ -455,6 +477,8 @@ impl GameAudio {
 
 /// Smallest pitch change sent to a sounding loop (a playback-rate factor).
 const PITCH_STEP: f32 = 0.001;
+/// Smallest volume level change sent to a sounding loop (about 0.2 dB).
+const LEVEL_STEP: f32 = 0.002;
 
 fn velocity_of(heading: f64, speed: f64) -> Vec3 {
     // Engine frame: north = −Z, east = +X.
@@ -465,42 +489,64 @@ fn velocity_of(heading: f64, speed: f64) -> Vec3 {
     )
 }
 
-/// Volume and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one engine
-/// loop at a time by the simulation's engine state, pitch and volume from the shaft
-/// revolutions, screws alongside, wake and wave lap by depth; the observer, 2026-12-13).
+/// Volume level and pitch factors of the own boat's loops (`sound_map::OwnBoat::mix`: one
+/// engine loop at a time by the simulation's engine state, pitch and level from the shaft
+/// revolutions, screws alongside, wake and wave lap by depth). `depth`: the boat's depth
+/// (m, positive down).
 pub(super) fn own_loop(
     l: &Loop,
     player: Option<&opensh_sim::snapshot::PlayerView>,
-    speed: f64,
+    depth: f64,
     listening: Listening,
 ) -> (f32, f32) {
     let Some(p) = player else {
         return (0.0, 1.0);
     };
-    sound_map::OwnBoat::of(p, speed).mix(l.own, listening)
+    sound_map::OwnBoat::of(p, depth).mix(l.own, listening)
 }
 
-/// Volume and pitch factors of another unit's loops by its speed.
+/// Volume level and pitch factors of another unit's loops from its shaft revolutions
+/// (`standby`: the share of its rated revolutions its engine is recorded at).
 pub(super) fn unit_loop(
     l: &Loop,
-    kind: UnitKind,
-    speed: f64,
+    u: &opensh_sim::snapshot::UnitView,
     standby: f32,
     submerged: bool,
+    listening: Listening,
 ) -> (f32, f32) {
-    if kind == UnitKind::Torpedo {
-        return (1.0, 1.0);
-    }
-    let share = (speed.abs() / SHIP_REFERENCE_SPEED).min(1.2) as f32;
-    match l.kind {
-        LoopKind::Engine | LoopKind::Mix => {
-            let rpm = standby + (1.0 - standby) * share.min(1.0);
-            let (pitch, vol) = sound_map::engine_curve(rpm);
-            (vol, pitch)
+    match u.kind {
+        UnitKind::Torpedo => return (1.0, 1.0),
+        UnitKind::Aircraft => {
+            return match l.kind {
+                LoopKind::Engine | LoopKind::Mix => sound_map::AIRCRAFT_ENGINE,
+                _ => (1.0, 1.0),
+            };
         }
-        LoopKind::Propeller => (sound_map::speed_volume(share), 0.85 + 0.3 * share),
-        LoopKind::Wake if !submerged => (sound_map::speed_volume(share), 1.0),
-        LoopKind::Wake => (0.0, 1.0),
+        UnitKind::Ship | UnitKind::Submarine => {}
+    }
+    let rpm = u.shaft_rpm.abs() as f32;
+    // The rated revolutions behind the share (none known at all stop, when the loops are
+    // silent anyway).
+    let rated = if u.shaft_share > 1e-6 {
+        (u.shaft_rpm.abs() / u.shaft_share) as f32
+    } else {
+        0.0
+    };
+    let reference = sound_map::ship_reference_rpm(rated, standby);
+    let (level, pitch) = sound_map::ship_engine(reference, rpm);
+    let level = if listening == Listening::Interior {
+        level * sound_map::SHIP_HEARD_INSIDE
+    } else {
+        level
+    };
+    match l.kind {
+        LoopKind::Engine | LoopKind::Mix => (level, pitch),
+        LoopKind::Propeller => (level, sound_map::screw_beat_pitch(reference, rpm)),
+        LoopKind::Wake if submerged => (0.0, 1.0),
+        LoopKind::Wake if listening == Listening::BelowWater => {
+            (level * sound_map::WAKE_UNDERWATER, 1.0)
+        }
+        LoopKind::Wake => (level, 1.0),
         LoopKind::Other => (1.0, 1.0),
     }
 }

@@ -1,5 +1,5 @@
 //! Flood water in a room (`documentation/rendering/interiors.md`, "Flood water"): an
-//! enhancement beyond the original (ADR 0009), which draws no water indoors. The water
+//! enhancement of our own, which draws no water indoors in the data. The water
 //! comes from the simulation's flooding of the room's compartment, the share the damage
 //! screen reports ([`RoomFlood`]), never more: it fills the compartment's section from the
 //! bilge up, so a little water stays under the floor plates. Its surface stays level in the

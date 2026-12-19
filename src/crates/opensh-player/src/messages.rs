@@ -496,8 +496,7 @@ impl Messages {
         self.text(id::RANGE_WORDS + range_slot(r))
     }
 
-    /// The sound man's report: class, speed, aspect, bearing and range word
-    /// (`notes/observed/reference/video1-message-log.md`).
+    /// The sound man's report: class, speed, aspect, bearing and range word.
     pub fn sound_contact(&self, c: &SoundContactView) -> String {
         self.line(
             id::SOUND_CONTACT,

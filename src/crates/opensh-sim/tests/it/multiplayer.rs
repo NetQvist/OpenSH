@@ -1,4 +1,4 @@
-//! Several player boats in one state (multiplayer, ADR 0025), on synthetic scenarios: each
+//! Several player boats in one state (multiplayer), on synthetic scenarios: each
 //! boat has its crew, its contacts, its attention and its own snapshot, and a run is
 //! deterministic.
 

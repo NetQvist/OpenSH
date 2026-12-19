@@ -85,11 +85,10 @@ const WAKE_WIDEST_BEAMS: f32 = 2.0;
 /// its trail's, and the band along the hull's from the after body on (narrower along the
 /// fore body: the shader's `WAKE_STRIP_WIDEN`). The data's start half
 /// width ([`strip_start`]) times [`strip_width_share`], never inside the hull's side
-/// (`0.5 beam + 0.3 m`). The data's start width is the observed width: the GWX Type VIIC's
-/// 0.9 (9 m, as the stock boat's) is 1.45 of its 6.2 m beam, and in the original the boat
+/// (`0.5 beam + 0.3 m`). The data's start width is the width used: the GWX Type VIIC's
+/// 0.9 (9 m, as the stock boat's) is 1.45 of its 6.2 m beam, and the boat
 /// at speed lays one even band about three beams across, about a beam of white each side
-/// of the hull, from the after body past the stern on into the trail
-/// (`notes/observed/presentation/wake.md`, "External views at flank and a slow convoy").
+/// of the hull, from the after body past the stern on into the trail.
 pub(crate) fn strip_half_width(w: &OwnedWake, speed: f32) -> f32 {
     (strip_start(w) * strip_width_share(w, speed)).max(0.5 * w.beam + 0.3)
 }
@@ -105,10 +104,9 @@ fn strip_width_share(w: &OwnedWake, speed: f32) -> f32 {
 }
 
 /// Speed share of a surface hull's strip strength: `0.7 + 0.3 smoothstep(1, 8 m/s, U)`
-/// (*our fit*: in the original a slow convoy's trails are a soft grey speckle where the
+/// (*our fit*: a slow convoy's trails are a soft grey speckle where the
 /// boat's at flank is a bright band, though the merchants' data opacity is full from
-/// 2.7 m/s; `notes/observed/presentation/wake.md`, "External views at flank and a slow
-/// convoy").
+/// 2.7 m/s).
 fn trail_speed_share(speed: f32) -> f32 {
     0.7 + 0.3 * smoothstep(1.0, 8.0, speed)
 }
@@ -117,8 +115,7 @@ fn trail_speed_share(speed: f32) -> f32 {
 /// gone by 0.55, gone by 0.8 (*our fit*: the boat at flank leaves an even band about 0.6 of
 /// its strip time long, fading softly over its last part, in the GWX set's 70 s strip; the
 /// data's wake texture is likewise full over its first part and faded by about 0.9 of its
-/// length; `notes/observed/presentation/wake.md`, "External views at flank and a slow
-/// convoy").
+/// length).
 fn white_strip(f: f32) -> f32 {
     1.0 - smoothstep(0.3, 0.8, f)
 }
@@ -143,8 +140,8 @@ pub(crate) fn hull_opacity(w: &OwnedWake, speed: f32) -> f32 {
 }
 
 /// Seconds a torpedo's bubble trail lasts: its oldest end has faded to nothing by then
-/// ([`trail_intensity`]). *Open value*: observed only that the steam torpedo's trail is a
-/// thin white line on the sea (`notes/observed/combat/torpedo-camera.md`), not how long it stays;
+/// ([`trail_intensity`]). *Open value*: the steam torpedo's trail is a
+/// thin white line on the sea, but not how long it stays;
 /// chosen so the line is plain for about half a minute and gone within a minute and a
 /// half (was 180 s with a 45 s decay: the old track stood for minutes in play).
 pub const BUBBLE_LIFETIME: f32 = 90.0;
@@ -153,13 +150,12 @@ pub const BUBBLE_LIFETIME: f32 = 90.0;
 pub const BUBBLE_DECAY: f32 = 25.0;
 
 /// Lifetime (s) of a surface hull's trail per strip time: the white strip lasts
-/// [`strip_time`], then a broad pale band fades until this many strip times (observed by an
-/// agent playing the original stock game (2026-12-13): after a hard turn and back the old
-/// arcs lie beside the new trail as wide faint bands, slowly fading, still there two to
-/// three minutes later; `notes/observed/presentation/wake.md`).
+/// [`strip_time`], then a broad pale band fades until this many strip times (tuned: after a
+/// hard turn and back the old arcs lie beside the new trail as wide faint bands, slowly
+/// fading, still there two to three minutes later).
 const HULL_LIFETIME_STRIPS: f32 = 6.0;
 /// Longest life (s) of a surface hull's trail: a turn's pale arc is gone within about a
-/// minute (the observer, 2026-12-16: an arc well past a minute old still lay on the sea,
+/// minute (an arc well past a minute old still lay on the sea,
 /// far too long; at 180 s a turn at flank left kilometres of band behind it). A set with
 /// longer strips (GWX's boat 70 s) keeps its white strip and a quarter more. *Our fit*.
 const HULL_LIFETIME_MAX: f32 = 60.0;
@@ -203,7 +199,7 @@ pub(crate) fn submerged_share(depth: f32) -> f32 {
 const SUBMERGED_BAND_FULL: f32 = 3.0;
 const SUBMERGED_BAND_GONE: f32 = 6.0;
 
-/// The calm band a surface hull leaves (an enhancement beyond the original, ADR 0009; drawn
+/// The calm band a surface hull leaves (an enhancement of our own; drawn
 /// with the lingering foam setting, `documentation/rendering/ocean/lingering-foam.md`,
 /// "The calm band"): behind the white water the turbulence and then the surface films the
 /// wake sweeps together damp the short waves in a smooth band two to three beams wide that
@@ -289,8 +285,7 @@ pub(super) fn lifetime(w: &OwnedWake) -> f32 {
 /// Opacity of a surface hull's foam at `speed` (m/s): none at rest, full from about 9 kn,
 /// a little brighter still towards flank speed. The data's strips fade in linearly with
 /// speed (`GlobalTransparency`, in a speed unit we do not know); the 4.6 m/s of full
-/// opacity is fitted to the observed wakes at 5, 11 and 15 kn
-/// (`notes/observed/presentation/wake.md`).
+/// opacity is fitted to wakes at 5, 11 and 15 kn.
 pub(crate) fn foam_opacity(speed: f32) -> f32 {
     let full = ((speed - 0.1) / 4.5).clamp(0.0, 1.0);
     full * (1.0 + 0.25 * ((speed - 4.6) / 3.0).clamp(0.0, 1.0))

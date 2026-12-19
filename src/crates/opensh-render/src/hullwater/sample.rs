@@ -19,6 +19,10 @@ const RING_MAX: f32 = 1.5;
 /// wake's foam).
 const TRAIL_WIDTH: f32 = 2.0;
 const TRAIL_SPREAD: f32 = 0.08;
+/// Fraction of incident wave height reflected by the low casing, capped at run-up
+/// (m). Beyond the lip the displaced water goes into a broader return trough.
+const WAVE_REFLECTION: f32 = 0.55;
+const RUNUP_LIMIT: f32 = 0.75;
 
 /// Waterline half breadth `x` metres behind the stem (as the wakes': a fine entry over the
 /// first 15 %, narrower at the stern).
@@ -81,7 +85,7 @@ fn gauss(t: f32) -> f32 {
 
 /// Rising towards the surface with the deck still under (the water welling up).
 fn rising(l: Local) -> bool {
-    l.rise_rate > 0.05 && l.deck < 0.5 && l.deck > -6.0
+    l.rise_rate > 0.05 && l.deck - l.wave < 0.5 && l.deck - l.wave > -6.0
 }
 
 /// Of a whole hull: its youngest crossing (s, at least 0) and whether any part of it rises
@@ -207,9 +211,15 @@ struct Point {
 /// the steady waves' height and foam (`base`).
 fn local_terms(h: &HullWater, local: Local, base: [f32; 2], p: Point) -> [f32; 4] {
     let b = h.beam;
+    let freeboard = local.deck - local.wave;
+    let piercing = smoothstep(-2.0, 0.3, freeboard);
+    // The steady system can span several crests. Suppress the local heap over a
+    // drowned section without abruptly ending the travelling waves farther out.
+    let near = (-p.outside / b).exp();
+    let exposed = 1.0 - near * (1.0 - piercing);
     let mut acc = Terms {
-        height: base[0],
-        foam: base[1],
+        height: base[0] * exposed,
+        foam: base[1] * exposed,
         aerated: 0.0,
         film: None,
     };
@@ -221,26 +231,38 @@ fn local_terms(h: &HullWater, local: Local, base: [f32; 2], p: Point) -> [f32; 4
         film,
     } = acc;
     // Waves washing along the waterline, at rest or under way: broken white water against
-    // the side, a band about a metre and a half wide (observed in the original stock game,
-    // two boats stopped in a 10 m/s wind and in a storm: a faint rim of disturbed water at
-    // the waterline, some white water round the hull in the storm,
-    // `notes/observed/presentation/wake.md`).
+    // the side, a band about a metre and a half wide (two boats stopped in a 10 m/s wind
+    // and in a storm: a faint rim of disturbed water at the waterline, some white water
+    // round the hull in the storm).
     if h.wash > 0.0 {
         let rim = h.wash
-            * smoothstep(-1.0, 0.3, local.deck)
+            * smoothstep(-1.0, 0.3, freeboard)
             * (-p.outside / (0.8 + 0.06 * b)).exp()
             * (1.0 - p.inside);
         foam = foam.max(0.9 * rim);
         aerated = aerated.max(rim);
     }
-    // The hull hides the water inside its waterline: no crest pokes through the deck.
-    if height > 0.0 && local.deck > 0.0 {
-        height *= 1.0 - p.inside;
+    // Divert an incident crest round the sides. As the deck goes under, the flow
+    // rolls over it instead. Neither case starts a new crossing clock.
+    if local.wave > 0.0 && piercing > 0.0 {
+        let runup = (WAVE_REFLECTION * local.wave).min(RUNUP_LIMIT) * piercing;
+        let width = (0.32 * b).max(1.5);
+        let r = p.outside / width;
+        let lip = gauss(r);
+        height += runup * (lip - 0.4 * gauss((r - 2.0) / 1.4)) * (1.0 - p.inside);
+        let spill = 1.0 - smoothstep(-0.3, 0.1, freeboard - runup);
+        let broken = (runup / RUNUP_LIMIT) * lip * (1.0 - p.inside * (1.0 - spill));
+        foam = foam.max(broken);
+        aerated = aerated.max(broken);
+    }
+    // Mask a crest progressively as the casing breaks through.
+    if height > 0.0 {
+        height *= 1.0 - p.inside * smoothstep(-0.25, 0.15, freeboard);
     }
     if let Some(level) = film {
         height = height.max(level * p.inside);
     }
-    let contact = smoothstep(-2.0, 0.3, local.deck)
+    let contact = piercing
         * smoothstep(0.0, 2.0, p.u)
         * (1.0 - smoothstep(0.0, (0.45 * b).clamp(2.0, 5.0), p.outside));
     [
@@ -263,7 +285,8 @@ pub(super) fn steady_weights(h: &HullWater) -> [f32; 2] {
         None => [weight(h.deck); 2],
         Some(c) => c.wet.map(|x| {
             let (i, f) = station_at(h.length, x);
-            let (a, b) = (c.stations[i].deck, c.stations[i + 1].deck);
+            let margin = |s: HullStation| s.deck - s.wave;
+            let (a, b) = (margin(c.stations[i]), margin(c.stations[i + 1]));
             weight(a + (b - a) * f)
         }),
     }
@@ -382,7 +405,7 @@ fn crossing_terms(
         mut aerated,
         mut film,
     } = *acc;
-    let deck = local.deck;
+    let deck = local.deck - local.wave;
     let t = local.crossing_age.max(0.0);
     let looks = looks_of(h, local);
     // Surfacing, before the deck breaks the surface: water welling up over the hull, as
@@ -398,7 +421,7 @@ fn crossing_terms(
     }
     if t < SETTLE_TIME {
         let fade = 1.0 - smoothstep(0.6 * SETTLE_TIME, SETTLE_TIME, t);
-        if deck >= 0.0 {
+        if local.deck >= 0.0 {
             // Surfaced: the water it carried out runs off the deck and casing into foam
             // hugging the hull; stopped, rings spread from it all round (under way the
             // shed water falls behind instead: the trail).
@@ -408,8 +431,15 @@ fn crossing_terms(
             // The water still on the casing, draining over its edges (drawn as the sea's
             // surface over the deck, white).
             if looks.film > FILM_SHOWN {
-                film = Some(deck + looks.film);
+                let draining = smoothstep(FILM_SHOWN, 2.0 * FILM_SHOWN, looks.film);
+                // A trough can pull away from the sheet. Bridge at most one film
+                // depth of extra drop, leaving the rest to the falling streams.
+                let support = deck.min(local.deck + looks.film);
+                film = Some((support + looks.film).max(0.0) * draining);
                 foam = foam.max(inside * (looks.film / FILM_WHITE).min(1.0));
+                // Runoff piles up just beyond the casing before joining the wake.
+                let runoff = looks.film * draining * smoothstep(-0.5, 0.0, deck);
+                height += runoff * (1.0 - inside) * gauss(outside / 2.0);
             }
             aerated = aerated.max(shed.min(1.0) * (-t / 8.0).exp() * (-outside / 6.0).exp() * fade);
             let stopped = (1.0 - h.speed.max(0.0) / RING_SPEED).max(0.0);
@@ -428,7 +458,7 @@ fn crossing_terms(
             );
         } else {
             // Diving: white water washing over the deck as it goes under, the sea closing
-            // over the hull (a pale patch of churned water, `notes/observed/handling/diving.md`),
+            // over the hull (a pale patch of churned water),
             // as violent as the sea closed over it.
             let white = looks.white;
             let shallow = 1.0 - smoothstep(0.0, 4.0, -deck);
@@ -439,7 +469,20 @@ fn crossing_terms(
             let pale = 0.25 + 0.75 * white;
             aerated = aerated.max(pale * shallow.max(0.4 * (-t / 15.0).exp()) * over * fade);
             let sink = (-local.rise_rate).clamp(0.0, 1.5);
-            height -= 0.25 * sink * shallow * over;
+            // Return the central drawdown as two converging shoulders. Their
+            // combined cross-sectional area matches the displaced Gaussian.
+            let width = 0.5 * b + 1.0;
+            let front = (0.5 * b - RING_SPEED * t).max(0.0);
+            let shoulder =
+                gauss((ay - front) / (0.5 * width)) + gauss((ay + front) / (0.5 * width));
+            let closing = white
+                * shallow
+                * (-t / 2.0).exp()
+                * fade
+                * smoothstep(0.0, 0.5 * b, x)
+                * (1.0 - smoothstep(l - 0.5 * b, l, x));
+            height += 0.25 * sink * (closing * shoulder - shallow * over);
+            foam = foam.max(closing * shoulder);
             // The sea closing behind the tower as its top goes under.
             if h.tower_height > 0.0 {
                 let top = deck + h.tower_height;

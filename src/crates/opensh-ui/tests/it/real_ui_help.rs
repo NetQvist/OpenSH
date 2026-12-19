@@ -1,4 +1,4 @@
-//! The help page and the credits page on real data (`documentation/ui/screens.md`, "Help
+//! The help page and the credits page on real data (`documentation/ui/screens/help-credits.md`, "Help
 //! page" and "Credits"): in every set the help file has its sections, every section button
 //! of `Page help` names a section the file has and shows it, Close closes the page, and
 //! every string the two pages show resolves; the credits page's scroll rolls OpenSH's own

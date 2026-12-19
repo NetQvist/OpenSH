@@ -1,9 +1,9 @@
-//! Naval grid squares (`notes/content/world/naval-grid.md`; `documentation/campaign/careers.md`,
+//! Naval grid squares (`notes/content/world/naval-grid.md`; `documentation/campaign/careers/flotilla-and-grids.md`,
 //! "Careers"): two letters name a large square, each following digit picks one of its 3 × 3
 //! parts in reading order (1 top left, 9 bottom right), so `BE47` is part 7 of part 4 of `BE`.
 //!
-//! The large squares are measured from the stock install's printed campaign map (a picture in
-//! its documentation folder, `notes/manual/campaign-map.md`): the map is a plate carrée whose
+//! The large squares are measured from the stock install's campaign map (a picture in
+//! its documentation folder): the map is a plate carrée whose
 //! drawn coast matches the world relief (registered on it, 91–98 % agreement) and whose grid
 //! lines give each square's edges to about ±0.05°. Its inset shows the reading-order
 //! numbering of the parts (`ES1`..`ES9`, `ES31`..`ES39`). Squares are 8.1° of latitude tall;
@@ -11,8 +11,7 @@
 //! north), so that they keep a similar area. Rows beyond the map (`AP`..`AS`) and squares the
 //! map leaves out (`CL`, `CM`, `GR`) continue the measured rows (*ours*).
 //!
-//! The in-game navigation map (observed by an agent playing the original stock game,
-//! 2026-12-12; `notes/observed/ui/navigation-map.md`) shows that the large squares of the North
+//! The in-game navigation map shows that the large squares of the North
 //! Sea row are not split regularly: `AN` is eleven rows of two-digit squares tall (60.9° to
 //! 51.0° N), its upper rows have wider squares than its lower ones, its edges step, and its
 //! blocks of nine are laid out and numbered as drawn there (`41 42 43 31 32 33` along one
@@ -202,18 +201,17 @@ const AN_UPPER: f64 = 14.5 / 8.0;
 
 /// The irregular large squares.
 ///
-/// `AN` (North Sea), observed on the in-game navigation map (an agent playing the original
-/// stock game, 2026-12-12; `notes/observed/ui/navigation-map.md`, `notes/content/world/naval-grid.md` "The A
-/// row"): eleven rows of 0.9° from 60.9° down to 51.0° N; the upper five rows have squares
+/// `AN` (North Sea), as drawn on the in-game navigation map (`notes/content/world/naval-grid.md`
+/// "The A row"): eleven rows of 0.9° from 60.9° down to 51.0° N; the upper five rows have squares
 /// of 1.8125° from 5.0° W (seven to 7.69° E in the top two rows, eight to 9.5° E below),
 /// the lower six 1.5° squares from 2.5° W (the sixth row from 4.0° W, the last row only six
-/// squares). Labels seen: rows three to five from 1.375° W (`41`..`39`), rows six to ten
-/// from 1.0° W, the bottom row's `78`, `87`, `88`, `89`. *Ours* (unseen, Low): the
+/// squares). Labels: rows three to five from 1.375° W (`41`..`39`), rows six to ten
+/// from 1.0° W, the bottom row's `78`, `87`, `88`, `89`. *Ours* (Low): the
 /// squares west of them (`51`, `54`, `57`, `71`, `74`, `77`, `79`; the block of `1x` two
 /// squares wide and five rows deep, the `2x` block five wide and two deep, numbered in
-/// reading order like the observed `9x` block, the tenth place of a block written `0` and
-/// the block's digit like the observed `09`; the extra square at 4.0° W written `05`). The
-/// unseen numbering fits the patrol pools: the squares they never use (`AN17`, `AN19`,
+/// reading order like the `9x` block, the tenth place of a block written `0` and
+/// the block's digit like `09`; the extra square at 4.0° W written `05`). This
+/// numbering fits the patrol pools: the squares they never use (`AN17`, `AN19`,
 /// `AN25`, `AN32`, `AN33`, `AN57`, `AN71`, `AN72`, `AN85`) lie on land.
 pub const IRREGULAR: &[Irregular] = &[Irregular {
     name: "AN",

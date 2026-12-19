@@ -1,8 +1,8 @@
 # Saves
 
-How OpenSH writes and reads save files, per ADR 0021 (`decisions/0021-structured-versioned-saves.md`):
-structured, versioned JSON documents, never memory dumps. The original game's save files are
-not a model and are never opened.
+How OpenSH writes and reads save files:
+structured, versioned JSON documents, never memory dumps. Save files of the stock data set's
+format are only read by the career import (`campaign/career-import.md`).
 
 ## The framework (`opensh-save`)
 
@@ -25,7 +25,7 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
 ```
 
 - **Header** members: `format` (the kind's format version), `kind` (`career`, `patrol` or
-  `replay`: `game/replays.md`), `profile` (the data profile id of ADR 0019: `stock`, `oae`,
+  `replay`: `game/replays.md`), `profile` (the data profile id: `stock`, `oae`,
   `gwx`, `unknown`), `layers` (the folder names of the data layers above the base root,
   bottom to top; names only, never paths), `build` (the build that wrote it) and `written`
   (UTC). `format`, `kind` and `profile` are required; `build` and `written` are
@@ -46,8 +46,7 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
   stays as it was.
 - **Old saves**: the INI-style text saves of earlier builds (a `[save]` header or a `;`
   comment first) are refused with "this <kind> save is in the old text format of an
-  earlier build and cannot be loaded" (`SaveError::OldFormat`); there is no converter
-  (ADR 0021, "Amendment: JSON").
+  earlier build and cannot be loaded" (`SaveError::OldFormat`); there is no converter.
 
 ### Versions and upgrades
 
@@ -70,7 +69,7 @@ schema, so the machinery is tested while no real kind has a step.
 
 ### Development phase: base version
 
-Until versioning starts (ADR 0021, "Development phase"), every kind stays at
+Until versioning starts, every kind stays at
 **format 1**, the base version, with no upgrade steps and no old-format fixtures. Save
 layouts may change freely meanwhile without bumping `format`; a field added since loads its
 default, a field renamed is lost. Once versioning starts, each change bumps `format` and
@@ -123,7 +122,7 @@ pub struct Row {
 ## Career saves (`opensh_campaign::save`)
 
 Format 1 (base version): the header and the `career` member, the `Career` as it derives
-its save (keys in `campaign/careers.md`, "Career save file"; a career without a fit or
+its save (keys in `campaign/careers/save-file.md`, "Career save file"; a career without a fit or
 crew is completed on load); written atomically. The career lists of the menus are read the
 same way, through the game's career desk (`opensh::campaign::listing`): a save that is
 damaged, newer, in the old text format or of other data is not listed.
@@ -137,7 +136,7 @@ and continued on another is refused with the message above.
 Kind `patrol`, format 1. A patrol save holds the whole running game at one moment, so that
 loading it resumes exactly that moment: the restored simulation runs on bit for bit as the
 saved one would have (same random draws, same tick, same order of everything). It is built
-from named fields, one member per subsystem, never from memory (ADR 0021 point 5).
+from named fields, one member per subsystem, never from memory.
 
 ### What is in it
 
@@ -188,11 +187,10 @@ back are released after loading. A save whose
 classes or start units do not match the rebuilt scenario (a changed mission file or data)
 is refused with `cannot restore the save: ...`.
 
-**Re-made at load.** Two states a loaded game starts afresh on purpose, as the original
-does (they are saved all the same, for a load in step, below). The sweeping beams of the watches, hydrophones and sonars start at
-their first sector (twoteam/answers_round5_detect.md AI 2.5 (A)), and the player boat's
-crush-depth spread is drawn again from the save time (twoteam/answers_round6_keeping.md DIV
-8.5 (A?)). One step holds them, `SimState::apply_load_resets`: `opensh_sim::save::restore`
+**Re-made at load.** Two states a loaded game starts afresh on purpose
+(they are saved all the same, for a load in step, below). The sweeping beams of the watches, hydrophones and sonars start at
+their first sector (AI), and the player boat's
+crush-depth spread is drawn again from the save time. One step holds them, `SimState::apply_load_resets`: `opensh_sim::save::restore`
 calls it last (the beams back to the start, the spread drawn again at the next tick). The
 save, soak and replay determinism checks (`real_save_*`, `real_saves_*`,
 `real_collision_save_round_trip_and_determinism`, `tools/soak.py`) apply it to the
@@ -315,8 +313,7 @@ batches.
 ### When saving is allowed
 
 Saving is never refused: at any moment of a mission or patrol the player can save, in the
-middle of an engagement or in a mission's opening too (twoteam/behaviour_spec_two_team.md
-8.15 (A)). Only a game with no boat to save, or a patrol that is over, has nothing to save
+middle of an engagement or in a mission's opening too. Only a game with no boat to save, or a patrol that is over, has nothing to save
 (`saves::capture`). There is no quick-save key; the in-game menu's Save is the way to save.
 Loading is always allowed.
 

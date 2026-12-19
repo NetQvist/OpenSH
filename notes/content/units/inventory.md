@@ -67,7 +67,7 @@ Columns: speeds in knots for ships, raw cfg numbers for aircraft; `L x B` metres
 | NTRW_ | PCTrawler | Armed Trawler | 0 | 19 countries | 12 | 48.6 x 7.5 | 18.5/2.5 | 530 | 30 | - |
 | NVV | VV | Victory Cargo | 102 | US | 17 | 139.6 x 18.5 | 29.2/7.3 | 7600 | 230 | - |
 
-Observations: 12 destroyer classes (type 4), 4 destroyer escorts, 4 battleships, 3 patrol-class craft, 16 merchant/transport classes (3 tankers, 6 cargo, 3 transports, 4 coastal vessels) and 7 icebergs make up most of the stock sea list. The three carriers (`CVEBogue`, `CVECasablanca`, `CVIllustrious`) are the only ships with `[AirGroup N]` lists. Gaps: the 7 icebergs lack `.dsd .val .log .shp .sil` (props, not museum objects); no other sea unit lacks a companion. 14 units have 1-4 extra texture files `_T01..` (the three fishing boats, the auxiliary cruiser `NAXC` and nine merchant/tanker/liner units).
+In sum: 12 destroyer classes (type 4), 4 destroyer escorts, 4 battleships, 3 patrol-class craft, 16 merchant/transport classes (3 tankers, 6 cargo, 3 transports, 4 coastal vessels) and 7 icebergs make up most of the stock sea list. The three carriers (`CVEBogue`, `CVECasablanca`, `CVIllustrious`) are the only ships with `[AirGroup N]` lists. Gaps: the 7 icebergs lack `.dsd .val .log .shp .sil` (props, not museum objects); no other sea unit lacks a companion. 14 units have 1-4 extra texture files `_T01..` (the three fishing boats, the auxiliary cruiser `NAXC` and nine merchant/tanker/liner units).
 
 ### Air (13)
 

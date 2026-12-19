@@ -6,20 +6,18 @@ file (others link to it); keep them short and current. The hard rules are in `/C
 ## Always (every session)
 | File | Load when… |
 |------|------------|
-| `clean-room.md` | Always: forbidden sources, a summary of the allowed ones, what to do at the boundary. |
-| `naming.md` | Always: never naming the original game; leaks through paths and file names; the name check, run by hand before commits. |
-| `assets.md` | Always: `assets/` and the original install are read-only; reading the data; the data sets. |
+| `naming.md` | Always: never naming the game the data comes from; leaks through paths and file names; the name check, run by hand before commits. |
+| `assets.md` | Always: `assets/` and the game install are read-only; reading the data; the data sets. |
 | `paths.md` | Always: relative paths and environment variables only. |
 
 ## By task
 | File | Load when… |
 |------|------------|
-| `sources.md` | Using a source other than the data: the details of each allowed source (videos, official pages, history, other engines, the observer's knowledge, mod packs and their audited documents). |
-| `asset-exceptions.md` | The observer approved changing the research data: the ACL and the exception process. |
-| `provenance.md` | Writing or checking a note: citation forms, confidence levels, value precedence, fitting values. |
+| `sources.md` | What OpenSH builds from: the data, its own playtests, history, standards, libraries and other engines' techniques; licences. |
+| `asset-exceptions.md` | The user approved changing the research data: the ACL and the exception process. |
+| `provenance.md` | Documenting a value: markers, confidence levels, value precedence, fitting values. |
 | `format-analysis.md` | Analysing a data format from the bytes; writing a format note. |
-| `original-install.md` | Observing the original game (playing, screenshots, timings). |
-| `documentation-workflow.md` | Writing notes, docs or ADRs: the layout of `documentation/` and `notes/` (topic folders, README indexes, size cap), adding or moving a file; images; `mistakes.md`; the milestone review. |
+| `documentation-workflow.md` | Writing notes or docs: the layout of `documentation/` and `notes/` (topic folders, README indexes, size cap), adding or moving a file; images; `mistakes.md`; the milestone review. |
 | `rust-style.md` | Writing Rust: workspace and crates, dependencies, errors, logging, formatting. |
 | `code-conventions.md` | Writing engine code: layering, values from the data, camera and world state, size limits, modern techniques, readable code. |
 | `simulation.md` | Building or fitting the simulation's physical models (motion, buoyancy, planes, forces): sign checks, force and moment from the same terms, probes after a change. |
@@ -34,7 +32,8 @@ file (others link to it); keep them short and current. The hard rules are in `/C
 | `agents.md` | Delegating to subagents: model choice, briefs, headless runs, what agents may edit; the coordinator's routine. |
 | `build-folders.md` | Building with cargo (target dirs) and cleaning up disk space. |
 
-Knowledge itself lives elsewhere: start at `documentation/README.md` (the new engine) or
-`notes/README.md` (the original), and follow the folder indexes down.
+Knowledge itself lives in `documentation/README.md` (the engine); follow the folder indexes
+down. `notes/` holds research notes on the game data and real-world history;
+`documentation/` does not cite them.
 
 New topic -> new file here + a row in this table.

@@ -72,10 +72,12 @@ pub(crate) struct FlightScratch {
     targets: Vec<run::Target>,
 }
 
-/// Per launcher: reload rates, the deck transfer (broken off with an enemy near), the
-/// doors (a shot waiting for its door leaves once it is open) and the reloads.
+/// Per launcher: reload rates, restowing the stores, the deck work (dropped when the boat
+/// leaves the surface, broken off by the packs' alarm, held by their weather and speed
+/// rules), the doors (a shot waiting for its door leaves once it is open) and the reloads.
 fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
+    let realistic = state.realism.realistic_reload;
     // Shots whose door has just opened (fired after the loop: a launch spawns a unit).
     let mut ready: Vec<(UnitId, Shot)> = Vec::new();
     for i in 0..state.weapons.launchers.len() {
@@ -83,21 +85,24 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
             continue;
         }
         let unit = UnitId(i as u32);
-        let rates = if state.units[i].alive {
+        let alive = state.units[i].alive;
+        let rates = if alive {
             reload_rates(state, unit)
         } else {
             [0.0; 2]
         };
         state.weapons.reload_rates[i] = rates;
-        let allowed = transfer_allowed(state, unit);
-        let running = allowed.is_ok() && state.units[i].alive;
-        // Under the packs' rules an enemy coming near is an alarm: the transfer is broken
-        // off and the deck secured (`interrupt_transfer`).
-        if allowed == Err(TransferRefusal::EnemyNear)
-            && state.weapons.launchers[i]
-                .as_ref()
-                .is_some_and(|l| l.transfer.is_some())
-        {
+        let ordered = state.weapons.launchers[i]
+            .as_ref()
+            .is_some_and(Launcher::deck_work_ordered);
+        let (allowed, paces) = if ordered && alive {
+            (transfer_allowed(state, unit), deck_paces(state, unit))
+        } else {
+            (Ok(()), [0.0; 2])
+        };
+        // Under the packs' rules an enemy coming near is an alarm: the work is broken off
+        // and the deck secured (`interrupt_transfer`).
+        if ordered && allowed == Err(TransferRefusal::EnemyNear) {
             interrupt_transfer(state, unit);
         }
         let Some(l) = state.weapons.launchers[i].as_mut() else {
@@ -106,12 +111,21 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if l.securing > 0.0 {
             l.securing = (l.securing - DT).max(0.0);
         }
-        if running && let Some(tr) = l.transfer.as_mut() {
-            tr.left -= DT;
-            if tr.left <= RELOAD_EPSILON
-                && let Some(tr) = l.transfer.take()
-            {
-                l.finish_transfer(tr);
+        // The rooms load their empty tubes before they bring anything down from the deck.
+        if alive {
+            l.auto_reload(realistic);
+            // Restowing the stores, at the tube work's pace, while no tube is worked.
+            l.tick_restows(rates);
+        }
+        if ordered {
+            l.adopt_old_transfer(realistic);
+            match allowed {
+                // Leaving the surface drops every order: the torpedoes stay on deck and the
+                // work done is lost.
+                Err(TransferRefusal::NotSurfaced) => l.deck_orders.clear(),
+                Err(TransferRefusal::RoughSea) => l.weather_turns(),
+                Ok(()) if alive => l.tick_deck_work(paces),
+                _ => {}
             }
         }
         for t in &mut l.tubes {
@@ -262,6 +276,48 @@ fn resolve(
                 },
             });
         }
+        run::Outcome::Grounded { position, armed } => {
+            // An armed contact pistol fires against the bottom as against a hull: by the
+            // angle it strikes the slope at, a dud by its type's chance; a dud, or a pistol
+            // not yet armed, and the torpedo is simply lost.
+            let date = if dated_on != 0 {
+                Some(dated_on)
+            } else {
+                state.weapons.config.date
+            };
+            let dud = match date {
+                Some(date) => {
+                    let off = bottom_off_square(state, &state.bodies[i]);
+                    dated_reliability(state, date, params.family, params.propulsion).impact_dud(off)
+                }
+                None => 0.0,
+            };
+            let failed =
+                impact_roll < dud || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
+            state.units[i].alive = false;
+            state.bodies[i].speed = 0.0;
+            if armed && !failed {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoPremature {
+                        torpedo: id,
+                        position,
+                    },
+                });
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::Explosion {
+                        position,
+                        strength: params.impulse,
+                    },
+                });
+            } else {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::TorpedoRanOut { torpedo: id },
+                });
+            }
+        }
         run::Outcome::UnderKeel { target, position } => {
             state.units[i].alive = false;
             state.bodies[i].speed = 0.0;
@@ -284,7 +340,9 @@ fn resolve(
                 tick,
                 kind: SimEventKind::Explosion {
                     position,
-                    strength: params.impulse * reliability::UNDER_KEEL_FACTOR,
+                    // The warhead itself: under the keel it reaches more of the hull
+                    // (`damage::flotation`), it is not a bigger charge.
+                    strength: params.impulse,
                 },
             });
         }
@@ -310,11 +368,10 @@ fn resolve(
             };
             let failed = impact_roll < dated
                 || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
-            // A soft graze of an armed pistol that fails runs on (B 2.7 (A)): it bounces off
-            // the hull relative to the ship (`run::graze`), the pistol still armed, free to
-            // strike and fire again; a harder dud ends the run.
-            if failed
-                && armed
+            // A soft graze that does not fire, of a pistol that fails or is not yet armed, runs
+            // on (B 2.7 (A)): it bounces off the hull relative to the ship (`run::graze`), free
+            // to strike and fire again (once armed); a harder dud ends the run.
+            if (failed || !armed)
                 && face != DVec3::ZERO
                 && run::closing_speed(
                     heading,
@@ -358,6 +415,29 @@ fn resolve(
             }
         }
     }
+}
+
+/// How far (radians, 0..π) a torpedo on `body` strikes off square to the sea bed or shore
+/// under it: the angle between its line of run (heading and pitch) and the bottom's slope
+/// there, from the floor's depth a metre either side (a flat bottom where it is not known).
+fn bottom_off_square(state: &SimState, body: &crate::state::Body) -> f64 {
+    let p = body.position;
+    let depth = |dx: f64, dz: f64| state.seabed.depth_at(p.x + dx, p.z + dz);
+    let slope = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => (a - b) / 2.0,
+        _ => 0.0,
+    };
+    // The bottom's upward normal: its height is minus the depth.
+    let normal = DVec3::new(
+        slope(depth(1.0, 0.0), depth(-1.0, 0.0)),
+        1.0,
+        slope(depth(0.0, 1.0), depth(0.0, -1.0)),
+    )
+    .normalize();
+    let (sh, ch) = body.heading.sin_cos();
+    let (sp, cp) = body.pitch.sin_cos();
+    let run = DVec3::new(sh * cp, sp, -ch * cp);
+    (-run.dot(normal)).clamp(-1.0, 1.0).acos()
 }
 
 /// Live ships and submarines with a hull, in id order, except the torpedo itself, into
@@ -429,10 +509,44 @@ fn loudness(state: &SimState, unit: UnitId, body: &crate::state::Body) -> f64 {
 }
 
 /// A uniform number in [0, 1) from the scenario seed, the tick and the unit (no call-order
-/// dependence; ADR 0016).
+/// dependence).
 pub(super) fn roll(seed: u64, tick: u64, unit: UnitId) -> f64 {
     use opensh_core::rng::{GOLDEN, splitmix64, unit_f64};
     unit_f64(splitmix64(
         seed ^ tick.wrapping_mul(GOLDEN) ^ (u64::from(unit.0) << 32),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::seabed::SlopedSeabed;
+    use std::f64::consts::FRAC_PI_2;
+
+    #[test]
+    fn a_grounding_torpedo_strikes_the_bottom_by_its_slope_and_its_dive() {
+        let mut state = SimState::new(1);
+        let run = |heading: f64, pitch: f64| crate::state::Body {
+            position: DVec3::new(0.0, -20.0, 0.0),
+            heading,
+            pitch,
+            ..crate::state::Body::default()
+        };
+        // No floor known: a flat bottom. Running level it grazes it (90° off square); nosing
+        // down 30° it strikes 60° off; straight down, square on.
+        assert!((bottom_off_square(&state, &run(0.0, 0.0)) - FRAC_PI_2).abs() < 1e-12);
+        let down = bottom_off_square(&state, &run(0.0, -30f64.to_radians()));
+        assert!((down - 60f64.to_radians()).abs() < 1e-12, "{down}");
+        assert!(bottom_off_square(&state, &run(0.0, -FRAC_PI_2)).abs() < 1e-6);
+        // A bottom rising 45° to the west: a level run west meets it 45° off square, one
+        // east runs away from it.
+        state.set_seabed(Some(std::sync::Arc::new(SlopedSeabed {
+            depth: 20.0,
+            gradient: glam::DVec2::new(1.0, 0.0),
+        })));
+        let west = bottom_off_square(&state, &run(-FRAC_PI_2, 0.0));
+        assert!((west - 45f64.to_radians()).abs() < 1e-9, "{west}");
+        let east = bottom_off_square(&state, &run(FRAC_PI_2, 0.0));
+        assert!((east - 135f64.to_radians()).abs() < 1e-9, "{east}");
+    }
 }

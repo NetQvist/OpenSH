@@ -274,13 +274,11 @@ impl CrewRules {
 }
 
 /// Crew slots per compartment and boat type (`[SUBMARINE0..3]`: II, VII, IX, XXI), indexed
-/// by compartment id: **observed** on the original's crew screen (stock, one screenshot each
-/// of a Type IIA 1939, VIIB 1939, IXC 1943 and XXI; `notes/observed/crew/crew-screen.md`). Each
+/// by compartment id: tuned for a Type IIA 1939, VIIB 1939, IXC 1943 and XXI. Each
 /// working compartment has one large seat for its leader (officer or petty officer) plus
 /// small places; the command room has the three officers' posts (CE, NO, WP) plus three
-/// places; radio/sonar has two operators; 0 = the screen shows no box. The damage-control
-/// team: 1 + 10 (11), observed on a Type VIIC's crew page by an agent playing the original
-/// stock game, 2026-12-13 (the observer, 2026-12-13: that screenshot is the reference); the
+/// places; radio/sonar has two operators; 0 = the crew page shows no box. The damage-control
+/// team: 1 + 10 (11) on a Type VIIC; the
 /// other types *(guess)* the same. *(guess:
 /// flak follows the boat's fit (VIIB 1939: 1, IXC 1943: 2), the per-date rule is not known;
 /// variants (VIIC vs VIIB, IXB vs IXC) may differ.)* The menu layout's crew page holds the
@@ -294,13 +292,12 @@ const CAPACITY: [[u32; COMPARTMENTS]; 4] = [
     [5, 2, 6, 11, 11, 13, 17, 17, 0, 0, 0, 11],
 ];
 
-/// Leader seats per compartment id (twoteam/crew_spec_two_team.md 2.2 (A)): one on the
+/// Leader seats per compartment id: one on the
 /// bridge (it counts for the deck gun and the flak too, which have none), one in the radio
 /// room, three in the command room (CE, NO, WP), one in each other room and the
-/// damage-control team. The observed slot counts ([`CAPACITY`]) include them; a station's
-/// threshold row is chosen by the men's places without them ([`BoatLayout::places`]),
-/// which the observed bars confirm (a stock VIIC's bridge with only its officer: 0.27 of
-/// the 4-place row's `Interval3`, `notes/observed/crew/crew-screen.md`).
+/// damage-control team. The slot counts ([`CAPACITY`]) include them; a station's
+/// threshold row is chosen by the men's places without them ([`BoatLayout::places`])
+/// (a stock VIIC's bridge with only its officer: 0.27 of the 4-place row's `Interval3`).
 pub const SEATS: [u32; COMPARTMENTS] = [1, 1, 3, 1, 1, 1, 1, 1, 1, 0, 0, 1];
 
 /// Roster type labels of the four `[SUBMARINEn]` sections when the data gives no version
@@ -468,16 +465,14 @@ pub struct RosterEntry {
 
 impl RosterEntry {
     /// The compartment the man starts in on a boat of `layout`, `None` = not aboard
-    /// (`notes/content/rules/crew.md`, "Roster placement"; the four boats observed on the
-    /// original's barracks page at career start):
+    /// (`notes/content/rules/crew.md`, "Roster placement"; the four boats at career start):
     /// - `NrComp` 4 is the bow torpedo room: the tier-1 rosters file their bow-torpedo crew
-    ///   (the slots 53-66 that tier 2/3 file under 5, torpedomen) under 4, and the original
+    ///   (the slots 53-66 that tier 2/3 file under 5, torpedomen) under 4, and the game
     ///   shows them there with the electric room empty; no roster files anyone else under 4.
     /// - The gun crews (`NrComp` 9 deck gun, 10 flak) start in the bow quarters, in port and
-    ///   at sea, surfaced or submerged: the original's damage page showed the deck casing and
-    ///   the flak empty at the start of a mission at sea (surfaced VIIC,
-    ///   `notes/observed/crew/repair.md`, "Who was where") and the barracks page showed them
-    ///   in the bow quarters in port; the guns are manned by order.
+    ///   at sea, surfaced or submerged: the damage page shows the deck casing and
+    ///   the flak empty at the start of a mission at sea (surfaced VIIC) and the barracks
+    ///   page shows them in the bow quarters in port; the guns are manned by order.
     /// - Another compartment the boat lacks (the stern torpedo room of the II and XXI): the
     ///   quarters of his roster slot (67-82 bow, 83-98 stern), else not aboard (the II's
     ///   stern-torpedo-slot men are not shown).

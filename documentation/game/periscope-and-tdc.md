@@ -3,30 +3,27 @@
 ## Periscope and TDC
 
 The attack stations (`opensh-hud/src/periscope.rs`, `tdc_panel.rs` with its drawing in `tdc_panel/draw.rs`,
-`recognition_ui.rs`, all in `opensh-hud`; manual:
-`notes/manual/attack-stations.md`, `torpedo-attacks.md`; observed in screenshots of the original
-and in the original stock game: `notes/observed/ui/stations.md`). Drawn with the overlay canvas, plain and readable; the
-art-styled panels of ADR 0008 come later.
+`recognition_ui.rs`, all in `opensh-hud`). Drawn with the overlay canvas, plain and readable; the
+art-styled panels come later.
 
 **Optics** (`periscope::Optic`). Zoom levels and field angle are the data set's
-(`data/Library/Cameras.dat`, `Optical.ZoomLevels`, `CameraParams.AngularAngle`;
-`notes/formats/controllers/README.md`), read at start (`profile::read_optics`, "Data profile");
+(`data/Library/Cameras.dat`, `Optical.ZoomLevels`, `CameraParams.AngularAngle`), read at start (`profile::read_optics`, "Data profile");
 the stock values below are the fallback (OAE: attack periscope 60°, observation 1.5/6×,
 UZO 1/6.6×, binoculars 8× 90°; GWX: attack periscope 50.75°, UZO 7.1×, binoculars 8×). The
 reticle marks and the stadimeter/speed-clock maths are the simulation's
 (`opensh_sim::tdc::notepad`):
 
-| Optic | Key | Zoom | Field at 1× | Reticle marks (manual p. 39) | Mask |
+| Optic | Key | Zoom | Field at 1× | Reticle marks | Mask |
 |---|---|---|---|---|---|
 | attack periscope | F3 | 1.5× / 6× | 57.265° | 1° / 5°, high power 0.25° / 1.25° | circle |
 | observation periscope | `O` | 1× / 4× | 57.265° | same | circle |
 | UZO (surfaced only) | `U` | 7× | 57.265° | 0.2° / 1° | two eyepieces |
 | bridge binoculars | `B`, F4 + Tab | 7× | 91.8° | cross | two eyepieces |
 
-Geometry (ADR 0008): the optic circle is centred, radius 0.36 × the screen height
+Geometry: the optic circle is centred, radius 0.36 × the screen height
 (`periscope::optic_radius`; smaller, down to 0.26, when the screen is too narrow for the TDC
 panel at its smallest scale beside it, e.g. 1024 × 768); the field
-across its diameter is the field angle / magnification (Likely: the original's periscope
+across its diameter is the field angle / magnification (Likely: the stock periscope
 viewport is square at 4:3 and the angle spans it); the camera's vertical field of view is
 derived from it (`periscope::fov_y`), so reticle marks, the lock pick and the stadimeter
 use the camera's projection and read the same at 4:3, 16:9 and 21:9. Around the optic a
@@ -49,7 +46,7 @@ instruments: each keeps its own train (bearing relative to the bow), elevation a
 periscope's station keeps where it points; coming back (F3, `O`, the stations bar) shows it
 where it was left (`View::set_mode`), whatever view came between. The other first-person
 views (bridge, UZO, binoculars) go on from the last aim as before; the guns start at their
-rest direction. Both stations work alike (manual: "the same controls"), so the TDC, the lock
+rest direction. Both stations work alike, so the TDC, the lock
 pick, the card and the notepad take the bearing of the periscope looked through. The drawn
 masts turn with their own scope (`documentation/rendering/periscope.md`); saves keep both
 aims (`documentation/saves.md`).
@@ -59,8 +56,8 @@ closest to the crosshair within half the optic's field; outside the optics on th
 It picks among the held contacts and the ships the boat has in plain sight
 (`periscope::lockable`, `PlayerView::sighted`; `simulation/tdc.md`, Lock): a ship the
 optic draws beyond the watch's sighting range locks too (*our choice*). The lock gives the bearing only (the TDC follows it every tick); range,
-course and speed stay what they were until the card is sent. Observed in
-the original stock game: the optics' card (ship, range, AOB, speed) is filled
+course and speed stay what they were until the card is sent.
+The optics' card (ship, range, AOB, speed) is filled
 from the crosshair's contact before any lock, and only its tick (accept) passes the data to
 the TDC; without it the TDC keeps its previous (or zero) inputs and the shot misses.
 
@@ -75,11 +72,9 @@ sends the notepad (below); `Estimate` is refused. The page's targeting button (t
 shows the mode in force and switches it (`TdcCommand::ManualTargeting`): expert = the patrol's
 copy of the realism option `ManualTargetingSystem` on (the player measures), casual = off (the
 crew's estimate); the stored setting, the realism percentage and the renown stay as they
-were, and each mission load sets the copy back from the setting (twoteam/behaviour_spec_two_team.md
-3.6 (A)). In OAE and GWX the estimate's range is rounded by the profile's `[REPORTS]
+were, and each mission load sets the copy back from the setting. In OAE and GWX the estimate's range is rounded by the profile's `[REPORTS]
 RangeSteps` (`Tuning::estimate_range`: 50 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to
-9 km, 1 km to 12 km, 2 km beyond, to the nearest step; twoteam/behaviour_spec_two_team.md 3.7
-(A)); stock keeps it exact. The same steps round the watch officer's nearest-contact report;
+9 km, 1 km to 12 km, 2 km beyond, to the nearest step); stock keeps it exact. The same steps round the watch officer's nearest-contact report;
 no other report (sound man, radar, sonar echo) is rounded. The gyro-angle counter shows the TDC's
 solution and so changes when the card is sent. The weapons officer's "target nearest"
 orders lock and send. No realism setting for the tick was found in the data. With the TDC's
@@ -89,8 +84,7 @@ AOB and speed dials take the player's values and the TDC holds them.
 **Recognition manual** (`N`, "Manual"). One page per ship class of the data: the Sea units
 whose folder holds a silhouette `<Folder>_sil.tga` (`UnitEntry::in_recognition_manual`;
 stock 49 of 56, OAE 185 of 200, GWX 170 of 186). The units without one are exactly the props
-(icebergs, the packs' buoys, barriers, drifting mine and a seaplane;
-`notes/content/units/unit-folders.md`), so they get no page. The page list and order are
+(icebergs, the packs' buoys, barriers, drifting mine and a seaplane), so they get no page. The page list and order are
 `opensh_ui::recognition::load_book`'s: merchants (`UnitType` 100–105) first, then the rest,
 each by `UnitType` and class id. A page shows the class id, merchant/warship, the silhouette
 (side view on a height grid plus 0°/20°/45° views), length, beam, tonnage (mass), top speed,
@@ -107,10 +101,10 @@ one is no merchant). It stays in the world for collisions and drawing.
 
 **Notepad** (top of the panel): ship and mast, range (m and hm), AOB (S/P), speed, each
 with −/+ (100 m, 5°, 0.5 kn; Shift ×10, ×3, ×4) and P/S; buttons:
-- **Stadi**: the stadimeter (manual p. 39): put the crosshair's horizontal line on the
+- **Stadi**: the stadimeter: put the crosshair's horizontal line on the
   target's waterline, the red line follows the mouse (or Up/Down) to the masthead; click or
-  Enter takes range = mast / tan(α) (the manual prints sin; equal to 0.1 % below 2.5°).
-  Needs an identified mast (wrong identification → wrong range, as in the original).
+  Enter takes range = mast / tan(α) (the sine form agrees within 0.1 % below 2.5°).
+  Needs an identified mast (wrong identification → wrong range).
 - **Clock** / **Stop**: two timed sightings (bearing from the TDC when locked, else the
   view; range from the notepad, so measure it again before stopping; at least 5 s apart)
   give the target's displacement → speed and course → AOB at the current bearing.
@@ -136,7 +130,7 @@ simulation fires it), others read "select to solve". Clicking a row selects the 
 
 **Typed values.** The TDC page's dials take a typed value after a double-click (range in
 metres, speed in knots, angle on bow, bearing, spread and pattern angles in degrees,
-torpedo depth and pattern lengths in metres; *our choice*, the original only turns them):
+torpedo depth and pattern lengths in metres; *our choice*, the stock dials only turn them):
 `documentation/ui/hud/dials-and-tdc.md`.
 
 **Headless.** `tdc …` script orders (above) run the same `AttackUi::apply` as the window;
@@ -157,14 +151,13 @@ stadimeter, clock twice, send, fire) hit a synthetic crossing merchant;
 attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 m at 60 s,
 clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
 
-**Chronometer and launched torpedoes** (manual p. 18; twoteam/behaviour_spec_two_team.md 3.6
-(A)). A click on the chronometer's face starts the stopwatch, the next stops it, the third
+**Chronometer and launched torpedoes**. A click on the chronometer's face starts the stopwatch, the next stops it, the third
 resets it (`PageCommand::Chronometer`; held at 59:59; it no longer starts by itself at a
 launch). The launched-torpedo icons (`Torp1`..`Torp6`, up to six) are clickable
 (`PageCommand::SelectTorpedo`): the selected one is tinted and the red needle (dials 40/41,
 `DIAL_TORP_ESTIM_*`) counts down its time left, the TDC's run-time estimate at the moment
 of firing (`Game::torpedo_estimates`) minus the time since, so a wrong range makes the
-timer wrong as the manual says; a second click deselects, and with none selected the
+timer wrong; a second click deselects, and with none selected the
 needle shows the solution's estimate for the next shot.
 
 **Open:** the depth meter (the head height is in `PeriscopeView::head_height`); the AOB tool; display names and nationalities

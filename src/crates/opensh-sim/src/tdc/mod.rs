@@ -1,10 +1,9 @@
 //! The torpedo data computer (TDC) of each submarine (owner: weapons). Model and open
-//! values: `documentation/simulation/tdc.md`, section "TDC"; behaviour from the manual
-//! (`notes/manual/torpedo-attacks.md`, `notes/manual/attack-stations.md`).
+//! values: `documentation/simulation/tdc.md`, section "TDC".
 //!
 //! - Target data: bearing, range, angle on bow (AOB) and speed. Internally the TDC keeps the
 //!   target's true course, so a new bearing from the optic corrects the AOB automatically
-//!   (manual p. 40, 43). With auto-update it dead-reckons the range (and, with the optic
+//!   With auto-update it dead-reckons the range (and, with the optic
 //!   input off, the bearing) from its own solution and the boat's motion.
 //! - Lock: the TDC follows a held contact's bearing only. Range, course and speed come in
 //!   when the attack card's tick sends them ([`TdcCommand::Estimate`]: the crew's estimate
@@ -42,11 +41,10 @@ pub use solve::{Launch, Solution, Track};
 pub const MAX_DEPTH: f64 = weapons::MAX_RUNNING_DEPTH;
 /// Fallback depth setting in metres for a boat without torpedo classes (a set whose
 /// classes lack `depth`): the dial of a boat with torpedoes starts at its carried class's
-/// `depth` ([`TdcState::set_start_depth`]; 4 in every torpedo class of every set; observed
-/// dial at about 4 m).
+/// `depth` ([`TdcState::set_start_depth`]; 4 in every torpedo class of every set; the
+/// dial starts at about 4 m).
 pub const DEFAULT_DEPTH: f64 = 4.0;
-/// Widest spread angle (OBSERVED: the TDC's spread dial reads 0–20 degrees,
-/// `notes/observed/ui/stations.md`).
+/// Widest spread angle (the TDC's spread dial reads 0–20 degrees).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
 /// Seconds between the torpedoes of a salvo from one torpedo room: 3 s (twoteam/behaviour_spec_two_team.md
 /// 3.4 (A); the data and the manual give none; no observation of the interval yet; replaces

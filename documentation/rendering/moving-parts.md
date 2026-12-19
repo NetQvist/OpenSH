@@ -3,7 +3,7 @@
 ## Gun mounts
 
 The deck guns and flak of the boats and the ships' guns train and elevate (game side,
-`opensh/src/world/guns.rs`; data: `notes/formats/dat/unit-assembly.md`, "Gun mounts"). The assembled
+`opensh/src/world/guns.rs`). The assembled
 model's `Turret`s (`opensh-assets`, from the mounted gun's `wpn_Cannon`/`obj_Turret`) name
 the training node and the elevating node with their limits and speeds; `GunRig::of` turns
 them into the scene instances under each node and the nodes' rest transforms when the
@@ -29,7 +29,7 @@ model loads.
   moving node with it (the gun cameras are children of the gun's body, placed by the gun's
   `.cam` `EditObjPos`: `game/rendering.md`, "Cameras"), so the eye rides
   the gun as it trains and elevates; the view direction stays the station's rest bearing
-  plus the look, level, as observed in the original stock game (`notes/observed/ui/stations-keys-and-bridge.md`, surfaced bridge, deck gun and flak).
+  plus the look, level (surfaced bridge, deck gun and flak).
 - **Muzzles**: each `Turret` carries its muzzles at rest (`Turret::muzzles`, model space),
   placed once the unit's equipment is in (a unit's own gun controller may sit on a mount
   point whose gun the `.eqp` mounts): through the `Fire.barrel` node (else the elevating
@@ -68,8 +68,7 @@ model loads.
 
 ### Wrecked guns
 
-A mount whose health is nil is shown as a wreck (`twoteam/behaviour_spec_two_team.md` 7.4
-(A): wrecked guns are swapped for their library wreck model, the intact gun vanishes at once;
+A mount whose health is nil is shown as a wreck (wrecked guns are swapped for their library wreck model, the intact gun vanishes at once;
 the wreck copies the gun's turn once, at the destruction).
 
 - **Which mount**: `MountTarget::wrecked` (`mount_targets`) is `mount_health <= 0`: a ship's
@@ -81,31 +80,31 @@ the wreck copies the gun's turn once, at the destruction).
   model drawn on its own): when a library gun is mounted, `add_library_wreck` mounts a wreck
   beside it on the same mount point and records its root in `Turret::wreck`: the library
   root the gun's `ObjectRemains` controller names, looked up among all library files
-  (`LibraryIndex::find`; `notes/formats/controllers/dat-effects.md`: the stock guns' `…01` /
-  `…01_DM` copies, GWX ships' `…_destroyed`; twoteam/behaviour_spec_two_team.md 7.4 (A)). The
+  (`LibraryIndex::find`: the stock guns' `…01` /
+  `…01_DM` copies, GWX ships' `…_destroyed`). The
   separate `Damage_*` library files are named by no controller and are not used. A gun
   without the controller, or whose name no library root carries, keeps its intact model. The wreck's camera dummies, crew graphs and clips are dropped (they would stand in
   for the intact gun's).
 - **Drawing** (`world::guns::pose_wrecks`, after the gun lays): the wreck's instances are
   shrunk to a point while the mount is whole; once wrecked the intact gun (its root's whole
-  subtree, base included) vanishes at once (7.4 (A)) and the wreck stands in its place, turned
+  subtree, base included) vanishes at once and the wreck stands in its place, turned
   by the training the gun had when it was destroyed (`GunAims` keeps that lay and the gone
   share per rig, `sunk_of`, 0 or 1; the wreck is a still model afterwards and does not turn
   on). The elevation goes only to named parts of the wreck; no wreck model has a part named by
   an `ObjectRemains` entry on a moving part (in any set), so only the turn is copied.
   A ship broken in two keeps its intact guns and hides the wrecks.
-- **Without a wreck model** (`GunRig::drop_depth`, `fallen`): the spec's third branch, the
+- **Without a wreck model** (`GunRig::drop_depth`, `fallen`): the
   intact gun drops through the deck by half its height (its subtree's bounds) falling from
-  rest with gravity (9.81 m/s^2) up to 6 m/s, then vanishes (7.4 (A)); its lay is frozen
+  rest with gravity (9.81 m/s^2) up to 6 m/s, then vanishes; its lay is frozen
   from the destruction (`GunAims::fall` counts the seconds, simulation time; a still has it
-  fallen already) and a repaired mount is whole again. The spec's first branch (a gun with
+  fallen already) and a repaired mount is whole again. A third case (a gun with
   collision spheres of its own in its `.zon`, thrown off as a loose piece) is not built:
   `opensh_assets::unit::gun_zones::collision_spheres` reads them and no library gun file of
-  any set has one (`notes/formats/zon.md`, "Gun collision spheres"), so no gun takes it.
+  any set has one, so no gun takes it.
   Land sites' guns are not wrecked.
 
 In a career the player's boat carries the conning tower and guns of its fit
-(`campaign/careers.md`, "Boat fit"); a single mission's boat keeps the class's dated
+(`campaign/careers/dockyard.md`, "Boat fit"); a single mission's boat keeps the class's dated
 `.eqp` entries. `BoatFit::model_links` (`opensh_sim::fit`) turns the fit into `.eqp`-style
 entries: the tower's model on `Z01` (`[Z01]` of `Basic.cfg`: the `Dummy<k>` whose `Idx<k>`
 is the `[CONING_TYPE]` index, `data/objects/Turm…_hd`; the XXI's `NULL`, its tower being
@@ -113,7 +112,7 @@ part of its hull) and, when the fit names guns, each position's mount (`M01`, `A
 `A02`, `S01`..`S03`, `guns::fitted::mount_name`) with `NULL` on the positions the fit
 leaves empty (the flak tower VIIC/4 has no deck gun). `UnitOptions::fitted` applies them
 after the dates and the loadout, so the fitted tower's own mount points take the fitted
-guns (`notes/formats/dat/unit-assembly.md`). The same index table is used by all three
+guns. The same index table is used by all three
 sets.
 
 Game side (`opensh/src/world/fitted.rs`): `PlayerFit::of` reads the fit from
@@ -124,7 +123,7 @@ station cameras (bridge, UZO, flak; `StationEyes::of`) and the bridge crew's soc
 
 **Tower emblem** (`UnitOptions::emblem`, `model::is_emblem_slot`): every tower of the three
 sets carries a texture-less material `cfg#E01` (grey, on two quads, one each side, their
-UVs spanning 0..1; `notes/formats/dat/unit-assembly.md`, "Emblem slots"). With an emblem
+UVs spanning 0..1). With an emblem
 (the career's `BoatFit::emblem`, `PlayerFit::emblem`, part of the slot key; the museum's
 boats the first flotilla's badge) the slot takes the picture, cut out by its alpha and
 clamped; without one its faces are left out (every other boat). The packs' textured
@@ -146,8 +145,7 @@ on the port mast, GEMA in front).
 
 ## Radar aerials
 
-`opensh_assets::aerials::radar_aerials` finds a model's turning aerials (data:
-`notes/formats/dat/unit-assembly.md`, "Radar aerials"); the game turns them in the draw list
+`opensh_assets::aerials::radar_aerials` finds a model's turning aerials; the game turns them in the draw list
 (`opensh/src/world/aerials.rs`, after the doors), each subtree with its node:
 
 - **On the beam**: a set whose `Sensors.dat` `SensorData` is `Revolving` (OAE and GWX:
@@ -163,7 +161,7 @@ on the port mast, GEMA in front).
 ## Control surfaces
 
 Rudders and diving planes turn on the model with the simulation (game side,
-`opensh/src/world/surfaces.rs`; data: `notes/formats/dat/unit-assembly.md`, "Control surfaces").
+`opensh/src/world/surfaces.rs`).
 `opensh_assets::surfaces` finds each model's surfaces (the unit `.sim`'s `Rudders`,
 `Front_diveplane` and `Rear_diveplane` node lists; a kind the `.sim` lists none of by node
 name) and their hinges (`ControlSurface::{hinge, axis}`: model Y for a rudder, X for a
@@ -185,7 +183,7 @@ instances.
   full starboard, seen from below against the surface (the trailing edges swing to
   starboard at a starboard rudder), a VIIC hard dive from the side (the dive model's
   −30° planes), and the stock XXI's bow from forward and above, surfaced (planes folded)
-  and dived (out across the hull, as the original's dived XXI shows them).
+  and dived (out across the hull).
 - **Folding planes**: a plane whose node the model turns about the vertical lies folded
   along the casing (only the XXI's bow planes, one node a side, 80°;
   `opensh_assets::PlaneFold`, hinge taken rigged out). It swings out about the vertical
@@ -201,7 +199,7 @@ instances.
 ## Torpedo-tube doors
 
 Each tube's outer shutter and cap open and shut on the model with the simulation (game side,
-`opensh/src/world/doors.rs`; data: `notes/formats/dat/unit-assembly.md`, "Torpedo-tube doors").
+`opensh/src/world/doors.rs`).
 `opensh_assets::doors::tube_doors` finds each tube's two door nodes (the unit `.sim`'s
 `wpn_SubTorpedoSys.Tubes[]` names, in the simulation's tube order: on the VIIC `…Door01_FRU`
 tube I starboard upper, `FLU` II port upper, `FRD` III starboard lower, `FLD` IV port lower,
@@ -215,7 +213,7 @@ stern). `DoorRig::of` takes each door's node subtree with its scene instances.
   hull's skin where it lies (the nearest hull vertex within 0.5 m facing within about 45°),
   so a shut shutter shades as part of the hull rather than as a flat plate.
 - **Source**: `UnitView::tube_doors` (tube order, 0 shut .. 1 open; `weapons::Launcher::doors`).
-  The simulation drives the whole sequence (`simulation/weapons.md`, "Tube doors"): a shot
+  The simulation drives the whole sequence (`simulation/weapons/firing-and-runs.md`, "Tube doors"): a shot
   from a shut tube shows the door opening over 5 s, the launch when it is open, the door
   held 1.2 s and then shutting over 5 s; a tube opened in advance shows only the launch and
   the shutting. The renderer only poses the share it is given.
@@ -227,16 +225,14 @@ stern). `DoorRig::of` takes each door's node subtree with its scene instances.
 - **Checked**: `real_doors` (every tube of every boat of the three sets has both doors; the
   shut pose is the rest pose, the open pose differs); headless stills of the stock VIIC's
   bow beside and ahead, shut, open and a four-tube salvo open, and of the stern tube
-  (`tools/local/game/doors/`, local), against the observations
-  (`notes/observed/combat/torpedo-camera.md`, "The doors"). A shut door (share at or below
+  (`tools/local/game/doors/`, local). A shut door (share at or below
   `SHUT_BELOW`, 1e-4) is never posed: it is drawn exactly as modelled.
 
 ## Torpedo launches
 
 A torpedo leaving its tube and running under water: the data's eject cloud at the tube
 mouth, the torpedo coming out slightly upward, and its own bubble trail from the screws
-(`opensh_render::launch`; reference: `notes/observed/combat/torpedo-camera.md`, "Opening a
-tube and firing" and "A launch and a running torpedo under water").
+(`opensh_render::launch`).
 
 ```rust
 renderer.set_launches(Some(&LaunchFrame {
@@ -251,13 +247,12 @@ renderer.set_launches(Some(&LaunchFrame {
   (the same `@torpedo_eject` generator in every set) and each torpedo model's `…_trail`
   generator (stock: one for all; the packs: steam, the G7ut and electric differ), looked up
   by the shooter's model and the torpedo's class (`EffectsTracker::torpedo_bubbles`).
-  Format: `notes/formats/controllers/dat-trail-particles.md`.
 - **Game side** (`opensh/src/launch.rs`, the record in `opensh-present/src/launch.rs`):
   `record` keeps each `TorpedoFired` event (the effects tracker, for 9 s); `visuals` places
   each at its tube's mouth on the shooter's model (`World::tube_mouth`) in the render frame,
   along the tube's axis raised by `LAUNCH_RISE` (6°). The torpedo itself is drawn where the
   simulation has it (it starts in its tube and slides out over the eject time,
-  `simulation/weapons.md`), with no launch timing of its own. For the trails it hands the
+  `simulation/weapons/firing-and-runs.md`), with no launch timing of its own. For the trails it hands the
   renderer the screws' recent path of the nearest 16 running torpedoes within 600 m
   (`MAX_TRAILS`, `TRAIL_RANGE`): the drawn tail now, then a point every 0.1 s for 6 s
   (`TRAIL_STEP`, `TRAIL_SPAN`) from the effects tracker's position samples older than the
@@ -269,8 +264,8 @@ renderer.set_launches(Some(&LaunchFrame {
   left behind as the boat moves, fading at the surface. Its six bitmaps (dense fine bubbles
   that grow and rise, short bright flashes, faint late specks) make the 2–3 m cloud at the
   mouth. A boat without the link keeps the procedural patch, burst and stream (every value
-  *our fit*). The eject and trail bubbles have no forward scattering towards the sun (the
-  observed bubbles show no silver lining).
+  *our fit*). The eject and trail bubbles have no forward scattering towards the sun (our
+  look: the bubbles show no silver lining).
 - **Trail**: each bitmap of the torpedo's trail generator emits at its rate (capped by its
   `MaxParticles` over its life) on a lattice of simulation time from when the screws left
   the tube, so the same moment gives the same bubbles. Each bubble starts where the screws
@@ -298,8 +293,7 @@ renderer.set_launches(Some(&LaunchFrame {
 ## Fittings
 
 The packs' radio aerial, flag and crew on deck move on the player's boat, and the rooms'
-hatches open, as the simulation has them (`simulation/fittings.md`; data:
-`notes/formats/dat/unit-assembly.md`, "Fittings"). Stock has none.
+hatches open, as the simulation has them (`simulation/fittings.md`). Stock has none.
 
 - **Rigs** (`opensh_assets::fittings`): every model node carrying a state graph
   (`Model::graphs`, the nodes' `StateMachineCtl.GraphName`) whose name is a fitting's
@@ -374,8 +368,8 @@ morph playback (`PennantModels::pose_morphs`, `rendering/animation.md`, "Vertex 
   twelve empty entries `F02`..`F13` match none: *our reading*). The XXI and the early VIIB
   tower have none.
 - **Raising**: Ctrl+Shift+K (`Raise_pennants`, OAE's profile `[KEYS] Fixed`; *ours*: the
-  pack's help file gives Shift+K, which its keyboard file binds to the flak's target and
-  whose order the line's graph raises on) toggles them, only docked at a home base on a
+  pack's keyboard file binds Shift+K to the flak's target, and the line's graph raises on
+  that order) toggles them, only docked at a home base on a
   career patrol (`BoardReader::docked`); they are taken in when the boat leaves. The line's
   clip holds 12 s, then swings the line up out of the tower; it flies from the attack
   periscope, so the pennants show with the periscope raised. The kills: the patrol board's

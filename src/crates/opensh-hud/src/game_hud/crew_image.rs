@@ -1,7 +1,7 @@
 use super::*;
 
 /// OpenSH's crew screen as an image for under the HUD: right of the stations column,
-/// between the title and the bottom strip (`notes/observed/ui/hud.md`: column 0.04 of the
+/// between the title and the bottom strip (column 0.04 of the
 /// 4:3 width, strip from 0.83 of the height); its buttons in screen pixels.
 pub fn crew_image(
     player: &opensh_sim::snapshot::PlayerView,

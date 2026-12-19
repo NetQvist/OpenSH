@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | All accessed 2026-12-12 (ADR 0012). **[D]** uboat.net "Depth charges", `https://uboat.net/allies/technical/depth_charges.htm`. **[A]** uboat.net "ASDIC / sonar", `https://uboat.net/allies/technical/asdic.htm`. **[H]** uboat.net "Hedgehog", `https://uboat.net/allies/technical/hedgehogs.htm`. Text in our own words. |
+| **Status** | Historical reference |
+| **Provenance** | All accessed 2026-12-12. **[D]** uboat.net "Depth charges", `https://uboat.net/allies/technical/depth_charges.htm`. **[A]** uboat.net "ASDIC / sonar", `https://uboat.net/allies/technical/asdic.htm`. **[H]** uboat.net "Hedgehog", `https://uboat.net/allies/technical/hedgehogs.htm`. Text in our own words. |
 
 ## ASDIC (active sonar)
 
@@ -31,10 +31,3 @@
   of the ship while the sonar still held the boat **[H]**.
 - The bombs sank about three times as fast as a depth charge; one or two hits usually sank a
   boat; early success was about 5 % of attacks **[H]**.
-
-## Compared with the data
-
-The data's sonar beam (elevation 90..100°) loses a boat 46 m below the set closer than
-about 264 m, in line with the ~300 yd of **[A]**. The stock charge's explosion range (40 m)
-is far beyond the lethal 3–6 m of **[D]**: OpenSH treats it as the outer limit of any
-effect (`documentation/simulation/escorts.md`, "Escorts and depth charges").

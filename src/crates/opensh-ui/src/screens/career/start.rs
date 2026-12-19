@@ -34,7 +34,7 @@ pub mod strings {
 /// The new-career chart's projection (`Page career main`'s chart picture): a base at
 /// `lon`, `lat` degrees lies at canvas `x = lon.0 + lon.1 * lon`, `y = lat.0 + lat.1 *
 /// lat` of the page (the profile's `[CAREER CHART]`, fitted per set: stock to the observed
-/// markers, the packs to their charts' grid or coasts; `documentation/ui/screens.md`).
+/// markers, the packs to their charts' grid or coasts; `documentation/ui/screens/career.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChartProjection {
     /// Canvas x at longitude 0 and per degree east.

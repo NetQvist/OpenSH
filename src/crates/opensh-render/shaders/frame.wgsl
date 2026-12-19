@@ -44,9 +44,10 @@ struct Frame {
     weather: Weather,
     // The point lights: fires, flashes, a room's lamps (src/sinking/light_grid.rs).
     point_lights: PointLights,
-    // x: wet hull box count (at most MAX_WET_BOXES).
+    // x wet hull boxes, y boat films after them (at most MAX_WET_BOXES total).
     wet_params: vec4<f32>,
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
+    // Per film: centre and heading, length/beam/top/fade, twelve wash heights.
     wet: array<vec4<f32>, 40>,
     // Interior frames (src/interior.rs): [0] rgb glow tint, w 1 = interior; [1] rgb fog
     // colour, w fog max; [2] x fog near, y fog far (m), z ambient share not shaped by the
@@ -112,14 +113,14 @@ struct DataSky {
     tiles: vec4<f32>,
     // Columns, rows, azimuth sign, the band's top (degrees).
     grid: vec4<f32>,
-    // x: tan of the sun quad's half-angle (0 = no sun), y: halo strength, z: radiance per
+    // x: tan of the sun's core radius (0 = no sun), y: halo strength, z: radiance per
     // linear unit of the data's colours, w: tan of the halo's half-size.
     sun: vec4<f32>,
     // w: the atlas's layer count.
     sun_color: vec4<f32>,
     // w: the atlas layer of the sun texture.
     band_color: vec4<f32>,
-    // rgb: the halo's colour as stored (sRGB 0 … 1, the tables' `SunHaloColor`); w: the
+    // rgb: the linear halo colour from the tables' `SunHaloColor`; w: the
     // atlas layer of the sea's reflection picture (0 = none).
     halo_color: vec4<f32>,
     // Distance from a tile's middle at 32 elevations from -10 to 90 degrees.
@@ -386,7 +387,7 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
 }
 
 // ---- Water ------------------------------------------------------------------------------
-// The water volume under the sea surface (documentation/rendering/under-water.md, "Under water"):
+// The water volume under the sea surface (documentation/rendering/under-water/water-volume.md, "Under water"):
 // what an eye under water sees fades in a straight line with its distance into the far
 // water (`water_fade`, `water_far`): the light scattered into a view ray (b) from the
 // downwelling light. Light may fall off with depth (Beer–Lambert with the diffuse
@@ -460,7 +461,7 @@ const WATER_RISE_DEPTH: f32 = 12.0;
 // the filtered passes do not keep: where a channel fell under 2^-14 the picture changed
 // hue, an oval round the view's centre looking down; from some 60 m down the frame was 0.
 // The tonemap pass or the meter takes it out again
-// (documentation/rendering/under-water.md, "Pre-exposure").
+// (documentation/rendering/under-water/exposure-and-tint.md, "Pre-exposure").
 fn water_eye_gain() -> f32 {
     return frame.water_optics[0].w;
 }
@@ -521,7 +522,7 @@ fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     // hue): the downwelling light counts by its luminance.
     let e = e_sun * phase_sun + e_sky;
     // At least the dark-adapted night's light (the original's water stays a dim blue at
-    // midnight; documentation/rendering/under-water.md, "Night").
+    // midnight; documentation/rendering/under-water/water-volume.md, "Night").
     let e_lum = max(luminance(e), WATER_NIGHT_LIGHT);
     let source = water_scattering() / (4.0 * 3.14159265) * e_lum;
     // Depth along the ray: depth − s·dir.y; integrand exp(−K̄·depth(s) − c·s). The
@@ -601,7 +602,7 @@ fn water_veil(color: vec3<f32>, dir: vec3<f32>, dist: f32) -> vec3<f32> {
 // Share of the water's sideways glow mixed into the light from below and the total
 // internal reflection of the surface (the single-scattering glow looking steeply down is
 // a tenth of the sideways one: a hull's underside and the surface outside Snell's window
-// seen from below were black; a fitted choice, documentation/rendering/under-water.md,
+// seen from below were black; a fitted choice, documentation/rendering/under-water/surfaces-and-caustics.md,
 // "Surfaces under water"). A mix, not a floor, so the waves' streaks keep their contrast.
 const WATER_GLOW_FLOOR: f32 = 0.6;
 

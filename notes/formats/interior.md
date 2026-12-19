@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Container and records Confirmed (parsed); meanings Likely or Unknown as marked; the main views and the needle motion Confirmed against observation |
-| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey tests `real_interior_survey`, `real_interior_light_map_uvs`, 2026-12-12); renders of every room compared with screenshots of the command room (forward view, second spot) and the radio room observed by an agent playing the original stock game (2026-12-12), and with `notes/observed/presentation/interior.md`. No community documentation. |
+| **Status** | Container and records Confirmed (parsed); meanings Likely or Unknown as marked |
+| **Provenance** | Byte inspection of `data/Interior/*/` and `data/Library/Cameras.dat` in `assets/{stock,oae,gwx}` through the OpenSH parsers (survey tests `real_interior_survey`, `real_interior_light_map_uvs`, 2026-12-12). No community documentation. |
 | **Files** | `data/Interior/<folder><type>/<folder><type>_{CR,CT,RR}.{dat,sim,cam}` (+ `.dsd` for CR) for types 2, 7, 9, 21; `data/Library/Cameras.dat`. Catalogue: [notes/content/presentation/interior-and-crew.md](../content/presentation/interior-and-crew.md). |
 | **OpenSH parser** | `opensh-assets::interior` (loading), `opensh-render::interior` (drawing) |
 
@@ -21,7 +21,7 @@ Sizes (stock type 7): CR 322 nodes, 189 drawn parts, 262k triangles, 41 material
 parts, 110k triangles; RR 109 parts, 180k triangles. The mods' merged CR of types 7 and 9
 reach 500+ parts and 550k–620k triangles; GWX type 2 CR 780k.
 
-The rooms are modelled far from the original's origin (the type-7 CR about 50 m along the
+The rooms are modelled far from the model origin (the type-7 CR about 50 m along the
 boat axis): each room is a piece of the whole boat placed where it sits in the hull
 (Likely). OpenSH moves the room's main eye to the origin.
 
@@ -38,9 +38,8 @@ patterns: `Categories`, arrays of (`Value`, `Time`) steps (7 patterns in every r
 around 0.1–2, durations in seconds, Likely). Everything else is baked: the materials carry a
 `selfillu` light map (`LM01`–`LM04`) on texture channel 2.
 
-How the original shows them (fitted to screenshots, Likely): texture × light map at a fixed
-brightness, then the room fog from near to far in its stored colour
-([../observed/presentation/interior-look.md](../observed/presentation/interior-look.md)).
+Our reading (Likely): texture × light map at a fixed brightness, then the room fog from near
+to far in its stored colour.
 
 Lamps: `Halo_01..` (with `RayTracedHalo`, `ParticleGenerator`, `LookAt`, `Fog`; a glow
 effect, not drawn as a mesh) mark where lamps are; `Halo_m_01..` are small quads with
@@ -82,13 +81,13 @@ once each at 512×512 (payload 786 476 bytes), and other materials name the same
 without embedding them; `data/Textures/TLowRes/tex/` holds 256×256 copies under the same
 names (196 652 bytes). By the lookup order of [dat/records.md](dat/records.md) those other
 materials would get the 256×256 copies; OpenSH takes the file's own 512×512 copy before
-the low-res folder (which copy the original uses is Unknown).
+the low-res folder (which copy the game uses is Unknown).
 
 Sampling the atlas with the base UVs instead spreads dozens of unrelated patches over the
 part: dark noise with bright specks (the OAE food in OpenSH before the fix, 2026-12-12).
 OpenSH lights such parts with the material's mean light-map level where the file's other
 meshes place it (the stock-placed `food_lm4` food: about 0.14 linear), else the map's mean over
-its lit texels; most of them are moving needles and handles anyway. What the original does
+its lit texels; most of them are moving needles and handles anyway. What the game does
 with them is Unknown.
 
 The mods' rooms add helper meshes that are not drawn: `Dummy_Pick_*`, `Proxy_*` (untextured
@@ -105,9 +104,7 @@ scale (law Unknown). Positive display angles turn clockwise seen from the face
 
 The needle meshes are not modelled pointing at display 0: the type-7 depth gauges' needles
 point down at rest, so at 12 m the 0–260 m gauge's needle stands up and to the right and the
-0–25 m gauge's points down, as in the original's forward command room view (observed by an
-agent playing the original stock game, 2026-12-12). OpenSH applies the rotation to the
-modelled needle and matches it.
+0–25 m gauge's points down. OpenSH applies the rotation to the modelled needle.
 
 | `Type` | Shows (Likely, from node names, ranges and commands) | Range (type-7 CR) |
 |--------|---------------------------------------------|---------------|
@@ -149,7 +146,7 @@ on top of the room dummy (e.g. index 3: ry −60°, then +60°, then rx −11°;
 
 | Controller | Fields | Meaning |
 |------------|--------|---------|
-| `CameraParams` | `AngularAngle` 75, `ClipDistance` 0.1, `FarDistance` 20, `Environment` 1 | vertical field of view in degrees at every aspect (Likely: at 4:3 it gives the original's unzoomed framing of three command room views, 91° across, observed by an agent playing the original stock game (2026-12-13), [interior-look.md](../observed/presentation/interior-look.md); read as horizontal the views came out 1.28× too narrow); no zoom levels (`Optical`) on the room cameras, near and far plane (m, Likely); indoors |
+| `CameraParams` | `AngularAngle` 75, `ClipDistance` 0.1, `FarDistance` 20, `Environment` 1 | vertical field of view in degrees at every aspect (Likely); no zoom levels (`Optical`) on the room cameras, near and far plane (m, Likely); indoors |
 | `AxisRotation` | `Axe` 0/1, `Angles` (Min, Max), `Radius` | pitch (0) and yaw (1) limits in degrees; 0/0 = free; `Radius` Unknown |
 | `RestrictedRotation` | `Azimunth`, `Elevation` (Min, Max) | the same limits for other cameras |
 | `CameraPositioner` | `VirtualCameras` → `Object` ids | neighbouring cameras (fore → aft and radio room; aft → fore) |
@@ -167,33 +164,17 @@ on top of the room dummy (e.g. index 3: ry −60°, then +60°, then rx −11°;
 | 21 | HelmsmanView | `Dmy_INTCAM05` | −30..30; −120..0 |
 | 22, 23, 24 | RadioRoom_Hydrophone, _Radar, _CptBed | `Dmy_CAM_RR_02..04` | −20..30; −35..20 and −90..90; −20..20 |
 
-Main views (observed by an agent playing the original stock game, 2026-12-12): the command
-room key shows camera 3 (looking forward past the periscope column to the helmsmen at the
-planes, depth and pressure gauges); OpenSH's render from camera 3 frames the same wall, the
-same gauges and the same column. The radio room key shows camera 8 (wooden cabinets, a bunk,
-the watertight door at the right): the render matches it. The second command room spot shows
-the periscope column close in front.
-
 Free cameras (decoded 2026-12-13, all three sets): the library chains of cameras 0, 19 and
 20 carry no rotation (they look along their dummy's −Z). The radio room's and conning
 tower's `.cam` put 19 and 20 on the dummy of the room's main camera (8, 15). **No command
 room of any set places camera 0** (the `.cam` lists only 3, 4, 12, 13, 21; the mods'
 merged rooms add the radio room's cameras), although the keyboard file binds
-`Command_room_free_camera` to Shift+F2 (`notes/content/rules/commands.md`). The original's
-first Shift+F2 frame (the periscope column at the left, the ladder in the middle, the
-battery ammeters at the right edge; observed by an agent playing the original stock game,
-2026-12-12, [interior-look.md](../observed/presentation/interior-look.md), "Free camera")
-is close to camera 0 put on camera 4's dummy (`Dmy_INTCAM2`), looking along it, moved
-about 0.7 m to the right and 0.35 m forward and turned about 14° to the left (Likely; the
-start is fitted, not read).
+`Command_room_free_camera` to Shift+F2 (`notes/content/rules/commands.md`).
 
-`AngularAngle` indoors and on deck (Likely): the room cameras (`Environment` 1) read it as
-the vertical field; the deck stations' cameras (bridge 5, deck gun 7, flak 9 to 11,
-`Environment` 3, also 75) match the original's unzoomed bridge and deck gun frames only read
-as the horizontal field of a 4:3 screen (about 60° high): the UZO column and the tower rim
-of the bridge, the sight ring and the deck edge of the deck gun fall within about 7 % of the
-original's pixels, where the vertical reading would draw them a quarter smaller ([stations.md](../observed/ui/stations.md),
-"Surfaced bridge, deck gun and flak"). `Environment` may be what tells them apart (Unknown).
+`AngularAngle` indoors and on deck: OpenSH reads it as the vertical field for the room cameras
+(`Environment` 1) and as the horizontal field of a 4:3 screen (about 60° high) for the deck
+stations' cameras (bridge 5, deck gun 7, flak 9 to 11, `Environment` 3, also 75).
+`Environment` may be what tells them apart (Unknown).
 
 `HideObj` hides crew sockets in the matching station camera (`CamerasList`: the helmsman's
 socket in 21, the navigator's in 12, the weapons officer's in 13).
@@ -204,9 +185,8 @@ drawn yet).
 ## Open questions
 - The `LogFactor` law; `Radius` of `AxisRotation`; the level columns' quantity.
 - Lamp glow brightness (`RayTracedHalo` has only `Halo`) and whether the glow's size unit is
-  the sprite's full width: drawn so, the 1.52 m outer sprite's tail is wider than the
-  observed glow in the command room.
+  the sprite's full width.
 - What the flicker categories are triggered by (depth charges, damage: Likely).
 - The night colour: whether it replaces the day colour or tints the baked light maps.
-- The unit of `FreeMove.MoveSpeed`; where the original really starts the command room's
+- The unit of `FreeMove.MoveSpeed`; where the game starts the command room's
   free camera, and whether it collides with the room (the stock data has no collider for it).

@@ -1,4 +1,4 @@
-//! The front-end flow on real data (ADR 0004): scripted clicks through main menu, single
+//! The front-end flow on real data: scripted clicks through main menu, single
 //! missions, difficulty, options, video, sound, credits and the quit question, with a
 //! screenshot of every step in `tools/local/ui-flow/<set>-NN-<step>.png` (repository
 //! root). Ignored by default; run with

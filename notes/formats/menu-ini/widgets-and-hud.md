@@ -2,7 +2,7 @@
 
 Split by topic from the menu layout note; status, provenance, file counts and open questions: [overview.md](overview.md).
 
-## Widgets at runtime (from the bytes and the observed screens)
+## Widgets at runtime (from the bytes)
 - **Check boxes** (`1033`): 8 material slots = interaction state × 2 + checked (slots 0/1
   disabled, 2/3 normal, 4/5 selected, 6/7 highlighted; file names end `0..3` / `1d,2d,1,2,1o,2o`;
   Likely). `CheckBoxWidth` (stock 0 ×66, 32 ×27, a few 1/24/40/46) is the box size, drawn
@@ -10,7 +10,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   Unknown); `TextOffsetY` lowers top-aligned labels.
 - **List boxes** (`1037`): 12 slots; 8..11 are the scroll arrows (8 up, 10 down, 9/11
   probably pressed); `VisibleItems` rows of equal height over the rect; arrows at the
-  right edge top and bottom (matches the observed lists). Row text colours from
+  right edge top and bottom. Row text colours from
   `StatesColors`: slot 1 normal, 2 selected (orange), 3 hover. Rows come from the game
   (missions, boats) or `TextID<n>`.
 - **Horizontal list boxes** (`1041`, the language selectors): slots 4..7 the pill
@@ -37,15 +37,15 @@ Split by topic from the menu layout note; status, provenance, file counts and op
 - **Modal groups**: full-canvas groups inside a page are pop-ups (they hold a click-capture
   layer); hidden until opened.
 
-## In-game HUD and station pages (from the bytes, checked against renders and observations)
+## In-game HUD and station pages (from the bytes, checked against renders)
 - **Officer menus** (`Page layout`): an officer button `&>X` opens order group `X`; `&X`
   is an order, `&>Page X` / `&WA>Page X` open pages. Entries with `Color` alpha 0
   (`FFFFFF00`) are unused and not shown (e.g. `Speed dials`, `Direction dials`, `Depth
   dials`, `&>CE Dive modes`, `RO Request`, `RO Radio`, `WA Torpedo attack`, `WA Reports`).
-  With them hidden the counts match the observed menus (chief engineer 5 categories; rows
-  of 6/5/2/3 orders; navigator 4, weapons 4, sonar 3, radio 3 categories). Likely.
+  With them hidden the counts are: chief engineer 5 categories; rows
+  of 6/5/2/3 orders; navigator 4, weapons 4, sonar 3, radio 3 categories. Likely.
 - **Tooltips**: `ToolTipText` (string id) with `ToolTipBox` (the id of the text item that
-  shows it, e.g. the strip above the officers). Likely (observed caption position).
+  shows it, e.g. the strip above the officers). Likely.
 - **Selection / Highlight**: two frame items in the HUD, gold `D2AA00` = selected officer,
   orange `D26400` = hovered button; drawn over the target button. Likely.
 - **Dial types** (`Dials.cfg` `Type`): 0 depth, 1 speed, 4 throttle, 5 rudder, 12 compass,
@@ -68,7 +68,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `Color=0xFFFFFFA8`. Of the stock items with `MatFlags=0x9` only four have 24-bit pictures:
   this filter and three opaque page backgrounds (captain's log, mission orders, radio
   messages), so the flags give no blend rule. An opaque picture over the whole chart can
-  only light it: read as a multiply over the chart (Likely, from the data; not observed).
+  only light it: read as a multiply over the chart (Likely, from the data).
   Drawn opaque, it hid the chart at night on stock and OAE.
 - **Interior page** (group `Page interior`, id 0x33000000; the key table's `Hydrophone_view`
   names it as its `Page`, with string 3722 "HYDROPHONE"): one child `Bloc notes` (a notepad
@@ -76,7 +76,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `Next type` (the right-arrow picture), `Bearing` (string 1998 "BEARING:"), `Bearing val`
   and `Accept` (a crop of the periscope sheet). Same in all three sets. The type words are
   most likely strings 820–823 (Unknown, Warship, Merchant, Submarine). Likely (names and
-  strings; the page's behaviour not observed).
+  strings; the page's behaviour is not in the data).
 - **Throttle** (`DialVal=45,-15`, `RealVal=0,10`): the end angle below the start means a
   clockwise sweep through 0 (300°). The face's ten 30° segments have their dividers at
   45° + 30° k (measured on the rendered face): the needle at value `i + 0.5` sits in
@@ -88,7 +88,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   (bottom edge below the group top). Likely.
 - **`NoStretch` crops past the texture edge wrap**: the gauges pop-up (`Bkgr` of `FBAC
   levels`) starts at u 0.789 of a 512-wide sheet and is 512 px wide; wrapped it shows the
-  fuel column followed by battery, compressed-air and CO2 gauges, as in the original. Likely.
+  fuel column followed by battery, compressed-air and CO2 gauges. Likely.
 - **Periscope water level** (`Water level` group): the item name `Gradation (4,33)(10,228)
   (20,412)` is a calibration, (depth m, px above the group bottom); the yellow `Sub level`
   column is the keel depth and `Periscope level` the red marker; the `Glass` item (467x22)
@@ -97,7 +97,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `1000 min - lowest`) plus `Contour`; OAE renames them `Fog_*` (a weather display there).
 - **Optics openings**: stock periscopes have surround pieces (`Black` day, `RedLight`
   night; `Left/Right/Top/Bottom` plus corners) around a 590x590 opening at canvas (68,48)
-  (centre 0.355, 0.445 of the screen as observed); UZO `Filter` with `Background left/…`;
+  (centre 0.355, 0.445 of the screen); UZO `Filter` with `Background left/…`;
   binocular `Viewport`. OAE and GWX keep those groups off-canvas or empty and draw the frame
   as one full-screen `Background` with a transparent lens; OAE also adds a `Reticule`.
   The binocular pages differ: OAE turns `Bkgr` itself into a 1920x1080 picture (two round
@@ -112,9 +112,8 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   `0x96000050` (red at alpha 80); the UZO's `Filter` pieces are `Binocular.tga` tinted
   `0x8C` (black at alpha 140); GWX keeps a full-screen `Dark Mask` (`0x64`) in its `Black`
   groups. All lie under the page's own `Background` frame (`Periscope.tga`, `uzo.tga`,
-  the mods' frames), whose lens has its own soft rim; the original's rims match that frame
-  alone (`notes/observed/ui/ui-blending.md`), so by day the surround does not shade the
-  lens (*our reading*, Likely; what it is for is not observed). On the binoculars the
+  the mods' frames), whose lens has its own soft rim; read so that by day the surround
+  does not shade the lens (*our reading*, Likely; what it is for is not in the data). On the binoculars the
   `Bkgr` pieces (`Binocular.tga` tinted `0xFF`) are the frame.
 - **Flat-cut lenses** (the data, 2026-12-15): OAE's and GWX's observation periscope frames
   have a round lens cut flat at the top and bottom (OAE about 1008 × 780 texels of its
@@ -133,8 +132,8 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   census of all three sets: besides the interaction keys above, no visibility or toggle key
   exists, so these two keys are the only layout-side way panels hide. Evidence: stock
   `Group shortcuts` (the stations column) `HorizSlide=-30` and the navigation/attack map
-  `Buttons` strips `VertSlide=30` are exactly the pieces observed collapsed to a sliver and
-  expanding on hover (`notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`); `[Settings] SlidingSpeed`
+  `Buttons` strips `VertSlide=30` are exactly the pieces that collapse to a sliver and
+  expand on hover; `[Settings] SlidingSpeed`
   (stock 200 px/s, OAE 999999, GWX 12000) is their speed. The amount is about the group's
   size and pushes it off its nearest canvas edge (top-down shift = `(HorizSlide,
   -VertSlide)`): a sliver or nothing remains. Mod panels using it: OAE `Group feedback`
@@ -148,7 +147,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   attack periscope (785,0 1144x274, `VertSlide=222`), the TDC page's `TDC` group
   (`HorizSlide=1095`), `Angriffscheibe` (`VertSlide=744`), `Group shortcuts`
   (`HorizSlide=-24`). Reading: collapsed by default, open while the pointer is over the
-  sliver or the open panel. Confirmed for the stock pieces (observed), Likely for the mods'
+  sliver or the open panel. Likely for the stock pieces and the mods'
   panels (same keys; with it the stock buttons are uncovered on all three sets). OAE's
   navigation map `… Handle menu` BitmapArrays with child templates are draggable pull-outs,
   not slides (Unknown, not bound).
@@ -161,23 +160,22 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   ring and depth gauge, plus two small buttons; the dark one has a translucent band, alpha
   105), and `Icons switch` (942x130) with `gwx_icons_0`/`_1` (the log's icon plate). Slots
   `0,0,1,0 | 1,0,1,1` by (state, checked); slot 2 (normal, unchecked) is the lit picture,
-  as in the observer's side-by-side screenshot with GWX (2026-12-12). The dial groups
+  as in GWX (2026-12-12). The dial groups
   (`Throttle`, `Rudder`, `Heading`, `Depth 25/200`, in `Group feedback`, which comes first
   in the file and so lies in front) draw their scale overlays (`*_m`, `*_s`) and needles
   over that picture; `Rudder` has no face of its own. Tooltip string 5008. Confidence:
   Likely. The strip's other backings `Bkgr block 1–4` use `BarBkgrTransp.tga` (4x4, 32-bit,
-  descriptor without alpha bits, every texel 0,0,0,0): transparent (observed: no box);
+  descriptor without alpha bits, every texel 0,0,0,0): transparent (no box);
   the 50 % dark panels are `bkgr.tga` (`Bkgr msgs`, `Bkgr dials`, `Bar dials`).
 - **32-bit TGAs without alpha bits** (census of all three sets, 2026-12-12): stock 2 (both
   graded alpha), OAE 30 (13 all 255, 1 all 0, 16 graded), GWX 10 (2 all 255, 1 all 0, 7
   graded). The interface decodes their fourth byte as alpha (`assets::decode_tga`); the
   all-zero ones are the transparent dial-bar backings above. Likely.
-- **Anchoring at very wide aspects** (the observer's side-by-side screenshot with GWX,
-  2026-12-12, about 2576 px wide, measured): the bottom strip pieces (`Group messages`
-  394–1205, `Group feedback` 1154–1867) and the `Title` sit at the centred canvas's offset
-  (about 330 px); `Group shortcuts` (x −1) at the left edge; the chart tabs (`Charts`
+- **Anchoring at very wide aspects** (GWX layout, 2026-12-12): the bottom strip pieces
+  (`Group messages` 394–1205, `Group feedback` 1154–1867) and the `Title` lie in the
+  middle of the canvas; `Group shortcuts` (x −1) at the left edge; the chart tabs (`Charts`
   1860–1921, nested in `Group messages`) and the chronometer `Dial` (1890–2207) at the
-  right edge, the sheets running off-screen so only their labelled left strips show. Read
+  right edge, the sheets running past it so only their labelled left strips show. Read
   as: pieces reaching a canvas edge stick to it, the rest move with the centred canvas.
 - **GWX renames** the observation periscope page `Page night periscope` (same page id
   0x2B) and its night lighting group `DimmedLight` (stock `RedLight`); the frame art is
@@ -203,7 +201,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   buttons 4030/4031 (send status/contact report) and `BackB` (GWX `BackB back to
   messages`). **Recognition manual**: groups `Cover`, `Unit`, `Unit info`, `Browsing`,
   `Critical zones`, item `Profile` (the silhouette), `Name`, value texts with labels
-  2016–2022, `Selected` check, `Prev unit`/`Next unit`. Likely (names and observed pages).
+  2016–2022, `Selected` check, `Prev unit`/`Next unit`. Likely (from the names).
 - **Crew page** (`Page barracks`, 0x67): one flat page for the barracks in base and the
   crew screen at sea. Per compartment a CheckBox (strings 245–256) with a 22x22 icon at the
   same left x, a ProgressBar under it, a box frame (`BB00`), a 32x40 leader slot, and
@@ -212,22 +210,20 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   badges at the places (each figure `0x277…` has its badge `0x276…` with the same low id,
   16x16, 8 px right and 29.3..30 px below the figure's top: at his feet; 9 cells, the
   qualifications 365.. in order; the figures `0x273…` of the base list have `0x274…`, the
-  list rows three each `0x27066001..9`; all three sets, Likely 2026-12-14; observed one
+  list rows three each `0x27066001..9`; all three sets, Likely 2026-12-14; one
   badge per figure), `comp-2`/`Snorkel` compartment overlays on the cutaways, the
   cutaway BitmapArray (`Typ2/Typ7/Typ9/Typ21` states), `Info` (date, boat) and an unnamed
   text under it (hull integrity, string 589). Base-only: the Enlist/Dismiss/Awards
   buttons, the Radio rows, crewman detail texts, the title (string 18). Which items the
-  at-sea screen shows is our reading of the observation (`notes/observed/ui/stations.md`),
-  Likely.
+  at-sea screen shows is our reading, Likely.
 - **Text of faded items** (Likely, 2026-12-12): a Button or Scroll text with its own
   `StatesColors` and a `Color` alpha below 0xFF draws its text with the state colour's
   alpha (`Color` fades the bitmap only). Stock items so: the contact dialog's three answer
   lines (`0xFFFFFF32`) and its title (`0xFFFFFF00` scroll text), the HUD's time buttons
-  `Plus`, `Minus`, `Pause` (`0xFFFFFF32`; observed legible "+", "−", "P"), the help page's
+  `Plus`, `Minus`, `Pause` (`0xFFFFFF32`), the help page's
   and the in-game options' text buttons (`0xFFFFFF00`), the notepad labels below; the
   officer-menu entries with alpha 0 are hidden by the HUD anyway.
-- **Contact dialog** (`Page layout` group `Group automatic target spotting`): see
-  `documentation/ui/hud/contact-dialog.md`, "Contact dialog"; no frame, and its full-screen `Bkgr capture`
+- **Contact dialog** (`Page layout` group `Group automatic target spotting`): no frame, and its full-screen `Bkgr capture`
   is transparent in all three sets (no dimming).
 - **In-game options** (`Page Ingame Options`, 0x3D): `Dialog Box` with `Game options`
   (title 3032, button `Reset default` = string 3034 "Reset default action"),
@@ -235,8 +231,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   (88). Unchanged in OAE; GWX makes the dialog smaller; the mods keep the string ids.
 - **Notepad labels**: the optics' `SolParams` rows `Ship`, `Range`, `Angle on bow`,
   `Speed` are Buttons with `Display=0`, a fully transparent `Color` and their own
-  `StatesColors` (`0x111111FF`): the labels are drawn in the state colour alone (dark, as
-  observed); their `… val` texts hold the values. The tick of the `Accept/Reject` group
+  `StatesColors` (`0x111111FF`): the labels are drawn in the state colour alone (dark); their `… val` texts hold the values. The tick of the `Accept/Reject` group
   is the card's accept. No realism switch near it in the data.
 - **Weapons page** (`Page torpedo`, G40): `AutoLoading` CheckBox (string 29); groups
   `ForeTorpedo` (bow tubes `Torpedo4_1..6`, bow reserve `Torpedo6_1..17` in three columns
@@ -250,9 +245,9 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   cells by boat type), `Go`, the drag helpers `Sel`, `Sel1`, `Shadow` and the gun markers
   `S01..S03`, `A01`, `A02`, `M01`, `CT`. Slot pictures are 14-cell BitmapArrays on
   `tmstor00.tga`; cell n is torpedo type n (`[TORPEDO_TYPEn]`; type 0 silver, type 2
-  yellow, matching the observed G7a and G7e). The card text is menu string 622 + the type,
+  yellow). The card text is menu string 622 + the type,
   `|` separating its lines (name, propulsion, speeds, ranges, guidance, notes). All Likely
-  (names, strings and the observed screen).
+  (names and strings).
 - **Deck gun page** `Range` item: a BitmapArray at the page's left edge (94,512, 64×256)
   with a 4×4 corner of `bkgr.tga` and tooltip string 2216 (Range); no scale is drawn in
   `deckgun.tga` and no dial entry names it. OpenSH draws its own range scale there.

@@ -477,7 +477,7 @@ impl Renderer {
     }
 
     /// Sets the data's caustics picture (`data/Misc/caustics.tga`, a 1 × 4 flip-book;
-    /// `documentation/rendering/under-water.md`, "Caustics"), drawn on the materials that
+    /// `documentation/rendering/under-water/surfaces-and-caustics.md`, "Caustics"), drawn on the materials that
     /// carry the data's `Caustics` ([`crate::MaterialDesc::caustics`]). Until set, a flat
     /// mid-grey leaves them as they are.
     pub fn set_caustics_texture(&mut self, picture: &TextureData) -> Result<(), RenderError> {
@@ -631,7 +631,7 @@ impl Renderer {
         self.cull
     }
 
-    /// Sets the sun shafts under water (`documentation/rendering/under-water.md`, "Sun
+    /// Sets the sun shafts under water (`documentation/rendering/under-water/shafts-and-checks.md`, "Sun
     /// shafts"); [`crate::SunShaftSettings::OFF`] draws none.
     pub fn set_sun_shaft_settings(&mut self, settings: crate::SunShaftSettings) {
         self.sun_shafts.set_settings(settings);

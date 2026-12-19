@@ -354,22 +354,19 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     (w.state.units[w.boat.index()].alive, integrity, leaks)
 }
 
-/// Depth charges against a boat (the observer, 2026-12-12): one within about 4–5 m takes
+/// Depth charges against a boat: one within about 4–5 m takes
 /// about 170–230 of a hull's 250 points and two lose the boat; three at 8 m finish it;
 /// a dozen at 20 m leave it untouched. At 8 m a charge does 0.60 of its blow
-/// (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5: 1 / s²), 101–137 of the 250 hit
-/// points, every one clearing the stock hull's armour bar of 100 (diving_spec 8.2 (A),
-/// round 5), so two break about a quarter of hulls outright and leave the rest at 0–0.19
-/// (the observer's boat survived two; kept in `notes/observed/combat/hazards.md`, a
-/// question for the analysis team).
+/// (1 / s²), 101–137 of the 250 hit
+/// points, every one clearing the stock hull's armour bar of 100,
+/// so two break about a quarter of hulls outright and leave the rest at 0–0.19.
 #[test]
 fn depth_charges_by_distance() {
-    // The hull keeps 0.08–0.32 (diving_spec 8.2 (A), round 4). With each compartment taking
-    // the blow at the nearest point of its own box (behaviour_spec 6.5 (A), round 7) the two
+    // The hull keeps 0.08–0.32. With each compartment taking
+    // the blow at the nearest point of its own box the two
     // neighbours 4.2 m along take about 0.7 of it, over the bar, and the three holed rooms
-    // lose a boat at 30 m within ten minutes; the observer's boat survived one charge at
-    // 4–5 m (kept in `notes/observed/combat/hazards.md`, asked of the analysis team), so
-    // whether she lives is not asserted.
+    // lose a boat at 30 m within ten minutes; whether she lives after one charge at
+    // 4–5 m is not asserted.
     let (_, one_close, _) = charges_at(4.5, 1);
     assert!((0.05..=0.35).contains(&one_close), "{one_close}");
     let (two_close_alive, ..) = charges_at(4.5, 2);
@@ -819,13 +816,12 @@ fn repair_refusals_follow_the_data_lines() {
 /// One stock charge 5.5 m abeam the middle of the diesel room of a boat at 30 m (the mean
 /// charge, 200: 0.85 of the room there; at 4.5 m it would make the room whole, as about half
 /// the stock charges at 4–5 m do, twoteam/behaviour_spec_two_team.md 6.5 (A), round 9),
-/// answered at once with a blow, flank speed and the planes up (the observer's middle case,
-/// 2026-12-13, which saw one room badly holed at 4–5 m):
+/// answered at once with a blow, flank speed and the planes up (one room badly holed at
+/// 4–5 m):
 /// the diesel room is badly holed and part-floods before the team stops it, the far ends stay
 /// dry, and she rises steadily and surfaces heavy (about 7 minutes). The neighbours, whose
 /// boxes' nearest points lie about 7 m from the charge, take about 0.7 of its blow, over the
-/// bar, and leak too (6.5 (A), round 9: three rooms leak; the observer saw the neighbours leak
-/// slowly, kept in `notes/observed/combat/hazards.md`).
+/// bar, and leak too (three rooms leak, the neighbours slowly).
 #[test]
 fn one_close_charge_answered_at_once_surfaces_heavy() {
     const DIESELS: usize = 2;
@@ -889,9 +885,8 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     let main = peak_main;
     assert!((0.0005..0.9).contains(&main), "{main}");
     // Leaks only in the neighbours too (their boxes' nearest points lie about 6 m from the
-    // charge, twoteam/behaviour_spec_two_team.md 6.5 (A), round 7: a blow of about 0.7 of
-    // the charge, over the bar; the observer saw them leak slowly, kept in
-    // `notes/observed/combat/hazards.md`); the rest dry.
+    // charge: a blow of about 0.7 of
+    // the charge, over the bar; they leak slowly); the rest dry.
     let others: Vec<usize> = leaks.iter().copied().filter(|&c| c != DIESELS).collect();
     assert!(others.len() <= 2, "{leaks:?}");
     assert!(

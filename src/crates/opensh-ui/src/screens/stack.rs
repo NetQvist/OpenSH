@@ -26,6 +26,8 @@ pub struct ScreenStack {
     pub(super) hovered: Option<ItemId>,
     /// The pointer's last position (screen pixels), for tooltips.
     pub(super) pointer: Option<(f32, f32)>,
+    /// The control the pointer rests on, for its tooltip's wait and fade.
+    pub(super) tip: crate::tooltip::PointerTip,
     /// Data the screens edit.
     pub data: FrontEndData,
     /// Interface sounds asked for since the last [`ScreenStack::take_sounds`].
@@ -42,6 +44,7 @@ impl ScreenStack {
             placed: Vec::new(),
             hovered: None,
             pointer: None,
+            tip: Default::default(),
             data,
             sounds: Vec::new(),
         };
@@ -300,6 +303,7 @@ impl ScreenStack {
             if let Some(e) = self.stack.last_mut() {
                 e.state.tick(dt);
             }
+            self.tip.tick(dt);
             return actions;
         }
         if self.help.is_some() {
@@ -486,11 +490,14 @@ impl ScreenStack {
             &top.state,
             &Default::default(),
         );
-        if self.dialog.is_none() && self.help.is_none() && top.screen.cursor_tooltips() {
+        let tips = self.dialog.is_none() && self.help.is_none() && top.screen.cursor_tooltips();
+        if !tips {
+            self.tip.hover(None);
+        } else {
             cursor_tooltip(
                 ui,
                 &list.placed,
-                top.state.hovered,
+                &mut self.tip,
                 self.pointer,
                 viewport,
                 &mut list.cmds,

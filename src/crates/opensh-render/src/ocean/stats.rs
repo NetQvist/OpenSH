@@ -2,15 +2,15 @@ use super::*;
 
 /// Least haze luminance the body colours are measured against ([`WaterLook::relative_body`]):
 /// low enough that the night tables' near-black haze (0, 2, 9 at 15° below) leaves the
-/// water brighter than the sky, as observed (the original's night sea about 10, 18, 24 under
-/// a 4, 5, 6 sky, `notes/observed/presentation/daylight.md`); not so low that the body's
+/// water brighter than the sky (a night sea about 10, 18, 24 under
+/// a 4, 5, 6 sky); not so low that the body's
 /// per-channel limit of 1 greys its teal.
 pub(super) const HAZE_LUMINANCE_FLOOR: f32 = 0.008;
 
 /// Weight of the smallest cascade's slopes in the shading normal. The rest of their
 /// variance goes into the glint's roughness, so the short ripples widen the glitter
 /// instead of drawing a fine, high-contrast pattern of dashes over the whole sea (fitted to
-/// the original's soft surface, `notes/observed/presentation/environment.md`).
+/// a soft surface).
 pub(crate) const DETAIL_WEIGHT: f32 = 0.55;
 /// Weight of the middle cascade's slopes in the shading normal (with three or more
 /// cascades); the rest of their variance goes into the glint like [`DETAIL_WEIGHT`]'s.
@@ -86,8 +86,7 @@ pub fn cox_munk_slope_variance(u: f32) -> f32 {
 }
 
 /// Share of the sea surface whose waves break into whitecaps at wind speed `u` (m/s, at
-/// 10 m): the original's sea, *our fit* to observations of the original stock game
-/// (`notes/observed/presentation/sea-state.md`: none at 3 m/s, white patches over a few per
+/// 10 m): *our fit* (none at 3 m/s, white patches over a few per
 /// cent of the near sea at 10 m/s, white crests all over at 15 m/s), several times the
 /// open ocean's (Monahan & O'Muircheartaigh 1980, `3.84·10⁻⁶ U^3.41`: 1 % at 10 m/s, 4 %
 /// at 15 m/s). Linear between the rows of `WHITECAP_COVERAGE`, none below
@@ -110,8 +109,7 @@ pub fn whitecap_coverage(u: f32) -> f32 {
 /// [`whitecap_coverage`] with the set's own onset: none up to `onset` (m/s; 0 or below the
 /// table's own: the table alone), the table's coverage ramped in linearly over
 /// [`WHITECAP_ONSET_RAMP`] above it. The sets' onsets: stock 9, OAE 7, GWX 5 m/s
-/// (twoteam/behaviour_spec_two_team.md 5.10 (A); no data key holds them,
-/// `opensh_app::foam::WHITECAP_ONSET_M_S`).
+/// (no data key holds them, `opensh_app::foam::WHITECAP_ONSET_M_S`).
 pub fn whitecap_coverage_above(u: f32, onset: f32) -> f32 {
     let c = whitecap_coverage(u);
     if onset.is_nan() || onset <= WHITECAP_ONSET {
@@ -121,8 +119,8 @@ pub fn whitecap_coverage_above(u: f32, onset: f32) -> f32 {
 }
 
 /// Wind (m/s) over which whitecaps ramp in above a set's onset
-/// ([`whitecap_coverage_above`]): *our choice*, so the stock sea keeps the observed few per
-/// cent at 10 m/s (`notes/observed/presentation/sea-state.md`) one m/s above its 9 m/s onset.
+/// ([`whitecap_coverage_above`]): *our choice*, so the stock sea keeps its few per
+/// cent at 10 m/s one m/s above its 9 m/s onset.
 pub const WHITECAP_ONSET_RAMP: f32 = 1.0;
 
 /// Wind speed (m/s at 10 m) below which there are no whitecaps (history: open-ocean

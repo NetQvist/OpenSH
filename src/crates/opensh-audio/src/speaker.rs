@@ -1,5 +1,5 @@
 //! The crew's spoken reports: a priority queue of utterances and their playback
-//! (`documentation/audio.md`, "Crew speech").
+//! (`documentation/audio/crew-speech.md`, "Crew speech").
 //!
 //! An utterance is a list of voice-line files said back to back by one speaker (an officer).
 //! The queue follows the data's crew message table (`Message_*.cfg`,

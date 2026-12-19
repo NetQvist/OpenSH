@@ -1,4 +1,4 @@
-//! The in-game HUD and station pages on real data (ADR 0004): three example states
+//! The in-game HUD and station pages on real data: three example states
 //! (surfaced cruising, periscope attack, deep under attack) drawn on every station, with
 //! screenshots in `tools/local/ui-hud/<set>-<state>-<station>.png` (repository root), and
 //! scripted clicks and drags on the dials and buttons. Ignored by default; run with
@@ -264,6 +264,80 @@ fn par_runs(f: impl Fn(Run) + Sync) {
             hud,
             commands: Vec::new(),
         });
+    });
+}
+
+/// The attack buttons have no `ToolTipBox`: their tooltip shows beside the pointer after
+/// the pointer has rested on them, not at once, and is gone after the tooltip's time.
+#[test]
+#[ignore]
+fn real_ui_hud_tdc_buttons_show_pointer_tooltips() {
+    use opensh_ui::draw::{DrawCmd, TOOLTIP_FILL, TOOLTIP_FRAME};
+    // The tooltip: its frame fill followed by its inner fill.
+    let tip_boxes = |list: &opensh_ui::draw::DrawList| {
+        list.cmds
+            .windows(2)
+            .filter(|w| {
+                matches!(w[0], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FRAME[..3])
+                    && matches!(w[1], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FILL[..3])
+            })
+            .count()
+    };
+    par_runs(|mut run| {
+        // The fire button: in the weapons officer's row (OAE) or in his torpedo attack
+        // orders (stock, GWX).
+        let fire = opensh_formats::menu::ItemId(0x3F13_0004);
+        run.hud.select_officer(Some(Officer::Weapons));
+        run.hud.update(&run.ui, attack());
+        run.draw();
+        if run.hud.item_rect(&run.ui, fire).is_none() {
+            assert!(
+                run.click_named("&>WP Torpedo attack"),
+                "[{}] attack orders",
+                run.label
+            );
+            run.hud.update(&run.ui, attack());
+            run.draw();
+        }
+        run.input(Input::Tick(8.0)); // a tooltip of the clicks ends first
+        let r = run.hud.item_rect(&run.ui, fire).expect("fire button drawn");
+        let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        run.input(Input::PointerMoved { x, y });
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        assert_eq!(tip_boxes(&list), 0, "[{}] no tooltip at once", run.label);
+        // Half way through the fade in (0.5 s wait, 0.2 s fade): the box at half strength.
+        run.input(Input::Tick(0.6));
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        let fill = list.cmds.windows(2).find_map(|w| match (&w[0], &w[1]) {
+            (DrawCmd::Fill { color: frame, .. }, DrawCmd::Fill { color, .. })
+                if frame[..3] == TOOLTIP_FRAME[..3] && color[..3] == TOOLTIP_FILL[..3] =>
+            {
+                Some(color[3])
+            }
+            _ => None,
+        });
+        let half = f32::from(TOOLTIP_FILL[3]) * 0.5;
+        assert!(
+            fill.is_some_and(|a| (f32::from(a) - half).abs() <= 2.0),
+            "[{}] fading in: {fill:?}",
+            run.label
+        );
+        run.input(Input::Tick(0.4));
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        assert_eq!(
+            tip_boxes(&list),
+            1,
+            "[{}] tooltip after a second",
+            run.label
+        );
+        run.input(Input::Tick(7.0));
+        let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+        assert_eq!(
+            tip_boxes(&list),
+            0,
+            "[{}] tooltip gone after 8 s",
+            run.label
+        );
     });
 }
 
@@ -1557,10 +1631,9 @@ fn real_ui_hud_fire_button_down_only_when_pressed() {
     });
 }
 
-/// The station title's dark box is as wide as its text (observed: "NAVIGATION MAP" in a
-/// box from x 0.045 to 0.17 of the screen, about 125 of 1024 canvas pixels;
-/// `notes/observed/ui/hud.md`), not the layout's 200 pixels; a longer title gets a wider
-/// box.
+/// The station title's dark box is as wide as its text ("NAVIGATION MAP" in a
+/// box from x 0.045 to 0.17 of the screen, about 125 of 1024 canvas pixels),
+/// not the layout's 200 pixels; a longer title gets a wider box.
 #[test]
 #[ignore]
 fn real_ui_hud_title_box_fits_its_text() {
@@ -1884,8 +1957,7 @@ fn real_ui_hud_optics_keep_their_view_clear() {
 }
 
 /// The stock periscope's soft lens rim, measured over the magenta clear colour along a
-/// row through the lens, is `1 - alpha` of the frame picture there (gamma-space blend; as
-/// observed, `notes/observed/ui/ui-blending.md`): the frame alone shades it. With the
+/// row through the lens, is `1 - alpha` of the frame picture there (gamma-space blend): the frame alone shades it. With the
 /// `Black` surround drawn too, it read 0.38 where the frame gives 0.59.
 fn rim_is_the_frames(ui: &Ui, img: &opensh_render::RgbaImage, view: Rect) {
     let bytes = ui

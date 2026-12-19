@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Container: Confirmed. `.dat` geometry, materials, nodes, names, index: Confirmed (field meanings partly Likely). Coordinate frame, units, Euler convention, winding, texture lookup: Confirmed (see "Rendering a model", [rendering.md](rendering.md)). Normal generation: Likely. Controller payloads: partly. |
-| **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against the user's museum screenshots (`notes/observed/ui/museum.md`) and unit `.cfg` dimensions. No community documentation, no recalled knowledge. |
+| **Provenance** | Byte inspection only (2026-12-11): every file with the extensions `.dat .sim .zon .dsd .val .cam .anm` under `assets/{stock,oae,gwx}/data` was walked and checked with throw-away inline Python. Geometry round 2 (2026-12-11): whole models assembled (nodes + `.eqp` mounts) and rendered textured with a throw-away software rasteriser under 48 candidate rotation conventions; checked numerically across all three sets and against unit `.cfg` dimensions. |
 | **Files** | `.dat` stock 293 / OAE 622 / GWX 630 (OAE and GWX each have one 0-byte `.dat`). The same container is used by `.sim`, `.zon`, `.dsd`, `.val`, `.cam`, `.anm` (see their notes). |
 | **OpenSH parser** | `opensh-formats::container`, `opensh-formats::scene` (unit assembly: `opensh-assets::{model,unit}`) — parses every non-empty file of all three sets (stock 736, OAE 1906, GWX 1921); real-data test `real_scene_all_files` reproduces the stock counts below |
 
@@ -49,8 +49,8 @@ unknown types by skipping them.
 Type `0x716D0DA4` (bytes `a4 0d 6d 71`), payload size 0, in 4563/4563 non-empty files. Its
 subtype is a format variant:
 
-| Subtype | Bytes 4–7 | Where | Observed differences |
-|---------|-----------|-------|----------------------|
+| Subtype | Bytes 4–7 | Where | Differences |
+|---------|-----------|-------|-------------|
 | `0x00000002` | `02 00 00 00` | all `.sim .zon .dsd .val .cam` (except 1 OAE `.sim`), most `.dat` (stock 190), 3 OAE `.anm` | Normal "scene" files: header record, type-0 markers, `.dat` usually end with index. |
 | `0x01000002` | `02 00 00 01` | all stock `.anm` (18), `.dat` under `Animations/`, `Library/`, `Terrain/`, `Crew/` (stock 103) | Often **no** header record (type 1000 present in 70/121 stock files), often no type-0 markers (69/121), no index; contain animation tracks, terrain object placements (type 11), state-machine and lip-sync data. |
 | `0x00010002` | `02 00 01 00` | mod packs only: OAE 74, GWX 37 `.dat` | Structure identical to `0x00000002` meshes files (meshes, index). Every one of them (111/111) has a 1000 header and ends with the type-31 trailer, so it is a marker written by a mod tool (Likely); a reader treats it like `0x00000002`. |

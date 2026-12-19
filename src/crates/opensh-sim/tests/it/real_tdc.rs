@@ -1,4 +1,4 @@
-//! Real-data tests of the attack workflow (ADR 0004): a manual-targeting attack on the
+//! Real-data tests of the attack workflow: a manual-targeting attack on the
 //! slice scenario's merchant with stadimeter ranges from the data's mast height, two timed
 //! fixes and an estimated angle on bow, alone and over an error band; and the dated
 //! torpedo failure rates by period and impact angle with the data's torpedo classes,

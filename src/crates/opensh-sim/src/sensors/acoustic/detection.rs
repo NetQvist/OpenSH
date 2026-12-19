@@ -24,7 +24,7 @@ pub(super) struct Hearing<'a> {
     calm: SensorEnvironment,
     /// The first player boat ([`SimState::player`]): its hydrophone fills `heard`.
     player: Option<UnitId>,
-    /// Every player boat ([`SimState::players`]; several in multiplayer, ADR 0025): pings
+    /// Every player boat ([`SimState::players`]; several in multiplayer): pings
     /// heard, sound-contact reports and signals heard are theirs.
     players: &'a [UnitId],
     /// The units that listen or make a target (not removed, in play), in id order: the

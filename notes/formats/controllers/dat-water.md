@@ -17,10 +17,10 @@ all but 3). Hull and superstructure meshes `0 −0.3…−1 1` / `0.4…0.6` (st
 `0 1 1` / 0.4, torpedoes and bombs `0 −7 3` / 0.8, the anti-submarine net `0.5 −0.2 1` /
 −0.4 at `FPS` 5, the naval mine (and the packs' barrage balloon) `1 −0.9 1` / 1.5 at 12.
 Each frame of the picture is a light network at its top fading to an even grey (about 100
-of 255) at its bottom, mean 128. *Our reading* (not checked against the original): the
+of 255) at its bottom, mean 128. *Our reading*: the
 picture is laid along the node's axes, `ScaleY` and `OffsetY` placing the band down the
 height (negative: the network at the top, the waterline side) and `ScaleX` / `ScaleZ`
-running it across (`documentation/rendering/under-water.md`, "Caustics").
+running it across (`documentation/rendering/under-water/surfaces-and-caustics.md`, "Caustics").
 
 1425 bodies.
 
@@ -138,15 +138,13 @@ library index; confidence in brackets.
 - **`WaterSurfaceTransition`.** `Diving` false (all with `UsePreciseWaterHeight` true):
   the generator starts as its node comes out of the water; true: as it goes under. Our
   reading: `UsePreciseWaterHeight` true measures against the waves' surface, false
-  against the calm sea level. *(likely: names and observation agree,
-  `notes/observed/presentation/exterior-rendering.md`, "Water streaming from the
-  casing")*
+  against the calm sea level. *(likely: from the names)*
 - **`WaterInteraction.Depth`.** In the 10 m unit (−0.02 to 0.0 on the casing nodes): the
   level the node crosses. `WorldLink` false on the drains (the particles move with the
   hull). `StopAllParticles`, `DeleteMe`: not used by us. *(likely)*
 - **One start, one run.** A generator runs once per start over its `LifeTime` and its rate
   curve; a newer start cuts the older run short. *(guess, consistent with the curves
-  falling to nothing and the observation)*
+  falling to nothing)*
 - **The packs' tower drains.** OAE's conning-tower models (several `Turm*` files under
   `data/Objects/`, mounted on the boat by its equipment) carry nodes of their own with a
   `WaterInteraction` each (`Depth` 0, `WorldLink` false): two link the boats' streams
@@ -164,7 +162,7 @@ library index; confidence in brackets.
   (`waterspray`, vertical streaks: the casing streams' main bitmap), a drain texture of
   four curved streams in a 2 × 2 layout, a splash, fine drops, a spurt, a circle splash, a
   conning wave and a deck wave. Nothing in the generators picks one quarter of the drain
-  texture; drawn whole. *(certain: contents; open: whether the original draws a quarter)*
+  texture; drawn whole. *(certain: contents; open: whether a quarter is drawn)*
 - **The casing generators' values** (OAE VIIC, as read): the slot rows' generators
   (27 / 22 / 24 / 25 nodes, y 0.8–1.35 m) have a splash (size 1 m), the drain texture
   (2 m) and the streaked fall (2 m, 25 a second, speed 1.5 m/s outward); sizes grow over
@@ -172,8 +170,8 @@ library index; confidence in brackets.
   fades out, all colours white; rates fall from twice the rate to none over the run.
 - **Comments.** The library files of both packs carry their authors' free-text notes
   listing what the effects are for (sprays through the hull holes round the tanks, water
-  through the deck, bow waves, stern and bow water dust); used for behaviour only (ADR
-  0020, 0024), not copied.
+  through the deck, bow waves, stern and bow water dust); used for behaviour only, not
+  copied.
 - **Other drain effects.** The names also appear in the packs' gun, effect-base and
   particle libraries; not examined. Whether the bow splashes (going under, at speed) and
   the floating water explain the stem plume and the stern's low white water of the

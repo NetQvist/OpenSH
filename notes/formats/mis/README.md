@@ -1,7 +1,6 @@
 # .mis — mission and campaign-layer files
 
 Split by topic from one note; status, provenance and file counts are in `overview.md`.
-Mission-editor manual notes: `../../manual/mission-editor/README.md`.
 
 | File | Covers | Read when… |
 |------|--------|------------|

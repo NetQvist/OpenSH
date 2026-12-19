@@ -1,5 +1,4 @@
-//! The front-end flow on the original pages (`notes/observed/ui/front-end-menus.md`,
-//! `notes/observed/career/career-menus.md`): main menu → single mission sub-menu → single missions (list,
+//! The front-end flow on the game's pages: main menu → single mission sub-menu → single missions (list,
 //! briefing, boat, realism) → start; options with language, video and sound pages; the
 //! difficulty (realism) page; credits; quit confirmation. The Naval Academy is in
 //! [`super::academy`], the career set-up in [`super::career`], the museum in

@@ -45,16 +45,15 @@ Part of `rendering/ocean/README.md`.
   A foam threshold is set on the CPU too: the Jacobian quantile (4096 fixed points, all but
   the smallest cascade, each cascade averaged over a box of its cells about
   `WHITECAP_TEXEL` = 4 m wide, as the shader reads it) at the whitecap coverage of the wind
-  (`ocean::whitecap_coverage`, *our fit* to the original, `notes/observed/presentation/sea-state.md`:
+  (`ocean::whitecap_coverage`, *our fit*:
   none up to 3.5 m/s (`WHITECAP_ONSET`), 0.4 % at 5 m/s, 2 % at 8, 4 % at 10, 6 % at 12,
   9 % at 15, 13 % from 20; linear between; several times the open ocean's
   `3.84·10⁻⁶ U^3.41` of Monahan & O'Muircheartaigh 1980, 1 % at 10 m/s and 4 % at 15, which drew
-  a few small specks where the original shows patches everywhere). Each set has its own
+  a few small specks where the intended look has patches everywhere). Each set has its own
   wind below which there are none: stock 9, OAE 7, GWX 5 m/s (`WhitecapFoam::onset` from
-  `opensh_app::foam::whitecap_onset` by the data profile; twoteam/behaviour_spec_two_team.md
-  5.10 (A), no data key holds them); above it the table's coverage ramps in over 1 m/s
+  `opensh_app::foam::whitecap_onset` by the data profile; no data key holds them); above it the table's coverage ramps in over 1 m/s
   (`ocean::whitecap_coverage_above`, `WHITECAP_ONSET_RAMP`, *our choice*: stock still 4 % at
-  10 m/s, as observed). The onset is applied where the pass takes a blend
+  10 m/s). The onset is applied where the pass takes a blend
   (`OceanPass::set_blend`, the threshold worked out again for the lower coverage). The foam ramps in over a
   Jacobian range around the threshold of at most 0.12, narrowed to the standard deviation of
   the sampled Jacobians (on a calm sea the Jacobian hardly varies, and a fixed 0.12 ramp put
@@ -67,7 +66,7 @@ Part of `rendering/ocean/README.md`.
   seams or T-junctions; it does not rotate with the view. The vertex shader adds the summed
   cascade displacements, each sampled at the mip level of the local vertex spacing, so the
   mesh never aliases short waves; far away the mips reach the mean and the sea becomes a flat
-  plane. Then `y −= d²/2R` on the map sphere (ADR 0014, `R` = 6,875 km, setting
+  plane. Then `y −= d²/2R` on the map sphere (`R` = 6,875 km, setting
   `curvature`), so the sea ends at the true horizon. Vertices beyond the camera's far plane
   are clamped just in front of it (reverse-Z), so a short `far` does not cut the sea.
   The camera changes only the level of detail, not the sea: every lookup (vertex

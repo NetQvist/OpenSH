@@ -140,8 +140,8 @@ pub fn season_place(state: &SimState, month: Option<u32>) -> (f64, Option<f64>) 
     };
     let seconds = state.tick.0 / u64::from(TICKS_PER_SECOND);
     let u = clock.time_at(seconds).to_utc();
-    let hours = f64::from(u.hour) + f64::from(u.minute) / 60.0;
-    let day = season_day(u32::from(u.month), u32::from(u.day), hours);
+    // Whole calendar days: the hour of the day does not move the season.
+    let day = season_day(u32::from(u.month), u32::from(u.day), 0.0);
     let at = state.player().map(|p| state.bodies[p.index()].position);
     // Map metres north of the equator (the world position's z points south).
     let lat = at.map(|p| -clock.origin.offset(p).0.z / opensh_core::coords::METRES_PER_DEGREE);

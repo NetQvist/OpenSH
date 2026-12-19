@@ -39,7 +39,7 @@ Each step runs in a redraw of the loading screen with a budget of about 40 ms
 (`LOAD_BUDGET`); a minimized window gets no redraws, so then the steps run from
 `about_to_wait` without drawing (before, the load stopped until the window was restored).
 
-1. The original HUD (once per run, and again when the text language changes) loads on a
+1. The station HUD (once per run, and again when the text language changes) loads on a
    worker from the load's start (`start_hud`: the interface's pages, fonts and bitmaps
    read and decoded there; it took one 80–130 ms main-thread step on the mod packs). A
    menu launch reads the mission on another worker (`Load::Reading`); meanwhile the main

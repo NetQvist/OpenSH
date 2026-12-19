@@ -26,8 +26,7 @@ use opensh_vfs::Vfs;
 use crate::campaign::{PatrolStart, PatrolStreamer};
 use crate::session::Loaded;
 
-/// The patrol save format this build writes and reads (the base version, ADR 0021
-/// "Development phase").
+/// The patrol save format this build writes and reads (the base version).
 pub const PATROL_FORMAT: u32 = 1;
 
 /// The patrol save's formats (one so far).

@@ -17,7 +17,7 @@ A "convoy" is a random sea group with at least 5 non-escort ships and at least 1
 | Mean ships per convoy (all years) | 14..16 | 14..17 | 17..22 |
 | World snapshot 1942-06-01: groups / units | 1413 / 2030 | 6155 / 9369 | 6892 / 10 436 |
 
-Compared with history (`notes/history/merchant-ships.md`, `convoy-escort-practice.md`):
+Compared with history:
 - Convoy size: historical Atlantic convoys held 30-70 ships (HX 229 37, SC 122 50, ONS 5
   42, SL 125 42). The layers give 14-22, about a third to half of that, in every set
   (GWX the largest). Faithful to the data, OpenSH keeps them.

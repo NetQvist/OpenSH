@@ -1,4 +1,4 @@
-//! Deterministic random-number building blocks (ADR 0010, ADR 0016: results depend on seeds
+//! Deterministic random-number building blocks (results depend on seeds
 //! and identities, never on call order or thread count).
 //!
 //! SplitMix64 (Steele, Lea, Flood 2014; public-domain constants) for counter-based hashes,

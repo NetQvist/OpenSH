@@ -13,7 +13,7 @@
 //!
 //! Poses are in the mission frame, which has the engine axes (`documentation/simulation/README.md`),
 //! so a unit's transform is its heading/pitch/roll rotation and its position relative to the
-//! frame's `f64` origin (ADR 0013). Models face −Z (bow) in the engine frame (ADR 0011).
+//! frame's `f64` origin. Models face −Z (bow) in the engine frame.
 //!
 //! Each model also yields its [`HullShape`] (size, funnel outlets, bridge and UZO eye points)
 //! for the effects (`crate::effects`) and the bridge cameras (`crate::view`).

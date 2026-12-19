@@ -466,27 +466,111 @@ fn model_tdc(
 
 /// The weapons screen (`HudModel.weapons`): tubes with their lamps (the HUD's tube
 /// lamps) and torpedo types, the stores place by place (the bow room's extra places
-/// last), the open card, the "Auto Loading" switch.
+/// last) with the work on them, the torpedo rooms' damage, the open card, the "Auto
+/// Loading" switch.
 pub fn weapons_model(
     p: &opensh_sim::snapshot::PlayerView,
     lamps: &[TubeModel],
     boat_type: usize,
     card: Option<u8>,
 ) -> WeaponsModel {
+    use opensh_ui::hud::{SlotWork, SlotWorkKind};
     let ty = |t: i32| u8::try_from(t).ok();
+    let s = &p.stores;
+    // A tube's time left is its work over the room's working pace (while the work is held,
+    // e.g. rigged for silent running: over the crew's pace, standing still); none without
+    // men to work.
+    let tube_work = |i: usize, stern: bool| {
+        let w = s.tube_work.get(i).copied().flatten()?;
+        let side = usize::from(stern);
+        let (crew, room) = (s.crew_pace[side], s.room_pace[side]);
+        let pace = if room > 0.0 { room } else { crew };
+        Some(SlotWork {
+            kind: if w.unloading {
+                SlotWorkKind::Unloading
+            } else {
+                SlotWorkKind::Loading
+            },
+            torpedo: w.type_index.and_then(ty),
+            queued: !w.started,
+            seconds_left: (crew > 0.0 && pace > 0.0).then(|| (w.work_left / pace) as f32),
+            stern,
+            done: share_done(w.work_left, w.work_total),
+        })
+    };
     let tubes = |stern: bool| {
         p.tubes
             .iter()
+            .enumerate()
             .zip(lamps)
-            .filter(|(t, _)| t.stern == stern)
-            .map(|(t, l)| WeaponsTube {
+            .filter(|((_, t), _)| t.stern == stern)
+            .map(|((i, t), l)| WeaponsTube {
                 torpedo: t.type_index.and_then(ty),
                 lamp: l.lamp,
+                work: tube_work(i, stern),
             })
             .collect()
     };
+    // The torpedoes ordered down from the deck, each shown on its container; the time left
+    // is the work over the room crew's pace (none without men to work).
+    let deck_work = |stern: bool, places: usize| {
+        let mut v: Vec<Option<SlotWork>> = vec![None; places];
+        let crew = s.crew_pace[usize::from(stern)];
+        for tr in s
+            .transfers
+            .iter()
+            .filter(|tr| tr.stern == stern && !tr.outward)
+        {
+            if let Some(slot) = tr.place.and_then(|i| v.get_mut(usize::from(i))) {
+                *slot = Some(SlotWork {
+                    kind: SlotWorkKind::Moving,
+                    torpedo: tr.type_index.and_then(ty),
+                    queued: !tr.started,
+                    seconds_left: (crew > 0.0).then(|| (tr.seconds_left / crew) as f32),
+                    stern,
+                    done: tr.done() as f32,
+                });
+            }
+        }
+        v
+    };
+    // The torpedoes being restowed, each shown on both its places: a place fills with the
+    // torpedo coming to it, or empties; the time left as a tube's (the room's tube work).
+    let restow_work = |stern: bool, places: usize| {
+        let mut v: Vec<Option<SlotWork>> = vec![None; places];
+        let side = usize::from(stern);
+        let (crew, room) = (s.crew_pace[side], s.room_pace[side]);
+        let pace = if room > 0.0 { room } else { crew };
+        for r in s.restows.iter().filter(|r| r.stern == stern) {
+            let work = |kind: SlotWorkKind, t: Option<i32>| SlotWork {
+                kind,
+                torpedo: t.and_then(ty),
+                queued: !r.started,
+                seconds_left: (crew > 0.0 && pace > 0.0).then(|| (r.seconds_left / pace) as f32),
+                stern,
+                done: r.done() as f32,
+            };
+            let back = match r.to_type {
+                Some(_) => work(SlotWorkKind::Arriving, r.to_type),
+                None => work(SlotWorkKind::Moving, r.from_type),
+            };
+            if let Some(slot) = v.get_mut(usize::from(r.from)) {
+                *slot = Some(back);
+            }
+            if let Some(slot) = v.get_mut(usize::from(r.to)) {
+                *slot = Some(work(SlotWorkKind::Arriving, r.from_type));
+            }
+        }
+        v
+    };
     let list = |v: &[Option<i32>]| v.iter().map(|t| t.and_then(ty)).collect();
     WeaponsModel {
+        fore_external_work: deck_work(false, s.fore_external.len()),
+        aft_external_work: deck_work(true, s.aft_external.len()),
+        fore_reserve_work: restow_work(false, s.fore_reserve.len()),
+        aft_reserve_work: restow_work(true, s.aft_reserve.len()),
+        room_damage: s.room_damage.map(|d| d as f32),
+        submerged: !p.surfaced,
         boat_type,
         auto_loading: p.stores.auto_loading,
         fore_extra: p.stores.fore_extra,
@@ -497,6 +581,16 @@ pub fn weapons_model(
         fore_external: list(&p.stores.fore_external),
         aft_external: list(&p.stores.aft_external),
         card,
+    }
+}
+
+/// Share of a piece of work done (0..=1) from its work left and whole work (0 when the
+/// whole is not known).
+fn share_done(left: f64, total: f64) -> f32 {
+    if total > 0.0 {
+        (1.0 - left / total).clamp(0.0, 1.0) as f32
+    } else {
+        0.0
     }
 }
 
@@ -647,3 +741,6 @@ pub fn damage_model(
         estimate_hours: d.estimate_step.is_some_and(|s| (s - 3600.0).abs() < 0.5),
     }
 }
+
+#[cfg(test)]
+mod weapons_tests;

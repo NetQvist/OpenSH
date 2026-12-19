@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Historical reference; not knowledge about the original |
-| **Provenance** | **[W]** English Wikipedia class articles, accessed 2026-12-12 (ADR 0012), read by a fetch tool, figures recorded as the pages give them, text paraphrased. Pages (all under `https://en.wikipedia.org/wiki/`): `Flower-class_corvette`, `Black_Swan-class_sloop`, `River-class_frigate`, `Evarts-class_destroyer_escort`, `Buckley-class_destroyer_escort`, `John_C._Butler-class_destroyer_escort`, `Town-class_destroyer`, `Clemson-class_destroyer`, `V_and_W-class_destroyer`, `Hunt-class_destroyer`, `C-class_destroyer_(1943)`, `J,_K_and_N-class_destroyer`, `Tribal-class_destroyer_(1936)`, `Fletcher-class_destroyer`, `Somers-class_destroyer`, `Type_1934_destroyer`, `Type_1934A_destroyer`, `Soldati-class_destroyer`, `Schnellboot`, `PT_boat`, `Admiralty_trawler`, `Isles-class_trawler`. **[U]** uboat.net Allied warships class pages and **[H]** ibiblio HyperWar US Navy ship pages, both accessed 2026-12-12 (page lists below). |
+| **Status** | Historical reference |
+| **Provenance** | **[W]** English Wikipedia class articles, accessed 2026-12-12, read by a fetch tool, figures recorded as the pages give them, text paraphrased. Pages (all under `https://en.wikipedia.org/wiki/`): `Flower-class_corvette`, `Black_Swan-class_sloop`, `River-class_frigate`, `Evarts-class_destroyer_escort`, `Buckley-class_destroyer_escort`, `John_C._Butler-class_destroyer_escort`, `Town-class_destroyer`, `Clemson-class_destroyer`, `V_and_W-class_destroyer`, `Hunt-class_destroyer`, `C-class_destroyer_(1943)`, `J,_K_and_N-class_destroyer`, `Tribal-class_destroyer_(1936)`, `Fletcher-class_destroyer`, `Somers-class_destroyer`, `Type_1934_destroyer`, `Type_1934A_destroyer`, `Soldati-class_destroyer`, `Schnellboot`, `PT_boat`, `Admiralty_trawler`, `Isles-class_trawler`. **[U]** uboat.net Allied warships class pages and **[H]** ibiblio HyperWar US Navy ship pages, both accessed 2026-12-12 (page lists below). |
 
 Second sources (accessed 2026-12-12), all read on the page named:
 **[U]** uboat.net Allied warships class pages, `https://uboat.net/allies/warships/class/<id>.html`

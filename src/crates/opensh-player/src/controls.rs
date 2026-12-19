@@ -3,8 +3,7 @@
 //! Keyboard input (window mode) and the `--script` syntax (headless) both produce
 //! [`Action`]s; [`to_command`] turns one into a command using what the player's instruments
 //! show (the newest snapshot), the [`FireControl`] settings and the view bearing. The key
-//! list follows the original's default keys where they exist (`notes/manual/controls.md`);
-//! deviations are listed in `documentation/game/README.md`.
+//! list follows the game's default keys where they exist; deviations are listed in `documentation/game/README.md`.
 
 use std::f64::consts::TAU;
 
@@ -57,8 +56,7 @@ pub enum Action {
     /// Change the ordered depth by metres (positive = deeper).
     DepthStep(f64),
     /// Dive (the data's `Dive`, key D): go on down towards the boat's `MaxDepth` until
-    /// another order stops her (observed: a stock VIIC still diving at 139 m,
-    /// `notes/observed/handling/diving.md`; twoteam/diving_spec_two_team.md 1.2 (A?)).
+    /// another order stops her (a stock VIIC keeps diving past 139 m).
     Dive,
     /// Hold the current depth.
     MaintainDepth,

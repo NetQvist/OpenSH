@@ -214,7 +214,7 @@ fn real_torpedoes_eject_time_and_start_depth() {
 
 /// Every boat class of every set has a mouth for each of its tubes from its model's tube
 /// doors (`SubmarineParams::tube_mouths`): the bow tubes forward of midships (z < 0, z runs
-/// aft), the stern tubes aft (`documentation/simulation/weapons.md`).
+/// aft), the stern tubes aft (`documentation/simulation/weapons/firing-and-runs.md`).
 #[test]
 #[ignore]
 fn real_torpedoes_tube_mouths() {

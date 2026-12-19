@@ -1,9 +1,8 @@
-//! Visual effects input (`documentation/rendering/effects/README.md`, "Effects"; ADR 0009 "Ocean" and
-//! "Weather"): ship wakes and torpedo tracks on the sea, explosions and water columns, fire
+//! Visual effects input (`documentation/rendering/effects/README.md`, "Effects"): ship wakes and torpedo tracks on the sea, explosions and water columns, fire
 //! and smoke.
 //!
 //! Engine-neutral: the caller (the game) describes what is happening this frame in plain
-//! values in the render frame (ADR 0011/0014: local metres, +Y up), and the renderer draws
+//! values in the render frame (local metres, +Y up), and the renderer draws
 //! it. Nothing here accumulates state between frames: every particle is a seeded function
 //! of its age and of [`EffectsFrame::time`], so a frame renders the same whatever came
 //! before it (headless screenshots are byte-identical, and a frame can be re-rendered).

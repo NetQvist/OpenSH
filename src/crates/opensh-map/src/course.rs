@@ -1,5 +1,4 @@
-//! The plotted course and the navigator who follows it (`notes/manual/sensors-and-radio.md`,
-//! "Navigation map"; `notes/manual/officer-orders.md`, "Navigator").
+//! The plotted course and the navigator who follows it.
 //!
 //! The player lays out waypoints on the navigation map; while the course is followed the
 //! navigator steers for the next waypoint with ordinary `Command::Course` orders (the same
@@ -63,8 +62,8 @@ impl PlottedCourse {
         &self.waypoints[self.next.min(self.waypoints.len())..]
     }
 
-    /// Lays a waypoint at the end (a new course replaces a finished one). As observed on the
-    /// original (`notes/observed/ui/navigation-map.md`), the following starts when the plotting
+    /// Lays a waypoint at the end (a new course replaces a finished one). The
+    /// following starts when the plotting
     /// ends ([`PlottedCourse::finish`]), not with the first waypoint.
     pub fn add(&mut self, p: DVec2) {
         if self.remaining().is_empty() {

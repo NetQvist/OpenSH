@@ -28,10 +28,9 @@ Split by topic from the menu layout note; status, provenance, file counts and op
 - **y is up** (Confirmed 2026-12-12): `y` is the item's *top* edge measured upwards, `h`
   extends downwards from it. Evidence: every full-canvas item is `0,768,1024,768` (stock) or
   `0,1080,1920,1080` (mods), never `0,0,...` at the root; the main-menu buttons have falling
-  `y` (550, 510, ..., 230) in the observed top-to-bottom order (GO TO GAME, NAVAL ACADEMY,
+  `y` (550, 510, ..., 230) in top-to-bottom order (GO TO GAME, NAVAL ACADEMY,
   ..., EXIT GAME); the version label at `y` 28 sits at the bottom right and the title at
-  `y` 755 at the top right (`notes/observed/ui/front-end-menus.md`). A render with this
-  reading matches the observed main menu to within a few pixels.
+  `y` 755 at the top right.
 - **Children are relative to the parent's top-left corner**, y up: absolute y-up top =
   parent's absolute y-up top + `y` (negative = further down); x = parent x + `x`. A page is
   `0,0,0,0`, i.e. its "top" is the canvas bottom, so the same rule makes page children
@@ -42,8 +41,8 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   periscope "Cover" group starts at y 1018, above the canvas). (The earlier y-down
   statistics in this note were measuring the wrong reading.)
 - Stock max right edge x+w 1115. No anchors, margins or percentages exist: this data is
-  pure absolute pixels on the canvas. Our anchor layout (ADR 0008, `documentation/ui/README.md`)
-  maps them; full-screen backgrounds are stretched images, not tiling.
+  pure absolute pixels on the canvas. Our anchor layout maps them; full-screen backgrounds
+  are stretched images, not tiling.
 - **Draw order: the first sibling in the file is in front** (Likely, 2026-12-12): groups end
   with their background item (`Bkgr`, `Msg bkgr`, `Bkgr capture`: in stock every group
   item named like that is the last child), and the background page lists its porthole frame
@@ -69,8 +68,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
     tooltip, event camera GUI, multiplayer status/chat/login), GWX 8 (console, pause, event
     camera GUI, multiplayer status/chat/login/mission settings).
   How the mods show the last two kinds on a 1920x1080 screen (top-left at pixel scale,
-    offset, or scaled) is not in the layout data: needs observation of the original with
-    the mod installed (open question in [overview.md](overview.md)).
+    offset, or scaled) is not in the layout data (open question in [overview.md](overview.md)).
 - **The event camera page** (`Page event camera`, 0x23; read 2026-12-13) is rebuilt in both
   mods but has no wide item, so the rule below leaves it at 1024x768. Its items fit only
   the 1920x1080 reading: OAE's `Border` (y-up top 883) and `Close` (872) lie above a
@@ -111,12 +109,12 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   BottomRight share one image with opposite signs. A crop from u 0 with width -1 (the
   weapons page's bow-facing torpedo slots, `0, v, -1, h` on `tmstor00.tga`) is read as the
   whole row mirrored (the span wraps to the far edge); drawn so, the bow slots show their
-  torpedoes pointing at the bow, as observed.
+  torpedoes pointing at the bow.
 - `Display=<n>;<label>`: scaling mode of the bitmap: 0 No stretch, 1 Centered, 2 Linear,
   3 Middle, 4 All directions, 5 Linear&rotation (stock counts 903/8/899/61/137/59 in the
   layout; per drawn bitmap item 754/8/795/47/137/59, `real_ui_display_survey`). 0 is 1:1
   from the crop origin (above), 2 a plain stretch of the crop to the rect. From the sizes
-  of source and rect (all Likely; rendering them so gives the observed screens):
+  of source and rect (all Likely):
   - **1 Centered**: the source (mostly smaller than the rect) is drawn 1:1, centred in the
     rect (e.g. the single-mission Start button).
   - **3 Middle**: three-slice along the long axis: both end halves 1:1, the middle texel
@@ -125,9 +123,9 @@ Split by topic from the menu layout note; status, provenance, file counts and op
     whose size runs past the texture (`u,v,1,1`, the `No stretch` way of naming a cell by
     its corner) is drawn as `No stretch`: the only such items in the three sets are the
     sonar man's three order buttons in stock and OAE (`&>SO Report`, `&>SO Hydrophone`,
-    `&>SO Sonar`, `Display=3` on the 256x128 order-icon sheet, 26x26 rect); the original
-    draws them as 1:1 icon cells (notepad, dotted circles, sound arcs; the observer,
-    2026-12-14, screenshot). Sliced, the whole sheet was squeezed into each button.
+    `&>SO Sonar`, `Display=3` on the 256x128 order-icon sheet, 26x26 rect); they are
+    drawn as 1:1 icon cells (notepad, dotted circles, sound arcs). Sliced, the whole sheet
+    would be squeezed into each button.
   - **4 All directions**: nine-slice: four corners 1:1, edges and centre stretched; 132 of
     the 137 sources are smaller than the rect (4x4 orange selection frame, 8x8 tooltip
     border, list and scroll-text backs, message-box paper).
@@ -148,24 +146,21 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   0x2, ...) are bit-flag/format codes (probably texture load options: mipmaps, colour key,
   format). `MatFlags` bit 0: the picture blends by its alpha; without it the picture is
   opaque (Likely: the damage team's silhouette panel, `0x0`, shows its alpha-0 ground
-  opaque on the original's crew screens, `notes/observed/ui/ui-blending.md`; GWX sets the
-  bit there). In stock 15 items lack it: `0x0` ×6 (`TexFmt=0x2`), `0x64` ×8 (pictures without
+  opaque; GWX sets the bit there). In stock 15 items lack it: `0x0` ×6 (`TexFmt=0x2`), `0x64` ×8 (pictures without
   transparent texels) and a movie (`0x8`).
   Bit 0x20: every `Periscope.tga`, `Binocular.tga` and `Chrono.tga` item (`0x21`, `0x29`);
   no visible effect on the blend (the lens rim blends as the rest). `TexFmt=0x5` (the crew
   page's swatches, figures, icons and badges, the `ciocan.tga` hammer, ...): the pictures
   in 4 bits per channel, rounded (Likely: the crew boxes' alpha 127 blends as 7/15 and
-  `CrewIcon.tga`'s texels 199 show as 204 on the observer's crew screens,
-  `notes/observed/ui/ui-blending.md`); `0x9` the full 8 bits (the lens rims). Other bits and
+  `CrewIcon.tga`'s texels 199 read as 204); `0x9` the full 8 bits (the lens rims). Other bits and
   `TexFmt` values: Unknown.
 - `Color=0xRRGGBBAA` tint of the item (default 0xFFFFFFFF); `MatColor` once.
 - `StatesColors=` always four comma-separated RGBA colours (1,531 items), one per interaction
   state in the order of `CmdStatesColors` (not selectable, selectable, selected,
   highlighted; Likely). Buttons typically use a grey 0x8B8989FF, a pale 0xEBCF99FF, and an
-  orange 0xDD5800FF for selected and highlighted (matches the observed cream menu entries
-  turning orange on hover). They colour the **text**: 184 icon buttons (stations, officer
-  portraits, orders) have `0xB0B0B0FF, 0xFF, ...`, i.e. black when selectable, yet show
-  in colour on screen (observed HUD), so bitmaps are not tinted by them (Likely).
+  orange 0xDD5800FF for selected and highlighted. They colour the **text**: 184 icon
+  buttons (stations, officer portraits, orders) have `0xB0B0B0FF, 0xFF, ...`, i.e. black
+  when selectable, yet their icons are coloured, so bitmaps are not tinted by them (Likely).
 - Buttons with four material slots show one per state in the same order (slot 1 =
   selectable; the officer buttons' slot 0 is a different sheet; Likely).
 - Slot 2 is the hover look and slot 3 the pressed (down) look of buttons (Likely). Button
@@ -177,9 +172,7 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   has three looks: slots 0/1 the lever up with a "Gesichert" tag, slot 2 the tag lifted,
   slot 3 the lever down; GWX/OAE slider arrows and some menu buttons also have distinct
   slots 2 and 3. Map tool buttons repeat one lit cell in slots 2 and 3. Four stock/OAE
-  message-box buttons have only `Mat 3` (a highlight bar). The observer (2026-12-14): the
-  attack periscope's fire button must go down only when clicked, not under the mere
-  pointer, which fits slot 3 = pressed and slot 2 = hover.
+  message-box buttons have only `Mat 3` (a highlight bar).
 
 ### Text
 - `Text=<id>` is an integer string id into `<lang>_menu.txt` (771 stock items; 641 distinct
@@ -191,20 +184,19 @@ Split by topic from the menu layout note; status, provenance, file counts and op
 - `Font=<k>` font id (see `[Fonts]`), `TextFlags=` bit field (0x0 ×333, 0x4, 0x5, 0x6, 0x15,
   0x10, 0x2, ...), `TextPosFlags=` (0x0/0x1/0x2, 95 items), `TextOffsetY=`, `TextMaxLen=`
   (edit boxes). Reading used by OpenSH (`real_ui_text_survey`):
-  - bit 0 centre, bit 1 right, bit 2 vertically centred (Likely, matches the observed main
-    menu: entries 0x4 = left + middle, the title 0x2 = right, version label 0x6).
+  - bit 0 centre, bit 1 right, bit 2 vertically centred (Likely: main menu entries 0x4 =
+    left + middle, the title 0x2 = right, version label 0x6).
   - 0x8 bottom aligned (Likely: tab labels sitting under their icons).
   - 0x10 word wrap (Likely: the 433x516 briefing text, scroll texts, the message-box text
     0x15; long strings fit only when wrapped).
   - 0x20 Unknown. On the main menu it marks the zero-width static text at x 1024 in
-    `Page fore` whose string is the motto shown in the observed bottom banner, moving right
+    `Page fore` whose string is the motto of the bottom banner, moving right
     to left: OpenSH treats 0x20 there as a ticker (ours). That page (`fore`) keeps the
     1024x768 canvas in the mod sets whose `main` is 1920x1080; the line's y and the x 1024
     fit the paper strip at the bottom-left of their backgrounds only when the page sits in
     the bottom-left corner at the same scale (Likely). Also on the Transfer page's
     check boxes, where it has no visible meaning yet.
-- Trailing blanks in strings are significant: the title "MAIN MENU" has two, and the
-  observed title ends about two glyphs short of its right-aligned box.
+- Trailing blanks in strings are significant: the title "MAIN MENU" has two.
 - `CharText=` one character (progress bar glyph), `Text` strings may use the formats described
   below.
 

@@ -13,8 +13,8 @@ use opensh_ui::tree::CanvasPolicy;
 
 use crate::common::data::{self, data_sets};
 
-/// Every set's museum: countries, categories and classes with a model; the observed
-/// lists of the stock game (`notes/observed/ui/museum.md`) hold: the German U-boats (eight
+/// Every set's museum: countries, categories and classes with a model; the
+/// lists of the stock game hold: the German U-boats (eight
 /// types, the VIIC from 1940), the American warships with the Bogue escort carrier from
 /// 1942, the Norwegian list with the Flower corvette; Info texts in English.
 #[test]

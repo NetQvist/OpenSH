@@ -1,4 +1,4 @@
-//! The captain's decorations and the U-boat aces (`documentation/campaign/careers.md`, "Between
+//! The captain's decorations and the U-boat aces (`documentation/campaign/careers/awards-and-office.md`, "Between
 //! patrols").
 //!
 //! Decorations: `Basic.cfg [PLAYER_RENOWN] MedalScore0..6`, the career renown at which the

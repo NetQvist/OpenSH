@@ -2,7 +2,7 @@
 
 ## Data profile
 
-`profile.rs` (ADR 0019): the data opens with `opensh_app::data::open_layers` (`--data`,
+`profile.rs`: the data opens with `opensh_app::data::open_layers` (`--data`,
 `--mod`; else `OPENSH_DATA` and `OPENSH_MODS`), the profile is `--profile`, else
 `OPENSH_PROFILE`, else detected (`opensh_app::profile::choose`), with the user's override
 file next to the settings file. From the data set:
@@ -31,14 +31,14 @@ file next to the settings file. From the data set:
   `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`;
   `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
-  `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the original's own in every set, no profile keys: `simulation/crew.md`.) The game's own
+  `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the same in every set, no profile keys: `simulation/crew.md`.) The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
   fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
   `BoatKillReports`, `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]
   PackTanker`; `campaign/living-world.md`) come from the same files
-  (keys: ADR 0019; per pack: `notes/content/mods/oae-behaviour.md`, `notes/content/mods/gwx-behaviour.md`). Keys a
+  (keys). Keys a
   profile lacks keep the stock defaults.
 
 Mission and career dates set the simulation's torpedo date (`WeaponsConfig::date`: dated

@@ -3,14 +3,13 @@
 Shell, torpedo and bomb hits leave dark scorch and dirt splotches on a hull where they
 struck, growing and darkening as the damage there grows, and blast marks on the deck where
 they burst on it. A hit that took less than the data's `MinDamage` leaves no mark. There are
-no holes and no soot stains: no set's data has one (twoteam/behaviour_spec_two_team.md 7.3b
-(A)). The marks are drawn by the forward shader on the hull's own surfaces, lit like the
+no holes and no soot stains: no set's data has one. The marks are drawn by the forward shader on the hull's own surfaces, lit like the
 hull (matte soot over the paint), on ships and boats.
 
 ## The data
 
 Every ship and boat `.val` has a `VisualDamage` controller on its hull mesh
-(`notes/formats/val/visual-damage.md`, `VisualDamage`; stock 57 of 57 classes, OAE 205 of 206, GWX 191 of
+(stock 57 of 57 classes, OAE 205 of 206, GWX 191 of
 192). Read by `opensh_fxdata::visual_damage` (`VisualDamage::from_val`, `read`):
 
 | Key | Use |
@@ -26,7 +25,7 @@ Every ship and boat `.val` has a `VisualDamage` controller on its hull mesh
 A mark at damage `d` %: `t = clamp((d − MinDamage) / (MaxDamage − MinDamage), 0, 1)`,
 radius `lerp(MinDamageRange, MaxDamageRange, t) × 10 m`, opacity
 `lerp(MinDamageAlpha, 1, t)`. A mark whose hits took less than `MinDamage` between them is
-not drawn (twoteam/behaviour_spec_two_team.md 7.3a (A)); a hit that reported no damage adds
+not drawn; a hit that reported no damage adds
 none. The stock merchant's: 3 m at half opacity for a shell, 6.5 m at 0.75 for a
 torpedo taking half the hull, 10 m opaque from 90 %. A class without a complete controller
 gets no marks; a texture its set lacks (GWX names two `_small`
@@ -114,9 +113,16 @@ colour by the mask's colour (stock: black), makes it fully rough and not metalli
 matte), before the light maps, wetness and fire soot; so it is lit like the hull. Interior
 frames have no marks.
 
+For large side hits the shader also shades a shallow depression (*our fit*). The
+amount rises smoothly between 1 and 4 m radius. The mask alpha shapes the lip,
+sampled 0.018 texture widths along the hull's length and height. The centre darkens
+and the surface normal tilts inwards before lighting. The normal change fades for
+small projections. This leaves the mesh, silhouette, deck marks and collision intact.
+
 Off path: no marks set (or none near) costs one loop test per fragment. Cost: per fragment
 inside a marked box, one box test per set and per mark a few arithmetic tests; two texture
-reads per scorch or deck mark that covers it; outside the boxes one transform per set. The
+reads per scorch or deck mark that covers it, plus two for resolved side relief.
+Outside the boxes there is one transform per set. The
 marks share the 64 slots.
 
 Stateless: the same input gives the same frame. Camera state does not feed the marks: they
@@ -139,7 +145,7 @@ and an older save's hits and stain lines).
 
 `tools/local/scorch/` (local; `render.sh`, `sheet.py`): a stock merchant shelled by the deck
 gun, an OAE merchant and a stock one torpedoed, before and after, with crops without and
-with the marks, beside the observation's stills. On the stock merchants' dark rusty hulls
+with the marks. On the stock merchants' dark rusty hulls
 a shell's least mark (black at half opacity) is a faint smudge; OAE's hole picture shows
 clearly.
 

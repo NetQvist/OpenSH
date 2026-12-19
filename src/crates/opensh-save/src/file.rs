@@ -1,4 +1,4 @@
-//! Reading and atomically writing save files (ADR 0021 point 6).
+//! Reading and atomically writing save files.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

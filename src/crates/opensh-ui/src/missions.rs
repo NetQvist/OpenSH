@@ -4,8 +4,7 @@
 //! `Commander=1`. Only what the menus show is read here; loading a mission for play is the
 //! simulation's job (`opensh_sim::mission`).
 //!
-//! The observed list shows the folder names (`notes/observed/ui/front-end-menus.md`, "Single
-//! Missions screen"), sorted; the briefing sheet shows the `Briefing` text (`|` = line
+//! The list shows the folder names, sorted; the briefing sheet shows the `Briefing` text (`|` = line
 //! break, `||` = blank line).
 
 use opensh_formats::ini::{Comments, Ini};
@@ -37,7 +36,7 @@ pub struct MissionEntry {
 /// of the years it has a fit for. The list is every `[SUBMARINE_AMMOn]` section in file
 /// order (`Type`, `Version` name the version, `[SUBMARINE<Type>]` `Name<k>` with
 /// `Version<k>` its label), each with its `Year<y>` rows; the label is "`Name` (`year`)",
-/// as observed ("VIIC (1941)"; `notes/observed/ui/front-end-menus.md`).
+/// ("VIIC (1941)").
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BoatChoice {
     /// The version's name (`VIIC`, `VIIC/41`).

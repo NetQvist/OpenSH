@@ -38,7 +38,7 @@ strip. OpenSH reads the strip's half width, time, opacity speeds and depth band 
 `TorpedoParams::surface_wake`; real-data test `real_torpedoes_classes`: on the three steam
 models only, in every set) and draws it as a thin white line over the bubble track
 (`WakeKind::Bubbles { strip }`, `documentation/rendering/effects/README.md`); the bubble track's own width
-and times are *open values* fitted to `notes/observed/combat/torpedo-camera.md`.
+and times are *open values*.
 
 | Set | Body length (m) | Diameter (m) | Triangles per model |
 |-----|-----------------|--------------|---------------------|
@@ -73,8 +73,7 @@ The depth-charge roots (`Depth_charge` in stock; OAE's national marks; GWX's two
 **no geometry** in any set. The mesh of a charge leaving a stern rack is a node of the
 rack (`DCRack` root): `DCRack_BarrelFall` (and `…BarrelFall01`), 30 vertices, a drum
 0.69 × 0.45 × 0.46 m (stock, GWX) / 0.76 × 0.45 × 0.57 m (OAE), its long axis across
-(model X). Likely: the rack's falling barrel is what the original shows rolling off and
-sinking. Thrower meshes (`KGun_barrel`, GWX's `…_fly` nodes) are other candidates. GWX's
+(model X). Likely: the rack's falling barrel is the charge that rolls off and sinks. Thrower meshes (`KGun_barrel`, GWX's `…_fly` nodes) are other candidates. GWX's
 `DCRack` lives in `DepthCharges_ALL.dat` (its `DC_R_KG.dat` is a 231-byte stub). A node
 named `Depth_charge` with a large (about 200 m) mesh exists in a mod library besides the
 root: only root nodes identify a library object.
@@ -96,6 +95,6 @@ root: only root nodes identify a library object.
 
 ## Open questions
 
-- Which mesh the original shows for a sinking depth charge, and whether a thrown charge
-  uses the thrower's barrel mesh: observe in the original.
+- Which mesh the game shows for a sinking depth charge, and whether a thrown charge
+  uses the thrower's barrel mesh.
 - The role of the torpedo `…_trail` node and whether the screws turn at a data-given rate.

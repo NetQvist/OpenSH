@@ -1,8 +1,8 @@
 # Naming rule
 
-- The original game is never named in this repository: not in code, comments, docs, commit
-  messages, file names or crate names. Say "OpenSH", "the original game" or "the original
-  engine". Don't name its publisher or its series either.
+- The game the data comes from is never named in this repository: not in code, comments,
+  docs, commit messages, file names or crate names. Say "OpenSH", "the data" or "the data
+  set" (stock, OAE, GWX). Don't name its publisher or its series either.
 - The **full title**, in any capitalisation, spacing or punctuation, is never acceptable.
 - The **short abbreviation** (and those of the other titles in the same series) should be avoided. Where unavoidable (e.g. quoting a real asset
   path), the line must carry the marker `name-check: allow-abbrev`; otherwise describe the
@@ -20,7 +20,7 @@
 - Tool output and messages must not print expanded install paths either.
 
 ## The check (run by hand before every commit)
-No git hook runs it (ADR 0022), so run `tools/name_check.py` yourself before **every** commit:
+No git hook runs it, so run `tools/name_check.py` yourself before **every** commit:
 - `python tools/name_check.py --staged` (staged files and their paths),
 - `python tools/name_check.py --msg <message file>` (the commit message),
 - `python tools/name_check.py <files>` on files you touch (agents, before reporting), and

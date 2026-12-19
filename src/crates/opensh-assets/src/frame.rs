@@ -1,4 +1,4 @@
-//! Conversion from the original's coordinate conventions to the engine frame (ADR 0011).
+//! Conversion from the original's coordinate conventions to the engine frame.
 //!
 //! Original (`notes/formats/dat/rendering.md`, "Rendering a model"): left-handed, +X starboard, +Y up,
 //! +Z bow, 1 unit = 10 m; node transform `p_parent = R·p + t` with

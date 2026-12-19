@@ -1,5 +1,4 @@
-//! The multiplayer pages (`documentation/ui/multiplayer-pages.md`;
-//! `notes/observed/ui/multiplayer.md`, ADR 0025): the data's `Net …` pages driven with plain
+//! The multiplayer pages (`documentation/ui/multiplayer-pages.md`): the data's `Net …` pages driven with plain
 //! models, knowing nothing of the network or the simulation.
 //!
 //! The game keeps what the pages show in `FrontEndData::net` ([`NetData`]: one model per

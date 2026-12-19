@@ -393,7 +393,7 @@ pub struct Renderer {
     camera_under_water: bool,
     /// The pre-exposure of the last prepared frame ([`crate::UnderwaterLook::eye_gain`] at
     /// its camera's depth; 1 above the water): an under-water frame is stored this many
-    /// times brighter than its scene (`documentation/rendering/under-water.md`, "Exposure").
+    /// times brighter than its scene (`documentation/rendering/under-water/exposure-and-tint.md`, "Exposure").
     water_eye_gain: f32,
     /// The share of [`Self::water_eye_gain`] that lifts a dim water's glow
     /// ([`crate::UnderwaterLook::store_gain`]; 1 above the water).
@@ -657,7 +657,7 @@ impl Renderer {
 
     /// GPU memory held through wgpu's allocator: bytes in live allocations and bytes of
     /// the memory blocks reserved for them; `None` when the backend does not report it
-    /// (memory reports, `documentation/audio.md` "Memory").
+    /// (memory reports, `documentation/game/memory.md`).
     pub fn gpu_memory(&self) -> Option<(u64, u64)> {
         self.ctx
             .device

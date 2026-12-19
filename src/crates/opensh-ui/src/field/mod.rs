@@ -1,4 +1,4 @@
-//! Shape fields (ADR 0008 preferences 1 and 2, `documentation/ui/pipeline.md`, "Shape
+//! Shape fields (`documentation/ui/pipeline.md`, "Shape
 //! fields"): multi-channel signed distance fields of the outlines in the data's 2D art (font
 //! glyphs, dial needles and other turning pieces), made at load from the pictures' alpha,
 //! so magnified quads draw those outlines sharp at any size while the colours inside

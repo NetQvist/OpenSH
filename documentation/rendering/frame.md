@@ -4,10 +4,10 @@
 
 | Topic | Convention |
 |-------|------------|
-| Frame | Engine frame (ADR 0011): right-handed, +Y up, metres. The renderer never sees original conventions; `opensh-assets` converts. |
+| Frame | Engine frame: right-handed, +Y up, metres. The renderer never sees the data files' conventions; `opensh-assets` converts. |
 | Winding | Counter-clockwise front faces; back faces culled unless the material is double-sided (back faces then get a flipped normal). |
 | Texture coordinates | (0, 0) is the top-left texel; image rows are stored top to bottom (as `opensh-formats::tga::decode` outputs). |
-| Camera | Looks along local −Z, up +Y. `Camera { position, rotation: Quat, fov_y, near, far }`. Vertical FOV fixed, horizontal follows the aspect (Hor+, ADR 0008). |
+| Camera | Looks along local −Z, up +Y. `Camera { position, rotation: Quat, fov_y, near, far }`. Vertical FOV fixed, horizontal follows the aspect (Hor+). |
 | Depth | **Reverse-Z**: near → 1, far → 0, `Depth32Float`, compare `Greater`, clear 0. Near precision problems disappear for large view distances (open sea). |
 | Colour | All lighting in linear RGB. Colour textures are `Rgba8UnormSrgb` (decoded by the sampler); `ColorSpace::Linear` textures use `Rgba8Unorm`. The HDR target is `Rgba16Float`; the tonemapper writes to an sRGB target (or encodes itself if the target is not sRGB). |
 | Units | Lighting is in relative linear units (sun ≈ 3, sky ≈ 0.3–0.5). Exposure values are EV = log2 of the multiplier before tonemapping, on top of `Lighting::exposure` ("Exposure"); physical units (lux, EV100) are not used yet. |
@@ -32,7 +32,7 @@ Plain CPU types (`opensh_render::scene`), no GPU needed to build them:
     `SceneDesc::texture_alpha_uses`: coverage when a masked or blended material uses the
     texture as base colour (or no material uses it), otherwise independent (base colour of
     opaque materials only, light maps). Model materials are opaque when their texture's
-    alpha is a gloss mask (`notes/formats/dat/README.md`, texture flag bit 15), so ship paint is no longer
+    alpha is a gloss mask (texture flag bit 15), so ship paint is no longer
     weighted by its gloss: before glossy light patches outweighed dull dark
     ones and distant camouflage came out 10–20 % lighter. `Renderer::add_texture` keeps
     coverage; `add_texture_as` takes the choice.
@@ -204,7 +204,7 @@ near the camera.
 
 **Hidden world** (`Renderer::set_world_hidden`, set by the game every frame): while an
 opaque full-screen page hides the main view (the navigation and attack maps: their chart or
-paper is an opaque image the size of the screen under the original's page,
+paper is an opaque image the size of the screen under the data's page,
 `MapState::covers_view`), the main frame skips every 3D step: no draw lists, culling,
 shadows, sea, effects, particles or exposure metering (the adapted exposure is kept). It
 clears the HDR image to black and runs the ui2d layer, the tonemap (which lays the layer
@@ -212,7 +212,7 @@ and overlay over it) and the compose pass, so the picture is the same. The game 
 simulation, sound, world and sea state going; secondary views draw as usual. Pages that
 leave part of the view open are drawn over the 3D frame as before: the crew screen (the
 stations column is see-through), the recognition manual (a panel over the optics), the
-original's 2D pages with their own art (orders, log, radio messages, the bound crew page:
+the data's 2D pages with their own art (orders, log, radio messages, the bound crew page:
 their art's cover at wide aspects is not verified). On the navigation map at 1920×1080 the
 encode stage falls from ≈ 3.6 ms to 0.01 ms and the draws from 310 (192 shadow) to none.
 
@@ -238,7 +238,7 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
    equal keys become one instanced draw; blended draws are sorted back to front by origin
    distance and drawn one by one. Per-instance model and normal matrices go to one instance
    vertex buffer (grown to the next power of two): the view's instances, then each
-   cascade's. The world bounds of all opaque and masked instances, culled or not (mesh bounds
+   cascade's, then any nearby contact batches. The world bounds of all opaque and masked instances, culled or not (mesh bounds
    kept at upload), are the shadow casters' extent, so the cascades fit as without culling.
 2. **Shadow cascades** (`shadow.rs`, `shaders/shadow.wgsl`): see "Shadows". One depth-only
    pass per cascade reuses the batches and the instance buffer; skipped entirely when
@@ -246,12 +246,18 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
 2b. **Reflection** (`pass/reflection.rs`, `shaders/forward.wgsl` and `terrain.wgsl` with
    `REFLECTION`): with reflections on and the camera above the sea, the view mirrored at sea
    level into a picture the ocean reads (its group 2); see `reflections.md`.
+2c. **Contact depth** (`pass/contact.rs`). The main above-water exterior view with
+   medium or high shadows renders visible opaque and cut-out geometry within 80 m
+   using the camera projection and the shadow pass's material tests. Group 2 of
+   the forward pass reads this single-sample reverse-Z depth (4 bytes per pixel).
+   Changing size or switching to the inactive 1×1 binding invalidates the cached
+   bundle. The forward GPU interval includes this pass. See `lighting.md`.
 3. **Forward pass** (`shaders/forward.wgsl`): 6 pipeline variants (opaque/mask/blend ×
    culled/double-sided) selected by WGSL override constants. Bind group 0 = frame,
    1 = material (uniform, base texture + sampler, light map + sampler; a material without a
    texture binds a 1×1 white texture, so its base colour factor alone counts).
    - **Missing textures** (`opensh_assets::model`, `MISSING_TEXTURE_GREY`): a model material
-     whose named texture, paint-scheme slot or equipment slot (`notes/formats/dat/README.md`) does not resolve
+     whose named texture, paint-scheme slot or equipment slot does not resolve
      gets a neutral mid-grey base colour (sRGB 128) and a warning naming the file, never the
      stored diffuse (a slot's grey code near white). Survey `real_units_materials_resolve`:
      stock 0 misses in 356 used unit materials, OAE 1 in 1900, GWX 7 in 2448 (files absent
@@ -259,7 +265,7 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
      is emissive or blank white in any set. Each unit's hull (the material over most of its
      triangles) is textured, and no alpha-tested hull is cut out over half its texels, except
      OAE 1 and GWX 3 hulls whose faces index past a multi-material node's list (unknown
-     slot, `notes/formats/dat/unit-assembly.md`, "Face material indices out of range"; drawn in the neutral grey). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
+     slot; drawn in the neutral grey). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
    Schlick Fresnel, F0 = 0.04 mixed to base colour by metalness) from the sun, multiplied by
    the shadow term; hemispheric ambient for diffuse (normal-indexed sky/ground blend) and a
    rough environment estimate for specular (reflection-indexed). Light maps (uv1) multiply

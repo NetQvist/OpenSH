@@ -4,7 +4,7 @@ use super::*;
 
 /// Loads the player's crew from the roster of its boat type and the tier of a `CrewRating`
 /// ([`tier_for_crew_rating`]) and assigns it; with several player boats (multiplayer
-/// seats, ADR 0025) each gets the crew of its own type, in id order. Returns the first
+/// seats) each gets the crew of its own type, in id order. Returns the first
 /// player boat crewed (`state.player()` in single play); `Ok(None)` if there is no player
 /// submarine. The first error stops the loading. Missions use
 /// [`load_player_crew_for_date`].

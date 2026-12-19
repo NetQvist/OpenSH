@@ -18,7 +18,7 @@ use super::tools::{Tool, ToolState};
 use super::view::{MapCamera, MapFrame};
 use super::{
     ATTACK_LIMITS, MapOutput, MapRealism, MapScreen, MapState, OWN_TORPEDO_RADIUS, OWN_TRACK,
-    OwnBoat, TORPEDO_TRACK, TorpedoTrack, id, plane,
+    OwnBoat, TORPEDO_TRACK, ToolStyle, TorpedoTrack, id, plane,
 };
 use opensh_player::messages::Messages;
 use opensh_sim::mission_info::MissionInfo;
@@ -80,6 +80,7 @@ impl MapState {
             drawings: Vec::new(),
             last_measurement: None,
             realism: MapRealism::default(),
+            tool_style: ToolStyle::default(),
             original_tools: false,
             frame: MapFrame::new(info.origin_lat_lon),
             chart: vfs.map(Chart::open).unwrap_or_default(),

@@ -3,14 +3,14 @@
 | | |
 |-|-|
 | **Status** | Likely (structure and coordinates confirmed by statistics; per-key semantics of flags are inferred) |
-| **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`../off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). No manual/screenshot was needed for structure. "Observed" in this note means the observer's screenshots of the original (2026-12-11; `notes/observed/ui/front-end-menus.md`, `notes/observed/ui/hud.md`, `notes/observed/ui/stations.md`), which the renders were checked against. |
+| **Provenance** | Plain-text files, read directly; statistics over all items of all three data sets; cross-checked with the font files (`../off.md`), the texture headers, and the string files. Hypotheses on parent-relative coordinates and crop rectangles verified numerically (below). |
 | **Files** | `data/Menu/menu_1024_768.ini` (stock 1.1 MB, OAE 1.28 MB, GWX 1.24 MB); `data/Menu/<lang>_menu.txt` (stock en, de; OAE en; GWX en, de, fr); `data/Menu/<lang>_help.txt`; related: `Menu/MouseCurs/Mouse.cfg`, `Menu/cfg/Dials.cfg`. |
-| **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/it/real_menu.rs). Placement and drawing: `opensh-ui` (`documentation/ui/README.md`). |
+| **OpenSH parser** | `opensh-formats::menu` (`MenuLayout::parse`, `StringTable::parse`); tests `real_menu_*` (tests/it/real_menu.rs). Placement and drawing: `opensh-ui`. |
 
 The ini file name carries the stock reference resolution (1024x768). It is the only menu
 layout file in all three data sets (no other resolution variants exist), and the mods keep
-the name, but **OAE and GWX lay their UI out on a 1920x1080 canvas** (see Coordinates in [items.md](items.md)). The
-user reported the mods' full-HD UI; confirmed from the bytes 2026-12-12.
+the name, but **OAE and GWX lay their UI out on a 1920x1080 canvas** (see Coordinates in [items.md](items.md)),
+confirmed from the bytes 2026-12-12.
 
 ## File format basics (ini)
 - Text, CRLF line endings (52,280 lines stock, all CRLF), Latin-1/cp1252 byte values, begins
@@ -87,25 +87,21 @@ the page id used in item ids (see [items.md](items.md)).
   its pack name with a version number (`1.5`) instead (Confirmed, read 2026-12-12).
 - OpenSH tells the sets apart by `SlidingSpeed` (200 / 999999 / 12000) and confirms with
   `data/Cfg/Main.cfg` (packs only); the OAE version comes from string 13
-  (`opensh_app::profile`, ADR 0019).
+  (`opensh_app::profile`).
 
-## Implications for OpenSH layout (ADR 0008)
+## Implications for OpenSH layout
 Data is absolute pixels on a fixed canvas (stock 1024x768; OAE/GWX 1920x1080, see
-Coordinates), y-up, parent-relative, no anchors. The anchor layer OpenSH derives from it
-(screen pages centred, HUD pieces anchored by position) is described in
-`documentation/ui/README.md`. Fonts are bitmap atlases sampled with alpha, drawn with filtered
-resampling.
+Coordinates), y-up, parent-relative, no anchors. OpenSH derives an anchor layer from it
+(screen pages centred, HUD pieces anchored by position). Fonts are bitmap atlases sampled
+with alpha, drawn with filtered resampling.
 
 ## Open questions
 - Page `Pos=0,0,0,0` meaning (full screen assumed) and `LoadingMode`.
 - How OAE/GWX display the pages that keep stock 1024x768 positions (tabulated under
   Coordinates): at pixel scale in a corner, centred, or scaled to the 1920x1080 canvas.
-  Not in the data; the user doesn't know either (2026-12-12). Answer by observation of a
-  mod install (own or approved video), e.g. the pause menu or in-game options.
+  Not in the data.
 - Bit meanings of `TextFlags` 0x20, `TextPosFlags` 1, `MatFlags`, `TexFmt`, `BmpState`.
 - Clipping of children outside their group.
-- Why the stock main-menu frame (`mask512`, `0,768,1024,768`) draws its top bar about 6
-  canvas px lower than observed (texture content, or a different vertical mapping).
-- Mapping of the logarithmic dial; what the slider end buttons do; list rows observed in
-  cream on some lists vs black on paper.
+- Mapping of the logarithmic dial; what the slider end buttons do; the row colour of
+  lists (cream on some, black on paper).
 - `.crd` format; ids that are referenced but missing (2560).

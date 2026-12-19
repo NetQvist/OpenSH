@@ -515,7 +515,7 @@ where
 
 /// Fills the screen outside `content` with a darkened, vertically (or horizontally)
 /// smeared continuation of the content's edge pixels, fading darker towards the screen
-/// edges (ADR 0008: no black bars). Pixels drawn there before are covered.
+/// edges (no black bars). Pixels drawn there before are covered.
 pub fn extend_edges(img: &mut LayerImage, content: &Rect) {
     let (w, h) = (img.width as i64, img.height as i64);
     let cx0 = (content.x.ceil() as i64).clamp(0, w);

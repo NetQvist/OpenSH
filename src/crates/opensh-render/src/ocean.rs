@@ -1,11 +1,10 @@
-//! Ocean surface input and its CPU preparation (ADR 0009 "Ocean", ADR 0015 wave model;
-//! `documentation/rendering/ocean/README.md`, "Ocean").
+//! Ocean surface input and its CPU preparation (`documentation/rendering/ocean/README.md`, "Ocean").
 //!
 //! The renderer knows nothing about the wave model: the caller hands it, per frame, the
 //! evaluated grids of each periodic cascade (texel layouts as in `documentation/ocean.md`)
 //! as plain slices in an [`OceanFrame`], plus the world `(x, z)` of the render frame's local
-//! origin. The renderer reduces the camera's world position modulo each patch size in `f64`
-//! (ADR 0013/0014), so the `f32` shader math stays exact far from the world origin.
+//! origin. The renderer reduces the camera's world position modulo each patch size in `f64`,
+//! so the `f32` shader math stays exact far from the world origin.
 //!
 //! Preparing a grid set ([`OceanSet`], on the caller's sea worker; or at once in
 //! [`crate::Renderer::set_ocean`]) builds each grid's mip chain (2×2 box) and, per mip
@@ -25,7 +24,7 @@ pub const MAX_OCEAN_CASCADES: usize = 4;
 /// Largest grid resolution (cells per side) accepted.
 pub const MAX_OCEAN_RESOLUTION: u32 = 4096;
 
-/// Radius of the map sphere (ADR 0014: circumference 43,200 km), for the visual curvature
+/// Radius of the map sphere (circumference 43,200 km), for the visual curvature
 /// drop `d² / 2R` (`opensh_core::coords::curvature_drop`).
 pub const MAP_RADIUS: f64 = 43_200_000.0 / std::f64::consts::TAU;
 
@@ -54,7 +53,7 @@ pub struct OceanCascade<'a> {
 pub struct OceanFrame<'a> {
     /// Cascades, largest patch first (1 … [`MAX_OCEAN_CASCADES`], equal resolutions).
     pub cascades: Vec<OceanCascade<'a>>,
-    /// World `(x, z)` (ADR 0014, metres, `f64`) of the render frame's local origin: the
+    /// World `(x, z)` (metres, `f64`) of the render frame's local origin: the
     /// local point `(x, y, z)` lies at world `(origin.x + x, origin.y + z)`.
     pub origin: DVec2,
     /// Local `y` of the mean sea surface (usually 0).
@@ -148,7 +147,7 @@ pub struct OceanSettings {
     pub segments: u32,
     /// Radius of the grid in metres (beyond the horizon from any ship's height).
     pub max_distance: f32,
-    /// Drop the surface by `d² / 2R` on the map sphere (ADR 0014), so the sea ends at the
+    /// Drop the surface by `d² / 2R` on the map sphere, so the sea ends at the
     /// true horizon.
     pub curvature: bool,
     /// Foam strength multiplier (0 = no foam).

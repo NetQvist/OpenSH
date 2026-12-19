@@ -1,7 +1,7 @@
 //! Replays: a mission or patrol recorded as its start and its tick-stamped orders, played
 //! back by feeding the same orders at the same ticks (`documentation/game/replays.md`).
 //!
-//! The simulation is deterministic from its state plus the orders of each tick (ADR 0016),
+//! The simulation is deterministic from its state plus the orders of each tick,
 //! so a replay holds only
 //! - the start: the patrol save body of the moment the recording began ([`crate::saves`]:
 //!   the simulation, the campaign streaming, a career patrol's career) with what it is
@@ -17,7 +17,7 @@
 //! The file is a save of kind `replay` (`opensh_save`: one JSON document with the header
 //! members, versioned [`SCHEMA`]). Playback rebuilds the start as a patrol save is loaded, then runs
 //! the ticks giving the recorded orders only; the cameras and the time compression stay the
-//! viewer's (they never touch the world, ADR 0010).
+//! viewer's (they never touch the world).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -40,8 +40,7 @@ pub use hash::*;
 pub use playback::*;
 pub use recording::*;
 
-/// The replay format this build writes and reads (the base version, ADR 0021
-/// "Development phase").
+/// The replay format this build writes and reads (the base version).
 pub const REPLAY_FORMAT: u32 = 1;
 
 /// The replay's formats (one so far).

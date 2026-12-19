@@ -1,4 +1,4 @@
-//! The career save file (`documentation/saves.md`, "Career saves"; ADR 0021) on the shared
+//! The career save file (`documentation/saves.md`, "Career saves") on the shared
 //! save framework (`opensh_save`): one pretty-printed JSON document. Its top level holds
 //! the header members (`format`, `kind` `career`, the data `profile` and `layers`, the
 //! `build`, the time `written`) and the `career` object: the [`Career`] as it derives its

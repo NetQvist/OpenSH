@@ -1,7 +1,6 @@
 # Rendering: lightning, rain splashes, lens droplets, cloud transition
 
-The storm's extras on top of the weather (`weather.md`). The data behind them:
-`notes/formats/storm.md`. Crates: `opensh_world::storm` (data, the lightning schedule),
+The storm's extras on top of the weather (`weather.md`). Crates: `opensh_world::storm` (data, the lightning schedule),
 `opensh_app::storm` (the game's look: sprites, light, lens wetness), `opensh_render::storm`
 (the draws), `opensh::sky::MissionSky::apply_storm` and `thunders` (per frame).
 
@@ -20,12 +19,12 @@ The flashes stand around the player's boat (the camera's place without one), not
 camera.
 
 **Strength** (`opensh_app::storm::storm_strength`): 1 under a full overcast, with or without
-rain, in the lightning season; 0 otherwise (twoteam/behaviour_spec_two_team.md 5.7 (A)).
+rain, in the lightning season; 0 otherwise.
 Full overcast: an overcast or storm deck (the mix towards overcast on a broken one) times
 a smoothstep of the cover from 0.7 to 0.85 (`LIGHTNING_COVER`, *our choice*: rain raises the
 cover to at least 0.85). Season (`lightning_season`, from the mission's start date and the
 latitude of its origin, `opensh::sky::MissionSky`): April 1 to October 10, northern
-hemisphere only (`LIGHTNING_MONTHS`; the spec's "about April to early October", the 10th
+hemisphere only (`LIGHTNING_MONTHS`; about April to early October, the 10th
 *our reading*).
 
 **Sprites** (`opensh_render::FlashSprite`, drawn by the precipitation pass after the rain):
@@ -85,7 +84,7 @@ ring of six samples at the data's `MaxBlurMipMap` texel size.
 
 Wetness (`opensh::sky::LensWater`, *our choice*): the rain's intensity in the views through
 a lens in the open — the periscopes, the bridge (camera and binoculars), the UZO, the guns'
-sights; the outside cameras stay dry (the observed external rain shots show no drops).
+sights; the outside cameras stay dry (no drops on the external views).
 A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`); a
 crest rising within 1 m below the lens (`LENS_WAVE_REACH`, *our choice*: a wave washing
 over the bridge, a periscope head just clearing the sea) wets it as far as it came near
@@ -132,7 +131,7 @@ stores none). Without the mask the deck blends as a whole.
 | Constant | Value | Source |
 |---|---|---|
 | Flash height, distance, interval | 200 m, 1.2–1.8 km, 10–20 s | data (`Flash`) |
-| Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data (`notes/formats/storm.md`) |
+| Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data |
 | `FLASH_SPRITE_RADIANCE`, `FLASH_AMBIENT`, `FLASH_DECK_GAIN` | 20, 0.15, 2 | our choice |
 | `FLASH_GLOW_RADIANCE`, `FLASH_GLOW_RIM`, `FLASH_FOG_SHARE`, deck mip | 2.5, 0.35, 0.5, 3 | our choice |
 | Storm strength | storm deck share × rain | our choice |
@@ -157,11 +156,9 @@ opensh --data ../assets/stock --scenario slice --ticks 150000 --view bridge --st
 
 Images (not tracked) in `tools/local/rain/`: the storm at night from the bridge with and
 without a flash, by day with a flash, the external camera in a storm, rain at the bridge,
-the attack periscope and the UZO. Against the observed rain and storm shots of the
-original (external camera, day, `notes/observed/presentation/storm.md`): the same slanted
-streaks and grey haze; no drops on the external camera on either side; the original's shots
-show no lightning (none was caught), ours strikes only under a full overcast in the
-lightning season.
+the attack periscope and the UZO. The intended look by day on the external camera: slanted
+streaks and grey haze, no drops on the external camera; lightning strikes only under a full
+overcast in the lightning season.
 
 ## Cost
 

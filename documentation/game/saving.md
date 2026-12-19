@@ -3,8 +3,8 @@
 ## Saving and loading
 
 Patrol saves (`saves.rs`; format and rules in `saves.md`, "Patrol saves"). Escape over a
-running mission, free campaign patrol or career patrol opens the original's pause page (`Page SaveInGame`,
-observed with Options, Save, Continue, Exit Patrol and Save and exit): **Save** opens the
+running mission, free campaign patrol or career patrol opens the stock pause page (`Page SaveInGame`,
+with Options, Save, Continue, Exit Patrol and Save and exit): **Save** opens the
 page's name box (the saves listed, a free name `Patrol <n>` proposed, OK; an existing name
 asks "Overwrite game save?"), **Save and exit** saves and leaves for the main menu,
 **Continue** (or Escape) resumes, **Exit Patrol** asks "Abandon mission?" and ends the game on the debriefing (abandoned, or surrendered while the enemy has the boat detected: `game/patrols.md`, "Leaving a mission"), **Options** opens the

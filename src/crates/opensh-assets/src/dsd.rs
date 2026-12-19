@@ -99,10 +99,9 @@ pub struct UnitSounds {
     pub sources: Vec<SoundSource>,
     /// `ShipSound.StdByMaxRpm` (Likely the engine's idle share of full revolutions).
     pub standby_rpm: Option<f32>,
-    /// `ShipSound.LodDistance` (metres; stock ships 30): nearer the ship's separate engine,
-    /// propeller and wake sources play, farther its combined `_mix` source (the observer,
-    /// 2026-12-14: ship engines switch from the close-up to the distant sound at about
-    /// 30 m).
+    /// `ShipSound.LodDistance` (scene units of 10 m, as kept here; stock ships 30, that is
+    /// 300 m): nearer the ship's separate engine, propeller and wake sources play, farther
+    /// its combined `_mix` source.
     pub lod_distance: Option<f32>,
 }
 

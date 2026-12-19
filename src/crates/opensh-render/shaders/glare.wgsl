@@ -69,7 +69,6 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
     let rim = to_pixel(sun + basis[0] * max(ds.sun.x, 1e-4));
     let radius = max(length(rim.xy - centre.xy) * 0.8, 1.0);
     var open = 0.0;
-    var counted = 0.0;
     for (var k = 0u; k < TAPS; k++) {
         var p = centre.xy;
         if k > 0u {
@@ -78,14 +77,12 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
             p += vec2<f32>(cos(a), sin(a)) * radius * ring;
         }
         let d = depth_at(p);
-        if d >= 0.0 {
-            counted += 1.0;
-            if d <= 0.0 {
-                open += 1.0;
-            }
+        if d == 0.0 {
+            open += 1.0;
         }
     }
-    out.seen = select(0.0, open / counted, counted > 0.0);
+    // Count offscreen taps as hidden so crossing the edge fades the glare.
+    out.seen = open / f32(TAPS);
     // The sprite: a quad round the sun, HALO half-size (tan) in its own plane.
     let s = vec2<f32>(f32(i & 1u), f32((i >> 1u) & 1u)) * 2.0 - 1.0;
     let dir = sun + (basis[0] * s.x + basis[1] * s.y) * ds.sun.w;
@@ -99,39 +96,28 @@ fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
     return out;
 }
 
-fn from_srgb(c: vec3<f32>) -> vec3<f32> {
-    let x = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
-    return select(pow((x + 0.055) / 1.055, vec3<f32>(2.4)), x / 12.92, x <= vec3<f32>(0.04045));
-}
-
-// The halo adds its colour (the texture × the tables' `SunHaloColor`, as stored) to the sky
-// picture's display colour behind it, in the stored (sRGB) values, clipped at white; drawn
-// as the radiance that shows that sum (`ds_display`) less the sky's own. *Our reading*: the
-// data's colours are display colours, so the halo is added as one; near a low sun its warm
-// colour then saturates the sky round the disc into a broad glare.
+// Add scattered light in linear HDR so the same tone curve rolls off
+// the disc and the surrounding sky. The texture modulates a radial
+// envelope which fades to zero before the edge of the quad.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let halo = textureSampleLevel(halo_tex, halo_samp, in.uv, 0.0).r;
     let ds = frame.data_sky;
     let sun = frame.sun_dir.xyz;
-    let basis = sun_basis(sun);
-    let s = in.uv * 2.0 - 1.0;
-    let dir = normalize(sun + (basis[0] * s.x + basis[1] * s.y) * ds.sun.w);
-    // The sky behind as stored: the picture over black, the haze band over it.
-    let pic = ds_dome_stored(0.0, dir);
-    let band = ds.band_color.rgb / max(ds.sun.z, 1e-30);
-    let el = degrees(asin(clamp(dir.y, -1.0, 1.0)));
-    let behind = mix(pic.rgb * pic.a, band, ds_band(el));
+    let r = length(in.uv * 2.0 - 1.0);
     var seen = in.seen;
     if wx_volume_sky_on() && sun.y > 0.0 {
-        // The volumetric clouds in front of the sun (their panorama's transmittance there).
         seen *= wx_volume_transmittance(sun);
     } else if wx_layer_on() && sun.y > 0.0 {
-        // The data's cloud layer in front of the sun (its opacity there, blurred).
         seen *= 1.0 - clamp(wx_layer_level(wx_dome_uv(frame.camera_pos.xz, sun), 3.0).a, 0.0, 1.0);
     }
-    let added = linear_to_srgb_clamped(vec3<f32>(halo)) * ds.halo_color.rgb * ds.sun.y * seen;
-    let shown = from_srgb(linear_to_srgb_clamped(behind) + added);
-    let c = max(ds_display(shown) - ds_display(behind), vec3<f32>(0.0));
-    return vec4<f32>(c, 0.0);
+    let tex = textureSampleLevel(halo_tex, halo_samp, in.uv, 0.0).r;
+    // Humid skies spread the visible light over a wider angle.
+    let spread = mix(24.0, 13.0, frame.weather.clouds.w);
+    let falloff = (1.0 - smoothstep(0.52, 1.0, r)) / (1.0 + spread * r * r);
+    let halo = (0.72 + 0.28 * tex) * falloff;
+    // Scale to the sky's own white point across weather and exposure.
+    let white = luminance(ds_display(vec3<f32>(0.72)));
+    let through = mix(0.56, 1.16, smoothstep(0.02, 0.22, sun.y));
+    let c = ds.halo_color.rgb * ((ds.sun.z + white) * ds.sun.y * seen * halo * through);
+    return vec4<f32>(min(c, vec3<f32>(30000.0)), 0.0);
 }

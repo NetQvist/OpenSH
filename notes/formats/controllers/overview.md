@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Grammar and framing Confirmed. Per-class schemas Confirmed structurally (stock 100% of property-tree bodies parse); value meanings Likely or Unknown as marked per class. |
-| **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl`, `*_menu.txt` and the manual notes are cited per class. No outside documentation. |
+| **Provenance** | Byte inspection (2026-12-11) of every `.dat .sim .zon .dsd .val .cam .anm` in `assets/{stock,oae,gwx}/data` with throw-away Python (kept under `tools/local/analysis/controllers/`, gitignored). Schemas were inferred from the data of all three sets, then every body was re-parsed strictly with them. Cross-checks against `.cfg`, `.sdl` and `*_menu.txt` are cited per class. |
 | **Files** | 180126 type-6 bodies over all sets ; 74184 are property trees of 159 classes, the rest are `LipsSyncMng` (87438), animation tracks/`AnimationObject` and `StateMachineClass`. Home extensions: [../sim/README.md](../sim/README.md), [../zon.md](../zon.md), [../dsd.md](../dsd.md), [../val.md](../val.md), [../cam.md](../cam.md), [../anm.md](../anm.md); this note holds the `.dat` classes. |
 | **OpenSH parser** | headers and raw bodies in `opensh-formats::scene`; typed bodies in `opensh-formats::controllers` (`decode`): property trees driven by the schemas below (transcribed in `controllers/schema_table.rs`), lip-sync, `AnimationObject` and track bodies; real-data test `tests/it/real_controllers.rs` (see "OpenSH reader check"). Consumers: `opensh-assets::anim` (`AnimationObject`, tracks, `ExtAnimCtl` binding; [../anm.md](../anm.md)) |
 
@@ -167,7 +167,6 @@ bytes; the reader decodes it as an id).
 | `wpn_Cannon.Fire.effect` / `amun_Shell.trace` resolve to nodes of the particle library | 1136 / 188 |
 | Particle `Material` ids resolve to material records | `FastParticleGenerator` 2135/2135, `ParticleGenerator` 3856/3876 |
 | All other `id (8)` links (effects, `DynamicShadow.Light`, `CreateObject`, `smoke`, ...) | resolve to nodes in every class checked; unresolved ones are few and are in mod files |
-| `amun_Torpedo` speed/range pairs vs manual table | match the manual's torpedo rows (24.5 kt, 30 kt; `notes/manual/torpedoes.md`) |
 
 ## Stock vs OAE vs GWX
 
@@ -182,11 +181,11 @@ resolve to material records in the library's material file `data/Library/Materia
 whose texture names are the particle sprites; `opensh-viewer/tests/it/real_sink.rs` lists them.)
 
 - `StateMachineClass` layout; the exact meaning of the `LipsSyncMng` shape indices.
-- Meaning of most numeric parameters (marked Likely or Unknown per class); units are only confirmed where a cfg or manual value matched.
+- Meaning of most numeric parameters (marked Likely or Unknown per class); units are only confirmed where a cfg value matched.
 - Colour byte order (`0xRRGGBBAA` is inferred).
 - Whether the class-revision subtypes 1000/1001 add anything beyond `ParticleGenerator`'s three properties.
-- Four malformed mod `ParticleGenerator` bodies: whether the original reader tolerates them.
+- Four malformed mod `ParticleGenerator` bodies: whether a reader can tolerate them.
 - Lip-sync key order: (shape, time) after a `u32 0`, or (time, shape) pairs from time 0 (both fit the bytes).
 - What the scalar tracks (kind 0, on light nodes) animate; the flag byte 0x02.
-- Whether the original tolerates the mod bodies with broken framing (`FastParticleGenerator` `L1`, the truncated `wpn_Cannon`)
-  and which of the two `Focusable3DObj` data records it uses.
+- Whether a reader can tolerate the mod bodies with broken framing (`FastParticleGenerator` `L1`, the truncated `wpn_Cannon`)
+  and which of the two `Focusable3DObj` data records is used.

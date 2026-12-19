@@ -1,5 +1,5 @@
-//! The attack map's geometry (manual p. 19: the own boat, the contacts and the firing
-//! solution as a red line; `notes/manual/attack-stations.md`): what the TDC believes and
+//! The attack map's geometry (the own boat, the contacts and the firing
+//! solution as a red line): what the TDC believes and
 //! would fire, in the plane as (east, north) metres like [`super::solve`]. The game draws
 //! it on its chart; nothing here changes the state.
 //!
@@ -180,7 +180,7 @@ pub fn torpedo_path(
         &params.guidance,
         pattern,
         aim_run,
-        launch.heading,
+        (launch.heading, launch.heading + gyro),
         launch.range,
     );
     let body = Body {
@@ -279,22 +279,22 @@ mod tests {
         let path = torpedo_path(&p, &launch(), 0.0, &Default::default(), Some(1000.0));
         let far = path.iter().map(|q| q.y).fold(f64::MIN, f64::max);
         let end = *path.last().unwrap();
-        // After the straight run a 180° turn, half a leg back (400 m), a turn, a whole leg
-        // out (800 m): the third turn reaches half a leg and one pattern turn radius past the
-        // straight run (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+        // After the straight run half a leg on (400 m), a 180° turn, a whole leg back (800 m),
+        // a turn, out again: the first turn reaches half a leg and one pattern turn radius
+        // past the straight run.
         let r = crate::weapons::run::PATTERN_TURN_RADIUS;
         assert!(
             (far - (1000.0 + 400.0 + r)).abs() < 10.0,
             "the ladder's far end: {far}"
         );
-        // Back along the gyro course: the second turn's low point, half a leg and one radius
-        // short of the straight run's end; the run ends in the third turn.
+        // Back along the launch axis: the second turn's low point, half a leg and one radius
+        // short of the straight run's end; the run ends on the third leg, heading out again.
         let first = path.iter().position(|q| q.y > 1000.0).unwrap_or(0);
         let back = path[first..].iter().map(|q| q.y).fold(f64::MAX, f64::min);
         assert!(
             (back - (600.0 - r)).abs() < 10.0,
-            "turned back along the gyro course: {back}"
+            "turned back along the launch axis: {back}"
         );
-        assert!(end.y > 1000.0, "{end}");
+        assert!(end.y > 600.0 && end.y < 1000.0, "{end}");
     }
 }

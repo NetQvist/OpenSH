@@ -1,4 +1,4 @@
-//! Real-data tests of the dockyard and the barracks (`documentation/campaign/careers.md`, "Between
+//! Real-data tests of the dockyard and the barracks (`documentation/campaign/careers/dockyard.md`, "Between
 //! patrols") over the configured data sets.
 
 use opensh_campaign::barracks::Group;

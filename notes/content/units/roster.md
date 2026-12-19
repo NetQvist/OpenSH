@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for structure and counts (every `Roster` file parsed); Likely for how the engine uses the dates (inferred from names, ranges and the shipped manual) |
-| **Provenance** | Every `.cfg` under `data/Roster` of `assets/{stock,oae,gwx}` parsed with inline Python (scratch only) and cross-checked against the unit cfgs (`Sea Air Land Submarine Ordnance`), the mission files (`notes/formats/mis/README.md`) and `notes/manual/mission-editor/*.md`. No outside documentation. |
+| **Status** | Confirmed for structure and counts (every `Roster` file parsed); Likely for how the engine uses the dates (inferred from names and ranges) |
+| **Provenance** | Every `.cfg` under `data/Roster` of `assets/{stock,oae,gwx}` parsed with inline Python (scratch only) and cross-checked against the unit cfgs (`Sea Air Land Submarine Ordnance`), and the mission files (`notes/formats/mis/README.md`). |
 | **Files** | `Roster`: stock 365 / OAE 2095 / GWX 1810 `.cfg` (of which 362 / 2093 / 1806 are class files and 3 / 2 / 4 are the global files `DefSide.cfg`, `English.cfg`, `German.cfg` (+ `French.cfg` in GWX)). |
 
 Format of the files is in [notes/formats/cfg.md](../../formats/cfg.md) ("Roster"); this note catalogues what they contain.
@@ -45,12 +45,12 @@ Verified on all files: `[Unit N]` sections carry only `Name`, `DOC`, `DOD` (stoc
 
 ## How availability by date works
 
-Evidence of four independent date layers (our note, Likely: names and ranges are clear, engine logic is not observed):
+Evidence of four independent date layers (our note, Likely: names and ranges are clear, the engine logic is not in the data):
 
 | Layer | Where | Meaning |
 |-------|-------|---------|
 | Side of a country | `Roster/DefSide.cfg` `[SideEntry N]` `Country`, `Side` (0 neutral, 1 allies, 2 axis per the file's own header), `StartDate`, `EndDate` | country allegiance changes over time (table below) |
-| Class availability | class file `AppearanceDate` .. `DisappearanceDate` | when the class can be used (the mission editor shows only entities that exist in the displayed period, `notes/manual/mission-editor/units-ordnance.md`) |
+| Class availability | class file `AppearanceDate` .. `DisappearanceDate` | when the class can be used |
 | Hull availability | `[Unit N] DOC` .. `DOD` | when each named hull exists; selecting named hulls for a mission date is the evident purpose |
 | Equipment / air groups of a class | `.eqp`/`.sns` `StartDate`/`EndDate`, cfg `[AirGroup N]` | refits and squadrons inside the unit cfgs (`unit-folders.md`) |
 | Mission placement | mission `CfgDate` per unit | picks a dated version of the class (`notes/formats/mis/README.md`: equals roster `AppearanceDate` in only 29 % of units) |
@@ -74,7 +74,7 @@ Date ranges seen:
 | OAE | 1894-01-01 / 1945-03-02 | 1940-04-09 / 1967-10-31 | 1294 of 2093 |
 | GWX | 1911-09-01 / 1945-03-02 | 1939-12-17 / 1976-01-01 | 973 of 1806 |
 
-Appearance dates before the game period (1938-01-01) are common: stock 61 files, OAE 300, GWX 191 (old hulls still in service). No class appears after 1945. The same class has different dates under different countries in 17 / 54 / 76 classes (stock/OAE/GWX): e.g. a class used by the original builder from its first hull but by another navy only from its transfer date.
+Appearance dates before the game period (1938-01-01) are common: stock 61 files, OAE 300, GWX 191 (old hulls still in service). No class appears after 1945. The same class has different dates under different countries in 17 / 54 / 76 classes (stock/OAE/GWX): e.g. a class used by the building navy from its first hull but by another navy only from its transfer date.
 
 ### DefSide (side by country and date)
 
@@ -242,7 +242,7 @@ Counts are class files (not distinct classes) per country folder.
 | SouthAfrica | 8 | - | - | 6 | - | 14 | 14 |
 | Sweden | 7 | - | - | - | 2 | 9 | 9 |
 
-Observations (stock): only 6 countries have aircraft files (American, British, Canadian, German, Italian, Romania); only 1 country has submarines (German, all 8 playable boats); the `Environmental` folder holds the 7 iceberg classes; every other country has the generic civil craft (fishing boats, small merchant, tug, armed trawler), coastal defence land units and the mine/net ordnance. A country's navy therefore consists of what its folder lists plus the generic shared classes.
+In stock: only 6 countries have aircraft files (American, British, Canadian, German, Italian, Romania); only 1 country has submarines (German, all 8 playable boats); the `Environmental` folder holds the 7 iceberg classes; every other country has the generic civil craft (fishing boats, small merchant, tug, armed trawler), coastal defence land units and the mine/net ordnance. A country's navy therefore consists of what its folder lists plus the generic shared classes.
 
 ### OAE (46 countries, 2093 class files, 304 classes, 11 499 hulls)
 

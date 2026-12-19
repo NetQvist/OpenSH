@@ -1,6 +1,6 @@
 [package]
 name = "opensh-map"
-description = "Layer 4: the navigation and attack maps: CPU-rasterised charts, the original's bitmap fonts, plotting tools, contacts and the navigator."
+description = "Layer 4: the navigation and attack maps: CPU-rasterised charts, the game's bitmap fonts, plotting tools, contacts and the navigator."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

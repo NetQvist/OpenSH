@@ -13,8 +13,8 @@
 //! (`wpn_SubTorpedoSys.eject_effect`, `@torpedo_eject`) at the mouth
 //! ([`LaunchVisual::eject`]) and each torpedo's own trail generator (the `…_trail` node of its
 //! model) along the path its screws took ([`TrailVisual`]). Without them OpenSH's own patch,
-//! burst and stream are drawn: *our fit* to the launch observed in the original stock game
-//! (an agent playing it, 2026-12-13, `notes/observed/combat/torpedo-camera.md`: at 0 s a small
+//! burst and stream are drawn: *our fit* to a launch
+//! (at 0 s a small
 //! bright patch at the mouth, at 0.25 s a puff, at 0.5 s a burst; at 0.75 s the nose pushes
 //! out, slanted upward; at 1.0–1.25 s the whole torpedo is out with a white stream from its
 //! tail back to the mouth).
@@ -238,8 +238,8 @@ fn eject(
         },
         out,
     );
-    // Under water no silver lining towards the sun (*our choice*: the observed cloud shows
-    // none, `notes/observed/combat/torpedo-camera.md`, 2026-12-15).
+    // Under water no silver lining towards the sun (*our choice*: the cloud shows
+    // none).
     for p in &mut out[start..] {
         p.forward = 0.0;
     }
@@ -278,9 +278,9 @@ fn layer_of(data: &DataEffects, b: &DataBitmap) -> SpriteLayer {
 /// wash's `WASH_SPLIT`: one sprite each leaves the cluster textures legible as single
 /// rings and swirls; split, the trail reads as a soft, grainy cloud of fine bubbles).
 const TRAIL_SPLIT: u32 = 3;
-/// How far a trail bubble drifts across the track (m per √s; *our fit*: the observed trail
+/// How far a trail bubble drifts across the track (m per √s; *our fit*: the trail
 /// widens from the torpedo's diameter at the screws to 3–4 diameters about ten torpedo
-/// lengths behind, `notes/observed/combat/torpedo-camera.md`).
+/// lengths behind).
 const TRAIL_SPREAD: f32 = 0.35;
 
 /// The bubbles of a running torpedo's trail: each bitmap of its generator emits at its rate

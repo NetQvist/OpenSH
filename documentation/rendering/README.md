@@ -1,8 +1,7 @@
 # Rendering
 
 Design of `opensh-render` (library) and `opensh-viewer` (thin executable). Rules:
-`instructions/rendering.md`; direction: ADR 0001 (wgpu, Vulkan first), 0006 (headless),
-0008 (aspect ratios), 0009 (modern renderer), 0011 (engine frame, dependencies).
+`instructions/rendering.md`.
 
 Status: **v2** — forward HDR renderer with one sun, cascaded sun shadow maps, a physically
 based sky (atmosphere) as background with matching daylight, a spectral ocean surface with
@@ -20,11 +19,11 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `reflections.md` | Reflections of hulls, buildings and the coast in the sea: the planar reflection pass, its lookup, settings, cost. | changing what the sea mirrors. |
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `forests.md` | Forests: the data's vegetation patches stamped onto the land by terrain type and season, trees drawn as instances with distance thinning. | changing trees on the land. |
-| `under-water.md` | Under water: the water volume and its optics, the sun shafts (`pass/sun_shafts.rs`). | touching the submerged view. |
+| `under-water/` | Under water (`README.md`): the water volume and its optics, tint and exposure, surfaces and caustics, the sun shafts (`pass/sun_shafts.rs`). | touching the submerged view. |
 | `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls; surfacing and diving looks from each station's motion. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
-| `interiors.md` | Interiors: rooms, dials, interior camera and frame; the flood water in the rooms (an enhancement beyond the original, `pass/room_water.rs`). | changing interior rendering. |
+| `interiors.md` | Interiors: rooms, dials, interior camera and frame; the flood water in the rooms (ours, `pass/room_water.rs`). | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback, vertex morphs. | touching model animation. |
 | `animation-crew.md` | Crew figures: rosters, sockets, idle clips, reactions, faces, movement. | touching the crew in the 3D rooms. |
 | `state-materials.md` | State-driven materials: indicator bulbs (`SelfColor`), cracked gauge glass (`TextureChanger`), lit windows at night (`CityLights`); switched instances and the shader's window glow. | touching interior bulbs or glass, lit windows, or the material uniforms. |
@@ -35,7 +34,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, the fittings (aerial, flag, deck crew, hatches), OAE's victory pennants. | animating a model part or a torpedo launch; the career tower on the boat; turning radars; fittings and pennants. |
 | `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
-| `lighting.md` | Shadows, bloom, exposure (metering, scene kinds), the local tone step, the light units, the fill light on outdoor models, point lights (fires, flashes, lamps: cap, reach, grids). | changing lighting or tonemapping. |
+| `lighting.md` | Sun cascades, contact shadows, ambient occlusion, bloom, exposure, local tone, light units, outdoor fill and point lights. | changing lighting or tonemapping. |
 | `graphics.md` | Display quality: MSAA, FXAA and TAA, render scale, gamma, anisotropy, vertical sync, HDR output; the compose pass; their cost. | changing anti-aliasing, the render scale, HDR output or the frame's last pass. |
 | `temporal.md` | Motion vectors, temporal anti-aliasing, the temporal upscaler, motion blur; quality, cost, credits. | changing anything that uses the previous frame. |
 | `sky.md` | Sky: physically based clear-sky atmosphere; the data's sky picture, haze band, sun and occludable halo. | changing the sky. |
@@ -50,4 +49,4 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `ui-backend.md` | The 2D interface drawn by the renderer. | changing how UI draw lists reach the GPU. |
 | `ui-scaling.md` | Low-resolution art on large screens: the interface's filters, crisp text, sharpening, surface detail, texture filtering; measurements; the upscaled-cache and ML proposal; credits. | changing how 2D art or textures are magnified. |
 | `tests.md` | Rendering tests. | adding or running renderer tests. |
-| `adr-0009-path.md` | Path to ADR 0009 (modern renderer). | planning renderer milestones. |
+| `renderer-path.md` | Path to the modern renderer. | planning renderer milestones. |

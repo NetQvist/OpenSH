@@ -5,7 +5,7 @@
 //! the player's while it was alive credits the whole sinking (`documentation/simulation/missions.md`,
 //! Credit). Used by the mission script and the career's kill count.
 //!
-//! With several player boats (multiplayer, ADR 0025; [`PlayerCredit::note_all`]) a kill is
+//! With several player boats (multiplayer; [`PlayerCredit::note_all`]) a kill is
 //! the pack's, and is credited to the boat whose hit came last (*ours*: the finishing
 //! blow; [`PlayerCredit::by`]).
 
@@ -86,7 +86,7 @@ impl PlayerCredit {
         self.by.get(unit.index()).copied().flatten()
     }
 
-    /// [`Self::note`] for every player boat of `players` (multiplayer, ADR 0025): a hit of
+    /// [`Self::note`] for every player boat of `players` (multiplayer): a hit of
     /// any of them counts ([`Self::hit`]) and names the boat ([`Self::by`]). With one boat
     /// (or none) exactly [`Self::note`].
     pub fn note_all(&mut self, state: &SimState, players: &[UnitId], events: &[SimEvent]) {

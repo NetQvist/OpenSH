@@ -1,4 +1,4 @@
-//! The data set the game runs and the values it takes from it (ADR 0019): the profile
+//! The data set the game runs and the values it takes from it: the profile
 //! (`--profile`, `OPENSH_PROFILE`, else detected), the time-compression limits
 //! (`data/Cfg/Main.cfg [TIME COMPRESSION]` in the mod packs, the profile's stand-ins for
 //! stock), the optics' zoom levels and field angles (`data/Library/Cameras.dat`) and the
@@ -118,7 +118,7 @@ impl GameProfile {
 
 /// The running data set's per-set values, chosen once when the data is opened
 /// ([`crate::session::open_data`]) and handed down to their owners: the world run, the event
-/// log, the views, the saves. Never kept in process globals (ADR 0010): two data sets open
+/// log, the views, the saves. Never kept in process globals: two data sets open
 /// in one process (the real-data tests) each see their own.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SetRules {
@@ -128,6 +128,8 @@ pub struct SetRules {
     pub world: opensh_campaign::world::WorldRules,
     /// The officers' report rules ([`report_rules`]).
     pub reports: opensh_gamesound::events::ReportRules,
+    /// The plotting tools' digits and marks ([`tool_style`]).
+    pub map_tools: opensh_map::ToolStyle,
     /// The optics ([`read_optics`]).
     pub optics: std::sync::Arc<OpticSet>,
     /// The surfaced stations' cameras ([`crate::station_eye::read_cameras`]).
@@ -141,6 +143,7 @@ impl SetRules {
             profile: profile.profile.id,
             world: world_rules(&profile.settings),
             reports: report_rules(vfs, &profile.settings),
+            map_tools: tool_style(&profile.settings),
             optics: std::sync::Arc::new(read_optics(vfs)),
             cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
         }
@@ -248,6 +251,30 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
             }),
         pack_tanker: flag("RESUPPLY", "PackTanker"),
     }
+}
+
+/// The plotting tools' digits and ruler marks: profile `[MAP]` `ToolDecimals` (five whole
+/// numbers: ruler start, ruler marks, ruler length, dividers' radius, protractor angle) and
+/// `RulerMarks` (missing keys: the defaults of [`opensh_map::ToolStyle`]).
+pub fn tool_style(settings: &ProfileSettings) -> opensh_map::ToolStyle {
+    let mut style = opensh_map::ToolStyle::default();
+    if let Some(r) = settings.get_list("MAP", "ToolDecimals") {
+        log_value("ToolDecimals", &r);
+        let digits: Vec<usize> = r
+            .value
+            .iter()
+            .filter_map(|s| s.trim().parse::<usize>().ok())
+            .map(|d| d.min(6))
+            .collect();
+        if digits.len() == style.decimals.len() {
+            style.decimals.copy_from_slice(&digits);
+        }
+    }
+    if let Some(r) = settings.get_bool("MAP", "RulerMarks") {
+        log_value("RulerMarks", &r);
+        style.ruler_marks = r.value;
+    }
+    style
 }
 
 #[cfg(test)]

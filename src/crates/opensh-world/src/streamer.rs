@@ -1,4 +1,4 @@
-//! Terrain tile streaming (`documentation/world.md`, "Terrain tiles"; ADR 0010): worker
+//! Terrain tile streaming (`documentation/world.md`, "Terrain tiles"): worker
 //! threads build [`TileMesh`]es off the render thread; the owner asks once per frame what to
 //! upload, free and draw.
 //!
@@ -31,7 +31,7 @@ use crate::tiles::{
 /// Cells the workers keep decoded together (about 0.45 MB each, so about 22 MB). A tile
 /// needs the few cells under it; the cache saves decoding them again for its neighbours,
 /// which the other workers are building at the same time. *Our choice*
-/// (`documentation/audio.md`, "Memory").
+/// (`documentation/game/memory.md`).
 const SHARED_CELLS: usize = 48;
 
 /// Cells from the database through the workers' shared cache. The lock is held only to look

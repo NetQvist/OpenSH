@@ -59,13 +59,13 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
   `astro::MoonPhase::cycle`): it picks the data's phase tile.
 - `WeatherSettings` (`set_weather_settings`): clouds, precipitation density 0..1, rain
   ripples, stars; `WeatherSettings::LOW` turns the costly parts off (the fog and the light
-  stay). The fog is one everywhere (no patches; twoteam/behaviour_spec_two_team.md 5.3 (A)).
+  stay). The fog is one everywhere (no patches).
 - `weather_lighting(&Lighting, Option<&Weather>, Option<&NightSky>) -> Lighting`: the
   lighting the renderer uses under the weather (dimmer, greyer sky and ground light under
   a deck, moonlight); for callers that need the same values on the CPU.
 - `Renderer::set_cloud_textures(broken, overcast)`: the data's cloud textures for
   weather types 1 and 2 (the sky scene's `Clouds` controller's `CloudTextures` in
-  `data/Misc`, `opensh_app::clouds::texture_paths`; `notes/formats/sky-scene.md`);
+  `data/Misc`, `opensh_app::clouds::texture_paths`);
   without them a procedural 256² map is used. The map packs R = broken-cloud density from
   the first texture's alpha, equalised so that cover c leaves the densest c share of the
   sky clouded; G = overcast detail (luminance, percentile-normalised); B = macro noise;
@@ -80,7 +80,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 
 - **The data's cloud layer** (`Renderer::set_cloud_layers`, `opensh_app::clouds::CloudMaps`,
   `weather::cloud_layers`): the sky scene's `CloudTextures[0..3]` (`Senin`, `Nori00`,
-  `Nori01`, one per weather type; `notes/formats/sky-scene.md`) as a texture array (binding 9
+  `Nori01`, one per weather type) as a texture array (binding 9
   of the frame group, `cloud_thin_tex`; resampled to the largest edge, at most 2048; a
   missing or fully clear texture is a clear layer). Under the data's sky it replaces the
   deck (`weather.wgsl` `wx_layer_*`, `WeatherUniforms::layer`), with the flat and the
@@ -102,11 +102,10 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
     `opensh_core::visibility::fog_level_of`, the two levels around it blended) as a range
     fog over the cloud dome's own distance by elevation (`CloudDome::distances` over the
     far distance `EnvData.Camera[1]`; `data_sky::cloud_fog_share`, a table of 32
-    elevations, `ds_cloud_fog`; *our reading*, `notes/formats/sky-scene.md`, "Fog
-    distances"). Stock's dome lies beyond every level's end, so its layer is all fog and an
-    opaque overcast becomes the fog's colour, as the original's overcast sky is its
-    `FogColor`; GWX's dome lies before every level's start, so its streaks keep their
-    contrast even in heavy fog, as in the original; OAE's fogs only in heavy fog. Without
+    elevations, `ds_cloud_fog`; *our reading*). Stock's dome lies beyond every level's end,
+    so its layer is all fog and an opaque overcast becomes the fog's colour, so the overcast
+    sky is its `FogColor`; GWX's dome lies before every level's start, so its streaks keep
+    their contrast even in heavy fog; OAE's fogs only in heavy fog. Without
     the data's ends (no dome or no table) the layer is seen through the weather's fog along
     the view instead. The sky picture behind it is not fogged. The volumetric clouds take
     the same fog (`clouds.md`, "The data's cloud layer": by the elevation of each column's
@@ -129,12 +128,12 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 
 ### Mission keys → `Weather` (`Weather::from_mission`)
 
-| Key (`notes/formats/mis/README.md`) | Level names (menu strings) | Mapping | Confidence |
+| Key | Level names (menu strings) | Mapping | Confidence |
 |---|---|---|---|
 | `Fog` 0..3 | None, Light, Medium, Heavy | visibility 20 / 12 / 10 / 2.1 km; level 0 haze scale height 400 m, levels 1..3 sea fog 200 m | names Likely (order of strings); distances **guess** (20 km = the simulation's default visibility; history for thick fog) |
 | `Clouds` 0..2 | Clear, Partial, Overcast | cover 0 / 0.5 / 1; 2 → overcast deck | Likely |
 | `Precip` 0..2 | None, Medium, Heavy | intensity 0 / 0.5 / 1, rain; any rain raises cover to ≥ 0.85 (overcast deck; heavy → storm deck); rain visibility 12 → 1.5 km, wetness 0.5–1 | names Likely; physics of rain visibility; deck rule **guess** |
-| `SeaType` 150 (Arctic) | — | its own colour tables; the same rain as elsewhere, never snow in any month | twoteam/behaviour_spec_two_team.md 5.6 (A); the data has no snow string, texture or effect |
+| `SeaType` 150 (Arctic) | — | its own colour tables; the same rain as elsewhere, never snow in any month | the data has no snow string, texture or effect |
 | `WindHeading`, `WindSpeed` | — | wind towards the heading (as the game's sea); rain slant, cloud drift, spray haze above 11 m/s (full at 25 m/s, 2.5 km) | towards/from Unknown; spray **guess** |
 
 `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand` and `WeatherRndInterval` (weather changes
@@ -145,11 +144,10 @@ during the mission) belong to the simulation; the renderer only draws the curren
 - **Fog** (all passes): three exponential height layers (fog/haze, precipitation up to the
   cloud base, wind spray, 25 m) with an analytic optical depth along the ray; in-scattered
   light = sky, ground and the light under the clouds (isotropic) plus a Henyey–Greenstein
-  forward lobe around the sun, so fog takes the horizon's colour (observed in screenshots of the original,
-  `notes/observed/presentation/storm.md`). Applied to geometry, terrain, the ocean (whose reflected sky is
+  forward lobe around the sun, so fog takes the horizon's colour. Applied to geometry, terrain, the ocean (whose reflected sky is
   already fogged), particles (premultiplied) and the sky (rays out to 200 km).
   The clear day's haze is drawn whole (`HAZE_DRAWN_SHARE` 1, `weather::drawn_fog_extinction`):
-  the sky is the data's picture, not fogged, and the original's far sea fades into its band
+  the sky is the data's picture, not fogged, and the far sea fades into its band
   (with the model's sky a share below 1 keeps the sky blue down to the band); and the fog
   layer's depth times `d / (d + R)` (`R` in `fog2.w`), so the near view keeps its contrast.
   The clear day's haze has `R` = 0.3 × its visibility (`FOG_NEAR_SHARE`); from fog level 1
@@ -159,29 +157,26 @@ during the mission) belong to the simulation; the renderer only draws the curren
   table for picture and sensors: `opensh_core::visibility::FOG_LEVEL_VISIBILITY_M`, 20 /
   12 / 10 / 2.1 km; at night × the data set's night fog distance factor (OAE,
   `WeatherView::night`, the watch's too; the fog layer's height follows the fog level
-  alone). Level 1 is observed (the original's fog 1 fades the sea to about 2 %
+  alone). Level 1 is *tuning* (fog 1 fades the sea to about 2 %
   contrast at 12 km); levels 2 and 3 follow the data's sea fog ends (`EnvSim.FogDistances[]`
-  `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035, `notes/formats/env.md`), level 2 eased from
-  9 to 10 km because the original's fog 1 and 2 look alike near the boat. `FOG_NEAR_RANGE`
-  is *our fit* to the original's fog-1 profile (the sea's share of fog 0.05 at 1.2 km, 0.73
+  `SeaRelativeZMax`, stock 0.2 / 0.15 / 0.035), level 2 eased from
+  9 to 10 km so that fog 1 and 2 look alike near the boat. `FOG_NEAR_RANGE`
+  is *our fit* to the target fog-1 profile (the sea's share of fog 0.05 at 1.2 km, 0.73
   at 6.2 km; ours 0.05 and 0.69, a little more in between). The horizon stays a line in
-  fog 1 and 2 and the sea keeps its teal near the boat, as observed
-  (`notes/observed/presentation/daylight.md`).
+  fog 1 and 2 and the sea keeps its teal near the boat.
 - **Haze colour from the data** (`weather::haze_light`): with a water look set
   (`Renderer::set_water_look`, the game's colour tables by sun height and weather type) the
   isotropic in-scattered light takes 60 % of the hue of the look's `haze` (the tables'
-  `FogColor`, `notes/formats/env.md`) and at least the brightness of the clear sky 1.5° above
+  `FogColor`) and at least the brightness of the clear sky 1.5° above
   the horizon (mean of four azimuths) × the clouds' mean transmittance; in fog (from level 1,
   `weather::fog_share`, log-linear from the clear day's haze) also at most that brightness
-  (`HAZE_OVER_HORIZON` 1, *our fit*: the original's fogged sea fades to the horizon sky's
+  (`HAZE_OVER_HORIZON` 1, *our fit*: the fogged sea fades to the horizon sky's
   colour, ours had faded to a brighter white). In fog the share of the hue rises to all
   of it (by `fog_share`, for a colour of luminance 0.03 and up, `HAZE_FULL_HUE_LUMA`; *our
-  choice*): the original's heavy fog and storm haze are the tables' `FogColor` as stored
-  (`notes/observed/presentation/clouds.md`). The hue is capped at
+  choice*): heavy fog and storm haze are the tables' `FogColor` as stored. The hue is capped at
   1.4 per channel (per unit luminance, `HAZE_HUE_MAX`): the night tables' pure blue drew a
-  bright blue band on a night horizon the original shows near black. The original's horizon
-  shows that colour (pale blue-grey by day, grey under a deck, blue at dusk; observed by an agent
-  playing the original stock game, `notes/observed/presentation/daylight.md`); ours had been grey-white by day and
+  bright blue band on a night horizon that should be near black. The intended horizon
+  shows that colour (pale blue-grey by day, grey under a deck, blue at dusk); ours had been grey-white by day and
   darker than the sea at dusk. Without a water look the physical colour stays.
 - **Clouds** (the `Flat` setting, and everywhere but the main view's sky with `Volumetric`,
   `clouds.md`; the data's cloud banks on top, `sky-banks.md`): one 2.5D deck on a sphere
@@ -189,33 +184,32 @@ during the mission) belong to the simulation; the renderer only draws the curren
   (sky) or per reflection (ocean: averaged over the reflected rays' cone, below). Optical depth from the map ×
   kind; opacity 1 − e^−τ, light under it two-stream diffuse transmittance 1 / (1 + 0.1125 τ)
   of the light on top (sun at the deck, sky, moon), greyed towards the overcast
-  tint observed in storm screenshots of the original (sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
+  tint (*tuning*, sRGB ≈ 80, 85, 97), plus a forward-scattered sun rim on thin
   edges. Far away the deck fades into the sky dimmed by its mean transmittance. Cloud
   shadows: the sun's (and moon's) ray to the deck base, e^−0.6τ, on objects, terrain, the
   sea's glint and body light, and particles. The lighting (`sky_color`, `ground_color`)
   and the mean direct sun are dimmed and greyed by cover × deck on the CPU. At night the
   deck takes only the moonlight away: the night's base glow (twilight and the moonless sky,
   which stand in for the dark-adapted eye) stays, greyed, blended in with the sun's depth
-  below the horizon (full at 12°; `weather::night_share`). *Art direction*: the original's
-  storm night is as bright as its clear night; the physical deck dimmed it 10–20 ×, beyond
+  below the horizon (full at 12°; `weather::night_share`). *Art direction*: the
+  storm night is as bright as the clear night; the physical deck dimmed it 10–20 ×, beyond
   the exposure limit, and the frame went black. The overcast deck is seen at 1.2 × the
   light it passes down (`OVERCAST_DECK_RADIANCE`, scaled by the overcast texture's share; the
   deck as bright as the horizon under it) and the frame's exposure falls to 0.75 under a full
   overcast deck (`OVERCAST_EXPOSURE`). With the sun high (none below 15°, all from 35°,
   `OVERCAST_SUN`) the sky pass alone (not the reflection, not the light passed down) draws a
   dry overcast sky at 0.45 (`OVERCAST_SKY_SEEN`, in `stars_y.w`; its share falls with the
-  precipitation's intensity and with fog, `fog_share`): the original's overcast noon sky is
-  84, 97, 107 over a sea like ours, where ours was 130, 141, 150 (*our fit*,
-  `notes/observed/presentation/daylight.md`, "Sixth round"). Only with the model's sky: the
-  data's sky is shown as stored (its overcast band the tables' `FogColor`, the original's
-  sky), so the renderer clears `stars_y.w` there. The object fill under the deck has its
+  precipitation's intensity and with fog, `fog_share`): the target overcast noon sky is
+  84, 97, 107 over our sea, where ours was 130, 141, 150 (*our fit*). Only with the model's
+  sky: the data's sky is shown as stored (its overcast band the tables' `FogColor`), so the
+  renderer clears `stars_y.w` there. The object fill under the deck has its
   own scale (`lighting.md`, "Fill light").
 - **Haze towards the sun**: the fog's sun forward-scattering (Henyey–Greenstein 0.6) is drawn
   only in fog (times `fog_share`): the clear day's haze is as bright towards the sun as away
-  from it, as the original's horizon is (the tables' `FogColor`, 166, 176, 187 both ways at
+  from it, as the intended horizon is (the tables' `FogColor`, 166, 176, 187 both ways at
   08:00 and 16:00; ours was 207 into the sun; *our fit*, daylight comparison), and not
-  under the data's sky, whose fog is the tables' colour as stored (the original's heavy
-  fog towards the sun is not brighter: `notes/observed/presentation/clouds.md`).
+  under the data's sky, whose fog is the tables' colour as stored (heavy fog towards the
+  sun is not brighter).
 - **Rain and snow** (snow only for tools: the game's weather never chooses it): GPU particles (no buffers; position from a hash of the instance
   index, wrapped in a 24 m (rain) or 16 m (snow) box around the camera, falling at
   5.5–9 m/s or 0.7–1.3 m/s. Snow drifts with 0.7 × the wind. Rain starts with
@@ -224,13 +218,13 @@ during the mission) belong to the simulation; the renderer only draws the curren
   fractions are visual approximations. Rain: camera-facing streaks the length of 30 ms of motion
   (`STREAK_TIME`), fading in from 1.5 to 4 m from the eye (`RAIN_NEAR`), so they stay short
   (a few per cent of the picture's height), core opacity 0.5 (`RAIN_ALPHA`), radiance 1.6 ×
-  the sky's, rising by 16 × at night (`RAIN_NIGHT_GAIN`, full with the sun 12° down: the
-  original's night rain is clearly lit). In daylight the data sky's haze band
+  the sky's, rising by 16 × at night (`RAIN_NIGHT_GAIN`, full with the sun 12° down: night
+  rain is clearly lit). In daylight the data sky's haze band
   sets a minimum glint of 1.45 × its radiance. Drop widths range from 65% to
   135% of the nominal width, with larger drops falling faster.
   Snow: soft flakes with a little sway. At least 1.2 px
   wide with coverage alpha, occluded by the depth buffer, not under water. Up to 80 000 drops
-  (many short streaks evenly over the picture, as observed) / 16 000 flakes × intensity ×
+  (many short streaks evenly over the picture) / 16 000 flakes × intensity ×
   `precipitation_density`. Rain on the sea: animated ring
   ripples in the normal and less glint (anchored to the world: the cells repeat every
   1017.5 m, `RIPPLE_PERIOD_M`, and the frame's `anchor` carries the render origin reduced
@@ -239,8 +233,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
   wind. Decks retain water even in strong winds and sheltered surfaces keep
   a quarter of the film. On models the film reflects the haze band where
   the reflection faces skyward, strongest at grazing angles.
-- **Night**: the moon is a picture and lights nothing in stock and GWX (twoteam/behaviour_spec_two_team.md
-  5.5 (A); observed: no moonlit scene at 22:00 on 15 January 1941). The moon's light
+- **Night**: the moon is a picture and lights nothing in stock and GWX. The moon's light
   (art-directed: 4·10⁻⁴ of the sun's top-of-atmosphere value × the phase law
   10^(−0.4 (0.026|α| + 4·10⁻⁹ α⁴)) × `NightSky::moon_light_scale`, warm tint) is on only
   where the data set has a moon light multiplier (OAE's 3.2 × the sky's share by cloud cover,
@@ -252,22 +245,22 @@ during the mission) belong to the simulation; the renderer only draws the curren
   sun sinks more than 10° below the horizon; without the data's sky the model's shaded disc
   (the real radiance 2.1·10⁻⁶ of the sun, Lommel–Seeliger shading from the true sun
   direction, a few maria and earthshine). The moonless sky has an
-  art-directed glow tuned to the night sky observed in screenshots of the original (`notes/observed/presentation/environment.md`; sRGB ≈ 4, 5, 7 at the exposure
+  art-directed glow tuned to a target night sky (sRGB ≈ 4, 5, 7 at the exposure
   limit). Stars, Milky Way, airglow and the twilight arch: the 5 044 real stars down
   to magnitude 6, binned by cell, rotated with latitude and sidereal
   time, dimmed by the air and hidden by clouds, the faint ones and the Milky Way washed out
-  by moonlight and twilight (`weather::dark_sky_visibility`); each frame each star has a one in five chance of being drawn at a random 60-100 % of its size (the sky shimmers at the frame rate, twoteam/behaviour_spec_two_team.md 5.4 (A)); all in `sky.md`, "Stars". Twilight glow (`weather::twilight_glow`, *art direction*): a direction-less
+  by moonlight and twilight (`weather::dark_sky_visibility`); each frame each star has a one in five chance of being drawn at a random 60-100 % of its size (the sky shimmers at the frame rate); all in `sky.md`, "Stars". Twilight glow (`weather::twilight_glow`, *art direction*): a direction-less
   radiance added with the night glow (so to the sky, the sea's reflections, the water body's
   scale and the ambient), 1.5·10⁻³ of the sun's top-of-atmosphere value at 4° below the
   horizon, × 1.35 per degree higher, fading out above −2…+2° (the sky model takes over) and
   between −10° and −12.5°, in the hue of the tables' `FogColor`. The clear-sky model gives the
   sky almost nothing below 6° (and, by art direction, nothing once the sun is 3.5° down:
-  `sky::twilight_scatter`, `sky.md`); the original's 03:00 (sun 9.5° down at the
+  `sky::twilight_scatter`, `sky.md`); the target 03:00 (sun 9.5° down at the
   comparison's fitted position) is a blue-grey picture with the sky about 36, 50, 62, its
-  22:00 (13° down) night (`notes/observed/presentation/daylight.md`). In the sky itself (the
+  22:00 (13° down) night. In the sky itself (the
   dome and its reflection in the sea, not the ambient, the water body or the water under the
   surface) the glow is raised up to 5 × (`twilight_sky_gain`, `TWILIGHT_SKY_GAIN`, full from
-  6.5° to 7.7° below, none above 3° or below 10°; packed in `cloud_map2.w`): the original's
+  6.5° to 7.7° below, none above 3° or below 10°; packed in `cloud_map2.w`): the target
   21:00 (sun 6.9° down) has a bright blue-grey sky (86, 108, 120) over a dark near sea and
   a far sea reflecting that sky more brightly still (the sea's share: `ocean/README.md`, reflected
   sky).
@@ -278,12 +271,12 @@ during the mission) belong to the simulation; the renderer only draws the curren
 
 | Constant | Value | Source |
 |---|---|---|
-| `FOG_LEVEL_VISIBILITY_M` | 20 / 12 / 10 / 2.1 km | level 0 guess; 1 observed; 2, 3 data ratios |
+| `FOG_LEVEL_VISIBILITY_M` | 20 / 12 / 10 / 2.1 km | level 0 guess; 1 tuning; 2, 3 data ratios |
 | `RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M` (light → heavy) | 12 → 1.5 km, 4 → 0.5 km | physics (typical ranges) |
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
-| `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | observed in storm screenshots of the original |
-| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ (a magnitude-0 star; the night sky's own values, `sky.md` "Stars") | art direction tuned on observed screenshots of the original below at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (the original shows no moonlit scene, near-grey night skies) |
+| `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | tuning (storm look) |
+| `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ (a magnitude-0 star; the night sky's own values, `sky.md` "Stars") | art direction tuned at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (no moonlit scene, near-grey night skies) |
 | `TWILIGHT_AT_4`, `TWILIGHT_FALL_PER_DEG`, `TWILIGHT_END_DEG` | 1.5·10⁻³, 1.35, −12.5…−10° | art direction (daylight comparison) |
 | `TWILIGHT_SKY_GAIN` | 5 (sun 6.5–7.7° down) | our fit (daylight comparison, 21:00) |
 | `HAZE_DRAWN_SHARE`, `FOG_NEAR_SHARE` | 1, 0.3 | our fits (daylight comparison) |
@@ -292,7 +285,7 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `OVERCAST_DECK_RADIANCE`, `OVERCAST_EXPOSURE` | 1.2, 0.75 | art direction (daylight comparison) |
 | `OVERCAST_SKY_SEEN`, `OVERCAST_SUN` | 0.45 (model sky only); sun 15° → 35° | our fit (daylight comparison, overcast noon) |
 | `MOON_SUN_RATIO` | 2.1·10⁻⁶ | physics |
-| `MOON_FADE_START_DEG`, `MOON_FADE_END_DEG` | +10°, −10° (`data_sky.rs`) | twoteam/behaviour_spec_two_team.md 5.5 (A): none from 10° above, half at sunset, full from 10° below, a straight line between |
+| `MOON_FADE_START_DEG`, `MOON_FADE_END_DEG` | +10°, −10° (`data_sky.rs`) | none from 10° above, half at sunset, full from 10° below, a straight line between |
 
 ### Cost
 
@@ -330,16 +323,16 @@ is −`--yaw`. Screenshots (`tools/local/weather/`, 1280×720, the 7C unit, ocea
 --weather snow --date 19420115 --clock 12:00 --lat 60 --yaw 35 --pitch 8 --time 10     # snow.png
 ```
 
-Compared with the original's storm (observed screenshots, `notes/observed/presentation/storm.md`): flat blue-grey overcast
+The intended storm look: flat blue-grey overcast
 (ours ≈ 85, 88, 98 at the top), slanted white streaks over the whole view, horizon lost in
-grey haze, no glint, no lightning (ours strikes only under a full overcast from April to early October, `storm.md`) — matching. Not matching yet: the original's night sea is
-brighter than its sky (sRGB ≈ 9, 17, 24 against 4, 5, 7, `notes/observed/presentation/environment.md`); ours is darker
+grey haze, no glint, no lightning (ours strikes only under a full overcast from April to early October, `storm.md`) — reached. Not reached yet: the night sea should be
+brighter than its sky (target sRGB ≈ 9, 17, 24 against 4, 5, 7); ours is darker
 than the sky.
 
 ### Not yet
 
 Cloud tops from above and god rays (the volumetric layer, `clouds.md`, is drawn in the main
 view only), snow cover on surfaces, the data's clouds fog on the volumetric clouds (they
-fade by the weather's fog, `clouds.md`), the contrast of the original's cloud layer (GWX's streaks and
-storm masses are about twice ours, "Clouds from the data"; `missing.md`), the sea's night
+fade by the weather's fog, `clouds.md`), the target contrast of the cloud layer (GWX's streaks and
+storm masses should be about twice ours, "Clouds from the data"; `missing.md`), the sea's night
 colour (above).

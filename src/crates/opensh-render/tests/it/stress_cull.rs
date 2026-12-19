@@ -75,6 +75,53 @@ fn place(s: &mut SceneDesc, ship: &[(usize, usize, Vec<Mat4>)], pose: Mat4) {
     }
 }
 
+/// The forward GPU interval includes the camera depth pass but excludes
+/// the cascades. Compare their two- and four-cascade settings at equal
+/// map resolution to isolate the new work in a close exterior view.
+#[test]
+#[ignore]
+fn stress_contact_cost() {
+    let Some(mut r) = crate::common::renderer() else {
+        return;
+    };
+    if !r.set_gpu_timing(true) {
+        return;
+    }
+    let mut scene = SceneDesc::default();
+    let classes = ship_meshes(&mut scene, 1);
+    place(&mut scene, &classes[0], Mat4::IDENTITY);
+    let scene = r.upload_scene(&scene).unwrap();
+    for distance in [18.0, 40.0] {
+        let camera = Camera::look_at(
+            Vec3::new(distance, 13.0, 6.0),
+            Vec3::Y * 6.0,
+            0.85,
+            0.1,
+            1000.0,
+        );
+        let frame = scene.frame(camera);
+        for cascades in [2, 4] {
+            r.set_shadow_settings(opensh_render::ShadowSettings {
+                cascades,
+                ..Default::default()
+            });
+            let mut timings = Vec::new();
+            for i in 0..36 {
+                r.render_image(&frame, 1920, 1080).unwrap();
+                if i >= 8
+                    && let Some(times) = r.gpu_times()
+                {
+                    timings.push(times.passes[2]);
+                }
+            }
+            timings.sort_by(|x, y| x.total_cmp(y));
+            if let Some(t) = timings.get(timings.len() / 2) {
+                eprintln!("distance {distance} m, {cascades} cascades, median forward {t:.3} ms");
+            }
+        }
+    }
+}
+
 /// 48 ships in 8 columns × 6 rows, 500 m apart, round the camera's position.
 pub(crate) fn convoy() -> SceneDesc {
     let mut s = SceneDesc::default();

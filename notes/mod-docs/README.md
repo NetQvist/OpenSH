@@ -1,19 +1,10 @@
-# Approved mod-pack documents (register, ADR 0020)
+# Mod-pack documents (register)
 
-The clean-room rewrites of the documentation bundled with the released OAE and GWX mod
-packs, which OpenSH may use under
-`documentation/decisions/0020-audited-mod-pack-documentation.md`. The set lives outside the repository at
-`$OPENSH_MOD_DOCS` and is read-only. A document not listed here is not approved. A document
-whose fingerprint no longer matches has changed since its audit and must not be used until it
-is audited again: check with `python tools/mod_docs_check.py`.
-
-How to use and cite: `instructions/clean-room.md` ("Audited mod-pack documentation").
-
-**Vote:** the user, 2026-12-12: all documents below accepted ("they are the mod community's
-work and not the original creator's work"), on condition that the audit did not reject them.
-**Audits:** 2026-12-12, two rounds (every document read, images checked, the name check and
-scans for code, addresses and patch mechanics); the second round confirmed the first round's
-fixes. Result: accepted.
+The documents of the OAE and GWX mod packs that OpenSH reads for the packs' behaviour, with
+their fingerprints. The set lives outside the repository at `$OPENSH_MOD_DOCS` and is
+read-only. Cite a document by its folder name (`gwx/kc-manual`, `oae/oae-edition-manual`). A
+document whose fingerprint no longer matches has changed since it was read: check with
+`python tools/mod_docs_check.py`.
 
 | Document folder | Fingerprint |
 |---|---|

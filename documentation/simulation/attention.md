@@ -2,23 +2,21 @@
 
 ## Attention (time-compression slow-down)
 
-Module `attention` (`src/crates/opensh-sim/src/attention.rs`; ADR 0010 "event-driven
-slow-down"). The simulation decides, the game applies: at the end of each tick
+Module `attention` (`src/crates/opensh-sim/src/attention.rs`). The simulation decides, the game applies: at the end of each tick
 `attention::update` reads the tick's events and appends `SimEventKind::Attention { boat,
 reason, max_compression }`; physics adds the depth report. The game lowers its compression to
 `attention::limit(events)` (the lowest `max_compression`) when it is higher. Only the
 player's situation counts; the simulation never reads the compression, so runs are equal at
-any compression. With several player boats (multiplayer, ADR 0025) each boat's situations
+any compression. With several player boats (multiplayer) each boat's situations
 raise their own events, `boat` naming it, in id order (`attention::limit_where(events,
 boat)` keeps the boats wanted: a host all, a display its own); the stealth reading per boat
 is `attention::boat_detected` / `detection_time` (`player_detected` / `player_detection_time`:
 the first boat's). Values: *(data)* = OAE/GWX `Main.cfg` `[TIME COMPRESSION]` (stock ships no
-such file; the keys read as the highest compression per situation, Likely;
-`notes/content/rules/career.md`).
+such file; the keys read as the highest compression per situation, Likely).
 
 | Reason | When | Max |
 |--------|------|----:|
-| `EnemyContact { target }` | the player gains a contact on a unit, of any side (neutral and friendly too; one cut at that moment, the player may raise the compression again at once; twoteam/behaviour_spec_two_team.md 1.6, crew_reports_spec_two_team.md 2.6 (A)) | 8 *(data: `EnemyDetected=8`; `AirEnemyDetected=1` for an aircraft)* |
+| `EnemyContact { target }` | the player gains a contact on a unit, of any side (neutral and friendly too; one cut at that moment, the player may raise the compression again at once) | 8 *(data: `EnemyDetected=8`; `AirEnemyDetected=1` for an aircraft)* |
 | `Damaged` | the player's boat is damaged | 1 *(data: `CriticalDamage=1`, applied to any damage: guess)* |
 | `Explosion { distance }` | an explosion within 2000 m *(guess)* | 1 *(guess)* |
 | `TorpedoLaunched { shooter, torpedo }` | another unit fires within 5000 m *(guess: hydrophone distance)* | 1 *(guess)* |
@@ -26,14 +24,14 @@ such file; the keys read as the highest compression per situation, Likely;
 | `Sunk { unit }` | the player's boat or one of its contacts sinks | 1 *(guess)* |
 | `Collision { other }` | the player's boat touches another hull (`SimEventKind::Collision`) | 1 *(guess, as `Damaged`)* |
 | `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
-| `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 1, critical or not (twoteam/behaviour_spec_two_team.md 1.6 (A)) |
-| `DieselOverload` | one of the player's diesels fails from running hard (`SimEventKind::DieselOverloadFailure`, every failure, destroying or not; only with the diesel overload rule on) | 1 (twoteam/behaviour_spec_two_team.md 1.14 (A)) |
+| `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 1, critical or not |
+| `DieselOverload` | one of the player's diesels fails from running hard (`SimEventKind::DieselOverloadFailure`, every failure, destroying or not; only with the diesel overload rule on) | 1 |
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
 | `FogChanged { fog }` | fog sets in or lifts at a weather change (`SimEventKind::FogChanged`, `weather`); only with a data set's `AttentionCaps::fog_change`, and with `fog_change_near_surface` only at periscope depth or shallower | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` OAE) |
 
 Not raised: reaching an ordered course (it completes within about a minute and would undo a
 compression the player just chose for a long leg); proximity of units the player has not
-detected (the manual names proximity to ships or land as a cause; contacts cover ships
+detected (contacts cover ships
 without revealing undetected ones; land is a game-side trigger, below). An event drops
 compression once (the player may raise it again); the situations that last hold a ceiling
 on the game side (below).
@@ -55,14 +53,14 @@ which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`
 `Command::HoldFatigue` when the compression crosses it, which sets the saved
 `CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule
 makes a run depend on its compression, by the data set's design.
-To measure in the original: which events drop compression, to which level, and whether the
+To measure: which events drop compression, to which level, and whether the
 level is held while the situation lasts. Tests: `tests/it/attention.rs`.
 
 ## Game-side triggers
 
 `opensh::compression_watch` (`CompressionWatch`, kept by the simulation thread next to the
 attention caps) holds a ceiling on the compression from the simulation's state while a
-situation lasts, as the original's `[TIME COMPRESSION]` caps do: raising the compression past
+situation lasts, with the levels of the data's `[TIME COMPRESSION]` caps: raising the compression past
 it does not take (the thread holds the asked level at the ceiling and publishes the level
 held, so the HUD shows it), the compression drops to it when the situation starts, and when
 the situation ends nothing raises it by itself: the player may raise it again. The state is
@@ -73,8 +71,8 @@ one-off drops (above) stay as they are on top.
 
 | Situation | When (checked) | Ceiling |
 |-----------|----------------|--------:|
-| Land | the sea floor ahead comes within 5 m of the keel (`KEEL_CLEARANCE`): the floor of `SeabedSource` (the world relief) sampled every 100 m along the course, in the direction the boat moves, out to 200 m plus 200 s of travel at her speed (`land_ahead`; twoteam/behaviour_spec_two_team.md 1.6 (A); every second of game time). No hold: turning away clears it at once. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
-| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); no hold time (twoteam/behaviour_spec_two_team.md 1.6 (A)) | `HunterState` *(data: 32 in all sets)* |
+| Land | the sea floor ahead comes within 5 m of the keel (`KEEL_CLEARANCE`): the floor of `SeabedSource` (the world relief) sampled every 100 m along the course, in the direction the boat moves, out to 200 m plus 200 s of travel at her speed (`land_ahead`; every second of game time). No hold: turning away clears it at once. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
+| Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); no hold time | `HunterState` *(data: 32 in all sets)* |
 | Pray | an enemy escort hunts the boat (target her, not on patrol) or an enemy's depth charge is in the water within 2000 m (`prayed_on`; every second; the range *ours*) | `PrayState` *(data: 8 in all sets)* |
 | Contacts | none: a new contact cuts once through its attention event (above), the data's `EnemyDetected` / `AirEnemyDetected`, not below the player's minimum while it is on; nothing is held while the contact lasts | – |
 | Radio report | a radio contact report about something within 100 km of the boat (`RADIO_REPORT_RANGE_M`, measured from the boat; the campaign's `WorldRun::take_radio_cut`) cuts once, only when the report creates a new entry of the radio contact plot (a refresh of a standing entry cuts nothing) | `RadioReport` *(data: 8)* |

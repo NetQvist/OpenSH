@@ -1,7 +1,6 @@
 # Multiplayer
 
-Co-operative wolfpack battles between machines that connect directly by address (ADR 0025;
-the original's: `notes/observed/ui/multiplayer.md`). The network crate is `opensh-net`
+Co-operative wolfpack battles between machines that connect directly by address. The network crate is `opensh-net`
 (messages, frames over TCP, the host's session, the client's connection); the game's part is
 `crates/opensh/src/net_game/` and `src/window/shell/net.rs`. The pages are the data's
 (`documentation/ui/multiplayer-pages.md`).
@@ -88,7 +87,7 @@ Unlimited torpedoes is a session setting with no realism option behind it: the h
 `WeaponsState::unlimited_torpedoes` before the start save is captured (`BattleSpec`), so every
 machine restores it from the save. A player boat's fired torpedo goes back into its room's
 store, so the reloads never run out (reload times unchanged); see
-`documentation/simulation/weapons.md`.
+`documentation/simulation/weapons/torpedo-room.md`.
 
 ## Lockstep
 

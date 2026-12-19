@@ -913,6 +913,46 @@ fn guns_fire_only_when_crewed() {
 }
 
 #[test]
+fn a_fire_order_given_with_the_order_to_man_the_gun_stands() {
+    use opensh_sim::guns::{FireMode, GunCommand, GunStation};
+    // "Engage" from the spotting dialog mans the flak, targets and fires at will in one
+    // batch: the fire order waits for the men instead of being refused.
+    let mut w = top_world(true);
+    let batch = |station| {
+        [
+            GunCommand::Man {
+                station,
+                manned: true,
+            },
+            GunCommand::Mode {
+                station,
+                mode: FireMode::FireAtWill,
+            },
+        ]
+        .map(|g| Order {
+            unit: w.boat,
+            command: Command::Guns(g),
+        })
+    };
+    let mut events = Vec::new();
+    let orders = batch(GunStation::Flak);
+    step(&mut w.state, &orders, &mut events);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, opensh_sim::SimEventKind::OrderRefused { .. })),
+        "{events:?}"
+    );
+    assert_eq!(station(&w, GunStation::Flak).mode, FireMode::FireAtWill);
+    // A fire order alone, the gun not sent for, is still refused.
+    let fire = Command::Guns(GunCommand::Mode {
+        station: GunStation::Deck,
+        mode: FireMode::FireAtWill,
+    });
+    assert_eq!(order(&mut w, fire), [CrewRefusal::DeckGunNotCrewed]);
+}
+
+#[test]
 fn a_double_click_mans_a_deck_station_from_the_quarters() {
     // The observer, 2026-12-13, screenshots: a double-click on "bridge" fills the bridge
     // (officer + every place, the watch-qualified man first) and sends the casing's crew

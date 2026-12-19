@@ -1,7 +1,7 @@
-//! Engine-ready assets from the original data (layer 2, ADR 0006).
+//! Engine-ready assets from the original data (layer 2).
 //!
-//! This is the single place where the original's conventions are converted to the engine's
-//! (ADR 0011): coordinate frame and units ([`frame`]), meshes with normals and UV sets
+//! This is the single place where the original's conventions are converted to the engine's:
+//! coordinate frame and units ([`frame`]), meshes with normals and UV sets
 //! ([`model`]), texture lookup and decoding ([`textures`]), unit assembly with mounted
 //! equipment ([`mod@unit`]), submarine interiors ([`interior`]), crew figures ([`crew`]), control surfaces and their hinges ([`surfaces`]), and keyframe animation clips and poses ([`anim`]). Output types are engine-neutral; the renderer consumes them through
 //! its own scene description.

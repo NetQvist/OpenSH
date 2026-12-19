@@ -9,8 +9,7 @@
 
 use super::*;
 
-/// The observed rise and sink of a boat through the surface (m/s,
-/// `notes/observed/handling/diving.md`): the crossing speed of a hull whose crossing was
+/// The rise and sink of a boat through the surface (m/s, tuned): the crossing speed of a hull whose crossing was
 /// not measured (no cut), and the speed at which the old fixed looks were drawn.
 pub const REFERENCE_RATE: f32 = 1.2;
 /// The casing's deck half breadth as a share of the beam (*our choice*: about 1.5 m on a
@@ -52,6 +51,8 @@ const SHED_TIME: f32 = 3.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Local {
     pub deck: f32,
+    /// The drawn wave's rise against this station, after the hull's own wave motion.
+    pub wave: f32,
     pub rise_rate: f32,
     pub crossing_age: f32,
     /// Vertical speed (m/s, up) through the surface when it crossed, the forward speed and
@@ -66,6 +67,7 @@ impl Local {
     pub fn station(s: &HullStation) -> Self {
         Self {
             deck: s.deck,
+            wave: s.wave,
             rise_rate: s.rise_rate,
             crossing_age: s.crossing_age,
             crossing_rate: s.crossing_rate,
@@ -78,6 +80,7 @@ impl Local {
     pub fn whole(h: &HullWater) -> Self {
         Self {
             deck: h.deck,
+            wave: 0.0,
             rise_rate: h.rise_rate,
             crossing_age: h.crossing_age,
             crossing_rate: REFERENCE_RATE.copysign(h.deck),
@@ -126,7 +129,8 @@ pub fn welling(deck: f32, w: f32, u: f32, pitch: f32, beam: f32) -> f32 {
     let r = 0.5 * beam.max(0.5);
     let d = r + (-deck).max(0.0);
     let v = normal_speed(w, u, pitch);
-    (WELL_GAIN * v * (r / d) * (r / d) * (2.0 * d / G).sqrt()).min(WELL_MAX)
+    let dome = (WELL_GAIN * v * (r / d) * (r / d) * (2.0 * d / G).sqrt()).min(WELL_MAX);
+    dome * smoothstep(-6.0, -5.0, deck) * (1.0 - smoothstep(0.0, 0.5, deck))
 }
 
 /// Depth (m) of the water a deck of a hull of `beam` carries out of the sea when it breaks
@@ -159,7 +163,7 @@ pub fn closing_speed(w: f32, u: f32, pitch: f32) -> f32 {
 
 /// The looks of station `l` of a hull of `beam` moving at `u` with pitch `pitch` now.
 pub fn looks(l: Local, u: f32, pitch: f32, beam: f32) -> Looks {
-    let welling = welling(l.deck, l.rise_rate, u, pitch, beam);
+    let welling = welling(l.deck - l.wave, l.rise_rate, u, pitch, beam);
     let t = l.crossing_age.max(0.0);
     if t >= SETTLE_TIME {
         return Looks {

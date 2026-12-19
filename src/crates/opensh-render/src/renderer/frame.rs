@@ -245,6 +245,13 @@ impl Renderer {
         self.storm.frame_spray = scratch.particles.lens_spray;
         let auto_exposure =
             self.write_post_uniforms(frame, view, bloom_levels, lighting.exposure, metering);
+        let shadows = self.shadow.settings();
+        if main && !indoor && !self.camera_under_water && shadows.enabled() && shadows.cascades >= 3
+        {
+            scratch
+                .batches
+                .build_contact(&scratch.items, camera.position);
+        }
         self.upload_instances(scratch);
         self.tonemap
             .prepare(&self.ctx.device, out.format, post.encode);

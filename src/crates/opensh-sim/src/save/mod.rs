@@ -1,4 +1,4 @@
-//! The simulation's part of a patrol save (ADR 0021 point 5; `documentation/saves.md`,
+//! The simulation's part of a patrol save (`documentation/saves.md`,
 //! "Patrol saves").
 //!
 //! [`save`] writes the whole running state as the save's `sim` section, one JSON object:
@@ -244,7 +244,7 @@ pub fn restore(
 }
 
 /// [`restore`] for a load that goes on in step with the running game it was saved from (a
-/// multiplayer resync, ADR 0025): the state exactly as saved, without what a loaded game
+/// multiplayer resync): the state exactly as saved, without what a loaded game
 /// re-makes ([`SimState::apply_load_resets`]: the sweeping beams and the crush-depth spread
 /// are saved for this), so the machine that loads it and the one that saved it stay equal.
 pub fn restore_in_step(

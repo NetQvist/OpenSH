@@ -1,6 +1,6 @@
-//! OpenSH 2D interface (ADR 0006 layer 4): menus, HUD panels and station screens drawn
-//! from the original's layout file (`data/Menu/menu_1024_768.ini`), bitmaps and bitmap
-//! fonts, placed on modern screens per ADR 0008. Design: `documentation/ui/README.md`.
+//! OpenSH 2D interface (layer 4 of the crate layering): menus, HUD panels and station screens drawn
+//! from the game's layout file (`data/Menu/menu_1024_768.ini`), bitmaps and bitmap
+//! fonts, placed on modern screens. Design: `documentation/ui/README.md`.
 //!
 //! | Module | Content |
 //! |--------|---------|
@@ -48,6 +48,7 @@ pub mod screens;
 pub mod settings;
 pub mod sound;
 pub mod state;
+pub mod tooltip;
 pub mod tree;
 pub mod widgets;
 

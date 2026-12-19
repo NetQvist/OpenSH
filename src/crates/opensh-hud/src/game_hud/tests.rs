@@ -264,8 +264,24 @@ fn sonar_orders_and_fitting_buttons() {
         ops(&HudCommand::Shortcut("DF Antenna Down".into())),
         vec![HudOp::Order(Action::Fitting(Fitting::Aerial, false))]
     );
+    assert_eq!(
+        ops(&HudCommand::Shortcut("UZO Up ".into())),
+        vec![HudOp::Game(GameOp::Command("rise_uzo"))]
+    );
+    assert_eq!(
+        ops(&HudCommand::Shortcut("UZO Down".into())),
+        vec![HudOp::Game(GameOp::Command("lower_whole_uzo"))]
+    );
+    assert_eq!(
+        ops(&HudCommand::Shortcut("Lower Attack Periscope".into())),
+        vec![HudOp::Game(GameOp::Command("lower_whole_periscope"))]
+    );
+    assert_eq!(
+        ops(&HudCommand::Shortcut("Lower Obs Periscope".into())),
+        vec![HudOp::Game(GameOp::Command("lower_whole_obs_periscope"))]
+    );
     assert!(matches!(
-        ops(&HudCommand::Shortcut("UZO Up ".into()))[..],
+        ops(&HudCommand::Shortcut("Periscope Up".into()))[..],
         [HudOp::Game(GameOp::Unavailable(_))]
     ));
 }
@@ -395,4 +411,117 @@ fn aiming_puts_the_view_direction_at_the_opening() {
     let py = (1.0 - ndc.y) / 2.0 * h as f32;
     assert!((px - 700.0).abs() < 1.0, "{px}");
     assert!((py - 500.0).abs() < 1.0, "{py}");
+}
+
+/// Every officer's order buttons (and the rows they open) on each configured data set
+/// (`OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`), clicked one by one: lists the
+/// ones the game does not carry out yet. Ignored by default (needs the data).
+#[test]
+#[ignore]
+fn real_officer_orders_not_carried_out() {
+    use opensh_ui::hud::find::children;
+    use opensh_ui::hud::{Hud, HudModel};
+    use opensh_ui::placement::Viewport;
+    use opensh_ui::screens::Input;
+    use opensh_ui::tree::CanvasPolicy;
+    let officers = [
+        Officer::ChiefEngineer,
+        Officer::Navigator,
+        Officer::Weapons,
+        Officer::Sonar,
+        Officer::Radio,
+        Officer::Watch,
+    ];
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE", "OPENSH_DATA_GWX"] {
+        let Ok(root) = std::env::var(var) else {
+            continue;
+        };
+        let vfs = Vfs::new([std::path::PathBuf::from(root)]).expect("data");
+        let ui = opensh_ui::Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let mut hud = Hud::new(&ui);
+        let mut ui = ui;
+        let view = Viewport::new(1920, 1080);
+        let mut missing = Vec::new();
+        let click = |hud: &mut Hud, ui: &mut opensh_ui::Ui, id| {
+            hud.draw(ui, view);
+            let Some(r) = hud.item_rect(ui, id) else {
+                return None;
+            };
+            let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
+            for i in [
+                Input::PointerMoved { x, y },
+                Input::PointerDown { x, y },
+                Input::PointerUp { x, y },
+            ] {
+                hud.handle(ui, &i);
+            }
+            Some(hud.take_commands())
+        };
+        let open = |hud: &mut Hud, ui: &opensh_ui::Ui, o| {
+            hud.select_officer(Some(o));
+            hud.update(ui, HudModel::default());
+        };
+        let (mut buttons, mut clicked, mut commands) = (0, 0, 0);
+        for o in officers {
+            open(&mut hud, &ui, o);
+            hud.draw(&mut ui, view);
+            for id in hud.officer_orders(&ui) {
+                buttons += 1;
+                open(&mut hud, &ui, o);
+                let Some(cmds) = click(&mut hud, &mut ui, id) else {
+                    continue;
+                };
+                clicked += 1;
+                let mut all = cmds;
+                // A row of further orders: each of its buttons too.
+                if let Some(row) = hud.popup()
+                    && let Some(n) = ui.tree.node(row)
+                {
+                    for (_, sub, _) in children(&ui.tree, n) {
+                        open(&mut hud, &ui, o);
+                        click(&mut hud, &mut ui, id);
+                        hud.update(&ui, HudModel::default());
+                        if let Some(c) = click(&mut hud, &mut ui, sub) {
+                            clicked += 1;
+                            all.extend(c);
+                        }
+                    }
+                }
+                commands += all.len();
+                for c in &all {
+                    for op in ops(c) {
+                        if let HudOp::Game(GameOp::Unavailable(name)) = op {
+                            missing.push(format!("{o:?}: {name}"));
+                        }
+                    }
+                }
+            }
+        }
+        // The stations column's buttons that are not stations.
+        let mut column = 0;
+        if let Some(page) = ui.tree.find_page("Page layout")
+            && let Some(col) = opensh_ui::hud::find::node(&ui.tree, page, "Group shortcuts")
+        {
+            for (n, _, name) in children(&ui.tree, col) {
+                if ui.tree.layout.items[n].kind != opensh_formats::menu::ItemKind::Button
+                    || Station::from_button(&name).is_some()
+                {
+                    continue;
+                }
+                column += 1;
+                for op in ops(&HudCommand::Shortcut(name.clone())) {
+                    if let HudOp::Game(GameOp::Unavailable(name)) = op {
+                        missing.push(format!("column: {name}"));
+                    }
+                }
+            }
+        }
+        missing.sort();
+        missing.dedup();
+        eprintln!(
+            "{var}: {buttons} order buttons, {clicked} clicked, {commands} commands, {column} column buttons; {} not carried out: {missing:#?}",
+            missing.len()
+        );
+        assert!(clicked > 0 && commands > 0, "{var}: no order clicked");
+    }
 }

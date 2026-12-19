@@ -60,8 +60,8 @@ pub const MAX_SPEED_KN: f64 = 35.0;
 /// Explosion height above the water column at a hit (m).
 const BLAST_HEIGHT: f32 = 5.0;
 
-/// Rise and sink rates near the surface (m/s): the observed boat rose and sank at about
-/// 1.2 m/s at depth (`notes/observed/handling/diving.md`), slower as the tanks finish blowing.
+/// Rise and sink rates near the surface (m/s): the boat rises and sinks at about
+/// 1.2 m/s at depth, slower as the tanks finish blowing (tuned).
 const TRANSIT_RATE: f32 = 0.8;
 
 /// A depth charge going off at clock 0 (`--charge`).

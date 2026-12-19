@@ -57,7 +57,7 @@ little-endian** value and a run's value is one byte:
 | `0` | - | never occurs |
 
 Header u32 = decoded sample count = 361,201 (601 x 601) in 64,800/64,800 entries. Verified
-decode length == header and stream end == entry end for 64,800/64,800. Observed run values are only
+decode length == header and stream end == entry end for 64,800/64,800. Run values in the data are only
 0 and 1 (6.4 M runs); literal blocks (155,301, longest 14 bytes) contain only 0/1 as well.
 
 ## Stock vs OAE vs GWX
@@ -75,4 +75,4 @@ of `TerMaps.cfg`) is the data to use (Likely).
 
 ## Open questions
 - Is `Tiles=9,18` really (rows, columns), or does the (commented) loader use another order?
-- Whether the original loader treats `n = -128` or `n = 0` specially (never occurs in data).
+- Whether the game's loader treats `n = -128` or `n = 0` specially (never occurs in data).

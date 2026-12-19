@@ -10,7 +10,7 @@ Part of [cfg.md](../cfg.md) (the shared INI dialect and the other cfg families);
 | `Terrain/Locations.cfg` | `[Config]` (`MinBuildingTerrainHeight`, `MaxBuildingSlope`), `[Location N]`: `Long`, `Lat` (degrees), `Heading` (0-360), `OnLand` (true/false), `FileName` (model/city object name), `ShowOnMap`, `LocationName`. Counts: stock 209, OAE 740, GWX 747 locations; one `Lat` in each OAE/GWX file is out of range/garbage (3.7e7) |
 | `Env/Env.cfg` | `[Environment]` sea-type image size 4320x2160, `LandIDX=255`, `SeaTypesNo`; `[SeaInfo01]` (`StartDate`/`EndDate` `MMDD`, `SeaInfName=SeaInf.raw`, `Compressed=NO`), `[EnvColors]`, `[SkyColors]` (`SeaType<NN>=<file>.dat`, NN = 00/80/150 = Atlantic/Mediterranean/Arctic by file name) |
 | `Sound/Music/music.cfg` | `[GENERAL]` (`CertainityTime`, `MinDuration`, `FadeTime`), `[STATES]` (`States=8`, `State1..8` names BEGIN NORMAL BATTLE TENSION HIGH TENSION VICTORY DEFEAT JOY), one section per state with `Tracks=n`, `Track1..n=<file>.ogg` (OAE/GWX trim to few tracks) |
-| `Museum/Media.cfg`, `NavalAcademy/**/Media.cfg`, `SingleMissions/<lang>/<Mission>/Media.cfg` | `[Loading]`: `Map=<tga>` (loading screen map image: `museum.tga`, `map.tga`, `SingleMissions.tga`), optional `Path=x,y x,y ...` (route markers, usually commented out) and `EndZone=` | loading screen description (see `notes/observed/ui/loading-screens.md`) |
+| `Museum/Media.cfg`, `NavalAcademy/**/Media.cfg`, `SingleMissions/<lang>/<Mission>/Media.cfg` | `[Loading]`: `Map=<tga>` (loading screen map image: `museum.tga`, `map.tga`, `SingleMissions.tga`), optional `Path=x,y x,y ...` (route markers, usually commented out) and `EndZone=`: the loading screen description |
 
 Loading pictures (`data/Menu/Loading/`, stock, from the bytes): `SingleMissions.tga` and
 `museum.tga` are 1024x1024 16-bit (1 alpha bit, clear in every pixel sampled), `Intro.tga`
@@ -30,7 +30,7 @@ scaled by 1440/1024):
 | GWX | `museum` | 210, 688, 581, 20 (translucent over the picture, inside luma 28-32) |
 | GWX | `intro` | 302, 676, 412, 20 |
 
-The frame matches the bar observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/loading-screens.md`). Likely: the engine draws the
+Likely: the game draws the
 picture opaque and fills the inside of that frame (the fill length may be capped by the
 frame; GWX's is shorter than stock's). OpenSH finds the frame per picture
 (`detect_frame`) and fills its inside; `crates/opensh/src/loading.rs`, real-data test

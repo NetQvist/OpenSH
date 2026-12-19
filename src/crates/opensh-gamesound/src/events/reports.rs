@@ -247,9 +247,7 @@ impl EventLog {
                 unit, compartment, ..
             } if player(*unit) => one(Report::FloodingIn(*compartment)),
             // The boat struck the sea floor hard enough to damage her (`opensh_sim::seabed`):
-            // the taking-damage line after the hull line, as in the original; a gentle touch
-            // says nothing (observed by an agent playing the original stock game,
-            // 2026-12-12, `notes/observed/handling/sea-floor.md`).
+            // the taking-damage line after the hull line; a gentle touch says nothing.
             SimEventKind::SeabedContact {
                 unit,
                 damaged: true,

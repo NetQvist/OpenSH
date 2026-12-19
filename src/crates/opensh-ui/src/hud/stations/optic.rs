@@ -82,9 +82,8 @@ impl Tubes {
     }
 
     /// Lamp bitmap per state: the lamp sheet's three cells are grey (slot 0), red (1) and
-    /// green (2) (read from the bitmap). Observed (an agent playing the original stock
-    /// game, 2026-12-12): a loaded tube's lamp is green, red after firing; grey for an empty
-    /// tube (a mission without torpedoes, observed 2026-12-13; `notes/observed/ui/stations.md`).
+    /// green (2) (read from the bitmap). A loaded tube's lamp is green, red after firing; grey for an empty
+    /// tube (a mission without torpedoes).
     pub(super) fn update(&self, state: &mut UiState, model: &HudModel) {
         for (i, &(lamp, sel)) in self.lamps.iter().enumerate() {
             let tube = model.tubes.get(i);
@@ -188,8 +187,8 @@ impl Optic {
             ];
             o.circular = find::node(tree, d, "TopLeft").is_some();
             // A frame picture of the page's own over the surround (`MatFlags` alpha on
-            // both): the observed rim is `1 - alpha` of the frame alone (stock attack
-            // periscope, `notes/observed/ui/ui-blending.md`; the UZO likewise), so the
+            // both): the rim is `1 - alpha` of the frame alone (stock attack
+            // periscope; the UZO likewise), so the
             // surround's own soft rim would darken it a second time.
             let framed = find::children(tree, page).into_iter().any(|(n, _, name)| {
                 name == "background"

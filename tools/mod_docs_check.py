@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Check the approved mod-pack documents against the register (ADR 0020).
+"""Check the mod-pack documents against their register.
 
 Reads the register table in notes/mod-docs/README.md, recomputes each document folder's
-fingerprint under $OPENSH_MOD_DOCS and reports documents that changed since their audit (a
-changed document must not be used until it is audited again) and folders that are not in the
-register (not approved). Read-only: it never writes to the documentation set.
+fingerprint under $OPENSH_MOD_DOCS and reports documents that changed since they were read
+(read a changed document again before relying on it) and folders that are not in the
+register. Read-only: it never writes to the documentation set.
 
 Fingerprint: SHA-256 over the lines "<sha256 of file>  <path>\n" of every file in the folder,
 paths relative to the set's root with forward slashes, sorted by path; first 16 hex digits.
@@ -48,7 +48,7 @@ def main() -> int:
             continue
         got = fingerprint(root, folder)
         if got != want:
-            print(f"changed since audit (do not use): {folder} {got} != {want}")
+            print(f"changed since it was read (read it again): {folder} {got} != {want}")
             bad += 1
     registered = {f for f, _ in rows}
     for pack in sorted(p for p in root.iterdir() if p.is_dir()):
@@ -58,8 +58,8 @@ def main() -> int:
                 continue
             if any(rel.startswith(f + "/") for f in registered):
                 continue
-            print(f"not in the register (not approved): {rel}")
-    print(f"{len(rows) - bad} of {len(rows)} approved documents match")
+            print(f"not in the register: {rel}")
+    print(f"{len(rows) - bad} of {len(rows)} registered documents match")
     return 1 if bad else 0
 
 

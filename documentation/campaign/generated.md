@@ -1,7 +1,7 @@
 # Campaign: generated battles (multiplayer)
 
 Module `generated` (`opensh-campaign`). The host of a multiplayer session may choose a
-"Generated" battle instead of a mission file (`decisions/0025-multiplayer.md`). The module
+"Generated" battle instead of a mission file. The module
 turns the choices of the Mission Settings page into a complete mission text the sim's
 loader reads, with one player seat per player.
 
@@ -46,7 +46,7 @@ below").
   country is Allied (`compose::side_date`), and the seats' `Side` the same way.
 * **Place.** From the campaign's random-group templates (`Campaign::random_groups`): the sea
   groups whose non-escort units are of the wanted kind (merchants, type 101..=104; heavy
-  ships, type 6..=11, `notes/content/units/unit-folders.md`) of a country that is Allied at
+  ships, type 6..=11) of a country that is Allied at
   the date (`DefSide.cfg`), preferring those whose window holds the date. One is drawn;
   a leg of its route at least 40 km long is drawn (else the longest); the target starts in
   the first third of that leg heading for the leg's end and keeps the template's route

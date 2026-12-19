@@ -2,16 +2,15 @@
 
 A replay is a mission or patrol recorded as its start plus the orders given at each tick
 (`crate::replay`). The simulation is deterministic from its state and the tick-stamped orders
-(ADR 0016; `simulation/core.md`), and every input reaches it through the order channel
+(`simulation/core.md`), and every input reaches it through the order channel
 (keys, the HUD, the maps, the officers, the debug panel, the career requests of the radio
 room and the dock prompt; `threads.md`), so feeding the same orders at the same ticks to the
-same start gives the same game. Cameras, the HUD and time compression never touch the world
-(ADR 0010), so a playback can be watched freely.
+same start gives the same game. Cameras, the HUD and time compression never touch the world, so a playback can be watched freely.
 
 ## Recording
 
 - **Off by default.** Recording is a feature the player turns on: the "Record replays" row
-  of the Graphics page (Next on, Apply; `ui/screens.md`), saved as `[Replays] Record=1` in
+  of the Graphics page (Next on, Apply; `ui/screens/front-end.md`), saved as `[Replays] Record=1` in
   the settings file (`settings.md`); it takes effect from the next game. The command-line requests
   below (`--record`, `--replay`) work whatever the setting.
 - **Window (when on):** every game the window starts (a mission, a career or free patrol, a
@@ -32,7 +31,7 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 
 ## File format
 
-A save document of kind `replay` (`opensh_save`, ADR 0021): one JSON object with the header
+A save document of kind `replay` (`opensh_save`): one JSON object with the header
 members (format, data profile and mod layers) and the members below; written atomically.
 Format 1 is the base version (`saves.md`, "Development phase").
 
@@ -88,7 +87,7 @@ from the recording, and the check says when.
 
 ## In the menus
 
-The data's replay pages and strings (`notes/content/rules/commands.md`), on OpenSH's
+The data's replay pages and strings, on OpenSH's
 replays (`opensh_ui::screens::replays`):
 
 - **The replay list** (`Page Replay`: its list box, "Delete" 1971, "Start" 4010, the title
@@ -123,7 +122,7 @@ tests catch it (`real_replay`, `tests.md`). Things that would break replays:
 - state changed between ticks other than through an order or the campaign streamer's
   `after_tick` (both recorded);
 - a simulation or streaming value read from the wall clock, the frame or the compression
-  (ADR 0010: the simulation never reads the compression; the game turns its rules into
+  (the simulation never reads the compression; the game turns its rules into
   orders, which are recorded);
 - state a patrol save does not hold: the start is a save, so restoring it must give the
   saved game exactly (`saves.md`, "Patrol saves").

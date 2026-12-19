@@ -4,9 +4,9 @@
 //! Each `[Dial<k>]` names the needle item (`CrtVal`, a `Display=5` bitmap that turns
 //! about its centre), the dial group (`Dial`), an optional second needle for a new value
 //! (`NewVal`, 0 = none), the screen angle range `DialVal=a0,a1` (degrees, clockwise) and the
-//! value range `RealVal=v0,v1`; the value maps linearly between them (Likely). `Cmd` is the
-//! command a drag sends. `Logarithmic` (one stock dial, the TDC range) is read but mapped
-//! linearly for now (its parameter's meaning is open).
+//! value range `RealVal=v0,v1`; the value maps linearly between them. `Cmd` is the
+//! command a drag sends. `Logarithmic=f` (the TDC range) bends the share `t` of the value
+//! range to `ln(t f + 1) / ln(f + 1)` (the HUD applies it when it maps values to faces).
 
 use opensh_formats::ini::{Comments, Ini, parse_bool, parse_f64, split_list};
 use opensh_formats::menu::ItemId;
@@ -42,7 +42,7 @@ pub struct DialDef {
     /// line: `DialVal` are then the needle's bottom edge in canvas pixels below the top of
     /// its group for the two ends (Likely: at rest the stock marker sits at the full end).
     pub circular: bool,
-    /// `Logarithmic` parameter, if set (mapping still linear, see the module docs).
+    /// `Logarithmic` factor, if set (see the module docs).
     pub logarithmic: Option<f32>,
     /// `SndStep` and `SndList`: the sound the dial makes while it turns.
     pub sound: DialSound,

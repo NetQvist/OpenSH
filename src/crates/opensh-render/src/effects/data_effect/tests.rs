@@ -118,7 +118,7 @@ fn big_fire() -> DataEffect {
 #[test]
 fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
     let effect = big_fire();
-    let fire = |seed: u32, out: &mut Vec<Particle>| {
+    let fire = |seed: u32, max_age: f32, out: &mut Vec<Particle>| {
         emit_fire(
             &DataEffects::default(),
             &effect,
@@ -128,6 +128,7 @@ fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
                 spread: 8.0,
                 intensity: 1.0,
                 time: 300.0,
+                max_age,
                 seed,
                 density: 1.0,
                 wind: Vec3::new(4.0, 0.0, 0.0),
@@ -138,12 +139,17 @@ fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
         )
     };
     let mut out = Vec::new();
-    fire(1, &mut out);
+    fire(1, f32::INFINITY, &mut out);
     let (flames, smoke): (Vec<&Particle>, Vec<&Particle>) =
         out.iter().partition(|p| p.albedo == Vec3::ZERO);
     assert!(!flames.is_empty() && !smoke.is_empty());
     // Flames low, near the deck; smoke rising and leaning downwind.
     assert!(flames.iter().all(|p| p.pos.y < 20.0));
+    assert!(flames.iter().all(|p| p.streak.y > 0.0));
+    let mut young = Vec::new();
+    fire(1, 0.5, &mut young);
+    assert!(!young.is_empty() && young.len() < out.len());
+    assert!(young.iter().all(|p| p.pos.y < 25.0));
     let top = smoke.iter().map(|p| p.pos.y).fold(0.0, f32::max);
     assert!(top > 40.0, "{top}");
     let lean = smoke.iter().map(|p| p.pos.x).sum::<f32>() / smoke.len() as f32;
@@ -159,6 +165,7 @@ fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
             spread: 8.0,
             intensity: 1.0,
             time: 300.0,
+            max_age: f32::INFINITY,
             seed: 1,
             density: 1.0,
             wind: Vec3::ZERO,
@@ -172,7 +179,7 @@ fn a_ship_fire_burns_flames_at_its_foot_and_smoke_above() {
     let start = std::time::Instant::now();
     let mut all = Vec::new();
     for seed in 0..9 {
-        fire(seed, &mut all);
+        fire(seed, f32::INFINITY, &mut all);
     }
     println!(
         "one fire {} particles; nine fires {} in {:?}",

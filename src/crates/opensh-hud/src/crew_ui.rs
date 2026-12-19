@@ -1,6 +1,5 @@
-//! The crew and damage screen (F7; manual: `notes/manual/crew-and-damage.md`, observed:
-//! `notes/observed/ui/stations.md`, "Crew/damage management"). A plain overlay first version
-//! (the original's art comes later from `opensh-ui`): one row per compartment in hull order
+//! The crew and damage screen (F7). A plain overlay first version
+//! (the game's art comes later from `opensh-ui`): one row per compartment in hull order
 //! (stern to bow, then the outside locations and the damage-control team) with men/slots,
 //! the efficiency state and bar, fatigue, damage and flooding, and the boat's systems with
 //! their health. Orders without dragging: select a row (click or Up/Down), then **Man**

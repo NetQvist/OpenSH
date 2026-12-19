@@ -263,12 +263,17 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         Some(v) if v < s.env.visibility => v,
         _ => s.env.visibility,
     };
-    // The light on the target from the observer's direction (`daylight::envlight`).
-    let daylight = s
-        .light
-        .towards(d.x.atan2(-d.z).to_degrees())
-        .clamp(0.0, 1.0);
-    let light = daylight * (1.0 - (1.0 - night_visibility) * (1.0 - daylight));
+    // The light on the target from the observer's direction (`daylight::envlight`), with
+    // the data set's night factor on its first unit. The enemy's eyes take all of it: their
+    // rule divides it by the data's light factor before holding it to 1, so a bright sun,
+    // a lamp or a gun flash still counts above full light where that factor is over 1. The
+    // player's crew reads at most full light.
+    let seen = s.light.towards(d.x.atan2(-d.z).to_degrees()).max(0.0);
+    let daylight = seen.min(1.0);
+    let mut light = daylight * (1.0 - (1.0 - night_visibility) * (1.0 - daylight));
+    if ob.ai_observer {
+        light += seen - daylight;
+    }
     let sight = Sighting {
         distance,
         band,

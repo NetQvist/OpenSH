@@ -1,5 +1,5 @@
-//! The 2D interface layer's input (`documentation/rendering/ui-backend.md`, "2D interface";
-//! ADR 0008): textured quads, fills and side-area extension in screen pixels, referring to
+//! The 2D interface layer's input (`documentation/rendering/ui-backend.md`, "2D interface"):
+//! textured quads, fills and side-area extension in screen pixels, referring to
 //! textures uploaded through a [`UiBackend`] (RGBA8 sRGB, straight alpha, with the
 //! caller's mip chain). `opensh-ui` converts its draw list into these commands; the
 //! renderer (`opensh_render::Renderer`) implements [`UiBackend`] and draws them over the
@@ -103,7 +103,7 @@ pub enum UiCommand {
         color: [u8; 4],
     },
     /// Fills the layer outside `content` with an opaque, darkened and blurred continuation
-    /// of the pixels drawn so far along `content`'s edges (ADR 0008 side areas; same rule
+    /// of the pixels drawn so far along `content`'s edges (the side areas; same rule
     /// as `opensh_ui::raster::extend_edges`).
     ExtendEdges {
         /// The centred page's screen rectangle.

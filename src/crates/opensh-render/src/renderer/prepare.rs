@@ -20,7 +20,7 @@ mod uniforms;
 #[derive(Debug, Default)]
 pub(super) struct FrameScratch {
     /// The instances with resolved pipelines.
-    items: Vec<DrawItem>,
+    pub(super) items: Vec<DrawItem>,
     /// Draw order and instanced draws.
     pub(super) batches: Batches,
     /// Particle building.

@@ -96,7 +96,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             None
         }
     });
-    let night = state.sensors.environment.daylight < NIGHT;
+    let night = is_night(state);
     let mut ctx = ThinkCtx {
         tick,
         cfg,

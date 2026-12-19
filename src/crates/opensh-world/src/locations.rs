@@ -40,7 +40,7 @@ pub struct Location {
 }
 
 impl Location {
-    /// The position in world metres (ADR 0014).
+    /// The position in world metres.
     pub fn world(&self) -> WorldPos {
         WorldPos::from_geo(self.pos)
     }
@@ -140,7 +140,7 @@ impl Locations {
             .map(|(l, _)| l)
     }
 
-    /// Locations with a placement file within `radius` metres (map metres, ADR 0014) of
+    /// Locations with a placement file within `radius` metres (map metres) of
     /// `centre`, nearest first.
     pub fn near(&self, centre: WorldPos, radius: f64) -> Vec<&Location> {
         let mut v: Vec<(f64, &Location)> = self

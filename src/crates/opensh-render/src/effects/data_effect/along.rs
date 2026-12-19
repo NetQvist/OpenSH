@@ -145,8 +145,8 @@ pub(crate) fn emit_along(
             } else {
                 p.albedo = colour;
                 p.opacity = opacity;
-                // Under water no silver lining towards the sun (the observed bubbles show
-                // none, `notes/observed/combat/torpedo-camera.md`).
+                // Under water no silver lining towards the sun (the bubbles show
+                // none).
                 p.forward = if e.under_water { 0.0 } else { 0.3 };
                 p.extinction = 0.3;
             }

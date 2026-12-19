@@ -33,14 +33,14 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   consecutive commands with the same texture are one draw, fills join any draw; one bind
   group per texture (no atlas: crops of sprite sheets are clamped in the shader, so sheets
   are used as they are). Blend `One, OneMinusSrcAlpha` on colour and alpha.
-- **Blending** in gamma space, as the original's 2D interface blended: the filtered sample
+- **Blending** in gamma space, as the data's 2D art expects: the filtered sample
   (linear light, below) is encoded to sRGB, multiplied by the tint's sRGB values and blended
   over the layer's encoded values; the tonemap pass (or the compose pass) blends the layer
   over the encoded frame and decodes the result, only where the layer covers anything (the
   3D elsewhere is untouched). The data's 50 % swatches (`bb00.tga`, `bkgr.tga`) so halve the
-  encoded value beneath, as on the original's screens (the crew page's `TexFmt=0x5` boxes
+  encoded value beneath (the crew page's `TexFmt=0x5` boxes
   keep 8/15 of it: their alpha is loaded in 4 bits, `documentation/ui/pipeline.md`); the soft rim of the periscope's lens
-  fades as `1 - alpha` of its picture (`notes/observed/ui/ui-blending.md`).
+  fades as `1 - alpha` of its picture.
 - **Sampling** mirrors the CPU reference `opensh_ui::raster` exactly: texels are read with
   `textureLoad` (never hardware-filtered, which would filter straight alpha), premultiplied
   in linear light and clamped to the source window at every mip level, so neighbouring
@@ -59,7 +59,7 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
   there with the rules above (the footprint is the unturned `src`/`dst` scale). Edge
   coverage is that of a pixel-sized box in the quad's frame (exact at 0° and 90°), times
   the clip's area coverage. The CPU raster does the same per pixel.
-- **Side areas** (`ExtendEdges`, ADR 0008): ends the layer pass; a band pass averages the
+- **Side areas** (`ExtendEdges`): ends the layer pass; a band pass averages the
   6-px edge bands of the content into a `max(w, h)`×4 `Rgba32Float` texture (one row per
   side), a blur pass box-blurs each row (radius `max(w, h) / 12`), a sides pass writes the
   opaque, darkened (45 % → 10 %) continuation outside the content (full-screen triangle,
@@ -69,9 +69,9 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
 - **Cost** (RTX 4090, Vulkan, 1920×1080): see `documentation/ui/gpu-backend.md`, "GPU backend".
 
 **Overlay:** `opensh_render::overlay::OverlayCanvas` draws panels and 8×8 ASCII text
-(`font8x8`, ADR 0011) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
+(`font8x8`) on the CPU; `Renderer::set_overlay` uploads it once and the tonemap
 pass composites it (straight alpha, top-left aligned) until replaced. Tools/debug only; the
-game UI will use the original fonts.
+game UI will use the data's fonts.
 
 - **Redrawn panels** (the game's manual, F1 list and debug panels over the HUD, redrawn every
   HUD interval): one window-sized canvas is kept across redraws. The canvas tracks the

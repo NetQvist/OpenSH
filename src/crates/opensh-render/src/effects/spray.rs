@@ -24,9 +24,8 @@ use opensh_core::math::smoothstep;
 
 /// Wind (m/s) above which spray flies off the crests, and where it is full. *Our fit*
 /// (Beaufort 7–8: "foam begins to be blown in streaks", "edges of crests break into
-/// spindrift", 14–20 m/s, WMO sea-state code; the original's storm at 15 m/s shows soft
-/// white over the breaking crests, none is seen at 10 m/s,
-/// `notes/observed/presentation/sea-state.md`, `storm.md`).
+/// spindrift", 14–20 m/s, WMO sea-state code; a storm at 15 m/s shows soft
+/// white over the breaking crests, none at 10 m/s).
 pub(crate) const SPRAY_ONSET: f32 = 11.0;
 pub(crate) const SPRAY_FULL: f32 = 18.0;
 /// Lattice spacing (m), emission interval of a cell (s) and the life of a puff (s).

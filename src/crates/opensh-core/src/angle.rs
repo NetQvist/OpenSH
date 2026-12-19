@@ -1,5 +1,5 @@
 //! Plane angles and horizontal geometry in the engine frame (radians; compass headings
-//! clockwise from north, north = `-Z`, east = `+X`, ADR 0011).
+//! clockwise from north, north = `-Z`, east = `+X`).
 //!
 //! Each function keeps the exact formula its former copies used, so results are
 //! bit-identical; where callers used a different formula (rounding differs in the last

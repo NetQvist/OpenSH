@@ -1,7 +1,7 @@
 //! The viewer's model library: the data roots, the list of every model file (`.dat`) in
 //! them, substring search over that list, and loading one model or unit as a render scene.
 //!
-//! Split in two so loading can run on a worker thread (ADR 0010) while the window keeps
+//! Split in two so loading can run on a worker thread while the window keeps
 //! searching: [`ModelIndex`] (the file list, main thread) and [`ModelLoader`] (data roots
 //! and asset cache, owned by whichever thread loads).
 

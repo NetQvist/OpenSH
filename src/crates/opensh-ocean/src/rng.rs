@@ -1,8 +1,8 @@
-//! Seeded, counter-based random numbers for wave phases (ADR 0015).
+//! Seeded, counter-based random numbers for wave phases.
 //!
 //! Every spectrum cell draws its two Gaussian numbers from a hash of `(seed, cascade, cell)`
 //! instead of a sequential stream, so the result does not depend on iteration order or
-//! thread count (ADR 0010) and a cell keeps its numbers when the sea state changes.
+//! thread count and a cell keeps its numbers when the sea state changes.
 //! The mixer is SplitMix64's finaliser (Steele, Lea, Flood 2014, public domain constants).
 
 use opensh_core::rng::{GOLDEN, finalize as mix};

@@ -1,4 +1,4 @@
-//! MPEG-1/2 Layer III decoding with `symphonia` (MPL-2.0, ADR 0018), also used as the Ogg
+//! MPEG-1/2 Layer III decoding with `symphonia` (MPL-2.0), also used as the Ogg
 //! Vorbis fallback: the data has one MP3
 //! per set (`notes/formats/media.md`). A pull decoder so the same code serves the
 //! whole-file [`crate::pcm::decode`] and the streaming path ([`crate::stream`]).

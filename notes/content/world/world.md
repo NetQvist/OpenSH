@@ -58,5 +58,5 @@ only where terrain height/slope allow (`notes/formats/locations.md`).
 
 ## Open questions
 - Whether the engine's distance computations (speeds, ranges, map scale bar) use 120 km/degree
-  directly; black-box test: time a boat over a known degree span.
+  directly.
 - Exact placement/orientation of port models relative to the terrain mask.

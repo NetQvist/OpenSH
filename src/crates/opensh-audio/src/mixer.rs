@@ -1,4 +1,4 @@
-//! The real-time mixer (ADR 0010: the audio thread is never blocked by the others).
+//! The real-time mixer (the audio thread is never blocked by the others).
 //!
 //! The [`Mixer`] lives on the audio thread (inside the device callback, or driven by the
 //! null/offline backends). It receives [`Command`]s through a lock-free single-producer
@@ -73,6 +73,9 @@ pub struct Environment {
     pub exterior_gain: f32,
     /// Speed of sound for Doppler, m/s.
     pub speed_of_sound: f32,
+    /// Distance roll-off factor of 3D voices ([`spatial::distance_gain`]):
+    /// [`spatial::ROLLOFF_AIR`], or [`spatial::ROLLOFF_WATER`] for a listener under water.
+    pub rolloff: f32,
 }
 
 impl Default for Environment {
@@ -81,6 +84,7 @@ impl Default for Environment {
             exterior_cutoff_hz: spatial::LOWPASS_OFF_HZ,
             exterior_gain: 1.0,
             speed_of_sound: spatial::SPEED_OF_SOUND_AIR,
+            rolloff: spatial::ROLLOFF_AIR,
         }
     }
 }

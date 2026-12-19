@@ -25,6 +25,33 @@ fn map_of(hulls: &[HullWater]) -> HullMap {
     build_map(&state, hulls[0].position + Vec3::new(40.0, 20.0, 0.0)).expect("a map")
 }
 
+#[test]
+fn paint_film_follows_the_sea_drains_and_clears() {
+    let mut field = HullField::default();
+    let mut h = boat();
+    let eye = h.position + Vec3::Y * 10.0;
+    let surface = |_: f32, z: f32| Some(0.01 * z);
+    let mut rows = [[0.0; 4]; 5];
+    let mut lines = Vec::new();
+    for age in [0.0, 14.0, f32::INFINITY] {
+        h.crossing_age = age;
+        let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
+        assert!(field.update(&state, eye, 1));
+        assert_eq!(field.paint_films(eye, surface, &mut rows[..4]), 0);
+        assert_eq!(field.paint_films(eye, surface, &mut rows), 1);
+        let (bow, stern) = (rows[2][0], rows[4][3]);
+        assert!((stern - bow - 0.01 * h.length).abs() < 1e-5);
+        lines.push(bow);
+    }
+    assert!(lines[0] > lines[1] && lines[1] > lines[2]);
+    assert_eq!(
+        field.paint_films(eye + Vec3::Z * 400.0, surface, &mut rows),
+        0
+    );
+    field.clear();
+    assert_eq!(field.paint_films(eye, surface, &mut rows), 0);
+}
+
 /// Hull-frame (x behind the stem, y to the side) → render frame (x, z).
 fn world(h: &HullWater, x: f32, y: f32) -> Vec2 {
     let fwd = heading_forward(h.heading);
@@ -649,6 +676,7 @@ fn uniform_cut(h: &HullWater) -> HullCutStations {
                 k as f32 / (STATIONS - 1) as f32 * h.length,
             ),
             deck: h.deck,
+            wave: 0.0,
             rise_rate: h.rise_rate,
             crossing_age: h.crossing_age,
             crossing_rate: whole.crossing_rate,
@@ -815,6 +843,7 @@ fn a_crash_dive_closes_harder_than_a_slow_dive() {
     let crash = looks(
         Local {
             deck: -0.6,
+            wave: 0.0,
             rise_rate: -0.6,
             crossing_age: 2.0,
             crossing_rate: -0.7,
@@ -828,6 +857,7 @@ fn a_crash_dive_closes_harder_than_a_slow_dive() {
     let slow = looks(
         Local {
             deck: -0.6,
+            wave: 0.0,
             rise_rate: -0.2,
             crossing_age: 2.0,
             crossing_rate: -0.25,
@@ -901,6 +931,78 @@ fn a_vertical_rise_at_rest_sheds_all_round_and_leaves_no_trail() {
     let m = map_of(&[moving]);
     let p = world(&moving, moving.length + 4.0, 0.5 * moving.beam);
     assert!(m.sample(p.x, p.y)[2] > 0.2, "{:?}", m.sample(p.x, p.y));
+}
+
+#[test]
+fn a_crest_diverts_round_the_casing_then_spills_over_it() {
+    let h = HullWater {
+        speed: 0.0,
+        ..boat()
+    };
+    let sample = |wave: f32, y: f32| {
+        let mut cut = uniform_cut(&h);
+        for s in &mut cut.stations {
+            s.wave = wave;
+        }
+        let hull = HullWater {
+            cut: Some(cut),
+            ..h
+        };
+        let p = world(&h, 0.5 * h.length, y);
+        map_of(&[hull]).sample(p.x, p.y)
+    };
+    // The sea rises against the sides and falls outside, without a new crossing.
+    assert!(sample(1.0, 4.0)[0] > 0.2);
+    assert!(sample(1.0, 7.0)[0] < -0.05);
+    assert!(sample(1.0, 0.0)[1] < 0.05);
+    assert!(sample(2.0, 0.0)[1] > 0.5);
+    assert_eq!(sample(5.0, 4.0), [0.0; 4]);
+}
+
+#[test]
+fn a_draining_sheet_detaches_over_a_deep_trough() {
+    let h = HullWater {
+        speed: 0.0,
+        deck: 0.4,
+        rise_rate: 1.0,
+        crossing_age: 0.5,
+        ..boat()
+    };
+    let level = |wave| {
+        let mut cut = uniform_cut(&h);
+        for s in &mut cut.stations {
+            s.wave = wave;
+        }
+        let hull = HullWater {
+            cut: Some(cut),
+            ..h
+        };
+        map_of(&[hull]).height(h.position.x, h.position.z)
+    };
+    let calm = level(0.0);
+    assert!(calm > h.deck);
+    assert!(level(-3.0) <= calm + (calm - h.deck) + 0.01);
+}
+
+#[test]
+fn a_diving_deck_draws_the_two_crests_together() {
+    let h = HullWater {
+        speed: 0.0,
+        rise_rate: -1.2,
+        ..boat()
+    };
+    let across = |age| {
+        let m = map_of(&[crossed(h, -0.5, -1.2, age)]);
+        let height = |y| {
+            let p = world(&h, 0.5 * h.length, y);
+            m.height(p.x, p.y)
+        };
+        (height(0.0), height(3.0))
+    };
+    let (centre, side) = across(0.0);
+    assert!(centre < 0.0 && side > centre);
+    let (closed, _) = across(1.4);
+    assert!(closed > centre + 0.1);
 }
 
 #[test]

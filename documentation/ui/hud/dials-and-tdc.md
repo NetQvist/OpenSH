@@ -12,9 +12,12 @@ compass (12) the card turns by −heading, the ordered-course pointer by ordered
 depth (0) fine 0..25 m and coarse 0..260 m. `CmdOnDrag` dials order while dragging;
 the others (the boat's throttle, speed, rudder, heading and depth dials: a command, no
 `CmdOnDrag`) order at the press and again on release if a drag moved the value
-(`DialDef::acts_on_press`); clicks set the ordered value at the pointer. `Logarithmic` dials
-(the TDC range, 300–10 000 m) map ln(value) linearly onto the sweep (Likely: the face's
-labels 3–10 hm cover about a third of it; the parameter value 30 is Unknown). TDC page:
+(`DialDef::acts_on_press`); clicks set the ordered value at the pointer. `Logarithmic=f`
+dials (the TDC range, 300–10 000 m, f = 30) bend the share `t` of the way through the value
+range to `ln(t·f + 1) / ln(f + 1)` before it is laid over the sweep, so 1000 m (7.2 % of the
+range) sits 0.3357 of the way round; a factor of zero or less leaves a dial linear; the
+inverse for a click is `((f + 1)^u − 1) / f` (`hud::dials::to_face` / `from_face`, test with
+the 1000 m face). TDC page:
 a tube whose torpedo runs a pattern (`AttackModel.pattern_tubes`) shows its `Fat/Lut <n>`
 button above the lamp (`Fat and Lut` group); pressing it selects the tube and swaps
 `Torp settings` for `FaT/LuT settings` (straight run 0–12 500 m, second gyro angle,
@@ -34,8 +37,7 @@ the boat's `[Salvo]` preset (`TdcSetting::SalvoPreset(n)` → `AttackAction::Sal
 (31) selects a tube. Each knob group has its own label (strings 2771 / 2772, "TUBE
 SELECTION" / "TUBES SELECTION") and face marks `Sel 1`..`Sel 8`: the single knob shows
 only the boat's tubes, the salvo knob's marks get `TdcModel.salvo_labels` (the preset's
-tubes in the data's order, "I, III, II, IV"; empty positions hidden), as in the original
-(`notes/observed/ui/stations.md`). The lamps' `sel` ring marks the selected tube, in salvo
+tubes in the data's order, "I, III, II, IV"; empty positions hidden). The lamps' `sel` ring marks the selected tube, in salvo
 mode the salvo's tubes (`TdcModel.salvo_tubes`): the tubes `Q` opens and Fire launches.
 
 Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell`
@@ -45,8 +47,7 @@ Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell
 page's orange bar and number show `StationView::range`). TDC dials also take the mouse
 wheel over them (1 degree, 0.5 kn/m, 3 % of the range per line). A double-click on a TDC
 dial (bearing, range, angle on bow, target speed, torpedo depth, spread, the pattern
-dials) opens a typed entry over it (`hud::dial_entry`, *our choice*: the original has no
-such entry and its layouts no edit box on the attack pages): a box with the layout's edit
+dials) opens a typed entry over it (`hud::dial_entry`, *our choice*: the layouts have no edit box on the attack pages): a box with the layout's edit
 box backing (`Back_1.tga`) and font, holding the dial's value; typing replaces it,
 Backspace, Enter sets the dial (clamped to its range, a bearing wrapped; `30S`/`30P` or a
 sign for the angle on bow), Escape or a press elsewhere cancels. Units are the dial's:

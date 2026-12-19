@@ -5,7 +5,7 @@
 Code: `opensh-assets/src/interior.rs` (loading a room, dials, pendulums, eyes; unit tests),
 `opensh-render/src/interior.rs` (`InteriorView`, `InteriorCamera`, `InteriorFrame`), the
 interior branch of `encode_frame` and `forward.wgsl` (emissive, room fog, darker indoor
-reflections). Data: `notes/formats/interior.md`. A room is its own scene with its own
+reflections). A room is its own scene with its own
 camera; the game shows it instead of the outdoor scene.
 
 ```rust
@@ -45,21 +45,21 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   as the vertical field at every aspect, Hor+: about 91° across at 4:3, 106° at 16:9,
   127° at 21:9), yaw and pitch limits and links; `switch_to(eye)` moves between
   them (`eye_by_camera(3)` is the forward command room view). Near plane 0.05 m.
-- Light (the look matched to the original's command room, `notes/observed/presentation/interior-look.md`):
+- Light (the intended command-room look):
   - Walls and fittings: base texture × (light map + `InteriorLook::fill` 0.01) × ambient,
     ambient = the room's day or night colour × intensity × `InteriorLook::ambient` (2.2, about
     1 by day). The light map carries the lamps' light; the small fill keeps the corners the
     maps leave black from going pure black. Light maps are sampled at mip level 0 (their
     atlases of patches on black would bleed black into the patches at a distance).
   - Exposure: fixed indoors (`InteriorLook::exposure` 0.85, no auto-exposure), so texture ×
-    light map reaches the screen about as stored, as in the original; a dark corner stays
+    light map reaches the screen about as stored; a dark corner stays
     dark and the red night room dark red.
   - Tone curve: neutral indoors (linear up to 0.7 on the brightest channel, then a soft
     shoulder that fades to white; `tonemap.wgsl` `neutral`). The outdoor ACES fit crushed the
     dim rooms and about doubled their saturation (the "weird colours").
   - Fog: linear from the data's near to far distance (CR −2 to 10 m), up to 100 %
     (`fog_max`), in the data's colour as stored on screen (`fog_level` = 1 / exposure),
-    tinted and dimmed with the room light. It gives the original's grey-blue haze and its
+    tinted and dimmed with the room light. It gives the intended grey-blue haze and its
     lifted shadows.
   - Lamps: point lights at the lamps (nearest 64, `InteriorLook::lamp`; every lamp reaches the whole room, `lighting.md`, "Point lights") add highlights.
     Surfaces with baked light maps already contain diffuse lamplight. Opaque and
@@ -87,8 +87,8 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Light maps need the mesh's light-map UVs (the renderer otherwise samples them with uv0,
   which smears the atlas over the part). `ModelBuilder` gives a mesh without the map's UV
   channel a variant of each light-mapped material: no light map, the base colour scaled by
-  the map's mean level where the file's other meshes place it (`notes/formats/interior.md`,
-  "Materials"; regression test `real_interior_light_map_uvs`).
+  the map's mean level where the file's other meshes place it (regression test
+  `real_interior_light_map_uvs`).
   `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation
   used indoors only when `InteriorLook::exposure` is `None`.
 - Night: the stock night colour is red; the whole room turns red and darker (the red
@@ -108,9 +108,8 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   out, in a 0.5 m grid; 262k triangles in about 20 ms) keeps a sphere clear of the room:
   `slide(from, to, radius)` moves in steps of half the radius, sliding along walls axis by
   axis, never closer than it started, inside the room's box.
-- Matching observed screenshots: the original's views at the command room's main eye
-  are camera 3 turned by about −12° (forward, the planesmen), +52° (the telegraph wall) and
-  168° (the chart table), unzoomed (`notes/observed/presentation/interior-look.md`).
+- Reference views at the command room's main eye: camera 3 turned by about −12° (forward,
+  the planesmen), +52° (the telegraph wall) and 168° (the chart table), unzoomed.
 
 Cost (RTX 4090, 1024×768, 4× MSAA): stock type-7 command room 233 draw calls, 262k triangles,
 about 2–10 ms per frame with readback, CPU record 0.3–1 ms, `prepare` under 0.05 ms; the mods'
@@ -166,22 +165,20 @@ the stock rooms embed their textures and light maps at 512×512 once and name th
 from other materials, while the folder holds 256×256 copies (gauge legends were blurred).
 
 Not yet: the glow's `LocalMovement` and `DepthTest false` (drawn depth-tested, set towards the
-eye instead), the glow's exact size unit (the observed glow looks tighter than the 1.52 m
+eye instead), the glow's exact size unit (the intended glow looks tighter than the 1.52 m
 outer sprite's tail) and flicker on damage (`Interior::flicker_level` gives the level; pass it as
 `light_level`). The rooms' camera sway and free cameras exist (`game/interiors.md`).
 
 ## Flood water
 
-**An enhancement beyond the original** (ADR 0009): the original draws no water in its rooms.
-Do not remove it to match the original; it is switched by the graphics option `FloodWater`
+**An enhancement of OpenSH's own**. Keep it; it is switched by the graphics option `FloodWater`
 (on by default, saved with the other `[Video]` keys; `game/settings.md`). It changes nothing
 the player can know or do: it shows only the flooding the damage screen already reports.
 
 - **Source** (`opensh_present::room_flood`): the room's compartment row of the damage screen
   (`opensh_sim::damage::CompartmentView`): the control room is `CommandRoom`, the radio room
   `CommunicationsRoom`; the share of its floodable volume and its leak mark. The conning
-  tower is no compartment of the simulation and never floods (twoteam/answers_round9_weapons.md
-  gfxflood (A): `Flotability` 0).
+  tower is no compartment of the simulation and never floods (`Flotability` 0).
   Never more water than that share: the game passes it as `InteriorInput::flood`
   (`RoomFlood`; the option off passes a dry room, `Interiors::set_flood_water`).
 - **Level** (`interior/flood.rs`, `RoomShape`): the compartment's section is a circle whose

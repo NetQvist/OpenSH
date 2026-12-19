@@ -14,7 +14,7 @@ tiles from `opensh_world::TerrainStreamer` (`documentation/world.md`, "Terrain t
 | `terrain_settings()`, `set_terrain_settings(TerrainSettings)` | curvature on/off, morph on/off, skirt depth, micro detail |
 
 - **f64-safe origin**: tiles keep their world origin in f64; each frame the pass computes the
-  tile offset from the frame's origin in f64 and sends it as f32 (ADR 0013). Vertex
+  tile offset from the frame's origin in f64 and sends it as f32. Vertex
   positions are tile-local (≤ 3.2 km at level 0), so precision stays at millimetres anywhere
   on the map.
 - **Vertices**: 36 bytes (tile-local x, height, z, coarse height; normal and skirt flag;

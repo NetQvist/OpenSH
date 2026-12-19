@@ -1,5 +1,5 @@
 //! Anti-submarine warfare (owner: asw): escort AI, depth-charge runs and the charges in
-//! the water. Model, numbers and sources: `documentation/simulation/escorts.md`, "Escorts and
+//! the water. Model, numbers and sources: `documentation/simulation/escorts/README.md`, "Escorts and
 //! depth charges".
 //!
 //! Per tick: [`orders`] (after the helmsmen) lets every escort decide from its contacts of
@@ -203,13 +203,15 @@ pub fn flooded_share(fill: &[f64]) -> f64 {
 }
 
 /// True while a ship is busy with contacts (twoteam/ai_escorts_spec_two_team.md 6.2 (A)):
-/// it hunts (escort AI), or its sensors hold a hostile ship, submarine or aircraft.
+/// it hunts (escort AI; an aircraft attacking), or its sensors hold a hostile ship,
+/// submarine or aircraft.
 pub fn busy_with_contacts(state: &SimState, id: UnitId) -> bool {
     if state
         .asw
         .rows
         .get(id.index())
         .is_some_and(|r| r.mode != EscortMode::Patrol)
+        || state.air.attacking(id)
     {
         return true;
     }
@@ -291,9 +293,8 @@ pub struct Flare {
     pub height: f64,
 }
 
-/// How long a star shell lights the sea (s). *Observed*: "about half a minute" in the
-/// original stock game (`notes/observed/combat/night-escorts.md`); the data gives no burn
-/// time.
+/// How long a star shell lights the sea (s): about half a minute, tuned; the data gives no
+/// burn time.
 pub const FLARE_TIME: f64 = 32.0;
 /// Radius it lights (m), from where it burns. *Guess.*
 pub const FLARE_RADIUS: f64 = 1500.0;

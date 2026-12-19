@@ -22,10 +22,13 @@ pub(crate) struct HullUniforms {
     /// age) and their looks; zero without a cut.
     pub stations: [[f32; 4]; STATIONS],
     pub station_looks: [[f32; 4]; STATIONS],
+    /// Relative wave heights in metres, four consecutive stations per uniform vector.
+    pub waves: [[f32; 4]; STATIONS / 4],
 }
 
-// `hull_map.wgsl`'s `Hull`: nine vec4s, the stations and their looks.
-const _: () = assert!(std::mem::size_of::<HullUniforms>() == 16 * (9 + 2 * STATIONS));
+// `hull_map.wgsl`'s `Hull`: nine vec4s, the stations, their looks and the waves.
+const _: () =
+    assert!(std::mem::size_of::<HullUniforms>() == 16 * (9 + 2 * STATIONS + STATIONS / 4));
 
 /// The GPU build's uniform block (`hull_map.wgsl`, `Params`): the hull and map counts,
 /// each map's texel and half side (m), the hulls (each with its map in `extra.w`).
@@ -104,6 +107,49 @@ impl HullField {
     /// Clears the field (no map this frame).
     pub fn clear(&mut self) {
         self.set = false;
+    }
+
+    /// Two nearby boats at most, in spare wet-box slots after any sinking
+    /// ships. The layout retains its storage on clear, so check the live flag.
+    pub fn paint_films(
+        &self,
+        camera: Vec3,
+        surface: impl Fn(f32, f32) -> Option<f32>,
+        rows: &mut [[f32; 4]],
+    ) -> usize {
+        if !self.set {
+            return 0;
+        }
+        let mut count = 0;
+        let boats = self.layout.hulls.iter().filter(|p| {
+            p.hull.tower_height > 0.0 && p.hull.position.distance_squared(camera) < 300.0 * 300.0
+        });
+        for (p, slot) in boats.zip(rows.chunks_exact_mut(5).take(2)) {
+            let h = &p.hull;
+            let fade = 1.0 - smoothstep(150.0, 300.0, h.position.distance(camera));
+            let centre = Vec2::new(h.position.x, h.position.z);
+            slot[0] = [centre.x, centre.y, p.fwd.x, p.fwd.y];
+            slot[1] = [h.length, h.beam, h.deck + h.tower_height, fade];
+            // Twelve heights (render y) from stem to stern. Follow the actual
+            // sea, with a damp band from spray and a slower drying film after
+            // the sheet of water has drained from a newly exposed deck.
+            for k in 0..12 {
+                let t = k as f32 / 11.0;
+                let xz = centre + p.fwd * (h.length * (0.5 - t));
+                let sea = surface(xz.x, xz.y).unwrap_or(h.position.y);
+                let local = h.cut.as_ref().map_or_else(
+                    || Local::whole(h),
+                    |cut| Local::station(&cut.stations[(k * (STATIONS - 1) + 5) / 11]),
+                );
+                let age = local.crossing_age.max(0.0);
+                let damp = (-age / 14.0).exp();
+                let spray = 0.55 + 0.85 * h.wash.clamp(0.0, 1.0);
+                let exposed = (local.deck - local.wave).max(0.0);
+                slot[2 + k / 4][k % 4] = sea + spray + damp * (exposed + 1.5);
+            }
+            count += 1;
+        }
+        count
     }
 
     /// Texel `(i, j)` of map `layer`'s level 0.

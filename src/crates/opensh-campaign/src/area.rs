@@ -1,4 +1,4 @@
-//! Areas for campaign queries. Distances are map metres (ADR 0014: the flat 120 km per
+//! Areas for campaign queries. Distances are map metres (the flat 120 km per
 //! degree map is the gameplay metric, so a radius means the same as in the sim).
 
 use opensh_core::coords::{GeoPos, METRES_PER_DEGREE, WorldPos};

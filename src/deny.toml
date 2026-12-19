@@ -1,4 +1,4 @@
-# cargo-deny policy (ADR 0002: every dependency must be GPL-3.0-or-later compatible).
+# cargo-deny policy (every dependency must be GPL-3.0-or-later compatible).
 # Run from `src/`: `cargo deny check` (see tools/README.md).
 
 [graph]

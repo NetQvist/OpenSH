@@ -459,3 +459,23 @@ fn fog_is_uniform() {
     let after = s.weather.as_ref().unwrap().visibility_m();
     assert!((after / before - 1.0).abs() < 1e-9, "{before} {after}");
 }
+
+#[test]
+fn the_season_counts_whole_days() {
+    use crate::sensors::daylight::SkyClock;
+    use opensh_core::coords::{GeoPos, WorldPos};
+    let origin = WorldPos::from_geo(GeoPos::new(-20.0, 50.0, 0.0));
+    let day_at = |hour: u32, minute: u32| {
+        let mut s = SimState::new(1);
+        s.sensors.sky = SkyClock::from_mission((1941, 6, 1, hour, minute, 0), origin, 0, 0);
+        season_place(&s, None).0
+    };
+    // 1 June: day 5 × 30.5 of the year, the same at 00:10 and at 23:50.
+    assert_eq!(day_at(0, 10), 152.5);
+    assert_eq!(day_at(23, 50), 152.5);
+    assert_eq!(season_day(6, 1, 0.0), 152.5);
+    // The next day moves it by one.
+    let mut s = SimState::new(1);
+    s.sensors.sky = SkyClock::from_mission((1941, 6, 2, 0, 10, 0), origin, 0, 0);
+    assert_eq!(season_place(&s, None).0, 153.5);
+}

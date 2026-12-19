@@ -271,7 +271,7 @@ fn node_world(m: &opensh_assets::Model, node: usize) -> glam::Mat4 {
     out
 }
 
-/// Every unit's used materials (`documentation/rendering/under-water.md`, "Surfaces under water" and
+/// Every unit's used materials (`documentation/rendering/under-water/surfaces-and-caustics.md`, "Surfaces under water" and
 /// "Missing textures"): textures that do not resolve (by unit), untextured materials with a
 /// bright base colour (the "blank white hull" symptom; none) and emissive ones (none); and
 /// each unit's hull material (the one covering most of its triangles) has a decoded texture

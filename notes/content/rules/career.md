@@ -2,8 +2,8 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed for keys/values; Likely for what each constant does (key names, the file's own `;` comments, and `notes/manual/career.md`); unknown items are listed |
-| **Provenance** | First sections of `data/Cfg/Basic.cfg` (`[LINE_COLORS] [DAMAGE] [RENOWN] [PLAYER_RENOWN] [MEDALS_CREW] [PROMOTIONS] [TIME] [NAVAL_ACADEMY]`) of `assets/{stock,oae,gwx}` parsed and diffed; `medals.cfg`, `Main.cfg`, `progress.cfg` read; compared with `notes/manual/career.md`, `notes/observed/career/career-menus.md`, and the unit cfg `RenownAwarded` ranges (`notes/formats/cfg.md`); the English readme at the root of the stock and OAE sets (§3.4, §5.3, §5.4) and the packs' documents (ADR 0024: `gwx/stock-1.4-readme`, `gwx/kc-manual` §8.1 and §10, `gwx/gwx3-legacy/manual` credits), read 2026-12-14. |
+| **Status** | Confirmed for keys/values; Likely for what each constant does (key names and the file's own `;` comments); unknown items are listed |
+| **Provenance** | First sections of `data/Cfg/Basic.cfg` (`[LINE_COLORS] [DAMAGE] [RENOWN] [PLAYER_RENOWN] [MEDALS_CREW] [PROMOTIONS] [TIME] [NAVAL_ACADEMY]`) of `assets/{stock,oae,gwx}` parsed and diffed; `medals.cfg`, `Main.cfg`, `progress.cfg` read; compared with the unit cfg `RenownAwarded` ranges (`notes/formats/cfg.md`); the packs' documents (`gwx/kc-manual` §8.1 and §10, `gwx/gwx3-legacy/manual` credits), read 2026-12-14. |
 | **Files** | `data/Cfg/Basic.cfg` (69 KB stock; mods differ), `medals.cfg`, `Main.cfg` (OAE/GWX data; stock only as the user-folder settings file), `progress.cfg`. Rest of Basic.cfg: `crew.md` (ranks/compartments), `boats.md` (boat types and upgrades). |
 
 All numbers are stock unless a column says otherwise. `;` comments in the file are quoted as
@@ -16,15 +16,13 @@ All numbers are stock unless a column says otherwise. `;` comments in the file a
 - `[DAMAGE]`: `OpenComp=1`, `PartiallyOpenComp=0.5`, `EnclosedComp=0.1`. Factor by compartment
   openness (Likely: how much of an explosion/shell damage reaches the crew standing there: open deck
   positions 1.0, partly open 0.5, pressure-hull compartments 0.1). See `crew.md`. OpenSH reads
-  them as the casualty exposure of the men (`crew::Exposure`): the deck gun and flak crews open,
-  the bridge partly open, every room in the pressure hull enclosed (twoteam/
-  behaviour_spec_two_team.md 1.5 (D, A): the key names are data, which place is which is analysis).
+  them as the casualty exposure of the men (`crew::Exposure`).
 
 ## [RENOWN] (rewards and penalties)
 
 | Key | Stock | OAE | GWX | Meaning (Likely) |
 |-----|------:|----:|----:|------------------|
-| `RenownReachGridObjCompleted` | 500 | 0 | 0 | reward for completing a "reach grid" objective (the first patrol had such an objective: observed in the observer's screenshots of the original (2026-12-11, `notes/observed/ui/stations.md`) |
+| `RenownReachGridObjCompleted` | 500 | 0 | 0 | reward for completing a "reach grid" objective |
 | `RenownPatrolGridObjCompleted` | 200 | 0 | 0 | reward for completing a "patrol the grid" objective |
 | `CompletedPatrol` | 100 | 100 | 0 | reward for finishing a patrol |
 | `NEUTRAL` | -1 | -1 | -1 | multiplier on a unit's `RenownAwarded` when sinking a neutral ship |
@@ -32,25 +30,23 @@ All numbers are stock unless a column says otherwise. `;` comments in the file a
 | `AXIS` | -10 | -10 | -10 | multiplier when sinking an own-side ship (heavy penalty) |
 | `WrongShipSunk` | -5000 | -100 | -5000 | flat penalty for sinking a wrong target (exact trigger Unknown) |
 | `FirstRankRenown` / `SecondRankRenown` | 1000 / 3500 | 0 / 0 | 100 / 350 | Unknown; named like renown tied to the first two rank steps. GWX divides both by 10, as it divides only one other renown key, the crew's per-patrol `[MEDALS_CREW] RenownStep` (500 → 50), and leaves the career totals (`RankLevel`, `MedalScore`) and `[PROMOTIONS]` unscaled that way: so they are likely compared with one patrol's renown, as the badge step is (our reading, 2026-12-14); OAE sets them to 0. What they grant is not in the data |
-| `EndCampaign` | -5000 | -50000 | -5000 | renown at or below which the career ends: the manual says a negative renown "may" end the career abruptly; data gives the threshold (-5000) |
+| `EndCampaign` | -5000 | -50000 | -5000 | renown at or below which the career ends |
 
 The side multipliers use the roster `Side` codes (0 neutral, 1 allied, 2 axis) and the per-class
 `RenownAwarded` of the unit cfg (Sea 0-6850, Air 0-100, Submarine 0-592, Land 0-10; `notes/formats/cfg.md`), so
-the renown for a kill is `RenownAwarded x multiplier` (our note, not yet verified in play).
+the renown for a kill is `RenownAwarded x multiplier` (our note).
 
 ## [PLAYER_RENOWN]
 
 | Key | Stock | OAE | GWX | Meaning |
 |-----|------:|----:|----:|---------|
-| `AcademyBonus` | 1000 | 1000 | 1000 | renown bonus at career start for graduating the Naval Academy (the manual gives no amount) |
+| `AcademyBonus` | 1000 | 1000 | 1000 | renown bonus at career start for graduating the Naval Academy |
 | `RankLevel0..3` | 0 / 5000 / 15000 / 25000 | 0 / 3999 / 9999 / 17999 | 0 / 1499 / 7999 / 14999 | career renown "SCORE" for each of four player rank levels |
 | `MedalSettings0..2` | 0.25 / 0.5 / 1 | same | same | Unknown (three fractions, rising, the same in all sets: no change by a pack to compare) |
 | `MedalScore0..6` | 3000 / 6000 / 10000 / 15000 / 20000 / 25000 / 30000 | 8000 / 15000 / 30000 / 50000 / 80000 / 100000 / 150000 | 3000 / 7000 / 15000 / 25000 / 37000 / 50000 / 80000 | score for seven player decorations; file comments name them in ascending order: 2nd class, 1st class, knight grade, oak leaves, swords, diamonds, all (top); thresholds are the career renown score |
 
-New careers start at renown 500 (`PlayerStartRenown` in `Flotilla.cfg`; 500.00 observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`); OAE/GWX
-`Main.cfg [PLAYER]` state shows 500 / 1000). The starting rank "Lieutenant Jr." (observed in the observer's screenshots of the original (2026-12-11, `notes/observed/career/career-menus.md`) is rank level 0
-(our note). Four rank levels match the manual's remark that the player receives ranks and medals
-from combat service without giving conditions.
+New careers start at renown 500 (`PlayerStartRenown` in `Flotilla.cfg`; OAE/GWX
+`Main.cfg [PLAYER]` state shows 500 / 1000). The starting rank is rank level 0 (our note).
 
 ## [MEDALS_CREW] (decorations the player hands to crew after a patrol)
 
@@ -67,9 +63,8 @@ from combat service without giving conditions.
 | `DecreaseFatigueMax` / `IncreaseMoraleMin` | 0.1 / 0.1 | same | same | effect on the man's fatigue ceiling / morale floor |
 | `StepForMorale` / `StepForFatigue` | 0 / 0 | same | same | unused |
 
-Manual (`notes/manual/career.md`): after a good patrol the player may get decorations to hand out; they upgrade
-the man with beneficial effects. Data agrees in kind (hit points, morale floor, fatigue ceiling,
-experience); the thresholds in the manual are not given. The UI strings "Crewman must complete at
+Decorations upgrade the man (hit points, morale floor, fatigue ceiling, experience). The UI
+strings "Crewman must complete at
 least a patrol", "Already have the medal", "Need to award %s medal first" (en_menu ids 1763-1765)
 show that medals are an ordered chain.
 
@@ -79,9 +74,7 @@ string 338 `Wound Badge` (`Page barracks` radio `0x6700_1619`, beside the sevent
 picture `0x6700_0618`, a cell of `Menu/Data/Deco00.tga`), and two strings give its condition:
 1760 `Crewman not wounded during last patrol` (a refusal) and 1766 `Was wounded on last
 patrol` (the crewman file's line, item `0x6700_0630`). So it goes only to a man wounded on the
-last patrol; how many a patrol earns is not in the data. The stock readme's patch notes
-list "Wound badge fixed (when drag & drop)": it is handed out by dragging, as the other
-medals. GWX's manual (§7.9) says a U-tanker docking "no longer resets your tonnage/renown for
+last patrol; how many a patrol earns is not in the data. GWX's manual (§7.9) says a U-tanker docking "no longer resets your tonnage/renown for
 medals": the medal counts run per patrol and a docking started a new count (Likely).
 
 `medals.cfg` (stock, and every mod set): `[AWARDED_MEDAL_N]` for N = 0..19 with `Idx` and `Cantity`
@@ -97,35 +90,20 @@ by step (Likely; four steps). The nine crew ranks and their experience threshold
 
 | Key | Stock | OAE | GWX | Meaning |
 |-----|------:|----:|----:|---------|
-| `TransferFlotilla` | 1 | 5 | 1 | Unknown (flag or count; the manual: a transfer may be requested at any time, approved only for a valuable commander; not known to the observer, 2026-12-14) |
-| `NbDaysInBase` | 28 | 21 | 20 | the stay in base between patrols before repairs and refits (Likely, 2026-12-14: the stock readme's minimum stay is 28 days, stock's value; the packs changed this key and not the boats' `DaysSpentInBase`, and GWX's credits list a change of "the number of days in base"; the observer thinks it likely, 2026-12-14) |
-| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols in the present flotilla after which a transfer is allowed (the observer, 2026-12-14: stock uses it; `notes/observed/career/campaign-world.md`) |
-| `NbMonthsInFlotilla` | 6 | 0 | 0 | months since joining the flotilla after which a transfer is allowed, whichever of the two comes first (likewise; a month about 31 days) |
+| `TransferFlotilla` | 1 | 5 | 1 | Unknown (flag or count) |
+| `NbDaysInBase` | 28 | 21 | 20 | the stay in base between patrols before repairs and refits (Likely, 2026-12-14: the packs changed this key and not the boats' `DaysSpentInBase`, and GWX's credits list a change of "the number of days in base") |
+| `NbPatrolsInFlotilla` | 3 | 1 | 1 | patrols in the present flotilla after which a transfer is allowed (Likely) |
+| `NbMonthsInFlotilla` | 6 | 0 | 0 | months since joining the flotilla after which a transfer is allowed (Likely) |
 
-**Time between patrols** (Likely, 2026-12-14). The English readme at the root of the stock
-and OAE data sets (`readme EMEA EN.txt`, §3.4.4, shipped with the data; the register's
-`gwx/stock-1.4-readme` is a rewrite of it) gives the conventions: a subsystem or weapon changed
-or bought costs 1 to 3 days, a new boat "up to 2 months", a new conning tower 3 weeks, each
-percent of hull damage repaired after a patrol 1 day, and the stay is at least 28 days "even
-without damage or changes". The data agrees: the items' `DaysSpent` are 1 to 3 for systems,
-2 for guns, 21 for the tower (`[Z01]`, `boats.md`), and stock's `NbDaysInBase` is 28. The
-manual's "minimum two weeks" is older and loses to both. OpenSH reads it as: the stay is
-`NbDaysInBase` plus a day per percent of hull lost, and every purchase adds its days (the
-readme's "costs ... days" for each change; a 1-day purchase inside a fixed stay would cost
-nothing). Open: whether the extras add to the base stay or only lengthen it past it (the
-readme's words fit the sum better); the new boat's days: no key names them; each
-`[SUBMARINEn]` block's `DaysSpentInBase` (28 in all sets) is the boat type's key left unused
-by the stay (*ours*: read as the yard time of taking that type; 28 + 28 = 56 days is about
-the readme's "2 months").
+**Time between patrols** (Likely, 2026-12-14). The items' `DaysSpent` are 1 to 3 for
+systems, 2 for guns, 21 for the tower (`[Z01]`, `boats.md`), and stock's `NbDaysInBase` is
+28. OpenSH reads it as: the stay is `NbDaysInBase` plus a day per percent of hull lost, and
+every purchase adds its days. Open: whether the extras add to the base stay or only lengthen
+it past it; the new boat's days: no key names them; each `[SUBMARINEn]` block's
+`DaysSpentInBase` (28 in all sets) is the boat type's key left unused by the stay (*ours*:
+read as the yard time of taking that type).
 
-The same readme (§3.4.6): a patrol counts as completed only at the flotilla's base; docking
-at another friendly port repairs and resupplies the boat and allows enlisting, but gives no
-upgrades, no rewards (medals, promotions, qualifications) and no completed patrol. §5.3 and
-§5.4.1: every neutral sunk costs renown, a friendly ship sunk "a massive renown loss" (the
-data's `NEUTRAL` −1 and `AXIS` −10 multiples, and `WrongShipSunk`; whether the flat
-deduction is added to the multiple is not said).
-
-## [NAVAL_ACADEMY]## [NAVAL_ACADEMY]
+## [NAVAL_ACADEMY]
 `Nb=5` (five courses, matches the five academy courses of the stock data) and 20 keys
 `Nivel<course>_<level>` (4 levels per course), course order from the file comments:
 
@@ -216,7 +194,3 @@ moderately and shortens the stay in base to 20 days.
 - Naval Academy: which of levels 1 and 2 starts Average (see above); whether the realism
   percentage scales the exam's renown as it does a career's (GWX string 5018); whether a lost boat or an unfinished
   course fails the exam whatever the score (OpenSH: a lost boat fails).
-
-## Career rules taken from the specification (provenance)
-
-Provenance: two-team specification, twoteam/behaviour_spec_two_team.md 4.8, 4.9, 4.10, 4.13, 4.14, 4.16, 4.21, 9.4, 10.3 and twoteam/crew_reports_spec_two_team.md 2.4, 2.6, 8.3, 10.1, as corrected by the analysis team's second answers (all marks A unless named; never observed). The observer's rule: for behaviour the specification wins over observation, data files stay first, A? items are built as the best reading and marked A?. Built as A?: the group's sensor mark not renewed by later sightings (CR 2.4), the pack places measured from the player's boat and the sea-area position (4.14), the wound state for the wound badge (4.9), the academy date and the course-page check box (10.3), the GWX contact-report interval of 55 min (CR 9.2). Confidence: Likely.

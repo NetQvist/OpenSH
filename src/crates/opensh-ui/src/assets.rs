@@ -346,7 +346,7 @@ impl TextureStore {
 
     /// Frees the CPU pixels of the textures loaded from files for which `uploaded` is true
     /// (for a GPU-only interface, once they are on the GPU, `GpuUi::is_uploaded`;
-    /// `documentation/audio.md`, "Memory"). Sizes stay; nothing on the GPU path
+    /// `documentation/game/memory.md`). Sizes stay; nothing on the GPU path
     /// reads the pixels again (turning items are turned by the GPU).
     pub fn release_pixels(&mut self, uploaded: impl Fn(TextureId) -> bool) {
         for i in 0..self.textures.len() {

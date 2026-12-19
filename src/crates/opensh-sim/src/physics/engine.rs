@@ -195,9 +195,7 @@ pub(super) fn nearest_step(telegraph: &Telegraph, fraction: f64) -> EngineOrder 
 /// not depend on the speed and the drive has half their power meanwhile
 /// (`step::Drive::charge_half`); with one damaged the healthy one charges and drives, r
 /// following its screw's revolutions (`step::charge_revolutions`;
-/// twoteam/behaviour_spec_two_team.md 1.3 (A), rounds 4 and 6; the observer's 2026-12-12
-/// report that charging does not slow the boat is kept in `notes/observed/handling/`, A?
-/// there: an unlimited or full battery). Only in recharge mode
+/// charging does not slow the boat with an unlimited or full battery). Only in recharge mode
 /// (`charging`; standard propulsion: the diesels run but none charges). A larger battery
 /// (`capacity`, the fitted batteries' `Energy`) drains and charges that much slower.
 /// Battery damage lowers what it holds: the charge never exceeds `cap` (share of the

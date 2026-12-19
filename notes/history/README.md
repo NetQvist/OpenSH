@@ -1,14 +1,11 @@
 # Historical reference notes
 
-Real-world history of the Second World War at sea, from general history sources (ADR 0012,
-`instructions/clean-room.md`). These notes are **not** knowledge about the original game: they
-record what really happened, in our own words, with source page and access date. A section
-"Compared with the data" may set them beside facts already identified from the data in
-`../content/`; historical values are never used to identify fields in the data.
+Real-world history of the Second World War at sea, from general history sources. These notes
+record what really happened, in our own words, with source page and access date.
 
 | File | Covers | Read when… |
 |------|--------|------------|
-| `uboat-types.md` | German U-boat types of the playable families (II, VII, IX, XXI): specifications and numbers built. | you compare a boat type's data with real specifications. |
+| `uboat-types.md` | German U-boat types of the playable families (II, VII, IX, XXI): specifications and numbers built. | you need the real specifications of a boat type. |
 | `flotillas.md` | German U-boat combat flotillas used by the career: periods, bases, types. | you check flotilla periods, bases or types. |
 | `uboat-handling-other-types.md` | Types II, VIIB, IX, XXI handling: rudders and planes, speeds by engine setting, fuel, battery, depths, XXI creep motors and snorkel. | you tune a non-VIIC type's handling. |
 | `uboat-equipment.md` | U-boat equipment: hydrophones, radar and radar warning, snorkel, deck and flak guns, conning-tower refits, decoys, engines and batteries. | you add or date a piece of equipment. |

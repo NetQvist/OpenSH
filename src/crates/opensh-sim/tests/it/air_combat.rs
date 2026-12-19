@@ -460,6 +460,55 @@ fn a_carriers_aircraft_searches_where_its_escorts_hunt() {
 }
 
 #[test]
+fn an_escorts_contact_brings_an_armed_aircraft_within_20_km() {
+    // A contact spreads over the side one unit a detection round; an armed aircraft on
+    // patrol that takes it attacks the boat though its own eyes never saw her.
+    let run = |with_escort: bool| {
+        let mut w = World::new(6);
+        let boat = w.boat(DVec3::ZERO);
+        let e = with_escort.then(|| escort(&mut w, DVec3::new(0.0, 0.0, -2000.0)));
+        // 17 km beyond the escort, flying away, no radar.
+        let plane = w.plane(
+            304,
+            190.0,
+            Side::Allies,
+            DVec3::new(0.0, 300.0, -19_000.0),
+            0.0,
+        );
+        w.state.air.set_radar(plane, None);
+        w.state
+            .air
+            .set_stores(plane, vec![StoreParams::stock_air_depth_charge(); 4]);
+        w.run_until(120.0, |w| {
+            w.state
+                .air
+                .view(plane)
+                .is_some_and(|v| v.mode == AirMode::Attack)
+        });
+        if let Some(e) = e {
+            assert!(
+                w.state
+                    .asw
+                    .escort(e)
+                    .is_some_and(|v| v.mode != EscortMode::Patrol),
+                "the escort found the boat"
+            );
+        }
+        // An attacking aircraft counts as busy with contacts; one on patrol does not.
+        assert_eq!(
+            asw::busy_with_contacts(&w.state, plane),
+            w.state.air.attacking(plane)
+        );
+        w.state
+            .air
+            .view(plane)
+            .map(|v| (v.mode, v.target == Some(boat), w.state.air.attacking(plane)))
+    };
+    assert_eq!(run(true), Some((AirMode::Attack, true, true)));
+    assert_eq!(run(false), Some((AirMode::Patrol, false, false)));
+}
+
+#[test]
 fn deterministic() {
     let run = || {
         let mut w = World::new(9);

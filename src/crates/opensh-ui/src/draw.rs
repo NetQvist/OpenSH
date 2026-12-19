@@ -64,7 +64,7 @@ pub enum DrawCmd {
         clip: Option<Rect>,
     },
     /// Fill the screen outside `content` with a darkened continuation of the pixels drawn
-    /// so far at its edges (ADR 0008 side areas). Emitted right after a page's backdrop,
+    /// so far at its edges (the side areas). Emitted right after a page's backdrop,
     /// so later items (markers, pop-ups) do not leak into the side areas.
     ExtendEdges {
         /// The page's screen rectangle.

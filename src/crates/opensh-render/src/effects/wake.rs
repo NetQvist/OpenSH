@@ -6,9 +6,8 @@
 //! per point for the foam trail. Positions are relative to the camera (the shader's
 //! surface coordinates), so they stay exact far from the render origin.
 //!
-//! Trail model (our choice, tuned by eye against `notes/observed/presentation/environment.md` and
-//! `notes/observed/presentation/exterior-rendering.md`: a white wash at the stern 2–3 beams wide fading into a long
-//! narrow pale band): the turbulent wake widens slowly with distance behind the stern
+//! Trail model (our choice, tuned by eye: a white wash at the stern 2–3 beams wide fading
+//! into a long narrow pale band): the turbulent wake widens slowly with distance behind the stern
 //! (`∝ d^0.4`, between the `d^(1/5)` … `d^(1/2)` growth of far and near turbulent ship
 //! wakes reported in the literature, e.g. Milgram, Peltzer and Griffin, "Turbulent ship
 //! wakes", 1993) and its intensity decays exponentially with age.
@@ -70,8 +69,8 @@ const MAX_STEP_WIDEN: f32 = 0.01;
 const STRAIGHT_POINTS: usize = 12;
 /// Standard gravity (m/s²).
 const G: f32 = 9.81;
-/// Kelvin wave height next to the hull per `U²/g` (low: the observed wakes show no wave
-/// pattern in a moderate sea, `notes/observed/presentation/wake.md`).
+/// Kelvin wave height next to the hull per `U²/g` (low: the wakes show no wave
+/// pattern in a moderate sea).
 const KELVIN_SCALE: f32 = 0.04;
 
 /// `Wakes` uniform in `ocean.wgsl` (binding 4 of the ocean group).

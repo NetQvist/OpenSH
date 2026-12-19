@@ -18,7 +18,7 @@ use crate::pcm::{PcmBuffer, decode};
 pub const SOUND_DIR: &str = "data/Sound";
 /// Default decoded-sample budget of the cache (bytes). *Our choice*: the loops and
 /// one-shots in play plus recent voice lines; music streams and is not cached
-/// (`documentation/audio.md`, "Memory").
+/// (`documentation/game/memory.md`).
 pub const DEFAULT_CACHE_BUDGET: usize = 64 << 20;
 
 /// Read access to sound files. Implemented for [`Vfs`]; tests use [`MemoryFiles`].
@@ -78,7 +78,7 @@ impl SoundFiles for MemoryFiles {
 }
 
 /// Mixer bus a sound plays on; each has its own volume (the options screen has General,
-/// Music, FX and Speech dials, `notes/observed/ui/front-end-menus.md`; ambience is ours).
+/// Music, FX and Speech dials; ambience is ours).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bus {
     /// Sound effects (default).
@@ -132,9 +132,14 @@ pub struct SoundDef {
     pub looping: bool,
     /// The table's `Play` flag (Likely: start automatically with its owner).
     pub autoplay: bool,
-    /// Linear gain 0..1 (`Volume / 100`).
+    /// Volume level 0..1 on the table's scale (`Volume / 100`): what the game's volume
+    /// factors multiply before the level is heard ([`level_gain`]).
+    pub level: f32,
+    /// Linear gain of [`Self::level`] ([`level_gain`]: 1 at full volume, 9.4 dB lower per
+    /// tenth of the scale).
     pub gain: f32,
-    /// Random gain variation, linear (`VolumeVar / 100`), applied ± per play.
+    /// The table's `VolumeVar / 100`. Read but not applied: the game never varies a
+    /// sound's volume per play (only its pitch, [`Self::pitch_var`]).
     pub gain_var: f32,
     /// Playback-rate factor.
     pub pitch: f32,
@@ -159,13 +164,15 @@ pub struct SoundDef {
 impl SoundDef {
     /// Converts a table record; `path` is the resolved file.
     pub fn from_record(r: &SoundRecord, path: Option<String>) -> SoundDef {
+        let level = (r.volume / 100.0).clamp(0.0, 1.0);
         SoundDef {
             name: r.name.clone(),
             path,
             is_folder: r.is_folder,
             looping: r.looping,
             autoplay: r.play,
-            gain: (r.volume / 100.0).clamp(0.0, 1.0),
+            level,
+            gain: level_gain(level),
             gain_var: (r.volume_var / 100.0).clamp(0.0, 1.0),
             pitch: if r.pitch > 0.0 { r.pitch } else { 1.0 },
             pitch_var: r.pitch_var.max(0.0),
@@ -178,6 +185,32 @@ impl SoundDef {
             delay: r.delay.max(0.0),
         }
     }
+}
+
+/// Decibels per whole volume scale: the game hears a volume level straight in decibels,
+/// 0.94 dB per point of its 0..100 scale.
+pub const LEVEL_SPAN_DB: f32 = 94.0;
+
+/// Linear gain of a volume level 0..1 on the table's scale (the product of the table's
+/// `Volume / 100` and the game's own volume factors): full level is gain 1, every point
+/// below it 0.94 dB lower (level 0.9 is −9.4 dB, 0.5 is −47 dB), and level 0 is silence.
+pub fn level_gain(level: f32) -> f32 {
+    if level.is_nan() || level <= 0.0 {
+        return 0.0;
+    }
+    let db = LEVEL_SPAN_DB * (level.min(1.0) - 1.0);
+    10f32.powf(db / 20.0)
+}
+
+/// The gain on top of a table record's own ([`SoundDef::gain`]) that a game volume factor
+/// `factor` gives: the factor multiplies the record's level before it is heard, so the
+/// result is `level_gain(level × factor) / level_gain(level)` (1 for a silent record).
+pub fn factor_gain(level: f32, factor: f32) -> f32 {
+    let own = level_gain(level);
+    if own <= 0.0 {
+        return if factor > 0.0 { 1.0 } else { 0.0 };
+    }
+    level_gain(level * factor.max(0.0)) / own
 }
 
 #[derive(Debug, Default)]
@@ -511,6 +544,35 @@ mod tests {
         let files: Arc<dyn SoundFiles> = Arc::new(files);
         let listing = files.list(SOUND_DIR);
         SoundBank::with_table(table, files, listing).with_budget(budget)
+    }
+
+    #[test]
+    fn volume_levels_are_heard_in_decibels() {
+        // Full level is gain 1; every point below it 0.94 dB lower; 0 is silence.
+        assert_eq!(level_gain(1.0), 1.0);
+        assert_eq!(level_gain(2.0), 1.0);
+        assert_eq!(level_gain(0.0), 0.0);
+        assert_eq!(level_gain(f32::NAN), 0.0);
+        let db = |g: f32| 20.0 * g.log10();
+        assert!((db(level_gain(0.9)) + 9.4).abs() < 1e-3);
+        assert!((db(level_gain(0.5)) + 47.0).abs() < 1e-3);
+        // A game factor multiplies the record's level before it is heard: a record at
+        // 95 turned to 0.86 of it is 0.95 × 0.86 = 81.7 on the scale.
+        let g = factor_gain(0.95, 0.86) * level_gain(0.95);
+        assert!((g - level_gain(0.95 * 0.86)).abs() < 1e-6);
+        assert_eq!(factor_gain(0.95, 1.0), 1.0);
+        assert_eq!(factor_gain(0.95, 0.0), 0.0);
+        assert_eq!(factor_gain(0.0, 0.5), 1.0);
+        // A table record keeps its level and is heard by the law.
+        let r = SoundRecord {
+            name: "X".into(),
+            volume: 90.0,
+            volume_var: 20.0,
+            ..SoundRecord::default()
+        };
+        let d = SoundDef::from_record(&r, None);
+        assert!((d.level - 0.9).abs() < 1e-6);
+        assert!((d.gain - level_gain(0.9)).abs() < 1e-7);
     }
 
     #[test]

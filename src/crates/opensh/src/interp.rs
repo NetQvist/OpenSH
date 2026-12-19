@@ -1,4 +1,4 @@
-//! Interpolation between published snapshots on a smooth display clock (ADR 0010: the
+//! Interpolation between published snapshots on a smooth display clock (the
 //! renderer interpolates, the simulation only publishes).
 //!
 //! Snapshots arrive with jitter (the simulation thread's batches, scheduling under load), so

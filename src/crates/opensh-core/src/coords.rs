@@ -1,9 +1,9 @@
-//! World positions and coordinate frames (ADR 0013, ADR 0014).
+//! World positions and coordinate frames (see `documentation/world.md`).
 //!
 //! OpenSH's simulation world is the data's own **map space**: a flat equirectangular plane
 //! of 120,000 metres per degree on both axes (`notes/content/world/world.md`), extended by a
 //! height. A [`WorldPos`] holds it as `f64` metres in the engine's axis convention
-//! (ADR 0011: right-handed, +Y up):
+//! (right-handed, +Y up):
 //!
 //! | Axis | Meaning | From degrees |
 //! |------|---------|--------------|
@@ -12,8 +12,8 @@
 //! | `z` | south (north is `-z`) | `-lat × 120,000` |
 //!
 //! Mission `Long`/`Lat` values are exactly `x` and `-z`; `Locations.cfg` and the terrain
-//! cells use degrees ([`GeoPos`]). Distances and bearings are Euclidean in map space
-//! (ADR 0014); the only non-linearity is the wrap of `x` at the date line, handled by
+//! cells use degrees ([`GeoPos`]). Distances and bearings are Euclidean in map space;
+//! the only non-linearity is the wrap of `x` at the date line, handled by
 //! [`WorldPos::delta_to`]. Hot math runs in `f32` relative to a [`LocalFrame`] origin.
 
 use std::f64::consts::TAU;
@@ -28,7 +28,7 @@ pub const WORLD_WIDTH: f64 = 360.0 * METRES_PER_DEGREE;
 pub const WORLD_HEIGHT: f64 = 180.0 * METRES_PER_DEGREE;
 /// Radius of the sphere whose circumference equals [`WORLD_WIDTH`] (about 6,875 km).
 /// Used only where a curved Earth is wanted on top of map space: horizon distance,
-/// visual curvature, great-circle comparisons (ADR 0014).
+/// visual curvature, great-circle comparisons.
 pub const MAP_RADIUS: f64 = WORLD_WIDTH / TAU;
 
 /// Wraps a longitude in degrees into `[-180, 180)`. NaN stays NaN.
@@ -89,7 +89,7 @@ impl GeoPos {
 }
 
 /// A position in map space, `f64` metres (`x` east, `y` up, `z` south; see the module
-/// docs). The canonical world position of the simulation (ADR 0013, 0014).
+/// docs). The canonical world position of the simulation.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldPos(pub DVec3);
 
@@ -169,7 +169,7 @@ impl WorldPos {
         self.delta_to(other).length()
     }
 
-    /// Horizontal distance in metres (map space): the gameplay metric of ADR 0014.
+    /// Horizontal distance in metres (map space): the gameplay metric.
     pub fn horizontal_distance(self, other: WorldPos) -> f64 {
         let d = self.delta_to(other);
         d.x.hypot(d.z)
@@ -202,7 +202,7 @@ pub fn bearing_vector(bearing: f64) -> DVec3 {
     crate::angle::heading_vector(bearing.to_radians())
 }
 
-/// An `f32` engine frame anchored at a world origin (origin rebasing, ADR 0013): local
+/// An `f32` engine frame anchored at a world origin (origin rebasing): local
 /// coordinates are `world - origin` (shortest across the date line), in metres with the
 /// engine axes. Map space is flat, so the frame is a pure translation.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -247,14 +247,14 @@ impl LocalFrame {
 }
 
 /// Distance in metres to the geometric horizon from `eye_height` metres above the sea, on
-/// a sphere of [`MAP_RADIUS`] (visual; ADR 0014). 0 at or below the surface.
+/// a sphere of [`MAP_RADIUS`] (visual). 0 at or below the surface.
 pub fn horizon_distance(eye_height: f64) -> f64 {
     let h = eye_height.max(0.0);
     (h * (2.0 * MAP_RADIUS + h)).sqrt()
 }
 
 /// How far a sea-level point `distance` metres away lies below the tangent plane on a
-/// sphere of [`MAP_RADIUS`] (visual curvature; ADR 0014). Approximation `d² / 2R`, good to
+/// sphere of [`MAP_RADIUS`] (visual curvature). Approximation `d² / 2R`, good to
 /// better than 0.1 % up to 100 km.
 pub fn curvature_drop(distance: f64) -> f64 {
     distance * distance / (2.0 * MAP_RADIUS)

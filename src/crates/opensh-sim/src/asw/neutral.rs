@@ -1,7 +1,7 @@
 //! Neutrals turn on an offender (twoteam/ai_escorts_spec_two_team.md 1.3 (A)): a neutral is
 //! hostile to nobody until it is hit; the unit that hit it then counts as hostile to every
 //! neutral for 24 hours of game time, the clock starting again at 24 hours each time any
-//! unit detects the offender. Model in `documentation/simulation/escorts.md`, "Neutrals".
+//! unit detects the offender. Model in `documentation/simulation/escorts/contacts-and-crews.md`, "Neutrals".
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Side, SimState, UnitId};

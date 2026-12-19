@@ -30,6 +30,7 @@ macro_rules! with_frame {
 pub(crate) mod bloom;
 pub(crate) mod clouds;
 pub(crate) mod compose;
+mod contact;
 pub(crate) mod effects;
 pub(crate) mod exposure;
 pub(crate) mod forward;

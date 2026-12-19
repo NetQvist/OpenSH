@@ -225,7 +225,14 @@ fn curtain_at(age: f32) -> Vec<Particle> {
         ..column(age)
     };
     let mut out = Vec::new();
-    curtain(&e, 45.0 * 2.5f32.cbrt(), 147, Vec3::ZERO, &mut out);
+    curtain(
+        &e,
+        45.0 * 2.5f32.cbrt(),
+        147,
+        Vec3::ZERO,
+        &SplashLook::default(),
+        &mut out,
+    );
     out.retain(|p| p.opacity > 0.05);
     out
 }
@@ -261,6 +268,9 @@ fn a_torpedo_curtain_stands_tall_and_wide_then_falls_within_four_seconds() {
     assert!((12.0..30.0).contains(&spread), "{spread} m");
     // White and opaque while it stands; gone by 4 s.
     assert!(wall.iter().all(|p| p.albedo.min_element() > 0.9));
+    // Jets flare out as they climb, turn vertical and visibly fall before fading.
+    assert!(wall.iter().any(|p| p.streak.x.abs() > 1.0));
+    assert!(top(3.0) < 0.7 * top(2.0));
     assert!(curtain_at(4.0).is_empty(), "{} left", curtain_at(4.0).len());
 }
 
@@ -315,6 +325,13 @@ fn a_flash_whites_out_an_optic_trained_on_it_not_a_wide_view() {
     );
     assert!(ev(0.0, &optic) < 0.01 && ev(FLASH_GONE, &optic) < 0.01);
     assert!(ev(1.0, &bridge) < 0.5, "{}", ev(1.0, &bridge));
+    // A close external view of the break should still show the hull.
+    let close = crate::camera::Camera::look_at(eye, at, 0.8, 1.0, 1e4);
+    let nearby = PointEffect {
+        position: Vec3::new(0.0, 5.0, -50.0),
+        ..flash(2.0)
+    };
+    assert!(flash_overexposure(&[nearby], &close) < 0.6);
     assert!(ev(1.0, &away) == 0.0);
     // Other effects never white out the view.
     let column = [column(1.0)];
@@ -426,7 +443,14 @@ fn funnel_smoke_is_a_thin_short_wisp() {
     // The data's look: faint puffs that live about 8 s (FunnelSmokeLook::default).
     let s = state(vec![], vec![funnel()], 100.0);
     let mut out = Vec::new();
-    smoke(&s.smoke[0], &s.funnel, s.time, 1.0, s.wind, &mut out);
+    smoke(
+        &s.smoke[0],
+        &s.funnel,
+        (s.time, f32::INFINITY),
+        1.0,
+        s.wind,
+        &mut out,
+    );
     assert!(!out.is_empty());
     let most = out.iter().map(|p| p.opacity).fold(0.0, f32::max);
     assert!(most < 0.5, "{most}");

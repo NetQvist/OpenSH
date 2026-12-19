@@ -17,8 +17,8 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   the other scope, raised beside it, left none). A model without masts (a placeholder)
   leaves one feather at the player's periscope height over the watch point. The Type VIIC
   as assembled has no snorkel among its extensible parts in any set (the XXI's tower has
-  one, `notes/formats/sim/objects.md`, `obj_Snorkel`); the data's spray generators
-  are all at the stem and the stern (`notes/formats/val/spray-and-exhaust.md`, "Spray generators"), so a mast
+  one, `obj_Snorkel`); the data's spray generators
+  are all at the stem and the stern, so a mast
   has no spray data of its own: each feather is the same narrow hull, and its stem spray
   is the hull wash's below, thrown to the speed head `U²/2g` (0.12 m at 3 kn, 0.5 m at
   6 kn, 0.9 m at 8 kn: the water runs up a surface-piercing post's face to its stagnation
@@ -33,17 +33,16 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   class with spray generators in its data throws its stem spray from them instead, for
   every hull (`particles.md`, "Hull spray"); the drops below stay for the rest.
   The white water along the hull is the sea's own soft foam (above) lying on the water the
-  hull heaps up (`documentation/rendering/hulls-in-water.md`), not particles: observed in
-  the original stock game at 16–17 kn, nothing stands up from the foam along the sides
-  (`notes/observed/presentation/wake.md`). (Upright sheets of foam sprites heaped along
+  hull heaps up (`documentation/rendering/hulls-in-water.md`), not particles: at
+  16–17 kn nothing stands up from the foam along the sides. (Upright sheets of foam sprites heaped along
   the waterline drew a misty grey bank beside the hull and were removed.) Drops thrown up
   and out at the stem (the bursts' stem point, below; up to `0.3` of `1.2 U²/2g`, a mast's
   feather to `U²/2g`, above; gone in 1 s; small dense drops,
   `(0.25 + 0.18 h)` m at opacity 0.6: larger, thinner puffs read from above as grey discs) and *bow bursts*
   (`wake::bow_bursts`): when the bow slams into a crest, a fast sheet of water is thrown up
   and outward from the stem, breaking into streaks of droplets, 2–4 m up, wider than the
-  hull, falling back within about 1–2 s and left behind as the hull runs on (observed
-  screenshots; the data's bow spray generators: `Life` 0.75–4 s, `Size` 0.2–0.4 m growing
+  hull, falling back within about 1–2 s and left behind as the hull runs on (the data's
+  bow spray generators: `Life` 0.75–4 s, `Size` 0.2–0.4 m growing
   to 1.5 ×, rates 250–1000 a second each, white and opaque early in life, emitting only within
   a height window of the sea, `FastGenHeightControl`). Each particle flies ballistically:
   thrown up at `(3.5 + 5.5 r)·h` m/s and out to its side at `(1.5 + 3 r)·h·load` m/s
@@ -68,8 +67,7 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   0, L/4), `smoothstep(0, 0.4 m)` (*guesses*), × the speed window above: bursts
   come with the sea, not on a timer. Each class's bow spray generators set the burst
   (`opensh_fxdata::ship_spray::bow_spray`, read at load with the wake strip, the game's
-  `effects::HullStrips` and the viewer's `--wake`; `Wake::bow_spray`; the rule and the
-  values per class: `notes/formats/val/spray-and-exhaust.md`, "Spray generators"): the stem point (the
+  `effects::HullStrips` and the viewer's `--wake`; `Wake::bow_spray`): the stem point (the
   foremost generators, 0–4 m inside the hull's foremost point, 6–11 m on raked battleship
   and carrier stems; at most half the length ahead of the centre), the particles' longest
   life (their `Life`: 1 s destroyers, escorts and light cruisers, 2 s the boats and
@@ -78,9 +76,9 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   and battleships 2000, merchants 250–500). A hull without generators keeps half its
   length, 2 s (`BURST_LIFE`) and 500/s. The particle type (`splash_vert01` warships,
   `splash_vert` merchants, `bubble01_alpha` boats) does not change the look: the boat's
-  observed bursts are of white spray although its data's are bubbles. The stern's
+  bursts are drawn as white spray although its data's are bubbles. The stern's
   generator (low churn, `twirl_soft`) is left to the trail's white wash: nothing stands up
-  from the water there in the observations. The gate reads the sea along the stem's track every
+  from the water there. The gate reads the sea along the stem's track every
   0.1 m and interpolates (`wake::SeaTrack`; the slots are 1–3 cm apart, and reading the sea
   three times per slot was most of the wash's cost): within 3 mm of the sea on metre-long
   ripples (`the_sea_along_the_track_is_the_sea`), the gate within 1 % of reading every
@@ -90,7 +88,7 @@ Part of [effects](README.md); see also [wakes.md](wakes.md) and [wake-foam-trail
   stretched over 0.12 s of flight, opacity 0.75 × gate, fading from 0.2 of the life)
   and 6 % a thin veil (puffs at opacity 0.12, gone within 0.9 s). No round puffs: clumps
   and mist puffs of 0.25–2 m (the earlier burst) read as cotton balls hanging over the
-  casing and a grey haze drifting aft (*observed* on our build). Extinction 0.02 (white
+  casing and a grey haze drifting aft (seen on our build). Extinction 0.02 (white
   water scatters on, it hardly shadows the rest of the burst). The spray and droplet
   sprite layers take the sky's light from all round (`effects.wgsl`: not the sphere
   normal's upper share, which left a camera-facing burst at 65 % of the sky light, grey

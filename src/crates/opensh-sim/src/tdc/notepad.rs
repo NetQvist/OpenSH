@@ -1,5 +1,4 @@
-//! The notepad's measurements (pure functions; manual pp. 39–40,
-//! `notes/manual/torpedo-attacks.md`): stadimeter range from the mast height of the
+//! The notepad's measurements (pure functions): stadimeter range from the mast height of the
 //! recognition manual, the reticle graduations, timed fixes giving target speed and course,
 //! the angle on bow from a course, and the "matching course" AOB.
 //!

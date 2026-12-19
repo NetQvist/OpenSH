@@ -1,4 +1,4 @@
-//! Patrol-save of the sky clock and the light by place (ADR 0021; `crate::save`).
+//! Patrol-save of the sky clock and the light by place (`crate::save`).
 //!
 //! Saved: the cloud cover (the weather changes it), the light at the last update, the
 //! update bucket (so the next recompute falls on the same tick) and the debug panel's

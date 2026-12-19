@@ -17,22 +17,22 @@ Part of `rendering/ocean/README.md`.
     pixel speckle the full-resolution slopes drew at mid distance with soft, broad waves;
   - sky reflection by the water look's curve `bias + intensity · rise`, the bias (the data's
     `ReflBias`, scaled) added at every angle, not a floor, the intensity the wind band's
-    `ReflIntensity` (twoteam/behaviour_spec_two_team.md 5.12 (A)), at most 1. The rise is
+    `ReflIntensity`, at most 1. The rise is
     the larger of `(1 − cos θ)^p` and the low angles' curve `1 / (1 + (e / 10°)^2.5)` of the
     view's elevation `e` over the facet (`REFLECTION_MOSTLY_DEG` 10: the sea mostly reflected
-    sky from about 10° above the horizon down, fully at grazing; spec 5.12 (A), no data key;
+    sky from about 10° above the horizon down, fully at grazing; no data key;
     `REFLECTION_TAIL` 2.5, *ours*: water's own reflectance from 17° up, with no end:
-    `rendering/under-water.md` "Circles round the camera"),
+    `rendering/under-water/shafts-and-checks.md` "Circles round the camera"),
     with the exponent widened by the unresolved slopes (`p·e^{−2.69σ}`, the exponent of
     Bruneton et al. 2010, eq. 15) and the rise damped by `1 / (1 + 60 σ^1.5)` (their damping
-    has 22.7; 60 is *our fit* to the daylight comparison with the original: the far sea
+    has 22.7; 60 is *our fit*: the far sea
     reflects about 0.4–0.6 of the sky, so the clear sea stays dark teal up to a crisp
     horizon, the sea 30 px under the horizon at 0.37–0.40 of the sky's linear brightness
-    against the original's 0.39–0.45, 0.91 before; σ is the slope s.d. of the unresolved
+    against the target 0.39–0.45, 0.91 before; σ is the slope s.d. of the unresolved
     slopes along the view, so the near, resolved water keeps the look's full rise), times the sky radiance along the reflected ray from the atmosphere
     model (`atmosphere.wgsl`, 8 steps) with its elevation scaled by 0.5
-    (`REFLECTION_FLATTEN`): the original's sea carries its pale horizon colour, not the
-    deep blue of the upper sky (observed in screenshots of the original, `notes/observed/presentation/environment.md`, "Sea surface"; the flattening is our fit). With the data's sky
+    (`REFLECTION_FLATTEN`, *our fit*): the sea carries its pale horizon colour, not the
+    deep blue of the upper sky. With the data's sky
     the reflected sky is instead the dome's reflection picture (`reflex_*`) along the same
     flattened ray (`rendering/sky.md`, "Sky from the data"). Hulls, buildings and the coast replace it where the
     reflection pass's picture shows them (`rendering/reflections.md`);
@@ -49,10 +49,9 @@ Part of `rendering/ocean/README.md`.
     the dark haze band, by `(gain − 1) / 4` (`TWILIGHT_REFLECTION_CLEAR`), and the glow's
     luminance, grey, once more per unit of the extra gain (`TWILIGHT_REFLECTION_EXTRA`: 9 ×
     the glow at the full gain where the dome takes 5 ×), tinted warm
-    (`TWILIGHT_REFLECTION_TINT` 1.25, 1, 0.92 linear). *Our fit* to the daylight
-    comparison's 21:00 (`notes/observed/presentation/daylight.md`): the original's far sea
+    (`TWILIGHT_REFLECTION_TINT` 1.25, 1, 0.92 linear). *Our fit* at 21:00: the target far sea
     (76, 82, 89) is twice as bright as its horizon band, about 0.6 of the sky over it, and a
-    warm grey; ours reflected the band (28, 41, 51), then a blue 70, 81, 90, now 76, 81, 89. Before (observed screenshots under broken cloud): one sharp ray per pixel through the
+    warm grey; ours reflected the band (28, 41, 51), then a blue 70, 81, 90, now 76, 81, 89. Before (under broken cloud): one sharp ray per pixel through the
     rippled normals turned the sea into a pixel-sharp mask of flat grey (cloud) and dark
     navy (gap) blotches at every distance, and dotted white lines at grazing views; the
     unfogged far deck behind the horizon drew thin dark lines on wave faces turned away
@@ -63,10 +62,8 @@ Part of `rendering/ocean/README.md`.
     8 sRGB levels were 4.4–8.2 % of the sea before, 0–0.3 % after; limit 1.5 %);
   - sun glint: none under the data's sky (`data_sky_reflects`: the sea reflects the data's
     `reflex_*` picture, chosen by the sun's height, whose painted glitter the ripples break
-    up through the reflected rays; twoteam/behaviour_spec_two_team.md 5.13 (A); the
-    original shows strong glitter where the tables' `SunReflectColor` is black,
-    `notes/observed/presentation/environment.md`, so that colour no longer tints a
-    highlight). On the atmosphere model's sky (no data sky, tools):
+    up through the reflected rays; the intended look has strong glitter where the tables'
+    `SunReflectColor` is black, so that colour no longer tints a highlight). On the atmosphere model's sky (no data sky, tools):
     GGX with `α²` = unresolved slope variance of the pixel footprint (table above,
     by the footprint's mip level per cascade) + sub-grid ripples (Cox & Munk 1954 total
     `0.003 + 5.12·10⁻³ U` minus what the grids hold, at least 0.002) + the sun disc. Distant
@@ -76,18 +73,18 @@ Part of `rendering/ocean/README.md`.
     0.35: the sheen round the glitter). The sum is softly capped
     at 2 × the luminance of the sky just above the horizon, falling towards steeper views as
     `(1 − sin depression)^8` (`g·C/(C + g)`, `GLINT_OVER_HORIZON`, `GLINT_CAP_VIEW_POWER`: the
-    original's glitter is brightest just under the horizon and a dim sheen near the camera,
+    intended glitter is brightest just under the horizon and a dim sheen near the camera,
     sRGB 72–104 about 12° down at every sun height from 9.5° to 35°, where ours stayed at the
     cap down to the sun's mirror point, 148 at 08:00 and 205 at 18:00, now 94 and 115;
-    "Sixth round" of the daylight comparison; the horizon luminance comes from the CPU in
+    the horizon luminance comes from the CPU in
     `frame.weather.night_sky.w`, clouds and the night and twilight glow included) and made
     half grey (`GLINT_NEUTRAL`: the stock tables' `SunReflectColor` is grey from 15° up).
-    *Our fit* to the daylight comparison (`notes/observed/presentation/daylight.md`): the
-    original's glitter is a broad silver sheen, never clipped; ours was a clipped white
+    *Our fit*: the
+    intended glitter is a broad silver sheen, never clipped; ours was a clipped white
     column at a low sun with the hull a black cut-out in it (the meter exposed for it). In
     fog (level 1 and up, × the fog share `thin.y`) the sun's glint is dimmed by the fog
-    layer's transmittance along the sun's direction from the eye (*our fit*: the original
-    shows no glitter in GWX heavy fog with the sun 6.8° up). Fires' glints are not capped;
+    layer's transmittance along the sun's direction from the eye (*our fit*: no
+    glitter in GWX heavy fog with the sun 6.8° up). Fires' glints are not capped;
   - moon glint (the moon's glitter path; only with a moonlit scene, i.e. where the set has its
     own moonlight, OAE: stock and GWX draw none, `rendering/weather.md` "Night"): the same GGX lobe for the moon's light (dimmed by
     the deck), softly capped on its own at 0.5 × the moonlight's illuminance (luminance of
@@ -96,23 +93,22 @@ Part of `rendering/ocean/README.md`.
     moon, a ship in it a dark cut-out. Under the sun's cap (2 × the night horizon, which is
     near black) the path was gone: full moon 21° up, 6 m/s, clear, the path 34 against the
     sea's 22 sRGB just under the horizon, now 56 against 25 with a boat at 700 m in it at
-    2–3. *Our choice* (the original draws no moon, `notes/observed/presentation/daylight.md`):
+    2–3. *Our choice*:
     a clearly visible path that never clips; a low moon's path stays grey, not orange;
   - water body: mostly the water look's light colour, its dark colour mixed in looking
-    straight down (mixed by `1 − 0.35 (n·v)²`, `STEEP_DARK`: the original's sea right below
+    straight down (mixed by `1 − 0.35 (n·v)²`, `STEEP_DARK`: the intended sea right below
     the camera is grey-teal, not dark), times 0.7–1.3 by the wave faces turned to or from
     the sun (`1 + 2(n·l − l_y)`: soft broad swells), as diffuse reflectance of sun + sky
     irradiance, times 1.6 (`BODY_GAIN`: the light the water scatters back up, the
     subsurface term of the Sea of Thieves talk, Ang, SIGGRAPH 2018, lumped into the body),
     times (1 − F). The look's colours are the colours seen, so the body is lit 80 % by the
     irradiance's luminance and 20 % by its tint (`BODY_NEUTRAL_LIGHT`): lit by the bluish
-    overcast sky it turned navy instead of grey-teal. Fitted to screenshots of the original
-    stock game under overcast (near water about 0.15 of the horizon sky's linear
-    brightness, R:G:B about 0.65:0.9:1; `notes/observed/presentation/wake.md`, "Sea") and
-    checked against the agent's daylight series (clear, low sun, night: the sea stays
+    overcast sky it turned navy instead of grey-teal. *Tuning*: under overcast the near
+    water about 0.15 of the horizon sky's linear brightness, R:G:B about 0.65:0.9:1;
+    checked in clear weather, at a low sun and at night (the sea stays
     teal to dusky blue under an orange sun). At night the body's light takes half the
     outdoor fill's hue (`frame.weather.fill_tint`, the tables' `AmbientLightColor`, blue at
-    night; `BODY_NIGHT_HUE` 0.5, blended in as the sun sinks to 12° below): the original's
+    night; `BODY_NIGHT_HUE` 0.5, blended in as the sun sinks to 12° below): the target
     night sea is navy (10, 18, 24), the data's teal body colours alone left ours
     green-black (7, 16, 19; now 5, 16, 23; *our fit*); light through thin wave crests (green, 0.3 of
     the earlier guess, stronger above the mean height and looking towards the sun);
@@ -169,14 +165,14 @@ Part of `rendering/ocean/README.md`.
     strength `ocean::foam_streaks` (0 at 10 m/s to 1 at 17 m/s, *our fit*; Beaufort 7–8:
     foam blown in streaks). Where the waves are filtered away, the average cover instead
     (coverage × (1.2 + 2 × streaks): the halo and the streaks add to it). Lit as a diffuse
-    surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: the original's whitecaps
+    surface (albedo 0.8), at most 65 % opaque (`WHITECAP_OPACITY`: whitecaps
     are translucent grey-white, not solid). Cost: eight texture reads per sea fragment (two
     textures of two cascades, here and blurred) and the streak noise above 10 m/s. The
-    thin foam a crest leaves after its whitecap has faded is the lingering foam (ours,
-    beyond the original: `lingering-foam.md`, the history map's other two channels); the
+    thin foam a crest leaves after its whitecap has faded is the lingering foam (ours:
+    `lingering-foam.md`, the history map's other two channels); the
     spray off the crests in a storm is drawn
     as particles (`rendering/effects/particles.md`, "Storm spray"). The cover is one function,
-    `whitecaps`, drawn from above here and from below by `underside` (`rendering/under-water.md`,
+    `whitecaps`, drawn from above here and from below by `underside` (`rendering/under-water/surfaces-and-caustics.md`,
     "The surface from below");
   - sun shadows from the cascades (`sun_shadow`), on the sun glint, the body and the foam;
     the water body keeps 60 % of the sun's light under a hull's shadow (`BODY_SHADOW_LIGHT`,

@@ -1,4 +1,4 @@
-// Sun shafts under water (documentation/rendering/under-water.md, "Sun shafts"): the
+// Sun shafts under water (documentation/rendering/under-water/shafts-and-checks.md, "Sun shafts"): the
 // daylight that the moving surface focuses into bright columns and leaves dim between them,
 // seen along the view ray. The renderer prepends common.wgsl, frame.wgsl and weather.wgsl;
 // DEPTH_TEXTURE_TYPE is replaced by the depth binding's type (multisampled or not).

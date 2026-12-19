@@ -1,7 +1,7 @@
 # Git
 
 ## Setup
-- No git hooks (ADR 0022). Before every commit, check by hand: nothing staged from `assets/`
+- No git hooks. Before every commit, check by hand: nothing staged from `assets/`
   (`git diff --cached --name-only`), and the name check of `naming.md` ("The check") passes.
 - Repository reset (only when the user asks): delete `.git`, `git init`, check `git status`
   shows nothing unexpected, `git add .` (the one allowed use, for the initial commit), commit,
@@ -13,7 +13,7 @@
 
 ## When and what to commit
 - Commit on your own initiative whenever a feature or self-contained piece of work is
-  finished (code + the gate of `test-runs.md`, or a finished batch of notes/docs/instructions),
+  finished (code + the gate of `test-runs.md`, or a finished batch of docs/instructions),
   without asking. Don't commit half-done work.
 - The coordinator commits each agent's verified work promptly, in topic commits, so shared
   docs always have a committed copy to restore (an agent's failed edit script once truncated

@@ -18,10 +18,8 @@ pub(super) fn surface(sea: Option<&SeaGrids>, p: DVec3) -> f64 {
 
 /// How much the waves wash along a hull's waterline (0 … 0.8, the hull water's `wash`):
 /// the spread of the sea's height at six points beside the hull (bow, middle and stern,
-/// each side), from none below 0.3 m to the most at 2 m (*our fit*: observed in the
-/// original stock game, two boats stopped in a 10 m/s wind show a faint rim of disturbed
-/// water at the waterline, in a storm some white water round the hull;
-/// `notes/observed/presentation/wake.md`). A function of the sea at the game's time.
+/// each side), from none below 0.3 m to the most at 2 m (*our fit*: two boats stopped in a 10 m/s wind show a faint rim of disturbed
+/// water at the waterline, in a storm some white water round the hull). A function of the sea at the game's time.
 pub(super) fn waterline_wash(
     sea: Option<&SeaGrids>,
     centre: DVec3,

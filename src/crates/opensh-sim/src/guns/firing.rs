@@ -9,7 +9,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let sea = sea_state(state);
     // The rounds at aircraft fly on (`flak`) before anything new is fired.
     flak::fly(state);
-    // Every player boat (several in multiplayer, ADR 0025): holds fire until ordered, and
+    // Every player boat (several in multiplayer): holds fire until ordered, and
     // its gun crews tire while their guns fire.
     let mut players = std::mem::take(&mut state.scratch.guns.players);
     let mut firing_player = std::mem::take(&mut state.scratch.guns.firing);
@@ -320,6 +320,9 @@ struct Round {
     crew: f64,
     draws: [f64; 8],
     ai_draws: [f64; 2],
+    /// The laying error of the volley this round belongs to (training, elevation; uniform
+    /// 0..1), held by the layer for every round of it ([`burst_draws`]).
+    burst: [f64; 2],
 }
 
 impl Round {
@@ -371,6 +374,7 @@ pub(super) fn fire_round(
         body.position + DVec3::Y * MUZZLE_HEIGHT
     };
     let (draws, ai_draws) = round_draws(state.seed, tick, id, u64::from(m.fired) * 16 + mi as u64);
+    let burst = burst_draws(state.seed, id, mi, m.volleys);
     // AI guns (ships; not the player's, not aircraft) lay by the data's AI gunnery.
     let row_player = state.guns.rows[i].player || state.units[i].player;
     let ai_class = (!row_player && state.units[i].kind == UnitKind::Ship)
@@ -401,6 +405,7 @@ pub(super) fn fire_round(
         crew,
         draws,
         ai_draws,
+        burst,
     };
     let (fate, flight) = if target_kind == UnitKind::Aircraft {
         match air_round(state, &round) {
@@ -465,6 +470,25 @@ pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64
     (draws, ai_draws)
 }
 
+/// The laying error of volley `volley` of mount `mi` of `id` (two uniforms 0..1: training,
+/// elevation). Drawn from the volley's number, not the time, so every round of it gets the
+/// same: the layer holds his error through the burst and corrects it only for the next.
+pub(super) fn burst_draws(seed: u64, id: UnitId, mi: usize, volley: u32) -> [f64; 2] {
+    let key = (u64::from(volley) << 8 | mi as u64) << 1;
+    std::array::from_fn(|k| {
+        unit_random(
+            seed,
+            Tick(key),
+            id,
+            Stream::GunAi.salt() + BURST_SALT + k as u64,
+        )
+    })
+}
+
+/// Sets the volley draws ([`burst_draws`]) apart from the per-round ones of the same stream,
+/// which add at most a few thousand to its salt.
+const BURST_SALT: u64 = 0xB0_0000;
+
 /// A round at an aircraft, flown as a real shell (`flak`; twoteam/behaviour_spec_two_team.md
 /// 11.4 (A)): laid on the aircraft's position after the time of flight, raised by the
 /// round's drop, with the crew's angular error and lead error (the old hit chance's σ:
@@ -472,7 +496,8 @@ pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64
 /// crossing travel, ÷ the crew factor) drawn across the line of fire; a time-fused round
 /// (AA) set to burst at that time of flight ([`FUSE_ERROR`]). An AI ship's gun instead
 /// (twoteam/ai_escorts_spec_two_team.md 5.1, 5.2 (A)) lays with an error up to ± `Max error
-/// angle` × (1 − skill) in training and in elevation (uniform), the sea's share on top, and
+/// angle` × (1 − skill) in training and in elevation (uniform, held for the whole volley,
+/// [`burst_draws`]), the sea's share drawn for each round on top, and
 /// sets the fuse to the predicted distance, at least [`AI_FUSE_MIN`], spread evenly by up to
 /// ± [`AI_FUSE_SPREAD`] × (1 − skill). Its planned fate (where it bursts or falls if it meets
 /// nothing) and its flight. `None`: out of range.
@@ -506,11 +531,13 @@ fn air_round(state: &SimState, r: &Round) -> Option<(Fate, Flight)> {
         .map(|c| (c, skill_error_factor(crate::asw::crew_skill(state, r.id))));
     let (across, over) = match ai_skill {
         Some((c, share)) => {
+            // The layer's error is the volley's; the sea moves each round on its own.
             let max = (c.max_error_deg * share).to_radians().tan();
             let sea = ballistics::SEA_ANGULAR_SIGMA * r.sea.max(0.0);
+            let [train, elevate] = r.burst;
             (
-                (2.0 * rnd(1) - 1.0) * max + normal(rnd(2), rnd(6)) * sea,
-                (2.0 * rnd(3) - 1.0) * max + normal(rnd(4), rnd(6)) * sea,
+                (2.0 * train - 1.0) * max + normal(rnd(2), rnd(6)) * sea,
+                (2.0 * elevate - 1.0) * max + normal(rnd(4), rnd(6)) * sea,
             )
         }
         None => (
@@ -812,14 +839,25 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
         (ShellOutcome::Hull { local }, point, time)
     } else {
         // Short or over: where it meets the water (out of reach: at the gun's longest
-        // range).
+        // range). A round at height `z` over the target's plane comes down at its
+        // descent angle: over the target by z / tan(descent) when it passes high (never past
+        // the gun's longest range), short of it when it is already below the water there.
         let water = if beyond > 0.0 {
             DVec3::new(origin.x, 0.0, origin.z) + los * (range + along) + perp * lateral
         } else {
-            future + perp * lateral + los * (along - z / traj.descent.tan().max(1e-3))
+            let over = miss_over(z, traj.descent, r.gun.table.max_range(), range);
+            future + perp * lateral + los * over
         };
         (ShellOutcome::Water, DVec3::new(water.x, 0.0, water.z), time)
     }
+}
+
+/// How far beyond the target (m, negative: short of it) a round passing `z` m above its
+/// waterline (below it: negative) comes down, falling at `descent` (rad) at `range` m from a
+/// gun that throws at most `reach` m: never behind the muzzle, never past its reach.
+fn miss_over(z: f64, descent: f64, reach: f64, range: f64) -> f64 {
+    let farthest = (reach - range).max(0.0);
+    (z / descent.tan().max(1e-3)).clamp(-range, farthest)
 }
 
 /// A hull hit on a ship may strike one of its gun mounts ([`MOUNT_HIT_CHANCE`], the mount
@@ -890,4 +928,40 @@ pub(super) fn reload_mount(m: &mut Mount, disabled: bool, pause: f64) {
     m.in_clip = m.gun.clip.max(1);
     m.volley_left = m.in_clip.min(VOLLEY_MAX);
     m.cooldown = m.cooldown.max(0.0) + own + pause;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_volleys_rounds_share_their_laying_error_and_the_next_volley_draws_afresh() {
+        let id = UnitId(3);
+        let a = burst_draws(11, id, 0, 7);
+        // The same volley gives the same draws whenever its rounds go.
+        assert_eq!(a, burst_draws(11, id, 0, 7));
+        assert!(a.iter().all(|u| (0.0..1.0).contains(u)));
+        // Another volley, mount, unit or seed draws anew.
+        assert_ne!(a, burst_draws(11, id, 0, 8));
+        assert_ne!(a, burst_draws(11, id, 1, 7));
+        assert_ne!(a, burst_draws(11, UnitId(4), 0, 7));
+        assert_ne!(a, burst_draws(12, id, 0, 7));
+        // Spread evenly over many volleys.
+        let n = 4000;
+        let mean = (0..n).map(|v| burst_draws(11, id, 0, v)[0]).sum::<f64>() / f64::from(n);
+        assert!((mean - 0.5).abs() < 0.02, "{mean}");
+    }
+
+    #[test]
+    fn a_round_falling_wide_lands_beyond_or_short_within_the_guns_reach() {
+        // The over/short of a miss is its height error over the slope of the fall, never
+        // short of the muzzle nor beyond the farthest the gun can throw.
+        assert!((miss_over(10.0, 0.5, 3000.0, 2000.0) - 10.0 / 0.5f64.tan()).abs() < 1e-9);
+        assert!(miss_over(-10.0, 0.5, 3000.0, 2000.0) < 0.0);
+        assert_eq!(miss_over(-1e6, 0.5, 3000.0, 2000.0), -2000.0);
+        assert_eq!(miss_over(1e6, 0.5, 3000.0, 2000.0), 1000.0);
+        assert_eq!(miss_over(1e6, 0.5, 1500.0, 2000.0), 0.0);
+        // A flat fall does not divide by zero.
+        assert!(miss_over(1.0, 0.0, 3000.0, 2000.0).is_finite());
+    }
 }
