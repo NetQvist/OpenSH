@@ -413,6 +413,9 @@ pub struct Renderer {
     /// The exposure of the last prepared frame that shows the data sky's colours as stored
     /// (`DataSkyState::display_exposure`); `None` without the data sky or indoors.
     display_exposure: Option<f32>,
+    /// The exposure target (EV) of the last main frame metered under the data's sky
+    /// (`exposure::scene::display_snaps`); `None` otherwise.
+    display_target_ev: Option<f32>,
     /// Linear clamp sampler for the bloom passes and the tonemap's bloom lookup.
     linear_clamp: wgpu::Sampler,
     instance_buffer: wgpu::Buffer,
@@ -572,6 +575,7 @@ impl Renderer {
             metered_eye_gain: 1.0,
             metered_store_gain: 1.0,
             display_exposure: None,
+            display_target_ev: None,
             tonemap: passes.tonemap,
             compose,
             graphics,

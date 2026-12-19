@@ -163,6 +163,10 @@ result stays in a 16-byte GPU buffer that the tonemap pass reads as a uniform.
   cover, overcast blend and sun elevation (smoothly from sine 0.08 to 0.45).
   This display fit leaves fog extinction, weather transitions and the
   simulation's visibility untouched.
+  The target follows the sky, not the view: a jump over `DISPLAY_SNAP_EV` (0.5 EV, *our
+  choice*) between frames (a clock step) snaps instead of adapting, else dusk to night left
+  the picture near black for seconds; the sky's drift still adapts, and so does a flash
+  (`exposure::scene::display_snaps`).
   The object and sea fits (`sky::OBJECT_SUN`, `OUTDOOR_FILL`, the fill floors and overcast
   scale, `weather.md`) are fitted under it. Indoors, under water and with the model sky the
   meter works as above.

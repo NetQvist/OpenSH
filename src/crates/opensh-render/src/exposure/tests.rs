@@ -316,3 +316,21 @@ fn a_rebased_reading_shows_the_same_picture() {
     assert_eq!(s.rebased(-5.0), r);
     assert_eq!(r.rebased(0.0), r);
 }
+
+#[test]
+fn a_jump_of_the_data_sky_snaps_but_its_drift_and_flashes_adapt() {
+    use scene::{DISPLAY_SNAP_EV, display_snaps};
+    // A clock step from dusk into the night: +3.4 EV at once.
+    assert!(display_snaps(Some(5.6), 9.0, false));
+    // And back to day.
+    assert!(display_snaps(Some(9.0), 1.0, false));
+    // The sky's own drift from frame to frame adapts.
+    assert!(!display_snaps(
+        Some(5.6),
+        5.6 + 0.9 * DISPLAY_SNAP_EV,
+        false
+    ));
+    // A flash keeps its adaptation; nothing to snap from on the first frame.
+    assert!(!display_snaps(Some(9.0), 6.0, true));
+    assert!(!display_snaps(None, 9.0, false));
+}

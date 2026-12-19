@@ -315,19 +315,30 @@ impl Renderer {
                 settings.min_ev -= pre.log2();
                 settings.max_ev -= self.water_store_gain.log2();
             }
+            let mut delta_time = frame.delta_time;
+            let hold = (flash / particles::FLASH_EV).clamp(0.0, 1.0);
             if let Some(display) = self.display_exposure.filter(|_| !self.camera_under_water) {
                 // Above water under the data's sky: the exposure that shows its colours as
                 // stored, whatever the view (documentation/rendering/lighting.md,
-                // "Exposure"), approached at the adaptation speeds.
+                // "Exposure"), approached at the adaptation speeds; a jump of the sky
+                // itself (a clock step) is a cut and snaps.
                 settings = crate::exposure::scene::display_settings(&settings, display);
+                let target = crate::exposure::target_ev(0.0, &settings);
+                let flashing = hold > 0.0 || self.weather.flash.max_element() > 0.0;
+                if crate::exposure::scene::display_snaps(self.display_target_ev, target, flashing) {
+                    delta_time = None;
+                }
+                self.display_target_ev = Some(target);
+            } else {
+                self.display_target_ev = None;
             }
             let meter = crate::exposure::MeterFrame {
                 horizon,
                 glitter,
                 view: aspect.map(|a| crate::exposure::MeterView::new(&frame.camera, a)),
-                hold: (flash / particles::FLASH_EV).clamp(0.0, 1.0),
+                hold,
             };
-            let mut uniforms = ExposureUniforms::new(&settings, frame.delta_time, &meter);
+            let mut uniforms = ExposureUniforms::new(&settings, delta_time, &meter);
             uniforms.anchor[2] = rebase;
             self.exposure_pass.write_uniforms(queue, &uniforms);
         }

@@ -91,6 +91,23 @@ pub fn display_settings(base: &ExposureSettings, display: f32) -> ExposureSettin
     }
 }
 
+/// Largest change (EV) of the exposure target under the data's sky from one frame to the
+/// next that the adaptation follows; a larger one snaps ([`display_snaps`]). *Our choice*:
+/// the sky's own drift (dusk at the highest compression the 3D view allows) moves the
+/// target by hundredths of an EV a frame, a clock step of ten minutes or more at dusk by
+/// more than this.
+pub const DISPLAY_SNAP_EV: f32 = 0.5;
+
+/// Whether the exposure under the data's sky snaps to `target` instead of adapting from the
+/// last frame's target `prev` (EV): the target there follows the sky, not the view, so a
+/// jump is a cut (a clock step), not something the eye adapts to (at night it would leave
+/// the picture near black for seconds). Not while a flash lights the view or the sky
+/// (`flashing`): the flash's darkening keeps its adaptation, and the snap back after it
+/// brings the night's exposure at once.
+pub fn display_snaps(prev: Option<f32>, target: f32, flashing: bool) -> bool {
+    !flashing && prev.is_some_and(|p| (target - p).abs() > DISPLAY_SNAP_EV)
+}
+
 /// The camera as the meter sees it: the height (world y) of its forward, right and up
 /// axes and the tangents of its half fields of view, so a pixel's ray tells sky from sea.
 #[derive(Debug, Clone, Copy, PartialEq)]
