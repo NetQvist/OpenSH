@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Historical reference |
-| **Provenance** | General history sources only, all accessed 2026-12-12, text paraphrased. Wikipedia (`https://en.wikipedia.org/wiki/` plus the page name): **S1** `Scapa_Flow`; **S2** `Churchill_Barriers`; **S3** `Northern_Barrage`; **S4** `Maunsell_Forts`; **S5** `Dover_Barrage`; **S6** `Indicator_loop`; **S7** `Boom_defence`; **S9** `Lorient_U-boat_base`; **S10** `Saint-Nazaire_submarine_base`; **S11** `BETASOM`; **S12** `La_Pallice`; **S13** `Battle_for_Brest`; **S14** `Mediterranean_U-boat_Campaign_(World_War_II)`; **S15** `Monsun_Gruppe`; **S16** `Trondheim`; **S17** `Kiel`; **S18** `Wilhelmshaven`; **S19** `Bergen,_Norway`; **S20** `U-boat_base`; **S21** `Loch_Ewe`; **S22** `Gibraltar_in_World_War_II`; **S23** `Freetown`; **S24** `Hvalfj%C3%B6r%C3%B0ur`; **S25** `Allied_occupation_of_Iceland`; **S26** `Argentia`; **S27** `Western_Approaches_Command`; **S28** `Liverpool_Blitz`; **S29** `Halifax_Harbour`; **S30** `St._John%27s,_Newfoundland_and_Labrador`; **S31** `Battle_of_the_Atlantic` (text read to about character 200000 only); **S32** `Lajes_Field`; **S33** `RAF_Coastal_Command`; **S34** `Natal,_Rio_Grande_do_Norte`; **S35** `German_submarine_U-12_(1935)`. Others: **S8** naval-history.net, "WW2 campaigns: mine warfare", `https://naval-history.net/WW2CampaignsMineWarfare1.htm`; **S36** uboat.net, "The Flotillas", `https://uboat.net/flotillas/` and `https://uboat.net/flotillas/combat.htm`; **S37** uboat.net, "U-boat losses by cause", `https://uboat.net/fates/losses/cause.htm`. |
+| **Provenance** | General history sources only, all accessed 2026-12-12, text paraphrased. Wikipedia (`https://en.wikipedia.org/wiki/` plus the page name): **S1** `Scapa_Flow`; **S2** `Churchill_Barriers`; **S3** `Northern_Barrage`; **S4** `Maunsell_Forts`; **S5** `Dover_Barrage`; **S6** `Indicator_loop`; **S7** `Boom_defence`; **S9** `Lorient_U-boat_base`; **S10** `Saint-Nazaire_submarine_base`; **S11** `BETASOM`; **S12** `La_Pallice`; **S13** `Battle_for_Brest`; **S14** `Mediterranean_U-boat_Campaign_(World_War_II)`; **S15** `Monsun_Gruppe`; **S16** `Trondheim`; **S17** `Kiel`; **S18** `Wilhelmshaven`; **S19** `Bergen,_Norway`; **S20** `U-boat_base`; **S21** `Loch_Ewe`; **S22** `Gibraltar_in_World_War_II`; **S23** `Freetown`; **S24** `Hvalfj%C3%B6r%C3%B0ur`; **S25** `Allied_occupation_of_Iceland`; **S26** `Argentia`; **S27** `Western_Approaches_Command`; **S28** `Liverpool_Blitz`; **S29** `Halifax_Harbour`; **S30** `St._John%27s,_Newfoundland_and_Labrador`; **S31** `Battle_of_the_Atlantic` (text read to about character 200000 only); **S32** `Lajes_Field`; **S33** `RAF_Coastal_Command`; **S34** `Natal,_Rio_Grande_do_Norte`; **S35** `German_submarine_U-12_(1935)`. Others: **S8** naval-history.net, "WW2 campaigns: mine warfare", `https://naval-history.net/WW2CampaignsMineWarfare1.htm`; **S36** uboat.net, "The Flotillas", `https://uboat.net/flotillas/` and `https://uboat.net/flotillas/combat.htm`; **S37** uboat.net, "U-boat losses by cause", `https://uboat.net/fates/losses/cause.htm`. **M1** `mines-and-barrages.md` in this folder (Northern Barrage losses, from Wikipedia "Northern_Barrage" and naval-history.net mine warfare part 2; accessed 2026-12-19). |
 
 Pen construction dates are in `uboat-crew-and-patrols.md`; not repeated. Several pages were
 read only in part (the fetch tool truncates long pages), and the sources are thin on some
@@ -139,7 +139,10 @@ topics; gaps are listed at the end. Where two pages disagree, both are given.
   **[S3]**. 92,083 mines in all, 35 per cent of British minelaying **[S3]**. Cancelled after
   Admiralty meetings in January and July 1943 **[S3]**. Another account dates a Shetland-Iceland
   barrage to June 1940 **[S8]**, and the first page puts the 1940 start of laying in October; the
-  difference is not explained. No U-boat losses to it were found in what was read.
+  difference is not explained. Losses to it, from **M1**: five boats are listed as
+  "possibly" lost to it (U-104 Nov 1940, U-702 Mar 1942, U-253 Sep 1942, U-647 Jul 1943, U-855 Sep
+  1944), none confirmed as there were no survivors; another history names only U-647 as a known
+  casualty. So the count is anywhere from 1 to 5 for 92,083 mines.
 - **All mine losses**: 35 U-boats lost to mines in total **[S37]**.
 
 ## Air bases covering the Atlantic
@@ -166,7 +169,7 @@ topics; gaps are listed at the end. Where two pages disagree, both are given.
 
 - Not found: Westwall and other German declared fields; New York, Hampton Roads, Clyde and
   Halifax defences; gate vessels; coastal batteries and searchlights at specific ports; Narvik dates;
-  Northern Ireland air stations; Penang abandonment; East Coast barrier mine counts and
-  Northern Barrage U-boat losses.
+  Northern Ireland air stations; Penang abandonment; East Coast barrier mine counts. Northern Barrage U-boat
+  losses are now in `mines-and-barrages.md` (up to five possible, only U-647 named by one source).
 - Conflicts: Churchill Barrier length (2.3 km against 35,560 m); Lorient closure year
   (1995 against 1997, post-war); Penang offer accepted yet "turned down" in the same page.

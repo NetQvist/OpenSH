@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Historical reference |
-| **Provenance** | All accessed 2026-12-19; text in our own words, each fact tagged. **[WH]** warhistory.org, "ASDIC", `https://warhistory.org/2021/08/07/asdic/`. **[WL]** Wikipedia, "List of British Asdic systems", `https://en.wikipedia.org/wiki/List_of_British_Asdic_systems`. **[WA]** Wikipedia, "ASDIC", `https://en.wikipedia.org/wiki/ASDIC`. **[WSON]** Wikipedia, "Sonar", `https://en.wikipedia.org/wiki/Sonar`. **[AE]** D. K. Brown, *Atlantic Escorts: Ships, Weapons & Tactics in World War II* (Seaforth Publishing, 2007), Appendix IV. **[FA]** warhistory.org, "The fast German submarines versus Allied escorts", `https://warhistory.org/2020/05/22/the-fast-german-submarines-versus-allied-escorts/`. **[JH]** jproc.ca, "ASDIC/Sonar systems" (a destroyer's equipment), `https://jproc.ca/haida/asdic_sonar_sys.html`. **[JR]** jproc.ca, "Asdic and sonar in the RCN, part 4", `https://jproc.ca/sari/asd_et2.html`. **[JG]** jproc.ca, "Asdic and sonar systems in the RCN", `https://jproc.ca/sari/asd_gen.html`. **[SAN]** "ASDIC in HMCS Sackville", `http://sandblings.blogspot.com/2021/01/asdic-in-hmcs-sackville.html`. **[SER]** rnsubs.co.uk, "Trials with HM Submarine Seraph" (Sept-Oct 1944), `https://rnsubs.co.uk/index.php?PageID=1141`. **[UB]** uboat.net, "ASDIC / sonar", `https://uboat.net/allies/technical/asdic.htm`. **[LEG]** Legion Magazine, "The training gap", `https://www.legionmagazine.com/the-training-gap-navy-part-31`. **[SNK]** warhistory.org, "Allied countermeasures against the snorkel-equipped U-boat II", `https://warhistory.org/article/allied-countermeasures-against-the-snorkel-equipped-u-boat-ii?amp=1`. **[O6]**, **[O7]** US Navy OEG Report 51, chapters 6 and 7, `https://ibiblio.org/hyperwar/USN/rep/ASW-51/ASW-6.html` and `.../ASW-7.html`. Numbers for the US side and attack statistics are in `asdic-statistics.md`. |
+| **Provenance** | All accessed 2026-12-19; text in our own words, each fact tagged. **[WH]** warhistory.org, "ASDIC", `https://warhistory.org/2021/08/07/asdic/`. **[WL]** Wikipedia, "List of British Asdic systems", `https://en.wikipedia.org/wiki/List_of_British_Asdic_systems`. **[WA]** Wikipedia, "ASDIC", `https://en.wikipedia.org/wiki/ASDIC`. **[WSON]** Wikipedia, "Sonar", `https://en.wikipedia.org/wiki/Sonar`. **[AE]** D. K. Brown, *Atlantic Escorts: Ships, Weapons & Tactics in World War II* (Seaforth Publishing, 2007), Appendix IV. **[FA]** warhistory.org, "The fast German submarines versus Allied escorts", `https://warhistory.org/2020/05/22/the-fast-german-submarines-versus-allied-escorts/`. **[JH]** jproc.ca, "ASDIC/Sonar systems" (a destroyer's equipment), `https://jproc.ca/haida/asdic_sonar_sys.html`. **[JR]** jproc.ca, "Asdic and sonar in the RCN, part 4", `https://jproc.ca/sari/asd_et2.html`. **[JG]** jproc.ca, "Asdic and sonar systems in the RCN", `https://jproc.ca/sari/asd_gen.html`. **[SAN]** "ASDIC in HMCS Sackville", `http://sandblings.blogspot.com/2021/01/asdic-in-hmcs-sackville.html`. **[SER]** rnsubs.co.uk, "Trials with HM Submarine Seraph" (Sept-Oct 1944), `https://rnsubs.co.uk/index.php?PageID=1141`. **[UB]** uboat.net, "ASDIC / sonar", `https://uboat.net/allies/technical/asdic.htm`. **[LEG]** Legion Magazine, "The training gap", `https://www.legionmagazine.com/the-training-gap-navy-part-31`. **[SNK]** warhistory.org, "Allied countermeasures against the snorkel-equipped U-boat II", `https://warhistory.org/article/allied-countermeasures-against-the-snorkel-equipped-u-boat-ii?amp=1`. **[O6]**, **[O7]** US Navy OEG Report 51, chapters 6 and 7, `https://ibiblio.org/hyperwar/USN/rep/ASW-51/ASW-6.html` and `.../ASW-7.html`. Numbers for the US side and attack statistics are in `asdic-statistics.md`. **[SFV]** `sensor-figures-verified.md` in this folder (NDRC Summary Technical Reports vols 14-16 and the OEG Report 51 full text on archive.org, `https://archive.org/details/antisubmarinewar51ster`; RCN asdic pages at jproc.ca; accessed 2026-12-19). |
 
 Companion files: `asdic-statistics.md` (US doctrine, OEG 51 attack figures, evasion). Related older notes:
 `asw.md` (short ASDIC summary), `convoy-escort-practice.md`, `escort-ships.md`. This file adds
@@ -45,10 +45,10 @@ set-by-set detail and the conditions that degraded the sets.
 
 - The first full 144Q + 147B + single-Squid system was in HMS Hadleigh Castle (visited the USA in
   Sept 1943); the USN received 40 sets from the UK and 45 from Canada **[AE]**.
-- Frequencies: 144 main set switchable 14-22 kc/s in 1 kc steps (letters Y,A...H = 14-22) **[JR]**;
+- Frequencies: 144 main set switchable 14-22 kc/s in 1 kc steps (letters Y,A...H = 14-22) **[JR]** (confirmed by **[SFV]**);
   oscillator power fell as frequency rose, and lower frequency gave more range but needed a bigger
   oscillator **[JG]**. Q: 38.5 kc/s, sent together with the main set **[JR][JH]**. 147: 50 kc/s
-  **[JR][JH][O6]**. A set off its crystal frequency lost much of its output (a 15 kc/s oscillator
+  **[JR][JH][O6]** (both confirmed by **[SFV]**). A set off its crystal frequency lost much of its output (a 15 kc/s oscillator
   300 c/s off) **[JG]**.
 - Ships working in company had to use different frequencies, else another ship's ping came
   through as a very loud echo **[JG]**. The US rule of thumb was the same, below 2 kc/s apart
@@ -61,7 +61,7 @@ set-by-set detail and the conditions that degraded the sets.
 
 | Figure | Value | Tag |
 |--------|-------|-----|
-| Nominal 144 main set | 2,500 yd (2,300 m) | [JH][JR] |
+| Nominal 144 main set | 2,500 yd (2,300 m) | [JH][JR]; scales 1,000/2,500 yd confirmed by [SFV] |
 | Veteran estimate for 144, ideal conditions | 2,800-3,000 yd (2,560-2,740 m) | [SAN][JH] |
 | Absolute ceiling, ideal conditions | 3,000-4,000 yd (2,700-3,700 m) | [JG] |
 | "Typical" wartime range | about 2,000 yd (1,830 m), little changed from 1917 to late 1940s | [JG] |
@@ -91,7 +91,7 @@ set-by-set detail and the conditions that degraded the sets.
   (see `asdic-statistics.md`). Both say a deeper boat is lost farther out.
 - Measured lost-contact range: about 170 yd in 1942, about 270 yd in 1945, because U-boats dived
   deeper when attacked **[JH]**; US data 176 yd (Jul-Dec 1942) to 279 yd (Mar 1944-May 1945)
-  (`asdic-statistics.md`). The RN doctrine figure was loss at about 300 yd, attack decided at about
+  (`asdic-statistics.md`; confirmed against the OEG text by **[SFV]**). The RN doctrine figure was loss at about 300 yd, attack decided at about
   500 yd, at 15 kt **[UB]**.
 - Blind (dead) time with depth charges: a minute or more between losing the echo and the
   explosion, enough for a submarine to move up to about 300 yd (275 m) **[search summary of
@@ -207,7 +207,7 @@ set-by-set detail and the conditions that degraded the sets.
 - Typical range: 2,000 yd **[JG]**, 2,500 yd **[JR]**, 2,800-3,000 **[SAN]** and 4,000 yd in the
   Seraph trial **[SER]**; different sets and conditions, not reconciled.
 - Q range given as 1,000, 1,200 and 2,500 yd by different pages; one source said 400 yd for the
-  close-range limit but gave no basis; unresolved.
+  close-range limit but gave no basis; the verification pass still found no support for it **[SFV]**.
 - Loss-of-contact rule: "five times depth" (range = 5 x depth) vs the US manual "yards equals
   feet" (range = depth in ft ≈ depth/3 in yd); they differ by a factor of 1.7 and are
   different sets' beam shapes.

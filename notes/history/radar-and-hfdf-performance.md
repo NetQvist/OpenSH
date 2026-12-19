@@ -3,7 +3,7 @@
 | | |
 |-|-|
 | **Status** | Historical reference |
-| **Provenance** | All accessed 2026-12-19. Text in our own words. **[O14]** US Navy Operations Evaluation Group (OEG) Report 51 "Antisubmarine Warfare in World War II", ch. 14 "Employment of Search Radar in Relation to Enemy Countermeasures", `https://ibiblio.org/hyperwar/USN/rep/ASW-51/ASW-14.html`. **[O13]** same report ch. 13 "Offensive Search", `.../ASW-13.html`. **[O11]** ch. 11 "Attacks by Surface Craft", `.../ASW-11.html`. **[O8]** ch. 8 summary, `.../ASW-8.html`. **[A3]** Wikipedia "ASV Mark III radar", `https://en.wikipedia.org/wiki/ASV_Mark_III_radar` (the figures are quoted there from Watts, Lovell, Smith et al., Gordon; the infobox is uncited). **[A2]** Wikipedia "Air-to-Surface Vessel radar", `https://en.wikipedia.org/wiki/ASV_radar` (weakly cited). **[UK]** uboat.net "British radars", `https://uboat.net/allies/technical/uk_radars.htm`. **[T1]** Wikipedia "Type 271 radar", `https://en.wikipedia.org/wiki/Type_271_radar` (lead and infobox uncited). **[T7]** Wikipedia "Type 277 radar", `https://en.wikipedia.org/wiki/Type_277_radar` (cites Cochrane 2016). **[SG]** Wikipedia "SG radar", `https://en.wikipedia.org/wiki/SG_radar`. **[U1]** US Navy radar manual, shipborne sets, `https://ibiblio.org/hyperwar/USN/ref/Radar/Radar-1.html`. **[U10]** same manual, air-to-surface sets, `https://ibiblio.org/hyperwar/USN/ref/Radar/Radar-10.html`. **[NH]** naval-history.net "Royal Navy HF/DF", `https://naval-history.net/xGM-Tech-HFDF.htm`. **[HW]** Wikipedia "High-frequency direction finding", `https://en.wikipedia.org/wiki/High-frequency_direction_finding`. **[CM]** Crypto Museum HF/DF page, `https://www.cryptomuseum.com/df/hfdf/index.htm`. **[RA3]** Air Ministry official history, RAF 1939-45 vol. III ch. II, `https://ibiblio.org/hyperwar/UN/UK/UK-RAF-III/UK-RAF-III-2.html`. **[RA2]** same, vol. II ch. 6, `https://ibiblio.org/hyperwar/UN/UK/UK-RAF-II/UK-RAF-II-6.html`. **[BM]** Bournemouth University radar oral-history page, `https://histru.bournemouth.ac.uk/Oral_History/Talking_About_Technology/radar_research/submarine_detection-part2.html`. **[SN]** search-result summary of the abstract of A. O. Bauer's paper on HF/DF (`https://www.cdvandt.org/HFDF1998.pdf`; the PDF itself was a scanned image and could not be read). |
+| **Provenance** | All accessed 2026-12-19. Text in our own words. **[O14]** US Navy Operations Evaluation Group (OEG) Report 51 "Antisubmarine Warfare in World War II", ch. 14 "Employment of Search Radar in Relation to Enemy Countermeasures", `https://ibiblio.org/hyperwar/USN/rep/ASW-51/ASW-14.html`. **[O13]** same report ch. 13 "Offensive Search", `.../ASW-13.html`. **[O11]** ch. 11 "Attacks by Surface Craft", `.../ASW-11.html`. **[O8]** ch. 8 summary, `.../ASW-8.html`. **[A3]** Wikipedia "ASV Mark III radar", `https://en.wikipedia.org/wiki/ASV_Mark_III_radar` (the figures are quoted there from Watts, Lovell, Smith et al., Gordon; the infobox is uncited). **[A2]** Wikipedia "Air-to-Surface Vessel radar", `https://en.wikipedia.org/wiki/ASV_radar` (weakly cited). **[UK]** uboat.net "British radars", `https://uboat.net/allies/technical/uk_radars.htm`. **[T1]** Wikipedia "Type 271 radar", `https://en.wikipedia.org/wiki/Type_271_radar` (lead and infobox uncited). **[T7]** Wikipedia "Type 277 radar", `https://en.wikipedia.org/wiki/Type_277_radar` (cites Cochrane 2016). **[SG]** Wikipedia "SG radar", `https://en.wikipedia.org/wiki/SG_radar`. **[U1]** US Navy radar manual, shipborne sets, `https://ibiblio.org/hyperwar/USN/ref/Radar/Radar-1.html`. **[U10]** same manual, air-to-surface sets, `https://ibiblio.org/hyperwar/USN/ref/Radar/Radar-10.html`. **[NH]** naval-history.net "Royal Navy HF/DF", `https://naval-history.net/xGM-Tech-HFDF.htm`. **[HW]** Wikipedia "High-frequency direction finding", `https://en.wikipedia.org/wiki/High-frequency_direction_finding`. **[CM]** Crypto Museum HF/DF page, `https://www.cryptomuseum.com/df/hfdf/index.htm`. **[RA3]** Air Ministry official history, RAF 1939-45 vol. III ch. II, `https://ibiblio.org/hyperwar/UN/UK/UK-RAF-III/UK-RAF-III-2.html`. **[RA2]** same, vol. II ch. 6, `https://ibiblio.org/hyperwar/UN/UK/UK-RAF-II/UK-RAF-II-6.html`. **[BM]** Bournemouth University radar oral-history page, `https://histru.bournemouth.ac.uk/Oral_History/Talking_About_Technology/radar_research/submarine_detection-part2.html`. **[SFV]** `sensor-figures-verified.md` in this folder (A. O. Bauer, "HF/DF, an Allied weapon against German U-boats 1939-1945", 1998, `https://www.cdvandt.org/HFDF1998.pdf`, secondary; NSA Battle-of-the-Atlantic HF/DF study appendix 14, `https://ibiblio.org/hyperwar/ETO/Ultra/SRH-BA-Appendix/Appendix-14.html`, primary; accessed 2026-12-19). **[SN]** search-result summary of the abstract of A. O. Bauer's paper on HF/DF (`https://www.cdvandt.org/HFDF1998.pdf`; the PDF itself was a scanned image and could not be read). |
 
 Companion file: `air-asw-statistics.md` (aircraft attacks, Leigh Light, flak fight, air gap). German
 warning receivers in depth: see the notes of the other radar-countermeasure topic; only the figures
@@ -220,12 +220,18 @@ that fix Allied radar performance are repeated here. Related: `navigation-and-ra
   rate on surfaced boats by a factor of 3–4 **[O13]**.
 - Bearing errors come from the ship's rigging, structure, guns and boats, from hull length at some
   frequencies, from coupling between loops and from nearby land **[NH]**. Re-radiation and land effects
-  could produce errors of 20° or more, while the average systematic error stayed acceptable **[SN]**
-  (snippet only; verify). Calibration was done against a second ship about 1 mi away **[HW]**; a
+  could produce errors of 20° or more, while the average systematic error stayed acceptable **[SN]**.
+  Verified from the full paper **[SFV]**: with the ship's own antenna (FH 4) the error grew with
+  frequency: small at 2 MHz, "quite some" at 4 MHz, aft bearings hardly possible at 6 MHz, accurate
+  bearings hardly possible at 10 MHz and errors above 20° at 16 MHz on an uncalibrated set; the
+  target for calibrated sets was 3-5°. Calibration was done against a second ship about 1 mi away **[HW]**; a
   second routine was checking bearings every 5° against a distant station **[SN]**.
 - A 1943 comparison with shore stations found a reversed (180°) bearing on 4,000 kc/s signals **[SN]**.
-- No source read gives a clean "±x°" for the FH4; the standard escort fix came from crossing
-  bearings of two or more ships reported to the Senior Officer.
+- The clean figure for a calibrated FH4 is 3-5° **[SFV]** (earlier notes found none); the standard
+  escort fix came from crossing bearings of two or more ships reported to the Senior Officer.
+  Fix accuracy of the shore-plotted fixes against known U-boat positions (April 1943-April 1945,
+  Admiralty plotting centre): mean miss 109.4 mi, median 82 mi; 76 % of transmissions gave a usable
+  fix **[SFV]** (NSA appendix text; bearing errors in degrees are not tabulated there).
 
 ### 6.3 Dependence on the U-boat's transmissions, and what defeated it
 
@@ -263,8 +269,12 @@ that fix Allied radar performance are repeated here. Related: `navigation-and-ra
 - ASV Mk III wavelength: "10 cm" vs 3,300 MHz (about 9 cm) in the infobox.
 - Mk II minimum range: "about 1 mi" vs "about 1 km"; Mk IIA "3 to 1 mi" in the wiki table.
 - The ASWDU success percentages came from a garbled table; ranges are trustworthy, percentages are not.
-- HF/DF bearing accuracy in degrees was not found in any source read; the 20° figure is from a search
-  snippet of Bauer's abstract; the scanned PDF could not be read.
+- HF/DF bearing accuracy in degrees: closed by **[SFV]** (3-5° calibrated, over 20° at 16 MHz
+  uncalibrated). The 109.4 mi mean fix miss is the mid-1943 to 1945 plotting-centre figure;
+  earlier-period or single-station results may differ. A claim of reciprocal (180°) bearings in
+  Canadian ships rests on one author and the cause (sense aerial wiring) is not stated.
+- Metox lower wavelength limit 130 cm (OEG) is confirmed; the 60 cm figure elsewhere is the
+  receiver's harmonic band, not a conflict of fact **[SFV]**.
 - The Canadian 1.25–2.5 m / FuMB 1 statement came from a secondary web summary only.
 - Sea-state tables for the radars beyond OEG's snorkel data, and duct data for 1940s sets, were not found.
 - uboat.net credits ASV Mk III-type radar with a Nov 1941 sinking (U-433) and the Bournemouth page

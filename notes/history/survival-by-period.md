@@ -15,6 +15,7 @@
 | | [B2] B.d.U. war diary, 10-27 March 1943: `https://www.uboatarchive.net/BDU/BDUKTB30320.htm` |
 | | [W1] Wikipedia, "Black May (1943)": `https://en.wikipedia.org/wiki/Black_May_(1943)` |
 | | [F] "Numbers are Essential: Victory in the North Atlantic Reconsidered, March-May 1943": `https://mail.familyheritage.ca/Articles/victory1943.html` |
+| | [MT] Monthly tables of U-boat losses (uboat.net yearly list pages and Roskill/Wikipedia column), `monthly-tables-uboats.md` in this folder (page pattern `https://uboat.net/fates/losses/1940.htm`; accessed 2026-12-19) |
 | | [D] dubm.de, "whereabouts" statistics (seen only as a search-result summary; page itself returned an error): `https://dubm.de/whereabouts/?lang=en` |
 
 See `uboat-damage-and-losses.md` for losses by cause and for dead/survivors per year, and
@@ -53,11 +54,16 @@ action at sea and includes Italian and Japanese boats in its worldwide totals **
 | 1943 | 7 | 18 | 15 | 17 | 42 | 16 | 38 | 25 | 10 | 26 | 19 | 8 | 241 |
 | 1944 | 14 | 22 | 24 | 21 | 23 | 24 | 23 | 32 | 20 | 9 | 7 | 15 | 234 |
 
-All rows **[U2]**. 1939-41 months are not labelled on the page extract: 1939 (9), 1940 (24), 1941
-(35) are annual totals only **[U2]**; 1941's last quarter was the first heavy one, with December
-alone about 13 boats according to the OEG (Atlantic, Mediterranean and others) **[O3]**.
-1945 has five monthly values, presumably January-May, 14, 21, 29, 48 and 24 (136 total);
-the extract does not label them **[U2]**. Other pages: 1942 = 87, 1943 = 244, 1944 = 249 **[U1]**;
+All rows **[U2]**. The chart extract does not label 1939-41 months (annual totals 9, 24, 35
+**[U2]**); the month-by-month values are now in `monthly-tables-uboats.md` **[MT]**: 1941's last
+quarter was the first heavy one, with December 1941 at 10 boats on uboat.net's yearly page and in
+Roskill's column **[MT]**. The OEG's text puts December 1941 at about 13 (Atlantic, Mediterranean and
+others) **[O3]**; the two disagree by about 3 boats, plausibly from counting boats lost in
+the Mediterranean or in port differently, so use 10 for the uboat.net basis and 13 only
+with the OEG's scope. 1945, January to May, by the yearly pages: 13, 21, 29, 49 and 23 (135 listed)
+**[MT]**; the earlier reading of the chart extract (14, 21, 29, 48, 24; 136) was an unlabelled
+guess and differs by one boat in four months. Roskill's column for 1945 is 14, 21, 33, 53, 35
+**[MT]**. Other pages: 1942 = 87, 1943 = 244, 1944 = 249 **[U1]**;
 a row count of the 1943 list gives May = 44 and Oct = 27, with 4 entries being harbour strikings
 **[U3]**. May 1943 is 41 **[U1][U4]**, 42 **[U2]**, 43 **[W1]**, 40 **[F]** depending on whether
 boats lost in port, by accident or by collision are included.
@@ -243,7 +249,9 @@ come in months when large numbers were at sea at once (May 1943, July 1943) or c
 - The OEG's 1941 "3 % per month" conflicts with its own nine-month lifetime **[O3]**; the OCR of
   its other tables has garbled fractions (the 13 months of period 4 is stated as 13 and is
   consistent with 4.5 losses on 57 at sea).
-- Month-level 1939-41 losses and the 1945 monthly labels are not recoverable from the page text
-  I could read **[U2]**.
+- Month-level 1939-41 losses and the 1945 monthly values: closed by `monthly-tables-uboats.md`
+  (yearly pages, 69 months). Remaining conflict: December 1941 is 10 (uboat.net, Roskill) against
+  about 13 (OEG text); the chart total for 1945 (136) against the yearly pages (135) is not
+  traced **[MT][O3]**.
 - OEG figures include Japanese and Italian boats in worldwide totals; the Atlantic figures
   are the most reliable for a German hazard rate.

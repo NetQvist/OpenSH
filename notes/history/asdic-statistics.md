@@ -80,7 +80,7 @@
 - Depth error from US gear "very large"; Squid's depth gear assumed 30 ft standard error against
   a 200-ft boat **[O11]**.
 - Average lost-contact range by period: 176 yd (Jul-Dec 1942), 192 yd (Jan-Jul 1943), 223 yd
-  (Aug 1943-Feb 1944), 279 yd (Mar 1944-May 1945). Below about 1,000 yd of maximum range attacks
+  (Aug 1943-Feb 1944), 279 yd (Mar 1944-May 1945; confirmed against the OEG full text by `sensor-figures-verified.md`). Below about 1,000 yd of maximum range attacks
   become difficult **[O11]**.
 - Blind time: stern-dropped charges a minute or more; ahead-thrown as little as 15 s; example
   50 s between losing contact and the explosion; depth charge sink time 20-25 s to depth,
@@ -169,7 +169,8 @@
 - 1944 manual: "assured range" values are an assumption (to be computed from BT), no absolute
   figure; the 2,500 yd cap is a doctrinal statement, not a measurement.
 - No source found for percentage of sonar contacts classified as non-submarine in the Atlantic
-  (only the 24% false-attack rate in US ahead-thrown practice attacks).
+  (only the 24% false-attack rate in US ahead-thrown practice attacks); the verification pass
+  checked OEG 51 and NDRC vol. 1 and found no such percentage there either (`sensor-figures-verified.md`).
 - U-boat prisoners' beliefs (depth limits, asdic not working during charges) are as reported by the
   interrogators, partly wrong.
 - The 8% coastal detection chance and the 57%/36% Admiralty assessment accuracy come from
