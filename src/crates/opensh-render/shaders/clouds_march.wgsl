@@ -42,9 +42,7 @@ struct Out {
     @location(1) aux: vec4<f32>,
 };
 
-// The flat deck seen along `dir` (beyond the march's reach, at the far deck's distance;
-// `pixel` the pixel's angle): the deck's map shaded as the flat deck, or the data's layer
-// as the flat sky draws it.
+// Model sky beyond the march's reach. The data sky fades into haze before this.
 fn cl_far_deck(dir: vec3<f32>, pixel: f32) -> Out {
     var out: Out;
     let deck = wx_deck_point(dir);
@@ -53,26 +51,8 @@ fn cl_far_deck(dir: vec3<f32>, pixel: f32) -> Out {
         out.aux = vec4<f32>(0.0, WX_DECK_FAR * 0.001, 0.0, 0.0);
         return out;
     }
-    var c: vec4<f32>;
-    var air = exp(-deck.z / WX_AIR_SCALE);
-    if wx_layer_on() {
-        // The layer's own colour and opacity there (the volume's clouds have its colour:
-        // `cl_shade`), faded as the flat layer is.
-        let l = wx_layer_level(wx_dome_uv(frame.camera_pos.xz, dir), wx_layer_lod(dir, pixel));
-        let a = clamp(l.a, 0.0, 1.0);
-        var col = vec3<f32>(0.0);
-        if l.a > 1e-4 {
-            col = ds_display(l.rgb / l.a);
-        }
-        if wx_layer_data_fog() {
-            let f = ds_cloud_fog(degrees(asin(clamp(dir.y, -1.0, 1.0))));
-            col = mix(col, frame.data_sky.band_color.rgb, f);
-            air = 1.0;
-        }
-        c = vec4<f32>(col * a, a);
-    } else {
-        c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, cl_map_lod(WX_DECK_FAR * pixel / max(dir.y, 0.05))));
-    }
+    let air = exp(-deck.z / WX_AIR_SCALE);
+    let c = wx_cloud_shade(dir, wx_cloud_level_filtered(deck.xy, cl_map_lod(WX_DECK_FAR * pixel / max(dir.y, 0.05))));
     out.color = vec4<f32>(c.rgb * air, 1.0 - c.a);
     out.aux = vec4<f32>(c.a * air, deck.z * 0.001, 0.0, 0.0);
     return out;
@@ -134,7 +114,9 @@ fn fs_march(in: VsOut) -> Out {
         return out;
     }
     if t0 >= WX_DECK_FAR {
-        // Far beyond the march: the deck as drawn flat (as the flat deck meets the horizon).
+        if wx_layer_on() {
+            return out;
+        }
         return cl_far_deck(dir, pixel);
     }
     let len = min(t1 - t0, CL_MAX_MARCH);
@@ -164,9 +146,10 @@ fn fs_march(in: VsOut) -> Out {
     for (var i = 0u; i < steps; i++) {
         // Steps growing with distance (a square law): short near the camera, where the
         // clouds' sides are seen at full size.
-        let s = (f32(i) + jitter) / n;
-        let t = t0 + len * s * s;
-        let dt = len * 2.0 * max(s, 0.5 / n) / n;
+        // Jitter inside each interval. The lengths still sum to len for every ray.
+        let s = f32(i) / n;
+        let dt = len * (2.0 * s + 1.0 / n) / n;
+        let t = t0 + len * s * s + jitter * dt;
         let p = dir * t;
         let h = cl_height(p);
         let fp = max(t * pixel, dt * 0.25);
@@ -176,19 +159,20 @@ fn fs_march(in: VsOut) -> Out {
         if cov.w <= 0.0 && cov.z <= 0.0 {
             continue;
         }
-        let sigma = cl_extinction(p, h, cov, t, true, fog);
+        let medium = cl_extinction(p, h, cov, t, true, fog);
+        let sigma = medium.sigma;
         if sigma <= 0.0 {
             continue;
         }
         // The height in the column, from its base to its own top.
-        let hf = clamp((h - clouds.layer.x) / (clouds.layer.y * cl_top(cov.w)), 0.0, 1.0);
+        let hf = medium.height;
         // Diffuse light through the column above (the deck's two-stream rule): the deck's
         // own brightness at the base, the full top light at the top.
         var tau_col = cov.w * w.clouds.z;
         if !layered {
             tau_col += cov.z;
         }
-        let tau_above = tau_col * (1.0 - hf);
+        let tau_above = tau_col * (1.0 - hf) * (1.0 + 0.65 * medium.bank);
         let diffuse = 1.0 / (1.0 + 0.1125 * tau_above);
         // (The sky light reaches a base from a narrower piece of sky than a top: bases
         // darker than the tops.)
@@ -200,13 +184,13 @@ fn fs_march(in: VsOut) -> Out {
         }
         // The data's layer's own colour there (none for the deck's map).
         var flat_col = vec4<f32>(1.0);
-        if layered {
+        if layered && fog < 1.0 {
             flat_col = cl_layer_color(p, fp);
         }
         let step_t = exp(-sigma * dt);
         // The sample's light (under the data's sky in the data's colour, faded into the
         // tables' `FogColor` by the data's clouds fog); else through the air.
-        let scattered = cl_shade(sun + ambient, flat_col, fog) * (1.0 - step_t);
+        let scattered = cl_shade(sun + ambient, flat_col, fog, medium) * (1.0 - step_t);
         var air = exp(-t / WX_AIR_SCALE);
         if data_fog {
             air = 1.0;
@@ -224,6 +208,15 @@ fn fs_march(in: VsOut) -> Out {
     var mean = 20000.0;
     if weight_sum > 1e-4 {
         mean = dist_sum / weight_sum;
+    }
+    // Soften the contrast of distant banks against the sky. Apply to the
+    // premultiplied picture, including the panorama, before nearby rain.
+    if layered {
+        let haze = max(mean - 3500.0, 0.0) / (0.65 * WX_AIR_SCALE);
+        let visibility = exp(-haze * haze) * (1.0 - smoothstep(0.75 * WX_DECK_FAR, WX_DECK_FAR, t0));
+        light *= visibility;
+        hidden_air *= visibility;
+        transmit = mix(1.0, transmit, visibility);
     }
     // Rain shafts under the base, in front of the layer.
     if frame.camera_pos.y < clouds.layer.x {
@@ -269,7 +262,7 @@ fn fs_shadow(in: VsOut) -> @location(0) vec4<f32> {
         if cov.w <= 0.0 && cov.z <= 0.0 {
             continue;
         }
-        tau += cl_extinction(p, cl_height(p), cov, length(p), false, fog) * ds;
+        tau += cl_extinction(p, cl_height(p), cov, length(p), false, fog).sigma * ds;
     }
     return vec4<f32>(exp(-tau), 0.0, 0.0, 1.0);
 }

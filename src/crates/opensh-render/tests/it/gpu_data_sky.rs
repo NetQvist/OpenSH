@@ -243,6 +243,89 @@ fn cloud_dome_sky(look: SkyLook) -> Option<(Renderer, Camera)> {
     Some((r, up))
 }
 
+fn patterned_volume() -> Option<(Renderer, Camera)> {
+    use opensh_render::weather::{CloudQuality, WeatherSettings};
+    let (mut r, cam) = cloud_dome_sky(look())?;
+    let mut layer = flat(128, 128, [240, 240, 240, 255]);
+    for (i, p) in layer.pixels.chunks_exact_mut(4).enumerate() {
+        if (i / 32 + i / (128 * 32)) % 2 == 0 {
+            p[3] = 0;
+        }
+    }
+    r.set_cloud_layers(&[Some(&layer), Some(&layer), Some(&layer)])
+        .unwrap();
+    r.set_weather_settings(WeatherSettings {
+        clouds: CloudQuality::Volumetric,
+        ..WeatherSettings::default()
+    });
+    Some((r, cam))
+}
+
+#[test]
+fn gpu_clouds_panning_back_recovers_the_same_data_sky() {
+    let Some((mut r, cam)) = patterned_volume() else {
+        return;
+    };
+    let scene = r
+        .upload_scene(&SceneDesc {
+            lighting: Lighting::daylight(sun_direction(0.0, 30.0), SkyDesc::default()),
+            ..Default::default()
+        })
+        .unwrap();
+    // Pan a stationary eye through both block and full marches. Returning to
+    // the same direction should recover the original cloud silhouettes.
+    r.render_image(&scene.frame(cam), 1024, 576).unwrap();
+    let a = r.read_cloud_maps().unwrap().unwrap();
+    for angle in [0.5, 1.0, 1.5, 2.0, 4.0, 6.0, 4.0, 2.0, 1.5, 1.0, 0.5, 0.0] {
+        let rotation = glam::Quat::from_rotation_y(f32::to_radians(angle)) * cam.rotation;
+        r.render_image(&scene.frame(Camera { rotation, ..cam }), 1024, 576)
+            .unwrap();
+    }
+    let b = r.read_cloud_maps().unwrap().unwrap();
+    let mean = a
+        .picture
+        .iter()
+        .zip(&b.picture)
+        .map(|(x, y)| (x[3] - y[3]).abs())
+        .sum::<f32>()
+        / a.picture.len() as f32;
+    eprintln!("out and back: mean transmittance difference {mean:.4}");
+    assert!(mean < 0.025);
+}
+
+#[test]
+fn gpu_clouds_camera_motion_keeps_the_same_world_columns() {
+    let Some((mut r, mut cam)) = patterned_volume() else {
+        return;
+    };
+    // Frozen weather, a patterned layer and a moving eye. Compare fixed sun
+    // rays through the volume, so parallax and view history cannot mask a slip.
+    render(&mut r, cam);
+    let a = r.read_cloud_maps().unwrap().unwrap();
+    let n = a.shadow_size as usize;
+    assert!(n > 64);
+    let shift = 8;
+    cam.position.x += shift as f32 * a.shadow_extent_m / n as f32;
+    cam.position.y += 300.0;
+    render(&mut r, cam);
+    let b = r.read_cloud_maps().unwrap().unwrap();
+    // Compare the footprint, independent of mean light normalisation.
+    let mut shaded = 0;
+    let mut changed = 0;
+    for y in n / 4..3 * n / 4 {
+        for x in n / 4..3 * n / 4 {
+            let i = y * n + x;
+            let was = a.shadow[i][0] < 0.9;
+            shaded += usize::from(was);
+            changed += usize::from(was != (b.shadow[i - shift][0] < 0.9));
+        }
+    }
+    let total = n * n / 4;
+    eprintln!("fixed rays: {shaded} shaded, {changed}/{total} changed");
+    assert!((total / 10..9 * total / 10).contains(&shaded));
+    assert!(changed < total / 50, "clouds follow the camera");
+}
+
 /// The upper half's mean with the cloud layer of opacity `alpha` and clouds `q`.
 fn layer_shot(
     r: &mut Renderer,

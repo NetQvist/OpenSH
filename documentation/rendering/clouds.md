@@ -2,8 +2,8 @@
 
 Our own graphics option for the clouds the flat sky draws, raised from a flat layer into a
 layer with depth and ray-marched: under the data's sky the data's cloud layer (`weather.md`,
-"Clouds from the data": each weather type's texture, the transition wipe, the cloud dome's
-mapping, the texture's colour; below, "The data's cloud layer"), under the model sky the
+"Clouds from the data": each weather type's texture, the transition wipe, the cloud tile
+size and colour, see "The data's cloud layer"), under the model sky the
 deck's cloud map (tiling, drift, cover, the clear-weather layer, the colour tables' hue). The
 data sets' own cloud banks (GWX's sprites) are drawn on top of either (`sky-banks.md`).
 Where the clouds are, how much of the sky they cover and what colour they have stays each
@@ -32,9 +32,19 @@ applied live (`opensh::graphics::apply`); a headless still takes it from `--conf
   plus `CL_EDGE` 0.5. Overcast and storm use a steeper ramp of the same field: a continuous
   layer.
 - Under the data's sky the coverage comes from the data's cloud layer instead (below).
-- Height profile: a flat base rising over the lowest 10 % (25 % overcast), a rounded top
-  at 30–100 % of the layer by coverage (`cl_top`: thin coverage, low tops: tops narrower
-  than bases).
+- The base rises through a ramp of 15 % (25 % overcast) of the nominal thickness,
+  scaled by the remaining span after lifting the underside. The rounded top lies at
+  30–100 % by coverage (`cl_top`). The lighting and density use the same local height
+  between that base and the actual top, including storm towers.
+- Lower-layer turbulence follows the approach in takram's
+  [sampleMedia](https://github.com/takram-design-engineering/three-geospatial/blob/main/packages/clouds/src/shaders/clouds.glsl).
+  The detail texture's spare alpha stores three octaves of signed Perlin noise starting
+  at four cells. An oblique slice through this texture changes across base repeats
+  by whole strides over the macro tile, breaking up repetition towards the horizon.
+  Its channels displace both noise fields together (`CL_TURBULENCE` 90 m scale fading
+  through the bottom 45 % and from 5 to 20 km). View, reflection and light rays
+  share it. The underside of broken cumulus takes up to 80 % more erosion in the
+  bottom 42 % of the local column, admitting light between lobes.
 - Erosion (after Schneider 2015): the profile × coverage minus (1 − base noise) ×
   `CL_EROSION` 0.8, then a ramp of `CL_RAMP` 0.26 (soft edges); the detail noise erodes that
   by `CL_DETAIL` 0.5 with the density doubled first, so the core stays solid and the edges
@@ -68,9 +78,9 @@ moves at most 0.09 and its light 16 % a step).
   erosion falls to `CL_EROSION_OVERCAST` 0.35 and the ramp widens to `CL_RAMP_OVERCAST` 0.3
   (`gpu_clouds_overcast_and_storm_have_no_holes`: the clearest pixel's transmittance under
   0.01).
-- **An uneven underside**: the base hangs lower by up to `CL_UNDERSIDE` 0.3 of the thickness
-  where the base noise's cells are dense, and the density rises with height, so the eye
-  looks a little way into a soft underside, darker under its hanging parts.
+- **An uneven underside**. The eddies and base noise lift thin pockets by up to
+  `CL_UNDERSIDE` (0.18 of the thickness for broken clouds, 0.28 under a full deck).
+  The broad field adjusts the diffuse optical depth by up to 65 % either way.
 - **Storm towers**: a storm deck's tops stand between `CL_STORM_TOPS` 0.55 and 1 of its
   2 km by the macro noise, over the lower base the kind gives.
 - **Rain shafts** (`clouds_march.wgsl` `cl_rain`): where the weather has rain, shafts hang
@@ -88,22 +98,21 @@ moves at most 0.09 and its light 16 % a step).
 
 ## The data's cloud layer (`cl_layer_cover`, `cl_layer_color`)
 
-Under the data's sky (`wx_layer_on`) the flat sky draws the weather type's cloud texture
-on the cloud dome by the view's direction (`wx_dome_uv`). A column of the volume at
-horizontal offset `rel` from the eye reads the layer's texel in the direction of the
-column's base from the eye (its height the cloud base less the Earth's drop `r² / 2R`), so
-a view ray meets the volume's clouds exactly where the flat layer draws them at the base;
-the column stands upright above it. Mip level and blur use the dome's UV change per metre
-there (the larger of across, the dome's UV radius over the distance, and along, its
-change by elevation; near the horizon the dome stretches the texture into streaks): the
-layer's opacity read with the same smooth whole-level filter as the deck's map, blurred
+Under the data's sky (`wx_layer_on`) the volume samples the weather type's texture
+at the same wind-advected world position as its 3D noise (`wx_cloud_uv`). The
+data's tile length sets the scale. Coverage, colour, shadows and the panorama
+share this mapping. Moving the eye changes the paths through the columns and
+the fog along those paths. The flat sky's eye-centred projection (`wx_dome_uv`)
+would slide coverage across the billows as the eye moves.
+
+The layer's opacity uses the same smooth whole-level filter as the deck's map, blurred
 to `CL_INTERIOR_BLUR`. The opacity `a` becomes coverage `a / min(2 × mean, 1)` (the
 layer's mean opacity, `WeatherUniforms::layer.z`: half at twice the mean, full beyond;
 opaque overcast covers all; *our fit*: stock's broken texture has mean 0.19 and at most
 0.78), then the same interior and overcast ramps as the deck's (edge 0.5); no
 clear-weather sheet (the clear weather's own texture is the layer; stock's is empty, so
 clear weather has no volume clouds). The transition wipe between types is the flat
-layer's (`wx_layer_raw`). Beyond the deck's far distance the flat layer itself is drawn. In
+layer's (`wx_layer_raw`). In
 the sky pass the volume replaces the flat layer (the sun disc behind it).
 
 **Colour and level from the data** (`cl_shade`, `cl_reference`): the volume's clouds have
@@ -115,22 +124,20 @@ within `CL_SHADE_RANGE` 0.18–3. The reference is, for broken clouds, a cloud i
 (`CL_REFERENCE_LIT` 0.5 of the sky's light on the layer plus `CL_REFERENCE_SUN` 0.06 of the
 direct light, less of it for a low light), and under a full deck the light the base sends
 down × `CL_REFERENCE_OVERCAST` 1.5 (the eye sees a little into the deck's brighter
-inside). So the data gives the clouds' colour and level and the volume their shading: an
-overcast or storm sky has the flat layer's grey (GWX overcast at noon from the bridge 65,
-70, 74 against the flat layer's 66, 70, 74; OAE 122, 150, 157 against 124, 151, 158) with
-the data texture's own structure.
+inside). The data gives the clouds their colour and level. The volume shades the
+texture according to the shape of the cloud bank.
 
 **The data's clouds fog** (`cl_layer_fog`, `wx_layer_data_fog`): with the data's clouds fog
 ends known (`SkyLook::cloud_fog` and the dome's distances), each march sample's light is
 mixed into the tables' `FogColor` (the band's colour) by `ds_cloud_fog` at the elevation of
 the column's base from the eye, the direction in which the flat layer draws that column's
-clouds; the far layer beyond the march by `ds_cloud_fog` along the view. The data's fog then
+clouds. The data's fog then
 replaces the volume's own air fade and the weather's fog on it, and where a sample is all
 fog its light march is skipped. Stock's dome lies beyond every fog level's end, so its
 volume clouds are its `FogColor`; GWX's lies before every start, so its volume keeps its
 full lighting; OAE's fogs only in heavy fog.
 
-**Soft in the fog**: where the fog is total only the volume's opacity is left to see, so
+**Soft in the fog**. Where the fog is total the data supplies the colour, so
 there the column turns into the flat layer's soft opacity instead of an eroded, firm
 cloud: the layer read finer (`CL_FOG_BLUR` 200 m), the coverage the opacity itself (no
 threshold), the top lower where the layer is thin, and the density the profile mottled by
@@ -139,10 +146,10 @@ layer's opacity spread over the column's height (`CL_FOG_FILL` 0.31 of it, the p
 share) times the sine of the elevation the column's base is seen at, so the volume is as
 opaque along any view as the flat layer is there
 (`gpu_clouds_fogged_volume_is_as_opaque_as_the_flat_layer`: layer opacities 0.2 / 0.5 /
-0.8 give 0.20 / 0.50 / 0.79 at 35° and 70° up). Stock's volume clouds are soft grey wisps
-with the volume's parallax; a fogged full deck keeps `CL_FOG_SHADE` 0.3 of the shading on
-the `FogColor`, so it is not one flat sheet. Partial fog blends the two densities by the
-fog's share.
+0.8 give 0.18 / 0.48 / 0.77 at 35° and 0.19 / 0.50 / 0.79 at 70° up). The fog colour
+keeps diffuse relief from the local height and bank density, bounded to 0.65–1.35.
+A full deck also keeps `CL_FOG_SHADE` 0.3 of the model shading. Partial fog blends
+the two densities by the fog's share.
 
 Without the data's ends the volume fades by the air and, in the sky pass, into the
 weather's fog by its own opacity, as the flat layer fogs only its clouds.
@@ -158,7 +165,8 @@ drawn either (`sky-banks.md`).
 ## Lighting
 
 - **The sun** (or the moon, when brighter at the deck; `CloudVolume`, `weather.rs`): a short
-  march towards the light (`CL_LIGHT_STEPS` 6 from 30 m, doubling), Beer–Lambert with a
+  march towards the light (`CL_LIGHT_STEPS` 6 from 30 m, doubling, last interval clipped
+  to the spherical cloud top), Beer–Lambert with a
   powder term (`CL_POWDER`: 1 − 0.8 e^(−150 σ), thin parts scatter less), two-lobe Henyey–Greenstein (`CL_G_FORWARD` 0.8, `CL_G_BACK` −0.25, share
   0.3), eight multiple-scattering octaves (`CL_MS_A`, `CL_MS_B`, `CL_MS_C` 0.5 each: every
   octave scatters no more than it takes out, a ≤ b; the unit test
@@ -176,7 +184,8 @@ drawn either (`sky-banks.md`).
 
 ## Jitter (`pass/clouds/blue_noise.rs`)
 
-The march's start is jittered per pixel and frame by spatiotemporal blue noise: a tiling
+Each interval's sample is jittered within its fixed boundaries, so the integrated
+path length is independent of the jitter. The offset uses spatiotemporal blue noise, a tiling
 64² × 16 volume, each slice blue in space and each texel's run over the slices blue in
 time, made by our own code once per process when the first march needs it (void-and-cluster
 ranking, Ulichney 1993, with the separable space/time energy of Wolfe et al. 2022; about
@@ -194,7 +203,7 @@ sky pass (group 1) composites it in front of the sky, stars, moon and sun (`sky.
 `sky_clouded`), with the model sky and the data's sky picture, at any MSAA count.
 
 - **Block march** (the usual frame): one pixel of each 2 × 2 block of the picture is marched
-  (`fs_march`, 48 steps: a quarter of the picture's pixels, a sixteenth of the screen's),
+  (`fs_march`, 72 steps for a quarter of the picture's pixels, a sixteenth of the screen's),
   another one each frame; `fs_resolve` gives the marched pixel 40 % of its new value
   (`QUARTER_BLEND`) and fills the others from the history reprojected at the mean cloud
   distance, clipped to the mean ± 1.5 standard deviations of the marched 3 × 3
@@ -202,7 +211,7 @@ sky pass (group 1) composites it in front of the sky, stars, moon and sun (`sky.
   marched.
 - **Full march**: a turn over 1° or a move over 30 m between frames (`FAST_TURN_COS`,
   `FAST_MOVE_M`), or a picture under 400 pixels wide (a small secondary view), marches every
-  pixel (40 steps) and blends 12 % of it into the history clamped to the 3 × 3 box (± 25 %).
+  pixel (also 72 steps) and blends 12 % of it into the history clamped to the 3 × 3 box (± 25 %).
 - **Fresh march**: no picture yet, a cut (a turn beyond `CUT_COS` 0.85 or a move beyond
   1 km), a resize, new cloud textures or sky pictures (`Clouds::invalidate`), or a jump of
   the weather, the light or the clock (`Slow::jumped`) marches every pixel with 96 steps
@@ -214,10 +223,10 @@ sky pass (group 1) composites it in front of the sky, stars, moon and sun (`sky.
   and sky blocks) keeps its picture, so headless stills are deterministic.
 
 Ghosting (`gpu_clouds_turning_leaves_little_ghosting`, broken cloud, a 1024 × 576 frame, 24
-frames against a fresh march of the last view): the transmittance is off by 0.006 on
-average standing still, 0.009 panning 0.3° a frame, 0.010 at 0.9° (the block march) and
-0.010 turning 3° a frame (the full march); the largest single pixels (cloud edges) about
-0.75 in all of them, the full march included. A cut leaves nothing of the old view (`gpu_clouds_a_cut_leaves_no_ghost`).
+frames against a fresh march of the last view). The transmittance differs on average by
+0.009 standing still, 0.012 panning 0.3° a frame, 0.013 at 0.9° and 0.014 turning 3° a
+frame. The largest single-pixel errors at cloud edges reach 0.88. A cut leaves nothing
+of the old view (`gpu_clouds_a_cut_leaves_no_ghost`).
 
 ## Reflection (`pass/clouds/pano.rs`, `weather.wgsl` `wx_volume_over`)
 
@@ -247,8 +256,11 @@ the light's height. `cloud_shadow.wgsl` finishes it into the map the frame group
   flat layer's shadow). `wx_cloud_shadow` reads it for the sea, ships, the boat, the land
   and the particles in place of the flat lookups; beyond the map's edge the mean. Against
   the view's march (`gpu_clouds_shadow_map_matches_the_march`, the sun overhead): a mean
-  difference of 0.06.
-- g, the light against its mean (mean 1): **light shafts**. The fog's forward-scattered sun
+  difference of 0.061.
+- g, the light against its mean (mean 1): **light shafts**. It is r's scaled light over
+  the deck's mean; where the volume shades less of the map than that mean asks (few dense
+  clouds, so the scale would clip at black and lift the mean), the volume's own light over
+  its mean instead, so the mean stays 1. The fog's forward-scattered sun
   light (`wx_fog_light`'s sun lobe, only that) is scaled by the mean of g at eight points
   along the view ray, placed at equal shares of the fog's in-scattering
   (`wx_shaft_light`): brighter in the sun's gaps, darker in the clouds' shadows, the mean
@@ -265,22 +277,22 @@ the deck's.
 
 ## Cost
 
-`cargo test -p opensh-render --release --test it stress_weather_volumetric_clouds_cost --
+Lower-layer turbulence adds a small-volume lookup per covered sample. In total
+fog the march skips the layer colour and fine erosion lookups.
+
+`cargo test -p opensh-render --profile realtest --test it stress_weather_volumetric_clouds_cost --
 --ignored --nocapture` (1920×1080, MSAA 4×, the camera turning 0.2° a frame so every frame
 marches; frame + readback, the best of three runs of 40 frames on the development GPU,
 shared with other work, so runs differ by some tenths of a millisecond):
 
-| Sky | Flat | Volumetric | Volumetric, before the block march |
+| Sky | Flat | Volumetric | Extra time |
 |---|---|---|---|
-| partly cloudy | 2.69 ms | 3.47 ms | 3.32 ms |
-| overcast | 2.76 ms | 2.95 ms | 3.08 ms |
-| storm | 2.82 ms | 3.21 ms | 3.33 ms |
-| partly cloudy + 2 700 bank puffs (`sky-banks.md`) | 2.87 ms | 3.59 ms | 3.48 ms |
+| partly cloudy | 2.415 ms | 2.799 ms | 0.384 ms |
+| overcast | 2.486 ms | 2.714 ms | 0.228 ms |
+| storm | 2.596 ms | 2.930 ms | 0.334 ms |
+| partly cloudy + 2 700 bank puffs (`sky-banks.md`) | 2.744 ms | 3.071 ms | 0.327 ms |
 
-Against the pass before the block march (the last column: half-resolution march of every
-pixel, three scattering octaves, 64³ noise, flat reflection and shadows) the volumetric
-frame costs the same within the runs' spread: the block march pays for the eight octaves,
-the finer noise and the ported detail step. This test keeps the eye still, so the
+This test keeps the eye still, so the
 panorama and the shadow map are marched once and kept; in play they follow the boat
 (`frame-cost.md`, "Volumetric clouds").
 
@@ -295,7 +307,8 @@ turn, blocks otherwise), what counts as a jump, the blue noise's spectrum. GPU
 (`tests/it/gpu_clouds.rs`): no holes in overcast and storm, the weather's change without a
 step, the shadow map against the march and the shafts' mean, no ghost after a cut, little
 ghosting while turning, the clouds in the panorama, the sea and the secondary view, the
-fogged volume's opacity; `gpu_data_sky.rs`: the volume follows the data's layer and takes
+fogged volume's opacity and its shading with opacity divided out. In `gpu_data_sky.rs`
+the volume follows the data's layer and takes
 its fog. `Renderer::read_cloud_maps` reads the shadow map, the panorama and the main
 picture back for them.
 

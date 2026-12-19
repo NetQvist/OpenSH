@@ -15,7 +15,7 @@
 // octaves at 8, 32, 56 cells); g, b, a Worley fbm from 8, 16 and 32 cells up. The march
 // reads the shape as remap(r, fbm - 1, 1) with fbm = 0.625 g + 0.25 b + 0.125 a.
 // detail (32³): r, g, b Worley fbm from 2, 4 and 8 cells up (the march weighs them 0.625,
-// 0.25, 0.125).
+// 0.25, 0.125). Alpha holds a signed, lower-frequency eddy field centred at 0.5.
 
 @group(0) @binding(0) var base_out: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(1) var detail_out: texture_storage_3d<rgba8unorm, write>;
@@ -133,5 +133,6 @@ fn cs_detail(@builtin(global_invocation_id) id: vec3<u32>) {
     let r = dot(w.xyz, vec3<f32>(0.625, 0.25, 0.125));
     let g = dot(w.yzw, vec3<f32>(0.625, 0.25, 0.125));
     let b = dot(w.zw, vec2<f32>(0.75, 0.25));
-    textureStore(detail_out, id, vec4<f32>(r, g, b, 1.0));
+    let eddy = 0.5 + perlin_octaves(uvw, 4, 3);
+    textureStore(detail_out, id, vec4<f32>(r, g, b, eddy));
 }

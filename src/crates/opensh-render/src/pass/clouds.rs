@@ -38,11 +38,10 @@ use view::{CloudView, Projection, ViewPlan};
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// r the share hidden weighted by the air in front, g the mean distance (km).
 const AUX_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
-/// View march steps: every pixel with a history to blend into, every pixel without one, and
-/// one pixel of each 2 × 2 block. *Our fit* (cost and noise at 1920 × 1080).
-const STEPS: u32 = 40;
+/// Keep the same depth intervals across the switch between block and full
+/// marches during a pan. A fresh view has more steps to make up for no history.
+const STEPS: u32 = 72;
 const STEPS_FRESH: u32 = 96;
-const STEPS_QUARTER: u32 = 48;
 /// Share of a new frame in the accumulated picture when every pixel is marched, and of a
 /// pixel's new value when one pixel of each block is. *Our fit*.
 const HISTORY_BLEND: f32 = 0.12;
@@ -445,7 +444,7 @@ impl CloudsPass {
                 &input,
                 ViewPlan {
                     size: half,
-                    steps: (STEPS_FRESH, STEPS, STEPS_QUARTER),
+                    steps: (STEPS_FRESH, STEPS, STEPS),
                     blocks: half.0 >= QUARTER_MIN_WIDTH,
                 },
             );

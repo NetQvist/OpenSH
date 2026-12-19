@@ -90,7 +90,9 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
     own RGB × the tables' `CloudsColor` shown as the sky picture's colours are
     (`ds_display`), its opacity its alpha as stored; blended to the next type through the
     data's `CloudsTransition` wipe (`wx_wipe_share`, as the deck's change);
-  - mapped as the data's cloud dome maps it: the dome mesh's UV radius by elevation
+  - in volumetric mode, sampled at the drifting world coordinates of the
+    volume's noise using the data's tile length (`clouds.md`). In flat mode,
+    mapped by the dome mesh's UV radius by elevation
     (`CloudDome::rings` × `CloudsTilingFactor`, a table of 32 elevations, `ds_cloud_ring`)
     along the dome's UV axes over the horizontal direction (`CloudDome::axes`), drifting
     with the wind as the deck; so overhead one repeat spans much of the sky and towards the

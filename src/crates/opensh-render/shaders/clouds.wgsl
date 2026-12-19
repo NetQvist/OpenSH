@@ -14,7 +14,7 @@
 // Wolfe et al. 2022 (spatiotemporal blue noise; the texture is our own).
 //
 // Parts follow takram three-geospatial's clouds package (packages/clouds/src/shaders:
-// clouds.glsl `sampleMedia`, the detail-erosion step and its modifier in `cl_extinction`;
+// clouds.glsl `sampleMedia`, turbulence at the base and detail erosion in `cl_extinction`;
 // clouds.frag `approximateMultipleScattering` and the powder term, in `cl_direct`), MIT licence,
 // Copyright (c) 2024 Shota Matsuda; the full notice is in THIRD-PARTY-NOTICES.md.
 
@@ -85,9 +85,10 @@ const CL_RAMP_FOG: f32 = 0.6;
 // this at the top): soft, see-through bases under firm tops. *Our fit* (after the usual
 // linear density profile of cumulus).
 const CL_BASE_DENSITY: f32 = 0.4;
-// How far a full overcast or storm deck's underside hangs below the layer's middle base, as
-// a share of the thickness, by the base noise (an uneven underside). *Our fit*.
-const CL_UNDERSIDE: f32 = 0.3;
+// Relief of the base in fractions of the layer, broken to overcast. The largest eddies
+// displace the two erosion fields together by up to 90 m near the base. *Our fit*.
+const CL_UNDERSIDE: vec2<f32> = vec2<f32>(0.18, 0.28);
+const CL_TURBULENCE: f32 = 90.0;
 // The lowest tops of a storm deck against the layer's top (towers between them, by the
 // macro noise). *Our fit*.
 const CL_STORM_TOPS: f32 = 0.55;
@@ -191,10 +192,9 @@ const CL_FOG_BLUR: f32 = 200.0;
 
 // ---- The data's cloud layer (`wx_layer_*`) ------------------------------------------------
 //
-// The flat sky draws the layer on the cloud dome by the view's direction (`wx_dome_uv`). A
-// column of the volume takes the layer's texel seen in the direction of the column's base
-// from the eye, so a view ray meets the volume's clouds where the flat sky draws the
-// layer's (exactly at the base; the column stands upright above it).
+// Sample the data at the same wind-advected world position as the 3D noise. A
+// dome centred on the eye would slide the coverage across the billows as the
+// camera moves. Only the data's distance fog still needs a viewing direction.
 
 // Unit direction from the eye to the base of the column at camera-relative (x, z) `rel`
 // (the Earth's curve lowers far bases towards the horizon).
@@ -202,19 +202,6 @@ fn cl_layer_dir(rel: vec2<f32>) -> vec3<f32> {
     let r2 = dot(rel, rel);
     let h = max(clouds.layer.x - max(frame.camera_pos.y, 0.0) - r2 / (2.0 * WX_EARTH_RADIUS), 1.0);
     return normalize(vec3<f32>(rel.x, h, rel.y));
-}
-
-// The layer's UV change per metre over the base at `r` metres from the eye (the larger of
-// across and along the direction: near the horizon the dome stretches the texture along).
-fn cl_layer_rate(r: f32) -> f32 {
-    let h = max(clouds.layer.x - max(frame.camera_pos.y, 0.0) - r * r / (2.0 * WX_EARTH_RADIUS), 1.0);
-    let el = degrees(atan2(h, r));
-    // (Across: the dome's UV radius over the distance, not below the base's height: the
-    // mapping keeps a small radius at the zenith.)
-    let across = ds_cloud_ring(el) / max(r, h);
-    let per_deg = abs(ds_cloud_ring(el + 1.0) - ds_cloud_ring(el - 1.0)) * 0.5;
-    let along = per_deg * degrees(h / (r * r + h * h));
-    return max(max(across, along), 1e-9);
 }
 
 // The layer's opacity at whole mip level `level` with smoothed texel weights (as
@@ -240,10 +227,9 @@ fn cl_layer_density(a: f32) -> f32 {
 // clouds fog share over the column (`cl_layer_fog`): in it the coverage follows the opacity
 // without a threshold, read finer.
 fn cl_layer_cover(p: vec3<f32>, fp: f32, fog: f32) -> vec4<f32> {
-    let r = length(p.xz);
-    let uv = wx_dome_uv(frame.camera_pos.xz, cl_layer_dir(p.xz));
+    let uv = wx_cloud_uv(frame.camera_pos.xz + p.xz);
     let texels = f32(textureDimensions(cloud_thin_tex).x);
-    let rate = cl_layer_rate(r) * texels;
+    let rate = frame.weather.cloud_map.z * texels;
     let blur = clamp(log2(max(fp, mix(CL_INTERIOR_BLUR, CL_FOG_BLUR, fog)) * rate), 0.0, 12.0);
     let lo = floor(blur);
     let a = mix(cl_layer_smooth(uv, lo, texels), cl_layer_smooth(uv, lo + 1.0, texels), blur - lo);
@@ -263,9 +249,11 @@ fn cl_layer_cover(p: vec3<f32>, fp: f32, fog: f32) -> vec4<f32> {
 // seen from below has the colour the data gives that weather and sun height. w: 0 where
 // the layer has no colour to give (a clear texel: white stands in).
 fn cl_layer_color(p: vec3<f32>, fp: f32) -> vec4<f32> {
-    let uv = wx_dome_uv(frame.camera_pos.xz, cl_layer_dir(p.xz));
+    let uv = wx_cloud_uv(frame.camera_pos.xz + p.xz);
     let texels = f32(textureDimensions(cloud_thin_tex).x);
-    let lod = clamp(log2(fp * cl_layer_rate(length(p.xz)) * texels), 0.0, 12.0);
+    // The volume supplies the fine shading. Filter out small highlights baked
+    // into the texture that otherwise sparkle on the sides of the clouds.
+    let lod = clamp(log2(max(fp, 160.0) * frame.weather.cloud_map.z * texels), 0.0, 12.0);
     var c = wx_layer_level(uv, lod);
     if c.a <= 0.02 {
         // A thin spot: the colour of the clouds round it.
@@ -353,16 +341,20 @@ fn cl_macro(p: vec3<f32>) -> f32 {
 const CL_FOG_FILL: f32 = 0.31;
 const CL_FOG_NOISE: f32 = 0.7;
 
-// The layer's extinction (1/m) at camera-relative `p`, height `h`, with the column's
-// coverage `cov`; `dist` from the camera fades the noise; `detail` adds the fine noise;
-// `fog` the data's clouds fog share over the column (0 … 1): as it goes total only the
-// clouds' opacity is left to see, so the column turns into the flat layer's soft opacity
-// (no threshold, a wide rise, as thick as the layer is opaque there).
-fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, fog: f32) -> f32 {
+struct CloudSample {
+    sigma: f32,
+    // Fraction of the local column and its excess thickness for diffuse lighting.
+    height: f32,
+    bank: f32,
+}
+
+// Extinction (1/m) and lighting inputs at camera-relative p. In the data's clouds
+// fog the column takes the layer's soft opacity, with no erosion threshold.
+fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, fog: f32) -> CloudSample {
     let hb = h - clouds.layer.x;
     let hf = hb / clouds.layer.y;
     if hf < 0.0 || hf > 1.0 {
-        return 0.0;
+        return CloudSample(0.0, 0.0, 0.0);
     }
     let layered = wx_layer_on();
     // The clear-weather layer: a thin sheet at the base with its own optical depth.
@@ -374,7 +366,7 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
     // upward, drew the sides as curtains of vertical streaks).
     let c = cov.w;
     if c <= 0.0 {
-        return sigma;
+        return CloudSample(sigma, hf, 0.0);
     }
     let over = clouds.shape.w;
     let storm = clouds.storm.x;
@@ -384,52 +376,86 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
     let uv = wx_cloud_uv(frame.camera_pos.xz + p.xz);
     let cell = 1.0 / (frame.weather.cloud_map.z * clouds.shape.x);
     let uvw = vec3<f32>(uv.x * clouds.shape.x, hb / cell * CL_NOISE_SQUASH, uv.y * clouds.shape.x);
-    let n = textureSampleLevel(noise_base, noise_samp, uvw, 0.0);
+    // Take an oblique slice through the small volume. Adjacent base repeats sample
+    // different eddies. Integer strides on the macro map keep it seamless at wraps.
+    let macro_uv = wx_macro_uv(frame.camera_pos.xz + p.xz);
+    let slice = dot(macro_uv, vec2<f32>(5.0, -3.0)) + 0.5;
+    let eddy = textureSampleLevel(noise_detail, noise_samp, vec3<f32>(uvw.x, slice, uvw.z), 0.0);
+    let resolved = 1.0 - smoothstep(0.25 * CL_DETAIL_FAR, CL_DETAIL_FAR, dist);
+    let bank = (eddy.a * 2.0 - 1.0) * resolved;
+    let flow = vec3<f32>(eddy.r - 0.7, eddy.a - 0.5, eddy.g - 0.7) * 2.0;
+    let warp = flow * (CL_TURBULENCE * resolved * (1.0 - smoothstep(0.0, 0.45, hf)));
+    let n = textureSampleLevel(noise_base, noise_samp, uvw + warp / cell, 0.0);
     let fbm = n.g * 0.625 + n.b * 0.25 + n.a * 0.125;
     let pw = cl_remap(cl_remap(n.r, fbm - 1.0, 1.0), CL_NOISE_RANGE.x, CL_NOISE_RANGE.y);
-    let base_noise = mix(CL_FAR_FIELD, pw, fade);
-    // The height profile: a flat base, a rounded top lower where the coverage is thin
+    // Group the smaller billows around a broad, coherent core. This octave
+    // repeats on the macro tile so it crosses the base tile seam continuously.
+    let broken = (1.0 - over) * (1.0 - fog);
+    var shape = pw;
+    var crown = 1.0;
+    if broken > 0.0 {
+        // One top height per column. The sloping slice varies over the macro
+        // tile, keeping adjacent groups of towers distinct.
+        let broad_uv = vec3<f32>(macro_uv.x * clouds.shape.x, slice, macro_uv.y * clouds.shape.x);
+        let broad = textureSampleLevel(noise_detail, noise_samp, broad_uv, 0.0).a;
+        crown = smoothstep(0.28, 0.72, broad);
+        shape = mix(pw, crown, 0.36 * broken);
+    }
+    let base_noise = mix(CL_FAR_FIELD, shape, fade);
+    // The height profile: an uneven base, a rounded top lower where the coverage is thin
     // (tops narrower than bases); the overcast deck fills the layer, its underside uneven
     // (hanging lower where the noise's cells are dense); a storm deck's tops stand as
     // towers by the macro noise.
-    var top = cl_top(c);
+    var top = cl_top(c) * mix(1.0, 0.32 + 0.68 * crown, broken);
     if storm > 0.0 {
         top = mix(top, mix(CL_STORM_TOPS, 1.0, smoothstep(0.35, 0.75, cl_macro(p))), storm);
     }
-    let under = CL_UNDERSIDE * over * (1.0 - fog) * (1.0 - n.g) * fade;
-    let g = smoothstep(under, under + mix(0.1, 0.25, over), hf) * (1.0 - smoothstep(top * mix(0.3, 0.6, over), top, hf));
+    // Lift thin pockets, let dense lobes hang down. Measure the profile in the space
+    // left above the lifted base, so wisps retain their integrated opacity in fog.
+    let relief = mix(CL_UNDERSIDE.x, CL_UNDERSIDE.y, over) * mix(1.0, resolved, fog);
+    let under = relief * clamp(0.5 - 0.5 * bank + 0.55 * (CL_FAR_FIELD - base_noise), 0.0, 1.0)
+        * fade * min(1.0, top * 2.0);
+    let span = top - under;
+    let hn = clamp((hf - under) / span, 0.0, 1.0);
+    let g = smoothstep(0.0, mix(0.15, 0.25, over) / top, hn)
+        * (1.0 - smoothstep(mix(0.3, 0.6, over), 1.0, hn));
     if g <= 0.0 {
-        return sigma;
+        return CloudSample(sigma, hf, 0.0);
     }
     // Erode the (height-shaped) coverage with the noise (after Schneider 2015), so the
     // silhouettes are the noise's billows; less in a continuous deck and in the data's fog.
     let erosion = mix(mix(CL_EROSION, CL_EROSION_OVERCAST, over), CL_EROSION_FOG, fog);
     let ramp = mix(mix(CL_RAMP, CL_RAMP_OVERCAST, over), CL_RAMP_FOG, fog);
-    let field = c * g - (1.0 - base_noise) * erosion;
-    var d = cl_remap(field, 0.0, ramp);
+    // Soften the shadowed floor of solid cumulus. Even a completely covered cell
+    // can admit light between billows at its base. Keep full decks continuous.
+    let pockets = (1.0 - over) * (1.0 - smoothstep(0.0, 0.42, hn));
+    let core = mix(1.0, 0.50 + 0.50 * crown, broken);
+    let field = c * core * g - (1.0 - base_noise) * erosion * (1.0 + 0.8 * pockets);
+    var d = cl_remap(field, 0.0, ramp + 0.14 * broken);
     if d <= 0.0 && fog <= 0.0 {
-        return sigma;
+        return CloudSample(sigma, hf, 0.0);
     }
-    if d > 0.0 && dist < CL_DETAIL_FAR {
+    if d > 0.0 && dist < CL_DETAIL_FAR && fog < 1.0 {
         // The fine noise erodes the density; without it (the marches towards the light)
         // its mean does, so they find the optical depth the view's march does.
         var dmod = 0.5;
         if detail {
             let dcell = 1.0 / (frame.weather.cloud_map.z * clouds.shape.y);
             let duv = vec3<f32>(uv.x * clouds.shape.y, hb / dcell * CL_NOISE_SQUASH, uv.y * clouds.shape.y);
-            let dn = textureSampleLevel(noise_detail, noise_samp, duv, 0.0);
+            let dn = textureSampleLevel(noise_detail, noise_samp, duv + warp / dcell, 0.0);
             let dfbm = dn.r * 0.625 + dn.g * 0.25 + dn.b * 0.125;
             // Wispy at the base, billowy higher up (three-geospatial's modifier).
-            dmod = mix(pow(dfbm, 6.0), 1.0 - dfbm, cl_remap(hf, 0.2, 0.4));
+            dmod = mix(pow(dfbm, 6.0), 1.0 - dfbm, cl_remap(hn, 0.2, 0.4));
         }
         let near = 1.0 - smoothstep(CL_DETAIL_FAR * 0.5, CL_DETAIL_FAR, dist);
         // (The density doubled before the erosion, as takram three-geospatial's detail
         // step does: the core stays solid, the edges fray.)
-        let amount = near * fade;
+        let amount = near * fade * (1.0 - 0.4 * broken);
         d = cl_remap(d * mix(1.0, 2.0, amount), dmod * CL_DETAIL * amount, 1.0);
     }
+    // A very thin column can contribute a wisp but never an opaque speck.
+    d *= mix(1.0, smoothstep(0.05, 0.55, c), broken);
     // Denser with height inside the column (its mean kept).
-    let hn = clamp(hf / max(top, 0.05), 0.0, 1.0);
     d *= CL_BASE_DENSITY + 2.0 * (1.0 - CL_BASE_DENSITY) * hn;
     var lit = d * clouds.layer.z;
     if layered && fog > 0.0 {
@@ -441,9 +467,9 @@ fn cl_extinction(p: vec3<f32>, h: f32, cov: vec4<f32>, dist: f32, detail: bool, 
         let tau = -log(1.0 - min(cov.y, 0.98));
         let slant = max(cl_layer_dir(p.xz).y, 0.02);
         let soft = g * (1.0 + CL_FOG_NOISE * (2.0 * base_noise - 1.0)) * (CL_BASE_DENSITY + 2.0 * (1.0 - CL_BASE_DENSITY) * hn);
-        lit = mix(lit, soft * tau * slant / (clouds.layer.y * top * CL_FOG_FILL), fog);
+        lit = mix(lit, soft * tau * slant / (clouds.layer.y * span * CL_FOG_FILL), fog);
     }
-    return sigma + lit;
+    return CloudSample(sigma + lit, hn, mix(bank, crown - 0.5, 0.65 * broken));
 }
 
 // Optical depth from camera-relative `p` towards the light (a short march with growing
@@ -452,15 +478,20 @@ fn cl_light_depth(p: vec3<f32>, fp: f32, dist: f32, fog: f32) -> f32 {
     let l = clouds.light_dir.xyz;
     var tau = 0.0;
     var s = 0.0;
+    // A long last stride can straddle the top. Only integrate the part in the cloud,
+    // even if the midpoint of the original stride would have missed the cloud.
+    let up = normalize(p + vec3<f32>(0.0, WX_EARTH_RADIUS + max(frame.camera_pos.y, 0.0), 0.0));
+    let end = cl_shell(cl_height(p), dot(up, l), clouds.layer.x + clouds.layer.y).y;
     var stride = CL_LIGHT_STEP * clamp(clouds.layer.y / 1200.0, 0.5, 2.0);
     for (var i = 0u; i < CL_LIGHT_STEPS; i++) {
-        let q = p + l * (s + 0.5 * stride);
-        let h = cl_height(q);
-        if h > clouds.layer.x + clouds.layer.y {
+        let ds = min(stride, end - s);
+        if ds <= 0.0 {
             break;
         }
+        let q = p + l * (s + 0.5 * ds);
+        let h = cl_height(q);
         let cov = cl_cover(q, fp * 2.0, fog);
-        tau += cl_extinction(q, h, cov, dist, false, fog) * stride;
+        tau += cl_extinction(q, h, cov, dist, false, fog).sigma * ds;
         s += stride;
         stride *= 2.0;
     }
@@ -542,13 +573,17 @@ const CL_FOG_SHADE: f32 = 0.3;
 // `FogColor` (the flat layer's colour there), which keeps a share of the shading.
 // The shading works on the display colour as an exposure does (1 - (1 - c)^rel): a bright
 // cloud colour gains towards white without clipping, a dark one keeps its hue.
-fn cl_shade(model: vec3<f32>, flat_col: vec4<f32>, fog: f32) -> vec3<f32> {
+fn cl_shade(model: vec3<f32>, flat_col: vec4<f32>, fog: f32, sample: CloudSample) -> vec3<f32> {
     if !wx_layer_on() {
         return model;
     }
     let rel = clamp(luminance(model) / max(cl_reference(), 1e-12), CL_SHADE_RANGE.x, CL_SHADE_RANGE.y);
     let stored = clamp(flat_col.rgb, vec3<f32>(0.0), vec3<f32>(0.97));
     let lit = ds_display(vec3<f32>(1.0) - pow(vec3<f32>(1.0) - stored, vec3<f32>(rel)));
-    let fogged = frame.data_sky.band_color.rgb * mix(1.0, clamp(rel, 0.6, 1.3), CL_FOG_SHADE * clouds.shape.w);
+    // At total fog there is no direct light march. Keep the table hue and a little
+    // diffuse relief from the depth in the bank, even for broken clouds.
+    let relief = clamp(1.0 + 0.35 * (sample.height - 0.4) - 0.45 * sample.bank, 0.65, 1.35);
+    let fogged = frame.data_sky.band_color.rgb * relief
+        * mix(1.0, clamp(rel, 0.6, 1.3), CL_FOG_SHADE * clouds.shape.w);
     return mix(lit, fogged, fog);
 }

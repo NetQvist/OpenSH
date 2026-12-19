@@ -164,7 +164,7 @@ impl CloudKind {
     /// more).
     pub fn thickness_m(self) -> f32 {
         match self {
-            Self::Broken => 700.0,
+            Self::Broken => 1500.0,
             Self::Overcast => 900.0,
             Self::Storm => 2000.0,
         }

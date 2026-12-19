@@ -430,7 +430,25 @@ fn gpu_clouds_fogged_volume_is_as_opaque_as_the_flat_layer() {
             r.set_cloud_layers(&[Some(&layer), Some(&layer), Some(&layer)])
                 .unwrap();
             shot(&mut r, eye(20.0, pitch), 40.0);
-            let (opacity, _) = picture_means(&maps(&r));
+            let m = maps(&r);
+            let (opacity, _) = picture_means(&m);
+            if alpha == 204 {
+                // Remove opacity from the premultiplied light. Even in total fog a
+                // uniformly coloured layer should show diffuse relief in its banks.
+                let mut shade: Vec<_> = m
+                    .picture
+                    .iter()
+                    .filter(|p| p[3] < 0.9)
+                    .map(|p| p[1] / (1.0 - p[3]))
+                    .collect();
+                shade.sort_unstable_by(f32::total_cmp);
+                let n = shade.len();
+                assert!(n > m.picture.len() / 2);
+                assert!(
+                    shade[9 * n / 10] > 1.04 * shade[n / 10],
+                    "flat fog at {pitch}°"
+                );
+            }
             let want = f32::from(alpha) / 255.0;
             eprintln!("fogged, {pitch}° up, layer opacity {want:.2}: volume {opacity:.3}");
             assert!(

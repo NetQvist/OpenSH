@@ -63,6 +63,13 @@ fn fs_final(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // the weather's mean shadow away.
     let scaled = clamp(1.0 - (1.0 - m) * o / max(mean_o, 1e-3), 0.0, 1.0);
     let surface = select(1.0 - o, scaled, params.p.y > 0.5);
-    let shaft = min(scaled / max(m, 1e-3), 8.0);
+    // The shafts keep the lobe's mean. Where the volume shades less of the map than the
+    // weather's mean asks (few, dense clouds), the scale above clips at black and its mean
+    // rises above m; the light then follows the volume's own pattern against its mean.
+    var light = scaled;
+    if (1.0 - m) > mean_o {
+        light = m * (1.0 - o) / max(1.0 - mean_o, 1e-3);
+    }
+    let shaft = min(light / max(m, 1e-3), 8.0);
     return vec4<f32>(surface, shaft, 0.0, 1.0);
 }
