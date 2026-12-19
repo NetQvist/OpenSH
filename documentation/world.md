@@ -162,7 +162,8 @@ with an upload cap) and the game's `land` module is the reference client
    uploaded ancestor (`coast::draw_ids`).
 3. Harbours: the locations near the player, assembled into scene instances
    (`opensh_app::harbour::HarbourKit::build`, on a worker thread), uploaded once and
-   placed in the frame like units.
+   placed in the frame like units; each library file's morphing parts are listed in its
+   model's `morphs` for the morph runtime (`rendering/animation.md`, "Vertex morphs").
 
 ## Coastlines (`coast`)
 Coastlines are extracted by marching squares on the mask (land = non-zero):

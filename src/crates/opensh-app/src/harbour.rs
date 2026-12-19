@@ -3,6 +3,13 @@
 //! trees); this module resolves them against `data/Library/*.dat` and builds one model per
 //! library file with every placement as a part, so the renderer instances the pieces.
 //!
+//! Morphing parts (figures, flags, birds: a `MeshAnimation` or `SynchroMesh` node whose
+//! file carries its own morph track, `opensh_assets::morph`) keep the library file's built
+//! mesh, shared by every placement of the piece, and the file's model lists them in
+//! [`Model::morphs`] (one entry per library part, on a node of its own), so the game's morph
+//! runtime loops them on game time; all placements of a part move in step, as a ship
+//! class's flags do. Morph nodes without a track stay plain parts (their stored shape).
+//!
 //! Placement: the location's position (degrees → map metres, ADR 0014) and heading (read
 //! as clockwise from north, `Location::yaw`), the instance chain of the placement file
 //! converted by `opensh_assets::frame`. Heights: harbour pieces keep their stored height
@@ -20,6 +27,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use glam::{DVec3, Mat4, Vec3};
+use opensh_assets::morph::PartMorph;
 use opensh_assets::{AssetCache, MeshAsset, Model, ModelBuilder, ModelNode, Part, frame};
 use opensh_formats::container::ObjectId;
 use opensh_formats::scene::Scene;
@@ -31,8 +39,55 @@ use opensh_world::{CellCache, Locations, TerrainDatabase};
 /// A library piece ready to place: its parts relative to the piece's own node.
 #[derive(Debug, Clone)]
 struct Piece {
-    /// (mesh, transform relative to the piece node).
-    parts: Vec<(Arc<MeshAsset>, Mat4, String)>,
+    /// (mesh, transform relative to the piece node, name, the part's own morph: index into
+    /// the library file's [`Model::morphs`]).
+    parts: Vec<(Arc<MeshAsset>, Mat4, String, Option<usize>)>,
+}
+
+/// The parts placed from one library file, and its morphing parts used so far.
+#[derive(Debug)]
+struct FilePlaced {
+    parts: Vec<Part>,
+    /// Model nodes: the placements' node, then one per morphing part.
+    nodes: Vec<ModelNode>,
+    morphs: Vec<PartMorph>,
+    /// Library file's morph index → node in `nodes`.
+    morph_nodes: HashMap<usize, usize>,
+}
+
+impl Default for FilePlaced {
+    /// No parts; the placements' node.
+    fn default() -> Self {
+        Self {
+            parts: Vec::new(),
+            nodes: vec![ModelNode {
+                name: "placements".into(),
+                parent: None,
+                local: Mat4::IDENTITY,
+            }],
+            morphs: Vec::new(),
+            morph_nodes: HashMap::new(),
+        }
+    }
+}
+
+impl FilePlaced {
+    /// The node of library morph `index` of `kit` (added on first use).
+    fn morph_node(&mut self, kit: &Model, index: usize) -> usize {
+        if let Some(&n) = self.morph_nodes.get(&index) {
+            return n;
+        }
+        let pm = &kit.morphs[index];
+        let node = self.nodes.len();
+        self.nodes.push(ModelNode {
+            name: kit.nodes[pm.node].name.clone(),
+            parent: Some(0),
+            local: Mat4::IDENTITY,
+        });
+        self.morphs.push(PartMorph { node, ..pm.clone() });
+        self.morph_nodes.insert(index, node);
+        node
+    }
 }
 
 /// One library file built once, with its pieces by node id.
@@ -50,12 +105,15 @@ pub struct Placement {
     pub world: DVec3,
     /// True for pieces of a settlement block.
     pub on_land: bool,
+    /// The piece has a morphing part (in its file's [`Model::morphs`]).
+    pub morphs: bool,
 }
 
 /// The harbours around a place, as models placed in a local frame.
 #[derive(Debug, Default)]
 pub struct Harbours {
-    /// One model per library file, parts in the local frame.
+    /// One model per library file, parts in the local frame; its morphing parts in
+    /// [`Model::morphs`].
     pub models: Vec<Model>,
     /// Every placed piece.
     pub placements: Vec<Placement>,
@@ -165,6 +223,15 @@ impl KitFile {
             pieces: HashMap::new(),
             path: path.to_string(),
         };
+        // The parts that loop their file's own morph: part node → morph index.
+        let own: HashMap<usize, usize> = kit
+            .model
+            .morphs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.own.is_some())
+            .map(|(i, m)| (m.node, i))
+            .collect();
         // Resolve lazily: remember which model node each id became.
         for (id, node) in ids {
             let piece = node.map(|node| {
@@ -175,7 +242,13 @@ impl KitFile {
                         .parts
                         .iter()
                         .filter(|p| kit.model.is_descendant(p.node, node))
-                        .map(|p| (p.mesh.clone(), inverse * p.transform, p.name.clone()))
+                        .map(|p| {
+                            let morph = own
+                                .get(&p.node)
+                                .copied()
+                                .filter(|&i| Arc::ptr_eq(&kit.model.morphs[i].mesh, &p.mesh));
+                            (p.mesh.clone(), inverse * p.transform, p.name.clone(), morph)
+                        })
                         .collect(),
                 }
             });
@@ -283,7 +356,7 @@ impl HarbourKit {
         let kits = &mut self.kits;
         let geometry_only = self.geometry_only;
         // Placed parts per library file.
-        let mut placed: HashMap<String, Vec<Part>> = HashMap::new();
+        let mut placed: HashMap<String, FilePlaced> = HashMap::new();
         for &loc in near {
             let Some(path) = loc.dat_path() else { continue };
             let scene = match cache.scene(vfs, &path) {
@@ -314,7 +387,9 @@ impl HarbourKit {
                         .inspect_err(|e| tracing::warn!("{file}: {e}"))
                         .ok()
                 });
-                let Some(Some(piece)) = kit.as_ref().and_then(|k| k.pieces.get(&inst.target))
+                let Some((kit, Some(piece))) = kit
+                    .as_ref()
+                    .and_then(|k| Some((k, k.pieces.get(&inst.target)?)))
                 else {
                     out.unresolved += 1;
                     continue;
@@ -353,12 +428,14 @@ impl HarbourKit {
                 out.placements.push(Placement {
                     world: DVec3::new(wx, f64::from(p.y) + lift, wz),
                     on_land: loc.on_land,
+                    morphs: piece.parts.iter().any(|p| p.3.is_some()),
                 });
                 let list = placed.entry(file.to_string()).or_default();
-                for (mesh, t, name) in &piece.parts {
-                    list.push(Part {
+                for (mesh, t, name, morph) in &piece.parts {
+                    let node = morph.map_or(0, |i| list.morph_node(&kit.model, i));
+                    list.parts.push(Part {
                         name: name.clone(),
-                        node: 0,
+                        node,
                         transform: world_m * *t,
                         mesh: mesh.clone(),
                     });
@@ -376,22 +453,79 @@ impl HarbourKit {
         }
         let mut files: Vec<_> = placed.into_iter().collect();
         files.sort_by(|a, b| a.0.cmp(&b.0));
-        for (file, parts) in files {
+        for (file, placed) in files {
             let Some(Some(kit)) = kits.get(&file) else {
                 continue;
             };
-            tracing::debug!("{}: {} parts placed", kit.path, parts.len());
+            tracing::debug!(
+                "{}: {} parts placed, {} morphing",
+                kit.path,
+                placed.parts.len(),
+                placed.morphs.len()
+            );
             out.models.push(Model {
-                parts,
+                parts: placed.parts,
                 materials: kit.model.materials.clone(),
-                nodes: vec![ModelNode {
-                    name: "placements".into(),
-                    parent: None,
-                    local: Mat4::IDENTITY,
-                }],
+                nodes: placed.nodes,
+                morphs: placed.morphs,
                 ..Default::default()
             });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_assets::morph::MorphBase;
+    use opensh_formats::scene::Mesh;
+
+    /// A library file's morphing part placed twice becomes one node and one morph of the
+    /// file's model (its built mesh shared by both placements).
+    #[test]
+    fn morphing_parts_get_one_node_shared_by_their_placements() {
+        let mesh = Arc::new(MeshAsset::default());
+        let base = Arc::new(MorphBase {
+            raw: Mesh {
+                id: ObjectId(1),
+                unknown8: 0,
+                positions: Vec::new(),
+                faces: Vec::new(),
+                uvs: Vec::new(),
+                uv_channels: Vec::new(),
+                normals: None,
+            },
+            remap: Arc::from(Vec::new()),
+        });
+        let node = |name: &str, parent| ModelNode {
+            name: name.into(),
+            parent,
+            local: Mat4::IDENTITY,
+        };
+        let kit = Model {
+            nodes: vec![
+                node("root", None),
+                node("other", Some(0)),
+                node("figure", Some(0)),
+            ],
+            morphs: vec![PartMorph {
+                node: 2,
+                mesh: mesh.clone(),
+                base,
+                own: None,
+            }],
+            ..Default::default()
+        };
+        let mut placed = FilePlaced::default();
+        let first = placed.morph_node(&kit, 0);
+        let again = placed.morph_node(&kit, 0);
+        assert_eq!((first, again), (1, 1));
+        assert_eq!(placed.nodes.len(), 2);
+        assert_eq!(placed.nodes[1].name, "figure");
+        assert_eq!(placed.nodes[1].parent, Some(0));
+        assert_eq!(placed.morphs.len(), 1);
+        assert_eq!(placed.morphs[0].node, 1);
+        assert!(Arc::ptr_eq(&placed.morphs[0].mesh, &mesh));
     }
 }

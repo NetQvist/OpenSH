@@ -12,6 +12,11 @@
 //! [`HARBOUR_LOAD`] of the eye are built (all their locations in one scene, so library
 //! pieces shared by a harbour and its town upload once); squares beyond [`HARBOUR_KEEP`]
 //! are released.
+//!
+//! The pieces' morphing parts (figures, flags, birds) loop their file's own morph on game
+//! time ([`Land::pose_morphs`], `world::morphs`): one morph mesh per library part and area,
+//! shared by its placements; an area is posed while its morphing placements lie within
+//! [`MORPH_RANGE`] of the render origin.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -34,6 +39,7 @@ use opensh_world::{LandCover, Locations, TerrainDatabase};
 
 use crate::session::MissionInfo;
 use crate::view::ViewFrame;
+use crate::world::morphs::{MORPH_RANGE, MorphRigs};
 
 mod forests;
 mod sites;
@@ -163,8 +169,51 @@ struct Request {
 struct Built {
     key: AreaKey,
     origin: DVec3,
-    scene: Result<(SceneUpload, AreaCounts)>,
+    scene: Result<(SceneUpload, AreaCounts, AreaMorphs)>,
     time: Duration,
+}
+
+/// An area's morphing parts: per library file its rigs (one per morphing library part,
+/// shared by its placements), and the world box of the placements that carry them.
+#[derive(Debug, Default)]
+struct AreaMorphs {
+    rigs: Vec<MorphRigs>,
+    /// (min, max), world metres.
+    bounds: Option<(DVec3, DVec3)>,
+}
+
+impl AreaMorphs {
+    /// Adds the area's models to `importer` and makes the rigs of their morphing parts;
+    /// the placements carrying them give the box.
+    fn of(h: &opensh_app::harbour::Harbours, importer: &mut SceneImporter) -> Self {
+        let mut rigs = Vec::new();
+        for m in &h.models {
+            let placed = importer.add_model(m, Mat4::IDENTITY);
+            if m.morphs.is_empty() {
+                continue;
+            }
+            let r = MorphRigs::of(m, &[], Vec::new(), importer, &placed.parts);
+            if !r.is_empty() {
+                rigs.push(r);
+            }
+        }
+        let bounds =
+            h.placements
+                .iter()
+                .filter(|p| p.morphs)
+                .fold(None, |b: Option<(DVec3, DVec3)>, p| {
+                    Some(b.map_or((p.world, p.world), |(lo, hi)| {
+                        (lo.min(p.world), hi.max(p.world))
+                    }))
+                });
+        Self { rigs, bounds }
+    }
+
+    /// Whether a morphing placement lies within [`MORPH_RANGE`] of world point `at`.
+    fn near(&self, at: DVec3) -> bool {
+        self.bounds
+            .is_some_and(|(lo, hi)| at.clamp(lo, hi).distance(at) <= f64::from(MORPH_RANGE))
+    }
 }
 
 /// What an area holds.
@@ -217,9 +266,7 @@ impl HarbourWorker {
                         .build(&vfs, &mut cache, &near, rules, req.origin, &mut ground)
                         .map(|h| {
                             let mut importer = SceneImporter::new();
-                            for m in &h.models {
-                                importer.add_model(m, Mat4::IDENTITY);
-                            }
+                            let morphs = AreaMorphs::of(&h, &mut importer);
                             let counts = AreaCounts {
                                 used: h.used,
                                 pieces: h.placements.len(),
@@ -229,7 +276,7 @@ impl HarbourWorker {
                             // The CPU side of the upload (mip chains, vertices) here on
                             // the worker; the render thread only copies, a slice a frame.
                             SceneUpload::prepare(importer.finish())
-                                .map(|up| (up, counts))
+                                .map(|up| (up, counts, morphs))
                                 .map_err(anyhow::Error::from)
                         })
                         .and_then(|r| r);
@@ -282,6 +329,7 @@ struct Uploading {
     origin: DVec3,
     upload: SceneUpload,
     counts: AreaCounts,
+    morphs: AreaMorphs,
     /// Build time on the worker.
     built: Duration,
     /// Render-thread time spent on the upload so far.
@@ -299,6 +347,8 @@ struct Area {
     origin: DVec3,
     scene: UploadedScene,
     counts: AreaCounts,
+    /// Its morphing parts, bound to `scene`.
+    morphs: AreaMorphs,
 }
 
 /// Counters for the log and tests.
@@ -508,6 +558,24 @@ impl Land {
         }
     }
 
+    /// Poses the harbour pieces' morphing parts at game time `now` (s; their file's own
+    /// loops) in the areas whose morphing placements lie within [`MORPH_RANGE`] of the
+    /// render origin (`frame_origin`, mission frame). The cost is per library part of an
+    /// area, not per placement. Call before [`crate::world::World::pose_morphs`], which
+    /// blends every posed mesh on the GPU.
+    pub fn pose_morphs(&self, renderer: &mut Renderer, frame_origin: DVec3, now: f64) {
+        let at = self.world_of(frame_origin);
+        for slot in self.harbours.values() {
+            if let Slot::Ready(a) = slot
+                && a.morphs.near(at)
+            {
+                for r in &a.morphs.rigs {
+                    r.pose_loops(renderer, now);
+                }
+            }
+        }
+    }
+
     /// Counters.
     pub fn stats(&self) -> LandStats {
         let st = self.terrain.stats();
@@ -568,7 +636,12 @@ impl Land {
         }
         for slot in self.harbours.into_values() {
             match slot {
-                Slot::Ready(a) => renderer.release_scene(a.scene),
+                Slot::Ready(mut a) => {
+                    for r in &mut a.morphs.rigs {
+                        r.release(renderer);
+                    }
+                    renderer.release_scene(a.scene);
+                }
                 Slot::Uploading(u) => renderer.cancel_scene_upload(u.upload),
                 Slot::Pending | Slot::Empty => {}
             }
@@ -630,11 +703,12 @@ impl Land {
                 continue;
             }
             let slot = match built.scene {
-                Ok((upload, counts)) if upload.total_items() > 0 => {
+                Ok((upload, counts, morphs)) if upload.total_items() > 0 => {
                     Slot::Uploading(Box::new(Uploading {
                         origin: built.origin,
                         upload,
                         counts,
+                        morphs,
                         built: built.time,
                         spent: Duration::ZERO,
                         steps: 0,
@@ -681,10 +755,15 @@ impl Land {
                 let Some(Slot::Uploading(u)) = self.harbours.remove(&key) else {
                     return;
                 };
+                let mut morphs = u.morphs;
+                for r in &mut morphs.rigs {
+                    r.upload(renderer, &scene);
+                }
                 Slot::Ready(Box::new(Area {
                     origin: u.origin,
                     scene,
                     counts: u.counts,
+                    morphs,
                 }))
             }
             Err(e) => {
@@ -707,8 +786,11 @@ impl Land {
             .collect();
         for k in far {
             match self.harbours.remove(&k) {
-                Some(Slot::Ready(a)) => {
+                Some(Slot::Ready(mut a)) => {
                     tracing::info!("harbour area {k:?} released");
+                    for r in &mut a.morphs.rigs {
+                        r.release(renderer);
+                    }
                     renderer.release_scene(a.scene);
                 }
                 Some(Slot::Uploading(u)) => {

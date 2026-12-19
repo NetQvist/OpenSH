@@ -164,7 +164,11 @@
     chains, vertices), and the render thread creates the GPU resources a slice per frame
     (`Renderer::step_scene_upload`, 1.5 ms budget while playing, unlimited when loading;
     one area at a time); the finished scene is drawn as instances relative to the frame's
-    origin; squares beyond 45 km are released (an upload under way is cancelled).
+    origin; squares beyond 45 km are released (an upload under way is cancelled). The
+    pieces' morphing parts (figures, flags, birds) keep one mesh per library part and
+    area, bound to their file's morph on upload and looped on game time while within
+    2.5 km of the render origin (`Land::pose_morphs`; `rendering/animation.md`, "Vertex
+    morphs").
   - Forests (`land/forests.rs`, `rendering/forests.md`): the patches of the mission day's
     terrain types stamped in 2 km blocks within the trees' 10 km range on a "forests"
     worker thread; the tree kit uploaded once a slice per frame; the trees drawn as

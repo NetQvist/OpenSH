@@ -102,6 +102,13 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
   on game time from a phase by the node (*ours*: a ship's flags do not wave in step):
   nation flags, pennants, sails, harbour figures, oarsmen and gun crews of ship libraries.
   OAE's victory pennants on the player's tower likewise (`PennantModels::pose_morphs`).
+  The placed harbour and settlement pieces (figures, flags, birds) likewise: the harbour
+  build (`opensh_app::harbour`) keeps each morphing library part's built mesh, shared by all
+  its placements in an area (they move in step, phase by part), and lists it in the file's
+  `Model::morphs`; `Land::pose_morphs` loops an area's rigs while its morphing placements
+  lie within `MORPH_RANGE`, before `World::pose_morphs` blends (cost per library part of
+  an area, not per placement). Morph nodes without a track (a motorcycle, one worker in
+  stock) stay in their stored shape. The viewer's coast view does not pose them.
 - **Fitting**: the boat's raised flag plays the hold clip's morph (`FLG_Play`) while the
   flag is up and past its up clip (`FittingRig::wave_time`); the rest shape otherwise.
 - **Deck crew** (`opensh_assets::deck_crew`, OAE): each figure's graph (`CoD_…`) runs on the
@@ -130,7 +137,7 @@ Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
 | `MeshMorph`, `MorphPose` | A morph with its remap; `pose_at`, `looped`, `rest`; `sample` is the CPU reference. |
 | `PartMorph` | Per `Model::morphs` entry: node, mesh, base, own morph. |
 | `Renderer::share_morph`, `bind_morph`, `pose_morph`, `apply_morphs` | The GPU side: the frames are uploaded once per `MorphData` (reference counted), bound to scene meshes with a vertex map; `apply_morphs` runs one compute pass (`morph.wgsl`) that blends two frames into each posed mesh's vertices (its range of the shared vertex buffer, bound by offset; `renderer/morph.rs`), before the frame. A pose already written dispatches nothing. Without compute shaders the meshes keep the stored shape. |
-| `opensh::world::morphs::MorphRigs`, `World::pose_morphs` | Per loaded model its rigs; each frame the drawn units within `MORPH_RANGE` 2500 m (*ours*) are posed from game time (the player's boat last, so its flag and crew win on shared meshes). |
+| `opensh::world::morphs::MorphRigs`, `World::pose_morphs` | Per loaded model its rigs; each frame the drawn units within `MORPH_RANGE` 2500 m (*ours*) are posed from game time (the player's boat last, so its flag and crew win on shared meshes). Harbour areas keep rigs per library file (`opensh::land`, `Land::pose_morphs`). |
 
 Camera rule: a pose is a function of game time and the player's fitting state; the camera
 only chooses which models are posed, and a model seen again is posed from the time then.
@@ -188,7 +195,8 @@ five storage buffers per stage.
 - Unit: morph remap, octahedron normals, poses blending with the rest last, key thinning
   (`morph`); deck-figure replay drawn always or only now, head tracks, the wave order
   starting a wave drawn always or only now (`deck_crew`); tower figure names
-  (`tower_crew`);
+  (`tower_crew`); a placed library file's morphing part becomes one node and one morph of
+  its model, shared by its placements (`opensh_app::harbour`);
   `opensh-render` `gpu_morph_matches_the_cpu_reference` (compute pass vs `sample`, repeated
   pose dispatches nothing, rest, removal).
 - Real data (`real_morph`, `#[ignore]`): every `MeshAnimation` or `SynchroMesh` part of the
@@ -218,10 +226,7 @@ five storage buffers per stage.
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
 - Morphs on the CPU without compute shaders.
-- Morphs of placed harbour and settlement pieces: the harbour build
-  (`opensh_app::harbour::HarbourKit::build`) keeps only each piece's parts, and the game's
-  harbour areas upload a static scene, so the placed figures (whose files carry their own
-  morph tracks), flags and birds stay in their stored shape.
+- Morphs of the harbour pieces in the viewer's coast view (the game poses them).
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
   conditions.
 - Decorations on the rank patches (the rosters give none).

@@ -71,6 +71,10 @@ impl Scene3d {
         // The flags, pennants and figures that wave (`world::morphs`), while a view shows
         // the world (their poses are functions of the time: nothing to catch up).
         if self.world_seen(input) {
+            // The harbour pieces' figures, flags and birds (`land`), blended with the units'.
+            if let Some(land) = self.land.as_ref() {
+                land.pose_morphs(renderer, frame.origin, time);
+            }
             let morphed = self.world.pose_morphs(
                 renderer,
                 &snap.units,
