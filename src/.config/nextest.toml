@@ -28,8 +28,9 @@ dir = "target/nextest"
 # `par_sets` / `par_map`). 10 at once (2026-12-13, 16 logical cores, 32 GB): real-fast
 # 93 s at 6, 71 s at 10, 67 s at 14 (tests slowed by contention), at least 9 GB stayed free.
 real-data = { max-threads = 10 }
-# Headless GPU tests share one adapter.
-gpu = { max-threads = 2 }
+# Headless GPU tests share one adapter (24 GB). 6 at once: the 126 gpu tests 178-222 s wall at
+# 2, 71-114 s at 4, 54-94 s at 6, all passing (two alternating rounds, loaded machine).
+gpu = { max-threads = 6 }
 
 [profile.default]
 fail-fast = false

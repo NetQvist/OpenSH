@@ -55,6 +55,9 @@ Several agents and builds share this machine, so wall-clock timings drift with t
 build of about a minute (it was 45 s wall and 328 s CPU while 27 tests took over 1 s each:
 the wall time of a run is at least its longest test). Keep every unit test under about
 1 s; a longer synthetic test is a `stress_` test (`testing.md`).
+The unit run's wall time is set by its 126 `gpu_*` tests (some 510 s of test time, the
+longest 20 s): the `gpu` group runs 6 at once (`src/.config/nextest.toml`); at 2 the unit
+run of a full run took 264 s wall.
 
 **Full run** (`python tools/test.py full` on a clean copy, three sets, loaded machine): about
 24 min in all: fmt and clippy 48 s, unit and gpu tests 87 s (185 s with the build), doctests
