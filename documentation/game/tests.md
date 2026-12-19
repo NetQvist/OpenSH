@@ -131,19 +131,24 @@ seconds: an A* route over water round the land (800 m cells, 250 km; a course co
 clear only with water deep enough along it and no quay or pier wall across it, so she
 steers round the harbours' platforms, which the sea floor shows as water), astern when aground,
 torpedo attacks on merchants (closing at periscope depth, `fire <tube> bearing=` on the lead
-course), a turn away from a hull close ahead (in the harbour a stop for a hull ahead on
-the course to steer, not on her heading, so a boat stopped bow-on beside the U-tanker
-gets way on again), a dive from aircraft
+course), a turn away from a hull close ahead (in the harbour a stop for a hull under way
+ahead on the course to steer, not on her heading, so a boat stopped bow-on beside the
+U-tanker gets way on again; a hull lying still counts only within 300 m and is passed on
+the side of the course away from it), a dive from aircraft
 (a crash dive over deep water, 20 m above the floor over the shelf) and 50 m from escorts
 (less over a shallow floor; away from the nearest escort over water 8 m deeper than the keel,
 standard going down and slow at depth; a crippled boat does not dive again), a blow (`blow`) when crippled under water (damage water over 30 % of the reserve
 buoyancy, or the battery under 3 %) with no other depth order until she is up (given up
 after an hour if she does not rise, and not tried again for 6 hours), the watches relieved
-(`crew rest <room>; crew man <room>` for the diesel, electric, command, bridge and bow
-torpedo rooms when their mean fatigue reaches 60 % of the men's maximum or the room's level
+(`crew rest <room>; crew man <room>` for the diesel, electric, command and bridge rooms
+when their mean fatigue reaches 60 % of the men's maximum or the room's level
 is None, at most once an hour per room, counted as `reliefs`: an engine room at None stops
 its drive, twoteam/crew_spec_two_team.md 7.2 (A), and OAE's diesel watch gets there after
-about 21 hours on the surface),
+about 21 hours on the surface; the torpedo rooms are sent to the quarters on the way, so
+the quarters hold rested men to relieve the watches with, and the bow room is manned for an attack), the damage-control team called (`crew man damage-control`,
+at most once an hour) while water comes in (damage water over 0.5 % of the reserve buoyancy:
+a room's own men alone may not clear a hole, an empty room clears nothing,
+twoteam/damage_control_spec_two_team.md 5.4, 5.5 (A)),
 the patrol grid kept on its points with more than 40 m of water, a visit to a U-tanker in reach, the
 radio reports the set offers; a boat stuck for 3 hours is towed on (counted). After the
 patrol: the history and office pages drawn and the next patrol loaded from the office.

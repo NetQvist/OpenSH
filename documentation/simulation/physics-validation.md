@@ -41,7 +41,7 @@ periscope depth after (stock) VIIC 30 s, IIA 36 s, IXC 38 s, XXI 33 s, 12-16.3°
 12-17.3° up at most, caught at 60 m 63-76 m deep (the order given at 40 m reaches the planes
 7.2 s later, then they swing from full dive at 3°/s), back to periscope depth in 85-102 s and
 never more than 0.9 m above it, rising at 0.9-1.2 m/s at most. The XXI at 17 kt rises at
-2.4-2.8 m/s and runs past the order: stock 5.6 m, GWX 4.8 m, OAE 7.3 m (to keel 6.2 m, her
+2.4-2.8 m/s and runs past the order: stock 5.5 m, GWX 4.8 m, OAE 7.3 m (to keel 6.2 m, her
 surfaced draught). That is the specification's rule, not a fault of the model: the bow planes
 stand at full rise until she rises at a sixteenth of the error a second
 (twoteam/diving_spec_two_team.md 3.2 (A)) and then take 20 s to swing to full dive at the one

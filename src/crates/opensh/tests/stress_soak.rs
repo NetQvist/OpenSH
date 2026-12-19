@@ -72,6 +72,10 @@ const HARBOUR_DEPTH_M: f64 = 7.0;
 /// this far under the waterline (m).
 const WALL_PROBE_M: f64 = 1000.0;
 const WALL_DRAUGHT_M: f64 = 2.0;
+/// A hull slower than this (m/s) lies still; in the harbour one counts as ahead only within
+/// this distance (m).
+const STILL_MS: f64 = 0.3;
+const HARBOUR_STILL_M: f64 = 300.0;
 /// How far ahead the pilot sounds (m) at sea, and near the base.
 const LOOKAHEAD_M: f64 = 6000.0;
 const HARBOUR_LOOKAHEAD_M: f64 = 1200.0;
@@ -104,12 +108,18 @@ const SUBMERGE_M: f64 = 5000.0;
 /// A U-tanker within this range is visited once (m).
 const TANKER_M: f64 = 40_000.0;
 /// The working rooms whose tired watch the pilot relieves (script names), ...
-const WATCH_ROOMS: [(&str, opensh_sim::crew::Compartment); 5] = [
+const WATCH_ROOMS: [(&str, opensh_sim::crew::Compartment); 4] = [
     ("diesel", opensh_sim::crew::Compartment::DieselEngines),
     ("electric", opensh_sim::crew::Compartment::ElectricEngines),
     ("command", opensh_sim::crew::Compartment::CommandRoom),
     ("bridge", opensh_sim::crew::Compartment::Bridge),
+];
+/// The torpedo rooms: sent to the quarters on the way (the rested men the watches are
+/// relieved from; with every man at a station the quarters stand empty and a relief brings
+/// back the same tired men), the bow room manned for an attack.
+const TORPEDO_ROOMS: [(&str, opensh_sim::crew::Compartment); 2] = [
     ("bow-torpedo", opensh_sim::crew::Compartment::BowTorpedo),
+    ("stern-torpedo", opensh_sim::crew::Compartment::SternTorpedo),
 ];
 /// ... at this mean fatigue (share of the men's maximum), at most once in this long (s).
 const RELIEVE_FATIGUE: f64 = 0.6;
@@ -118,6 +128,8 @@ const RELIEVE_FATIGUE: f64 = 0.6;
 const BLOW_GIVE_UP_S: f64 = 3600.0;
 const BLOW_AGAIN_S: f64 = 6.0 * 3600.0;
 const RELIEVE_EVERY_S: f64 = 3600.0;
+/// Damage water (share of the reserve buoyancy) at which the damage-control team is called.
+const TEAM_FLOODING: f64 = 0.005;
 /// Progress window for the stuck check (s), and the least distance made good in it (m).
 const STUCK_WINDOW_S: f64 = 3.0 * 3600.0;
 const STUCK_MIN_M: f64 = 1500.0;
@@ -469,6 +481,10 @@ struct Pilot {
     next_report: f64,
     /// When each working room's watch was last relieved (s; [`WATCH_ROOMS`]).
     relieved: [f64; WATCH_ROOMS.len()],
+    /// When each torpedo room was last sent below or manned (s; [`TORPEDO_ROOMS`]).
+    torpedo_rooms: [f64; TORPEDO_ROOMS.len()],
+    /// When the damage-control team was last called (s).
+    team_at: f64,
     /// No new blow before this (s): the last one did not bring her up.
     blow_again: f64,
     loiter: usize,
@@ -496,6 +512,8 @@ impl Pilot {
             depth_order: None,
             next_report: 6.0 * 3600.0,
             relieved: [-1e9; WATCH_ROOMS.len()],
+            torpedo_rooms: [-1e9; TORPEDO_ROOMS.len()],
+            team_at: -1e9,
             blow_again: 0.0,
             loiter: 0,
             left: false,
@@ -588,6 +606,13 @@ impl Pilot {
         // drive, twoteam/crew_spec_two_team.md 7.2 (A); OAE's diesel watch gets there in
         // about a day on the surface).
         self.relieve(&mut orders, &snap, now);
+        // Water coming in (a hole from a collision or a hit): the damage-control team to
+        // help the rooms' own men clear it (twoteam/damage_control_spec_two_team.md 5.4,
+        // 5.5 (A); a room's men alone may not keep up, an empty room repairs nothing).
+        if flooding > TEAM_FLOODING && now - self.team_at > RELIEVE_EVERY_S {
+            orders.push("crew man damage-control".into());
+            self.team_at = now;
+        }
 
         // Crippled under water (heavy with damage water, or the battery flat): blow the
         // tanks and come up, whatever is near; no other depth order until she is up.
@@ -935,10 +960,12 @@ impl Pilot {
         .map(|o| (towards + o).rem_euclid(360.0))
         .find(|c| clear(state, here, *c, ahead.min(dist(here, target)), least))
         .unwrap_or(towards);
-        // A hull close ahead (harbour traffic, a convoy): stop in the harbour, else turn
-        // away from it. In the harbour "ahead" is on the course she is to steer, not her
-        // heading: stopped beside the U-tanker with her bow on it, a hull ahead of her
-        // heading would hold her there for good (she never gets way on to turn).
+        // A hull close ahead (harbour traffic, a convoy): in the harbour a stop for one under
+        // way, else a turn away from it. In the harbour "ahead" is on the course she is to
+        // steer, not her heading (stopped beside the U-tanker with her bow on it, a hull
+        // ahead of her heading would hold her there for good), and a hull lying still
+        // (moored, the tanker) counts only within [`HARBOUR_STILL_M`] and is passed: a stop
+        // for it would last for ever.
         let reach = if near_home { 900.0 } else { 500.0 };
         let along = if near_home { course } else { heading };
         let ahead_hull = state
@@ -954,12 +981,16 @@ impl Pilot {
             .map(|(i, _)| {
                 let b = &state.bodies[i];
                 let p = (b.position.x, b.position.z);
-                (dist(here, p), course_to(here, p))
+                (dist(here, p), course_to(here, p), b.speed.abs() > STILL_MS)
             })
-            .filter(|(d, c)| *d < reach && angle_diff(*c, along).abs() < 60.0)
+            .filter(|(d, c, moving)| {
+                *d < reach
+                    && angle_diff(*c, along).abs() < 60.0
+                    && (!near_home || *moving || *d < HARBOUR_STILL_M)
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let course = match ahead_hull {
-            Some((_, c)) if !near_home => {
+            Some((_, c, _)) if !near_home => {
                 let away = if angle_diff(c, heading) > 0.0 {
                     -70.0
                 } else {
@@ -967,13 +998,22 @@ impl Pilot {
                 };
                 (heading + away).rem_euclid(360.0)
             }
+            // Past a still hull in the harbour on the side of the course away from it.
+            Some((_, c, false)) => {
+                let away = if angle_diff(c, course) > 0.0 {
+                    -70.0
+                } else {
+                    70.0
+                };
+                (c + away).rem_euclid(360.0)
+            }
             _ => course,
         };
         self.steer(&mut orders, now, course);
         // Slow near the land: the way ahead shoals within 2 km, or the harbour.
         let shoal = !clear(state, here, heading, 2000.0, least);
         let slow = near_home || shoal;
-        let telegraph = if ahead_hull.is_some() && near_home {
+        let telegraph = if near_home && ahead_hull.is_some_and(|(_, _, moving)| moving) {
             "stop"
         } else if slow {
             "standard"
@@ -1073,6 +1113,24 @@ impl Pilot {
             orders.push(format!("crew man {name}"));
             self.relieved[k] = now;
             self.counts.reliefs += 1;
+        }
+        let attacking = matches!(self.mode, Mode::Attack { .. });
+        for (k, (name, room)) in TORPEDO_ROOMS.iter().enumerate() {
+            let Some(c) = crew.compartments.iter().find(|c| c.compartment == *room) else {
+                continue;
+            };
+            if now - self.torpedo_rooms[k] < RELIEVE_EVERY_S {
+                continue;
+            }
+            let order = if attacking && k == 0 && c.crew.is_empty() {
+                "man"
+            } else if self.mode == Mode::Transit && !c.crew.is_empty() {
+                "rest"
+            } else {
+                continue;
+            };
+            orders.push(format!("crew {order} {name}"));
+            self.torpedo_rooms[k] = now;
         }
     }
 
