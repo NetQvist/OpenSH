@@ -174,6 +174,11 @@ impl Renderer {
         self.scene_blur = radius.max(0.0);
     }
 
+    /// Ease very dark water in the main view, leaving the meter and secondary views alone.
+    pub fn set_underwater_visibility(&mut self, enabled: bool) {
+        self.underwater_visibility = enabled;
+    }
+
     /// Whether an opaque full-screen page hides the main view's 3D scene (a map): the
     /// main frames then draw only the interface layer and overlay over black, with no 3D
     /// preparation or passes (secondary views are drawn as usual); the auto-exposure keeps

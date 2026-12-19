@@ -550,11 +550,12 @@ pub(crate) fn view_camera(
 }
 
 /// Clears what a game's view leaves on the renderer and the museum has none of: the
-/// periscope's scene blur, the hidden world of a map page, the event camera's inset, the
+/// periscope blur, underwater visibility aid, hidden world, event camera inset, the
 /// interior, the launches and the storm's lightning and lens drops. A game paused under
 /// the menu sets its own again with its next frame; one that ended left them as they were.
 fn clear_game_views(renderer: &mut Renderer) {
     renderer.set_scene_blur(0.0);
+    renderer.set_underwater_visibility(false);
     renderer.set_world_hidden(false);
     if let Err(e) = renderer.set_secondary_view(None) {
         tracing::warn!("museum: event camera: {e}");

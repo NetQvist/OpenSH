@@ -465,6 +465,14 @@ const WAKE_STRIP_EDGE: f32 = 0.45;
 const WAKE_STRIP_FORE_MARGIN: f32 = 0.15;
 const WAKE_STRIP_WIDEN: vec2<f32> = vec2<f32>(0.3, 1.0);
 const WAKE_STRIP_ALONGSIDE: f32 = 0.65;
+// Extra lace where a high wave runs up a moving hull in streaking seas.
+const HULL_RUNUP_FOAM: f32 = 0.85;
+// Maximum variation of the unresolved wave variance across wind patches.
+const PATCH_VARIANCE: f32 = 0.55;
+// Dark adaptation on the nearby sea under a data sky. Limit the gain
+// to shadows, and reach it gradually by the end of civil twilight.
+const NIGHT_SEA_GAIN: f32 = 1.65;
+const NIGHT_SEA_SHOULDER: f32 = 0.014;
 // A hull's trail per recorded intensity (about 1.25 at flank): below WAKE_LACE_CORE, a lace.
 const WAKE_TRAIL_GAIN: f32 = 0.7;
 const WAKE_LACE_CORE: vec2<f32> = vec2<f32>(0.95, 1.45);
@@ -2127,8 +2135,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let slope = hull_map_slope(in.rel.xz, grid_spacing(in.ref_xz));
         der.x += slope.x;
         der.y += slope.y;
-        // Drawn as the wakes' lace (below), as faint as the band alongside.
-        wake.foam = max(wake.foam, WAKE_STRIP_ALONGSIDE * hm.y);
+        // The contact map already fades with speed, submergence and distance
+        // from the hull. Break up the strip as individual crests reach it.
+        let runup = contact * sqrt(ocean.wind.z) * smoothstep(0.0, 1.5, disp.y / max(ocean.surface.w, 0.05));
+        let strip = WAKE_STRIP_ALONGSIDE * hm.y + HULL_RUNUP_FOAM * runup;
+        wake.foam = max(wake.foam, min(strip, 1.0));
         wake.aerated = max(wake.aerated, hm.z);
     }
 
@@ -2254,7 +2265,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         // Turbulence damps the ripples: a smoother, glossier band.
         micro *= 1.0 - 0.6 * glassy;
     }
-    let a2 = clamp(unresolved + softened - calm_variance + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
+    // At range the small ripples survive only as a nearly uniform sheen.
+    // Vary their variance about its mean with the same world-space field
+    // as the resolved ripples. Leave glassy patches and calm seas alone.
+    let patch_cells = footprint_max * 40.0 * ocean.cascades[0].x;
+    let patches = smoothstep(80.0, 350.0, dist) * smoothstep(0.04, 0.20, ocean.surface.w)
+        * (1.0 - smoothstep(0.5, 1.5, patch_cells)) * (1.0 - glassy)
+        * PATCH_VARIANCE * (2.0 * broad - 1.0);
+    let roughness = unresolved * (1.0 + patches);
+    let a2 = clamp(roughness + softened - calm_variance + micro + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
     let fresnel = fresnel_look(n_dot_v, 0.5 * a2);
     // The sky is reflected as if lower than it is (REFLECTION_FLATTEN): the sea carries the
     // pale horizon colour, not the deep blue of the upper sky. The clouds in it are
@@ -2288,7 +2307,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         let facet = normalize(n - vec3<f32>(detail.x, 0.0, detail.y));
         let nv = max(dot(v, facet), 0.0);
         let core = mix(0.06, 0.32, smoothstep(0.0, 0.16, ocean.surface.w));
-        let variance = clamp((1.0 - calm) * unresolved + micro * core
+        let variance = clamp((1.0 - calm) * roughness + micro * core
             + sun_spread * sun_spread / 6.0 + SUN_SLOPE_VARIANCE, 1e-4, 1.0);
         let cover = (1.0 - frame.weather.clouds.w) * (1.0 - frame.weather.precip.y);
         let facing = smoothstep(0.0, 0.025, nv);
@@ -2362,6 +2381,16 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     let through = CREST_COLOR * ocean.look[1].w * e_sun * crest * (0.2 + towards_sun);
     var color = reflected * (1.0 - 0.45 * sea_patch.oil) + glint
         + (1.0 - fresnel) * (body + through * (1.0 - sea_patch.oil));
+    if data_sky_reflects() && l.y < 0.0 {
+        // Work in the sky's own exposure. A soft shoulder preserves the
+        // moon path and leaves zero radiance black. Fade before the horizon.
+        let shoulder = ds_display(vec3<f32>(NIGHT_SEA_SHOULDER)).x;
+        let relative = luminance(color) / max(shoulder, 1e-12);
+        let shadows = 1.0 / (1.0 + relative * relative);
+        let dark = smoothstep(0.0, sin(radians(6.0)), -l.y);
+        let near = 1.0 - smoothstep(100.0, 600.0, dist);
+        color *= 1.0 + (NIGHT_SEA_GAIN - 1.0) * dark * near * shadows;
+    }
     // A rough trough sees less sky between the swells. Approximate the
     // occlusion from signed elevation in units of local wave height.
     let trough = smoothstep(0.0, 1.5, -disp.y / max(ocean.surface.w, 0.05));

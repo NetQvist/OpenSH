@@ -31,6 +31,11 @@ impl Scene3d {
             }
             None => None,
         };
+        renderer.set_underwater_visibility(
+            self.underwater_visibility
+                && room.is_none()
+                && frame.mode == crate::view::ViewMode::External,
+        );
         // The event camera sees the world even when the main frame does not (a room, or
         // the own boat hidden in a first-person view).
         if let Some(mut view) = self.event_cam_view.take()

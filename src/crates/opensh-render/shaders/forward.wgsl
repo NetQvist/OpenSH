@@ -138,6 +138,9 @@ fn window_share(n_y: f32) -> f32 {
     return max((cos_b * acos(y) - x * sin_b * s) * sin2a / PI + atan(sin_b * s / x) / PI, 0.0);
 }
 
+// Share of the transmitted sun retained in the direct beam (our fit).
+const WATER_SUN_DIRECT: f32 = 0.3;
+
 // Diffuse light under water by the normal's up component: the window's sky (it carries
 // the whole sky's light, so a surface facing up gets the sky's light) and the water's glow
 // from every other direction (below, and the total internal reflection of the glow above
@@ -153,7 +156,12 @@ fn water_hemisphere(n_y: f32, depth: f32, focus: f32) -> vec3<f32> {
     let scattered = 0.45 * (1.0 - exp(-luminance(water_kd()) * depth));
     let diffuse_share = 0.5 * (1.0 - SNELL_COS);
     let window = mix(share * focus, diffuse_share, scattered);
-    return glow * (1.0 - share) + 0.93 * frame.sky_color.rgb * (window / (1.0 - SNELL_COS * SNELL_COS));
+    // Of the flux lost from the direct beam, scatter the water's albedo
+    // back through the window. It is diffuse, without the caustic pattern.
+    let albedo = water_scattering() / water_extinction();
+    let indirect = water_solar_flux() * ((1.0 - WATER_SUN_DIRECT) / PI) * albedo;
+    let sky = 0.93 * frame.sky_color.rgb * window + indirect * mix(share, diffuse_share, scattered);
+    return glow * (1.0 - share) + sky / (1.0 - SNELL_COS * SNELL_COS);
 }
 
 // Full underwater metering can expose pale paint like a light source in
@@ -210,12 +218,6 @@ fn caustics(p: vec3<f32>, local: vec3<f32>) -> vec2<f32> {
         * exp(-water_depth(p.y) / CAUSTIC_FADE);
     return vec2<f32>(2.0 * grey, strength);
 }
-
-// Share of the transmitted sun that still shines as a beam under the surface: the waves
-// spread the rest into the window's diffuse light (a fitted choice: at full strength the
-// sunlit deck of the dived boat showed white, the original's a soft grey,
-// documentation/rendering/under-water/surfaces-and-caustics.md, "Sun under water").
-const WATER_SUN_DIRECT: f32 = 0.3;
 
 // Preserve flux through a horizontal patch as refraction bends the beam
 // downwards. The final water_light already accounts for the vertical path.

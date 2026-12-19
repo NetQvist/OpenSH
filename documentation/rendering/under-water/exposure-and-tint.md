@@ -1,5 +1,16 @@
 # Rendering: under water, exposure and tint
 
+- **External camera option**. The window and headless stills apply the same
+  `[Video] UnderwaterVisibility` setting in `Scene3d::compose` (off by default).
+  Only the main external orbit view receives it. `lift_dark_water` in
+  `renderer/prepare/uniforms.rs` adds up to 1.5 EV to the displayed frame
+  according to the far water's linear luminance. Independently, it limits a
+  dark tint's opacity to 0.55 at each screen edge according to that tint's
+  linear luminance. Both adjustments are full at 0.01 and fade out by 0.06.
+  They ease in over the first metre after the last corner of the near plane
+  goes under. The exposure meter, water extinction, interface, secondary views
+  and simulation keep their usual inputs.
+
 - <a id="tint"></a>**Tint** (`tonemap.wgsl`, `Params::water_tint`;
   `UnderwaterLook::tint_along`, `Renderer` `water_tint`, `water_cut`): a see-through layer
   of the tables' `UnderwaterUpColor` / `UnderwaterDownColor` lies over the under-water part
@@ -27,6 +38,13 @@
   local/game/look/r7misc/`, local). There is no lower limit on the tint:
   GWX's black down colour at 1.0 makes its picture black from dusk to dawn looking steeply
   down or from about 100 m; the floor below lifts the fog colour only.
+- **Dark gradients** (`tonemap.wgsl`, *our choice*). For SDR, the tinted scene rounds
+  to the two neighbouring 8-bit sRGB levels in proportion to the fractional part.
+  A fixed threshold per pixel shared by the three channels keeps greys neutral and
+  stills steady. This happens before the interface and before the first 8-bit target,
+  including the compose pass's input. HDR retains its floating-point result.
+  `gpu_under_water_dark_tint_preserves_fractional_steps_and_black` checks a half
+  step, a repeat frame and an opaque black tint.
 - **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
   below the wavy surface above it) the auto exposure meters the frame in full (adaptation
   strength 1 instead of 0.75) and shows its average at the far water's own display

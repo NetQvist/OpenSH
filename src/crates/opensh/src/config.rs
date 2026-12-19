@@ -221,7 +221,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         "FullScreenMode={mode}\nAdaptiveVSync={}\nFrameCap={}\nRenderScale={}\nGamma={:.2}\n\
          AntiAliasing={}\nAnisotropy={}\nShadows={}\nBloom={}\nFieldOfView={}\nSharpen={}\n\
          UiFilter={}\nCrispText={}\nSurfaceDetail={}\nReflections={}\nClouds={}\nUpscaling={}\n\
-         MotionBlur={}\nLingeringFoam={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n\
+         MotionBlur={}\nLingeringFoam={}\nUnderwaterVisibility={}\nHdrOutput={}\nPaperWhite={}\nFloodWater={}\n\
          HullMaps={}\n",
         flag(g.adaptive_vsync),
         g.frame_cap,
@@ -241,6 +241,7 @@ fn graphics_text(g: &GraphicsOptions) -> String {
         opensh_ui::settings::upscaling_key(g.upscaling),
         flag(g.motion_blur),
         flag(g.lingering_foam),
+        flag(g.underwater_visibility),
         flag(g.hdr),
         g.paper_white,
         flag(g.flood_water),
@@ -317,6 +318,9 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     }
     if let Some(b) = v.get_bool("LingeringFoam") {
         g.lingering_foam = b;
+    }
+    if let Some(b) = v.get_bool("UnderwaterVisibility") {
+        g.underwater_visibility = b;
     }
     if let Some(b) = v.get_bool("HdrOutput") {
         g.hdr = b;

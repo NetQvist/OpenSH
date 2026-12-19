@@ -499,15 +499,18 @@ fn water_sun_transmission() -> f32 {
     return water_transmission(max(frame.sun_dir.y, 0.0), -water_sun_dir().y);
 }
 
+// Solar flux through a horizontal patch, including the cloud deck's mean
+// transmission. Both the water column and diffuse light on models see it.
+fn water_solar_flux() -> vec3<f32> {
+    return frame.sun_color.rgb * max(frame.sun_dir.y, 0.0)
+        * water_sun_transmission() * frame.weather.cloud_map2.z;
+}
+
 // Light scattered into the view ray `dir` over `dist` metres, starting at `depth` metres
 // below the surface (single scattering of the downwelling light; analytic along the ray).
 fn water_inscatter(dir: vec3<f32>, dist: f32, depth: f32) -> vec3<f32> {
     let c = water_extinction();
-    // Downwelling light just below the surface: the sun's and the sky's, less what the
-    // surface reflects (a few per cent).
-    let sun_up = max(frame.sun_dir.y, 0.0);
-    // (Under a cloud deck: its mean transmittance.)
-    let e_sun = frame.sun_color.rgb * sun_up * water_sun_transmission() * frame.weather.cloud_map2.z;
+    let e_sun = water_solar_flux();
     // The sky's light, with the night sky's glow and the moonlit sky, and the moon (the
     // only light at night; without them the water was black after dusk).
     let w = frame.weather;

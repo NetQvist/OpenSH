@@ -105,6 +105,33 @@ fn periscope_looks_along_the_heading() {
 }
 
 #[test]
+fn bridge_rise_is_smooth_on_both_bows_and_leaves_optics_on_the_mount() {
+    let mount = DVec3::new(0.1, 5.2, -1.0);
+    let b = boat(0.0);
+    let frame = |degrees: f64, zoomed: bool| {
+        View {
+            mode: ViewMode::Bridge,
+            bridge_eye: Some(mount),
+            look: degrees.to_radians(),
+            zoomed,
+            ..View::default()
+        }
+        .frame(&[b], Some(b.id))
+    };
+    let ahead = b.position + mount;
+    assert_eq!(frame(0.0, false).origin, ahead);
+    let starboard = frame(45.0, false);
+    let rise = starboard.origin.y - ahead.y;
+    assert!(rise > 0.0 && rise < 0.2);
+    assert_eq!(starboard.origin, frame(315.0, false).origin);
+    assert_eq!(starboard.origin, frame(90.0, false).origin);
+    assert!((ahead.y..starboard.origin.y).contains(&frame(30.0, false).origin.y));
+    let glasses = frame(45.0, true);
+    assert_eq!(glasses.origin, ahead);
+    assert_eq!(starboard.camera.forward(), glasses.camera.forward());
+}
+
+#[test]
 fn own_boat_drawn_in_the_optics_and_on_the_bridge() {
     let poses = [boat(0.0)];
     for mode in [

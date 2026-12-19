@@ -291,6 +291,15 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         let bright = smoothstep(0.0, 0.16, luminance(c - tint));
         let display = srgb_to_linear(mix(linear_to_srgb(c), t.rgb, t.a));
         c = mix(display, mix(c, tint, t.a), bright * smoothstep(0.35, 0.8, elevation));
+        // The first SDR target is 8-bit, even when compose follows. Dither
+        // the tinted scene here, before the HUD. A fixed sub-step per pixel
+        // shared by all channels keeps still water steady and greys neutral.
+        if params.hdr.x < 0.5 {
+            let noise = lens_hash(vec3<u32>(vec2<u32>(pos.xy), 0u)).w;
+            let codes = linear_to_srgb(c) * 255.0;
+            let round_up = select(vec3<f32>(0.0), vec3<f32>(1.0), fract(codes) > vec3<f32>(noise));
+            c = srgb_to_linear((floor(codes) + round_up) / 255.0);
+        }
     }
     if pos.x < params.bloom.z && pos.y < params.bloom.w {
         let u = textureLoad(ui_layer, vec2<i32>(pos.xy), 0);

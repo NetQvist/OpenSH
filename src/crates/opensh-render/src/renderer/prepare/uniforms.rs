@@ -1,5 +1,29 @@
 use super::*;
 
+/// Optional dark-water aid. Ramp in over the first metre after the entire
+/// near plane is under water. Work on this view's display copy so switching
+/// cameras never carries the lift into the exposure meter or the inset.
+fn lift_dark_water(post: &mut TonemapUniforms, near: f32, luminance: f32) {
+    const MAX_LIFT_EV: f32 = 1.5;
+    const MAX_TINT: f32 = 0.55;
+    const FADE_DEPTH_M: f32 = 1.0;
+    const DARK_RANGE: (f32, f32) = (0.01, 0.06);
+    use opensh_core::color::{luminance_rgb, srgb_to_linear};
+    use opensh_core::math::smoothstep;
+    let [a, b, c, _] = post.water_cut;
+    let depth = (c - a.abs() - b.abs()) * near;
+    let submerged = smoothstep(0.0, FADE_DEPTH_M, depth);
+    let dark = 1.0 - smoothstep(DARK_RANGE.0, DARK_RANGE.1, luminance);
+    post.post[2] += submerged * dark * MAX_LIFT_EV;
+    for tint in &mut post.water_tint {
+        // Even a moderately lit scene can have an opaque black down-tint.
+        let [r, g, b, _] = *tint;
+        let light = luminance_rgb([r, g, b].map(srgb_to_linear));
+        let shade = 1.0 - smoothstep(DARK_RANGE.0, DARK_RANGE.1, light);
+        tint[3] -= submerged * shade * (tint[3] - MAX_TINT).max(0.0);
+    }
+}
+
 impl Renderer {
     /// The frame uniform block (camera, light, shadows, weather, the point lights or lamps, the
     /// water at the camera), the precipitation and the shadow cascades; with `reflection`
@@ -376,6 +400,13 @@ impl Renderer {
         tonemap_uniforms.post[3] = (0.5 * frame.camera.fov_y).tan();
         tonemap_uniforms.water_tint = self.water_tint;
         tonemap_uniforms.water_cut = self.water_cut;
+        if main && self.underwater_visibility && self.camera_under_water {
+            lift_dark_water(
+                &mut tonemap_uniforms,
+                frame.camera.near,
+                self.ocean.look().underwater.display_luminance(),
+            );
+        }
         // The local tone step: the main view outdoors (or under water), with the bloom
         // chain's blur as the neighbourhood (`exposure::LocalTone`).
         let t = self.local_tone;
@@ -463,6 +494,23 @@ pub(crate) fn waterline_cut(camera: &Camera, aspect: f32, surface: f32) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_water_help_fades_in_only_below_the_last_dry_corner() {
+        let adjusted = |cut, light, tint| {
+            let mut u = TonemapUniforms::new(1.0, (0, 0), (0.0, 0), false);
+            u.water_cut = [0.25, -0.75, cut, 0.0];
+            u.water_tint = [tint, [0.0, 0.0, 0.0, 0.2]];
+            lift_dark_water(&mut u, 0.5, light);
+            (u.post[2], u.water_tint[0][3], u.water_tint[1][3])
+        };
+        let black = [0.0, 0.0, 0.0, 1.0];
+        assert_eq!(adjusted(1.0, 0.0, black), (0.0, 1.0, 0.2));
+        let (ev, alpha, _) = adjusted(2.0, 0.0, black);
+        assert!((0.0..1.5).contains(&ev) && (0.55..1.0).contains(&alpha));
+        assert_eq!(adjusted(3.0, 0.0, black), (1.5, 0.55, 0.2));
+        assert_eq!(adjusted(3.0, 0.1, [1.0; 4]), (0.0, 1.0, 0.2));
+    }
 
     #[test]
     fn the_waterline_cuts_the_picture_where_the_near_plane_crosses_the_surface() {

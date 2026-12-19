@@ -200,9 +200,11 @@
     the orbit's centre stays at least 2 m above the sea (`SUNK_FOCUS_HEIGHT`, *our
     choice*): a sinking ship's camera stays over the place she went down, with her
     debris, slick and smoke, instead of following the hull into the dark (the own boat is
-    followed under water);
-  - bridge: eye 5 m above the boat's reference point (at sea level when surfaced), looking
-    along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
+    followed under water). In Graphics, "Underwater visibility" optionally brightens
+    dark water once this camera is submerged. See `game/settings.md` and
+    `rendering/under-water/exposure-and-tint.md`.
+  - bridge: eye from the model (below), falling back to 5 m above the boat's reference
+    point. Look along the bow plus the view offset (drag to look around), `Tab` or `B` binoculars;
   - attack (F3) and observation (`O`) periscope: at the drawn head of that periscope on the
     boat's model (`World::mast_head`, its x/z on the tower and its height, riding with the
     hull's heading, pitch and roll; `View::periscope_eye`, every frame), which rises and
@@ -230,7 +232,12 @@
     (main, `A01`, `A02`, title strings 3709–3711) from the `cfg#…` node above it; the UZO eye 0.1 m above the top of the
     model's UZO geometry (nodes named `…uzo…`) and 0.3 m aft of it, else 1 m above the
     `DMY_UZO` mount. Both rotate with the boat's pose, so the own bow is in view. Without
-    a model the fixed heights above apply. Offsets are our estimates. A gun's camera dummy
+    a model the fixed heights above apply. Offsets are our estimates.
+    In the plain bridge view the model eye rises along the boat's up axis as the
+    player turns, from zero ahead to 0.11 m at 45° to either side and beyond
+    (`view::frame::BRIDGE_RISE`, smooth step, *our fit*). This clears the lookout's
+    cap without moving the watch. Binoculars and UZO keep their mounted eye points.
+    A gun's camera dummy
     stands where the gun's `.cam` places it (`EditObjPos` with `UseInitialLocalPos`, read
     when the gun is mounted, `opensh_assets::unit`): the stock 2 cm guns' eye at the ring
     sight, 0.25 m higher and 0.7 m nearer the shield than the dummy is modelled, so the

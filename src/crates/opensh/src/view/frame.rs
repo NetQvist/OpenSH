@@ -1,5 +1,9 @@
 use super::*;
 
+/// Rise in metres when looking over the watch on either bow (our fit).
+/// The eye stays on its mount ahead and reaches full height at 45 degrees.
+const BRIDGE_RISE: f64 = 0.11;
+
 impl View {
     /// The viewpoint for the given poses.
     pub fn frame(&self, poses: &[UnitPose], player: Option<UnitId>) -> ViewFrame {
@@ -113,6 +117,17 @@ impl View {
             // At the scope's head, which rides with the hull.
             _ if mode.periscope() => self.periscope_eye,
             ViewMode::Uzo => self.uzo_eye.or(self.bridge_eye),
+            ViewMode::Bridge if !self.zoomed => self.bridge_eye.map(|eye| {
+                // Stand a little taller to see over the lookouts. Work in boat
+                // space so the shift follows roll and leaves bearings alone.
+                let angle = self.look.rem_euclid(TAU);
+                let turn = opensh_core::math::smoothstep_f64(
+                    0.0,
+                    std::f64::consts::FRAC_PI_4,
+                    angle.min(TAU - angle),
+                );
+                eye + DVec3::Y * (BRIDGE_RISE * turn)
+            }),
             ViewMode::Bridge => self.bridge_eye,
             // Without the gun in the model: from the bridge.
             ViewMode::DeckGun | ViewMode::Flak => {

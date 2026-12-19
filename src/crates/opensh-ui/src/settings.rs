@@ -407,6 +407,8 @@ pub struct GraphicsOptions {
     /// Foam left on the sea after crests, wakes, splashes and sinkings (an enhancement
     /// beyond the original; on by default).
     pub lingering_foam: bool,
+    /// Lift very dark water in the external orbit view.
+    pub underwater_visibility: bool,
     /// How many of the hulls nearest the camera raise their own bow and stern waves in the
     /// sea, 1 ..= [`HULL_MAPS_MAX`] (more than 1: an enhancement beyond the original).
     pub hull_maps: u32,
@@ -443,6 +445,7 @@ impl Default for GraphicsOptions {
             upscaling: Upscaling::Off,
             motion_blur: false,
             lingering_foam: true,
+            underwater_visibility: false,
             hull_maps: HULL_MAPS_DEFAULT,
             hdr: false,
             paper_white: PAPER_WHITE_DEFAULT,

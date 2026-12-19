@@ -145,11 +145,13 @@ pub enum Row {
     /// How many of the nearest hulls raise their own bow and stern waves (more than one:
     /// an enhancement beyond the original).
     HullMaps,
+    /// Help the external camera see in unusually dark water.
+    UnderwaterVisibility,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 25] = [
+    pub const ALL: [Row; 26] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -161,6 +163,7 @@ impl Row {
         Row::Anisotropy,
         Row::Shadows,
         Row::Reflections,
+        Row::UnderwaterVisibility,
         Row::Clouds,
         Row::LingeringFoam,
         Row::HullMaps,
@@ -210,6 +213,7 @@ impl Row {
             Row::RecordReplays
             | Row::Clouds
             | Row::LingeringFoam
+            | Row::UnderwaterVisibility
             | Row::FloodWater
             | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             _ => own::GRAPHICS_STEP,
@@ -336,6 +340,7 @@ fn value_text(
         Row::CrispText => on(g.crisp_text),
         Row::SurfaceDetail => on(g.surface_detail),
         Row::LingeringFoam => on(g.lingering_foam),
+        Row::UnderwaterVisibility => on(g.underwater_visibility),
         Row::FloodWater => on(g.flood_water),
         Row::HullMaps => g.hull_maps.to_string(),
         Row::Upscaling => match g.upscaling {
@@ -478,6 +483,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         Row::CrispText => g.crisp_text = dir > 0,
         Row::SurfaceDetail => g.surface_detail = dir > 0,
         Row::LingeringFoam => g.lingering_foam = dir > 0,
+        Row::UnderwaterVisibility => g.underwater_visibility = dir > 0,
         Row::FloodWater => g.flood_water = dir > 0,
         Row::HullMaps => {
             let list: Vec<u32> = (1..=crate::settings::HULL_MAPS_MAX).collect();
@@ -692,6 +698,14 @@ mod tests {
         // Lingering foam: on by default, Previous turns it off.
         assert!(!prev(&v, Row::LingeringFoam).graphics.lingering_foam);
         assert!(next(&v, Row::LingeringFoam).graphics.lingering_foam);
+        assert!(!v.graphics.underwater_visibility);
+        let lifted = next(&v, Row::UnderwaterVisibility);
+        assert!(lifted.graphics.underwater_visibility);
+        assert!(
+            !prev(&lifted, Row::UnderwaterVisibility)
+                .graphics
+                .underwater_visibility
+        );
         // Flood water: on by default, Previous turns it off.
         assert!(!prev(&v, Row::FloodWater).graphics.flood_water);
         assert!(next(&v, Row::FloodWater).graphics.flood_water);

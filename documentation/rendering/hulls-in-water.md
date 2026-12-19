@@ -350,7 +350,11 @@ The same cut and crossing ages drive the wet sheen on a nearby submarine
   screen at 60°) plus 2 % of the peak of the water's height. The fragment stage adds
   the slopes of the same level (central differences over one of its texels) to the
   normal, and its foam (full detail, broken by the foam pattern) and aerated water to the
-  wake's. The wake's particles sit on the full-detail height.
+  wake's. The wake's particles sit on the full-detail height. In streaking
+  seas a crest adds lace where the moving hull's contact map meets it.
+  The local height, the contact weight and the square root of the wind streak
+  strength control this extra foam. The map, surface geometry and particle
+  positions stay independent of this shading step.
 - **Particles over the deformed sea.** The hull wash, the propeller wash and the draining
   water sit on the sea plus the map's height.
 - **Game.** `opensh-present/src/effects/mod.rs` (`EffectsTracker`): every live ship (deck 4 m, never

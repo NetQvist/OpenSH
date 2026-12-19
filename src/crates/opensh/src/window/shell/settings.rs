@@ -19,6 +19,7 @@ impl Shell {
         }
         if let Some(g) = self.game.as_mut() {
             g.scene.event_cam_option = s.video.event_camera;
+            g.scene.underwater_visibility = s.video.graphics.underwater_visibility;
             g.scene
                 .interiors
                 .set_flood_water(s.video.graphics.flood_water);

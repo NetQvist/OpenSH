@@ -256,6 +256,87 @@ fn gpu_under_water_sun_shafts_by_day_only() {
 }
 
 #[test]
+fn gpu_under_water_diffuse_sun_reaches_shaded_paint() {
+    use opensh_render::{MaterialDesc, UnderwaterLook, primitives::quad};
+
+    let Some(mut r) = renderer_manual_no_bloom() else {
+        return;
+    };
+    r.set_sun_shaft_settings(SunShaftSettings::OFF);
+    let grids = ocean_grids(1.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 1.0))).unwrap();
+    let mut look = r.water_look();
+    // Keep the veil out of this check. Sun straight overhead cannot
+    // directly light a vertical plate. The sky supplies no ambient light.
+    look.underwater = UnderwaterLook {
+        albedo: Vec3::splat(0.3),
+        light_falloff: Vec3::ZERO,
+        fade: glam::Vec2::new(50.0, 100.0),
+        ..Default::default()
+    };
+    r.set_water_look(look);
+    let mut s = SceneDesc::default();
+    s.lighting.sky_color = Vec3::ZERO;
+    s.lighting.direction_to_sun = Vec3::Y;
+    s.lighting.sun_color = Vec3::splat(3.0);
+    let at = Vec3::NEG_Y * 20.0;
+    let plate = s.add_mesh(quad(at, Vec3::X * 5.0, Vec3::Y * 4.0, 1.0));
+    let paint = s.add_material(MaterialDesc {
+        roughness: 1.0,
+        double_sided: true,
+        ..Default::default()
+    });
+    s.add_instance(plate, paint, glam::Mat4::IDENTITY);
+    let cam = Camera::look_at(at + Vec3::Z * 8.0, at, DEFAULT_FOV_Y, 0.5, 10_000.0);
+    let mut center = |s: &SceneDesc| {
+        let scene = r.upload_scene(s).unwrap();
+        let image = r.render_image(&scene.frame(cam), 128, 72).unwrap();
+        luma(image.pixel(64, 36))
+    };
+    let day = center(&s);
+    s.lighting.sun_color = Vec3::ZERO;
+    let dark = center(&s);
+    assert!(day > dark + 12.0, "day {day}, dark {dark}");
+}
+
+#[test]
+fn gpu_under_water_dark_tint_preserves_fractional_steps_and_black() {
+    let Some(mut r) = renderer_manual_no_bloom() else {
+        return;
+    };
+    let grids = ocean_grids(1.0);
+    r.set_ocean(Some(&ocean_frame(&grids, 1.0))).unwrap();
+    let scene = r.upload_scene(&SceneDesc::default()).unwrap();
+    let eye = Vec3::new(0.0, -50.0, 0.0);
+    let camera = Camera::look_at(eye, eye - Vec3::Z, DEFAULT_FOV_Y, 0.5, 10_000.0);
+    let frame = scene.frame(camera);
+    let mut look = r.water_look();
+    let grey = (Vec3::splat(7.5 / 255.0), 1.0);
+    look.underwater = look.underwater.with_tint(grey, grey);
+    r.set_water_look(look);
+    let image = r.render_image(&frame, 128, 72).unwrap();
+    let mut high = 0;
+    for p in image.pixels.chunks_exact(4) {
+        assert!(matches!(p[0], 7 | 8) && p[0] == p[1] && p[0] == p[2]);
+        high += usize::from(p[0] == 8);
+    }
+    assert!(
+        (0.45..0.55).contains(&(high as f32 / (128.0 * 72.0))),
+        "{high} high pixels"
+    );
+    assert_eq!(
+        image.pixels,
+        r.render_image(&frame, 128, 72).unwrap().pixels
+    );
+
+    let black = (Vec3::ZERO, 1.0);
+    look.underwater = look.underwater.with_tint(black, black);
+    r.set_water_look(look);
+    let dark = r.render_image(&frame, 128, 72).unwrap();
+    assert!(dark.pixels.chunks_exact(4).all(|p| p[..3] == [0; 3]));
+}
+
+#[test]
 fn gpu_under_water_exposure_follows_the_depth() {
     // Looking straight down from 5 m and from 150 m by day: the metered water has the same
     // brightness (150 m down the light is some e^-40 of the surface's: 0 in the 16-bit

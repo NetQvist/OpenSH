@@ -382,6 +382,8 @@ pub struct Renderer {
     bloom: BloomSettings,
     /// Blur radius of the scene in pixels (0 = none; [`Renderer::set_scene_blur`]).
     scene_blur: f32,
+    /// Lift dark water in the main view only.
+    underwater_visibility: bool,
     /// A full-screen page hides the main view's 3D scene ([`Renderer::set_world_hidden`]).
     world_hidden: bool,
     /// Sanitized; `Manual` when the adapter lacks compute shaders.
@@ -627,6 +629,7 @@ impl Renderer {
             sky_luts,
             bloom: options.bloom,
             scene_blur: 0.0,
+            underwater_visibility: false,
             world_hidden: false,
             exposure: ExposureSettings::default(),
             local_tone: crate::exposure::LocalTone::DEFAULT,

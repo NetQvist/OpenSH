@@ -130,7 +130,9 @@ has them; *our readings* fix what the data leaves open.
   clear in the middle, the watch officer at the left edge, 32° off the line). On the
   stock type VIIC every man stays drawn at F4; the type II towers' bow lookout or officer
   (stock IID: the officer 7° off, 0.5 m ahead) and the mods' bow lookouts close at the
-  player's shoulder are left out there.
+  player's shoulder are left out there. To see the horizon over the watch, the
+  plain bridge eye rises smoothly when looking off the bow (`game/rendering.md`,
+  Cameras). The horizontal post test stays the same throughout the turn.
 
 Rendering: `opensh-render::import::CrewInstances` gives every figure its own body and face
 meshes, rewritten when the pose or face changes (`flush`, `Renderer::write_mesh`;

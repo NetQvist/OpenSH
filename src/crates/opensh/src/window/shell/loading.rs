@@ -286,6 +286,7 @@ impl Shell {
                 game.load_parts(&parts);
             }
             game.scene.event_cam_option = self.settings.video.event_camera;
+            game.scene.underwater_visibility = self.settings.video.graphics.underwater_visibility;
             game.scene
                 .interiors
                 .set_flood_water(self.settings.video.graphics.flood_water);

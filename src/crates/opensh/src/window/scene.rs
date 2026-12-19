@@ -93,6 +93,8 @@ pub(crate) struct Scene3d {
     pub(crate) remote_cam: crate::remote_cam::RemoteCam,
     /// The `EventCamera` video option (the realism setting can still turn it off).
     pub(crate) event_cam_option: bool,
+    /// Opt-in help for dark water in the external orbit camera.
+    pub(crate) underwater_visibility: bool,
     /// The event camera's view of this frame (set before the HUD, completed with the
     /// world when the main frame does not show it).
     pub(crate) event_cam_view: Option<opensh_render::SecondaryView>,
@@ -186,6 +188,7 @@ impl Scene3d {
             event_cam: opensh_hud::event_cam::EventCam::new(true),
             remote_cam: crate::remote_cam::RemoteCam::default(),
             event_cam_option: true,
+            underwater_visibility: false,
             event_cam_view: None,
             night: false,
             pennants_up: false,

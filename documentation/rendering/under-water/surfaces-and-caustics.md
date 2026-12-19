@@ -71,9 +71,15 @@
   shines along its refracted direction. The hull, water glow and shafts use the
   same Fresnel transmission at the mean surface. The hull beam also scales by
   `cos θ_air / cos θ_water` to preserve flux through a horizontal patch, loses light
-  over its extra slant distance and takes `WATER_SUN_DIRECT` 0.3, the share left as a beam (the
-  waves spread the rest; at full strength the dived boat's deck and upper hull close up
-  showed white, where the intended look is a soft grey).
+  over its extra slant distance and takes `WATER_SUN_DIRECT` 0.3 of the transmitted sun
+  as a beam (*our fit*). For the diffuse light on models, `water_hemisphere` weights
+  the rest of the horizontal solar flux by the water's scattering albedo per channel
+  and divides by π (*our choice*). The water column and the paint share the same
+  cloud transmission and Fresnel terms (`water_solar_flux`). This light follows the
+  projected window share without caustics, so the upper casing picks up more of it
+  than the keel. Dark water scatters less. With the sun down this term is zero.
+  `gpu_under_water_diffuse_sun_reaches_shaded_paint` isolates the fill on a vertical
+  plate under an overhead sun with no diffuse sky or fog along the view.
 - **Caustics** (`forward.wgsl`, `caustics`): the data's caustics on the nodes that carry
   the `Caustics` controller (`opensh_assets::caustics`; 211 / 643 / 571 in stock / OAE /
   GWX, on hull, tower, weapon and sensor meshes).

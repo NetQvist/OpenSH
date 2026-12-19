@@ -2,6 +2,17 @@
 
 Part of `rendering/ocean/README.md`.
 
+- **Twilight and night**. Under a data sky the near sea gains up to 1.65 times
+  its light as the sun drops from the horizon to 6° below it. The extra light
+  falls by half at the radiance equivalent to 0.014 linear display grey and
+  rolls off with squared relative luminance. Black stays black. Distance fades
+  the adjustment between 100 and 600 m, before fog and the horizon.
+- **Distant ripples**. Between 80 and 350 m the broad, world-anchored ripple
+  blend also varies unresolved slope variance by up to ±55 % about its mean.
+  This changes reflection spread and glitter together. The variation eases in
+  with wave height, fades on slicks and disappears as the longest pixel
+  footprint spans 0.5 to 1.5 noise cells.
+
 - **Shading** (per pixel, all in the renderer's linear units, consistent with the sky):
   - normal `normalize(T_z × T_x)` and the Jacobian from the filtered grids (Tessendorf,
     "Simulating Ocean Water", 2001);

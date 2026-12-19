@@ -91,6 +91,7 @@ pub(super) fn still_scene(
     scene.pennants = pennants;
     let video = crate::config::load(args.config.as_deref(), &crate::menu::realism_model(vfs)).video;
     scene.event_cam_option = video.event_camera;
+    scene.underwater_visibility = video.graphics.underwater_visibility;
     scene.interiors.set_flood_water(video.graphics.flood_water);
     scene.propeller_time = Some(0.0);
     scene.lens.clock = snap.tick.seconds();

@@ -56,6 +56,11 @@
 - **Checking a water term:** take stills from 5, 15, 50 and 130 m, looking level, straight
   down and straight up, by day, at dusk and at night, in stock, OAE and GWX; and straight down
   on a calm sea (`--wind 1`) from 50 m above.
+- Check optional underwater visibility in matched external, surfaced and submerged
+  periscope stills with the option off and on. Only the submerged external view
+  should change. Compare nearby twilight shadows against brighter water in all sets.
+- **Dark gradients:** measure the lossless image outside the HUD. Check fractional
+  levels and exact black on the GPU. JPEG compression can remove a one-step dither.
 - **Checking the sky:** before calling a sky misplaced, fit the camera to the still's stars
   or take its field from the camera's own data, never the default. Judge a star curve by the
   peaks and light per magnitude class at the game's metered exposure, not at a test's fixed
