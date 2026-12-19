@@ -687,6 +687,34 @@ fn a_merchants_sighting_turns_escorts_searching_a_datum_on_the_boat() {
     );
 }
 
+#[test]
+fn escorts_sharing_fixes_sink_a_boat_that_only_runs_ahead() {
+    // The observer, 2026-12-19: two destroyers holding a boat that ran straight ahead at
+    // flank at 60 m dropped far off her. Escorts that hunt together share their fixes by
+    // voice radio; a bearing heard by one is that ship's, and the track it keeps must still
+    // bring the charges onto a boat that never turns.
+    let mut c = convoy(2, 2, 3, 7.0, 19_420_601, 5);
+    let lead = c.escorts[0];
+    let lp = c.state.bodies[lead.index()].position;
+    let boat = add_boat(&mut c.state, lp + DVec3::new(1500.0, -60.0, 0.0), 90.0, 7.0);
+    let datum = c.state.bodies[boat.index()].position;
+    asw::escort::tell_datum(&mut c.state, lead, datum).unwrap();
+    let mut sunk = None;
+    for s in 0..(30 * 60) {
+        c.run(1.0, |_| {});
+        if !c.state.units[boat.index()].alive || c.state.damage.integrity(boat) <= 0.0 {
+            sunk = Some(s);
+            break;
+        }
+    }
+    let called = c.count(|k| matches!(k, SimEventKind::EscortCalled { .. }));
+    eprintln!("sunk after {sunk:?} s, {called} called");
+    assert!(
+        sunk.is_some(),
+        "the boat running ahead is sunk within 30 min"
+    );
+}
+
 fn single_escort(fit: AswFit, boat_at: DVec3, rating: i64) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(31);
     let e = state.add_class(asw::stand_in_escort_class());

@@ -45,6 +45,9 @@ pub(super) struct Situation {
     pub(super) turn_radius: (f64, f64),
     /// The best fix known (its own or its partner's), and whether the partner's.
     best: Option<(UnitId, Fix, u8)>,
+    /// Where the ship whose fix `best` is stands: this escort, or her partner (a bearing is
+    /// that ship's).
+    best_from: DVec3,
     /// Rolls of this approach (offset chance, angle, side), keyed by the runs made.
     pub(super) rolls: (f64, f64, f64),
     /// Skill of the group's leader (the escort's own when alone): it decides the offset
@@ -358,12 +361,14 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     };
     // The partner's knowledge, when better (voice radio).
     let mut best = own[i];
+    let mut best_from = body.position;
     if let Some(p) = state.asw.rows[i].partner {
         if escorts.get(p.index()).copied().unwrap_or(false) {
             if let Some(pb) = own[p.index()]
                 && better(pb, best)
             {
                 best = Some(pb);
+                best_from = state.bodies[p.index()].position;
             }
         } else {
             state.asw.rows[i].partner = None;
@@ -455,6 +460,7 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         max_speed,
         turn_radius,
         best,
+        best_from,
         rolls,
         leader_skill,
         other_lead,
@@ -505,11 +511,27 @@ pub(super) fn take_fix(
                 && row.target == Some(t)
                 && horizontal_hypot(row.velocity) > 1e-6;
             if track {
+                // The bearing is the ship's that heard her (this one or her partner).
                 let since = row.fix_at.map_or(0.0, |at| age(f.at, at));
                 let (reckoned, _) = reckon_track(row.datum, row.velocity, since);
-                let range = horizontal_hypot(reckoned - body.position);
-                let dir = flat(f.position - body.position).normalize_or_zero();
-                row.datum = flat(body.position) + dir * range;
+                let from = s.best_from;
+                let range = horizontal_hypot(reckoned - from);
+                let dir = flat(f.position - from).normalize_or_zero();
+                row.datum = flat(from) + dir * range;
+                // The bearings correct the track: every [`TRACK_GAP`] the run between the
+                // bearing-placed positions is blended half into her course and speed
+                // (*ours*: a boat that turns or changes speed is followed).
+                match row.track_from {
+                    Some((at, p)) if age(f.at, at) >= TRACK_GAP => {
+                        let seen = (row.datum - p) / age(f.at, at);
+                        if horizontal_hypot(seen) <= TRACK_SPEED_MAX {
+                            row.velocity = flat(0.5 * (row.velocity + seen));
+                        }
+                        row.track_from = Some((f.at, row.datum));
+                    }
+                    Some(_) => {}
+                    None => row.track_from = Some((f.at, row.datum)),
+                }
             } else {
                 if row.target != Some(t) {
                     row.depth = None;
@@ -532,6 +554,12 @@ pub(super) fn take_fix(
                 };
                 // A course from two rough hydrophone ranges steers the search only.
                 row.track_firm = q > 0;
+                if q > 0 {
+                    row.firm_at = Some(f.at);
+                    row.track_from = Some((f.at, row.datum));
+                } else {
+                    row.track_from = None;
+                }
                 row.datum = flat(f.position);
             }
             row.target = Some(t);

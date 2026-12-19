@@ -70,11 +70,15 @@ pub(super) fn attack_steer(
         }
     }
     // A run is committed on a fix that gives the boat's range (sonar, eyes or radar), or a
-    // hydrophone bearing on a track one gave ([`take_fix`], `track_firm`); on the hydrophone
-    // alone she closes at the listening speed until the sonar has the boat.
-    if fresh_quality
-        .is_some_and(|q| q > 0 || (row.track_firm && horizontal_hypot(row.velocity) > 1e-6))
-    {
+    // hydrophone bearing on a track one gave no longer than [`FIRM_TRACK_AGE`] ago
+    // ([`take_fix`], `track_firm`, `firm_at`); else on the hydrophone she closes at flank on
+    // the intercept until her sonar can reach the boat, then slows for it.
+    let firm_track = row.track_firm
+        && horizontal_hypot(row.velocity) > 1e-6
+        && row
+            .firm_at
+            .is_some_and(|at| age(tick, at) <= FIRM_TRACK_AGE);
+    if fresh_quality.is_some_and(|q| q > 0 || firm_track) {
         row.committed = true;
     }
     let drawn_side = if s.rolls.2 < 0.5 { 1.0 } else { -1.0 };
@@ -167,16 +171,25 @@ pub(super) fn attack_steer(
     let seen = fresh_quality == Some(1);
     let rel = angle_diff(bearing_of(to), body.heading);
     let inside_turn = !over && d < 2.0 * s.turn_radius.0 * rel.sin().abs() && rel.abs() > 0.0;
+    // On a hydrophone bearing alone (no run committed) she runs in at flank on the
+    // intercept (the lead point on the boat's reckoned track) until the point lies inside
+    // the band where her sonar's beam reaches the boat ([`regain_band`]), and only then slows
+    // to let the sonar find her; a ship without a sonar runs in at flank throughout (*ours*:
+    // the user's rule that destroyers are aggressive; the observer, 2026-12-19, destroyers
+    // creeping at listening speed on a boat they heard).
+    let intercept = fresh_quality.is_some()
+        && regain_band(s, row.depth.unwrap_or(0.0)).is_none_or(|(_, outer)| d > outer);
     let speed = if wait {
         0.0
     } else if slowed {
         // Asked 0.5 m/s less the present speed, as a telegraph setting: full astern from any
         // fair speed (4.5 (A)).
         hedgehog_brake(body.speed, s.max_speed) * s.max_speed
-    } else if (row.committed || over || seen || d > FULL_SPEED_BEYOND) && !inside_turn {
+    } else if (row.committed || over || seen || intercept || d > FULL_SPEED_BEYOND) && !inside_turn
+    {
         flank
     } else if fresh_quality.is_none() && fix_age % LISTEN_CYCLE >= LISTEN_CYCLE - LISTEN_STOP {
-        // Without sonar ([`regain_ring`]): she stops to listen for the last
+        // Without sonar ([`regain_band`]): she stops to listen for the last
         // [`LISTEN_STOP`] of every [`LISTEN_CYCLE`] since her last fix (*ours*).
         0.0
     } else {
@@ -224,7 +237,7 @@ pub(super) fn attack_steer(
 }
 
 /// Helm and speed of an escort working the band ([`regain_band`]) round the boat's reckoned
-/// position at the sonar's listening speed, flank while farther than [`FULL_SPEED_BEYOND`]
+/// position at the sonar's listening speed, flank while more than [`BAND_SLOW`] outside it
 /// (*ours*): straight in from outside it, closing on a spiral with the boat inside her
 /// sonar's arc ([`REGAIN_ANGLES`]), drawing off once at its inner edge until past the outer,
 /// and stopping to listen with the boat inside the arc ([`LISTEN_CYCLE`]). `None` without a
@@ -263,7 +276,7 @@ fn work_band(
         REGAIN_ANGLES.0
     };
     let in_arc = s.sonar.is_some_and(|o| rel.abs() <= o.3);
-    let speed = if d > FULL_SPEED_BEYOND {
+    let speed = if d > outer + BAND_SLOW {
         flank
     } else if d <= outer && in_arc && fix_age % LISTEN_CYCLE >= LISTEN_CYCLE - LISTEN_STOP {
         0.0

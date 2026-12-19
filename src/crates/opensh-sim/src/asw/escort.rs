@@ -235,12 +235,19 @@ pub const HOLD_INSIDE: f64 = 100.0;
 pub const TRACK_GAP: f64 = 60.0;
 /// ... when that speed is no more than this (m/s; *guess*: about a dived boat's best).
 pub const TRACK_SPEED_MAX: f64 = 8.0 * KNOT;
+/// A run in on hydrophone bearings is committed only while the track's last range-giving
+/// fix is no older than this (s); after it she closes at flank to where her sonar can find
+/// the boat and runs in on the sonar's fix. *Ours* (a stale track aimed runs off the boat).
+pub const FIRM_TRACK_AGE: f64 = 180.0;
 /// Reacquiring a lost boat, the escort works in a band round her reckoned position, in and
 /// out between these multiples of the range at which the sonar's beam (its data
 /// `MaxElevation`) just reaches her remembered depth, so the boat stays in the beam instead
 /// of under it. *Ours* (the user's rule that a destroyer reacquires a boat lost after a run
 /// by hydrophone and sonar).
 pub const REGAIN_BAND: (f64, f64) = (1.1, 1.7);
+/// ... coming to the band at flank speed while more than this outside it (m; time to slow
+/// to the listening speed, *ours*) ...
+pub const BAND_SLOW: f64 = 300.0;
 /// ... closing on a spiral with the boat this far off her bow (inside the sonar's arc) and
 /// drawing off with her this far off it (inside the hydrophone's), rad (*ours*).
 pub const REGAIN_ANGLES: (f64, f64) = (
@@ -303,6 +310,12 @@ pub struct EscortView {
     pub partner: Option<UnitId>,
     /// It holds the lead of the attack (4.4 (A)).
     pub lead: bool,
+    /// The contact's remembered velocity (m/s, horizontal) and when it was last fixed.
+    pub velocity: DVec3,
+    pub fix_at: Option<Tick>,
+    /// A run in is committed, and the aim of the run over the boat if one is on.
+    pub committed: bool,
+    pub aim: Option<DVec3>,
     /// It has a radar.
     pub radar: bool,
     /// Crew skill (0.2 .. 1).
@@ -396,6 +409,12 @@ pub(crate) struct Escort {
     /// radar) or a held contact passed on, not from rough hydrophone estimates: a run may be
     /// committed on it (*ours*).
     track_firm: bool,
+    /// When a fix last gave the boat's range (sonar, eyes, radar, a held contact passed on):
+    /// a run on hydrophone bearings needs one no older than [`FIRM_TRACK_AGE`] (*ours*).
+    firm_at: Option<Tick>,
+    /// The bearing-placed position the track was last corrected from, and when
+    /// ([`TRACK_GAP`]; *ours*).
+    track_from: Option<(Tick, DVec3)>,
     /// Reacquiring, she is drawing off from the reckoned boat ([`REGAIN_BAND`]; *ours*).
     regain_out: bool,
 }
@@ -440,6 +459,8 @@ impl Escort {
             holding: None,
             committed: false,
             track_firm: false,
+            firm_at: None,
+            track_from: None,
             regain_out: false,
         }
     }
@@ -455,6 +476,10 @@ impl Escort {
             laying: self.run.is_some(),
             partner: self.partner,
             lead: self.lead,
+            velocity: self.velocity,
+            fix_at: self.fix_at,
+            committed: self.committed,
+            aim: self.run.map(|r| r.aim),
             radar: self.radar.is_some(),
             skill: self.skill.0,
         }
@@ -837,13 +862,14 @@ fn call_help(state: &mut SimState, caller: UnitId, events: &mut Vec<SimEvent>) {
     let from = state.bodies[caller.index()].position;
     let tick = state.tick;
     let c = &state.asw.rows[caller.index()];
-    let (target, datum, velocity, firm_track, fix_at, depth) = (
+    let (target, datum, velocity, firm_track, fix_at, depth, firm_at) = (
         c.target,
         c.datum,
         c.velocity,
         c.track_firm,
         c.fix_at,
         c.depth,
+        c.firm_at,
     );
     let mut free: Vec<(f64, UnitId)> = attack_free(state, convoy, Some(caller))
         .into_iter()
@@ -860,6 +886,8 @@ fn call_help(state: &mut SimState, caller: UnitId, events: &mut Vec<SimEvent>) {
         r.datum = datum;
         r.velocity = velocity;
         r.track_firm = firm_track;
+        r.firm_at = firm_at;
+        r.track_from = None;
         r.fix_at = fix_at.or(Some(tick));
         r.depth = depth;
         r.alarm = None;

@@ -74,11 +74,9 @@ destroyer of the data, 2 km off, is told the datum and pings; day, calm, realist
 (the realism switches for vulnerability and repair time on), 90 simulated minutes. Every case
 must end with the boat sunk by charges and the destroyer unhurt; all 132 cases of the matrix
 (three sets, 1940, 1942, 1944, 0–6 kn) do, and no destroyer takes a hit from her own charges.
-The median kill comes after 5 minutes in stock and GWX and 6.5 in OAE; stock's slowest
-takes 16.5 minutes. Two cases take longer: GWX 1944 at 60 m and 6 kn (31 minutes), and the
-OAE 1940 destroyer (two racks, a 1200 m sonar, an 8.4 kn listening speed) against a boat at
-90 m and 6 kn (74 minutes; its sonar first holds her after 66 minutes, the runs before that
-aimed by hydrophone bearings). 150 m before 1942 is skipped, below the year's deepest setting and spread.
+The median kill comes after 4.7 minutes in stock, 5.2 in GWX and 6.5 in OAE; the slowest
+take 23 (stock), 11 (GWX) and 26 minutes (OAE), all the 1940 destroyers' with two
+launchers against a boat running at 4-6 kn. 150 m before 1942 is skipped, below the year's deepest setting and spread.
 
 The real-data figures in "Screen alert", "Escorts at night" and "The academy's convoy
 course" were measured with the earlier escort model (reaction delay, hold-off, fixed run
