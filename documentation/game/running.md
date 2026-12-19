@@ -51,6 +51,8 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--script "<orders>"` | scripted orders (headless and window), see below |
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
+| `--dump-every S` | headless: also write the dump every S simulated seconds (a time series) |
+| `--dump-format text\|json` | the dump's format: `text` (default) or `json` (one JSON object per sample, JSON Lines) |
 | `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
 | `--view external\|bridge\|periscope\|remote`, `--look <deg>`, `--look-pitch <deg>`, `--zoom` | start camera (`remote`: the remote camera on the newest of the player's weapons in flight, `game/event-camera.md`); `--look` is relative to the bow, `--look-pitch` the first-person view's elevation (+ up) |
 | `--station <name>` | start station of the station HUD (overrides `--view`; with neither, a windowed mission with the station HUD starts in the command room): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
@@ -97,3 +99,15 @@ The state dump (stdout; logs go to stderr) lists the tick and the mission clock 
 (position, heading, speed in knots, reference-point depth, integrity), the player's helm
 (with keel depth) and tubes, contacts and the event log, one item per line with fixed
 formatting, so runs can be compared as text.
+
+After the plain lines the dump carries the AI's inner state (`opensh_sim::inspect`, formatted by
+`opensh::dump`), one item per line: `ai <id> <kind> ...`, the kind being the AI's role (`Escort`, `HeavyWarship`, `Merchant`,
+`Submarine`, `Aircraft`, `Shore`, `None`) and a sunk unit's line ending in `sunk` (else: hunt mode, target, datum error
+in metres, plan and fix ages, sonar on/off with its last reading strength/threshold, hydrophone
+fix age, attacks, goal, alert, damage, `label="..."` as the debug view shows it), `gun <id> m<n>
+<name> target= fired= rounds= ready|reloading|empty out_of_action=`, `contacts <id>
+<target>:eye(Ns),hydro(Ns),sonar(Ns),radar ...`, `torpedo`, `shells <id> in_flight=` and
+`depth_charge`. With `--dump-every` each sample is a full dump (text samples separated by a blank
+line) and the last tick is always sampled; with `--dump-format json` each sample is one line with
+`units`, `player`, `contacts`, `events` and `inspect` (the report). Reading the state changes
+nothing in the run.

@@ -311,6 +311,8 @@ pub struct Session {
     pub recorder: Option<crate::replay::Recorder>,
     /// Per-tick timing for measurements (`None`: off).
     pub timing: Option<TickTiming>,
+    /// Takes the inspection dump every N simulated seconds (`--dump-every`, `crate::dump`).
+    pub sampler: Option<crate::dump::Sampler>,
 }
 
 impl Session {
@@ -342,6 +344,7 @@ impl Session {
             station_scope: None,
             recorder: None,
             timing: None,
+            sampler: None,
         })
     }
 
@@ -463,6 +466,9 @@ impl Session {
                 ));
             }
             drop(watch);
+            if let Some(s) = self.sampler.as_mut() {
+                s.after_tick(&self.state, &self.info, &self.log);
+            }
             if let Some(r) = self.recorder.as_mut() {
                 r.after_tick(&self.state);
             }

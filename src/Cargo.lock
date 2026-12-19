@@ -1661,6 +1661,7 @@ dependencies = [
  "opensh-world",
  "profiling",
  "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
  "winit",

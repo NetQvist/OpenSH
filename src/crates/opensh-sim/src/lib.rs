@@ -79,6 +79,7 @@ pub mod fit;
 pub mod fittings;
 pub mod guns;
 pub mod hazards;
+pub mod inspect;
 pub mod land;
 pub mod mission;
 pub mod mission_info;

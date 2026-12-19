@@ -408,6 +408,12 @@ impl Escort {
         (opening, reloading)
     }
 
+    /// The hunt's plan for the inspector (`crate::inspect`, read only): when the plan began,
+    /// when the target was last fixed and the sonar range it holds, if any.
+    pub(crate) fn debug_plan(&self) -> (Tick, Option<Tick>, Option<f64>) {
+        (self.plan_since, self.fix_at, self.sonar_range)
+    }
+
     /// Sets the row hunting `target` at `datum` (unit tests of other modules).
     #[cfg(test)]
     pub(crate) fn force_hunt(&mut self, target: UnitId, datum: DVec3) {

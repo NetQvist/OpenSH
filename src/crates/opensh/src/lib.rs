@@ -71,6 +71,7 @@ pub mod compression_watch;
 pub mod config;
 pub use opensh_player::controls;
 pub mod debug_weather;
+pub mod dump;
 pub use opensh_present::effects;
 pub mod graphics;
 pub mod gun_hand;

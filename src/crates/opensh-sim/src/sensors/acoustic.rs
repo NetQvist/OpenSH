@@ -535,6 +535,15 @@ impl AcousticState {
         self.silent.get(id.index()).copied().unwrap_or(false)
     }
 
+    /// `listener`'s sonar's look at `target` in its last detection round: its strength and the
+    /// set's sensitivity S (only player boats are looked at; `crate::inspect`, read only).
+    pub(crate) fn sonar_look(&self, listener: UnitId, target: UnitId) -> Option<(f64, f64)> {
+        self.sonar_looks
+            .iter()
+            .find(|k| k.listener == listener.0 && k.target == target.0)
+            .map(|k| (k.strength, k.s))
+    }
+
     /// The last hydrophone fix of `target` held by `observer` (bearing-only sensor).
     pub fn hydrophone_fix(&self, observer: UnitId, target: UnitId) -> Option<Fix> {
         fix(&self.hydro, observer, target)

@@ -531,6 +531,11 @@ impl AswState {
         self.rows.get(id.index()).map(escort::Escort::view)
     }
 
+    /// An escort's plan start, last fix and sonar range (`crate::inspect`; read only).
+    pub(crate) fn debug_plan(&self, id: UnitId) -> Option<(Tick, Option<Tick>, Option<f64>)> {
+        self.rows.get(id.index()).map(escort::Escort::debug_plan)
+    }
+
     /// True while unit `id`'s surface-search radar holds `target` (`radar`).
     pub fn radar_holds(&self, id: UnitId, target: UnitId) -> bool {
         self.rows

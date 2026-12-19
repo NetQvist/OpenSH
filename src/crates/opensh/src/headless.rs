@@ -107,6 +107,13 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         GameAudio::open(vfs.roots(), &output, audio_options(args), args.seed)
     })?;
     crate::memory::log_report("after load", None);
+    // `--dump-every`: the inspection dump as a time series (`crate::dump`).
+    if let Some(every) = args.dump_every {
+        session.sampler = Some(crate::dump::Sampler::new(
+            args.dump_format,
+            crate::session::seconds_to_ticks(every).max(1),
+        ));
+    }
     let start = std::time::Instant::now();
     // The event camera follows the run's launches for the screenshot (the settings file's
     // `EventCamera` option when `--config` is given, else on).
@@ -192,7 +199,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         start.elapsed()
     );
     crate::memory::log_report("after the run", None);
-    write_dump(args, &session)?;
+    write_dump(args, &mut session)?;
     if let Some(out) = &args.screenshot {
         let cams = (event_cam, remote_cam);
         final_screenshot(args, &vfs, &mut session, view.clone(), &weather, cams, out)?;
@@ -241,8 +248,16 @@ fn place_lights(args: &Args, state: &mut opensh_sim::SimState) -> Result<()> {
 }
 
 /// The run's state dump, to the `--dump` file or to the output.
-fn write_dump(args: &Args, session: &Session) -> Result<()> {
-    let dump = session.dump();
+fn write_dump(args: &Args, session: &mut Session) -> Result<()> {
+    let dump = match session.sampler.as_mut() {
+        Some(s) => s.finish(&session.state, &session.info, &session.log),
+        None => crate::dump::sample(
+            args.dump_format,
+            &session.state,
+            &session.info,
+            &session.log,
+        ),
+    };
     match &args.dump {
         Some(path) => {
             std::fs::write(path, &dump).with_context(|| format!("writing {}", path.display()))?

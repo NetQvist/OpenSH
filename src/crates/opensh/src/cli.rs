@@ -153,6 +153,14 @@ pub struct Args {
     /// Headless: write the final state dump to this file instead of stdout.
     #[arg(long)]
     pub dump: Option<PathBuf>,
+    /// Headless: also write the dump every N simulated seconds (a time series), not only at
+    /// the end.
+    #[arg(long, value_name = "SECONDS")]
+    pub dump_every: Option<f64>,
+    /// Headless: the dump's format: `text` (the state dump with the AI's inner state) or
+    /// `json` (one JSON object per sample, JSON Lines).
+    #[arg(long, value_enum, default_value_t)]
+    pub dump_format: crate::dump::Format,
     /// Headless: after the run, end the mission (the player leaving it, unless the boat
     /// was lost), print its debriefing and render the debriefing page to this image.
     #[arg(long)]
