@@ -372,6 +372,20 @@ pub enum SimEventKind {
         /// Health left 0..1.
         health: f64,
     },
+    /// A diesel failed from running hard (`damage::overload`, only with the rule on; whether
+    /// or not the failure destroyed it): the time compression drops to 1
+    /// (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    DieselOverloadFailure {
+        /// The boat.
+        unit: UnitId,
+    },
+    /// Flank was ordered with the diesels running and the overload rule on: the chief
+    /// engineer's warning (twoteam/behaviour_spec_two_team.md 1.14 (A)); follows the order's
+    /// [`SimEventKind::OrderAcknowledged`].
+    DieselOverloadWarning {
+        /// The boat.
+        unit: UnitId,
+    },
     /// A boat is below its crush depth (repeated every 10 s while it stays there).
     CrushDepth {
         /// The boat.

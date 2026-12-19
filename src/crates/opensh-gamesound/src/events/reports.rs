@@ -286,6 +286,9 @@ impl EventLog {
                 system: *system,
                 destroyed: *health <= 0.0,
             }),
+            SimEventKind::DieselOverloadWarning { unit } if player(*unit) => {
+                one(Report::OverloadWarning)
+            }
             SimEventKind::CrushDepth { unit, .. } if player(*unit) => one(Report::TakingDamage),
             SimEventKind::StoreHit { target, .. } if player(*target) => one(Report::TakingDamage),
             SimEventKind::ShellHit { target, .. } if player(*target) => one(Report::UnderAttack),

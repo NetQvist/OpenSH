@@ -257,6 +257,7 @@ impl Report {
             Self::System { system, destroyed } => m.line(named(destroyed), &[m.system(system)]),
             Self::CriticalDepth => m.text(id::CRITICAL_DEPTH).into(),
             Self::TooDeep => m.text(text::TOO_DEEP).into(),
+            Self::OverloadWarning => m.text(id::DIESEL_OVERLOAD_WARNING).into(),
             Self::BoatDestroyed => m.text(id::BOAT_DESTROYED).into(),
             _ => unreachable!("{self:?} is in another family"),
         }

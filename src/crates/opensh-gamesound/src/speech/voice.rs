@@ -251,6 +251,8 @@ impl Report {
             | Self::CompartmentDestroyed(_)
             | Self::CompartmentRepaired(_)
             | Self::CompartmentDamaged(_)
+            // The packs' overload warning has no voice line in the data (text only).
+            | Self::OverloadWarning
             | Self::BoatDestroyed => {
                 return None;
             }

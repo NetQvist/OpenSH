@@ -292,6 +292,7 @@ impl Report {
         v.extend([
             Self::CriticalDepth,
             Self::TooDeep,
+            Self::OverloadWarning,
             Self::BatteryLow(20),
             Self::BatteryEmpty,
             Self::Fuel {

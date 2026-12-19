@@ -650,3 +650,26 @@ fn a_new_casualty_calls_the_medic_and_men_down() {
     log.observe(&at(20 * 70, 1, 4));
     assert_eq!(log.take_spoken().len(), 2);
 }
+
+#[test]
+fn the_overload_warning_follows_the_flank_echo() {
+    let mut log = test_log();
+    log.observe(&snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![]));
+    let s = snap(1, player(EngineOrder::Flank, None, 0.0), 0.0, vec![]);
+    let events = [
+        event(
+            1,
+            SimEventKind::OrderAcknowledged {
+                unit: UnitId(0),
+                command: Command::Telegraph(EngineOrder::Flank),
+            },
+        ),
+        event(1, SimEventKind::DieselOverloadWarning { unit: UnitId(0) }),
+        // Another boat's warning is not ours to hear.
+        event(1, SimEventKind::DieselOverloadWarning { unit: UnitId(1) }),
+    ];
+    log.extend(&events, Some(&s));
+    let lines = texts(&log, 9);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[1].starts_with("CE: "), "{lines:?}");
+}

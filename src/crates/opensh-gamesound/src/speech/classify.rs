@@ -30,6 +30,7 @@ impl Report {
             | Self::CompartmentDamaged(_)
             | Self::CriticalDepth
             | Self::TooDeep
+            | Self::OverloadWarning
             | Self::BatteryLow(_)
             | Self::BatteryEmpty
             | Self::Fuel { .. }
@@ -285,6 +286,7 @@ impl Report {
             | Self::System { .. }
             | Self::CriticalDepth
             | Self::TooDeep
+            | Self::OverloadWarning
             | Self::BoatDestroyed => Damage,
             Self::BatteryLow(..)
             | Self::BatteryEmpty

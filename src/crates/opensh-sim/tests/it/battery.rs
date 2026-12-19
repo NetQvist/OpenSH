@@ -407,6 +407,37 @@ fn destroyed_diesels_stop_the_overload() {
     );
 }
 
+/// Flank with the diesels running and the rule on gives the chief engineer's warning after
+/// the order's acknowledgement; the rule off, or another step, gives none.
+#[test]
+fn flank_with_diesels_running_warns_when_the_rule_is_on() {
+    let warned = |tuned: bool, telegraph: EngineOrder| {
+        let (mut s, id) = boat(0.0, 0.0);
+        if tuned {
+            s.tuning.diesel_overload = Some(overload());
+        }
+        s.physics.set_crew_orders(true);
+        let mut events = Vec::new();
+        run(&mut s, &[], 2.0, &mut events);
+        events.clear();
+        run(
+            &mut s,
+            &[order(id, Command::Telegraph(telegraph))],
+            10.0,
+            &mut events,
+        );
+        let at = |f: &dyn Fn(&SimEventKind) -> bool| events.iter().position(|e| f(&e.kind));
+        let ack = at(&|k| matches!(k, SimEventKind::OrderAcknowledged { .. }));
+        let warn =
+            at(&|k| matches!(k, SimEventKind::DieselOverloadWarning { unit } if *unit == id));
+        (ack, warn)
+    };
+    let (ack, warn) = warned(true, EngineOrder::Flank);
+    assert!(ack.is_some() && warn > ack, "{ack:?} {warn:?}");
+    assert_eq!(warned(false, EngineOrder::Flank).1, None);
+    assert_eq!(warned(true, EngineOrder::Full).1, None);
+}
+
 #[test]
 fn standard_propulsion_stops_the_charge_until_the_boat_dives() {
     let (mut s, id) = boat(0.0, 8.0);

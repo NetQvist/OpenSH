@@ -147,4 +147,8 @@ all are destroyed. The failure adds 1–59 % of its capacity (drawn evenly) whil
 damaged, 30–100 % once any is, capped at whole, so it can destroy the diesel. A failure that
 leaves it short of destroyed gives `EquipmentDamaged` and `SystemDamaged { Diesels }`; one that
 destroys it gives the equipment's destroyed report and no `SystemDamaged` unless it takes the last
-diesel.
+diesel. Either way the failure emits `DieselOverloadFailure`, which drops the time compression to ×1
+(`AttentionReason::DieselOverload`, `simulation/attention.md`). Ordering Flank with the diesels
+running (and the rule on) emits `DieselOverloadWarning` after the order's acknowledgement: the chief
+engineer's warning (string 4893, text only; `game/event-log.md`) (twoteam/behaviour_spec_two_team.md
+1.14 (A)).

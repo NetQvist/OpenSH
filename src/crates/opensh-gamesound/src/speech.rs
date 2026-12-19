@@ -702,6 +702,9 @@ pub enum Report {
     CriticalDepth,
     /// Below crush depth.
     TooDeep,
+    /// Flank ordered with the diesels running under the packs' overload rule: the chief
+    /// engineer's warning (text only; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    OverloadWarning,
     /// The battery charge fell to a step (percent).
     BatteryLow(u32),
     /// The battery is flat.

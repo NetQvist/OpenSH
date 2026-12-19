@@ -28,7 +28,7 @@ tubes and guns the weapons officer, radio and radar the radio man, hydrophone th
 the rest the chief), "We cannot stop the flooding!!!" (4518, `FloodingUncontrolled`; the
 weapons officer, whose line it is in the data), "We're taking damage" at crush depth (604), each room's flooding level
 rising once per level (twoteam/behaviour_spec_two_team.md 6.14 (A): under a third full, from a third, from 60 %; `observe::flooding_line`, from 2 % full as before; the damage page's own levels unchanged) (592–594), a warning at 90 % of crush depth (514), "We are diving too deep" below
-crush depth (515), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
+crush depth (515), CE the diesel overload warning when Flank is ordered with the diesels running under the packs' rule (4893, `Report::OverloadWarning`, text only, after the telegraph echo; stock has no such line, then nothing is shown), the battery passing 30/20/10 % (4420, *our steps*) and empty (4421),
 rig/secure for silent running (1003/1004), crew refusals (the refusal strings); WE tube
 ready (659), "We've been spotted" when an enemy gains contact on the boat (596), "We're under
 attack" when shells hit it (602), "Enemy ship is ramming us" on a collision with an enemy ship

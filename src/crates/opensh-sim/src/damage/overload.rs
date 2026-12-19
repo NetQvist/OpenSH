@@ -114,6 +114,12 @@ fn fail_one(
         row.item_destroyed[k] = true;
     }
     report_item(row, id, k, tick, events);
+    // Every failure drops the time compression to 1 (twoteam/behaviour_spec_two_team.md
+    // 1.14 (A)), destroying or not.
+    events.push(SimEvent {
+        tick,
+        kind: SimEventKind::DieselOverloadFailure { unit: id },
+    });
     // A failure that destroys the diesel gives no "diesel damaged" report (its equipment
     // report says destroyed); the system report stays for one that leaves it short of that,
     // or that takes the last diesel.

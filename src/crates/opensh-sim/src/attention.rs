@@ -72,6 +72,8 @@ pub enum AttentionReason {
         /// The new status.
         status: crate::mission::script::MissionStatus,
     },
+    /// One of the player's diesels failed from running hard (`SimEventKind::DieselOverloadFailure`).
+    DieselOverload,
     /// Fog set in or lifted (only with a data set's [`AttentionCaps::fog_change`]).
     FogChanged {
         /// Fog now (else it lifted).
@@ -108,6 +110,10 @@ pub const RADIO_REPORT: u32 = 8;
 /// 1x).
 pub const CRITICAL_MESSAGE: u32 = 1;
 
+/// Largest compression after a diesel overload failure, destroying or not
+/// (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+pub const DIESEL_OVERLOAD: u32 = 1;
+
 /// Explosions within this horizontal distance of the player's boat raise attention
 /// (metres). *Guess.*
 pub const EXPLOSION_RANGE: f64 = 2000.0;
@@ -134,6 +140,7 @@ impl AttentionReason {
             // Every incoming mission message drops compression to 1x
             // (twoteam/behaviour_spec_two_team.md 1.6 (A)).
             Self::MissionMessage { .. } => CRITICAL_MESSAGE,
+            Self::DieselOverload => DIESEL_OVERLOAD,
             Self::MissionStatus { .. } => caps.radio_report,
             Self::FogChanged { .. } => caps.fog_change.unwrap_or(u32::MAX),
         }
@@ -248,6 +255,9 @@ fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut
             SimEventKind::Sunk { unit } if unit == player || state.sensors.holds(player, unit) => {
                 Some(AttentionReason::Sunk { unit })
             }
+            SimEventKind::DieselOverloadFailure { unit } if unit == player => {
+                Some(AttentionReason::DieselOverload)
+            }
             SimEventKind::MissionMessage { critical, .. } => {
                 Some(AttentionReason::MissionMessage { critical })
             }
@@ -346,6 +356,36 @@ mod tests {
                 1
             );
         }
+    }
+
+    #[test]
+    fn a_diesel_overload_failure_drops_to_real_time() {
+        let mut state = SimState::new(1);
+        let boat = state.add_class(UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let b = Body::default;
+        let player = state.spawn("boat", UnitKind::Submarine, Side::Axis, boat, true, b());
+        let other = state.spawn("other", UnitKind::Submarine, Side::Allies, boat, false, b());
+        let failure = |unit| SimEvent {
+            tick: Tick(1),
+            kind: SimEventKind::DieselOverloadFailure { unit },
+        };
+        let mut events = vec![failure(other)];
+        update(&state, 0, &mut events);
+        assert_eq!(events.len(), 1, "another boat's failure raises nothing");
+        events = vec![failure(player)];
+        update(&state, 0, &mut events);
+        assert_eq!(limit(&events), Some(1));
+        assert!(matches!(
+            events[1].kind,
+            SimEventKind::Attention {
+                reason: AttentionReason::DieselOverload,
+                ..
+            }
+        ));
     }
 
     #[test]

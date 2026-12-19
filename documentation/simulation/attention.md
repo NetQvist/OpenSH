@@ -27,6 +27,7 @@ such file; the keys read as the highest compression per situation, Likely;
 | `Collision { other }` | the player's boat touches another hull (`SimEventKind::Collision`) | 1 *(guess, as `Damaged`)* |
 | `DepthReached { depth }` | a depth order (or crash dive) that moved the boat more than 1 m is reached (0 = surfaced) | 8 *(guess, at the data's report level `RadioReport=8`)* |
 | `MissionMessage { critical }` | a mission message reaches the player (`SimEventKind::MissionMessage`) | 1, critical or not (twoteam/behaviour_spec_two_team.md 1.6 (A)) |
+| `DieselOverload` | one of the player's diesels fails from running hard (`SimEventKind::DieselOverloadFailure`, every failure, destroying or not; only with the diesel overload rule on) | 1 (twoteam/behaviour_spec_two_team.md 1.14 (A)) |
 | `MissionStatus { status }` | the mission is accomplished or failed (`MissionStatusChanged`; the boat's loss is `Sunk`) | 8 *(data: `RadioReport=8`)* |
 | `FogChanged { fog }` | fog sets in or lifts at a weather change (`SimEventKind::FogChanged`, `weather`); only with a data set's `AttentionCaps::fog_change`, and with `fog_change_near_surface` only at periscope depth or shallower | none in stock; OAE and GWX 16 (profile `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` OAE) |
 

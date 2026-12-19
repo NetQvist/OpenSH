@@ -39,6 +39,10 @@ pub mod id {
     /// The breathing air spent, the crew lost ("Can't breathe!"; stock and GWX word it "No
     /// more oxygen!").
     pub const AIR_SPENT: u32 = 1950;
+    /// The chief engineer's warning when Flank is ordered with the diesels running, the packs'
+    /// diesel overload rule (the menu table's "Diesel Damages" lines; stock has none, so
+    /// nothing is shown).
+    pub const DIESEL_OVERLOAD_WARNING: u32 = 4893;
     /// Tube fired (tube number).
     pub const FIRING_TUBE: u32 = 650;
     /// Hull hit report.

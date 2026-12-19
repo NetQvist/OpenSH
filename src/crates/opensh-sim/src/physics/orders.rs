@@ -304,6 +304,7 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
         return;
     }
     let mut due = Vec::new();
+    let mut warn = Vec::new();
     let units = &state.units;
     let tick = state.tick;
     state.physics.pending.retain_mut(|p| {
@@ -319,6 +320,9 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
                     command: p.command,
                 },
             });
+            if matches!(p.command, Command::Telegraph(EngineOrder::Flank)) {
+                warn.push(p.unit);
+            }
         }
         p.remaining -= DT;
         if p.remaining <= 1e-9 {
@@ -328,6 +332,18 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
             true
         }
     });
+    // Flank with the diesels running and the overload rule on: the chief engineer's warning,
+    // after the order's acknowledgement (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    if state.tuning.diesel_overload.is_some() {
+        for unit in warn {
+            if state.physics.diesels_running(unit) {
+                events.push(SimEvent {
+                    tick,
+                    kind: SimEventKind::DieselOverloadWarning { unit },
+                });
+            }
+        }
+    }
     for p in due {
         // A depth order reaches the planes only after the planesmen's own delay: until
         // then the planes stay as they are and the ballast works for the depth they had.
