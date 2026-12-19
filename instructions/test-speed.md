@@ -54,7 +54,9 @@ Several agents and builds share this machine, so wall-clock timings drift with t
 **Unit run** (loaded machine): 2,141 unit tests in 38 test binaries, 11 s wall after a
 build of about a minute (it was 45 s wall and 328 s CPU while 27 tests took over 1 s each:
 the wall time of a run is at least its longest test). Keep every unit test under about
-1 s; a longer synthetic test is a `stress_` test (`testing.md`).
+1 s; a longer synthetic test is a `stress_` test (`testing.md`). A unit test that needs a `Vfs` but no
+files takes an empty one (`Vfs::new(Vec::<PathBuf>::new())`), never the system temp folder:
+indexing it took 8 s a test on a machine full of soak careers.
 The unit run's wall time is set by its 126 `gpu_*` tests (some 510 s of test time, the
 longest 20 s): the `gpu` group runs 6 at once (`src/.config/nextest.toml`); at 2 the unit
 run of a full run took 264 s wall.
