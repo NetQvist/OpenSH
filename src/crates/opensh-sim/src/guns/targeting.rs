@@ -2,6 +2,7 @@
 //! [`super`]).
 
 use super::*;
+use crate::ai::kinds::AiKind;
 
 /// Whether a station's crew is at the gun: crew efficiency above 0 with a crew model that
 /// has the compartment, else the manned flag (player) or always (AI units).
@@ -130,69 +131,168 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
     {
         return None;
     }
-    let ai = &state.guns.ai;
+    if !player_side {
+        return ai_target(state, id, m, me, kind);
+    }
     // Hostile units this unit holds a contact on, in id order (a removed unit is not
     // alive).
     let candidates = || {
         state.sensors.held_by(id).filter(move |&t| {
             let u = &state.units[t.index()];
-            // A neutral also fires on a unit that hit a neutral (`asw::neutral`,
-            // twoteam/ai_escorts_spec_two_team.md 1.3 (A)).
             t != id && u.alive && crate::asw::hostile_units(state, id, t)
         })
     };
-    let (wanted, range) = match (m.gun.role, player_side) {
-        (GunRole::AntiAircraft, _) => {
-            // Aircraft first; AI ships' light guns also at a surfaced boat when there is no
-            // aircraft. AI ships' flak has one open-fire distance for both, `[AI AA guns]
-            // Max fire range` (the observer, 2026-12-13).
-            let open = if !player_side && kind == UnitKind::Ship {
-                ai.aa.max_fire_range
-            } else {
-                state
-                    .guns
-                    .crew
-                    .flak_selection
-                    .min(row.engage[s].unwrap_or(f64::INFINITY))
-            };
+    let range = match m.gun.role {
+        GunRole::AntiAircraft => {
+            // The player's flak: aircraft only, by the officer's priority.
+            let open = state
+                .guns
+                .crew
+                .flak_selection
+                .min(row.engage[s].unwrap_or(f64::INFINITY));
             let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
                 .filter(|t| (state.bodies[t.index()].position - me).length() <= open);
-            let pick = if player_side {
-                pick_aircraft(state, me, row.air, air)
-            } else {
-                nearest(state, me, air)
-            };
-            if let Some(t) = pick {
-                return Some(t);
-            }
-            if player_side || kind != UnitKind::Ship {
-                return None;
-            }
-            (Wanted::SurfacedBoat, ai.aa.max_fire_range)
+            return pick_aircraft(state, me, row.air, air);
         }
-        (GunRole::Surface, true) => (Wanted::Ship, state.guns.crew.deck_selection),
-        (GunRole::Surface, false) => (Wanted::SurfacedBoat, ai.cannons.max_fire_range),
+        GunRole::Surface => state.guns.crew.deck_selection,
     };
-    // The AI's open-fire distance is its only limit (the observer, 2026-12-13: the weapon's
-    // rated range does not hold it back); the player's guns open fire within their reach.
-    let range = if player_side {
-        range
-            .min(m.gun.table.max_range().max(m.gun.max_range))
-            .min(row.engage[s].unwrap_or(f64::INFINITY))
-    } else {
-        range
-    };
+    // The player's deck gun: the nearest ship within the officer's selection range and
+    // the gun's reach.
+    let range = range
+        .min(m.gun.table.max_range().max(m.gun.max_range))
+        .min(row.engage[s].unwrap_or(f64::INFINITY));
     nearest(
         state,
         me,
         candidates()
-            .filter(|&t| match wanted {
-                Wanted::Ship => state.units[t.index()].kind == UnitKind::Ship,
-                Wanted::SurfacedBoat => surfaced_boat(state, t),
-            })
+            .filter(|&t| state.units[t.index()].kind == UnitKind::Ship)
             .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range),
     )
+}
+
+/// How much an AI gun prefers a target of kind `k`, higher wins, 0 never
+/// (twoteam/ai_escorts_spec_two_team.md 5.1 (A)): an AA gun aircraft 4, submarines and
+/// escorts 3, merchants 2, heavy warships 1; a surface gun with AA rounds (`aa_rounds`)
+/// submarines and escorts 4, merchants 3, aircraft 2, heavy warships 1; without them the
+/// same but never aircraft. Shore units and units of no kind are no gun target
+/// (*our reading*: the spec lists none).
+pub(super) fn gun_preference(role: GunRole, aa_rounds: bool, k: AiKind) -> u8 {
+    match (role, k) {
+        (_, AiKind::Shore | AiKind::None) => 0,
+        (GunRole::AntiAircraft, AiKind::Aircraft) => 4,
+        (GunRole::AntiAircraft, AiKind::Submarine | AiKind::Escort) => 3,
+        (GunRole::AntiAircraft, AiKind::Merchant) => 2,
+        (GunRole::AntiAircraft, AiKind::HeavyWarship) => 1,
+        (GunRole::Surface, AiKind::Submarine | AiKind::Escort) => 4,
+        (GunRole::Surface, AiKind::Merchant) => 3,
+        (GunRole::Surface, AiKind::Aircraft) => {
+            if aa_rounds {
+                2
+            } else {
+                0
+            }
+        }
+        (GunRole::Surface, AiKind::HeavyWarship) => 1,
+    }
+}
+
+/// Whether a mount has anti-aircraft rounds left (a slot with a shell link and rounds).
+fn has_aa_rounds(m: &Mount) -> bool {
+    m.gun
+        .ammo
+        .iter()
+        .zip(&m.ammo)
+        .any(|(a, &n)| a.kind == AmmoKind::AntiAircraft && a.shell.is_some() && n > 0)
+}
+
+/// [`choose_target`] for an AI unit's mount firing at will (twoteam/ai_escorts_spec_two_team.md
+/// 5.1 (A)): among the hostile contacts its own ship's eyes hold (`SensorState::held_by`, the
+/// visual tracks only) within the open-fire distance and the mount's training arc, those it
+/// bears on now (within its data training tolerance of its present training) by
+/// [`gun_preference`], then the nearest; if it bears on none, the one needing the least
+/// training (*our reading*: the shorter way round, as if the arc had no dead zone).
+/// Open-fire distances: surface guns `Sim.cfg [AI Cannons] Max fire range` (aircraft too,
+/// with AA rounds), AI ships' AA guns `[AI AA guns] Max fire range` for every target; an
+/// AI boat's flak only at aircraft within the crew's `AAGuns Selection Range`. A boat is a
+/// target only surfaced.
+fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind) -> Option<UnitId> {
+    let row = &state.guns.rows[id.index()];
+    let s = m.station.index();
+    let ai = &state.guns.ai;
+    let aa_rounds = has_aa_rounds(m);
+    // The open-fire distances at aircraft and at surface targets (`None`: not at all).
+    let (air_reach, surface_reach) = match m.gun.role {
+        GunRole::AntiAircraft if kind == UnitKind::Ship => {
+            (Some(ai.aa.max_fire_range), Some(ai.aa.max_fire_range))
+        }
+        GunRole::AntiAircraft => (
+            Some(
+                state
+                    .guns
+                    .crew
+                    .flak_selection
+                    .min(row.engage[s].unwrap_or(f64::INFINITY)),
+            ),
+            None,
+        ),
+        GunRole::Surface => (
+            aa_rounds.then_some(ai.cannons.max_fire_range),
+            Some(ai.cannons.max_fire_range),
+        ),
+    };
+    let body = &state.bodies[id.index()];
+    let tolerance = m.gun.train_tolerance.to_radians() + 1e-9;
+    // Best among the contacts the mount bears on: (target, preference, distance); else
+    // the least training: (target, angle).
+    let mut bearing_best: Option<(UnitId, u8, f64)> = None;
+    let mut training_best: Option<(UnitId, f64)> = None;
+    for t in state.sensors.held_by(id) {
+        let u = &state.units[t.index()];
+        if t == id || !u.alive || !crate::asw::hostile_units(state, id, t) {
+            continue;
+        }
+        let tb = &state.bodies[t.index()];
+        let (target_kind, distance, reach) = match u.kind {
+            UnitKind::Aircraft => (AiKind::Aircraft, (tb.position - me).length(), air_reach),
+            UnitKind::Submarine if surfaced_boat(state, t) => (
+                AiKind::Submarine,
+                horizontal(tb.position - me),
+                surface_reach,
+            ),
+            UnitKind::Ship => (
+                AiKind::of(state, t),
+                horizontal(tb.position - me),
+                surface_reach,
+            ),
+            _ => continue,
+        };
+        if reach.is_none_or(|r| distance > r) {
+            continue;
+        }
+        let preference = gun_preference(m.gun.role, aa_rounds, target_kind);
+        if preference == 0 {
+            continue;
+        }
+        let relative = (crate::air::flight::bearing(me, tb.position) - body.heading)
+            .rem_euclid(std::f64::consts::TAU);
+        if !super::firing::in_arc(&m.gun, relative.to_degrees()) {
+            continue;
+        }
+        let off = crate::air::flight::angle_to(m.train, relative).abs();
+        if off <= tolerance {
+            if bearing_best
+                .is_none_or(|(_, p, d)| preference > p || (preference == p && distance < d))
+            {
+                bearing_best = Some((t, preference, distance));
+            }
+        } else if training_best.is_none_or(|(_, a)| off < a) {
+            training_best = Some((t, off));
+        }
+    }
+    bearing_best
+        .map(|(t, ..)| t)
+        .or(training_best.map(|(t, _)| t))
 }
 
 /// [`choose_target`] for an aircraft's guns: the boat or ship it strafes, or the aircraft a
@@ -263,15 +363,6 @@ fn ordered_target(
             d > e
         });
     (ok && !held).then_some(t)
-}
-
-/// Which surface targets a mount takes ([`choose_target`]).
-#[derive(Clone, Copy)]
-enum Wanted {
-    /// Ships (the player's deck gun).
-    Ship,
-    /// A surfaced boat (the AI's guns).
-    SurfacedBoat,
 }
 
 /// The aircraft the player's flak takes by the officer's priority (*our choice*): the

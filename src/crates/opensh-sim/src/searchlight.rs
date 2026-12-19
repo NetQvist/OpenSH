@@ -183,22 +183,32 @@ pub fn fit_unit(
         ..Default::default()
     };
     let lamps = read_lamps(vfs, state);
-    let nodes: Vec<(String, Option<Lamp>)> =
+    // One entry fills every mount of its name (a mod hull repeats a name across a group).
+    let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
+    let nodes: Vec<(String, Option<Lamp>, usize)> =
         opensh_assets::unit::select_equipment(&bytes, &options)
             .into_iter()
             .filter(|e| e.node.to_ascii_uppercase().starts_with('L'))
-            .map(|e| (e.node, lamps.get(&e.link).copied()))
+            .map(|e| {
+                let copies = dat
+                    .as_ref()
+                    .map_or(1, |d| opensh_assets::unit::mount_count(d, &e.node))
+                    .max(1);
+                (e.node, lamps.get(&e.link).copied(), copies)
+            })
             .collect();
     state.searchlights.lights.retain(|l| l.unit != Some(id.0));
-    for (node, lamp) in nodes {
-        state.searchlights.lights.push(
-            Searchlight {
-                unit: Some(id.0),
-                node,
-                ..Searchlight::default()
-            }
-            .with_lamp(lamp.as_ref()),
-        );
+    for (node, lamp, copies) in nodes {
+        for _ in 0..copies {
+            state.searchlights.lights.push(
+                Searchlight {
+                    unit: Some(id.0),
+                    node: node.clone(),
+                    ..Searchlight::default()
+                }
+                .with_lamp(lamp.as_ref()),
+            );
+        }
     }
 }
 

@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — pack ships drawn and armed with one gun per mount group
+- What happened: GWX battleships showed empty barbettes (one of four main turrets) and
+  fired one gun per group; no AI ship ever fired at a hostile ship.
+- Cause: the model assembly and `GunLibrary::unit_guns` both read one `.eqp` entry as one
+  mount, but the packs give a group of mounts one name; the AI target choice only ever
+  wanted surfaced boats, short of the spec's 5.1 preference list.
+- Fix: an entry fills every mount point of its name (`unit::mount_count` for the guns and
+  ships' searchlights); AI guns choose among held hostile contacts by 5.1's preferences.
+- Prevention / migrated to: check a pack unit's mount names against its `.eqp` in the
+  viewer (all three sets) when touching unit assembly; ASW launchers (`W` mounts) still
+  fit one per entry and need the same check.
+
 ### 2026-12-19 — sharp submerged sun at depth
 - What happened: the first narrower sun still showed individual wave facets 50 m down.
 - Cause: the game tables have zero diffuse depth falloff. Widening the beam only

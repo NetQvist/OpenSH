@@ -31,6 +31,10 @@ Entries across sets: stock 1346, OAE 3778, GWX 5073 (10197 total).
 | `StartDate` `EndDate` | `YYYYMMDD` | 6216 / 6211 entries (5 have a start but no end) | availability window; the whole range seen is 1900-01-01 .. 2000-12-31, nearly always 1938-01-01 (start, 4229x) and 1945-12-31 (end) = "always"; refits use real dates (1939-1945 starts: 105/231/497/495/455/165/32). Dates always satisfy start <= end. One stock file comment has a typo year `10451231`; not data. |
 | `Loadout` | string | 3065 entries | variant label: all entries with the same `Loadout` string form one loadout *set*; entries without it are the default/base set |
 
+A model may hold several mount points with the same `NodeName` (the mod packs' battleships:
+four `M01` nodes for the main turrets); one entry fills all of them
+([dat/unit-assembly.md](dat/unit-assembly.md)).
+
 Entry patterns (presence of Start/End/Loadout): both dates only 5427; Loadout only (no dates)
 2279; both dates + Loadout 784; neither 1702 (plain node + link); start without end 3 (+2 with Loadout).
 

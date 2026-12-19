@@ -19,6 +19,10 @@ Split by topic from the .dat note; status, provenance, file counts and open ques
   **replaced** by the mount node's world transform (library roots carry layout positions:
   e.g. the gun library places each gun side by side; a conning-tower root's offset equals its
   mount point's). Mounted objects may contain further `cfg#` mount points (tower AA guns).
+- The mod packs' ship models repeat one mount name across a group of nodes (a battleship has
+  four nodes `cfg#M01_…` for its main turrets, eight `cfg#A01_…`, …) with a single `.eqp` entry
+  for the group; the entry fills every one of them. Stock numbers its mounts one per entry
+  (`M01`…`M04`). OpenSH mounts the entry on every still-unused mount point of the name.
 
 #### Hidden hull halves carry the superstructure (Likely, 2026-12-12)
 Ship models have a root mesh named like the unit (the whole hull) with two children

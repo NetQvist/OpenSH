@@ -4,7 +4,9 @@
 //!   `data/Library/GUNS_SUB.sim` for the boats' deck and flak guns, `guns.sim` for ships;
 //!   mods may keep them elsewhere, so every library `.sim` holding one is read), named after
 //!   their target node in the paired `.dat`, which the units' `.eqp` mounts link by name
-//!   (`notes/formats/eqp.md`); aircraft carry theirs in their own `.sim`.
+//!   (`notes/formats/eqp.md`); aircraft carry theirs in their own `.sim`. A unit's `.eqp`
+//!   entry fits one gun per mount point of its name in the unit's own model
+//!   (`opensh_assets::unit::mount_count`; at least one), the copies together in model order.
 //!   `notes/formats/sim/weapons.md`, "`wpn_Cannon`": `type` (0 surface, 1 anti-aircraft; reading
 //!   Likely: every boat flak mount is 1, the deck guns 0), `shell_speed` (m/s),
 //!   `recoil_time` (s between rounds; 20 mm single 0.215 s = 280 rounds a minute, our
@@ -760,12 +762,21 @@ impl GunLibrary {
                 loadout: loadout.map(str::to_string),
                 ..Default::default()
             };
+            let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
             for e in opensh_assets::unit::select_equipment(&bytes, &options) {
+                // One entry fills every mount of its name (the mod packs repeat a name
+                // across a group of turrets); the copies stay together, in model order.
+                let copies = dat
+                    .as_ref()
+                    .map_or(1, |d| opensh_assets::unit::mount_count(d, &e.node))
+                    .max(1);
                 let key = e.link.to_ascii_lowercase();
                 if let Some(g) = self.guns.get(&key) {
-                    out.push(g.clone());
+                    out.extend(std::iter::repeat_n(g.clone(), copies));
                 } else if let Some(m) = self.mounts.get(&mount_key(&e.link)) {
-                    out.extend(m.iter().cloned());
+                    for _ in 0..copies {
+                        out.extend(m.iter().cloned());
+                    }
                 }
             }
         }

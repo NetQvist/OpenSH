@@ -601,3 +601,192 @@ fn aim_points_set_the_laid_height() {
     assert_eq!(views[0].aim, AimPoint::CommandDeck);
     assert!(views.iter().all(|v| v.air == AirPriority::Bombers));
 }
+
+/// A fleet scene for the AI's ship targets: no player's boat, an Axis battleship
+/// (`UnitType` 11) at the origin heading north with `gun`. Returns (state, battleship).
+fn fleet(gun: GunParams) -> (SimState, UnitId) {
+    let mut state = SimState::new(5);
+    let bb = add_ship(&mut state, 11, Side::Axis, DVec3::ZERO);
+    state.guns.set_mounts(bb, vec![Arc::new(gun)]);
+    (state, bb)
+}
+
+/// Spawns an AI ship of `unit_type` on `side` at `at`.
+fn add_ship(state: &mut SimState, unit_type: i32, side: Side, at: DVec3) -> UnitId {
+    let c = state.add_class(class(ClassParams::Ship(ShipParams {
+        hull: HullDims {
+            length: 120.0,
+            beam: 14.0,
+            draught: 5.0,
+        },
+        mass: 5.0e6,
+        unit_type,
+        ..ShipParams::default()
+    })));
+    state.spawn(
+        "ship",
+        UnitKind::Ship,
+        side,
+        c,
+        false,
+        Body {
+            position: at,
+            ..Body::default()
+        },
+    )
+}
+
+/// The target of `id`'s first mount, with every unit in `held` held by its eyes.
+fn ai_pick(state: &mut SimState, id: UnitId, held: &[UnitId]) -> Option<UnitId> {
+    for &t in held {
+        state.sensors.force_hold(id, t);
+    }
+    let m = state.guns.mounts(id)[0].clone();
+    choose_target(state, id, &m)
+}
+
+/// A point `d` m from the origin on compass bearing `deg` (0 north = −Z, 90 east).
+fn on_bearing(deg: f64, d: f64) -> DVec3 {
+    let a = deg.to_radians();
+    DVec3::new(a.sin() * d, 0.0, -a.cos() * d)
+}
+
+#[test]
+fn an_ai_battleship_engages_a_held_hostile_ship() {
+    // twoteam/ai_escorts_spec_two_team.md 5.1 (A): AI ships' guns fire at hostile ships
+    // their eyes hold, not only at surfaced boats.
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let dd = add_ship(&mut state, 4, Side::Allies, on_bearing(0.0, 2000.0));
+    // Not held: nothing.
+    assert_eq!(ai_pick(&mut state, bb, &[]), None);
+    assert_eq!(ai_pick(&mut state, bb, &[dd]), Some(dd));
+    // A friendly ship held is no target.
+    let friend = add_ship(&mut state, 4, Side::Axis, on_bearing(0.0, 1000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[dd, friend]), Some(dd));
+}
+
+#[test]
+fn ai_guns_prefer_boats_and_escorts_over_heavy_warships_among_what_they_bear_on() {
+    // 5.1 (A): a surface gun prefers submarines and escorts (4), merchants (3), heavy
+    // warships (1); among the contacts it bears on the preferred, then the nearest.
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 1000.0));
+    let merchant = add_ship(&mut state, 102, Side::Allies, on_bearing(1.0, 1500.0));
+    let escort = add_ship(&mut state, 4, Side::Allies, on_bearing(-1.0, 3000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[heavy]), Some(heavy));
+    assert_eq!(ai_pick(&mut state, bb, &[heavy, merchant]), Some(merchant));
+    assert_eq!(
+        ai_pick(&mut state, bb, &[heavy, merchant, escort]),
+        Some(escort)
+    );
+    // Two escorts: the nearer.
+    let near = add_ship(&mut state, 3, Side::Allies, on_bearing(2.0, 2500.0));
+    assert_eq!(ai_pick(&mut state, bb, &[escort, near]), Some(near));
+    // A surfaced boat ranks with escorts; a dived one is no target.
+    let (mut state, boat, ship) = world(0.0);
+    state.bodies[ship.index()].position = on_bearing(0.0, 80_000.0);
+    state.bodies[boat.index()].position = on_bearing(0.0, 2000.0);
+    let heavy = add_ship(&mut state, 11, Side::Allies, DVec3::ZERO);
+    let axis_heavy = add_ship(&mut state, 11, Side::Axis, on_bearing(0.0, 1000.0));
+    state
+        .guns
+        .set_mounts(heavy, vec![Arc::new(GunParams::stand_in_ship_gun())]);
+    assert_eq!(ai_pick(&mut state, heavy, &[boat, axis_heavy]), Some(boat));
+    state.bodies[boat.index()].position.y = -12.0;
+    assert_eq!(
+        ai_pick(&mut state, heavy, &[boat, axis_heavy]),
+        Some(axis_heavy)
+    );
+}
+
+#[test]
+fn ai_guns_take_what_they_bear_on_else_the_least_training() {
+    // 5.1 (A): the contacts the gun bears on without training come first; bearing on
+    // none, the one needing the least training. The mount lies trained on the bow.
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 2000.0));
+    let escort = add_ship(&mut state, 4, Side::Allies, on_bearing(90.0, 1000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[heavy, escort]), Some(heavy));
+    state.bodies[heavy.index()].position = on_bearing(120.0, 2000.0);
+    assert_eq!(ai_pick(&mut state, bb, &[heavy, escort]), Some(escort));
+    // Outside the mount's arc: never.
+    let mut gun = GunParams::stand_in_ship_gun();
+    gun.traverse = (-60.0, 60.0);
+    let (mut state, bb) = fleet(gun);
+    let escort = add_ship(&mut state, 4, Side::Allies, on_bearing(150.0, 1000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[escort]), None);
+}
+
+#[test]
+fn ai_surface_guns_fire_at_aircraft_only_with_aa_rounds() {
+    // 5.1 (A): a surface gun without AA rounds never fires at aircraft; with them an
+    // aircraft (2) ranks over a heavy warship (1).
+    let spawn_plane = |state: &mut SimState| {
+        let p = state.add_class(UnitClass {
+            name: "plane".into(),
+            model: String::new(),
+            params: ClassParams::Aircraft(crate::air::AircraftParams::stand_in_patrol()),
+        });
+        state.spawn(
+            "plane",
+            UnitKind::Aircraft,
+            Side::Allies,
+            p,
+            false,
+            Body {
+                position: on_bearing(0.0, 1500.0) + DVec3::Y * 300.0,
+                ..Body::default()
+            },
+        )
+    };
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let plane = spawn_plane(&mut state);
+    assert_eq!(ai_pick(&mut state, bb, &[plane]), None);
+    let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 1000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[plane, heavy]), Some(heavy));
+    // The deck gun's stand-in carries 40 AA rounds.
+    let (mut state, bb) = fleet(GunParams::stand_in_deck_gun());
+    let plane = spawn_plane(&mut state);
+    let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 1000.0));
+    assert_eq!(ai_pick(&mut state, bb, &[plane, heavy]), Some(plane));
+}
+
+#[test]
+fn ai_guns_hold_fire_beyond_the_open_fire_distance_and_unalerted_merchants_hold() {
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let open = state.guns.ai.cannons.max_fire_range;
+    let dd = add_ship(&mut state, 4, Side::Allies, on_bearing(0.0, open + 100.0));
+    assert_eq!(ai_pick(&mut state, bb, &[dd]), None);
+    state.bodies[dd.index()].position = on_bearing(0.0, open - 100.0);
+    assert_eq!(ai_pick(&mut state, bb, &[dd]), Some(dd));
+    // An armed merchant holds fire on a held enemy ship until it is alerted.
+    let merchant = add_ship(&mut state, 102, Side::Allies, DVec3::ZERO);
+    state
+        .guns
+        .set_mounts(merchant, vec![Arc::new(GunParams::stand_in_ship_gun())]);
+    state.bodies[bb.index()].position = on_bearing(0.0, 2000.0);
+    assert_eq!(ai_pick(&mut state, merchant, &[bb]), None);
+    let tick = state.tick;
+    state.ai.alert(merchant, tick);
+    assert_eq!(ai_pick(&mut state, merchant, &[bb]), Some(bb));
+}
+
+#[test]
+fn an_ai_battleship_opens_fire_on_an_enemy_destroyer() {
+    // The whole chain: its eyes gain the destroyer, its detection round picks it, the
+    // turret trains and lays, rounds fly.
+    let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
+    let dd = add_ship(&mut state, 4, Side::Allies, on_bearing(30.0, 2500.0));
+    let mut events = Vec::new();
+    for _ in 0..(90.0 / DT) as u64 {
+        step(&mut state, &[], &mut events);
+    }
+    let at_dd = events
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, SimEventKind::GunFired { unit, target, .. }
+                if unit == bb && target == Some(dd))
+        })
+        .count();
+    assert!(at_dd > 0, "the battleship fires at the destroyer");
+}

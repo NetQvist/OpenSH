@@ -4,7 +4,8 @@
 //! onto it ([`waterline_lift`]; `notes/formats/dat/unit-assembly.md`, "The waterline").
 //!
 //! Each `[Equipment N]` entry mounts `LinkName` on the mount point named
-//! `cfg#<NodeName>_…`. A `data/objects/<name>` link mounts all roots of that `.dat`; any other
+//! `cfg#<NodeName>_…`; an entry fills every still-free mount point of its name (the mod packs
+//! repeat one name across a group of nodes, e.g. all main turrets). A `data/objects/<name>` link mounts all roots of that `.dat`; any other
 //! link names a root node of a `data/Library/*.dat`, whose subtree is mounted. The mounted
 //! root's own transform is replaced by the mount point's and it hangs on the mount point's
 //! node, so it follows that node when an animation moves it. Mounted objects may carry further
@@ -36,8 +37,8 @@ use opensh_vfs::Vfs;
 
 use crate::AssetError;
 use crate::model::{
-    AssetCache, Extensible, Focusable, Funnel, Model, ModelBuilder, SharedIndexes, Turret,
-    shared_cell,
+    AssetCache, Extensible, Focusable, Funnel, Model, ModelBuilder, MountPoint, SharedIndexes,
+    Turret, shared_cell,
 };
 
 /// The controller class of a gun mount (`notes/formats/sim/weapons.md`, `wpn_Cannon`).
@@ -281,19 +282,16 @@ pub fn load_unit(
         let before = pending.len();
         let mut still = Vec::new();
         for entry in pending {
-            let prefix = format!("cfg#{}_", entry.node.to_lowercase());
-            let exact = format!("cfg#{}", entry.node.to_lowercase());
-            let mount = b.mount_points().iter().enumerate().find(|(i, m)| {
-                let n = m.name.to_lowercase();
-                !used_mounts.contains(i) && (n.starts_with(&prefix) || n == exact)
-            });
-            let Some((index, _)) = mount else {
+            let free = free_mounts(b.mount_points(), &used_mounts, &entry.node);
+            if free.is_empty() {
                 still.push(entry);
                 continue;
-            };
-            used_mounts.push(index);
-            if let Err(e) = mount_link(&mut b, &entry.link, index, options.wrecks) {
-                tracing::warn!("{eqp_path}: {}: {e}", entry.node);
+            }
+            for index in free {
+                used_mounts.push(index);
+                if let Err(e) = mount_link(&mut b, &entry.link, index, options.wrecks) {
+                    tracing::warn!("{eqp_path}: {}: {e}", entry.node);
+                }
             }
         }
         pending = still;
@@ -308,6 +306,42 @@ pub fn load_unit(
         add_deck_cargo(&mut b, dat_path, cargo);
     }
     Ok(with_muzzles(b.finish()))
+}
+
+/// Whether a mount point called `mount` is one an entry for `node` fills: named
+/// `cfg#<node>_…` or exactly `cfg#<node>` (case-insensitive).
+fn mount_matches(mount: &str, node: &str) -> bool {
+    let n = mount.to_lowercase();
+    let node = node.to_lowercase();
+    n == format!("cfg#{node}") || n.starts_with(&format!("cfg#{node}_"))
+}
+
+/// The indices of every mount point not in `used` that an entry for `node` fills
+/// ([`mount_matches`]). The mod packs repeat one name across a group of nodes (all main
+/// turrets), so an entry fills all of them.
+fn free_mounts(mounts: &[MountPoint], used: &[usize], node: &str) -> Vec<usize> {
+    mounts
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| !used.contains(i) && mount_matches(&m.name, node))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// How many mount points of the unit's own model (`scene`, its `.dat`) an entry for `node`
+/// fills: the nodes whose name [`mount_matches`], the same rule [`load_unit`] mounts by. A
+/// repeated name makes that many mounts (GWX's four main turrets under one name), so the
+/// simulation fits as many guns. 0 when the model has none (a mount a conning tower brings).
+pub fn mount_count(scene: &opensh_formats::scene::Scene, node: &str) -> usize {
+    scene
+        .nodes
+        .iter()
+        .filter(|n| {
+            scene
+                .name(n.id)
+                .is_some_and(|name| mount_matches(name, node))
+        })
+        .count()
 }
 
 /// Mounts the library root `link` on every deck-cargo node of the model (`crate::cargo`):

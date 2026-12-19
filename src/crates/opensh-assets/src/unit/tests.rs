@@ -103,6 +103,64 @@ fn dates_and_loadouts() {
 }
 
 #[test]
+fn an_entry_fills_every_free_mount_of_its_name() {
+    let mount = |name: &str, node| MountPoint {
+        name: name.into(),
+        node,
+        transform: Mat4::IDENTITY,
+    };
+    let mounts = [
+        mount("cfg#M01_Hull", 1),
+        mount("cfg#M01_Hull", 2),
+        mount("cfg#m01", 3),
+        mount("cfg#M011_Hull", 4),
+        mount("cfg#S01_Hull", 5),
+    ];
+    // Both repeated mounts and the exact name; not a longer id, not another node.
+    assert_eq!(free_mounts(&mounts, &[], "M01"), [0, 1, 2]);
+    // A mount filled once is not filled again.
+    assert_eq!(free_mounts(&mounts, &[1], "m01"), [0, 2]);
+    assert!(free_mounts(&mounts, &[0, 1, 2], "M01").is_empty());
+}
+
+#[test]
+fn the_mount_count_follows_the_mount_rule() {
+    use opensh_formats::container::ObjectId;
+    use opensh_formats::scene::{Node, NodeKind, Scene};
+    let mut scene = Scene::default();
+    for (i, name) in [
+        "cfg#M01_A",
+        "cfg#m01_B",
+        "cfg#M01",
+        "cfg#M011_A",
+        "cfg#S01_A",
+        "M01_x",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = ObjectId(i as u64 + 1);
+        scene.nodes.push(Node {
+            id,
+            sub: 100,
+            parent: ObjectId::NONE,
+            mesh: ObjectId::NONE,
+            flags: 0,
+            visible: true,
+            translation: [0.0; 3],
+            rotation: [0.0; 3],
+            materials: Vec::new(),
+            vertex_colors: Vec::new(),
+            kind: NodeKind::Plain,
+        });
+        scene.names.insert(id, name.into());
+    }
+    assert_eq!(mount_count(&scene, "M01"), 3);
+    assert_eq!(mount_count(&scene, "S01"), 1);
+    assert_eq!(mount_count(&scene, "Z01"), 0);
+}
+
+#[test]
 fn fitted_entries_replace_the_dated_ones() {
     let entry = |node: &str, link: &str| EquipmentEntry {
         node: node.into(),
