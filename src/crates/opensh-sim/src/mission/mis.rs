@@ -165,6 +165,9 @@ pub struct MisUnit {
     pub evolve: bool,
     /// Waypoints in order.
     pub waypoints: Vec<MisWaypoint>,
+    /// Index of the waypoint the unit steers for first: 0 as read; set by the head start of
+    /// a unit under way at the start ([`super::head_start`]).
+    pub next_wp: usize,
 }
 
 /// A scripted group (`[Group N]`) with its units in order.

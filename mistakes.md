@@ -18,6 +18,17 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — mission units placed where they entered, not where they are at the start
+- What happened: OAE's Narvik single mission started with the nearest British ship 9.8 km
+  from the boat and the two fleets far apart; the original starts 1.9 km off with the
+  battle joined.
+- Cause: a `GameEntryTime` earlier than the start on the start day was read only as "in
+  play from the start"; the units spawned at their entry positions, 25..35 minutes behind.
+- Fix: `mission::head_start` dead-reckons such units along their routes to the start
+  (every mission of every set; stock 38, OAE 19, GWX 145 units).
+- Prevention / migrated to: when reading a time window key, check both sides of the
+  start (later: wait; earlier: head start).
+
 ### 2026-12-19 — a turret's training sector sorted into its opposite
 - What happened: a Bismarck turret was drawn trained aft into the bridge, a British
   battleship's aft turret trained forward and fired through its own superstructure, port

@@ -473,9 +473,15 @@ impl AirState {
 
     /// Replaces the route of an aircraft (mission loader).
     pub fn set_route(&mut self, id: UnitId, route: AirRoute) {
+        self.set_route_at(id, route, 0);
+    }
+
+    /// [`Self::set_route`] flying for waypoint `next` first (an aircraft already under way
+    /// along its route).
+    pub fn set_route_at(&mut self, id: UnitId, route: AirRoute, next: usize) {
         if let Some(r) = self.rows.get_mut(id.index()) {
+            r.next = next.min(route.waypoints.len());
             r.route = route;
-            r.next = 0;
             r.search = None;
         }
     }

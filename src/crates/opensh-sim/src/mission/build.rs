@@ -67,11 +67,14 @@ pub fn build_scenario_with(
     options: BuildOptions,
 ) -> Scenario {
     // Random radii first: everything below sees the placed positions.
-    let (placed, scattered) = placement::scatter(file, seed);
+    let (mut placed, scattered) = placement::scatter(file, seed);
+    // Then the head start of the units under way since an earlier entry time.
+    let under_way = head_start::advance(&mut placed);
     let file = &placed;
     let h = &file.header;
     let mut report = LoadReport {
         scattered,
+        under_way,
         unread_keys: file.unread_keys.clone(),
         malformed: file.dropped_units.len(),
         ignored_sections: file.ignored.clone(),

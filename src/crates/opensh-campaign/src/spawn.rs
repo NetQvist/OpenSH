@@ -188,6 +188,7 @@ impl SpawnGroup {
                     cfg_date: None,
                     evolve: false,
                     waypoints,
+                    next_wp: 0,
                 }
             })
             .collect();

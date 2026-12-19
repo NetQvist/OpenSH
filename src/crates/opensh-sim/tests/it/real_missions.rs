@@ -1126,3 +1126,47 @@ fn real_missions_exit_time_during_play() {
             .is_empty()
     );
 }
+
+/// The Narvik single mission of every set starts at 12:25 with the British entering at
+/// 12:00 and the German destroyers at 11:50..11:55: both are under way by then, the
+/// battle is joined at the start, and the nearest British ship is about 2 km from the boat
+/// (the original OAE showed 1.9 km; observed by the observer, 2026-12-19) instead of the
+/// 9.8 km of the entry positions (`documentation/simulation/missions.md`, "Head start").
+#[test]
+#[ignore]
+fn real_missions_narvik_starts_with_the_ships_under_way() {
+    use opensh_sim::state::{Side, UnitKind};
+    opensh_testkit::par_sets(|label, vfs| {
+        let Some(path) = single_missions(vfs)
+            .into_iter()
+            .find(|p| p.to_ascii_lowercase().ends_with("/narvik.mis"))
+        else {
+            return;
+        };
+        let catalog = opensh_sim::data::UnitCatalog::build(vfs);
+        let s = mission::load_mission_with(vfs, &catalog, &path, 1)
+            .unwrap_or_else(|e| panic!("{label} {path}: {e}"));
+        assert!(s.report.under_way > 0, "{label}: no unit under way");
+        let st = &s.state;
+        let boat = st.bodies[st.player().expect("player").index()].position;
+        let nearest = |side: Side| {
+            st.ids()
+                .filter(|id| {
+                    let u = &st.units[id.index()];
+                    u.side == side && u.alive && !u.player && u.kind == UnitKind::Ship
+                })
+                .map(|id| {
+                    let p = st.bodies[id.index()].position - boat;
+                    p.x.hypot(p.z)
+                })
+                .fold(f64::INFINITY, f64::min)
+        };
+        let (allied, axis) = (nearest(Side::Allies), nearest(Side::Axis));
+        println!("{label}: nearest Allied {allied:.0} m, Axis {axis:.0} m");
+        assert!(
+            (1_500.0..2_600.0).contains(&allied),
+            "{label}: Allied {allied:.0} m"
+        );
+        assert!(axis < 14_000.0, "{label}: Axis {axis:.0} m");
+    });
+}

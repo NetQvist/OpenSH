@@ -332,6 +332,12 @@ pub(super) fn fly_unit(
     leader: Option<&MisUnit>,
     origin: WorldPos,
 ) {
+    let next = match leader {
+        Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => {
+            usable_index(&l.waypoints, l.next_wp)
+        }
+        _ => usable_index(&unit.waypoints, unit.next_wp),
+    };
     let route = match leader {
         Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => {
             let offset = mission_frame_position(origin, unit.long, unit.lat, 0.0)
@@ -346,7 +352,7 @@ pub(super) fn fly_unit(
         }
         _ => air_route_from(unit, origin, unit.height),
     };
-    state.air.set_route(id, route);
+    state.air.set_route_at(id, route, next);
 }
 
 /// Gives a spawned non-player ship or boat its route and notes it in the group's
@@ -370,12 +376,13 @@ pub(super) fn route_unit(
     let position = mission_frame_position(origin, unit.long, unit.lat, unit.height);
     // Group members without their own path follow the command unit's path, keeping
     // their station (start offset from the command unit).
-    let (path, offset) = match leader {
+    let (path, offset, next) = match leader {
         Some(l) if unit.waypoints.is_empty() && !std::ptr::eq(l, unit) => (
             &l.waypoints,
             position - mission_frame_position(origin, l.long, l.lat, l.height),
+            l.next_wp,
         ),
-        _ => (&unit.waypoints, DVec3::ZERO),
+        _ => (&unit.waypoints, DVec3::ZERO, unit.next_wp),
     };
     if leader.is_some_and(|l| std::ptr::eq(l, unit)) {
         formation.0 = Some(id);
@@ -388,8 +395,16 @@ pub(super) fn route_unit(
         route.depth = Some(-unit.height);
     }
     let last = route.waypoints.last().map(|w| w.position);
-    state.ai.set_route(id, route);
+    state.ai.set_route_at(id, route, usable_index(path, next));
     last
+}
+
+/// The index among the usable (finite) `waypoints` of the routes of waypoint `next`.
+fn usable_index(waypoints: &[mis::MisWaypoint], next: usize) -> usize {
+    waypoints[..next.min(waypoints.len())]
+        .iter()
+        .filter(|w| w.long.is_finite() && w.lat.is_finite())
+        .count()
 }
 
 /// Adds a mission group to a running scenario (campaign traffic streaming in;

@@ -341,8 +341,16 @@ impl AiState {
 
     /// Puts a unit under AI control with a route (replaces any previous one).
     pub fn set_route(&mut self, id: UnitId, route: Route) {
+        self.set_route_at(id, route, 0);
+    }
+
+    /// [`Self::set_route`] steering for waypoint `next` first (a unit already under way
+    /// along its route; past the end: the route has ended and holds its course).
+    pub fn set_route_at(&mut self, id: UnitId, route: Route, next: usize) {
         if let Some(row) = self.rows.get_mut(id.index()) {
-            *row = Some(Helmsman::new(route));
+            let mut h = Helmsman::new(route);
+            h.next = next.min(h.route.waypoints.len());
+            *row = Some(h);
         }
     }
 

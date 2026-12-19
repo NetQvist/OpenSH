@@ -186,6 +186,7 @@ pub(super) fn parse_unit(s: &Section) -> MisUnit {
         cfg_date: config_date(s.int_or("CfgDate", 0)),
         evolve: s.get_bool("EvolveFromEntryDate").unwrap_or(false),
         waypoints: Vec::new(),
+        next_wp: 0,
     }
 }
 

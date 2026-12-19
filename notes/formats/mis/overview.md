@@ -164,12 +164,20 @@ bytes, 2026-12-15; scratch scripts, then `real_missions_slow_keys_explained`):
   GWX 594 (more on units without waypoints: they have no route to end).
 - `GameEntryTime` later than the start on the start date: GWX 25 units; `GameExitTime`
   before the start on the start date: none.
+- `GameEntryTime` earlier than the start on the start date (AI units, not the player's
+  boat): set (non-zero) stock 38, OAE 19, GWX 145 units (head starts 5..300 min, the
+  Narvik mission's 25..35 min in all three sets); 0 (no time set, up to 960 min) stock 10,
+  OAE 5, GWX 167. The original OAE starts Narvik with the British force 1.9 km from the
+  boat and the battle already joined (the observer, 2026-12-19): the units dead-reckoned
+  from their 12:00 / 11:50 entries to the 12:25 start at their start speed to the first
+  waypoint put the nearest at 1965 m; left at their entry positions it is 9.8 km.
 - `ReportPosMin` > 0: one GWX multiplayer unit; `[RndGroup N]`: only GWX multiplayer files
   (13); `[OrdnanceUnit N]` in playable files: GWX multiplayer 5.
 
 ## Open questions
 
-- `SeaType` (0/80/150), `EvolveFromEntryDate` semantics,
+- `SeaType` (0/80/150), `EvolveFromEntryDate` semantics, whether an entry time of 0 or
+  an earlier entry date also gives a head start,
   `CrewRating` scale names, unit-type codes (`Type`) -> semantic names, `Category` 0/1/2
   (and -1) in groups.
 - `ObjType` 3 (read as a bonus objective shown when achieved); `TonnageType` 0..2 names;

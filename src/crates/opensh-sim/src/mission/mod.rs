@@ -13,6 +13,7 @@
 mod build;
 pub mod debrief;
 mod fit;
+pub mod head_start;
 pub mod land;
 mod load;
 pub mod mis;
@@ -118,6 +119,9 @@ pub struct LoadReport {
     /// Units whose start or waypoints were placed by a random radius
     /// (`RandStartRadius`, waypoint `Radius`; [`placement`]).
     pub scattered: usize,
+    /// Units under way at the start: entered earlier on the start day and moved along
+    /// their route by that head start ([`head_start`]).
+    pub under_way: usize,
     /// Units that leave the mission at the end of their route (`DeleteOnLastWaypoint`).
     pub leave_at_end: usize,
     /// Units that leave on their exit date and time during play (`GameExitDate`,
