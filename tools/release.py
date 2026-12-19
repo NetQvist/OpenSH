@@ -258,7 +258,7 @@ def main() -> int:
     ap.add_argument("--target-dir", help="absolute cargo target folder (default "
                     "$OPENSH_BUILD/release if set, else src/target/release-build)")
     ap.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default dist/)")
-    ap.add_argument("--bins", default="opensh,opensh-viewer")
+    ap.add_argument("--bins", default="opensh")
     ap.add_argument("--with-inspect", action="store_true", help="also ship opensh-inspect")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--version")

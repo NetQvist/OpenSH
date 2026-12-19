@@ -80,7 +80,7 @@ overrides, the commit hash in the archive then may not match the files) and `OPE
 set (the script runs the name check first and fails with a message when the variable is missing).
 
 ```
-python tools/release.py                    # opensh + opensh-viewer into dist/
+python tools/release.py                    # the game (opensh) into dist/
 python tools/release.py --with-inspect     # also opensh-inspect
 python tools/release.py --skip-build       # package the binaries already in the target folder
 ```
