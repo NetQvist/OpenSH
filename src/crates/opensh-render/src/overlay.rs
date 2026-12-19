@@ -13,10 +13,67 @@ use crate::RgbaImage;
 /// Glyph cell size in pixels at scale 1.
 pub const GLYPH: u32 = 8;
 
+/// A rectangle of pixels: top-left corner and size (never empty where one is returned).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    /// Left column.
+    pub x: u32,
+    /// Top row.
+    pub y: u32,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+}
+
+impl PixelRect {
+    /// The smallest rectangle holding both (either may be `None`).
+    pub fn union(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                let x0 = a.x.min(b.x);
+                let y0 = a.y.min(b.y);
+                let x1 = (a.x + a.width).max(b.x + b.width);
+                let y1 = (a.y + a.height).max(b.y + b.height);
+                Some(Self {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                })
+            }
+            (a, b) => a.or(b),
+        }
+    }
+}
+
+/// Bounds as exclusive corners `(x0, y0, x1, y1)`.
+type Bounds = (u32, u32, u32, u32);
+
+fn to_rect(b: Option<Bounds>) -> Option<PixelRect> {
+    b.map(|(x0, y0, x1, y1)| PixelRect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
+}
+
 /// An RGBA8 drawing surface (top-left origin), initially fully transparent.
+///
+/// For an overlay redrawn often with little on it, keep one canvas and per redraw call
+/// [`Self::restart`], draw, then upload [`Self::take_changed`] with
+/// [`crate::Renderer::update_overlay`]: the canvas tracks the bounds of what it drew and
+/// what it cleared, so only that rectangle is cleared and uploaded (a new canvas reports
+/// itself whole once, `documentation/rendering/ui-backend.md`, "Overlay").
 #[derive(Debug, Clone)]
 pub struct OverlayCanvas {
     image: RgbaImage,
+    /// Bounds of the pixels drawn since the last [`Self::restart`].
+    drawn: Option<Bounds>,
+    /// Bounds of the pixels cleared (or, for a new canvas, all) not yet reported by
+    /// [`Self::take_changed`].
+    cleared: Option<Bounds>,
 }
 
 impl OverlayCanvas {
@@ -28,7 +85,37 @@ impl OverlayCanvas {
                 height,
                 pixels: vec![0; (width as usize) * (height as usize) * 4],
             },
+            drawn: None,
+            cleared: (width > 0 && height > 0).then_some((0, 0, width, height)),
         }
+    }
+
+    /// Bounds of the pixels drawn since the canvas was made or last restarted (`None`:
+    /// nothing drawn; every pixel outside is transparent).
+    pub fn drawn(&self) -> Option<PixelRect> {
+        to_rect(self.drawn)
+    }
+
+    /// Makes the canvas transparent again by clearing only what was drawn since the last
+    /// restart; that area counts as changed until [`Self::take_changed`].
+    pub fn restart(&mut self) {
+        let Some((x0, y0, x1, y1)) = self.drawn.take() else {
+            return;
+        };
+        let w = self.image.width as usize;
+        for y in y0..y1 {
+            let row = (y as usize * w + x0 as usize) * 4..(y as usize * w + x1 as usize) * 4;
+            self.image.pixels[row].fill(0);
+        }
+        self.cleared = Some(union_bounds(self.cleared, (x0, y0, x1, y1)));
+    }
+
+    /// The area whose pixels may differ from those of the last call (for a new canvas,
+    /// all of it): what was cleared by [`Self::restart`] and drawn since. `None`: nothing
+    /// changed. Resets the cleared part.
+    pub fn take_changed(&mut self) -> Option<PixelRect> {
+        let cleared = to_rect(self.cleared.take());
+        PixelRect::union(cleared, self.drawn())
     }
 
     /// Width in pixels.
@@ -64,6 +151,8 @@ impl OverlayCanvas {
             dst[c] = v.round() as u8;
         }
         dst[3] = (oa * 255.0).round() as u8;
+        let (x, y) = (x as u32, y as u32);
+        self.drawn = Some(union_bounds(self.drawn, (x, y, x + 1, y + 1)));
     }
 
     /// Blends a filled rectangle.
@@ -88,6 +177,13 @@ impl OverlayCanvas {
     /// show as `?`. Returns the x after the last glyph.
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: [u8; 4], scale: u32) -> i32 {
         text_pixels(x, y, text, scale, |px, py| self.blend(px, py, color))
+    }
+}
+
+fn union_bounds(a: Option<Bounds>, b: Bounds) -> Bounds {
+    match a {
+        Some(a) => (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)),
+        None => b,
     }
 }
 
@@ -144,5 +240,59 @@ mod tests {
         assert!(lit);
         assert_eq!(px(39, 9), [0, 0, 0, 128]);
         c.blend(100, 100, [1, 2, 3, 4]); // outside: ignored
+    }
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> Option<PixelRect> {
+        Some(PixelRect {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
+    #[test]
+    fn tracks_drawn_and_cleared_bounds() {
+        let mut c = OverlayCanvas::new(50, 40);
+        // A new canvas reports itself whole once.
+        assert_eq!(c.take_changed(), rect(0, 0, 50, 40));
+        assert_eq!(c.take_changed(), None);
+        c.fill_rect(-5, 2, 10, 3, [255, 0, 0, 255]); // clipped to x 0..5
+        c.blend(20, 30, [0, 255, 0, 255]);
+        c.blend(200, 1, [0, 0, 0, 255]); // outside: not drawn
+        c.blend(40, 0, [0, 0, 0, 0]); // fully transparent over nothing: not drawn
+        assert_eq!(c.drawn(), rect(0, 2, 21, 29));
+        assert_eq!(c.take_changed(), rect(0, 2, 21, 29));
+
+        // Restart clears what was drawn; the next change covers it and the new drawing.
+        c.restart();
+        assert_eq!(c.drawn(), None);
+        assert!(c.image().pixels.iter().all(|&b| b == 0));
+        c.fill_rect(30, 5, 4, 4, [9, 9, 9, 200]);
+        assert_eq!(c.take_changed(), rect(0, 2, 34, 29));
+        // Same picture again: only the drawn rectangle changes.
+        c.restart();
+        c.fill_rect(30, 5, 4, 4, [9, 9, 9, 200]);
+        assert_eq!(c.take_changed(), rect(30, 5, 4, 4));
+        // Nothing drawn after a restart: the cleared rectangle alone, then nothing.
+        c.restart();
+        assert_eq!(c.take_changed(), rect(30, 5, 4, 4));
+        c.restart();
+        assert_eq!(c.take_changed(), None);
+    }
+
+    #[test]
+    fn restarted_canvas_matches_a_new_one() {
+        let draw = |c: &mut OverlayCanvas, s: &str| {
+            c.fill_rect(3, 4, 30, 12, [0, 0, 0, 128]);
+            c.text(4, 6, s, [255, 255, 0, 255], 1);
+        };
+        let mut kept = OverlayCanvas::new(64, 32);
+        draw(&mut kept, "WIDE TEXT");
+        kept.restart();
+        draw(&mut kept, "AB");
+        let mut fresh = OverlayCanvas::new(64, 32);
+        draw(&mut fresh, "AB");
+        assert_eq!(kept.image().pixels, fresh.image().pixels);
     }
 }

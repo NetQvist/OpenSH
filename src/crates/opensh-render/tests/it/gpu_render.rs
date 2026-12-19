@@ -164,6 +164,46 @@ fn gpu_render_overlay_composited() {
     assert_eq!(img.pixel(2, 2), img.pixel(20, 2));
 }
 
+#[test]
+fn gpu_render_overlay_partial_updates_match_full() {
+    let Some(mut r) = renderer() else { return };
+    let scene = r.upload_scene(&masked_quad_scene()).unwrap();
+    let draw = |c: &mut opensh_render::overlay::OverlayCanvas, x: i32| {
+        c.fill_rect(x, 4, 6, 6, [255, 0, 0, 255]);
+        c.fill_rect(20, 20, 4, 4, [0, 0, 255, 160]);
+    };
+    // A kept canvas: drawn, hidden, then redrawn elsewhere; each upload is the change alone.
+    let mut kept = opensh_render::overlay::OverlayCanvas::new(32, 32);
+    draw(&mut kept, 0);
+    let changed = kept.take_changed();
+    r.update_overlay(kept.image(), changed);
+    r.set_overlay(None);
+    kept.restart();
+    draw(&mut kept, 14);
+    let changed = kept.take_changed();
+    assert_eq!(
+        changed,
+        Some(opensh_render::overlay::PixelRect {
+            x: 0,
+            y: 4,
+            width: 24,
+            height: 20
+        })
+    );
+    r.update_overlay(kept.image(), changed);
+    let partial = r
+        .render_image(&scene.frame(front_camera()), 64, 64)
+        .unwrap();
+    let mut fresh = opensh_render::overlay::OverlayCanvas::new(32, 32);
+    draw(&mut fresh, 14);
+    r.set_overlay(Some(fresh.image()));
+    let full = r
+        .render_image(&scene.frame(front_camera()), 64, 64)
+        .unwrap();
+    assert_eq!(partial.pixels, full.pixels);
+    assert_ne!(partial.pixel(2, 6), [255, 0, 0, 255]); // the old square is gone
+}
+
 /// A large ground plane with a box floating 6 m above it, lit by a nearly overhead sun
 /// and a dim ambient (so a shadow is unmistakable).
 fn shadow_scene() -> SceneDesc {

@@ -73,6 +73,17 @@ curve: the interface is neither lit nor exposed, and sits under the debug overla
 pass composites it (straight alpha, top-left aligned) until replaced. Tools/debug only; the
 game UI will use the original fonts.
 
+- **Redrawn panels** (the game's manual, F1 list and debug panels over the HUD, redrawn every
+  HUD interval): one window-sized canvas is kept across redraws. The canvas tracks the
+  bounds of the pixels it blends (`OverlayCanvas::drawn`); `restart` clears only those, and
+  `take_changed` reports what was cleared and drawn since its last call (a new canvas
+  reports itself whole once). `Renderer::update_overlay` writes that rectangle alone, from
+  the image's own rows (buffer offset and row pitch, no copy), into the window-sized
+  overlay texture; it writes the whole image when the texture is new or resized or a
+  `set_overlay` image was written since. `set_overlay(None)` hides the overlay and keeps
+  the texture's pixels, so a reopened panel clears the old rectangle in the same write.
+  Same picture as drawing a new canvas each time (`overlay` unit tests).
+
 Data scenes go through `opensh_render::import::SceneImporter` (the only module that knows
 `opensh-assets` types): each part's submesh becomes one compacted `MeshData` (one material
 per draw), meshes and textures shared between parts are converted once (`Arc` identity),

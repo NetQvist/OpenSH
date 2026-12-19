@@ -47,6 +47,10 @@ pub(super) struct HudLayer {
     pub(super) help: bool,
     /// The radar page (R) open, at this range scale (`Radar_toggle_range`).
     pub(super) radar_page: Option<usize>,
+    /// The window-sized canvas of the panels drawn over the HUD (manual, F1 list, debug
+    /// panels), kept across redraws so each clears and uploads only what changed
+    /// (`documentation/rendering/ui-backend.md`, "Overlay").
+    pub(super) overlay: Option<opensh_render::overlay::OverlayCanvas>,
 }
 
 impl HudLayer {
@@ -70,6 +74,7 @@ impl HudLayer {
             crew_buttons: Vec::new(),
             help,
             radar_page: None,
+            overlay: None,
         }
     }
 
@@ -651,7 +656,16 @@ impl Game {
             self.hud.buttons.clear();
             let own_book = self.attack.book.open && !self.book_page_bound();
             if own_book || self.hud.help || self.debug.open || self.unit_debug_shown() {
-                let mut c = opensh_render::overlay::OverlayCanvas::new(w, h);
+                // The canvas kept from the last redraw (a new one at another size): only
+                // what was drawn last time is cleared, and only that and what is drawn now
+                // is uploaded.
+                let mut c = self
+                    .hud
+                    .overlay
+                    .take()
+                    .filter(|c| (c.width(), c.height()) == (w, h))
+                    .unwrap_or_else(|| opensh_render::overlay::OverlayCanvas::new(w, h));
+                c.restart();
                 if own_book {
                     self.attack.book.prepare(vfs);
                     let bw = ((f64::from(h) * 0.8) as i32).min(w as i32 - 8);
@@ -678,7 +692,9 @@ impl Game {
                 // The labels under the panels, the list below the weather panel.
                 let top = self.draw_debug_panel(&mut c, snap);
                 self.draw_unit_debug(&mut c, snap, top);
-                renderer.set_overlay(Some(c.image()));
+                let changed = c.take_changed();
+                renderer.update_overlay(c.image(), changed);
+                self.hud.overlay = Some(c);
             } else {
                 renderer.set_overlay(None);
             }

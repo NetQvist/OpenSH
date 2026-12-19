@@ -70,6 +70,9 @@ building blocks named here are described in `shared-code/README.md`; measured te
 - Megabytes uploaded every frame or two go through upload buffers kept mapped and reused
   (`ocean::set::Staging`), not `queue.write_buffer`, whose staging is allocated per write and
   freed by the device's maintenance on the render thread.
+- A window-sized CPU image redrawn often with little on it (debug panels) is kept, cleared
+  and uploaded only where it was drawn or cleared (`OverlayCanvas::{restart, take_changed}`
+  + `Renderer::update_overlay`), never allocated and written whole each redraw.
 - Work moved to the GPU keeps its CPU version as the tests' reference and a test reading
   the GPU's result back against it (`gpu_hull_map_matches_the_cpu_reference`); the CPU's
   own reads of the result evaluate the same function where asked (`hullwater::HullField`)

@@ -373,6 +373,9 @@ pub struct Renderer {
     overlay_view: wgpu::TextureView,
     /// Overlay size in use ((0, 0) = none).
     overlay_size: (u32, u32),
+    /// The overlay texture holds the image last given to `update_overlay` (no
+    /// `set_overlay` image written since), so a changed rectangle alone may be written.
+    overlay_retained: bool,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     sky_luts: SkyLuts,
@@ -555,6 +558,7 @@ impl Renderer {
             overlay,
             overlay_view,
             overlay_size: (0, 0),
+            overlay_retained: false,
             samples,
             forward: passes.forward,
             shadow: passes.shadow,

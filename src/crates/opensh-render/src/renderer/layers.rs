@@ -1,6 +1,7 @@
 //! The 2D layers over the frame: the debug overlay and the interface (`crate::ui2d`).
 
 use super::*;
+use crate::overlay::PixelRect;
 
 impl Renderer {
     pub(super) fn tonemap_bind_group(
@@ -55,32 +56,85 @@ impl Renderer {
             return;
         };
         let size = (image.width, image.height);
+        self.ensure_overlay_texture(size);
+        self.write_overlay(image, None);
+        self.overlay_retained = false;
+        self.overlay_size = size;
+    }
+
+    /// [`Self::set_overlay`] of an image kept across calls that changed only within
+    /// `changed` since the last call of this method (`None`: unchanged), as
+    /// [`crate::overlay::OverlayCanvas::take_changed`] reports it: writes that rectangle
+    /// alone, straight from the image's rows (no copy of the rest). The whole image is
+    /// written when the texture is new or resized, or a [`Self::set_overlay`] image was
+    /// written since. Clearing with `set_overlay(None)` keeps what was written.
+    pub fn update_overlay(&mut self, image: &RgbaImage, changed: Option<PixelRect>) {
+        if image.width == 0 || image.height == 0 {
+            self.overlay_size = (0, 0);
+            return;
+        }
+        let size = (image.width, image.height);
+        if self.ensure_overlay_texture(size) || !self.overlay_retained {
+            self.write_overlay(image, None);
+        } else if let Some(r) = changed {
+            self.write_overlay(image, Some(r));
+        }
+        self.overlay_retained = true;
+        self.overlay_size = size;
+    }
+
+    /// Recreates the overlay texture at `size` unless it has that size; `true` if it did.
+    fn ensure_overlay_texture(&mut self, size: (u32, u32)) -> bool {
         let current = self.overlay.size();
-        if (current.width, current.height) != size {
-            self.overlay = Self::create_overlay_texture(&self.ctx.device, size.0, size.1);
-            self.overlay_view = self.overlay.create_view(&Default::default());
-            if let Some(t) = &self.targets {
-                let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
-                self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
-            }
-            self.compose.invalidate();
+        if (current.width, current.height) == size {
+            return false;
+        }
+        self.overlay = Self::create_overlay_texture(&self.ctx.device, size.0, size.1);
+        self.overlay_view = self.overlay.create_view(&Default::default());
+        if let Some(t) = &self.targets {
+            let bg = self.tonemap_bind_group(&t.hdr, t.bloom.as_ref().map(|b| &b.views[0]));
+            self.targets.as_mut().expect("checked").tonemap_bind_group = bg;
+        }
+        self.compose.invalidate();
+        true
+    }
+
+    /// Writes `rect` of `image` (`None`: all of it) to the same place in the overlay
+    /// texture (of the image's size); the rectangle is clipped to the image.
+    fn write_overlay(&self, image: &RgbaImage, rect: Option<PixelRect>) {
+        let full = PixelRect {
+            x: 0,
+            y: 0,
+            width: image.width,
+            height: image.height,
+        };
+        let r = rect.unwrap_or(full);
+        let x = r.x.min(image.width);
+        let y = r.y.min(image.height);
+        let w = r.width.min(image.width - x);
+        let h = r.height.min(image.height - y);
+        if w == 0 || h == 0 {
+            return;
         }
         self.ctx.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.overlay,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
             },
             &image.pixels,
             wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(size.0 * 4),
-                rows_per_image: Some(size.1),
+                offset: (u64::from(y) * u64::from(image.width) + u64::from(x)) * 4,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
             },
-            self.overlay.size(),
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
         );
-        self.overlay_size = size;
     }
 
     /// Uploads a 2D interface texture with its mip chain (level 0 first, RGBA8 sRGB with

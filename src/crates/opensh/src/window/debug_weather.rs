@@ -63,19 +63,26 @@ impl Game {
         let mut c = opensh_render::overlay::OverlayCanvas::new(image.width, image.height);
         let top = self.draw_debug_panel(&mut c, snap);
         self.draw_unit_debug(&mut c, snap, top);
-        for (d, s) in image
-            .pixels
-            .chunks_exact_mut(4)
-            .zip(c.image().pixels.chunks_exact(4))
-        {
-            let a = u32::from(s[3]);
-            if a == 0 {
-                continue;
+        // Outside what the canvas drew every pixel is transparent: blend its rectangle only.
+        let Some(r) = c.drawn() else {
+            return image;
+        };
+        let w = image.width as usize;
+        for y in r.y as usize..(r.y + r.height) as usize {
+            let row = (y * w + r.x as usize) * 4..(y * w + (r.x + r.width) as usize) * 4;
+            for (d, s) in image.pixels[row.clone()]
+                .chunks_exact_mut(4)
+                .zip(c.image().pixels[row].chunks_exact(4))
+            {
+                let a = u32::from(s[3]);
+                if a == 0 {
+                    continue;
+                }
+                for (dc, sc) in d.iter_mut().zip(s).take(3) {
+                    *dc = ((u32::from(*sc) * a + u32::from(*dc) * (255 - a)) / 255) as u8;
+                }
+                d[3] = d[3].max(s[3]);
             }
-            for (dc, sc) in d.iter_mut().zip(s).take(3) {
-                *dc = ((u32::from(*sc) * a + u32::from(*dc) * (255 - a)) / 255) as u8;
-            }
-            d[3] = d[3].max(s[3]);
         }
         image
     }
