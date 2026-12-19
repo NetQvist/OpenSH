@@ -72,6 +72,38 @@ cargo-nextest when installed (`tools/README.md`). Real-data tests also use
 (e.g. `../assets/stock`). They run in release (`realtest`) because they read every file of
 each set.
 
+## Release build
+`python tools/release.py` makes the archive of the binaries for the current platform.
+
+Requirements: the ones above plus a clean git tree (only tracked changes count; `--allow-dirty`
+overrides, the commit hash in the archive then may not match the files) and `OPENSH_FORBIDDEN_NAMES`
+set (the script runs the name check first and fails with a message when the variable is missing).
+
+```
+python tools/release.py                    # opensh + opensh-viewer into dist/
+python tools/release.py --with-inspect     # also opensh-inspect
+python tools/release.py --skip-build       # package the binaries already in the target folder
+```
+Options: `--target-dir` (absolute; default `$OPENSH_BUILD/release`, else `src/target/release-build`),
+`--out` (default `dist/`, gitignored), `--bins`, `--version` (default `[workspace.package]` version in
+`src/Cargo.toml`).
+
+The build is `cargo build --release --locked -p <package>` from `src/` with `CARGO_TARGET_DIR` set and
+incremental compilation off. Local paths are kept out of the binaries: the repository root, the cargo
+home, the rustup home, the target folder and the user's home are remapped with `--remap-path-prefix`
+(appended to any flags already set in `CARGO_ENCODED_RUSTFLAGS`/`RUSTFLAGS`), and on Windows the
+linker's PDB path is replaced by the bare file name.
+
+The archive `opensh-<version>-<platform>.zip` (Windows) or `.tar.gz` holds one folder with the
+binaries, `LICENSE`, `THIRD-PARTY-NOTICES.md` and a generated `README.txt` (what it is, `--data`,
+the Vulkan need, the settings location, the commit and, for a public GitHub remote, the source
+address); a `.sha256` file sits next to it. Game data is never included.
+
+Checks before archiving (any hit fails the release and keeps the staged folder; terms are printed
+masked): no file with a data extension, no forbidden term (`OPENSH_FORBIDDEN_NAMES`) in a file name or
+in the binaries (ASCII and UTF-16LE, case-insensitive; abbreviations as whole tokens), no
+repository path, home path or `$OPENSH_GAME` path in the binaries.
+
 ## Inspector
 ```
 cargo run -p opensh-inspect -- --data ../assets/stock files --ext dat --dir data/Sea

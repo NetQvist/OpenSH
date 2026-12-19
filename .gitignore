@@ -16,3 +16,4 @@ __pycache__/
 .vs/
 # Local-only cargo settings (compile cache wrapper)
 /.cargo/
+/dist/
