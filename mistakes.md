@@ -27,8 +27,8 @@ has the history. With no open entries, the section just says _None._
 - Fix: an entry fills every mount point of its name (`unit::mount_count` for the guns and
   ships' searchlights); AI guns choose among held hostile contacts by 5.1's preferences.
 - Prevention / migrated to: check a pack unit's mount names against its `.eqp` in the
-  viewer (all three sets) when touching unit assembly; ASW launchers (`W` mounts) still
-  fit one per entry and need the same check.
+  viewer (all three sets) when touching unit assembly (guns, searchlights and
+  ASW launchers).
 
 ### 2026-12-19 — sharp submerged sun at depth
 - What happened: the first narrower sun still showed individual wave facets 50 m down.

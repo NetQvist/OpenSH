@@ -5,7 +5,8 @@ Module `asw` (`src/crates/opensh-sim/src/asw/`; the escorts' decisions in `escor
 `AswState` (in `state.asw`) holds each escort's launchers and
 mind, and the charges in the water. `AswLibrary::load(vfs)` reads every library charge and
 launcher; `asw::equip(vfs, state, date)` gives each spawned escort its dated `.sns`/`.eqp`
-fit (the mission loader should call it); without data `AswFit::default_for` gives escort
+fit (the mission loader should call it), one launcher per mount point of a `W` entry's name
+in the model (the packs name a group of throwers or racks alike; at least one); without data `AswFit::default_for` gives escort
 types the generic sets, 2 racks and 2 K-guns *(guess)*. `AswConfig::load(vfs)`: `Sim.cfg`
 `[AI detection]` lost contact time (15 min) *(data)*; the rest below.
 

@@ -648,15 +648,22 @@ impl AswLibrary {
             return fit;
         }
         if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "eqp")) {
+            // One launcher per mount point of the entry's name in the model: the packs give
+            // a group of throwers or racks one name (`opensh_assets::unit::mount_count`), at
+            // least one (an entry with no node of its own in the model).
+            let scene = opensh_assets::shared::unit_scene(vfs, model).ok();
             fit.launchers = select_equipment(&bytes, &options)
                 .into_iter()
                 .filter(|e| e.node.to_ascii_uppercase().starts_with('W'))
-                .filter_map(|e| {
+                .flat_map(|e| {
                     let l = self.launchers.get(&e.link.to_ascii_lowercase()).cloned();
                     if l.is_none() {
                         tracing::debug!(link = e.link, "anti-submarine mount not simulated");
                     }
-                    l
+                    let n = scene
+                        .as_deref()
+                        .map_or(1, |s| opensh_assets::unit::mount_count(s, &e.node).max(1));
+                    std::iter::repeat_n(l, n).flatten()
                 })
                 .collect();
         }
