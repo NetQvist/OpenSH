@@ -68,7 +68,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     tuning_sensors(&mut t, settings, global.as_ref(), patch.as_ref());
     tuning_repair(&mut t, settings, patch.as_ref());
     tuning_torpedoes(&mut t, settings, patch.as_ref());
-    tuning_patch_limits(&mut t, patch.as_ref());
+    tuning_patch_limits(&mut t, settings, patch.as_ref());
     // The patch's snorkel rule as the set ships it: GWX's file holds the winds but the rule
     // is off (twoteam/diving_spec_two_team.md 6.3 (A)).
     if let Some(r) = settings.get_bool("DIVING", "SnorkelRule") {
@@ -311,16 +311,24 @@ fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&P
 /// storm intervals) are read but not used: no rule of the original reads them
 /// (twoteam/behaviour_spec_two_team.md 5.1 (A?)); the packs' weather rules are the
 /// profile's `[WEATHER]` ([`load_random_options`]).
-fn tuning_patch_limits(t: &mut Tuning, patch: Option<&PatchSettings>) {
+fn tuning_patch_limits(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
     // Snorkel wind limits and diesel overload: the packs' patch settings file (data) only;
-    // stock has none of them.
+    // stock has none of them. The packs ship the overload off and no data file carries the
+    // switch, so it applies only where the profile's `[DAMAGE] DieselOverload` is on
+    // (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    let overload_on = settings
+        .get_bool("DAMAGE", "DieselOverload")
+        .is_some_and(|r| {
+            log_value("DieselOverload", &r);
+            r.value
+        });
     if let Some(h) = patch {
         if let (Some(slow), Some(max)) = (h.snorkel_slow_wind, h.snorkel_max_wind) {
             log_value("SnorkelSlowWind", &from_patch(slow));
             log_value("SnorkelMaxWind", &from_patch(max));
             t.snorkel_wind = Some(SnorkelWind { slow, max });
         }
-        if let Some(d) = h.diesel_damage {
+        if let Some(d) = h.diesel_damage.filter(|_| overload_on) {
             log_value("DieselDamageBase", &from_patch(d.p0));
             t.diesel_overload = Some(DieselOverload {
                 base: d.p0,

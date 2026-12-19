@@ -241,25 +241,27 @@ impl SnorkelWind {
 }
 
 /// Diesel damage from running hard (the packs' patch settings file (data), `Val9`..`Val16`, the
-/// same in OAE and GWX): each second the diesels run, one of them is damaged with the chance
-/// `base × factor[n] × s^exponent[n]`, `n` the diesels already damaged (0, 1, 2 or more)
-/// and `s` the engine telegraph's fraction of flank (0..1, our reading of the patch's
-/// "machine telegraph value"); chances below `floor` never damage. Stock has none.
+/// same in OAE and GWX; twoteam/behaviour_spec_two_team.md 1.14 (A)): each game second the
+/// diesels run, one of them is damaged with the chance `base × factor[n] × t^exponent[n]`,
+/// `n` the diesels hurt but not destroyed (0, 1, 2 or more) and `t` the ordered engine
+/// setting as a share of full (the telegraph step's fraction, or an ordered speed's share of
+/// the top speed; 0..1); chances below `floor` never damage. Stock has none, and both packs
+/// ship it off: it applies only where the profile switches it on (`[DAMAGE] DieselOverload`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DieselOverload {
     /// Base chance per second (packs 2e-4).
     pub base: f64,
-    /// Factor by diesels already damaged (packs 1, 4, 8).
+    /// Factor by diesels damaged (packs 1, 4, 8).
     pub factor: [f64; 3],
-    /// Exponent on the telegraph fraction by diesels already damaged (packs 200, 20, 10).
+    /// Exponent on the ordered setting by diesels damaged (packs 200, 20, 10).
     pub exponent: [f64; 3],
     /// Chances below this never damage (packs 1e-6).
     pub floor: f64,
 }
 
 impl DieselOverload {
-    /// Chance per second of a diesel failing at telegraph fraction `speed` (0..1) with
-    /// `damaged` diesels already damaged; 0 below the floor.
+    /// Chance per game second of a diesel failing at ordered setting `speed` (0..1) with
+    /// `damaged` diesels hurt but not destroyed; 0 below the floor.
     pub fn chance(&self, speed: f64, damaged: usize) -> f64 {
         let n = damaged.min(2);
         let p = self.base * self.factor[n] * speed.clamp(0.0, 1.0).powf(self.exponent[n]);

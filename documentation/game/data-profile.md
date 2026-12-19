@@ -29,7 +29,7 @@ file next to the settings file. From the data set:
   depth-charge disturbance time from a data set's global tuning file in `data/Cfg`
   (`opensh_app::profile::GlobalTuning`, the OAE data), else `[SENSORS] DisturbanceTime`;
   `[SENSORS] HydrophoneDeafOnSnorkel`, `RandomSonar`, `RandomThermocline`;
-  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[BATTERY] ElectricFloorKw`;
+  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
   `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the original's own in every set, no profile keys: `simulation/crew.md`.) The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,

@@ -132,11 +132,19 @@ and a diesel upgrade multiplies the diesels' top speed by its `SpeedBoost`
 air aboard: "Supplies". The
 career's battery upgrades (`Energy` 1.15 / 1.30, `notes/content/rules/boats.md`) are applied as above.
 
-**Diesel overload** (`damage::overload`; `Tuning::diesel_overload`, the packs' patch settings file
-(data) `Val9`..`Val16`, the same in OAE and GWX; stock none): each second the diesels run,
-one fails with the chance `2e-4 × factor × s^exponent`, factor 1 / 4 / 8 and exponent 200 /
-20 / 10 for 0 / 1 / 2 diesels already damaged, `s` the engine throttle as a share of flank
-(our reading of the patch's "machine telegraph value"); chances below 1e-6 never damage.
-Healthy diesels risk it only at Flank (mean about 80 min); Full (0.94) is below the floor.
-A failed diesel drops to half health (a repairable "Damaged" engine, *guess*: the settings
-give no harm), `EquipmentDamaged` and `SystemDamaged { Diesels }`.
+**Diesel overload** (`damage::overload`; `Tuning::diesel_overload`: values from the packs' patch
+settings file (data) `Val9`..`Val16`, the same in OAE and GWX; stock none; both packs ship
+the rule off, so it applies only where the profile key `[DAMAGE] DieselOverload` is on;
+twoteam/behaviour_spec_two_team.md 1.14 (A)). Once per whole game second the diesels run, one
+fails with the chance `2e-4 × factor × t^exponent` (factor 1 / 4 / 8, exponent 200 / 20 / 10 for 0 /
+1 / 2 diesels damaged, a diesel hurt but not destroyed), `t` the ordered engine setting: the
+telegraph step's fraction (Flank 1.00), or for a typed speed its share of the top speed, held to
+0..1, astern by its size; chances below 1e-6 never damage. Mean time to the first failure with
+healthy diesels about 83 game minutes at Flank (Full, 0.85 in the packs, is below the floor);
+one damaged about 21 min at Flank, 9 h at 0.85; two damaged about 10 min at Flank, 53 min at 0.85.
+The diesel hit is the most damaged one not destroyed (ties evenly at random); nothing happens when
+all are destroyed. The failure adds 1–59 % of its capacity (drawn evenly) while no diesel is
+damaged, 30–100 % once any is, capped at whole, so it can destroy the diesel. A failure that
+leaves it short of destroyed gives `EquipmentDamaged` and `SystemDamaged { Diesels }`; one that
+destroys it gives the equipment's destroyed report and no `SystemDamaged` unless it takes the last
+diesel.

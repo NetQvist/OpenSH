@@ -73,12 +73,9 @@ fn real_profile_tuning_oae() {
         // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels).
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 13.0));
-        let d = t.diesel_overload.expect("diesel overload");
-        assert_eq!((d.base, d.floor), (2e-4, 1e-6));
-        assert_eq!(
-            (d.factor, d.exponent),
-            ([1.0, 4.0, 8.0], [200.0, 20.0, 10.0])
-        );
+        // The packs ship the overload off and no data file switches it on (profile
+        // `[DAMAGE] DieselOverload`, absent; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+        assert!(t.diesel_overload.is_none());
         // The pack's weather rules (profile `[WEATHER]`; twoteam/behaviour_spec_two_team.md
         // 5.1 (A)); the patch settings file's Val22/23 are not used.
         let w = t.weather;
@@ -141,12 +138,9 @@ fn real_profile_tuning_gwx() {
         // the patch settings file Val9..16, Val22/23; its snorkel winds (Val20/21: 10, 15)
         // stay unused, GWX shipping the snorkel rule off (profile `[DIVING] SnorkelRule`).
         assert!(t.snorkel_wind.is_none());
-        let d = t.diesel_overload.expect("diesel overload");
-        assert_eq!((d.base, d.floor), (2e-4, 1e-6));
-        assert_eq!(
-            (d.factor, d.exponent),
-            ([1.0, 4.0, 8.0], [200.0, 20.0, 10.0])
-        );
+        // The packs ship the overload off and no data file switches it on (profile
+        // `[DAMAGE] DieselOverload`, absent; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+        assert!(t.diesel_overload.is_none());
         let w = t.weather;
         assert_eq!(w.fixed_interval_h, None);
         assert!(w.random_first && !w.storm_end);

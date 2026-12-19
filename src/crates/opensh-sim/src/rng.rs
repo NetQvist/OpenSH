@@ -41,6 +41,8 @@ pub(crate) enum Stream {
     DieselOverload,
     /// Diesel overload: which diesel fails.
     DieselOverloadPick,
+    /// Diesel overload: how much harm the failure does.
+    DieselOverloadHarm,
     /// A shell hit on a boat (combined with the hit position's bits).
     BoatShellHit,
     /// A blast breaking the source's keel (`damage::explode`).
@@ -108,7 +110,7 @@ pub(crate) enum Stream {
 impl Stream {
     /// Every stream (for the collision check).
     #[cfg(test)]
-    const ALL: [Stream; 41] = [
+    const ALL: [Stream; 42] = [
         Stream::AircraftJump,
         Stream::BombRun,
         Stream::AircraftCharge,
@@ -119,6 +121,7 @@ impl Stream {
         Stream::ConvoyJump,
         Stream::DieselOverload,
         Stream::DieselOverloadPick,
+        Stream::DieselOverloadHarm,
         Stream::BoatShellHit,
         Stream::KeelBreak,
         Stream::HitKeel,
@@ -165,6 +168,7 @@ impl Stream {
             Stream::ConvoyJump => 0xC0_0000,
             Stream::DieselOverload => 0xD1E5_0001,
             Stream::DieselOverloadPick => 0xD1E5_0002,
+            Stream::DieselOverloadHarm => 0xD1E5_0003,
             Stream::BoatShellHit => 0x5E_0000,
             Stream::KeelBreak => 0xF4_0000,
             Stream::HitKeel => 0xDA_0000,

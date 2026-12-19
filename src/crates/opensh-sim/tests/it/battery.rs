@@ -1,6 +1,7 @@
 //! Battery endurance per telegraph step, the recharge curve, charging on the snorkel, the
 //! snorkel's wind limits and diesel overload damage (the observer, 2026-12-12, for the stock
-//! Type VIIC; the packs' patch settings file (data) for the wind limits and the overload;
+//! Type VIIC; the packs' patch settings file (data) for the wind limits and the overload values,
+//! twoteam/behaviour_spec_two_team.md 1.14 (A) for the rule;
 //! `documentation/simulation/orders-and-power.md`, "Battery").
 
 use crate::common::viic_boat;
@@ -307,7 +308,7 @@ fn snorkel_rule_and_wind_limits_from_the_data() {
 }
 
 /// The packs' overload law with a ten times higher base chance (shorter runs, the same
-/// speed law: a healthy diesel is still safe below flank).
+/// ordered-setting law: a healthy diesel is still safe below flank).
 fn overload() -> DieselOverload {
     DieselOverload {
         base: 2e-3,
@@ -351,7 +352,7 @@ fn diesels_overloaded_only_at_flank() {
     let flank = first_diesel_damage(EngineOrder::Flank, true, 0.0, 3600.0);
     println!("first diesel damage at flank: {flank:?} s");
     assert!(flank.is_some());
-    // Full (0.94 of flank) is below the floor for healthy diesels; stock has no overload;
+    // Full is below the floor for healthy diesels; stock has no overload;
     // the motors submerged are not the diesels.
     assert_eq!(
         first_diesel_damage(EngineOrder::Full, true, 0.0, 1800.0),
@@ -364,6 +365,45 @@ fn diesels_overloaded_only_at_flank() {
     assert_eq!(
         first_diesel_damage(EngineOrder::Flank, true, 50.0, 1800.0),
         None
+    );
+}
+
+/// Flank with the packs' law until every diesel is destroyed, then on: the rule stops (no
+/// further reports), and a failure that left a diesel short of destroyed reported it.
+#[test]
+fn destroyed_diesels_stop_the_overload() {
+    let (mut s, id) = boat(0.0, 0.0);
+    s.tuning.diesel_overload = Some(overload());
+    let mut events = Vec::new();
+    let mut orders = vec![order(id, Command::Telegraph(EngineOrder::Flank))];
+    let mut gone_at = None;
+    for k in 0..(6.0 * 3600.0 * TICKS_PER_SECOND as f64) as usize {
+        step(&mut s, &orders, &mut events);
+        orders.clear();
+        if s.damage.system_health(id, BoatSystem::Diesels) <= 0.0 {
+            gone_at = Some(k);
+            break;
+        }
+    }
+    assert!(gone_at.is_some(), "both diesels fail within six hours");
+    assert!(events.iter().any(|e| matches!(
+        e.kind,
+        SimEventKind::SystemDamaged {
+            system: BoatSystem::Diesels,
+            ..
+        }
+    )));
+    events.clear();
+    run(&mut s, &[], 1800.0, &mut events);
+    assert!(
+        !events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::SystemDamaged {
+                system: BoatSystem::Diesels,
+                ..
+            }
+        )),
+        "no more failures with every diesel destroyed"
     );
 }
 
