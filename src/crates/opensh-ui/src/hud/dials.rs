@@ -520,6 +520,7 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
 /// 300–10 000 m, f = 30) bend the share `t` of the way through the value range to
 /// `ln(t f + 1) / ln(f + 1)` before it is laid over the sweep; a factor of zero or less
 /// leaves the dial linear.
+#[allow(clippy::float_cmp)] // exact: a degenerate value range has identical bounds
 fn to_face(d: &BoundDial, v: f32) -> f32 {
     let (v0, v1) = d.def.values;
     let f = d.def.logarithmic.unwrap_or(0.0);
@@ -532,6 +533,7 @@ fn to_face(d: &BoundDial, v: f32) -> f32 {
 }
 
 /// Inverse of [`to_face`]: `((f + 1)^u - 1) / f` for the share `u` of the sweep.
+#[allow(clippy::float_cmp)] // exact: a degenerate value range has identical bounds
 fn from_face(d: &BoundDial, f: f32) -> f32 {
     let (v0, v1) = d.def.values;
     let k = d.def.logarithmic.unwrap_or(0.0);

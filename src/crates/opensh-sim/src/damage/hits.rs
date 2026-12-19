@@ -227,6 +227,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
 /// that struck a hull there (the air library's contact-fused store of that `strength`: its
 /// mean effect). `None` for a torpedo's warhead, a cargo going off or a store the library
 /// does not tell apart.
+#[allow(clippy::float_cmp)] // exact: records are copies of stored values, equal or not
 pub(super) fn blast_record(
     state: &SimState,
     events: &[SimEvent],

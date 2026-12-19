@@ -745,7 +745,7 @@ mod tests {
         assert_eq!(g.fill(&w, 3), Some((Some(2), 0.25)));
         // A stand-in opens no card; an idle place does.
         assert_eq!(g.card(&w, 0), None);
-        let mut idle = w.clone();
+        let mut idle = w;
         idle.fore_reserve_work = vec![None; 4];
         assert_eq!(g.card(&idle, 0), Some(4));
         assert_eq!(g.fill(&idle, 0), None);

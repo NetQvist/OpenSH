@@ -432,9 +432,9 @@ impl Flood {
         let nearest = (((mid + m.length / 2.0) / seg).floor().max(0.0) as usize).min(n - 1);
         let side = side.clamp(-1.0, 1.0);
         let mut spill = 0.0;
-        for c in 0..n {
+        for (c, &share) in shares.iter().enumerate() {
             let part = if total > 0.0 {
-                volume * shares[c] / total
+                volume * share / total
             } else if c == nearest {
                 volume
             } else {
@@ -863,7 +863,7 @@ mod tests {
             f.step(&m, &mut water);
         }
         let left = water.iter().sum::<f64>();
-        assert!(left < 450.0 && left >= 400.0 - 1e-6, "{left}");
+        assert!((400.0 - 1e-6..450.0).contains(&left), "{left}");
         // To port it lists her the other way.
         let (mut f, mut water) = zoned(&m);
         f.pour(&m, &mut water, [start, start + seg], 400.0, -1.0);

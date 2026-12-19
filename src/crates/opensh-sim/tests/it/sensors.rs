@@ -607,7 +607,7 @@ fn real_sensors_light_scan() {
                             let mut ev = Vec::new();
                             run(&mut s, 4.0, &mut ev);
                             match s.sensors.time_to_detect(looker, target) {
-                                Some(t) if t == 0.0 => "held".to_string(),
+                                Some(0.0) => "held".to_string(),
                                 Some(t) => format!("{t:.0}"),
                                 None => "-".to_string(),
                             }

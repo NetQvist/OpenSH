@@ -444,9 +444,7 @@ fn real_officer_orders_not_carried_out() {
         let mut missing = Vec::new();
         let click = |hud: &mut Hud, ui: &mut opensh_ui::Ui, id| {
             hud.draw(ui, view);
-            let Some(r) = hud.item_rect(ui, id) else {
-                return None;
-            };
+            let r = hud.item_rect(ui, id)?;
             let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
             for i in [
                 Input::PointerMoved { x, y },
