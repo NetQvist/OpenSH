@@ -199,6 +199,16 @@ five storage buffers per stage.
   tower gun crews' clips fit and move (OAE 10, GWX 17 figures); `real_fittings_pennants`:
   every OAE pennant's own morph moves. `real_fittings_flag_waves`: every OAE/GWX boat's flag waves (frames stored/kept
   100/100, 419/210), only once up.
+- Real data (`real_placed_figures`, `#[ignore]`): every placement file of
+  `data/Terrain/Locations` resolves its instances against the library index (printed per
+  location by library file stem and piece; the instances that resolve to no piece are
+  printed with their name and target: in stock six `WaterTower01` instances of Bordeaux and
+  Brest name a node no data file has), and every morphing or
+  figure part of each placed piece and of each playable boat is listed with the source the
+  loader resolves for it (own loop, fitting, deck clip, tower clip). Parts without one are
+  printed as rest with location, piece and node: a morph node without a track, a mesh with
+  a track in its file but no morph controller on its node, or a figure-named mesh (`<P_…>`,
+  `Body…`) without a morph controller.
 - Real data (`real_anim`, `#[ignore]`): every clip of stock/OAE/GWX loads and samples finite
   (427 / 576 / 504 clips), pivot rule and first keys vs rest, every unit's bindings pose
   finitely and start at rest, the VIIC deck gun turns 180° about the vertical at half its
@@ -208,6 +218,10 @@ five storage buffers per stage.
 
 - Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
 - Morphs on the CPU without compute shaders.
+- Morphs of placed harbour and settlement pieces: the harbour build
+  (`opensh_app::harbour::HarbourKit::build`) keeps only each piece's parts, and the game's
+  harbour areas upload a static scene, so the placed figures (whose files carry their own
+  morph tracks), flags and birds stay in their stored shape.
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
   conditions.
 - Decorations on the rank patches (the rosters give none).

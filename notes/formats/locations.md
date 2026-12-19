@@ -43,7 +43,10 @@ with animation-track controllers (types 10 sub 1/2/4 triplets: moving parts), ma
 (type 2), and **hundreds to thousands of type-11 instances** (stock: Brest 1,186, Alexandria 2,473,
 `City_Fr_Gr` 549, `Industry` 263): each = parent root, **the node of a kit model in another file**,
 translation f32[3] and rotation f32[3]. Targets resolve (50,402 instances in the Locations and
-Forests folders) to `Library/Harbor_kit.dat` (houses `House0n_A0m`, `Generic_Depot`,
+Forests folders; all but six in stock: four in Bordeaux and two in Brest, instances named
+`WaterTower01_lod02…05`, name a target node id that no stock data file holds; the harbour
+kit has `Water_tower` and `WaterTower02_lod00` but no `WaterTower01`; found 2026-12-19 by
+a scan of every stock `.dat` for the id and `real_placed_figures`) to `Library/Harbor_kit.dat` (houses `House0n_A0m`, `Generic_Depot`,
 `Generic_Production_Hale`, `Generic_Small_Hale`, `Tree_low_A0n`, smoke variants `House0n_A_smoke0m`), plus
 dummies from `Library/` files such as `Vorbit_agitat`, `4_of_ap_N`, `5sol_rbun_N`, `Garda`,
 `fanfara`, `motocycle`, `fetele`, `cuib_mitraliera` (people, vehicles, guard posts as animated
