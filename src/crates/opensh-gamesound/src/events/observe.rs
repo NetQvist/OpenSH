@@ -318,16 +318,27 @@ impl EventLog {
         }
     }
 
-    /// The packs' oxygen model: the chief reports each whole percent the oxygen falls,
-    /// the limit (17 %, where the bottles take over) and the return to normal (21 %) after
-    /// venting. Rising, he says nothing until it is back to normal.
+    /// The packs' oxygen model: the chief reports the shown value, the oxygen rounded to
+    /// the nearest whole percent as the data's `%02.0f` line prints it (half to even), each
+    /// time it falls; the limit (17 %, where the bottles take over) once the oxygen is down
+    /// to it; and the return to normal once it is back at a full 21 % after venting.
+    /// Rising, he says nothing until it is back to normal.
     pub(super) fn observe_oxygen(&mut self, oxygen: f64, reports: &mut Vec<Report>) {
         use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
-        let now = (oxygen + 1e-6).floor().max(0.0) as u32;
+        const EPS: f64 = 1e-6;
         let normal = O2_NORMAL as u32;
         let limit = O2_BOTTLED as u32;
+        // Above the limit the value never shows 17 before the bottles take over; at and
+        // below it, it falls on by whole percents once they are empty.
+        let shown = oxygen.round_ties_even().max(0.0) as u32;
+        let now = if oxygen > O2_BOTTLED + EPS {
+            shown.max(limit + 1)
+        } else {
+            shown.min(limit)
+        };
+        let full = oxygen >= O2_NORMAL - EPS;
         let Some(said) = self.oxygen_percent else {
-            self.oxygen_percent = Some(now);
+            self.oxygen_percent = Some(if full { normal } else { now.min(normal - 1) });
             return;
         };
         if now < said {
@@ -336,11 +347,14 @@ impl EventLog {
             } else {
                 Report::OxygenPercent(now)
             });
-        } else if now > said && now >= normal {
-            reports.push(Report::OxygenNormal);
-        }
-        if now != said {
             self.oxygen_percent = Some(now);
+        } else if full && said < normal {
+            reports.push(Report::OxygenNormal);
+            self.oxygen_percent = Some(normal);
+        } else if now > said {
+            // Rising but not yet full: remember the value below normal, so a later fall is
+            // reported from there and the return to 21 % still is.
+            self.oxygen_percent = Some(now.min(normal - 1));
         }
     }
 

@@ -118,8 +118,9 @@ chief's "Fuel Level", "CO2 Level" and "Compressed Air Level" menu entries 2819, 
 2822): fuel with "Range:" (string 113) in nautical miles at the current speed, "Oxygen
 reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Under the packs' oxygen
 model the chief also reports the oxygen content (`EventLog::observe_oxygen`, strings
-4815–4817 of both packs, not in stock's file): each whole percent it falls (4815, "20",
-"19", "18"), the limit at 17 % where the bottles take over (4817: OAE asks whether to surface
+4815–4817 of both packs, not in stock's file): the shown value, the oxygen rounded to the
+nearest whole percent (half to even, as the line's `%02.0f` prints it), each time it falls
+(4815, "20", "19", "18"; the first "20" below 20.5 %), the limit at 17 % where the bottles take over (4817: OAE asks whether to surface
 or use the breathing cartridges, GWX says the supply is in use; the bottles open on their
 own either way), each further percent once they are empty, and the return to 21 % after
 venting (4816); rising he says nothing until normal (*our choice*). Asked through stock's and

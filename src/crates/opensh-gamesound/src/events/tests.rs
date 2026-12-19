@@ -500,12 +500,14 @@ fn torpedo_fired_then_running_and_battery_steps() {
     );
 }
 
+/// The shown value is the oxygen rounded half to even (`%02.0f`): the first 10-minute
+/// step of a dive (20.94 %) still shows 21; the limit only at 17 %, normal only at 21 %.
 #[test]
 fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
     let mut log = test_log();
     let mut said = Vec::new();
     for o in [
-        21.0, 20.5, 19.99, 19.2, 18.0, 17.0, 17.0, 18.5, 20.9, 21.0, 21.0,
+        21.0, 20.94, 20.6, 20.5, 19.99, 19.2, 18.0, 17.3, 17.0, 17.0, 16.4, 18.5, 20.9, 21.0, 21.0,
     ] {
         log.observe_oxygen(o, &mut said);
     }
@@ -516,6 +518,7 @@ fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
             Report::OxygenPercent(19),
             Report::OxygenPercent(18),
             Report::OxygenLimit,
+            Report::OxygenPercent(16),
             Report::OxygenNormal,
         ]
     );
