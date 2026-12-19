@@ -18,6 +18,21 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-19 — a turret's training sector sorted into its opposite
+- What happened: a Bismarck turret was drawn trained aft into the bridge, a British
+  battleship's aft turret trained forward and fired through its own superstructure, port
+  secondaries fired at targets across the ship; a director limited to the forward sector
+  was drawn with the aft sector.
+- Cause: the model assembly sorted `obj_Turret.Traverse` min and max into ascending order
+  (`210..150` became `150..210`, the opposite sector), the drawn rigs re-aimed on their own
+  from the ship's origin instead of the simulation's mount, and nothing read the
+  `obj_Turret.Fire[]` windows for ships or looked at the ship's own geometry.
+- Fix: `Turret::traverse` keeps the data's order; the simulation's mounts carry limits
+  (arc, `Fire[]` windows, a shadow table from the model; ours) and bearings from the
+  mount's pivot, and the drawn guns keep to the same limits.
+- Prevention / migrated to: a pair of limits that may wrap is never sorted; the drawn and
+  simulated limits come from one function (`guns::limits`), so they cannot disagree.
+
 ### 2026-12-19 — pack ships drawn and armed with one gun per mount group
 - What happened: GWX battleships showed empty barbettes (one of four main turrets) and
   fired one gun per group; no AI ship ever fired at a hostile ship.

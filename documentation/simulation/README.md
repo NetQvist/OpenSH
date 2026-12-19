@@ -47,6 +47,7 @@ that names a data key are data.
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |
 | `fittings.md` | Deck fittings the packs' keys work: radio aerial (radio reception and sending), hatches, flag, crew on deck; their graphs' other triggers (reports, hits, guns, telegraph orders) and the deck crew's wave. | touching those keys, the triggers or what the radio needs to receive and send. |
 | `guns.md` | Guns: deck and AA guns, AI gunnery, shell damage. | changing gunfire. |
+| `guns-limits.md` | Guns: where a ship's mount stands and may fire: arcs, `Fire[]` windows, bearings from the mount, the shadow rule of her own structure (ours). | touching a ship's gun arcs, windows or what a turret may turn into. |
 | `guns-numbers.md` | Guns: the numbers the tests give (shelling, escort rates of fire) and what to measure. | checking a gunnery figure. |
 | `land-defences.md` | Land defences: coast batteries, flak sites and searchlights of the land layer; shooting at them. | touching coastal guns or the deck gun against land. |
 | `searchlights.md` | Searchlights. | touching searchlights. |

@@ -344,6 +344,23 @@ pub fn mount_count(scene: &opensh_formats::scene::Scene, node: &str) -> usize {
         .count()
 }
 
+/// The mount-point nodes of the unit's own model (`scene`, its `.dat`) an entry for `node`
+/// fills ([`mount_count`] counts them), in the model's order: the n-th copy of a repeated
+/// entry stands on the n-th. A unit's own `obj_Turret` controllers (`.sim`) name them as
+/// their target.
+pub fn mount_nodes(scene: &opensh_formats::scene::Scene, node: &str) -> Vec<ObjectId> {
+    scene
+        .nodes
+        .iter()
+        .filter(|n| {
+            scene
+                .name(n.id)
+                .is_some_and(|name| mount_matches(name, node))
+        })
+        .map(|n| n.id)
+        .collect()
+}
+
 /// Mounts the library root `link` on every deck-cargo node of the model (`crate::cargo`):
 /// the cargo hangs on the node, so it moves with its hull half, at the node's deck place
 /// ([`crate::cargo::deck_place`]: the nodes all lie at the model's origin, inside the hull).

@@ -172,6 +172,13 @@ pub struct GunParams {
     pub max_range: f64,
     /// Traverse limits relative to the bow (degrees, clockwise; `obj_Turret.Traverse`).
     pub traverse: (f64, f64),
+    /// The firing windows (`obj_Turret.Fire[]`: `trav_min`, `trav_max`, `elev_min`,
+    /// `elev_max`, degrees; the bearing sector is from the bow clockwise, wrapping through
+    /// 0 when min > max). Where the list is not empty the mount fires only at a bearing and
+    /// an elevation one window holds (*data*: the mods' cruisers and destroyers; stock and
+    /// the capital ships have none). Read for ships' and land sites' guns alike
+    /// ([`fire_windows`]).
+    pub windows: Vec<[f64; 4]>,
     /// Training speed (degrees per second).
     pub traverse_speed: f64,
     /// Elevation limits (degrees).
@@ -196,6 +203,24 @@ pub struct GunParams {
     /// sound table names the report of an effect `Particles.P<nn>_<effect>` (the game picks
     /// the gun's sound by it). `None` without a link (the mods' directors and range finders).
     pub muzzle_effect: Option<String>,
+}
+
+/// The firing windows of a turret tree: the array `key` (`obj_Turret.Fire` in a `wpn_Cannon`,
+/// `Fire` in a standalone `obj_Turret`) of `trav_min`, `trav_max`, `elev_min`, `elev_max`
+/// entries (degrees). A missing number reads 0; no array, none. One parser for the ships'
+/// guns and the land sites' ([`crate::land::SiteGun`]).
+pub fn fire_windows(t: &PropertyTree, key: &str) -> Vec<[f64; 4]> {
+    t.get(key)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .map(|w| {
+                    ["trav_min", "trav_max", "elev_min", "elev_max"]
+                        .map(|k| w.get(k).and_then(Value::as_number).unwrap_or(0.0))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The bore (m) named in a library gun or shell name: a number followed by `mm`, `cm`, `in`
@@ -358,6 +383,7 @@ impl GunParams {
             reload,
             max_range: range,
             traverse: (0.0, 360.0),
+            windows: Vec::new(),
             traverse_speed: if role == GunRole::Surface { 10.0 } else { 90.0 },
             elevation,
             elevation_speed: if role == GunRole::Surface { 10.0 } else { 90.0 },
@@ -726,6 +752,7 @@ impl GunLibrary {
                 t.number("obj_Turret.Traverse.min").unwrap_or(0.0),
                 t.number("obj_Turret.Traverse.max").unwrap_or(360.0),
             ),
+            windows: fire_windows(t, "obj_Turret.Fire"),
             traverse_speed,
             elevation,
             elevation_speed: t
@@ -756,6 +783,9 @@ impl GunLibrary {
             return Vec::new();
         }
         let mut out = Vec::new();
+        // Where each fitted gun stands: its `.eqp` node and which copy of it (the mounts the
+        // unit's own `obj_Turret` controllers name).
+        let mut slots: Vec<(String, usize)> = Vec::new();
         if let Ok(bytes) = vfs.read(&opensh_vfs::sibling(model, "eqp")) {
             let options = opensh_assets::unit::UnitOptions {
                 date: Some(date),
@@ -772,14 +802,21 @@ impl GunLibrary {
                     .max(1);
                 let key = e.link.to_ascii_lowercase();
                 if let Some(g) = self.guns.get(&key) {
-                    out.extend(std::iter::repeat_n(g.clone(), copies));
+                    for k in 0..copies {
+                        out.push(g.clone());
+                        slots.push((e.node.clone(), k));
+                    }
                 } else if let Some(m) = self.mounts.get(&mount_key(&e.link)) {
-                    for _ in 0..copies {
-                        out.extend(m.iter().cloned());
+                    for k in 0..copies {
+                        for g in m {
+                            out.push(g.clone());
+                            slots.push((e.node.clone(), k));
+                        }
                     }
                 }
             }
         }
+        self.apply_own_turrets(vfs, model, &slots, &mut out);
         // The unit's files are shared with its other readers during a load
         // (`opensh_assets::shared::unit_scene`).
         if let Ok(scene) =
@@ -797,6 +834,71 @@ impl GunLibrary {
             }
         }
         out
+    }
+
+    /// Gives each fitted gun the limits of the `obj_Turret` controller of the unit's own
+    /// `.sim` that names its mount node (the ships' packs: Dido's turrets train 240..120 with
+    /// `Fire[]` windows, the library's gun has none): `Traverse`, `Elevation` with their
+    /// speeds and `Fire[]`. `slots` are the guns' `.eqp` node and copy, in `guns` order. A
+    /// mount with no controller keeps the library gun's.
+    fn apply_own_turrets(
+        &self,
+        vfs: &Vfs,
+        model: &str,
+        slots: &[(String, usize)],
+        guns: &mut [Arc<GunParams>],
+    ) {
+        let (Ok(sim), Ok(dat)) = (
+            opensh_assets::shared::unit_scene(vfs, &opensh_vfs::sibling(model, "sim")),
+            opensh_assets::shared::unit_scene(vfs, model),
+        ) else {
+            return;
+        };
+        if !sim.controllers.iter().any(|c| c.class == "obj_Turret") {
+            return;
+        }
+        for (gun, (node, k)) in guns.iter_mut().zip(slots) {
+            let Some(id) = opensh_assets::unit::mount_nodes(&dat, node)
+                .get(*k)
+                .copied()
+            else {
+                continue;
+            };
+            let Some(t) = sim
+                .controllers
+                .iter()
+                .find(|c| c.class == "obj_Turret" && c.target == id)
+                .and_then(tree)
+            else {
+                continue;
+            };
+            let mut own = (**gun).clone();
+            let number = |key: &str| t.number(key).filter(|v| v.is_finite());
+            if let (Some(lo), Some(hi)) = (number("Traverse.min"), number("Traverse.max")) {
+                own.traverse = (lo, hi);
+            }
+            // An angle written round the circle (a pack's 330 for -30) is the same angle.
+            let wrap = |v: f64| {
+                if v.abs() > 180.0 {
+                    (v + 180.0).rem_euclid(360.0) - 180.0
+                } else {
+                    v
+                }
+            };
+            if let (Some(lo), Some(hi)) = (number("Elevation.min"), number("Elevation.max")) {
+                own.elevation = (wrap(lo), wrap(hi));
+            }
+            if let Some(v) = number("Traverse.speed").filter(|v| *v > 0.0) {
+                own.traverse_speed = v;
+            }
+            if let Some(v) = number("Elevation.speed").filter(|v| *v > 0.0) {
+                own.elevation_speed = v;
+            }
+            own.windows = fire_windows(&t, "Fire");
+            if own != **gun {
+                *gun = Arc::new(own);
+            }
+        }
     }
 
     /// Whether `link` (an `.eqp` link, case-insensitive) is a gun of the library: a mount

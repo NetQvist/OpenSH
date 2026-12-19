@@ -16,6 +16,10 @@ pub struct MountTarget {
     /// station whose equipment is destroyed or not working): the world draws the gun's
     /// wreck model in its place.
     pub wrecked: bool,
+    /// Where a ship's mount stands and the bearings and elevations it may fire at (the
+    /// simulation's, `opensh_sim::guns::limits`): the drawn gun keeps to them as the
+    /// simulation's does.
+    pub limits: Option<Arc<opensh_sim::guns::limits::MountLimits>>,
 }
 
 /// Every unit's mounts with their targets.
@@ -33,6 +37,7 @@ pub fn mount_targets(state: &SimState) -> Vec<MountTarget> {
                     gun: m.gun.clone(),
                     target: m.target(),
                     wrecked: opensh_sim::guns::mount_health(state, id, mi) <= 0.0,
+                    limits: m.limits.clone(),
                 })
         })
         .collect()

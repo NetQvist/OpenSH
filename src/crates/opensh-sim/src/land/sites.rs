@@ -283,18 +283,10 @@ fn apply_turrets(
         };
         let pair =
             |a: &str, b: &str| [tree.number(a).unwrap_or(0.0), tree.number(b).unwrap_or(0.0)];
-        let windows = tree
-            .get("Fire")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .flat_map(|w| {
-                        ["trav_min", "trav_max", "elev_min", "elev_max"]
-                            .map(|k| w.get(k).and_then(|v| v.as_number()).unwrap_or(0.0))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let windows = crate::guns::fire_windows(&tree, "Fire")
+            .into_iter()
+            .flatten()
+            .collect();
         gun.set_turret(
             pair("Traverse.min", "Traverse.max"),
             pair("Elevation.min", "Elevation.max"),

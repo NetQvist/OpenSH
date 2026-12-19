@@ -291,7 +291,9 @@ pub(super) fn turret_of(
         fire,
         muzzle_offsets: offsets,
         muzzles: Vec::new(),
-        traverse: (traverse.0.min(traverse.1), traverse.0.max(traverse.1)),
+        // Kept as the data has them: `min > max` is a sector through the bow (a director
+        // that may not train aft, 210..150), not a swapped pair.
+        traverse,
         traverse_speed: f("obj_Turret.Traverse.speed")
             .filter(|v| *v > 0.0)
             .unwrap_or(10.0),

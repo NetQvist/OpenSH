@@ -24,6 +24,7 @@ use glam::{DVec3, Mat4, Vec3};
 use opensh_assets::Model;
 use opensh_render::DrawInstance;
 use opensh_sim::guns::GunParams;
+use opensh_sim::guns::limits::MountLimits;
 use opensh_sim::land::LandSiteView;
 use opensh_sim::snapshot::UnitView;
 use opensh_sim::{UnitId, UnitKind};
@@ -58,7 +59,8 @@ pub struct GunRig {
     /// `notes/formats/dat/README.md`), else the training node's.
     rest_yaw: f64,
     rest_elevation: f64,
-    /// Training arc (rad from the bow, clockwise; `None` = all round) and speed (rad/s).
+    /// Training arc (rad from the bow, clockwise, `lo > hi` a sector through the bow;
+    /// `None` = all round) and speed (rad/s).
     arc: Option<(f64, f64)>,
     train_speed: f64,
     /// Elevation limits (rad) and speed (rad/s).
@@ -216,6 +218,12 @@ impl GunRig {
     /// arc in bearings from the bow, the elevation limits in the training node's frame
     /// (level on a level deck).
     pub fn lay_for(&self, bearing: f64, elevation: f64) -> Lay {
+        self.lay_for_clamped(bearing, elevation, self.elevation)
+    }
+
+    /// [`Self::lay_for`] with the elevation limits (rad) given: a ship's mount takes the
+    /// unit's own controller's, as the simulation's does, not the library turret's.
+    fn lay_for_clamped(&self, bearing: f64, elevation: f64, limits: (f64, f64)) -> Lay {
         let mut b = bearing.rem_euclid(TAU);
         if let Some((lo, hi)) = self.arc {
             let inside = |x: f64| {
@@ -241,7 +249,68 @@ impl GunRig {
         let (yaw, up) = bearing_elevation(self.to_train.transform_vector3(want));
         Lay {
             train: wrap(yaw - self.rest_yaw),
-            elevation: up.clamp(self.elevation.0, self.elevation.1) - self.rest_elevation,
+            elevation: up.clamp(limits.0, limits.1.max(limits.0)) - self.rest_elevation,
+        }
+    }
+
+    /// [`Self::lay_for`] for a mount with the simulation's limits (`None`: the arc alone):
+    /// a bearing the limits close (a dead zone of the data's arc and windows, or the shadow
+    /// of the ship's own structure) is held at the nearest open one, and an elevation the
+    /// bearing does not allow is the simulation's (raised to the lowest allowed, or the
+    /// high-angle one); `air`: the shot is at an aircraft.
+    pub fn lay_for_in(
+        &self,
+        bearing: f64,
+        elevation: f64,
+        limits: Option<&MountLimits>,
+        elevation_limits: (f64, f64),
+        air: bool,
+    ) -> Lay {
+        // A mount with the simulation's limits takes its gun's elevation limits too.
+        let clamp = if limits.is_some() {
+            elevation_limits
+        } else {
+            self.elevation
+        };
+        let Some(l) = limits.filter(|l| !l.is_free()) else {
+            return self.lay_for_clamped(bearing, elevation, clamp);
+        };
+        let deg = bearing.rem_euclid(TAU).to_degrees();
+        let Some(open) = l.nearest_open(deg) else {
+            return Lay::default();
+        };
+        let elevation = l.laid(open, elevation, air).unwrap_or(elevation);
+        self.lay_for_clamped(open.to_radians(), elevation, clamp)
+    }
+
+    /// [`Self::slew`] for a mount with the simulation's limits: the training goes round
+    /// the closed bearings (the long way when a dead zone is in the short way's path), as
+    /// the simulation's mount does ([`MountLimits::train_towards`]).
+    fn slew_in(
+        &self,
+        from: Lay,
+        to: Lay,
+        seconds: Option<f64>,
+        limits: Option<&MountLimits>,
+    ) -> Lay {
+        let Some(l) = limits.filter(|l| !l.is_free()) else {
+            return self.slew(from, to, seconds);
+        };
+        let Some(s) = seconds else { return to };
+        let step = |a: f64, b: f64, rate: f64| {
+            let d = b - a;
+            let max = rate * s.max(0.0);
+            if d.abs() <= max {
+                b
+            } else {
+                a + max * d.signum()
+            }
+        };
+        let bearing = |lay: Lay| (self.rest_yaw + lay.train).rem_euclid(TAU);
+        let now = l.train_towards(bearing(from), bearing(to), self.train_speed * s.max(0.0));
+        Lay {
+            train: wrap(now - self.rest_yaw),
+            elevation: step(from.elevation, to.elevation, self.elevation_speed),
         }
     }
 
@@ -425,7 +494,12 @@ pub struct GunAims {
 
 /// A simulation mount as a rig lays it: its gun and its target's pose, if it has one
 /// (with whether the target flies).
-type MountAim<'a> = (&'a GunParams, Option<(UnitPose, bool)>, bool);
+type MountAim<'a> = (
+    &'a GunParams,
+    Option<(UnitPose, bool)>,
+    bool,
+    Option<&'a MountLimits>,
+);
 
 /// Lays `rigs` (their lays in `lays`) of a mount standing at `pose` on the targets of the
 /// simulation's `mounts` (in mount order: the n-th rig of a gun name is the n-th mount of
@@ -473,15 +547,25 @@ fn lay_rigs(
         if *sunk > 0.0 {
             continue;
         }
+        let limits = mount.and_then(|m| m.3);
+        let elev = mount.map_or(rig.elevation, |m| {
+            (m.0.elevation.0.to_radians(), m.0.elevation.1.to_radians())
+        });
         let (want, seconds) = if let Some(p) = player.filter(|p| rig.carries(p.eye_node)) {
-            (rig.lay_for(p.bearing, p.elevation), input.wall_seconds)
-        } else if let Some((gun, Some((t, air)), _)) = mount {
-            let (bearing, elevation) = lay_on(pose, t, gun, *air);
-            (rig.lay_for(bearing, elevation), input.sim_seconds)
+            (
+                rig.lay_for_in(p.bearing, p.elevation, limits, elev, false),
+                input.wall_seconds,
+            )
+        } else if let Some((gun, Some((t, air)), _, _)) = mount {
+            let (bearing, elevation) = lay_on(pose, rig.pivot(), t, gun, *air);
+            (
+                rig.lay_for_in(bearing, elevation, limits, elev, *air),
+                input.sim_seconds,
+            )
         } else {
             (Lay::default(), input.sim_seconds)
         };
-        *lay = rig.slew(*lay, want, seconds);
+        *lay = rig.slew_in(*lay, want, seconds, limits);
     }
 }
 
@@ -526,7 +610,7 @@ impl GunAims {
                 .targets
                 .iter()
                 .filter(|m| m.unit == unit.id)
-                .map(|m| (&*m.gun, target_of(m.target), m.wrecked))
+                .map(|m| (&*m.gun, target_of(m.target), m.wrecked, m.limits.as_deref()))
                 .collect();
             let lays = self.lays.entry(unit.id).or_default();
             let sunk = self.sunk.entry(unit.id).or_default();
@@ -545,7 +629,7 @@ impl GunAims {
                 .site_mounts
                 .iter()
                 .filter(|m| m.site == site.site)
-                .map(|m| (&*m.gun, target_of(m.target), false))
+                .map(|m| (&*m.gun, target_of(m.target), false, None))
                 .collect();
             let lays = self.sites.entry(site.site).or_default();
             let drops = (&mut Vec::new(), &mut Vec::new());
@@ -635,10 +719,18 @@ fn posed_muzzle(rig: &GunRig, lay: Lay, shot: u32, pose: &UnitPose) -> Option<(D
     Some((pose_point(pose, p), (turn * d).as_dvec3()))
 }
 
-/// Bearing from the bow and elevation that lay a gun on `boat` at `target`: the range
-/// table's elevation for a surface target, the line of sight at an aircraft.
-fn lay_on(boat: &UnitPose, target: &UnitPose, gun: &GunParams, air: bool) -> (f64, f64) {
-    let d = target.position - boat.position;
+/// Bearing from the bow and elevation that lay a gun standing at `pivot` (model space) on
+/// `boat` at `target`: the range table's elevation for a surface target, the line of sight
+/// at an aircraft. The bearing and range are the mount's own, from where it stands.
+fn lay_on(
+    boat: &UnitPose,
+    pivot: Vec3,
+    target: &UnitPose,
+    gun: &GunParams,
+    air: bool,
+) -> (f64, f64) {
+    let from = pose_point(boat, pivot);
+    let d = target.position - from;
     let range = d.x.hypot(d.z);
     let bearing = d.x.atan2(-d.z) - boat.heading;
     let elevation = if air {

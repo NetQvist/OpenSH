@@ -14,6 +14,7 @@ fn gun(name: &str, role: GunRole) -> GunParams {
         reload: 6.0,
         max_range: 15_000.0,
         traverse: (0.0, 360.0),
+        windows: Vec::new(),
         traverse_speed: 10.0,
         elevation: (0.0, 45.0),
         elevation_speed: 10.0,

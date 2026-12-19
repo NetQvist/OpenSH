@@ -147,7 +147,13 @@ pub(super) fn update(
     m.target = None;
     m.site = None;
     let step = m.gun.traverse_speed.max(1.0).to_radians() * DT;
-    m.train = train_towards(m.gun.traverse, m.train, hand.lay.bearing, step);
+    m.train = limits::train_step(
+        m.limits.as_deref(),
+        m.gun.traverse,
+        m.train,
+        hand.lay.bearing,
+        step,
+    );
     let (lo, hi) = m.gun.elevation;
     let wanted = hand
         .lay

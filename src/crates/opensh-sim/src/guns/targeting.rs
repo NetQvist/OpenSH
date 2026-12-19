@@ -152,7 +152,8 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
                 .min(row.engage[s].unwrap_or(f64::INFINITY));
             let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
-                .filter(|t| (state.bodies[t.index()].position - me).length() <= open);
+                .filter(|t| (state.bodies[t.index()].position - me).length() <= open)
+                .filter(|&t| super::firing::bears(state, id, m, t));
             return pick_aircraft(state, me, row.air, air);
         }
         GunRole::Surface => state.guns.crew.deck_selection,
@@ -167,7 +168,8 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         me,
         candidates()
             .filter(|&t| state.units[t.index()].kind == UnitKind::Ship)
-            .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range),
+            .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range)
+            .filter(|&t| super::firing::bears(state, id, m, t)),
     )
 }
 
@@ -242,6 +244,7 @@ fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind)
         ),
     };
     let body = &state.bodies[id.index()];
+    let from = super::firing::mount_origin(body, m);
     let tolerance = m.gun.train_tolerance.to_radians() + 1e-9;
     // Best among the contacts the mount bears on: (target, preference, distance); else
     // the least training: (target, angle).
@@ -274,9 +277,13 @@ fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind)
         if preference == 0 {
             continue;
         }
-        let relative = (crate::air::flight::bearing(me, tb.position) - body.heading)
+        // The mount's own bearing, and whether its limits (data arc and windows, the
+        // shadow of her own structure) let it take the target at all.
+        let relative = (crate::air::flight::bearing(from, tb.position) - body.heading)
             .rem_euclid(std::f64::consts::TAU);
-        if !super::firing::in_arc(&m.gun, relative.to_degrees()) {
+        if !super::firing::in_arc(&m.gun, relative.to_degrees())
+            || !super::firing::bears(state, id, m, t)
+        {
             continue;
         }
         let off = crate::air::flight::angle_to(m.train, relative).abs();
@@ -362,7 +369,7 @@ fn ordered_target(
             };
             d > e
         });
-    (ok && !held).then_some(t)
+    (ok && !held && super::firing::bears(state, id, m, t)).then_some(t)
 }
 
 /// The aircraft the player's flak takes by the officer's priority (*our choice*): the

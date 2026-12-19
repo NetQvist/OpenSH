@@ -15,7 +15,16 @@ model loads.
   target (`CombatView::mount_targets`, every unit's mounts in mount order, matched to the
   model's turrets by gun name and order) trains on the target's bearing and elevates to
   the range table's elevation for its range, or along the line of sight at an aircraft;
-  every other mount returns to rest. All in simulation time at the data's `Traverse` /
+  every other mount returns to rest. The bearing and range are the mount's own (its pivot
+  in the hull, `GunRig::pivot`), not the ship's origin. A ship's mount draws what the
+  simulation's mount does (`MountTarget::limits`, `opensh_sim::guns::limits::MountLimits`;
+  `simulation/guns-limits.md`): the training keeps inside the data's arc, a sector
+  through the bow (`min > max`, kept as the data writes it, `Turret::traverse`) included,
+  never turns into a bearing the shadow of the ship's own structure (ours) or the data's
+  firing windows close, goes the long way round when such a dead zone lies in the short
+  way (`GunRig::slew_in`, `lay_for_in`), and a shot the bearing allows only at a higher
+  elevation is laid at the simulation's. A mount with nothing closed uses the plain arc.
+  All in simulation time at the data's `Traverse` /
   `Elevation` speeds (8.8 cm 10°/s, stock 2 cm 180°/s and 90°/s) inside the limits (a
   limited arc clamps to its nearer edge). The lay is worked out in the training node's
   frame, so a mount on a sloping deck (a few degrees of sheer) trains about its own tilted

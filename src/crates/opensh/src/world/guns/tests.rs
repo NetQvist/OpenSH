@@ -159,6 +159,7 @@ fn the_deck_gun_fires_from_its_barrel_tip_forward_of_the_tower() {
         }),
         target: None,
         wrecked: false,
+        limits: None,
     };
     let targets = [gun("20mm_flak"), gun("88mm_Deck")];
     assert_eq!(mount_rig(&rigs, &targets, UnitId(3), 1), Some(0));
@@ -244,13 +245,14 @@ fn a_land_site_lays_its_gun_on_the_boat_and_fires_from_the_tip() {
         &mut lays,
         (&mut Vec::new(), &mut Vec::new()),
         &pose,
-        &[(&*gun, Some((boat, false)), false)],
+        &[(&*gun, Some((boat, false)), false, None)],
         None,
         &input,
     );
     let (p, d) = posed_muzzle(&rigs[0], lays[0], 0, &pose).unwrap();
-    // Trained abeam to the east, elevated by the range table, the tip on the cliff.
-    assert!(d.x > 0.9 && d.z.abs() < 1e-3 && d.y > 0.0, "{d}");
+    // Trained abeam to the east (from the mount, a few metres off the site's origin: a
+    // few milliradians of bearing), elevated by the range table, the tip on the cliff.
+    assert!(d.x > 0.9 && d.z.abs() < 5e-3 && d.y > 0.0, "{d}");
     assert!((p.y - 22.6).abs() < 0.5, "{p}");
     // The flak, with no mount of its name, stays at rest.
     assert_eq!(lays[1], Lay::default());
@@ -308,6 +310,74 @@ fn limited_arcs_clamp_to_the_nearer_edge() {
 }
 
 #[test]
+fn a_sector_through_the_bow_is_drawn_inside_and_never_swapped() {
+    // A director that may not train aft: 210..150 is the forward sector (the pair was once
+    // sorted into the aft one, 150..210).
+    let mut model = aft_gun();
+    model.turrets[0].traverse = (210.0, 150.0);
+    model.nodes[0].local = Mat4::IDENTITY;
+    let rig = &GunRig::of(&model, &[])[0];
+    let inside = |deg: f64| {
+        let d = deg.rem_euclid(360.0);
+        d >= 210.0 || d <= 150.0
+    };
+    // Forward and abeam are held as asked; aft is held at the nearer edge.
+    for want in [0.0_f64, 100.0, 215.0, 300.0] {
+        let b = (rig.rest_yaw + rig.lay_for(want.to_radians(), 0.0).train).to_degrees();
+        assert!(
+            (b - want)
+                .rem_euclid(360.0)
+                .min((want - b).rem_euclid(360.0))
+                < 0.01,
+            "{want} {b}"
+        );
+    }
+    let b = (rig.rest_yaw + rig.lay_for(190f64.to_radians(), 0.0).train).to_degrees();
+    assert!((b.rem_euclid(360.0) - 210.0).abs() < 0.01, "{b}");
+    // Slewing from forward to 215 stays in the sector all the way.
+    let (mut lay, to) = (Lay::default(), rig.lay_for(215f64.to_radians(), 0.0));
+    for _ in 0..200 {
+        lay = rig.slew(lay, to, Some(0.1));
+        assert!(inside((rig.rest_yaw + lay.train).to_degrees()), "{lay:?}");
+    }
+}
+
+#[test]
+fn a_limited_mount_trains_round_a_dead_zone_it_would_cross() {
+    use opensh_sim::guns::limits::MountLimits;
+    let mut model = aft_gun();
+    model.nodes[0].local = Mat4::IDENTITY;
+    let rig = &GunRig::of(&model, &[])[0];
+    // Dead from 80 to 100 degrees (a shadow needing 70 degrees of a 40-degree gun).
+    let mut shadow = vec![-1.5707964_f32; 360];
+    for s in &mut shadow[80..=100] {
+        *s = 1.2;
+    }
+    let gun = GunParams::stand_in_ship_gun();
+    let limits = MountLimits::new(&gun, Vec3::ZERO, &shadow);
+    assert!(!limits.is_free() && !limits.open(90.0));
+    let mut lay = rig.lay_for_in(60f64.to_radians(), 0.0, Some(&limits), rig.elevation, false);
+    let to = rig.lay_for_in(
+        120f64.to_radians(),
+        0.0,
+        Some(&limits),
+        rig.elevation,
+        false,
+    );
+    for _ in 0..1000 {
+        lay = rig.slew_in(lay, to, Some(0.1), Some(&limits));
+        let b = (rig.rest_yaw + lay.train).to_degrees().rem_euclid(360.0);
+        assert!(!(80.5..99.5).contains(&b), "through the dead zone: {b}");
+    }
+    let b = (rig.rest_yaw + lay.train).to_degrees().rem_euclid(360.0);
+    assert!((b - 120.0).abs() < 0.5, "{b}");
+    // Asked to point into the zone it is held at the edge.
+    let held = rig.lay_for_in(90f64.to_radians(), 0.0, Some(&limits), rig.elevation, false);
+    let b = (rig.rest_yaw + held.train).to_degrees().rem_euclid(360.0);
+    assert!(b <= 80.6 || b >= 99.4, "{b}");
+}
+
+#[test]
 fn a_wrecked_guns_intact_model_vanishes_at_once() {
     assert_eq!(sunk_share(false), 0.0, "whole, or repaired: whole again");
     assert_eq!(sunk_share(true), 1.0);
@@ -345,7 +415,7 @@ fn a_gun_without_a_wreck_drops_through_the_deck_and_is_removed() {
     let mut step = |destroyed: bool, input: &AimInput<'_>| {
         let mut rigs = [rig.clone()];
         rigs[0].name = gun.name.to_ascii_lowercase();
-        let mounts = [(&*gun, None, destroyed)];
+        let mounts = [(&*gun, None, destroyed, None)];
         let drops = (&mut sunk, &mut fall);
         lay_rigs(&rigs, &mut lays, drops, &pose, &mounts, None, input);
         sunk[0]

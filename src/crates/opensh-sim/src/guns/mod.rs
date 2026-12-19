@@ -32,6 +32,7 @@ mod firing;
 pub mod fitted;
 mod flak;
 mod hand;
+pub mod limits;
 pub mod manning;
 mod orders;
 mod save;
@@ -50,7 +51,7 @@ use glam::DVec3;
 use opensh_core::angle::horizontal;
 use opensh_vfs::Vfs;
 
-pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole};
+pub use data::{AmmoDamage, AmmoKind, GunLibrary, GunParams, GunRole, fire_windows};
 pub use manning::{StormLimit, deck_too_rough, guns_too_rough, storm_limit};
 
 pub use constants::*;
@@ -266,6 +267,10 @@ pub struct Mount {
     site: Option<u32>,
     /// Laid on the target from this tick on.
     laid_at: Tick,
+    /// Where a ship's mount stands and where it may fire (`limits`: the data's arc and
+    /// windows and the shadow of her own structure); `None` for boats, aircraft and
+    /// stand-ins. Rebuilt by `equip`, not saved.
+    pub limits: Option<Arc<limits::MountLimits>>,
     /// Current training (rad, relative to the bow).
     train: f64,
     /// Current elevation of the crew's laying (rad; the hand's is in `Row::hand`).
@@ -295,6 +300,7 @@ impl Mount {
             target: None,
             site: None,
             laid_at: Tick(0),
+            limits: None,
             train: 0.0,
             elevation: 0.0,
             bias: 0.0,
@@ -691,6 +697,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         std::collections::HashMap::new();
     let mut storms: std::collections::HashMap<String, Option<StormLimit>> =
         std::collections::HashMap::new();
+    let mut limit_cache = std::collections::HashMap::new();
     for &id in ids {
         if !matches!(
             state.units[id.index()].kind,
@@ -708,6 +715,9 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
             .or_insert_with(|| lib.unit_guns(vfs, model, fit_date, loadout.as_deref()))
             .clone();
         state.guns.set_mounts(id, guns);
+        if state.units[id.index()].kind == UnitKind::Ship {
+            limits::fit_ships(vfs, state, date, &[id], &mut limit_cache);
+        }
         if state.units[id.index()].kind == UnitKind::Submarine {
             let storm = *storms
                 .entry(model.clone())

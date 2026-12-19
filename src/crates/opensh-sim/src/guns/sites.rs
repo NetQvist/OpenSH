@@ -61,7 +61,8 @@ pub(super) fn engage_site(
     let station = state.guns.rows[i].mounts[mi].station;
     let body = state.bodies[i];
     let at = state.land.sites[si as usize].position;
-    let bearing = crate::air::flight::bearing(body.position, at);
+    let from = mount_origin(&body, &state.guns.rows[i].mounts[mi]);
+    let bearing = crate::air::flight::bearing(from, at);
     let relative = (bearing - body.heading).rem_euclid(std::f64::consts::TAU);
     let crew = crate::crew::efficiency(state, id, station.system()).max(0.0);
     let disabled = mount_health(state, id, mi) <= MOUNT_DISABLED;
@@ -72,7 +73,11 @@ pub(super) fn engage_site(
         }
         reload_mount(m, false, 0.0);
     }
-    if !in_arc(&m.gun, relative.to_degrees()) {
+    if !in_arc(&m.gun, relative.to_degrees())
+        || m.limits
+            .as_ref()
+            .is_some_and(|l| !l.open(relative.to_degrees()))
+    {
         m.site = None;
         return false;
     }

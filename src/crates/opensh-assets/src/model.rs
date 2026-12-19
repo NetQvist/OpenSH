@@ -198,7 +198,8 @@ pub struct Turret {
     /// The node that elevates (`obj_Turret.Barrel`), if found: turns about its own
     /// across (x) axis.
     pub barrel: Option<usize>,
-    /// Training limits (degrees relative to the bow, clockwise; `Traverse.min`/`max`).
+    /// Training limits (degrees relative to the bow, clockwise; `Traverse.min`/`max`, as the
+    /// data has them: `min > max` is a sector through the bow, 210..150 is the forward one).
     pub traverse: (f32, f32),
     /// Training speed (degrees per second).
     pub traverse_speed: f32,

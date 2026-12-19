@@ -441,6 +441,13 @@ fn check_model(
             f64::from(turret.traverse.0).to_radians(),
             f64::from(turret.traverse.1).to_radians(),
         );
+        // A sector through the bow (`min > max`, kept as the data writes it) is swept
+        // through the bow, not across the dead sector behind it.
+        let arc_hi = if arc_hi < arc_lo {
+            arc_hi + std::f64::consts::TAU
+        } else {
+            arc_hi
+        };
         let full = turret.traverse.1 - turret.traverse.0 >= 359.0;
         for k in 0..12 {
             let bearing = if full {
@@ -572,6 +579,7 @@ fn check_mapping(m: &Model, guns: &[Arc<GunParams>], what: &str, t: &mut Tally) 
             gun: g.clone(),
             target: None,
             wrecked: false,
+            limits: None,
         })
         .collect();
     for (k, g) in guns.iter().enumerate() {
@@ -788,6 +796,7 @@ fn check_fitted(set: &str, vfs: &Vfs, lib: &GunLibrary, paths: &[String], t: &mu
                         gun: g.clone(),
                         target: None,
                         wrecked: false,
+                        limits: None,
                     })
                     .collect();
                 t.fitted_mounts += present.len();
