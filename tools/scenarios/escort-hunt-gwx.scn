@@ -1,0 +1,18 @@
+# The Bismarck mission: the player's boat dives to 80 m at slow speed and every ship is told of
+# a hostile boat at it; the escorts must take up the hunt with sonar within 15 minutes.
+# Unit ids (the state dump shows them): 9 is the player's boat, 1 and 3 are the escorts.
+data gwx
+mission data/SingleMissions/English/Bismarck/Bismarck.mis
+seconds 900
+seed 1
+dump-every 60
+
+t=0:telegraph slow
+t=0:depth 80
+t=1:alarm all at=player
+
+t=480:expect player depth >= 75
+t=0..900:expect unit player alive
+t=0..900:expect eventually unit 1 mode = Attack|Investigate|Search
+t=0..900:expect eventually unit 1 sonar = on
+t=0..900:expect eventually unit 3 mode = Attack|Investigate|Search

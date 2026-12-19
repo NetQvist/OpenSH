@@ -40,7 +40,17 @@
 //! | `note <text>` | a marker line in the event log |
 //! | `fire [tube] at=<unit> [depth=<m>] [speed=<n>]` | fire straight on the bearing that meets the unit's present course and speed with the loaded torpedo's speed; the bearing is logged |
 //!
+//! Checks (`expect`, `opensh::script::check`): `t=<s>:expect <condition>`, `t=<a>..<b>:expect
+//! <condition>` (holds every second of the window), `t=<a>..<b>:expect eventually <condition>`;
+//! see `documentation/game/script.md`, "Checks".
+//!
 //! Example: `t=0:telegraph full; t=0:course 90; t=30:periscope; t=60:fire 0 bearing=45`.
+
+mod check;
+mod checker;
+
+pub use check::{Check, Cond, Op, When};
+pub use checker::{Checker, Verdict};
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_sim::crew::{Compartment, CrewCommand};
@@ -64,6 +74,9 @@ pub enum ScriptAction {
     World(WorldOrder),
     /// `fire [tube] at=<unit>`: a straight-running shot at the intercept bearing of a unit.
     Aim(AimedFire),
+    /// `expect <condition>`: a check on the state, evaluated by [`Checker`] in a headless
+    /// run (given to no unit; the window ignores it).
+    Expect(Check),
 }
 
 impl ScriptAction {
@@ -124,23 +137,45 @@ pub fn parse(text: &str) -> Result<Vec<ScriptEntry>> {
 }
 
 fn parse_entry(s: &str) -> Result<ScriptEntry> {
-    let (at, order) = match s.strip_prefix("t=") {
+    let (at, window, order) = match s.strip_prefix("t=") {
         Some(rest) => {
             let (time, order) = rest
                 .split_once(':')
                 .ok_or_else(|| anyhow!("expected `t=<seconds>:<order>`"))?;
-            let seconds: f64 = time.trim().parse().context("bad time")?;
-            if !seconds.is_finite() || seconds < 0.0 {
-                bail!("time must be a non-negative number of seconds");
+            let seconds = |w: &str| -> Result<Tick> {
+                let v: f64 = w.trim().parse().context("bad time")?;
+                if !v.is_finite() || v < 0.0 {
+                    bail!("time must be a non-negative number of seconds");
+                }
+                Ok(Tick::from_seconds(v))
+            };
+            match time.split_once("..") {
+                Some((a, b)) => (seconds(a)?, Some(seconds(b)?), order),
+                None => (seconds(time)?, None, order),
             }
-            (Tick::from_seconds(seconds), order)
         }
-        None => (Tick(0), s),
+        None => (Tick(0), None, s),
     };
+    if let Some(cond) = expect_body(order) {
+        return Ok(ScriptEntry {
+            at,
+            action: ScriptAction::Expect(check::parse(at, window, cond)?),
+        });
+    }
+    if window.is_some() {
+        bail!("a time window `t=<a>..<b>:` is for `expect` entries");
+    }
     Ok(ScriptEntry {
         at,
         action: parse_order(order)?,
     })
+}
+
+/// The condition of an `expect …` order.
+fn expect_body(order: &str) -> Option<&str> {
+    let order = order.trim_start();
+    let rest = order.strip_prefix("expect")?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(rest)
 }
 
 fn number(word: Option<&str>, what: &str) -> Result<f64> {

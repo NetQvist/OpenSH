@@ -314,6 +314,8 @@ pub struct Session {
     pub timing: Option<TickTiming>,
     /// Takes the inspection dump every N simulated seconds (`--dump-every`, `crate::dump`).
     pub sampler: Option<crate::dump::Sampler>,
+    /// The script's `expect` checks (`crate::script::Checker`), looked at after every tick.
+    pub checker: Option<crate::script::Checker>,
     /// The data the script's world orders read (`spawn`), given by [`Session::set_data`]
     /// (`None`: `spawn` is refused).
     pub data: Option<Vfs>,
@@ -351,6 +353,7 @@ impl Session {
             recorder: None,
             timing: None,
             sampler: None,
+            checker: None,
             data: None,
             catalog: None,
         })
@@ -435,6 +438,9 @@ impl Session {
         let mut tick_events = Vec::new();
         if self.log.needs_baseline() {
             self.log.observe(&Snapshot::capture(&self.state));
+        }
+        if let Some(c) = self.checker.as_mut() {
+            c.observe(&self.state, &self.log, &self.events);
         }
         while self.state.tick.0 < end {
             while next < script.len() && script[next].at <= self.state.tick {
@@ -524,6 +530,9 @@ impl Session {
                 }
                 self.events.append(&mut tick_events);
             }
+            if let Some(c) = self.checker.as_mut() {
+                c.observe(&self.state, &self.log, &self.events);
+            }
         }
     }
 
@@ -547,6 +556,8 @@ impl Session {
                     self.log.push(snap.tick, line);
                     continue;
                 }
+                // Checks are the checker's (`Session::checker`).
+                ScriptAction::Expect(_) => continue,
                 ScriptAction::Player(a) => *a,
                 ScriptAction::Aim(aim) => match self.aimed_fire(aim) {
                     Ok((action, line)) => {

@@ -100,6 +100,7 @@ pub mod remote_cam;
 pub mod replay;
 pub mod room_pick;
 pub mod saves;
+pub mod scenario_file;
 pub mod script;
 pub mod sea;
 pub mod seabed;

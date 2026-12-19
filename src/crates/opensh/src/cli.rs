@@ -143,6 +143,12 @@ pub struct Args {
     /// Headless: like `--ticks`, in simulated seconds.
     #[arg(long, conflicts_with = "ticks")]
     pub seconds: Option<f64>,
+    /// A scenario file (`tools/scenarios/*.scn`; `documentation/game/running.md`, "Scenario
+    /// files"): data roots, mission or scenario, length, seed and the script with its
+    /// `expect` checks in one text file. Flags on the command line win over the file; a
+    /// `--script` is appended to its entries. The run exits 1 if a check fails.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["menu_script", "campaign", "replay"])]
+    pub scenario_file: Option<PathBuf>,
     /// Scripted orders, e.g. "t=0:telegraph full; t=5:fire 0", headless and in the window
     /// (on simulation time; see `documentation/game/README.md`).
     #[arg(long)]
@@ -387,6 +393,13 @@ impl Args {
             .iter()
             .any(|k| matches.value_source(k) == Some(ValueSource::CommandLine));
         args.msaa_given = matches.value_source("msaa") == Some(ValueSource::CommandLine);
+        if let Some(path) = args.scenario_file.clone() {
+            let given = |k: &str| matches.value_source(k) == Some(ValueSource::CommandLine);
+            if let Err(e) = crate::scenario_file::load(&path, &mut args, &given) {
+                eprintln!("error: {e:#}");
+                std::process::exit(2);
+            }
+        }
         args
     }
 

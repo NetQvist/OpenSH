@@ -83,3 +83,36 @@ range, torpedo speed and run time. Like `fire … bearing=` it bypasses the TDC.
 leaves when the tube's door is open (about 5 s after the order if it was shut, `tdc open` first
 to avoid it), and the boat or the target may have moved by then; a target that outruns the torpedo
 is refused with a log line.
+
+## Checks
+
+A headless run can assert things about the state: `expect` entries sit in the script among the
+orders and give nothing to any unit (`ScriptAction::Expect`, `script::check`; the window
+ignores them).
+
+| Entry | Meaning |
+|-------|---------|
+| `t=<s>:expect <condition>` | holds in the state after tick `<s>` (without `t=`: the state before the first tick) |
+| `t=<a>..<b>:expect <condition>` | holds at every whole second of the window, and at both its ends |
+| `t=<a>..<b>:expect eventually <condition>` | holds at least once in the window (decided at the first success) |
+
+Conditions (`=` `!=` `<` `<=` `>` `>=`; a unit is its id or `player`; text is not case sensitive):
+
+| Condition | Reads |
+|-----------|-------|
+| `unit <u> alive` / `unit <u> sunk` | the unit's `alive` flag (a unit that is not in play fails both) |
+| `unit <u> <field> <op> <n>` | `integrity` and `flooding` (0..1), `fires` (count), `depth` (m, positive down), `speed` (kn), `heading` (compass °), `range-to=<u>` (horizontal metres to that unit, written `unit 3 range-to=1 < 5000`) |
+| `unit <u> <field> =\|!= <word>[\|<word>…]` | the inspector's `mode` (the escort's: `Patrol`, `Investigate`, `Attack`, `Search`, `Sweep`; `--` for a unit that is no escort), `sonar` and `alarm` (`on`/`off`, also `true`/`false`), `target` (an id or `none`); `|` lists alternatives |
+| `unit <u> label~<text>` | the unit's debug label contains the text (to the end of the entry) |
+| `player <field> <op> <n>` | `depth` (keel, m), `speed` (kn), `integrity`, `heading`, `oxygen` (percent: the breathing air left as the chief reports it) |
+| `contact <id> held-by <u> [eye\|hydro\|sonar\|radar]` | the unit holds a contact on the target (by that sensor) |
+| `event ~<text>` | a line of the event log, or a simulation event (its name and fields, e.g. `TorpedoHit`, `ShellHit`), contains the text; `at` and `always` look at everything up to now, `eventually` at the window up to now |
+| `gun <u> fired <op> <n>` | rounds the unit's guns have fired so far |
+| `torpedoes running <op> <n>` | torpedoes in the water |
+
+Each check prints `expect PASS|FAIL t=<s>[..<s>] [eventually ]<condition> (got <value>)` on
+stderr when it is decided and again, in the same words, after the state dump (one JSON object
+per check with `--dump-format json`). A check not decided when the run ends (its time never
+came, or the window was not complete) fails. A script that does not parse is an error at the
+start. The process exits 1 if any check failed (after the dump is written), else 0; `--scenario-file`
+(`running.md`, "Scenario files") puts a run and its checks in one file.

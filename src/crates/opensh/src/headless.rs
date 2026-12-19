@@ -100,6 +100,8 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         Some(s) => script::parse(s)?,
         None => Vec::new(),
     };
+    // The script's `expect` checks (`script::Checker`).
+    session.checker = script::Checker::from_script(&script);
     place_lights(args, &mut session.state)?;
     let view = run_view(args, &rules, &mut session)?;
     // `--record`: the run from here, as a replay (`crate::replay`).
@@ -201,13 +203,22 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
         start.elapsed()
     );
     crate::memory::log_report("after the run", None);
-    write_dump(args, &mut session)?;
+    let verdicts = session
+        .checker
+        .take()
+        .map(|mut c| c.finish(session.state.tick))
+        .unwrap_or_default();
+    write_dump(args, &mut session, &verdicts)?;
     if let Some(out) = &args.screenshot {
         let cams = (event_cam, remote_cam);
         final_screenshot(args, &vfs, &mut session, view.clone(), &weather, cams, out)?;
     }
     if let Some(out) = &args.debrief {
         debrief_page(args, &vfs, (&mut session, &view), &weather, loss, out)?;
+    }
+    let failed = verdicts.iter().filter(|v| !v.pass).count();
+    if failed > 0 {
+        anyhow::bail!("{failed} of {} expectations failed", verdicts.len());
     }
     Ok(())
 }
@@ -249,9 +260,10 @@ fn place_lights(args: &Args, state: &mut opensh_sim::SimState) -> Result<()> {
     Ok(())
 }
 
-/// The run's state dump, to the `--dump` file or to the output.
-fn write_dump(args: &Args, session: &mut Session) -> Result<()> {
-    let dump = match session.sampler.as_mut() {
+/// The run's state dump, to the `--dump` file or to the output, followed by the checks'
+/// verdicts (`expect PASS|FAIL …` lines, or one JSON object each).
+fn write_dump(args: &Args, session: &mut Session, verdicts: &[script::Verdict]) -> Result<()> {
+    let mut dump = match session.sampler.as_mut() {
         Some(s) => s.finish(&session.state, &session.info, &session.log),
         None => crate::dump::sample(
             args.dump_format,
@@ -260,6 +272,12 @@ fn write_dump(args: &Args, session: &mut Session) -> Result<()> {
             &session.log,
         ),
     };
+    for v in verdicts {
+        match args.dump_format {
+            crate::dump::Format::Text => dump.push_str(&format!("{}\n", v.line())),
+            crate::dump::Format::Json => dump.push_str(&format!("{}\n", v.json())),
+        }
+    }
     match &args.dump {
         Some(path) => {
             std::fs::write(path, &dump).with_context(|| format!("writing {}", path.display()))?

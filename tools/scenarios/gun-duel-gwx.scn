@@ -1,0 +1,15 @@
+# The Bismarck mission: the Bismarck (id 10) and the British ships (the battleships 0 and 2, the
+# escorts 1 and 3) are 1 to 3 km apart; within ten minutes guns fire on both sides and a
+# shell hits. The player's boat (id 9) lies between them and stays at 40 m.
+data gwx
+mission data/SingleMissions/English/Bismarck/Bismarck.mis
+seconds 600
+seed 1
+dump-every 60
+
+t=0:telegraph stop
+t=0:depth 40
+
+t=0..600:expect eventually gun 10 fired >= 1
+t=0..600:expect eventually gun 0 fired >= 1
+t=0..600:expect eventually event ~ShellHit

@@ -49,6 +49,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--compression N` | starting time compression (window) |
 | `--ticks N` / `--seconds S` | headless: simulate this long without a window, print the state dump |
 | `--script "<orders>"` | scripted orders (headless and window), see below |
+| `--scenario-file <file.scn>` | a run and its checks from one text file ("Scenario files"); flags on the command line win over the file, a `--script` is appended to its entries |
 | `--screenshot <png\|jpg>` | headless: render the final state with the HUD (alone: at tick 0) |
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--dump-every S` | headless: also write the dump every S simulated seconds (a time series) |
@@ -111,3 +112,21 @@ fix age, attacks, goal, alert, damage, `label="..."` as the debug view shows it)
 line) and the last tick is always sampled; with `--dump-format json` each sample is one line with
 `units`, `player`, `contacts`, `events` and `inspect` (the report). Reading the state changes
 nothing in the run.
+
+## Scenario files
+
+`--scenario-file <file.scn>` reads a headless run from a text file, one item per line (`#`
+starts a comment at the start of a line or after a space):
+
+| Line | Meaning |
+|------|---------|
+| `data stock\|oae\|gwx\|<path>` | a data root, as `--data`: the words are `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; repeat the line for layers |
+| `mission <vpath>` or `scenario <name>` | what runs, as `--mission` / `--scenario` |
+| `seconds <n>`, `seed <n>`, `dump-every <s>` | as the flags (`seconds` is required here or on the command line) |
+| anything else | a script entry in the `--script` syntax, including `expect` checks (`script.md`, "Checks") |
+
+A flag on the command line replaces the file's setting of the same name (`--mission` or
+`--scenario` replaces both of the file's); `--script` entries are added to the file's. A file
+that does not parse stops the start with exit code 2. Exit codes of a headless run: 0 all
+checks held (or there were none), 1 a check failed or the run failed. Examples:
+`tools/scenarios/` (`tools/README.md`).

@@ -1,0 +1,16 @@
+# The built-in slice scenario (the boat and a merchant 3 km away, id 1): the tube door is
+# opened, a straight shot at the merchant's intercept bearing is fired, and the torpedo hits.
+data stock
+scenario slice
+seconds 240
+seed 1
+dump-every 30
+
+t=0:tdc open
+t=0:telegraph stop
+t=10:fire 0 at=1
+
+t=10:expect torpedoes running = 0
+t=15:expect torpedoes running >= 1
+t=0..240:expect eventually event ~TorpedoHit
+t=0..240:expect eventually unit 1 integrity < 1

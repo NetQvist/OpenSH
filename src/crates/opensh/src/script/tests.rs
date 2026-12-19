@@ -309,3 +309,127 @@ fn intercept_meets_a_crossing_target() {
         .is_none()
     );
 }
+
+fn expect(text: &str) -> Check {
+    match parse(text).unwrap().remove(0).action {
+        ScriptAction::Expect(c) => c,
+        other => panic!("not a check: {other:?}"),
+    }
+}
+
+#[test]
+fn parses_every_condition_form() {
+    use crate::script::check::{PlayerNum, Sensor, UnitNum, UnitText};
+    let id = |n| UnitRef::Id(n);
+    assert_eq!(expect("expect unit 3 alive").cond, Cond::Alive(id(3)));
+    assert_eq!(
+        expect("t=5:expect unit player sunk").cond,
+        Cond::Sunk(UnitRef::Player)
+    );
+    assert_eq!(
+        expect("expect unit 3 integrity < 0.5").cond,
+        Cond::Num(id(3), UnitNum::Integrity, Op::Lt, 0.5)
+    );
+    assert_eq!(
+        expect("expect unit 3 depth>=80").cond,
+        Cond::Num(id(3), UnitNum::Depth, Op::Ge, 80.0)
+    );
+    assert_eq!(
+        expect("expect unit 3 range-to=1 <= 5000").cond,
+        Cond::Num(id(3), UnitNum::RangeTo(id(1)), Op::Le, 5000.0)
+    );
+    assert_eq!(
+        expect("expect unit 3 speed != 0").cond,
+        Cond::Num(id(3), UnitNum::Speed, Op::Ne, 0.0)
+    );
+    assert_eq!(
+        expect("expect unit 3 mode = Attack|Search").cond,
+        Cond::Text(
+            id(3),
+            UnitText::Mode,
+            true,
+            vec!["attack".into(), "search".into()]
+        )
+    );
+    assert_eq!(
+        expect("expect unit 3 sonar = true").cond,
+        Cond::Text(id(3), UnitText::Sonar, true, vec!["on".into()])
+    );
+    assert_eq!(
+        expect("expect unit 3 target != none").cond,
+        Cond::Text(id(3), UnitText::Target, false, vec!["none".into()])
+    );
+    assert_eq!(
+        expect("expect unit 3 label~hunting boat").cond,
+        Cond::Label(id(3), "hunting boat".into())
+    );
+    assert_eq!(
+        expect("expect player oxygen < 90").cond,
+        Cond::Player(PlayerNum::Oxygen, Op::Lt, 90.0)
+    );
+    assert_eq!(
+        expect("expect contact 1 held-by 3").cond,
+        Cond::Held(id(1), id(3), None)
+    );
+    assert_eq!(
+        expect("expect contact player held-by 3 sonar").cond,
+        Cond::Held(UnitRef::Player, id(3), Some(Sensor::Sonar))
+    );
+    assert_eq!(
+        expect("expect event ~TorpedoHit").cond,
+        Cond::Event("TorpedoHit".into())
+    );
+    assert_eq!(
+        expect("expect gun 4 fired >= 2").cond,
+        Cond::GunFired(id(4), Op::Ge, 2.0)
+    );
+    assert_eq!(
+        expect("expect torpedoes running = 0").cond,
+        Cond::Torpedoes(Op::Eq, 0.0)
+    );
+}
+
+#[test]
+fn parses_windows() {
+    let c = expect("t=10:expect player depth > 5");
+    assert_eq!(
+        (c.when, c.from, c.to),
+        (When::At, Tick::from_seconds(10.0), Tick::from_seconds(10.0))
+    );
+    let c = expect("t=10..20:expect player depth > 5");
+    assert_eq!((c.when, c.to), (When::Always, Tick::from_seconds(20.0)));
+    let c = expect("t=10..20:expect eventually player depth > 5");
+    assert_eq!(c.when, When::Eventually);
+    assert_eq!(c.label(), "t=10..20 eventually player depth > 5");
+}
+
+#[test]
+fn rejects_bad_checks() {
+    for bad in [
+        "expect",
+        "expect unit alive",
+        "expect unit 3 bogus > 1",
+        "expect unit 3 mode < Attack",
+        "expect unit 3 depth > deep",
+        "expect player nothing = 1",
+        "expect eventually unit 3 alive",
+        "t=20..10:expect unit 3 alive",
+        "t=1..2:telegraph full",
+        "expect contact 1 held-by",
+        "expect event TorpedoHit",
+        "expect gun 1 shots > 1",
+        "expect torpedoes flying = 1",
+        "expect nonsense",
+    ] {
+        assert!(parse(bad).is_err(), "`{bad}` should not parse");
+    }
+}
+
+#[test]
+fn a_check_is_given_to_no_unit() {
+    let s = parse("t=0:telegraph full; t=1:expect unit player alive").unwrap();
+    assert!(s[0].action.player().is_some());
+    assert!(s[1].action.player().is_none());
+    assert!(Checker::from_script(&s).is_some());
+    assert!(Checker::from_script(&s[..1]).is_none());
+}
