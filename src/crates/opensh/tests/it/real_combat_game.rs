@@ -20,7 +20,14 @@ use opensh_testkit::stock_root;
 /// The slice's merchant.
 const MERCHANT: UnitId = UnitId(1);
 /// A four-torpedo salvo along the assisted solution (the merchant is sighted after 8 s).
-const SALVO: &str = "t=10:tdc lock; t=10:tdc send; t=11:tdc salvo 0,1,2,3; t=12:tdc fire";
+/// The tube doors are opened first, so the torpedoes leave with the fire order the solution
+/// was made for (a closed door delays the first by 5 s and the salvo lands about 20 m
+/// ahead of the aim), and the merchant is held on her course and speed by hand: left to
+/// herself she notices the tracks about 20 s out, speeds up and turns away, and every
+/// torpedo lands 30..60 m forward of the seam, where her back cannot break
+/// (`flotation::break_odds`, within a tenth of her length of the seam).
+const SALVO: &str = "t=1:order 1 course=270 speed=8; t=1:tdc salvo 0,1,2,3; t=2:tdc open; \
+     t=10:tdc lock; t=10:tdc send; t=11:tdc salvo 0,1,2,3; t=12:tdc fire";
 /// Deck gun on the merchant (the locked contact).
 /// The fire order a second after the manning one: the crew comes up from the bow
 /// quarters with the order, and a fire order to a gun not yet crewed is refused.
@@ -102,10 +109,14 @@ fn real_combat_game_merchant_breaks_in_two() {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
     };
-    // The first seed whose salvo breaks the merchant's back.
+    // The first seed whose salvo breaks the merchant's back. A contact hit breaks a hull
+    // only on the flotation rule's draw (`break_odds`: a few in ten at best, none past a
+    // tenth of her length from the seam, documentation/simulation/damage-ships.md), and
+    // this salvo lays two hits near the seam, so the search runs over many seeds; the break
+    // takes her 2 s after the hit (the first about 177 s), so each run stops at 240 s.
     let mut found = None;
-    for seed in 0..6 {
-        let s = session(&root, "slice", seed, SALVO, 600.0);
+    for seed in 0..40 {
+        let s = session(&root, "slice", seed, SALVO, 240.0);
         let sunk = first(
             &s,
             |k| matches!(k, SimEventKind::Sunk { unit } if *unit == MERCHANT),

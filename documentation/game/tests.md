@@ -19,8 +19,9 @@
   scenario's depth charges falling).
 
 - `tests/it/real_combat_game.rs` (`#[ignore]`, stock; `--test-threads 1`): a four-torpedo
-  salvo from the slice breaks the merchant in two (the first seed whose loss is `Break`;
-  stock seed 0, sunk at 200 s) with stills 15 s and 70 s after the loss
+  salvo from the slice breaks the merchant in two (tube doors opened first, the merchant held
+  on her course by hand so she does not dodge; the first seed whose loss is `Break`, a
+  draw of the flotation rule: stock seed 2, sunk at 179 s) with stills 15 s and 70 s after the loss
   (`tools/local/game/sink_break_*.jpg`); the `air` scenario's aircraft attacks the
   surfaced boat (attacking, guns, depth charges released, an aircraft report in the log;
   stills `air_attack_close/boat/blasts.jpg` around the release); a deck-gun action on the
