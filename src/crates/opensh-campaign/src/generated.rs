@@ -485,7 +485,7 @@ mod tests {
     #[test]
     fn synthetic_battle_is_deterministic_and_has_the_pieces() {
         let campaign = tiny();
-        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         let c = BattleChoices {
             escort_size: 1,
             air_cover: 1,
@@ -560,7 +560,7 @@ mod tests {
     #[test]
     fn air_cover_flies_from_an_air_base_in_reach() {
         let campaign = tiny();
-        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         // The synthetic convoy's leg runs along y = 0; a base 100 km off the sea.
         let cover = cover_with_base(0.0, 100_000.0, 5, 400_000.0);
         let c = air_choices();
@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn a_squadron_smaller_than_the_flight_limits_it() {
         let campaign = tiny();
-        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         let cover = cover_with_base(0.0, 100_000.0, 1, 400_000.0);
         let b = generate_core(&vfs, &campaign, Some(&cover), &air_choices(), 1, "SSTest").unwrap();
         assert_eq!(b.air_units, 1);
@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn a_base_out_of_the_aircrafts_reach_is_not_used() {
         let campaign = tiny();
-        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         let cover = cover_with_base(0.0, 900_000.0, 5, 400_000.0);
         // 150 km away with a 400 km radius is in reach; the same base at 250 km is not.
         assert!(
@@ -649,7 +649,7 @@ mod tests {
     #[test]
     fn bad_arguments_are_refused() {
         let campaign = tiny();
-        let vfs = Vfs::new([std::env::temp_dir()]).unwrap();
+        let vfs = Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         let c = BattleChoices::default();
         assert!(matches!(
             generate_with(&vfs, &campaign, &c, 0, "SSTest"),
