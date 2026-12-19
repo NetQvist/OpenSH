@@ -8,7 +8,9 @@
 //!
 //! A walking man plays the data's walking clip ([`WALK_CLIP`], looped), cross-fading from
 //! his station pose into it and back into the station's clip at the end, and turns to face
-//! the way he walks ([`Stride`]).
+//! the way he walks ([`Stride`]). That clip walks with the legs only: its arms stay out at
+//! the rest body's T-pose width. The kit grafts the upper body of a standing pose
+//! ([`WALK_UPPER_CLIP`]) onto its legs ([`graft`]).
 
 use glam::{Mat4, Vec3};
 use opensh_core::angle::wrap_pi_shifted_f32;
@@ -19,6 +21,16 @@ pub const WALK_SPEED: f32 = 1.2;
 /// in the data are that crew's `POS_88_mers1..3`, in all three sets). It walks in place
 /// over 2 s (the host moves the man). *Our choice* of the three.
 pub const WALK_CLIP: &str = "POS_88_mers1";
+/// The standing pose whose upper body (arms down at the sides) the walking clip takes
+/// (`Ch_s2_id_c1`, a standing idle of the chief, arms hanging, in all three sets; its first
+/// frame). *Our choice*: the data has no walking clip with the arms down.
+pub const WALK_UPPER_CLIP: &str = "Ch_s2_id_c1";
+/// The waist band of the graft ([`graft`]): rest-body heights (engine frame, metres from
+/// the body's origin at the hips; up is +Y) below which the walking legs are kept and above
+/// which the standing upper body is taken, blended between (*our choice*, read off the
+/// body: feet at −0.94 m, head at +0.71 m).
+pub const WALK_WAIST: (f32, f32) = (-0.05, 0.15);
+
 /// Turn rate of a man turning to the way he walks and back to his seat's way at the end
 /// (degrees per second; *guess*: a quick turn on the spot).
 pub const WALK_TURN_DEGREES: f32 = 270.0;
@@ -235,9 +247,80 @@ pub fn step(walks: &mut [Walk], wanted: &[bool], seats: &[Option<Vec3>], entry: 
     }
 }
 
+/// The walking frames `walk` with the upper body of the standing pose `upper` (all in
+/// the body's vertex order, engine frame): each vertex weighs the standing pose by its
+/// rest-body height (`rest`; [`WALK_WAIST`], smooth step), so a T-posed arm (at shoulder
+/// height at rest) comes wholly from the standing pose. The standing upper body follows the
+/// walking hips: each frame it moves by the mean offset of the waist band's vertices.
+/// `None` when the vertex counts differ or the band is empty.
+pub fn graft(walk: &[Vec<Vec3>], upper: &[Vec3], rest: &[Vec3]) -> Option<Vec<Vec<Vec3>>> {
+    let n = rest.len();
+    if upper.len() != n || walk.iter().any(|f| f.len() != n) {
+        return None;
+    }
+    let (lo, hi) = WALK_WAIST;
+    let weight: Vec<f32> = rest
+        .iter()
+        .map(|p| {
+            let x = ((p.y - lo) / (hi - lo)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        })
+        .collect();
+    let band: Vec<usize> = (0..n)
+        .filter(|&i| rest[i].y >= lo && rest[i].y <= hi)
+        .collect();
+    if band.is_empty() {
+        return None;
+    }
+    Some(
+        walk.iter()
+            .map(|frame| {
+                let shift =
+                    band.iter().map(|&i| frame[i] - upper[i]).sum::<Vec3>() / band.len() as f32;
+                frame
+                    .iter()
+                    .zip(upper)
+                    .zip(&weight)
+                    .map(|((w, u), &k)| w.lerp(*u + shift, k))
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graft_keeps_the_legs_and_takes_the_upper_body() {
+        // Rest: a foot, a waist vertex, a hand out at shoulder height.
+        let rest = [
+            Vec3::new(0.0, -0.9, 0.0),
+            Vec3::new(0.0, 0.05, 0.0),
+            Vec3::new(0.0, 0.45, 0.8),
+        ];
+        // Walking: the foot steps, the body bobs up 2 cm, the hand stays out.
+        let walk = vec![vec![
+            Vec3::new(0.2, -0.88, 0.0),
+            Vec3::new(0.0, 0.07, 0.0),
+            Vec3::new(0.0, 0.47, 0.8),
+        ]];
+        // Standing: the hand hangs at the side.
+        let upper = [
+            Vec3::new(0.0, -0.9, 0.0),
+            Vec3::new(0.0, 0.05, 0.0),
+            Vec3::new(0.0, -0.1, 0.2),
+        ];
+        let g = graft(&walk, &upper, &rest).expect("same vertices");
+        assert!(g[0][0].distance(walk[0][0]) < 1e-6, "the foot walks");
+        assert!(
+            g[0][2].distance(Vec3::new(0.0, -0.08, 0.2)) < 1e-5,
+            "{}",
+            g[0][2]
+        );
+        assert!(graft(&walk, &upper[..2], &rest).is_none());
+    }
 
     #[test]
     fn heading_faces_the_way_walked() {

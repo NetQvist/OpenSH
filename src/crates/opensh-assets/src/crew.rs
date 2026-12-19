@@ -67,7 +67,7 @@ pub use parts::*;
 pub use roster::*;
 pub use stations::*;
 pub use timeline::{CREW_CATCH_UP, CREW_TICK, CrewTimeline, CrewWork};
-pub use walk::{Stride, WALK_CLIP, Walk};
+pub use walk::{Stride, WALK_CLIP, WALK_UPPER_CLIP, WALK_WAIST, Walk};
 
 use crate::AssetError;
 use crate::anim::{Clip, ClipBinding, Driver, Pose, Wrap, binding_key};

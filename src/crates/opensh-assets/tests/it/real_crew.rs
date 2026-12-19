@@ -651,10 +651,13 @@ fn real_crew_faces_and_lips() {
     });
 }
 
-/// The walking clip ([`crew::WALK_CLIP`], the deck-gun crew's `POS_88_mers1`) is there in
-/// every set, carries a body morph and walks in place (its centre stays within 0.1 m: the
-/// host moves the man); every command-room man walking has his head on his neck (the clip
-/// has no node tracks: the head keeps its stored place on the standing body).
+/// The walking clip ([`crew::WALK_CLIP`], the deck-gun crew's `POS_88_mers1`, with the
+/// upper body of [`crew::WALK_UPPER_CLIP`]) is there in every set, carries a body morph and
+/// walks in place (its centre stays within 0.1 m: the host moves the man); its arms hang
+/// (under 0.8 m across, the clip's own T-pose arms 1.79 m) and the waist holds together (no
+/// edge stretched 2.5 times its rest length, nor more than in the two clips); every command-room man walking has his head
+/// on his neck (the clip has no node tracks: the head keeps its stored place on the
+/// standing body).
 #[test]
 #[ignore]
 fn real_crew_walking_clip() {
@@ -662,9 +665,56 @@ fn real_crew_walking_clip() {
         let mut cache = AssetCache::new();
         let mut kit = CrewKit::new();
         let c = kit
-            .clip(vfs, &mut cache, crew::WALK_CLIP)
+            .walk_clip(vfs, &mut cache)
             .unwrap_or_else(|| panic!("{set}: no walking clip"));
         assert!(!c.bodies.is_empty(), "{set}: walking clip without a body");
+        let rest = c.rest.as_ref().expect("rest body");
+        let rest_pos: Vec<glam::Vec3> = rest
+            .raw
+            .positions
+            .iter()
+            .map(|p| opensh_assets::frame::point(*p))
+            .collect();
+        let rest_mesh = rest.mesh_for(&rest_pos).expect("rest mesh");
+        // The most an edge stretches from its rest length over a clip's frames (the
+        // arms coming down stretch the armpits in the data's own poses too).
+        let stretch = |c: &opensh_assets::crew::BakedClip,
+                       frames: &mut dyn Iterator<Item = usize>| {
+            let mut worst = 0.0f32;
+            for i in frames {
+                let m = c.body(i).expect("pose");
+                for t in m.indices.chunks(3) {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        let (a, b) = (a as usize, b as usize);
+                        let r = rest_mesh.positions[a].distance(rest_mesh.positions[b]);
+                        if r > 1e-3 {
+                            worst = worst.max(m.positions[a].distance(m.positions[b]) / r);
+                        }
+                    }
+                }
+            }
+            worst
+        };
+        for i in 0..c.bodies.len() {
+            let m = c.body(i).expect("pose");
+            let across = m.bounds.max.z - m.bounds.min.z;
+            assert!(
+                across < 0.8,
+                "{set}: walking frame {i} {across:.2} m across"
+            );
+        }
+        let worst = stretch(&c, &mut (0..c.bodies.len()));
+        let own = kit
+            .clip(vfs, &mut cache, crew::WALK_CLIP)
+            .map_or(0.0, |w| stretch(&w, &mut (0..w.bodies.len())));
+        let standing = kit
+            .clip(vfs, &mut cache, crew::WALK_UPPER_CLIP)
+            .map_or(0.0, |u| stretch(&u, &mut std::iter::once(0)));
+        println!("{set}: stretch walk {own:.2} standing {standing:.2} grafted {worst:.2}");
+        assert!(
+            worst < 2.5 && worst <= own.max(standing),
+            "{set}: a walking edge stretches {worst:.2}x (the clips {own:.2}x, {standing:.2}x)"
+        );
         let centres: Vec<_> = (0..c.bodies.len())
             .map(|i| {
                 let opensh_core::bounds::Aabb { min: lo, max: hi } =
@@ -677,7 +727,7 @@ fn real_crew_walking_clip() {
             .map(|p| p.distance(centres[0]))
             .fold(0.0, f32::max);
         println!(
-            "{set}: walking clip {:.2} s, {} frames, drift {drift:.2} m",
+            "{set}: walking clip {:.2} s, {} frames, drift {drift:.2} m, stretch {worst:.2}",
             c.duration(),
             c.bodies.len()
         );

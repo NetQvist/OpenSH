@@ -83,6 +83,48 @@ impl CrewKit {
         baked
     }
 
+    /// The walking clip ([`WALK_CLIP`]) with the upper body of [`WALK_UPPER_CLIP`]
+    /// ([`walk::graft`]: arms down instead of the clip's T-pose arms), once per data set;
+    /// the clip as it is when the standing pose is missing or does not fit.
+    pub fn walk_clip(&mut self, vfs: &Vfs, cache: &mut AssetCache) -> Option<Arc<BakedClip>> {
+        const KEY: &str = "<walk>";
+        if let Some(c) = self.clips.get(KEY) {
+            return c.clone();
+        }
+        let walk = self.clip(vfs, cache, WALK_CLIP);
+        let grafted = walk.as_ref().map(|w| {
+            let upper = self.clip(vfs, cache, WALK_UPPER_CLIP);
+            let frames: Option<Vec<Vec<Vec3>>> =
+                (0..w.bodies.len()).map(|i| w.positions(i)).collect();
+            let stand = upper.as_ref().and_then(|u| u.positions(0));
+            let rest: Option<Vec<Vec3>> = w.rest.as_ref().map(|r| {
+                r.raw
+                    .positions
+                    .iter()
+                    .map(|p| crate::frame::point(*p))
+                    .collect()
+            });
+            match (frames, stand, rest) {
+                (Some(f), Some(s), Some(r)) if !f.is_empty() => match walk::graft(&f, &s, &r) {
+                    Some(g) => {
+                        let (bodies, quant) = BakedClip::quantise(&g);
+                        Arc::new(BakedClip {
+                            clip: w.clip.clone(),
+                            times: w.times.clone(),
+                            bodies,
+                            quant,
+                            rest: w.rest.clone(),
+                        })
+                    }
+                    None => w.clone(),
+                },
+                _ => w.clone(),
+            }
+        });
+        self.clips.insert(KEY.to_owned(), grafted.clone());
+        grafted
+    }
+
     /// Bakes a clip's body morph (the first body file's mesh) at [`BAKE_RATE`].
     fn bake(&mut self, vfs: &Vfs, cache: &mut AssetCache, clip: Arc<Clip>) -> Arc<BakedClip> {
         let duration = clip.duration();
@@ -349,7 +391,7 @@ impl CrewKit {
         let mut clips = clips;
         let stride = Stride {
             clip: if socket.clip.is_none() {
-                self.clip(vfs, cache, WALK_CLIP).map(|c| {
+                self.walk_clip(vfs, cache).map(|c| {
                     // A body morph only (no node tracks): the head keeps its stored place
                     // on the standing body.
                     let b = ClipBinding::new(&figure.model, c.clip.clone(), 0, None)
