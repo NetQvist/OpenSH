@@ -116,7 +116,7 @@ pub struct Args {
     /// testing aid; with `--wind`, or alone).
     #[arg(long, allow_negative_numbers = true)]
     pub wind_heading: Option<f64>,
-    /// Headless: the fidelity profile, `faithful` (the default), `corrected` or `opensh+`
+    /// Headless: the fidelity profile, `faithful` (the default) or `opensh+`
     /// (`documentation/simulation/fidelity.md`).
     #[arg(long, value_name = "PROFILE")]
     pub fidelity: Option<Profile>,
@@ -597,25 +597,34 @@ mod tests {
         let args = Args::parse_from([
             "opensh",
             "--fidelity",
-            "corrected",
+            "opensh+",
             "--escorts",
             "hard",
             "--switch",
-            "air_costs=on",
+            "air_costs=off",
             "--switch",
-            "sensor_flags_as_written=off",
+            "convoy_scatter=on",
         ]);
         let f = args.fidelity_setting();
         assert_eq!(
             (f.profile, f.escorts),
-            (Profile::Corrected, EscortDoctrine::Hard)
+            (Profile::OpenShPlus, EscortDoctrine::Hard)
         );
-        assert!(f.on(Switch::AirCosts) && !f.on(Switch::SensorFlagsAsWritten));
+        assert!(!f.on(Switch::AirCosts) && f.on(Switch::ConvoyScatter));
+        assert!(f.on(Switch::ChargeDeafening), "the profile's default");
         assert_eq!(
             Args::parse_from(["opensh"]).fidelity_setting(),
             Fidelity::default()
         );
-        assert!(Args::try_parse_from(["opensh", "--fidelity", "best"]).is_err());
-        assert!(Args::try_parse_from(["opensh", "--switch", "nope=on"]).is_err());
+        for bad in [
+            ["--fidelity", "best"],
+            ["--fidelity", "corrected"],
+            ["--switch", "nope=on"],
+            ["--switch", "sensor_flags_as_written=on"],
+            ["--switch", "room_flood_condition_fixed=off"],
+        ] {
+            let args = ["opensh", bad[0], bad[1]];
+            assert!(Args::try_parse_from(args).is_err(), "{bad:?}");
+        }
     }
 }

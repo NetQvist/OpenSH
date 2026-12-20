@@ -234,7 +234,9 @@ fn fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults() {
     let doc = SaveDoc::parse(&save_text(&a)).unwrap();
     // The scenario made again starts with other settings: the save's come back.
     let mut b = scenario();
-    b.set_fidelity(Fidelity::new(Profile::Corrected));
+    let mut other = Fidelity::default();
+    other.set(Switch::ChargeDeafening, true);
+    b.set_fidelity(other);
     restore(&mut b, &doc, None).unwrap();
     assert_eq!((&b.fidelity, &b.tunables), (&fidelity, &tuned));
     let diff = differences(&a, &b);

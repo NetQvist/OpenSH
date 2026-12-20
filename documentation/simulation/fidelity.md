@@ -18,15 +18,17 @@ it is wired. Until then a switch changes nothing: the behaviour it names runs as
 whatever the setting says, and the escort doctrine likewise.
 
 Units never damage or sink themselves, stall or loop in any setting: such behaviour is never
-offered behind a switch (*ours*).
+offered behind a switch (*ours*). Faults that go against what the data says (a misread flag, a
+condition testing the wrong value) are fixed in every setting and never behind a switch either.
 
 ## Profiles
 
 | Profile | Text name | Switches on by default |
 |---------|-----------|------------------------|
 | Faithful (the default) | `faithful` | none |
-| Corrected | `corrected` | the corrections |
-| OpenSH+ | `opensh+` (also `opensh_plus`) | the corrections and the extras |
+| OpenSH+ | `opensh+` (also `opensh_plus`) | the extras |
+
+Other profile names are refused.
 
 ## Escort doctrine
 
@@ -40,8 +42,7 @@ offered behind a switch (*ours*).
 | Kind | Default |
 |------|---------|
 | extra | on only in OpenSH+ (OpenSH's own enhancements) |
-| correction | on in Corrected and OpenSH+ (fixes of faults that change the balance) |
-| pack option | off in every profile unless set (a data set's optional rule) |
+| pack option | off in both profiles unless set (a data set's optional rule) |
 
 ## Switches
 
@@ -52,7 +53,6 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 |--------|------|---------|---------|
 | `realistic_damage_factors` | extra | the realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time | not yet wired |
 | `charge_deafening` | extra | every depth-charge burst deafens the sonars and hydrophones near it for a while | not yet wired |
-| `sensor_flags_as_written` | correction | the data's sensor crew-efficiency flags count as written, a padded `true` as true | not yet wired |
 | `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | not yet wired |
 | `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | not yet wired |
 | `air_costs` | extra | torpedo launches and diesel starts use compressed air, and the compressor leaks | not yet wired |
@@ -62,13 +62,16 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `ai_gunnery_warmup` | extra | AI gunners range in with a growing accuracy, an extra vertical error and a cap on the hull wear | not yet wired |
 | `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | not yet wired |
 | `auto_repair_team` | extra | the repair team goes to the worst damage without an order | not yet wired |
-| `room_flood_condition_fixed` | correction | a mission condition on a room's flooding tests the room's water, not its damage | not yet wired |
+| `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | not yet wired |
+| `merchant_flight` | extra | merchants flee from a threat | not yet wired |
+| `convoy_emergency_turns` | extra | a convoy turns away from the side a torpedo hit | not yet wired |
+| `convoy_scatter` | extra | a convoy scatters after repeated hits | not yet wired |
 | `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | not yet wired |
 | `pack_air_homing_torpedoes` | pack option | aircraft carry homing torpedoes from the data set's date | not yet wired |
 
 ## Setting it
 
-- Headless: `--fidelity faithful|corrected|opensh+`, `--escorts faithful|hard`,
+- Headless: `--fidelity faithful|opensh+`, `--escorts faithful|hard`,
   `--switch <name>=on|off` (repeatable), or the scenario file's `fidelity`, `escorts` and
   `switch` lines (`../game/running.md`). A `--switch` wins over the file's line for the same
   switch.
@@ -78,11 +81,12 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 
 ## Saves
 
-The `sim` section's `fidelity` member: `{"profile": "corrected", "escorts": "hard",
-"overrides": {"air_costs": true}}`. A save without the member loads as the default (Faithful,
-faithful escorts, no overrides); a save naming an unknown switch is refused.
+The `sim` section's `fidelity` member: `{"profile": "opensh+", "escorts": "hard",
+"overrides": {"air_costs": false}}`. A save without the member loads as the default (Faithful,
+faithful escorts, no overrides); a save naming an unknown profile or switch is refused.
 
 ## Tests
 
-`fidelity.rs` unit tests (profiles and kinds, overrides, names, the saved form);
+`fidelity.rs` unit tests (each kind's default in both profiles, overrides, names parsed and
+printed, unknown names refused, the saved form);
 `save/tests.rs` `fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults`.

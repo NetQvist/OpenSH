@@ -113,7 +113,10 @@ fn rejects_bad_run_settings() {
         "wind fast\n",
         "wind 5 90 3\n",
         "trace-every 0\n",
-        "fidelity faithful\nfidelity corrected\n",
+        "fidelity corrected\n",
+        "switch sensor_flags_as_written=on\n",
+        "switch room_flood_condition_fixed=on\n",
+        "fidelity faithful\nfidelity opensh+\n",
         "weather calm\nwind 5\n",
     ] {
         assert!(parse(bad).is_err(), "{bad:?}");
@@ -126,7 +129,7 @@ fn the_command_line_wins_over_the_run_settings() {
     let mut args = Args::parse_from([
         "opensh",
         "--fidelity",
-        "corrected",
+        "faithful",
         "--switch",
         "air_costs=on",
         "--start-weather",
@@ -139,7 +142,7 @@ fn the_command_line_wins_over_the_run_settings() {
     .unwrap();
     let given = |name: &str| ["fidelity", "switches", "start_weather"].contains(&name);
     f.apply(&mut args, &given).unwrap();
-    assert_eq!(args.fidelity, Some(Profile::Corrected));
+    assert_eq!(args.fidelity, Some(Profile::Faithful));
     let fid = args.fidelity_setting();
     assert!(fid.on(Switch::AirCosts), "the command line's switch wins");
     assert!(

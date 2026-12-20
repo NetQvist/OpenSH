@@ -5,8 +5,8 @@ use opensh_sim::state::{ClassParams, UnitClass};
 use opensh_sim::tunables::{Tunable, Tunables};
 use opensh_sim::{AttentionReason, Body, Command, EngineOrder, Side};
 
-/// Two ships 1 km apart, an escort and a merchant, on a Corrected fidelity with one
-/// tunable set.
+/// Two ships 1 km apart, an escort and a merchant, on the Faithful profile with one switch
+/// and one tunable set.
 fn state() -> SimState {
     let mut state = SimState::new(9);
     let class = state.add_class(UnitClass {
@@ -29,7 +29,7 @@ fn state() -> SimState {
             },
         );
     }
-    let mut fidelity = Fidelity::new(Profile::Corrected);
+    let mut fidelity = Fidelity::new(Profile::Faithful);
     fidelity.set(Switch::AirCosts, true);
     state.set_fidelity(fidelity);
     let mut tunables = Tunables::default();
@@ -169,9 +169,10 @@ fn a_trace_writes_its_header_samples_and_mapped_events() {
     let s = &h["settings"];
     assert_eq!(
         (&s["fidelity"], &s["escort_profile"]),
-        (&json!("corrected"), &json!("faithful"))
+        (&json!("faithful"), &json!("faithful"))
     );
-    assert_eq!(s["switches"]["sensor_flags_as_written"], true);
+    assert_eq!(s["switches"]["air_costs"], true);
+    assert_eq!(s["switches"]["charge_deafening"], false);
     assert_eq!(s["switch_overrides"], json!({"air_costs": true}));
     assert_eq!(s["tunables"]["sensors.corridor_margin"], 60.0);
     assert_eq!(s["realism"]["DudTorpedoes"], true);

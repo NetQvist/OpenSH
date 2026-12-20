@@ -1,7 +1,7 @@
 //! The fidelity setting (`documentation/simulation/fidelity.md`): which behaviours the
 //! simulation runs where more than one is offered.
 //!
-//! A [`Fidelity`] is a [`Profile`] (Faithful, Corrected, OpenSH+), an [`EscortDoctrine`]
+//! A [`Fidelity`] is a [`Profile`] (Faithful, OpenSH+), an [`EscortDoctrine`]
 //! and per-switch overrides. Each [`Switch`] has a [`SwitchKind`] that sets its default in
 //! each profile; an override wins over the profile. Systems ask [`Fidelity::on`] (through
 //! [`crate::SimState::fidelity`]); the setting is saved with the simulation and so carried
@@ -21,23 +21,19 @@ pub enum Profile {
     #[default]
     #[serde(rename = "faithful")]
     Faithful,
-    /// Faithful with the corrections of balance-changing faults on.
-    #[serde(rename = "corrected")]
-    Corrected,
-    /// Corrected with OpenSH's own enhancements on.
+    /// Faithful with OpenSH's own enhancements on.
     #[serde(rename = "opensh+")]
     OpenShPlus,
 }
 
 impl Profile {
     /// Every profile, from the most faithful.
-    pub const ALL: [Profile; 3] = [Profile::Faithful, Profile::Corrected, Profile::OpenShPlus];
+    pub const ALL: [Profile; 2] = [Profile::Faithful, Profile::OpenShPlus];
 
-    /// The profile's text name (`faithful`, `corrected`, `opensh+`).
+    /// The profile's text name (`faithful`, `opensh+`).
     pub fn name(self) -> &'static str {
         match self {
             Profile::Faithful => "faithful",
-            Profile::Corrected => "corrected",
             Profile::OpenShPlus => "opensh+",
         }
     }
@@ -62,8 +58,7 @@ impl FromStr for Profile {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Profile::parse(s)
-            .ok_or_else(|| format!("unknown fidelity `{s}` (faithful, corrected or opensh+)"))
+        Profile::parse(s).ok_or_else(|| format!("unknown fidelity `{s}` (faithful or opensh+)"))
     }
 }
 
@@ -118,8 +113,6 @@ impl FromStr for EscortDoctrine {
 pub enum SwitchKind {
     /// An OpenSH enhancement: on only in OpenSH+.
     Extra,
-    /// A correction of a balance-changing fault: on in Corrected and OpenSH+.
-    Correction,
     /// A data set's optional rule: off in every profile unless set.
     PackOption,
 }
@@ -129,16 +122,14 @@ impl SwitchKind {
     pub fn default_in(self, profile: Profile) -> bool {
         match self {
             SwitchKind::Extra => profile == Profile::OpenShPlus,
-            SwitchKind::Correction => profile != Profile::Faithful,
             SwitchKind::PackOption => false,
         }
     }
 
-    /// The kind's text name (`extra`, `correction`, `pack option`).
+    /// The kind's text name (`extra`, `pack option`).
     pub fn name(self) -> &'static str {
         match self {
             SwitchKind::Extra => "extra",
-            SwitchKind::Correction => "correction",
             SwitchKind::PackOption => "pack option",
         }
     }
@@ -180,8 +171,6 @@ switches! {
     RealisticDamageFactors = "realistic_damage_factors", Extra;
     /// Every depth-charge burst deafens the sonars and hydrophones near it for a while.
     ChargeDeafening = "charge_deafening", Extra;
-    /// The data's sensor crew-efficiency flags count as written, a padded `true` as true.
-    SensorFlagsAsWritten = "sensor_flags_as_written", Correction;
     /// The command room's crew efficiency scales diving and steering.
     CrewEfficiencyDivingSteering = "crew_efficiency_diving_steering", Extra;
     /// The crew pumps the trim tanks against flood water and follows the silent-running pump rules.
@@ -200,8 +189,14 @@ switches! {
     AircraftDamageAbort = "aircraft_damage_abort", Extra;
     /// The repair team goes to the worst damage without an order.
     AutoRepairTeam = "auto_repair_team", Extra;
-    /// A mission condition on a room's flooding tests the room's water, not its damage.
-    RoomFloodConditionFixed = "room_flood_condition_fixed", Correction;
+    /// The echo sounding and the boat's own active sonar pings make enemy hydrophones detect her.
+    PingBetrayal = "ping_betrayal", Extra;
+    /// Merchants flee from a threat.
+    MerchantFlight = "merchant_flight", Extra;
+    /// A convoy turns away from the side a torpedo hit.
+    ConvoyEmergencyTurns = "convoy_emergency_turns", Extra;
+    /// A convoy scatters after repeated hits.
+    ConvoyScatter = "convoy_scatter", Extra;
     /// At night the player's lookouts see less by the data set's night factor (never the enemy's eyes).
     PackNightVisionCut = "pack_night_vision_cut", PackOption;
     /// Aircraft carry homing torpedoes from the data set's date.
@@ -349,14 +344,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn profiles_set_each_kind_and_overrides_win() {
+    fn each_kind_has_its_default_in_both_profiles() {
+        let cases = [
+            (SwitchKind::Extra, Profile::Faithful, false),
+            (SwitchKind::Extra, Profile::OpenShPlus, true),
+            (SwitchKind::PackOption, Profile::Faithful, false),
+            (SwitchKind::PackOption, Profile::OpenShPlus, false),
+        ];
+        for (kind, profile, on) in cases {
+            assert_eq!(kind.default_in(profile), on, "{} in {profile}", kind.name());
+        }
+        assert_eq!(Profile::default(), Profile::Faithful);
+        assert_eq!(EscortDoctrine::default(), EscortDoctrine::Faithful);
+    }
+
+    #[test]
+    fn profiles_set_each_switch_and_overrides_win() {
         let faithful = Fidelity::default();
         assert!(Switch::ALL.iter().all(|&s| !faithful.on(s)), "all off");
-        let corrected = Fidelity::new(Profile::Corrected);
-        assert!(corrected.on(Switch::SensorFlagsAsWritten));
-        assert!(!corrected.on(Switch::ChargeDeafening));
         let mut plus = Fidelity::new(Profile::OpenShPlus);
-        assert!(plus.on(Switch::ChargeDeafening) && plus.on(Switch::RoomFloodConditionFixed));
+        for &s in Switch::ALL {
+            assert_eq!(plus.on(s), s.kind() == SwitchKind::Extra, "{s}");
+        }
+        assert!(plus.on(Switch::ChargeDeafening) && plus.on(Switch::ConvoyScatter));
         assert!(
             !plus.on(Switch::PackNightVisionCut),
             "pack options stay off"
@@ -372,6 +382,7 @@ mod tests {
     fn names_parse_back_and_every_switch_has_a_doc() {
         for &s in Switch::ALL {
             assert_eq!(Switch::parse(s.name()), Some(s));
+            assert_eq!(s.to_string(), s.name());
             assert!(!s.doc().is_empty() && !s.doc().starts_with(' '), "{s}");
         }
         for p in Profile::ALL {
@@ -387,20 +398,55 @@ mod tests {
     }
 
     #[test]
+    fn the_new_extras_parse_and_print() {
+        for (name, switch) in [
+            ("ping_betrayal", Switch::PingBetrayal),
+            ("merchant_flight", Switch::MerchantFlight),
+            ("convoy_emergency_turns", Switch::ConvoyEmergencyTurns),
+            ("convoy_scatter", Switch::ConvoyScatter),
+        ] {
+            assert_eq!(name.parse::<Switch>(), Ok(switch));
+            assert_eq!(switch.to_string(), name);
+            assert_eq!(switch.kind(), SwitchKind::Extra);
+            let s: SwitchSetting = format!("{name}=on").parse().unwrap();
+            assert_eq!((s.switch, s.on), (switch, true));
+        }
+    }
+
+    #[test]
+    fn unknown_profile_and_switch_names_are_refused() {
+        for name in ["corrected", "best", ""] {
+            assert!(name.parse::<Profile>().is_err(), "{name}");
+        }
+        assert!("easy".parse::<EscortDoctrine>().is_err());
+        for name in [
+            "sensor_flags_as_written",
+            "room_flood_condition_fixed",
+            "nope",
+        ] {
+            assert!(name.parse::<Switch>().is_err(), "{name}");
+            assert!(format!("{name}=on").parse::<SwitchSetting>().is_err());
+        }
+    }
+
+    #[test]
     fn the_setting_saves_by_name_and_a_missing_member_is_the_default() {
         use opensh_save::{from_value, json, parse_value, to_value};
-        let mut f = Fidelity::new(Profile::Corrected);
+        let mut f = Fidelity::new(Profile::OpenShPlus);
         f.escorts = EscortDoctrine::Hard;
-        f.set(Switch::AirCosts, true);
+        f.set(Switch::AirCosts, false);
         let value = to_value(&f);
         assert_eq!(
             value,
-            json!({"profile": "corrected", "escorts": "hard", "overrides": {"air_costs": true}})
+            json!({"profile": "opensh+", "escorts": "hard", "overrides": {"air_costs": false}})
         );
         assert_eq!(from_value::<Fidelity>(&value).unwrap(), f);
         let empty = parse_value("{}").unwrap();
         assert_eq!(from_value::<Fidelity>(&empty).unwrap(), Fidelity::default());
         let bad = json!({"overrides": {"nope": true}});
         assert!(from_value::<Fidelity>(&bad).is_err());
+        let old = json!({"overrides": {"sensor_flags_as_written": true}});
+        assert!(from_value::<Fidelity>(&old).is_err());
+        assert!(from_value::<Fidelity>(&json!({"profile": "corrected"})).is_err());
     }
 }
