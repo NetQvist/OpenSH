@@ -19,7 +19,7 @@ pub(crate) fn cascade_offset(camera: DVec2, patch_size: f64, resolution: u32) ->
 /// foreshortened by the grazing view, so they can be longer than the angular ones.
 const RADIAL_ASPECT: f32 = 3.0;
 /// Radius of the first ring around the centre vertex (metres).
-const FIRST_RING: f32 = 0.25;
+pub(crate) const FIRST_RING: f32 = 0.25;
 
 /// The camera-centred polar grid in the `(x, z)` plane, relative to the camera: a centre
 /// vertex and rings of `segments` vertices whose radius grows geometrically from

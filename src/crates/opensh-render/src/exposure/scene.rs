@@ -91,6 +91,19 @@ pub fn display_settings(base: &ExposureSettings, display: f32) -> ExposureSettin
     }
 }
 
+/// A short dip should not leave the sky overexposed on the next crest.
+/// Blend targets in stops in the stored frame's units. Keep the existing
+/// adaptation clock, and leave the full underwater meter alone at depth.
+pub(crate) fn surface_meter(s: &mut ExposureSettings, depth: f32, display: f32, pre: f32) {
+    const FULL_DEPTH: f32 = 0.85;
+    let submerged = opensh_core::math::smoothstep(0.0, FULL_DEPTH, depth);
+    if submerged < 1.0 {
+        let surface = (display / pre).log2();
+        s.compensation_ev = surface + submerged * (s.compensation_ev - surface);
+        s.adaptation_strength *= submerged;
+    }
+}
+
 /// Largest change (EV) of the exposure target under the data's sky from one frame to the
 /// next that the adaptation follows; a larger one snaps ([`display_snaps`]). *Our choice*:
 /// the sky's own drift (dusk at the highest compression the 3D view allows) moves the

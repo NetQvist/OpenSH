@@ -28,6 +28,8 @@ const TRAIL_WIDTH: f32 = 2.0;
 const TRAIL_SPREAD: f32 = 0.08;
 const WAVE_REFLECTION: f32 = 0.55;
 const RUNUP_LIMIT: f32 = 0.75;
+const SHEET_LOSS: f32 = 0.09;
+const SHEET_HEAD: f32 = 0.12;
 
 struct Hull {
     // bow (relative to the map's centre, m), forward unit vector
@@ -57,6 +59,8 @@ struct Hull {
     station_looks: array<vec4<f32>, STATIONS>,
     // Wave height relative to the moving deck, four stations per vector.
     waves: array<vec4<f32>, STATIONS / 4u>,
+    cross_waves: array<vec4<f32>, STATIONS / 4u>,
+    retained: array<vec4<f32>, STATIONS / 2u>,
 };
 
 struct Params {
@@ -236,17 +240,6 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
         foam = max(foam, 0.9 * rim);
         aerated = max(aerated, rim);
     }
-    if c.wave > 0.0 && piercing > 0.0 {
-        let runup = min(WAVE_REFLECTION * c.wave, RUNUP_LIMIT) * piercing;
-        let width = max(0.32 * b, 1.5);
-        let r = outside / width;
-        let lip = gauss(r);
-        height += runup * (lip - 0.4 * gauss((r - 2.0) / 1.4)) * (1.0 - inside);
-        let spill = 1.0 - step3(-0.3, 0.1, deck - runup);
-        let broken = (runup / RUNUP_LIMIT) * lip * (1.0 - inside * (1.0 - spill));
-        foam = max(foam, broken);
-        aerated = max(aerated, broken);
-    }
     if height > 0.0 {
         height *= 1.0 - inside * step3(-0.25, 0.15, deck);
     }
@@ -257,6 +250,44 @@ fn local_terms(k: u32, c: Local, base: vec2<f32>, x: f32, ay: f32, outside: f32,
     // growing with the wash and fading away as the deck submerges.
     let contact = piercing * step3(0.0, 2.0, u) * (1.0 - step3(0.0, clamp(0.45 * b, 2.0, 5.0), outside));
     return vec4<f32>(height, clamp(foam, 0.0, 1.0), clamp(aerated, 0.0, 1.0), contact);
+}
+
+// hullwater::run_up. A crest clearing the rail carries water onto the
+// casing until the remaining head falls below the local freeboard.
+fn run_up(wave: f32, deck: f32, beam: f32, offset: f32, inside: f32, v: vec4<f32>) -> vec4<f32> {
+    let freeboard = deck - wave;
+    let rise = min(WAVE_REFLECTION * wave, RUNUP_LIMIT) * step3(-2.0, 0.3, freeboard);
+    if rise <= 0.0 {
+        return v;
+    }
+    let r = max(offset, 0.0) / max(0.32 * beam, 1.5);
+    let lip = gauss(r);
+    let head = max(rise + SHEET_LOSS * min(offset, 0.0), 0.0);
+    let spill = step3(0.0, SHEET_HEAD, head - freeboard);
+    let outside = rise * (lip - 0.4 * gauss((r - 2.0) / 1.4));
+    let height = v.x + outside * (1.0 - inside) + max(head - v.x, 0.0) * spill * inside;
+    let broken = (rise / RUNUP_LIMIT) * lip * (1.0 - inside * (1.0 - spill));
+    return vec4<f32>(height, max(v.yz, vec2<f32>(broken)), v.w);
+}
+
+fn pool(k: u32, i: u32, side: f32) -> f32 {
+    let pair = params.hulls[k].retained[i / 2u];
+    let depths = select(pair.xy, pair.zw, i % 2u == 1u);
+    return mix(depths.x, depths.y, 0.5 + 0.5 * side);
+}
+
+// hullwater::runoff. The sheet detaches before the crest pulls away.
+fn runoff(depth: f32, free: f32, outside: f32, inside: f32, v: vec4<f32>) -> vec4<f32> {
+    if depth <= 0.0 {
+        return v;
+    }
+    let wet = step3(0.0, FILM_SHOWN, depth) * step3(-0.4, 0.0, free);
+    let joined = 1.0 - step3(0.25, 0.75, free);
+    let sheet = max(free + depth, 0.0);
+    let edge = gauss(outside / 1.5) * wet * (1.0 - inside);
+    let height = v.x + max(sheet - v.x, 0.0) * inside * joined * wet + depth * edge;
+    let broken = depth / FILM_WHITE * (inside * joined * wet + edge);
+    return vec4<f32>(height, max(v.yz, vec2<f32>(broken)), v.w);
 }
 
 fn station_local(k: u32, i: u32) -> Local {
@@ -391,11 +422,22 @@ fn hull_sample(k: u32, x: f32, y: f32) -> vec4<f32> {
     // Each station's crossing looks, blended between the two round `x`.
     let sf = station_at(l, x);
     let i = u32(sf.x);
-    var v = local_terms(k, station_local(k, i), base, x, ay, outside, inside, u);
+    let a = station_local(k, i);
+    let j = i + 1u;
+    let d = station_local(k, j);
+    var v = local_terms(k, a, base, x, ay, outside, inside, u);
     if sf.y > 0.0 {
-        let next = local_terms(k, station_local(k, i + 1u), base, x, ay, outside, inside, u);
+        let next = local_terms(k, d, base, x, ay, outside, inside, u);
         v = v + (next - v) * sf.y;
     }
+    let first_delta = params.hulls[k].cross_waves[i / 4u][i % 4u];
+    let delta = mix(first_delta, params.hulls[k].cross_waves[j / 4u][j % 4u], sf.y);
+    let side = clamp(y / max(ay - o, 0.01), -1.0, 1.0);
+    let wave = mix(a.wave, d.wave, sf.y) + side * delta;
+    let local_deck = mix(a.deck, d.deck, sf.y);
+    v = run_up(wave, local_deck, b, o, inside, v);
+    let depth = mix(pool(k, i, side), pool(k, j, side), sf.y);
+    v = runoff(depth, local_deck - wave, outside, inside, v);
     return trail_terms(k, x, outside, inside, v);
 }
 

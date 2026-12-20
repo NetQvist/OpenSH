@@ -185,6 +185,8 @@ fn gpu_hull_map_matches_the_cpu_reference() {
                 HullStation {
                     half_breadth: 0.5 * b.beam * (x / 0.1).min(1.0).sqrt() * (1.0 - 0.3 * x),
                     wave: b.wash * 3.0 * (x * 12.0).sin(),
+                    cross_wave: b.wash * (x * 6.0).cos(),
+                    retained: [0.12 * x, 0.15 * (1.0 - x)],
                     ..s
                 }
             }),
@@ -195,6 +197,8 @@ fn gpu_hull_map_matches_the_cpu_reference() {
     let station = |deck: f32, rise_rate: f32, crossing_age: f32| HullStation {
         half_breadth: 0.0,
         wave: 0.0,
+        cross_wave: 0.0,
+        retained: [0.0; 2],
         deck,
         rise_rate,
         crossing_age,

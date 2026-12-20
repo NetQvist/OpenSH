@@ -6,6 +6,7 @@
 // `MAX_WET_BOXES`; a test keeps them equal): loops take at most these, whatever the count.
 const MAX_SHIP_LIGHTS: u32 = 64u;
 const MAX_WET_BOXES: u32 = 8u;
+const WATERLINE_STATIONS: u32 = 32u;
 // Cells per side of the point lights' grids (src/sinking/light_grid.rs `LIGHT_GRID`).
 const LIGHT_GRID: u32 = 16u;
 
@@ -40,6 +41,8 @@ struct Frame {
     // Water (see "Water" below): x: local y of the wavy surface above the camera, y: 1 = a
     // sea is drawn, z: mean sea level, w: camera near-plane distance.
     water: vec4<f32>,
+    // Surface slope (x,z), lens radius and mesh alignment weight.
+    water_lens: vec4<f32>,
     // Weather and the night sky (weather.wgsl; src/weather.rs `WeatherUniforms`).
     weather: Weather,
     // The point lights: fires, flashes, a room's lamps (src/sinking/light_grid.rs).
@@ -49,6 +52,8 @@ struct Frame {
     // Per box: three rows of world -> model, (min, wetness), (max, 0).
     // Per film: centre and heading, length/beam/top/fade, twelve wash heights.
     wet: array<vec4<f32>, 40>,
+    // Port and starboard surface y, half breadth (m), exposed share.
+    waterlines: array<array<vec4<f32>, WATERLINE_STATIONS>, 2>,
     // Interior frames (src/interior.rs): [0] rgb glow tint, w 1 = interior; [1] rgb fog
     // colour, w fog max; [2] x fog near, y fog far (m), z ambient share not shaped by the
     // light maps.
@@ -216,6 +221,16 @@ struct Weather {
 @group(0) @binding(11) var mark_masks: texture_2d_array<f32>;
 @group(0) @binding(12) var mark_dirt: texture_2d_array<f32>;
 @group(0) @binding(13) var mark_samp: sampler;
+
+// Same cross-section for the paint and the water alongside. t runs from
+// the stem (0) to the stern (1), across is positive to starboard.
+fn boat_section(i: u32, t: f32, across: f32) -> vec3<f32> {
+    let s = clamp(t, 0.0, 1.0) * f32(WATERLINE_STATIONS - 1u);
+    let k = min(u32(s), WATERLINE_STATIONS - 2u);
+    let line = mix(frame.waterlines[i][k], frame.waterlines[i][k + 1u], s - f32(k));
+    let side = clamp(across / max(line.z, 0.1), -1.0, 1.0);
+    return vec3<f32>(mix(line.x, line.y, 0.5 + 0.5 * side), line.zw);
+}
 
 // The data's sky (src/data_sky.rs; documentation/rendering/sky.md, "Sky from the data").
 fn ds_ring_at(i: u32) -> f32 {
@@ -419,8 +434,8 @@ fn eye_underwater(dir: vec3<f32>) -> bool {
         return false;
     }
     let along = max(dot(dir, frame.camera_forward.xyz), 0.05);
-    let near_y = frame.camera_pos.y + dir.y * frame.water.w / along;
-    return near_y < frame.water.x;
+    let rise = dir.y - dot(frame.water_lens.xy, dir.xz);
+    return rise * frame.water.w < (frame.water.x - frame.camera_pos.y) * along;
 }
 
 // Depth of local point `y` below the mean sea surface (0 above it).

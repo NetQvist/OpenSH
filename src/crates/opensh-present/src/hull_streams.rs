@@ -562,7 +562,9 @@ impl StreamMemory {
                         let bow =
                             glam::Vec2::new(h.position.x, h.position.z) + fwd * (0.5 * h.length);
                         let x = -(glam::Vec2::new(rel.x, rel.z) - bow).dot(fwd);
-                        opensh_render::hullwater::stream_strength(h, x)
+                        let across = (glam::Vec2::new(rel.x, rel.z) - bow)
+                            .dot(glam::Vec2::new(-fwd.y, fwd.x));
+                        opensh_render::hullwater::outlet_strength(h, x, across)
                     }
                     _ => 1.0,
                 },

@@ -341,20 +341,19 @@ too bright in sRGB (twice in linear light) and its shaded side at about a third 
 
 ## Light on submarine paint
 
-The hull map supplies a wash line for nearby boats. With wakes on, the
-two nearest mapped hulls with a tower can use spare wet boxes after damaged
-ships (`HullField::paint_films`). Twelve heights from stem to stern follow
-the drawn sea. Spray raises the wet band, and the time since each local
-deck crossing controls how far the film still reaches up the casing. The
-water sheet drains faster than the remaining sheen. The film needs no
-history in the renderer. The effect fades from 150 to 300 m.
+With wakes on, `HullField::paint_films` uses spare wet boxes after damaged ships for
+the two nearest mapped hulls with towers. Spray and time since the deck crossed the
+sea raise a wash line at twelve points. The sheen outlasts the draining sheet without
+renderer history. `boat_paint` interpolates within a soft box up to the tower, fading
+over 150–300 m. Other geometry inside may share the effect, except crew and translucent
+materials. Wet paint retains more colour than rain-wet surfaces and has a broader
+highlight. Texture brightness varies roughness.
 
-The forward pass (`boat_paint`) interpolates those heights within the
-boat's length and beam, with soft edges and an upper limit at the tower.
-This is a spatial approximation. Other geometry inside the footprint
-can pick up the same light. Crew and translucent materials are excluded.
-Wet paint gets a broader highlight and retains more of its colour than
-the generic rain material. Texture brightness varies its roughness.
+At 32 model stations, `FrameUniforms.waterlines` gives paint and ocean the half breadth,
+exposed share and displaced sea height including hull waves on each side. From above,
+side paint picks up reflected water light within 42 cm of the surface. The band fades
+as the casing dives or narrows to a point. It skips generic wakes, deck tops and the
+mirrored view (`hulls-in-water.md`, "Contact shading").
 
 By day the data sky lights the upper surfaces, with a darker reflection
 from the sea below. The sky's display scale bounds the diffuse fill in

@@ -576,8 +576,7 @@ fn vs_main(@location(0) grid: vec2<f32>) -> VsOut {
     let horizontal = grid + d.xz;
     // The water raised and lowered round the hulls.
     d.y += hull_map_at(horizontal, spacing).x;
-    let drop = dot(horizontal, horizontal) * ocean.surface.x;
-    let rel = vec3<f32>(horizontal.x, ocean.params.w + d.y - drop - frame.camera_pos.y, horizontal.y);
+    let rel = sea_point(horizontal, d.y);
     var out: VsOut;
     var clip = frame.view_proj * vec4<f32>(frame.camera_pos.xyz + rel, 1.0);
     // Beyond the camera's far plane: keep the sea just in front of it (reverse-Z), so it
@@ -2049,6 +2048,40 @@ fn sample_field(level: vec3<f32>, p: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, fo
     return f;
 }
 
+// A narrow strip against the actual cut of each nearby boat. Unlike the
+// broad wake it persists at rest. Test the displaced position, including
+// height, so that a crest in front of the boat does not acquire a stripe.
+const BOAT_RIM_WIDTH: f32 = 0.85;
+const BOAT_RIM_SLOPE: f32 = 0.10;
+const BOAT_RIM_SHADE: f32 = 0.38;
+
+// xy is outward, z the contact weight, w distance forward from midships.
+fn boat_rim(p: vec3<f32>) -> vec4<f32> {
+    var rim = vec4<f32>(0.0);
+    for (var i = 0u; i < u32(frame.wet_params.y); i++) {
+        let at = 5u * (u32(frame.wet_params.x) + i);
+        let pose = frame.wet[at];
+        let size = frame.wet[at + 1u];
+        let delta = p.xz - pose.xy;
+        let along = dot(delta, pose.zw);
+        let outward = vec2<f32>(-pose.w, pose.z);
+        let across = dot(delta, outward);
+        let beyond = max(abs(along) - 0.5 * size.x, 0.0);
+        if beyond > 1.0 || abs(across) > 0.5 * size.y + 1.0 {
+            continue;
+        }
+        let section = boat_section(i, 0.5 - along / size.x, across);
+        let gap = abs(abs(across) - section.y);
+        let d = length(vec2<f32>(gap, beyond));
+        let meets = 1.0 - smoothstep(0.12, 0.65, abs(p.y - section.x));
+        let weight = (1.0 - smoothstep(0.0, BOAT_RIM_WIDTH, d)) * section.z * size.w * meets;
+        if weight > rim.z {
+            rim = vec4<f32>(outward * sign(across), weight, along);
+        }
+    }
+    return rim;
+}
+
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let count = u32(ocean.params.x);
@@ -2225,6 +2258,32 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
 
     let dist = max(length(in.rel), 1e-3);
     let v = -in.rel / dist;
+    let edge = boat_rim(frame.camera_pos.xyz + in.rel);
+    let rim = edge.z * (1.0 - smoothstep(0.25, 1.0, footprint_max / BOAT_RIM_WIDTH));
+    if rim > 0.0 {
+        // The last little curl turns the reflected sky away from the hull.
+        // Vary it with the animated foam grain, normalized across data sets.
+        let grain = (wake_pattern - wakes.foam[5].w) / max(wakes.foam[0].x, 0.02);
+        let broken = smoothstep(-0.9, 1.3, grain);
+        // Short eddies advect aft in hull coordinates. The two bands
+        // reinforce at irregular intervals, strongest against a rising
+        // face. Fade before the smaller wavelets become subpixel.
+        let agitation = max(contact, ocean.wind.z);
+        let crest = smoothstep(-0.2, 1.0, disp.y / max(ocean.surface.w, 0.05));
+        let resolved = 1.0 - smoothstep(0.06, 0.22, footprint_max);
+        let phase = TAU * fract(wakes.params.w * vec2<f32>(1.25, 0.75));
+        let turn = phase.x + 4.0 * edge.w + 1.4 * sin(phase.y + 2.2 * edge.w);
+        let swirl = agitation * resolved * (0.25 + 0.75 * crest) * broken;
+        let tangent = vec2<f32>(-edge.y, edge.x);
+        let eddy = sin(turn) * edge.xy + cos(turn) * tangent;
+        let curl = BOAT_RIM_SLOPE * rim * ((0.45 + broken) * edge.xy + swirl * eddy);
+        der.x -= curl.x;
+        der.y -= curl.y;
+        // The contact channel follows speed, so still water gets no white line.
+        let breaker = swirl * smoothstep(0.0, 0.8, sin(turn));
+        let wash = rim * (agitation * (0.08 + 0.74 * broken) + 0.18 * breaker);
+        wake.foam = max(wake.foam, wash * (1.0 - sea_patch.oil));
+    }
     let t_x = vec3<f32>(1.0 + der.z, der.x, disp.w);
     let t_z = vec3<f32>(disp.w, der.y, 1.0 + der.w);
     var n = normalize(cross(t_z, t_x));
@@ -2410,7 +2469,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         * (e_sun * max(dot(n, l), 0.0) + e_sky);
     // The hull blocks part of the sky at the waterline. Leave the bright
     // scattering foam above this shaded water and fade with distance.
-    color *= 1.0 - 0.22 * contact * (1.0 - filtered);
+    color *= 1.0 - max(0.22 * contact * (1.0 - filtered), BOAT_RIM_SHADE * rim);
     color = mix(color, foam_light, foam * WHITECAP_OPACITY);
     if wake.foam > 0.0 {
         // Wake foam: dense where strong, lacy towards its edges (the pattern decides which
@@ -2514,7 +2573,14 @@ struct MotionOut {
 // The surface point (relative to the camera) of a displaced reference point.
 fn sea_point(horizontal: vec2<f32>, height: f32) -> vec3<f32> {
     let drop = dot(horizontal, horizontal) * ocean.surface.x;
-    let y = ocean.params.w + height - drop - frame.camera_pos.y;
+    var y = ocean.params.w + height - drop - frame.camera_pos.y;
+    // Both the colour and velocity passes must clip to the same tangent.
+    let lens = frame.water_lens;
+    if lens.w > 0.0 {
+        let tangent = frame.water.x - frame.camera_pos.y + dot(lens.xy, horizontal);
+        let lock = lens.w * (1.0 - smoothstep(lens.z, 2.0 * lens.z, length(horizontal)));
+        y += (tangent - y) * lock;
+    }
     return vec3<f32>(horizontal.x, y, horizontal.y);
 }
 

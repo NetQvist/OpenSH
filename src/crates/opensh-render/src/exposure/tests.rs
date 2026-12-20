@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn shallow_meter_blends_targets_in_stored_stops() {
+    let base = ExposureScene::UnderWater.settings(&ExposureSettings::default());
+    let target = |depth| {
+        let mut s = base;
+        scene::surface_meter(&mut s, depth, 2.0, 4.0);
+        target_ev(-4.0, &s)
+    };
+    let deep = target_ev(-4.0, &base);
+    assert_eq!(target(0.0), -1.0);
+    assert_eq!(target(5.0), deep);
+    assert!((target(0.425) - 0.5 * (deep - 1.0)).abs() < 1e-5);
+}
+
+#[test]
 fn bins_cover_the_range() {
     assert_eq!(histogram_bin(0.0), 0);
     assert_eq!(histogram_bin(-1.0), 0);

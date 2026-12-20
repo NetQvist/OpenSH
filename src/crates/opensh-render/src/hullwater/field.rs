@@ -1,5 +1,9 @@
 use super::*;
 
+/// Sidelines for the two nearest boat films, stem first. Each station holds the
+/// port and starboard surface heights, half breadth and exposed share.
+pub(crate) type Waterlines = [[[f32; 4]; STATIONS]; 2];
+
 /// One hull of [`HullMapUniforms`] (`hull_map.wgsl`, `Hull`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
@@ -24,11 +28,13 @@ pub(crate) struct HullUniforms {
     pub station_looks: [[f32; 4]; STATIONS],
     /// Relative wave heights in metres, four consecutive stations per uniform vector.
     pub waves: [[f32; 4]; STATIONS / 4],
+    pub cross_waves: [[f32; 4]; STATIONS / 4],
+    /// Two pairs of retained depths per vector.
+    pub retained: [[f32; 4]; STATIONS / 2],
 }
 
 // `hull_map.wgsl`'s `Hull`: nine vec4s, the stations, their looks and the waves.
-const _: () =
-    assert!(std::mem::size_of::<HullUniforms>() == 16 * (9 + 2 * STATIONS + STATIONS / 4));
+const _: () = assert!(std::mem::size_of::<HullUniforms>() == 16 * (9 + 3 * STATIONS));
 
 /// The GPU build's uniform block (`hull_map.wgsl`, `Params`): the hull and map counts,
 /// each map's texel and half side (m), the hulls (each with its map in `extra.w`).
@@ -116,6 +122,7 @@ impl HullField {
         camera: Vec3,
         surface: impl Fn(f32, f32) -> Option<f32>,
         rows: &mut [[f32; 4]],
+        lines: &mut Waterlines,
     ) -> usize {
         if !self.set {
             return 0;
@@ -124,12 +131,36 @@ impl HullField {
         let boats = self.layout.hulls.iter().filter(|p| {
             p.hull.tower_height > 0.0 && p.hull.position.distance_squared(camera) < 300.0 * 300.0
         });
-        for (p, slot) in boats.zip(rows.chunks_exact_mut(5).take(2)) {
+        for ((p, slot), line) in boats.zip(rows.chunks_exact_mut(5)).zip(lines) {
             let h = &p.hull;
             let fade = 1.0 - smoothstep(150.0, 300.0, h.position.distance(camera));
             let centre = Vec2::new(h.position.x, h.position.z);
             slot[0] = [centre.x, centre.y, p.fwd.x, p.fwd.y];
             slot[1] = [h.length, h.beam, h.deck + h.tower_height, fade];
+            // The broad spray film below can follow the centre line. The narrow
+            // contact band needs the displaced sea on each side, including the
+            // hull's own bow wave and trough. Reuse the map's cached lattice.
+            let side = Vec2::new(-p.fwd.y, p.fwd.x);
+            let height =
+                |q: Vec2| surface(q.x, q.y).unwrap_or(h.position.y) + self.height(q.x, q.y);
+            // A generic wake has no measured sides to shade.
+            if let Some(cut) = &h.cut {
+                for (k, (row, station)) in line.iter_mut().zip(&cut.stations).enumerate() {
+                    let t = k as f32 / (STATIONS - 1) as f32;
+                    let mid = centre + p.fwd * (h.length * (0.5 - t));
+                    let width = station.half_breadth;
+                    let exposed = smoothstep(-0.45, 0.15, station.deck - station.wave)
+                        * smoothstep(0.0, 0.35, width);
+                    *row = [
+                        height(mid - side * width),
+                        height(mid + side * width),
+                        width,
+                        exposed,
+                    ];
+                }
+            } else {
+                line.fill([0.0; 4]);
+            }
             // Twelve heights (render y) from stem to stern. Follow the actual
             // sea, with a damp band from spray and a slower drying film after
             // the sheet of water has drained from a newly exposed deck.
@@ -142,7 +173,11 @@ impl HullField {
                     |cut| Local::station(&cut.stations[(k * (STATIONS - 1) + 5) / 11]),
                 );
                 let age = local.crossing_age.max(0.0);
-                let damp = (-age / 14.0).exp();
+                let pool = h.cut.as_ref().map_or(0.0, |cut| {
+                    let [port, starboard] = cut.stations[(k * (STATIONS - 1) + 5) / 11].retained;
+                    smoothstep(0.0, FILM_SHOWN, port.max(starboard))
+                });
+                let damp = (-age / 14.0).exp().max(pool);
                 let spray = 0.55 + 0.85 * h.wash.clamp(0.0, 1.0);
                 let exposed = (local.deck - local.wave).max(0.0);
                 slot[2 + k / 4][k % 4] = sea + spray + damp * (exposed + 1.5);
@@ -262,12 +297,20 @@ fn pour(h: &HullWater, l: Local) -> f32 {
     looks_of(h, l).shed.min(2.0) * (-t / POUR_FALL).exp() * smoothstep(0.0, 0.3, l.deck)
 }
 
+/// Flow off an exposed rail for boats without data-defined outlets.
+fn rail_pour(s: &HullStation, sign: f32) -> f32 {
+    let free = s.deck - s.wave - sign * s.cross_wave;
+    let depth = s.retained[usize::from(sign > 0.0)];
+    smoothstep(0.0, 0.4, free) * (depth / RETAINED_MAX).sqrt()
+}
+
 /// Water pouring off the deck edges of hulls that have just surfaced (particle groups added
 /// to `out`, one per hull; with `particles` on): streams falling from both sides of the
 /// casing for the first seconds, as strong as the water each station carried out
 /// ([`looks`]), thinning as the deck drains; under way they fall behind the hull.
 pub(crate) fn drain(
     state: &HullWaterState,
+    clock: f64,
     density: f32,
     camera: Vec3,
     surface: &dyn Fn(f32, f32) -> f32,
@@ -286,7 +329,11 @@ pub(crate) fn drain(
             Some(c) => c
                 .stations
                 .iter()
-                .map(|s| pour(h, Local::station(s)))
+                .map(|s| {
+                    pour(h, Local::station(s))
+                        .max(rail_pour(s, -1.0))
+                        .max(rail_pour(s, 1.0))
+                })
                 .fold(0.0, f32::max),
             None => pour(h, Local::whole(h)),
         };
@@ -311,7 +358,8 @@ pub(crate) fn drain(
                 .fold(f32::INFINITY, f32::min),
             None => h.crossing_age,
         };
-        let time = f64::from(t);
+        // A passing crest has no calm-water crossing age.
+        let time = if t.is_finite() { f64::from(t) } else { clock };
         for (k, a) in emitted(time, interval, life, count) {
             let r = |j| rand3(h.seed ^ 0x6472_6e21 ^ index as u32, k, j);
             // Where along the casing this stream leaves the deck (most from the middle).
@@ -323,7 +371,16 @@ pub(crate) fn drain(
                 Some(c) => {
                     let (i, f) = station_at(h.length, x);
                     let s = c.stations[if f < 0.5 { i } else { i + 1 }];
-                    (pour(h, Local::station(&s)), s.deck)
+                    let crossing = pour(h, Local::station(&s));
+                    let runoff = rail_pour(&s, sign);
+                    if runoff > crossing {
+                        // Drop from the posed side as the wave falls away.
+                        let at = bow - fwd * x + side * sign * edge;
+                        let free = s.deck - s.wave - sign * s.cross_wave;
+                        (runoff, surface(at.x, at.y) - h.position.y + free)
+                    } else {
+                        (crossing, s.deck)
+                    }
                 }
                 None => (strength, h.deck),
             };

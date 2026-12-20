@@ -261,11 +261,16 @@ impl MapLayout {
             let mut stations = [[0.0f32; 4]; STATIONS];
             let mut looks = [[0.0f32; 4]; STATIONS];
             let mut waves = [[0.0f32; 4]; STATIONS / 4];
+            let mut cross_waves = [[0.0f32; 4]; STATIONS / 4];
+            let mut retained = [[0.0f32; 4]; STATIONS / 2];
             if let Some(c) = &h.cut {
                 for (i, c) in c.stations.iter().enumerate() {
                     stations[i] = [c.half_breadth, c.deck, c.rise_rate, finite(c.crossing_age)];
                     looks[i] = looks_of(h, Local::station(c)).to_array();
                     waves[i / 4][i % 4] = c.wave;
+                    cross_waves[i / 4][i % 4] = c.cross_wave;
+                    let offset = 2 * (i % 2);
+                    retained[i / 2][offset..offset + 2].copy_from_slice(&c.retained);
                 }
             }
             *g = HullUniforms {
@@ -294,6 +299,8 @@ impl MapLayout {
                 stations,
                 station_looks: looks,
                 waves,
+                cross_waves,
+                retained,
             };
         }
         u

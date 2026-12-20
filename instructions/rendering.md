@@ -31,6 +31,16 @@
 - Judge sea and hull effects (wakes, foam, bow waves, spray) from the user's camera angles
   and in a sea with long waves, not only in a calm sea from the default view: effects laid
   on the undisplaced grid slide off the hull once the waves displace it.
+- Check the submarine waterline at rest and under way, broadside near sea level.
+  Keep narrow contact shading on the model's cut. A generic wake alone must
+  leave a calm sea unchanged when stopped.
+- During a waterline crossing, keep the same renderer alive and move the
+  camera through a sloping wave in both directions. Inspect the clipped mesh,
+  sky and tint together. Freeze the sea during a pan to isolate shimmer from
+  wave motion, then advance the sea to check the casing wash.
+- For retained deck water, inspect the receding crest and log both rails
+  past the point where the wave can no longer feed them. Check a repeat
+  draw at the same game time and keep data streams and fallback drops exclusive.
 - **Shader edits:** Rust builds never parse the WGSL, so an invalid shader (a call to an entry
   point, a reserved word such as `cast` or `smooth`) fails only at pipeline creation. After any `.wgsl`
   edit run one headless `gpu_*` test of the pass before building the viewer or the game.

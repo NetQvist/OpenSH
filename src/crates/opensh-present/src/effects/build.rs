@@ -8,7 +8,7 @@ use super::*;
 type UnitLocks<'l> = (
     &'l mut HashMap<UnitId, Exposure>,
     &'l mut crate::hull_streams::StreamMemory,
-    &'l mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+    &'l mut HashMap<UnitId, cut::TrackedCut>,
 );
 
 struct UnitFrame<'f, 'a> {
@@ -341,7 +341,7 @@ impl EffectsTracker {
     fn unit_hull_water(
         &self,
         f: &UnitFrame<'_, '_>,
-        cuts: &mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+        cuts: &mut HashMap<UnitId, cut::TrackedCut>,
         out: &mut EffectsBuffers,
     ) {
         let (input, u, pose, shape) = (f.input, f.u, f.pose, f.shape);
@@ -403,7 +403,7 @@ impl EffectsTracker {
         &self,
         f: &UnitFrame<'_, '_>,
         profile: &opensh_render::HullProfile,
-        cuts: &mut HashMap<UnitId, opensh_render::hullwater::HullCut>,
+        cuts: &mut HashMap<UnitId, cut::TrackedCut>,
         hull: &mut HullWater,
     ) {
         let (input, u, pose, shape) = (f.input, f.u, f.pose, f.shape);
@@ -411,7 +411,8 @@ impl EffectsTracker {
         let calm = if boat { self.calm.get(&u.id) } else { None };
         let heave_rate = self.hulls.get(&u.id).map_or(0.0, |t| t.rate);
         let pitch_rate = calm.map_or(0.0, cut::CalmHistory::pitch_rate);
-        let drawn = cuts.entry(u.id).or_default();
+        let tracked = cuts.entry(u.id).or_default();
+        let drawn = &mut tracked.cut;
         cut::cut_against(
             profile,
             pose,
@@ -426,13 +427,26 @@ impl EffectsTracker {
         }
         let now = cut::CalmSample::at(u, pose, input.time);
         let wet = if boat { f.pierce.map(|p| p.ends) } else { None };
-        let stations = cut::stations(profile, drawn, &now, calm.map(|c| (c, heave_rate)), wet);
+        let water = input.sea.map(|sea| {
+            let right =
+                opensh_sim::pose::pose_rotation(pose.heading, pose.pitch, pose.roll) * Vec3::X;
+            (sea, input.origin, right.as_dvec3())
+        });
+        let stations = cut::stations(
+            profile,
+            drawn,
+            &now,
+            calm.map(|c| (c, heave_rate)),
+            wet,
+            water,
+        );
         let middle = profile.middle();
         let centre = pose_point(pose, Vec3::new(profile.centre_x, 0.0, middle));
         hull.position = (DVec3::new(centre.x, 0.0, centre.z) - input.origin).as_vec3();
         hull.length = profile.length();
         hull.cut = Some(stations);
         if boat {
+            tracked.water.advance(input.time, hull);
             let tower = profile.tower.map(|t| 0.5 * (t.front + t.back));
             hull.tower = middle - shape.watch.map(|w| w.z).or(tower).unwrap_or(middle);
             if let Some(t) = profile.tower {

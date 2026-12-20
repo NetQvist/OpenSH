@@ -320,7 +320,7 @@ impl ZoneFx {
 
 /// The hulls' last cuts behind a lock (cloned by value).
 #[derive(Debug, Default)]
-struct CutLock(std::sync::Mutex<HashMap<UnitId, opensh_render::hullwater::HullCut>>);
+struct CutLock(std::sync::Mutex<HashMap<UnitId, cut::TrackedCut>>);
 
 impl Clone for CutLock {
     fn clone(&self) -> Self {
@@ -329,9 +329,7 @@ impl Clone for CutLock {
 }
 
 impl CutLock {
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<UnitId, opensh_render::hullwater::HullCut>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<UnitId, cut::TrackedCut>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -567,7 +565,7 @@ impl EffectsTracker {
     /// with its model's profile within reach of the sea; `documentation/rendering/
     /// hulls-in-water.md`, "The cut"), for diagnostics.
     pub fn last_cut(&self, id: UnitId) -> Option<opensh_render::hullwater::HullCut> {
-        self.cuts.lock().get(&id).cloned()
+        self.cuts.lock().get(&id).map(|tracked| tracked.cut.clone())
     }
 
     /// Takes the ship and boat classes' wake strips (their `.val`'s `ShipWake`:

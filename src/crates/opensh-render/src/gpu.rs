@@ -123,6 +123,8 @@ pub(crate) struct FrameUniforms {
     /// camera, y: 1 = a sea is drawn (water volume below it), z: mean sea level, w: camera
     /// near-plane distance.
     pub water: [f32; 4],
+    /// Local surface gradient (x,z), lens radius and mesh alignment weight.
+    pub water_lens: [f32; 4],
     /// Weather and night sky (`weather.wgsl`); all off unless set.
     pub weather: WeatherUniforms,
     /// The point lights (fires, flashes, a room's lamps) and the grids selecting them
@@ -132,6 +134,8 @@ pub(crate) struct FrameUniforms {
     pub wet_params: [f32; 4],
     /// Per box: three rows of world → model, (min, wetness), (max, 0).
     pub wet: [[f32; 4]; 5 * MAX_WET_BOXES],
+    /// The two boat films' actual waterlines, by station.
+    pub waterlines: crate::hullwater::Waterlines,
     /// Interior frames (`interior`): (glow tint rgb, 1 = interior), (fog rgb, fog max),
     /// (fog near, fog far, unshaped ambient share, 0).
     pub interior: [[f32; 4]; 3],
@@ -233,10 +237,12 @@ impl FrameUniforms {
                 0.0,
             ],
             water: [0.0, 0.0, 0.0, camera.near],
+            water_lens: [0.0; 4],
             weather: WeatherUniforms::off(),
             point_lights: LightUniforms::none(),
             wet_params: [0.0; 4],
             wet: [[0.0; 4]; 5 * MAX_WET_BOXES],
+            waterlines: bytemuck::Zeroable::zeroed(),
             interior: [[1.0, 1.0, 1.0, 0.0], [0.0; 4], [0.0; 4]],
             water_optics: water_optics(&crate::UnderwaterLook::default()),
             anchor: [0.0; 4],
@@ -372,7 +378,7 @@ pub(crate) struct TonemapUniforms {
     pub hdr: [f32; 4],
     /// Water drops on the lens (`crate::storm::lens_params`): wetness, clock, shift, run-off.
     pub lens: [f32; 4],
-    /// The blur through a drop (mip level) and the drop texture's repeats.
+    /// Drop blur and repeats, then the world vertical on the camera's right and up axes.
     pub lens2: [f32; 4],
     /// Local tone (`exposure::LocalTone`): strength (0 = off), the dead zones below and
     /// above the frame's level, the largest change (EV).
@@ -592,7 +598,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<InstanceRaw>(), 112);
         assert_eq!(
             std::mem::size_of::<FrameUniforms>(),
-            2304 + std::mem::size_of::<LightUniforms>()
+            2320 + 2 * 32 * 16
+                + std::mem::size_of::<LightUniforms>()
                 + std::mem::size_of::<crate::hull_marks::HullMarkUniforms>()
         );
         assert_eq!(
@@ -632,6 +639,7 @@ mod tests {
         for (shader, name, value) in [
             (frame, "MAX_SHIP_LIGHTS", crate::sinking::MAX_SHIP_LIGHTS),
             (frame, "MAX_WET_BOXES", crate::sinking::MAX_WET_BOXES),
+            (frame, "WATERLINE_STATIONS", crate::hullwater::STATIONS),
             (ocean, "MAX_WAKES", crate::effects::wake::MAX_WAKES),
             (ocean, "MAX_PATCHES", crate::sinking::MAX_PATCHES),
         ] {

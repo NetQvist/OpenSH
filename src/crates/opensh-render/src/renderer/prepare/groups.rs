@@ -155,6 +155,7 @@ impl Renderer {
         if v.ocean && fx.wakes && fx.particles && !self.hull_water.is_empty() {
             hullwater::drain(
                 &self.hull_water,
+                self.effects.time,
                 fx.particle_density,
                 camera.position,
                 &sea_surface,

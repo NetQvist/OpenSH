@@ -14,7 +14,7 @@ use super::*;
 pub const REFERENCE_RATE: f32 = 1.2;
 /// The casing's deck half breadth as a share of the beam (*our choice*: about 1.5 m on a
 /// Type VIIC of 6.2 m).
-const DECK_SHARE: f32 = 0.25;
+pub(super) const DECK_SHARE: f32 = 0.25;
 /// Welling: the dome's height for a body rising at `v` with its top `D` under, `K v (R / (R
 /// + D))² √(2 (R + D) / g)`, R half the beam (the surface's rise over a rising cylinder,
 /// the doublet's `v R² / r²`, kept for the time a hump that wide takes to slump, `√(W / g)`).
@@ -219,6 +219,21 @@ pub fn stream_strength(h: &HullWater, x: f32) -> f32 {
         normal_speed(s.rise_rate.max(0.0), u, pitch)
     };
     (film_depth(v, h.beam) / film_depth(REFERENCE_RATE, h.beam)).clamp(STREAM_MIN, 1.0)
+}
+
+/// Strength at a casing outlet. Keep the data generator's start times
+/// and duration, but let the pool on its own side feed the stream.
+pub fn outlet_strength(h: &HullWater, x: f32, across: f32) -> f32 {
+    let base = stream_strength(h, x);
+    let Some(cut) = &h.cut else { return base };
+    let (i, t) = station_at(h.length, x);
+    let depth = |s: &HullStation| {
+        let w = (0.5 + 0.5 * across / s.half_breadth.max(0.1)).clamp(0.0, 1.0);
+        s.retained[0] + (s.retained[1] - s.retained[0]) * w
+    };
+    let a = depth(&cut.stations[i]);
+    let film = a + t * (depth(&cut.stations[i + 1]) - a);
+    base.max((film / RETAINED_MAX).clamp(0.0, 1.0).sqrt())
 }
 
 /// The water a hull under way has shed off its decks since its stations broke the surface,

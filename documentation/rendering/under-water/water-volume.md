@@ -12,10 +12,16 @@ the view ("Tint"). No light falls off with depth: a hull is lit alike at 5 and a
 
 - **Camera below the surface**: `OceanPass` keeps a CPU copy of the cascades' displacement
   (`ocean::HeightProbe`) and finds the wavy surface height above the camera (fixed-point
-  search for the reference point displaced onto the camera's `(x, z)`, 4 iterations). Per
-  pixel, `eye_underwater(dir)` compares the pixel's point on the near plane with that
-  height, so the screen splits along the waterline while the camera passes through it and
-  switches cleanly otherwise (no blend over time). The periscope stations use this as is:
+  search for the reference point displaced onto the camera's `(x, z)`, 4 iterations).
+  Add the hull map at the eye. During a crossing, `water_lens` measures both
+  slopes of this combined surface by central differences over the near
+  plane's bounding radius. The mesh follows that tangent out to the radius
+  plus the first grid ring, easing back to the full wave by twice that
+  distance. The correction fades over the same range vertically.
+  `eye_underwater(dir)` and the tint's `waterline_cut` compare the near-plane
+  point against the same tangent. This keeps the sky from showing through
+  a gap under a sloping wave. The tint highlight still uses the ray's
+  elevation above the true horizon. The periscope stations use this as is:
   their camera sits at the periscope's drawn head on the model (`game/rendering.md` Cameras), so a
   head under the water
   (scope rising, a wave over it, the boat below periscope depth) shows the under-water look

@@ -229,11 +229,15 @@ fn water_sun(c: vec2<f32>, depth: f32) -> f32 {
     return beam * WATER_SUN_DIRECT * mix(1.0, c.x, c.y);
 }
 
+const WET_EDGE_HEIGHT: vec2<f32> = vec2<f32>(0.045, 0.42);
+const WET_EDGE_SHARE: f32 = 0.84;
+
 // Casing and tower within a nearby submarine's footprint. x is the
-// material's exposure to marine light, y the water film on it. The wash
+// material's exposure to marine light, y the water film, z the freshly
+// wetted edge where the sea meets the side. The wash
 // line comes from the same hull and sea as the wake (HullField::paint_films).
-fn boat_paint(p: vec3<f32>) -> vec2<f32> {
-    var paint = vec2<f32>(0.0);
+fn boat_paint(p: vec3<f32>) -> vec3<f32> {
+    var paint = vec3<f32>(0.0);
     for (var i = 0u; i < u32(frame.wet_params.y); i++) {
         let at = 5u * (u32(frame.wet_params.x) + i);
         let pose = frame.wet[at];
@@ -245,7 +249,8 @@ fn boat_paint(p: vec3<f32>) -> vec2<f32> {
         if edge > 1.0 {
             continue;
         }
-        let s = clamp(0.5 - along / size.x, 0.0, 1.0) * 11.0;
+        let t = clamp(0.5 - along / size.x, 0.0, 1.0);
+        let s = t * 11.0;
         let a = min(u32(s), 10u);
         let b = a + 1u;
         let line = mix(frame.wet[at + 2u + a / 4u][a % 4u],
@@ -254,7 +259,9 @@ fn boat_paint(p: vec3<f32>) -> vec2<f32> {
         let mask = size.w * (1.0 - smoothstep(0.0, 1.0, edge))
             * (1.0 - smoothstep(top, top + 1.5, p.y));
         let film = 1.0 - smoothstep(-0.4, 1.65, p.y - line);
-        paint = max(paint, mask * vec2<f32>(1.0, film));
+        let section = boat_section(i, t, across);
+        let rim = (1.0 - smoothstep(WET_EDGE_HEIGHT.x, WET_EDGE_HEIGHT.y, p.y - section.x)) * section.z;
+        paint = max(paint, mask * vec3<f32>(1.0, film, rim));
     }
     return paint;
 }
@@ -652,7 +659,7 @@ fn shade_model(in: VsOut, front: bool, contact: vec2<f32>) -> vec4<f32> {
 
     // Rain wets surfaces: darker (water fills the pores) and glossier.
     let rain_film = wx_wetness(n) * (1.0 - under);
-    var paint = vec2<f32>(0.0);
+    var paint = vec3<f32>(0.0);
     if !crew && ALPHA_MODE != 2u && under < 1.0 && frame.wet_params.y > 0.0 {
         paint = boat_paint(in.world_pos) * ((1.0 - under) * (1.0 - marks.a));
     }
@@ -831,6 +838,11 @@ fn shade_model(in: VsOut, front: bool, contact: vec2<f32>) -> vec4<f32> {
         }
     }
     if !REFLECTION && !eye_underwater(normalize(in.world_pos - frame.camera_pos.xyz)) {
+        // Less open sky reaches the vertical paint just above the waves.
+        // Keep the deck and the dry band higher on the casing distinct.
+        let side = 1.0 - smoothstep(0.55, 0.95, abs(n.y));
+        let water_bounce = mix(frame.ground_color.rgb, frame.sky_color.rgb, 0.12);
+        color += WET_EDGE_SHARE * paint.z * side * (water_bounce - reflected);
         color = wx_fog(color, in.world_pos);
     }
     if ALPHA_MODE == 2u {

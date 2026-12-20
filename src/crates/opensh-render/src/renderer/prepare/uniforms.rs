@@ -89,6 +89,7 @@ impl Renderer {
                 camera.position,
                 |x, z| self.ocean.surface_height(x, z),
                 &mut frame_uniforms.wet[first..],
+                &mut frame_uniforms.waterlines,
             ) as f32;
             frame_uniforms.marks = self.hull_marks.uniforms(camera.position);
         }
@@ -96,6 +97,7 @@ impl Renderer {
         // The sea covers the ground: the sky shows the horizon at the sea's edge samples.
         frame_uniforms.sun_disc[2] = if v.ocean { 1.0 } else { 0.0 };
         // The water volume under the sea, and where its surface is at the camera.
+        let aspect = v.width as f32 / v.height.max(1) as f32;
         if v.ocean
             && let (Some(surface), Some(level)) = (
                 self.ocean
@@ -103,7 +105,13 @@ impl Renderer {
                 self.ocean.sea_level(),
             )
         {
-            frame_uniforms.water[0] = surface;
+            let field = &scratch.hull_field;
+            let eye = camera.position;
+            let height = surface + field.height(eye.x, eye.z);
+            frame_uniforms.water[0] = height;
+            frame_uniforms.water_lens = water_lens(camera, aspect, height, |x, z| {
+                self.ocean.surface_height(x, z).unwrap_or(level) + field.height(x, z)
+            });
             frame_uniforms.water[1] = 1.0;
             frame_uniforms.water[2] = level;
         }
@@ -112,6 +120,11 @@ impl Renderer {
         }
         self.camera_under_water =
             frame_uniforms.water[1] > 0.5 && camera.position.y < frame_uniforms.water[0];
+        self.eye_depth = if self.camera_under_water {
+            frame_uniforms.water[0] - camera.position.y
+        } else {
+            0.0
+        };
         frame_uniforms.cloud_volume = self.prepare_clouds(v, &frame_uniforms);
         // What an eye under water sees is stored pre-exposed by the daylight's fade to its
         // depth (`UnderwaterLook::eye_gain`): the 16-bit float targets hold the glow of
@@ -120,8 +133,7 @@ impl Renderer {
         (self.water_eye_gain, self.water_store_gain) = if self.camera_under_water {
             // (And a dim water's glow, a night's or a dark pack's, lifted to a fixed level.)
             let store = underwater.store_gain(frame_uniforms.water_downwelling());
-            let depth = frame_uniforms.water[0] - camera.position.y;
-            (underwater.eye_gain(depth) * store, store)
+            (underwater.eye_gain(self.eye_depth) * store, store)
         } else {
             (1.0, 1.0)
         };
@@ -134,8 +146,9 @@ impl Renderer {
             .then(|| {
                 waterline_cut(
                     camera,
-                    v.width as f32 / v.height.max(1) as f32,
+                    aspect,
                     frame_uniforms.water[0],
+                    frame_uniforms.water_lens,
                 )
             })
             .flatten();
@@ -338,6 +351,14 @@ impl Renderer {
                 // highest counted from the eye's depth (not from the lifted glow).
                 settings.min_ev -= pre.log2();
                 settings.max_ev -= self.water_store_gain.log2();
+                if let Some(display) = self.display_exposure {
+                    crate::exposure::scene::surface_meter(
+                        &mut settings,
+                        self.eye_depth,
+                        display,
+                        pre,
+                    );
+                }
             }
             let mut delta_time = frame.delta_time;
             let hold = (flash / particles::FLASH_EV).clamp(0.0, 1.0);
@@ -439,6 +460,11 @@ impl Renderer {
         } else {
             (tonemap_uniforms.lens, tonemap_uniforms.lens2) = crate::storm::lens_params(None, 1.0);
         }
+        // The tint's upward-ray highlight follows the true horizon, even
+        // when the wave cutting across the lens slopes the other way.
+        let vertical = frame.camera.rotation.conjugate() * glam::Vec3::Y;
+        tonemap_uniforms.lens2[2] = vertical.x;
+        tonemap_uniforms.lens2[3] = vertical.y;
         self.tonemap.write_uniforms(queue, &tonemap_uniforms);
         auto_exposure
     }
@@ -468,12 +494,33 @@ impl Renderer {
     }
 }
 
+/// Fit the wave across the near plane. Include the first polar ring in the
+/// alignment so a single long triangle cannot clip through the split.
+fn water_lens(
+    camera: &Camera,
+    aspect: f32,
+    height: f32,
+    sample: impl Fn(f32, f32) -> f32,
+) -> [f32; 4] {
+    let eye = camera.position;
+    let ty = (0.5 * camera.fov_y).tan();
+    let radius = camera.near * (1.0 + ty * ty * (1.0 + aspect * aspect)).sqrt();
+    let reach = radius + crate::ocean::FIRST_RING;
+    let weight = (2.0 - (eye.y - height).abs() / reach).clamp(0.0, 1.0);
+    if weight == 0.0 {
+        return [0.0; 4];
+    }
+    let slope =
+        |dx, dz| (sample(eye.x + dx, eye.z + dz) - sample(eye.x - dx, eye.z - dz)) / (2.0 * radius);
+    [slope(radius, 0.0), slope(0.0, radius), reach, weight]
+}
+
 /// The waterline across the picture: `(a, b, c, forward.y)` with a pixel at NDC `(x, y)` (y up)
 /// under the water where `a·x + b·y + c > 0`, the depth (in near-plane units) below
 /// the surface `surface` (local y) above the camera, the same test as `frame.wgsl`
 /// `eye_underwater`; `None` when no part of the picture is under water. `aspect` is width
 /// over height.
-pub(crate) fn waterline_cut(camera: &Camera, aspect: f32, surface: f32) -> Option<[f32; 4]> {
+fn waterline_cut(camera: &Camera, aspect: f32, surface: f32, lens: [f32; 4]) -> Option<[f32; 4]> {
     let ty = (0.5 * camera.fov_y).tan();
     let tx = ty * aspect;
     let (forward, right, up) = (
@@ -481,9 +528,10 @@ pub(crate) fn waterline_cut(camera: &Camera, aspect: f32, surface: f32) -> Optio
         camera.rotation * glam::Vec3::X,
         camera.rotation * glam::Vec3::Y,
     );
-    let a = -tx * right.y;
-    let b = -ty * up.y;
-    let c = (surface - camera.position.y) / camera.near - forward.y;
+    let normal = glam::Vec3::new(-lens[0], 1.0, -lens[1]);
+    let a = -tx * normal.dot(right);
+    let b = -ty * normal.dot(up);
+    let c = (surface - camera.position.y) / camera.near - normal.dot(forward);
     let below = |x: f32, y: f32| a * x + b * y + c > 0.0;
     [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
         .iter()
@@ -522,12 +570,19 @@ mod tests {
             far: 1000.0,
         };
         // Deep: the whole picture; high: none.
-        let deep = waterline_cut(&level(-10.0), 1.5, 0.0).unwrap();
+        let deep = waterline_cut(&level(-10.0), 1.5, 0.0, [0.0; 4]).unwrap();
         assert!(deep[0] * 0.0 + deep[1] * 1.0 + deep[2] > 0.0);
-        assert!(waterline_cut(&level(10.0), 1.5, 0.0).is_none());
+        assert!(waterline_cut(&level(10.0), 1.5, 0.0, [0.0; 4]).is_none());
         // Looking level with the eye on the surface: the lower half under water only.
-        let at = waterline_cut(&level(0.0), 1.5, 0.0).unwrap();
+        let at = waterline_cut(&level(0.0), 1.5, 0.0, [0.0; 4]).unwrap();
         let under = |x: f32, y: f32| at[0] * x + at[1] * y + at[2] > 0.0;
         assert!(under(0.0, -0.5) && under(0.9, -0.1) && !under(0.0, 0.5));
+        let lens = water_lens(&level(0.0), 1.5, 0.0, |x, z| 0.3 * x + 0.1 * z);
+        let [a, _, c, _] = waterline_cut(&level(0.0), 1.5, 0.0, lens).unwrap();
+        assert!(c < 0.0 && a + c > 0.0);
+        assert_eq!(
+            water_lens(&level(10.0), 1.5, 0.0, |_, _| unreachable!()),
+            [0.0; 4]
+        );
     }
 }

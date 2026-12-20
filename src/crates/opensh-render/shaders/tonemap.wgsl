@@ -26,7 +26,8 @@ struct Params {
     // speed (picture heights per second).
     lens: vec4<f32>,
     // x: the blur through a drop (a mip level, the data's MaxBlurMipMap), y: the drop
-    // texture's repeats over the picture's height.
+    // texture's repeats over the picture's height. zw: world vertical
+    // projected onto the camera's right and up axes.
     lens2: vec4<f32>,
     // Local tone (src/exposure.rs `LocalTone`): x: strength (0 = off), y: the dead zone
     // below the frame's level, z: the dead zone above it, w: the largest change (all EV).
@@ -285,7 +286,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         // dull grey. Preserve its opacity, blending bright upward rays in
         // linear light. Use the actual ray height so this follows a pan.
         let plane = ndc * vec2<f32>(size.x / size.y, 1.0) * params.post.w;
-        let elevation = (params.water_cut.w - dot(ndc, params.water_cut.xy))
+        let elevation = (params.water_cut.w + dot(plane, params.lens2.zw))
             * inverseSqrt(1.0 + dot(plane, plane));
         let tint = srgb_to_linear(t.rgb);
         let bright = smoothstep(0.0, 0.16, luminance(c - tint));

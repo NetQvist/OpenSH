@@ -73,6 +73,13 @@ The same cut and crossing ages drive the wet sheen on a nearby submarine
   waterline mask, fading over 45% of the beam (2–5 m) and with deck immersion.
   The displaced sea darkens by up to 22% before foam lighting, fading with
   unresolved waves. It ramps up from rest to 2 m/s with the wash.
+  Nearby submarines also have a narrower band at rest. The two sides of the
+  model's cut share their sampled heights with the paint (`lighting.md`, "Light
+  on submarine paint"). `boat_rim` turns the reflection and shades the water
+  within 0.85 m of the side, where its height matches that side. The animated
+  foam grain breaks up the curl. Short eddies move aft along the cut. Speed,
+  wind and crest height control their slope and foam. They fade with pixel
+  footprint. The stronger shadow wins. This band affects only the upper surface.
 - **The map.** 256² texels of height, foam, aerated water and contact (`Rgba16Float`, one
   layer of the hull map texture), centred on
   the hull nearest the camera, `clamp(3.2 L, 160, 420)` m across, its texels anchored to
@@ -167,14 +174,22 @@ The same cut and crossing ages drive the wet sheen on a nearby submarine
   two boats stopped in a 10 m/s wind show a faint
   rim of disturbed water at the waterline, in a storm some white water round the hull),
   a function of the sea at the game's time.
-- **Run-up on a boat**. Where a crest rises against a station, the hull diverts
-  55 % of that rise (up to 0.75 m) into a ridge along its side with a shallower
-  trough outside it. The ridge follows the cut, fades with immersion and spills
-  foam over the casing as it overtops the local freeboard. The steady heap and
-  trough lose strength near drowned stations over a lateral distance of one beam.
-  This local surface model does not feed forces back into the boat's motion.
-  `a_crest_diverts_round_the_casing_then_spills_over_it` checks the ridge, trough,
-  dry and awash deck and the disappearance of run-up when deeply submerged.
+- **Run-up on a boat**. At each station the presentation samples the displaced
+  sea on both sides at the measured half breadth. Half the difference in water
+  height, less the vertical offset of the rolled starboard rail, gives
+  `HullStation::cross_wave`. The hull map interpolates this across the beam
+  around the centre cut. The lower rail or the side facing a crest can wash
+  over first. The calm crossing clocks still use the centre line.
+  - The side ridge takes 55 % of local rise (up to 0.75 m) with a shallower return
+    trough. It fades with immersion. The steady heap and trough weaken over one beam.
+  - After masking steady waves, `run_up` carries a crest over the deck, losing
+    9 cm of head per metre inboard with full coverage at 12 cm of excess head.
+    The higher of the sheet and the surfacing film wins.
+  - `DeckWater` retains water on both halves of each station. Gravity transfers
+    it downhill as the boat rolls. The sheet drains by `drain_time`, detaches
+    as the rail clears the sea and feeds the wet paint and the active outlet
+    on its side. A boat without outlet nodes uses procedural streams. Repeated
+    views at one game time share a sample. Rendering exerts no force on the boat.
 - **Placement.** The model's origin is the surfaced waterline (the sim's surfaced draught is
   the model's keel, `documentation/simulation/depth/datum-and-buoyancy.md`) and the renderer draws the hull where
   the game puts it: no draught offset of its own.
@@ -375,11 +390,10 @@ The same cut and crossing ages drive the wet sheen on a nearby submarine
   effects 7.3 ms (1.7 ms CPU record) without, 12.9 ms (4.6 ms) with the hulls in the
   water on the test machine (whose timings varied by about 2 ms between runs). The cut
   adds about 0.012 ms a hull a frame on the CPU (release; pose, 125 slices, the stations'
-  crossings over the history), plus 32 sea queries; on the GPU a cut hull's crossing
+  crossings over the history), before the two extra rail samples per boat station.
+  On the GPU a cut hull's crossing
   terms are evaluated for the two stations round each lattice point.
-- **Not yet.** A crest climbing the casing of a bow driven under at speed (the sea
-  closing over is drawn as white water, not as a wave running up the deck), the water on
-  the deck flowing along it (each station drains on its own), the waves' own rise and the
+- **Not yet.** Fore-and-aft flow between stations, the waves' own rise and the
   hull's own water in the cut, ships' decks from the profile
   (a ship's superstructure counts as deck), the sea level on the hull's own deck seen
-  from the bridge, and wave reflection off a stopped hull.
+  from the bridge, and waves reflected out to sea from a stopped hull.

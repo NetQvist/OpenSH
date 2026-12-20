@@ -6,7 +6,7 @@ const WELL_REACH: f32 = 14.0;
 /// The welling's height (m) at which the water over the hull is fully pale.
 const WELL_PALE: f32 = 0.3;
 /// The film's depth (m) drawn at all, and fully white.
-const FILM_SHOWN: f32 = 0.03;
+pub(super) const FILM_SHOWN: f32 = 0.03;
 const FILM_WHITE: f32 = 0.2;
 /// The rings round a surfacing hull: their speed (m/s; a hull faster than this leaves
 /// them behind, none drawn round it), height (m) for the observed surfacing's shed water
@@ -23,6 +23,10 @@ const TRAIL_SPREAD: f32 = 0.08;
 /// (m). Beyond the lip the displaced water goes into a broader return trough.
 const WAVE_REFLECTION: f32 = 0.55;
 const RUNUP_LIMIT: f32 = 0.75;
+/// Head lost per metre of deck crossed and head for full sheet coverage
+/// (m). Our fits for a thin wash that retreats with the incident crest.
+const SHEET_LOSS: f32 = 0.09;
+const SHEET_HEAD: f32 = 0.12;
 
 /// Waterline half breadth `x` metres behind the stem (as the wakes': a fine entry over the
 /// first 15 %, narrower at the stern).
@@ -166,13 +170,30 @@ pub(super) fn hull_sample_amp(h: &HullWater, amp: f32, trail: &Trail, x: f32, y:
         None => local_terms(h, Local::whole(h), [height, foam], at),
         Some(c) => {
             let (i, f) = station_at(l, x);
-            let a = local_terms(h, Local::station(&c.stations[i]), [height, foam], at);
+            let (left, right) = (&c.stations[i], &c.stations[i + 1]);
+            let a = local_terms(h, Local::station(left), [height, foam], at);
+            let mut terms = a;
             if f > 0.0 {
-                let next = local_terms(h, Local::station(&c.stations[i + 1]), [height, foam], at);
-                std::array::from_fn(|k| a[k] + (next[k] - a[k]) * f)
-            } else {
-                a
+                let next = local_terms(h, Local::station(right), [height, foam], at);
+                terms = std::array::from_fn(|k| a[k] + (next[k] - a[k]) * f);
             }
+            let mix = |a: f32, b: f32| a + (b - a) * f;
+            let cross = mix(left.cross_wave, right.cross_wave);
+            let side = (y / (ay - o).max(0.01)).clamp(-1.0, 1.0);
+            let wave = mix(left.wave, right.wave) + side * cross;
+            let deck = mix(left.deck, right.deck);
+            run_up(wave, deck, b, o, inside, &mut terms);
+            let pool = |s: &HullStation| {
+                s.retained[0] + (s.retained[1] - s.retained[0]) * (0.5 + 0.5 * side)
+            };
+            runoff(
+                mix(pool(left), pool(right)),
+                deck - wave,
+                outside,
+                inside,
+                &mut terms,
+            );
+            terms
         }
     };
     trail_terms(trail, (x, outside, inside), &mut v);
@@ -242,19 +263,6 @@ fn local_terms(h: &HullWater, local: Local, base: [f32; 2], p: Point) -> [f32; 4
         foam = foam.max(0.9 * rim);
         aerated = aerated.max(rim);
     }
-    // Divert an incident crest round the sides. As the deck goes under, the flow
-    // rolls over it instead. Neither case starts a new crossing clock.
-    if local.wave > 0.0 && piercing > 0.0 {
-        let runup = (WAVE_REFLECTION * local.wave).min(RUNUP_LIMIT) * piercing;
-        let width = (0.32 * b).max(1.5);
-        let r = p.outside / width;
-        let lip = gauss(r);
-        height += runup * (lip - 0.4 * gauss((r - 2.0) / 1.4)) * (1.0 - p.inside);
-        let spill = 1.0 - smoothstep(-0.3, 0.1, freeboard - runup);
-        let broken = (runup / RUNUP_LIMIT) * lip * (1.0 - p.inside * (1.0 - spill));
-        foam = foam.max(broken);
-        aerated = aerated.max(broken);
-    }
     // Mask a crest progressively as the casing breaks through.
     if height > 0.0 {
         height *= 1.0 - p.inside * smoothstep(-0.25, 0.15, freeboard);
@@ -271,6 +279,46 @@ fn local_terms(h: &HullWater, local: Local, base: [f32; 2], p: Point) -> [f32; 4
         aerated.clamp(0.0, 1.0),
         contact,
     ]
+}
+
+/// The water on the deck detaches from a receding wave. Beyond the
+/// attached reach the wet paint and streams carry the flow to the sea.
+fn runoff(depth: f32, free: f32, outside: f32, inside: f32, v: &mut [f32; 4]) {
+    if depth <= 0.0 {
+        return;
+    }
+    let wet = smoothstep(0.0, FILM_SHOWN, depth) * smoothstep(-0.4, 0.0, free);
+    let joined = 1.0 - smoothstep(0.25, 0.75, free);
+    let sheet = (free + depth).max(0.0);
+    let edge = gauss(outside / 1.5) * wet * (1.0 - inside);
+    v[0] += (sheet - v[0]).max(0.0) * inside * joined * wet + depth * edge;
+    let broken = depth / FILM_WHITE * (inside * joined * wet + edge);
+    v[1] = v[1].max(broken);
+    v[2] = v[2].max(broken);
+}
+
+pub(super) fn crest_rise(wave: f32, freeboard: f32) -> f32 {
+    (WAVE_REFLECTION * wave).clamp(0.0, RUNUP_LIMIT) * smoothstep(-2.0, 0.3, freeboard)
+}
+
+/// Incident wave at the posed side, after the hull masks the steady waves.
+/// The water can only cross as much deck as its remaining head clears.
+/// Merge with water already draining from a surfacing boat.
+fn run_up(wave: f32, deck: f32, beam: f32, offset: f32, inside: f32, v: &mut [f32; 4]) {
+    let freeboard = deck - wave;
+    let rise = crest_rise(wave, freeboard);
+    if rise <= 0.0 {
+        return;
+    }
+    let r = offset.max(0.0) / (0.32 * beam).max(1.5);
+    let lip = gauss(r);
+    let head = (rise + SHEET_LOSS * offset.min(0.0)).max(0.0);
+    let spill = smoothstep(0.0, SHEET_HEAD, head - freeboard);
+    let outside = rise * (lip - 0.4 * gauss((r - 2.0) / 1.4));
+    v[0] += outside * (1.0 - inside) + (head - v[0]).max(0.0) * spill * inside;
+    let broken = (rise / RUNUP_LIMIT) * lip * (1.0 - inside * (1.0 - spill));
+    v[1] = v[1].max(broken);
+    v[2] = v[2].max(broken);
 }
 
 /// How much of the steady wave system stands, fading as the deck goes under: of the bow's

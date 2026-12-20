@@ -41,6 +41,14 @@ const REACTIVE: f32 = 0.9;
 // The sea's waves: the clipping box's size (times the usual) and the least blend weight.
 const SEA_CLIP: f32 = 0.5;
 const SEA_BLEND: f32 = 0.35;
+// Motion in output pixels. Limit the history of moving highlights when
+// their old luma falls outside the current neighbourhood's core.
+const GLINT_MOTION: vec2<f32> = vec2<f32>(0.15, 1.25);
+const GLINT_REPAIR: f32 = 0.35;
+const GLINT_FILTER: f32 = 0.55;
+// With a steady camera, give centred samples a little more weight to
+// converge on fine edges without holding onto the first jitter phase.
+const STILL_WEIGHT: f32 = 1.15;
 
 struct Params {
     // xy: render size in pixels; zw: output size in pixels.
@@ -202,11 +210,35 @@ fn resolve(pos: vec2<f32>) -> vec3<f32> {
     if own < 0.25 {
         shadow = smoothstep(SHADOW_START, SHADOW_FULL, shadow_change);
     }
+    let pixels = length(motion * output);
+    if own < 0.25 {
+        alpha *= mix(STILL_WEIGHT, 1.0, smoothstep(0.0, GLINT_MOTION.x, pixels));
+    }
     if waves {
         alpha = max(alpha, SEA_BLEND);
     }
+    // Paused water has only the camera's motion. A highlight moving
+    // across another fixed surface can leave the same stale reflection.
+    var repair = 0.0;
+    var filter_share = 0.0;
+    if waves || (own < 0.25 && nearest > 0.0 && pixels > GLINT_MOTION.x) {
+        let moving = smoothstep(GLINT_MOTION.x, GLINT_MOTION.y, pixels);
+        let mismatch = abs(to_ycocg(history).x - to_ycocg(current).x);
+        let stale = smoothstep(0.015, 0.09, mismatch - 0.35 * sigma.x);
+        let highlight = smoothstep(0.12, 0.5, mean.x + sigma.x);
+        repair = GLINT_REPAIR * moving * highlight * (0.25 + 0.75 * stale);
+        // Suppress a single bright sample before it enters the history.
+        // Preserve the silhouette of hard edges and reactive particles.
+        let soft = 1.0 - smoothstep(0.08, 0.20, sigma.x);
+        filter_share = GLINT_FILTER * moving * highlight * soft * (1.0 - reactive);
+    }
     alpha = max(alpha, max(shadow, REACTIVE * reactive));
-    return clamp(mix(clipped, current, alpha), vec3<f32>(0.0), vec3<f32>(params.clip.y));
+    // A single jittered highlight is a noisy substitute for rejected
+    // history. Use the existing neighbourhood estimate for that share.
+    let neighborhood = from_ycocg(mean);
+    let clean = mix(clipped, neighborhood, repair);
+    let sample = mix(current, neighborhood, filter_share);
+    return clamp(mix(clean, sample, alpha), vec3<f32>(0.0), vec3<f32>(params.clip.y));
 }
 
 @fragment

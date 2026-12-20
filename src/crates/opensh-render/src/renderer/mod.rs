@@ -393,6 +393,8 @@ pub struct Renderer {
     /// The camera of the last prepared frame is below the sea surface (its exposure takes
     /// [`crate::ocean::UNDERWATER_EXPOSURE_EV`]).
     camera_under_water: bool,
+    /// Distance below the local wave at the eye (m), zero in air.
+    eye_depth: f32,
     /// The pre-exposure of the last prepared frame ([`crate::UnderwaterLook::eye_gain`] at
     /// its camera's depth; 1 above the water): an under-water frame is stored this many
     /// times brighter than its scene (`documentation/rendering/under-water/exposure-and-tint.md`, "Exposure").
@@ -570,6 +572,7 @@ impl Renderer {
             bloom_pass: passes.bloom_pass,
             exposure_pass: passes.exposure_pass,
             camera_under_water: false,
+            eye_depth: 0.0,
             water_eye_gain: 1.0,
             water_store_gain: 1.0,
             water_tint: [[0.0; 4]; 2],

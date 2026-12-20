@@ -40,6 +40,8 @@ use opensh_core::math::smoothstep;
 
 mod cut;
 pub use cut::*;
+mod deck;
+pub use deck::*;
 mod field;
 pub(crate) use field::*;
 mod laws;
@@ -211,6 +213,10 @@ pub struct HullStation {
     /// Wave height relative to the moving deck (m). Subtract from the calm freeboard
     /// to get the actual cut. Zero without a wave sample.
     pub wave: f32,
+    /// Half the starboard minus port rise against the rolled deck (m).
+    pub cross_wave: f32,
+    /// Retained crest water on the port and starboard halves of the casing (m).
+    pub retained: [f32; 2],
     /// The deck's vertical speed here (m/s, positive rising).
     pub rise_rate: f32,
     /// Seconds since the deck here last crossed the sea level ([`f32::INFINITY`]: long ago).
@@ -246,10 +252,12 @@ impl HullCutStations {
             && self.entry_draught.is_finite()
             && self.stations.iter().all(|s| {
                 s.half_breadth.is_finite()
+                    && s.retained.iter().all(|d| (0.0..=RETAINED_MAX).contains(d))
                     && s.half_breadth >= 0.0
                     && [
                         s.deck,
                         s.wave,
+                        s.cross_wave,
                         s.rise_rate,
                         s.crossing_rate,
                         s.crossing_speed,

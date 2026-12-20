@@ -11,6 +11,13 @@ use opensh_render::hullwater::{
 
 use super::*;
 
+/// Reuse the last cut and keep water between successive wave samples.
+#[derive(Debug, Default, Clone)]
+pub(super) struct TrackedCut {
+    pub cut: HullCut,
+    pub water: opensh_render::hullwater::DeckWater,
+}
+
 /// How long a boat's calm-water history reaches back (s): the crossing looks last
 /// [`SETTLE_TIME`].
 const HISTORY: f64 = SETTLE_TIME as f64 + 2.0;
@@ -150,6 +157,7 @@ pub(super) fn stations(
     now: &CalmSample,
     calm: Option<(&CalmHistory, f64)>,
     wet: Option<(f32, f32)>,
+    water: Option<(&SeaGrids, DVec3, DVec3)>,
 ) -> HullCutStations {
     let length = profile.length();
     let wet = wet.map_or([0.0, length], |(a, b)| {
@@ -165,10 +173,22 @@ pub(super) fn stations(
             Some((history, heave_rate)) => {
                 let crossing = history.crossed(now, p);
                 let deck = now.height(p) as f32;
+                // Measure the incident slope on the posed rails. Roll lowers
+                // one rail while lifting the other. Keep the centre sample
+                // for the calm crossing clocks and the keel cut.
+                let cross_wave = water.map_or(0.0, |(sea, origin, right)| {
+                    let mid = origin + cut.station(k).deck.as_dvec3();
+                    let side = right * f64::from(half_breadth);
+                    let difference =
+                        surface(Some(sea), mid + side) - surface(Some(sea), mid - side);
+                    (0.5 * difference - side.y) as f32
+                });
                 HullStation {
                     half_breadth,
                     deck,
                     wave: deck - cut.station(k).margin(),
+                    cross_wave,
+                    retained: [0.0; 2],
                     rise_rate: (heave_rate + history.pitch_rate * now.lever(p)) as f32,
                     crossing_age: crossing.map_or(f32::INFINITY, |c| (now.t - c.t).max(0.0) as f32),
                     crossing_rate: crossing.map_or(0.0, |c| c.rate as f32),

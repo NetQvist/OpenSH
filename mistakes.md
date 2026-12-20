@@ -18,6 +18,31 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-20 — jitter in moving reflections
+- What happened: rejecting more temporal history reduced trails but made the
+  sun path flicker more on a pan. Extending stationary history also slowed
+  fine-edge convergence in the supersampling test.
+- Cause: a single jittered highlight is a noisy estimate of the reflected sky.
+- Fix: use the neighbourhood mean for the stale share and adjust the static
+  sample weight separately.
+- Prevention / migrated to: check both return error and frame variation on
+  the same camera path, plus the existing supersampled edge test.
+
+### 2026-12-20 — sky showing below a wave during a crossing
+- What happened: a few frames exposed sky and a dark hull strip beneath a crest.
+- Cause: a flat camera split disagreed with the sloping mesh at the near plane.
+- Fix: share the local wave tangent between clipping, shading and tint. Keep
+  ray elevation independent of the slope.
+- Prevention / migrated to: the crossing replay in `instructions/rendering.md`
+  and the tilted surface case in the waterline cut test.
+
+### 2026-12-20 — contact shading without a measured waterline
+- What happened: a stopped generic hull changed the open sea in the GPU test.
+- Cause: the first contact pass treated the fallback wake outline as a measured hull.
+- Fix: supply the narrow band only for model cuts. Clear the side samples otherwise.
+- Prevention / migrated to: the two hull-water GPU cases check the generic wake
+  and the measured sides separately. See `instructions/rendering.md`.
+
 ### 2026-12-19 — destroyers sank themselves and lost boats that only ran ahead
 - What happened: in `real_asw_kill` only 52 of 132 cases sank the boat. At 30 m a
   destroyer set its charges near the surface and sank on its own blasts. A boat running at

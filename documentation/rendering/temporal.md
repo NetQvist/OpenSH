@@ -145,7 +145,15 @@ written):
   where particles cover the pixel, 0.9 × the reactive mask (as AMD FidelityFX Super
   Resolution 2 publishes: their coverage, 0.25 where a particle with its own motion owns
   the pixel); on the moving sea at least 0.35, with the clipping box
-  halved.
+  halved. Both sea passes follow the wave tangent at the eye.
+- **Reflections.** When a bright highlight disagrees with its history,
+  replace up to 35 % of the clipped history with the current neighbourhood
+  mean. For low-contrast glints also blend up to 55 % of that mean into
+  the new sample, fading the filter on sharp edges or reactive particles.
+  This covers a camera pan over a frozen sea, where only camera motion
+  is available. The response fades below 1.25 pixels of motion and is gone
+  at 0.15 pixels. Below that, surfaces with camera motion alone give the new
+  frame up to 15 % more weight to resolve fine stationary edges.
 
 Each view keeps its own history (`TemporalView`): the main view and the secondary view
 (the event camera's inset, which writes its picture as a second target of the same pass).

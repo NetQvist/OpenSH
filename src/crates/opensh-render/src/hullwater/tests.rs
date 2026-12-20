@@ -32,24 +32,53 @@ fn paint_film_follows_the_sea_drains_and_clears() {
     let eye = h.position + Vec3::Y * 10.0;
     let surface = |_: f32, z: f32| Some(0.01 * z);
     let mut rows = [[0.0; 4]; 5];
+    let mut edges = Waterlines::default();
     let mut lines = Vec::new();
     for age in [0.0, 14.0, f32::INFINITY] {
         h.crossing_age = age;
         let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
         assert!(field.update(&state, eye, 1));
-        assert_eq!(field.paint_films(eye, surface, &mut rows[..4]), 0);
-        assert_eq!(field.paint_films(eye, surface, &mut rows), 1);
+        assert_eq!(
+            field.paint_films(eye, surface, &mut rows[..4], &mut edges),
+            0
+        );
+        assert_eq!(field.paint_films(eye, surface, &mut rows, &mut edges), 1);
         let (bow, stern) = (rows[2][0], rows[4][3]);
         assert!((stern - bow - 0.01 * h.length).abs() < 1e-5);
         lines.push(bow);
     }
     assert!(lines[0] > lines[1] && lines[1] > lines[2]);
     assert_eq!(
-        field.paint_films(eye + Vec3::Z * 400.0, surface, &mut rows),
+        field.paint_films(eye + Vec3::Z * 400.0, surface, &mut rows, &mut edges),
         0
     );
     field.clear();
-    assert_eq!(field.paint_films(eye, surface, &mut rows), 0);
+    assert_eq!(field.paint_films(eye, surface, &mut rows, &mut edges), 0);
+}
+
+#[test]
+fn contact_follows_each_side_at_rest_and_fades_as_the_casing_dives() {
+    let mut field = HullField::default();
+    let mut h = HullWater {
+        speed: 0.0,
+        ..boat()
+    };
+    let eye = h.position + 10.0 * Vec3::Y;
+    let mut rows = [[0.0; 4]; 5];
+    let mut edges = Waterlines::default();
+    let surface = |x: f32, _: f32| Some(0.1 * (x - h.position.x));
+    for (deck, expected) in [(1.8, 1.0), (-1.0, 0.0)] {
+        h.deck = deck;
+        h.cut = Some(uniform_cut(&h));
+        let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
+        assert!(field.update(&state, eye, 1));
+        assert_eq!(field.paint_films(eye, surface, &mut rows, &mut edges), 1);
+        let [port, starboard, width, exposed] = edges[0][STATIONS / 2];
+        assert!((width - 0.5 * h.beam).abs() < 1e-5);
+        assert!((port + 0.1 * width).abs() < 1e-5);
+        assert!((starboard - 0.1 * width).abs() < 1e-5);
+        assert!((exposed - expected).abs() < 1e-5);
+    }
 }
 
 /// Hull-frame (x behind the stem, y to the side) → render frame (x, z).
@@ -497,6 +526,28 @@ fn mip_chain_keeps_the_mean_and_matches_the_shader() {
 }
 
 #[test]
+fn retained_water_pours_off_only_the_loaded_rail_without_stream_nodes() {
+    let mut h = boat();
+    let mut cut = uniform_cut(&h);
+    for s in &mut cut.stations {
+        s.retained = [0.0, RETAINED_MAX];
+    }
+    h.cut = Some(cut);
+    let mut state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
+    let render = |state: &HullWaterState| {
+        let mut g = ParticleGroups::default();
+        drain(state, 7.5, 1.0, h.position, &|_, _| 0.0, &mut g);
+        g
+    };
+    let groups = render(&state);
+    let drops = &groups.as_slice()[0];
+    assert!(!drops.is_empty());
+    assert!(drops.iter().all(|p| p.pos.x > h.position.x));
+    state.streamed.push(h.position);
+    assert!(render(&state).as_slice().is_empty());
+}
+
+#[test]
 fn deck_drains_after_surfacing() {
     let flat = |_: f32, _: f32| 0.0;
     let h = HullWater {
@@ -505,7 +556,7 @@ fn deck_drains_after_surfacing() {
     };
     let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
     let mut g = ParticleGroups::default();
-    drain(&state, 1.0, h.position, &flat, &mut g);
+    drain(&state, 1.0, 1.0, h.position, &flat, &mut g);
     let g = g.as_slice();
     assert_eq!(g.len(), 1);
     assert!(g[0].len() > 10);
@@ -515,13 +566,13 @@ fn deck_drains_after_surfacing() {
     };
     let state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[late] });
     let mut g = ParticleGroups::default();
-    drain(&state, 1.0, h.position, &flat, &mut g);
+    drain(&state, 1.0, 1.0, h.position, &flat, &mut g);
     assert!(g.as_slice().is_empty());
     // A hull whose stream set draws its water: none of ours.
     let mut state = HullWaterState::from_frame(&HullWaterFrame { hulls: &[h] });
     state.streamed.push(h.position);
     let mut g = ParticleGroups::default();
-    drain(&state, 1.0, h.position, &flat, &mut g);
+    drain(&state, 1.0, 1.0, h.position, &flat, &mut g);
     assert!(g.as_slice().is_empty());
 }
 
@@ -677,6 +728,8 @@ fn uniform_cut(h: &HullWater) -> HullCutStations {
             ),
             deck: h.deck,
             wave: 0.0,
+            cross_wave: 0.0,
+            retained: [0.0; 2],
             rise_rate: h.rise_rate,
             crossing_age: h.crossing_age,
             crossing_rate: whole.crossing_rate,
@@ -955,8 +1008,65 @@ fn a_crest_diverts_round_the_casing_then_spills_over_it() {
     assert!(sample(1.0, 4.0)[0] > 0.2);
     assert!(sample(1.0, 7.0)[0] < -0.05);
     assert!(sample(1.0, 0.0)[1] < 0.05);
+    // The undisturbed crest is still 30 cm below the deck. Water runs
+    // over the crown, falls towards the centre and recedes with the wave.
+    let crown = sample(1.5, 0.0)[0];
+    assert!(crown > h.deck - 1.5 && crown < sample(1.5, 2.0)[0]);
+    assert!(sample(1.0, 0.0)[0] < 0.05);
     assert!(sample(2.0, 0.0)[1] > 0.5);
     assert_eq!(sample(5.0, 4.0), [0.0; 4]);
+}
+
+#[test]
+fn run_up_follows_the_lower_rail_and_reverses_with_the_sea() {
+    let mut h = HullWater {
+        speed: 0.0,
+        ..boat()
+    };
+    let mut cut = uniform_cut(&h);
+    let mut height = |cross, y| {
+        for s in &mut cut.stations {
+            s.wave = 1.1;
+            s.cross_wave = cross;
+        }
+        h.cut = Some(cut);
+        let p = world(&h, 0.5 * h.length, y);
+        hull_water_height(&h, p.x, p.y)
+    };
+    let high = height(0.55, 2.0);
+    assert!(high > 0.4 && height(0.55, -2.0) == 0.0);
+    assert!((height(-0.55, -2.0) - high).abs() < 1e-4);
+    assert_eq!(height(0.0, 2.0), 0.0);
+}
+
+#[test]
+fn a_crest_leaves_a_draining_pool_on_its_own_side() {
+    let mut h = HullWater {
+        speed: 0.0,
+        ..boat()
+    };
+    h.cut = Some(uniform_cut(&h));
+    let mut memory = DeckWater::default();
+    let mut step = |time, wave, cross| {
+        for s in &mut h.cut.as_mut().unwrap().stations {
+            s.wave = wave;
+            s.cross_wave = cross;
+        }
+        memory.advance(time, &mut h);
+        h
+    };
+    let depths = |h: HullWater| h.cut.unwrap().stations[STATIONS / 2].retained;
+    step(0.0, 1.1, 0.6);
+    let peak = step(0.5, 1.1, 0.6);
+    let [port, starboard] = depths(peak);
+    assert!(starboard > port && starboard <= RETAINED_MAX);
+    assert!(outlet_strength(&peak, 32.0, 3.0) > outlet_strength(&peak, 32.0, -3.0));
+    assert_eq!(depths(step(0.5, 0.0, 0.0)), depths(peak));
+    let tail = depths(step(0.6, 0.0, 0.0));
+    assert!(tail[1] > 0.0 && tail.iter().sum::<f32>() < port + starboard);
+    assert_eq!(depths(step(2.0, 0.0, 0.0)), [0.0; 2]);
+    step(2.5, 1.5, 0.0);
+    assert_eq!(depths(step(1.0, 0.0, 0.0)), [0.0; 2]);
 }
 
 #[test]

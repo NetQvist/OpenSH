@@ -45,14 +45,18 @@
   including the compose pass's input. HDR retains its floating-point result.
   `gpu_under_water_dark_tint_preserves_fractional_steps_and_black` checks a half
   step, a repeat frame and an opaque black tint.
-- **Exposure**: while the camera is under water (`Renderer::camera_under_water`, the camera
-  below the wavy surface above it) the auto exposure meters the frame in full (adaptation
+- **Exposure near the waterline.** With a data sky the main automatic meter
+  eases from the sky's target at the local surface to full underwater metering
+  at 85 cm depth. `surface_meter` blends in stops after correcting for the
+  water's storage gain. A short dip leaves less excess exposure on emerging.
+  The eye keeps adapting throughout. Manual exposure and insets are unchanged.
+- **Exposure at depth.** The auto exposure meters the frame in full (adaptation
   strength 1 instead of 0.75) and shows its average at the far water's own display
   brightness instead of mid-grey (`UnderwaterLook::key_ev`: the fog colour's luminance
   through the tonemap's curve, against the meter's key; −0.25 EV for the stock day's
   50,84,103, −2.5 for a night's 12,21,24) plus `UNDERWATER_EXPOSURE_EV` 0.25, its upper
   limit raised by `UNDERWATER_MAX_EV_RAISE` 2.5 EV: the water shows its fog colour at
-  every time of day, in every weather and at every depth, in the
+  every time of day and in every weather in the
   brightness its table gives it. Shown at mid-grey, every water looked alike and a hull in
   a dark water (a night's, GWX's) came out white. With the above-water metering the water
   was half as bright as intended by day, dark grey at dusk and black at night.

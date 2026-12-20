@@ -1,7 +1,7 @@
 //! Hulls in the water on the GPU (`documentation/rendering/hulls-in-water.md`, "Hulls in the water"): no
 //! hulls draw frames byte-identical to frames without the call; a hull under way changes
-//! the sea round it and leaves the sea far ahead of its stem untouched; a long-settled,
-//! stopped hull changes nothing. Skips cleanly without a GPU adapter.
+//! the sea round it and leaves the sea far ahead of its stem untouched. At rest
+//! only a measured waterline shades the sides. Skips cleanly without a GPU adapter.
 
 use crate::common::renderer;
 use glam::{DVec2, Vec3, Vec4};
@@ -143,6 +143,47 @@ fn gpu_hull_water_paint_film_stays_on_the_boat() {
 }
 
 #[test]
+fn gpu_hull_water_stopped_boat_shades_only_the_cut_edges() {
+    use opensh_render::hullwater::{HullCutStations, HullStation, STATIONS};
+
+    let Some(mut r) = renderer() else { return };
+    set_sea(&mut r);
+    r.set_bloom_settings(opensh_render::BloomSettings::OFF);
+    let plain = render(&mut r);
+    let mut hull = HullWater {
+        speed: 0.0,
+        ..boat()
+    };
+    let station = HullStation {
+        half_breadth: 0.5 * hull.beam,
+        deck: hull.deck,
+        crossing_age: f32::INFINITY,
+        ..Default::default()
+    };
+    hull.cut = Some(HullCutStations {
+        wet: [0.0, hull.length],
+        entry_draught: 0.0,
+        stations: [station; STATIONS],
+    });
+    r.set_hull_water(Some(&HullWaterFrame { hulls: &[hull] }));
+    let shaded = render(&mut r);
+    let changed = |x: f32| {
+        (-20..=20)
+            .filter(|&z| {
+                let (i, j) = pixel_of(x, z as f32).expect("on screen");
+                let (a, b) = (plain.pixel(i, j), shaded.pixel(i, j));
+                (0..3).any(|c| a[c].abs_diff(b[c]) > 2)
+            })
+            .count()
+    };
+    for sign in [-1.0, 1.0] {
+        assert!(changed(sign * station.half_breadth) > 0);
+        assert_eq!(changed(sign * hull.beam), 0);
+    }
+    assert_eq!(changed(0.0), 0);
+}
+
+#[test]
 fn gpu_hull_water_deforms_the_sea_round_the_hull_only() {
     let Some(mut r) = renderer() else { return };
     set_sea(&mut r);
@@ -150,7 +191,7 @@ fn gpu_hull_water_deforms_the_sea_round_the_hull_only() {
     // No hulls: byte-identical.
     r.set_hull_water(Some(&HullWaterFrame { hulls: &[] }));
     assert_eq!(render(&mut r), plain, "an empty frame changes nothing");
-    // Stopped and long settled: nothing to draw either.
+    // A generic wake has no measured sides to shade when stopped.
     let still = HullWater {
         speed: 0.0,
         ..boat()
