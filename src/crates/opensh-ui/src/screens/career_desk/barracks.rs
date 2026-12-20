@@ -1,4 +1,7 @@
 use super::*;
+// A press on a man becomes a drag by the interface's shared rule, in layout pixels at the
+// page's scale.
+use crate::placement::drag_started;
 
 mod actions;
 mod show;
@@ -36,9 +39,6 @@ struct ManDrag {
     /// Moved far enough to be a drag rather than a click.
     moved: bool,
 }
-
-/// Pointer travel (screen pixels) that turns a press on a man into a drag.
-const DRAG_START: f32 = 4.0;
 
 /// CREW (`Page barracks`): the boat's compartment pictures filled with the career's men
 /// (the crew page's binding, `hud::pages::Crew`; officers' portraits from the data) where a

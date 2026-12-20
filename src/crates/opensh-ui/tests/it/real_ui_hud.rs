@@ -2078,3 +2078,70 @@ fn real_ui_hud_binoculars_show_their_view() {
         }
     });
 }
+
+/// One canvas per layout: stock's is 1024x768, the packs' 1920x1080 (read from the
+/// full-screen items); the packs' stock-page lists fit 1024x768; OAE's recognition manual
+/// sits at the left edge of the 1080 canvas; the pause banner is drawn centred while paused.
+#[test]
+#[ignore]
+fn real_ui_hud_layout_canvas_manual_and_pause_banner() {
+    use opensh_app::profile::{ProfileId, ProfileSettings};
+    use opensh_ui::tree::Canvas;
+    data::par_data_sets(|label, vfs| {
+        let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        let (id, want) = match label {
+            "stock" => (ProfileId::Stock, Canvas::STOCK),
+            "oae" => (ProfileId::Oae, Canvas::WIDE),
+            _ => (ProfileId::Gwx, Canvas::WIDE),
+        };
+        assert_eq!(ui.tree.layout_canvas(), want, "[{label}] layout canvas");
+        let pages = ProfileSettings::built_in(id)
+            .get_list("UI", "StockPages")
+            .map(|r| r.value)
+            .unwrap_or_default();
+        let issues = ui.tree.recentre_stock_pages(&pages);
+        assert!(issues.is_empty(), "[{label}] {issues:?}");
+        // The manual's rectangle: at the canvas's left edge, on the layout's canvas.
+        let manual = ui
+            .tree
+            .find_page("recognition manual")
+            .expect("manual page");
+        assert_eq!(ui.tree.canvas(manual), want, "[{label}] manual canvas");
+        let rec = ui
+            .tree
+            .subtree(manual)
+            .into_iter()
+            .find(|&n| ui.tree.layout.items[n].name.as_deref() == Some("Rec manual"))
+            .expect("Rec manual");
+        let r = ui.tree.nodes[rec].rect.expect("manual rectangle");
+        assert_eq!(r.x, 0.0, "[{label}] manual at the left edge");
+        assert!(want.holds(&r), "[{label}] manual on its canvas: {r:?}");
+        // The pause banner, drawn on a screen of the canvas's size: centred across.
+        let mut hud = Hud::new(&ui);
+        let (w, h) = (want.width as u32, want.height as u32);
+        let paused = HudModel {
+            paused: true,
+            ..cruising()
+        };
+        hud.update(&ui, paused);
+        let list = hud.draw(&mut ui, Viewport::new(w, h));
+        let banner = ui.tree.find_page("Pause game").expect("pause group");
+        let placed = list
+            .placed
+            .iter()
+            .find(|p| p.node == banner)
+            .expect("pause banner drawn");
+        let centre = placed.rect.x + placed.rect.w * 0.5;
+        assert!(
+            (centre - w as f32 * 0.5).abs() <= 1.5,
+            "[{label}] banner centre {centre} of {w}"
+        );
+        assert_eq!(hud.pages().last(), Some(&banner), "[{label}] drawn last");
+        hud.update(&ui, cruising());
+        let list = hud.draw(&mut ui, Viewport::new(w, h));
+        assert!(
+            !list.placed.iter().any(|p| p.node == banner),
+            "[{label}] no banner while running"
+        );
+    });
+}

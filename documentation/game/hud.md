@@ -88,6 +88,12 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   pieces reaching a canvas edge stick to it, the rest move with the centred canvas, so the
   GWX strip (log, four dials, time box) stays one block at any aspect and its chart tabs
   stay at the right edge (fitted to side-by-side screenshot with GWX; stills at 1280x720 and 2576x1040 in `tools/local/game/gwx-hud/`).
+- **Pause banner.** While the game is paused (`HudModel::paused`) the layout's `Pause
+  game` group ("GAME PAUSED", string 90, over its dark shadow copy, both *data*) is drawn
+  after the station pages and the HUD page (`Hud::pause_page`, bound by name in the HUD
+  page's binding), placed whole on the layout's canvas (`ui/pipeline.md`, "Canvas per
+  layout"): stock centres it on x 512 with its top 190 px from the top of 768, the packs on
+  x 961 of 1920. The menus are drawn over the HUD and cover it.
 - **Drawing.** The HUD's draw list goes to the renderer's interface layer (GPU, over the
   tonemapped frame) every frame. Under it: nothing on the 3D stations; on the optics black
   around the page's opening and a circular mask in it (periscopes), the 3D view showing
@@ -106,7 +112,8 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   far off-centre; an off-axis projection in `opensh-render` would make it exact).
 - **Input.** Mouse events go to the HUD first (`Hud::handle`); only those it does not use
   reach the camera, map or crew screen (a camera drag that started off the HUD continues
-  over it). Commands map through `game_hud::ops` to the same actions as the keys
+  over it). A press on a torpedo, a man or the chart becomes a drag by the interface's
+  rule in layout pixels (`ui/pipeline.md`, "Drags"). Commands map through `game_hud::ops` to the same actions as the keys
   (`controls::to_commands`, `AttackUi::apply`) or game operations. The pattern dials send
   `TdcCommand::StraightRun`/`PatternLeg` (metres), `SecondGyro` and `PatternAngle` (the
   dial's size; degrees to radians); a damage-page click sends the damage-control team

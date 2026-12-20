@@ -171,8 +171,6 @@ const STRIP_PAD: i32 = 6;
 /// Widest HUD drawn over a map: the HUD picks its large text from 1100 px on, which would
 /// cover the chart.
 const HUD_WIDTH_ON_MAP: u32 = 1099;
-/// Mouse movement (pixels) that turns a click into a drag.
-const DRAG_THRESHOLD: f64 = 4.0;
 /// Pick radius for the eraser (pixels).
 const PICK_PX: f64 = 8.0;
 /// Contact vector length on the attack map / navigation map (seconds of travel).
@@ -224,7 +222,30 @@ struct TorpedoTrack {
 struct Press {
     start: DVec2,
     last: DVec2,
-    travelled: f64,
+    /// The press has become a drag (it stays one until released).
+    dragged: bool,
+}
+
+impl Press {
+    /// A press at `pos` (screen pixels).
+    fn new(pos: DVec2) -> Press {
+        Press {
+            start: pos,
+            last: pos,
+            dragged: false,
+        }
+    }
+
+    /// The pointer moved to `pos` on a chart drawn at `layout_scale` screen pixels per
+    /// layout pixel: whether the press is a drag now, by the interface's shared rule
+    /// (`opensh_ui::placement::drag_started`, in the chart's layout pixels).
+    fn track(&mut self, pos: DVec2, layout_scale: f64) -> bool {
+        let d = pos - self.start;
+        self.last = pos;
+        self.dragged |=
+            opensh_ui::placement::drag_started(d.x as f32, d.y as f32, layout_scale as f32);
+        self.dragged
+    }
 }
 
 /// The player's boat as the maps see it.
@@ -368,3 +389,26 @@ pub fn compose(base: RgbaImage, top: &RgbaImage) -> RgbaImage {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod press_tests {
+    use super::*;
+
+    /// The map's presses follow the interface's drag rule in the chart's layout pixels:
+    /// more than 4 across or 3 down, and a drag stays one.
+    #[test]
+    fn a_press_becomes_a_drag_in_chart_layout_pixels() {
+        let at = DVec2::new(100.0, 100.0);
+        let mut p = Press::new(at);
+        assert!(
+            !p.track(at + DVec2::new(4.0, 3.0), 1.0),
+            "inside the box: a click"
+        );
+        assert!(p.track(at + DVec2::new(0.0, 3.5), 1.0));
+        assert!(p.track(at, 1.0), "back at the press point: still a drag");
+        // A chart drawn at two screen pixels per layout pixel needs twice the travel.
+        let mut p = Press::new(at);
+        assert!(!p.track(at + DVec2::new(8.0, -6.0), 2.0));
+        assert!(p.track(at + DVec2::new(-8.5, 0.0), 2.0));
+    }
+}

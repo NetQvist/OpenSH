@@ -137,6 +137,7 @@ impl Shell {
             return;
         }
         let (roots, lang) = (self.vfs.roots().to_vec(), lang.clone());
+        let stock_pages = self.rules.ui_stock_pages.clone();
         let (tx, rx) = mpsc::channel();
         let job_lang = lang.clone();
         let spawned = std::thread::Builder::new()
@@ -144,7 +145,10 @@ impl Shell {
             .spawn(move || {
                 let t = Instant::now();
                 let hud = crate::memory::with_tag(crate::memory::Tag::HUD, || {
-                    GameHud::load(&roots, &lang)
+                    GameHud::load(&roots, &lang).map(|mut h| {
+                        h.ui.tree.recentre_stock_pages(&stock_pages);
+                        h
+                    })
                 })
                 .inspect(|_| {
                     tracing::info!("HUD loaded in {:.2?}", t.elapsed());

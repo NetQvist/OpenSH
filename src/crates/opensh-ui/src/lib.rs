@@ -4,7 +4,7 @@
 //!
 //! | Module | Content |
 //! |--------|---------|
-//! | [`tree`] | item tree, canvas per page, y-up `Pos` → top-down canvas rectangles |
+//! | [`tree`] | item tree, one canvas per layout, y-up `Pos` → top-down canvas rectangles |
 //! | [`placement`] | canvas → screen: uniform scale, centred screen pages, anchored HUD pieces |
 //! | [`assets`] | textures with mip chains, bitmap fonts, string tables |
 //! | [`draw`] | draw list (textured quads, fills) from pages and state; text layout |

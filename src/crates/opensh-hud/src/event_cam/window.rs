@@ -46,10 +46,10 @@ impl WindowNodes {
             close,
             border,
         } = self;
-        // The window is a piece of the HUD: its page is authored on the HUD's canvas. The
-        // mods rebuilt it next to their 1920x1080 HUD without a wide item, so the per-page
-        // rule leaves it on the stock canvas, where OAE's frame and button run off the top
-        // (y-up tops 883 and 872 on a 768-high canvas).
+        // The window is a piece of the HUD: its page is authored on the HUD's canvas (the
+        // layout's one canvas; kept should the HUD page be put on another one). On a
+        // 768-high canvas OAE's frame and button would run off the top (y-up tops 883 and
+        // 872).
         if let Some(hud) = hud {
             let canvas = ui.tree.canvas(hud);
             ui.tree.set_canvas(page, canvas);

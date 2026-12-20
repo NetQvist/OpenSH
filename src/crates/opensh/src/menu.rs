@@ -488,6 +488,8 @@ impl FrontEnd {
             realism.percentage(&settings.realism)
         );
         let mut ui = Ui::load(vfs, &lang, CanvasPolicy::Auto)?;
+        ui.tree
+            .recentre_stock_pages(&crate::profile::ui_stock_pages_of(profile));
         let data = FrontEndData {
             settings,
             realism,

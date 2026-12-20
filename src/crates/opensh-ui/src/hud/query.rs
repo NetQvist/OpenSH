@@ -24,6 +24,7 @@ impl Hud {
             pages.push(h);
         }
         pages.extend(self.layout);
+        pages.extend(self.pause_page());
         if self.help.open
             && let Some(h) = self.help.page
         {

@@ -1,7 +1,7 @@
 //! The HUD page (`Page layout`): its binding by layout name and the strip's items set from
 //! the model each frame (stations column, officers and order rows, title, instrument
 //! pairs, readouts, clock and compression, silent running, stealth meter or visibility
-//! report, message log).
+//! report, message log), and the pause banner (the layout's `Pause game` group).
 
 use std::collections::HashMap;
 
@@ -64,6 +64,26 @@ pub(super) struct Items {
     pub strip: Vec<ItemId>,
     /// Items that show tooltips.
     pub tooltip_boxes: Vec<ItemId>,
+    /// The pause banner: the layout's `Pause game` group, a root of its own ("GAME PAUSED"
+    /// and its dark shadow, both the data's text and font).
+    pub pause: Option<NodeIndex>,
+}
+
+/// The pause banner's group in the layout (*data*: `Pause game`, listed among the pages).
+const PAUSE_GROUP: &str = "Pause game";
+
+/// The pause banner's root node: the root item named [`PAUSE_GROUP`], found by its
+/// listed name or, failing that, by its item name.
+fn pause_group(tree: &UiTree) -> Option<NodeIndex> {
+    let named = |n: NodeIndex| {
+        tree.layout.items[n]
+            .name
+            .as_deref()
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(PAUSE_GROUP))
+    };
+    tree.find_page(PAUSE_GROUP)
+        .filter(|&n| named(n))
+        .or_else(|| (0..tree.nodes.len()).find(|&n| tree.nodes[n].parent.is_none() && named(n)))
 }
 
 /// Shows or hides an item if the layout has it.
@@ -162,6 +182,7 @@ pub(super) fn bind(
     let mut it = Items {
         selection: f("Selection"),
         highlight: f("Highlight"),
+        pause: pause_group(tree),
         ..Default::default()
     };
     state.hide_modal_groups(tree, page);
@@ -482,6 +503,18 @@ pub(super) fn stealth_level(levels: &[(ItemId, f32)], detection: Option<f32>) ->
         .unwrap_or(last)
 }
 
+impl Hud {
+    /// The pause banner's page while the game is paused ([`HudModel::paused`]) and the
+    /// station HUD is up: drawn after the station pages and the HUD page, placed whole on
+    /// the layout's canvas (the data centres it: stock on x 512, the packs on x 961 of
+    /// 1920). The menus cover it (they are drawn over the HUD).
+    pub(super) fn pause_page(&self) -> Option<NodeIndex> {
+        self.items
+            .pause
+            .filter(|_| self.model.paused && self.layout.is_some())
+    }
+}
+
 /// True if the groups `a` and `b` overlap by more than half of the smaller one's width
 /// (an instrument pair drawn in one place).
 fn same_place(tree: &UiTree, a: ItemId, b: ItemId) -> bool {
@@ -629,6 +662,43 @@ fn compression_red(at_max: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_banner_bound_by_name_and_shown_while_paused() {
+        use crate::tree::CanvasPolicy;
+        use opensh_formats::menu::MenuLayout;
+        // A 1920x1080 HUD page and the banner group centred on x 961 (y-up top 578).
+        const L: &str = "[Main groups and pages]\r\n1=3F;Page layout\r\n2=30;Pause game\r\n\r\n\
+            [G3F I1]\r\nType=1027\r\nItemID=0x3F000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page layout\r\n\
+            [G3F I2]\r\nType=1030\r\nItemID=0x3F000001\r\nParentID=0x3F000000\r\nPos=0,1080,1920,1080\r\nName=Night filter\r\n\
+            [G30 I1]\r\nType=1026\r\nItemID=0x30000000\r\nParentID=0x0\r\nPos=761,578,400,100\r\nName=Pause game\r\n\
+            [G30 I2]\r\nType=1029\r\nItemID=0x30000002\r\nParentID=0x30000000\r\nPos=-2,3,400,100\r\nName=Pause\r\nText=90\r\n";
+        let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
+        let pause = pause_group(&tree).expect("banner");
+        assert_eq!(tree.layout.items[pause].id, ItemId(0x3000_0000));
+        let r = tree.nodes[pause].rect.unwrap();
+        assert_eq!(tree.canvas(pause), crate::tree::Canvas::WIDE);
+        assert_eq!((r.x + r.w * 0.5, r.y), (961.0, 502.0));
+        let ui = crate::Ui {
+            vfs: opensh_vfs::Vfs::default(),
+            tree,
+            strings: opensh_formats::menu::StringTable::default(),
+            own: opensh_formats::menu::StringTable::default(),
+            textures: crate::assets::TextureStore::default(),
+            fonts: crate::assets::FontStore::default(),
+            help: Default::default(),
+        };
+        let mut hud = Hud::new(&ui);
+        assert_eq!(hud.pause_page(), None);
+        hud.update(
+            &ui,
+            HudModel {
+                paused: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(hud.pause_page(), Some(pause));
+    }
 
     #[test]
     fn stealth_level_holds_for_half_a_second() {

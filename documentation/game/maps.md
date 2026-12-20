@@ -252,8 +252,8 @@ are kept in `MapState` for the whole patrol (the game session). A chosen tool st
 hand until another is chosen; its picture from `Menu/MouseCurs` (`Mouse.cfg` names and hot
 spots: Line, Compass, Course, Pencil, Protractor, Eraser, Square for the timed speed) is
 drawn at the cursor and the window's cursor hidden meanwhile. Left click uses the tool; a
-drag with the ruler or the dividers draws from the press; after the release the far end keeps following the cursor and the next click ends it (two clicks do the same), other drags of
-more than 4 px pan; the arrow keys scroll the view by a tenth of the screen's shorter
+drag with the ruler or the dividers draws from the press; after the release the far end keeps following the cursor and the next click ends it (two clicks do the same), other drags
+(more than 4 layout pixels across or 3 down or up, `ui/pipeline.md`, "Drags") pan; the arrow keys scroll the view by a tenth of the screen's shorter
 side and the view scrolls at 500 px/s while the pointer rests in the 3 px edge of the
 screen (both maps; the step and speed are *ours*,
 `opensh-map/src/input.rs`); a click on a contact with no tool in hand (navigation map)

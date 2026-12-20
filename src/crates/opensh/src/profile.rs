@@ -2,7 +2,8 @@
 //! (`--profile`, `OPENSH_PROFILE`, else detected), the time-compression limits
 //! (`data/Cfg/Main.cfg [TIME COMPRESSION]` in the mod packs, the profile's stand-ins for
 //! stock), the optics' zoom levels and field angles (`data/Library/Cameras.dat`) and the
-//! simulation's tuning ([`load_tuning`]: the data first, then the profile's keys).
+//! simulation's tuning ([`load_tuning`]: the data first, then the profile's keys) and the
+//! interface pages put back on the stock canvas ([`ui_stock_pages`]).
 //! Lower parts of the game take the plain values ([`CompressionLimits`],
 //! [`opensh_hud::periscope::OpticSet`], [`Tuning`]); nothing asks which set is running.
 
@@ -134,6 +135,8 @@ pub struct SetRules {
     pub optics: std::sync::Arc<OpticSet>,
     /// The surfaced stations' cameras ([`crate::station_eye::read_cameras`]).
     pub cameras: std::sync::Arc<crate::station_eye::StationCameras>,
+    /// The interface pages put back on the stock canvas ([`ui_stock_pages`]).
+    pub ui_stock_pages: Vec<String>,
 }
 
 impl SetRules {
@@ -146,6 +149,7 @@ impl SetRules {
             map_tools: tool_style(&profile.settings),
             optics: std::sync::Arc::new(read_optics(vfs)),
             cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
+            ui_stock_pages: ui_stock_pages(&profile.settings),
         }
     }
 
@@ -253,6 +257,28 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
     }
 }
 
+/// The layout pages a data set left at stock coordinates that OpenSH places on the stock
+/// 1024x768 canvas of their own (centred) instead of the lower-left corner of the layout's
+/// larger canvas: profile `[UI] StockPages`, page names as listed in the layout (*ours*;
+/// `opensh_ui::tree::UiTree::recentre_stock_pages` checks each fits 1024x768). Missing
+/// key: none (every page on the layout's canvas).
+pub fn ui_stock_pages(settings: &ProfileSettings) -> Vec<String> {
+    settings
+        .get_list("UI", "StockPages")
+        .map(|r| {
+            log_value("StockPages", &r);
+            r.value
+        })
+        .unwrap_or_default()
+}
+
+/// [`ui_stock_pages`] of the built-in settings of `profile` (for loads that have no
+/// settings at hand, e.g. the front end's interface; the game HUD takes
+/// [`SetRules::ui_stock_pages`], which a user's override file can change).
+pub fn ui_stock_pages_of(profile: ProfileId) -> Vec<String> {
+    ui_stock_pages(&ProfileSettings::load(profile, None))
+}
+
 /// The plotting tools' digits and ruler marks: profile `[MAP]` `ToolDecimals` (five whole
 /// numbers: ruler start, ruler marks, ruler length, dividers' radius, protractor angle) and
 /// `RulerMarks` (missing keys: the defaults of [`opensh_map::ToolStyle`]).
@@ -279,3 +305,27 @@ pub fn tool_style(settings: &ProfileSettings) -> opensh_map::ToolStyle {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ui_tests {
+    use super::*;
+
+    /// The packs list the pages they left at stock coordinates; stock lists none.
+    #[test]
+    fn stock_pages_of_the_built_in_profiles() {
+        assert!(ui_stock_pages_of(ProfileId::Stock).is_empty());
+        for id in [ProfileId::Oae, ProfileId::Gwx] {
+            let pages = ui_stock_pages_of(id);
+            assert!(
+                pages.iter().any(|p| p == "Page Console"),
+                "{id:?}: {pages:?}"
+            );
+            assert!(
+                !pages
+                    .iter()
+                    .any(|p| p.contains("recognition") || p.contains("Pause")),
+                "{id:?}: the pages a pack moved stay on its canvas"
+            );
+        }
+    }
+}

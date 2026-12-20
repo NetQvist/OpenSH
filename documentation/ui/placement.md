@@ -37,8 +37,10 @@
   cover 90 % of the canvas, i.e. dialogs with their click-capture layer).
 
 ## Ticker placement
-The main menu's scrolling text lives on its own page (`fore`, a 1024x768 canvas in every
-data set) stacked over `main`, which is 1920x1080 in the mod sets. Centring both would put
+The main menu's scrolling text lives on its own page (`fore`, laid out at stock
+coordinates in every data set and put on the stock 1024x768 canvas in the mod sets by their
+stock-page list, `ui/pipeline.md`, "Canvas per layout") stacked over `main`, which is
+1920x1080 in the mod sets. Centring both would put
 the line mid-screen, off the paper strip of the mods' backgrounds. `PagePlacement::
 in_corner_of` therefore places a smaller screen page that holds a ticker text at the page
 below's scale in that page's bottom-left corner (ours; the line's y and the strip's right

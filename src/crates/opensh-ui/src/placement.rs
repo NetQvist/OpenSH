@@ -1,7 +1,8 @@
 //! Canvas → screen mapping for modern displays.
 //!
-//! The layout data is absolute pixels on a fixed canvas (1024x768 stock, 1920x1080 for the
-//! mods' rebuilt pages) with no anchors. OpenSH places it on any screen from 4:3 to 21:9:
+//! The layout data is absolute pixels on one canvas per layout (read from its full-screen
+//! items, `tree::layout_canvas`: 1024x768 stock, 1920x1080 in the mod packs, any size
+//! allowed) with no anchors. OpenSH places it on any screen from 4:3 to 21:9:
 //!
 //! - **Uniform scale** `s = min(screen_h / canvas_h, screen_w / canvas_w)`; nothing is
 //!   stretched non-uniformly. On screens wider than the canvas this is the height ratio.
@@ -298,10 +299,11 @@ impl PagePlacement {
     }
 
     /// Places a screen page whose canvas is smaller than `stage`'s (a strip or caption page
-    /// stacked over a larger page, e.g. the main menu's scrolling-text page, laid out on
-    /// the stock 1024x768 canvas while the page below is 1920x1080): at the stage's
-    /// scale, in the stage's bottom-left corner. Ours; observed: the text line then lies
-    /// on the paper strip of the mods' backgrounds, whose right end is the line's x.
+    /// stacked over a larger page and put on the stock 1024x768 canvas by the layout's
+    /// stock-page list, `UiTree::recentre_stock_pages`, while the page below is
+    /// 1920x1080): at the stage's scale, in the stage's bottom-left corner, where the
+    /// layout canvas puts it too. Ours; observed: the main menu's text line then lies on
+    /// the paper strip of the mods' backgrounds, whose right end is the line's x.
     pub fn in_corner_of(tree: &UiTree, page: NodeIndex, stage: &PagePlacement) -> PagePlacement {
         let canvas = tree.canvas(page);
         let scale = stage.scale;
@@ -371,6 +373,20 @@ impl PagePlacement {
             rect.h * s,
         )
     }
+}
+
+/// Pointer travel that turns a press into a drag, in layout pixels: more than 4 across or
+/// more than 3 down or up from the press point (*reference*; checked per axis).
+pub const DRAG_START: (f32, f32) = (4.0, 3.0);
+
+/// The shared drag rule of every press in the interface (HUD pieces, crew pictures, the
+/// maps): true once the pointer has moved `(dx, dy)` screen pixels from the press point
+/// on a page drawn at `scale` screen pixels per layout pixel
+/// ([`PagePlacement::scale`], the UI scale included) beyond [`DRAG_START`]. A press that
+/// stays inside is a click.
+pub fn drag_started(dx: f32, dy: f32, scale: f32) -> bool {
+    let s = scale.max(1e-3);
+    (dx / s).abs() > DRAG_START.0 || (dy / s).abs() > DRAG_START.1
 }
 
 /// The bounding box of a top-level piece: its own rect, or the union of its descendants'
@@ -459,6 +475,33 @@ mod tests {
         // A piece 4 px short of the right edge counts as touching it.
         let a = p.anchor_of(&t, at(0x0A00_0005));
         assert_eq!(a.x, Align::End);
+    }
+
+    #[test]
+    fn drags_start_beyond_four_across_or_three_down_in_layout_pixels() {
+        // UI scale 1 on a stock layout at 768 lines: one screen pixel per layout pixel.
+        let t = UiTree::new(MenuLayout::parse(HUD.as_bytes()), CanvasPolicy::Auto);
+        let page = t.page_node(0x0A).unwrap();
+        let s1 = PagePlacement::new(&t, page, Viewport::new(1024, 768), &HashMap::new()).scale;
+        assert!((s1 - 1.0).abs() < 1e-6);
+        assert!(!drag_started(4.0, 0.0, s1), "4 across is a click");
+        assert!(drag_started(4.5, 0.0, s1));
+        assert!(!drag_started(0.0, -3.0, s1), "3 up is a click");
+        assert!(drag_started(0.0, -3.5, s1));
+        assert!(
+            !drag_started(4.0, 3.0, s1),
+            "per axis, not the distance (5)"
+        );
+        // UI scale 2: the same hand travel in layout pixels is twice the screen pixels.
+        let vp = Viewport {
+            ui_scale: 2.0,
+            ..Viewport::new(1024, 768)
+        };
+        let s2 = PagePlacement::new(&t, page, vp, &HashMap::new()).scale;
+        assert!((s2 - 2.0).abs() < 1e-6);
+        assert!(!drag_started(8.0, 6.0, s2));
+        assert!(drag_started(8.5, 0.0, s2));
+        assert!(drag_started(-1.0, 6.5, s2));
     }
 
     #[test]

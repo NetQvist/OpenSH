@@ -39,7 +39,17 @@ impl HudShot {
         }
         let lang = crate::config::text_language(args.config.as_deref(), vfs);
         let start = Instant::now();
-        let ghud = GameHud::load(vfs.roots(), &lang)?;
+        let mut ghud = GameHud::load(vfs.roots(), &lang)?;
+        // The pages the profile puts back on the stock canvas, as the game's HUD load does.
+        let settings_file = crate::config::path(args.config.as_deref());
+        let profile = crate::profile::GameProfile::choose(
+            vfs,
+            args.profile.as_deref(),
+            settings_file.as_deref(),
+        );
+        ghud.ui
+            .tree
+            .recentre_stock_pages(&crate::profile::ui_stock_pages(&profile.settings));
         tracing::info!("HUD loaded in {:.2?}", start.elapsed());
         let orders = args
             .mission

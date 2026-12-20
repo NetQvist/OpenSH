@@ -35,9 +35,9 @@ torpedo icon per own torpedo in the water at the top left.
   described next run as before (and the hit lingers `HIT_LINGER_S`).
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
   `Event cam`, its `Border` and `Close`, found by name once per followed torpedo:
-  `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`:
-  the mods rebuilt the page for their 1920x1080 HUD without a wide item; on 768 lines
-  OAE's frame and button would run off the top). The picture fills the frame art's
+  `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`;
+  the layout's one canvas, `ui/pipeline.md`, "Canvas per layout": the mods laid the page out
+  for their 1920x1080 HUD, and on 768 lines OAE's frame and button would run off the top). The picture fills the frame art's
   rectangle: stock stretches `EvCamB.tga` over the `Border` = the group (228x150); the
   mods draw a larger frame 1:1 from the crop (OAE 340x255 texels of a 363x258 item, GWX
   356x265, both above the stock-sized group, which keeps 228x150; a `Cam Area` item of

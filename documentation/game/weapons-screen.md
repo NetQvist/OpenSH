@@ -12,7 +12,8 @@ mirror it), the "Auto Loading" tick (string 29; a click sends `PageCommand::Togg
 the game orders `WeaponsCommand::AutoLoading`; on at the start), and a click on a torpedo opens
 its card (menu string 622 + type: name, propulsion, speeds, ranges, guidance, note; a second
 click closes it).
-**Dragging**: a press on a torpedo and a move of 4 px or more drags it (its picture follows the
+**Dragging**: a press on a torpedo and a move of more than 4 layout pixels across or 3 down
+or up drags it (`ui/pipeline.md`, "Drags") (its picture follows the
 pointer, `Hud::weapon_drag`); dropping it on another place's picture or plate (an empty place keeps its picture
 as the target, the outline cell or, in a layout without one, drawn clear: the OAE layout has no plates) sends
 `PageCommand::MoveTorpedo { from, to }` (group and store place), the game orders

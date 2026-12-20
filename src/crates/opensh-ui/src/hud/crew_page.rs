@@ -5,7 +5,7 @@
 
 use opensh_formats::menu::ItemId;
 
-use super::drag::WEAPON_DRAG_START;
+use super::drag::drag_started;
 use super::{Hud, PageCommand, Station, model, pages};
 use crate::Ui;
 use crate::tree::Rect;
@@ -84,7 +84,7 @@ impl Hud {
             return false;
         };
         let (dx, dy) = (x - d.start.0, y - d.start.1);
-        d.moved |= dx.hypot(dy) >= WEAPON_DRAG_START;
+        d.moved |= drag_started(dx, dy, d.scale);
         if d.moved {
             self.state
                 .set_offset(d.item, Some((dx / d.scale, dy / d.scale)));

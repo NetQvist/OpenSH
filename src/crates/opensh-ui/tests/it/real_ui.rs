@@ -45,10 +45,10 @@ fn real_ui_all_pages() {
         );
         assert_eq!(pages.len(), 87, "[{label}]");
         assert_eq!(hud, 8, "[{label}] HUD page names resolve");
+        // One canvas per layout: every page of the packs' 1920x1080 layouts.
         let expected_wide = match label {
             "stock" => 0,
-            "oae" => 63,
-            _ => 59,
+            _ => 87,
         };
         assert_eq!(wide, expected_wide, "[{label}]");
         // The main menu draws text and its background page draws a bitmap.
@@ -236,10 +236,22 @@ fn real_ui_text_survey() {
 #[test]
 #[ignore]
 fn real_ui_ticker_in_strip() {
+    use opensh_app::profile::{ProfileId, ProfileSettings};
     use opensh_ui::draw::DrawCmd;
     use opensh_ui::placement::PagePlacement;
     for (label, vfs) in data_sets() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
+        // The pages the profile puts back on the stock canvas, as the front end does.
+        let id = match label {
+            "stock" => ProfileId::Stock,
+            "oae" => ProfileId::Oae,
+            _ => ProfileId::Gwx,
+        };
+        let stock_pages = ProfileSettings::built_in(id)
+            .get_list("UI", "StockPages")
+            .map(|r| r.value)
+            .unwrap_or_default();
+        assert!(ui.tree.recentre_stock_pages(&stock_pages).is_empty());
         let pages: Vec<usize> = ["background", "main", "fore"]
             .iter()
             .map(|q| ui.tree.find_page(q).expect("page"))

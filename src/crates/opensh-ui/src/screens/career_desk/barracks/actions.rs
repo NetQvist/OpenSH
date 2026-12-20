@@ -89,7 +89,7 @@ impl Screen for BarracksPage {
             PointerPhase::Moved => {
                 let d = self.drag.as_mut()?;
                 let (dx, dy) = (ev.x - d.start.0, ev.y - d.start.1);
-                d.moved |= dx.hypot(dy) >= DRAG_START;
+                d.moved |= drag_started(dx, dy, d.scale);
                 if d.moved {
                     cx.state
                         .set_offset(d.item, Some((dx / d.scale, dy / d.scale)));

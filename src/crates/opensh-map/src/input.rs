@@ -16,8 +16,7 @@ use super::text::aob_text;
 use super::tools::{Measurement, Tool, ToolAction, nearest};
 use super::view::distance_text;
 use super::{
-    DRAG_THRESHOLD, FROM_BOAT, MapOutput, MapScreen, MapState, PICK_PX, Press, STRIP_PAD,
-    STRIP_SCALE, WHEEL_ZOOM,
+    FROM_BOAT, MapOutput, MapScreen, MapState, PICK_PX, Press, STRIP_PAD, STRIP_SCALE, WHEEL_ZOOM,
 };
 use opensh_core::angle::{compass_degrees, wrap_pi};
 use opensh_core::units::MS_TO_KNOTS;
@@ -392,11 +391,7 @@ impl MapState {
                         self.boat_press = true;
                     }
                 }
-                self.press = Some(Press {
-                    start: pos,
-                    last: pos,
-                    travelled: 0.0,
-                });
+                self.press = Some(Press::new(pos));
             }
             // The original: the right button cancels the drawing or puts the tool down;
             // with no tool in hand it does nothing (observed).
@@ -425,7 +420,7 @@ impl MapState {
             return MapOutput::default();
         }
         let cam = self.camera(screen);
-        if press.travelled > DRAG_THRESHOLD {
+        if press.dragged {
             // With no tool in hand a drag pans (done while moving). With a tool in hand it
             // never pans (observed): the ruler and the dividers start at the press and the
             // ruler's far end then follows the cursor until the next click; the other tools
@@ -501,20 +496,19 @@ impl MapState {
         self.cursor = Some(pos);
         // Only what follows the pointer needs a redraw for a bare move.
         let pointer = moved && self.pointer_drawn();
+        let layout_scale = self.layout_scale();
         let Some(press) = self.press.as_mut() else {
             return pointer;
         };
         let delta = pos - press.last;
-        press.travelled += delta.length();
-        press.last = pos;
-        let travelled = press.travelled;
+        let dragged = press.track(pos, layout_scale);
         if let Some(i) = self.drag_waypoint {
             let p = self.camera(screen).to_plane(pos, self.size);
             if let Some(w) = self.course.waypoints.get_mut(i) {
                 *w = p;
             }
             true
-        } else if travelled > DRAG_THRESHOLD && self.tools.tool == Tool::Pan {
+        } else if dragged && self.tools.tool == Tool::Pan {
             self.fresh_open = false;
             match screen {
                 MapScreen::Navigation => self.nav.drag(delta),
