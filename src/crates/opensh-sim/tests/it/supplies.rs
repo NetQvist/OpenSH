@@ -215,9 +215,13 @@ fn compressors_refill_surfaced_and_on_the_snorkel() {
     assert_eq!(s.physics.air(id), 0.5);
 }
 
+/// A diesel start takes air with the extra `air_costs` (none by default).
 #[test]
 fn a_diesel_start_takes_air() {
     let (mut s, id) = boat(10.0, 4.0);
+    let mut costs = opensh_sim::fidelity::Fidelity::default();
+    costs.set(opensh_sim::fidelity::Switch::AirCosts, true);
+    s.set_fidelity(costs);
     run(
         &mut s,
         &[
@@ -368,8 +372,8 @@ fn spent_air_costs_the_whole_crew_at_once() {
 }
 
 /// The compressors refill the bank at the compressor's health (`Basic.cfg` slot
-/// `Compressor`): half as fast at half health, not at all wrecked (a damaged one leaks
-/// air as well); an empty bank cannot blow the tanks until it is refilled on the surface.
+/// `Compressor`): half as fast at half health, not at all wrecked (no leak by default); an
+/// empty bank cannot blow the tanks until it is refilled on the surface.
 #[test]
 fn the_compressor_refills_at_its_health_and_an_empty_bank_waits_for_it() {
     use opensh_sim::damage::equipment::BoatEquipment;
@@ -402,7 +406,7 @@ fn the_compressor_refills_at_its_health_and_an_empty_bank_waits_for_it() {
         (half - 0.5 * whole).abs() < 0.1 * whole,
         "{half} vs {whole}"
     );
-    assert!(wrecked < 0.0, "{wrecked}");
+    assert!(wrecked.abs() < 1e-12, "{wrecked}");
     // Empty at depth: the blow does nothing (she rises awash on the dive tank alone); with
     // the bank half refilled (about 70 min on the surface at this rate) it works again.
     let (keel, _) = blow(0.0, true, 400.0);

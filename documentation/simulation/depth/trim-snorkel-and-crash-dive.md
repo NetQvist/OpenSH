@@ -6,19 +6,28 @@
 - *Out of trim*: damage water (each room's water at its own place, the damage model's load
   points: `simulation/depth/datum-and-buoyancy.md`, "Weights at their places"), the dive
   (negative) tank (± a twentieth of the reserve about the trim at half full, at the centre
-  of gravity; "The dive sequence" in `simulation/depth/dive-sequence.md`) and the crew's
-  trim water at the centre of gravity: trim tanks (± 1.5 % of m_sub, *guess*; flooded at
-  100 kg/s, *guess*) and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump
-  health, *tuning*) set against the damage water's weight. No suction of the waves pulls
-  her up near the surface and nobody trims for one; a boat at a held depth
-  sits level (`periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed. The
-  pumps never move the flood water itself: it stays in the damage model's rooms until the
-  crew clears it ("Flood water" in `simulation/damage-control.md`). Rigged for
-  silent running the pumps stop, unless the boat sinks more than 20 m past the ordered depth
-  (`SILENT_PUMP_SLIP`, *guess*) or loses a quarter of its reserve
-  (`damage::SILENT_PUMP_LIMIT`, *guess*): then the crew pumps anyway until back within 5 m
-  and under half the limit (`PhysicsState::pumps_anyway`). Running pumps are heard
-  ("Acoustic sensors"; `pumping`). *Depth creep* (`Tuning::silent_depth_creep`; OAE, GWX ships it off):
+  of gravity; "The dive sequence" in `simulation/depth/dive-sequence.md`) and the trim
+  tanks, which stay half full: they add no weight, only the constant moment of their places
+  when `fr_ratio` is not ½ (`vertical::trim_tank_moment`, *reference*). The crew never trims
+  against flood water: only the dive tank and the planes hold a heavy boat, and the pumps
+  serve only the dive tank (`simulation/depth/dive-sequence.md`); silent running does not
+  stop them. No suction of the waves pulls her up near the surface and nobody trims for
+  one; a boat at a held depth sits level (`periscope_depth_is_held_level_in_a_seaway`). A
+  boat spawns trimmed. The pumps never move the flood water itself: it stays in the damage
+  model's rooms until the crew clears it ("Flood water" in `simulation/damage-control.md`).
+  Test: `physics::vertical_step` `trim_tanks_stay_half_full_unless_the_crew_trims`.
+  *Crew trim* (the extra `crew_trim_compensation`, off in Faithful, `simulation/fidelity.md`;
+  `vertical::CrewTrim`): the crew's trim water at the centre of gravity, up to 1.5 % of
+  m_sub (`physics.crew_trim_capacity`, *guess*), flooded in at 100 kg/s
+  (`physics.crew_trim_flood_rate`, *guess*) and pumped out at 15 kg/s (`PUMP_RATE`,
+  *historical* 30–80 m³/h) × (1 − d/180 m) × pump health, set against the damage water's
+  weight; what the pumps count as pumped out is booked against the damage water and
+  dropped, so no trim water stays in the tanks (`PhysicsState::trim_water` reads 0) and the
+  pumps run (`PhysicsState::pumping`). Rigged for silent running the crew's trim pumps stop,
+  unless the boat sinks more than 20 m past the ordered depth (`physics.crew_trim_silent_slip`,
+  *guess*) or loses a quarter of its reserve (`damage::SILENT_PUMP_LIMIT`, *guess*): then
+  the crew pumps anyway until back within 5 m and under half the limit
+  (`PhysicsState::pumps_anyway`, *ours*). *Depth creep* (`Tuning::silent_depth_creep`; OAE, GWX ships it off):
   rigged for silent running with the keel below the seepage depth
   (`Tuning::silent_seepage`, 100 m) the ordered depth itself grows, 0.0025 m/s at up to
   1.8 kt and 0.001 m/s at up to 3.3 kt, nothing faster, to 300 m at most

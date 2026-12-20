@@ -46,14 +46,17 @@ empties.
 VIIC). Used by blowing the main tanks (physics, Boyle: more at depth; a stopped VIIC blowing
 up from 50 m used 29 % of the bank in `tests/it/supplies.rs`), blowing the dive (negative)
 tank (physics: its volume, `NEGATIVE_SHARE` of the mass, at the depth's pressure, on the
-same free-air scale: about 1 % of a VIIC's bank at 20 m), each torpedo launch 1 % and each
-diesel start 0.5 % of the capacity (*guesses*). The compressor refills it whenever the boat counts as surfaced (the keel above
+same free-air scale: about 1 % of a VIIC's bank at 20 m). Torpedo launches and diesel starts
+cost no air and the compressor does not leak. The compressor refills it whenever the boat counts as surfaced (the keel above
 the engines' line, or on the snorkel), whether the diesels drive or not: empty to full in
 8 h for a stock VIIC, the time in proportion to the boat's reserve (`vertical::air_recharge`;
 *guess* for the 8 h), × the compressor's health (`Basic.cfg` slot `Compressor`;
 `supplies::compressor_health`; the fuel tank's and the compressor's slots are found by name
-once per boat fit, `SupplyItem`); a damaged compressor also loses (1 − health) × 2 % of the
-capacity per hour (`AIR_LEAK_RATE`, *guess*). Empty: neither the main tanks nor the dive
+once per boat fit, `SupplyItem`). *Air costs* (the extra `air_costs`, off in Faithful,
+`fidelity.md`): each torpedo launch takes 1 % (`supplies.torpedo_air`) and each diesel start
+0.5 % (`supplies.diesel_start_air`) of the capacity, and a damaged compressor loses
+(1 − health) × 2 % of the capacity per hour (`supplies.compressor_leak`; all three *guesses*,
+tunables, `tuning.md`). Empty: neither the main tanks nor the dive
 tank can be blown (a stopped boat stays down; she can still rise on the planes under way,
 and the diesel exhaust finishes on the surface; the chief's "We're out of compressed air"
 (4425) when the bank runs dry). Off: nothing is used. No set's data carries a bank size, a
@@ -100,10 +103,11 @@ compressed-air (type 35, the share on the dial's own kg/cm² scale: stock and OA
 GWX 0–205) and type-39 dials and the command room's gauges show them
 (`opensh-hud/src/game_hud/`, `interior.rs`).
 
-Tests: `supplies` unit tests (fuel law, timelines, breathing rate, torpedo air);
+Tests: `supplies` unit tests (fuel law, timelines, breathing rate, no air drop at a torpedo
+launch by default and the launch's air with `air_costs`);
 `tests/it/supplies.rs` (range at 12 and 10 kt, switches off, charging, dry tanks, blowing with
 and without air, compressor refill surfaced and snorkelling, the refill at the compressor's
-health (half at half, none wrecked) and an empty bank blown again once refilled, diesel start, stock air by
+health (half at half, none wrecked, no leak) and an empty bank blown again once refilled, the diesel start's air with `air_costs`, stock air by
 type and its reset, the packs' timelines, the whole crew lost when the air is spent); real data `real_supplies_viic_fuel_range`
 (opensh-sim) and `real_supplies_*` (opensh: each set's air model and timelines with the
 VIIC's roster crew: stock 42 men, spent after 36.0 h; OAE 34 men, 17 % after 23.8 h, then the

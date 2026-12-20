@@ -13,9 +13,9 @@ The setting has three parts:
 - **overrides**: switches set on or off whatever the profile says.
 
 Systems ask `Fidelity::on(Switch)`: the override if there is one, else the profile's default for
-the switch's kind. No system reads the setting yet; each switch's row below names its system once
-it is wired. Until then a switch changes nothing: the behaviour it names runs as it does today
-whatever the setting says, and the escort doctrine likewise.
+the switch's kind. Each switch's row below names the system that reads it; a switch marked "not
+yet wired" changes nothing yet: the behaviour it names runs as it does today whatever the
+setting says, and the escort doctrine likewise.
 
 Units never damage or sink themselves, stall or loop in any setting: such behaviour is never
 offered behind a switch (*ours*). Faults that go against what the data says (a misread flag, a
@@ -53,9 +53,9 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 |--------|------|---------|---------|
 | `realistic_damage_factors` | extra | the realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time | not yet wired |
 | `charge_deafening` | extra | every depth-charge burst deafens the sonars and hydrophones near it for a while | `sensors::acoustic::disturbance_time`: in a set whose tuning gives no time (stock, GWX), 400 m for the tunable `sensors.charge_deafening_time` (60 s); OAE keeps its tuning file's time either way (`sensors-periscopes-acoustic.md`, Disturbance) |
-| `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | not yet wired |
-| `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | not yet wired |
-| `air_costs` | extra | torpedo launches and diesel starts use compressed air, and the compressor leaks | not yet wired |
+| `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | `crew::efficiency` (`crew.md`, Diving and Steering): off, 1 for both |
+| `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | `physics::vertical::crew_trim` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim): off, the trim tanks stay half full |
+| `air_costs` | extra | torpedo launches and diesel starts use compressed air, and the compressor leaks | `supplies` (`supplies.md`, Compressed air): off, no such costs |
 | `campaign_air_weather` | extra | the weather keeps campaign aircraft on the ground or shortens their patrols | not yet wired |
 | `campaign_air_takeoff_delay` | extra | campaign aircraft take off after a delay | not yet wired |
 | `campaign_air_direction_finding` | extra | direction-finding fixes on the boat's radio messages send campaign aircraft to her | not yet wired |

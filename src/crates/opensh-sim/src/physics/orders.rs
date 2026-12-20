@@ -326,11 +326,15 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
             true
         }
     });
-    // Flank with the diesels running and the overload rule on: the chief engineer's warning,
+    // Flank on the player's boat with the overload rule on and her diesels running surfaced
+    // (the boats the rule rolls for, `damage::overload::rolls`): the chief engineer's warning,
     // after the order's acknowledgement (twoteam/behaviour_spec_two_team.md 1.14 (A)).
     if state.tuning.diesel_overload.is_some() {
         for unit in warn {
-            if state.physics.diesels_running(unit) {
+            if state.units.get(unit.index()).is_some_and(|u| u.player)
+                && state.physics.diesels_running(unit)
+                && !state.physics.snorkelling(unit)
+            {
                 events.push(SimEvent {
                     tick,
                     kind: SimEventKind::DieselOverloadWarning { unit },

@@ -348,10 +348,36 @@ fn aim(s: &Phase, row: &Row) -> f64 {
     }
 }
 
-/// The crew's trim against damage water and the dive tank: the out-of-trim weight at the
-/// centre of gravity (kg, + = heavy). The damage water itself is not in it: it weighs at its
-/// rooms' places (`Hurt::loads`, [`motion`]).
+/// The out-of-trim weight at the centre of gravity (kg, + = heavy): the dive tank, and the
+/// crew's trim water with the extra `crew_trim_compensation` ([`crew_trim`]). The damage
+/// water itself is not in it: it weighs at its rooms' places (`Hurt::loads`, [`motion`]),
+/// and so do the trim tanks, which stay half full ([`vertical::trim_tank_moment`]).
 fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
+    // No suction of the waves pulls her up near the surface and nobody trims for one
+    // (twoteam/diving_spec_two_team.md 10.3 (A?)). The trim tanks never move: the crew does
+    // not trim against flood water, and silent running does not stop the pumps (they serve
+    // the dive tank only, [`dive_tank`]; twoteam/diving_spec_two_team.md 2.5, 2.6, 11.4 (A)).
+    match hurt.crew_trim {
+        Some(t) => crew_trim(s, row, hurt, t),
+        None => {
+            row.pumped = 0.0;
+            row.pumping = false;
+            row.pumps_anyway = false;
+        }
+    }
+    row.trimmed = true;
+    // Out of trim at the centre of gravity (+ = heavy): the crew's trim water and the dive
+    // tank; the planes carry it by their force.
+    row.pumped + dive::dive_tank_weight(row.negative, s.vert.negative_weight())
+}
+
+/// The crew's trim against damage water (the extra `crew_trim_compensation`, `t`): trim
+/// water taken in or pumped out against the damage water's weight, not while running silent
+/// unless she slips [`vertical::CrewTrim::silent_slip`] past the ordered depth or holds
+/// [`crate::damage::SILENT_PUMP_LIMIT`] of her reserve in water; the pumps lose rate with
+/// depth and with their damage. The pumps never move the flood water itself: it stays in the
+/// damage model's rooms (`damage` drops what is counted as pumped out).
+fn crew_trim(s: &Phase, row: &mut Row, hurt: &Hurt, t: vertical::CrewTrim) {
     use vertical as v;
     let Phase {
         vert,
@@ -360,30 +386,27 @@ fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
         surfacing,
         ..
     } = *s;
-    // No suction of the waves pulls her up near the surface and nobody trims for one
-    // (twoteam/diving_spec_two_team.md 10.3 (A?)). The crew trims against damage water
-    // with the trim water (not while running silent; the pumps lose rate with depth and
-    // with their damage). The pumps never move the flood water itself: it stays in the
-    // damage model's rooms (`damage` drops what is counted as pumped out).
     let damage_water = hurt.heavy * vert.reserve;
     let limit = crate::damage::SILENT_PUMP_LIMIT;
     let slip = depth - target;
+    // Once pumping anyway it goes on until back within a quarter of the slip and under half
+    // the limit (*ours*).
     row.pumps_anyway = hurt.silent
         && if row.pumps_anyway {
-            slip > 0.25 * v::SILENT_PUMP_SLIP || hurt.heavy > 0.5 * limit
+            slip > 0.25 * t.silent_slip || hurt.heavy > 0.5 * limit
         } else {
-            slip > v::SILENT_PUMP_SLIP || hurt.heavy > limit
+            slip > t.silent_slip || hurt.heavy > limit
         };
     row.pumping = false;
     if !surfacing && depth >= v::AWASH_DEPTH && (!hurt.silent || row.pumps_anyway) {
-        let tanks = v::TRIM_CAPACITY * vert.mass;
+        let tanks = t.capacity * vert.mass;
         let wanted = (-damage_water).clamp(-damage_water - tanks, tanks);
         row.pumped = if !row.trimmed {
             // Spawned trimmed, not for damage water.
             0.0
         } else if wanted > row.pumped {
             // Taking water in is quick (flood valves); pumping out is slow.
-            model::approach(row.pumped, wanted, v::TRIM_FLOOD_RATE * DT)
+            model::approach(row.pumped, wanted, t.flood_rate * DT)
         } else {
             let before = row.pumped;
             let after = model::approach(row.pumped, wanted, v::pump_rate(depth) * hurt.pumps * DT);
@@ -396,10 +419,6 @@ fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
             after + removed
         };
     }
-    row.trimmed = true;
-    // Out of trim at the centre of gravity (+ = heavy): the crew's trim water and the dive
-    // tank; the planes carry it by their force.
-    row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight())
 }
 
 /// A depth order has ended a crash dive but not yet reached the planes: the planesmen
@@ -597,5 +616,102 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     }
     if row.crash && (p.keel_depth(body) - v::crash_level(&p.depths)).abs() < model::CRASH_REACHED {
         row.crash = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::fidelity::{Fidelity, Switch};
+    use crate::physics::params::LONG_TON;
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
+    use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
+    use glam::DVec3;
+
+    /// A Type VIIC-sized boat dived at 50 m, lying still, with `trim` the extra
+    /// `crew_trim_compensation`: (state, unit).
+    fn dived(trim: bool) -> (SimState, UnitId) {
+        let mut state = SimState::new(7);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams {
+                ship: ShipParams {
+                    hull: HullDims {
+                        length: 67.1,
+                        beam: 6.2,
+                        draught: 4.8,
+                    },
+                    mass: 761.0 * LONG_TON,
+                    propulsion: Propulsion {
+                        max_speed: 17.0 * KNOT,
+                        ..Propulsion::default()
+                    },
+                    ..ShipParams::default()
+                },
+                electric: Propulsion {
+                    max_speed: 7.6 * KNOT,
+                    ..Propulsion::default()
+                },
+                submerged_mass: 865.0 * LONG_TON,
+                ..SubmarineParams::default()
+            }),
+        });
+        let id = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            crate::state::Side::Axis,
+            class,
+            false,
+            Body {
+                position: DVec3::new(0.0, -50.0, 0.0),
+                ..Body::default()
+            },
+        );
+        let mut fidelity = Fidelity::default();
+        fidelity.set(Switch::CrewTrimCompensation, trim);
+        state.set_fidelity(fidelity);
+        (state, id)
+    }
+
+    fn run(state: &mut SimState, seconds: f64) {
+        let mut events = Vec::new();
+        for _ in 0..(seconds * crate::time::TICKS_PER_SECOND as f64) as usize {
+            crate::step(state, &[], &mut events);
+        }
+    }
+
+    /// A flooding room: by default the trim tanks stay half full (no trim water, no trim
+    /// pumping); with the extra the crew's trim pumps work against the flood water (what
+    /// they count as pumped out is set against the damage water, so no trim water is left
+    /// in the tanks either way).
+    #[test]
+    fn trim_tanks_stay_half_full_unless_the_crew_trims() {
+        let flooded = |trim: bool| {
+            let (mut state, id) = dived(trim);
+            state.physics.set_crew_orders(false);
+            let hold = crate::Order {
+                unit: id,
+                command: crate::Command::Depth(50.0),
+            };
+            crate::step(&mut state, &[hold], &mut Vec::new());
+            run(&mut state, 2.0);
+            // Eight tonnes in the control room (well short of full).
+            state.damage.add_water(id, 4, 8.0);
+            let mut least: f64 = 0.0;
+            let mut pumped = false;
+            for _ in 0..20 {
+                run(&mut state, 1.0);
+                least = least.min(state.physics.trim_water(id));
+                pumped |= state.physics.pumping(id);
+            }
+            assert!(state.damage.flooding(id) > 0.0, "the room holds water");
+            (least, pumped, state.physics.pumps_anyway(id))
+        };
+        let (water, pumped, anyway) = flooded(false);
+        assert_eq!(water, 0.0, "the trim tanks stay half full");
+        assert!(!pumped && !anyway, "no trim pumping");
+        let (water, pumped, _) = flooded(true);
+        assert_eq!(water, 0.0);
+        assert!(pumped, "the crew pumps against the flood water");
     }
 }

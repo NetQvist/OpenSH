@@ -9,11 +9,12 @@
 //!   destroyed tank empties. Realism `LimitedFuel` off: nothing is burnt or lost.
 //! - **Compressed air**: the store is the physics row's (`PhysicsState::air`, a share of
 //!   the capacity): physics blows the tanks with it and the compressors refill it surfaced
-//!   or on the snorkel (a damaged compressor at its health's share, [`compressor_health`]);
-//!   here each torpedo launch and each diesel start take their share, and a damaged
-//!   compressor loses air ([`AIR_LEAK_RATE`]). Physics blows the main tanks and the dive
-//!   (negative) tank with it; out of air neither can be blown. Realism
-//!   `LimitedCompressedAir` off: nothing is used.
+//!   or on the snorkel (a damaged compressor at its health's share, [`compressor_health`]).
+//!   Physics blows the main tanks and the dive (negative) tank with it; out of air neither
+//!   can be blown. Torpedo launches and diesel starts cost no air and the compressor does
+//!   not leak; with the extra `air_costs` each launch and each start take their share and a
+//!   damaged compressor loses air ([`AIR_LEAK_RATE`]). Realism `LimitedCompressedAir` off:
+//!   nothing is used.
 //! - **Breathing air** ([`atmosphere`]): the data set's model (`Tuning::air`: stock's fixed
 //!   hours per boat type, the packs' renewable air and bottles), used in 10-minute steps
 //!   while submerged, reset surfaced or on the snorkel; when it is spent every man aboard
@@ -32,23 +33,27 @@ mod save;
 use crate::damage::BoatSystem;
 use crate::damage::equipment::EquipmentDef;
 use crate::event::{SimEvent, SimEventKind};
+use crate::fidelity::Switch;
 use crate::physics::{Endurance, Propulsion, SubmarineParams};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::DT;
+use crate::tunables::Tunable;
 
-/// HP air a torpedo launch takes (share of the capacity). *Guess* (the documents say only
-/// that launching uses compressed air).
+/// HP air a torpedo launch takes with the extra `air_costs` (share of the capacity; tunable
+/// `supplies.torpedo_air`). *Guess* (the documents say only that launching uses compressed
+/// air).
 pub const TORPEDO_AIR: f64 = 0.01;
-/// HP air a diesel start takes (share of the capacity). *Guess* (mod-pack documentation,
-/// clean-room rewrite, `oae/oae-edition-manual`: the diesels are started with compressed
-/// air; no amount).
+/// HP air a diesel start takes with the extra `air_costs` (share of the capacity; tunable
+/// `supplies.diesel_start_air`). *Guess* (mod-pack documentation, clean-room rewrite,
+/// `oae/oae-edition-manual`: the diesels are started with compressed air; no amount).
 pub const DIESEL_START_AIR: f64 = 0.005;
 /// Share per second of the fuel above what a damaged tank holds (its health: share of the
 /// tanks) that leaks out: most of it is gone within half a minute
 /// (twoteam/behaviour_spec_two_team.md 1.8 (A), corrected; no data key holds it).
 pub const FUEL_LEAK_RATE: f64 = 0.1;
-/// HP air a wrecked compressor loses per hour (share of the capacity; its air lines),
-/// scaled by its damage. *Guess* (no data).
+/// HP air a wrecked compressor loses per hour with the extra `air_costs` (share of the
+/// capacity; its air lines), scaled by its damage (tunable `supplies.compressor_leak`).
+/// *Guess* (no data).
 pub const AIR_LEAK_RATE: f64 = 0.02;
 /// The fuel tank's slot name in `Basic.cfg` `[SUBMARINEn]` (data, all three sets).
 pub const FUEL_TANK_SLOT: &str = "FuelTank";
@@ -366,7 +371,8 @@ impl Plant {
 
 /// One tick for every live submarine (after the crew moved; reads the tick's events from
 /// `first` on): fuel burnt and leaked, HP air for torpedo launches, diesel starts and a
-/// damaged compressor, and the air breathed or reset (the crew lost when it is spent).
+/// damaged compressor (the extra `air_costs`), and the air breathed or reset (the crew lost
+/// when it is spent).
 pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     let mut spent = Vec::new();
     for id in state.live_ids() {
@@ -424,8 +430,8 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
     row.fuel = (row.fuel - rate * DT).max(0.0);
 }
 
-/// Fuel from a damaged tank (the fuel above what it holds, [`FUEL_LEAK_RATE`]) and HP air
-/// from a damaged compressor ([`AIR_LEAK_RATE`]).
+/// Fuel from a damaged tank (the fuel above what it holds, [`FUEL_LEAK_RATE`]) and, with the
+/// extra `air_costs`, HP air from a damaged compressor ([`AIR_LEAK_RATE`]).
 fn leak(state: &mut SimState, id: UnitId) {
     if state.realism.limited_fuel {
         let holds = tank_holds(state, id);
@@ -435,8 +441,9 @@ fn leak(state: &mut SimState, id: UnitId) {
             row.fuel -= excess * FUEL_LEAK_RATE * DT;
         }
     }
-    if state.realism.limited_compressed_air {
-        let lost = (1.0 - compressor_health(state, id)) * AIR_LEAK_RATE * DT / 3600.0;
+    if state.realism.limited_compressed_air && state.fidelity.on(Switch::AirCosts) {
+        let rate = state.tunables.get(Tunable::CompressorLeak);
+        let lost = (1.0 - compressor_health(state, id)) * rate * DT / 3600.0;
         if lost > 0.0 {
             let air = state.physics.air(id);
             state.physics.set_air(id, air - lost);
@@ -444,21 +451,26 @@ fn leak(state: &mut SimState, id: UnitId) {
     }
 }
 
-/// HP air for the tick's torpedo launches and a diesel start.
+/// HP air for the tick's torpedo launches and a diesel start (the extra `air_costs`).
 fn use_air(state: &mut SimState, id: UnitId, events: &[SimEvent]) {
     let diesels = state.physics.diesels_running(id);
     let row = state.supplies.row_mut(id);
     let started = diesels && !row.diesels && row.seen;
     row.diesels = diesels;
     row.seen = true;
-    if !state.realism.limited_compressed_air {
+    if !state.realism.limited_compressed_air || !state.fidelity.on(Switch::AirCosts) {
         return;
     }
     let launches = events
         .iter()
         .filter(|e| matches!(e.kind, SimEventKind::TorpedoFired { shooter, .. } if shooter == id))
         .count();
-    let used = launches as f64 * TORPEDO_AIR + if started { DIESEL_START_AIR } else { 0.0 };
+    let start = if started {
+        state.tunables.get(Tunable::DieselStartAir)
+    } else {
+        0.0
+    };
+    let used = launches as f64 * state.tunables.get(Tunable::TorpedoAir) + start;
     if used > 0.0 {
         let air = state.physics.air(id);
         state.physics.set_air(id, air - used);
@@ -525,8 +537,11 @@ mod tests {
         assert_eq!(s.atmosphere(id), Atmosphere::default());
     }
 
+    /// By default a torpedo launch, a diesel start and a wrecked compressor cost no HP air;
+    /// with the extra `air_costs` (and limited compressed air) launches take their share and
+    /// the wrecked compressor leaks.
     #[test]
-    fn torpedo_launches_take_air_when_limited() {
+    fn torpedo_launches_take_air_only_with_air_costs() {
         let mut s = SimState::new(1);
         let class = s.add_class(UnitClass {
             name: "boat".into(),
@@ -550,6 +565,12 @@ mod tests {
             },
         };
         let events = vec![fired(0), fired(1)];
+        s.realism.limited_compressed_air = true;
+        update(&mut s, 0, &mut events.clone());
+        assert_eq!(s.physics.air(id), 1.0, "no air drop at a launch by default");
+        let mut costs = crate::fidelity::Fidelity::default();
+        costs.set(Switch::AirCosts, true);
+        s.set_fidelity(costs);
         s.realism.limited_compressed_air = false;
         update(&mut s, 0, &mut events.clone());
         assert_eq!(s.physics.air(id), 1.0);
@@ -559,7 +580,8 @@ mod tests {
         assert!((s.physics.air(id) - (1.0 - 2.0 * TORPEDO_AIR)).abs() < 1e-12);
         replenish(&mut s, id);
         assert_eq!(s.physics.air(id), 1.0);
-        // A wrecked fuel tank and compressor leak fuel and HP air.
+        // A wrecked fuel tank leaks fuel; a wrecked compressor leaks HP air only with the
+        // extra.
         s.realism.limited_fuel = true;
         s.damage
             .set_equipment(id, crate::damage::equipment::BoatEquipment::type_vii());
@@ -568,6 +590,10 @@ mod tests {
         assert_eq!(item_health(&s, id, SupplyItem::FuelTank), 0.0);
         update(&mut s, 0, &mut Vec::new());
         assert!(s.supplies.fuel(id) < 1.0 && s.physics.air(id) < 1.0);
+        replenish(&mut s, id);
+        s.set_fidelity(crate::fidelity::Fidelity::default());
+        update(&mut s, 0, &mut Vec::new());
+        assert_eq!(s.physics.air(id), 1.0, "no compressor leak by default");
     }
 
     #[test]

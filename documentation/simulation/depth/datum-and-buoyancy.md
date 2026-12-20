@@ -72,7 +72,7 @@ well as the crest.
   at most half the submerged draught, above the keel). The **weight** acts at the centre of
   gravity: the `.sim`'s `mass` (long tons; 0 means the surfaced displacement) plus the water
   in the main ballast (its capacity the reserve), the dive tank (a tenth of it) and the
-  crew's trim water (`vertical::moving_mass`); the flooded rooms' water and the trim tanks
+  crew's trim water (`vertical::moving_mass`; none unless the extra `crew_trim_compensation`); the flooded rooms' water and the trim tanks
   weigh at their own places (below). So she floats level at her surfaced draught, settles through
   the band as the main tanks flood and is neutral with them full once the whole keel is past
   the submerged draught (a VIIC's 1.6 m band; `vertical::float_depth`); a stern lifted

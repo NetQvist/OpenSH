@@ -184,15 +184,17 @@ pub const AIR_RECHARGE_RESERVE: f64 = 104.0 * super::params::LONG_TON;
 pub fn air_recharge(reserve: f64) -> f64 {
     1.0 / (AIR_RECHARGE_TIME * (reserve / AIR_RECHARGE_RESERVE).max(0.05))
 }
-/// Trim and bilge pumping rate at the surface (kg/s). *Historical*: Type VIIC ballast pump
-/// 30-80 m³/h, trim pump 18-21.5 m³/h (`documentation/simulation/physics-review-submarine.md` item 2); about
-/// 55 m³/h.
+/// The crew's trim pumping rate at the surface (kg/s; only with the extra
+/// `crew_trim_compensation`, [`CrewTrim`]). *Historical*: Type VIIC ballast pump 30-80 m³/h,
+/// trim pump 18-21.5 m³/h (`documentation/simulation/physics-review-submarine.md` item 2);
+/// about 55 m³/h.
 pub const PUMP_RATE: f64 = 15.0;
 /// Depth (m) at which the pumps no longer work against the sea pressure (about 180 m,
 /// twoteam/behaviour_spec_two_team.md 6.16 (A)).
 pub const PUMP_DEPTH: f64 = 180.0;
-/// Water the trim and compensating tanks can take in to make the boat heavier, as a share
-/// of the submerged mass. *Guess* (about 13 t on a Type VIIC).
+/// Water the crew's trim and compensating tanks can take in against flood water, as a share
+/// of the submerged mass (only with the extra `crew_trim_compensation`; tunable
+/// `physics.crew_trim_capacity`). *Guess* (about 13 t on a Type VIIC).
 pub const TRIM_CAPACITY: f64 = 0.015;
 /// Each trim tank's capacity as a share of the reserve, split by the forward share
 /// `fr_ratio`: the fore tank 0.1 × fr of it, the aft tank 0.1 × (1 − fr) (*reference*).
@@ -251,9 +253,42 @@ pub fn weight_moment(first_moment: f64, pitch: f64) -> f64 {
     -first_moment * model::G * pitch.cos()
 }
 
-/// Rate of flooding the trim/compensating tanks through their valves (kg/s). *Guess*
-/// (gravity flooding is much quicker than pumping out).
+/// Rate at which the crew floods its trim water in through the valves (kg/s; only with the
+/// extra `crew_trim_compensation`; tunable `physics.crew_trim_flood_rate`). *Guess* (gravity
+/// flooding is much quicker than pumping out).
 pub const TRIM_FLOOD_RATE: f64 = 100.0;
+
+/// The crew's trim against flood water (the extra `crew_trim_compensation`, off in
+/// Faithful): the tunables the trim step reads. Without it the trim tanks stay half full
+/// ([`TRIM_TANK_FILL`]) and the pumps serve only the dive tank.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrewTrim {
+    /// The trim water the crew may take in or pump out, as a share of the submerged mass
+    /// ([`TRIM_CAPACITY`]).
+    pub capacity: f64,
+    /// How fast it floods in (kg/s, [`TRIM_FLOOD_RATE`]).
+    pub flood_rate: f64,
+    /// Rigged for silent running, the crew pumps anyway this far past the ordered depth (m,
+    /// [`SILENT_PUMP_SLIP`]).
+    pub silent_slip: f64,
+}
+
+/// The crew's trim of this run: `Some` with the extra `crew_trim_compensation` on, its
+/// values from the run's tunables; `None` in Faithful.
+pub fn crew_trim(state: &crate::state::SimState) -> Option<CrewTrim> {
+    use crate::fidelity::Switch;
+    use crate::tunables::Tunable;
+    if !state.fidelity.on(Switch::CrewTrimCompensation) {
+        return None;
+    }
+    let t = &state.tunables;
+    Some(CrewTrim {
+        capacity: t.get(Tunable::CrewTrimCapacity),
+        flood_rate: t.get(Tunable::CrewTrimFloodRate),
+        silent_slip: t.get(Tunable::CrewTrimSilentSlip),
+    })
+}
+
 /// Below this speed (m/s) the planes do nothing.
 pub const PLANE_MIN_SPEED: f64 = 0.1;
 
@@ -304,8 +339,9 @@ pub fn crash_level(depths: &super::params::Depths) -> f64 {
     depths.crash.max(depths.periscope + 10.0).min(depths.max)
 }
 
-/// Rigged for silent running, the crew pumps anyway once the boat sinks this far past the
-/// ordered depth (m). *Guess.*
+/// Rigged for silent running, the crew pumps its trim water anyway once the boat sinks this
+/// far past the ordered depth (m; only with the extra `crew_trim_compensation`; tunable
+/// `physics.crew_trim_silent_slip`). *Guess.*
 pub const SILENT_PUMP_SLIP: f64 = 20.0;
 
 /// A data set's silent-running creep (`Tuning::silent_depth_creep`; OAE,
@@ -390,8 +426,8 @@ pub fn dive_pump_rate(keel: f64) -> f64 {
     DIVE_PUMP_RATE * (1.0 - keel.max(0.0) / PUMP_DEPTH).max(0.0)
 }
 
-/// The crew's pumps on damage water at reference depth `depth` (kg/s):
-/// [`PUMP_RATE`]`·max(0, 1 − d/d_pump)`.
+/// The crew's trim pumps at reference depth `depth` (kg/s; only with the extra
+/// `crew_trim_compensation`): [`PUMP_RATE`]`·max(0, 1 − d/d_pump)`.
 pub fn pump_rate(depth: f64) -> f64 {
     PUMP_RATE * (1.0 - depth.max(0.0) / PUMP_DEPTH).max(0.0)
 }

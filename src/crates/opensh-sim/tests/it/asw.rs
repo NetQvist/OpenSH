@@ -899,10 +899,13 @@ fn an_escort_makes_no_ramming_run_and_spares_a_surfaced_boat_its_charges() {
 #[test]
 fn pumps_are_heard_and_silent_running_stops_them() {
     const LEAK: f64 = 0.02;
-    // After a near miss the pumps run (they move ballast and trim water) and the boat is louder;
-    // rigged for silent running they stop and the water stays.
+    // With the extra `crew_trim_compensation`: after a near miss the crew's trim pumps run
+    // and the boat is louder; rigged for silent running they stop and the water stays.
     let flood = |silent: bool| {
         let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
+        let mut trim = opensh_sim::fidelity::Fidelity::default();
+        trim.set(opensh_sim::fidelity::Switch::CrewTrimCompensation, true);
+        w.state.set_fidelity(trim);
         w.state.bodies[w.escort.index()].position = DVec3::new(-3000.0, 0.0, 0.0);
         // A leak such as a near miss leaves (since 2026-12-13 a charge's hole follows the
         // zones' flooding rule, `damage`; this test is about the pumps).

@@ -105,6 +105,24 @@ tunables! {
     /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
     PingBetrayalReach = "sensors.ping_betrayal_reach",
         crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;
+    /// The trim water the crew may take in against flood water, as a share of the submerged mass (extra `crew_trim_compensation`).
+    CrewTrimCapacity = "physics.crew_trim_capacity",
+        crate::physics::vertical::TRIM_CAPACITY, 0.0, 0.1, "x", Guess;
+    /// How fast the crew floods its trim water in (extra `crew_trim_compensation`).
+    CrewTrimFloodRate = "physics.crew_trim_flood_rate",
+        crate::physics::vertical::TRIM_FLOOD_RATE, 0.0, 1000.0, "kg/s", Guess;
+    /// Rigged for silent running, the crew pumps its trim water anyway this far past the ordered depth (extra `crew_trim_compensation`).
+    CrewTrimSilentSlip = "physics.crew_trim_silent_slip",
+        crate::physics::vertical::SILENT_PUMP_SLIP, 0.0, 200.0, "m", Guess;
+    /// HP air a torpedo launch takes, as a share of the bank (extra `air_costs`).
+    TorpedoAir = "supplies.torpedo_air",
+        crate::supplies::TORPEDO_AIR, 0.0, 0.1, "x", Guess;
+    /// HP air a diesel start takes, as a share of the bank (extra `air_costs`).
+    DieselStartAir = "supplies.diesel_start_air",
+        crate::supplies::DIESEL_START_AIR, 0.0, 0.1, "x", Guess;
+    /// HP air a wrecked compressor loses per hour, as a share of the bank, scaled by its damage (extra `air_costs`).
+    CompressorLeak = "supplies.compressor_leak",
+        crate::supplies::AIR_LEAK_RATE, 0.0, 0.5, "x/h", Guess;
 }
 
 impl Tunable {

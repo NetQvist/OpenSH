@@ -124,8 +124,8 @@ pub fn pump_capacity(keel: f64, health: f64) -> f64 {
 }
 
 /// The health the bilge pumps work at: the pumps' own health, none while the boat has no
-/// electric power for them (a flat battery with no diesel running; the pumps are electric).
-/// No power draw or rule is in any set's data (open value): only gated, not drained.
+/// electric power for them (a flat battery with no diesel running; the pumps are electric,
+/// *guess*). No power draw or rule is in any set's data: only gated, not drained.
 pub(crate) fn pump_health(state: &SimState, id: UnitId) -> f64 {
     if state.physics.battery(id) <= 0.0 && !state.physics.diesels_running(id) {
         return 0.0;

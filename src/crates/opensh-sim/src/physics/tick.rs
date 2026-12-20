@@ -303,6 +303,7 @@ impl Hurt {
             silent: state.sensors.acoustic.silent_running(id),
             creep_below: orders::creep_depth(state, id),
             pumps: crate::damage::repair::pump_health(state, id),
+            crew_trim: vertical::crew_trim(state),
             sea: if state.sea.has_waves() {
                 (
                     state.sea.significant_height(),

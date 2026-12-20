@@ -262,21 +262,25 @@ impl PhysicsState {
             .is_some_and(|r| r.diesels && !r.standard_propulsion)
     }
 
-    /// Rigged for silent running, the crew pumps anyway: the boat sank more than
-    /// [`vertical::SILENT_PUMP_SLIP`] past the ordered depth or lost
+    /// Rigged for silent running, the crew pumps its trim water anyway: the boat sank more
+    /// than [`vertical::CrewTrim::silent_slip`] past the ordered depth or lost
     /// [`crate::damage::SILENT_PUMP_LIMIT`] of its reserve (until back within a quarter of
-    /// the slip and under half the limit).
+    /// the slip and under half the limit). Only with the extra `crew_trim_compensation`
+    /// ([`vertical::crew_trim`]); always false without it: silent running never stops the
+    /// pumps.
     pub fn pumps_anyway(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.pumps_anyway)
     }
 
-    /// Water the crew holds in the trim tanks (kg, + = taken in, − = pumped out),
-    /// trimming against the sea's suction and damage water.
+    /// Water the crew holds in the trim tanks beyond their half fill (kg, + = taken in, − =
+    /// pumped out), trimming against damage water with the extra `crew_trim_compensation`;
+    /// 0 without it (the trim tanks stay half full).
     pub fn trim_water(&self, id: UnitId) -> f64 {
         self.rows.get(id.index()).map_or(0.0, |r| r.pumped)
     }
 
-    /// The pumps are discharging water overboard (heard by the enemy's hydrophones).
+    /// The crew's trim pumps are discharging water overboard (the extra
+    /// `crew_trim_compensation`; false without it).
     pub fn pumping(&self, id: UnitId) -> bool {
         self.rows.get(id.index()).is_some_and(|r| r.pumping)
     }

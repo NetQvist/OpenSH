@@ -67,6 +67,12 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `sensors.periscope_raise_factor` | 1.3 | 0.25–4 | × | *tuning* | how much faster the masts move than the data's `ext_time` (`sensors-periscopes-acoustic.md`, Periscopes; `sensors::periscope::RAISE_SPEED_FACTOR` is the default) |
 | `sensors.charge_deafening_time` | 60 | 0–600 | s | *guess* | how long a depth-charge burst deafens hydrophones and sonars within 400 m with the extra `charge_deafening`, in a set whose tuning gives no time (`sensors::acoustic::disturbance_time`; `DISTURBANCE_TIME` is the default) |
 | `sensors.ping_betrayal_reach` | 1.5 | 0–5 | × | *guess* | how far a manual ping or an echo sounding betrays the boat with the extra `ping_betrayal`, as a multiple of the sonar's range (`sensors-periscopes-acoustic.md`, Player sonar; `PING_HEARD_FACTOR` is the default) |
+| `physics.crew_trim_capacity` | 0.015 | 0–0.1 | × | *guess* | the crew's trim water against flood water, a share of the submerged mass, with the extra `crew_trim_compensation` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim; `physics::vertical::TRIM_CAPACITY`) |
+| `physics.crew_trim_flood_rate` | 100 | 0–1000 | kg/s | *guess* | how fast that trim water floods in (`physics::vertical::TRIM_FLOOD_RATE`) |
+| `physics.crew_trim_silent_slip` | 20 | 0–200 | m | *guess* | rigged for silent running, the crew pumps its trim water anyway this far past the ordered depth (`physics::vertical::SILENT_PUMP_SLIP`) |
+| `supplies.torpedo_air` | 0.01 | 0–0.1 | × | *guess* | HP air a torpedo launch takes, a share of the bank, with the extra `air_costs` (`supplies.md`, Compressed air; `supplies::TORPEDO_AIR`) |
+| `supplies.diesel_start_air` | 0.005 | 0–0.1 | × | *guess* | HP air a diesel start takes, with the extra `air_costs` (`supplies::DIESEL_START_AIR`) |
+| `supplies.compressor_leak` | 0.02 | 0–0.5 | ×/h | *guess* | HP air a wrecked compressor loses per hour × its damage, with the extra `air_costs` (`supplies::AIR_LEAK_RATE`) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

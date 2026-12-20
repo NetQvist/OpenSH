@@ -472,6 +472,8 @@ struct Hurt {
     creep_below: Option<f64>,
     /// Health of the pumps, 0..1.
     pumps: f64,
+    /// The crew trims against flood water (`vertical::crew_trim`; `None` in Faithful).
+    crew_trim: Option<vertical::CrewTrim>,
     /// The sea's significant height (m; the screws' cover near the surface) and peak
     /// wavenumber (1/m, unused since the suction went, spec 10.3).
     sea: (f64, f64),

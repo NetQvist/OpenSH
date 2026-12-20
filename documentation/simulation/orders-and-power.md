@@ -16,15 +16,17 @@ the machinery waits. Delays at a normal crew: helm 4.0 s *(was 2.75 s)*, telegra
 depth 0 s with the planes' 7.2 s dead time below, crash dive 2.7 s (the alarm, then the
 vents and the planes), snorkel at once (was a 5 s *guess*); divided
 by the station's crew efficiency (`crew::efficiency`: Steering, Propulsion, Diving) clamped
-to 0.25–1.25 (an unmanned station answers four times slower). After a depth order the planes stay
+to 0.25–1.25 (an unmanned station answers four times slower). Steering and Diving are 1
+unless the extra `crew_efficiency_diving_steering` is on (`crew.md`), so only the engine
+room's crew changes a delay by default. After a depth order the planes stay
 where they are for `PLANES_DELAY` = 7.2 s (5 s for an order to surface, whose blow waits
 7.2 s; a crash dive acts at once; on the surface the vents and planes act at once, with
 the tower out after half of it; under water the ballast answers at once). *Sources*: no delay or response key in the `.sim`/`.cfg`; the
 acknowledgement voice clips show orders are repeated back; the delays are *tuning*, so the depth
 rate changes only about 9-10 s after a depth order (were guesses of 1.5 / 3 / 2 / 1 s).
 Once acknowledged, the machinery's own rates do the rest:
-the throttle follows at 2.0 of flank per second and the rudder at 9.7°/s (both *tuning*) × crew × rudder health, the planes at 3°/s with their force × plane health × diving crew, the tanks at
-their flood and blow times × diving crew. AI units act at once; `set_crew_orders(false)` turns the delays
+the throttle follows at 2.0 of flank per second and the rudder at 9.7°/s (both *tuning*) × steering crew × rudder health, the planes at 3°/s with their force × plane health × diving crew, the tanks at
+their flood and blow times × diving crew (the steering and diving crew factors 1 by default, `crew.md`). AI units act at once; `set_crew_orders(false)` turns the delays
 off (physics tests, tools). Tests: `crew_carries_out_orders_after_a_delay`,
 `physics::orders` unit tests.
 
@@ -119,11 +121,15 @@ career's battery upgrades (`Energy` 1.15 / 1.30) are applied as above.
 
 **Diesel overload** (`damage::overload`; `Tuning::diesel_overload`: values from the packs' patch
 settings file (data) `Val9`..`Val16`, the same in OAE and GWX; stock none; both packs ship
-the rule off, so it applies only where the profile key `[DAMAGE] DieselOverload` is on). Once per whole game second the diesels run, one
+the rule off, so it applies only where the profile key `[DAMAGE] DieselOverload` is on). It
+rolls only for the player's boat, only while her diesels run surfaced (not on the snorkel)
+and never with her engines ordered astern (`overload::rolls`); AI boats never damage their
+own engines. Once per whole game second it rolls, one diesel
 fails with the chance `2e-4 × factor × t^exponent` (factor 1 / 4 / 8, exponent 200 / 20 / 10 for 0 /
 1 / 2 diesels damaged, a diesel hurt but not destroyed), `t` the ordered engine setting: the
 telegraph step's fraction (Flank 1.00), or for a typed speed its share of the top speed, held to
-0..1, astern by its size; chances below 1e-6 never damage. Mean time to the first failure with
+0..1; chances below 1e-6 never damage. The game second after a time-compression change is not
+yet skipped (the simulation does not see compression changes). Mean time to the first failure with
 healthy diesels about 83 game minutes at Flank (Full, 0.85 in the packs, is below the floor);
 one damaged about 21 min at Flank, 9 h at 0.85; two damaged about 10 min at Flank, 53 min at 0.85.
 The diesel hit is the most damaged one not destroyed (ties evenly at random); nothing happens when
@@ -132,6 +138,8 @@ damaged, 30–100 % once any is, capped at whole, so it can destroy the diesel. 
 leaves it short of destroyed gives `EquipmentDamaged` and `SystemDamaged { Diesels }`; one that
 destroys it gives the equipment's destroyed report and no `SystemDamaged` unless it takes the last
 diesel. Either way the failure emits `DieselOverloadFailure`, which drops the time compression to ×1
-(`AttentionReason::DieselOverload`, `simulation/attention.md`). Ordering Flank with the diesels
-running (and the rule on) emits `DieselOverloadWarning` after the order's acknowledgement: the chief
-engineer's warning (string 4893, text only; `game/event-log.md`).
+(`AttentionReason::DieselOverload`, `simulation/attention.md`). Ordering Flank on the player's
+boat with her diesels running surfaced (and the rule on) emits `DieselOverloadWarning` after the
+order's acknowledgement: the chief engineer's warning (string 4893, text only;
+`game/event-log.md`). Tests: `damage::overload` unit tests (the player ahead surfaced rolls; an
+AI boat, astern and on the snorkel never), `tests/it/battery.rs`.

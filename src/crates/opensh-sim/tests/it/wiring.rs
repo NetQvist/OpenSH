@@ -299,10 +299,27 @@ fn dive(w: &mut World, seconds: f64) -> f64 {
     w.body().depth()
 }
 
+/// The extra `crew_efficiency_diving_steering` on (`documentation/simulation/fidelity.md`).
+fn crew_scaled(w: &mut World) {
+    let mut f = opensh_sim::fidelity::Fidelity::default();
+    f.set(
+        opensh_sim::fidelity::Switch::CrewEfficiencyDivingSteering,
+        true,
+    );
+    w.state.set_fidelity(f);
+}
+
+/// By default the command room's crew does not scale diving: an empty control room dives as
+/// a manned one. With the extra `crew_efficiency_diving_steering` it hardly dives.
 #[test]
 fn diving_rate_follows_the_control_room_and_the_planes() {
     let normal = dive(&mut World::new(true, 10.0, 30_000.0), 60.0);
     let mut w = World::new(true, 10.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
+    let emptied = dive(&mut w, 60.0);
+    assert!((emptied - normal).abs() < 1e-9, "{emptied} vs {normal}");
+    let mut w = World::new(true, 10.0, 30_000.0);
+    crew_scaled(&mut w);
     w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
     let unmanned = dive(&mut w, 60.0);
     let mut w = World::new(true, 10.0, 30_000.0);
@@ -334,10 +351,16 @@ fn rudder_after_2s(w: &mut World) -> f64 {
     w.view().rudder
 }
 
+/// By default the command room's crew does not scale the rudder: an empty control room
+/// steers as a manned one. With the extra `crew_efficiency_diving_steering` the rudder stays.
 #[test]
 fn rudder_rate_follows_the_helmsman_and_the_rudder_health() {
     let normal = rudder_after_2s(&mut World::new(true, 0.0, 30_000.0));
     let mut w = World::new(true, 0.0, 30_000.0);
+    w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
+    assert_eq!(rudder_after_2s(&mut w), normal);
+    let mut w = World::new(true, 0.0, 30_000.0);
+    crew_scaled(&mut w);
     w.crew_order(CrewCommand::ToQuarters(Compartment::CommandRoom));
     let unmanned = rudder_after_2s(&mut w);
     let mut w = World::new(true, 0.0, 30_000.0);

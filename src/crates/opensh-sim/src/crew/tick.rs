@@ -108,12 +108,21 @@ fn load_boat_crew_with(
 ///   sensors' own);
 /// - the deck gun and the flak: the station's bar, at least [`SENSOR_FLOOR`] (7.4); 0
 ///   without a man at its own places (observed);
-/// - diving and steering (command room) and the damage-control team: the older
-///   [`EfficiencyLevel::factor`] (*guess*; 7.6 (A?) finds no command-room effect, to observe).
+/// - diving and steering (command room): 1, the command room's crew does not scale them
+///   (7.6 (A?) finds no command-room effect); with the extra
+///   `crew_efficiency_diving_steering` the older [`EfficiencyLevel::factor`] (*guess*);
+/// - the damage-control team: the older [`EfficiencyLevel::factor`] (*guess*).
 pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
     let Some(crew) = state.crew.get(unit) else {
         return 1.0;
     };
+    if matches!(system, System::Diving | System::Steering)
+        && !state
+            .fidelity
+            .on(crate::fidelity::Switch::CrewEfficiencyDivingSteering)
+    {
+        return 1.0;
+    }
     let surfaced = state
         .bodies
         .get(unit.index())
@@ -330,5 +339,131 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
                 kind: crate::event::SimEventKind::CrewShort { unit, compartment },
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fidelity::{Fidelity, Switch};
+    use crate::physics::params::LONG_TON;
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use crate::state::{Body, ClassParams, UnitClass, UnitKind};
+
+    /// A crew of our own with only a command room: four men at full morale and `fatigue`
+    /// (the neutral rank rows: a man at fatigue 1 is worth nothing, so the room falls to
+    /// level None).
+    fn command_crew(fatigue: f64) -> Crew {
+        let mut capacity = [0; COMPARTMENTS];
+        capacity[Compartment::CommandRoom.id()] = 4;
+        let layout = BoatLayout {
+            type_index: 1,
+            label: "test".into(),
+            capacity,
+            labels: Vec::new(),
+        };
+        let mut crew = Crew::new(CrewRules::default(), layout, Vec::new());
+        for i in 0..4 {
+            let mut m = CrewMember::blank();
+            m.name = format!("man {i}");
+            m.compartment = Some(Compartment::CommandRoom);
+            m.fatigue = fatigue;
+            m.morale = 1.0;
+            crew.members.push(m);
+        }
+        crew.recompute();
+        crew
+    }
+
+    /// Seconds until a surfaced Type VIIC-sized boat at 8 kt ordered to crash dive has her
+    /// keel at 20 m (`None` within two minutes), with a command room at `fatigue` and the
+    /// extra `crew_efficiency_diving_steering` set to `scaled`; also the command room's
+    /// diving factor.
+    fn crash_dive(fatigue: f64, scaled: bool) -> (Option<f64>, f64) {
+        let mut state = SimState::new(7);
+        let params = SubmarineParams {
+            ship: ShipParams {
+                hull: HullDims {
+                    length: 67.1,
+                    beam: 6.2,
+                    draught: 4.8,
+                },
+                mass: 761.0 * LONG_TON,
+                propulsion: Propulsion {
+                    max_speed: 17.0 * KNOT,
+                    ..Propulsion::default()
+                },
+                ..ShipParams::default()
+            },
+            electric: Propulsion {
+                max_speed: 7.6 * KNOT,
+                ..Propulsion::default()
+            },
+            submerged_mass: 865.0 * LONG_TON,
+            plane_places: [Some([24.5, -2.52]), Some([-28.9, -2.23])],
+            ..SubmarineParams::default()
+        };
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(params.clone()),
+        });
+        let id = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            crate::state::Side::Axis,
+            class,
+            false,
+            Body {
+                speed: 8.0 * KNOT,
+                ..Body::default()
+            },
+        );
+        state.physics.set_crew_orders(false);
+        state.crew.assign(id, command_crew(fatigue));
+        let mut fidelity = Fidelity::default();
+        fidelity.set(Switch::CrewEfficiencyDivingSteering, scaled);
+        state.set_fidelity(fidelity);
+        let factor = efficiency(&state, id, System::Diving);
+        let mut events = Vec::new();
+        let orders = [
+            crate::Order {
+                unit: id,
+                command: crate::Command::Telegraph(crate::EngineOrder::Standard),
+            },
+            crate::Order {
+                unit: id,
+                command: crate::Command::CrashDive,
+            },
+        ];
+        crate::step(&mut state, &orders, &mut events);
+        let ticks = 120 * crate::time::TICKS_PER_SECOND as usize;
+        for k in 1..ticks {
+            crate::step(&mut state, &[], &mut events);
+            if params.keel_depth(&state.bodies[id.index()]) >= 20.0 {
+                return (
+                    Some(k as f64 / crate::time::TICKS_PER_SECOND as f64),
+                    factor,
+                );
+            }
+        }
+        (None, factor)
+    }
+
+    /// The crash-dive time does not depend on the command room's fatigue; with the extra
+    /// the tired room (level None) cannot dive at all.
+    #[test]
+    fn the_crash_dive_time_does_not_depend_on_command_room_fatigue() {
+        let (rested, f_rested) = crash_dive(0.0, false);
+        let (tired, f_tired) = crash_dive(1.0, false);
+        eprintln!("crash dive to 20 m: rested {rested:?} s, tired {tired:?} s");
+        assert_eq!((f_rested, f_tired), (1.0, 1.0));
+        assert!(rested.is_some());
+        assert_eq!(rested, tired);
+        let (rested, f_rested) = crash_dive(0.0, true);
+        let (tired, f_tired) = crash_dive(1.0, true);
+        eprintln!("with the extra: rested {rested:?} s, tired {tired:?} s");
+        assert_eq!((f_rested, f_tired), (1.0, 0.0));
+        assert!(rested.is_some() && tired.is_none());
     }
 }
