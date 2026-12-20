@@ -61,7 +61,8 @@ the casing box; `tests/it/damage_control.rs`
 tower in the basic time, the empty casing and flak wait until the deck gun is manned, nobody
 works outside submerged.
 `real_damage_control_realistic_vulnerability`: an explosion of 2000 15 m off the slice's
-boat takes 0.33 of the stock hull (packs 0.16), 1.5 times that with the switch on.
+boat takes 0.33 of the stock hull (packs 0.16), 1.5 times that with the switch and the
+OpenSH extra `realistic_damage_factors` on.
 
 Ships' pumps (`damage-ships.md`) clear the water of a compartment without a hole, but not the part
 of it that a flotation zone poured in: that is beyond them.
@@ -76,7 +77,7 @@ them.
 (`Boxes[].Type` = `Zones.cfg` zone id) become the compartments: each
 with its own position range, `HitPoints`, `Armor Level` (penetration), `Flotability` (its
 share of R instead of equal shares), `FloodingTime` (instead of the charge-scaled inflow),
-`Critical`/`Critical Chance` (ships: `damage::critical_chance`), `Crash Depth` (read by no consumer: the sinking model has no per-zone collapse) and effects (`fire`, `ZoneEffect` events); hits pick zones by box test instead
+`Critical`/`Critical Chance` (ships: `damage::critical_chance`), `Crash Depth` (ships: each flotation zone's crush as she settles, `damage-ships.md`, Crush) and effects (`fire`, `ZoneEffect` events); hits pick zones by box test instead
 of the length overlap. The boat's compartments add crew, systems and repair.
 The events and the public queries
 (`integrity`, `flooding`, `compartments`) stay.

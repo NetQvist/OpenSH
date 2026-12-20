@@ -97,9 +97,10 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
   hits and time to sink per class, the slow sinking of a ship hit once (list, trim, bow or
   stern first), the tonnage message; leaks after depth charges and their sealing time.
   Ships with zone data now flood by their
-  flotation zones (`simulation/damage-ships.md`); still open there: the sink credit comes at
-  the physical loss, not when the hull's hit points run out; aircraft torpedoes use the
-  torpedo record's reach; small coastal steamers capsize quickly. M; `opensh-sim`. Open.
+  flotation zones and die when their hull record's hit points run out
+  (`simulation/damage-ships.md`); still open there: the hit and sinking tables measured again
+  with the records' hit points; aircraft torpedoes use the torpedo record's reach; small
+  coastal steamers capsize quickly; no weapon aims at a zone yet. M; `opensh-sim`. Open.
 - **Handling and sensors values** (`open-values.md` priority A): ordered 40 m dive, heel in a
   turn, snorkel orders, crash dives at equal speed for other classes, detection ranges and
   times, escort search and hunting, aircraft patrol and attack. S each once checked;
@@ -139,8 +140,8 @@ Gathered from the open items above; to be checked in play, then settled here.
 - Navigation map: (the patrol area is intentionally not drawn); warship and stale contacts; whether finishing a plot with a
   point other than the boat selected starts following.
 - Damage: hits and time to sink per class; a ship's slow sinking; a depth-charge leak timed;
-  the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5, a
-  guess); whether one room's crew repairs two damaged items together or one after the other.
+  the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5 with the
+  extra `realistic_damage_factors`, a guess; in Faithful the same); whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
 - Air attacks: how many passes an aircraft's stick of depth charges needs to sink a stopped,
   surfaced boat in stock (OpenSH: often one; the data's air charge, 10 m ± 5, against the

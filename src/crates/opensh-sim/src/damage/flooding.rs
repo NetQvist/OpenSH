@@ -115,6 +115,67 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     }
 }
 
+/// Per tick for a live ship with a `.zon` hull record and hit points left (*reference*): her
+/// hull wears once her centre of mass lies past the start of her effective crush depth
+/// ([`ship_crush`]), and each flotation zone with a `Crash Depth` whose centre lies past the
+/// start of its own limit is wrecked and holed by its crush ([`zone_crush`]). Both limits
+/// shrink with her hit points, so a ship that settles as she loses them fails zone by zone.
+/// Nothing once her hit points are spent (her death follows in [`flood`]).
+pub(super) fn ship_upkeep(state: &mut SimState, id: UnitId) {
+    let i = id.index();
+    let Some(hull) = state.damage.rows[i].hull.filter(|h| !h.submarine) else {
+        return;
+    };
+    let (Some(m), Some(record)) = (hull.ship, hull.record) else {
+        return;
+    };
+    let body = state.bodies[i];
+    let plan = state.damage.keel.plan(id);
+    let row = &mut state.damage.rows[i];
+    if row.damage >= hull.hit_points {
+        return;
+    }
+    let share = (1.0 - row.damage / hull.hit_points).clamp(0.0, 1.0);
+    if let Some(flood) = row.flood.as_mut()
+        && let Some(plan) = plan.as_deref().filter(|_| flood.zoned())
+    {
+        for (k, (b, w)) in plan.boxes.iter().zip(flood.zones.iter_mut()).enumerate() {
+            let Some(z) = plan.zone(k) else { continue };
+            let depth = -crate::fire::world_position(&body, b.centre).y;
+            let d = zone_crush(
+                z.crash_depth,
+                share,
+                record.crash_speed,
+                z.hit_points,
+                depth,
+            ) * DT;
+            if d > 0.0 {
+                w.wreck = (w.wreck + d).min(1.0);
+                w.hole = (w.hole + d).min(1.0);
+            }
+        }
+    }
+    row.damage += ship_crush(&m, &record, &body, share) * HULL_POINT_HIT_POINTS * DT;
+}
+
+/// A ship's hull crush wear now (hit points of the data's scale a second, [`crush_wear`]):
+/// her centre of mass (her model's `KG` above the keel, the keel at her draught below the
+/// floating line) against her effective crush depth from her record's `CrashDepth` and the
+/// `share` of her hit points left ([`crush_limit`]), at her record's `CrashSpeed`.
+pub(super) fn ship_crush(
+    m: &ship::ShipModel,
+    record: &crate::physics::params::HullRecord,
+    body: &Body,
+    share: f64,
+) -> f64 {
+    let centre = m.draft - body.position.y - m.kg;
+    crush_wear(
+        record.crash_speed,
+        crush_limit(record.crash_depth, share),
+        centre,
+    )
+}
+
 /// One tick of a ship's flotation zones ([`flotation`]): the blasts on their way reach their
 /// zones, the holed zones fill while their lowest point is under the sea, and their water
 /// goes into the compartments they span (`water`), on their side. True once the zones hold
@@ -145,30 +206,40 @@ fn flood_zones(
 }
 
 /// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
-/// unit lost when the physics says so (ships: [`ship::Flood::loss`]; submarines: only once
-/// the hull's hit points are spent, by blows or by the pressure below the crush depth: the
-/// water in her rooms is weight the physics carries, [`DamageState::loads`], never a loss
-/// of its own).
+/// unit lost when the physics says so (ships: [`ship::Flood::loss`], or her death once her
+/// hull's hit points are spent, from any source: every zone of her hull is wrecked and she
+/// is lost by her flood model's mode, else **break** if her hull broke, else **founder**; a
+/// ship whose keel broke is lost [`super::keel::BREAK_LOSS_DELAY`] after the break;
+/// submarines: only once the hull's hit points are spent, by blows or by the pressure below
+/// the crush depth: the water in her rooms is weight the physics carries,
+/// [`DamageState::loads`], never a loss of its own).
 pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
+    // A broken keel's loss waits for its delay (`keel::BREAK_LOSS_DELAY`).
+    let keel_waits = state.damage.keel.is_broken(id) && !keel_loss;
     let sections = state.damage.keel.has_sections(id);
-    let pace = if state.realism.realistic_ship_sinking_time {
-        1.0 / ship::REALISTIC_SINKING_FACTOR
-    } else {
-        1.0
-    };
+    let pace = sinking_pace(state);
     let plan = state.damage.keel.plan(id);
     let body = state.bodies[i];
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
     let mode = match (hull.ship, row.flood.as_mut()) {
         (Some(m), Some(flood)) => {
+            // Her hit points spent (blows, fire, collisions, crush): she dies now, or once a
+            // broken keel's delay has run.
+            let dead = row.damage >= hull.hit_points && !keel_waits;
+            if dead {
+                row.damage = hull.hit_points;
+                if let Some(p) = plan.as_deref().filter(|_| flood.zoned()) {
+                    flotation::wreck_hull(p, &mut flood.zones);
+                }
+            }
             let swamped = plan
                 .as_deref()
                 .filter(|_| flood.zoned())
                 .is_some_and(|p| flood_zones(p, flood, &m, &mut row.flooded, &body, pace));
-            if flood.holes.is_empty() && row.flooded.iter().all(|w| *w <= 0.0) {
+            if !dead && flood.holes.is_empty() && row.flooded.iter().all(|w| *w <= 0.0) {
                 return;
             }
             flood.step_at(&m, &mut row.flooded, pace);
@@ -179,8 +250,8 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
             match flood.loss(&m) {
                 Some(mode) => mode,
                 None if keel_loss => LossMode::Break,
-                None if swamped && flood.broken => LossMode::Break,
-                None if swamped => LossMode::Founder,
+                None if (swamped || dead) && flood.broken => LossMode::Break,
+                None if swamped || dead => LossMode::Founder,
                 None => return,
             }
         }
@@ -220,6 +291,25 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
         tick: state.tick,
         kind: SimEventKind::Sunk { unit: id },
     });
+}
+
+/// The pace of every flow of a ship's flooding: 1, or with the realism switch
+/// `RealisticShipSinkingTime` and the OpenSH extra `realistic_damage_factors` both on 1 /
+/// the tunable `damage.realistic_sinking_factor` ([`ship::REALISTIC_SINKING_FACTOR`],
+/// *guess*). In Faithful the realism switch only counts toward the realism percentage.
+pub(super) fn sinking_pace(state: &SimState) -> f64 {
+    if state.realism.realistic_ship_sinking_time
+        && state
+            .fidelity
+            .on(crate::fidelity::Switch::RealisticDamageFactors)
+    {
+        1.0 / state
+            .tunables
+            .get(crate::tunables::Tunable::RealisticSinkingFactor)
+            .max(1e-9)
+    } else {
+        1.0
+    }
 }
 
 /// Marks the boat rooms whose lowest point stands above the sea ([`Row::dry`]): the bottom of

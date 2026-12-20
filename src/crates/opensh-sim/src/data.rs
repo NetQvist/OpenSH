@@ -394,6 +394,11 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 }),
             );
             ship.contact = entry.in_recognition_manual(vfs);
+            // The hull's own record (`.zon` `ColisionableObject`: `Hit_Points`,
+            // `ArmorLevel`, `CrashDepth`, `CrashSpeed`): her hit points, armour bar and
+            // crush (`damage`).
+            ship.hull_record = crate::damage::equipment::colisionable_object(vfs, &model)
+                .map(|t| crate::physics::params::HullRecord::from_values(|k| t.number(k)));
             ClassParams::Ship(ship)
         }
     };

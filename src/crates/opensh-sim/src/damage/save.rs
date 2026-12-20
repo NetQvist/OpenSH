@@ -4,15 +4,16 @@
 //! shock damage per compartment, the compartments and equipment items destroyed, the
 //! damage per item and their last reported status, the last flooding levels, the damage
 //! control (order, place, uncontrolled), the crush-depth warning, the broken flag, the
-//! sinking motion, a ship's holes, bulkhead leaks and posture, how it was lost, the pumps
-//! flag, the shell wear and the damage of the zones outside a boat's pressure hull (tower,
+//! sinking motion, a ship's holes, bulkhead leaks, posture and flotation zones, how it was
+//! lost, the pumps flag and the damage of the zones outside a boat's pressure hull (tower,
 //! deck casing, flak). The keel strain and loss times are in `keel/save.rs`. A released
 //! unit's row saves no item status or flooding levels (`SimState::release_unit`).
 //!
 //! Left out: what the spawn or the data sets and nothing changes afterwards: the hull
-//! profile (`Row::hull`), the equipment list and its hit points, the compartment zones
-//! and capacities, the depths, the armour rule and the keel data (`Arc` tables); and what
-//! each tick sets anew (which rooms stand above the sea, `Row::dry`).
+//! profile and a ship's hull record (`Row::hull`), the equipment list and its hit points,
+//! the compartment zones and capacities, the depths, the armour rule and the keel data
+//! (`Arc` tables); and what each tick sets anew (which rooms stand above the sea,
+//! `Row::dry`).
 
 use super::ship::Hole;
 use super::{Phase, Sinking};
@@ -97,8 +98,6 @@ mod tests {
             gm: 0.7,
             ..Flood::default()
         });
-        row.shell_start = Some(Tick(3));
-        row.shell_wear = 0.125;
         row.outer_damage = [10.0, 0.5, 0.0];
         let mut b = DamageState::default();
         b.rows.push(boat());

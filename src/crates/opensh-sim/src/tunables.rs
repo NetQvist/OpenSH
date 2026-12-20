@@ -123,6 +123,12 @@ tunables! {
     /// HP air a wrecked compressor loses per hour, as a share of the bank, scaled by its damage (extra `air_costs`).
     CompressorLeak = "supplies.compressor_leak",
         crate::supplies::AIR_LEAK_RATE, 0.0, 0.5, "x/h", Guess;
+    /// How much more damage the player's boat takes with Realistic vulnerability on, when the extra realistic_damage_factors is on.
+    RealisticVulnerability = "damage.realistic_vulnerability",
+        crate::damage::REALISTIC_VULNERABILITY, 1.0, 4.0, "x", Guess;
+    /// How many times slower ships sink with Realistic ship sinking time on, when the extra realistic_damage_factors is on.
+    RealisticSinkingFactor = "damage.realistic_sinking_factor",
+        crate::damage::ship::REALISTIC_SINKING_FACTOR, 1.0, 10.0, "x", Guess;
 }
 
 impl Tunable {

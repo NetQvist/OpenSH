@@ -4,7 +4,8 @@
 //! - `data/Zones.cfg`: each zone's `Flotability` (the share, in percent, of the ship's
 //!   reserve buoyancy the zone holds), `FloodingTime` (seconds for a holed zone to fill),
 //!   `Critic Flotation` (the least underwater damage that lets the sea in), `HitPoints`,
-//!   `Armor Level`, `Multiplier` and `Critical Chance`.
+//!   `Armor Level`, `Multiplier`, `Critical Chance`, `Crash Depth` and `Category` (values
+//!   trimmed: a padded `Critical=Yes` before a comment is yes).
 //! - The unit's `.zon`: the `…ZonesCtrl` on the hull's own node (the node that carries the
 //!   hull's `ColisionableObject`); its boxes are the zones that hold her buoyancy. The
 //!   zones of her parts (hull halves, rudder, propellers, boats) take blasts too and strain
@@ -25,11 +26,13 @@
 //! buoyancy; the ship founders when the filled shares reach a hundred. A blast that finds a
 //! zone already wrecked, or wrecks it past whole, strains the hull by the rest; enough
 //! strain near the seam of the hull halves can break her in two while she still floats
-//! ([`break_odds`]). A torpedo
-//! that strikes inside a critical zone may hit it squarely (its `Critical Chance`): the
-//! blast then counts `Multiplier` times and reaches ten times as far for every unit of it.
-//! When the hull's own hit points (`.zon` `Hit_Points`) are spent every zone is wrecked:
-//! she fills everywhere at once.
+//! ([`break_odds`]). An explosive hit (a warhead, charge, mine or shell) inside a zone hits
+//! it squarely when the shooter aimed at that zone type, or when the zone is critical, its
+//! `Critical Chance` comes up and the hit pierces the box's armour: the blast then counts
+//! `Multiplier` times and both its radii stretch by it. When the hull's own hit points
+//! (`.zon` `Hit_Points`) are spent every zone is wrecked: she fills everywhere at once. A
+//! zone with a `Crash Depth` fails past its share of it as the ship settles
+//! ([`super::zone_crush`]).
 
 use std::collections::HashMap;
 
@@ -74,6 +77,12 @@ pub struct FloatZone {
     pub multiplier: f64,
     /// `Critical Chance` when `Critical=Yes`, else 0.
     pub critical_chance: f64,
+    /// `Crash Depth` (m; 0: none): the depth the zone fails at with the hull whole
+    /// ([`super::zone_crush`]).
+    pub crash_depth: f64,
+    /// `Category` (trimmed; empty without one): the kind of room the zone is, as
+    /// `Engines Room`.
+    pub category: String,
 }
 
 /// The zones of a `Zones.cfg` by id, with the set's armour rule.
@@ -123,6 +132,8 @@ impl FloatTable {
                     } else {
                         0.0
                     },
+                    crash_depth: num("Crash Depth").unwrap_or(0.0).max(0.0),
+                    category: s.get("Category").unwrap_or("").trim().to_string(),
                 },
             );
         }
@@ -300,13 +311,24 @@ impl FloatPlan {
         DVec3::new(p.x, y.max(p.y), p.z)
     }
 
-    /// The multiplier of a torpedo warhead at `at` hitting its zone squarely, if it does:
-    /// the first of the hull's boxes holding `at` belongs to a critical zone, `roll` (0..1)
-    /// falls under the zone's chance, and the warhead's `piercing`, spread across the
-    /// penetration threshold by `spread` (0..1, ½ the piercing itself), reaches the box's
-    /// armour.
-    pub fn square_hit(&self, at: DVec3, piercing: f64, roll: f64, spread: f64) -> Option<f64> {
+    /// The multiplier of an explosive hit (a warhead, charge, mine or shell) at `at` hitting
+    /// its zone squarely, if it does (*reference*): the first of the hull's boxes holding
+    /// `at` is of the zone type the shooter `aimed` at; or it belongs to a critical zone,
+    /// `roll` (0..1) falls under the zone's chance, and the hit's `piercing`, spread across
+    /// the penetration threshold by `spread` (0..1, ½ the piercing itself), reaches the
+    /// box's armour.
+    pub fn square_hit(
+        &self,
+        at: DVec3,
+        aimed: Option<u32>,
+        piercing: f64,
+        roll: f64,
+        spread: f64,
+    ) -> Option<f64> {
         let (k, zone) = self.struck_zone(at)?;
+        if aimed == Some(self.boxes[k].zone) {
+            return Some(zone.multiplier);
+        }
         if zone.critical_chance <= 0.0 || roll >= zone.critical_chance {
             return None;
         }
@@ -356,16 +378,18 @@ pub struct Blast {
     pub effect: f64,
     /// How far it reaches and how well it pierces (the torpedo's, or the blast's own record).
     pub reach: Reach,
-    /// Reach scale (1, or ten times a square hit's multiplier).
+    /// Reach scale of both radii (1, or a square hit's multiplier).
     pub stretch: f64,
 }
 
 /// Strikes the zones of `plan` with `blast`: each zone's share will wreck it, and hole it
 /// where `under(point)` (the zone's point nearest the blast lies under the sea), once the
 /// blast reaches it ([`arrival`], [`land`]). `bar(armour)` is the armour bar of a zone (effect
-/// units; a blow below it does nothing). Returns the strain on the hull at once: the hit
-/// points of each zone times the share it takes past whole, counting what is still on its
-/// way to it.
+/// units; a blow below it does nothing). A blast with no reach (outer radius 0: a direct
+/// hit) strikes only the box it bursts in (the first of the hull's boxes holding it, else
+/// the nearest box) with its whole effect, and adds nothing to its hole. Returns the strain
+/// on the hull at once: the hit points of each zone times the share it takes past whole,
+/// counting what is still on its way to it.
 pub fn strike(
     plan: &FloatPlan,
     zones: &mut [ZoneWater],
@@ -375,11 +399,31 @@ pub fn strike(
 ) -> f64 {
     let inner = blast.reach.inner * blast.stretch;
     let outer = blast.reach.outer * blast.stretch;
+    let direct = blast.reach.outer <= 0.0;
+    let struck = if direct {
+        plan.struck_zone(blast.at).map(|(k, _)| k).or_else(|| {
+            (0..plan.boxes.len())
+                .filter(|k| plan.zone(*k).is_some())
+                .min_by(|a, b| {
+                    let (a, b) = (&plan.boxes[*a], &plan.boxes[*b]);
+                    a.distance(blast.at).total_cmp(&b.distance(blast.at))
+                })
+        })
+    } else {
+        None
+    };
     let mut strain = 0.0;
     for (i, (b, w)) in plan.boxes.iter().zip(zones.iter_mut()).enumerate() {
         let Some(z) = plan.zone(i) else { continue };
+        if direct && struck != Some(i) {
+            continue;
+        }
         let gap = b.distance(blast.at);
-        let blow = blast.effect * super::blast_fall(inner, outer, gap);
+        let blow = if direct {
+            blast.effect
+        } else {
+            blast.effect * super::blast_fall(inner, outer, gap)
+        };
         if blow <= 0.0 {
             continue;
         }
@@ -397,7 +441,7 @@ pub fn strike(
             arrival(gap)
         };
         w.wreck_coming = (dealt + share).min(1.0) - w.wreck;
-        if under(b.nearest(blast.at)) {
+        if !direct && under(b.nearest(blast.at)) {
             w.hole_coming = (w.hole + w.hole_coming + share).min(1.0) - w.hole;
         }
         w.coming_in = soon;
@@ -788,18 +832,35 @@ mod tests {
     }
 
     #[test]
-    fn a_square_hit_reaches_every_zone() {
+    fn a_square_hit_stretches_both_radii_by_the_multiplier() {
         let p = plan();
-        let mut zones = dry(&p);
         let keel = DVec3::new(0.0, -7.9, 0.0);
+        // The upper zone's box lies 12.4 m above the keel's bottom: out of a torpedo's
+        // 5.2 m, within it × 3 (15.6 m).
+        let mut zones = dry(&p);
         strike(
             &p,
             &mut zones,
-            blast(keel, 150.0, 10.0),
+            blast(keel, 150.0, 1.0),
             |q| q.y < 0.0,
             |_| 0.0,
         );
-        assert!(zones.iter().all(|w| w.wreck_coming > 0.5), "{zones:?}");
+        assert_eq!(zones[3].wreck_coming, 0.0);
+        let mut zones = dry(&p);
+        strike(
+            &p,
+            &mut zones,
+            blast(keel, 150.0, 3.0),
+            |q| q.y < 0.0,
+            |_| 0.0,
+        );
+        let gap = p.boxes[3].distance(keel);
+        let want = 150.0 * crate::damage::blast_fall(4.3 * 3.0, 5.2 * 3.0, gap) / 25.0;
+        assert!(
+            (zones[3].wreck_coming - want.min(1.0)).abs() < 1e-9,
+            "{zones:?}"
+        );
+        assert!(zones[3].wreck_coming > 0.0);
     }
 
     #[test]
@@ -807,21 +868,55 @@ mod tests {
         let p = plan();
         let keel = DVec3::new(0.0, -7.9, 0.0);
         // The keel: critical at 2 %, armour 20.
-        assert_eq!(p.square_hit(keel, 100.0, 0.01, 0.5), Some(1.0));
-        assert_eq!(p.square_hit(keel, 100.0, 0.02, 0.5), None);
+        assert_eq!(p.square_hit(keel, None, 100.0, 0.01, 0.5), Some(1.0));
+        assert_eq!(p.square_hit(keel, None, 100.0, 0.02, 0.5), None);
         // The piercing swings ±20 % (the penetration threshold): 18 reaches 20 only at the top.
-        assert_eq!(p.square_hit(keel, 18.0, 0.0, 0.5), None);
-        assert_eq!(p.square_hit(keel, 18.0, 0.0, 1.0), Some(1.0));
+        assert_eq!(p.square_hit(keel, None, 18.0, 0.0, 0.5), None);
+        assert_eq!(p.square_hit(keel, None, 18.0, 0.0, 1.0), Some(1.0));
         // The main zone is not critical; outside every box there is no square hit.
-        assert_eq!(p.square_hit(SIDE, 100.0, 0.0, 0.5), None);
+        assert_eq!(p.square_hit(SIDE, None, 100.0, 0.0, 0.5), None);
         assert_eq!(
-            p.square_hit(DVec3::new(30.0, -3.0, 0.0), 100.0, 0.0, 0.5),
+            p.square_hit(DVec3::new(30.0, -3.0, 0.0), None, 100.0, 0.0, 0.5),
             None
         );
         // A critical zone with its own multiplier gives it.
         let mut p = plan();
         p.zones.get_mut(&0).unwrap().multiplier = 5.0;
-        assert_eq!(p.square_hit(keel, 100.0, 0.0, 0.5), Some(5.0));
+        assert_eq!(p.square_hit(keel, None, 100.0, 0.0, 0.5), Some(5.0));
+    }
+
+    #[test]
+    fn an_aimed_zone_is_hit_squarely_without_the_roll_or_the_piercing() {
+        let mut p = plan();
+        p.zones.get_mut(&1).unwrap().multiplier = 3.0;
+        // The main zone (id 1) is not critical: aimed at, a round inside it multiplies
+        // whatever the roll and its piercing; aimed elsewhere, nothing.
+        assert_eq!(p.square_hit(SIDE, Some(1), 0.0, 0.99, 0.0), Some(3.0));
+        assert_eq!(p.square_hit(SIDE, Some(0), 100.0, 0.0, 0.5), None);
+        // Aimed at the keel, a round outside its box goes by the struck zone's own rule.
+        let keel = DVec3::new(0.0, -7.9, 0.0);
+        assert_eq!(p.square_hit(keel, Some(2), 100.0, 0.5, 0.5), None);
+        assert_eq!(p.square_hit(keel, Some(0), 1.0, 0.5, 0.0), Some(1.0));
+    }
+
+    #[test]
+    fn padded_flags_and_categories_read_as_written() {
+        // Tab- and space-padded values before an inline comment, as the packs write them.
+        let cfg = "[Zones List]\r\n0=Keel\r\n1=Engines\r\n2=Hold\r\n\
+            [Keel]\r\nHitPoints=120\r\nMultiplier=5\r\nCritical=Yes\t\t\t;keel\r\n\
+            Critical Chance=0.02\r\nCrash Depth=18\t;m\r\nFlotability=10\r\n\
+            [Engines]\r\nHitPoints=200\r\nCategory=Engines Room   \r\nCritical=No\t\t\t\t\r\n\
+            Critical Chance=0.5\r\n\
+            [Hold]\r\nHitPoints=100\r\nCategory=\tEngines Room\t\t;fix\r\nCritical=  yes  ;x\r\n\
+            Critical Chance=0.1\r\n";
+        let t = FloatTable::parse(cfg.as_bytes());
+        assert_eq!(t.zones[&0].critical_chance, 0.02);
+        assert_eq!(t.zones[&0].crash_depth, 18.0);
+        assert_eq!(t.zones[&1].critical_chance, 0.0);
+        assert_eq!(t.zones[&1].category, "Engines Room");
+        assert_eq!(t.zones[&2].category, "Engines Room");
+        assert_eq!(t.zones[&2].critical_chance, 0.1);
+        assert_eq!(t.zones[&1].crash_depth, 0.0);
     }
 
     #[test]

@@ -69,10 +69,11 @@ pub const PLUNGE_DECK_SHARE: f64 = 0.4;
 /// three or four hits, `documentation/simulation/physics-review-ships.md`).
 pub const PROTECTION: f64 = 0.2;
 /// Sinking time × this with the realism switch `RealisticShipSinkingTime` (string 2346:
-/// "The time it takes for a ship to sink is increased"): the water comes in, moves and is
-/// pumped this many times slower ([`Flood::step_at`]). Off, the pace is the one tuned to
-/// the sinkings observed at the Normal preset, where the switch is off. *Guess*
-/// (`documentation/open-values.md`).
+/// "The time it takes for a ship to sink is increased") when the OpenSH extra
+/// `realistic_damage_factors` is on (the default of the tunable
+/// `damage.realistic_sinking_factor`): the water comes in, moves and is pumped this many
+/// times slower ([`Flood::step_at`]). In Faithful the pace is the one tuned to the observed
+/// sinkings whatever the switch. *Guess* (`documentation/open-values.md`).
 pub const REALISTIC_SINKING_FACTOR: f64 = 3.0;
 /// Largest list the equilibrium solver returns.
 const MAX_LIST: f64 = 75.0 * DEG;
@@ -379,8 +380,6 @@ pub struct Flood {
     pub lean: Vec<f64>,
     /// Water the flooded zones hold (m³): the pumps cannot clear it.
     pub zone_water: f64,
-    /// Effect the hull has taken (the data's units, against her `Hit_Points`).
-    pub wear: f64,
 }
 
 impl Flood {

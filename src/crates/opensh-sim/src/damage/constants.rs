@@ -74,11 +74,12 @@ pub const DEFAULT_TORPEDO_CHARGE: f64 = REFERENCE_CHARGE;
 pub const CONTACT_RADIUS: f64 = 5.0;
 /// Effective charges below this do nothing (absorbed by plating and frames).
 pub const MIN_EFFECT: f64 = 20.0;
-/// Structural hit points of surface ships per (displacement in tonnes)^(2/3), i.e. per
-/// hull surface. Guess calibrated to history (`notes/history/sinking.md`: about half of
-/// the ships hit once sank, nearly all hit twice did): one reference charge breaks ships
-/// up to about 6100 t, two up to about 17 000 t (a loaded 6000–8000 GRT freighter), three
-/// up to about 32 000 t.
+/// Structural hit points (charge units, [`super::ship_points`] turns them into hull points)
+/// of surface ships whose data has no hull record, per (displacement in tonnes)^(2/3),
+/// i.e. per hull surface. Guess calibrated to history (`notes/history/sinking.md`: about
+/// half of the ships hit once sank, nearly all hit twice did): one reference charge spends
+/// ships up to about 6100 t, two up to about 17 000 t (a loaded 6000–8000 GRT freighter),
+/// three up to about 32 000 t. A ship with a `.zon` hull record has its `Hit_Points` × 4.
 pub(super) const HIT_POINTS_PER_SURFACE: f64 = 6.0;
 /// Armoured hulls (cruisers, carriers, battleships: `UnitType` 6–11) have this many times
 /// the hit points. *Guess* (history: battleships took three to five torpedoes and capsized
@@ -136,10 +137,10 @@ pub(super) const WRECK_SPEED_DECAY: f64 = 30.0;
 /// 7 m of it.
 pub const ZONE_HP_SCALE: f64 = 2.5;
 /// Damage the player's boat takes × this with the realism switch `RealisticVulnerability`
-/// (string 2344: "Damage taken by the submarine will be more severe"; [`vulnerability`]).
-/// Off (the Easy and Normal presets) the damage is the one fitted at
-/// the Normal preset (the shelling runs at 29 %). *Guess*:
-/// the data gives no amount (`open-values.md`).
+/// (string 2344: "Damage taken by the submarine will be more severe") when the OpenSH extra
+/// `realistic_damage_factors` is on ([`vulnerability`]; the default of the tunable
+/// `damage.realistic_vulnerability`). In Faithful the switch only counts toward the realism
+/// percentage. *Guess*: the data gives no amount (`open-values.md`).
 pub const REALISTIC_VULNERABILITY: f64 = 1.5;
 /// Time constant in which the crew stops a leak (s), at Normal damage-control efficiency
 /// (divided by the repair rate: the team's `crew::efficiency(.., Repair)`, at least
@@ -278,10 +279,52 @@ pub fn ship_charge_clears(
         >= hull_bar(level, damage.penetration, rule, u)
 }
 
-/// Depth (m) the effective crush depth never falls below: it is this plus the rest of the
-/// hull's own crush depth times the hull's remaining strength (twoteam/diving_spec_two_team.md
-/// 8.2 (A)).
+/// Depth (m) the effective crush depth of a deeper hull never falls below: it is this plus
+/// the rest of the hull's own crush depth times the hull's remaining strength
+/// (twoteam/diving_spec_two_team.md 8.2 (A); [`crush_limit`]).
 pub const CRUSH_FLOOR_DEPTH: f64 = 10.0;
+
+/// The effective crush depth (m) of a hull whose own crush depth is `depth` (`.zon`
+/// `CrashDepth`) with `share` (0..1) of its hit points left (*reference*): 10 m plus `share`
+/// of the rest, or `share` × `depth` for a hull of 10 m or less. Default 300 m: 210 m from
+/// where wear starts at full strength, 108.5 m at half ([`CRUSH_START`]).
+pub fn crush_limit(depth: f64, share: f64) -> f64 {
+    let share = share.clamp(0.0, 1.0);
+    if depth <= CRUSH_FLOOR_DEPTH {
+        share * depth.max(0.0)
+    } else {
+        CRUSH_FLOOR_DEPTH + share * (depth - CRUSH_FLOOR_DEPTH)
+    }
+}
+
+/// A hull's crush wear (hit points of the data's scale a second) at `depth` (m, its centre
+/// of mass) past the start of its effective crush depth `limit` ([`crush_limit`]):
+/// `speed` (`.zon` `CrashSpeed`) × (depth − 0.7 × limit) / (0.3 × limit), growing in a
+/// straight line with no cap (*reference*); 0 above the start or for a limit of 0.
+pub fn crush_wear(speed: f64, limit: f64, depth: f64) -> f64 {
+    let start = CRUSH_START * limit;
+    if limit <= 0.0 || depth <= start {
+        return 0.0;
+    }
+    speed.max(0.0) * (depth - start) / ((1.0 - CRUSH_START) * limit)
+}
+
+/// Share of a zone's crush depth at which it starts to fail (*reference*, [`zone_crush`]).
+pub const ZONE_CRUSH_START: f64 = 0.8;
+
+/// A ship zone's crush (share of the zone a second, added to its wreck and to its hole) at
+/// `depth` (m, the zone's centre under the sea): with `share` of the hull's hit points left
+/// the zone's limit is a = `share` × `crash_depth` (`Zones.cfg` `Crash Depth`, m); past
+/// 0.8 a it takes `speed` (the hull's `CrashSpeed`) / the zone's `hit_points` × (depth −
+/// 0.8 a) / (0.2 a), growing with no cap (*reference*). 0 for a zone without a crush depth.
+pub fn zone_crush(crash_depth: f64, share: f64, speed: f64, hit_points: f64, depth: f64) -> f64 {
+    let a = share.clamp(0.0, 1.0) * crash_depth;
+    let start = ZONE_CRUSH_START * a;
+    if crash_depth <= 0.0 || a <= 0.0 || hit_points <= 0.0 || depth <= start {
+        return 0.0;
+    }
+    speed.max(0.0) / hit_points * (depth - start) / ((1.0 - ZONE_CRUSH_START) * a)
+}
 /// Share of the effective crush depth at which the hull starts to lose strength, measured at
 /// the boat's centre of mass (spec 8.3 (A; A? for the point measured: half the surfaced
 /// draught above the keel, *our reading*; the keel instead changes the observed times by

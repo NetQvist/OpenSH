@@ -50,12 +50,18 @@ pub(crate) fn explode(
             Stream::KeelBreak.salt() + salt,
         );
         // A ship with keel data breaks where the blast loads her keel past its hit points
-        // (`keel`), not by the hull's hit points.
+        // (`keel`). A ship whose hit points run out dies of it (`flooding::flood`); a boat's
+        // hull spent breaks.
         let keel = keel_load(state, source, &body, position, charge);
         let critical = charge > 0.0 && roll < critical_chance(state, source, position);
+        let points = if hull.submarine {
+            charge
+        } else {
+            super::ship_points(&state.damage.scale, charge)
+        };
         let row = &mut state.damage.rows[source.index()];
-        row.damage += charge;
-        let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
+        row.damage += points;
+        let hull_gone = hull.submarine && keel.is_none() && row.damage >= hull.hit_points;
         if (critical || hull_gone || keel == Some(true)) && !row.broken {
             row.broken = true;
             row.damage = row.damage.max(hull.hit_points);
@@ -207,8 +213,15 @@ pub(super) fn apply_hit_into(
     };
     let keel_break = keel == Some(true);
     let critical = hit.contact && roll < critical_chance(state, hit.unit, hit.position);
+    // A blast wears her hull by its effect on the data's scale × 4 ([`ship_points`]); a
+    // collision, net or homing weapon's contact comes in hull points already.
+    let points = if hit.blast {
+        super::ship_points(&state.damage.scale, charge)
+    } else {
+        charge
+    };
     let row = &mut state.damage.rows[i];
-    row.damage += charge;
+    row.damage += points;
     let (_, along, across) = hull_relation(&body, &hull.dims, hit.position);
     let half = BREACH_LENGTH_PER_CBRT * charge.cbrt() / 2.0;
     if let (Some(m), Some(flood)) = (hull.ship, row.flood.as_mut()) {
@@ -217,15 +230,15 @@ pub(super) fn apply_hit_into(
             let height = hit.position.y - body.position.y + m.draft;
             flood.breach(&m, along, half, area, height, across);
         }
-        // The girder breaks under too much damage, a critical hit (magazine, boiler, keel),
-        // or a contact hit amidships on a short hull past half its hit points.
+        // The girder breaks under a critical hit (magazine, boiler, keel), or a contact hit
+        // amidships on a short hull past half its hit points. Her hit points spent she dies
+        // (`flooding::flood`).
         let girder = keel.is_none()
             && hit.contact
             && m.length < ship::GIRDER_LENGTH
             && along.abs() <= ship::GIRDER_ZONE * m.length
             && row.damage > 0.5 * hull.hit_points;
-        let hull_gone = keel.is_none() && row.damage >= hull.hit_points;
-        if critical || girder || keel_break || hull_gone {
+        if critical || girder || keel_break {
             row.broken = true;
             row.damage = row.damage.max(hull.hit_points);
             flood.break_hull(&m, along);
@@ -242,15 +255,24 @@ const ZONE_BAR_SALT: u64 = 0x5A4F_4E45;
 const BREAK_SALT: u64 = 0x4252_4B31;
 
 /// A blast of `charge` (damage-model units, the vulnerability included) on a ship with
-/// flotation zones ([`flotation`]): the hull wears by its effect there against her data hit
-/// points, the zones within its reach are wrecked and holed (by the blast's own record where
-/// it has one, [`Hit::burst`]: its reach and its effect at the burst; else the torpedo's),
-/// and the strain may break her in two at the seam of her hull halves. A torpedo's warhead
-/// under her keel goes off where the hull's lowest zone lies above it. A torpedo striking
-/// inside a critical zone may hit it squarely ([`flotation::FloatPlan::square_hit`]): the
-/// blast then counts the zone's `Multiplier` times and reaches ten times as far for every
-/// unit of it. Spent hit points wreck every zone: she fills everywhere.
-fn zoned_hit(state: &mut SimState, hit: &Hit, plan: &flotation::FloatPlan, charge: f64, salt: u64) {
+/// flotation zones ([`flotation`]): her hull wears by its effect there × 4 against her hit
+/// points ([`ship_points`]) when the effect clears her hull's armour bar against the blast's
+/// piercing ([`hull_bar`]), the zones within its reach are wrecked and holed (by the blast's
+/// own record where it has one, [`Hit::burst`]: its reach, piercing and its effect at the
+/// burst; else the torpedo's), and the strain may break her in two at the seam of her hull
+/// halves. A torpedo's warhead under her keel goes off where the hull's lowest zone lies
+/// above it. Any explosive hit inside a zone may hit it squarely
+/// ([`flotation::FloatPlan::square_hit`]: the zone the shooter aimed at, or a critical zone
+/// on the roll when the hit pierces it): the blast then counts the zone's `Multiplier`
+/// times, on the zones and on the hull, and both its radii stretch by it. Spent hit points
+/// wreck every zone: she fills everywhere, and dies ([`flooding::flood`]).
+pub(super) fn zoned_hit(
+    state: &mut SimState,
+    hit: &Hit,
+    plan: &flotation::FloatPlan,
+    charge: f64,
+    salt: u64,
+) {
     let i = hit.unit.index();
     let body = state.bodies[i];
     let Some(hull) = state.damage.rows[i].hull else {
@@ -264,7 +286,7 @@ fn zoned_hit(state: &mut SimState, hit: &Hit, plan: &flotation::FloatPlan, charg
             state.seed,
             state.tick,
             hit.unit,
-            Stream::HitKeel.salt() + salt + k,
+            Stream::HitKeel.salt().wrapping_add(salt).wrapping_add(k),
         )
     };
     // The hull wears by the blast where it meets her; the zones take it from the burst.
@@ -277,37 +299,40 @@ fn zoned_hit(state: &mut SimState, hit: &Hit, plan: &flotation::FloatPlan, charg
         at = plan.bottom_above(at, m.draft);
     }
     let rule = plan.penetration;
-    let square = hit
-        .torpedo
-        .then(|| {
-            plan.square_hit(
-                at,
-                reach.piercing,
-                draw(SQUARE_SALT),
-                draw(SQUARE_PIERCE_SALT),
-            )
-        })
-        .flatten();
+    let square = plan.square_hit(
+        at,
+        hit.aimed,
+        reach.piercing,
+        draw(SQUARE_SALT),
+        draw(SQUARE_PIERCE_SALT),
+    );
     let times = square.unwrap_or(1.0);
     let blast = flotation::Blast {
         at,
         effect: burst * times,
         reach,
-        stretch: square.map_or(1.0, |k| 10.0 * k),
+        stretch: times,
     };
     let bar_draw = draw(ZONE_BAR_SALT);
     let break_draw = draw(BREAK_SALT);
+    let hull_draw = draw(HULL_BAR_SALT);
     let under = |p: DVec3| crate::fire::world_position(&body, p).y < 0.0;
     let row = &mut state.damage.rows[i];
-    row.damage += charge * times;
+    // Her hull's own armour bar (`ArmorLevel` × the factor, [`hull_bar`]).
+    let level = row.armour / row.penetration.factor.max(1e-9);
+    let takes =
+        row.armour <= 0.0 || wear * times >= hull_bar(level, reach.piercing, &rule, hull_draw);
+    if takes {
+        row.damage += wear * times * HULL_POINT_HIT_POINTS;
+    }
     let Some(flood) = row.flood.as_mut() else {
         return;
     };
     let mut load = flotation::strike(plan, &mut flood.zones, blast, under, |armour| {
         hull_bar(armour, reach.piercing, &rule, bar_draw)
     });
-    flood.wear += wear * times;
-    let past = flood.wear - plan.hull_points;
+    // On the data's scale (the zones' and the strain's).
+    let past = (row.damage - hit_points) / HULL_POINT_HIT_POINTS;
     if past >= 0.0 {
         // Her hit points are spent: every zone is wrecked and she fills everywhere.
         flotation::wreck_hull(plan, &mut flood.zones);
@@ -317,7 +342,7 @@ fn zoned_hit(state: &mut SimState, hit: &Hit, plan: &flotation::FloatPlan, charg
         at,
         effect: blast.effect,
         load,
-        spent: past.max(0.0) / plan.hull_points,
+        spent: past.max(0.0) * HULL_POINT_HIT_POINTS / hit_points.max(1e-9),
         settled: -body.position.y,
     };
     let odds = plan

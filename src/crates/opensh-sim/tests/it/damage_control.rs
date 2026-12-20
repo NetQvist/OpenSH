@@ -913,8 +913,16 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
 /// vulnerability" on or off: (hull damage share, worst compartment damage share, each
 /// item's damage share).
 fn shock_with(vulnerable: bool, player: bool) -> (f64, f64, Vec<f64>) {
+    shock_in(vulnerable, player, true)
+}
+
+/// [`shock_with`] with the OpenSH extra `realistic_damage_factors` on or off.
+fn shock_in(vulnerable: bool, player: bool, extra: bool) -> (f64, f64, Vec<f64>) {
     let mut w = World::new(60.0);
     w.state.realism.realistic_vulnerability = vulnerable;
+    w.state
+        .fidelity
+        .set(opensh_sim::fidelity::Switch::RealisticDamageFactors, extra);
     w.state.units[w.boat.index()].player = player;
     w.state.refresh_player();
     w.run(5.0);
@@ -940,9 +948,10 @@ fn shock_with(vulnerable: bool, player: bool) -> (f64, f64, Vec<f64>) {
 }
 
 /// "Realistic vulnerability" (string 2344, "Damage taken by the submarine will be more
-/// severe") multiplies what a hit does to the player's boat by
-/// `damage::REALISTIC_VULNERABILITY`: the hull, the compartments and their equipment; a
-/// boat that is not the player's takes the same either way.
+/// severe") with the OpenSH extra `realistic_damage_factors` on multiplies what a hit does to
+/// the player's boat by `damage::REALISTIC_VULNERABILITY`: the hull, the compartments and
+/// their equipment; a boat that is not the player's takes the same either way. Without the
+/// extra (Faithful) the switch changes nothing.
 #[test]
 fn realistic_vulnerability_makes_the_players_damage_more_severe() {
     let k = opensh_sim::damage::REALISTIC_VULNERABILITY;
@@ -968,6 +977,9 @@ fn realistic_vulnerability_makes_the_players_damage_more_severe() {
     assert!(scaled >= 1, "{off:?} {on:?}");
     // Another boat (not the player's) is not touched by the switch.
     assert_eq!(shock_with(true, false), shock_with(false, false));
+    // In Faithful the switch only counts toward the realism percentage.
+    assert_eq!(shock_in(true, true, false), shock_in(false, true, false));
+    assert_eq!(shock_in(false, true, false), off);
 }
 
 /// The tower's, the deck casing's and the flak's own structure (`Zones.cfg` `TowerWatch`,

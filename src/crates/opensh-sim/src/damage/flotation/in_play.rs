@@ -11,9 +11,10 @@ use crate::air::data::{AirLibrary, StoreParams};
 use crate::asw::data::DepthChargeParams;
 use crate::damage::LossMode;
 use crate::damage::apply::apply_hit;
-use crate::damage::flooding::flood;
+use crate::damage::flooding::{flood, ship_upkeep};
 use crate::damage::hits::{Hit, blast_record};
 use crate::event::{SimEvent, SimEventKind};
+use crate::physics::params::HullRecord;
 use crate::physics::{HullDims, ShipParams};
 use crate::state::ClassParams;
 use crate::time::DT;
@@ -58,8 +59,17 @@ fn plan() -> FloatPlan {
 /// On the starboard side amidships, 3 m down (model space).
 const SIDE: DVec3 = DVec3::new(5.3, -3.0, 0.0);
 
-/// A stopped small merchant flooding by `plan`.
+/// A stopped small merchant flooding by `plan`, her hull record's hit points the plan's.
 fn ship(plan: FloatPlan) -> (SimState, UnitId) {
+    let record = HullRecord {
+        hit_points: plan.hull_points,
+        ..HullRecord::DEFAULT
+    };
+    ship_with(plan, record)
+}
+
+/// [`ship`] with her own hull `record`.
+fn ship_with(plan: FloatPlan, record: HullRecord) -> (SimState, UnitId) {
     let mut state = SimState::new(1);
     state.realism.realistic_ship_sinking_time = false;
     let class = state.add_class(UnitClass {
@@ -73,6 +83,7 @@ fn ship(plan: FloatPlan) -> (SimState, UnitId) {
             },
             mass: 2.325e6,
             unit_type: -1,
+            hull_record: Some(record),
             ..ShipParams::default()
         }),
     });
@@ -105,7 +116,6 @@ fn blast(state: &mut SimState, id: UnitId, at: DVec3, effect: f64, shape: impl F
 fn torpedo(under_keel: bool) -> impl Fn(Hit) -> Hit {
     move |h| Hit {
         contact: true,
-        torpedo: true,
         under_keel,
         ..h
     }
@@ -131,6 +141,11 @@ fn flood_of(state: &SimState, id: UnitId) -> &crate::damage::ship::Flood {
     state.damage.rows[id.index()].flood.as_ref().unwrap()
 }
 
+/// The hull wear on the data's scale (her hit points are her record's × 4).
+fn wear(state: &SimState, id: UnitId) -> f64 {
+    state.damage.rows[id.index()].damage / crate::damage::HULL_POINT_HIT_POINTS
+}
+
 #[test]
 fn a_contact_hit_floods_one_side_and_she_settles_listing() {
     let (mut state, id) = ship(plan());
@@ -139,7 +154,7 @@ fn a_contact_hit_floods_one_side_and_she_settles_listing() {
     let z = zones(&state, id);
     assert!(z[1].awaits() && z[1].wreck == 0.0, "{z:?}");
     assert!(!z[2].awaits() && !z[3].awaits());
-    assert!((flood_of(&state, id).wear - 150.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 150.0).abs() < 1e-9);
     assert_eq!(run(&mut state, id, 0.25), None);
     let z = zones(&state, id);
     assert_eq!((z[1].wreck, z[1].hole), (1.0, 1.0));
@@ -163,17 +178,30 @@ fn a_square_hit_counts_the_multiplier_and_reaches_everywhere() {
     let keel = DVec3::new(0.0, -6.5, 30.0);
     blast(&mut state, id, keel, 150.0, torpedo(false));
     // Five times the warhead: past her 300 hit points, every zone of hers wrecked at once.
-    assert!((flood_of(&state, id).wear - 750.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 750.0).abs() < 1e-9);
     assert!(zones(&state, id).iter().all(|w| w.wreck == 1.0));
-    // A blast that is no torpedo's never hits squarely.
+    // Any explosive hit may: a depth charge's or a shell's as well.
     let (mut state, id) = ship(p.clone());
     blast(&mut state, id, keel, 150.0, |h| h);
-    assert!((flood_of(&state, id).wear - 150.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 750.0).abs() < 1e-9);
+    // Aimed at the keel, a round in it hits squarely without the roll.
+    let mut q = p.clone();
+    q.zones.get_mut(&0).unwrap().critical_chance = 0.0;
+    let (mut state, id) = ship(q.clone());
+    blast(&mut state, id, keel, 150.0, |h| Hit {
+        aimed: Some(0),
+        ..h
+    });
+    assert!((wear(&state, id) - 750.0).abs() < 1e-9);
+    // Not aimed and not critical: once.
+    let (mut state, id) = ship(q);
+    blast(&mut state, id, keel, 150.0, torpedo(false));
+    assert!((wear(&state, id) - 150.0).abs() < 1e-9);
     // Nor a torpedo's against armour it cannot pierce.
     p.boxes[0].armour = Some(500.0);
     let (mut state, id) = ship(p);
     blast(&mut state, id, keel, 150.0, torpedo(false));
-    assert!((flood_of(&state, id).wear - 150.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 150.0).abs() < 1e-9);
 }
 
 #[test]
@@ -184,7 +212,7 @@ fn armour_turns_a_blast_from_a_zone() {
     blast(&mut state, id, SIDE, 150.0, torpedo(false));
     assert!(zones(&state, id).iter().all(|w| !w.awaits()));
     // The hull still wears.
-    assert!((flood_of(&state, id).wear - 150.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 150.0).abs() < 1e-9);
 }
 
 #[test]
@@ -195,11 +223,11 @@ fn under_the_keel_the_warhead_goes_off_at_the_keel() {
     // Fired under her keel: it goes off at the keel's bottom, inside the keel, squarely.
     let (mut state, id) = ship(p.clone());
     blast(&mut state, id, below, 150.0, torpedo(true));
-    assert!((flood_of(&state, id).wear - 750.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 750.0).abs() < 1e-9);
     // The same blast 1.5 m below without the pistol's doing: no zone holds the point.
     let (mut state, id) = ship(p);
     blast(&mut state, id, below, 150.0, torpedo(false));
-    assert!((flood_of(&state, id).wear - 150.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 150.0).abs() < 1e-9);
     // Amidships it holes the keel and both sides' bottoms.
     let (mut state, id) = ship(plan());
     blast(
@@ -217,13 +245,61 @@ fn under_the_keel_the_warhead_goes_off_at_the_keel() {
 #[test]
 fn zones_holding_all_her_reserve_sink_her() {
     let (mut state, id) = ship(plan());
-    // Spent hit points far from the seam: every zone wrecked, no break.
-    blast(&mut state, id, DVec3::new(5.3, -3.0, 30.0), 400.0, |h| h);
-    assert!(!flood_of(&state, id).broken);
+    // The keel and both sides holed through, her hit points untouched.
+    let zones = &mut state.damage.rows[id.index()].flood.as_mut().unwrap().zones;
+    for w in &mut zones[..3] {
+        w.wreck = 1.0;
+        w.hole = 1.0;
+    }
     // The sides fill in 20 s (72 %), the keel in 40 s: 100 % at 37⅓ s.
     let lost = run(&mut state, id, 60.0).expect("lost");
     assert!((20.0..=38.0).contains(&lost), "{lost}");
     assert_eq!(state.damage.loss_mode(id), Some(LossMode::Founder));
+}
+
+#[test]
+fn spent_hit_points_sink_her_at_once() {
+    let (mut state, id) = ship(plan());
+    // Spent hit points far from the seam: every zone wrecked, no break.
+    blast(&mut state, id, DVec3::new(5.3, -3.0, 30.0), 400.0, |h| h);
+    assert!(!flood_of(&state, id).broken);
+    assert!(zones(&state, id).iter().all(|w| w.wreck == 1.0));
+    // She dies in the next tick, founders, and the loss is reported as a sinking.
+    let mut events = Vec::new();
+    flood(&mut state, id, &mut events);
+    assert!(!state.units[id.index()].alive);
+    assert_eq!(state.damage.loss_mode(id), Some(LossMode::Founder));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::Sunk { unit, .. } if unit == id)),
+        "{events:?}"
+    );
+    // Hit points spent by anything else (a fire, a collision) do the same.
+    let (mut state, id) = ship(plan());
+    state.damage.rows[id.index()].damage = 1200.0;
+    assert_eq!(run(&mut state, id, DT), Some(DT));
+}
+
+#[test]
+fn a_broken_keel_is_lost_after_its_delay() {
+    let (mut state, id) = ship(plan());
+    // Her keel broke now and her hit points are spent with it.
+    state.damage.keel.broke(id, state.tick);
+    state.damage.rows[id.index()].damage = 1e9;
+    let delay = crate::damage::keel::BREAK_LOSS_DELAY;
+    let mut events = Vec::new();
+    let mut lost = None;
+    for k in 0..(2.0 * delay / DT) as usize {
+        flood(&mut state, id, &mut events);
+        if !state.units[id.index()].alive {
+            lost = Some(k as f64 * DT);
+            break;
+        }
+        state.tick = crate::time::Tick(state.tick.0 + 1);
+    }
+    let lost = lost.expect("lost");
+    assert!((lost - delay).abs() <= DT, "{lost}");
 }
 
 #[test]
@@ -245,7 +321,7 @@ fn a_record_of_its_own_reaches_farther_than_a_warhead() {
     let z = zones(&state, id);
     assert!(z[1].hole_coming > 0.5, "{z:?}");
     // The hull wears by what reached her only.
-    assert!((flood_of(&state, id).wear - 10.0).abs() < 1e-9);
+    assert!((wear(&state, id) - 10.0).abs() < 1e-9);
     // Without the record, the warhead's reach falls short of her.
     let (mut state, id) = ship(plan());
     blast(&mut state, id, off, 10.0, |h| h);
@@ -310,7 +386,7 @@ fn a_torpedo_hit_is_a_blast_and_knows_when_it_went_off_under_the_keel() {
         assert_eq!(scratch.hits.len(), 1, "{under}");
         let h = &scratch.hits[0];
         assert_eq!(h.charge, 2000.0);
-        assert!(h.contact && h.blast && h.torpedo && h.burst.is_none());
+        assert!(h.contact && h.blast && h.burst.is_none());
         assert_eq!(h.under_keel, under);
     }
 }
@@ -376,4 +452,136 @@ fn a_blast_knows_its_record() {
         ..AirLibrary::default()
     }));
     assert_eq!(blast_record(&state, &struck, at, 900.0, None), None);
+}
+
+/// The depth of her centre of mass for a sinkage `y` (body height; her model's `KG`).
+fn centre_depth(state: &SimState, id: UnitId) -> f64 {
+    let m = state.damage.rows[id.index()].hull.unwrap().ship.unwrap();
+    m.draft - state.bodies[id.index()].position.y - m.kg
+}
+
+#[test]
+fn her_hull_wears_past_seven_tenths_of_her_crush_depth() {
+    let record = HullRecord {
+        hit_points: 300.0,
+        armour: 0.0,
+        crash_depth: 50.0,
+        crash_speed: 2.0,
+    };
+    let (mut state, id) = ship_with(plan(), record);
+    assert_eq!(state.damage.crush_depth(id), Some(50.0));
+    let m = state.damage.rows[id.index()].hull.unwrap().ship.unwrap();
+    // Her centre at 30 m: short of 0.7 × 50 = 35 m, no wear.
+    state.bodies[id.index()].position.y = m.draft - m.kg - 30.0;
+    assert!((centre_depth(&state, id) - 30.0).abs() < 1e-9);
+    ship_upkeep(&mut state, id);
+    assert_eq!(state.damage.rows[id.index()].damage, 0.0);
+    // At 42.5 m: 2 × 7.5 / 15 = 1 hit point a second (× 4 on her hull's scale).
+    state.bodies[id.index()].position.y = m.draft - m.kg - 42.5;
+    ship_upkeep(&mut state, id);
+    let d = state.damage.rows[id.index()].damage;
+    assert!((d - 4.0 * DT).abs() < 1e-9, "{d}");
+    // Uncapped and shrinking with her hit points: she wears to death and is lost.
+    let mut events = Vec::new();
+    for _ in 0..(400.0 / DT) as usize {
+        ship_upkeep(&mut state, id);
+        flood(&mut state, id, &mut events);
+        if !state.units[id.index()].alive {
+            break;
+        }
+    }
+    assert!(!state.units[id.index()].alive);
+}
+
+#[test]
+fn a_zone_crushes_past_four_fifths_of_its_crash_depth() {
+    let mut p = plan();
+    p.zones.get_mut(&0).unwrap().crash_depth = 18.0;
+    let (mut state, id) = ship(p);
+    // Afloat the keel's centre lies 6.3 m down: short of 14.4 m.
+    ship_upkeep(&mut state, id);
+    assert_eq!(zones(&state, id)[0], ZoneWater::default());
+    // Settled 10 m: 16.3 m, wrecked and holed by 1 / 120 × 1.9 / 3.6 a second.
+    state.bodies[id.index()].position.y = -10.0;
+    ship_upkeep(&mut state, id);
+    let z = zones(&state, id)[0];
+    let want = 1.0 / 120.0 * (16.3 - 14.4) / 3.6 * DT;
+    assert!(
+        (z.wreck - want).abs() < 1e-12 && (z.hole - want).abs() < 1e-12,
+        "{z:?}"
+    );
+    // The other zones have no crash depth.
+    assert!(
+        zones(&state, id)[1..]
+            .iter()
+            .all(|w| *w == ZoneWater::default())
+    );
+    // A dead ship's zones take nothing more.
+    state.damage.rows[id.index()].damage = 1e9;
+    ship_upkeep(&mut state, id);
+    assert_eq!(zones(&state, id)[0], z);
+}
+
+/// A round of `effect` with `record` at model-space `at` on her.
+fn shell(state: &mut SimState, id: UnitId, at: DVec3, effect: f64, record: &AmmoDamage) {
+    let body = state.bodies[id.index()];
+    let position = crate::fire::world_position(&body, at);
+    let charge = state.damage.scale.charge(effect);
+    let mut events = Vec::new();
+    crate::damage::shell_hit_record(state, id, position, charge, record, &mut events);
+}
+
+const ROUND: AmmoDamage = AmmoDamage {
+    min_effect: 50.0,
+    max_effect: 70.0,
+    penetration: 25.0,
+    min_radius: 1.0,
+    max_radius: 8.0,
+};
+
+#[test]
+fn a_shell_strikes_her_zones_by_the_fall_off() {
+    let (mut state, id) = ship(plan());
+    shell(&mut state, id, SIDE, 60.0, &ROUND);
+    let z = zones(&state, id);
+    // The struck side's zone: the whole effect over its 100 hit points, holed under the sea.
+    assert!((z[1].wreck_coming - 0.6).abs() < 1e-9, "{z:?}");
+    assert!((z[1].hole_coming - 0.6).abs() < 1e-9, "{z:?}");
+    // The far side 5.3 m off: 1 / s², s = 1 + 3 × 4.3 / 7.
+    let far = 60.0 * crate::damage::blast_fall(1.0, 8.0, 5.3) / 100.0;
+    assert!((z[2].wreck_coming - far).abs() < 1e-9, "{z:?}");
+    // The hull: the effect × 4 against her hit points.
+    assert!((wear(&state, id) - 60.0).abs() < 1e-9);
+    // A direct hit (no reach) just off her side strikes the nearest box alone and opens no
+    // hole in it.
+    let (mut state, id) = ship(plan());
+    let direct = AmmoDamage {
+        min_radius: 0.0,
+        max_radius: 0.0,
+        ..ROUND
+    };
+    shell(&mut state, id, SIDE + DVec3::X * 0.2, 60.0, &direct);
+    let z = zones(&state, id);
+    assert!((z[1].wreck_coming - 0.6).abs() < 1e-9, "{z:?}");
+    assert_eq!(z[1].hole_coming, 0.0, "{z:?}");
+    assert!((wear(&state, id) - 60.0).abs() < 1e-9);
+    assert!(
+        z.iter().enumerate().all(|(k, w)| k == 1 || !w.awaits()),
+        "{z:?}"
+    );
+}
+
+#[test]
+fn armour_turns_a_shell_from_a_zone_and_from_her_hull() {
+    // Armour 60 × 4 against AP 25 ± 20 %: a bar of 120–160 over the effect of 60.
+    let mut p = plan();
+    p.boxes[1].armour = Some(60.0);
+    let (mut state, id) = ship(p);
+    state.damage.rows[id.index()].armour = 60.0 * 4.0;
+    shell(&mut state, id, SIDE, 60.0, &ROUND);
+    let z = zones(&state, id);
+    assert!(!z[1].awaits(), "{z:?}");
+    assert_eq!(wear(&state, id), 0.0);
+    // The unarmoured far side still takes its share.
+    assert!(z[2].awaits());
 }

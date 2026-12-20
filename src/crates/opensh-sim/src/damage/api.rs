@@ -31,13 +31,15 @@ impl DamageState {
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
         let hull = HullProfile::for_class(class).map(|dims| match &class.params {
-            ClassParams::Ship(p) => Hull::new(
+            // A ship's hit points from her `.zon` hull record where she has one.
+            ClassParams::Ship(p) => Hull::ship(
                 dims,
-                Some(ShipModel::new(
+                ShipModel::new(
                     &dims,
                     p.unit_type,
                     Some(crate::physics::HullResponse::for_ship(p, false).gm),
-                )),
+                ),
+                p.hull_record,
             ),
             // The boat's reserve is the physics' own: the `.sim` submerged less surfaced
             // displacement (`SubmarineParams::reserve`), as sea water.
@@ -52,8 +54,16 @@ impl DamageState {
             _ => None,
         };
         let mut row = Row::new(hull, depths);
-        if let ClassParams::Submarine(p) = &class.params {
-            row.hull_crush = p.hull_crush;
+        match &class.params {
+            ClassParams::Submarine(p) => row.hull_crush = p.hull_crush,
+            // Her armour bar at the default rule until the set's is read with her zones
+            // ([`Self::set_ship_armour`], `keel::equip_units`).
+            ClassParams::Ship(p) => {
+                if let Some(r) = p.hull_record {
+                    row.armour = r.armour * row.penetration.factor;
+                }
+            }
+            _ => {}
         }
         self.rows.push(row);
         self.keel.on_spawn();
@@ -166,9 +176,12 @@ impl DamageState {
         let hull = match row.hull {
             // A boat keeps the reserve her class gave her.
             Some(h @ Hull { ship: None, .. }) => Hull::boat(dims, Some(h.reserve)),
-            Some(Hull { ship: Some(m), .. }) => {
-                Hull::new(dims, Some(ShipModel::new(&dims, m.unit_type, None)))
-            }
+            // A ship keeps her hull record.
+            Some(Hull {
+                ship: Some(m),
+                record,
+                ..
+            }) => Hull::ship(dims, ShipModel::new(&dims, m.unit_type, None), record),
             None => Hull::new(dims, Some(ShipModel::new(&dims, -1, None))),
         };
         let equipment = std::mem::take(&mut row.equipment);
@@ -313,9 +326,10 @@ impl DamageState {
     }
 
     /// Sets a ship's hull armour level from her data (`ArmorLevel` of her `.zon`'s hull
-    /// record) with the set's armour rule: the bar a cargo blast meets
-    /// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 5; [`explode`]). Her hit
-    /// points stay OpenSH's. Boats keep [`Self::set_hull_armour`].
+    /// record) with the set's armour rule: the bar a cargo blast, a depth charge and a shell
+    /// meet on her hull (twoteam/behaviour_spec_two_team.md 6.8 (A), round 5; [`explode`]).
+    /// Her hit points come from the same record at spawn. Boats keep
+    /// [`Self::set_hull_armour`].
     pub fn set_ship_armour(&mut self, id: UnitId, level: f64, rule: equipment::Penetration) {
         if let Some(row) = self.rows.get_mut(id.index())
             && row.hull.as_ref().is_some_and(|h| !h.submarine)
@@ -672,18 +686,24 @@ impl DamageState {
             .collect()
     }
 
-    /// The boat's effective crush depth (m, at her centre of mass): 10 m plus the rest of
-    /// the hull's own crush depth (`.zon` `CrashDepth`, else the class's `MaxDepth`) times
-    /// the hull's remaining strength (twoteam/diving_spec_two_team.md 8.2 (A)), the hull's
-    /// own spread once per mission on the player's boat in a data set that does so
-    /// ([`crush_spread`], 8.5 (A)). `None` for ships.
+    /// The effective crush depth (m, at the centre of mass, [`crush_limit`]): a boat's from
+    /// her hull's own crush depth (`.zon` `CrashDepth`, else the class's `MaxDepth`;
+    /// twoteam/diving_spec_two_team.md 8.2 (A)) with the hull's own spread once per mission
+    /// on the player's boat in a data set that does so ([`crush_spread`], 8.5 (A)); a ship's
+    /// from her `.zon` hull record ([`ship_crush`]). `None` for a ship without a record.
     pub fn crush_depth(&self, id: UnitId) -> Option<f64> {
         let row = self.rows.get(id.index())?;
-        let (h, d) = (row.hull?, row.depths?);
+        let h = row.hull?;
         let left = (1.0 - row.damage / h.hit_points).clamp(0.0, 1.0);
-        let own =
-            row.hull_crush.map_or(d.max, |c| c.depth) * (1.0 + row.crush_spread.0.unwrap_or(0.0));
-        Some(CRUSH_FLOOR_DEPTH + (own - CRUSH_FLOOR_DEPTH).max(0.0) * left)
+        let own = match (h.record, row.depths) {
+            (Some(r), _) if !h.submarine => r.crash_depth,
+            (_, Some(d)) if h.submarine => {
+                row.hull_crush.map_or(d.max, |c| c.depth)
+                    * (1.0 + row.crush_spread.0.unwrap_or(0.0))
+            }
+            _ => return None,
+        };
+        Some(crush_limit(own, left))
     }
 
     /// True once the unit is lost and its wreck is moving or resting.
@@ -777,11 +797,14 @@ pub fn revolution_cut(engine_damage: f64, flood: f64) -> f64 {
 /// 1.13 (A), round 9).
 pub const SHIP_FLOOD_THROTTLE_LOSS: f64 = 2.0;
 
-/// The factor on the damage a hit does to `unit`: [`REALISTIC_VULNERABILITY`] on the
-/// player's submarine with the realism switch `RealisticVulnerability` on, else 1. Hits of
-/// every kind (torpedoes, explosions, depth charges and mines, shells, collisions, the sea
-/// floor) take it on the hull, the compartments and the equipment; fire, flooding and the
-/// sea's pressure below the crush depth do not.
+/// The factor on the damage a hit does to `unit`: on the player's submarine with the realism
+/// switch `RealisticVulnerability` on and the fidelity switch `realistic_damage_factors` on
+/// (an OpenSH extra, off in Faithful) the tunable `damage.realistic_vulnerability`
+/// ([`REALISTIC_VULNERABILITY`], *guess*), else 1: in Faithful the realism switch only
+/// counts toward the realism percentage. Hits of every kind (torpedoes, explosions, depth
+/// charges and mines, shells, collisions, the sea floor) take it on the hull, the
+/// compartments and the equipment; fire, flooding and the sea's pressure below the crush
+/// depth do not.
 pub fn vulnerability(state: &SimState, unit: UnitId) -> f64 {
     let i = unit.index();
     let boat = state.units.get(i).is_some_and(|u| u.player)
@@ -791,8 +814,15 @@ pub fn vulnerability(state: &SimState, unit: UnitId) -> f64 {
             .get(i)
             .and_then(|r| r.hull)
             .is_some_and(|h| h.submarine);
-    if boat && state.realism.realistic_vulnerability {
-        REALISTIC_VULNERABILITY
+    if boat
+        && state.realism.realistic_vulnerability
+        && state
+            .fidelity
+            .on(crate::fidelity::Switch::RealisticDamageFactors)
+    {
+        state
+            .tunables
+            .get(crate::tunables::Tunable::RealisticVulnerability)
     } else {
         1.0
     }

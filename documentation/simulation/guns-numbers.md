@@ -2,6 +2,10 @@
 
 Part of [guns.md](guns.md): the figures the gun tests print and what to measure.
 
+The figures below predate ships' hit points from their hull records, shells on a ship's
+flotation zones and the uncapped shell wear on the boat (the "stopgap" they name is gone):
+they are to be measured again.
+
 Numbers. Synthetic (`tests/it/guns.rs`): stand-in 8.8 cm against a stopped 78 m merchant
 (2300 t) broadside at 1.5 km: 52–71 rounds, nearly all hits, sunk after 3.5–5 min; a 4-inch
 on a stand-in escort against a stopped surfaced boat at 1.5 km, 5 min, 10 seeds: 69 hits in

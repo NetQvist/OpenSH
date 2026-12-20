@@ -663,6 +663,22 @@ mod tests {
     }
 
     #[test]
+    fn padded_flags_read_as_written() {
+        // The packs pad their values with tabs and spaces before an inline comment.
+        let cfg = "[Zones List]\r\n0=NKeel\r\n1=EKeel\r\n\
+            [NKeel]                 \r\nCategory=Keel\t\t;keel\r\nHitPoints=200\t\t\t    \r\n\
+            Multiplier=1.0          \r\nCritical=Yes\t\t\t;roll\r\nCritical Chance=0.02     \r\n\
+            [EKeel]\r\nCategory=  Keel  \r\nHitPoints=100\r\nCritical=No\t\t;x\r\n\
+            Critical Chance=0.5\r\n";
+        let t = KeelTable::parse(cfg.as_bytes());
+        assert_eq!(t.zones.len(), 2);
+        assert_eq!(t.zones[&0].hit_points, 200.0);
+        assert_eq!(t.zones[&0].multiplier, 1.0);
+        assert_eq!(t.zones[&0].critical_chance, 0.02);
+        assert_eq!(t.zones[&1].critical_chance, 0.0);
+    }
+
+    #[test]
     fn half_names() {
         assert_eq!(half_of_name("Hull_F", "hull"), Some(Section::Fore));
         assert_eq!(half_of_name("HULL_b", "Hull"), Some(Section::Aft));

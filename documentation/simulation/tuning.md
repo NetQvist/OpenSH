@@ -73,6 +73,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `supplies.torpedo_air` | 0.01 | 0–0.1 | × | *guess* | HP air a torpedo launch takes, a share of the bank, with the extra `air_costs` (`supplies.md`, Compressed air; `supplies::TORPEDO_AIR`) |
 | `supplies.diesel_start_air` | 0.005 | 0–0.1 | × | *guess* | HP air a diesel start takes, with the extra `air_costs` (`supplies::DIESEL_START_AIR`) |
 | `supplies.compressor_leak` | 0.02 | 0–0.5 | ×/h | *guess* | HP air a wrecked compressor loses per hour × its damage, with the extra `air_costs` (`supplies::AIR_LEAK_RATE`) |
+| `damage.realistic_vulnerability` | 1.5 | 1–4 | × | *guess* | the player's boat takes this much more damage with "Realistic vulnerability" on, only with the extra `realistic_damage_factors` (`damage.md`, Realistic vulnerability; `damage::REALISTIC_VULNERABILITY` is the default) |
+| `damage.realistic_sinking_factor` | 3 | 1–10 | × | *guess* | ships flood this many times slower with "Realistic ship sinking time" on, only with the extra `realistic_damage_factors` (`damage-ships.md`, Sinking pace; `damage::ship::REALISTIC_SINKING_FACTOR` is the default) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

@@ -386,7 +386,8 @@ fn real_damage_control_long_lasting_damage_where_nobody_works() {
 }
 
 /// "Realistic vulnerability" on each set's slice boat: a torpedo-sized explosion 15 m off
-/// takes `damage::REALISTIC_VULNERABILITY` times the hull's share with the switch on.
+/// takes `damage::REALISTIC_VULNERABILITY` times the hull's share with the switch and the
+/// OpenSH extra `realistic_damage_factors` on.
 #[test]
 #[ignore]
 fn real_damage_control_realistic_vulnerability() {
@@ -396,6 +397,8 @@ fn real_damage_control_realistic_vulnerability() {
         let hull_damage = |on: bool| {
             let (mut s, boat) = slice_alone(vfs);
             s.realism.realistic_vulnerability = on;
+            s.fidelity
+                .set(opensh_sim::fidelity::Switch::RealisticDamageFactors, true);
             let at = s.bodies[boat.index()].position + glam::DVec3::new(15.0, -2.0, 0.0);
             let mut events = vec![SimEvent {
                 tick: s.tick,
@@ -554,5 +557,40 @@ fn real_damage_control_outer_zones() {
                 }
             }
         }
+    }
+}
+
+/// Each set's `Zones.cfg` reads its padded values as written (the packs pad `Critical=Yes`
+/// and `Category=Engines Room` with spaces or tabs before a comment): the keel zone
+/// `NKeel` is critical in every set (*data*: stock 0.05, OAE and GWX 0.02; the packs' with a
+/// `Crash Depth` of 18 m), and every engine room is found by its trimmed category (stock 15
+/// zones, the packs 16).
+#[test]
+#[ignore]
+fn real_damage_control_padded_zone_flags_read_as_written() {
+    use opensh_sim::damage::flotation::FloatTable;
+    for (label, vfs) in data_sets() {
+        let t = FloatTable::load(&vfs);
+        let keel = t
+            .zones
+            .values()
+            .find(|z| z.name.eq_ignore_ascii_case("NKeel"))
+            .unwrap_or_else(|| panic!("{label}: no NKeel"));
+        let want = if label == "stock" { 0.05 } else { 0.02 };
+        assert!(
+            (keel.critical_chance - want).abs() < 1e-9,
+            "{label}: NKeel {keel:?}"
+        );
+        if label != "stock" {
+            assert_eq!(keel.crash_depth, 18.0, "{label}: NKeel {keel:?}");
+        }
+        let engines = t
+            .zones
+            .values()
+            .filter(|z| z.category == "Engines Room")
+            .count();
+        let least = if label == "stock" { 15 } else { 16 };
+        eprintln!("{label}: NKeel {keel:?}; {engines} engine rooms");
+        assert!(engines >= least, "{label}: {engines} engine rooms");
     }
 }

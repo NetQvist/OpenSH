@@ -42,8 +42,6 @@ pub(super) struct Hit {
     /// A blast (a warhead, charge, mine or cargo going off), not a collision: it acts on a
     /// ship's flotation zones ([`super::flotation`]).
     pub(super) blast: bool,
-    /// The warhead of a torpedo that struck this unit (on contact or under her keel).
-    pub(super) torpedo: bool,
     /// A magnetic pistol fired the warhead under her keel.
     pub(super) under_keel: bool,
     /// The blast's own damage record, where it has one (a depth charge, mine or bomb): how
@@ -51,6 +49,10 @@ pub(super) struct Hit {
     /// boat always carries one: a torpedo's warhead the set's torpedo record, any other
     /// blast without a record [`super::apply::plain_burst`].
     pub(super) burst: Option<super::flotation::Burst>,
+    /// The zone type (`Zones.cfg` id) the shooter aimed at, if any: a blast inside a box of
+    /// that zone hits it squarely ([`super::flotation::FloatPlan::square_hit`]). No weapon
+    /// aims at a zone yet.
+    pub(super) aimed: Option<u32>,
 }
 
 impl Hit {
@@ -65,9 +67,9 @@ impl Hit {
             shock: false,
             keel: 0.0,
             blast: false,
-            torpedo: false,
             under_keel: false,
             burst: None,
+            aimed: None,
         }
     }
 }
@@ -163,7 +165,6 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
             hits.push(Hit {
                 contact: true,
                 blast: true,
-                torpedo: true,
                 under_keel,
                 burst: boat.then(|| super::flotation::Burst {
                     reach: scale.torpedo_reach,

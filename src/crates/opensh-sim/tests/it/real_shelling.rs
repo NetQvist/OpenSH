@@ -374,9 +374,9 @@ fn shelled(
 /// (OpenSH 0.82–1.00, first damage 73–232 s against the observed 3–6 min, with the AI
 /// guns' ranging, `guns::ranging_factor`). The packs (5-inch 38, 3-inch 50, 20 mm): the observer, 2026-12-12, from
 /// play, is a ceiling — hits within a minute or two, men down (held on at least one seed:
-/// the casualties are drawn, 1.5 (A, D)), badly hurt in 3–5 minutes, in mortal danger by 10. OAE is held to it by the shell-wear stopgap
-/// (`damage::SHELL_WEAR_STOPGAP`); GWX, whose 20 mm and most 5-inch rounds stay below the
-/// armour, comes out lighter.
+/// the casualties are drawn, 1.5 (A, D)), badly hurt in 3–5 minutes, in mortal danger by 10. OAE's
+/// shell wear has no cap (its merchant guns may sink the boat sooner than the floor); GWX,
+/// whose 20 mm and most 5-inch rounds stay below the armour, comes out lighter.
 #[test]
 #[ignore]
 fn real_shelling_slow_ten_minutes_at_900_m() {

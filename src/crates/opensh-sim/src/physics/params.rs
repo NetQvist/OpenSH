@@ -159,6 +159,10 @@ pub struct ShipParams {
     /// The `.sim`'s `Propulsion.max_force`: where it is not 0 each screw's push is held to
     /// it times the hull's weight (0: no cap; twoteam/behaviour_spec_two_team.md 1.13 (A)).
     pub max_force: f64,
+    /// The hull's own record (`.zon`, [`HullRecord`]): read for ships at load
+    /// (`data::load_unit_class`); `None` without one (a ship's hit points then follow her
+    /// size, `damage`). Boats read theirs with their equipment (`damage::load_equipment`).
+    pub hull_record: Option<HullRecord>,
 }
 
 impl Default for ShipParams {
@@ -187,6 +191,7 @@ impl Default for ShipParams {
             contact: true,
             propellers: None,
             max_force: 0.0,
+            hull_record: None,
         }
     }
 }
@@ -442,6 +447,51 @@ pub struct HullCrush {
     /// `Hit_Points` of the same object: the scale `speed` is counted in (*our reading*,
     /// A?: the spec counts "hit points" without naming whose).
     pub hit_points: f64,
+}
+
+/// A hull's own record: the `ColisionableObject` on the root node of the class's `.zon`
+/// (`notes/formats/zon.md`; *data*). A ship's hit points, her armour bar, her crush wear
+/// and the crush of her zones follow it (`damage`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullRecord {
+    /// `Hit_Points` (the data's damage scale).
+    pub hit_points: f64,
+    /// `ArmorLevel`.
+    pub armour: f64,
+    /// `CrashDepth` (m): the healthy hull's crush depth.
+    pub crash_depth: f64,
+    /// `CrashSpeed`: hit points a second the hull loses at its effective crush depth, and
+    /// the pace of her zones' crush.
+    pub crash_speed: f64,
+}
+
+impl HullRecord {
+    /// The values a record takes for a key it lacks (*reference*): 120 hit points, armour
+    /// 0, crush depth 300 m, crush speed 1.
+    pub const DEFAULT: HullRecord = HullRecord {
+        hit_points: 120.0,
+        armour: 0.0,
+        crash_depth: 300.0,
+        crash_speed: 1.0,
+    };
+
+    /// The record of a `ColisionableObject` whose values `get(key)` gives; a key missing,
+    /// not finite or out of range (hit points not above 0, the others below 0) takes
+    /// [`Self::DEFAULT`]'s.
+    pub fn from_values(get: impl Fn(&str) -> Option<f64>) -> Self {
+        let d = Self::DEFAULT;
+        let value = |k: &str, positive: bool, or: f64| {
+            get(k)
+                .filter(|v| v.is_finite() && if positive { *v > 0.0 } else { *v >= 0.0 })
+                .unwrap_or(or)
+        };
+        Self {
+            hit_points: value("Hit_Points", true, d.hit_points),
+            armour: value("ArmorLevel", false, d.armour),
+            crash_depth: value("CrashDepth", false, d.crash_depth),
+            crash_speed: value("CrashSpeed", false, d.crash_speed),
+        }
+    }
 }
 
 /// Depth below the submerged draught at which the engines' line lies (m;

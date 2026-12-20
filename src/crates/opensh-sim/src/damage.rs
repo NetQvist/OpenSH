@@ -13,7 +13,10 @@
 //! [`flotation`]) takes her water by those zones instead of by holes: each zone a blast
 //! wrecks under the sea fills at its own rate, holds its share of the reserve buoyancy, and
 //! the water goes into the compartments the zone spans, so the posture and the loss follow
-//! as above.
+//! as above. A ship's hit points are her `.zon` hull record's `Hit_Points` × 4 (blasts and
+//! shells wear them by their effect × 4); spent from any source (blasts, shells, fire,
+//! collisions, the crush of a hull settled past her `CrashDepth`), she dies at once. Shells
+//! act on her zones as any explosive hit does.
 //!
 //! Submarines have the boat compartments of `Zones.cfg` instead (hit points, buoyancy share,
 //! flooding time) with their repairable systems. Every blast on a boat (a torpedo, a depth
@@ -363,8 +366,12 @@ struct Hull {
     /// Floodable volume of one compartment of a surface hull without a flooding model (m³;
     /// boats: [`boat_capacities`]).
     capacity: f64,
-    /// Structural hit points (charge units).
+    /// Structural hit points: a boat's or a ship's `.zon` `Hit_Points` ×
+    /// [`HULL_POINT_HIT_POINTS`] where the data has them, else the size rule.
     hit_points: f64,
+    /// A ship's own hull record (`.zon`; `None` for boats and for ships without one): her
+    /// crush depth and pace ([`ship_crush`]).
+    record: Option<crate::physics::params::HullRecord>,
 }
 
 impl Hull {
@@ -373,8 +380,23 @@ impl Hull {
     fn new(dims: HullProfile, ship: Option<ShipModel>) -> Self {
         match ship {
             None => Self::boat(dims, None),
-            Some(m) => Self::build(dims, Some(m), m.reserve(), m.compartments),
+            Some(m) => Self::ship(dims, m, None),
         }
+    }
+
+    /// A surface hull with its flooding model and her own hull record (`None`: her hit
+    /// points follow her size, [`ship_size_points`]).
+    fn ship(
+        dims: HullProfile,
+        m: ShipModel,
+        record: Option<crate::physics::params::HullRecord>,
+    ) -> Self {
+        let mut hull = Self::build(dims, Some(m), m.reserve(), m.compartments);
+        if let Some(r) = record {
+            hull.hit_points = r.hit_points * HULL_POINT_HIT_POINTS;
+            hull.record = Some(r);
+        }
+        hull
     }
 
     /// A boat hull with her reserve of buoyancy `reserve` (m³: the `.sim` submerged less
@@ -412,12 +434,36 @@ impl Hull {
                 volume * PERMEABILITY / compartments.max(1) as f64
             },
             hit_points: match &ship {
-                None => HIT_POINTS_PER_SURFACE_SUBMARINE,
-                Some(m) if m.armoured => HIT_POINTS_PER_SURFACE * ARMOUR_FACTOR,
-                Some(_) => HIT_POINTS_PER_SURFACE,
-            } * dims.displacement.max(1.0).powf(2.0 / 3.0),
+                None => {
+                    HIT_POINTS_PER_SURFACE_SUBMARINE * dims.displacement.max(1.0).powf(2.0 / 3.0)
+                }
+                Some(m) => ship_size_points(m),
+            },
+            record: None,
         }
     }
+}
+
+/// The hit points of a ship whose data has no hull record (on the scale of
+/// [`HULL_POINT_HIT_POINTS`]): 6 charge units × (tonnes)^(2/3), armoured hulls × 2, in hull
+/// points by the stock torpedo's effect ([`ship_points`] with the stock scale).
+fn ship_size_points(m: &ShipModel) -> f64 {
+    let per_surface = if m.armoured {
+        HIT_POINTS_PER_SURFACE * ARMOUR_FACTOR
+    } else {
+        HIT_POINTS_PER_SURFACE
+    };
+    ship_points(
+        &EffectScale::default(),
+        per_surface * m.displacement.max(1.0).powf(2.0 / 3.0),
+    )
+}
+
+/// A blast's charge (damage-model units) as hull points of a ship: its effect on the
+/// data's scale × [`HULL_POINT_HIT_POINTS`], the scale of a ship's `.zon` `Hit_Points` × 4
+/// (one stock torpedo: 150 × 4 = 600).
+pub fn ship_points(scale: &EffectScale, charge: f64) -> f64 {
+    scale.effect(charge.max(0.0)) * HULL_POINT_HIT_POINTS
 }
 
 /// Phase of a lost unit's motion.
@@ -521,10 +567,6 @@ struct Row {
     /// The data's armour rule for the boat's equipment ([`equipment::Penetration`]).
     #[serde(skip)]
     penetration: equipment::Penetration,
-    /// First shell hit on the boat and the hull wear shells have done since
-    /// ([`SHELL_WEAR_STOPGAP`]).
-    shell_start: Option<Tick>,
-    shell_wear: f64,
     /// Boat compartments whose lowest point stands above the sea this tick (no water comes
     /// in through their holes, [`Row::hole_inflow`]); empty: all under water. Set each
     /// tick by the flooding step; not saved.
@@ -656,6 +698,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         }
         if state.units[id.index()].alive {
             boat_upkeep(state, id, events);
+            ship_upkeep(state, id);
             flood(state, id, events);
             if state.units[id.index()].alive
                 && state.damage.rows[id.index()]
@@ -699,6 +742,86 @@ mod tests {
         }
         assert!((at(40.0) - 1.0 / 16.0).abs() < 1e-12);
         assert_eq!(at(40.1), 0.0);
+    }
+
+    #[test]
+    fn a_ship_takes_her_hit_points_from_her_hull_record() {
+        use crate::physics::params::HullRecord;
+        let dims = HullProfile {
+            length: 78.3,
+            beam: 10.6,
+            draft: 6.8,
+            height: 20.1,
+            displacement: 2325.0,
+        };
+        let m = ShipModel::new(&dims, 102, None);
+        let record = HullRecord {
+            hit_points: 300.0,
+            armour: 2.0,
+            crash_depth: 40.0,
+            crash_speed: 1.5,
+        };
+        let h = Hull::ship(dims, m, Some(record));
+        assert_eq!(h.hit_points, 300.0 * HULL_POINT_HIT_POINTS);
+        assert_eq!(h.record, Some(record));
+        // Without a record her size decides: 6 charge units per t^(2/3) in hull points.
+        let h = Hull::ship(dims, m, None);
+        let want = ship_points(&EffectScale::default(), 6.0 * 2325f64.powf(2.0 / 3.0));
+        assert!((h.hit_points - want).abs() < 1e-9, "{}", h.hit_points);
+        // One stock torpedo: 150 × 4 hull points.
+        let torpedo = ship_points(&EffectScale::default(), REFERENCE_CHARGE);
+        assert!((torpedo - 600.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_hull_record_reads_its_values_and_defaults() {
+        use crate::physics::params::HullRecord;
+        let values = |k: &str| match k {
+            "Hit_Points" => Some(450.0),
+            "ArmorLevel" => Some(0.0),
+            "CrashDepth" => Some(-3.0),
+            _ => None,
+        };
+        let r = HullRecord::from_values(values);
+        assert_eq!(r.hit_points, 450.0);
+        assert_eq!(r.armour, 0.0);
+        // A negative depth and a missing speed take the defaults.
+        assert_eq!(r.crash_depth, 300.0);
+        assert_eq!(r.crash_speed, 1.0);
+        let r = HullRecord::from_values(|_| None);
+        assert_eq!(r, HullRecord::DEFAULT);
+        assert_eq!(HullRecord::from_values(|_| Some(0.0)).hit_points, 120.0);
+    }
+
+    #[test]
+    fn crush_depth_shrinks_with_the_hit_points() {
+        // 10 m plus the share of the rest; a 10 m hull or less by the share alone.
+        assert_eq!(crush_limit(300.0, 1.0), 300.0);
+        assert_eq!(crush_limit(300.0, 0.5), 155.0);
+        assert_eq!(crush_limit(300.0, 0.0), 10.0);
+        assert_eq!(crush_limit(8.0, 0.5), 4.0);
+        assert_eq!(crush_limit(10.0, 1.0), 10.0);
+        // Wear starts at 0.7 of it and grows without a cap.
+        assert_eq!(crush_wear(1.0, 300.0, 210.0), 0.0);
+        assert_eq!(crush_wear(1.0, 300.0, 150.0), 0.0);
+        assert!((crush_wear(1.0, 300.0, 300.0) - 1.0).abs() < 1e-12);
+        assert!((crush_wear(2.0, 300.0, 255.0) - 1.0).abs() < 1e-12);
+        assert!((crush_wear(1.0, 300.0, 390.0) - 2.0).abs() < 1e-12);
+        assert_eq!(crush_wear(1.0, 0.0, 5.0), 0.0);
+    }
+
+    #[test]
+    fn a_zone_crushes_past_four_fifths_of_its_depth() {
+        // 18 m at full strength: from 14.4 m, a whole zone's hit points (200) per crash
+        // speed of 200 at 18 m.
+        assert_eq!(zone_crush(18.0, 1.0, 1.0, 200.0, 14.4), 0.0);
+        assert!((zone_crush(18.0, 1.0, 200.0, 200.0, 18.0) - 1.0).abs() < 1e-12);
+        assert!((zone_crush(18.0, 1.0, 1.0, 200.0, 16.2) - 0.0025).abs() < 1e-12);
+        // At half strength the limit halves: from 7.2 m.
+        assert_eq!(zone_crush(18.0, 0.5, 1.0, 200.0, 7.2), 0.0);
+        assert!(zone_crush(18.0, 0.5, 1.0, 200.0, 8.0) > 0.0);
+        // No crush depth, no crush.
+        assert_eq!(zone_crush(0.0, 1.0, 1.0, 200.0, 100.0), 0.0);
     }
 
     #[test]

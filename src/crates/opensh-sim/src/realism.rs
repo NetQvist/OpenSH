@@ -60,16 +60,18 @@ pub struct Realism {
     /// `LimitedFuel`: the diesels burn fuel (off: the tanks never run dry; `supplies`).
     pub limited_fuel: bool,
     /// `RealisticVulnerability` (string 2344: "Damage taken by the submarine will be more
-    /// severe"): every hit on the player's boat does
+    /// severe"): counts toward the realism percentage; with the OpenSH extra
+    /// `realistic_damage_factors` on, every hit on the player's boat also does
     /// [`REALISTIC_VULNERABILITY`](crate::damage::REALISTIC_VULNERABILITY) times the damage
-    /// (`damage::vulnerability`; off: the damage fitted to the play observed at the Normal
-    /// preset).
+    /// (`damage::vulnerability`).
     pub realistic_vulnerability: bool,
     /// `RealisticRepairTime`.
     pub realistic_repair_time: bool,
     /// `RealisticShipSinkingTime` (string 2346: "The time it takes for a ship to sink is
-    /// increased"): ships flood [`REALISTIC_SINKING_FACTOR`](crate::damage::ship::REALISTIC_SINKING_FACTOR)
-    /// times slower (off: the pace observed at the Normal preset; `damage::ship::Flood::step_at`).
+    /// increased"): counts toward the realism percentage; with the OpenSH extra
+    /// `realistic_damage_factors` on, ships also flood
+    /// [`REALISTIC_SINKING_FACTOR`](crate::damage::ship::REALISTIC_SINKING_FACTOR) times slower
+    /// (`damage::ship::Flood::step_at`).
     pub realistic_ship_sinking_time: bool,
     /// `ManualTargetingSystem`: range, AOB and speed are entered by the player (the
     /// crew's estimate, `TdcCommand::Estimate`, is refused; manual: each step manual on

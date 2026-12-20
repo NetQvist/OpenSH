@@ -51,7 +51,7 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 
 | Switch | Kind | When on | Used by |
 |--------|------|---------|---------|
-| `realistic_damage_factors` | extra | the realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time | not yet wired |
+| `realistic_damage_factors` | extra | the realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time (tunables `damage.realistic_vulnerability`, `damage.realistic_sinking_factor`) | `damage::vulnerability`, the ships' flooding pace (`damage-ships.md`, Sinking pace) |
 | `charge_deafening` | extra | every depth-charge burst deafens the sonars and hydrophones near it for a while | `sensors::acoustic::disturbance_time`: in a set whose tuning gives no time (stock, GWX), 400 m for the tunable `sensors.charge_deafening_time` (60 s); OAE keeps its tuning file's time either way (`sensors-periscopes-acoustic.md`, Disturbance) |
 | `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | `crew::efficiency` (`crew.md`, Diving and Steering): off, 1 for both |
 | `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | `physics::vertical::crew_trim` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim): off, the trim tanks stay half full |
