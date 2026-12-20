@@ -57,6 +57,7 @@ mod real_missions;
 mod real_missions_multiplayer;
 mod real_save;
 mod real_sea;
+mod real_sensor_flags;
 mod real_shelling;
 mod real_submarines;
 mod real_supplies;

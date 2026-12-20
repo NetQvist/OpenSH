@@ -144,7 +144,7 @@ fn tuning_sensors(
     patch: Option<&PatchSettings>,
 ) {
     // Depth-charge disturbance: the data's tuning file (off by its switch = no
-    // disturbance), else the profile.
+    // disturbance), else the profile (stock and GWX: 0, none).
     let data_time = global.and_then(|g| {
         let on = g
             .get_switch(DATA_DISTURBANCE_SWITCH)
@@ -191,6 +191,8 @@ fn tuning_sensors(
             t.periscope_blur_speed = None;
         }
     }
+    // The night-vision factor: kept whatever the pack option says; the simulation applies
+    // it only with `pack_night_vision_cut` on, to the player's lookouts alone.
     if let Some(r) = patch
         .as_ref()
         .and_then(|h| h.night_visibility)
@@ -359,7 +361,8 @@ pub(super) const DATA_CRUSH_RANDOM_SWITCH: &str = "Switch randomize crush depth 
 /// (`[DIVING] SilentDepthCreep`), the packs' crash-dive tank fix (`[DIVING]
 /// CrashDiveTankFix`), the random crush depth (the data's global tuning file), the push of near charges (`[DIVING] ChargePush`, m),
 /// the aircraft's homing torpedoes (`[AIRCRAFT] HomingTorpedoFrom` = `YYYYMMDD`,
-/// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`) and the fixed forward radar beside
+/// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`; they act only with the pack option
+/// `pack_air_homing_torpedoes`) and the fixed forward radar beside
 /// a rotating one (`[SENSORS] FixedFrontRadar`). Stock: none of them.
 pub(super) fn load_combat_rules(
     t: &mut Tuning,

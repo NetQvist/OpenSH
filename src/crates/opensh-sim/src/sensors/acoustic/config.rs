@@ -142,7 +142,9 @@ impl AcousticSet {
 pub struct AcousticFamily {
     /// Shortest detection time (s).
     pub detection_time: f64,
-    /// At sensitivity × effective range the detection time doubles.
+    /// At sensitivity × effective range the detection time doubles (`Sim.cfg`
+    /// `Sensitivity`: stock 0.03, the packs 0.04). The hydrophone's also sets a boat's noise
+    /// ([`AcousticConfig::boat_noise`]).
     pub sensitivity: f64,
     /// `Sim.cfg` waves factor.
     pub waves: f64,
@@ -358,6 +360,26 @@ impl AcousticConfig {
         speeds("Merchant", &mut c.merchant_speeds);
         speeds("Warship", &mut c.warship_speeds);
         c
+    }
+
+    /// A boat's noise as the enemy hears it ([`boat_noise`]) with this data set's hydrophone
+    /// `Sensitivity` (`Sim.cfg [Hydrophone]`, [`AcousticFamily::sensitivity`]).
+    pub fn boat_noise(
+        &self,
+        share: f64,
+        engine: f64,
+        motor: f64,
+        screws: u32,
+        silent: bool,
+    ) -> f64 {
+        boat_noise(
+            self.hydrophone.sensitivity,
+            share,
+            engine,
+            motor,
+            screws,
+            silent,
+        )
     }
 
     /// The range class of `range` metres in a first report: fixed limits, not

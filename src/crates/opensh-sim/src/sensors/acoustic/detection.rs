@@ -153,7 +153,7 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         ..env
     };
     // The data set's tuning (`tuning`): disturbance time, deaf hydrophone on the snorkel.
-    let disturbance_time = state.tuning.disturbance_time;
+    let disturbance_time = super::disturbance_time(state);
     buf.deaf.fill(n, false, play.iter().copied(), |id| {
         state.tuning.hydrophone_deaf_on_snorkel && !gone(id) && state.physics.snorkelling(id)
     });

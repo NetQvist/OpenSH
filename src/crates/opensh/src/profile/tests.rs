@@ -12,6 +12,8 @@ fn tuning_from_the_built_in_profiles() {
     let limits = CompressionLimits::default();
     let stock = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Stock), &limits);
     assert_eq!(stock, Tuning::default());
+    // No explosion deafens anyone in stock (OAE's time comes from its data's tuning file).
+    assert_eq!(stock.disturbance_time, 0.0);
     let oae = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Oae), &limits);
     // The repair factor, failure periods and storm reload depth come from the pack's
     // the patch settings file (data; `real_profile_tuning`), not from the built-in profile.
@@ -37,7 +39,9 @@ fn tuning_from_the_built_in_profiles() {
     assert_eq!(gwx.periscope_blur_speed, None);
     // The packs' crash-dive tank fix (4.4 (A)).
     assert!(gwx.crash_tank_fix && oae.crash_tank_fix && !stock.crash_tank_fix);
+    // The night-vision factor is kept; it acts only with its pack option.
     assert_eq!(gwx.night_visibility, 0.5);
+    assert_eq!(gwx.disturbance_time, 0.0, "GWX: no charge deafening");
     assert_eq!(gwx.boat_collision_factor, 8.0);
     assert_eq!(gwx.repair_estimate_step, Some(3600.0));
     assert_eq!(gwx.air, AirModel::oxygen(2.0, 2.5));

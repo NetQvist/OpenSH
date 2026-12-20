@@ -9,7 +9,6 @@
 
 use crate::attention;
 use crate::damage::repair;
-use crate::sensors::acoustic;
 
 /// Largest time compression per attention situation (`attention::AttentionReason`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,7 +341,9 @@ impl RangeRounding {
 pub struct Tuning {
     /// Time-compression caps of the attention events.
     pub attention: AttentionCaps,
-    /// How long a depth-charge explosion disturbs hydrophone and sonar (s).
+    /// How long a depth-charge explosion disturbs hydrophone and sonar (s; 0 = no
+    /// disturbance, stock and GWX; OAE: its tuning file). The extra `charge_deafening` gives
+    /// sets without one its own time (`sensors::acoustic::disturbance_time`).
     pub disturbance_time: f64,
     /// Equipment repair times × this (compartment structure, flooding and leak work
     /// unchanged; the packs' patch settings file `Val1`).
@@ -367,7 +368,10 @@ pub struct Tuning {
     /// Above this speed through the water the periscope view blurs (vibration; m/s;
     /// `None`: never, stock). A view flag only (`PeriscopeView::blurred`).
     pub periscope_blur_speed: Option<f64>,
-    /// Visual detection range in full darkness × this, eased to 1 by daylight (1 = stock).
+    /// The data set's night-vision factor (the packs' patch settings file `Val2`, 0.5; 1 =
+    /// stock): with the pack option `pack_night_vision_cut` the visibility of the player's
+    /// lookouts × a factor ramping from 1 at sun height 0° to this at −15°
+    /// (`sensors::observer`); never the enemy's eyes. Off, it changes nothing.
     pub night_visibility: f64,
     /// The least drain on the battery while the electric screws turn (kW, the first screw;
     /// 0 = none, stock; the packs 22: twoteam/behaviour_spec_two_team.md 1.2 (A), from the
@@ -453,7 +457,7 @@ impl Default for Tuning {
     fn default() -> Self {
         Tuning {
             attention: AttentionCaps::default(),
-            disturbance_time: acoustic::DISTURBANCE_TIME,
+            disturbance_time: 0.0,
             equipment_repair_factor: 1.0,
             realistic_repair_factor: repair::REALISTIC_REPAIR,
             repair_estimate_step: None,
@@ -506,7 +510,7 @@ mod tests {
     fn default_is_stock() {
         let t = Tuning::default();
         assert_eq!(t.attention.enemy_detected, attention::ENEMY_DETECTED);
-        assert_eq!(t.disturbance_time, acoustic::DISTURBANCE_TIME);
+        assert_eq!(t.disturbance_time, 0.0, "no charge deafening");
         assert_eq!(t.equipment_repair_factor, 1.0);
         assert_eq!(t.realistic_repair_factor, 2.0);
         assert!(t.repair_estimate_step.is_none());

@@ -102,7 +102,7 @@ impl Game {
     }
 
     fn depth_under_keel(&mut self) {
-        // The echo sounder pings (heard by the hydrophones near; the manual, p. 31).
+        // The echo sounder pings (heard by no enemy unless the extra `ping_betrayal` is on).
         if let Some(me) = self.link.player_id() {
             self.link.order(me, opensh_sim::Command::EchoSounding);
         }

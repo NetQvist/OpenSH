@@ -94,6 +94,9 @@ struct Observer<'a> {
     wave_height: f64,
     /// The observer's speed as the crew's own-speed term counts it (`sight::speed_share`).
     own_share: f64,
+    /// The visibility × this: the pack option's night cut on the player's lookouts
+    /// ([`night_cut`]); 1 for the enemy's eyes and with the option off.
+    night_cut: f64,
 }
 
 impl<'a> Observer<'a> {
@@ -107,6 +110,7 @@ impl<'a> Observer<'a> {
             local_visibility,
             scope_eyes,
             rounds,
+            night_visibility,
             ..
         } = *look;
         let observer = UnitId(o as u32);
@@ -177,8 +181,46 @@ impl<'a> Observer<'a> {
             waves,
             wave_height,
             own_share: speed_share(state, observer, body.speed),
+            night_cut: night_cut(state, ai_observer, body.position, night_visibility),
         }
     }
+}
+
+/// The night cut on an observer's visibility: with the pack option `pack_night_vision_cut`
+/// on, a player-side observer's visibility × [`night_vision_factor`] of the data set's
+/// factor at the sun's height where the observer is; 1 for the enemy's eyes (never cut)
+/// and with the option off.
+pub(super) fn night_cut(
+    state: &SimState,
+    ai_observer: bool,
+    position: DVec3,
+    night_visibility: f64,
+) -> f64 {
+    if ai_observer
+        || !state
+            .fidelity
+            .on(crate::fidelity::Switch::PackNightVisionCut)
+    {
+        return 1.0;
+    }
+    // Without a mission clock there is no sun: the darkness stands in for its depth below
+    // the horizon (*ours*).
+    let sun = daylight::place::sky_at(state, position).map_or_else(
+        || -NIGHT_CUT_SUN_DEG * (1.0 - state.sensors.environment.daylight.clamp(0.0, 1.0)),
+        |p| p.light.sun_elevation_deg,
+    );
+    night_vision_factor(night_visibility, sun)
+}
+
+/// Sun depth below the horizon (degrees) at which the night cut is complete. *Reference.*
+pub const NIGHT_CUT_SUN_DEG: f64 = 15.0;
+
+/// The night cut at sun height `sun_deg` (degrees) for the data set's factor `factor`: 1
+/// with the sun at or above the horizon, `factor` from [`NIGHT_CUT_SUN_DEG`] below it,
+/// linear in between.
+pub fn night_vision_factor(factor: f64, sun_deg: f64) -> f64 {
+    let depth = (-sun_deg / NIGHT_CUT_SUN_DEG).clamp(0.0, 1.0);
+    1.0 - (1.0 - factor.clamp(0.0, 1.0)) * depth
 }
 
 /// The targets observer `ob` visits: those not idle, and those the broad phase finds
@@ -218,12 +260,7 @@ fn visit_targets(look: &Look, ob: &Observer, busy: &IdSet, visit: &mut IdSet) {
 /// `eye` (its crew factor included), or `None` when it lies outside the eye's limits
 /// (band, horizon, height).
 fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> Option<f64> {
-    let Look {
-        cfg,
-        night_visibility,
-        shown,
-        ..
-    } = *look;
+    let Look { cfg, shown, .. } = *look;
     let s = shown[t].as_ref()?;
     if ob.ai_observer && s.top < ob.min_height {
         return None;
@@ -255,22 +292,17 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         return Some(0.0);
     }
     // The weather at the observer too (the thicker of the two places; the sea the
-    // observer's), the light on the target with the data set's night factor.
+    // observer's), with the pack option's night cut on the player's lookouts.
     let visibility = match ob.observer_visibility {
         Some(v) if v < s.env.visibility => v,
         _ => s.env.visibility,
-    };
-    // The light on the target from the observer's direction (`daylight::envlight`), with
-    // the data set's night factor on its first unit. The enemy's eyes take all of it: their
-    // rule divides it by the data's light factor before holding it to 1, so a bright sun,
-    // a lamp or a gun flash still counts above full light where that factor is over 1. The
-    // player's crew reads at most full light.
+    } * ob.night_cut;
+    // The light on the target from the observer's direction (`daylight::envlight`). The
+    // enemy's eyes take all of it: their rule divides it by the data's light factor before
+    // holding it to 1, so a bright sun, a lamp or a gun flash still counts above full light
+    // where that factor is over 1. The player's crew reads at most full light.
     let seen = s.light.towards(d.x.atan2(-d.z).to_degrees()).max(0.0);
-    let daylight = seen.min(1.0);
-    let mut light = daylight * (1.0 - (1.0 - night_visibility) * (1.0 - daylight));
-    if ob.ai_observer {
-        light += seen - daylight;
-    }
+    let light = if ob.ai_observer { seen } else { seen.min(1.0) };
     let sight = Sighting {
         distance,
         band,
@@ -445,5 +477,40 @@ pub(super) fn observe_block(
     events.clear();
     for (k, (row, busy)) in rows.iter_mut().zip(busy.iter_mut()).enumerate() {
         observe(look, first + k, row, busy, visit, events);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_night_cut_ramps_with_the_sun() {
+        // From 1 at the horizon to the data set's factor 15 degrees below it.
+        assert_eq!(night_vision_factor(0.5, 10.0), 1.0);
+        assert_eq!(night_vision_factor(0.5, 0.0), 1.0);
+        assert!((night_vision_factor(0.5, -7.5) - 0.75).abs() < 1e-12);
+        assert_eq!(night_vision_factor(0.5, -15.0), 0.5);
+        assert_eq!(night_vision_factor(0.5, -40.0), 0.5);
+        assert_eq!(night_vision_factor(1.0, -40.0), 1.0, "stock: no cut");
+    }
+
+    #[test]
+    fn the_night_cut_never_reaches_an_enemy_eye() {
+        let mut state = SimState::new(1);
+        state.sensors.environment.daylight = 0.0;
+        let at = DVec3::ZERO;
+        // Off by default in every set.
+        assert_eq!(night_cut(&state, false, at, 0.5), 1.0);
+        state
+            .fidelity
+            .set(crate::fidelity::Switch::PackNightVisionCut, true);
+        assert_eq!(night_cut(&state, true, at, 0.5), 1.0, "the enemy's eyes");
+        // The player's lookouts: no clock here, so the darkness stands in for the sun.
+        assert_eq!(night_cut(&state, false, at, 0.5), 0.5);
+        state.sensors.environment.daylight = 0.5;
+        assert!((night_cut(&state, false, at, 0.5) - 0.75).abs() < 1e-12);
+        state.sensors.environment.daylight = 1.0;
+        assert_eq!(night_cut(&state, false, at, 0.5), 1.0);
     }
 }

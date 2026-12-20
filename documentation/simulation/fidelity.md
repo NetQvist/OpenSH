@@ -52,7 +52,7 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | Switch | Kind | When on | Used by |
 |--------|------|---------|---------|
 | `realistic_damage_factors` | extra | the realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time | not yet wired |
-| `charge_deafening` | extra | every depth-charge burst deafens the sonars and hydrophones near it for a while | not yet wired |
+| `charge_deafening` | extra | every depth-charge burst deafens the sonars and hydrophones near it for a while | `sensors::acoustic::disturbance_time`: in a set whose tuning gives no time (stock, GWX), 400 m for the tunable `sensors.charge_deafening_time` (60 s); OAE keeps its tuning file's time either way (`sensors-periscopes-acoustic.md`, Disturbance) |
 | `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | not yet wired |
 | `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | not yet wired |
 | `air_costs` | extra | torpedo launches and diesel starts use compressed air, and the compressor leaks | not yet wired |
@@ -62,12 +62,12 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `ai_gunnery_warmup` | extra | AI gunners range in with a growing accuracy, an extra vertical error and a cap on the hull wear | not yet wired |
 | `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | not yet wired |
 | `auto_repair_team` | extra | the repair team goes to the worst damage without an order | not yet wired |
-| `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | not yet wired |
+| `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | `sensors::acoustic` (`Command::SonarPing`, `Command::EchoSounding`): every hydrophone within the sonar's range × the tunable `sensors.ping_betrayal_reach` (1.5) detects her (`sensors-periscopes-acoustic.md`, Player sonar, Echo sounding) |
 | `merchant_flight` | extra | merchants flee from a threat | not yet wired |
 | `convoy_emergency_turns` | extra | a convoy turns away from the side a torpedo hit | not yet wired |
 | `convoy_scatter` | extra | a convoy scatters after repeated hits | not yet wired |
-| `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | not yet wired |
-| `pack_air_homing_torpedoes` | pack option | aircraft carry homing torpedoes from the data set's date | not yet wired |
+| `pack_night_vision_cut` | pack option | at night the player's lookouts see less by the data set's night factor (never the enemy's eyes) | `sensors::observer::night_cut`: the player-side observers' visibility × 1 down to `Tuning::night_visibility` (the packs 0.5) as the sun sinks from 0° to −15°; both packs ship it off (`sensors-light-weather.md`, Night-vision cut) |
+| `pack_air_homing_torpedoes` | pack option | aircraft carry homing torpedoes from the data set's date | the profile's `[AIRCRAFT]` values (`Tuning::air_homing`: OAE from 1 July 1943, 600 s search, 75 % of the hull; stock and GWX none), which apply only with this option on; OAE ships it off (`aircraft.md`) |
 
 ## Setting it
 

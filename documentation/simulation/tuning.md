@@ -13,7 +13,7 @@ without tuning are unchanged.
 |---|---|---|---|
 | `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
 | `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE 16 near the surface, GWX 16) |
-| `disturbance_time` | acoustic sensors | 60 s | `[SENSORS] DisturbanceTime` (OAE: data) |
+| `disturbance_time` | acoustic sensors (`sensors::acoustic::disturbance_time`; 0: no explosion deafens anyone, unless the extra `charge_deafening` is on) | 0 | `[SENSORS] DisturbanceTime` (stock and GWX 0; OAE: data, its tuning file's 60 s) |
 | `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
 | `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | the patch settings file `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |
 | `silent_seepage` (`SilentSeepage { depth, rate }`) | damage (`boat_upkeep`: while rigged for silent running below `depth` keel, `rate` × √(keel / depth) m³/s seeps in, shared by the intact compartments; the boat grows heavy until the crew pumps anyway, "Physics") | none | `[REPAIR] SilentSeepageDepth`, `SilentSeepageRate` (OAE 100 m, 0.0002 m³/s = `damage::SILENT_SEEPAGE_RATE`, a guess) |
@@ -34,7 +34,7 @@ without tuning are unchanged.
 | `random_start_weather` | a patrol's starting weather (`sensors-light-weather.md`, Weather: Random start) | off (the campaign layer's) | `[WEATHER] RandomStart` (OAE true; profile) |
 | `polar_wind_floor` | the lowest wind of a weather change in far northern waters (`sensors-light-weather.md`, Weather: Changes) | 7.5 m/s (stock, GWX) | `[WEATHER] PolarWindFloor` (OAE 5) |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors-radar.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; profile) |
-| `night_visibility` | every visual range × (1 − (1 − value) × (1 − daylight)), for every observer: the player's lookouts and the enemy's (*our choice*) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
+| `night_visibility` | the night-vision factor, only with the pack option `pack_night_vision_cut` (off in every set): the player's lookouts' visibility × a factor ramping from 1 at sun height 0° to this at −15°; never the enemy's eyes (`sensors-light-weather.md`, Night-vision cut) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
 
 Tests: `tuning.rs` unit
 tests, `tests/it/tuning.rs`.
@@ -65,6 +65,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 |-----|---------|--------|------|--------|---------|
 | `sensors.corridor_margin` | 50 | 0–500 | m | *reference* | hulls blocking an enemy eye: the sight corridor's extra width at the observer's end (`sensors.md`, "Hulls block sight"; `sensors::blocking::CORRIDOR_MARGIN` is the default) |
 | `sensors.periscope_raise_factor` | 1.3 | 0.25–4 | × | *tuning* | how much faster the masts move than the data's `ext_time` (`sensors-periscopes-acoustic.md`, Periscopes; `sensors::periscope::RAISE_SPEED_FACTOR` is the default) |
+| `sensors.charge_deafening_time` | 60 | 0–600 | s | *guess* | how long a depth-charge burst deafens hydrophones and sonars within 400 m with the extra `charge_deafening`, in a set whose tuning gives no time (`sensors::acoustic::disturbance_time`; `DISTURBANCE_TIME` is the default) |
+| `sensors.ping_betrayal_reach` | 1.5 | 0–5 | × | *guess* | how far a manual ping or an echo sounding betrays the boat with the extra `ping_betrayal`, as a multiple of the sonar's range (`sensors-periscopes-acoustic.md`, Player sonar; `PING_HEARD_FACTOR` is the default) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

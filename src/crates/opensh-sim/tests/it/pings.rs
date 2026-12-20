@@ -1,15 +1,23 @@
 //! An enemy active sonar's pings, one by one (`PingHeard`), and the rate-limited
 //! "Enemy is pinging us" report (`Pinged`) that comes with a heard ping: tied to the sonar's
 //! own result (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A);
-//! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`).
+//! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`). The boat's own
+//! manual ping and echo sounding: their range error and that no enemy hears them (the
+//! extra `ping_betrayal` aside); an escort's hydrophone beside a pattern of charges.
 
 use glam::DVec3;
 
 use crate::common::boat_class;
-use opensh_sim::physics::{HullDims, ShipParams};
-use opensh_sim::sensors::acoustic::{AcousticSet, PING_REPORT_INTERVAL, ping_interval};
+use opensh_sim::asw::{self, AswFit};
+use opensh_sim::fidelity::Switch;
+use opensh_sim::physics::{HullDims, KNOT, ShipParams};
+use opensh_sim::sensors::acoustic::{
+    AcousticSet, PING_RANGE_ERROR, PING_REPORT_INTERVAL, ping_interval,
+};
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step};
+use opensh_sim::{
+    Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
+};
 
 /// The player's boat 1 km ahead of a stopped enemy ship whose active sonar is on (`on`),
 /// her reference point `depth` m down (her keel 4.8 m deeper).
@@ -225,4 +233,194 @@ fn a_ship_with_no_contact_of_the_boat_never_pings() {
         pings.iter().all(|&t| t >= first_fix - 1.0),
         "{pings:?} {first_fix}"
     );
+}
+
+/// An escort (stock stand-in corvette, hydrophone only, stopped at the origin) and the
+/// player's boat `range` m north, 60 m down, at `knots` beam on; `silent`: rigged for
+/// silent running. Seed `seed`.
+fn escort_world(seed: u64, range: f64, knots: f64, silent: bool) -> (SimState, UnitId, UnitId) {
+    let mut state = SimState::new(seed);
+    let b = state.add_class(boat_class());
+    let e = state.add_class(asw::stand_in_escort_class());
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        b,
+        true,
+        Body {
+            position: DVec3::new(0.0, -60.0, -range),
+            heading: 90f64.to_radians(),
+            speed: knots * KNOT,
+            ..Body::default()
+        },
+    );
+    let escort = state.spawn(
+        "escort",
+        UnitKind::Ship,
+        Side::Allies,
+        e,
+        false,
+        Body::default(),
+    );
+    asw::set_fit(
+        &mut state,
+        escort,
+        AswFit {
+            hydrophone: Some(AcousticSet::ai_hydrophone()),
+            sonar: None,
+            launchers: Vec::new(),
+            ..AswFit::default()
+        },
+    );
+    let mut orders = vec![
+        Order {
+            unit: boat,
+            command: Command::Speed(knots * KNOT),
+        },
+        Order {
+            unit: boat,
+            command: Command::Depth(64.8),
+        },
+    ];
+    if silent {
+        orders.push(Order {
+            unit: boat,
+            command: Command::SilentRunning(true),
+        });
+    }
+    step(&mut state, &orders, &mut Vec::new());
+    (state, boat, escort)
+}
+
+/// Seconds until the escort's hydrophone holds the boat (at most `limit`), with a pattern
+/// of charges going off 50 m from the boat every 10 s from the start when `pattern`.
+fn hydrophone_hold(deafening: bool, pattern: bool, limit: f64) -> Option<f64> {
+    let (mut state, boat, escort) = escort_world(42, 700.0, 7.0, false);
+    state.fidelity.set(Switch::ChargeDeafening, deafening);
+    let start = state.tick.seconds();
+    let mut events = Vec::new();
+    for k in 0..(limit * 20.0).round() as u64 {
+        if pattern && k % 200 == 0 {
+            let p = state.bodies[boat.index()].position + DVec3::new(50.0, 0.0, 0.0);
+            let tick = state.tick;
+            state.sensors.acoustic.add_disturbance(p, tick);
+        }
+        step(&mut state, &[], &mut events);
+        if state.sensors.acoustic.hears(escort, boat) {
+            return Some(state.tick.seconds() - start);
+        }
+    }
+    None
+}
+
+#[test]
+fn a_pattern_does_not_deafen_an_escorts_hydrophone() {
+    // Stock and GWX: no explosion deafens anyone; the escort hears the boat exactly as
+    // without the pattern. The extra `charge_deafening` brings the 400 m, 60 s blanket.
+    let quiet = hydrophone_hold(false, false, 90.0);
+    assert!(quiet.is_some(), "heard without a pattern");
+    assert_eq!(
+        hydrophone_hold(false, true, 90.0),
+        quiet,
+        "the same with one"
+    );
+    assert_eq!(
+        hydrophone_hold(true, true, 90.0),
+        None,
+        "deafened by the extra"
+    );
+}
+
+/// The boat (silent, stopped: no noise at all) with her own hydrophone and sonar and an
+/// enemy escort 2 km off; `order` given once at 1 s; whether the escort's hydrophone holds
+/// her within 30 s.
+fn betrayed(order: Command, betrayal: bool) -> bool {
+    let (mut state, boat, escort) = escort_world(5, 2000.0, 0.0, true);
+    state.fidelity.set(Switch::PingBetrayal, betrayal);
+    state.sensors.acoustic.set_sets(
+        boat,
+        Some(AcousticSet::boat_hydrophone()),
+        Some(AcousticSet::boat_sonar()),
+    );
+    let mut events = Vec::new();
+    for _ in 0..20 {
+        step(&mut state, &[], &mut events);
+    }
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: order,
+        }],
+        &mut events,
+    );
+    (0..600).any(|_| {
+        step(&mut state, &[], &mut events);
+        state.sensors.acoustic.hears(escort, boat)
+    })
+}
+
+#[test]
+fn no_enemy_hears_the_boats_ping_or_sounding_unless_betrayal_is_on() {
+    let ping = || Command::SonarPing { bearing: 0.0 };
+    assert!(!betrayed(ping(), false), "a ping betrays nothing");
+    assert!(!betrayed(Command::EchoSounding, false), "nor a sounding");
+    assert!(betrayed(ping(), true), "the extra: the ping betrays her");
+    assert!(betrayed(Command::EchoSounding, true), "and the sounding");
+}
+
+/// The relative range errors of `n` manual pings of the boat at the ship 1 km south of her,
+/// one ping a second (seed `seed`).
+fn ping_errors(seed: u64, n: usize) -> Vec<f64> {
+    let (mut state, boat, ship) = world(Side::Allies, false);
+    state.seed = seed;
+    // Bow on to the ship: the boat's sonar covers 120° either side of the bow.
+    state.bodies[boat.index()].heading = std::f64::consts::PI;
+    state
+        .sensors
+        .acoustic
+        .set_sets(boat, None, Some(AcousticSet::boat_sonar()));
+    let truth = (state.bodies[ship.index()].position - state.bodies[boat.index()].position)
+        .with_y(0.0)
+        .length();
+    let mut errors = Vec::new();
+    for _ in 0..n {
+        let mut events = Vec::new();
+        step(
+            &mut state,
+            &[Order {
+                unit: boat,
+                command: Command::SonarPing {
+                    bearing: std::f64::consts::PI,
+                },
+            }],
+            &mut events,
+        );
+        let range = events.iter().find_map(|e| match e.kind {
+            SimEventKind::SonarEcho { target, range, .. } if target == ship => Some(range),
+            _ => None,
+        });
+        errors.push(range.expect("an echo") / truth - 1.0);
+        run(&mut state, 1.0);
+    }
+    errors
+}
+
+#[test]
+fn the_ping_range_error_stays_within_five_percent_and_does_not_shrink() {
+    let seeds = 200;
+    let (mut first, mut tenth) = (0.0, 0.0);
+    for seed in 0..seeds {
+        let e = ping_errors(seed, 10);
+        assert!(
+            e.iter().all(|x| x.abs() <= PING_RANGE_ERROR + 1e-3),
+            "{seed}: {e:?}"
+        );
+        first += e[0].abs();
+        tenth += e[9].abs();
+    }
+    let (first, tenth) = (first / seeds as f64, tenth / seeds as f64);
+    // Drawn evenly within ±5 %: about 2.5 % on average on every ping.
+    assert!(tenth > 0.85 * first && tenth > 0.015, "{first} {tenth}");
 }

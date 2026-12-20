@@ -99,6 +99,12 @@ tunables! {
     /// How much faster periscope masts move than the data's extension time says.
     PeriscopeRaiseFactor = "sensors.periscope_raise_factor",
         crate::sensors::periscope::RAISE_SPEED_FACTOR, 0.25, 4.0, "x", Tuning;
+    /// How long a depth-charge burst deafens hydrophones and sonars with the extra charge_deafening where the data set's tuning gives no time.
+    ChargeDeafeningTime = "sensors.charge_deafening_time",
+        crate::sensors::acoustic::DISTURBANCE_TIME, 0.0, 600.0, "s", Guess;
+    /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
+    PingBetrayalReach = "sensors.ping_betrayal_reach",
+        crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;
 }
 
 impl Tunable {

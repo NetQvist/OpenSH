@@ -430,9 +430,10 @@ fn stops(events: &[SimEvent]) -> Vec<(Scope, StopReason, bool)> {
 }
 
 /// OAE's patch settings (the OAE pack's patch settings file, supplied by the observer
-/// 2026-12-12): the view blurs above the blur speed; night visibility × 0.5.
+/// 2026-12-12): the view blurs above the blur speed; the night visibility 0.5 (the pack
+/// option's night-vision cut) leaves the enemy's eyes alone.
 #[test]
-fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {
+fn blur_speed_flags_the_view_and_the_night_cut_spares_enemy_eyes() {
     let (mut state, boat, _) = scenario(5000.0, 3.0);
     let mut events = Vec::new();
     step(&mut state, &[scope(boat, true)], &mut events);
@@ -443,15 +444,26 @@ fn blur_speed_flags_the_view_and_night_visibility_shortens_sighting() {
     assert!(blurred(&state), "3 kn above a 2 kn blur speed");
     state.tuning.periscope_blur_speed = Some(5.0 * KNOT);
     assert!(!blurred(&state));
-    // At night (daylight 0.1) an escort 400 m off spots a raised scope; halving night
-    // visibility hides it. The escort's anti-submarine fit is taken off so it keeps its
+    // In half light an escort 400 m off spots a raised scope; the night-vision cut (the pack
+    // option with the packs' 0.5) never reaches the enemy's eyes, so it spots it just the
+    // same with the cut on. The escort's anti-submarine fit is taken off so it keeps its
     // place: with it, its hydrophone hears the boat and it attacks at once, running over
     // the scope.
-    let (mut state, boat, escort) = scenario(400.0, 2.0);
-    opensh_sim::asw::set_fit(&mut state, escort, opensh_sim::asw::AswFit::default());
-    state.sensors.environment.daylight = 0.1;
-    state.tuning.night_visibility = 0.5;
-    assert_eq!(sighted(state, boat, escort, 300.0), None, "night, halved");
+    let dusk = |daylight: f64, cut: bool| {
+        let (mut state, boat, escort) = scenario(400.0, 2.0);
+        opensh_sim::asw::set_fit(&mut state, escort, opensh_sim::asw::AswFit::default());
+        state.sensors.environment.daylight = daylight;
+        if cut {
+            state.tuning.night_visibility = 0.5;
+            state
+                .fidelity
+                .set(opensh_sim::fidelity::Switch::PackNightVisionCut, true);
+        }
+        sighted(state, boat, escort, 300.0)
+    };
+    let seen = dusk(0.5, false);
+    assert!(seen.is_some(), "spotted at daylight 0.5");
+    assert_eq!(dusk(0.5, true), seen, "the enemy's eyes are never cut");
 }
 
 #[test]

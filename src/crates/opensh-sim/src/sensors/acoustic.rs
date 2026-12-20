@@ -25,8 +25,10 @@ use super::{KNOT, SensorEnvironment, Track, TrackTable, detect};
 use crate::command::{Command, Order};
 use crate::damage::{BoatSystem, HullProfile};
 use crate::event::{SimEvent, SimEventKind};
+use crate::fidelity::Switch;
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
+use crate::tunables::Tunable;
 
 pub use config::*;
 pub use detection::*;
@@ -44,15 +46,19 @@ pub const CAVITATION_NOISE: f64 = 2.0;
 /// Speed at which a submerged propeller starts to cavitate at the surface (m/s); it rises
 /// with √(1 + depth / 10 m) (pressure). *Guess.*
 pub const CAVITATION_SPEED: f64 = 4.0 * KNOT;
-/// Noise multiplier of a boat rigged for silent running. *Guess*; running silent lowers
-/// the noise.
+/// Noise multiplier of a boat rigged for silent running in the earlier speed model
+/// ([`radiated_noise`], kept for tests). *Guess.* The enemy hears [`unit_noise`], where
+/// silent running removes only the constant term.
 pub const SILENT_RUNNING_NOISE: f64 = 0.25;
 
-/// The player's boat's noise divisor per watt of electric-motor power
-/// (twoteam/ai_escorts_spec_two_team.md 2.10 (A)).
-pub const BOAT_NOISE_DIVISOR: f64 = 7.4;
-/// The noise a boat adds unless it runs silent (2.10 (A)).
-pub const BOAT_NOISE_EXTRA: f64 = 0.013;
+/// A boat's constant noise unless she runs silent, per unit of the data's hydrophone
+/// `Sensitivity` (`Sim.cfg [Hydrophone]`; stock 0.03 gives 0.039, the packs' 0.04 gives
+/// 0.052). *Reference.*
+pub const BOAT_NOISE_CONSTANT_FACTOR: f64 = 1.3;
+/// A boat's propeller noise reference: her electric-motor power ÷ the data's hydrophone
+/// `Sensitivity` × this (stock about 2.47 × the motor power, the packs about 1.85 ×).
+/// *Reference.*
+pub const BOAT_NOISE_REFERENCE_FACTOR: f64 = 0.0741;
 /// Every other ship's noise divisor (W; about 3000 hp; 2.10 (A)).
 pub const SHIP_NOISE_DIVISOR: f64 = 2.24e6;
 /// The engine power (W) of a ship whose `.sim` has no `eng_power`: 2000 bhp, about ×0.67
@@ -62,37 +68,33 @@ pub const DEFAULT_SHIP_POWER: f64 = 2000.0 * crate::physics::params::HORSEPOWER;
 /// (2.10 (A)).
 pub const SILENT_SHIP_NOISE: f64 = 1.0e-6;
 
-/// Noise of unit `id` as the enemy hears it, the cube law of twoteam/ai_escorts_spec_two_team.md
-/// 2.10 (A): its screws' share of their rated revolutions (`snapshot::shaft_share`)
-/// cubed × the power of the engine driving them; a boat's ÷ (7.4 × its electric-motor
-/// power), + 0.013 unless it runs silent; another ship's ÷ 2.24 MW. The engine is the
-/// diesels' while they run (snorkelling too), else the motors. No speed, cavitation or
-/// depth term; `keel_depth` is not read (kept for the callers).
+/// Noise of unit `id` as the enemy hears it, the cube law: its screws' share of their rated
+/// revolutions (`snapshot::shaft_share`) cubed × the power of the engine driving them; a
+/// boat's by [`boat_noise`] with the data's hydrophone `Sensitivity`
+/// ([`AcousticConfig::boat_noise`]); another ship's ÷ 2.24 MW (twoteam/
+/// ai_escorts_spec_two_team.md 2.10 (A)). The engine is the diesels' while they run
+/// (snorkelling too), else the motors. No speed, cavitation or depth term; `keel_depth` is
+/// not read (kept for the callers).
 pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
     let _ = keel_depth;
     let share = crate::snapshot::shaft_share(state, id).clamp(0.0, 1.0);
     let cube = share * share * share;
     match &state.class_of(id).params {
         ClassParams::Submarine(p) => {
-            let electric = p.electric.power;
+            let motor = p.electric.power;
             let engine = if state.physics.diesels_running(id) {
                 p.ship.propulsion.power
             } else {
-                electric
+                motor
             };
-            // A boat without an electric power figure: the motors' figure of the rule
-            // (0.135 at full revolutions, scaled by the plant's ratio where known).
-            let running = if electric > 0.0 {
-                cube * engine / (BOAT_NOISE_DIVISOR * electric)
-            } else {
-                cube / BOAT_NOISE_DIVISOR
-            };
-            let extra = if state.sensors.acoustic.silent_running(id) {
-                0.0
-            } else {
-                BOAT_NOISE_EXTRA
-            };
-            running + extra
+            // A boat without a `.sim` propeller list counts one screw.
+            let screws = p.ship.propellers.unwrap_or(1);
+            let silent = state.sensors.acoustic.silent_running(id);
+            state
+                .sensors
+                .acoustic
+                .config
+                .boat_noise(share, engine, motor, screws, silent)
         }
         ClassParams::Ship(p) => {
             // A class whose `.sim` lists no propeller is all but silent (answers_round4_detect.md
@@ -120,7 +122,8 @@ pub const OWN_SPEED_EXPONENT: f64 = 1.5;
 pub const CALM_SEA_STATE: f64 = 2.0;
 
 /// A pinging sonar brings a unit into play ([`super::reach`]) within this multiple of the
-/// set's maximum range, and a manual ping betrays its sender that far. *Guess.*
+/// set's maximum range; with the extra `ping_betrayal` a manual ping or an echo sounding
+/// betrays its sender that far (the tunable `sensors.ping_betrayal_reach`). *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
 
 /// The enemy ping the player hears (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the
@@ -169,19 +172,23 @@ pub fn ping_loudness(range: f64, max_range: f64, caught: bool, roll: f64) -> f64
 /// minutes.
 pub const PING_REPORT_INTERVAL: f64 = 180.0;
 /// After a depth-charge explosion the water is too disturbed for hydrophone and sonar
-/// within this radius (m). *Guess*: the disturbance lasts "for some time".
+/// within this radius (m), while a disturbance lasts ([`disturbance_time`]). *Guess.*
 pub const DISTURBANCE_RADIUS: f64 = 400.0;
-/// How long the disturbance lasts (s), stock default of `tuning::Tuning::disturbance_time`.
-/// *Guess* for stock, taken from the OAE tuning file's value (60 s,
-/// `notes/content/rules/misc.md`); the OAE profile reads that file (`opensh-app`).
+/// How long the disturbance of the extra `charge_deafening` lasts (s) in a data set whose
+/// tuning gives none (the tunable `sensors.charge_deafening_time`). *Guess*, taken from
+/// the OAE tuning file's value (60 s, `notes/content/rules/misc.md`).
 pub const DISTURBANCE_TIME: f64 = 60.0;
 /// Shortest interval between two reports of the same sound contact whose description
 /// (speed, closing, range class) changed (s). *Guess.*
 pub const REPORT_INTERVAL: f64 = 120.0;
-/// Range error of the first manual ping as a share of the range; it falls as 1/n with the
-/// number of pings on the same target (manual: every further ping is more accurate).
-/// *Guess.*
-pub const PING_RANGE_ERROR: f64 = 0.1;
+/// Range error of every echo of a manual ping: a share of the range drawn within ± this,
+/// the same on every ping however many went before. *Reference.*
+pub const PING_RANGE_ERROR: f64 = 0.05;
+/// Error of the navigator's sounded depth under the keel ([`sounded_depth`]): a share drawn
+/// within ± this per sounding. *Reference* (unverified).
+pub const SOUNDING_ERROR: f64 = 0.05;
+/// Salt of the sounding's draw on the ping-range stream (apart from every pinger's).
+const SOUNDING_SALT: u64 = 0x534F_554E_4400_0000;
 
 /// The class word of a sound report (`Contacts.cfg [ContactSpeeds]` keys; U-boats count as
 /// warships there).
@@ -621,13 +628,49 @@ impl AcousticState {
         self.disturbances.push((position, tick));
     }
 
-    /// `p` lies in disturbed water at `tick` (disturbances last `time` seconds).
+    /// `p` lies in disturbed water at `tick` (disturbances last `time` seconds; none at all
+    /// when `time` is 0, [`disturbance_time`]).
     fn disturbed(&self, p: DVec3, tick: Tick, time: f64) -> bool {
-        self.disturbances.iter().any(|(d, t)| {
-            (tick.0.saturating_sub(t.0)) as f64 * DT <= time
-                && horizontal_hypot(*d - p) <= DISTURBANCE_RADIUS
-        })
+        time > 0.0
+            && self.disturbances.iter().any(|(d, t)| {
+                (tick.0.saturating_sub(t.0)) as f64 * DT <= time
+                    && horizontal_hypot(*d - p) <= DISTURBANCE_RADIUS
+            })
     }
+}
+
+/// How long a depth-charge explosion disturbs hydrophone and sonar (s): the data set's
+/// tuning (`Tuning::disturbance_time`: OAE's tuning file; none in stock and GWX), else with
+/// the extra `charge_deafening` the tunable `sensors.charge_deafening_time` (60 s), else 0:
+/// no disturbance.
+pub fn disturbance_time(state: &SimState) -> f64 {
+    let tuned = state.tuning.disturbance_time;
+    if tuned > 0.0 {
+        tuned
+    } else if state.fidelity.on(Switch::ChargeDeafening) {
+        state.tunables.get(Tunable::ChargeDeafeningTime)
+    } else {
+        0.0
+    }
+}
+
+/// The navigator's sounded depth under unit `unit`'s keel (m; `None` without a sea floor
+/// under her): the true depth × (1 ± [`SOUNDING_ERROR`]), drawn per sounding by the
+/// scenario seed, the tick and the unit.
+pub fn sounded_depth(state: &SimState, unit: UnitId) -> Option<f64> {
+    let depth = crate::seabed::depth_under_keel(state, unit)?;
+    Some(sounding_report(state.seed, state.tick, unit, depth))
+}
+
+/// The sounded depth of [`sounded_depth`] for a true `depth` (m).
+pub fn sounding_report(seed: u64, tick: Tick, unit: UnitId, depth: f64) -> f64 {
+    let roll = crate::rng::unit_random(
+        seed,
+        tick,
+        unit,
+        crate::rng::Stream::PingRange.salt() ^ SOUNDING_SALT,
+    );
+    depth.max(0.0) * (1.0 + SOUNDING_ERROR * (2.0 * roll - 1.0))
 }
 
 fn fix(table: &TrackTable, observer: UnitId, target: UnitId) -> Option<Fix> {
@@ -648,7 +691,8 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
             }
         }
         Command::SonarPing { bearing } => manual_ping(state, order.unit, bearing, events),
-        Command::EchoSounding => {
+        // The sounding itself betrays nothing; its report is `sounded_depth`.
+        Command::EchoSounding if state.fidelity.on(Switch::PingBetrayal) => {
             let heard = echo_sounder_heard(state, order.unit);
             betray_ping(state, order.unit, heard);
         }
@@ -656,8 +700,9 @@ pub fn apply_order(state: &mut SimState, order: Order, events: &mut Vec<SimEvent
     }
 }
 
-/// One ping along `bearing`: an echo from every target in the beam and range; every unit
-/// with a hydrophone in hearing range detects the sender at once.
+/// One ping along `bearing`: an echo from every target in the beam and range, its range
+/// within ± [`PING_RANGE_ERROR`]. Enemy hydrophones hear nothing of it; with the extra
+/// `ping_betrayal` every unit with a hydrophone in hearing range detects the sender at once.
 fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut Vec<SimEvent>) {
     let i = pinger.index();
     let Some(set) = state.sensors.acoustic.sonars.get(i).cloned().flatten() else {
@@ -718,14 +763,15 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             && acoustic_rate(&cfg.sonar, &set, rule, &heard) > 0.0
         {
             let target = UnitId(t as u32);
-            let n = state
+            // The pings on each target are still counted (and saved); the error does not
+            // shrink with them.
+            *state
                 .sensors
                 .acoustic
                 .pings
                 .entry((pinger.0, target.0))
-                .or_insert(0);
-            *n += 1;
-            let err = PING_RANGE_ERROR / f64::from(*n);
+                .or_insert(0) += 1;
+            let err = PING_RANGE_ERROR;
             let roll = crate::rng::unit_random(
                 state.seed,
                 tick,
@@ -743,21 +789,26 @@ fn manual_ping(state: &mut SimState, pinger: UnitId, bearing: f64, events: &mut 
             });
         }
     }
-    betray_ping(state, pinger, set.max_range * PING_HEARD_FACTOR);
+    if state.fidelity.on(Switch::PingBetrayal) {
+        let reach = state.tunables.get(Tunable::PingBetrayalReach);
+        betray_ping(state, pinger, set.max_range * reach);
+    }
 }
 
-/// How far the echo sounder's ping is heard (m): as the boat's own sonar's ping, else as
-/// the AI sonar's (*guess*: no set in any data set describes the echo sounder).
+/// How far the echo sounder's ping is heard with the extra `ping_betrayal` (m): as the
+/// boat's own sonar's ping, else as the AI sonar's (*guess*: no set in any data set
+/// describes the echo sounder).
 fn echo_sounder_heard(state: &SimState, unit: UnitId) -> f64 {
     let range = state
         .sensors
         .acoustic
         .sonar_set(unit)
         .map_or_else(|| AcousticSet::ai_sonar().max_range, |s| s.max_range);
-    range * PING_HEARD_FACTOR
+    range * state.tunables.get(Tunable::PingBetrayalReach)
 }
 
-/// A ping betrays its sender to every hydrophone within `heard` metres.
+/// A ping betrays its sender to every hydrophone within `heard` metres (the extra
+/// `ping_betrayal` only).
 fn betray_ping(state: &mut SimState, pinger: UnitId, heard: f64) {
     let i = pinger.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
@@ -889,6 +940,75 @@ mod tests {
         assert!((ping_loudness(4000.0, 4000.0, true, 0.5) - 79.0).abs() < 1e-9);
         let uncaught = ping_loudness(2000.0, 4000.0, false, 0.0);
         assert!((uncaught - 89.5 * 0.88).abs() < 1e-9);
+    }
+
+    #[test]
+    fn boat_noise_follows_the_data_sensitivity() {
+        // Worked by hand: two screws at full revolutions on the motors. Stock `Sensitivity`
+        // 0.03: 0.03 ÷ 0.0741 ÷ 2 = 0.202429 + 1.3 × 0.03 = 0.039; the packs' 0.04:
+        // 0.269906 + 0.052.
+        let stock = boat_noise(0.03, 1.0, 1.0e5, 1.0e5, 2, false);
+        assert!((stock - (0.202_429 + 0.039)).abs() < 1e-6, "{stock}");
+        let packs = boat_noise(0.04, 1.0, 1.0e5, 1.0e5, 2, false);
+        assert!((packs - (0.269_906 + 0.052)).abs() < 1e-6, "{packs}");
+        // The reference is the motor power × 2.47 in stock, × 1.85 in the packs.
+        assert!((BOAT_NOISE_REFERENCE_FACTOR / 0.03 - 2.47).abs() < 1e-9);
+        assert!((BOAT_NOISE_REFERENCE_FACTOR / 0.04 - 1.8525).abs() < 1e-9);
+        // The diesels at half revolutions, 2.5 × the motors' power: 0.125 × 2.5 × 0.404858
+        // ÷ 2 = 0.063259.
+        let diesels = boat_noise(0.03, 0.5, 2.5e5, 1.0e5, 2, false) - 0.039;
+        assert!((diesels - 0.063_259).abs() < 1e-6, "{diesels}");
+        // Silent running removes only the constant term.
+        for share in [0.0, 0.3, 1.0] {
+            let loud = boat_noise(0.03, share, 1.0e5, 1.0e5, 2, false);
+            let quiet = boat_noise(0.03, share, 1.0e5, 1.0e5, 2, true);
+            assert!((loud - quiet - 0.039).abs() < 1e-12, "{share}");
+        }
+        assert_eq!(boat_noise(0.03, 0.0, 1.0e5, 1.0e5, 2, true), 0.0);
+        // One screw counts twice as loud as two; no screw figure counts one.
+        let one = boat_noise(0.03, 1.0, 1.0e5, 1.0e5, 1, true);
+        let none = boat_noise(0.03, 1.0, 1.0e5, 1.0e5, 0, true);
+        assert!((one - 2.0 * 0.202_429).abs() < 1e-6 && one == none);
+        // The data set's configuration carries the sensitivity (stock by default).
+        let cfg = AcousticConfig::default();
+        assert_eq!(cfg.boat_noise(1.0, 1.0e5, 1.0e5, 2, false), stock);
+    }
+
+    #[test]
+    fn charge_deafening_only_where_tuned_or_switched_on() {
+        let mut state = SimState::new(1);
+        assert_eq!(disturbance_time(&state), 0.0, "stock and GWX: none");
+        state.fidelity.set(Switch::ChargeDeafening, true);
+        assert_eq!(disturbance_time(&state), DISTURBANCE_TIME);
+        state.tuning.disturbance_time = 45.0;
+        assert_eq!(
+            disturbance_time(&state),
+            45.0,
+            "the data set's own time wins"
+        );
+        state.fidelity.set(Switch::ChargeDeafening, false);
+        assert_eq!(disturbance_time(&state), 45.0);
+        // No time: nothing is disturbed, even right at the burst.
+        let mut acoustic = AcousticState::default();
+        acoustic.add_disturbance(DVec3::ZERO, Tick(10));
+        assert!(!acoustic.disturbed(DVec3::ZERO, Tick(10), 0.0));
+        assert!(acoustic.disturbed(DVec3::new(300.0, 0.0, 0.0), Tick(20), 60.0));
+        assert!(!acoustic.disturbed(DVec3::new(500.0, 0.0, 0.0), Tick(20), 60.0));
+    }
+
+    #[test]
+    fn sounded_depth_lies_within_five_percent() {
+        let mut low = f64::MAX;
+        let mut high = f64::MIN;
+        for k in 0..400 {
+            let r = sounding_report(9, Tick(k), UnitId(1), 100.0);
+            assert!((95.0..=105.0).contains(&r), "{r}");
+            assert_eq!(r, sounding_report(9, Tick(k), UnitId(1), 100.0));
+            low = low.min(r);
+            high = high.max(r);
+        }
+        assert!(low < 96.0 && high > 104.0, "{low} {high}");
+        assert_eq!(sounding_report(9, Tick(3), UnitId(1), -2.0), 0.0);
     }
 
     #[test]

@@ -43,6 +43,38 @@ pub fn radiated_noise(
     l
 }
 
+/// A boat's noise as the enemy hears it, from the data's hydrophone `sensitivity`
+/// (`Sim.cfg [Hydrophone] Sensitivity`): her screws' share of their rated revolutions
+/// (`share`, 0..1) cubed × the power of the engine driving them (`engine`, W) ÷ the
+/// reference (her electric-motor power `motor` ÷ `sensitivity` ×
+/// [`BOAT_NOISE_REFERENCE_FACTOR`]), ÷ her number of screws (`screws`, at least one), plus
+/// [`BOAT_NOISE_CONSTANT_FACTOR`] × `sensitivity` unless she runs `silent`: silent running
+/// removes only that constant term. A boat without a motor figure counts her engine as
+/// the motors. A sensitivity of 0 or less hears nothing of her.
+pub fn boat_noise(
+    sensitivity: f64,
+    share: f64,
+    engine: f64,
+    motor: f64,
+    screws: u32,
+    silent: bool,
+) -> f64 {
+    if sensitivity <= 0.0 {
+        return 0.0;
+    }
+    let share = share.clamp(0.0, 1.0);
+    let cube = share * share * share;
+    let power_ratio = if motor > 0.0 { engine / motor } else { 1.0 };
+    let running =
+        cube * power_ratio * sensitivity / BOAT_NOISE_REFERENCE_FACTOR / f64::from(screws.max(1));
+    let constant = if silent {
+        0.0
+    } else {
+        BOAT_NOISE_CONSTANT_FACTOR * sensitivity
+    };
+    running + constant
+}
+
 /// Speed above which a submerged propeller cavitates at `keel_depth` metres.
 pub fn cavitation_speed(keel_depth: f64) -> f64 {
     CAVITATION_SPEED * (1.0 + keel_depth.max(0.0) / 10.0).sqrt()
