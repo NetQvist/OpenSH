@@ -126,6 +126,16 @@ fn book() -> RecognitionBook {
     }])
 }
 
+/// The entries of `script` still to come at the session's tick: a second `Session::run` with
+/// the whole script would give the entries already done again at once.
+fn rest(session: &Session, script: &[script::ScriptEntry]) -> Vec<script::ScriptEntry> {
+    script
+        .iter()
+        .filter(|e| e.at >= session.state.tick)
+        .cloned()
+        .collect()
+}
+
 fn hit(session: &Session, target: UnitId) -> bool {
     session
         .events
@@ -242,15 +252,22 @@ fn attack_manual_stadimeter_clock_send_fire_hits() {
     );
     assert!((tdc.tdc.target_speed / KNOT - 8.0).abs() < 0.3, "{tdc:?}");
     assert!(tdc.solution.is_some_and(|s| s.gyro_ok && s.range_ok));
+    let s = rest(&session, &s);
     session.run(&s, 240 * 20, |_| 0.0);
     assert!(hit(&session, UnitId(1)), "{}", session.dump());
 }
 
 /// The slice scenario with manual targeting: identify the merchant in the recognition
-/// manual, stadimeter, clock its speed, send, fire.
+/// manual, stadimeter, clock its speed, send, and fire the electric torpedo of tube index 2.
+/// The solution sent is within about 1° of the true intercept course. The electric torpedo
+/// leaves no visible wake: a steam torpedo's wake can be sighted by the merchant's lookouts
+/// and dodged (`simulation/ai.md`), which would test the dodge rather than the TDC chain.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_attack_slice_manual_hits_the_merchant() {
+    use opensh_sim::tdc::solve::{self, Track};
+    /// The tube (index) holding the electric torpedo.
+    const TUBE: u8 = 2;
     let Some(root) = stock_root() else {
         eprintln!("OPENSH_DATA not set; skipped");
         return;
@@ -275,10 +292,48 @@ fn real_attack_slice_manual_hits_the_merchant() {
     let s = script::parse(&format!(
         "t=0:telegraph stop; t=58:tdc lock; t=60:tdc page {page}; t=60:tdc identify; \
          t=60:tdc stadimeter; t=60:tdc clock; t=120:tdc stadimeter; t=120:tdc clock; \
-         t=121:tdc send; t=122:tdc fire"
+         t=121:tdc tube {TUBE}; t=121:tdc send; t=122:tdc fire"
     ))
     .unwrap();
-    session.run(&s, 600 * 20, |_| 45f64.to_radians());
+    let view_bearing = |_: &Snapshot| 45f64.to_radians();
+    // Just after the send: the sent solution against the true intercept from the same tube.
+    let sent_at = 121 * 20 + 10;
+    session.run(&s, sent_at, view_bearing);
+    let boat = session.state.player().expect("boat");
+    let tube = &session.state.weapons.tubes(boat)[usize::from(TUBE)];
+    println!("tube {TUBE}: {:?}", tube.loaded);
+    assert!(
+        tube.loaded.as_deref().is_some_and(|c| c.starts_with("G7e")),
+        "an electric torpedo in tube {TUBE}: {:?}",
+        tube.loaded
+    );
+    let view = opensh_sim::tdc::view(&session.state, boat).expect("TDC");
+    let sent = view.solution.expect("a solution");
+    let launch = opensh_sim::tdc::launch(&session.state, boat, TUBE, view.tdc.speed_setting)
+        .expect("a loaded tube");
+    let body = session.state.bodies[target.index()];
+    let truth = solve::solve(
+        &launch,
+        &Track {
+            position: solve::plane(body.position),
+            velocity: solve::direction(body.heading) * body.speed,
+        },
+    )
+    .expect("an intercept");
+    let off = opensh_core::angle::wrap_pi(sent.course - truth.course).to_degrees();
+    println!(
+        "solution course {:.2}° (run {:.0} m), true intercept {:.2}° (run {:.0} m)",
+        sent.course.to_degrees(),
+        sent.run_distance,
+        truth.course.to_degrees(),
+        truth.run_distance
+    );
+    assert!(
+        off.abs() <= 1.0,
+        "the sent course is {off:.2}° off the intercept"
+    );
+    let s = rest(&session, &s);
+    session.run(&s, 600 * 20 - sent_at, view_bearing);
     let dump = session.dump();
     println!("{dump}");
     assert!(hit(&session, target), "no hit:\n{dump}");

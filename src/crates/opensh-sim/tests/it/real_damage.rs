@@ -210,10 +210,12 @@ fn real_damage_slow_one_hit_survey() {
 /// Real data: the effect scale (shells, mines and depth charges on the torpedo's scale) is
 /// the set's own torpedo record (`Torpedo.zon`), not the stock constant: GWX's lighter
 /// torpedoes (mostly 114..155, mean 134.8) make the same shell effect a larger charge than stock's (120..180).
+/// The warhead's reach is the set's first record (stock 3 / 7 m, the default; OAE 4.3 / 5.2 m;
+/// GWX 4.3 / 5.5 m).
 #[test]
 #[ignore]
 fn real_damage_effect_scale_from_the_torpedo_record() {
-    use opensh_sim::damage::{EffectScale, REFERENCE_CHARGE, keel::KeelTable};
+    use opensh_sim::damage::{EffectScale, REFERENCE_CHARGE, flotation::Reach, keel::KeelTable};
     for (label, vfs) in data_sets() {
         let scale = EffectScale::load(&vfs);
         // GWX: most records 114..155, a few others; their mean.
@@ -228,10 +230,35 @@ fn real_damage_effect_scale_from_the_torpedo_record() {
         assert!((scale.effect(REFERENCE_CHARGE) - expected).abs() < 1e-6);
         // The keel table carries the same scale (loaded with the zones).
         assert_eq!(KeelTable::load(&vfs).scale, scale, "{label}");
-        if label == "gwx" {
-            assert!(scale.charge(40.0) > EffectScale::default().charge(40.0));
-        } else {
-            assert_eq!(scale, EffectScale::default(), "{label}");
+        // The warhead's reach is the set's first torpedo record; the default is stock's.
+        let reach = |inner, outer| Reach {
+            inner,
+            outer,
+            piercing: 100.0,
+        };
+        let want = match label {
+            "oae" => reach(4.3, 5.2),
+            "gwx" => reach(4.3, 5.5),
+            _ => reach(3.0, 7.0),
+        };
+        let r = scale.torpedo_reach;
+        println!("{label}: torpedo reach {r:?}");
+        // The record holds single-precision values.
+        assert!(
+            (r.inner - want.inner).abs() < 1e-5
+                && (r.outer - want.outer).abs() < 1e-5
+                && r.piercing == want.piercing,
+            "{label}: {r:?}"
+        );
+        assert_eq!(scale.torpedo_reach, Reach::load(&vfs), "{label}");
+        match label {
+            "gwx" => assert!(scale.charge(40.0) > EffectScale::default().charge(40.0)),
+            "stock" => assert_eq!(scale, EffectScale::default(), "{label}"),
+            _ => assert_eq!(
+                scale.torpedo_effect,
+                EffectScale::default().torpedo_effect,
+                "{label}"
+            ),
         }
     }
 }

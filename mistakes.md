@@ -18,6 +18,29 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-20 — a damage field skipped in the save as "set each tick"
+- What happened: every real save round trip failed in all three sets: the restored damage
+  table had no boat rooms marked above the sea (`Row::dry`), the running one had them.
+- Cause: the field was skipped as set anew each tick, but the hits and the repairs read it
+  before the flooding step sets it, so the first tick after a load differed. The synthetic
+  round trip had no submarine, so only the real-data runs saw it.
+- Fix: the field is saved; `save/tests.rs` round-trips a boat whose fore rooms stand dry.
+- Prevention / migrated to: before skipping a field as per-tick, check that nothing reads
+  it earlier in the tick (`documentation/saves.md`, "Every field is saved unless skipped").
+
+### 2026-12-20 — real-data tests left behind by rule changes
+- What happened: five real-data tests failed after changes that were meant: the tooltip
+  wait, the hull points from the data's record, the Faithful escort doctrine, the merchants'
+  dodge of a sighted wake and the stock torpedo's reach.
+- Cause: the changes were checked with the unit tests only; the real tests that measured
+  the old rule (a girder share fitted to other hit points, a flank run, a tooltip drawn at
+  once, a steam torpedo at an alert merchant) were not run or refitted.
+- Fix: the girder share refitted to the record's hit points, the hunt test made
+  doctrine-aware with a Hard variant, the office test rests the pointer, the manual attack
+  fires the electric torpedo, the reach default is stock's record.
+- Prevention / migrated to: a change to a rule runs the real-data areas that measure it
+  (`instructions/test-runs.md`).
+
 ### 2026-12-20 — jitter in moving reflections
 - What happened: rejecting more temporal history reduced trails but made the
   sun path flicker more on a pan. Extending stationary history also slowed

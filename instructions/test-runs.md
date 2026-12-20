@@ -70,6 +70,10 @@ Kept for when the user ends the skeleton phase; not in force now.
   built; don't build out full coverage while the design still moves.
 - **When a part is done:** complete its unit tests (edge and error cases) and its real-data
   group, and run them.
+- **When a rule changes:** find the real-data tests that measure it (grep `tests/it/` for its
+  constants and names) and run them, or name them for the coordinator's run; refit their
+  bounds by a measurement in the same change, so no real-data test is left measuring the
+  old rule.
 - **Stress/perf tests:** run when a performance-relevant part is finished, at milestones, or
   when investigating a regression.
 - Anything the daily full run finds is fixed in a follow-up commit.

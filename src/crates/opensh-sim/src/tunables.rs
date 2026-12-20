@@ -129,6 +129,9 @@ tunables! {
     /// How many times slower ships sink with Realistic ship sinking time on, when the extra realistic_damage_factors is on.
     RealisticSinkingFactor = "damage.realistic_sinking_factor",
         crate::damage::ship::REALISTIC_SINKING_FACTOR, 1.0, 10.0, "x", Guess;
+    /// The share of her hit points a short hull's damage must reach for a contact hit amidships to break her in two.
+    GirderShare = "damage.girder_share",
+        crate::damage::ship::GIRDER_SHARE, 0.05, 1.0, "x", Guess;
     /// How often an attacking escort fires a star shell at night under Hard escorts.
     AswAttackStarInterval = "asw.attack_star_interval",
         crate::asw::escort::STAR_INTERVAL_ENGAGED, 10.0, 3600.0, "s", Guess;

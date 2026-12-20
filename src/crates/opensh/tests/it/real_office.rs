@@ -2,7 +2,7 @@
 //! `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`): the chart marks the year's bases
 //! and flotillas by the profile's `[CAREER CHART]` projection (stock checked against the
 //! observed 1939 chart), the office's and the desk's hotspots show their tooltips beside
-//! the pointer. Headless stills in `tools/local/office/<set>-*.png` (repository root).
+//! the pointer once it has rested there past the tooltip's wait. Headless stills in `tools/local/office/<set>-*.png` (repository root).
 //! Run with `python tools/test.py area office`.
 
 use opensh::menu::{FrontEnd, MenuStep, MenuTarget, realism_model};
@@ -71,6 +71,14 @@ fn hover(front: &mut FrontEnd, size: (u32, u32), name: &str) -> (f32, f32) {
     (x, y)
 }
 
+/// Rests the pointer where [`hover`] put it: a draw records the control under it, then the
+/// time passes the tooltip's wait and fade-in (`opensh_ui::tooltip`, 0.5 + 0.2 s; it stays
+/// until 7.5 s).
+fn rest(front: &mut FrontEnd, size: (u32, u32)) {
+    let _ = front.draw(size.0, size.1);
+    front.handle(Input::Tick(1.0));
+}
+
 fn fills(cmds: &[DrawCmd]) -> usize {
     cmds.iter()
         .filter(|c| matches!(c, DrawCmd::Fill { .. }))
@@ -137,6 +145,7 @@ fn real_office_chart_markers_and_tooltips() {
         assert_eq!(front.stack.current(), "career office", "{label}");
         let plain = fills(&front.draw(size.0, size.1).cmds);
         hover(&mut front, size, "Mission");
+        rest(&mut front, size);
         let cmds = shot(&mut front, size, &format!("{label}-office-mission-tooltip"));
         assert_eq!(
             fills(&cmds),
@@ -147,6 +156,7 @@ fn real_office_chart_markers_and_tooltips() {
         click(&mut front, MenuTarget::Name("Logs".into()), size);
         assert_eq!(front.stack.current(), "logs", "{label}");
         hover(&mut front, size, "Transfer");
+        rest(&mut front, size);
         let cmds = shot(&mut front, size, &format!("{label}-logs-transfer-tooltip"));
         assert!(fills(&cmds) >= 2, "{label}: the TRANSFER tooltip");
     }

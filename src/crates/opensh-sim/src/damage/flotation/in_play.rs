@@ -31,7 +31,16 @@ const CFG: &str = "[Global Params]\r\nPenetration Threshold=0.2\r\nArmor Level F
     [Upper]\r\nFlotability=10\r\nFloodingTime=10\r\nCritic Flotation=0.25\r\nHitPoints=25\r\n\
     Armor Level=-1\r\n";
 
-/// Her plan: 78.3 × 10.6 m, draught 6.8 m, the halves meeting amidships.
+/// The warhead's reach of OAE's torpedo record (4.3 / 5.2 m, `AP` 100): a side hit amidships
+/// reaches neither the far side's zone (5.3 m off) nor the keel's or the upper deck's.
+const PACK_REACH: Reach = Reach {
+    inner: 4.3,
+    outer: 5.2,
+    piercing: 100.0,
+};
+
+/// Her plan: 78.3 × 10.6 m, draught 6.8 m, the halves meeting amidships; the torpedo's
+/// reach [`PACK_REACH`].
 fn plan() -> FloatPlan {
     let t = FloatTable::parse(CFG.as_bytes());
     let b = |zone, centre: [f64; 3], half: [f64; 3]| FloatBox {
@@ -50,7 +59,7 @@ fn plan() -> FloatPlan {
         ],
         zones: t.zones,
         hull_points: 300.0,
-        reach: Reach::default(),
+        reach: PACK_REACH,
         penetration: t.penetration,
         seam: Some(0.0),
     }

@@ -36,12 +36,14 @@ const HEADING: f64 = std::f64::consts::FRAC_PI_2;
 const HZ: u64 = 20;
 /// The scenario's seed of the Hard cases (every case the same).
 const SEED: u64 = 7;
-/// The least share of faithful hunts in which a boat that only runs ahead is lost
-/// (*guess*, listed in `documentation/open-values/weapons.md`): a floor until the rate the
-/// faithful doctrine should give is measured.
-const FAITHFUL_KILL_FLOOR: f64 = 0.3;
+/// The least share of faithful hunts in which a boat that only runs ahead is lost (*our fit*,
+/// listed in `documentation/open-values/weapons.md`): measured 12 of 128 (9.4 %; 2 kn 4 of
+/// 32, 4 kn 1, 6 kn 2, top dived speed 5; stock 1942, the DDCClass with K-guns only, the
+/// destroyer unhurt in all 128), the floor about 1.5 standard deviations (2.6 points)
+/// under it.
+const FAITHFUL_KILL_FLOOR: f64 = 0.055;
 /// Seeds per faithful case (1, 2, ...).
-const FAITHFUL_SEEDS: u64 = 8;
+const FAITHFUL_SEEDS: u64 = 32;
 
 /// The boat's speed in a case.
 #[derive(Debug, Clone, Copy, PartialEq)]

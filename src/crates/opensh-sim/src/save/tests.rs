@@ -255,3 +255,55 @@ fn fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults() {
     assert_eq!(c.fidelity, Fidelity::default());
     assert!(c.tunables.is_empty());
 }
+
+/// The two ships and a submarine (not the player's) on the surface, her bow raised so her
+/// fore rooms stand above the sea and the others below it.
+fn boat_scenario() -> SimState {
+    let mut st = scenario();
+    let class = st.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(crate::physics::SubmarineParams::default()),
+    });
+    st.spawn(
+        "Boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        false,
+        Body {
+            position: DVec3::new(-800.0, 0.0, 0.0),
+            pitch: 0.3,
+            ..Body::default()
+        },
+    );
+    st
+}
+
+/// Which boat rooms stand above the sea (`damage::Row::dry`) comes back from a save: the
+/// hits and repairs of the first tick after a load read it before the flooding step.
+#[test]
+fn a_boat_keeps_which_rooms_stand_above_the_sea() {
+    let mut a = boat_scenario();
+    run(&mut a, 1);
+    let rows = format!("{:?}", a.damage);
+    // Her row marks her fore rooms dry: the field the save must keep is not empty.
+    let marks_dry = rows.split("dry: [").skip(1).any(|s| {
+        s.split(']')
+            .next()
+            .is_some_and(|list| list.contains("true"))
+    });
+    assert!(marks_dry, "{rows}");
+    run(&mut a, 600);
+    let doc = SaveDoc::parse(&save_text(&a)).unwrap();
+    let mut b = boat_scenario();
+    restore(&mut b, &doc, None).unwrap();
+    // The run that goes on meets what a load re-makes on purpose (the boat's sonar beam and
+    // crush-depth spread, `SimState::apply_load_resets`).
+    a.apply_load_resets();
+    let diff = differences(&a, &b);
+    assert!(diff.is_empty(), "{diff:#?}");
+    run(&mut a, 600);
+    run(&mut b, 600);
+    assert_eq!(save_text(&a), save_text(&b));
+}

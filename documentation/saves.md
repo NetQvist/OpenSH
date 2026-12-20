@@ -92,7 +92,10 @@ pub struct Row {
 
 - **Every field is saved unless skipped.** Skip only what the rebuild or the data sets
   again (class parameters, shared tables, fitted sets), caches, per-frame scratch and held
-  keys; anything that changes after spawning is saved (when unsure, save it). A type
+  keys; anything that changes after spawning is saved (when unsure, save it). A value a
+  step sets anew each tick is scratch only if nothing reads it earlier in the tick (the
+  damage step's hits and repairs read which boat rooms stand dry before its flooding sets
+  them, so `Row::dry` is saved). A type
   without `Default` names its blank value: `#[serde(default = "Shot::blank")]`.
 - **Loading is in place.** `opensh_save::load_into(&mut value, &json)` (and
   `SaveDoc::read_into`) loads into the value the rebuild made (serde's
@@ -221,7 +224,7 @@ How a subsystem saves its state and how to add one: "Saving a state type" above.
 | `sensors`, `crew` | environment, sky clock and the light by place of its last update, every observer's visual, hydrophone and sonar tracks, each enemy sonar's last look at the player boats (the pings heard between its rounds), masts, radar, warning receiver, decoys and the enemy's radar intercepts; every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
-| `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding; guns, reloads and shells; escorts' hunts (with their plans and night sweeps), depth charges in the water, the units hostile to neutrals and until when |
+| `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding (with which boat compartments stand above the sea, read by the first tick's hits and repairs); guns, reloads and shells; escorts' hunts (with their plans and night sweeps), depth charges in the water, the units hostile to neutrals and until when |
 | `land` | the land defence sites near the boat (batteries, flak, searchlights; their guns' next round, target, rounds and hits) and their shells in flight; a site out of play keeps only its inline values (no guns, empty name, class and model; a save that kept them whole is freed on load) |
 | `searchlights` | every ship's and shore searchlight (observer, mount node) and the contact it lights since when |
 | `hazards` | minefields and nets, the mines set off, the boats held in a net, survivors in the water and the ships that put them out (the measured models are rebuilt) |

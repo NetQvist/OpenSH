@@ -213,6 +213,7 @@ pub(super) fn apply_hit_into(
     };
     let keel_break = keel == Some(true);
     let critical = hit.contact && roll < critical_chance(state, hit.unit, hit.position);
+    let girder_share = state.tunables.get(crate::tunables::Tunable::GirderShare);
     // A blast wears her hull by its effect on the data's scale × 4 ([`ship_points`]); a
     // collision, net or homing weapon's contact comes in hull points already.
     let points = if hit.blast {
@@ -231,13 +232,13 @@ pub(super) fn apply_hit_into(
             flood.breach(&m, along, half, area, height, across);
         }
         // The girder breaks under a critical hit (magazine, boiler, keel), or a contact hit
-        // amidships on a short hull past half its hit points. Her hit points spent she dies
-        // (`flooding::flood`).
+        // amidships on a short hull at the girder share of its hit points or more
+        // ([`ship::GIRDER_SHARE`]). Her hit points spent she dies (`flooding::flood`).
         let girder = keel.is_none()
             && hit.contact
             && m.length < ship::GIRDER_LENGTH
             && along.abs() <= ship::GIRDER_ZONE * m.length
-            && row.damage > 0.5 * hull.hit_points;
+            && row.damage >= girder_share * hull.hit_points;
         if critical || girder || keel_break {
             row.broken = true;
             row.damage = row.damage.max(hull.hit_points);

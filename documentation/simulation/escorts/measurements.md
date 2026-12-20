@@ -76,8 +76,10 @@ extra `realistic_damage_factors` is on too (the vulnerability switch multiplies 
 damage), and every case must end with the boat sunk by charges and the destroyer unhurt (the
 figures below are Hard escorts'); faithful escorts run with no extra on, and
 `real_asw_kill_faithful_running_ahead_rate` asks a kill rate of at least
-`FAITHFUL_KILL_FLOOR` over many seeds with no destroyer hurt (its rate is to be measured,
-`../../open-values/weapons.md`). All 132 Hard cases of the matrix
+`FAITHFUL_KILL_FLOOR` (5.5 %) over 32 seeds a speed with no destroyer hurt. Measured in stock
+1942 against the DDCClass (K-guns only): 12 of 128 hunts kill the boat (9.4 %; 2 kn 4 of 32,
+4 kn 1, 6 kn 2, top dived speed 5), none hurts the destroyer; in 19 hunts (15 %, most at 4 kn) her
+sonar never finds the boat and she drops nothing (`../../open-values/weapons.md`). All 132 Hard cases of the matrix
 (three sets, 1940, 1942, 1944, 0–6 kn) do, and no destroyer takes a hit from her own charges.
 The median kill comes after 4.7 minutes in stock, 5.2 in GWX and 6.5 in OAE; the slowest
 take 23 (stock), 11 (GWX) and 26 minutes (OAE), all the 1940 destroyers' with two

@@ -153,7 +153,8 @@ impl FloatTable {
 }
 
 /// How far a blast reaches the zones and how well it pierces them: the torpedo's damage
-/// record (*data*: stock and OAE 4.3 / 5.2 m, `AP` 100).
+/// record (*data*, `Torpedo.zon` `AmmoDamageInfo`: stock 3 / 7 m, OAE 4.3 / 5.2 m, GWX
+/// 4.3 / 5.5 m, `AP` 100).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reach {
     /// Radius of the whole effect (m).
@@ -165,11 +166,12 @@ pub struct Reach {
 }
 
 impl Default for Reach {
-    /// The stock torpedo record.
+    /// The stock torpedo record (*data*: `MinRadius` 3, `MaxRadius` 7, `AP` 100 in every
+    /// record of stock's `Torpedo.zon`).
     fn default() -> Self {
         Self {
-            inner: 4.3,
-            outer: 5.2,
+            inner: 3.0,
+            outer: 7.0,
             piercing: 100.0,
         }
     }
@@ -836,7 +838,7 @@ mod tests {
         let p = plan();
         let keel = DVec3::new(0.0, -7.9, 0.0);
         // The upper zone's box lies 12.4 m above the keel's bottom: out of a torpedo's
-        // 5.2 m, within it × 3 (15.6 m).
+        // 7 m, within it × 3 (21 m).
         let mut zones = dry(&p);
         strike(
             &p,
@@ -855,7 +857,8 @@ mod tests {
             |_| 0.0,
         );
         let gap = p.boxes[3].distance(keel);
-        let want = 150.0 * crate::damage::blast_fall(4.3 * 3.0, 5.2 * 3.0, gap) / 25.0;
+        let r = Reach::default();
+        let want = 150.0 * crate::damage::blast_fall(r.inner * 3.0, r.outer * 3.0, gap) / 25.0;
         assert!(
             (zones[3].wreck_coming - want.min(1.0)).abs() < 1e-9,
             "{zones:?}"

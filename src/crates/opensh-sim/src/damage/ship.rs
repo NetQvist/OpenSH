@@ -78,11 +78,20 @@ pub const REALISTIC_SINKING_FACTOR: f64 = 3.0;
 /// Largest list the equilibrium solver returns.
 const MAX_LIST: f64 = 75.0 * DEG;
 /// A hull broken amidships by a contact hit: within this share of the length of midships, on
-/// a ship shorter than [`GIRDER_LENGTH`], with damage above half its hit points. *Guess*
-/// (history: small escorts broke in two; `documentation/simulation/physics-review-ships.md`).
+/// a ship shorter than [`GIRDER_LENGTH`], with damage at [`GIRDER_SHARE`] of its hit points
+/// or more. *Guess* (history: small escorts broke in two;
+/// `documentation/simulation/physics-review-ships.md`).
 pub const GIRDER_ZONE: f64 = 0.15;
 /// See [`GIRDER_ZONE`] (m).
 pub const GIRDER_LENGTH: f64 = 120.0;
+/// The share of her hit points a short hull's damage must reach for a contact hit amidships to
+/// break her ([`GIRDER_ZONE`]; the default of the tunable `damage.girder_share`). *Guess*
+/// (history: small escorts broke in two from one torpedo): one torpedo amidships (4 × the
+/// set's torpedo effect, stock and OAE 600, GWX 539 hull points) breaks every hull of up to
+/// 300 record hit points (1 200 hull points, 0.449 of them in GWX: every stock hull under
+/// 120 m, most of the packs' destroyers and small merchants) and none of 400 (1 600: the
+/// packs' heavier destroyers and torpedo boats).
+pub const GIRDER_SHARE: f64 = 0.44;
 /// Sheer of the deck at the bow: this share of the length plus [`SHEER_BASE`]; aft half of
 /// it, rising with the square of the distance from midships (*naval architecture*: the
 /// standard sheer of the period's load-line rules, about L/60 + 0.5 m forward). *Guess* that

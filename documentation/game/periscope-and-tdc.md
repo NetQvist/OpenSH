@@ -148,8 +148,10 @@ send, fire), `attack_ticked_card_hits_a_7_knot_crossing_ship_at_500_m` and
 tick: the TDC aims along the bearing with zero speed and misses), and `attack_manual_stadimeter_clock_send_fire_hits` (manual targeting: lock, identify,
 stadimeter, clock twice, send, fire) hit a synthetic crossing merchant;
 `real_attack_slice_manual_hits_the_merchant` (`#[ignore]`, `OPENSH_DATA`) does the manual
-attack on the slice scenario's merchant (stock: identified KLS, stadimeter 2832 m at 60 s,
-clock 8.0 kn AOB 52 P, fired at 122 s, impact at 272 s).
+attack on the slice scenario's merchant with the electric torpedo of tube index 2, whose
+track the merchant's lookouts cannot see (stock: identified KLS, stadimeter 2831 m at 60 s,
+clock 8.0 kn AOB 53 P, sent at 121 s with a course within 1° of the true intercept, fired at
+122 s, a hit).
 
 **Chronometer and launched torpedoes**. A click on the chronometer's face starts the stopwatch, the next stops it, the third
 resets it (`PageCommand::Chronometer`; held at 59:59; it no longer starts by itself at a

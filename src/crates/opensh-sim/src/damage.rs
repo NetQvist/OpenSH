@@ -568,9 +568,9 @@ struct Row {
     #[serde(skip)]
     penetration: equipment::Penetration,
     /// Boat compartments whose lowest point stands above the sea this tick (no water comes
-    /// in through their holes, [`Row::hole_inflow`]); empty: all under water. Set each
-    /// tick by the flooding step; not saved.
-    #[serde(skip)]
+    /// in through their holes, [`Row::hole_inflow`]); empty: all under water. Set by the
+    /// flooding step, and read by the hits and the repairs before that step runs in a tick,
+    /// so it is saved (a save without it loads empty).
     dry: Vec<bool>,
     /// Where each boat compartment ([`BOAT_COMPARTMENTS`] order) lies along the hull,
     /// metres forward of midships (`[aft, fore]`); `None`: the class has no such

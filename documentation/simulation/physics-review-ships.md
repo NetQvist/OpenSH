@@ -220,8 +220,8 @@ tanks 0.95 with an effective density `ρ_sw − ρ_oil` = 0.15 ρ_sw, *history: 
   when `GM_eff < 0` with list > 20°, or list > the deck-edge angle `atan(2f/B) + 10°`;
   **plunge** when the trim puts the low end's deck under (`trim·L/2 > freeboard`);
   **founder** when Σ w ≥ reserve; **break** as now (structural damage ≥ hit points) or a hit
-  within 0.15 L of midships on a ship under 120 m whose damage exceeds half its hit points
-  *(guess; history: small escorts and Juneau broke in two)*. The sinking motion follows the
+  within 0.15 L of midships on a ship under 120 m whose damage reaches 0.44 of its hit points
+  (`damage.girder_share`) *(guess; history: small escorts and Juneau broke in two)*. The sinking motion follows the
   mode that fired first.
 - Pumps: merchants 0.1–0.3 m³/s, escorts 0.3–0.6 m³/s per hull *(guess; no figure found)*.
 

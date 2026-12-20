@@ -1,9 +1,15 @@
 //! Real-data group `real_academy` (stock), the hunting escort's speeds: a convoy escort of the
-//! academy's convoy course that leaves the screen to hunt runs to the datum at flank speed and
-//! searches it at its sonar's listening speed, hunts until satisfied and goes back to its
-//! station. The observer's report (2026-12-13): destroyers did not speed up to hunt.
+//! academy's convoy course that leaves the screen to hunt runs to the datum and searches it
+//! by its escort doctrine (Faithful: both at 15 kn with the sonar on; Hard: the run at flank
+//! speed, the search at its sonar's listening speed with stops to listen), hunts until
+//! satisfied and goes back to its station. The observer's report (2026-12-13): destroyers did
+//! not speed up to hunt.
 
 use opensh_sim::asw::EscortMode;
+use opensh_sim::asw::escort::{
+    LISTEN_CYCLE, SEARCH_LIMIT, SEARCH_SLOW, SEARCH_SPEED, SEARCH_START,
+};
+use opensh_sim::fidelity::EscortDoctrine;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Command, EngineOrder, Order, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
@@ -12,8 +18,10 @@ use opensh_sim::{
 use super::real_academy::{CONVOY_COURSE, stock};
 
 const KNOT: f64 = 1852.0 / 3600.0;
-/// The datum's distance from the destroyer at the alarm (m).
-const DATUM_RANGE: f64 = 4000.0;
+/// The boat's distance from the destroyer at the start, away from the convoy (m). The
+/// alarm's datum is the escort commander's rough fix, drawn 1.5–2.5 km from the victim
+/// (`asw::escort::FIX_DISTANCE`), not the boat's place.
+const BOAT_RANGE: f64 = 4000.0;
 
 fn range(state: &SimState, a: UnitId, b: glam::DVec3) -> f64 {
     let d = state.bodies[a.index()].position - b;
@@ -52,7 +60,7 @@ struct Sample {
 /// How the hunt starts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Start {
-    /// A merchant of the convoy reported torpedoed with the datum [`DATUM_RANGE`] off the
+    /// A merchant of the convoy reported torpedoed by the boat [`BOAT_RANGE`] off the
     /// destroyer, away from the convoy (inside the 5 km alarm range); the boat dived to
     /// 60 m there at slow, silent or not.
     Alarm { silent: bool },
@@ -62,21 +70,24 @@ enum Start {
 }
 
 /// A hunt's record: the destroyer's samples (one a second), its top speed and its sonar's
-/// listening speed (m/s) and when it took its station again after the hunt (s).
+/// listening speed (m/s), when it took its station again after the hunt (s) and how far off
+/// its station an escort steers straight for it (m; closer it weaves).
 struct Hunt {
     samples: Vec<Sample>,
     top: f64,
     listen: f64,
     back: Option<f64>,
+    weave: f64,
 }
 
-/// The destroyer of the academy's convoy course hunts the boat (`start`) for `minutes`;
-/// prints its log every 15 s.
-fn hunt(minutes: u32, start: Start) -> Option<Hunt> {
+/// The destroyer of the academy's convoy course hunts the boat (`start`) for `minutes` under
+/// the escort `doctrine`; prints its log every 15 s.
+fn hunt(minutes: u32, start: Start, doctrine: EscortDoctrine) -> Option<Hunt> {
     let vfs = stock()?;
     let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
         .expect("course loads")
         .state;
+    state.fidelity.escorts = doctrine;
     let boat = state.player().expect("boat");
     let (dd, top) = destroyer(&state);
     let merchants: Vec<UnitId> = state
@@ -95,7 +106,7 @@ fn hunt(minutes: u32, start: Start) -> Option<Hunt> {
         / merchants.len() as f64;
     let from = state.bodies[dd.index()].position;
     let out = glam::DVec3::new(from.x - centre.x, 0.0, from.z - centre.z).normalize();
-    let spot = glam::DVec3::new(from.x, 0.0, from.z) + out * DATUM_RANGE;
+    let spot = glam::DVec3::new(from.x, 0.0, from.z) + out * BOAT_RANGE;
     let surfaced = start == Start::Sighted;
     {
         let b = &mut state.bodies[boat.index()];
@@ -206,6 +217,7 @@ fn hunt(minutes: u32, start: Start) -> Option<Hunt> {
         top,
         listen,
         back: on_station,
+        weave: state.convoy.config.weave_distance,
     })
 }
 
@@ -214,32 +226,37 @@ fn first(samples: &[Sample], f: impl Fn(&Sample) -> bool) -> Option<f64> {
     samples.iter().find(|s| f(s)).map(|s| s.t)
 }
 
-/// A convoy escort detached by a torpedo hit 4 km off: it runs to the datum at flank speed,
-/// slowing to the search speed for the last kilometre, and spirals there at it with the
-/// sonar (the sonar's listening speed, no faster than 15 kn, twoteam/ai_escorts_spec_two_team.md
-/// 3.5 (A), *ours*; stopping to listen), keeps hunting while it runs (no leash, no clock on the way), then gives up and
-/// goes back to its station at speed.
-#[test]
-#[ignore]
-fn real_academy_hunt_runs_listens_and_rejoins() {
-    let Some(h) = hunt(40, Start::Alarm { silent: true }) else {
-        return;
-    };
-    let (top, listen) = (h.top, h.listen);
-    let kn = |v: f64| v / KNOT;
-    let search = opensh_sim::asw::escort::SEARCH_SPEED.min(listen).min(top);
-    let run_order = h
-        .samples
-        .iter()
-        .filter(|s| s.mode == EscortMode::Investigate && s.datum > 2000.0)
-        .map(|s| s.ordered)
-        .fold(0.0, f64::max);
-    let searching: Vec<&Sample> = h
+/// What the hunt of [`hunt`] gives, read off its samples.
+struct Read {
+    /// The first Investigate sample (s).
+    investigate_from: Option<f64>,
+    /// The Search samples.
+    searching: Vec<Sample>,
+    /// The Search samples from 30 s into the search on.
+    settled: Vec<Sample>,
+    /// When it went back to Patrol after searching (s).
+    gave_up: Option<f64>,
+    /// When it went back to Patrol before searching (s).
+    early_patrol: Option<f64>,
+    /// Its fastest speed after giving up (m/s).
+    rejoin: f64,
+    /// Its farthest distance from its station after giving up (m).
+    station_after: f64,
+}
+
+fn read(h: &Hunt) -> Read {
+    let searching: Vec<Sample> = h
         .samples
         .iter()
         .filter(|s| s.mode == EscortMode::Search)
+        .copied()
         .collect();
     let search_from = searching.first().map(|s| s.t);
+    let settled = searching
+        .iter()
+        .filter(|s| search_from.is_some_and(|t| s.t >= t + 30.0))
+        .copied()
+        .collect();
     let gave_up = first(&h.samples, |s| {
         s.mode == EscortMode::Patrol && search_from.is_some_and(|t| s.t > t)
     });
@@ -252,38 +269,167 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
         .filter(|s| gave_up.is_some_and(|t| s.t >= t))
         .map(|s| s.speed)
         .fold(0.0, f64::max);
+    let station_after = h
+        .samples
+        .iter()
+        .filter(|s| gave_up.is_some_and(|t| s.t >= t))
+        .map(|s| s.station)
+        .fold(0.0, f64::max);
+    Read {
+        station_after,
+        investigate_from: first(&h.samples, |s| s.mode == EscortMode::Investigate),
+        searching,
+        settled,
+        gave_up,
+        early_patrol,
+        rejoin,
+    }
+}
+
+/// The checks of either doctrine: it hunts until it has searched the datum, searches with
+/// the sonar on, goes back at speed when its station lay farther off after the hunt than it
+/// weaves (`convoys.md`, Station keeping) and is on station within 10 minutes of giving up.
+fn check_common(h: &Hunt, r: &Read) {
     println!(
-        "top {:.1} kn, listening {:.1} kn; run ordered {:.1} kn; search from {search_from:?} s, gave up {gave_up:?} s, rejoin {:.1} kn, on station {:?} s",
-        kn(top),
-        kn(listen),
-        kn(run_order),
-        kn(rejoin),
+        "station up to {:.0} m off after giving up (weaves within {:.0} m)",
+        r.station_after, h.weave
+    );
+    assert!(
+        r.early_patrol.is_none(),
+        "hunts until it has searched the datum"
+    );
+    assert!(!r.searching.is_empty(), "searches at the datum");
+    assert!(!r.settled.is_empty(), "searches for more than 30 s");
+    assert!(r.settled.iter().all(|s| s.sonar), "searches with the sonar");
+    if r.station_after > h.weave + 100.0 {
+        assert!(r.rejoin >= 0.8 * h.top, "goes back at speed");
+    }
+    assert!(
+        h.back.zip(r.gave_up).is_some_and(|(b, g)| b - g <= 600.0),
+        "back on station within 10 min of giving up"
+    );
+}
+
+/// Faithful escorts (the default): a convoy escort detached by a torpedo hit runs to the
+/// alarm's datum at 15 kn (or her top speed, if slower) and spirals there at it with the
+/// sonar on and no stops to listen (twoteam/ai_escorts_spec_two_team.md 3.5 (A)), keeps
+/// hunting while it runs (no leash, no clock on the way), gives up within the search's
+/// 20 minutes counted from the alarm, and goes back to its station at speed.
+#[test]
+#[ignore]
+fn real_academy_hunt_runs_listens_and_rejoins() {
+    let Some(h) = hunt(40, Start::Alarm { silent: true }, EscortDoctrine::Faithful) else {
+        return;
+    };
+    let r = read(&h);
+    let kn = |v: f64| v / KNOT;
+    let search = SEARCH_SPEED.min(h.top);
+    let investigating: Vec<&Sample> = h
+        .samples
+        .iter()
+        .filter(|s| s.mode == EscortMode::Investigate)
+        .collect();
+    println!(
+        "faithful: top {:.1} kn; investigate from {:?} s ({} samples, datum {:.0} m at first); \
+         search from {:?} s, gave up {:?} s, rejoin {:.1} kn, on station {:?} s",
+        kn(h.top),
+        r.investigate_from,
+        investigating.len(),
+        investigating.first().map_or(f64::NAN, |s| s.datum),
+        r.searching.first().map(|s| s.t),
+        r.gave_up,
+        kn(r.rejoin),
+        h.back
+    );
+    assert!(!investigating.is_empty(), "runs to the datum");
+    assert!(
+        investigating
+            .iter()
+            .all(|s| (s.ordered - search).abs() < 0.1 * KNOT),
+        "runs to the datum at 15 kn"
+    );
+    assert!(
+        r.settled
+            .iter()
+            .all(|s| (s.ordered - search).abs() < 0.1 * KNOT),
+        "searches at 15 kn with no stops to listen"
+    );
+    assert!(
+        r.investigate_from
+            .zip(r.gave_up)
+            .is_some_and(|(i, g)| g - i <= SEARCH_LIMIT + 2.0),
+        "gives up within the search's limit"
+    );
+    check_common(&h, &r);
+}
+
+/// Hard escorts: the detached escort runs to the alarm's datum at flank speed while it lies
+/// farther than [`SEARCH_START`] + [`SEARCH_SLOW`], then at her sonar's listening speed (no
+/// faster than 15 kn), and spirals there at that speed, stopping to listen for
+/// `LISTEN_STOP` of every [`LISTEN_CYCLE`] (*ours*: the user's rule that destroyers are
+/// aggressive and slow so that their sonar works), then goes back to its station at speed.
+#[test]
+#[ignore]
+fn real_academy_hunt_hard_runs_at_flank_and_listens() {
+    let Some(h) = hunt(40, Start::Alarm { silent: true }, EscortDoctrine::Hard) else {
+        return;
+    };
+    let r = read(&h);
+    let kn = |v: f64| v / KNOT;
+    let search = SEARCH_SPEED.min(h.listen).min(h.top);
+    let slow_from = SEARCH_START + SEARCH_SLOW;
+    let investigating: Vec<&Sample> = h
+        .samples
+        .iter()
+        .filter(|s| s.mode == EscortMode::Investigate)
+        .collect();
+    // Clear of the switch-over (the escort moves about 15 m in a second at flank).
+    let far: Vec<&&Sample> = investigating
+        .iter()
+        .filter(|s| s.datum > slow_from + 50.0)
+        .collect();
+    let near: Vec<&&Sample> = investigating
+        .iter()
+        .filter(|s| s.datum < slow_from - 50.0)
+        .collect();
+    let stops = r.settled.iter().filter(|s| s.ordered == 0.0).count();
+    println!(
+        "hard: top {:.1} kn, listening {:.1} kn; investigate from {:?} s (datum {:.0} m at \
+         first; {} samples beyond {slow_from:.0} m, {} inside); search from {:?} s ({} \
+         stopped of {} settled), gave up {:?} s, rejoin {:.1} kn, on station {:?} s",
+        kn(h.top),
+        kn(h.listen),
+        r.investigate_from,
+        investigating.first().map_or(f64::NAN, |s| s.datum),
+        far.len(),
+        near.len(),
+        r.searching.first().map(|s| s.t),
+        stops,
+        r.settled.len(),
+        r.gave_up,
+        kn(r.rejoin),
         h.back
     );
     assert!(
-        (run_order - top).abs() < 0.1 * KNOT,
+        !far.is_empty(),
+        "the datum lies beyond the slow-down distance"
+    );
+    assert!(
+        far.iter().all(|s| (s.ordered - h.top).abs() < 0.1 * KNOT),
         "runs to the datum at flank speed"
     );
     assert!(
-        early_patrol.is_none(),
-        "hunts until it has searched the datum"
+        near.iter().all(|s| (s.ordered - search).abs() < 0.1 * KNOT),
+        "slows to the listening speed for the last kilometre"
     );
-    assert!(!searching.is_empty(), "searches at the datum");
-    let settled: Vec<&&Sample> = searching
-        .iter()
-        .filter(|s| search_from.is_some_and(|t| s.t >= t + 30.0))
-        .collect();
     assert!(
-        settled
-            .iter()
-            .all(|s| s.ordered <= search + 1e-6 && s.sonar),
-        "searches at the listening speed with the sonar"
+        r.settled.iter().all(|s| s.ordered <= search + 1e-6),
+        "searches at the listening speed"
     );
-    assert!(rejoin >= 0.8 * top, "goes back at speed");
-    assert!(
-        h.back.zip(gave_up).is_some_and(|(b, g)| b - g <= 600.0),
-        "back on station within 10 min of giving up"
-    );
+    if r.settled.len() as f64 > LISTEN_CYCLE {
+        assert!(stops > 0, "stops to listen while it searches");
+    }
+    check_common(&h, &r);
 }
 
 /// A surfaced boat sighted 4 km off dives when the destroyer turns on it: the destroyer
@@ -294,7 +440,7 @@ fn real_academy_hunt_runs_listens_and_rejoins() {
 #[test]
 #[ignore]
 fn real_academy_hunt_attack_run() {
-    let Some(h) = hunt(12, Start::Sighted) else {
+    let Some(h) = hunt(12, Start::Sighted, EscortDoctrine::Faithful) else {
         return;
     };
     let attack: Vec<&Sample> = h
