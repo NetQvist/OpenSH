@@ -252,6 +252,8 @@ struct Row {
     /// Expanding-square search: origin, leg number, heading of the first leg.
     search: Option<(DVec3, u32, f64)>,
     height: f64,
+    /// Height an aircraft returning to its base flies at; its cruise height when `None`.
+    leave_height: Option<f64>,
     speed: f64,
     fuel: f64,
     /// Damage taken by a class without crash parts (its one pool of `hit_points`).
@@ -501,6 +503,13 @@ impl AirState {
         if let Some(r) = self.rows.get_mut(id.index()) {
             r.carrier = Some(carrier.0);
             r.started = false;
+        }
+    }
+
+    /// Sets the height an aircraft flies at when it leaves (returns to its base), in metres.
+    pub fn set_leave_height(&mut self, id: UnitId, h: f64) {
+        if let Some(r) = self.rows.get_mut(id.index()) {
+            r.leave_height = Some(h);
         }
     }
 

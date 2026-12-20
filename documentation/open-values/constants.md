@@ -26,7 +26,7 @@ names (the weapons cards, menu strings 622 + type), the menu music's stop fade (
 | Pri | Constant: data key | Why still a constant | To do |
 |-----|--------------------|----------------------|-------|
 | C | `damage::REFERENCE_CHARGE` 2000: the stock torpedo's `Detonating.impulse` | The damage model's unit, not a value the game reads: every charge constant is on this scale; each torpedo's own impulse is read (OAE 3000) | None (a scale anchor). |
-| C | HQ tonnage categories `CATEGORIES_T`, `SINKING_LINES` (`career::hq`); the air strike `DETECTION_RADIUS` 10 km and `LOGIC_STEP_SECONDS` 90 s (`campaign::air`) | The data has them only in comments (the menu file's comments, `AirStrike.cfg`'s header), no key the game could read | None unless a set adds keys. |
+| C | HQ tonnage categories `CATEGORIES_T`, `SINKING_LINES` (`career::hq`); the air strike `DETECTION_RADIUS` 10 km and `LOGIC_STEP_SECONDS` 91 s, *reference* (`campaign::air`) | The data has them only in comments (the menu file's comments, `AirStrike.cfg`'s header), no key the game could read | None unless a set adds keys. |
 | C | Crew page `BADGE_OFFSET`, `BADGE_SIZE`, `BOX_GAP`, `BAR_HEIGHT`, `FIGURE` (`hud::pages::crew`) | Sizes of boxes, bars and figures OpenSH adds itself, measured from the layout's items (no key names them) | Take them per item from the tree when the page is reworked. |
 | C | `MAX_PENNANTS` 12 (`opensh-assets` `pennants`) | A cap only: the points come from the tower model | Derive from the `.eqp` if a set has more. |
 | C | Scope reticle `fit::CX`, `CY`, `RADIUS`; list box `LIST_ARROW`; map `TORPEDO_DASH` | Fitted or picture sizes that sit on data shapes (the lens opening, the arrow bitmaps, `Torp.tga`), not keys | None. |

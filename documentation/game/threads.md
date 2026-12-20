@@ -88,8 +88,8 @@ boats' kills (a class's tonnage) all load their classes' files (`.cfg`, `.sim`, 
 They are read ahead (`campaign::prefetch::ClassPrefetch`): a worker of the patrol reads
 every catalogued class's `.cfg` at the start, and after every streaming update the
 streamer asks it for the classes the next update may spawn: the campaign's groups within
-1.25 × the leave radius at the next update's time, the anti-submarine aircraft of the
-day's squadrons of the air bases and carriers (the only ones the air cover sends), the
+1.25 × the leave radius at the next update's time, the aircraft of the
+day's squadrons of the air bases and carriers (any of them may fly a strike), the
 last report scan's friendly boats and the player's class. The worker reads each class's
 unit-folder files into a `Vfs` `Preread` (the model `.dat` only for a submarine class not
 loaded yet, whose load reads the whole model) and parses its `.dat`, `.zon` and `.sim` as the units'

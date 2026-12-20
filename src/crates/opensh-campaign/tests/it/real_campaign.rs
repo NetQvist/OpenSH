@@ -288,7 +288,7 @@ fn real_campaign_air_biscay_1943() {
             "{label}: 24 h at 46N 8W: {} patrols launched ({night} at night): {by:?}",
             launches.len()
         );
-        // The same day in medium fog: in GWX the bases send nothing (mod-pack documentation);
+        // The same day in medium fog: in every set the bases send nothing in that weather;
         // with a radio message every hour and the boat detected at the start the enemy's
         // probability is higher (*data*: the file's increases), never lower.
         let run = |fog: i64, radio: bool| {
@@ -320,14 +320,16 @@ fn real_campaign_air_biscay_1943() {
             loud >= launches.len(),
             "{label}: radio messages raise the sessions"
         );
-        // Direction finding (the stock readme, 5.6): a message sent at 46N 8W, the boat
-        // 60 km north afterwards; the enemy's sessions search where it was sent for the
-        // file's radio increase over its attenuation (stock 30 / 10 and GWX 25 / 10: three
-        // sessions, OAE 20 / 10: two), then at the boat. A sure chance shows every session.
+        // Direction finding (an option, the stock readme, 5.6): a message sent at 46N 8W,
+        // the boat 60 km north afterwards; the enemy's sessions search where it was sent for
+        // the file's radio increase over its attenuation (stock 30 / 10 and GWX 25 / 10:
+        // three sessions, OAE 20 / 10: two), then at the boat. A sure chance shows every
+        // session (the per-pair scores are small: about 1e-4 of the raw percentage).
         let mut sure = cover.clone();
-        sure.settings.default_percent = 5000.0;
+        sure.settings.default_percent = 1.0e9;
         let boat = WorldPos::from_geo(GeoPos::new(-8.0, 46.54, 0.0));
         let mut p = AirPatrols::new(1);
+        p.options.direction_finding = true;
         let start = CampaignTime::parse("1943-06-01T10:00").unwrap();
         p.update(&sure, start, boat, 2);
         p.radio_message_sent_at(&sure, 2, target);
@@ -484,7 +486,8 @@ fn real_campaign_air_biscay_1943() {
 /// over five seeds of the patrols launched per day, against the observer's estimates from play
 /// (2026-12-14, stock): the Bay of Biscay rare in 1939–41 (0–2 a day) and busy in 1943
 /// (about 3–6), the mid-Atlantic almost none in 1940–42, the Channel, the approaches to
-/// Britain and Gibraltar busy from the start.
+/// Britain and Gibraltar busy from the start. The bounds predate the sessions' scoring rule
+/// (`AirCover::air_session`) and are to be measured again against the stock game.
 #[test]
 #[ignore]
 fn real_campaign_air_by_place_and_year() {

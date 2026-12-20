@@ -87,8 +87,8 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
   contact reports, intercept orders (packs only), U-tanker and port resupply, other boats
   attacking, ending a patrol at a port and the career requests follow stock's rules,
   with estimates for the docking distances and the air traffic; the supply's
-  duration, the air coverage formula and the AI boats' tactics are ours; the friendly aircraft
-  a contact report brings only search; the packs' wolfpack rules use numbers of our own. All
+  duration and the AI boats' tactics are ours; the air sessions' launches per day are to be
+  measured again under their scoring rule; the packs' wolfpack rules use numbers of our own. All
   to check in play. M; `opensh-campaign`, `opensh-sim`. Open.
 - **Navigation map** (`game/maps.md`): the patrol-area marking at a career start, warship and stale contacts, sound bearings and
   grouping thresholds are open; whether finishing a plot with a point other than the

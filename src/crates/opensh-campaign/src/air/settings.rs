@@ -21,7 +21,8 @@ pub struct AirStrikeSettings {
     pub detection_increase: f64,
     /// `Atenuation Factor`: percent points an increase falls back per session.
     pub attenuation: f64,
-    /// Seconds between sessions (`Logic Steps Between Air Sessions` × 90 s).
+    /// Seconds of running session clock between sessions (`Logic Steps Between Air
+    /// Sessions` × [`LOGIC_STEP_SECONDS`], 91 s).
     pub session_seconds: f64,
 }
 
@@ -100,6 +101,67 @@ impl AirStrikeSettings {
     pub fn rating_modifier(&self, rating: i64) -> f64 {
         self.rating_modifiers[rating.clamp(0, 4) as usize]
     }
+}
+
+/// OpenSH's opt-in switches for the air sessions, beside the rules the data and the
+/// reference give; each off by default. Not saved: the embedding game sets
+/// [`AirPatrols::options`] before each update (no game setting turns them on yet, so a
+/// patrol plays with all four off).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AirSessionOptions {
+    /// The wind, rain and cloud deck at the boat lower every chance ([`AirWeather::factor`]),
+    /// on top of the clock's stop in bad weather ([`AIR_WEATHER_GATE`]), which always holds.
+    pub weather: bool,
+    /// The aircraft appear 15–45 minutes after their session ([`TAKEOFF_DELAY_MIN`]), not at
+    /// once.
+    pub takeoff_delay: bool,
+    /// The enemy searches for the boat where her last radio message was sent while its
+    /// raise lasts ([`AirPatrols::radio_fix`]).
+    pub direction_finding: bool,
+    /// While a contact report's raise lasts, the sessions also strike the reported ships
+    /// where the report placed them, however far from the boat, with the class's anti-ship
+    /// loadout ([`AirPatrols::friendly_target`]).
+    pub report_strikes: bool,
+}
+
+/// One `[Loadout N]` of an aircraft cfg: its name and its `Type`, the kind of loadout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadoutEntry {
+    /// `Name` (the mission's `Loadout`).
+    pub name: String,
+    /// `Type` (0 when missing).
+    pub kind: i64,
+}
+
+/// The loadout kind (`[Loadout N] Type`) against submarines: every depth-charge loadout of
+/// the three sets has it, and nothing else (*data*: stock 3 of 25 aircraft loadouts, OAE 4,
+/// GWX 16).
+pub const LOADOUT_ANTI_SUBMARINE: i64 = 5;
+/// The loadout kind against large warships, [`HEAVY_TARGET_TYPES`]: the 500 kg bomb loads
+/// (*ours*: our reading of the data's names; stock 9 of 25).
+pub const LOADOUT_HEAVY: i64 = 3;
+/// The general loadout kind: the lighter bomb loads (*ours*: our reading of the names;
+/// stock 13 of 25).
+pub const LOADOUT_GENERAL: i64 = 2;
+/// Ship `UnitType`s a strike takes the [`LOADOUT_HEAVY`] kind against (*reference*:
+/// 6 light cruiser .. 11 battleship, the roster's type names).
+pub const HEAVY_TARGET_TYPES: std::ops::RangeInclusive<i32> = 6..=11;
+
+/// Parses the `[Loadout N]` sections of an aircraft cfg, in file order (entries without a
+/// name are left out).
+pub fn parse_loadouts(bytes: &[u8]) -> Vec<LoadoutEntry> {
+    let ini = Ini::parse(bytes, Comments::Inline);
+    ini.sections
+        .iter()
+        .filter(|s| s.name.to_ascii_lowercase().starts_with("loadout"))
+        .filter_map(|s| {
+            let name = s.get("Name")?.trim().to_string();
+            (!name.is_empty()).then(|| LoadoutEntry {
+                name,
+                kind: s.get_i64("Type").unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 /// A squadron of a base.

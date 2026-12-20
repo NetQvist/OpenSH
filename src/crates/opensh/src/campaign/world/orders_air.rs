@@ -68,6 +68,11 @@ impl WorldRun {
                     state.air.set_carrier(p, UnitId(c));
                 }
             }
+            for &p in &planes {
+                state
+                    .air
+                    .set_leave_height(p, opensh_campaign::air::LEAVE_HEIGHT_M);
+            }
             tracing::info!(
                 "campaign air patrol: {} from {} ({:.0} km)",
                 launch.class,

@@ -154,6 +154,7 @@ mod tests {
                 next: 0.6,
             };
             r.attacks = 2;
+            r.leave_height = Some(1_500.0);
             r.elevator = -0.123_456_789;
         }
         a.stores.push(FallingStore {

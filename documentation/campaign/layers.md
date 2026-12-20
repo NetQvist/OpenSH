@@ -83,7 +83,10 @@ its evidence level.
   keeps the group in formation, zig-zags, turns and scatters it
   (`documentation/simulation/convoys.md`, "Convoys"; real-data test `tests/it/real_convoy.rs`).
 - Aircraft groups (`Category=1`, OAE 74 / GWX 116 templates; heights 100..1500 m) are
-  returned like ships with `GroupCategory::Air`; the sim does not fly them yet.
+  returned like ships with `GroupCategory::Air`, and the patrol streams them in like sea
+  groups: the sim flies them (`opensh_sim::mission::spawn_group`, `fly_unit`): the command
+  unit its own waypoints, the members without waypoints its route shifted by their start
+  offset, so the group flies together (`simulation/aircraft.md`).
 
 ### Scripted and land layers (SCR, LND)
 - A group (or stand-alone unit) exists while its command unit's `[GameEntry, GameExit)`

@@ -277,7 +277,7 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
             }
             Goal {
                 heading: flight::bearing(body.position, base),
-                height: cruise_height,
+                height: state.air.rows[i].leave_height.unwrap_or(cruise_height),
                 speed: p.cruise_speed,
                 bank: PATROL_BANK,
             }

@@ -2,9 +2,9 @@
 //! [`WorldRun`] rides on the
 //! [`super::PatrolStreamer`] and runs at each streaming update:
 //!
-//! - **air patrols**: the air bases' sessions ([`AirCover`], [`AirPatrols`]) launch patrol
-//!   aircraft at the boat ([`mission::spawn_group`]); aircraft beyond the leave radius are
-//!   taken out;
+//! - **air patrols**: the air bases' and carriers' sessions ([`AirCover`], [`AirPatrols`])
+//!   send aircraft at the boat and at the units of either side near her ([`air_targets`],
+//!   [`mission::spawn_group`]); aircraft beyond the leave radius are taken out;
 //! - **land defences**: the land groups streamed in become the simulation's land sites
 //!   ([`opensh_sim::land`]), taken out when the group leaves;
 //! - **contact reports, orders and the pack** every [`REPORT_INTERVAL`]: headquarters' and
@@ -21,7 +21,7 @@
 //!
 //! Messages go to [`WorldRun::log`] (and a career patrol's radio log).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::DVec3;
 use opensh_campaign::world::{
@@ -37,7 +37,7 @@ use opensh_core::units::KNOT;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::land::LandCatalog;
 use opensh_sim::mission;
-use opensh_sim::state::{Side, UnitKind};
+use opensh_sim::state::{ClassParams, Side, UnitKind};
 use opensh_sim::{SimState, UnitId};
 use opensh_vfs::Vfs;
 
@@ -88,8 +88,9 @@ pub fn fog_level(state: &SimState) -> i64 {
         .map_or(0, |c| opensh_sim::weather::levels_of(&c).fog)
 }
 
-/// The weather at the player's boat the enemy's air sessions fly into (wind, rain, the
-/// cloud deck); calm and clear without a dynamic weather.
+/// The weather at the player's boat for the air sessions' weather option (wind, rain, the
+/// cloud deck; `opensh_campaign::air::AirSessionOptions::weather`); calm and clear without
+/// a dynamic weather.
 pub fn air_weather(state: &SimState) -> opensh_campaign::air::AirWeather {
     let Some(player) = state.player() else {
         return Default::default();
@@ -102,6 +103,84 @@ pub fn air_weather(state: &SimState) -> opensh_campaign::air::AirWeather {
             deck: c.deck,
         },
     )
+}
+
+/// The side code of a simulation side (1 Allies, 2 Axis, 0 neutral).
+fn side_code(side: Side) -> i64 {
+    match side {
+        Side::Allies => 1,
+        Side::Axis => 2,
+        Side::Neutral => 0,
+    }
+}
+
+/// The air sessions' targets near the player's boat besides her: every live ship and
+/// submarine within [`opensh_campaign::air::TARGET_RADIUS_M`] of her (3D), of either side,
+/// that stands alone or leads its group (the convoy's guide; a group whose guide is gone is
+/// led by its first live member, *ours*), with its group's size: not aircraft, torpedoes,
+/// land sites or props that are no contacts (*reference*).
+pub fn air_targets(state: &SimState) -> Vec<opensh_campaign::air::AirTarget> {
+    use opensh_campaign::air::{AirTarget, TARGET_RADIUS_M, TargetKind};
+    let Some(player) = state.player() else {
+        return Vec::new();
+    };
+    let boat = state.bodies[player.index()].position;
+    let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
+    let kind_of = |i: usize| -> Option<TargetKind> {
+        let u = &state.units[i];
+        if !u.alive || u.removed || u.player {
+            return None;
+        }
+        match (&state.class_of(UnitId(i as u32)).params, u.kind) {
+            (ClassParams::Submarine(p), UnitKind::Submarine) if p.ship.contact => {
+                Some(TargetKind::Submarine)
+            }
+            (ClassParams::Ship(p), UnitKind::Ship) if p.contact => {
+                Some(TargetKind::Ship(p.unit_type))
+            }
+            _ => None,
+        }
+    };
+    // Each group's live members and its first one.
+    let mut groups: BTreeMap<u32, (u32, usize)> = BTreeMap::new();
+    for i in (0..state.units.len()).filter(|&i| kind_of(i).is_some()) {
+        if let Some(c) = state.convoy.convoy_of(UnitId(i as u32)) {
+            groups.entry(c.0).or_insert((0, i)).0 += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for i in 0..state.units.len() {
+        let Some(kind) = kind_of(i) else {
+            continue;
+        };
+        let id = UnitId(i as u32);
+        let group = match state.convoy.convoy_of(id) {
+            None => 1,
+            Some(c) => {
+                let (n, first) = groups[&c.0];
+                let leader = state
+                    .convoy
+                    .leader(c)
+                    .filter(|l| kind_of(l.index()).is_some());
+                if leader.map_or(first != i, |l| l != id) {
+                    continue;
+                }
+                n
+            }
+        };
+        let position = state.bodies[i].position;
+        if (position - boat).length() > TARGET_RADIUS_M {
+            continue;
+        }
+        out.push(AirTarget {
+            key: id.0,
+            at: origin.offset(position),
+            side: side_code(state.units[i].side),
+            kind,
+            group,
+        });
+    }
+    out
 }
 
 /// The wind speed (m/s) of the weather at the player's boat; 0 without a dynamic weather.
@@ -143,7 +222,7 @@ impl std::fmt::Debug for CampaignData<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct WorldStats {
-    /// Patrol aircraft launched at the boat.
+    /// Aircraft the air sessions launched (at the boat and at the units near her).
     pub aircraft: usize,
     /// Land sites added.
     pub land_sites: usize,
@@ -325,9 +404,9 @@ impl WorldRun {
     }
 
     /// The classes the world itself may spawn beside the campaign's traffic on `date`
-    /// (`YYYYMMDD`): the anti-submarine aircraft of the air bases' and carriers' squadrons
-    /// of the day (the only ones the air cover sends) and the friendly boats of the last
-    /// report scan (the pack boats). A patrol reads them ahead (`super::prefetch`).
+    /// (`YYYYMMDD`): the aircraft of the air bases' and carriers' squadrons of the day (any
+    /// of them may fly a strike) and the friendly boats of the last report scan (the pack
+    /// boats). A patrol reads them ahead (`super::prefetch`).
     pub fn spawn_classes(&self, date: u32) -> BTreeSet<&str> {
         let cover = &self.cover;
         let carriers = cover.carriers.values().flat_map(|lists| {
@@ -343,7 +422,6 @@ impl WorldRun {
             .chain(carriers)
             .flatten()
             .filter_map(|s| cover.types.get(&s.class.to_ascii_lowercase()))
-            .filter(|t| t.anti_submarine)
             .map(|t| t.class.as_str())
             .collect();
         out.extend(self.friends.iter().map(|f| f.class.as_str()));
@@ -524,6 +602,9 @@ impl WorldRun {
             let line = self.texts.text(world::text_ids::TRANSMISSION_ERROR);
             self.say(t, super::career::hq_line(&self.texts, &line));
         }
+        // The sessions' targets besides the boat, and the light they fly in.
+        self.patrols.nearby = air_targets(state);
+        self.patrols.light = Some(opensh_sim::sensors::daylight::night_light(state));
         self.air(state, vfs, catalog, t, boat, radius_m);
         if now >= self.next_report {
             self.next_report = now + REPORT_INTERVAL;
@@ -567,8 +648,8 @@ impl WorldRun {
 }
 
 /// The carriers afloat in the simulation as air bases (their class's `[AirGroup N]` lists,
-/// [`AirCover::is_carrier`]): they launch patrols at the boat as the land air bases do,
-/// from where they are, and recover them.
+/// [`AirCover::is_carrier`]): the sessions score them as the land air bases, from where
+/// they are, and they recover their aircraft.
 fn carriers_at_sea(state: &SimState, cover: &AirCover) -> Vec<opensh_campaign::air::CarrierAtSea> {
     if cover.carriers.is_empty() {
         return Vec::new();
@@ -588,11 +669,7 @@ fn carriers_at_sea(state: &SimState, cover: &AirCover) -> Vec<opensh_campaign::a
                     name: u.name.clone(),
                     class: class.clone(),
                     origin: String::new(),
-                    side: match u.side {
-                        Side::Allies => 1,
-                        Side::Axis => 2,
-                        Side::Neutral => 0,
-                    },
+                    side: side_code(u.side),
                     position: origin.offset(state.bodies[i].position),
                     rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
                 })
@@ -681,4 +758,81 @@ fn aim(state: &SimState, boat: UnitId) -> Option<(UnitId, opensh_sim::weapons::S
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_campaign::air::{PLAYER_TARGET, TargetKind};
+    use opensh_sim::physics::{ShipParams, SubmarineParams};
+    use opensh_sim::state::{Body, UnitClass};
+
+    #[test]
+    fn air_targets_are_the_lone_units_and_group_leaders_near_the_boat() {
+        let mut state = SimState::new(1);
+        let class = |state: &mut SimState, name: &str, params| {
+            state.add_class(UnitClass {
+                name: name.into(),
+                model: String::new(),
+                params,
+            })
+        };
+        let boat_class = class(
+            &mut state,
+            "boat",
+            ClassParams::Submarine(SubmarineParams::default()),
+        );
+        let ship = |unit_type, contact| {
+            ClassParams::Ship(ShipParams {
+                unit_type,
+                contact,
+                ..ShipParams::default()
+            })
+        };
+        let cargo = class(&mut state, "cargo", ship(102, true));
+        let cruiser = class(&mut state, "cruiser", ship(7, true));
+        let buoy = class(&mut state, "buoy", ship(105, false));
+        let at = |x: f64, z: f64| Body {
+            position: DVec3::new(x, 0.0, z),
+            ..Body::default()
+        };
+        let mut spawn =
+            |kind, side, class, player, x| state.spawn("u", kind, side, class, player, at(x, 0.0));
+        spawn(UnitKind::Submarine, Side::Axis, boat_class, true, 0.0);
+        let leader = spawn(UnitKind::Ship, Side::Allies, cargo, false, 2000.0);
+        let member = spawn(UnitKind::Ship, Side::Allies, cargo, false, 2500.0);
+        let third = spawn(UnitKind::Ship, Side::Allies, cargo, false, 3000.0);
+        let lone = spawn(UnitKind::Ship, Side::Axis, cruiser, false, -4000.0);
+        let far = spawn(UnitKind::Ship, Side::Allies, cruiser, false, 10_500.0);
+        let other_boat = spawn(UnitKind::Submarine, Side::Axis, boat_class, false, 500.0);
+        spawn(UnitKind::Ship, Side::Neutral, buoy, false, 100.0);
+        opensh_sim::convoy::form(&mut state, &[leader, member, third], leader, 19_430_601)
+            .expect("a convoy");
+        let targets = air_targets(&state);
+        let got: Vec<(u32, i64, TargetKind, u32)> = targets
+            .iter()
+            .map(|t| (t.key, t.side, t.kind, t.group))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (leader.0, 1, TargetKind::Ship(102), 3),
+                (lone.0, 2, TargetKind::Ship(7), 1),
+                (other_boat.0, 2, TargetKind::Submarine, 1),
+            ]
+        );
+        assert!(
+            targets
+                .iter()
+                .all(|t| t.key != PLAYER_TARGET && t.key != far.0)
+        );
+        // The guide sunk: the group's first live member leads it.
+        state.units[leader.index()].alive = false;
+        let led: Vec<(u32, u32)> = air_targets(&state)
+            .iter()
+            .filter(|t| t.side == 1)
+            .map(|t| (t.key, t.group))
+            .collect();
+        assert_eq!(led, vec![(member.0, 2)]);
+    }
 }

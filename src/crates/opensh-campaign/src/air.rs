@@ -1,6 +1,6 @@
 //! Campaign air cover (`documentation/campaign/air-patrols.md`, "Air patrols"): the air bases of the
-//! campaign layers, their dated squadrons, and the air sessions of `AirStrike.cfg` that
-//! launch patrol aircraft at the player's area.
+//! campaign layers and the carriers at sea, their dated squadrons, and the air sessions of
+//! `AirStrike.cfg` that send aircraft at the player's boat and at the units near her.
 //!
 //! Data:
 //! - Air bases: layer units of `Type` 406 (land layer; `notes/formats/mis/README.md`) with their
@@ -9,18 +9,18 @@
 //! - Their classes' unit cfg (`data/Land/<folder>/<folder>.cfg`, `[AirGroup N]`
 //!   `StartDate`, `EndDate`, `Squadron<k>Class`, `Squadron<k>No`; `notes/content/units/README.md`).
 //! - `data/Cfg/AirStrike.cfg` `[AirStrikeSettings]` (`notes/content/rules/sim.md`): the
-//!   session interval (`Logic Steps Between Air Sessions` × 90 s), the default strike
+//!   session interval (`Logic Steps Between Air Sessions` × 91 s), the default strike
 //!   probability, the night and base-rating modifiers, the maximum range, the increases on
-//!   radio messages and detection and their attenuation. The file's own comment gives the
-//!   session algorithm: bases in range by their aircraft's range; per base a coverage factor
-//!   from the range of each aircraft type and the 10 km detection area around the boat,
-//!   multiplied by the current probability against that side, the night factor, the base's
-//!   competence and a close-to-base factor; then the roll.
-//! - The aircraft classes (`opensh_sim::data::UnitCatalog`): radius of action, type,
-//!   anti-submarine loadout.
+//!   radio messages, detection and contact reports and their attenuation.
+//! - The aircraft classes (`opensh_sim::data::UnitCatalog`): radius of action, type, cruise
+//!   speed, and their cfg `[Loadout N]` names and kinds; the roster's class dates.
 //!
-//! The exact coverage and close-to-base formulas are not in the data; OpenSH's are marked
-//! *guess* below.
+//! One session is a pure function of the bases, the target list, the strike probabilities
+//! and the light ([`AirCover::air_session`]; its rules *reference*); [`AirPatrols`] keeps
+//! the session clock, the probabilities and the seed. The clock stands still while the
+//! weather level at the boat is [`AIR_WEATHER_GATE`] or worse (*reference*).
+//! [`AirSessionOptions`] holds OpenSH's opt-in switches: a softer weather term, a take-off
+//! delay, direction finding and contact-report strikes, all off by default.
 
 mod cover;
 pub mod large_target;
@@ -45,46 +45,52 @@ use crate::campaign::Campaign;
 use crate::layers::Window;
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
-use crate::world::reports::{ContactSizes, RadioContacts};
 
 /// Mission `Type` of an air base (`opensh_sim::mission::AIR_BASE_TYPE`).
 pub const AIR_BASE_TYPE: i64 = opensh_sim::mission::AIR_BASE_TYPE;
 /// Radius of the detection area around the boat in which a launched aircraft searches (m;
 /// *data*: the `AirStrike.cfg` comment's 10 km).
 pub const DETECTION_RADIUS: f64 = 10_000.0;
-/// Height at which launched patrols fly (m). *Guess* within the data's random air groups'
-/// 100..1500 m (`notes/formats/mis/README.md`); the sim's default patrol height.
+/// Height of the air groups of generated missions (m; `crate::generated`). *Guess* within
+/// the data's random air groups' 100..1500 m (`notes/formats/mis/README.md`); the sim's
+/// default patrol height. The air sessions' strikes fly at [`ARRIVAL_HEIGHT_M`].
 pub const PATROL_HEIGHT: f64 = 300.0;
-/// Seconds of one logic step (*data*: the `AirStrike.cfg` comment, "Logic Interval(90sec)").
-pub const LOGIC_STEP_SECONDS: f64 = 90.0;
+/// Seconds of one logic step (*reference*: 91 s; the `AirStrike.cfg` comment says
+/// "Logic Interval(90sec)", no key carries it).
+pub const LOGIC_STEP_SECONDS: f64 = 91.0;
+/// The weather level at the boat (the mission's `Fog` item, 0..3, 3 the rain level;
+/// [`AirPatrols::fog_level`]) from which the session clock stands still (*reference*: 2).
+pub const AIR_WEATHER_GATE: i64 = 2;
 /// Most sessions run in one update after a long jump in time (older ones are skipped).
 pub const MAX_SESSIONS_PER_UPDATE: i64 = 200;
-/// The coverage term is the share of the best striker's radius left over the target to
-/// this power. *Ours*, fitted to the observer's estimates from play (2026-12-14, stock: the
-/// Bay of Biscay 0–2 aircraft a day in 1939–41, about 3–6 in 1943; the mid-Atlantic
-/// almost none in 1940–42; the Channel, the approaches to Britain and Gibraltar busy from
-/// the start): `tests/it/real_campaign.rs`, `real_campaign_air_by_place_and_year`.
-pub const COVERAGE_POWER: i32 = 2;
-/// Minutes from an air session's launch decision to the aircraft leaving its base, least
-/// and most (rolled). *Ours*, fitted to the observer's estimate from play (2026-12-14, stock):
-/// aircraft arrive about 20–60 minutes after a trigger plus their flight time.
+/// Minutes from an air session to the aircraft appearing, least and most (rolled), with
+/// [`AirSessionOptions::takeoff_delay`] on; off, they appear at the session. *Ours*, fitted
+/// to the observer's estimate from play (2026-12-14, stock): aircraft arrive about 20–60
+/// minutes after a trigger plus their flight time.
 pub const TAKEOFF_DELAY_MIN: (f64, f64) = (15.0, 45.0);
 
 /// How far from the target the aircraft of a raid appear, on the line towards their base (m;
-/// twoteam/behaviour_spec_two_team.md 4.7 (A): about 41 km), and where they leave again.
+/// *reference*: 41 km), and where they leave again.
 pub const ARRIVAL_DISTANCE_M: f64 = 41_000.0;
-/// Their speed on the way in, as a share of the class's cruise speed
-/// (twoteam/behaviour_spec_two_team.md 4.7 (A): about 80 %).
+/// Their speed on the way in, as a share of the class's cruise speed (*reference*: 80 %).
 pub const ARRIVAL_SPEED_SHARE: f64 = 0.8;
-/// A target this near an enemy naval base draws a big raid (m; twoteam/behaviour_spec_two_team.md 4.7 (A): about 50 km).
+/// Their height on the way in (m; *reference*: 100 m).
+pub const ARRIVAL_HEIGHT_M: f64 = 100.0;
+/// Their height on the way out, after the attack (m; *reference*: 1,500 m). The sim's
+/// flight home keeps the route's height so far: the game is to hand this to it.
+pub const LEAVE_HEIGHT_M: f64 = 1_500.0;
+/// A naval base of the target's side this near the player's boat makes a raid big (m;
+/// *reference*: 50 km, measured from the player's boat).
 pub const NAVAL_RAID_RADIUS_M: f64 = 50_000.0;
-/// The aircraft of a raid near an enemy naval base, fewest and most (twoteam/behaviour_spec_two_team.md 4.7 (A)).
+/// The aircraft of a raid near a naval base of the target's side, fewest and most
+/// (*reference*).
 pub const NAVAL_RAID_SIZE: (u32, u32) = (8, 12);
 
 /// Wind (m/s) up to which the weather keeps no aircraft down, and the wind that keeps them
-/// all down. *Guesses* (`documentation/open-values.md`): a fresh breeze is no bar to
-/// flying; a gale grounds flying boats and makes take-off and the search impossible. The
-/// data's weather tops out at 15 m/s, where a third of the sessions still launch.
+/// all down ([`AirSessionOptions::weather`]). *Guesses* (`documentation/open-values.md`): a
+/// fresh breeze is no bar to flying; a gale grounds flying boats and makes take-off and the
+/// search impossible. The data's weather tops out at 15 m/s, where a third of the chance
+/// stays.
 pub const AIR_WIND: (f64, f64) = (10.0, 18.0);
 /// Share of the sessions the heaviest rain or snow at the boat keeps down. *Guess.*
 pub const AIR_RAIN_LOSS: f64 = 0.5;
@@ -109,7 +115,8 @@ impl AirWeather {
     /// The share 0..1 of the sessions' chance this weather leaves: the wind's
     /// ([`AIR_WIND`], linear), the rain's ([`AIR_RAIN_LOSS`]) and the deck's ([`AIR_DECK`])
     /// together. Our rule: no set's data ties the air sessions to the weather (only GWX's
-    /// fog, [`AirPatrols::grounding_fog_level`]).
+    /// fog, [`AirPatrols::grounding_fog_level`]). Besides this data-free factor the session
+    /// clock pauses from weather level 2 (*reference*).
     pub fn factor(&self) -> f64 {
         let (lo, hi) = AIR_WIND;
         let wind = (1.0 - (self.wind - lo) / (hi - lo)).clamp(0.0, 1.0);
@@ -122,22 +129,32 @@ impl AirWeather {
     }
 }
 
-/// The air sessions of a patrol: call [`AirPatrols::update`] as campaign time passes; it
-/// runs every session since the last call and returns the aircraft launched at the player.
+/// The air sessions of a patrol: call [`AirPatrols::update`] (or
+/// [`AirPatrols::update_targets`]) as campaign time passes; it runs every session since the
+/// last call and returns the aircraft launched.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AirPatrols {
     seed: u64,
-    /// Last session run (number of session intervals since the campaign epoch).
+    /// Last session run (number of session intervals of running clock since the campaign
+    /// epoch: campaign time less [`Self::paused_minutes`]).
     last: Option<i64>,
+    /// Campaign time of the last update: the span to the next one runs the clock or, in
+    /// bad weather ([`Self::weather_paused`]), not (saved; older saves load without it).
+    last_update: Option<CampaignTime>,
+    /// Minutes the session clock has stood still in bad weather since the campaign epoch
+    /// (saved; older saves: 0).
+    paused_minutes: i64,
     /// Current increases of the strike probability (percent points) by base side
     /// (index 0 neutral, 1 Allies, 2 Axis).
     increase: [f64; 3],
-    /// The mission fog level at the boat (0..3; the game sets it before each update, not
-    /// saved).
+    /// The weather level at the boat (the mission's `Fog` item, 0..3; the game sets it
+    /// before each update, not saved): from [`AIR_WEATHER_GATE`] on the span since the
+    /// last update does not run the session clock.
     #[serde(skip)]
     pub fog_level: i64,
-    /// From this fog level the sessions launch nothing (not saved: the profile's
+    /// From this fog level the sessions launch nothing, besides the clock's own stop at
+    /// [`AIR_WEATHER_GATE`] (so only a lower level changes anything; not saved: the profile's
     /// `[CAMPAIGN WORLD] GroundingFogLevel`; GWX 2, from its manual, mod-pack
     /// documentation, clean-room rewrite, `gwx/kc-manual`: "aircraft do not fly from
     /// airbases in medium fog"; `None` in stock and OAE: the data has no fog term and the
@@ -145,28 +162,47 @@ pub struct AirPatrols {
     #[serde(skip)]
     pub grounding_fog_level: Option<i64>,
     /// The weather at the boat (wind, rain, the cloud deck; the game sets it before each
-    /// update, not saved): it lowers every base's chance ([`AirWeather::factor`]).
+    /// update, not saved): with [`AirSessionOptions::weather`] it also lowers every chance
+    /// ([`AirWeather::factor`]).
     #[serde(skip)]
     pub weather: AirWeather,
-    /// Where the player's last contact report placed the enemy: the friendly bases' sessions
-    /// search there while the friendly side's increase lasts (saved; older saves load
-    /// without it).
+    /// The light at the boat (0..1, the sky's own sunlight,
+    /// `opensh_sim::sensors::daylight::night_light`; the game sets it before each update,
+    /// not saved): night under [`NIGHT_LIGHT`]. It holds for the sessions of the last
+    /// session interval before the update; older ones, and every session while it is
+    /// `None`, take the sun: night with the sun more than 6° under the horizon at the boat
+    /// ([`is_night`], *ours*).
+    #[serde(skip)]
+    pub light: Option<f64>,
+    /// The units within [`TARGET_RADIUS_M`] of the boat besides her (single units and group
+    /// leaders, both sides; the game sets them before each update, not saved): with the
+    /// boat, the sessions' targets.
+    #[serde(skip)]
+    pub nearby: Vec<AirTarget>,
+    /// The behaviour OpenSH adds to the sessions (the game sets it from its settings; not
+    /// saved; all off by default).
+    #[serde(skip)]
+    pub options: AirSessionOptions,
+    /// Where the player's last contact report placed the enemy: with
+    /// [`AirSessionOptions::report_strikes`] the sessions strike there while the player's
+    /// side's increase lasts (saved; older saves load without it).
     pub friendly_target: Option<WorldPos>,
-    /// Ships the player's last contact report counted at [`Self::friendly_target`]: the
-    /// friendly flights grow with them ([`large_target`]; saved; older saves: 1).
+    /// Ships the player's last contact report counted at [`Self::friendly_target`]: that
+    /// target's group size (saved; older saves: 1).
     pub friendly_target_ships: usize,
     /// The enemy's direction-finding fix of the player's last radio message: where it was
-    /// sent. The enemy's sessions search there, not at the boat, for [`Self::radio_fix_sessions`]
-    /// more sessions (the stock readme, §5.6: the Allies' long-range direction finding sends
-    /// air patrols to "the suspected area of the message source"), until the enemy detects
-    /// the boat (saved; older saves load without it).
+    /// sent. With [`AirSessionOptions::direction_finding`] the sessions strike at the boat
+    /// there, not where she is, for [`Self::radio_fix_sessions`] more sessions (the stock
+    /// readme, §5.6: the Allies' long-range direction finding sends air patrols to "the
+    /// suspected area of the message source"), until the enemy detects the boat (saved;
+    /// older saves load without it).
     pub radio_fix: Option<WorldPos>,
     /// Sessions the fix still stands: the radio message's increase over the attenuation
     /// (*our reading*: the fix lasts as long as the raise it brought; stock 30 / 10, three
     /// sessions).
     pub radio_fix_sessions: u32,
-    /// Launches decided, waiting for their take-off ([`TAKEOFF_DELAY_MIN`]; saved, so a
-    /// loaded patrol launches them as the saved one would).
+    /// Launches decided, waiting for their time ([`AirSessionOptions::takeoff_delay`];
+    /// saved, so a loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
 }
 
@@ -182,10 +218,15 @@ impl AirPatrols {
         Self {
             seed,
             last: None,
+            last_update: None,
+            paused_minutes: 0,
             increase: [0.0; 3],
             fog_level: 0,
             grounding_fog_level: None,
             weather: AirWeather::default(),
+            light: None,
+            nearby: Vec::new(),
+            options: AirSessionOptions::default(),
             friendly_target: None,
             friendly_target_ships: 1,
             radio_fix: None,
@@ -200,8 +241,8 @@ impl AirPatrols {
     }
 
     /// The player sent a radio message from `at` (map position): the enemy's strike
-    /// probability rises, and his direction finding fixes the message's source: his
-    /// sessions search there while the raise lasts ([`Self::radio_fix`]).
+    /// probability rises, and his direction finding fixes the message's source
+    /// ([`Self::radio_fix`]; used with [`AirSessionOptions::direction_finding`]).
     pub fn radio_message_sent_at(&mut self, cover: &AirCover, player_side: i64, at: WorldPos) {
         self.radio_message_sent(cover, player_side);
         let s = &cover.settings;
@@ -213,19 +254,17 @@ impl AirPatrols {
         };
     }
 
-    /// The enemy detected the player: its strike probability rises, and its sessions search
-    /// at the boat again (a radio fix gives way to the detection).
+    /// The enemy detected the player: its strike probability rises, and a radio fix gives
+    /// way to the detection.
     pub fn player_detected(&mut self, cover: &AirCover, player_side: i64) {
         self.raise_enemies(player_side, cover.settings.detection_increase);
         self.radio_fix = None;
         self.radio_fix_sessions = 0;
     }
 
-    /// The player sent a contact report of ships at `at`: the friendly side's strike
-    /// probability rises, and while it stands the friendly bases' sessions send aircraft
-    /// there (the observer, 2026-12-14: a contact report brings friendly aircraft; their
-    /// attack on ships is the simulation's, which has none yet). `ships`: how many the
-    /// report counts (a large target draws more aircraft, [`large_target`]).
+    /// The player reported `ships` ships at `at` by radio: the player's side's strike
+    /// probability rises (it scores the sessions against the enemy's units near the boat);
+    /// the report's place and size are kept for [`AirSessionOptions::report_strikes`].
     pub fn contact_report_sent(
         &mut self,
         cover: &AirCover,
@@ -238,6 +277,11 @@ impl AirPatrols {
         }
         self.friendly_target = Some(at);
         self.friendly_target_ships = ships.max(1);
+    }
+
+    /// True while the weather at the boat stops the session clock ([`AIR_WEATHER_GATE`]).
+    pub fn weather_paused(&self) -> bool {
+        self.fog_level >= AIR_WEATHER_GATE
     }
 
     /// True when fog at the boat keeps the bases' aircraft down ([`Self::grounding_fog_level`]).
@@ -259,28 +303,45 @@ impl AirPatrols {
         cover.settings.default_percent + self.increase[side.clamp(0, 2) as usize]
     }
 
-    /// Runs the sessions due up to `t` against the player at `target` (map position; the
-    /// enemy's radio fix instead while it stands, [`Self::radio_fix`]) of `player_side`
-    /// (1 Allies, 2 Axis); returns the launches in session and base order.
-    /// The first call only starts the clock.
+    /// Runs the sessions due up to `t` with the player's boat at `boat` (map position) of
+    /// `player_side` (1 Allies, 2 Axis) and the units the game set in [`Self::nearby`] as
+    /// targets; returns the launches in session, base and target order. The first call only
+    /// starts the clock; the span from the last call does not run it while
+    /// [`Self::weather_paused`].
     pub fn update(
         &mut self,
         cover: &AirCover,
         t: CampaignTime,
-        target: WorldPos,
+        boat: WorldPos,
         player_side: i64,
     ) -> Vec<AirLaunch> {
-        self.update_with_carriers(cover, t, target, player_side, &[])
+        self.update_with_carriers(cover, t, boat, player_side, &[])
     }
 
     /// [`Self::update`] with the carriers at sea in the bubble as more air bases: each
-    /// session rolls for them as for a land base (the same chance, from their present
-    /// place), and their launches carry [`AirLaunch::carrier`].
+    /// session scores them as land bases (from their present place), and their launches
+    /// carry [`AirLaunch::carrier`].
     pub fn update_with_carriers(
         &mut self,
         cover: &AirCover,
         t: CampaignTime,
-        target: WorldPos,
+        boat: WorldPos,
+        player_side: i64,
+        carriers: &[CarrierAtSea],
+    ) -> Vec<AirLaunch> {
+        let mut targets = vec![AirTarget::boat(boat, player_side)];
+        targets.extend(self.nearby.iter().cloned());
+        self.update_targets(cover, t, boat, &targets, player_side, carriers)
+    }
+
+    /// The sessions due up to `t` over an explicit target list (the player's boat among
+    /// them, [`PLAYER_TARGET`]), with the player's boat at `boat`.
+    pub fn update_targets(
+        &mut self,
+        cover: &AirCover,
+        t: CampaignTime,
+        boat: WorldPos,
+        targets: &[AirTarget],
         player_side: i64,
         carriers: &[CarrierAtSea],
     ) -> Vec<AirLaunch> {
@@ -289,50 +350,42 @@ impl AirPatrols {
             .filter_map(|c| Some((c.unit, cover.carrier_base(c)?)))
             .collect();
         let every = (cover.settings.session_seconds / 60.0).max(1.0);
-        let now = (t.0 as f64 / every).floor() as i64;
+        if let Some(prev) = self.last_update
+            && self.weather_paused()
+        {
+            self.paused_minutes += (t.0 - prev.0).max(0);
+        }
+        self.last_update = Some(t);
+        let paused = self.paused_minutes;
+        let now = ((t.0 - paused) as f64 / every).floor() as i64;
         let Some(last) = self.last else {
             self.last = Some(now);
             return Vec::new();
         };
+        // A last session ahead of the clock (a save made under a shorter session interval,
+        // or time set back) restarts the count from now instead of waiting for it.
+        let last = last.min(now);
         self.last = Some(now);
         let first = (last + 1).max(now - MAX_SESSIONS_PER_UPDATE + 1);
         for session in first..=now {
-            let ts = CampaignTime((session as f64 * every).round() as i64);
-            // The enemy searches at his fix of the last radio message while it stands.
-            let search = match self.radio_fix {
-                Some(fix) if self.radio_fix_sessions > 0 => fix,
-                _ => target,
+            let ts = CampaignTime((session as f64 * every).round() as i64 + paused);
+            let list = self.session_targets(targets, player_side);
+            let light = match self.light {
+                Some(l) if (t.0 - ts.0) as f64 <= every => l,
+                _ if is_night(ts, boat.to_geo()) => 0.0,
+                _ => 1.0,
             };
-            // The boat alone is a single target.
-            let target = Target {
-                at: search,
-                ships: 1,
+            let place = Place {
+                session,
+                t: ts,
+                boat,
+                player_side,
+                light,
             };
-            let mut new = self.session(cover, session, ts, target, player_side, &at_sea);
+            let new = self.session(cover, &place, &list, &at_sea);
             self.radio_fix_sessions = self.radio_fix_sessions.saturating_sub(1);
             if self.radio_fix_sessions == 0 {
                 self.radio_fix = None;
-            }
-            if self.increase[player_side.clamp(0, 2) as usize] > 0.0
-                && let Some(at) = self.friendly_target
-            {
-                // Sent at reported ships: bombs, not depth charges (the class's anti-ship
-                // loadout, *our choice*; `opensh_sim::air` keeps depth charges for boats).
-                let target = Target {
-                    at,
-                    ships: self.friendly_target_ships,
-                };
-                let friendly = self
-                    .session(cover, session, ts, target, enemy_of(player_side), &[])
-                    .into_iter()
-                    .map(|mut l| {
-                        l.loadout = cover
-                            .types
-                            .get(&l.class.to_ascii_lowercase())
-                            .and_then(|ty| ty.anti_ship_loadout.clone());
-                        l
-                    });
-                new.extend(friendly);
             }
             self.pending.extend(new);
             for v in &mut self.increase {
@@ -346,96 +399,135 @@ impl AirPatrols {
         due
     }
 
+    /// The targets of one session: the list, the boat at the enemy's radio fix while it
+    /// stands ([`AirSessionOptions::direction_finding`]), and the reported ships while the
+    /// report's raise lasts ([`AirSessionOptions::report_strikes`]).
+    fn session_targets(&self, targets: &[AirTarget], player_side: i64) -> Vec<AirTarget> {
+        let mut list = targets.to_vec();
+        if self.options.direction_finding
+            && self.radio_fix_sessions > 0
+            && let Some(fix) = self.radio_fix
+        {
+            for tg in list.iter_mut().filter(|tg| tg.key == PLAYER_TARGET) {
+                tg.at = fix;
+            }
+        }
+        if self.options.report_strikes
+            && self.increase[player_side.clamp(0, 2) as usize] > 0.0
+            && let Some(at) = self.friendly_target
+        {
+            list.push(AirTarget {
+                key: REPORTED_TARGET,
+                at,
+                side: enemy_of(player_side),
+                kind: TargetKind::Ship(-1),
+                group: u32::try_from(self.friendly_target_ships).unwrap_or(u32::MAX),
+            });
+        }
+        list
+    }
+
     fn session(
         &self,
         cover: &AirCover,
-        session: i64,
-        t: CampaignTime,
-        target: Target,
-        player_side: i64,
+        place: &Place,
+        targets: &[AirTarget],
         carriers: &[(u32, AirBase)],
     ) -> Vec<AirLaunch> {
-        let Target { at: target, ships } = target;
-        let date = t.date_code();
-        let night = is_night(t, target.to_geo());
-        let mut out = Vec::new();
-        let weather = self.weather.factor();
-        if self.grounded() || weather <= 0.0 {
-            return out;
+        let scale = if self.options.weather {
+            self.weather.factor()
+        } else {
+            1.0
+        };
+        if self.grounded() || scale <= 0.0 {
+            return Vec::new();
         }
-        let land = cover
-            .bases
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (i as u32, None, b));
-        let sea = carriers
-            .iter()
-            .map(|(unit, b)| (CARRIER_KEY + unit, Some(*unit), b));
-        for (i, carrier, base) in land.chain(sea) {
-            if !base.window.contains(t) {
-                continue;
-            }
-            let side = cover.side_of(base, date);
-            if side == 0 || side == player_side {
-                continue;
-            }
-            let d = base.position.horizontal_distance(target);
-            let chance =
-                cover.launch_chance(base, date, d, self.percent(cover, side), night) * weather;
-            if chance <= 0.0 {
-                continue;
-            }
-            let roll = Roll::new(self.seed, Purpose::AirSession, &[session as u64, i as u64]);
-            if roll.unit(0) >= chance {
-                continue;
-            }
-            let strikers = cover.strikers(base, date, d);
-            let total: u32 = strikers.iter().map(|(_, n)| n).sum();
-            let pick = Roll::new(self.seed, Purpose::AirLaunch, &[session as u64, i as u64]);
-            let mut k = (pick.unit(2) * f64::from(total.max(1))) as u32;
-            let Some((ty, available)) = strikers.iter().find(|(_, n)| {
-                if k < *n {
-                    true
+        let land = cover.bases.iter().enumerate().map(|(i, b)| SessionBase {
+            key: i as u32,
+            base: b,
+            carrier: None,
+        });
+        let sea = carriers.iter().map(|(unit, b)| SessionBase {
+            key: CARRIER_KEY + unit,
+            base: b,
+            carrier: Some(*unit),
+        });
+        let bases: Vec<SessionBase> = land.chain(sea).collect();
+        let input = SessionInput {
+            t: place.t,
+            date: place.t.date_code(),
+            player_at: place.boat,
+            player_side: place.player_side,
+            percent: [0, 1, 2].map(|side| self.percent(cover, side)),
+            default_percent: cover.settings.default_percent,
+            light: place.light,
+            scale,
+            bases: &bases,
+            targets,
+        };
+        let (seed, session) = (self.seed, place.session as u64);
+        let strikes = cover.air_session(&input, |base, target, n| {
+            Roll::new(
+                seed,
+                Purpose::AirSession,
+                &[session, u64::from(base), u64::from(target)],
+            )
+            .unit(n)
+        });
+        strikes
+            .into_iter()
+            .map(|s| {
+                let b = &bases[s.base];
+                let target = targets[s.target].key;
+                let delay = if self.options.takeoff_delay {
+                    let (lo, hi) = TAKEOFF_DELAY_MIN;
+                    let u = Roll::new(
+                        seed,
+                        Purpose::AirLaunch,
+                        &[session, u64::from(b.key), u64::from(target)],
+                    )
+                    .unit(0);
+                    lo + u * (hi - lo)
                 } else {
-                    k -= n;
-                    false
+                    0.0
+                };
+                // Sent at reported ships: the class's anti-ship loadout (*our choice*).
+                let loadout = if target == REPORTED_TARGET {
+                    cover
+                        .types
+                        .get(&s.class.to_ascii_lowercase())
+                        .and_then(|ty| ty.anti_ship_loadout.clone())
+                } else {
+                    s.loadout
+                };
+                AirLaunch {
+                    key: (place.session, b.key),
+                    target,
+                    at: place.t.plus_minutes(delay),
+                    base: b.base.clone(),
+                    side: s.side,
+                    cruise_ms: cover.cruise_ms(&s.class),
+                    class: s.class,
+                    unit_type: s.unit_type,
+                    search_at: s.search_at,
+                    chance: s.chance,
+                    carrier: b.carrier,
+                    target_at: Some(targets[s.target].at),
+                    loadout,
+                    count: s.count,
                 }
-            }) else {
-                continue;
-            };
-            let (de, dn) = pick.in_disc(DETECTION_RADIUS);
-            let [e, n, _] = target.to_mission();
-            let (lo, hi) = TAKEOFF_DELAY_MIN;
-            let delay = lo + pick.unit(4) * (hi - lo);
-            out.push(AirLaunch {
-                key: (session, i),
-                at: t.plus_minutes(delay),
-                base: base.clone(),
-                side,
-                class: ty.class.clone(),
-                unit_type: ty.unit_type,
-                search_at: WorldPos::from_mission(e + de, n + dn, 0.0),
-                chance,
-                carrier,
-                loadout: None,
-                cruise_ms: cover.cruise_ms(&ty.class),
-                count: large_target::raid_size(
-                    self.seed,
-                    session,
-                    i,
-                    &cover.contact_sizes,
-                    ships,
-                    large_target::Reach {
-                        distance_m: d,
-                        radius_m: ty.radius_m,
-                        near_enemy_naval_base: cover.near_enemy_naval_base(target, side, date, t),
-                    },
-                    *available,
-                ),
-            });
-        }
-        out
+            })
+            .collect()
     }
+}
+
+/// One session's time and place.
+struct Place {
+    session: i64,
+    t: CampaignTime,
+    boat: WorldPos,
+    player_side: i64,
+    light: f64,
 }
 
 #[cfg(test)]

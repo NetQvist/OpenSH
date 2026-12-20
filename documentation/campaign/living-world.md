@@ -17,16 +17,17 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
 | Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
-**Air traffic.** The air sessions of "Air patrols" now run in a patrol: each `AirLaunch`
-is spawned with `mission::spawn_group`; an aircraft is dropped when it is beyond
-`LEAVE_FACTOR` × the streaming radius *and* flying away (it starts at its base, often
-600–1200 km off). The layers' own air groups stream like sea groups. Run: GWX, 46 N 8 W,
-1943-06-01 06:00, a stopped surfaced Type VIIC: patrols from 595 km (Wellington),
-916 km (Mosquito) and 1217 km (Liberator) launched in the first hours; the Wellington found
-and attacked the boat after 2.6 h (`tools/local/game/world/air-gwx-biscay.jpg`, local).
+**Air traffic.** The air sessions of "Air patrols" run in a patrol: before each update
+`WorldRun` sets the sessions' targets besides the boat (`air_targets`: the live ships and
+submarines of either side within 10 km of her that stand alone or lead their group), the
+light at the boat (`opensh_sim::sensors::daylight::night_light`) and the weather level there,
+from 2 on which the session clock stands still; each `AirLaunch` is spawned
+with `mission::spawn_group`, its aircraft appearing 41 km from the target on the line
+towards their base and flying in at 100 m; an aircraft is dropped when it is beyond `LEAVE_FACTOR` × the
+streaming radius *and* flying away. The layers' own air groups stream like sea groups.
 Carriers in the bubble are air bases too (`campaign/air-patrols.md`, "Carriers"): each
 streaming step `WorldRun` lists the afloat ships whose class has squadrons
-(`AirCover::is_carrier`), the sessions roll for them as for the land bases
+(`AirCover::is_carrier`), the sessions score them as the land bases
 (`AirPatrols::update_with_carriers`), and their aircraft come home to them
 (`AirState::set_carrier`).
 
@@ -50,7 +51,8 @@ gathering, assembly or attack messages, no reports of other boats' sinkings and 
 grid-change request (the grid change is off where the set lacks its
 strings 2919–2925). The packs keep: intercept orders
 and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, the
-U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`); no set
+U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
+air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`); no set
 radios the other boats' sinkings (`BoatKillReports=false`: no data line).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
@@ -190,16 +192,16 @@ hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio
-Messages Sent` (a status, weather or grid request sent surfaced, a contact report), and
-while that raise lasts the enemy's aircraft search where the message was sent (direction
-finding; `campaign/air-patrols.md`, "Direction finding"); a
-contact report also raises the friendly side's by `Friendly ... on Contact Report Sent`, and
-while that increase lasts the friendly bases' sessions send their aircraft to the reported
-ships (a contact report brings friendly aircraft), with bombs, and
-attack the ships they find there (`campaign/air-patrols.md`); the enemy detecting the boat
-(`opensh_sim::attention::player_detected` turning true) raises it by `... on Player
+Messages Sent` (a status, weather or grid request sent surfaced, a contact report); a
+contact report also raises the player's side's by `Friendly ... on Contact Report Sent`, which
+scores that side's sessions against the enemy's units near the boat; the enemy detecting the
+boat (`opensh_sim::attention::player_detected` turning true) raises it by `... on Player
 Detection`, once per detection; each session takes `Atenuation Factor` off again
-(`campaign/air-patrols.md`).
+(`campaign/air-patrols.md`). The aircraft a session sends search around the boat where she
+is, whatever she has sent. OpenSH's opt-in switches (`AirSessionOptions`, all off by default;
+`campaign/air-patrols.md`, "Options") add direction finding (the sessions search where the
+last message was sent while its raise lasts), strikes at the reported ships far from the
+boat, a take-off delay and a softer weather term.
 
 **Resupply** (*data* + ours). Supply points: naval bases (`Type` 407) of the player's
 side in the land layer open on the date, the player's own country's (`Base`) or another's
