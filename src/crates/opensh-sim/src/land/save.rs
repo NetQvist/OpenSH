@@ -66,8 +66,13 @@ mod tests {
                 hit: true,
                 end: DVec3::new(3.0, 0.0, 4.0),
                 effect: 120.5,
-                area: 0.05,
-                penetration: 50.0,
+                damage: crate::guns::AmmoDamage {
+                    min_effect: 0.5,
+                    max_effect: 2.0,
+                    penetration: 50.0,
+                    min_radius: 0.3,
+                    max_radius: 1.5,
+                },
                 local: DVec3::new(-3.5, 2.75, 0.0),
             }],
         };

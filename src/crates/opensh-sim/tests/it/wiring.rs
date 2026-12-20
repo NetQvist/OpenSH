@@ -586,9 +586,12 @@ fn flooding_makes_the_boat_heavy() {
         "{slow_deepest} {fast_deepest}"
     );
     // Blowing the tanks still brings a heavy boat up from 40 m, but later than a dry one.
-    // Deeper the same air moves less water (Boyle, `documentation/simulation/depth/dive-sequence.md`): a
-    // stopped boat with 40 % of her reserve flooded sinks faster than the blow catches her,
-    // 30 % goes down to about 140 m before she turns.
+    // One emergency order blows the first tenth of the main ballast at any depth, the
+    // ordinary blow the rest only near the surface, and the crew clears the room's water
+    // meanwhile (`documentation/simulation/depth/dive-sequence.md`): with 20 % of her
+    // reserve flooded a stopped boat goes down to about 65 m before she turns. Room 4 holds
+    // about 30 % of the reserve; wholly flooded it is not cleared at sea, and that one tenth
+    // does not lift her, so a heavier case shows no surfacing time.
     let surface = |water: f64| {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
@@ -606,9 +609,9 @@ fn flooding_makes_the_boat_heavy() {
         }
         None
     };
-    let (dry_up, heavy_up) = (surface(0.0), surface(0.3));
+    let (dry_up, heavy_up) = (surface(0.0), surface(0.2));
     eprintln!(
-        "surfacing from 40 m (stopped, blowing at once): dry {dry_up:?} s, 30 % flooded {heavy_up:?} s"
+        "surfacing from 40 m (stopped, blowing at once): dry {dry_up:?} s, 20 % flooded {heavy_up:?} s"
     );
     assert!(heavy_up.unwrap() > dry_up.unwrap());
 }

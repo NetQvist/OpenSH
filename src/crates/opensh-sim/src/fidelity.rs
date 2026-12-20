@@ -183,7 +183,7 @@ switches! {
     CampaignAirTakeoffDelay = "campaign_air_takeoff_delay", Extra;
     /// Direction-finding fixes on the boat's radio messages send campaign aircraft to her.
     CampaignAirDirectionFinding = "campaign_air_direction_finding", Extra;
-    /// AI gunners range in with a growing accuracy, an extra vertical error and a cap on the hull wear.
+    /// AI gunners range in with a growing accuracy, with an extra vertical error and the sea's share on the laying.
     AiGunneryWarmup = "ai_gunnery_warmup", Extra;
     /// A damaged aircraft breaks off its attack.
     AircraftDamageAbort = "aircraft_damage_abort", Extra;

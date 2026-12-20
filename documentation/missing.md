@@ -140,8 +140,9 @@ Gathered from the open items above; to be checked in play, then settled here.
 - Navigation map: (the patrol area is intentionally not drawn); warship and stale contacts; whether finishing a plot with a
   point other than the boat selected starts following.
 - Damage: hits and time to sink per class; a ship's slow sinking; a depth-charge leak timed;
-  the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5 with the
-  extra `realistic_damage_factors`, a guess; in Faithful the same); whether one room's crew repairs two damaged items together or one after the other.
+  the same hit on the boat with "Realistic vulnerability" on and off (OpenSH: × 1.5 only with
+  the extra `realistic_damage_factors`, a guess; in Faithful the switch changes no damage);
+  whether one room's crew repairs two damaged items together or one after the other.
 - Handling and sensors: the `open-values.md` priority A list.
 - Air attacks: how many passes an aircraft's stick of depth charges needs to sink a stopped,
   surfaced boat in stock (OpenSH: often one; the data's air charge, 10 m ± 5, against the

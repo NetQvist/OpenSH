@@ -5,7 +5,8 @@
 //!
 //! Faithful ([`Lead::Skill`], [`Pace::Measured`]): the aim is the remembered contact led by
 //! the crew's skill ([`skill_lead`]), re-aimed every tick; the speeds are
-//! [`measured_speed`]'s; a waiting escort stops; charges fall on any remembered aim.
+//! [`measured_speed`]'s; a waiting escort stops outside the leader's pattern
+//! ([`lead_keep_off`]); charges fall on any remembered aim.
 //!
 //! Hard escorts (*ours*, the user's rules that destroyers are deadly to a boat that only runs
 //! ahead, run in at flank speed and reacquire a contact lost after a run): the run in goes at
@@ -15,7 +16,8 @@
 //!
 //! Under both: a ship with throwers and no racks passes her aim abeam at a throw (she never
 //! throws under her own keel); an aim inside her turning circle is come round to at the
-//! slower speed and a passed point is opened out from, so no run circles the boat.
+//! slower speed and a passed point is opened out from, so no run circles the boat; while
+//! another leads, an escort keeps outside the leader's pattern ([`lead_keep_off`], *ours*).
 
 use super::*;
 
@@ -103,7 +105,13 @@ pub(super) fn attack_steer(
         row.phase = Phase::Approach;
         row.approach_since = tick;
         let to = flat(contact - body.position);
-        return listener_order(to.length(), bearing_of(to), approach, ctx.listener_standoff);
+        // Never inside another's pattern ([`lead_keep_off`]).
+        let standoff = if s.other_lead {
+            ctx.listener_standoff.max(s.lead_keep_off)
+        } else {
+            ctx.listener_standoff
+        };
+        return listener_order(to.length(), bearing_of(to), approach, standoff);
     }
     let aim = match tactics.lead {
         Lead::Skill => skill_lead(
@@ -124,6 +132,14 @@ pub(super) fn attack_steer(
             let speed = if s.charges_out { flank } else { close };
             return (Helm::Course(bearing_of(body.position - from)), speed);
         }
+    }
+    // Never inside another's pattern (*ours*, both doctrines, the rule that the AI never hurts
+    // its own side): while another escort leads, one within her keep-off of the aim
+    // ([`lead_keep_off`]) turns away from it at the slower speed and runs no pattern, so a
+    // waiting escort stops (faithful) or works the band (Hard) only outside it.
+    if !row.lead && s.other_lead && horizontal_hypot(aim - body.position) < s.lead_keep_off {
+        row.run = None;
+        return (Helm::Course(bearing_of(flat(body.position - aim))), close);
     }
     // A run is committed on a fix that gives the boat's range (sonar, eyes or radar), or a
     // hydrophone bearing on a track one gave no longer than [`FIRM_TRACK_AGE`] ago

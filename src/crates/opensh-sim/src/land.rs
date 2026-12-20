@@ -39,8 +39,9 @@
 //!   range error is twice that (ours). A round hits when it falls on the boat's outline as
 //!   seen from the site (length and beam by the aspect) plus [`FALL_BAND_M`] along the line
 //!   of fire (ours).
-//! - **A hit** strikes the hull like a ship's shell (`damage::shell_hit`, the round's
-//!   `MinEF`..`MaxEF` effect and hole). A miss is a splash (`ShellBurst`).
+//! - **A hit** strikes the hull like a ship's shell (`damage::shell_hit_record`, the round's
+//!   `MinEF`..`MaxEF` effect and its own record: `AP`, `MinRadius`/`MaxRadius`). A miss is a
+//!   splash (`ShellBurst`).
 //!
 //! - **Being shot** (`hits`): a site has hit points from its own damage zones (the
 //!   class's `.zon`, *data*) and stands on a footprint of its cfg `Length` × `Width`. A
@@ -400,10 +401,9 @@ pub struct LandShell {
     pub end: DVec3,
     /// Effect if it hits.
     pub effect: f64,
-    /// Hole area (m²) if it hits.
-    pub area: f64,
-    /// The round's penetration (`AP`).
-    pub penetration: f64,
+    /// The round's damage record (`AmmoDamageInfo`: its `AP` and its reach beyond the box it
+    /// strikes).
+    pub damage: crate::guns::AmmoDamage,
     /// Where a hit strikes, in the boat's frame: m forward of midships, height above the
     /// waterline (m), across (m, to starboard).
     pub local: DVec3,

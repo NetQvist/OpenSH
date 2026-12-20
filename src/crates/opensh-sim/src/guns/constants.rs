@@ -186,27 +186,6 @@ pub fn aim_height(aim: AimPoint, hull_height: f64) -> f64 {
 pub const MUZZLE_SPEED_SPREAD: f64 = 20.0;
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
 pub const MUZZLE_HEIGHT: f64 = 3.0;
-/// Hole diameter as a share of the round's `MinRadius` ×2 (the full-effect radius; reading
-/// *guess*), for rounds whose gun names no calibre.
-pub const HOLE_DIAMETER_SHARE: f64 = 0.5;
-/// Hole of a solid (AP) round, in calibres: it punches through about its own bore.
-/// *Guess* (history: a 20 mm round holes about 0.0003 m² of plating).
-pub const SOLID_HOLE_CALIBRES: f64 = 1.0;
-/// Hole of a bursting round (HE, AA, star) in plating, in calibres. *Guess* (a burst
-/// tears plating a few calibres wide).
-pub const BURST_HOLE_CALIBRES: f64 = 3.0;
-
-/// Diameter (m) of the hole a round makes: from the gun's calibre (*data*: the library
-/// name) × [`SOLID_HOLE_CALIBRES`] for AP, × [`BURST_HOLE_CALIBRES`] otherwise; without a
-/// calibre [`HOLE_DIAMETER_SHARE`] × 2 `MinRadius`. 8.8 cm AP 0.006 m², HE 0.055 m²;
-/// 20 mm AP 0.0003 m²; 5-inch AP 0.013 m².
-pub fn hole_diameter(calibre: Option<f64>, ammo: AmmoKind, damage: &AmmoDamage) -> f64 {
-    match calibre {
-        Some(c) if ammo == AmmoKind::ArmourPiercing => SOLID_HOLE_CALIBRES * c,
-        Some(c) => BURST_HOLE_CALIBRES * c,
-        None => HOLE_DIAMETER_SHARE * 2.0 * damage.min_radius,
-    }
-}
 /// Dispersion of aircraft guns against surface targets as a multiple of a steady mount's.
 /// *Guess* (a few per cent of strafing rounds hit a boat).
 pub const AIRCRAFT_GUN_SPREAD: f64 = 10.0;

@@ -62,6 +62,9 @@ pub(super) struct Situation {
     pub(super) leader_skill: f64,
     /// Another escort holds the lead of an attack on the same target (4.4 (A)).
     pub(super) other_lead: bool,
+    /// While another leads: how far this escort keeps from the aim, clear of the leader's
+    /// pattern ([`lead_keep_off`]; 0 otherwise).
+    pub(super) lead_keep_off: f64,
     /// The target is in sight of this escort's own eyes.
     pub(super) in_sight: bool,
     /// The target's depth now, if it is a live submarine.
@@ -420,11 +423,16 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         .map_or(state.asw.rows[i].skill.0, |r| r.skill.0);
     let target = state.asw.rows[i].target;
     // An attacking row is not on patrol: `ctx.hunting` holds it.
-    let other_lead = target.is_some()
-        && ctx.hunting.iter().any(|&j| {
-            let r = &state.asw.rows[j];
-            j != i && r.lead && r.mode == EscortMode::Attack && r.target == target
-        });
+    let leader = target
+        .and_then(|_| {
+            ctx.hunting.iter().copied().find(|&j| {
+                let r = &state.asw.rows[j];
+                j != i && r.lead && r.mode == EscortMode::Attack && r.target == target
+            })
+        })
+        .map(|j| UnitId(j as u32));
+    let other_lead = leader.is_some();
+    let lead_keep_off = leader.map_or(0.0, |l| lead_keep_off(state, l, id));
     let live_boat = target.filter(|t| {
         state
             .units
@@ -496,6 +504,7 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
         rolls,
         leader_skill,
         other_lead,
+        lead_keep_off,
         in_sight,
         boat_depth,
         water,

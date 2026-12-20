@@ -27,22 +27,9 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     },
                 });
                 let charge = state.damage.scale.charge(s.effect);
-                let calibre = state
-                    .guns
-                    .mounts(s.shooter)
-                    .get(usize::from(s.mount))
-                    .and_then(|m| m.gun.calibre());
-                let d = hole_diameter(calibre, s.ammo, &s.damage);
-                let area = std::f64::consts::PI * d * d / 4.0;
-                let _ = crate::damage::shell_hit(
-                    state,
-                    t,
-                    point,
-                    charge,
-                    s.damage.penetration,
-                    area,
-                    events,
-                );
+                // The round's own record: its armour piercing and its reach beyond the box
+                // it strikes (blast fall-off, holes under the sea).
+                let _ = crate::damage::shell_hit_record(state, t, point, charge, &s.damage, events);
                 hit_mount(state, s.shooter, t, charge, k as u64);
             }
             // A round on a dived boat's raised mast: the periscope alone takes it.

@@ -74,8 +74,9 @@ impl AmmoKind {
     }
 }
 
-/// Damage record of a round or store (`AmmoDamageInfo`; data units).
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+/// Damage record of a round or store (`AmmoDamageInfo`; data units). The default is no
+/// record (every field 0).
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct AmmoDamage {
     /// Smallest effect (`MinEF`).
     pub min_effect: f64,

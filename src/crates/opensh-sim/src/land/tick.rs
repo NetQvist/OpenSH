@@ -159,7 +159,6 @@ pub(super) fn fire(
     let impact = Tick(tick.0 + (flight * f64::from(TICKS_PER_SECOND)).ceil().max(1.0) as u64);
     let damage = gun.damage();
     let effect = damage.min_effect + r(2) * (damage.max_effect - damage.min_effect);
-    let diameter = crate::guns::hole_diameter(gun.calibre, AmmoKind::HighExplosive, &damage);
     let end = tb.position + tb.forward() * tb.speed * flight + perp * lateral + los * along;
     // The volley's pause, a share per round.
     let pause = r(3) * ai.max_fire_wait * crate::guns::skill_pause_factor(site.skill)
@@ -187,8 +186,7 @@ pub(super) fn fire(
         hit,
         end: DVec3::new(end.x, 0.0, end.z),
         effect,
-        area: std::f64::consts::PI * diameter * diameter / 4.0,
-        penetration: damage.penetration,
+        damage,
         local,
     });
     events.push(SimEvent {
@@ -226,15 +224,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     },
                 });
                 let charge = state.damage.scale.charge(s.effect);
-                let _ = crate::damage::shell_hit(
-                    state,
-                    t,
-                    point,
-                    charge,
-                    s.penetration,
-                    s.area,
-                    events,
-                );
+                let _ = crate::damage::shell_hit_record(state, t, point, charge, &s.damage, events);
             }
             _ => events.push(SimEvent {
                 tick,

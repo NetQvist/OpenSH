@@ -13,7 +13,8 @@ name the file and section where the value is documented; the code constant is ma
 | `weapons.md` | Torpedoes, the TDC, boat and ship guns, flak. | measuring torpedoes, the TDC or gunnery. |
 | `supplies.md` | Air, oxygen, fuel, food and what they cost. | measuring air, oxygen, fuel or food use. |
 | `damage.md` | Flooding, fires, repairs, the crew. | measuring flooding, fire, repair or crew effects. |
-| `sensors.md` | Detection ranges, escorts, aircraft. | measuring detection, escorts or aircraft. |
+| `sensors.md` | Detection, light, hydrophone and sonar, periscopes, weather, time compression, collisions, detail levels. | measuring detection, the periscope, light or weather. |
+| `escorts-aircraft.md` | Escort behaviour, hunting and charges, the convoy screen, aircraft patrols and attacks. | measuring escorts or aircraft. |
 | `rendering-world.md` | Rendering and world: culling, fog, sky, weather, light, relief, under water, water colour, clouds, materials. | tuning how the scene looks, or checking the sky, sea or weather. |
 | `rendering-effects-crew.md` | Rendering: hull marks, sinking, hull spray and streams, effects from the data, crew figures, crew page, periscope. | tuning effects or the crew screen in play. |
 | `audio-ui-campaign/README.md` | Speech, music, ambience, the interface and the campaign world. | checking speech, music, interface or campaign-world numbers. |

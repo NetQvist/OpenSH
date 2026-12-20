@@ -1,11 +1,14 @@
 //! Real-data group `real_asw_kill`: a dived Type VIIC (the slice scenario's boat) lies
 //! still or runs straight ahead at a set depth, and one destroyer of the data that knows
-//! where she is (told the datum, sonar on) hunts her by day in a calm sea, with realistic
-//! damage (the realism switches for vulnerability and repair time on). Under either escort
-//! doctrine the destroyer is never hurt by her own charges. Hard escorts: every case must
-//! end with the boat lost to the destroyer's depth charges (a boat does not escape a
-//! destroyer that knows where she is just by running ahead). Faithful escorts: over many
-//! seeds a boat that only runs ahead is lost at least at [`FAITHFUL_KILL_FLOOR`]'s rate.
+//! where she is (told the datum, sonar on) hunts her by day in a calm sea, with the realism
+//! switches for vulnerability and repair time on. Under either escort doctrine the
+//! destroyer is never hurt by her own charges. Hard escorts: the extra
+//! `realistic_damage_factors` is on too, so the vulnerability switch multiplies the damage
+//! to the boat (`damage::vulnerability`), and every case must end with the boat lost to the
+//! destroyer's depth charges (a boat does not escape a destroyer that knows where she is
+//! just by running ahead). Faithful escorts run pure Faithful (no extra on, so the realism
+//! switches only count toward the percentage): over many seeds a boat that only runs ahead
+//! is lost at least at [`FAITHFUL_KILL_FLOOR`]'s rate.
 //! Run: `OPENSH_DATA=../assets/stock
 //! OPENSH_DATA_OAE=../assets/oae OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh-sim
 //! --profile realtest --test it real_asw_kill -- --ignored --nocapture` (or
@@ -16,7 +19,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use opensh_sim::asw::{self, AswLibrary, LauncherKind, escort};
 use opensh_sim::data::UnitCatalog;
-use opensh_sim::fidelity::EscortDoctrine;
+use opensh_sim::fidelity::{EscortDoctrine, Switch};
 use opensh_sim::physics::KNOT;
 use opensh_sim::sensors::SensorEnvironment;
 use opensh_sim::state::{ClassParams, UnitClass};
@@ -220,10 +223,15 @@ fn run_case(vfs: &Vfs, destroyer: &Destroyer, case: Case) -> Outcome {
     state.sensors.sky = None;
     state.asw.date = case.date;
     state.weapons.config.date = Some(case.date);
-    // Realistic damage: the realism switches "Realistic vulnerability" and "Realistic
-    // repair time" on (the rest stay at the Normal preset).
+    // The realism switches "Realistic vulnerability" and "Realistic repair time" on (the
+    // rest stay at the Normal preset). Under Hard escorts the extra
+    // `realistic_damage_factors` makes the vulnerability switch multiply the boat's damage,
+    // as the Hard matrix was fitted with; the Faithful cases keep every extra off.
     state.realism.realistic_vulnerability = true;
     state.realism.realistic_repair_time = true;
+    if case.doctrine == EscortDoctrine::Hard {
+        state.fidelity.set(Switch::RealisticDamageFactors, true);
+    }
     state.sensors.environment = SensorEnvironment {
         daylight: 1.0,
         visibility: 20_000.0,

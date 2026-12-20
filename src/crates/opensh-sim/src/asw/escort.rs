@@ -20,8 +20,10 @@ use crate::sensors::acoustic::{Fix, hostile};
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use approach::*;
+use friends::*;
 pub(crate) use think::*;
 mod approach;
+mod friends;
 mod plan;
 mod regain;
 mod save;
@@ -1005,7 +1007,8 @@ pub fn tell_datum(state: &mut SimState, id: UnitId, datum: DVec3) -> Result<(), 
 /// boat's real depth at the last detection, else the remembered one; without one, the
 /// charge's default depth) ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`] (4.6 (A)) and
 /// no shallower than the ship's own safe setting ([`self_safe_setting`]); its own precision
-/// comes in [`super::launch`].
+/// comes in [`super::launch`]. No charge goes in the water while a ship of her own side could
+/// be within its reach when it goes off ([`friend_in_reach`]).
 pub(crate) fn run_patterns(
     state: &mut SimState,
     launches: &mut Vec<(DVec3, usize, f64, f64)>,
@@ -1040,6 +1043,11 @@ pub(crate) fn run_patterns(
             height: 0.0,
             displacement: 0.0,
         });
+        // No charge that could reach a ship of her own side when it goes off: she holds her
+        // releases this tick (*ours*, [`friend_in_reach`]).
+        if friend_in_reach(state, id, body.speed.abs(), &hull) {
+            continue;
+        }
         let length = hull.length;
         let fwd = body.forward();
         let right = DVec3::new(body.heading.cos(), 0.0, body.heading.sin());

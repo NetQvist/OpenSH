@@ -4,8 +4,9 @@
 //! volley, health, cooldown, target, land-site target, laying time, training,
 //! elevation, range-estimate bias, rounds fired, volleys at the target and the kind
 //! loaded; the stations' fire modes, ordered targets and sites, chosen ammunition and
-//! manned flags; the player flag; and the shells in flight (a round at aircraft with its
-//! flight: position, velocity, drag, fuse and range).
+//! manned flags; the player flag; and the shells in flight (a round flown as a real shell,
+//! at aircraft or an AI ship's round at a ship or boat, with its flight: position,
+//! velocity, drag, fuse and range).
 //!
 //! Left out: the gun parameters (`Mount::gun`, `Arc` data from the library), the library,
 //! the AI gunnery constants and the storm limit (read from the data by `equip`).

@@ -106,8 +106,12 @@ impl Game {
         if let Some(me) = self.link.player_id() {
             self.link.order(me, opensh_sim::Command::EchoSounding);
         }
+        // The navigator's sounding, with his error (`sounded_depth_under_keel`).
         if let Some(snap) = self.link.latest()
-            && let Some(d) = snap.player.as_ref().and_then(|p| p.depth_under_keel)
+            && let Some(d) = snap
+                .player
+                .as_ref()
+                .and_then(|p| p.sounded_depth_under_keel)
         {
             let r = opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
             self.log.report(snap.tick, r);

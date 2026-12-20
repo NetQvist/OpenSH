@@ -33,34 +33,13 @@ pub(super) fn shell_compartment_damage(scale: &EffectScale, charge: f64, share: 
 /// waterline, the swell's few decimetres).
 pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// Height above a boat's water line (m) below which a round reaches the pressure hull
-/// (holes it and its compartment, as below the water). *Guess*, fitted (with the AI
-/// guns' ranging, `guns::AI_RANGING_START`) to the observation of a stock merchant
+/// (holes it and its compartment, as below the water). *Guess*; its target is the
+/// observation of a stock merchant
 /// shelling a surfaced boat at 900 m (by an agent playing the original stock game,
-/// 2026-12-12): 10–17 % of the hull lost in ten minutes (was 0.5 m: 0–9 %).
+/// 2026-12-12): 10–17 % of the hull lost in ten minutes. The value awaits a refit against
+/// the AI's flown rounds (no ranging warm-up outside the extra `ai_gunnery_warmup`, each
+/// round with its own record), with the `real_shelling` bounds.
 pub const SHELL_WATERLINE_BAND: f64 = 0.8;
-
-/// A direct shell hit (`guns`, `land`) of `charge` (the damage model's scale) and armour
-/// piercing `penetration` (`AP`) with no reach beyond the box it strikes: [`shell_hit_record`]
-/// with an outer radius of 0. `_hole_area` is not used: a ship's zones and a boat's rooms
-/// are holed by the damage they take.
-pub(crate) fn shell_hit(
-    state: &mut SimState,
-    unit: UnitId,
-    position: DVec3,
-    charge: f64,
-    penetration: f64,
-    _hole_area: f64,
-    events: &mut Vec<SimEvent>,
-) -> Option<crate::crew::Compartment> {
-    let record = crate::guns::data::AmmoDamage {
-        min_effect: 0.0,
-        max_effect: 0.0,
-        penetration,
-        min_radius: 0.0,
-        max_radius: 0.0,
-    };
-    shell_hit_record(state, unit, position, charge, &record, events)
-}
 
 /// A shell hit (`guns`, `land`): `charge` on the damage model's scale (the round's effect,
 /// drawn between the record's `MinEF` and `MaxEF`, through the data's [`EffectScale`]),
@@ -530,7 +509,7 @@ fn on_casing_zone(row: &Row, c: usize, along: f64) -> bool {
     }
 }
 
-/// One shell on boat compartment `c` (see [`shell_hit`]) at `height` above the sea:
+/// One shell on boat compartment `c` (see [`shell_hit_record`]) at `height` above the sea:
 /// the structure share and one item, picked by `roll` (0..1) among the places the round
 /// can reach: on the tower (above the casing) the bridge and flak items, on the casing
 /// the deck gun and the snorkel where the casing zone is ([`on_casing_zone`]) and the

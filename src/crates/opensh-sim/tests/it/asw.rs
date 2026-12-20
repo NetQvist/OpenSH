@@ -319,9 +319,19 @@ fn a_faithful_escort_attacks_the_remembered_contact_on_random_clocks() {
     let t = w.run_until(1800.0, launched);
     let t = t.expect("charges launched within 30 min");
     let real = w.state.bodies[w.boat.index()].depth();
-    w.run(60.0);
+    // She keeps attacking while the boat lives: with fixes every second or so until the
+    // drop, the first pattern can sink her (the boat as loud as her data makes her), and a
+    // hunt whose target is lost ends (back on patrol).
+    for _ in 0..60 {
+        w.run(1.0);
+        if w.state.units[w.boat.index()].alive {
+            assert_eq!(w.state.asw.escort(escort).unwrap().mode, EscortMode::Attack);
+        }
+    }
     let view = w.state.asw.escort(escort).unwrap();
-    assert_eq!(view.mode, EscortMode::Attack);
+    if !w.state.units[w.boat.index()].alive {
+        assert_eq!(view.mode, EscortMode::Patrol);
+    }
     assert!(view.attacks >= 1 && !view.committed && !view.listener);
     let depths: Vec<f64> = w
         .events
@@ -339,6 +349,72 @@ fn a_faithful_escort_attacks_the_remembered_contact_on_random_clocks() {
         "{depths:?}"
     );
     assert_eq!(w.state.damage.integrity(escort), 1.0);
+}
+
+/// Two escorts hunt one boat shallow (where the charges' settings reach farthest up), a
+/// stopped merchant of their side lying on her track where the attack comes: under either
+/// doctrine no ship of the side is hurt by the escorts' charges (*ours*: the AI never hurts
+/// its own side). The escort not leading keeps outside the leader's pattern, and no charge
+/// goes in the water while a ship of her side could be within its reach.
+#[test]
+fn no_escort_is_hurt_by_friendly_charges() {
+    // The merchant this far east of the boat's start (the boat runs east at 4 kt: about
+    // where she is when the first pattern falls).
+    const MERCHANT_AHEAD: f64 = 400.0;
+    for doctrine in [EscortDoctrine::Faithful, EscortDoctrine::Hard] {
+        for depth in [15.0, 30.0] {
+            let mut w = World::new(at(0.0, 800.0, depth), 90.0, 4.0 * KNOT, 0.0, Side::Allies)
+                .escorts(doctrine);
+            w.state.asw.date = 19420601;
+            let e = w.state.add_class(asw::stand_in_escort_class());
+            let second = w.state.spawn(
+                "escort 2",
+                UnitKind::Ship,
+                Side::Allies,
+                e,
+                false,
+                Body {
+                    position: DVec3::new(300.0, 0.0, 0.0),
+                    ..Body::default()
+                },
+            );
+            let m = w.state.add_class(merchant_class());
+            let merchant = w.state.spawn(
+                "merchant",
+                UnitKind::Ship,
+                Side::Allies,
+                m,
+                false,
+                Body {
+                    position: at(0.0, 800.0, 0.0) + DVec3::new(MERCHANT_AHEAD, 0.0, 0.0),
+                    heading: std::f64::consts::FRAC_PI_2,
+                    ..Body::default()
+                },
+            );
+            w.run(1200.0);
+            let launched = |by: UnitId| {
+                w.events
+                    .iter()
+                    .filter(|ev| {
+                        matches!(ev.kind, SimEventKind::DepthChargeLaunched { escort, .. } if escort == by)
+                    })
+                    .count()
+            };
+            let (first, other) = (launched(w.escort), launched(second));
+            eprintln!(
+                "{doctrine:?}, boat at {depth} m: charges {first} + {other}, boat alive {}",
+                w.state.units[w.boat.index()].alive
+            );
+            assert!(first + other > 0, "{doctrine:?} {depth}: no charge dropped");
+            for id in [w.escort, second, merchant] {
+                assert_eq!(
+                    w.state.damage.integrity(id),
+                    1.0,
+                    "{doctrine:?}, boat at {depth} m: ship {id:?} hurt"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -945,10 +1021,11 @@ fn an_escort_makes_no_ramming_run_and_spares_a_surfaced_boat_its_charges() {
 }
 
 #[test]
-fn pumps_are_heard_and_silent_running_stops_them() {
+fn silent_running_stops_the_trim_pumps_and_the_constant_noise() {
     const LEAK: f64 = 0.02;
-    // With the extra `crew_trim_compensation`: after a near miss the crew's trim pumps run
-    // and the boat is louder; rigged for silent running they stop and the water stays.
+    // With the extra `crew_trim_compensation`: after a near miss the crew's trim pumps run;
+    // rigged for silent running they stop and the water stays, and the boat loses the
+    // constant term of her noise (the pumps themselves add nothing to it).
     let flood = |silent: bool| {
         let mut w = World::new(at(0.0, 0.0, 60.0), 0.0, 0.0, 0.0, Side::Neutral);
         let mut trim = opensh_sim::fidelity::Fidelity::default();
@@ -997,8 +1074,9 @@ fn pumps_are_heard_and_silent_running_stops_them() {
         )
     };
     // The enemy hears the cube-law noise of twoteam/ai_escorts_spec_two_team.md 2.10 (A): a
-    // stopped boat's 0.013 unless she runs silent (the old relative-noise model, `quiet`, is
-    // printed only).
+    // stopped boat's constant term, `BOAT_NOISE_CONSTANT_FACTOR` × the hydrophone's
+    // `Sensitivity` (stock 0.039), unless she runs silent (the relative-noise model, `quiet`,
+    // is printed only).
     let (early, late, pumping, noise, quiet) = flood(false);
     eprintln!("pumping: flooding {early:.4} -> {late:.4}, noise {noise:.3} (old model {quiet:.3})");
     let loud = noise;

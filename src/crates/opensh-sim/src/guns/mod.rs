@@ -279,7 +279,7 @@ pub struct Mount {
     bias: f64,
     /// Rounds fired in total.
     pub fired: u32,
-    /// Volleys finished (a new aim point on a surfaced boat each, [`silhouette_aim`]).
+    /// Volleys finished (a new aim point each, [`ai_aim_point`]; the volley's draws).
     volleys: u32,
     /// Volleys finished at the current target (an AI gun's ranging, [`ranging_factor`]).
     ranged: u32,
@@ -422,8 +422,9 @@ pub struct Shell {
     pub damage: AmmoDamage,
     /// Effect if it hits (drawn between `MinEF` and `MaxEF`).
     pub effect: f64,
-    /// A round flown as a real shell (fire at aircraft, `flak`): its state in flight;
-    /// `None` for the others (their fate is decided when fired).
+    /// A round flown as a real shell (fire at aircraft, `flak`; an AI ship's rounds at ships
+    /// and boats, `shells::fly_surface`): its state in flight; `None` for the others (their
+    /// fate is decided when fired).
     pub flight: Option<Flight>,
 }
 

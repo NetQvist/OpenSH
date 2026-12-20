@@ -417,6 +417,10 @@ pub struct PlayerView {
     /// Water under the keel (metres; the least along the hull), `None` where the sea floor
     /// is unknown (`seabed`; the depth-under-keel gauge and the sonar operator).
     pub depth_under_keel: Option<f64>,
+    /// The navigator's sounded water under the keel (metres; `None` where the sea floor is
+    /// unknown): [`Self::depth_under_keel`] with his error drawn for this tick
+    /// (`sensors::acoustic::sounded_depth`), what he reports when asked.
+    pub sounded_depth_under_keel: Option<f64>,
     /// Depth of the sea floor under the boat's midship (metres), if known.
     pub seabed_depth: Option<f64>,
     /// The boat touches the sea floor (resting on the bottom or aground).
@@ -534,6 +538,7 @@ impl Default for PlayerView {
             tdc: None,
             keel_depth: 0.0,
             depth_under_keel: None,
+            sounded_depth_under_keel: None,
             seabed_depth: None,
             on_bottom: false,
             layer_quiet: 0.0,
@@ -932,6 +937,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         tdc: tdc::view(state, id),
         keel_depth: depths.keel_depth(body.depth()),
         depth_under_keel: crate::seabed::depth_under_keel(state, id),
+        sounded_depth_under_keel: crate::sensors::acoustic::sounded_depth(state, id),
         seabed_depth: state.seabed.floor_under(id),
         on_bottom: state.seabed.in_contact(id)
             && crate::seabed::depth_under_keel(state, id).is_some_and(|d| d < 0.1),
