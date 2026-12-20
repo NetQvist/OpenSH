@@ -7,7 +7,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 
 | File | Covers | Read when |
 |------|--------|-----------|
-| `running.md` | Running: command line, scenarios, options. | starting the game or adding a flag. |
+| `running.md` | Running: command line, scenarios, options, scenario files, the typed trace (`--trace`). | starting the game, adding a flag or a scenario-file key, or reading a trace. |
 | `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
 | `settings.md` | Settings file. | adding a persisted setting. |
 | `languages.md` | Text, speech and keyboard languages: what a set offers, defaults, which files switch, OpenSH's German table, fonts. | touching a per-language file or OpenSH's own strings. |

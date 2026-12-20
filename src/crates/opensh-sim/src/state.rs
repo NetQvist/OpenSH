@@ -236,6 +236,13 @@ pub struct SimState {
     /// The realism switches; set them with [`SimState::set_realism`] so the systems
     /// follow (default: the data's `[Normal]` preset).
     pub realism: realism::Realism,
+    /// The fidelity setting (`fidelity`): profile, escort doctrine and switches; set it
+    /// with [`SimState::set_fidelity`] (default: Faithful, every switch off). Saved.
+    pub fidelity: crate::fidelity::Fidelity,
+    /// The run's overrides of the registered tunables (`tunables`; empty by default);
+    /// systems read `tunables.get(..)`. Set with [`SimState::set_tunables`]. Saved when
+    /// not empty.
+    pub tunables: crate::tunables::Tunables,
     /// Origin of the mission frame (map position of the frame's 0), set by the mission
     /// loader; used to place groups added later (`mission::spawn_group`).
     pub mission_origin: Option<opensh_core::coords::WorldPos>,
@@ -376,6 +383,18 @@ impl SimState {
     pub fn set_realism(&mut self, realism: realism::Realism) {
         self.realism = realism;
         self.tdc.config.manual_targeting = realism.manual_targeting;
+    }
+
+    /// Sets the fidelity setting (`fidelity::Fidelity`); call it before the first tick (a
+    /// load restores the saved one).
+    pub fn set_fidelity(&mut self, fidelity: crate::fidelity::Fidelity) {
+        self.fidelity = fidelity;
+    }
+
+    /// Sets the run's tunable overrides (`tunables::Tunables`); call it before the first
+    /// tick (a load restores the saved ones).
+    pub fn set_tunables(&mut self, tunables: crate::tunables::Tunables) {
+        self.tunables = tunables;
     }
 
     /// Sets the data set's tuning (`tuning::Tuning`, resolved by the executable from the

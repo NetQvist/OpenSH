@@ -38,3 +38,35 @@ without tuning are unchanged.
 
 Tests: `tuning.rs` unit
 tests, `tests/it/tuning.rs`.
+
+## Tunables
+
+Module `tunables` (`src/crates/opensh-sim/src/tunables.rs`). OpenSH's own constants (reference
+targets, guesses, choices, tunings and fits) that a run may override, each a named entry of one registry, so every
+such value is listed, bounded and testable. Values the data carries are never registered: they
+are read from the data (`instructions/code-conventions.md`, Layering).
+
+- **Registry** (`REGISTRY`, one `TunableDef` per entry): a stable key `<area>.<name>`, the
+  default, the bounds an override must keep, the unit, the value marker (*reference*, *guess*,
+  *ours*, *tuning*, *our fit*) and one line on what it does. Each entry has a typed id (`Tunable`);
+  systems read `state.tunables.get(Tunable::...)`, never a string key on the tick.
+- **Overrides** (`Tunables`, in `SimState::tunables`, set with `SimState::set_tunables` before
+  the first tick): only the values a run changes; empty by default, which is every default.
+- **Override file** (`--tune <file>`, the scenario file's `tune` line; headless only, the window
+  never reads one): one `key = value` per line, `#` starts a comment. An unknown key, a value
+  that is not a number or lies outside the bounds, and a key given twice stop the start.
+- `opensh --list-tunables` prints the registry: key, default, bounds, unit, marker, meaning.
+- **Saved** in the sim save's `tunables` member (key → value) only when not empty, so a replay
+  or a patrol save of a tuned run reproduces it; a save without the member has no overrides, one
+  with an unknown key or a value out of bounds is refused. A run's trace header lists them
+  (`../game/running.md`, "Trace").
+
+| Key | Default | Bounds | Unit | Marker | Read by |
+|-----|---------|--------|------|--------|---------|
+| `sensors.corridor_margin` | 50 | 0–500 | m | *reference* | hulls blocking an enemy eye: the sight corridor's extra width at the observer's end (`sensors.md`, "Hulls block sight"; `sensors::blocking::CORRIDOR_MARGIN` is the default) |
+| `sensors.periscope_raise_factor` | 1.3 | 0.25–4 | × | *tuning* | how much faster the masts move than the data's `ext_time` (`sensors-periscopes-acoustic.md`, Periscopes; `sensors::periscope::RAISE_SPEED_FACTOR` is the default) |
+
+Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
+marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.
+
+Tests: `tunables.rs` unit tests (registry order and bounds, the file's rules, the saved form).

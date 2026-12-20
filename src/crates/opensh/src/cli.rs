@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use opensh_render::BackendChoice;
+use opensh_sim::fidelity::{EscortDoctrine, Fidelity, Profile, SwitchSetting};
+use opensh_sim::realism::{KEYS, Preset, Realism, RealismSettings};
 
 /// `--view`'s default: the external camera (headless, or without the original's HUD).
 pub const DEFAULT_VIEW: &str = "external";
@@ -110,6 +112,41 @@ pub struct Args {
     /// Wind speed in m/s (0–15), overriding the mission's (sea state; a testing aid).
     #[arg(long)]
     pub wind: Option<f64>,
+    /// Headless: the wind's direction in compass degrees, overriding the scenario's (a
+    /// testing aid; with `--wind`, or alone).
+    #[arg(long, allow_negative_numbers = true)]
+    pub wind_heading: Option<f64>,
+    /// Headless: the fidelity profile, `faithful` (the default), `corrected` or `opensh+`
+    /// (`documentation/simulation/fidelity.md`).
+    #[arg(long, value_name = "PROFILE")]
+    pub fidelity: Option<Profile>,
+    /// Headless: how escorts hunt, `faithful` (the default) or `hard`.
+    #[arg(long, visible_alias = "escort-profile", value_name = "DOCTRINE")]
+    pub escorts: Option<EscortDoctrine>,
+    /// Headless: a fidelity switch on or off whatever the profile says, `<name>=on|off`
+    /// (repeatable; `documentation/simulation/fidelity.md` lists the switches).
+    #[arg(long = "switch", value_name = "NAME=on|off")]
+    pub switches: Vec<SwitchSetting>,
+    /// Headless: the realism switches, comma-separated items applied in order: a preset of
+    /// the data (`easy`, `normal`, `hard`, `realistic`) or `<Key>=on|off` with a key of the
+    /// data's realism presets (e.g. `realistic,DudTorpedoes=off`); the rest from the data's
+    /// `normal` preset.
+    #[arg(long, value_name = "SPEC")]
+    pub realism: Option<String>,
+    /// Headless: tunable overrides from this file (`key = value` lines;
+    /// `documentation/simulation/tuning.md`, "Tunables"); the window never reads one.
+    #[arg(long, value_name = "FILE")]
+    pub tune: Option<PathBuf>,
+    /// Print the registry of tunables (key, default, bounds, unit, marker, meaning) and exit.
+    #[arg(long)]
+    pub list_tunables: bool,
+    /// Headless: write a typed trace of the run to this file (JSON Lines: a header, unit
+    /// samples and events; `documentation/game/running.md`, "Trace").
+    #[arg(long, value_name = "FILE")]
+    pub trace: Option<PathBuf>,
+    /// Headless: the trace's sample interval in simulated seconds (default 0.5).
+    #[arg(long, value_name = "SECONDS")]
+    pub trace_every: Option<f64>,
     /// Start the scenario at this hour of the day (0–23, the mission's clock) instead of
     /// its own (a testing aid: night scenes, night profiling).
     #[arg(long)]
@@ -389,6 +426,10 @@ impl Args {
             Ok(a) => a,
             Err(e) => e.exit(),
         };
+        if args.list_tunables {
+            print!("{}", opensh_sim::tunables::listing());
+            std::process::exit(0);
+        }
         args.size_given = ["width", "height"]
             .iter()
             .any(|k| matches.value_source(k) == Some(ValueSource::CommandLine));
@@ -440,6 +481,67 @@ impl Args {
     pub fn builtin(&self) -> &str {
         self.scenario.as_deref().unwrap_or("slice")
     }
+
+    /// The fidelity setting the flags ask for (`--fidelity`, `--escorts`, `--switch`).
+    pub fn fidelity_setting(&self) -> Fidelity {
+        let mut f = Fidelity::new(self.fidelity.unwrap_or_default());
+        f.escorts = self.escorts.unwrap_or_default();
+        for &s in &self.switches {
+            f.apply(s);
+        }
+        f
+    }
+
+    /// The trace's sample interval in seconds (`--trace-every`, default 0.5).
+    pub fn trace_interval(&self) -> f64 {
+        self.trace_every.unwrap_or(DEFAULT_TRACE_EVERY)
+    }
+}
+
+/// `--trace-every`'s default: a sample every half second of game time (*ours*).
+pub const DEFAULT_TRACE_EVERY: f64 = 0.5;
+
+/// The realism switches a `--realism` spec gives: comma-separated items applied in order
+/// over the data's `[Normal]` preset; an item is a preset name (`easy`, `normal`, `hard`,
+/// `realistic`) or `<Key>=on|off` with a key of the presets ([`KEYS`]; case and `_`
+/// ignored, so `dud_torpedoes=off` works too).
+pub fn parse_realism(spec: &str, settings: &RealismSettings) -> anyhow::Result<Realism> {
+    let squash = |s: &str| s.trim().to_ascii_lowercase().replace('_', "");
+    let mut flags = settings.preset(Preset::Normal).flags();
+    for item in spec.split(',').map(str::trim).filter(|i| !i.is_empty()) {
+        if let Some((key, value)) = item.split_once('=') {
+            let i = KEYS
+                .iter()
+                .position(|k| squash(k) == squash(key))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "--realism: unknown key `{key}` (one of {})",
+                        KEYS.join(", ")
+                    )
+                })?;
+            flags[i] = match squash(value).as_str() {
+                "on" | "true" | "1" => true,
+                "off" | "false" | "0" => false,
+                v => anyhow::bail!("--realism: `{key}={v}` is neither on nor off"),
+            };
+        } else {
+            let preset = [
+                Preset::Easy,
+                Preset::Normal,
+                Preset::Hard,
+                Preset::Realistic,
+            ]
+            .into_iter()
+            .find(|p| squash(p.section()) == squash(item))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--realism: unknown preset `{item}` (easy, normal, hard, realistic)"
+                )
+            })?;
+            flags = settings.preset(preset).flags();
+        }
+    }
+    Ok(Realism::from_flags(flags))
 }
 
 /// The start camera the flags ask for, with the data set's optics and station cameras.
@@ -467,4 +569,53 @@ pub fn start_view(
         cameras: std::sync::Arc::clone(&rules.cameras),
         ..View::default()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_sim::fidelity::Switch;
+
+    #[test]
+    fn realism_specs_apply_presets_and_keys_in_order() {
+        let s = RealismSettings::default();
+        assert_eq!(parse_realism("", &s).unwrap(), s.preset(Preset::Normal));
+        let r = parse_realism("realistic, DudTorpedoes=off,limited_fuel=on", &s).unwrap();
+        assert!(r.manual_targeting && !r.dud_torpedoes && r.limited_fuel);
+        let r = parse_realism("ManualTargetingSystem=on", &s).unwrap();
+        assert!(
+            r.manual_targeting && r.limited_batteries,
+            "over the normal preset"
+        );
+        assert!(parse_realism("nightmare", &s).is_err());
+        assert!(parse_realism("NoSuchKey=on", &s).is_err());
+        assert!(parse_realism("DudTorpedoes=maybe", &s).is_err());
+    }
+
+    #[test]
+    fn fidelity_flags_make_the_setting() {
+        let args = Args::parse_from([
+            "opensh",
+            "--fidelity",
+            "corrected",
+            "--escorts",
+            "hard",
+            "--switch",
+            "air_costs=on",
+            "--switch",
+            "sensor_flags_as_written=off",
+        ]);
+        let f = args.fidelity_setting();
+        assert_eq!(
+            (f.profile, f.escorts),
+            (Profile::Corrected, EscortDoctrine::Hard)
+        );
+        assert!(f.on(Switch::AirCosts) && !f.on(Switch::SensorFlagsAsWritten));
+        assert_eq!(
+            Args::parse_from(["opensh"]).fidelity_setting(),
+            Fidelity::default()
+        );
+        assert!(Args::try_parse_from(["opensh", "--fidelity", "best"]).is_err());
+        assert!(Args::try_parse_from(["opensh", "--switch", "nope=on"]).is_err());
+    }
 }

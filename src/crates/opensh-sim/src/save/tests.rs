@@ -217,3 +217,39 @@ fn a_wreck_released_at_rest_saves_and_loads_back() {
     run(&mut b, 600);
     assert_eq!(save_text(&a), save_text(&b));
 }
+
+#[test]
+fn fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults() {
+    use crate::fidelity::{EscortDoctrine, Fidelity, Profile, Switch};
+    use crate::tunables::{Tunable, Tunables};
+    let mut a = scenario();
+    let mut fidelity = Fidelity::new(Profile::OpenShPlus);
+    fidelity.escorts = EscortDoctrine::Hard;
+    fidelity.set(Switch::AirCosts, false);
+    a.set_fidelity(fidelity.clone());
+    let mut tuned = Tunables::default();
+    tuned.set(Tunable::CorridorMargin, 75.0).unwrap();
+    a.set_tunables(tuned.clone());
+    run(&mut a, 200);
+    let doc = SaveDoc::parse(&save_text(&a)).unwrap();
+    // The scenario made again starts with other settings: the save's come back.
+    let mut b = scenario();
+    b.set_fidelity(Fidelity::new(Profile::Corrected));
+    restore(&mut b, &doc, None).unwrap();
+    assert_eq!((&b.fidelity, &b.tunables), (&fidelity, &tuned));
+    let diff = differences(&a, &b);
+    assert!(diff.is_empty(), "{diff:#?}");
+    // An untuned run writes no `tunables` member; a save without either member loads as
+    // Faithful with no overrides.
+    let plain = SaveDoc::parse(&save_text(&scenario())).unwrap();
+    assert!(plain.get("sim").unwrap().get("tunables").is_none());
+    let mut old = doc.clone();
+    let sim = old.get_mut("sim").unwrap().as_object_mut().unwrap();
+    assert!(sim.remove("fidelity").is_some() && sim.remove("tunables").is_some());
+    let mut c = scenario();
+    c.set_fidelity(fidelity);
+    c.set_tunables(tuned);
+    restore(&mut c, &old, None).unwrap();
+    assert_eq!(c.fidelity, Fidelity::default());
+    assert!(c.tunables.is_empty());
+}

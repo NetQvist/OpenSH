@@ -43,7 +43,9 @@
 //! | [`collision`] | unit-unit hull collisions on the data's `.zon` boxes: separation, impulse, damage to the struck zones | core |
 //! | `broad` | the spatial broad phase of the pairwise queries: points sorted along x, id sets | core |
 //! | [`realism`] | the realism switches and presets (`GameplaySettings.cfg`) | core |
+//! | [`fidelity`] | the fidelity setting: profile, escort doctrine, switches | core |
 //! | [`tuning`] | per-data-set values the data cannot express | core |
+//! | [`tunables`] | the registry of OpenSH's own constants a run may override | core |
 //! | [`damage`] | hull integrity, flooding, sinking | damage |
 //! | [`credit`] | credit for deaths: which units the player's weapons or hull hit | damage |
 //! | [`fire`] | fires, cargo explosions, burning oil on the sea | damage |
@@ -74,6 +76,7 @@ pub mod debug_view;
 pub mod deck_cargo;
 pub mod detail;
 pub mod event;
+pub mod fidelity;
 pub mod fire;
 pub mod fit;
 pub mod fittings;
@@ -103,6 +106,7 @@ pub mod step;
 pub mod supplies;
 pub mod tdc;
 pub mod time;
+pub mod tunables;
 pub mod tuning;
 pub mod weapons;
 pub mod weather;

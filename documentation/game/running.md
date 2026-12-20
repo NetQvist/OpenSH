@@ -26,6 +26,10 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--menu` | window: start in the main menu (also the default without `--mission`, `--scenario`, `--campaign`) |
 | `--menu-script "<steps>"` | headless: drive the menus first (see "Front end"); a launched mission then runs for `--seconds`/`--ticks` (alone: 0 ticks) |
 | `--config <file>` | the user settings file (see "Settings file"); headless runs read one only when given |
+| `--realism <spec>` | headless: the realism switches, comma-separated items applied in order over the data's `[Normal]` preset: a preset of the data (`easy`, `normal`, `hard`, `realistic`) or `<Key>=on\|off` with a key of the data's presets (`DudTorpedoes=off`; case and `_` ignored), e.g. `realistic,DudTorpedoes=off` |
+| `--fidelity faithful\|corrected\|opensh+`, `--escorts faithful\|hard` (also `--escort-profile`), `--switch <name>=on\|off` (repeatable) | headless: the fidelity setting: profile (default `faithful`), escort doctrine (default `faithful`) and switches set apart from the profile (`simulation/fidelity.md`) |
+| `--tune <file>` | headless: tunable overrides, `key = value` lines (`simulation/tuning.md`, "Tunables"); the window never reads one |
+| `--list-tunables` | print the registry of tunables (key, default, bounds, unit, marker, meaning) and exit |
 | `--campaign`, `--date <YYYY-MM-DD[THH:MM]>`, `--at <lat>N\|S,<lon>E\|W`, `--boat <class>`, `--radius-km <km>` | campaign patrol (see "Campaign patrol"): start time (default 1941-06-01T12:00), position (default 47.5N,5W), boat class (default `SSTypeVIIC`), traffic radius (default 200 km) |
 | `--debug` | window: allow the debug panel of weather and time (Ctrl+F9; `debug-panel.md`) and the units' debug views (Ctrl+F10 labels, Ctrl+Shift+F10 list, Ctrl+Shift+F9 map reveal; `debug.md`) |
 | `--unit-labels compact\|detailed`, `--unit-list`, `--map-reveal [unit id]`, `--unit-range-km <km>` | headless: draw the units' debug labels, the unit list, the map reveal (with an id: the mouse on that unit) in the screenshot; range default 20 km (`debug.md`) |
@@ -43,6 +47,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--import-career <folder>` | import a career saved in the stock data set's format from a stock install's career folder into the careers folder next to the settings file, print the save and what was not carried over, and exit (`../campaign/career-import.md`) |
 | `--record <file>` | headless: record the run as a replay into this file (window games record themselves only with the setting `[Replays] Record=1`, off by default; `replays.md`) |
 | `--wind <m/s>` | override the mission's wind speed (sea state; a testing aid) |
+| `--wind-heading <deg>` | headless: override the scenario's wind direction (compass degrees; with `--wind` or alone; a `--start-weather` without its own heading takes it) |
 | `--start-weather <weather>` | headless, start a fresh scenario at settled conditions using any preset or levels from `--weather-at`. Includes wind, mutually exclusive with `--wind`. Timed changes still follow their usual rates. |
 | `--weather-at "<changes>"` | force weather changes on simulation time, `t=<s>:<weather>` separated by `;`; the weather a preset (`calm`, `clear`, `partly`, `overcast`, `fog`, `rain`, `storm`) or `fog,clouds,precip,wind[,heading]`; the conditions still follow at their rates (`simulation/sensors-light-weather.md` "Weather"; a testing aid) |
 | `--flash-age <s>` | headless screenshot: show the lightning schedule's next flash in front of the camera this many seconds into it (a storm only; `rendering/storm.md`; a testing aid) |
@@ -54,6 +59,7 @@ cargo run --release -p opensh -- --data ../assets/stock --seconds 60 \
 | `--dump <file>` | write the state dump to a file instead of stdout |
 | `--dump-every S` | headless: also write the dump every S simulated seconds (a time series) |
 | `--dump-format text\|json` | the dump's format: `text` (default) or `json` (one JSON object per sample, JSON Lines) |
+| `--trace <file>`, `--trace-every S` | headless: write the run's typed trace (JSON Lines) to the file, unit samples every S simulated seconds (default 0.5); see "Trace" |
 | `--debrief <image>` | end the mission after the run, print its debriefing and render the debriefing page (missions with a script; "Debriefing") |
 | `--view external\|bridge\|periscope\|remote`, `--look <deg>`, `--look-pitch <deg>`, `--zoom` | start camera (`remote`: the remote camera on the newest of the player's weapons in flight, `game/event-camera.md`); `--look` is relative to the bow, `--look-pitch` the first-person view's elevation (+ up) |
 | `--station <name>` | start station of the station HUD (overrides `--view`; with neither, a windowed mission with the station HUD starts in the command room): `command-room`, `command-free` (the command room's free camera, Shift+F2, at its start; also `command-aft`), `attack-periscope`, `obs-periscope`, `bridge`, `uzo`, `binoculars`, `nav-map`, `attack-map`, `crew`, `orders`, `captains-log`, `radio-messages`, `radio-room`, `deck-gun`, `flak-gun`, `free-camera` |
@@ -123,10 +129,65 @@ starts a comment at the start of a line or after a space):
 | `data stock\|oae\|gwx\|<path>` | a data root, as `--data`: the words are `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX`; repeat the line for layers |
 | `mission <vpath>` or `scenario <name>` | what runs, as `--mission` / `--scenario` |
 | `seconds <n>`, `seed <n>`, `dump-every <s>` | as the flags (`seconds` is required here or on the command line) |
+| `realism <spec>` | as `--realism` |
+| `fidelity <profile>`, `escorts <doctrine>` | as `--fidelity`, `--escorts` |
+| `switch <name>=on\|off` | as `--switch`; repeat the line for more switches |
+| `weather <preset or levels>` | as `--start-weather` (not with `wind`) |
+| `start-hour <h>` | as `--start-hour` (0–23) |
+| `wind <m/s> [heading]` | as `--wind` and `--wind-heading` (not with `weather`) |
+| `tune <file>`, `trace <file>`, `trace-every <s>` | as `--tune`, `--trace`, `--trace-every` |
 | anything else | a script entry in the `--script` syntax, including `expect` checks (`script.md`, "Checks") |
 
 A flag on the command line replaces the file's setting of the same name (`--mission` or
-`--scenario` replaces both of the file's); `--script` entries are added to the file's. A file
+`--scenario` replaces both of the file's; `--start-weather`, `--wind` or `--wind-heading`
+replaces both `weather` and `wind`); a `--switch` wins over the file's line for the same switch
+and the file's other switches stay; `--script` entries are added to the file's. Values are checked
+when the file is read (an unknown switch, preset or realism key, an hour out of range). A file
 that does not parse stops the start with exit code 2. Exit codes of a headless run: 0 all
 checks held (or there were none), 1 a check failed or the run failed. Examples:
 `tools/scenarios/` (`tools/README.md`).
+
+## Trace
+
+`--trace <file>` (or the scenario file's `trace` line) writes a headless run as JSON Lines, one
+object per line, for scripts that measure a run (`crate::trace`). Every object has a `type`;
+times `t` are game seconds from the run's start (the tick × 0.05); units are named by the
+mission's unit names (the scenario's own names for built-in scenarios). Positions are in the
+trace's frame: `x` east, `y` north, `z` up, metres from the mission frame's origin (the mission
+frame's `x`, `−z`, `y`). Reading the run changes nothing in it. Fields a unit or event lacks are
+left out, and readers ignore fields they do not know.
+
+- **Header** (first line): `engine` (`opensh`), `schema` (1), `scenario` (the scenario file's
+  name, else the mission's path, `campaign`, `menu` or the built-in scenario), `data_set` (the
+  profile id: `stock`, `oae`, `gwx`, `unknown`), `seed`, `tick_s` (0.05) and `settings`:
+  `realism` (every realism switch in effect by the data's key, `DudTorpedoes` ...), `fidelity`
+  (the profile's text name), `escort_profile` (the escort doctrine's), `switches` (every
+  switch's state), `switch_overrides`, `tunables` (the overrides), `weather` (fog, clouds,
+  precipitation, wind), `start_hour`, `start_utc`, `wind` (`speed_ms`, `heading_deg`),
+  `no_land` and `trace_every`.
+- **Samples** (`type` `sample`): every unit at the start and every `--trace-every` seconds:
+  `unit`, `x`, `y`, `z`, `heading_deg` (compass), `speed_kn`, `depth_m` (positive down: the
+  player's keel depth, other boats' and torpedoes' model origin), `pitch_deg` (bow up
+  positive), `roll_deg` (starboard down positive), `hull` (integrity remaining 0..1, ships and
+  boats), `rudder_deg` (starboard positive), `planes_deg` (stern planes) and `bow_planes_deg`
+  (boats; rise positive), `alive`; the player's
+  boat also `flood` (each compartment's water 0..1 by name), `telegraph`, `battery` (0..1) and
+  `air` (breathing air left 0..1).
+- **Events** (`type` `event`, a `kind` and a `unit`), from the simulation's events and the
+  event log. `unit` is the unit that acts (the holder of a contact, the launcher, the shooter)
+  or, for hits, damage and sinking, the unit hit, with `source` the shooter where known; an
+  event no unit acts in has the unit `world`.
+
+| Kind | From | Fields |
+|------|------|--------|
+| `contact_gained`, `contact_lost` | a unit's contact on another | `target`, `range_m` (the sensor is not yet named) |
+| `charge_launched` | a depth charge in the water | `x`, `y`, `z`, `set_depth_m` |
+| `charge_detonated` | a depth charge bursting | `x`, `y`, `z`, `depth_m` (the burst's depth), `distance_m` to the player's boat named in `target`, `strength`, `range_m` (its reach); `unit` and `set_depth_m` from the launched charge that lies nearest the burst across the sea and in depth |
+| `torpedo_fired` | a torpedo leaving its tube | `torpedo` (its class), `tube`; `unit` the boat that fired it |
+| `torpedo_hit`, `torpedo_dud` | a torpedo striking a hull | `torpedo` (its class), `source` (the boat that fired it), `x`, `y`, `z` (hit); `unit` the unit hit |
+| `shell_hit` | a shell striking a unit | `source` (the shooter), `x`, `y`, `z` (zone and damage not yet given); `unit` the unit hit |
+| `damage` | hull, compartment, system and equipment damage | `zone_or_room` (`hull`, a compartment's name, a system, `equipment <slot>`), `amount` (the hull's loss since the last, a compartment's damage share, a system's or item's lost health) |
+| `unit_sunk` | a unit lost | `cause` (how it went down: `break`, `flooding` for a ship that foundered, plunged or capsized, `explosion` after a cargo explosion, `fire`, else `unknown`), `weapon` (what last struck it: `torpedo`, `depth_charge`, `gunfire`, `mine`, `collision`, `crush_depth`, `grounding`, ...), `source` (who sent it, where known), `loss` (how a ship goes down) |
+| `crew_message` | each event-log line | `text` (the line as shown; a line id is not yet given) |
+| `compression_drop` | a reason to slow time compression | `to` (the highest compression allowed), `reason` and its `detail` |
+| any other | the simulation event of that name in snake case | its own fields (units by name, mission-frame vectors as `[x, y, z]` in the trace's frame) |

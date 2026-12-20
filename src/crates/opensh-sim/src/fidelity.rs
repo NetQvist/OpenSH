@@ -1,0 +1,406 @@
+//! The fidelity setting (`documentation/simulation/fidelity.md`): which behaviours the
+//! simulation runs where more than one is offered.
+//!
+//! A [`Fidelity`] is a [`Profile`] (Faithful, Corrected, OpenSH+), an [`EscortDoctrine`]
+//! and per-switch overrides. Each [`Switch`] has a [`SwitchKind`] that sets its default in
+//! each profile; an override wins over the profile. Systems ask [`Fidelity::on`] (through
+//! [`crate::SimState::fidelity`]); the setting is saved with the simulation and so carried
+//! by saves and replays. Units never damage or sink themselves, stall or loop in any
+//! setting: such behaviour is never behind a switch.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+/// The fidelity profile: the set of defaults the switches take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Profile {
+    /// The intended behaviour and numbers; every switch off (the default).
+    #[default]
+    #[serde(rename = "faithful")]
+    Faithful,
+    /// Faithful with the corrections of balance-changing faults on.
+    #[serde(rename = "corrected")]
+    Corrected,
+    /// Corrected with OpenSH's own enhancements on.
+    #[serde(rename = "opensh+")]
+    OpenShPlus,
+}
+
+impl Profile {
+    /// Every profile, from the most faithful.
+    pub const ALL: [Profile; 3] = [Profile::Faithful, Profile::Corrected, Profile::OpenShPlus];
+
+    /// The profile's text name (`faithful`, `corrected`, `opensh+`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Profile::Faithful => "faithful",
+            Profile::Corrected => "corrected",
+            Profile::OpenShPlus => "opensh+",
+        }
+    }
+
+    /// The profile a text name gives (case ignored; `opensh_plus` also names OpenSH+).
+    pub fn parse(text: &str) -> Option<Profile> {
+        let t = text.trim().to_ascii_lowercase();
+        if t == "opensh_plus" {
+            return Some(Profile::OpenShPlus);
+        }
+        Profile::ALL.into_iter().find(|p| p.name() == t)
+    }
+}
+
+impl fmt::Display for Profile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Profile {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Profile::parse(s)
+            .ok_or_else(|| format!("unknown fidelity `{s}` (faithful, corrected or opensh+)"))
+    }
+}
+
+/// How escorts hunt a boat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum EscortDoctrine {
+    /// The intended hunt (the default).
+    #[default]
+    #[serde(rename = "faithful")]
+    Faithful,
+    /// A harder hunt (OpenSH's own).
+    #[serde(rename = "hard")]
+    Hard,
+}
+
+impl EscortDoctrine {
+    /// Every doctrine.
+    pub const ALL: [EscortDoctrine; 2] = [EscortDoctrine::Faithful, EscortDoctrine::Hard];
+
+    /// The doctrine's text name (`faithful`, `hard`).
+    pub fn name(self) -> &'static str {
+        match self {
+            EscortDoctrine::Faithful => "faithful",
+            EscortDoctrine::Hard => "hard",
+        }
+    }
+
+    /// The doctrine a text name gives (case ignored).
+    pub fn parse(text: &str) -> Option<EscortDoctrine> {
+        let t = text.trim().to_ascii_lowercase();
+        EscortDoctrine::ALL.into_iter().find(|d| d.name() == t)
+    }
+}
+
+impl fmt::Display for EscortDoctrine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for EscortDoctrine {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        EscortDoctrine::parse(s)
+            .ok_or_else(|| format!("unknown escort doctrine `{s}` (faithful or hard)"))
+    }
+}
+
+/// What a switch is, which sets its default in each profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SwitchKind {
+    /// An OpenSH enhancement: on only in OpenSH+.
+    Extra,
+    /// A correction of a balance-changing fault: on in Corrected and OpenSH+.
+    Correction,
+    /// A data set's optional rule: off in every profile unless set.
+    PackOption,
+}
+
+impl SwitchKind {
+    /// The switch's default in `profile`.
+    pub fn default_in(self, profile: Profile) -> bool {
+        match self {
+            SwitchKind::Extra => profile == Profile::OpenShPlus,
+            SwitchKind::Correction => profile != Profile::Faithful,
+            SwitchKind::PackOption => false,
+        }
+    }
+
+    /// The kind's text name (`extra`, `correction`, `pack option`).
+    pub fn name(self) -> &'static str {
+        match self {
+            SwitchKind::Extra => "extra",
+            SwitchKind::Correction => "correction",
+            SwitchKind::PackOption => "pack option",
+        }
+    }
+}
+
+/// The switches: one line each, `/// doc`, `Variant = "text_name", Kind;`.
+macro_rules! switches {
+    ($( $(#[doc = $doc:literal])* $variant:ident = $name:literal, $kind:ident; )*) => {
+        /// One behaviour the fidelity setting turns on or off ([`Fidelity::on`]).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum Switch {
+            $( $(#[doc = $doc])* $variant, )*
+        }
+
+        impl Switch {
+            /// Every switch, in declaration order.
+            pub const ALL: &[Switch] = &[$(Switch::$variant),*];
+
+            /// The switch's stable text name (snake case).
+            pub fn name(self) -> &'static str {
+                match self { $( Switch::$variant => $name, )* }
+            }
+
+            /// What the switch is.
+            pub fn kind(self) -> SwitchKind {
+                match self { $( Switch::$variant => SwitchKind::$kind, )* }
+            }
+
+            /// The switch's one-line description.
+            pub fn doc(self) -> &'static str {
+                match self { $( Switch::$variant => concat!($($doc),*).trim_ascii(), )* }
+            }
+        }
+    };
+}
+
+switches! {
+    /// The realistic-vulnerability and realistic-sinking realism switches also scale the damage taken and the sinking time.
+    RealisticDamageFactors = "realistic_damage_factors", Extra;
+    /// Every depth-charge burst deafens the sonars and hydrophones near it for a while.
+    ChargeDeafening = "charge_deafening", Extra;
+    /// The data's sensor crew-efficiency flags count as written, a padded `true` as true.
+    SensorFlagsAsWritten = "sensor_flags_as_written", Correction;
+    /// The command room's crew efficiency scales diving and steering.
+    CrewEfficiencyDivingSteering = "crew_efficiency_diving_steering", Extra;
+    /// The crew pumps the trim tanks against flood water and follows the silent-running pump rules.
+    CrewTrimCompensation = "crew_trim_compensation", Extra;
+    /// Torpedo launches and diesel starts use compressed air, and the compressor leaks.
+    AirCosts = "air_costs", Extra;
+    /// The weather keeps campaign aircraft on the ground or shortens their patrols.
+    CampaignAirWeather = "campaign_air_weather", Extra;
+    /// Campaign aircraft take off after a delay.
+    CampaignAirTakeoffDelay = "campaign_air_takeoff_delay", Extra;
+    /// Direction-finding fixes on the boat's radio messages send campaign aircraft to her.
+    CampaignAirDirectionFinding = "campaign_air_direction_finding", Extra;
+    /// AI gunners range in with a growing accuracy, an extra vertical error and a cap on the hull wear.
+    AiGunneryWarmup = "ai_gunnery_warmup", Extra;
+    /// A damaged aircraft breaks off its attack.
+    AircraftDamageAbort = "aircraft_damage_abort", Extra;
+    /// The repair team goes to the worst damage without an order.
+    AutoRepairTeam = "auto_repair_team", Extra;
+    /// A mission condition on a room's flooding tests the room's water, not its damage.
+    RoomFloodConditionFixed = "room_flood_condition_fixed", Correction;
+    /// At night the player's lookouts see less by the data set's night factor (never the enemy's eyes).
+    PackNightVisionCut = "pack_night_vision_cut", PackOption;
+    /// Aircraft carry homing torpedoes from the data set's date.
+    PackAirHomingTorpedoes = "pack_air_homing_torpedoes", PackOption;
+}
+
+impl Switch {
+    /// The switch a text name gives (case ignored, `-` read as `_`).
+    pub fn parse(text: &str) -> Option<Switch> {
+        let t = text.trim().to_ascii_lowercase().replace('-', "_");
+        Switch::ALL.iter().copied().find(|s| s.name() == t)
+    }
+
+    /// Every switch's name, comma-separated (for messages).
+    pub fn names() -> String {
+        Switch::ALL
+            .iter()
+            .map(|s| s.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+impl fmt::Display for Switch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Switch {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Switch::parse(s).ok_or_else(|| format!("unknown switch `{s}` (one of {})", Switch::names()))
+    }
+}
+
+impl Serialize for Switch {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for Switch {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        name.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// One switch set on or off: the text `<name>=on|off` (`--switch`, the scenario file's
+/// `switch` lines).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SwitchSetting {
+    /// The switch.
+    pub switch: Switch,
+    /// On or off.
+    pub on: bool,
+}
+
+impl FromStr for SwitchSetting {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (name, value) = s
+            .split_once('=')
+            .ok_or_else(|| format!("switch `{s}`: expected <name>=on|off"))?;
+        let on = match value.trim().to_ascii_lowercase().as_str() {
+            "on" | "true" | "1" => true,
+            "off" | "false" | "0" => false,
+            v => return Err(format!("switch `{s}`: `{v}` is neither on nor off")),
+        };
+        Ok(SwitchSetting {
+            switch: name.parse()?,
+            on,
+        })
+    }
+}
+
+/// The fidelity setting: a profile, the escort doctrine and the switches set apart from
+/// the profile.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fidelity {
+    /// The profile whose defaults the switches take.
+    pub profile: Profile,
+    /// How escorts hunt.
+    pub escorts: EscortDoctrine,
+    /// Switches set apart from the profile, by name.
+    pub overrides: BTreeMap<Switch, bool>,
+}
+
+impl Fidelity {
+    /// The profile's defaults, the faithful escort doctrine and no overrides.
+    pub fn new(profile: Profile) -> Self {
+        Fidelity {
+            profile,
+            ..Fidelity::default()
+        }
+    }
+
+    /// Whether `switch` is on: its override, else the profile's default for its kind.
+    pub fn on(&self, switch: Switch) -> bool {
+        if self.overrides.is_empty() {
+            return switch.kind().default_in(self.profile);
+        }
+        self.overrides
+            .get(&switch)
+            .copied()
+            .unwrap_or_else(|| switch.kind().default_in(self.profile))
+    }
+
+    /// Sets `switch` on or off whatever the profile says.
+    pub fn set(&mut self, switch: Switch, on: bool) {
+        self.overrides.insert(switch, on);
+    }
+
+    /// Applies a switch setting ([`Fidelity::set`]).
+    pub fn apply(&mut self, setting: SwitchSetting) {
+        self.set(setting.switch, setting.on);
+    }
+
+    /// Drops the override of `switch`: it follows the profile again.
+    pub fn clear(&mut self, switch: Switch) {
+        self.overrides.remove(&switch);
+    }
+
+    /// Every switch with whether it is on, in declaration order.
+    pub fn switches(&self) -> impl Iterator<Item = (Switch, bool)> + '_ {
+        Switch::ALL.iter().map(|&s| (s, self.on(s)))
+    }
+
+    /// The setting in one line: `<profile>, escorts <doctrine>[, <switch>=on|off ...]`.
+    pub fn describe(&self) -> String {
+        let mut text = format!("{}, escorts {}", self.profile, self.escorts);
+        for (s, on) in &self.overrides {
+            text.push_str(&format!(", {s}={}", if *on { "on" } else { "off" }));
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profiles_set_each_kind_and_overrides_win() {
+        let faithful = Fidelity::default();
+        assert!(Switch::ALL.iter().all(|&s| !faithful.on(s)), "all off");
+        let corrected = Fidelity::new(Profile::Corrected);
+        assert!(corrected.on(Switch::SensorFlagsAsWritten));
+        assert!(!corrected.on(Switch::ChargeDeafening));
+        let mut plus = Fidelity::new(Profile::OpenShPlus);
+        assert!(plus.on(Switch::ChargeDeafening) && plus.on(Switch::RoomFloodConditionFixed));
+        assert!(
+            !plus.on(Switch::PackNightVisionCut),
+            "pack options stay off"
+        );
+        plus.set(Switch::ChargeDeafening, false);
+        plus.set(Switch::PackNightVisionCut, true);
+        assert!(!plus.on(Switch::ChargeDeafening) && plus.on(Switch::PackNightVisionCut));
+        plus.clear(Switch::ChargeDeafening);
+        assert!(plus.on(Switch::ChargeDeafening));
+    }
+
+    #[test]
+    fn names_parse_back_and_every_switch_has_a_doc() {
+        for &s in Switch::ALL {
+            assert_eq!(Switch::parse(s.name()), Some(s));
+            assert!(!s.doc().is_empty() && !s.doc().starts_with(' '), "{s}");
+        }
+        for p in Profile::ALL {
+            assert_eq!(p.name().parse::<Profile>(), Ok(p));
+        }
+        assert_eq!(Profile::parse("OpenSH+"), Some(Profile::OpenShPlus));
+        assert_eq!("hard".parse::<EscortDoctrine>(), Ok(EscortDoctrine::Hard));
+        let s: SwitchSetting = "charge-deafening=on".parse().unwrap();
+        assert_eq!((s.switch, s.on), (Switch::ChargeDeafening, true));
+        assert!("charge_deafening".parse::<SwitchSetting>().is_err());
+        assert!("no_such_switch=on".parse::<SwitchSetting>().is_err());
+        assert!("air_costs=maybe".parse::<SwitchSetting>().is_err());
+    }
+
+    #[test]
+    fn the_setting_saves_by_name_and_a_missing_member_is_the_default() {
+        use opensh_save::{from_value, json, parse_value, to_value};
+        let mut f = Fidelity::new(Profile::Corrected);
+        f.escorts = EscortDoctrine::Hard;
+        f.set(Switch::AirCosts, true);
+        let value = to_value(&f);
+        assert_eq!(
+            value,
+            json!({"profile": "corrected", "escorts": "hard", "overrides": {"air_costs": true}})
+        );
+        assert_eq!(from_value::<Fidelity>(&value).unwrap(), f);
+        let empty = parse_value("{}").unwrap();
+        assert_eq!(from_value::<Fidelity>(&empty).unwrap(), Fidelity::default());
+        let bad = json!({"overrides": {"nope": true}});
+        assert!(from_value::<Fidelity>(&bad).is_err());
+    }
+}

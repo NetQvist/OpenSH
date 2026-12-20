@@ -87,15 +87,22 @@ impl MastSpec {
         }
     }
 
-    /// Time (s) the full travel takes in OpenSH: the data's `ext_time` over
-    /// [`RAISE_SPEED_FACTOR`] (stock 10 s → 7.7 s, 0.65 m/s over the 5 m travel).
+    /// Time (s) the full travel takes in OpenSH at the default raise factor: the data's
+    /// `ext_time` over [`RAISE_SPEED_FACTOR`] (stock 10 s → 7.7 s, 0.65 m/s over the 5 m
+    /// travel). The running simulation uses [`MastSpec::full_time_at`] with the tunable.
     pub fn full_time(&self) -> f64 {
-        self.ext_time / RAISE_SPEED_FACTOR
+        self.full_time_at(RAISE_SPEED_FACTOR)
     }
 
-    /// Share of the travel moved per second.
-    pub fn rate(&self) -> f64 {
-        let t = self.full_time();
+    /// Time (s) the full travel takes at raise factor `factor` (the tunable
+    /// `sensors.periscope_raise_factor`, [`raise_factor`]).
+    pub fn full_time_at(&self, factor: f64) -> f64 {
+        self.ext_time / factor
+    }
+
+    /// Share of the travel moved per second at raise factor `factor`.
+    pub fn rate_at(&self, factor: f64) -> f64 {
+        let t = self.full_time_at(factor);
         if t > 0.0 { 1.0 / t } else { f64::INFINITY }
     }
 }
@@ -133,8 +140,18 @@ pub fn load_masts(vfs: &opensh_vfs::Vfs, model: &str) -> [Option<MastSpec>; 2] {
 /// data's mast gives 5 m in 10 s (0.5 m/s). No reading of the data gives this rate
 /// (the mast has no other time or travel key; the scale reads metres of keel depth, its
 /// column the depth gauge's figure), so it is tuned; the packs' masts
-/// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.*
+/// keep their times relative to stock (GWX 16.7 s → 12.8 s). *Fitted.* The default of the
+/// tunable `sensors.periscope_raise_factor` ([`raise_factor`]), which the running
+/// simulation reads.
 pub const RAISE_SPEED_FACTOR: f64 = 1.3;
+
+/// The raise factor in effect: the tunable `sensors.periscope_raise_factor`
+/// ([`RAISE_SPEED_FACTOR`] unless the run overrides it).
+pub fn raise_factor(state: &SimState) -> f64 {
+    state
+        .tunables
+        .get(crate::tunables::Tunable::PeriscopeRaiseFactor)
+}
 
 /// Width (m) of a periscope's head seen from any side where the model gives no mast box.
 /// *Guess* (a tube of about this breadth; the answers' "half a square metre" of a short
@@ -449,6 +466,7 @@ pub fn apply_order(state: &mut SimState, order: Order) {
 /// reported once (`SimEventKind::PeriscopeStopped`).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let max_speed = state.tuning.periscope_max_speed;
+    let factor = raise_factor(state);
     let calm = WaveView::default();
     let run_up = WASH_RUN_UP * state.sea.significant_height();
     for i in 0..state.sensors.periscopes.rows.len() {
@@ -501,7 +519,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             if !info.alive || reason.is_some() {
                 m.ordered = 0.0;
             }
-            let step = spec.rate() * DT;
+            let step = spec.rate_at(factor) * DT;
             m.extension += (m.ordered - m.extension).clamp(-step, step);
             let washes = m.extension > 0.0
                 && wave.active
@@ -523,6 +541,7 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
     let body = &state.bodies[id.index()];
     let calm = WaveView::default();
     let limit = p.limit(id);
+    let factor = raise_factor(state);
     let blurred = state
         .tuning
         .periscope_blur_speed
@@ -543,7 +562,7 @@ pub fn views(state: &SimState, id: UnitId) -> [PeriscopeView; 2] {
             working,
             blurred,
             travel: spec.travel,
-            ext_time: spec.full_time(),
+            ext_time: spec.full_time_at(factor),
         }
     })
 }

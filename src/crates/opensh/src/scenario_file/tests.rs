@@ -64,3 +64,94 @@ fn a_file_without_a_length_is_refused() {
             .is_err()
     );
 }
+
+#[test]
+fn parses_the_run_settings() {
+    use opensh_sim::fidelity::{EscortDoctrine, Profile, Switch};
+    let f = parse(
+        "seconds 60\n\
+         realism realistic,DudTorpedoes=off\n\
+         fidelity opensh+\nescorts hard\n\
+         switch air_costs=off\nswitch charge_deafening=on\n\
+         start-hour 22\nwind 12 270\n\
+         tune runs/margin.tune\ntrace out/run.jsonl\ntrace-every 1.5\n",
+    )
+    .unwrap();
+    assert_eq!(f.realism.as_deref(), Some("realistic,DudTorpedoes=off"));
+    assert_eq!(
+        (f.fidelity, f.escorts),
+        (Some(Profile::OpenShPlus), Some(EscortDoctrine::Hard))
+    );
+    assert_eq!(f.switches.len(), 2);
+    assert_eq!(
+        (f.switches[0].switch, f.switches[0].on),
+        (Switch::AirCosts, false)
+    );
+    assert_eq!(
+        (f.start_hour, f.wind),
+        (Some(22), Some((12.0, Some(270.0))))
+    );
+    assert_eq!(f.tune, Some(PathBuf::from("runs/margin.tune")));
+    assert_eq!(f.trace, Some(PathBuf::from("out/run.jsonl")));
+    assert_eq!(f.trace_every, Some(1.5));
+    assert!(f.script.is_empty(), "no key fell through to the script");
+    let w = parse("weather 1,2,1,10\n").unwrap();
+    assert_eq!(w.weather.as_deref(), Some("1,2,1,10"));
+    assert_eq!(parse("wind 5\n").unwrap().wind, Some((5.0, None)));
+}
+
+#[test]
+fn rejects_bad_run_settings() {
+    for bad in [
+        "fidelity best\n",
+        "escorts gentle\n",
+        "switch no_such=on\n",
+        "switch air_costs\n",
+        "realism nightmare\n",
+        "weather sunny-ish\n",
+        "start-hour 24\n",
+        "wind fast\n",
+        "wind 5 90 3\n",
+        "trace-every 0\n",
+        "fidelity faithful\nfidelity corrected\n",
+        "weather calm\nwind 5\n",
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_command_line_wins_over_the_run_settings() {
+    use opensh_sim::fidelity::{Profile, Switch};
+    let mut args = Args::parse_from([
+        "opensh",
+        "--fidelity",
+        "corrected",
+        "--switch",
+        "air_costs=on",
+        "--start-weather",
+        "storm",
+    ]);
+    let f = parse(
+        "seconds 60\nfidelity opensh+\nswitch air_costs=off\nswitch auto_repair_team=on\n\
+         wind 3 90\nstart-hour 5\ntrace-every 2\n",
+    )
+    .unwrap();
+    let given = |name: &str| ["fidelity", "switches", "start_weather"].contains(&name);
+    f.apply(&mut args, &given).unwrap();
+    assert_eq!(args.fidelity, Some(Profile::Corrected));
+    let fid = args.fidelity_setting();
+    assert!(fid.on(Switch::AirCosts), "the command line's switch wins");
+    assert!(
+        fid.on(Switch::AutoRepairTeam),
+        "the file's other switch stays"
+    );
+    assert_eq!(args.start_weather.as_deref(), Some("storm"));
+    assert_eq!(
+        (args.wind, args.wind_heading),
+        (None, None),
+        "weather given: no wind"
+    );
+    assert_eq!((args.start_hour, args.trace_every), (Some(5), Some(2.0)));
+    assert_eq!(args.trace_interval(), 2.0);
+}

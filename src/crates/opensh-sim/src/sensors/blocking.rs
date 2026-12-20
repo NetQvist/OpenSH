@@ -8,7 +8,8 @@
 use super::*;
 
 /// The corridor is this much wider than the observer's own seen length at its end (m;
-/// 2.7 (A)).
+/// 2.7 (A)): the default of the tunable `sensors.corridor_margin`
+/// ([`crate::tunables::Tunable::CorridorMargin`]), which the running simulation reads.
 pub const CORRIDOR_MARGIN: f64 = 50.0;
 /// The line of sight starts this far above the observer's top (m; 2.7 (A): "about 2 m").
 pub const SIGHT_ABOVE_TOP: f64 = 2.0;
@@ -41,13 +42,13 @@ impl BlockHull {
 /// Whether `blocker` blanks the look from `observer` to `target` (2.7 (A)): it lies along
 /// the line more than [`BLOCK_NEAR`] out from the observer and short of the target; across
 /// the line it covers the whole sight corridor where it stands, the corridor running from
-/// the observer's seen length plus [`CORRIDOR_MARGIN`] at its end evenly to the target's
+/// the observer's seen length plus `margin` ([`CORRIDOR_MARGIN`] by default) at its end evenly to the target's
 /// seen length at the target's end, and the blocker's whole seen width covers it: half its
 /// seen length less its centre's offset from the line at least the corridor's half-width
 /// (2.7 (A), settled; an overlap of the line is not enough), distances from the hulls'
 /// centres; and its top stands above the straight line from [`SIGHT_ABOVE_TOP`] over
 /// the observer's top to the target's top at its distance.
-pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull) -> bool {
+pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull, margin: f64) -> bool {
     let (dx, dz) = (target.x - observer.x, target.z - observer.z);
     let distance = dx.hypot(dz);
     if distance <= BLOCK_NEAR {
@@ -62,7 +63,7 @@ pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull) -> 
     let offset = (bx * uz - bz * ux).abs();
     let los = dx.atan2(-dz);
     let k = along / distance;
-    let near = observer.seen_length(los, CORRIDOR_MARGIN);
+    let near = observer.seen_length(los, margin);
     let corridor = near + (target.seen_length(los, 0.0) - near) * k;
     if 0.5 * blocker.seen_length(los, 0.0) - offset < 0.5 * corridor {
         return false;
@@ -100,6 +101,7 @@ pub(super) fn blocked(
         return false;
     };
     t.top = target_top;
+    let margin = state.tunables.get(crate::tunables::Tunable::CorridorMargin);
     let (mx, mz) = (0.5 * (o.x + t.x), 0.5 * (o.z + t.z));
     let half = 0.5 * (t.x - o.x).hypot(t.z - o.z);
     let mut hit = false;
@@ -114,7 +116,7 @@ pub(super) fn blocked(
             return;
         }
         if let Some(h) = hull_of(state, b) {
-            hit = blocks(&o, &t, &h);
+            hit = blocks(&o, &t, &h, margin);
         }
     });
     hit
@@ -142,22 +144,24 @@ mod tests {
         let observer = hull(0.0, 0.0, 0.0, 90.0, 10.0, 15.0);
         let boat = hull(0.0, -2000.0, 0.0, 67.0, 6.0, 5.0);
         let merchant = hull(0.0, -1900.0, 90.0, 140.0, 18.0, 20.0);
-        assert!(blocks(&observer, &boat, &merchant));
+        assert!(blocks(&observer, &boat, &merchant, CORRIDOR_MARGIN));
         // Near the escort the corridor is her seen length plus 50 m wide (50 m here, end-on
         // to the line; her breadth floors only the sum): beam-on
         // the merchant still covers it, end-on (18 m) it does not.
         let near_beam = hull(0.0, -200.0, 90.0, 140.0, 18.0, 20.0);
-        assert!(blocks(&observer, &boat, &near_beam));
+        assert!(blocks(&observer, &boat, &near_beam, CORRIDOR_MARGIN));
         let near_end = hull(0.0, -200.0, 0.0, 140.0, 18.0, 20.0);
-        assert!(!blocks(&observer, &boat, &near_end));
+        assert!(!blocks(&observer, &boat, &near_end, CORRIDOR_MARGIN));
         // Well to the side it does not screen the corridor.
         let aside = hull(70.0, -1900.0, 90.0, 140.0, 18.0, 20.0);
-        assert!(!blocks(&observer, &boat, &aside));
+        assert!(!blocks(&observer, &boat, &aside, CORRIDOR_MARGIN));
         // Too low: under the line from 2 m over the escort's top to the boat's top.
         let low = hull(0.0, -1900.0, 90.0, 140.0, 18.0, 5.0);
-        assert!(!blocks(&observer, &boat, &low));
+        assert!(!blocks(&observer, &boat, &low, CORRIDOR_MARGIN));
         // Beyond the boat it hides nothing.
         let beyond = hull(0.0, -2100.0, 90.0, 140.0, 18.0, 20.0);
-        assert!(!blocks(&observer, &boat, &beyond));
+        assert!(!blocks(&observer, &boat, &beyond, CORRIDOR_MARGIN));
+        // A narrower corridor (the tunable lowered): end-on near the escort now covers it.
+        assert!(blocks(&observer, &boat, &near_end, 0.0));
     }
 }

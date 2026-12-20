@@ -60,6 +60,7 @@
 //! | [`graphics`] | The Graphics page's options as renderer settings, vsync, frame cap, field of view |
 //! | [`window`] | Window mode (winit): menus, loading screen, game |
 //! | [`headless`] | Headless runs, screenshots and state dumps |
+//! | [`trace`] | `--trace`: a headless run's typed trace (JSON Lines: header, unit samples, events) |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod bench;
@@ -110,6 +111,7 @@ pub use opensh_present::sinking;
 pub mod sky;
 pub mod sonar_watch;
 pub mod spotting;
+pub mod trace;
 pub mod unit_debug;
 pub use opensh_player::text_ids;
 pub use opensh_present::station_eye;

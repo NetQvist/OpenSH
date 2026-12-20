@@ -150,6 +150,10 @@ sim                 tick, seed, origin (the mission frame, informational), and:
                       every unit ever spawned; `released` true on a unit released
                       (removed for good, or spent in play: a torpedo run out, a wreck at rest)
   realism             the realism switches
+  fidelity            the fidelity setting: profile, escort doctrine, switch overrides by name
+                      (`simulation/fidelity.md`); missing: Faithful with no overrides
+  tunables            the run's tunable overrides, key → value (`simulation/tuning.md`,
+                      "Tunables"); written only when there are any, missing: none
   mission             the mission script (null: none)
   <name>              one member per simulation subsystem (physics, weapons, sensors, crew, ...)
   detail              the detail levels (`simulation/detail-levels.md`, "Detail levels"): each

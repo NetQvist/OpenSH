@@ -133,7 +133,10 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     let mut remote_cam = crate::remote_cam::RemoteCam::default();
     // What damaged the boat last: the results page's line on its loss (`--debrief`).
     let mut loss = crate::loss::LossWatch::default();
-    let mut ride = |snap: &Snapshot, events: &[SimEvent]| {
+    // `--trace`: the run's typed trace (`crate::trace`), from its first tick.
+    let mut tracer = start_trace(args, &profile, &session, &weather)?;
+    let tracing = tracer.is_some();
+    let mut ride = |snap: &Snapshot, events: &[SimEvent], log: &EventLog| {
         loss.on_events(events, snap.player.as_ref().map(|p| p.id));
         remote_cam.on_events(events, snap);
         if view.mode == crate::view::ViewMode::Remote {
@@ -141,6 +144,9 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             let none = CombatView::default();
             let poses = snapshot_poses(snap);
             remote_cam.shot(snap.tick.seconds(), &poses, &none, player, &|_, _| 0.0);
+        }
+        if let Some(t) = tracer.as_mut() {
+            t.observe(snap, events, log);
         }
     };
     match sound.as_mut() {
@@ -155,7 +161,7 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 }
                 sound.tick(view.snapshot_ears(snap, args.crew), snap, events, log);
                 event_cam.on_events(events, snap);
-                ride(snap, events);
+                ride(snap, events, log);
             };
             session.run_observed(
                 &script,
@@ -165,9 +171,9 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             );
         }
         None if args.screenshot.is_some() => {
-            let mut observe = |snap: &Snapshot, events: &[SimEvent], _: &mut EventLog| {
+            let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
                 event_cam.on_events(events, snap);
-                ride(snap, events);
+                ride(snap, events, log);
             };
             session.run_observed(
                 &script,
@@ -176,10 +182,10 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                 Some(&mut observe),
             );
         }
-        // `--debrief` follows the boat's damage for the loss's line.
-        None if args.debrief.is_some() => {
+        // `--debrief` follows the boat's damage for the loss's line; `--trace` writes.
+        None if args.debrief.is_some() || tracing => {
             let mut observe =
-                |snap: &Snapshot, events: &[SimEvent], _: &mut EventLog| ride(snap, events);
+                |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| ride(snap, events, log);
             session.run_observed(
                 &script,
                 ticks,
@@ -188,6 +194,11 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
             );
         }
         None => session.run(&script, ticks, |snap| view_bearing(&view, snap)),
+    }
+    if let (Some(t), Some(path)) = (tracer, args.trace.as_ref()) {
+        t.finish()
+            .with_context(|| format!("--trace: writing {}", path.display()))?;
+        println!("traced {}", path.display());
     }
     if let Some(sound) = sound {
         sound.finish()?;
@@ -303,6 +314,9 @@ fn start_session(
     }
     // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
     let mut weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
+    if let Some(heading) = args.wind_heading {
+        weather.wind_heading_deg = heading;
+    }
     if let Some(start) = &args.start_weather {
         weather = sky::weather_levels(start, weather.wind_heading_deg)?;
     }
@@ -329,6 +343,7 @@ fn start_session(
     scenario
         .state
         .set_tuning(crate::profile::load_tuning(vfs, &profile.settings, &limits));
+    apply_run_settings(args, vfs, &mut scenario.state)?;
     let mut session = Session::new(scenario)?;
     session
         .effects
@@ -353,6 +368,75 @@ fn start_session(
         session.attack.messages = session.log.messages().clone();
     }
     Ok((session, weather))
+}
+
+/// The run's realism, fidelity setting and tunable overrides from the flags (`--realism`,
+/// `--fidelity`, `--escorts`, `--switch`, `--tune`), set before the first tick.
+fn apply_run_settings(
+    args: &Args,
+    vfs: &opensh_vfs::Vfs,
+    state: &mut opensh_sim::SimState,
+) -> Result<()> {
+    if let Some(spec) = &args.realism {
+        let presets = opensh_sim::realism::RealismSettings::load(vfs).unwrap_or_default();
+        state.set_realism(crate::cli::parse_realism(spec, &presets)?);
+    }
+    state.set_fidelity(args.fidelity_setting());
+    if let Some(path) = &args.tune {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("--tune: reading {}", path.display()))?;
+        let tunables = opensh_sim::tunables::Tunables::parse(&text)
+            .with_context(|| format!("--tune {}", path.display()))?;
+        state.set_tunables(tunables);
+    }
+    Ok(())
+}
+
+/// `--trace`: the trace file with its header and the units' first sample (`None` without
+/// the flag).
+fn start_trace(
+    args: &Args,
+    profile: &crate::profile::GameProfile,
+    session: &Session,
+    weather: &opensh_sim::mission::Weather,
+) -> Result<Option<crate::trace::Tracer<std::io::BufWriter<std::fs::File>>>> {
+    let Some(path) = &args.trace else {
+        return Ok(None);
+    };
+    let every = args.trace_interval();
+    if every.is_nan() || every <= 0.0 {
+        anyhow::bail!("--trace-every must be positive");
+    }
+    let mut tracer = crate::trace::Tracer::create(path, every)?;
+    let scenario = trace_scenario_name(args);
+    let run = crate::trace::RunInfo {
+        scenario: &scenario,
+        data_set: profile.profile.id.as_str(),
+        seed: session.state.seed,
+        weather,
+        start: &session.info.start,
+        every,
+        no_land: args.no_land,
+    };
+    tracer.header(&session.state, &run);
+    tracer.sample(&Snapshot::capture(&session.state));
+    Ok(Some(tracer))
+}
+
+/// The scenario's name in a trace: the scenario file's, else the mission, the campaign,
+/// the menu script's launch or the built-in scenario.
+fn trace_scenario_name(args: &Args) -> String {
+    if let Some(stem) = args.scenario_file.as_deref().and_then(Path::file_stem) {
+        stem.to_string_lossy().into_owned()
+    } else if let Some(m) = &args.mission {
+        m.clone()
+    } else if args.campaign {
+        "campaign".into()
+    } else if args.menu_script.is_some() {
+        "menu".into()
+    } else {
+        args.builtin().into()
+    }
 }
 
 /// The run's view: the flags' camera; a run that looks through a periscope raises it.

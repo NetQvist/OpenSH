@@ -28,7 +28,8 @@ that names a data key are data.
 | `physics-review-submarine.md` | Review of the submarine motion model against real hydrodynamics; findings, proposed model. | Read before reworking submarine motion or depth keeping. |
 | `sea.md` | Sea state, wave field, data keys, hull response and motion in waves, speed loss, sea effects on sensors. | touching sea state, roll/pitch in waves or wave queries. |
 | `attention.md` | Attention: time-compression slow-down rules. | changing when time compression drops. |
-| `tuning.md` | Tuning per data set (stock/OAE/GWX). | a value differs per data set. |
+| `tuning.md` | Tuning per data set (stock/OAE/GWX); the registry of tunables a run may override (`--tune`). | a value differs per data set, or a guess or fit of ours becomes overridable. |
+| `fidelity.md` | The fidelity setting: profiles (Faithful, Corrected, OpenSH+), escort doctrine, the switches. | a behaviour that changes the balance gets a switch, or a system reads one. |
 | `supplies.md` | Supplies: fuel, compressed (HP) air, breathing air (CO2, oxygen), engineer's reports. | changing consumables or their gauges. |
 | `weapons/README.md` | Weapons: torpedo data, tubes, stores and reloads, firing, runs, hits, run programmes, tube doors, launch depth, pistols and failures, homing, the packs' deck-container rules. | touching torpedoes in the sim. |
 | `tdc.md` | TDC: torpedo data computer model. | changing firing solutions. |

@@ -5,8 +5,9 @@
 //! `tick` and `seed` (which together are the position of every random stream), `classes`
 //! (the unit classes by their data names, in the order the units refer to them), `units`
 //! (every unit ever spawned, in spawn order, removed and sunk ones included, so the save's
-//! unit numbers are the restored state's), `realism`, `detail` and one member per system
-//! table ([`SUBSYSTEMS`]). Each system's state type derives `serde::Serialize` and
+//! unit numbers are the restored state's), `realism`, `fidelity` (the fidelity setting),
+//! `tunables` (the run's tunable overrides, only when there are any), `detail` and one
+//! member per system table ([`SUBSYSTEMS`]). Each system's state type derives `serde::Serialize` and
 //! `serde::Deserialize`; the save never dumps memory.
 //!
 //! [`restore`] reads a save into the same scenario rebuilt from its source (the mission
@@ -186,6 +187,11 @@ pub fn save(state: &SimState, doc: &mut SaveDoc) {
         .collect();
     sim.insert("units".into(), json::to_value(&units));
     sim.insert("realism".into(), json::to_value(&state.realism));
+    sim.insert("fidelity".into(), json::to_value(&state.fidelity));
+    // Overrides only when the run has some: an untuned save stays as it was.
+    if !state.tunables.is_empty() {
+        sim.insert("tunables".into(), json::to_value(&state.tunables));
+    }
     // The mission script: `null` when the scenario has none.
     sim.insert(
         "mission".into(),
@@ -271,11 +277,26 @@ pub fn restore_in_step(
     state.refresh_player();
     state.tick = head.tick;
     opensh_save::read_member_into(sim, SIM_SECTION, "realism", &mut state.realism)?;
+    load_settings(state, sim)?;
     load_mission(state, sim)?;
     let rows = row_counts(state);
     load_subsystems(state, sim)?;
     check_row_counts(state, &rows)?;
     release_loaded(state);
+    Ok(())
+}
+
+/// The fidelity setting and the tunable overrides: as saved, the defaults (Faithful, no
+/// overrides) where the save has no such member.
+fn load_settings(state: &mut SimState, sim: &Value) -> Result<(), SaveError> {
+    state.fidelity = match sim.get("fidelity") {
+        Some(_) => opensh_save::read_member(sim, SIM_SECTION, "fidelity")?,
+        None => Default::default(),
+    };
+    state.tunables = match sim.get("tunables") {
+        Some(_) => opensh_save::read_member(sim, SIM_SECTION, "tunables")?,
+        None => Default::default(),
+    };
     Ok(())
 }
 
@@ -553,7 +574,7 @@ pub fn debug_diff<A: Debug + ?Sized, B: Debug + ?Sized>(a: &A, b: &B) -> Option<
 }
 
 /// The parts of two states whose debug text differs (the tick, seed, classes by name,
-/// units, bodies, realism and every subsystem), each with its first differing line; empty
+/// units, bodies, realism, fidelity, tunables and every subsystem), each with its first differing line; empty
 /// when a restored state equals the saved one. Tests use it to find fields a subsystem
 /// does not save.
 pub fn differences(a: &SimState, b: &SimState) -> Vec<String> {
@@ -576,6 +597,12 @@ pub fn differences(a: &SimState, b: &SimState) -> Vec<String> {
     }
     if let Some(d) = debug_diff(&a.realism, &b.realism) {
         out.push(format!("realism: {d}"));
+    }
+    if let Some(d) = debug_diff(&a.fidelity, &b.fidelity) {
+        out.push(format!("fidelity: {d}"));
+    }
+    if let Some(d) = debug_diff(&a.tunables, &b.tunables) {
+        out.push(format!("tunables: {d}"));
     }
     if let Some(d) = debug_diff(&a.mission, &b.mission) {
         out.push(format!("mission: {d}"));

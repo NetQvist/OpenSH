@@ -27,7 +27,10 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 - **The start** is a patrol save body captured at the first tick (`saves::capture`: the
   simulation, the campaign streaming, a career patrol's run and career; `documentation/saves.md`),
   with the source it is rebuilt from and the seed. A replay therefore starts from a save as
-  well as from a mission's beginning, and a career's file is never needed.
+  well as from a mission's beginning, and a career's file is never needed. The start's `sim`
+  member carries the fidelity setting and any tunable overrides (`--fidelity`, `--switch`,
+  `--tune`; `../saves.md`, "What is in it"), so the playback runs with the recorded ones whatever
+  its own command line says.
 
 ## File format
 
