@@ -408,7 +408,7 @@ fn flooding_reports_rise_with_the_water() {
     assert!(room.leaking && room.team, "{room:?}");
 }
 
-/// The water level after `seconds` with a breach of `rate` m³/s (at 50 m) in the control
+/// The water level after `seconds` with a scripted breach of `rate` m³/s in the control
 /// room at `depth`, and whether the crew reported it out of control.
 fn breach_at(depth: f64, rate: f64, seconds: f64) -> (f64, bool, bool) {
     let mut w = World::new(depth);

@@ -5,11 +5,13 @@
 //! The hull is six sections ([`hull_sections`]); each carries its share of the buoyancy of
 //! the band between the two draughts by its own keel depth ([`band_buoyancy`]) and meets its
 //! share of the resistance ([`section_band`]), both at the middle of its immersed part
-//! ([`SectionAt`]). The weight (the `.sim`'s mass and all the water in the tanks) acts at the
-//! centre of gravity, so a section's buoyancy off it rights the hull. The planes' forces
-//! ([`plane_force`]), out-of-trim weight (damage flooding, the dive tank) and the hull's own
-//! resistance move her; no limit on the path angle or the vertical speed
-//! (twoteam/diving_spec_two_team.md 3.1, 3.3, 4.1, 9.4, 9.5 (A), rounds 4 and 6).
+//! ([`SectionAt`]). The weight (the `.sim`'s mass, the main ballast and the dive tank)
+//! acts at the centre of gravity, so a section's buoyancy off it rights the hull; the water
+//! in the boat's rooms (the damage's load points) and the trim tanks ([`trim_tanks`]) weigh
+//! at their own places, so they trim her too ([`weight_moment`]). The planes' forces
+//! ([`plane_force`]), the out-of-trim weight and the hull's own resistance move her; no
+//! limit on the path angle or the vertical speed (twoteam/diving_spec_two_team.md 3.1, 3.3,
+//! 4.1, 9.4, 9.5 (A), rounds 4 and 6).
 
 use std::f64::consts::PI;
 
@@ -192,6 +194,63 @@ pub const PUMP_DEPTH: f64 = 180.0;
 /// Water the trim and compensating tanks can take in to make the boat heavier, as a share
 /// of the submerged mass. *Guess* (about 13 t on a Type VIIC).
 pub const TRIM_CAPACITY: f64 = 0.015;
+/// Each trim tank's capacity as a share of the reserve, split by the forward share
+/// `fr_ratio`: the fore tank 0.1 × fr of it, the aft tank 0.1 × (1 − fr) (*reference*).
+pub const TRIM_TANK_SHARE: f64 = 0.1;
+/// Each trim tank's place as a share of the length on its side of the centre of gravity:
+/// the fore tank 0.4 × fr × length forward, the aft tank 0.4 × (1 − fr) × length aft
+/// (*reference*).
+pub const TRIM_TANK_ARM: f64 = 0.4;
+/// The trim tanks' fill: both half full, which half of each capacity taken off the dry mass
+/// balances, so they add no weight, only the moment of their places (*reference*).
+pub const TRIM_TANK_FILL: f64 = 0.5;
+
+/// One trim tank: its capacity (kg) and its place (m forward of the centre of gravity).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrimTank {
+    /// Water it holds when full (kg).
+    pub capacity: f64,
+    /// Its place along the hull (m, + forward of the centre of gravity).
+    pub place: f64,
+}
+
+/// The fore and aft trim tanks of a boat of reserve `reserve` (kg), forward share `fr`
+/// ([`SubmarineParams::forward_share`]) and `length` (m): [fore, aft] by [`TRIM_TANK_SHARE`]
+/// and [`TRIM_TANK_ARM`] (*reference*). With fr = 0.5 they balance; otherwise their water
+/// leaves a constant moment of 0.02 × reserve × length × (2 fr − 1) (bow heavy for fr above
+/// a half).
+pub fn trim_tanks(reserve: f64, fr: f64, length: f64) -> [TrimTank; 2] {
+    let reserve = reserve.max(0.0);
+    [
+        TrimTank {
+            capacity: TRIM_TANK_SHARE * fr * reserve,
+            place: TRIM_TANK_ARM * fr * length,
+        },
+        TrimTank {
+            capacity: TRIM_TANK_SHARE * (1.0 - fr) * reserve,
+            place: -TRIM_TANK_ARM * (1.0 - fr) * length,
+        },
+    ]
+}
+
+/// The first moment of the trim tanks' water at their fill [`TRIM_TANK_FILL`] (kg·m, +
+/// forward): the half of each capacity taken off the dry mass came off at the centre of
+/// gravity, so only their places count.
+pub fn trim_tank_moment(reserve: f64, fr: f64, length: f64) -> f64 {
+    trim_tanks(reserve, fr, length)
+        .iter()
+        .map(|t| TRIM_TANK_FILL * t.capacity * t.place)
+        .sum()
+}
+
+/// The pitch moment (N·m, + bow up) of weights whose first moment along the hull is
+/// `first_moment` (kg·m, + forward of the centre of gravity) at the hull angle `pitch`
+/// (rad): straight down at their places on the centre of gravity's line, so a weight
+/// forward pushes the bow down.
+pub fn weight_moment(first_moment: f64, pitch: f64) -> f64 {
+    -first_moment * model::G * pitch.cos()
+}
+
 /// Rate of flooding the trim/compensating tanks through their valves (kg/s). *Guess*
 /// (gravity flooding is much quicker than pumping out).
 pub const TRIM_FLOOD_RATE: f64 = 100.0;
@@ -600,6 +659,21 @@ mod tests {
         p.fr_ratio = 0.5;
         p.depths.keel = 4.8;
         p
+    }
+
+    /// The trim tanks (*reference*): a tenth of the reserve between them, split by the
+    /// forward share, four tenths of each side's length out; balanced at a half, bow heavy
+    /// above it; a weight forward pushes the bow down.
+    #[test]
+    fn trim_tanks_sit_by_the_forward_share() {
+        let [fore, aft] = trim_tanks(104_000.0, 0.5, 67.4);
+        assert!((fore.capacity - 5_200.0).abs() < 1e-9 && (aft.capacity - 5_200.0).abs() < 1e-9);
+        assert!((fore.place - 13.48).abs() < 1e-9 && (aft.place + 13.48).abs() < 1e-9);
+        assert!(trim_tank_moment(104_000.0, 0.5, 67.4).abs() < 1e-9);
+        let m = trim_tank_moment(104_000.0, 0.55, 67.4);
+        assert!((m - 0.02 * 104_000.0 * 67.4 * 0.1).abs() < 1e-6, "{m}");
+        assert!(weight_moment(m, 0.0) < 0.0);
+        assert!(weight_moment(-m, 0.1) > 0.0);
     }
 
     #[test]

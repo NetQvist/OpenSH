@@ -47,7 +47,9 @@ pub(super) struct Hit {
     /// A magnetic pistol fired the warhead under her keel.
     pub(super) under_keel: bool,
     /// The blast's own damage record, where it has one (a depth charge, mine or bomb): how
-    /// it reaches a ship's flotation zones and the effect it brings to them.
+    /// it reaches a ship's flotation zones and the effect it brings to them. A blast on a
+    /// boat always carries one: a torpedo's warhead the set's torpedo record, any other
+    /// blast without a record [`super::apply::plain_burst`].
     pub(super) burst: Option<super::flotation::Burst>,
 }
 
@@ -149,11 +151,24 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
             if let Some(i) = matched {
                 spared.push((i, *target));
             }
+            // A boat takes the warhead by the set's torpedo record (its reach, its `AP`)
+            // at her rooms' distances (`boat_blast`); a ship by her flotation zones.
+            let boat = state
+                .damage
+                .rows
+                .get(target.index())
+                .and_then(|r| r.hull)
+                .is_some_and(|h| h.submarine);
+            let scale = state.damage.scale;
             hits.push(Hit {
                 contact: true,
                 blast: true,
                 torpedo: true,
                 under_keel,
+                burst: boat.then(|| super::flotation::Burst {
+                    reach: scale.torpedo_reach,
+                    effect: scale.effect(charge),
+                }),
                 ..Hit::plain(*target, *position, charge)
             });
         }
@@ -210,6 +225,14 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                 None => explosion_effect(*strength, distance),
             };
             if charge > 0.0 {
+                // A boat takes a blast with no record of its own by a plain one
+                // (`plain_burst`).
+                let burst = match burst {
+                    None if hull.submarine => {
+                        Some(super::apply::plain_burst(&scale, *strength, None))
+                    }
+                    b => b,
+                };
                 hits.push(Hit {
                     contact: distance <= CONTACT_RADIUS,
                     shock: dc.is_some(),
@@ -317,9 +340,9 @@ pub(super) fn compartment_distances(
         .collect()
 }
 
-/// Damage from a collision (`collision`): a non-explosive contact hit of `charge` at
-/// `position` (hit points and a breach as for a charge, no critical roll). Emits
-/// `Damaged`.
+/// Damage from a collision (`collision`): a non-explosive hit of `charge` at `position`
+/// (hit points, and a ship's breach or a boat's rooms holed by a collision's small blast,
+/// [`super::apply::apply_hit_into`]; no critical roll). Emits `Damaged`.
 pub(crate) fn collision_hit(
     state: &mut SimState,
     unit: UnitId,
@@ -332,7 +355,7 @@ pub(crate) fn collision_hit(
         return;
     }
     let hit = Hit::plain(unit, position, charge);
-    apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+    apply_hit_into(state, &hit, Stream::CollisionHit.salt() + salt, events);
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Damaged {
@@ -600,7 +623,7 @@ pub(crate) fn armour_bar(level: Option<f64>, piercing: f64, factor: f64) -> f64 
 ///   [`armour_bar`]: between hulls `ArmorLevel` × 4 in full); a figure below it leaves the
 ///   hit points untouched, one at or above it is taken whole, × [`HULL_POINT_HIT_POINTS`]
 ///   (the hull's hit points being its `.zon` `Hit_Points` × that) × the blow's scale, with a
-///   hole there when the point lies within 1 m of the sea ([`apply_hit`], no critical roll).
+///   hole there when the point lies within 1 m of the sea ([`apply_hit_into`], no critical roll).
 /// - A ship's zones take the figure as a small blast at the contact point: × the blast
 ///   fall-off ([`blast_fall`], [`COLLISION_BLAST_INNER`] 1 m, [`COLLISION_BLAST_OUTER`] 5 m)
 ///   by the distance to the nearest point of each zone's box, against each zone's own bar
@@ -648,7 +671,7 @@ pub(crate) fn hull_collision_hit(
     let hit = Hit::plain(unit, position, charge);
     if !hull.submarine {
         if hull_takes {
-            apply_hit(state, &hit, Stream::CollisionHit.salt() + salt);
+            apply_hit_into(state, &hit, Stream::CollisionHit.salt() + salt, events);
         }
         let effect = blow.effect * blow.scale.max(0.0);
         crate::fire::collision_hit(state, unit, position, effect, piercing);

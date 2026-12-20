@@ -91,19 +91,25 @@ pub(crate) fn explode(
                 Some(r) => depth_charge_effect(strength, d, r),
                 None => explosion_effect(strength, d),
             };
+            // A boat takes it by the rooms' distances ([`boat_blast`]).
+            let burst = hull
+                .submarine
+                .then(|| plain_burst(&state.damage.scale, strength, range));
             (charge > 0.0 && cargo_blast_lands(state, id, charge, salt)).then_some(Hit {
                 contact: d <= CONTACT_RADIUS,
                 blast: true,
+                burst,
                 ..Hit::plain(id, position, charge)
             })
         })
         .collect();
     for (k, hit) in hits.iter().enumerate() {
         crate::fire::hit(state, hit.unit, hit.position, hit.charge);
-        apply_hit(
+        apply_hit_into(
             state,
             hit,
             Stream::ExplosionHits.salt() + salt * 64 + k as u64,
+            events,
         );
         events.push(SimEvent {
             tick,
@@ -138,7 +144,22 @@ pub(super) fn cargo_blast_lands(state: &SimState, id: UnitId, charge: f64, salt:
     state.damage.scale.effect(charge) >= hull_bar(level, CARGO_BLAST_PIERCING, &row.penetration, u)
 }
 
+/// [`apply_hit_into`] without an event list (tests of a ship's hits).
+#[cfg(test)]
 pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
+    apply_hit_into(state, hit, salt, &mut Vec::new());
+}
+
+/// Applies one hit (its fire damage is the caller's, `fire::hit`): a ship's by her flooding
+/// model, flotation zones and keel; a boat's by her rooms, a blast by its own record
+/// ([`boat_blast`]), any other blow (a collision, a net, a homing weapon's contact, the sea
+/// floor's side contact) as a collision's small blast ([`boat_plain_hit`]).
+pub(super) fn apply_hit_into(
+    state: &mut SimState,
+    hit: &Hit,
+    salt: u64,
+    events: &mut Vec<SimEvent>,
+) {
     let i = hit.unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
         return;
@@ -146,6 +167,14 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
     let Some(hull) = state.damage.rows[i].hull else {
         return;
     };
+    if hull.submarine {
+        if hit.blast {
+            boat_blast(state, hit, salt, events);
+        } else {
+            boat_plain_hit(state, hit, salt, events);
+        }
+        return;
+    }
     let body = state.bodies[i];
     // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
     let charge = hit.charge * vulnerability(state, hit.unit);
@@ -201,35 +230,8 @@ pub(super) fn apply_hit(state: &mut SimState, hit: &Hit, salt: u64) {
             row.damage = row.damage.max(hull.hit_points);
             flood.break_hull(&m, along);
         }
-        return;
     }
-    if hit.position.y <= BREACH_MAX_HEIGHT {
-        // The breach's inflow at this depth, kept as its 50 m rate (it scales with depth).
-        let pf = repair::pressure_factor(keel_of(row, &body));
-        let inflow = REFERENCE_INFLOW * charge / REFERENCE_CHARGE / pf;
-        // Shared by the compartments it overlaps (nested ones, as the Type II's radio
-        // room in her control room, split it rather than take it twice).
-        let overlaps: Vec<f64> = row
-            .spans
-            .iter()
-            .map(|span| {
-                span.map_or(0.0, |[lo, hi]| {
-                    ((along + half).min(hi) - (along - half).max(lo)).max(0.0)
-                })
-            })
-            .collect();
-        let width = overlaps.iter().sum::<f64>().max(2.0 * half);
-        for (c, overlap) in overlaps.into_iter().enumerate() {
-            row.breach[c] += inflow * overlap / width;
-        }
-    }
-    if (critical || row.damage >= hull.hit_points) && !row.broken {
-        row.broken = true;
-        row.damage = row.damage.max(hull.hit_points);
-        for c in 0..hull.compartments {
-            row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
-        }
-    }
+    // Ships always have their flooding model (`on_spawn`); nothing else reaches here.
 }
 
 /// Salts of a zoned hit's draws within its hit stream: the square hit, its armour check, the
@@ -407,19 +409,109 @@ pub(super) fn keel_of(row: &Row, body: &Body) -> f64 {
         .map_or(body.depth(), |d| d.keel_depth(body.depth()))
 }
 
-/// A depth-charge shock on a submarine (`hit.charge` = [`boat_depth_charge_damage`], hull hit
-/// points): damages the hull and every compartment by the charge's record at the distance
-/// to the nearest point of its own box ([`compartment_distances`]), with their systems; holes them; destroys compartments past their
-/// hit points. Close charges add up: the hull is not restored at sea.
-pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimEvent>) {
+/// The record a blast without one of its own (a cargo going off, an explosion no weapon
+/// record names) reaches a boat's hull and rooms by (*ours*): its strength on the data's
+/// scale, whole within [`CONTACT_RADIUS`], nothing past `range` (the cargo explosion's
+/// reach) or, without one, past where [`explosion_effect`] falls below [`MIN_EFFECT`]; it
+/// pierces [`CARGO_BLAST_PIERCING`], as a cargo blast does.
+pub(super) fn plain_burst(
+    scale: &EffectScale,
+    strength: f64,
+    range: Option<f64>,
+) -> flotation::Burst {
+    let strength = strength.max(0.0);
+    let outer = range
+        .unwrap_or_else(|| CONTACT_RADIUS * (strength / MIN_EFFECT).sqrt())
+        .max(CONTACT_RADIUS);
+    flotation::Burst {
+        reach: flotation::Reach {
+            inner: CONTACT_RADIUS.min(outer),
+            outer,
+            piercing: CARGO_BLAST_PIERCING,
+        },
+        effect: scale.effect(strength),
+    }
+}
+
+/// Whether a contact hit on boat `hit.unit` (a torpedo's warhead, a blast within
+/// [`CONTACT_RADIUS`] that is no depth charge or mine) sets off a critical zone: the
+/// `Critical Chance` near it ([`critical_chance`]).
+fn boat_critical(state: &SimState, hit: &Hit, salt: u64) -> bool {
+    if !hit.contact || hit.shock {
+        return false;
+    }
+    let roll = unit_random(
+        state.seed,
+        state.tick,
+        hit.unit,
+        Stream::HitKeel.salt() + salt,
+    );
+    roll < critical_chance(state, hit.unit, hit.position)
+}
+
+/// A hull past its hit points (or a critical hit) breaks: every room opens to the sea.
+fn break_boat(row: &mut Row, hull: &Hull, critical: bool) {
+    if (critical || row.damage >= hull.hit_points) && !row.broken {
+        row.broken = true;
+        row.damage = row.damage.max(hull.hit_points);
+        for c in 0..hull.compartments {
+            row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
+        }
+    }
+}
+
+/// Compartment `c` of a boat takes `z` (charge units on its `HitPoints` scale) inside and
+/// `outside` on the zones and gear over it, holed by as much when `holes`; `Leak` when it
+/// starts to take water.
+#[allow(clippy::too_many_arguments)]
+fn room_blow(
+    row: &mut Row,
+    unit: UnitId,
+    c: usize,
+    z: f64,
+    outside: f64,
+    holes: bool,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    if z <= 0.0 || c >= row.zone_damage.len() {
+        return;
+    }
+    let flooding = row.hole_inflow(c) > 0.0;
+    compartment_hit(row, unit, c, z, outside, tick, events);
+    if holes {
+        row.open_to_sea(c, z);
+    }
+    if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
+        events.push(SimEvent {
+            tick,
+            kind: SimEventKind::Leak {
+                unit,
+                compartment: c as u8,
+            },
+        });
+    }
+}
+
+/// A blast on a submarine by its own record (`hit.burst`: a depth charge's or mine's rolled
+/// effect, a bomb's, a torpedo's warhead with the set's torpedo record, [`plain_burst`] for
+/// the rest): the hull takes the effect × the fall-off at its distance × [`HULL_POINT_HIT_POINTS`]
+/// ([`boat_depth_charge_damage`]), and every room the effect × the fall-off
+/// ([`blast_fall`]) at the distance to the nearest point of its own box
+/// ([`compartment_distances`]) against its whole `HitPoints`, the same share added to its
+/// hole when the blast lies below the sea, its equipment with it; a room at its hit points
+/// is destroyed. The hull's armour is a bar (twoteam/diving_spec_two_team.md 8.2 (A), round
+/// 4): a blow below (armour level − the record's `AP` × 0.8–1.2) × 4 takes nothing from the
+/// hull. Without a record the hull takes the hit's charge and the nearest room its share.
+/// A torpedo's warhead may set off a critical zone ([`boat_critical`]). Close blasts add
+/// up: the hull is not restored at sea.
+pub(super) fn boat_blast(state: &mut SimState, hit: &Hit, salt: u64, events: &mut Vec<SimEvent>) {
     let i = hit.unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
         return;
     }
-    crate::fire::hit(state, hit.unit, hit.position, hit.charge);
     let tick = state.tick;
     let body = state.bodies[i];
-    let record = shock_record(state, state.asw.detonations(), hit.position);
     // The player's boat with "Realistic vulnerability" takes more ([`vulnerability`]).
     let severity = vulnerability(state, hit.unit);
     let bar_draw = unit_random(
@@ -428,82 +520,87 @@ pub(super) fn apply_shock(state: &mut SimState, hit: &Hit, events: &mut Vec<SimE
         hit.unit,
         Stream::HitKeel.salt() + HULL_BAR_SALT,
     );
+    let critical = boat_critical(state, hit, salt);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull else { return };
-    // The hull's share from the distance alone (the same at any depth; `hit.charge`).
-    let charge = hit.charge * severity;
-    let share_of_hull = charge / hull.hit_points;
-    // The hull's armour is a bar (twoteam/diving_spec_two_team.md 8.2 (A), round 4): a blow
-    // below (armour level - the charge's `AP` x 0.8-1.2) x 4 takes nothing from the hull;
-    // the rooms are judged on their own below.
-    let blow = hit.charge / HULL_POINT_HIT_POINTS;
-    let level = row.armour / row.penetration.factor.max(1e-9);
-    let bar = match record {
-        Some((_, damage, _)) if row.armour > 0.0 => {
-            hull_bar(level, damage.penetration, &row.penetration, bar_draw)
-        }
-        _ => 0.0,
-    };
-    let cleared = blow >= bar;
-    if cleared {
-        row.damage += charge;
-    }
-    // Every compartment takes the record's effect at the distance to the nearest point of its
-    // own box (nil inside it), with the blast fall-off of every record
-    // ([`hull_blast_fall`]), against its whole `HitPoints`: share effect × fall /
-    // `HitPoints`, the same share added to its hole when the blast lies below the sea. The
-    // bar: a zone whose box and type carry no armour (rooms: -1 in all three sets) gets the
-    // hull's level, the same bar as the hull's above, rather than no bar at all. Our choice:
-    // a dozen charges 20 m off leave the boat untouched, which only the hull's bar gives. A
-    // close charge clears that bar either way. Without a record (none known) the nearest
-    // takes the hull's share.
     let distances = compartment_distances(&body, &hull.dims, &row.spans, hit.position);
-    let nearest = (0..distances.len())
-        .min_by(|&a, &b| distances[a].total_cmp(&distances[b]))
-        .unwrap_or(0);
     // An under-water blast holes what it damages (any hit counts as at the waterline when
     // the boat is dived, and a charge or mine goes off below the surfaced boat's
-    // waterline); water comes in once a hole passes the zone's `Critic Flotation`
+    // waterline); water comes in once a hole reaches the zone's `Critic Flotation`
     // ([`Row::hole_inflow`]).
     let holes = hit.position.y <= BREACH_MAX_HEIGHT;
-    for (c, &distance) in distances.iter().enumerate() {
-        if !distance.is_finite() {
-            continue;
-        }
-        let z = match record {
-            Some((effect, damage, _)) => {
-                let blow = effect.max(0.0) * hull_blast_fall(&damage, distance);
-                if blow < bar {
+    match hit.burst {
+        Some(b) => {
+            let fall = |d: f64| b.effect.max(0.0) * blast_fall(b.reach.inner, b.reach.outer, d);
+            // The bar: a room whose box and type carry no armour (rooms: -1 in all three
+            // sets) gets the hull's level, the same bar as the hull's, rather than no bar at
+            // all. Our choice: a dozen charges 20 m off leave the boat untouched, which only
+            // the hull's bar gives. A close charge clears that bar either way.
+            let bar = if row.armour > 0.0 {
+                let level = row.armour / row.penetration.factor.max(1e-9);
+                hull_bar(level, b.reach.piercing, &row.penetration, bar_draw)
+            } else {
+                0.0
+            };
+            let (d_hull, ..) = hull_relation(&body, &hull.dims, hit.position);
+            let blow = fall(d_hull);
+            if blow > 0.0 && blow >= bar {
+                row.damage += blow * HULL_POINT_HIT_POINTS * severity;
+            }
+            for (c, &d) in distances.iter().enumerate() {
+                if !d.is_finite() {
                     continue;
                 }
-                blow * ZONE_HP_SCALE * severity
+                let blow = fall(d);
+                if blow <= 0.0 || blow < bar {
+                    continue;
+                }
+                let z = blow * ZONE_HP_SCALE * severity;
+                room_blow(row, hit.unit, c, z, z, holes, tick, events);
             }
-            None if c == nearest => share_of_hull * row.zone(c).hit_points * ZONE_HP_SCALE,
-            None => 0.0,
-        };
-        if z <= 0.0 {
+        }
+        None => {
+            let charge = hit.charge * severity;
+            row.damage += charge;
+            let nearest = (0..distances.len())
+                .filter(|&c| distances[c].is_finite())
+                .min_by(|&a, &b| distances[a].total_cmp(&distances[b]));
+            if let Some(c) = nearest {
+                let z = charge / hull.hit_points.max(1e-9) * row.zone(c).hit_points * ZONE_HP_SCALE;
+                room_blow(row, hit.unit, c, z, z, holes, tick, events);
+            }
+        }
+    }
+    break_boat(row, &hull, critical);
+}
+
+/// A blow on a submarine that is no blast (a collision landing as [`collision_hit`], a net,
+/// a homing weapon's contact, the sea floor's side contact): `hit.charge` (hull hit points,
+/// the realism's factor on top) off the hull, and on every room a collision's small blast
+/// (twoteam/behaviour_spec_two_team.md 6.18 (A)): the charge on the data's scale (over
+/// [`HULL_POINT_HIT_POINTS`]) × the fall-off ([`blast_fall`], [`COLLISION_BLAST_INNER`]–
+/// [`COLLISION_BLAST_OUTER`]) at the distance to its box, against its whole `HitPoints`, holed
+/// as much when the blow lies within [`BREACH_MAX_HEIGHT`] of the sea. No breach of its own:
+/// the water comes in by the rooms' hole rule.
+fn boat_plain_hit(state: &mut SimState, hit: &Hit, salt: u64, events: &mut Vec<SimEvent>) {
+    let i = hit.unit.index();
+    let tick = state.tick;
+    let body = state.bodies[i];
+    let charge = hit.charge * vulnerability(state, hit.unit);
+    let critical = boat_critical(state, hit, salt);
+    let row = &mut state.damage.rows[i];
+    let Some(hull) = row.hull else { return };
+    row.damage += charge.max(0.0);
+    let effect = charge.max(0.0) / HULL_POINT_HIT_POINTS;
+    let holes = hit.position.y <= BREACH_MAX_HEIGHT;
+    let distances = compartment_distances(&body, &hull.dims, &row.spans, hit.position);
+    for (c, &d) in distances.iter().enumerate() {
+        if !d.is_finite() {
             continue;
         }
-        let flooding = row.hole_inflow(c) > 0.0;
-        compartment_hit(row, hit.unit, c, z, z, tick, events);
-        if holes {
-            row.open_to_sea(c, z);
-        }
-        if !flooding && !row.destroyed[c] && row.hole_inflow(c) > 0.0 {
-            events.push(SimEvent {
-                tick,
-                kind: SimEventKind::Leak {
-                    unit: hit.unit,
-                    compartment: c as u8,
-                },
-            });
-        }
+        let z =
+            effect * blast_fall(COLLISION_BLAST_INNER, COLLISION_BLAST_OUTER, d) * ZONE_HP_SCALE;
+        room_blow(row, hit.unit, c, z, 0.0, holes, tick, events);
     }
-    if row.damage >= hull.hit_points && !row.broken {
-        row.broken = true;
-        row.damage = row.damage.max(hull.hit_points);
-        for c in 0..hull.compartments {
-            row.inflow[c] += row.capacity[c] / BROKEN_FILL_TIME;
-        }
-    }
+    break_boat(row, &hull, critical);
 }

@@ -425,7 +425,9 @@ const ALL_ORDERS: [EngineOrder; 10] = [
 /// What the damage system and the crew allow a unit this tick.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Hurt {
-    /// Share of the engines' speed still available (`DamageState::speed_factor`).
+    /// Share of the engines' speed still available: a ship's flooding
+    /// (`DamageState::speed_factor`), a boat's revolution share of the engaged plant, its
+    /// engines' damage or its engine room's water (`DamageState::revolution_share`).
     speed_factor: f64,
     /// Sinking: damage owns the whole pose except the horizontal track.
     sinking: bool,
@@ -439,8 +441,12 @@ struct Hurt {
     planes: f64,
     /// Crew × rudder health factor on the rudder rate.
     steering: f64,
-    /// Flooded share of the reserve buoyancy (submarines), 0..1.
+    /// Flood water as a share of the reserve buoyancy (submarines; past 1 when more than
+    /// one reserve's worth stands in her rooms): her moving mass and the crew's trim rules.
     heavy: f64,
+    /// The damage's load points on the hull (submarines' room water,
+    /// `DamageState::loads`): weights at their places for the vertical step.
+    loads: crate::damage::Loads,
     /// The battery drains (`Realism::limited_batteries`).
     battery_drain: bool,
     /// A data set's electric floor in watts while the electric screws turn

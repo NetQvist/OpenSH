@@ -111,15 +111,6 @@ pub const INACCESSIBLE_FLOODING: f64 = 0.99;
 /// Structure damage share from which a compartment's men work at nothing and it is not
 /// repaired at sea: 99 % (twoteam/damage_control_spec_two_team.md 4.1, 5.4 (A)).
 pub const WRECKED_ROOM: f64 = 0.99;
-/// Reference keel depth of leak and breach rates (m): inflow grows with √(depth / 50 m)
-/// (Torricelli).
-pub const REFERENCE_DEPTH: f64 = 50.0;
-
-/// Pressure factor of the inflow at a keel depth: √(max(depth, 1 m) / 50 m).
-pub fn pressure_factor(keel: f64) -> f64 {
-    (keel.max(1.0) / REFERENCE_DEPTH).sqrt()
-}
-
 /// Keel depth below which the ballast pumps put nothing overboard (m): about 180 m,
 /// twoteam/behaviour_spec_two_team.md 6.16 (A). No value is in any set's data (`Basic.cfg`
 /// names the pump slot only). The pumps move ballast and trim water only, never flood water.
@@ -472,6 +463,5 @@ mod tests {
         assert!((pump_capacity(90.0, 0.5) - PUMP_RATE / 4.0).abs() < 1e-12);
         assert!(pump_capacity(200.0, 1.0) < pump_capacity(100.0, 1.0));
         assert_eq!(pump_capacity(PUMP_LIMIT_DEPTH, 1.0), 0.0);
-        assert!((pressure_factor(200.0) - 2.0).abs() < 1e-12);
     }
 }

@@ -145,11 +145,12 @@ fn flood_zones(
 }
 
 /// Integrates flooding of a live unit, poses a flooding surface ship, and declares the
-/// unit lost when the physics says so (ships: [`ship::Flood::loss`]; submarines: flooded
-/// volume beyond the reserve buoyancy).
+/// unit lost when the physics says so (ships: [`ship::Flood::loss`]; submarines: only once
+/// the hull's hit points are spent, by blows or by the pressure below the crush depth: the
+/// water in her rooms is weight the physics carries, [`DamageState::loads`], never a loss
+/// of its own).
 pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
-    let keel = keel_of(&state.damage.rows[i], &state.bodies[i]);
     let keel_loss = state.damage.keel.loss_due(id, state.tick);
     let sections = state.damage.keel.has_sections(id);
     let pace = if state.realism.realistic_ship_sinking_time {
@@ -184,13 +185,14 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
             }
         }
         _ => {
-            // Leaks and breaches come in faster the deeper the boat (Torricelli).
-            let pf = repair::pressure_factor(keel);
+            // Water comes in through a room's hole only while its lowest point lies under
+            // the sea, the same at any depth.
+            mark_dry(row, &hull, &body);
             for c in 0..hull.compartments {
-                let q = row.sea_inflow(c, pf);
+                let q = row.sea_inflow(c);
                 row.flooded[c] = (row.flooded[c] + q * DT).min(row.capacity[c]);
             }
-            if row.flooded_total() < hull.reserve {
+            if !row.broken {
                 return;
             }
             LossMode::Founder
@@ -218,4 +220,19 @@ pub(super) fn flood(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>
         tick: state.tick,
         kind: SimEventKind::Sunk { unit: id },
     });
+}
+
+/// Marks the boat rooms whose lowest point stands above the sea ([`Row::dry`]): the bottom of
+/// each room's box (the hull box's, at both ends of its span along the hull) on the boat's
+/// pitch.
+fn mark_dry(row: &mut Row, hull: &Hull, body: &Body) {
+    let n = row.spans.len();
+    row.dry.resize(n, false);
+    let (sin, cos) = body.pitch.sin_cos();
+    for c in 0..n {
+        row.dry[c] = row.spans[c].is_some_and(|[lo, hi]| {
+            let low = |along: f64| body.position.y + along * sin - hull.dims.draft * cos;
+            low(lo).min(low(hi)) >= 0.0
+        });
+    }
 }

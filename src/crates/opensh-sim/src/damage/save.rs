@@ -11,7 +11,8 @@
 //!
 //! Left out: what the spawn or the data sets and nothing changes afterwards: the hull
 //! profile (`Row::hull`), the equipment list and its hit points, the compartment zones
-//! and capacities, the depths, the armour rule and the keel data (`Arc` tables).
+//! and capacities, the depths, the armour rule and the keel data (`Arc` tables); and what
+//! each tick sets anew (which rooms stand above the sea, `Row::dry`).
 
 use super::ship::Hole;
 use super::{Phase, Sinking};

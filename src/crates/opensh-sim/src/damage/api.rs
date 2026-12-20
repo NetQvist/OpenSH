@@ -30,16 +30,22 @@ impl DamageState {
 
     /// Adds the row of a new unit.
     pub fn on_spawn(&mut self, _id: UnitId, class: &UnitClass) {
-        let hull = HullProfile::for_class(class).map(|dims| {
-            let model = match &class.params {
-                ClassParams::Ship(p) => Some(ShipModel::new(
+        let hull = HullProfile::for_class(class).map(|dims| match &class.params {
+            ClassParams::Ship(p) => Hull::new(
+                dims,
+                Some(ShipModel::new(
                     &dims,
                     p.unit_type,
                     Some(crate::physics::HullResponse::for_ship(p, false).gm),
                 )),
-                _ => None,
-            };
-            Hull::new(dims, model)
+            ),
+            // The boat's reserve is the physics' own: the `.sim` submerged less surfaced
+            // displacement (`SubmarineParams::reserve`), as sea water.
+            ClassParams::Submarine(p) => Hull::boat(
+                dims,
+                Some(p.reserve() / crate::physics::vertical::WATER_DENSITY),
+            ),
+            _ => Hull::new(dims, None),
         });
         let depths = match &class.params {
             ClassParams::Submarine(p) => Some(p.depths),
@@ -157,13 +163,16 @@ impl DamageState {
     /// after spawning). Resets its damage.
     pub fn set_hull(&mut self, id: UnitId, dims: HullProfile) {
         let row = &mut self.rows[id.index()];
-        let model = match row.hull {
-            Some(Hull { ship: None, .. }) => None,
-            Some(Hull { ship: Some(m), .. }) => Some(ShipModel::new(&dims, m.unit_type, None)),
-            None => Some(ShipModel::new(&dims, -1, None)),
+        let hull = match row.hull {
+            // A boat keeps the reserve her class gave her.
+            Some(h @ Hull { ship: None, .. }) => Hull::boat(dims, Some(h.reserve)),
+            Some(Hull { ship: Some(m), .. }) => {
+                Hull::new(dims, Some(ShipModel::new(&dims, m.unit_type, None)))
+            }
+            None => Hull::new(dims, Some(ShipModel::new(&dims, -1, None))),
         };
         let equipment = std::mem::take(&mut row.equipment);
-        *row = Row::new(Some(Hull::new(dims, model)), row.depths);
+        *row = Row::new(Some(hull), row.depths);
         if !equipment.is_empty() {
             row.set_equipment(equipment);
         }
@@ -440,8 +449,8 @@ impl DamageState {
         }
     }
 
-    /// Opens a breach of `rate` m³/s at the 50 m reference depth in a boat compartment
-    /// (the crew cannot seal it; scripts and tests; no event).
+    /// Opens a scripted breach of `rate` m³/s in a boat compartment, the same at any depth
+    /// (the crew cannot seal it; scripts and tests only; no event).
     pub fn add_breach(&mut self, id: UnitId, compartment: usize, rate: f64) {
         if let Some(b) = self
             .rows
@@ -513,11 +522,26 @@ impl DamageState {
         })
     }
 
-    /// Flooded share of the reserve buoyancy, 0..1 (1 = lost).
+    /// Flood water as a share of the reserve buoyancy (0 dry). A ship is lost by her
+    /// flooding model before it reaches 1; a boat's rooms together hold the sum of their
+    /// `Flotability` shares (stock 1.64, the packs about 2.1), and she is not lost by the
+    /// water as such: it is weight the physics carries ([`DamageState::loads`]).
     pub fn flooding(&self, id: UnitId) -> f64 {
         let row = &self.rows[id.index()];
         row.hull
-            .map_or(0.0, |h| (row.flooded_total() / h.reserve).min(1.0))
+            .map_or(0.0, |h| row.flooded_total() / h.reserve.max(1e-9))
+    }
+
+    /// Whether a lost boat went down by flooding: her flood water was at least
+    /// [`FLOOD_LOSS_SHARE`] of her reserve when her hull gave out (the loss reason "by
+    /// flooding" the data's text names). False for ships, live units and units without a
+    /// hull.
+    pub fn lost_by_flooding(&self, id: UnitId) -> bool {
+        self.rows.get(id.index()).is_some_and(|r| {
+            r.sinking.is_some()
+                && r.hull.is_some_and(|h| h.submarine)
+                && self.flooding(id) >= FLOOD_LOSS_SHARE
+        })
     }
 
     /// Number of compartments and how full each is (0..1), stern first.
@@ -564,8 +588,8 @@ impl DamageState {
         }
     }
 
-    /// Opens a leak of `rate` m³/s at the 50 m reference depth in a compartment (it scales
-    /// with √(keel depth / 50 m); scenario scripts and tests; no event).
+    /// Opens a scripted leak of `rate` m³/s in a compartment, the same at any depth (the crew
+    /// seals it over time; scenario scripts and tests only; no event).
     pub fn add_leak(&mut self, id: UnitId, compartment: usize, rate: f64) {
         if let Some(l) = self
             .rows
@@ -589,8 +613,8 @@ impl DamageState {
         }
     }
 
-    /// Reserve buoyancy of a unit in m³ (flooding beyond it loses the unit; 0 without a
-    /// hull).
+    /// Reserve buoyancy of a unit in m³ (a ship flooded beyond it is lost; a boat's rooms
+    /// hold their `Flotability` shares of it; 0 without a hull).
     pub fn reserve_buoyancy(&self, id: UnitId) -> f64 {
         self.rows
             .get(id.index())
@@ -667,31 +691,91 @@ impl DamageState {
         self.rows[id.index()].sinking.is_some()
     }
 
-    /// Share of the engines' speed a flooding unit can still make, 0..1 (for physics): a
-    /// ship's throttle × (1 − 2 × her flooded share of the reserve), nothing from a half on
+    /// Share of the engines' speed a flooding ship can still make, 0..1 (for physics): her
+    /// throttle × (1 − 2 × her flooded share of the reserve), nothing from a half on
     /// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9: one less twice the sum of
     /// her compartments' level × `Flotability` in hundredths; the flooded share of the
-    /// reserve stands for that sum, *our reading*); a boat's 1 − 0.7 × it (*guess*).
+    /// reserve stands for that sum, *our reading*). A boat's flooding costs no speed here: it
+    /// cuts the revolutions of the screws its engine rooms drive
+    /// ([`DamageState::revolution_share`]); 1 for boats.
     pub fn speed_factor(&self, id: UnitId) -> f64 {
-        let f = self.flooding(id);
         let boat = self
             .rows
             .get(id.index())
             .and_then(|r| r.hull)
             .is_some_and(|h| h.submarine);
         if boat {
-            1.0 - BOAT_FLOOD_SPEED_LOSS * f
+            1.0
         } else {
-            (1.0 - SHIP_FLOOD_THROTTLE_LOSS * f).max(0.0)
+            (1.0 - SHIP_FLOOD_THROTTLE_LOSS * self.flooding(id)).max(0.0)
         }
     }
+
+    /// The fill 0..1 of the engine room that drives `plant` on boat `id`: the diesel room's
+    /// for the diesels, the electric room's for the motors (0 for a room the boat lacks, for
+    /// ships and for units without a hull).
+    pub fn engine_room_flooding(&self, id: UnitId, plant: EnginePlant) -> f64 {
+        let Some(row) = self.rows.get(id.index()) else {
+            return 0.0;
+        };
+        if !row.hull.is_some_and(|h| h.submarine) {
+            return 0.0;
+        }
+        let c = match plant {
+            EnginePlant::Diesels => DIESEL_ROOM,
+            EnginePlant::Motors => ELECTRIC_ROOM,
+        };
+        if row.present(c) { row.fill(c) } else { 0.0 }
+    }
+
+    /// The share 0..1 of each of boat `id`'s screws' revolutions `plant` can still turn:
+    /// 1 less [`revolution_cut`] of the engines' damage share `engine_damage` and their
+    /// room's water ([`DamageState::engine_room_flooding`]). Water in any other room costs
+    /// no power. 1 for ships (their flooding is [`DamageState::speed_factor`]'s).
+    pub fn revolution_share(&self, id: UnitId, plant: EnginePlant, engine_damage: f64) -> f64 {
+        let boat = self
+            .rows
+            .get(id.index())
+            .and_then(|r| r.hull)
+            .is_some_and(|h| h.submarine);
+        if !boat {
+            return 1.0;
+        }
+        1.0 - revolution_cut(engine_damage, self.engine_room_flooding(id, plant))
+    }
+}
+
+/// A boat's engine plant whose room's water cuts its screws ([`DamageState::revolution_share`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnginePlant {
+    /// The diesels (the diesel room).
+    Diesels,
+    /// The electric motors (the electric room).
+    Motors,
+}
+
+/// The electric room's index in [`BOAT_COMPARTMENTS`].
+pub const ELECTRIC_ROOM: usize = 1;
+/// The diesel room's index in [`BOAT_COMPARTMENTS`].
+pub const DIESEL_ROOM: usize = 2;
+
+/// Fill of an engine room below which its water costs its screws nothing (*reference*).
+pub const ENGINE_FLOOD_START: f64 = 0.2;
+/// Revolutions lost per share of an engine room's fill above [`ENGINE_FLOOD_START`]: none at
+/// a fifth, all at seven tenths (*reference*).
+pub const ENGINE_FLOOD_SLOPE: f64 = 2.0;
+
+/// The share 0..1 cut off a screw's revolutions: the larger of its engines' damage share
+/// `engine_damage` and its engine room's water, 2 × (fill − 0.2) held to 0..1 (*reference*;
+/// the two never add). The cut is on the revolutions, so the push falls with their cube.
+pub fn revolution_cut(engine_damage: f64, flood: f64) -> f64 {
+    let water = (ENGINE_FLOOD_SLOPE * (flood - ENGINE_FLOOD_START)).clamp(0.0, 1.0);
+    engine_damage.clamp(0.0, 1.0).max(water)
 }
 
 /// A ship's throttle loss per share of her reserve flooded (twoteam/behaviour_spec_two_team.md
 /// 1.13 (A), round 9).
 pub const SHIP_FLOOD_THROTTLE_LOSS: f64 = 2.0;
-/// A boat's speed loss per share of her reserve flooded (*guess*).
-pub const BOAT_FLOOD_SPEED_LOSS: f64 = 0.7;
 
 /// The factor on the damage a hit does to `unit`: [`REALISTIC_VULNERABILITY`] on the
 /// player's submarine with the realism switch `RealisticVulnerability` on, else 1. Hits of
@@ -741,4 +825,55 @@ pub fn load_equipment(
         state.damage.set_hull_armour(unit, armour);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cut is the larger of the engines' damage and the room's water above a fifth, at
+    /// twice its excess: nothing at 20 %, half at 45 %, all from 70 %; the two never add.
+    #[test]
+    fn the_revolution_cut_is_the_larger_of_damage_and_water() {
+        assert_eq!(revolution_cut(0.0, 0.0), 0.0);
+        assert_eq!(revolution_cut(0.0, 0.2), 0.0);
+        assert!((revolution_cut(0.0, 0.45) - 0.5).abs() < 1e-12);
+        assert!((revolution_cut(0.0, 0.7) - 1.0).abs() < 1e-12);
+        assert_eq!(revolution_cut(0.0, 1.0), 1.0);
+        assert!((revolution_cut(0.3, 0.3) - 0.3).abs() < 1e-12);
+        assert!((revolution_cut(0.3, 0.5) - 0.6).abs() < 1e-12);
+        assert_eq!(revolution_cut(1.5, -1.0), 1.0);
+        // On the revolutions: the push, with their cube, keeps an eighth at half.
+        let r = 1.0 - revolution_cut(0.0, 0.45);
+        assert!((r * r * r - 0.125).abs() < 1e-12);
+    }
+
+    /// A boat's flood water: no shortcut to her loss, no cap at one reserve, no speed lost
+    /// by water outside her engine rooms.
+    #[test]
+    fn a_boats_flood_water_is_not_capped_at_her_reserve() {
+        let dims = HullProfile {
+            length: 67.1,
+            beam: 6.2,
+            draft: 4.8,
+            height: 9.6,
+            displacement: 761.0,
+        };
+        let mut state = DamageState::default();
+        state
+            .rows
+            .push(Row::new(Some(Hull::boat(dims, Some(100.0))), None));
+        let id = UnitId(0);
+        for c in 0..8 {
+            state.add_water(id, c, 1.0e6);
+        }
+        assert!(
+            (state.flooding(id) - 1.64).abs() < 1e-9,
+            "{}",
+            state.flooding(id)
+        );
+        assert_eq!(state.speed_factor(id), 1.0);
+        assert_eq!(state.revolution_share(id, EnginePlant::Diesels, 0.0), 0.0);
+        assert!(!state.lost_by_flooding(id), "afloat: not lost");
+    }
 }

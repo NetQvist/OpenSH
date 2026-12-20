@@ -7,11 +7,10 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
     let row = state.damage.rows.get(id.index())?;
     let hull = row.hull.filter(|h| h.submarine)?;
     let env = Env::of(state, id);
-    let pf = pressure_factor(env.keel);
     let at = row.repair.at;
     let locations = locations(row)
         .into_iter()
-        .map(|place| location_view(row, &env, pf, at, place))
+        .map(|place| location_view(row, &env, at, place))
         .collect();
     let equipment = row
         .equipment
@@ -40,7 +39,7 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
         .collect();
     let inflow = (0..row.flooded.len())
         .filter(|&c| row.flooded[c] < row.capacity[c])
-        .map(|c| row.sea_inflow(c, pf))
+        .map(|c| row.sea_inflow(c))
         .sum();
     Some(BoatDamageView {
         hull: (1.0 - row.damage / hull.hit_points).clamp(0.0, 1.0),
@@ -64,7 +63,6 @@ pub fn view(state: &SimState, id: UnitId) -> Option<BoatDamageView> {
 fn location_view(
     row: &Row,
     env: &Env,
-    pf: f64,
     at: Option<Compartment>,
     place: Compartment,
 ) -> LocationView {
@@ -88,7 +86,7 @@ fn location_view(
         Some(c) => (
             structure_share(row, c).max(items_share),
             row.fill(c),
-            row.sea_inflow(c, pf),
+            row.sea_inflow(c),
             row.leak[c],
             row.destroyed[c],
         ),

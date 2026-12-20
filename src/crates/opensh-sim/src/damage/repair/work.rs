@@ -303,12 +303,9 @@ pub(in crate::damage) fn report_flooding(
     events: &mut Vec<SimEvent>,
 ) {
     let tick = state.tick;
-    let body = state.bodies[id.index()];
     let row = &mut state.damage.rows[id.index()];
-    let keel = super::super::keel_of(row, &body);
-    let pf = pressure_factor(keel);
     for c in 0..row.flooded.len() {
-        let inflow = row.sea_inflow(c, pf) > 0.0;
+        let inflow = row.sea_inflow(c) > 0.0;
         let level = FloodLevel::of(row.fill(c), inflow);
         let last = row.flood_level.get(c).copied().unwrap_or(FloodLevel::None);
         if level != last {
@@ -328,8 +325,7 @@ pub(in crate::damage) fn report_flooding(
     let beyond = |share: f64| {
         (0..row.flooded.len()).any(|c| {
             row.flooded[c] < row.capacity[c]
-                && row.inflow[c] + row.breach[c] * pf
-                    > share * row.capacity[c] / FLOOD_CLEAR_PACE + 1e-9
+                && row.inflow[c] + row.breach[c] > share * row.capacity[c] / FLOOD_CLEAR_PACE + 1e-9
         })
     };
     let uncontrolled = if row.repair.uncontrolled {

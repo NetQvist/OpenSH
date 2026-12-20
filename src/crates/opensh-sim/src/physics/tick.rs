@@ -41,9 +41,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     if !(tick.0 + i as u64).is_multiple_of(kinematic::FAR_TICKS) {
                         continue;
                     }
+                    let factor = speed_factor(state, id).clamp(0.0, 1.0);
                     let body = &mut state.bodies[i];
                     let row = &mut state.physics.rows[i];
-                    let factor = state.damage.speed_factor(id).clamp(0.0, 1.0);
                     body.vertical_speed = 0.0;
                     let dt = kinematic::FAR_TICKS as f64 * crate::time::DT;
                     kinematic::step_ship_far(p, row, body, factor, keel, dt);
@@ -52,7 +52,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             }
         }
         let hurt = Hurt {
-            speed_factor: state.damage.speed_factor(id).clamp(0.0, 1.0),
             sinking: state.damage.is_sinking(id),
             flooding: state.damage.flooding(id) > 0.0,
             ..Hurt::of(state, id)
@@ -228,26 +227,53 @@ const DIESELS_WHOLE: f64 = 0.999;
 /// (A); *ours*: with one health for both, at a quarter both may be half gone).
 const DIESELS_CHARGE: f64 = 0.25;
 
+/// The engine plant a boat's screws run on now: the diesels on the snorkel or surfaced
+/// unless the motors drive her there (dry tanks, the changeover after surfacing), else the
+/// motors.
+fn engaged_plant(state: &SimState, id: UnitId) -> crate::damage::EnginePlant {
+    let row = state.physics.rows.get(id.index());
+    let snorkel = row.is_some_and(|r| r.snorkelling);
+    let motors = row.is_some_and(|r| r.motors);
+    if snorkel || (SubmarineParams::surfaced(&state.bodies[id.index()]) && !motors) {
+        crate::damage::EnginePlant::Diesels
+    } else {
+        crate::damage::EnginePlant::Motors
+    }
+}
+
+/// The share of the engines' speed unit `id` still has (`Hurt::speed_factor`): a ship's
+/// flooding (`DamageState::speed_factor`); a boat's revolution share of the plant engaged
+/// (`DamageState::revolution_share`): the larger of its engines' damage (1 − the plant's
+/// health, its items' working health) and its engine room's water cuts each screw's
+/// revolutions, so the push falls with their cube.
+fn speed_factor(state: &SimState, id: UnitId) -> f64 {
+    if state.units[id.index()].kind != UnitKind::Submarine {
+        return state.damage.speed_factor(id);
+    }
+    let plant = engaged_plant(state, id);
+    let engines = match plant {
+        crate::damage::EnginePlant::Diesels => BoatSystem::Diesels,
+        crate::damage::EnginePlant::Motors => BoatSystem::ElectricMotors,
+    };
+    let damage = 1.0 - state.damage.system_health(id, engines).clamp(0.0, 1.0);
+    state.damage.revolution_share(id, plant, damage)
+}
+
 impl Hurt {
-    /// Crew efficiency (`crew::efficiency`, 1.0 without a crew) and boat system health
-    /// (`DamageState::system_health`, 1.0 for ships) for unit `id`.
+    /// Crew efficiency (`crew::efficiency`, 1.0 without a crew), boat system health
+    /// (`DamageState::system_health`, 1.0 for ships), the engines' share
+    /// ([`speed_factor`]) and the damage's load points for unit `id`.
     pub(super) fn of(state: &SimState, id: UnitId) -> Self {
         let health = |s| state.damage.system_health(id, s);
         let eff = |s| crew::efficiency(state, id, s);
-        let snorkel = state.physics.snorkelling(id);
-        let surfaced = SubmarineParams::surfaced(&state.bodies[id.index()]) || snorkel;
-        let engines = if surfaced {
-            health(BoatSystem::Diesels)
-        } else {
-            health(BoatSystem::ElectricMotors)
-        };
         let submarine = state.units[id.index()].kind == UnitKind::Submarine;
         Self {
-            speed_factor: 1.0,
+            speed_factor: speed_factor(state, id).clamp(0.0, 1.0),
             sinking: false,
             flooding: false,
-            // GUESS: a crew above Normal does not push the plant past its rating.
-            plant: eff(System::Propulsion).min(1.0) * engines * health(BoatSystem::Propellers),
+            // GUESS: a crew above Normal does not push the plant past its rating. The
+            // engines' own damage is in the revolution share (`speed_factor`).
+            plant: eff(System::Propulsion).min(1.0) * health(BoatSystem::Propellers),
             diving: eff(System::Diving),
             planes: 0.5 * (health(BoatSystem::BowPlanes) + health(BoatSystem::SternPlanes)),
             steering: eff(System::Steering) * health(BoatSystem::Rudder),
@@ -255,6 +281,11 @@ impl Hurt {
                 state.damage.flooding(id)
             } else {
                 0.0
+            },
+            loads: if submarine {
+                state.damage.loads(id)
+            } else {
+                crate::damage::Loads::NONE
             },
             battery_drain: state.realism.limited_batteries,
             electric_floor: if state.realism.limited_batteries {
@@ -289,5 +320,119 @@ impl Hurt {
                 crate::fit::Boost::NONE
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::params::LONG_TON;
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use glam::DVec3;
+
+    /// A Type VIIC-sized boat dived at 50 m, lying still (no planes): (state, unit).
+    fn dived() -> (SimState, UnitId) {
+        let mut state = SimState::new(7);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams {
+                ship: ShipParams {
+                    hull: HullDims {
+                        length: 67.1,
+                        beam: 6.2,
+                        draught: 4.8,
+                    },
+                    mass: 761.0 * LONG_TON,
+                    propulsion: Propulsion {
+                        max_speed: 17.0 * KNOT,
+                        ..Propulsion::default()
+                    },
+                    ..ShipParams::default()
+                },
+                electric: Propulsion {
+                    max_speed: 7.6 * KNOT,
+                    ..Propulsion::default()
+                },
+                submerged_mass: 865.0 * LONG_TON,
+                ..SubmarineParams::default()
+            }),
+        });
+        let id = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            crate::state::Side::Axis,
+            class,
+            false,
+            Body {
+                position: DVec3::new(0.0, -50.0, 0.0),
+                ..Body::default()
+            },
+        );
+        (state, id)
+    }
+
+    fn run(state: &mut SimState, seconds: f64) {
+        let mut events = Vec::new();
+        for _ in 0..(seconds * crate::time::TICKS_PER_SECOND as f64) as usize {
+            crate::step(state, &[], &mut events);
+        }
+    }
+
+    /// A flooded bow room weighs at the bow: the boat goes down by the head, where a dry
+    /// twin stays level; the same water in the stern room puts her stern down.
+    #[test]
+    fn a_flooded_bow_room_pitches_her_bow_down() {
+        const BOW: usize = 7;
+        const STERN: usize = 0;
+        let flooded = |room: Option<usize>| {
+            let (mut state, id) = dived();
+            run(&mut state, 2.0);
+            if let Some(c) = room {
+                // Ten tonnes in the room (well short of full).
+                state.damage.add_water(id, c, 10.0);
+            }
+            run(&mut state, 10.0);
+            let loads = state.damage.loads(id);
+            (state.bodies[id.index()].pitch.to_degrees(), loads.mass())
+        };
+        let (level, dry) = flooded(None);
+        let (bow, bow_mass) = flooded(Some(BOW));
+        let (stern, stern_mass) = flooded(Some(STERN));
+        eprintln!(
+            "pitch: dry {level:.2}°, bow room {bow:.2}° ({bow_mass:.0} kg), stern room \
+             {stern:.2}° ({stern_mass:.0} kg)"
+        );
+        assert_eq!(dry, 0.0);
+        // The room's men clear some of it meanwhile.
+        for m in [bow_mass, stern_mass] {
+            assert!(m > 5_000.0 && m <= 10_250.0, "{m}");
+        }
+        assert!(level.abs() < 0.5, "{level}");
+        assert!(bow < level - 1.0, "bow {bow} vs {level}");
+        assert!(stern > level + 1.0, "stern {stern} vs {level}");
+    }
+
+    /// A boat's screws lose revolutions by their own engine room's water from a fifth full,
+    /// none left at seven tenths; the motors by the electric room's, the diesels by the
+    /// diesel room's; water elsewhere costs nothing.
+    #[test]
+    fn engine_room_water_cuts_the_engaged_plant() {
+        let (mut state, id) = dived();
+        assert_eq!(speed_factor(&state, id), 1.0);
+        let reserve = state.damage.reserve_buoyancy(id);
+        // The control room full: no power lost.
+        state.damage.add_water(id, 4, reserve);
+        assert_eq!(speed_factor(&state, id), 1.0);
+        // The electric room (12 % of the reserve) 45 % full: half the revolutions.
+        state
+            .damage
+            .add_water(id, crate::damage::ELECTRIC_ROOM, 0.45 * 0.12 * reserve);
+        assert!((speed_factor(&state, id) - 0.5).abs() < 1e-9);
+        // The diesel room's water does not touch the motors.
+        state
+            .damage
+            .add_water(id, crate::damage::DIESEL_ROOM, reserve);
+        assert!((speed_factor(&state, id) - 0.5).abs() < 1e-9);
     }
 }

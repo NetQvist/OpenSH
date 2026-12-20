@@ -16,14 +16,17 @@
 //! as above.
 //!
 //! Submarines have the boat compartments of `Zones.cfg` instead (hit points, buoyancy share,
-//! flooding time) with their repairable systems. Depth-charge explosions (an `Explosion`
-//! matched by a `DepthChargeDetonated` of the same tick) act on them as a shock that depends
-//! on the charge's damage record and the distance alone ([`boat_depth_charge_damage`]): it damages the hull, the nearest
-//! compartments and their systems, holes them (water comes in past the zone's `Critic
-//! Flotation` at the holed share of its `FloodingTime` rate, the original's rule; the
-//! structure repair closes the hole), and destroys a compartment past its hit points (it
-//! floods in its flooding time: the boat is lost). Below the crush depth,
-//! which falls as the hull is damaged, the pressure breaks the hull.
+//! flooding time) with their repairable systems. Every blast on a boat (a torpedo, a depth
+//! charge, a mine, a bomb, any other explosion) acts by its own damage record and the
+//! distance to each room's box ([`boat_depth_charge_damage`] for the hull): it damages the
+//! hull, the rooms and their systems, holes them (water comes in once the holed share
+//! reaches the zone's `Critic Flotation`, at the holed share of its `FloodingTime` rate; the
+//! structure repair closes the hole), and destroys a room at its hit points (it floods in
+//! its flooding time). Shells, collisions and the sea floor hole the rooms they strike by
+//! the same rule. A room's water is weight at its own place ([`loads`]: its `Flotability`
+//! share of the boat's reserve when full), which the physics carries; the boat is lost only
+//! when her hull's hit points are spent (blows, or the pressure below the crush depth,
+//! which falls as the hull is damaged).
 //!
 //! A boat's equipment ([`equipment`]: the `[SUBMARINEn]` slots of `Basic.cfg` with their
 //! `Zones.cfg` hit points) takes the damage of the compartment it sits in; damage control
@@ -39,6 +42,7 @@ mod flooding;
 pub mod flotation;
 mod hits;
 pub mod keel;
+mod loads;
 pub mod overload;
 pub mod repair;
 mod row;
@@ -65,6 +69,7 @@ pub(crate) use apply::*;
 pub use constants::*;
 use flooding::*;
 pub use hits::*;
+pub use loads::*;
 use row::*;
 pub use shells::*;
 pub(crate) use sinking::*;
@@ -348,26 +353,52 @@ struct Hull {
     ship: Option<ShipModel>,
     /// Displaced volume (m³).
     volume: f64,
-    /// Floodable volume that sinks the unit (m³).
+    /// A ship's floodable volume that sinks her (m³); a boat's reserve of buoyancy, her
+    /// `.sim` submerged less surfaced displacement as sea water (m³), the reserve the
+    /// physics uses: each boat room's full water is its `Flotability` share of it
+    /// ([`boat_capacities`]).
     reserve: f64,
     /// Number of compartments.
     compartments: usize,
-    /// Floodable volume of one compartment (m³; a boat's: half her reserve,
-    /// [`LOST_COMPARTMENTS`], before the `Flotability` weights).
+    /// Floodable volume of one compartment of a surface hull without a flooding model (m³;
+    /// boats: [`boat_capacities`]).
     capacity: f64,
     /// Structural hit points (charge units).
     hit_points: f64,
 }
 
 impl Hull {
-    /// A boat hull (`ship` `None`) or a surface hull with its flooding model.
+    /// A boat hull (`ship` `None`, her reserve from the data's fallback share,
+    /// [`Hull::boat`]) or a surface hull with its flooding model.
     fn new(dims: HullProfile, ship: Option<ShipModel>) -> Self {
+        match ship {
+            None => Self::boat(dims, None),
+            Some(m) => Self::build(dims, Some(m), m.reserve(), m.compartments),
+        }
+    }
+
+    /// A boat hull with her reserve of buoyancy `reserve` (m³: the `.sim` submerged less
+    /// surfaced displacement over the sea's density); `None`: the physics' fallback share
+    /// of the displacement ([`crate::physics::vertical::RESERVE_SHARE`], as
+    /// `SubmarineParams::reserve` takes it for a boat whose `.sim` gives no submerged mass).
+    fn boat(dims: HullProfile, reserve: Option<f64>) -> Self {
+        let fallback =
+            dims.displacement.max(1.0) * 1000.0 * crate::physics::vertical::RESERVE_SHARE
+                / crate::physics::vertical::WATER_DENSITY;
+        let reserve = reserve
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .unwrap_or(fallback);
+        Self::build(dims, None, reserve, BOAT_COMPARTMENTS.len())
+    }
+
+    fn build(
+        dims: HullProfile,
+        ship: Option<ShipModel>,
+        reserve: f64,
+        compartments: usize,
+    ) -> Self {
         let submarine = ship.is_none();
         let volume = dims.displacement.max(1.0) / SEA_WATER;
-        let (reserve, compartments) = match &ship {
-            Some(m) => (m.reserve(), m.compartments),
-            None => (volume * RESERVE_SUBMARINE, BOAT_COMPARTMENTS.len()),
-        };
         Self {
             dims,
             submarine,
@@ -376,9 +407,9 @@ impl Hull {
             reserve,
             compartments,
             capacity: if submarine {
-                reserve / LOST_COMPARTMENTS
+                reserve / compartments.max(1) as f64
             } else {
-                volume * (1.0 + RESERVE_SUBMARINE) * PERMEABILITY / compartments as f64
+                volume * PERMEABILITY / compartments.max(1) as f64
             },
             hit_points: match &ship {
                 None => HIT_POINTS_PER_SURFACE_SUBMARINE,
@@ -494,6 +525,11 @@ struct Row {
     /// ([`SHELL_WEAR_STOPGAP`]).
     shell_start: Option<Tick>,
     shell_wear: f64,
+    /// Boat compartments whose lowest point stands above the sea this tick (no water comes
+    /// in through their holes, [`Row::hole_inflow`]); empty: all under water. Set each
+    /// tick by the flooding step; not saved.
+    #[serde(skip)]
+    dry: Vec<bool>,
     /// Where each boat compartment ([`BOAT_COMPARTMENTS`] order) lies along the hull,
     /// metres forward of midships (`[aft, fore]`); `None`: the class has no such
     /// compartment (the Type II's and XXI's stern torpedo room). Equal lengths until the
@@ -591,18 +627,11 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let HitScratch { hits, damaged, .. } = &mut scratch;
     damaged.clear();
     for (k, hit) in hits.iter().enumerate() {
-        if hit.shock
-            && state.damage.rows[hit.unit.index()]
-                .hull
-                .is_some_and(|h| h.submarine)
-        {
-            apply_shock(state, hit, events);
-        } else {
-            if state.units[hit.unit.index()].alive {
-                crate::fire::hit(state, hit.unit, hit.position, hit.charge);
-            }
-            apply_hit(state, hit, k as u64);
+        // Every blast on a boat goes by its own record to her hull and rooms (`apply_hit_into`).
+        if state.units[hit.unit.index()].alive {
+            crate::fire::hit(state, hit.unit, hit.position, hit.charge);
         }
+        apply_hit_into(state, hit, k as u64, events);
         if !damaged.contains(&hit.unit) {
             damaged.push(hit.unit);
         }

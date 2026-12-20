@@ -21,13 +21,18 @@ pub const REFERENCE_CHARGE: f64 = 2000.0;
 pub struct EffectScale {
     /// The torpedo's mean effect (stock and OAE 150, GWX 134.5).
     pub torpedo_effect: f64,
+    /// The torpedo record's reach (*data*, `Torpedo.zon` `AmmoDamageInfo` `MinRadius`,
+    /// `MaxRadius`, `AP`): how a warhead's blast reaches a boat's rooms ([`boat_blast`]).
+    pub torpedo_reach: flotation::Reach,
 }
 
 impl Default for EffectScale {
-    /// The stock torpedo record ([`crate::guns::data::TORPEDO_EFFECT`]).
+    /// The stock torpedo record ([`crate::guns::data::TORPEDO_EFFECT`],
+    /// [`flotation::Reach::default`]).
     fn default() -> Self {
         Self {
             torpedo_effect: crate::guns::data::TORPEDO_EFFECT,
+            torpedo_reach: flotation::Reach::default(),
         }
     }
 }
@@ -35,11 +40,18 @@ impl Default for EffectScale {
 impl EffectScale {
     /// Reads the set's torpedo record; the stock value without one (logged).
     pub fn load(vfs: &opensh_vfs::Vfs) -> Self {
+        let torpedo_reach = flotation::Reach::load(vfs);
         match crate::guns::data::load_torpedo_effect(vfs) {
-            Some(e) if e.is_finite() && e > 0.0 => Self { torpedo_effect: e },
+            Some(e) if e.is_finite() && e > 0.0 => Self {
+                torpedo_effect: e,
+                torpedo_reach,
+            },
             _ => {
                 tracing::warn!("no torpedo damage record; the stock torpedo effect used");
-                Self::default()
+                Self {
+                    torpedo_reach,
+                    ..Self::default()
+                }
             }
         }
     }
@@ -72,27 +84,22 @@ pub(super) const HIT_POINTS_PER_SURFACE: f64 = 6.0;
 /// the hit points. *Guess* (history: battleships took three to five torpedoes and capsized
 /// rather than broke, `documentation/simulation/physics-review-ships.md`).
 pub(super) const ARMOUR_FACTOR: f64 = 2.0;
-/// The same for submarines (guess, calibrated to history: a Type VIIC has about 1000, so
-/// one depth charge within about 5 m breaks it, as only charges exploding within about
-/// 3–6 m did (`notes/history/asw.md`); one torpedo breaks it).
+/// The same for submarines whose data gives no hull record (guess, calibrated to history:
+/// a Type VIIC has about 1000, so one depth charge within about 5 m breaks it, as only
+/// charges exploding within about 3–6 m did (`notes/history/asw.md`)). A boat whose data is
+/// loaded takes her `.zon` `Hit_Points` × [`HULL_POINT_HIT_POINTS`].
 pub(super) const HIT_POINTS_PER_SURFACE_SUBMARINE: f64 = 12.0;
-/// Inflow through the breach of one reference charge into a submarine (m³/s), summed over
-/// its compartments (*guess*; ships use [`ship::REFERENCE_HOLE`] and Torricelli's law).
-pub(super) const REFERENCE_INFLOW: f64 = 6.0;
-/// Length of hull a contact explosion opens, per cube root of the charge (m).
+/// Length of a ship's hull a contact explosion opens, per cube root of the charge (m).
 pub(super) const BREACH_LENGTH_PER_CBRT: f64 = 1.6;
 /// Breaches only from explosions below this height above the sea (m).
 pub(super) const BREACH_MAX_HEIGHT: f64 = 1.0;
-/// Share of a surface hull compartment's volume that water can fill (boats:
-/// [`LOST_COMPARTMENTS`]).
+/// Share of a surface hull compartment's volume that water can fill (boats: each room's
+/// `Flotability` share of the reserve, [`boat_capacities`]).
 pub(super) const PERMEABILITY: f64 = 0.85;
-/// A boat's floodable compartments together hold this many times half her reserve
-/// buoyancy: with that many average compartments full she is lost. *Fitted*: lost for good
-/// only with two compartments fully flooded; one part-flooded compartment surfaces heavy.
-/// Each compartment's share follows its `Flotability` (data).
-pub(super) const LOST_COMPARTMENTS: f64 = 2.0;
-/// Reserve buoyancy of a surfaced submarine as a share of its displacement.
-pub(super) const RESERVE_SUBMARINE: f64 = 0.12;
+/// A lost boat whose flood water is at least this share of her reserve went down "by
+/// flooding" ([`DamageState::lost_by_flooding`]); short of it the hull alone was lost.
+/// *Ours*: the water as heavy as half the main ballast.
+pub const FLOOD_LOSS_SHARE: f64 = 0.5;
 /// Chance that a contact hit sets off a magazine, boiler or cargo and breaks the hull for a
 /// unit whose data has no critical zone (`Zones.cfg` `Critical Chance`: 0.05 on the keels,
 /// engine rooms, fuel and ammunition bunkers of the stock set); a unit with such zones

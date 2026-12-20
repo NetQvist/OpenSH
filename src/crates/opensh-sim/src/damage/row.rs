@@ -59,7 +59,7 @@ impl Row {
     }
 
     /// Replaces a boat's compartment zones (their hit points, flotability and flooding
-    /// times) and splits the floodable volume by the new flotability shares.
+    /// times) and sizes each room by its new `Flotability` share ([`boat_capacities`]).
     pub(super) fn set_zones(&mut self, zones: &[CompartmentZone]) {
         let Some(h) = self.hull.filter(|h| h.submarine) else {
             return;
@@ -259,17 +259,20 @@ impl Row {
         (hole.min(damage) / cap).clamp(0.0, 1.0)
     }
 
-    /// Inflow through compartment `c`'s hole, the same at any depth (m³/s; the observer,
-    /// 2026-12-13, the original's rule): none until the holed share passes the zone's
-    /// `Critic Flotation`, nor into a compartment of `Flotability` 0; then the
-    /// compartment fills at the holed share × its volume / `FloodingTime`. A destroyed
-    /// compartment floods through its own `inflow` instead.
+    /// Inflow through compartment `c`'s hole, the same at any depth (m³/s; *data*: the
+    /// zone's `Critic Flotation`, `FloodingTime`, `Flotability`): none while the holed share
+    /// is short of the zone's `Critic Flotation`, into a compartment of `Flotability` 0, or
+    /// while the room's lowest point stands above the sea ([`Row::dry`]); otherwise the
+    /// compartment fills at the holed share × its volume / `FloodingTime`, no depth term. A
+    /// destroyed compartment floods through its own `inflow` instead.
     pub(crate) fn hole_inflow(&self, c: usize) -> f64 {
         let zone = self.zone(c);
         let share = self.hole_share(c);
         if self.destroyed.get(c).copied().unwrap_or(true)
+            || self.dry.get(c).copied().unwrap_or(false)
             || zone.flotability <= 0.0
-            || share <= zone.critic_flotation
+            || share <= 0.0
+            || share < zone.critic_flotation
         {
             return 0.0;
         }
@@ -295,11 +298,11 @@ impl Row {
                 .all(|(&d, &gone)| gone || d <= 0.0)
     }
 
-    /// All sea water coming into compartment `c` (m³/s): its hole's at any depth (the observer,
-    /// 2026-12-13: flooding does not get faster with depth), leaks and breaches at pressure
-    /// factor `pf` ([`repair::pressure_factor`] of the keel depth).
-    pub(crate) fn sea_inflow(&self, c: usize, pf: f64) -> f64 {
-        self.inflow[c] + self.hole_inflow(c) + (self.leak[c] + self.breach[c]) * pf
+    /// All sea water coming into compartment `c` (m³/s), the same at any depth (the
+    /// observer, 2026-12-13: flooding does not get faster with depth): a wrecked or broken
+    /// room's open hull, its hole, scripted leaks and breaches.
+    pub(crate) fn sea_inflow(&self, c: usize) -> f64 {
+        self.inflow[c] + self.hole_inflow(c) + self.leak[c] + self.breach[c]
     }
 
     /// Working health of item `k`: 0 when destroyed or not working.
@@ -357,32 +360,31 @@ pub(super) fn submarine_hull(hull: Option<Hull>) -> bool {
     hull.is_some_and(|h| h.submarine)
 }
 
-/// Floodable volume of each boat compartment (m³): the hull's total split by the
-/// `Flotability` shares of the compartments the boat has (`spans`; equal shares if they
-/// sum to zero); a compartment she lacks holds none.
+/// Floodable volume of each boat compartment (m³): its zone's `Flotability` in hundredths
+/// of the boat's reserve (*data*: `Zones.cfg` `Flotability`, the `.sim` reserve; stock
+/// rooms 10–30, 164 in all, the packs' 20–35, about 213), so a full room weighs that share
+/// of the reserve; a compartment she lacks (`spans`) holds none.
 pub(super) fn boat_capacities(
     h: &Hull,
     zones: &[CompartmentZone],
     spans: &[Option<[f64; 2]>],
 ) -> Vec<f64> {
     let has = |c: usize| spans.is_empty() || spans.get(c).is_some_and(Option::is_some);
-    let n = (0..zones.len()).filter(|&c| has(c)).count().max(1) as f64;
-    let total: f64 = (0..zones.len())
-        .filter(|&c| has(c))
-        .map(|c| zones[c].flotability.max(0.0))
-        .sum();
     zones
         .iter()
         .enumerate()
         .map(|(c, z)| {
-            let share = if !has(c) {
-                0.0
-            } else if total > 0.0 {
-                z.flotability.max(0.0) / total
+            if has(c) {
+                room_volume(z.flotability, h.reserve)
             } else {
-                1.0 / n
-            };
-            h.capacity * h.compartments as f64 * share
+                0.0
+            }
         })
         .collect()
+}
+
+/// A boat room's full volume (m³, or kg for a reserve in kg): `Flotability` / 100 × the
+/// boat's `reserve`.
+pub(crate) fn room_volume(flotability: f64, reserve: f64) -> f64 {
+    flotability.max(0.0) / 100.0 * reserve.max(0.0)
 }

@@ -7,7 +7,8 @@ use super::*;
 /// The vertical plane (`vertical`): ballast, the dive tank and compressed air, the planes
 /// (the bow planes steer the depth, [`vertical::bow_plane_share`]; the stern planes the
 /// hull's angle, [`vertical::stern_plane_share`]) and the hull's heave and pitch under the
-/// planes' forces, her weight and buoyancy and her own resistance ([`motion`]).
+/// planes' forces, her weight (the damage's load points at their places, `Hurt::loads`)
+/// and buoyancy and her own resistance ([`motion`]).
 ///
 /// `thrust`: both screws' push of the step before (N, signed) for the stern planes' wash
 /// (twoteam/diving_spec_two_team.md 3.1 (A), round 6, `prop_fact`).
@@ -347,7 +348,9 @@ fn aim(s: &Phase, row: &Row) -> f64 {
     }
 }
 
-/// The trim tanks and pumps against damage water: the out-of-trim weight (kg, + = heavy).
+/// The crew's trim against damage water and the dive tank: the out-of-trim weight at the
+/// centre of gravity (kg, + = heavy). The damage water itself is not in it: it weighs at its
+/// rooms' places (`Hurt::loads`, [`motion`]).
 fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
     use vertical as v;
     let Phase {
@@ -358,9 +361,10 @@ fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
         ..
     } = *s;
     // No suction of the waves pulls her up near the surface and nobody trims for one
-    // (twoteam/diving_spec_two_team.md 10.3 (A?)). The crew's pumps work against damage
-    // water (not while running silent; the pumps lose rate with depth and with their
-    // damage). Damage water pumped overboard leaves the damage model's compartments.
+    // (twoteam/diving_spec_two_team.md 10.3 (A?)). The crew trims against damage water
+    // with the trim water (not while running silent; the pumps lose rate with depth and
+    // with their damage). The pumps never move the flood water itself: it stays in the
+    // damage model's rooms (`damage` drops what is counted as pumped out).
     let damage_water = hurt.heavy * vert.reserve;
     let limit = crate::damage::SILENT_PUMP_LIMIT;
     let slip = depth - target;
@@ -385,16 +389,17 @@ fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
             let after = model::approach(row.pumped, wanted, v::pump_rate(depth) * hurt.pumps * DT);
             let out = before - after;
             row.pumping = out > 0.0;
-            // What goes overboard of the damage water is taken from the compartments
-            // (`damage`), so the pumped account keeps only the trim-tank share.
+            // The share of it set against the damage water stays in the trim account: the
+            // flood water is never pumped out (`damage` drops `pumped_out`).
             let removed = out.min(damage_water).max(0.0);
             row.pumped_out += removed / vert.reserve.max(1.0);
             after + removed
         };
     }
     row.trimmed = true;
-    // Out of trim: the water carried (+ = heavy); the planes carry it by their force.
-    damage_water + row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight())
+    // Out of trim at the centre of gravity (+ = heavy): the crew's trim water and the dive
+    // tank; the planes carry it by their force.
+    row.pumped + dive::dive_tank_weight(row.negative, vert.negative_weight())
 }
 
 /// A depth order has ended a crash dive but not yet reached the planes: the planesmen
@@ -465,12 +470,15 @@ const UD_FALLBACK: [f64; 2] = [0.1, 0.15];
 const PLANE_DRAG_FALLBACK: f64 = 0.025;
 
 /// The hull's heave, pitch and the forces' share along her axis: her weight (the `.sim`'s
-/// mass and all the water carried, at the centre of gravity) against the six sections'
-/// buoyancy by the band; each section's up-and-down resistance across her axis and the
-/// moment of its resistance ahead at its buoyancy's height; the planes at their places; then
-/// the position, and the end of a blow or a crash dive (twoteam/diving_spec_two_team.md
-/// 3.1, 3.3, 4.1, 9.3, 9.4, 9.5 (A), rounds 4 and 6). No cap on the path angle, the vertical
-/// speed or the pitch: she settles where the forces meet.
+/// mass, the main ballast, the dive tank and the crew's trim water at the centre of
+/// gravity; each room's flood water, the damage's load points, at its own place, and the
+/// trim tanks at theirs, [`vertical::trim_tanks`], so they pitch her as well) against the
+/// six sections' buoyancy by the band; each section's up-and-down resistance across her axis
+/// and the moment of its resistance ahead at its buoyancy's height; the planes at their
+/// places; then the position, and the end of a blow or a crash dive
+/// (twoteam/diving_spec_two_team.md 3.1, 3.3, 4.1, 9.3, 9.4, 9.5 (A), rounds 4 and 6). All
+/// the water moves with her. No cap on the path angle, the vertical speed or the pitch: she
+/// settles where the forces meet.
 fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thrust: f64) {
     use vertical as v;
     let Phase { p, vert, depth, .. } = *s;
@@ -479,7 +487,8 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     // where it gives none; 9.4 (A)); she moves with that and all the water she carries
     // (9.5 (A), round 6).
     let m_lines = p.ship.mass.max(1.0);
-    let mass = v::moving_mass(p, vert.reserve * row.flood + trim);
+    let loads = hurt.loads;
+    let mass = v::moving_mass(p, vert.reserve * row.flood + trim + loads.mass());
     let inertia = v::pitch_inertia(mass, length, p.submerged_depth());
     let u = body.speed;
     let (theta, q) = (body.pitch, row.pitch_rate);
@@ -557,7 +566,13 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
         moment += up * x;
         axial -= f * delta.sin();
     }
-    // The weight at the centre of gravity against the sections' buoyancy (N, + = up).
+    // The weights off the centre of gravity: the room water at its places (the damage's
+    // frame, forward of the reference point on the centre of gravity's line) and the trim
+    // tanks' constant moment (*reference*).
+    let first_moment =
+        loads.moment() + v::trim_tank_moment(vert.reserve, p.forward_share(), length);
+    moment += v::weight_moment(first_moment, theta);
+    // All the weight against the sections' buoyancy (N, + = up).
     let net = buoyancy - mass * model::G;
     let wn = wn + ((normal + net * cos) / mass - q * u) * DT;
     let w = u * sin + wn * cos;

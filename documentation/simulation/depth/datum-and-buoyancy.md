@@ -63,8 +63,7 @@ well as the crest.
   (`SubmarineParams::section_length`; stock VIIC 67.4 m, IID 40.9 m against the cfg's 43.9;
   the cfg's `Length` without a model), so for another `fr_ratio` the forward places scale by
   2(1 − fr) and the aft ones by 2·fr and the hull still floats level (every
-  set's boats have ½). The half-full trim tanks carry no moment here (for a share other
-  than ½ they would: none in the data). Each section's keel depth is the centre of gravity's depth (the gauge
+  set's boats have ½). Each section's keel depth is the centre of gravity's depth (the gauge
   less `gc_height`) plus `gc_height`·cos θ less its place × sin θ; its buoyancy (in mass)
   is its share of the **band**: from nothing at no draught to the surfaced displacement at
   the surfaced draught, then on to the submerged displacement at the submerged draught
@@ -72,8 +71,23 @@ well as the crest.
   gives none), acting straight up at the middle of its immersed part (half its keel depth,
   at most half the submerged draught, above the keel). The **weight** acts at the centre of
   gravity: the `.sim`'s `mass` (long tons; 0 means the surfaced displacement) plus the water
-  in the main ballast, the dive tank, the trim and any flooded compartment
-  (`vertical::moving_mass`). So she floats level at her surfaced draught, settles through
+  in the main ballast (its capacity the reserve), the dive tank (a tenth of it) and the
+  crew's trim water (`vertical::moving_mass`); the flooded rooms' water and the trim tanks
+  weigh at their own places (below). So she floats level at her surfaced draught, settles through
   the band as the main tanks flood and is neutral with them full once the whole keel is past
   the submerged draught (a VIIC's 1.6 m band; `vertical::float_depth`); a stern lifted
   shallower than the bow loses its share and rights her near the surface.
+- *Weights at their places* (`vertical::{trim_tanks, trim_tank_moment, weight_moment}`,
+  `Hurt::loads`): each room's flood water is a load point of the damage model (its mass at
+  the middle of the room's span along the hull, on the centreline; `simulation/damage.md`,
+  "Load points"). The vertical step adds its mass to her weight and her moving mass and its
+  moment, the mass × g × its place forward × cos θ, bow down for a place forward, so a
+  flooded bow room puts her down by the head and a flooded stern room by the stern
+  (`a_flooded_bow_room_pitches_her_bow_down`). Two trim tanks weigh at their places too
+  (*reference*): the fore tank holds 0.1 × `fr_ratio` × the reserve and lies 0.4 ×
+  `fr_ratio` × the length forward of the centre of gravity, the aft tank 0.1 × (1 −
+  `fr_ratio`) × the reserve, 0.4 × (1 − `fr_ratio`) × the length aft (`TRIM_TANK_SHARE`,
+  `TRIM_TANK_ARM`); both stay half full (`TRIM_TANK_FILL`), half of each capacity coming off
+  the dry mass, so they add no weight, only the moment of their places: none at a share of
+  ½ (every set's boats), 0.02 × the reserve × the length × (2 `fr_ratio` − 1) bow heavy
+  otherwise. The planes and the sections' righting meet these moments as any other.

@@ -3,15 +3,17 @@
 - *Drift*: `w_b = ±√(2g|F|/(ρ·C_D·L·B))`, C_D = 1 *(tuning)*: stopped 1 t heavy 0.21 m/s,
   5 t 0.48 m/s. Dynamic lift `c_L·u²·m_sub` (c_L = 0.0012 s²/m², *tuning*: 10 t at 6 kt)
   carries out-of-trim weight that works against the helmsman.
-- *Out of trim*: damage water (`damage.flooding × R`), the dive (negative) tank (± a
-  twentieth of the reserve about the trim at half full; "The dive sequence" in `simulation/depth/dive-sequence.md`)
-  and the crew's trim: trim tanks (± 1.5 % of m_sub, *guess*; flooded at 100 kg/s, *guess*)
-  and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump health, *tuning*)
-  work against damage water. No suction of the waves pulls her up near the surface and
-  nobody trims for one; a boat at a held depth
-  sits level (`periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed. Damage
-  water the pumps put overboard leaves the damage model's compartments
-  (`take_pumped_out`, fullest first, together with the bilge pumps of "Damage"). Rigged for
+- *Out of trim*: damage water (each room's water at its own place, the damage model's load
+  points: `simulation/depth/datum-and-buoyancy.md`, "Weights at their places"), the dive
+  (negative) tank (± a twentieth of the reserve about the trim at half full, at the centre
+  of gravity; "The dive sequence" in `simulation/depth/dive-sequence.md`) and the crew's
+  trim water at the centre of gravity: trim tanks (± 1.5 % of m_sub, *guess*; flooded at
+  100 kg/s, *guess*) and pumps (15 kg/s, *historical* 30–80 m³/h, × (1 − d/200 m) × pump
+  health, *tuning*) set against the damage water's weight. No suction of the waves pulls
+  her up near the surface and nobody trims for one; a boat at a held depth
+  sits level (`periscope_depth_is_held_level_in_a_seaway`). A boat spawns trimmed. The
+  pumps never move the flood water itself: it stays in the damage model's rooms until the
+  crew clears it ("Flood water" in `simulation/damage-control.md`). Rigged for
   silent running the pumps stop, unless the boat sinks more than 20 m past the ordered depth
   (`SILENT_PUMP_SLIP`, *guess*) or loses a quarter of its reserve
   (`damage::SILENT_PUMP_LIMIT`, *guess*): then the crew pumps anyway until back within 5 m
@@ -88,9 +90,8 @@
 - `CrashDive` = ordered depth `CrashDepth` on the gauge's datum, the keel depth
   (`vertical::crash_level`; per boat from the class's data: stock 70 m in every boat, OAE
   70 m but the VIIC 80, GWX 80 m in the VIIB, VIIC and IX, 70 in the II and XXI; no
-  shallower than 10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank,
-  which the engine room takes up only when the motors engage: on the diesels the throttle
-  stays where it was. She slows as she
+  shallower than 10 m below periscope depth, no deeper than `MaxDepth`) + telegraph flank, rung at the order on
+  whichever plant drives (silent running does not hold it down). She slows as she
   nears it on the bow planes' law and settles there, and the crash dive ends within 1 m of
   it. Ordered at `CrashDepth` or deeper it does nothing. While damage says a boat is sinking, physics leaves its depth and
   attitude alone.
