@@ -29,7 +29,7 @@ use opensh_vfs::Vfs;
 pub use data::{
     AswFit, AswLibrary, DepthChargeParams, Launcher, LauncherKind, STOCK_DEPTH_CHARGE_DAMAGE,
 };
-pub use doctrine::{Doctrine, Skill};
+pub use doctrine::{Doctrine, Lead, Pace, Releases, Skill, Tactics};
 pub use escort::{EscortMode, EscortView, HEDGEHOG_BOMBS, tell_datum};
 pub use neutral::hostile_units;
 
@@ -685,7 +685,7 @@ pub struct ModelBox {
 
 impl ModelBox {
     /// The draught line above the origin: the box's bottom plus `draught`; with `draught`
-    /// 0 the box's full height (the original's reading: no superstructure term).
+    /// 0 the box's full height (*reference*: no superstructure term).
     pub fn draught_line(&self) -> f64 {
         if self.draught > 0.0 {
             self.bottom + self.draught
@@ -699,7 +699,7 @@ impl ModelBox {
 /// (twoteam/ai_escorts_spec_two_team.md 2.4, "A boat's tower" (A); answers_round9_sensors
 /// gfxflood r7 AI 2.4 (A)): the single model object of the tower, its own box only, not a
 /// joint box of the parts under it (periscopes, masts and guns are separate). Which object
-/// that is the original reads from the tower's own `.sim`; we take the node the periscopes
+/// that is comes from the tower's own `.sim` (*reference*); we take the node the periscopes
 /// hang on, its own meshes (*our reading*, A?: which object in each tower model). A boat whose
 /// periscopes hang on a root of her model (the tower part of her own hull model, as the XXI's)
 /// has no tower term.

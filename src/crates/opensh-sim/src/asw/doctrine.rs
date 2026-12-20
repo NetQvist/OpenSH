@@ -1,11 +1,13 @@
 //! The escorts' doctrine and how well a crew does it (owner: asw). Model and sources:
-//! `documentation/simulation/escorts/hunt-and-plans.md`, "Escorts and depth charges".
+//! `documentation/simulation/escorts/hunt-and-plans.md`, "Escorts and depth charges" and
+//! "Escort doctrine".
 //!
 //! The data dates the equipment (sets, radar, launchers, hedgehog: `.sns`/`.eqp`) and
 //! rates the crews (`CrewRating`); the tactics follow twoteam/ai_escorts_spec_two_team.md
-//! (the same in every year).
+//! (the same in every year). The fidelity setting's escort doctrine picks the table of
+//! tactics the escorts' decisions read ([`Tactics`]): Faithful, the default, or Hard.
 
-/// Escort tactics in force at a date. The original's escorts keep the same tactics in
+/// Escort tactics in force at a date. Escorts keep the same tactics in
 /// every year (twoteam/ai_escorts_spec_two_team.md 3.8, 4.4 (A): the limits are the same in
 /// every year, "without any doctrine by date"); only the screen's sonar rule is left here.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +29,104 @@ impl Doctrine {
 impl Default for Doctrine {
     fn default() -> Self {
         Self::for_date(0)
+    }
+}
+
+/// How the racks and K-guns release their charges on a run over the boat (a row of
+/// [`Tactics`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Releases {
+    /// Each rack and each K-gun fires on its own seeded random clock while the aim lies in
+    /// its window (`escort::rack_fires`, `escort::kgun_fires`), so the count and the gaps
+    /// vary from pass to pass.
+    Clocks,
+    /// The racks lay a stick centred on the aim and the K-guns fire one after another as it
+    /// comes abeam (`escort::RACK_SPACING`, `escort::KGUN_SPACING`; *ours*).
+    Stick,
+}
+
+/// How an attack run is aimed (a row of [`Tactics`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lead {
+    /// The remembered contact plus its remembered course × depth × skill × speed ÷ 3,
+    /// re-aimed every tick; none for a surfaced boat (`escort::skill_lead`).
+    Skill,
+    /// A full intercept on the reckoned track: the run's time at flank speed plus the
+    /// charges' sink time (*ours*).
+    Intercept,
+}
+
+/// How a hunting escort picks its speeds, waits its turn and searches (a row of
+/// [`Tactics`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// Full speed while eyes or radar hold the contact, while it lies beyond 2 km or over
+    /// the boat, else the boat's speed + 5 kt and at least 12 kt; a waiting escort stops;
+    /// datums are run to and searched at 15 kt with no listening stops; charges are
+    /// dropped on any remembered aim.
+    Measured,
+    /// Runs committed on a range-giving fix go in at flank speed and only they drop;
+    /// waiting and reacquiring escorts work a band round the boat with listening stops;
+    /// datums are run to at flank speed (*ours*).
+    Driven,
+}
+
+/// The escort doctrine as a table: what each part of the hunt does under the fidelity
+/// setting's escort doctrine (`fidelity::EscortDoctrine`), read by the escorts' decisions.
+/// The listener tactic (`escort::LISTENER_CHANCE`), the star-shell hold-back
+/// (`escort::STAR_HOLD_BACK`), the torpedo alarm's datum and the self-safe charge settings
+/// are the same under both doctrines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tactics {
+    /// How the racks and K-guns release.
+    pub releases: Releases,
+    /// How a run is aimed.
+    pub lead: Lead,
+    /// How long a hunted contact no sensor holds runs straight on along its last course and
+    /// speed before its speed bleeds off (s; 0: it bleeds at once, `escort::SPEED_BLEED`).
+    pub track_reckon: f64,
+    /// Hydrophone bearings keep and correct a remembered course and speed, and two of them
+    /// work one out (*ours*); without, a bearing gives a position with no motion.
+    pub bearing_tracks: bool,
+    /// Speeds, waiting and searching.
+    pub pace: Pace,
+    /// An attacking escort fires its star shells at the faster attack interval
+    /// (`Tunable::AswAttackStarInterval`) instead of the hunting clock.
+    pub attack_stars: bool,
+}
+
+impl Tactics {
+    /// The faithful doctrine: the intended hunt (*reference* numbers in `escort`).
+    pub const FAITHFUL: Tactics = Tactics {
+        releases: Releases::Clocks,
+        lead: Lead::Skill,
+        track_reckon: 0.0,
+        bearing_tracks: false,
+        pace: Pace::Measured,
+        attack_stars: false,
+    };
+
+    /// Hard escorts: OpenSH's deadly hunt (*ours*).
+    pub const HARD: Tactics = Tactics {
+        releases: Releases::Stick,
+        lead: Lead::Intercept,
+        track_reckon: crate::asw::escort::TRACK_RECKON,
+        bearing_tracks: true,
+        pace: Pace::Driven,
+        attack_stars: true,
+    };
+
+    /// The table of an escort doctrine.
+    pub fn of(doctrine: crate::fidelity::EscortDoctrine) -> Self {
+        match doctrine {
+            crate::fidelity::EscortDoctrine::Faithful => Self::FAITHFUL,
+            crate::fidelity::EscortDoctrine::Hard => Self::HARD,
+        }
+    }
+
+    /// The table in force in `state` (`SimState::fidelity`).
+    pub fn in_force(state: &crate::state::SimState) -> Self {
+        Self::of(state.fidelity.escorts)
     }
 }
 
@@ -61,6 +161,28 @@ mod tests {
     #[test]
     fn doctrine_is_the_same_in_every_year() {
         assert_eq!(Doctrine::for_date(19400601), Doctrine::for_date(19430901));
+    }
+
+    #[test]
+    fn each_doctrine_has_its_table() {
+        use crate::fidelity::EscortDoctrine;
+        let f = Tactics::of(EscortDoctrine::Faithful);
+        assert_eq!(f, Tactics::FAITHFUL);
+        assert_eq!(
+            (f.releases, f.lead, f.pace),
+            (Releases::Clocks, Lead::Skill, Pace::Measured)
+        );
+        assert!(f.track_reckon == 0.0 && !f.bearing_tracks && !f.attack_stars);
+        let h = Tactics::of(EscortDoctrine::Hard);
+        assert_eq!(
+            (h.releases, h.lead, h.pace),
+            (Releases::Stick, Lead::Intercept, Pace::Driven)
+        );
+        assert!(h.track_reckon == 900.0 && h.bearing_tracks && h.attack_stars);
+        assert_eq!(
+            Tactics::in_force(&crate::state::SimState::new(1)),
+            Tactics::FAITHFUL
+        );
     }
 
     #[test]

@@ -1,9 +1,12 @@
 //! Real-data group `real_asw_kill`: a dived Type VIIC (the slice scenario's boat) lies
 //! still or runs straight ahead at a set depth, and one destroyer of the data that knows
 //! where she is (told the datum, sonar on) hunts her by day in a calm sea, with realistic
-//! damage (the realism switches for vulnerability and repair time on); every case must
+//! damage (the realism switches for vulnerability and repair time on). Under either escort
+//! doctrine the destroyer is never hurt by her own charges. Hard escorts: every case must
 //! end with the boat lost to the destroyer's depth charges (a boat does not escape a
-//! destroyer that knows where she is just by running ahead). Run: `OPENSH_DATA=../assets/stock
+//! destroyer that knows where she is just by running ahead). Faithful escorts: over many
+//! seeds a boat that only runs ahead is lost at least at [`FAITHFUL_KILL_FLOOR`]'s rate.
+//! Run: `OPENSH_DATA=../assets/stock
 //! OPENSH_DATA_OAE=../assets/oae OPENSH_DATA_GWX=../assets/gwx cargo test -p opensh-sim
 //! --profile realtest --test it real_asw_kill -- --ignored --nocapture` (or
 //! `python tools/test.py area asw_kill`).
@@ -13,6 +16,7 @@ use std::sync::Arc;
 use glam::DVec3;
 use opensh_sim::asw::{self, AswLibrary, LauncherKind, escort};
 use opensh_sim::data::UnitCatalog;
+use opensh_sim::fidelity::EscortDoctrine;
 use opensh_sim::physics::KNOT;
 use opensh_sim::sensors::SensorEnvironment;
 use opensh_sim::state::{ClassParams, UnitClass};
@@ -27,8 +31,14 @@ const START_RANGE: f64 = 2000.0;
 const HEADING: f64 = std::f64::consts::FRAC_PI_2;
 /// Ticks a second.
 const HZ: u64 = 20;
-/// The scenario's seed (every case the same).
+/// The scenario's seed of the Hard cases (every case the same).
 const SEED: u64 = 7;
+/// The least share of faithful hunts in which a boat that only runs ahead is lost
+/// (*guess*, listed in `documentation/open-values/weapons.md`): a floor until the rate the
+/// faithful doctrine should give is measured.
+const FAITHFUL_KILL_FLOOR: f64 = 0.3;
+/// Seeds per faithful case (1, 2, ...).
+const FAITHFUL_SEEDS: u64 = 8;
 
 /// The boat's speed in a case.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,22 +49,40 @@ enum Speed {
     Max,
 }
 
-/// One case: the data set, the date, the boat's keel depth (m) and speed.
+/// One case: the data set, the date, the boat's keel depth (m) and speed, the escort
+/// doctrine and the scenario's seed.
 #[derive(Debug, Clone, Copy)]
 struct Case {
     set: &'static str,
     date: u32,
     depth: f64,
     speed: Speed,
+    doctrine: EscortDoctrine,
+    seed: u64,
 }
 
 impl Case {
+    /// A Hard escorts case on [`SEED`].
+    fn hard(set: &'static str, date: u32, depth: f64, speed: Speed) -> Self {
+        Case {
+            set,
+            date,
+            depth,
+            speed,
+            doctrine: EscortDoctrine::Hard,
+            seed: SEED,
+        }
+    }
+
     fn name(&self) -> String {
         let speed = match self.speed {
             Speed::Knots(k) => format!("{k} kn"),
             Speed::Max => "max submerged".to_owned(),
         };
-        format!("{} {} at {} m, {speed}", self.set, self.date, self.depth)
+        format!(
+            "{} {} at {} m, {speed}, {} escorts, seed {}",
+            self.set, self.date, self.depth, self.doctrine, self.seed
+        )
     }
 }
 
@@ -165,9 +193,10 @@ fn run_case(vfs: &Vfs, destroyer: &Destroyer, case: Case) -> Outcome {
         closest: f64::INFINITY,
         ..Outcome::default()
     };
-    let mut state = opensh_sim::mission::slice_scenario(vfs, SEED)
+    let mut state = opensh_sim::mission::slice_scenario(vfs, case.seed)
         .expect("slice scenario")
         .state;
+    state.fidelity.escorts = case.doctrine;
     let boat = state.player().expect("boat");
     for id in state.ids().filter(|&id| id != boat).collect::<Vec<_>>() {
         state.bodies[id.index()].position = DVec3::new(0.0, 0.0, 80_000.0);
@@ -329,9 +358,25 @@ fn run_case(vfs: &Vfs, destroyer: &Destroyer, case: Case) -> Outcome {
     out
 }
 
+/// How the cases are judged.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Judge {
+    /// Every case ends with the boat lost to the depth charges (Hard escorts).
+    EveryCase,
+    /// At least [`FAITHFUL_KILL_FLOOR`] of the cases do (faithful escorts).
+    Rate,
+}
+
+/// Whether a case's destroyer was hurt: sunk, or her hull no longer whole (her own charges
+/// are the only weapon in the water).
+fn destroyer_hurt(o: &Outcome) -> bool {
+    !o.dd_alive || o.dd_integrity < 1.0
+}
+
 /// Runs the cases in parallel (one shared data load per set), prints a line per case and
-/// fails naming every case whose boat was not lost to the depth charges.
-fn run_cases(cases: &[Case]) {
+/// fails naming every case whose destroyer was hurt and, as `judge` says, every case whose
+/// boat was not lost to the depth charges or a kill rate under the floor.
+fn run_cases(cases: &[Case], judge: Judge) {
     let sets = opensh_testkit::data_sets();
     let cases: Vec<Case> = cases
         .iter()
@@ -376,6 +421,7 @@ fn run_cases(cases: &[Case]) {
     });
     let mut failures = Vec::new();
     let mut skipped = Vec::new();
+    let (mut judged, mut kills) = (0usize, 0usize);
     for ((case, _, destroyer), out) in items.iter().zip(&outcomes) {
         let name = case.name();
         let (Some(d), Some(o)) = (destroyer, out) else {
@@ -425,17 +471,30 @@ fn run_cases(cases: &[Case]) {
             integrity.join(" ")
         );
         let mut why = Vec::new();
+        if destroyer_hurt(o) {
+            why.push(format!(
+                "the destroyer was hurt (afloat {}, integrity {:.2})",
+                o.dd_alive, o.dd_integrity
+            ));
+        }
+        let mut missed = Vec::new();
         if o.killed.is_none() {
-            why.push("boat not lost within 90 min".to_owned());
+            missed.push("boat not lost within 90 min".to_owned());
         }
         if o.launched == 0 {
-            why.push("no depth charges launched".to_owned());
+            missed.push("no depth charges launched".to_owned());
         }
         if !o.blast_damage {
-            why.push("no blast damage to the boat".to_owned());
+            missed.push("no blast damage to the boat".to_owned());
         }
         if o.crushed_first {
-            why.push("crush depth before any blast damage".to_owned());
+            missed.push("crush depth before any blast damage".to_owned());
+        }
+        judged += 1;
+        if missed.is_empty() {
+            kills += 1;
+        } else if judge == Judge::EveryCase {
+            why.extend(missed);
         }
         if !why.is_empty() {
             failures.push(format!("{name}: {}", why.join("; ")));
@@ -444,11 +503,22 @@ fn run_cases(cases: &[Case]) {
     if !skipped.is_empty() {
         println!("skipped {} cases: {}", skipped.len(), skipped.join(", "));
     }
+    let rate = kills as f64 / judged.max(1) as f64;
+    println!(
+        "{kills} of {judged} cases killed by depth charges ({:.0} %)",
+        100.0 * rate
+    );
+    if judge == Judge::Rate && judged > 0 && rate < FAITHFUL_KILL_FLOOR {
+        failures.push(format!(
+            "kill rate {:.0} % under the floor of {:.0} %",
+            100.0 * rate,
+            100.0 * FAITHFUL_KILL_FLOOR
+        ));
+    }
     assert!(
         failures.is_empty(),
-        "{} of {} cases not killed by depth charges:\n{}",
+        "{} failures over {judged} cases:\n{}",
         failures.len(),
-        items.len() - skipped.len(),
         failures.join("\n")
     );
 }
@@ -458,14 +528,9 @@ fn run_cases(cases: &[Case]) {
 fn real_asw_kill_still_boat_by_depth() {
     let cases: Vec<Case> = [30.0, 60.0, 90.0, 150.0]
         .into_iter()
-        .map(|depth| Case {
-            set: "stock",
-            date: 19420615,
-            depth,
-            speed: Speed::Knots(0.0),
-        })
+        .map(|depth| Case::hard("stock", 19420615, depth, Speed::Knots(0.0)))
         .collect();
-    run_cases(&cases);
+    run_cases(&cases, Judge::EveryCase);
 }
 
 #[test]
@@ -478,14 +543,9 @@ fn real_asw_kill_moving_boat_by_speed() {
         Speed::Max,
     ]
     .into_iter()
-    .map(|speed| Case {
-        set: "stock",
-        date: 19420615,
-        depth: 60.0,
-        speed,
-    })
+    .map(|speed| Case::hard("stock", 19420615, 60.0, speed))
     .collect();
-    run_cases(&cases);
+    run_cases(&cases, Judge::EveryCase);
 }
 
 #[test]
@@ -494,15 +554,15 @@ fn real_asw_kill_by_year() {
     let mut cases = Vec::new();
     for year in 1940..=1945u32 {
         for knots in [0.0, 4.0] {
-            cases.push(Case {
-                set: "stock",
-                date: year * 10_000 + 615,
-                depth: 60.0,
-                speed: Speed::Knots(knots),
-            });
+            cases.push(Case::hard(
+                "stock",
+                year * 10_000 + 615,
+                60.0,
+                Speed::Knots(knots),
+            ));
         }
     }
-    run_cases(&cases);
+    run_cases(&cases, Judge::EveryCase);
 }
 
 #[test]
@@ -513,15 +573,42 @@ fn real_asw_kill_slow_matrix() {
         for year in [1940u32, 1942, 1944] {
             for depth in [30.0, 60.0, 90.0, 150.0] {
                 for knots in [0.0, 2.0, 4.0, 6.0] {
-                    cases.push(Case {
+                    cases.push(Case::hard(
                         set,
-                        date: year * 10_000 + 615,
+                        year * 10_000 + 615,
                         depth,
-                        speed: Speed::Knots(knots),
-                    });
+                        Speed::Knots(knots),
+                    ));
                 }
             }
         }
     }
-    run_cases(&cases);
+    run_cases(&cases, Judge::EveryCase);
+}
+
+/// Faithful escorts: a boat that only runs ahead at 60 m (2, 4 and 6 kn and her top dived
+/// speed, stock, 1942) is lost at least at [`FAITHFUL_KILL_FLOOR`]'s rate over
+/// [`FAITHFUL_SEEDS`] seeds a case, and no destroyer is ever hurt by her own charges.
+#[test]
+#[ignore]
+fn real_asw_kill_faithful_running_ahead_rate() {
+    let mut cases = Vec::new();
+    for speed in [
+        Speed::Knots(2.0),
+        Speed::Knots(4.0),
+        Speed::Knots(6.0),
+        Speed::Max,
+    ] {
+        for seed in 1..=FAITHFUL_SEEDS {
+            cases.push(Case {
+                set: "stock",
+                date: 19420615,
+                depth: 60.0,
+                speed,
+                doctrine: EscortDoctrine::Faithful,
+                seed,
+            });
+        }
+    }
+    run_cases(&cases, Judge::Rate);
 }

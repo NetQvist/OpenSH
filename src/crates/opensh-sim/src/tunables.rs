@@ -129,6 +129,12 @@ tunables! {
     /// How many times slower ships sink with Realistic ship sinking time on, when the extra realistic_damage_factors is on.
     RealisticSinkingFactor = "damage.realistic_sinking_factor",
         crate::damage::ship::REALISTIC_SINKING_FACTOR, 1.0, 10.0, "x", Guess;
+    /// How often an attacking escort fires a star shell at night under Hard escorts.
+    AswAttackStarInterval = "asw.attack_star_interval",
+        crate::asw::escort::STAR_INTERVAL_ENGAGED, 10.0, 3600.0, "s", Guess;
+    /// How close the listener of an attack plan comes to the remembered contact while the others attack.
+    AswListenerStandoff = "asw.listener_standoff",
+        crate::asw::escort::LISTENER_STANDOFF, 0.0, 500.0, "m", Ours;
 }
 
 impl Tunable {

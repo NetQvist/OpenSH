@@ -694,6 +694,7 @@ fn escorts_sharing_fixes_sink_a_boat_that_only_runs_ahead() {
     // voice radio; a bearing heard by one is that ship's, and the track it keeps must still
     // bring the charges onto a boat that never turns.
     let mut c = convoy(2, 2, 3, 7.0, 19_420_601, 5);
+    c.state.fidelity.escorts = opensh_sim::fidelity::EscortDoctrine::Hard;
     let lead = c.escorts[0];
     let lp = c.state.bodies[lead.index()].position;
     let boat = add_boat(&mut c.state, lp + DVec3::new(1500.0, -60.0, 0.0), 90.0, 7.0);

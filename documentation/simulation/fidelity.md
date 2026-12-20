@@ -16,6 +16,9 @@ Systems ask `Fidelity::on(Switch)`: the override if there is one, else the profi
 the switch's kind. Each switch's row below names the system that reads it; a switch marked "not
 yet wired" changes nothing yet: the behaviour it names runs as it does today whatever the
 setting says, and the escort doctrine likewise.
+the switch's kind. Each switch's row below names its system once it is wired; until then a
+switch changes nothing: the behaviour it names runs as it does today whatever the setting says.
+The escort doctrine is read by the escorts (below).
 
 Units never damage or sink themselves, stall or loop in any setting: such behaviour is never
 offered behind a switch (*ours*). Faults that go against what the data says (a misread flag, a
@@ -34,8 +37,13 @@ Other profile names are refused.
 
 | Doctrine | Text name | Meaning |
 |----------|-----------|---------|
-| Faithful (the default) | `faithful` | the escorts' standard hunt |
-| Hard | `hard` | a harder hunt (*ours*) |
+| Faithful (the default) | `faithful` | the escorts' standard hunt: random rack and K-gun clocks, a lead by crew skill, a remembered contact that drifts to a stop, measured attack speeds, waiting escorts stopped, 15 kt searches |
+| Hard | `hard` | a harder hunt (*ours*): sticks centred on the aim, a full intercept lead, tracks kept from bearings, committed flank runs, band-working while waiting or reacquiring, a star shell a minute while attacking |
+
+The escorts read the doctrine as a table (`asw::Tactics::of`, `asw::Tactics::in_force`;
+`escorts/hunt-and-plans.md`, "Escort doctrine", has every row). The listener tactic, the
+star-shell hold-back, the torpedo alarm's datum and the rules that keep escorts from hurting
+themselves, stalling or circling are the same under both.
 
 ## Switch kinds
 
@@ -89,4 +97,5 @@ faithful escorts, no overrides); a save naming an unknown profile or switch is r
 
 `fidelity.rs` unit tests (each kind's default in both profiles, overrides, names parsed and
 printed, unknown names refused, the saved form);
-`save/tests.rs` `fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults`.
+`save/tests.rs` `fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults`;
+`asw/doctrine.rs` `each_doctrine_has_its_table`.

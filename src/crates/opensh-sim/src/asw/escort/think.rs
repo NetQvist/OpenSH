@@ -5,11 +5,18 @@
 use super::*;
 use crate::scratch::fill_live;
 
-/// What every escort's decision this tick shares: the tick, the configuration, which
-/// units are escorts and each escort's own best fix, and the night.
+/// What every escort's decision this tick shares: the tick, the configuration, the
+/// doctrine's table and its tunables, which units are escorts and each escort's own best
+/// fix, and the night.
 pub(super) struct ThinkCtx {
     pub(super) tick: Tick,
     pub(super) cfg: crate::asw::AswConfig,
+    /// The escort doctrine's table (`SimState::fidelity`).
+    pub(super) tactics: Tactics,
+    /// Hard escorts' star-shell interval while attacking (s; `Tunable::AswAttackStarInterval`).
+    pub(super) attack_star_interval: f64,
+    /// The listener's least distance from the contact (m; `Tunable::AswListenerStandoff`).
+    pub(super) listener_standoff: f64,
     escorts: Vec<bool>,
     own: Vec<Option<(UnitId, Fix, u8)>>,
     night: bool,
@@ -119,6 +126,13 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
     let mut ctx = ThinkCtx {
         tick,
         cfg,
+        tactics: Tactics::in_force(state),
+        attack_star_interval: state
+            .tunables
+            .get(crate::tunables::Tunable::AswAttackStarInterval),
+        listener_standoff: state
+            .tunables
+            .get(crate::tunables::Tunable::AswListenerStandoff),
         escorts,
         own,
         night,
@@ -172,7 +186,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         replan(state, id);
     }
     for (escort, position) in flares {
-        crate::asw::fire_star_shell(state, escort, position, events);
+        fire_unless_held_back(state, escort, position, events);
     }
     state.scratch.asw.escorts = ctx.escorts;
     state.scratch.asw.own = ctx.own;
@@ -201,7 +215,7 @@ pub(super) fn think_one(
     let row = &mut state.asw.rows[i];
     let first_damage = hurt && !row.damaged;
     row.damaged |= hurt;
-    let (fresh_quality, fix_age) = take_fix(row, &s, held, tick);
+    let (fresh_quality, fix_age) = take_fix(row, &s, held, (tick, &ctx.tactics));
     // The remembered depth: the boat's depth at the last detection (charges are set to
     // it, twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
     if fix_age <= FRESH
@@ -233,7 +247,8 @@ pub(super) fn think_one(
     }
 
     // Illumination at night (3.5, 3.7 (A)), at most the guns' reach away (*data*:
-    // `Sim.cfg [AI Cannons] Max fire range`).
+    // `Sim.cfg [AI Cannons] Max fire range`); a round due while one burns near its aim is
+    // held back (`fire_unless_held_back`), the clock drawn anew.
     let star_range = state.guns.ai.cannons.max_fire_range;
     let r = (
         roll(state, tick, id, 0x5A_0000),
@@ -246,7 +261,7 @@ pub(super) fn think_one(
         && s.stars > 0
         && tick >= row.next_star
     {
-        let (at, every) = star_shell(row, &body, r, tick);
+        let (at, every) = star_shell(row, &body, r, ctx);
         if horizontal_hypot(at - body.position) <= star_range {
             row.stars_fired += 1;
             row.next_star = Tick(tick.0 + (every / DT).round().max(1.0) as u64);
@@ -312,9 +327,15 @@ pub(super) fn think_one(
 /// Where the next star shell goes and how long until the one after (s): searching for a
 /// datum, over the datum (3.5 (A)); hunting, towards the contact [`STAR_DISTANCE`] out from
 /// the escort (3.7 (A)); the interval on average [`STAR_INTERVAL`] at random
-/// (exponential), [`STAR_INTERVAL_ENGAGED`] while attacking (observed pace). `r` two draws.
-fn star_shell(row: &Escort, body: &crate::state::Body, r: (f64, f64), tick: Tick) -> (DVec3, f64) {
-    let (datum, _) = row.reckoned(tick);
+/// (exponential) in every hunting mode; under Hard escorts, while attacking, the tunable
+/// attack interval ([`STAR_INTERVAL_ENGAGED`]). `r` two draws.
+fn star_shell(
+    row: &Escort,
+    body: &crate::state::Body,
+    r: (f64, f64),
+    ctx: &ThinkCtx,
+) -> (DVec3, f64) {
+    let (datum, _) = row.reckoned(ctx.tick, &ctx.tactics);
     let at = if row.mode == EscortMode::Investigate {
         datum
     } else {
@@ -327,8 +348,8 @@ fn star_shell(row: &Escort, body: &crate::state::Body, r: (f64, f64), tick: Tick
         let d = STAR_DISTANCE.0 + (STAR_DISTANCE.1 - STAR_DISTANCE.0) * r.0;
         flat(body.position) + dir * d
     };
-    let every = if row.mode == EscortMode::Attack {
-        STAR_INTERVAL_ENGAGED
+    let every = if row.mode == EscortMode::Attack && ctx.tactics.attack_stars {
+        ctx.attack_star_interval
     } else {
         -STAR_INTERVAL * (1.0 - r.1).max(1e-6).ln()
     };
@@ -362,6 +383,17 @@ pub(super) fn situation(state: &mut SimState, i: usize, ctx: &ThinkCtx) -> Situa
     // The partner's knowledge, when better (voice radio).
     let mut best = own[i];
     let mut best_from = body.position;
+    // A listener's fixes reach the attackers of its group (voice radio); a listener with
+    // no attacker left attacks herself.
+    if let Some((k, from)) = listener_fix(state, i, own, &ctx.hunting)
+        && better(k, best)
+    {
+        best = Some(k);
+        best_from = from;
+    }
+    if state.asw.rows[i].listener && listener_released(attackers_left(state, i, &ctx.hunting)) {
+        state.asw.rows[i].listener = false;
+    }
     if let Some(p) = state.asw.rows[i].partner {
         if escorts.get(p.index()).copied().unwrap_or(false) {
             if let Some(pb) = own[p.index()]
@@ -485,7 +517,7 @@ pub(super) fn take_fix(
     row: &mut Escort,
     s: &Situation,
     held: Option<Fix>,
-    tick: Tick,
+    (tick, tactics): (Tick, &Tactics),
 ) -> (Option<u8>, f64) {
     let body = s.body;
     let echo = held.filter(|f| age(tick, f.at) <= 2.0 * DT);
@@ -501,19 +533,22 @@ pub(super) fn take_fix(
     let mut fresh_quality = None;
     if let Some((t, f, q)) = s.best {
         if row.fix_at.is_none_or(|at| f.at >= at) {
-            // Attacking a boat whose track she has (a course and speed from an earlier
-            // sonar, eye or radar fix), a hydrophone bearing keeps the track: the boat is put
-            // on the bearing at the range the track reckons, her course and speed kept
-            // (*ours*: the spec takes the hydrophone's rough range and a stop, 2.9 (A), which
-            // threw away the track a run in is aimed by).
-            let track = q == 0
+            // Hard escorts ([`Tactics::bearing_tracks`]): attacking a boat whose track she
+            // has (a course and speed from an earlier sonar, eye or radar fix), a hydrophone
+            // bearing keeps the track: the boat is put on the bearing at the range the track
+            // reckons, her course and speed kept (*ours*: the spec takes the hydrophone's
+            // rough range and a stop, 2.9 (A), which threw away the track a run in is aimed
+            // by). Faithful: the rough range and no motion.
+            let track = tactics.bearing_tracks
+                && q == 0
                 && row.mode == EscortMode::Attack
                 && row.target == Some(t)
                 && horizontal_hypot(row.velocity) > 1e-6;
             if track {
                 // The bearing is the ship's that heard her (this one or her partner).
                 let since = row.fix_at.map_or(0.0, |at| age(f.at, at));
-                let (reckoned, _) = reckon_track(row.datum, row.velocity, since);
+                let (reckoned, _) =
+                    reckon_track(row.datum, row.velocity, since, tactics.track_reckon);
                 let from = s.best_from;
                 let range = horizontal_hypot(reckoned - from);
                 let dir = flat(f.position - from).normalize_or_zero();
@@ -536,11 +571,12 @@ pub(super) fn take_fix(
                 if row.target != Some(t) {
                     row.depth = None;
                 }
-                // A first hydrophone bearing on a boat she was told of or held before gives
-                // her course and speed from the run between the two points (*ours*: the
-                // spec's stop, 2.9 (A), lost a boat running on from a datum).
+                // Hard escorts: a first hydrophone bearing on a boat she was told of or held
+                // before gives her course and speed from the run between the two points
+                // (*ours*: the spec's stop, 2.9 (A), lost a boat running on from a datum).
                 let gap = row.fix_at.map_or(0.0, |at| age(f.at, at));
-                let earlier = row.mode != EscortMode::Patrol
+                let earlier = tactics.bearing_tracks
+                    && row.mode != EscortMode::Patrol
                     && row.target.is_none_or(|u| u == t)
                     && horizontal_hypot(row.velocity) <= 1e-6
                     && gap >= TRACK_GAP;
@@ -621,7 +657,8 @@ pub(super) fn change_mode(
                 // The search ends at once: the contact is firm or heard (3.5 (A)).
                 start_attack(row, id, tick, pending);
             } else if row.mode == EscortMode::Investigate
-                && horizontal_hypot(row.reckoned(tick).0 - s.body.position) <= SEARCH_START
+                && horizontal_hypot(row.reckoned(tick, &ctx.tactics).0 - s.body.position)
+                    <= SEARCH_START
             {
                 row.set_mode(EscortMode::Search, tick);
             } else if age(tick, row.plan_since) > SEARCH_LIMIT || forgotten {
@@ -723,29 +760,36 @@ pub(super) fn steer(
 ) -> (Helm, f64) {
     let tick = ctx.tick;
     let body = s.body;
-    let search = SEARCH_SPEED.min(s.listen_speed).min(s.max_speed);
+    let driven = ctx.tactics.pace == Pace::Driven;
+    // Faithful: 15 kt (3.5 (A)); Hard: no faster than the sonar's listening speed.
+    let search = if driven {
+        SEARCH_SPEED.min(s.listen_speed).min(s.max_speed)
+    } else {
+        SEARCH_SPEED.min(s.max_speed)
+    };
     match row.mode {
         EscortMode::Patrol => unreachable!("patrolling escorts are not steered here"),
         EscortMode::Investigate => {
-            // Run to the datum (3.5 (A)) at flank speed, slowing to the sonar's listening
-            // speed (no faster than the spec's 15 kt) for the last [`SEARCH_SLOW`] before the
-            // search (*ours*: the user's rule that destroyers are aggressive; the listening
-            // speed because at 15 kt a weak early sonar loses most of its range).
-            let (at, _) = row.reckoned(tick);
+            // Run to the datum (3.5 (A)) at 15 kt. Hard: at flank speed, slowing to the
+            // sonar's listening speed (no faster than the spec's 15 kt) for the last
+            // [`SEARCH_SLOW`] before the search (*ours*: the user's rule that destroyers are
+            // aggressive; the listening speed because at 15 kt a weak early sonar loses most
+            // of its range).
+            let (at, _) = row.reckoned(tick, &ctx.tactics);
             let far = horizontal_hypot(at - body.position) > SEARCH_START + SEARCH_SLOW;
-            let speed = if far { s.max_speed } else { search };
+            let speed = if far && driven { s.max_speed } else { search };
             (Helm::Course(bearing_of(at - body.position)), speed)
         }
         EscortMode::Search => {
             // A slowly opening spiral: full rudder easing off evenly over
-            // [`SPIRAL_EASE`], to the side drawn when the search began (3.5 (A)); run at the
-            // sonar's listening speed, stopping to listen for the first [`LISTEN_STOP`] of
-            // every [`LISTEN_CYCLE`] (*ours*: the spec's 15 kt; the user's rule that a
-            // destroyer slows so that her hydrophone and sonar work).
-            // A datum with a known course moves on along it ([`TRACK_RECKON`]): the spiral
-            // follows it, the escort closing it again once it lies farther than twice
+            // [`SPIRAL_EASE`], to the side drawn when the search began (3.5 (A)), at 15 kt
+            // with no listening stops. Hard: at the sonar's listening speed, stopping to
+            // listen for the first [`LISTEN_STOP`] of every [`LISTEN_CYCLE`] (*ours*: the
+            // user's rule that a destroyer slows so that her hydrophone and sonar work).
+            // A datum with a known course moves on along it (Hard: [`TRACK_RECKON`]): the
+            // spiral follows it, the escort closing it again once it lies farther than twice
             // [`SEARCH_START`] (*ours*).
-            let (at, _) = row.reckoned(tick);
+            let (at, _) = row.reckoned(tick, &ctx.tactics);
             if horizontal_hypot(row.velocity) > 1e-6
                 && horizontal_hypot(at - body.position) > 2.0 * SEARCH_START
             {
@@ -754,7 +798,7 @@ pub(super) fn steer(
             let side = if s.rolls.2 < 0.5 { 1.0 } else { -1.0 };
             let since = age(tick, row.since);
             let ease = (1.0 - since / SPIRAL_EASE).max(0.0);
-            let speed = if since % LISTEN_CYCLE < LISTEN_STOP {
+            let speed = if driven && since % LISTEN_CYCLE < LISTEN_STOP {
                 0.0
             } else {
                 search

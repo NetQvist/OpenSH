@@ -1,7 +1,8 @@
 //! How a contact reaches the escorts (part of [`super`]): torpedo attacks and the side's
 //! ordinary detections are offered to the group's leader, which plans a hunt, and spread
 //! one unit a detection round over the side (twoteam/ai_escorts_spec_two_team.md 2.11, 3.2,
-//! 3.4, 6.1, 6.3 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)).
+//! 3.4, 6.1, 6.3 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)); a listener's fixes reach
+//! the attackers of its group ([`listener_fix`]).
 
 use super::*;
 
@@ -75,7 +76,9 @@ fn sightings(
 /// spreads ([`spread`]): every holder passes it to one more unit at each of its detection
 /// rounds (`sensors::detect::Rounds`); another group's leader that takes it plans a search at once, its
 /// nearest free escort running to the fix. A group already hunting that boat only keeps
-/// its hunt. At night the hit ship fires a star shell over the fix if her guns carry one.
+/// its hunt. At night the hit ship fires a star shell over the fix if her guns carry one
+/// and no other unit takes the report (*reference*), unless one burns near the fix
+/// ([`flare_holds_back`]).
 pub(crate) fn alarms(
     state: &mut SimState,
     events: &mut Vec<SimEvent>,
@@ -139,7 +142,14 @@ pub(crate) fn alarms(
         }
         // The spread: other groups' leaders that take the contact plan a hunt, at once,
         // the sweep's 5 km measured from the ship that passed it (3.6 (A), round 9).
-        for (due, leader, from) in spread(state, a.victim, a.found) {
+        let passed = spread(state, a.victim, a.found);
+        // Another unit takes the report: it was passed on, or the victim's group sends
+        // someone other than herself.
+        let taken = !passed.is_empty()
+            || plans
+                .iter()
+                .any(|(_, _, p)| plan_units(p).iter().any(|&u| u != a.victim));
+        for (due, leader, from) in passed {
             // An aircraft that takes the contact attacks its datum (a boat seen moves on
             // at the speed it had; a torpedo's fix is a still point).
             if state.units[leader.index()].kind == UnitKind::Aircraft {
@@ -189,8 +199,10 @@ pub(crate) fn alarms(
                 }
             }
         }
-        // 6.1 (A): at night the hit ship fires an illumination round over the fix.
+        // 6.1 (A): at night the hit ship fires an illumination round over the fix when no
+        // other unit takes the report.
         if a.hit
+            && !taken
             && night
             && star_stock(state, a.victim) > state.asw.rows[a.victim.index()].stars_fired
         {
@@ -199,7 +211,7 @@ pub(crate) fn alarms(
         }
     }
     for (ship, at) in flares {
-        crate::asw::fire_star_shell(state, ship, at, events);
+        fire_unless_held_back(state, ship, at, events);
     }
     // Alarms due arrive (the victim's group's in the tick of the attack).
     for i in state.live_ids().map(|id| id.index()) {
@@ -211,6 +223,79 @@ pub(crate) fn alarms(
             r.alarm = Some(fix);
         }
     }
+}
+
+/// The escorts a group plan sends.
+fn plan_units(plan: &GroupPlan) -> &[UnitId] {
+    match plan {
+        GroupPlan::Search(u) => std::slice::from_ref(u),
+        GroupPlan::Sweep(v) | GroupPlan::Attack(v) => v,
+    }
+}
+
+/// Fires escort `ship`'s star shell at `at` unless one burns within [`STAR_HOLD_BACK`] of it
+/// ([`flare_holds_back`]); a round held back is not spent.
+pub(super) fn fire_unless_held_back(
+    state: &mut SimState,
+    ship: UnitId,
+    at: DVec3,
+    events: &mut Vec<SimEvent>,
+) {
+    if flare_holds_back(state.asw.flares(), [], at, state.tick) {
+        let r = &mut state.asw.rows[ship.index()];
+        r.stars_fired = r.stars_fired.saturating_sub(1);
+    } else {
+        crate::asw::fire_star_shell(state, ship, at, events);
+    }
+}
+
+/// The best own fix of a listener of the same boat in escort `i`'s group (by voice radio),
+/// with where the listener stands (a bearing is hers): `own` each escort's own best fix,
+/// `hunting` the rows not on patrol. `None` for a listener itself or without one.
+pub(super) fn listener_fix(
+    state: &SimState,
+    i: usize,
+    own: &[Option<(UnitId, Fix, u8)>],
+    hunting: &[usize],
+) -> Option<((UnitId, Fix, u8), DVec3)> {
+    let row = &state.asw.rows[i];
+    let target = row.target?;
+    if row.listener {
+        return None;
+    }
+    let group = group_of(state, UnitId(i as u32));
+    hunting
+        .iter()
+        .copied()
+        .filter(|&j| {
+            let r = &state.asw.rows[j];
+            j != i
+                && r.listener
+                && r.mode == EscortMode::Attack
+                && r.target == Some(target)
+                && group_of(state, UnitId(j as u32)) == group
+        })
+        .filter_map(|j| own.get(j).copied().flatten().map(|k| (k, j)))
+        .filter(|(k, _)| k.0 == target)
+        .fold(None, |best: Option<((UnitId, Fix, u8), usize)>, (k, j)| {
+            if better(k, best.map(|b| b.0)) {
+                Some((k, j))
+            } else {
+                best
+            }
+        })
+        .map(|(k, j)| (k, state.bodies[j].position))
+}
+
+/// Whether another escort than `i` attacks `i`'s boat (not a listener): a listener with none
+/// left attacks herself ([`listener_released`]).
+pub(super) fn attackers_left(state: &SimState, i: usize, hunting: &[usize]) -> bool {
+    let target = state.asw.rows[i].target;
+    target.is_some()
+        && hunting.iter().any(|&j| {
+            let r = &state.asw.rows[j];
+            j != i && !r.listener && r.mode == EscortMode::Attack && r.target == target
+        })
 }
 
 /// Whether `u`'s own sensors hold a live hostile ship, submarine or aircraft.

@@ -6,6 +6,7 @@ use glam::DVec3;
 use crate::common::boat_class;
 use opensh_sim::asw::{self, AswFit, DepthChargeParams, EscortMode};
 use opensh_sim::damage::BoatSystem;
+use opensh_sim::fidelity::EscortDoctrine;
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams, SubmarineParams};
 use opensh_sim::sensors::acoustic::{AcousticSet, ContactClass, RangeClass, SpeedClass};
 use opensh_sim::state::ClassParams;
@@ -109,6 +110,12 @@ impl World {
         ];
         step(&mut w.state, &orders, &mut w.events);
         w
+    }
+
+    /// Sets how the escorts hunt (the fidelity setting's escort doctrine; Faithful without).
+    fn escorts(mut self, doctrine: EscortDoctrine) -> Self {
+        self.state.fidelity.escorts = doctrine;
+        self
     }
 
     fn run(&mut self, seconds: f64) {
@@ -223,9 +230,10 @@ fn sonar_ranges_and_close_range_blind_spot() {
 
 #[test]
 fn escort_attack_run_drops_a_pattern_over_the_boat() {
-    // The boat runs east at 7 kt, 60 m deep, 800 m north of a stopped escort that can hear
-    // it (to about 3 km, `hydrophone_range_grows_with_boat_speed`).
-    let mut w = World::new(at(0.0, 800.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
+    // Hard escorts. The boat runs east at 7 kt, 60 m deep, 800 m north of a stopped escort
+    // that can hear it (to about 3 km, `hydrophone_range_grows_with_boat_speed`).
+    let mut w = World::new(at(0.0, 800.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies)
+        .escorts(EscortDoctrine::Hard);
     let escort = w.escort;
     w.state.asw.date = 19420601;
     let ammo = w.state.asw.ammo(escort);
@@ -291,6 +299,46 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
             .iter()
             .any(|e| matches!(e.kind, SimEventKind::Pinged { target, .. } if target == w.boat))
     );
+}
+
+/// The faithful doctrine (the default): the escort that hears the boat attacks her
+/// remembered contact, each rack and K-gun on its own random clock over the boat, every
+/// charge set to the boat's depth ± 25 m within the year's limit; she is never hurt by her
+/// own charges.
+#[test]
+fn a_faithful_escort_attacks_the_remembered_contact_on_random_clocks() {
+    let mut w = World::new(at(0.0, 800.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
+    let escort = w.escort;
+    w.state.asw.date = 19420601;
+    assert_eq!(w.state.fidelity.escorts, EscortDoctrine::Faithful);
+    let launched = |w: &World| {
+        w.events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::DepthChargeLaunched { .. }))
+    };
+    let t = w.run_until(1800.0, launched);
+    let t = t.expect("charges launched within 30 min");
+    let real = w.state.bodies[w.boat.index()].depth();
+    w.run(60.0);
+    let view = w.state.asw.escort(escort).unwrap();
+    assert_eq!(view.mode, EscortMode::Attack);
+    assert!(view.attacks >= 1 && !view.committed && !view.listener);
+    let depths: Vec<f64> = w
+        .events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::DepthChargeLaunched { depth, .. } => Some(depth),
+            _ => None,
+        })
+        .collect();
+    eprintln!("first charge after {t:.0} s; boat at {real:.1} m, settings {depths:.0?}");
+    assert!(
+        depths.iter().all(|d| (d - real).abs() <= 31.0
+            && (asw::escort::DEPTH_SETTING.0 - 5.0..=asw::escort::DEPTH_SETTING.1 + 5.0)
+                .contains(d)),
+        "{depths:?}"
+    );
+    assert_eq!(w.state.damage.integrity(escort), 1.0);
 }
 
 #[test]

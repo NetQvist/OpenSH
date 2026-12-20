@@ -71,8 +71,11 @@ rule").
 **A destroyer that knows where the boat is** (group `real_asw_kill`,
 `tests/it/real_asw_kill.rs`): a dived VIIC lies still or runs straight ahead at 30–150 m, one
 destroyer of the data, 2 km off, is told the datum and pings; day, calm, realistic damage
-(the realism switches for vulnerability and repair time on), 90 simulated minutes. Every case
-must end with the boat sunk by charges and the destroyer unhurt; all 132 cases of the matrix
+(the realism switches for vulnerability and repair time on), 90 simulated minutes. Under Hard
+escorts every case must end with the boat sunk by charges and the destroyer unhurt (the figures
+below are Hard escorts'); under faithful escorts `real_asw_kill_faithful_running_ahead_rate`
+asks a kill rate of at least `FAITHFUL_KILL_FLOOR` over many seeds with no destroyer hurt (its
+rate is to be measured, `../../open-values/weapons.md`). All 132 Hard cases of the matrix
 (three sets, 1940, 1942, 1944, 0–6 kn) do, and no destroyer takes a hit from her own charges.
 The median kill comes after 4.7 minutes in stock, 5.2 in GWX and 6.5 in OAE; the slowest
 take 23 (stock), 11 (GWX) and 26 minutes (OAE), all the 1940 destroyers' with two

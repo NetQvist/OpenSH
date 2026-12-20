@@ -5,7 +5,7 @@
 //! radar tracks, the launchers (ammunition) with the K-guns' reloads, whether the ship has
 //! been damaged, the crew skill, the plan's clock, the night sweep's points and the boat its
 //! own sensors held at the last tick, whether a run is committed and a reacquiring escort
-//! draws off, and the racks' stick of the run.
+//! draws off, the racks' stick of the run and whether it is its attack plan's listener.
 //!
 //! Left out: the radar set and the eyes (`Escort::radar`, `Escort::eye`, from the data)
 //! and the spiral's last rudder (ordered again). The launchers load as saved, whatever the
@@ -92,6 +92,7 @@ mod tests {
         a.pending_salvo = Some((DVec3::new(1.0, 2.0, 3.0), Launcher::stock_thrower()));
         a.reloads = vec![Tick(0), Tick(77)];
         a.damaged = true;
+        a.listener = true;
         let mut b = fresh();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
     }

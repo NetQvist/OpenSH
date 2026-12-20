@@ -7,7 +7,8 @@
 //! the night sweep (weight [`SWEEP_WEIGHT`]) by every free escort within
 //! [`SWEEP_ON_STATION`] of its station whose station is not astern of the convoy's rearmost
 //! ship (twoteam/ai_escorts_spec_two_team.md 3.4, 3.6 (A); answers_round9_tactics confA1 AI
-//! 3.6 (A)).
+//! 3.6 (A)). An attack plan of two or more escorts may name one of them its listener
+//! ([`pick_listener`]), under both escort doctrines.
 
 use super::*;
 
@@ -42,6 +43,17 @@ pub const SWEEP_OUT: f64 = 500.0;
 pub const SWEEP_OUT_SPEED: f64 = 9.0 * KNOT;
 /// A sweep point counts as reached within this (m; 3.6 (A), round 9).
 pub const SWEEP_REACHED: f64 = 300.0;
+/// The listener tactic: an attack plan of two or more escorts makes its last escort the
+/// listener with this chance, drawn once per plan, else every escort attacks (*reference*:
+/// about half and half) ...
+pub const LISTENER_CHANCE: f64 = 0.5;
+/// ... and the listener holds within this of the remembered contact (m; *reference*: about
+/// 600 m), stopped and listening, its fixes reaching the attackers of its group by voice
+/// radio, until no other escort of the plan attacks ([`listener_released`]) ...
+pub const LISTENER_HOLD: f64 = 600.0;
+/// ... no closer than this, clear of the attackers' charges (m; the default of
+/// `Tunable::AswListenerStandoff`, *ours*: escorts never hurt one another).
+pub const LISTENER_STANDOFF: f64 = 300.0;
 
 /// One escort's night sweep (3.6 (A)): the point it runs to, the point out to its side, and
 /// whether it has turned out. (`flare` is kept for old saves; the round's point is taken when
@@ -86,6 +98,33 @@ fn leader_course(state: &SimState, convoy: crate::convoy::ConvoyId) -> Option<f6
         .and_then(|l| state.bodies.get(l.index()))
         .map(|b| b.heading)
         .or_else(|| state.convoy.view(convoy).map(|v| v.course))
+}
+
+/// Whether the plan's draw `r` in `[0, 1)` makes it a listener plan ([`LISTENER_CHANCE`]).
+pub fn listener_drawn(r: f64) -> bool {
+    r < LISTENER_CHANCE
+}
+
+/// The listener of an attack plan whose escorts are `attackers` (the finder or the nearest
+/// escort first) on boat `target`: with two or more, its last escort when the plan's seeded draw
+/// ([`listener_drawn`]) makes it a listener plan; else none.
+pub(crate) fn pick_listener(
+    state: &SimState,
+    attackers: &[UnitId],
+    target: Option<UnitId>,
+) -> Option<UnitId> {
+    let (&first, &last) = (attackers.first()?, attackers.last()?);
+    if attackers.len() < 2 {
+        return None;
+    }
+    let salt = 0x4C_0000 + target.map_or(0, |t| u64::from(t.0));
+    listener_drawn(roll(state, state.tick, first, salt)).then_some(last)
+}
+
+/// Whether a listener stops listening and attacks: no other escort attacks its boat
+/// (`attackers_left` false), so it never waits on an attack that is over.
+pub fn listener_released(attackers_left: bool) -> bool {
+    !attackers_left
 }
 
 /// What a group's leader sends at a contact.
@@ -325,7 +364,8 @@ pub(crate) fn held_plan(
 /// Starts the attack of `escorts` on boat `target` at `fix`, moving at `velocity`, a fix
 /// taken at `fix_at`: each runs at it as on a contact of its own, its lead point
 /// dead-reckoned until its own sensors find the boat; the first and the second share their
-/// fixes by voice radio, the others take the first's.
+/// fixes by voice radio, the others take the first's. The last may be the plan's listener
+/// ([`pick_listener`]).
 pub(crate) fn start_held_attack(
     state: &mut SimState,
     escorts: &[UnitId],
@@ -334,6 +374,7 @@ pub(crate) fn start_held_attack(
     fix_at: Tick,
 ) {
     let tick = state.tick;
+    let listener = pick_listener(state, escorts, Some(target));
     for (k, &e) in escorts.iter().enumerate() {
         let partner = if k == 0 {
             escorts.get(1).copied()
@@ -356,6 +397,7 @@ pub(crate) fn start_held_attack(
         r.alarm = None;
         r.queued_alarm = None;
         r.partner = partner;
+        r.listener = Some(e) == listener;
     }
 }
 
@@ -381,7 +423,7 @@ pub(crate) fn replan(state: &mut SimState, id: UnitId) {
     {
         return;
     }
-    let (fix, _) = row.reckoned(tick);
+    let (fix, _) = row.reckoned(tick, &Tactics::in_force(state));
     let (velocity, depth) = (row.velocity, row.depth);
     let datum = row.datum;
     let g = group_of(state, id);
@@ -407,5 +449,62 @@ pub(crate) fn replan(state: &mut SimState, id: UnitId) {
             start_sweep(state, c, &escorts, fix, Some(t), fix_at);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_listener_is_picked_about_half_the_time_holds_near_the_contact_and_never_stalls() {
+        // About half the plans over the seeds (each plan's own seeded draw).
+        let picks = (0..2000u64)
+            .filter(|&seed| {
+                listener_drawn(crate::rng::unit_random(
+                    seed,
+                    Tick(40),
+                    UnitId(3),
+                    crate::rng::Stream::AswAi.salt() + 0x4C_0001,
+                ))
+            })
+            .count();
+        assert!((900..=1100).contains(&picks), "{picks} of 2000");
+        // The hold: closes from afar, stops between the stand-off and 600 m, draws off when
+        // closer.
+        let approach = 12.0 * KNOT;
+        let b = 1.0;
+        assert_eq!(
+            listener_order(2000.0, b, approach, LISTENER_STANDOFF),
+            (Helm::Course(b), approach)
+        );
+        assert_eq!(
+            listener_order(450.0, b, approach, LISTENER_STANDOFF),
+            (Helm::Hold, 0.0)
+        );
+        let (helm, speed) = listener_order(100.0, b, 25.0, LISTENER_STANDOFF);
+        assert_eq!(helm, Helm::Course(b + std::f64::consts::PI));
+        assert!(speed > 0.0 && speed <= LISTEN_MIN);
+        // Walked along her own orders she settles inside 600 m, from far or from on top of
+        // the boat, and stays there.
+        for start in [4000.0, 50.0] {
+            let mut d: f64 = start;
+            for _ in 0..20 * 1200 {
+                let (helm, v) = listener_order(d, 0.0, approach, LISTENER_STANDOFF);
+                let step = v * DT;
+                d = match helm {
+                    Helm::Course(0.0) => d - step,
+                    Helm::Course(_) => d + step,
+                    _ => d,
+                };
+            }
+            assert!(
+                (LISTENER_STANDOFF..=LISTENER_HOLD).contains(&d),
+                "from {start} m: {d:.0} m"
+            );
+        }
+        // She never waits on an attack that is over.
+        assert!(listener_released(false));
+        assert!(!listener_released(true));
     }
 }

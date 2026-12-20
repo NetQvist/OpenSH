@@ -71,7 +71,7 @@ pub(crate) fn memory(state: &SimState, id: UnitId) -> Option<Memory> {
     let held = row.target.is_some_and(|t| holds_any(state, id, t));
     Some(Memory {
         target: row.target,
-        datum: row.reckoned(state.tick).0,
+        datum: row.reckoned(state.tick, &Tactics::in_force(state)).0,
         depth: row.depth,
         since: age(state.tick, at),
         held,
