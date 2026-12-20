@@ -33,13 +33,13 @@ pub(super) fn shell_compartment_damage(scale: &EffectScale, charge: f64, share: 
 /// waterline, the swell's few decimetres).
 pub const SHELL_WATERLINE_HOLE: f64 = 0.2;
 /// Height above a boat's water line (m) below which a round reaches the pressure hull
-/// (holes it and its compartment, as below the water). *Guess*; its target is the
-/// observation of a stock merchant
-/// shelling a surfaced boat at 900 m (by an agent playing the original stock game,
-/// 2026-12-12): 10–17 % of the hull lost in ten minutes. The value awaits a refit against
-/// the AI's flown rounds (no ranging warm-up outside the extra `ai_gunnery_warmup`, each
-/// round with its own record), with the `real_shelling` bounds.
-pub const SHELL_WATERLINE_BAND: f64 = 0.8;
+/// (holes it and its compartment, as below the water). *Our fit* against the AI's flown
+/// rounds (`real_shelling_slow_ten_minutes_at_900_m`, every set, 0.3 to 0.8 tried): the
+/// stock merchant's few hits barely depend on it; above about 0.5 OAE's merchant guns sink
+/// the boat within three minutes on half the seeds, against the packs' ceiling of five; at
+/// 0.3 OAE's boat is no longer badly hurt within five minutes on every seed. The rounds
+/// above it strike the casing (`guns::CASING_HALF_BEAM`) or the tower.
+pub const SHELL_WATERLINE_BAND: f64 = 0.45;
 
 /// A shell hit (`guns`, `land`): `charge` on the damage model's scale (the round's effect,
 /// drawn between the record's `MinEF` and `MaxEF`, through the data's [`EffectScale`]),
@@ -359,6 +359,7 @@ fn shell_reach(
         let was = row.zone_damage[c];
         row.zone_damage[c] += z;
         report_compartment(row, unit, c, was, tick, events);
+        row.add_crew_share(c, was);
         row.wreck(unit, c, was, tick, events);
         if shot.holes && shell_hole(row, c, z) {
             events.push(SimEvent {
@@ -420,15 +421,7 @@ pub(super) fn compartment_hit(
     let was = row.zone_damage[c];
     row.zone_damage[c] += inside;
     report_compartment(row, unit, c, was, tick, events);
-    let zone = *row.zone(c);
-    // The men inside are hit for the share of the room's hit points it lost (a room
-    // wrecked from whole costs 1 share; nothing more once it is destroyed).
-    if let Some(slot) = row.crew_share.get_mut(c) {
-        let total = zone.hit_points * ZONE_HP_SCALE;
-        if total > 0.0 {
-            *slot += (row.zone_damage[c].min(total) - was.min(total)) / total;
-        }
-    }
+    row.add_crew_share(c, was);
     row.wreck(unit, c, was, tick, events);
     // The zones outside the pressure hull over it (tower, casing, flak) take the outside
     // share on their own structure, as their gear does.
@@ -590,6 +583,7 @@ pub(super) fn boat_shell_hit(
     if pierced && below {
         row.zone_damage[c] += shell_compartment_damage(&scale, charge, share);
         report_compartment(row, unit, c, was, tick, events);
+        row.add_crew_share(c, was);
     }
     // Otherwise the pressure hull holds, or the round burst on the tower or the casing:
     // no structure damage (the observer, 2026-12-13).

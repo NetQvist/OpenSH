@@ -351,6 +351,11 @@ impl Mount {
         self.site
     }
 
+    /// The elevation (rad) the crew has laid the mount's barrels at.
+    pub fn laid_elevation(&self) -> f64 {
+        self.elevation
+    }
+
     /// Seconds until the next round can leave (0: ready; a clip or a round loading
     /// otherwise). Read by the debug view (`crate::debug_view`).
     pub fn cooldown_s(&self) -> f64 {

@@ -442,6 +442,7 @@ impl<W: Write> Tracer<W> {
                 shooter,
                 target,
                 position,
+                ..
             } => {
                 put("kind", "shell_hit".into());
                 put("unit", name(*target));

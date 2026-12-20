@@ -128,6 +128,13 @@ pub const BOAT_DECK: f64 = 1.3;
 pub const TOWER_HALF: f64 = 4.0;
 /// Half the tower's width seen from ahead (m). *Guess.*
 pub const TOWER_BEAM_HALF: f64 = 1.0;
+/// Half the width of a boat's deck casing above the waterline (m; at most half her beam),
+/// the box a round strikes between the waterline and [`BOAT_DECK`] (`shells::target_parts`:
+/// the data's damage boxes are the pressure hull's rooms and leave the casing out). *Guess.*
+pub const CASING_HALF_BEAM: f64 = 1.4;
+/// Share of the length of a boat's damage boxes her deck casing covers (centred on them;
+/// the casing tapers off fore and aft). *Guess.*
+pub const CASING_LENGTH_SHARE: f64 = 0.9;
 
 /// Where a gunner lays on a surfaced boat for one volley (the observer, 2026-12-13): a
 /// random point on the part of her above the water, the conning tower with its platforms

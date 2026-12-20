@@ -105,8 +105,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 .unwrap_or_else(|| crate::crew::efficiency(state, id, station.system()))
                 .max(0.0);
             let disabled = mount_health(state, id, mi) <= MOUNT_DISABLED;
-            let solution = solution_elevation(state, id, mi, t);
-            let air = state.units[t.index()].kind == UnitKind::Aircraft;
+            let band = solution_band(state, id, mi, t);
             let m = &mut state.guns.rows[i].mounts[mi];
             if m.in_clip == 0 {
                 // Spent while badly damaged: silent until repaired, then a reload.
@@ -116,22 +115,17 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 reload_mount(m, false, 0.0);
             }
             // The data's arc, the data's windows and the shadow of her own structure
-            // (`limits`, the shadow ours): a bearing closed there is no target, and a shot
-            // under the lowest elevation the bearing allows is raised or held.
+            // (`limits`, the shadow ours): a bearing closed there is no target, a target
+            // none of whose band the bearing's elevations reach is held, and one whose
+            // waterline lies below them is laid on at the lowest.
             let deg = relative.to_degrees();
-            if !in_arc(&m.gun, deg) {
+            let solution = match &m.limits {
+                None => Some(band.0),
+                Some(l) => l.lay_in(deg, band),
+            };
+            let Some(solution) = solution.filter(|_| in_arc(&m.gun, deg)) else {
                 m.target = None;
                 continue;
-            }
-            let solution = match &m.limits {
-                None => solution,
-                Some(l) => match l.laid(deg, solution, air) {
-                    Some(e) => e,
-                    None => {
-                        m.target = None;
-                        continue;
-                    }
-                },
             };
             if m.target != Some(t) {
                 // The crew lays on a new target ([`LAY_TIME`]) while the mount trains and
@@ -147,7 +141,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             // Train and elevate towards the solution at the data's speeds; the gun fires
             // only within its firing tolerance of it (twoteam/behaviour_spec_two_team.md
             // 6.10 (A); `Fire.trav_tolerance` / `elev_tolerance`).
-            let on = lay_mount(m, relative, solution);
+            // Training across a bearing only the data's windows close, it fires once it
+            // stands on an open one.
+            let on = lay_mount(m, relative, solution)
+                && m.limits
+                    .as_ref()
+                    .is_none_or(|l| l.open(m.train.to_degrees()));
             if tick.0 < m.laid_at.0 {
                 continue;
             }
@@ -607,44 +606,45 @@ pub(super) fn mount_origin(body: &crate::state::Body, m: &Mount) -> DVec3 {
     }
 }
 
-/// The elevation (rad) mount `mi` of `id` must reach to fire at `t`: against an aircraft
-/// the angle to its position after the time of flight, raised by the round's drop; against
-/// a surface target the range table's elevation for its range (the longest beyond it).
-fn solution_elevation(state: &SimState, id: UnitId, mi: usize, t: UnitId) -> f64 {
+/// The elevations (rad) mount `mi` of `id` fires at `t` between ([`solution_from`]).
+fn solution_band(state: &SimState, id: UnitId, mi: usize, t: UnitId) -> (f64, f64) {
     let m = &state.guns.rows[id.index()].mounts[mi];
     let origin = mount_origin(&state.bodies[id.index()], m);
-    solution_from(
-        &m.gun,
-        origin,
-        &state.bodies[t.index()],
-        state.units[t.index()].kind,
-    )
+    solution_from(state, &m.gun, origin, t)
 }
 
-/// [`solution_elevation`] for a gun at `origin` and a target body of kind `kind`.
+/// The elevations (rad) a gun at `origin` must fire between to strike `t`: against an
+/// aircraft the angle to its position after the time of flight, raised by the round's drop
+/// (both ends); against a ship or boat from the elevation that brings the round down to
+/// her waterline from the gun's height ([`ballistics::RangeTable::surface_elevation`]) to
+/// the one that brings it to her top ([`target_top`]: the parts a round can strike).
 pub(super) fn solution_from(
+    state: &SimState,
     gun: &GunParams,
     origin: DVec3,
-    tb: &crate::state::Body,
-    kind: UnitKind,
-) -> f64 {
-    if kind == UnitKind::Aircraft {
+    t: UnitId,
+) -> (f64, f64) {
+    let tb = &state.bodies[t.index()];
+    if state.units[t.index()].kind == UnitKind::Aircraft {
         let tv = tb.forward() * tb.speed + DVec3::Y * tb.vertical_speed;
         let time = gun.table.time_to((tb.position - origin).length());
         let to = tb.position + tv * time - origin;
         let rise = to.y + 0.5 * ballistics::G * time * time;
-        return rise.atan2(horizontal(to).max(1e-6));
+        let e = rise.atan2(horizontal(to).max(1e-6));
+        return (e, e);
     }
-    let range = horizontal(tb.position - origin);
-    gun.table
-        .at(range)
-        .or_else(|| gun.table.points.last().copied())
-        .map_or(0.0, |p| p.elevation)
+    let low = gun.table.surface_elevation(origin, tb.position);
+    let high = target_top(state, t).map_or(low, |top| {
+        let at = DVec3::new(tb.position.x, top, tb.position.z);
+        gun.table.surface_elevation(origin, at).max(low)
+    });
+    (low, high)
 }
 
-/// Whether mount `m` of `id` can bear on `t` now: its pivot's bearing and the shot's
-/// elevation inside the limits of the mount ([`limits::MountLimits`]: the data's arc and
-/// windows, the shadow of her own structure). Mounts without limits bear on anything (their
+/// Whether mount `m` of `id` can bear on `t` now: its pivot's bearing inside the limits of
+/// the mount ([`limits::MountLimits`]: the data's arc and windows, the shadow of her own
+/// structure) and an elevation there that strikes her ([`solution_from`],
+/// [`limits::MountLimits::lay_in`]). Mounts without limits bear on anything (their
 /// arc is tested where it always was).
 pub(super) fn bears(state: &SimState, id: UnitId, m: &Mount, t: UnitId) -> bool {
     let Some(l) = &m.limits else { return true };
@@ -657,9 +657,8 @@ pub(super) fn bears(state: &SimState, id: UnitId, m: &Mount, t: UnitId) -> bool 
     if !in_arc(&m.gun, deg) {
         return false;
     }
-    let kind = state.units[t.index()].kind;
-    let solution = solution_from(&m.gun, from, tb, kind);
-    l.laid(deg, solution, kind == UnitKind::Aircraft).is_some()
+    l.lay_in(deg, solution_from(state, &m.gun, from, t))
+        .is_some()
 }
 
 /// Trains and elevates a crew-laid mount one tick towards the solution (`relative`
@@ -691,7 +690,8 @@ pub(super) fn lay_mount(m: &mut Mount, relative: f64, elevation: f64) -> bool {
 /// volley on a random point of the target's box ([`ai_aim_point`]; a dived boat showing only
 /// her masts on her highest point, the tip of her highest mast), led by her motion over the
 /// time of flight, at the elevation that brings the shell there ([`ballistics::lay_elevation`];
-/// beyond the gun's reach the elevation of its longest range, so the round falls short). The
+/// beyond the gun's reach the elevation of its longest range, so the round falls short;
+/// within the elevations the mount's limits allow at its bearing). The
 /// round leaves off that line by the volley's laying error ([`ai_laying_error`]: evenly within
 /// ± `Max error angle` × (1 − skill) in training and in elevation, held for the volley,
 /// [`burst_draws`]) at the gun's muzzle speed ± [`MUZZLE_SPEED_SPREAD`] ([`flak::launch`]).
@@ -730,6 +730,14 @@ fn ai_surface_round(state: &mut SimState, r: &Round, c: AiGunClass) -> Option<(F
     } else {
         traj.elevation
     };
+    // No lower than the mount may depress at its bearing (its limits: a point under the
+    // lowest elevation allowed is laid on from that one, over it).
+    let m = &state.guns.rows[r.id.index()].mounts[r.mi];
+    let elevation = m
+        .limits
+        .as_ref()
+        .and_then(|l| l.elevations(m.train.to_degrees()))
+        .map_or(elevation, |(lo, hi)| elevation.max(lo).min(hi.max(lo)));
     let skill = crate::asw::crew_skill(state, r.id);
     let warm = ai_error_scale(state, r.id, r.mi, gun.role);
     let (mut train, mut elevate) = ai_laying_error(c.max_error_deg, skill, warm, r.burst);

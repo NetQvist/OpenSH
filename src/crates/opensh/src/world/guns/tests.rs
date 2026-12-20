@@ -356,14 +356,8 @@ fn a_limited_mount_trains_round_a_dead_zone_it_would_cross() {
     let gun = GunParams::stand_in_ship_gun();
     let limits = MountLimits::new(&gun, Vec3::ZERO, &shadow);
     assert!(!limits.is_free() && !limits.open(90.0));
-    let mut lay = rig.lay_for_in(60f64.to_radians(), 0.0, Some(&limits), rig.elevation, false);
-    let to = rig.lay_for_in(
-        120f64.to_radians(),
-        0.0,
-        Some(&limits),
-        rig.elevation,
-        false,
-    );
+    let mut lay = rig.lay_for_in(60f64.to_radians(), 0.0, Some(&limits), rig.elevation);
+    let to = rig.lay_for_in(120f64.to_radians(), 0.0, Some(&limits), rig.elevation);
     for _ in 0..1000 {
         lay = rig.slew_in(lay, to, Some(0.1), Some(&limits));
         let b = (rig.rest_yaw + lay.train).to_degrees().rem_euclid(360.0);
@@ -372,7 +366,7 @@ fn a_limited_mount_trains_round_a_dead_zone_it_would_cross() {
     let b = (rig.rest_yaw + lay.train).to_degrees().rem_euclid(360.0);
     assert!((b - 120.0).abs() < 0.5, "{b}");
     // Asked to point into the zone it is held at the edge.
-    let held = rig.lay_for_in(90f64.to_radians(), 0.0, Some(&limits), rig.elevation, false);
+    let held = rig.lay_for_in(90f64.to_radians(), 0.0, Some(&limits), rig.elevation);
     let b = (rig.rest_yaw + held.train).to_degrees().rem_euclid(360.0);
     assert!(b <= 80.6 || b >= 99.4, "{b}");
 }

@@ -256,15 +256,14 @@ impl GunRig {
     /// [`Self::lay_for`] for a mount with the simulation's limits (`None`: the arc alone):
     /// a bearing the limits close (a dead zone of the data's arc and windows, or the shadow
     /// of the ship's own structure) is held at the nearest open one, and an elevation the
-    /// bearing does not allow is the simulation's (raised to the lowest allowed, or the
-    /// high-angle one); `air`: the shot is at an aircraft.
+    /// bearing does not allow is held at the nearest one it does (the simulation holds such
+    /// a shot, `MountLimits::allows`, so the mount only waits there).
     pub fn lay_for_in(
         &self,
         bearing: f64,
         elevation: f64,
         limits: Option<&MountLimits>,
         elevation_limits: (f64, f64),
-        air: bool,
     ) -> Lay {
         // A mount with the simulation's limits takes its gun's elevation limits too.
         let clamp = if limits.is_some() {
@@ -279,7 +278,9 @@ impl GunRig {
         let Some(open) = l.nearest_open(deg) else {
             return Lay::default();
         };
-        let elevation = l.laid(open, elevation, air).unwrap_or(elevation);
+        let elevation = l
+            .elevations(open)
+            .map_or(elevation, |(lo, hi)| elevation.clamp(lo, hi));
         self.lay_for_clamped(open.to_radians(), elevation, clamp)
     }
 
@@ -553,13 +554,13 @@ fn lay_rigs(
         });
         let (want, seconds) = if let Some(p) = player.filter(|p| rig.carries(p.eye_node)) {
             (
-                rig.lay_for_in(p.bearing, p.elevation, limits, elev, false),
+                rig.lay_for_in(p.bearing, p.elevation, limits, elev),
                 input.wall_seconds,
             )
         } else if let Some((gun, Some((t, air)), _, _)) = mount {
             let (bearing, elevation) = lay_on(pose, rig.pivot(), t, gun, *air);
             (
-                rig.lay_for_in(bearing, elevation, limits, elev, *air),
+                rig.lay_for_in(bearing, elevation, limits, elev),
                 input.sim_seconds,
             )
         } else {
@@ -720,7 +721,8 @@ fn posed_muzzle(rig: &GunRig, lay: Lay, shot: u32, pose: &UnitPose) -> Option<(D
 }
 
 /// Bearing from the bow and elevation that lay a gun standing at `pivot` (model space) on
-/// `boat` at `target`: the range table's elevation for a surface target, the line of sight
+/// `boat` at `target`: the elevation that brings a surface target's round down to her
+/// waterline (`RangeTable::surface_elevation`, as the simulation lays), the line of sight
 /// at an aircraft. The bearing and range are the mount's own, from where it stands.
 fn lay_on(
     boat: &UnitPose,
@@ -736,9 +738,7 @@ fn lay_on(
     let elevation = if air {
         d.y.atan2(range.max(1.0))
     } else {
-        gun.table
-            .at(range)
-            .map_or(gun.elevation.1.to_radians(), |p| p.elevation)
+        gun.table.surface_elevation(from, target.position)
     };
     (bearing, elevation)
 }

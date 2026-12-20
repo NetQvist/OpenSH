@@ -147,6 +147,20 @@ impl RangeTable {
         })
     }
 
+    /// The elevation (rad) that lays a shell from `pivot` on the waterline of a surface
+    /// target at `target` (both in the mission frame, `y` up from the sea): the table's
+    /// elevation for the horizontal range, which brings the shell back to the muzzle's
+    /// height, plus the slope from the muzzle down (or up) to the target's waterline (her
+    /// reference point's height `target.y`, never below the sea: a dived boat's reference
+    /// point lies below what shows of her). Beyond the table, its longest-range elevation.
+    pub fn surface_elevation(&self, pivot: DVec3, target: DVec3) -> f64 {
+        let range = (target.x - pivot.x).hypot(target.z - pivot.z);
+        match self.at(range) {
+            Some(p) => p.elevation + (target.y.max(0.0) - pivot.y).atan2(range.max(1.0)),
+            None => self.points.last().map_or(0.0, |p| p.elevation),
+        }
+    }
+
     /// Time of flight to a point at slant distance `distance` (m), for fire at aircraft:
     /// the flat trajectory's time at that range (drag dominates at high angles too; our
     /// approximation), or the drag-free time if beyond the table.
@@ -331,6 +345,34 @@ mod tests {
         }
         // Out of reach: none.
         assert!(height_at(750.0, t.drag, 0.01, 30_000.0).is_none());
+    }
+
+    #[test]
+    fn a_surface_lay_comes_down_from_the_mounts_height_to_the_waterline() {
+        let t = RangeTable::new(750.0, 14_175.0, 43.0, 43.0);
+        let pivot = DVec3::new(0.0, 8.0, 0.0);
+        for range in [300.0, 1000.0, 4000.0] {
+            let target = DVec3::new(0.0, 0.0, -range);
+            let e = t.surface_elevation(pivot, target);
+            // Lower than the table's lay from a mount at the waterline, and the shell laid
+            // so passes the waterline within a few decimetres of it (the slope added to the
+            // flat lay is an approximation: 0.6 m at 4 km).
+            assert!(e < t.at(range).unwrap().elevation, "{range}: {e}");
+            let h = height_at(750.0, t.drag, e, range).unwrap();
+            assert!((h + 8.0).abs() < 0.1 + 2e-4 * range, "{range}: {h}");
+        }
+        // A dived boat's reference point below the sea: laid on the sea above it.
+        let deep = DVec3::new(0.0, -12.0, -1000.0);
+        assert_eq!(
+            t.surface_elevation(pivot, deep),
+            t.surface_elevation(pivot, DVec3::new(0.0, 0.0, -1000.0))
+        );
+        // Beyond the table: its longest lay.
+        let far = DVec3::new(0.0, 0.0, -30_000.0);
+        assert_eq!(
+            t.surface_elevation(pivot, far),
+            t.points.last().unwrap().elevation
+        );
     }
 
     #[test]

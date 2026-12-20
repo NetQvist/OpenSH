@@ -22,6 +22,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     tick,
                     kind: SimEventKind::ShellHit {
                         shooter: s.shooter,
+                        mount: s.mount,
                         target: t,
                         position: point,
                     },
@@ -38,6 +39,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     tick,
                     kind: SimEventKind::ShellHit {
                         shooter: s.shooter,
+                        mount: s.mount,
                         target: t,
                         position: s.end,
                     },
@@ -52,6 +54,7 @@ pub(super) fn land_shells(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     tick,
                     kind: SimEventKind::ShellHit {
                         shooter: s.shooter,
+                        mount: s.mount,
                         target: t,
                         position: s.end,
                     },
@@ -195,12 +198,30 @@ impl HullMark {
 /// masts, each its model box's section seen side on and end on from below the water to its
 /// tip, standing at her reference point (*ours*: the masts carry no place along the hull);
 /// any other ship or boat the boxes of her collision hull (*data*: the model's `.zon` damage
-/// boxes, `collision::hull`), or without them her outline: a ship length × beam from the
+/// boxes, `collision::hull`; a boat's with her deck casing added, [`CASING_HALF_BEAM`] either
+/// side and [`CASING_LENGTH_SHARE`] of their length, from the waterline to [`BOAT_DECK`]),
+/// or without them her outline: a ship length × beam from the
 /// keel to [`SHIP_TARGET_HEIGHT`] of her highest point, a boat her hull from the keel to the
 /// casing ([`BOAT_DECK`]) and the tower ([`TOWER_HALF`], [`TOWER_BEAM_HALF`]) to the
 /// model's tower top. Everything moves with her as she settles or comes up.
 pub(super) fn target_parts(state: &SimState, t: UnitId, out: &mut Vec<PartBox>) {
     out.clear();
+    each_part(state, t, |p| out.push(p));
+}
+
+/// The top of the parts of `t` a round can strike ([`target_parts`]), m above the sea;
+/// `None` when she has none.
+pub(super) fn target_top(state: &SimState, t: UnitId) -> Option<f64> {
+    let mut top: Option<f64> = None;
+    each_part(state, t, |p| {
+        let y = p.centre.y + p.half.y;
+        top = Some(top.map_or(y, |v| v.max(y)));
+    });
+    top
+}
+
+/// [`target_parts`], each part handed to `put`.
+fn each_part(state: &SimState, t: UnitId, mut put: impl FnMut(PartBox)) {
     let u = &state.units[t.index()];
     if !u.alive || !matches!(u.kind, UnitKind::Ship | UnitKind::Submarine) {
         return;
@@ -212,7 +233,7 @@ pub(super) fn target_parts(state: &SimState, t: UnitId, out: &mut Vec<PartBox>) 
         for (k, m) in masts.iter().enumerate() {
             let Some(m) = m else { continue };
             let (a, c) = (0.5 * m.along.max(0.05), 0.5 * m.across.max(0.05));
-            out.push(PartBox::span(
+            put(PartBox::span(
                 DVec3::new(-a, -1.0, -c),
                 DVec3::new(a, m.tip, c),
                 Part::Mast(k as u8),
@@ -228,11 +249,29 @@ pub(super) fn target_parts(state: &SimState, t: UnitId, out: &mut Vec<PartBox>) 
     if let Some(shape) = shape {
         // Model space: x to starboard, y up from the reference point, z aft.
         for b in &shape.boxes {
-            out.push(PartBox {
+            put(PartBox {
                 centre: DVec3::new(-b.centre.z, y + b.centre.y, b.centre.x),
                 half: DVec3::new(b.half.z, b.half.y, b.half.x),
                 part: Part::Hull,
             });
+        }
+        // A boat's boxes are her pressure hull's rooms and her tower: her deck casing,
+        // between the waterline and the deck, is added over their length (forward: −z in
+        // the model's frame).
+        if u.kind == UnitKind::Submarine
+            && let Some((lo, hi)) = shape
+                .boxes
+                .iter()
+                .map(|b| (-b.centre.z - b.half.z, -b.centre.z + b.half.z))
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        {
+            let (mid, half) = (0.5 * (lo + hi), 0.5 * CASING_LENGTH_SHARE * (hi - lo));
+            let across = CASING_HALF_BEAM.min(0.5 * state.class_of(t).length_beam().1);
+            put(PartBox::span(
+                DVec3::new(mid - half, y, -across),
+                DVec3::new(mid + half, y + BOAT_DECK, across),
+                Part::Hull,
+            ));
         }
         return;
     }
@@ -242,12 +281,12 @@ pub(super) fn target_parts(state: &SimState, t: UnitId, out: &mut Vec<PartBox>) 
     let (half_l, half_b) = (0.5 * l, 0.5 * b);
     match &state.class_of(t).params {
         ClassParams::Submarine(p) => {
-            out.push(PartBox::span(
+            put(PartBox::span(
                 DVec3::new(-half_l, keel, -half_b),
                 DVec3::new(half_l, y + BOAT_DECK, half_b),
                 Part::Hull,
             ));
-            out.push(PartBox::span(
+            put(PartBox::span(
                 DVec3::new(-TOWER_HALF, keel, -TOWER_BEAM_HALF),
                 DVec3::new(TOWER_HALF, y + p.tower_height(), TOWER_BEAM_HALF),
                 Part::Hull,
@@ -255,7 +294,7 @@ pub(super) fn target_parts(state: &SimState, t: UnitId, out: &mut Vec<PartBox>) 
         }
         _ => {
             let top = hull.map_or(5.0, |h| SHIP_TARGET_HEIGHT * h.height);
-            out.push(PartBox::span(
+            put(PartBox::span(
                 DVec3::new(-half_l, keel, -half_b),
                 DVec3::new(half_l, y + top, half_b),
                 Part::Hull,

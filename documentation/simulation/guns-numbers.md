@@ -30,14 +30,22 @@ at 900 m, the boat surfaced and stopped; the C2 sees the boat, is alerted about 
 makes 7 kt 60 s later; a stock C2 has no gun in its `.eqp`, so the stock Liberty's 4.7-inch
 stands in (one deck gun); each boat with its set's compartment hit points, hull armour and
 hull points). It prints the first hit, leak, flooding and casualty, and the integrity,
-flooding and men down at 3, 5 and 10 min. Its bounds (*guesses* until measured with the
-current rules, together with `SHELL_WATERLINE_BAND`):
+flooding and men down at 3, 5 and 10 min, and per mount its rounds and hits (the hits by
+`ShellHit::mount`, as they land). `SHELL_WATERLINE_BAND` 0.45 m is fitted here (*our fit*:
+0.3–0.8 tried; above about 0.5 OAE's merchant guns sink the boat within three minutes on half
+the seeds, at 0.3 OAE's boat is not badly hurt within five minutes on every seed; the stock
+hits barely depend on it). Measured: stock 1–4 hits in 92–97 rounds, the first at 55–220 s,
+0–7 % of the hull lost at 10 min (lighter than the observed 7–17 %); OAE 45–95 hits, the
+boat lost at about 390 s on one seed of four and 0.0–0.26 integrity at 10 min on the rest;
+GWX 45–93 hits (mostly 20 mm), 0.71–0.90 integrity at 10 min, men down on one seed at about
+7 min. Its bounds (*our fit*):
 - stock (armour 100; the 4.7-inch's `AP` 25, a quarter through): first hit within 6 min,
   integrity at least 0.75 at 10 min, afloat, no compartment destroyed, level (flooding under
   0.2).
 - packs (armour 40): first hit within 2 min; not lost before 210 s (OAE) or 300 s (GWX); the
-  hull damaged by 10 min; men down within 5 min on at least one seed; OAE also a leak within
-  5 min and integrity at most 0.7 at 5 min. OAE's 20 mm (`AP` 11, 0.275 through) wears the
+  hull damaged by 10 min; OAE also men down within 5 min on at least one seed, a leak within
+  5 min and integrity at most 0.7 at 5 min (GWX's men fall late or not at all: lighter than
+  the ceiling). OAE's 20 mm (`AP` 11, 0.275 through) wears the
   hull; GWX's 20 mm and most of its 5-inch rounds stay below the armour.
 - `real_shelling_dive_after_hits` (dive to 40 m at Standard 90 s in): at most one stock seed
   lost; the packs' losses are printed, not checked (`open-values/weapons.md`, OAE shelling
@@ -64,6 +72,25 @@ rounds a minute (8.7 rounds/s, up to 48 in one second); OAE 18–1151 (6.7, up t
 OAE escorts see her and fire as at 6 kn (fewer rounds); the GWX destroyer does not see a
 stopped boat at 3.2 or 3.9 km and fires nothing (ships fire only at what their lookouts
 hold).
+
+The lay on a surfaced boat (`real_gunfire_destroyer_lays_on_a_surfaced_boat`, in
+`tests/it/real_gunfire_lay.rs`: each set's first destroyer with a surface gun, held stopped
+broadside 2 km from the stopped, surfaced VIIC, three seeds on each side, 150 s): every
+surface round leaves within 8° of its barrels (measured under 1°); the median crossing at
+most 2.5 m over the casing; at most 60 % of the rounds over; at least 1 % hits. Measured:
+stock DDCClass 616 rounds, 3.6 % hits, median 1.2 m, 53 % over; OAE DDBourrasque 532,
+2.6 %, 2.8 m, 55 %; GWX DDA&B 670, 3.0 %, 1.7 m, 54 %. The same lay at 1 km gives the
+destroyers' main guns 5–11 % hits and at 4 km 1–2 %; the armed trawler's bow gun 9 % at
+1 km.
+
+The lay over the bow (`real_gunfire_trawler_lays_flat_over_the_bow`: the armed trawler,
+`PCTrawler`, stock and GWX, stopped 600 m and 1.5 km from the boat dead ahead, 4° and 20°
+either side, 60 s): she fires on every bearing but 4° to starboard, where the bow gun's
+data window closes fire below 18° (held there, never laid high), no gun is laid above 10°
+and every round leaves within 8° of its barrels. Measured: stock 10 rounds (the bow gun
+alone) at 1.5 km, laid at 0.9°, 180–410 rounds at 600 m (with the 20 mm; 370 at 4°, the
+20 mm alone), 11–36 hits; GWX 180 rounds on each open bearing, laid at most 0.4°, 5–20
+hits, nothing at 4°; every round within 1.2° of its barrels.
 
 To measure: rate of fire of the deck gun and flak with a normal crew, hit
 rates by range and sea state, how many hits sink a merchant, damage of shell hits to the

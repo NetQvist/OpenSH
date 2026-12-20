@@ -290,6 +290,7 @@ fn a_blast_sets_off_the_mines_near_it_and_shoves_ships() {
         tick: w.state.tick,
         kind: SimEventKind::ShellHit {
             shooter: id,
+            mount: 0,
             target: id,
             position: next,
         },

@@ -115,6 +115,7 @@ impl MarkTracker {
                     target,
                     position,
                     shooter,
+                    ..
                 } => (target, position, Some(shooter), HitKind::Shell),
                 SimEventKind::TorpedoHit {
                     target, position, ..

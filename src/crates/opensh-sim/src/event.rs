@@ -465,6 +465,8 @@ pub enum SimEventKind {
     ShellHit {
         /// The firing unit.
         shooter: UnitId,
+        /// The firing mount (its index among the shooter's gun mounts).
+        mount: u8,
         /// The unit hit.
         target: UnitId,
         /// Where (mission frame).

@@ -18,6 +18,23 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-20 — escort guns pointed straight up and seemed to fire high
+- What happened: a surfaced boat saw escorts' barrels raised almost vertical while their
+  rounds ran flat, and many rounds passed over the boat.
+- Cause: a shot the mount's limits did not allow low was "raised" to a high-angle lob for
+  the mount and the drawn gun, while the AI round flew its own flat solution; the shadow
+  counted long stays as structure and started the line of fire at the trunnions below a
+  tub's rim; the boat's target boxes left her deck casing out, so rounds over it missed.
+- Fix: such a shot is held (`MountLimits::lay_in`), or laid at the lowest allowed
+  elevation when that still reaches the target's top; the surface lay is corrected for the
+  mount's height; thin triangles by width and the bores' height in the shadow; a casing box.
+  Mounts whose firing windows leave a gap inside their arc (a forward gun barred from fire
+  across the bow) could not train across it and stuck on one side; they now train across
+  bearings only the windows close (`MountLimits::trainable`).
+- Prevention / migrated to: `real_gunfire_destroyer_lays_on_a_surfaced_boat` checks every
+  round leaves within a few degrees of its barrels, so the mount's lay and the round's
+  cannot drift apart again.
+
 ### 2026-12-20 — torpedoes stalled at tube exit and overshot their depth
 - What happened: torpedoes paused after sliding out. Fast shots from different tube rows
   could cross the selected depth while still pitched steeply.

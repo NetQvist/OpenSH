@@ -120,6 +120,7 @@ mod tests {
             tick: state.tick,
             kind: SimEventKind::ShellHit {
                 shooter: boat,
+                mount: 0,
                 target: neutral,
                 position: glam::DVec3::ZERO,
             },

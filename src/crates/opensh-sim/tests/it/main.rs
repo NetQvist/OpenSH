@@ -48,6 +48,7 @@ mod real_electronics;
 mod real_fire;
 mod real_fittings;
 mod real_gunfire;
+mod real_gunfire_lay;
 mod real_handling;
 mod real_handling_response;
 mod real_hazards;

@@ -10,10 +10,17 @@
 //!    lie in that window's range;
 //! 3. **the shadow rule (ours)**: no mount fires through, nor trains its barrels into, its
 //!    own ship's structure. Per mount and per whole degree of bearing the table holds the
-//!    elevation the line of fire from the mount's pivot needs to clear the ship's own model
-//!    ([`shadow_table`]); a bearing needing more than the gun's highest elevation is a
-//!    dead zone like one outside the arc, elsewhere the gun fires only at or above the
-//!    clearance. The data's limits stay; the shadow only narrows them.
+//!    elevation the line of fire needs to clear the ship's own model ([`shadow_table`]):
+//!    from the mount's pivot raised to its bores (the data's muzzle offsets), past the thin
+//!    parts a shell goes through ([`THIN_EXTENT`], [`THIN_WIDTH`]); a bearing needing more
+//!    than the gun's highest elevation is a dead zone like one outside the arc, elsewhere
+//!    the gun fires only at or above the clearance. The data's limits stay; the shadow only
+//!    narrows them.
+//!
+//! A shot the limits do not allow at its bearing is held ([`MountLimits::lay_in`]), never
+//! raised to a lob: the round flies the trajectory the target needs. A gun that cannot
+//! depress to a target's waterline but reaches her upper works lays at its lowest allowed
+//! elevation.
 //!
 //! The table is built when a unit is fitted ([`fit_unit`]) from the unit's own model and
 //! shared by the units of a class, never per tick. Only ships (surface units) carry one;
@@ -43,6 +50,11 @@ pub const SHADOW_MARGIN_DEG: f64 = 1.0;
 /// triangle decides).
 pub const THIN_EXTENT: f32 = 1.0;
 
+/// A triangle narrower than this (m; its least width, twice its area over its longest
+/// side) is left out too: the long stays, cables, yards and rails, which run for metres one
+/// way but are a few centimetres across, so the horizontal extent alone keeps them (*ours*).
+pub const THIN_WIDTH: f32 = 0.3;
+
 /// The bearings the shadow table is built at: one per degree.
 const BINS: usize = 360;
 
@@ -59,6 +71,9 @@ pub struct MountLimits {
     elevation: Vec<[f32; 2]>,
     /// Per whole degree: the elevation (rad) the structure needs (`-π/2`: none).
     shadow: Vec<f32>,
+    /// Per whole degree: the barrels may train there (inside the data's arc, not into the
+    /// structure); a bearing only the data's firing windows close is trained across.
+    trainable: Vec<bool>,
     /// Nothing closes: all-round arc, no windows, no shadow reaching the gun's elevation.
     free: bool,
 }
@@ -70,6 +85,7 @@ impl MountLimits {
         let (emin, emax) = (gun.elevation.0.to_radians(), gun.elevation.1.to_radians());
         let mut elevation = Vec::with_capacity(BINS);
         let mut shadow_out = Vec::with_capacity(BINS);
+        let mut trainable = Vec::with_capacity(BINS);
         for b in 0..BINS {
             let deg = b as f64;
             let clear = f64::from(shadow.get(b).copied().unwrap_or(f32::NEG_INFINITY));
@@ -85,8 +101,11 @@ impl MountLimits {
                     .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
             };
             let (lo, hi) = window.unwrap_or((1.0, 0.0));
-            let lo = lo.max(clear + SHADOW_MARGIN_DEG.to_radians() * f64::from(clear > -1.5));
-            let open = in_sector(gun.traverse.0, gun.traverse.1, deg) && lo <= hi;
+            let margin = SHADOW_MARGIN_DEG.to_radians() * f64::from(clear > -1.5);
+            let lo = lo.max(clear + margin);
+            let in_arc = in_sector(gun.traverse.0, gun.traverse.1, deg);
+            trainable.push(in_arc && clear + margin <= emax);
+            let open = in_arc && lo <= hi;
             elevation.push(if open {
                 [lo as f32, hi as f32]
             } else {
@@ -102,6 +121,7 @@ impl MountLimits {
             arc: gun.traverse,
             elevation,
             shadow: shadow_out,
+            trainable,
             free,
         }
     }
@@ -139,21 +159,28 @@ impl MountLimits {
         self.open(deg).then(|| (f64::from(e[0]), f64::from(e[1])))
     }
 
-    /// The elevation (rad) the mount lays at relative bearing `deg` for a solution of
-    /// `solution` (the angle the shot needs): the solution itself when the bearing allows
-    /// it. A surface shot below the lowest elevation allowed (`air` false) is raised to the
-    /// high-angle solution (`90°` less the low one, vacuum; *ours*) if that is allowed;
-    /// any other shot that the bearing does not allow is `None`: hold fire.
-    pub fn laid(&self, deg: f64, solution: f64, air: bool) -> Option<f64> {
+    /// Whether a shot at elevation `elevation` (rad, the angle the round leaves at) may be
+    /// fired at relative bearing `deg`: the bearing is open and the elevation lies within
+    /// the ones it allows. A shot it does not allow is held (*ours*): the round flies the
+    /// trajectory it needs, so a gun able to point high cannot lob a low shot over the
+    /// structure in its way, nor send a flat one through it.
+    pub fn allows(&self, deg: f64, elevation: f64) -> bool {
+        self.lay_in(deg, (elevation, elevation)).is_some()
+    }
+
+    /// The elevation (rad) the mount lays at, at relative bearing `deg`, for a target its
+    /// rounds strike when they leave between `low` and `high` (rad; a ship's or boat's
+    /// waterline and top, an aircraft's one solution twice): `low` where the bearing allows
+    /// it; the lowest elevation allowed where that lies within the band (the gun cannot
+    /// depress to her waterline but reaches her upper works); `None` where no elevation of
+    /// the band is allowed: hold fire (*ours*).
+    pub fn lay_in(&self, deg: f64, (low, high): (f64, f64)) -> Option<f64> {
         let (lo, hi) = self.elevations(deg)?;
-        if solution >= lo && solution <= hi {
-            return Some(solution);
+        if (lo..=hi).contains(&low) {
+            Some(low)
+        } else {
+            (low < lo && high >= lo).then_some(lo)
         }
-        if solution < lo && !air {
-            let high = std::f64::consts::FRAC_PI_2 - solution.max(0.0);
-            return (high >= lo && high <= hi).then_some(high);
-        }
-        None
     }
 
     /// The elevation (degrees) the structure needs at relative bearing `deg`, without the
@@ -229,17 +256,25 @@ impl MountLimits {
         out
     }
 
+    /// Whether the barrels may train to relative bearing `deg`: inside the data's arc and
+    /// not a dead zone of the structure's shadow. A bearing the data's firing windows alone
+    /// close is trained across (the windows bar fire there, not the mount's training).
+    pub fn trainable(&self, deg: f64) -> bool {
+        in_sector(self.arc.0, self.arc.1, deg) && self.trainable[Self::bin(deg)]
+    }
+
     /// The training (rad from the bow) a mount at `current` takes towards `wanted` in one
-    /// step of at most `step` rad without crossing a closed bearing: a wanted bearing that
-    /// is closed is held at the nearest open one, and the way round is the shorter one
-    /// that stays open (the long way when a dead zone is in the way).
+    /// step of at most `step` rad without crossing a bearing it may not train to
+    /// ([`Self::trainable`]): a wanted bearing that is closed is held at the nearest open
+    /// one, and the way round is the shorter one it may train along (the long way when a
+    /// dead zone is in the way).
     pub fn train_towards(&self, current: f64, wanted: f64, step: f64) -> f64 {
         let tau = std::f64::consts::TAU;
         let deg = |a: f64| a.rem_euclid(tau).to_degrees();
-        // The nearest open bearing to `a` (in whole half-degrees out to 180).
-        let nearest_open = |a: f64, prefer: f64| -> Option<f64> {
+        // The nearest bearing to `a` that passes `ok` (in whole half-degrees out to 180).
+        let nearest = |a: f64, prefer: f64, ok: &dyn Fn(f64) -> bool| -> Option<f64> {
             let d = deg(a);
-            if self.open(d) {
+            if ok(d) {
                 return Some(a.rem_euclid(tau));
             }
             let toward = if crate::air::flight::angle_to(a, prefer) >= 0.0 {
@@ -250,14 +285,14 @@ impl MountLimits {
             (1..=360).find_map(|k| {
                 [toward, -toward].into_iter().find_map(|sgn| {
                     let b = d + sgn * 0.5 * f64::from(k);
-                    self.open(b).then(|| b.to_radians().rem_euclid(tau))
+                    ok(b).then(|| b.to_radians().rem_euclid(tau))
                 })
             })
         };
-        let Some(now) = nearest_open(current, wanted) else {
+        let Some(now) = nearest(current, wanted, &|b| self.trainable(b)) else {
             return current.rem_euclid(tau);
         };
-        let Some(goal) = nearest_open(wanted, now) else {
+        let Some(goal) = nearest(wanted, now, &|b| self.open(b)) else {
             return now;
         };
         let cw = (goal - now).rem_euclid(tau);
@@ -266,7 +301,7 @@ impl MountLimits {
             let n = (dist.to_degrees() * 2.0).ceil() as usize;
             (0..=n).all(|k| {
                 let a = now + sgn * (dist * k as f64 / n.max(1) as f64);
-                self.open(deg(a))
+                self.trainable(deg(a))
             })
         };
         let (cw_ok, ccw_ok) = (clear(cw, 1.0), clear(ccw, -1.0));
@@ -353,12 +388,7 @@ impl Structure {
                 let [Some(a), Some(b), Some(c)] = v else {
                     continue;
                 };
-                let ext = |f: fn(Vec3) -> f32| {
-                    let lo = f(a).min(f(b)).min(f(c));
-                    let hi = f(a).max(f(b)).max(f(c));
-                    hi - lo
-                };
-                if ext(|v| v.x).max(ext(|v| v.z)) < THIN_EXTENT {
+                if thin([a, b, c]) {
                     continue;
                 }
                 tris.push(Tri {
@@ -369,6 +399,27 @@ impl Structure {
         }
         Self { tris }
     }
+}
+
+/// Whether a triangle of the structure is one a shell passes through: under
+/// [`THIN_EXTENT`] across horizontally, or under [`THIN_WIDTH`] at its narrowest.
+fn thin(v: [Vec3; 3]) -> bool {
+    let ext = |f: fn(Vec3) -> f32| {
+        let lo = f(v[0]).min(f(v[1])).min(f(v[2]));
+        let hi = f(v[0]).max(f(v[1])).max(f(v[2]));
+        hi - lo
+    };
+    ext(|p| p.x).max(ext(|p| p.z)) < THIN_EXTENT || least_width(v[0], v[1], v[2]) < THIN_WIDTH
+}
+
+/// The least width of a triangle (m): twice its area over its longest side, its height
+/// across that side (0 for a degenerate one).
+fn least_width(a: Vec3, b: Vec3, c: Vec3) -> f32 {
+    let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+    if longest <= 0.0 {
+        return 0.0;
+    }
+    (b - a).cross(c - a).length() / longest
 }
 
 /// The clearance table of a mount standing at `pivot` (model frame): per whole degree of
@@ -434,15 +485,10 @@ fn shadow_table(
             if n < 2 {
                 continue;
             }
-            let (mut a, mut z) = (cut[0], cut[0]);
-            for c in &cut[1..n] {
-                if c.0 < a.0 {
-                    a = *c;
-                }
-                if c.0 > z.0 {
-                    z = *c;
-                }
-            }
+            // The cut's ends, nearest and farthest; a face square to the bearing cuts
+            // upright, both ends at one distance, and its top counts too.
+            cut[..n].sort_by(|x, y| x.0.total_cmp(&y.0));
+            let (mut a, z) = (cut[0], cut[n - 1]);
             if z.0 <= radius {
                 continue;
             }
@@ -461,6 +507,18 @@ fn shadow_table(
 
 fn wrap180(a: f32) -> f32 {
     (a + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// Where a mount's line of fire starts for its shadow: the pivot (the trunnions) raised to
+/// its bores, which stand above it by the data's muzzle offsets at rest (`Fire.Muzzles`,
+/// the model's `muzzles`; their mean for several barrels). A gun whose trunnions sit at the
+/// rim of its tub or bandstand fires over the rim.
+fn bore_origin(pivot: Vec3, muzzles: &[Vec3]) -> Vec3 {
+    if muzzles.is_empty() {
+        return pivot;
+    }
+    let rise = muzzles.iter().map(|m| m.y - pivot.y).sum::<f32>() / muzzles.len() as f32;
+    pivot + Vec3::Y * rise
 }
 
 /// The limits of every mount of a ship class: one per turret of its model, in model order.
@@ -557,7 +615,7 @@ pub fn limits_of_model(model: &Model, guns: &[Arc<GunParams>]) -> ClassLimits {
             .fold(1.0_f32, f32::max);
         // A prop (director, range finder, aerial: no round to fire) has no line of fire.
         let shadow = if gun.fires() {
-            shadow_table(&structure, pivot, &own, radius)
+            shadow_table(&structure, bore_origin(pivot, &t.muzzles), &own, radius)
         } else {
             Vec::new()
         };
@@ -695,10 +753,10 @@ mod tests {
         assert!(high.open(180.0));
         let (lo, _) = high.elevations(180.0).unwrap();
         assert!(lo.to_degrees() > 51.0, "{lo}");
-        // A flat shot astern is held; a shot at an aircraft high enough passes.
-        assert_eq!(high.laid(180.0, 0.02, false), None);
-        assert_eq!(high.laid(180.0, 0.02, true), None);
-        assert!(high.laid(180.0, 1.2, true).is_some());
+        // A flat shot astern is held; a shot high enough passes.
+        assert!(!high.allows(180.0, 0.02));
+        assert!(high.allows(180.0, 1.2));
+        assert!(!high.allows(180.0, 1.5), "above the gun's 80 degrees");
         // The sector the block covers: 180 +- about 31 degrees at the dead zone's edge.
         let closed = low.closed_sectors();
         assert_eq!(closed.len(), 1, "{closed:?}");
@@ -731,14 +789,88 @@ mod tests {
             ..gun((-4.0, 45.0))
         };
         let l = MountLimits::new(&g, Vec3::ZERO, &[]);
-        // Over the bow a flat shot is raised to the high-angle solution, which the 45
-        // degree gun cannot reach: held. Higher than the window's floor passes.
-        assert_eq!(l.laid(0.0, 0.01, false), None);
-        assert_eq!(l.laid(0.0, 0.2, false), Some(0.2));
+        // Over the bow a flat shot is held, never raised to a lob; higher than the window's
+        // floor passes.
+        assert!(!l.allows(0.0, 0.01));
+        assert!(l.allows(0.0, 0.2));
         // Abeam the same flat shot is allowed; astern, outside every window, nothing is.
-        assert_eq!(l.laid(90.0, 0.01, false), Some(0.01));
+        assert!(l.allows(90.0, 0.01));
+        assert!(!l.allows(200.0, 0.2));
         assert!(!l.open(200.0));
+        // A target whose waterline lies below the floor but whose top the gun reaches: laid
+        // at the window's floor (2 degrees, 0.035 rad); one wholly below it, or a lob's worth
+        // above, is held.
+        let floor = l.elevations(0.0).unwrap().0;
+        assert!((floor - 2f64.to_radians()).abs() < 1e-6);
+        assert_eq!(l.lay_in(0.0, (0.01, 0.3)), Some(floor));
+        assert_eq!(l.lay_in(0.0, (0.01, 0.03)), None);
+        assert_eq!(l.lay_in(90.0, (0.01, 0.3)), Some(0.01));
+        assert_eq!(l.lay_in(0.0, (1.0, 1.2)), None);
         assert!(l.open(350.0) && l.open(30.0) && l.open(100.0));
+    }
+
+    /// A ring of wall `radius` m round the origin, `top` m high, in 30-degree panels.
+    fn rim(radius: f32, top: f32) -> Vec<Tri> {
+        let at = |k: i32, y: f32| {
+            let a = (k as f32 * 30.0).to_radians();
+            Vec3::new(radius * a.sin(), y, -radius * a.cos())
+        };
+        (0..12)
+            .flat_map(|k| {
+                let (a0, a1, b0, b1) = (at(k, 0.0), at(k + 1, 0.0), at(k, top), at(k + 1, top));
+                [
+                    Tri {
+                        v: [a0, a1, b1],
+                        part: 0,
+                    },
+                    Tri {
+                        v: [a0, b1, b0],
+                        part: 0,
+                    },
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_tub_rim_below_the_bores_lets_the_gun_fire_flat() {
+        // A light gun on a raised platform, its trunnions 1.17 m over the floor and its tub's
+        // rim 3 cm higher, 2 m out; the data's muzzles stand 0.2 m over the trunnions.
+        let s = Structure {
+            tris: rim(2.06, 1.2),
+        };
+        let pivot = Vec3::new(0.0, 1.17, 0.0);
+        let muzzles = [Vec3::new(0.08, 1.37, -1.6), Vec3::new(-0.08, 1.37, -1.6)];
+        let gun = gun((-5.0, 85.0));
+        // From the trunnions the rim shadows every bearing: a flat shot is held all round.
+        let low = MountLimits::new(&gun, pivot, &shadow_table(&s, pivot, &|_| false, 1.0));
+        assert!((0..360).all(|b| !low.allows(f64::from(b), -0.003)));
+        // From the bores it clears: the flat shot passes over the rim.
+        let origin = bore_origin(pivot, &muzzles);
+        assert!((origin.y - 1.37).abs() < 1e-6);
+        let l = MountLimits::new(&gun, pivot, &shadow_table(&s, origin, &|_| false, 1.0));
+        assert!((0..360).all(|b| l.allows(f64::from(b), -0.003)), "{l:?}");
+        assert_eq!(bore_origin(pivot, &[]), pivot);
+    }
+
+    #[test]
+    fn rigging_over_a_mount_casts_no_shadow() {
+        // A stay running 30 m fore and aft 13 m over a mount, 4 cm across, and a 0.5 m mast;
+        // a solid deckhouse face is kept.
+        let stay = [
+            Vec3::new(-0.02, 18.0, -15.0),
+            Vec3::new(0.02, 18.0, -15.0),
+            Vec3::new(0.02, 18.0, 15.0),
+        ];
+        assert!(thin(stay));
+        let mast = [
+            Vec3::new(-0.25, 0.0, 4.0),
+            Vec3::new(0.25, 0.0, 4.0),
+            Vec3::new(0.25, 20.0, 4.0),
+        ];
+        assert!(thin(mast));
+        let wall = block(10.0, 6.0, 4.0, 1.0);
+        assert!(wall.iter().all(|t| !thin(t.v)));
     }
 
     #[test]
@@ -781,5 +913,32 @@ mod tests {
             "{}",
             train.to_degrees()
         );
+    }
+
+    #[test]
+    fn a_mount_trains_across_a_bearing_only_the_windows_close() {
+        // A forward gun, arc 215..145 through the bow, whose windows leave 350..10 without
+        // fire: resting at the bow it reaches a target to port, and from starboard it
+        // swings across the bow to port (never the long way, outside its arc).
+        let g = GunParams {
+            traverse: (215.0, 145.0),
+            windows: vec![[215.0, 350.0, -4.0, 30.0], [10.0, 145.0, -4.0, 30.0]],
+            ..gun((-5.0, 30.0))
+        };
+        let l = MountLimits::new(&g, Vec3::ZERO, &[]);
+        assert!(!l.open(0.0) && l.trainable(0.0) && !l.trainable(180.0));
+        for start in [0.0, 60.0] {
+            let mut train = f64::to_radians(start);
+            let want = 314.0_f64.to_radians();
+            for _ in 0..1000 {
+                train = l.train_towards(train, want, 0.5_f64.to_radians());
+                assert!(l.trainable(train.to_degrees()), "{}", train.to_degrees());
+            }
+            assert!(
+                (train - want).abs() < 1e-6,
+                "{start}: {}",
+                train.to_degrees()
+            );
+        }
     }
 }

@@ -829,6 +829,7 @@ fn seated_boats_share_zones_kills_and_the_loss() {
         &mut s.state,
         vec![SimEventKind::ShellHit {
             shooter: b,
+            mount: 0,
             target: esc,
             position: DVec3::ZERO,
         }],

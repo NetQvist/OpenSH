@@ -155,6 +155,7 @@ fn the_players_hits_are_credited() {
                 100,
                 SimEventKind::ShellHit {
                     shooter: s.player,
+                    mount: 0,
                     target: s.escort,
                     position: p,
                 },
@@ -163,6 +164,7 @@ fn the_players_hits_are_credited() {
                 100,
                 SimEventKind::ShellHit {
                     shooter: s.player,
+                    mount: 0,
                     target: s.friend,
                     position: p,
                 },
@@ -232,6 +234,7 @@ fn several_boats_credit_the_last_hit() {
                 2,
                 SimEventKind::ShellHit {
                     shooter: s.player,
+                    mount: 0,
                     target: s.merchant,
                     position: p,
                 },
@@ -278,6 +281,7 @@ fn several_boats_credit_the_last_hit() {
         3,
         SimEventKind::ShellHit {
             shooter: s.player,
+            mount: 0,
             target: s.escort,
             position: p,
         },

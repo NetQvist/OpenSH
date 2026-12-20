@@ -141,6 +141,7 @@ fn a_trace_writes_its_header_samples_and_mapped_events() {
             74,
             SimEventKind::ShellHit {
                 shooter: escort,
+                mount: 0,
                 target: merchant,
                 position: DVec3::new(1.0, 2.0, -1000.0),
             },

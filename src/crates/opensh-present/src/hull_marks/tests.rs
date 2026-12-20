@@ -58,6 +58,7 @@ fn hit_events(tick: u64, at: DVec3, integrity: f64, torpedo: bool) -> Vec<SimEve
     } else {
         SimEventKind::ShellHit {
             shooter: UnitId(1),
+            mount: 0,
             target: UnitId(0),
             position: at,
         }

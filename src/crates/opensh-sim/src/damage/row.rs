@@ -180,6 +180,19 @@ impl Row {
             .unwrap_or(&BOAT_COMPARTMENTS[c.min(BOAT_COMPARTMENTS.len() - 1)])
     }
 
+    /// Hits the men inside compartment `c` for the share of its hit points it lost since its
+    /// damage stood at `was` (a room wrecked from whole costs 1 share; nothing more once it
+    /// is destroyed), whatever struck it: a hull hit, a shell's burst or its blast beyond.
+    pub(super) fn add_crew_share(&mut self, c: usize, was: f64) {
+        let total = self.zone(c).hit_points * ZONE_HP_SCALE;
+        let now = self.zone_damage.get(c).copied().unwrap_or(was);
+        if let Some(slot) = self.crew_share.get_mut(c)
+            && total > 0.0
+        {
+            *slot += (now.min(total) - was.min(total)) / total;
+        }
+    }
+
     /// Damage share 0..1 of outer zone `k` (0 for one the boat lacks).
     pub(crate) fn outer_share(&self, k: usize) -> f64 {
         match self.outer.get(k).copied().flatten() {
