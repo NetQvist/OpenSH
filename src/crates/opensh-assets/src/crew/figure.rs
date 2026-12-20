@@ -3,16 +3,21 @@
 use super::*;
 use opensh_core::angle::wrap_pi_f32;
 
-/// A cross-fade from the clip a figure played when its clip changed. The pose it fades
-/// from is that clip at that time, sampled again when posed (logic state only, so a crew
-/// not drawn keeps no poses; a change during a fade fades from the clip, not from the
-/// blend).
+/// The pose a figure leaves when its clip changes: the clip playing then at its time,
+/// sampled again when posed (logic state only, so a crew not drawn keeps no poses; a change
+/// during a fade starts from that clip, not from the blend).
+///
+/// A clip that starts from the current pose ([`Clip::starts_from_current`], the data's
+/// track flag) runs from that pose to its key 1 over its first key interval and has no
+/// cross-fade; any other clip cross-fades from it over [`FADE_SECONDS`].
 #[derive(Debug, Clone)]
 pub(super) struct Fade {
     /// The clip playing at the change and its time then.
     from: (usize, f64),
     /// Seconds since the change.
     elapsed: f64,
+    /// The new clip starts from this pose (no cross-fade).
+    from_pose: bool,
 }
 
 /// One figure placed on a socket, with its animation state.
@@ -98,9 +103,19 @@ impl CrewFigure {
         self.playing.map(|i| self.clips[i].0.clip.name.as_str())
     }
 
-    /// Whether a cross-fade runs, and its weight of the new pose (0..1).
+    /// Whether a cross-fade runs, and its weight of the new pose (0..1). A clip that
+    /// starts from the current pose has no cross-fade ([`Self::starting_from_pose`]).
     pub fn fading(&self) -> Option<f32> {
-        self.fade.as_ref().map(|f| fade_weight(f.elapsed))
+        self.fade
+            .as_ref()
+            .filter(|f| !f.from_pose)
+            .map(|f| fade_weight(f.elapsed))
+    }
+
+    /// Whether the clip playing runs from the pose the figure was in when it started (its
+    /// first key interval, [`Clip::start_span`]).
+    pub fn starting_from_pose(&self) -> bool {
+        self.fade.as_ref().is_some_and(|f| f.from_pose)
     }
 
     /// Advances the figure to `time` ([`CrewFigure::tick`]) and poses it there
@@ -127,9 +142,18 @@ impl CrewFigure {
             self.clock = Some(time);
         }
         let turn_before = self.whole_turn();
+        let start_span = self
+            .playing
+            .and_then(|p| self.clips.get(p))
+            .map_or(0.0, |c| c.0.clip.start_span());
         if let Some(f) = self.fade.as_mut() {
             f.elapsed += dt;
-            if f.elapsed >= FADE_SECONDS {
+            let over = if f.from_pose {
+                self.clip_time >= start_span
+            } else {
+                f.elapsed >= FADE_SECONDS
+            };
+            if over {
                 self.fade = None;
             }
         }
@@ -233,6 +257,7 @@ impl CrewFigure {
         self.fade_w = self
             .fade
             .as_ref()
+            .filter(|f| !f.from_pose)
             .map_or(1.0, |f| fade_weight(f.elapsed + since));
         self.pose_at(at);
         if let Some(face) = &self.figure.face {
@@ -365,20 +390,29 @@ impl CrewFigure {
         true
     }
 
-    /// Starts clip `i` from its beginning, cross-fading from the current pose.
+    /// Starts clip `i` from its beginning: from the current pose if the clip says so,
+    /// else cross-fading from it.
     fn start(&mut self, i: usize) {
         if self.playing.is_some() {
             self.fade_from_here();
+        }
+        let from_pose = self
+            .clips
+            .get(i)
+            .is_some_and(|c| c.0.clip.starts_from_current());
+        if let Some(f) = self.fade.as_mut() {
+            f.from_pose = from_pose;
         }
         self.playing = Some(i);
         self.clip_time = 0.0;
     }
 
-    /// Starts a cross-fade from the clip playing now at its time.
+    /// Keeps the pose of the clip playing now at its time for the next clip to start from.
     fn fade_from_here(&mut self) {
         self.fade = self.playing.map(|p| Fade {
             from: (p, self.clip_time),
             elapsed: 0.0,
+            from_pose: false,
         });
     }
 
@@ -454,26 +488,42 @@ impl CrewFigure {
     }
 
     /// Poses the nodes at `t` seconds of the playing clip (the body between its baked
-    /// frames), blended with the pose the fade started from.
+    /// frames), blended with the pose the fade started from, or run on from it for a clip
+    /// that starts from the current pose.
     fn pose_at(&mut self, t: f64) {
         let model = &self.figure.model;
         self.pose.reset(model);
         self.current = None;
         self.between = None;
+        // The pose the clip change left (the earlier clip at its time then).
+        let from = self.fade.as_ref().and_then(|f| {
+            let (c, ft) = f.from;
+            self.clips.get(c).map(|(baked, binding)| {
+                let mut from = Pose::new(model);
+                from.apply(binding, ft.clamp(0.0, baked.duration().max(0.0)));
+                (from, f.from_pose)
+            })
+        });
+        let start = from
+            .as_ref()
+            .filter(|(_, from_pose)| *from_pose)
+            .map(|(p, _)| p);
         if let Some((baked, binding)) = self.playing.and_then(|p| self.clips.get(p)) {
-            let (frame, next, w) = baked.frames_around(t);
-            self.pose
-                .apply(binding, t.clamp(0.0, baked.duration().max(0.0)));
+            let t = t.clamp(0.0, baked.duration().max(0.0));
+            // A body that starts from the current shape runs from it to the frame at the
+            // morph's key 1 over the first key interval (the earlier shape's weight falls).
+            let body_start = start
+                .and(baked.clip.morph_start_span())
+                .filter(|&span| span > 0.0 && t < span);
+            let (frame, next, w) = baked.frames_around(body_start.unwrap_or(t));
+            self.pose.apply_from(binding, t, start);
             self.current = self.playing.map(|p| (p, frame));
             self.between = (next != frame).then_some((next, w));
+            if start.is_some() {
+                self.fade_w = body_start.map_or(1.0, |span| (t / span) as f32);
+            }
         }
-        if let Some((baked, binding)) = self.fade.as_ref().and_then(|f| {
-            let (c, t) = f.from;
-            self.clips.get(c).map(|(b, bind)| (b, (bind, t)))
-        }) {
-            let (binding, t) = binding;
-            let mut from = Pose::new(model);
-            from.apply(binding, t.clamp(0.0, baked.duration().max(0.0)));
+        if let Some((from, false)) = &from {
             for n in 0..model.nodes.len() {
                 if let (Some(a), Some(b)) = (from.local(n), self.pose.local(n)) {
                     self.pose.set_local(n, blend(a, b, self.fade_w));

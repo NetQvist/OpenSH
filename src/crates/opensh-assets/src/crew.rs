@@ -21,7 +21,8 @@
 //!   its few nodes each frame.
 //! - **Reactions** ([`graph`]): a station's state graph is decoded and run per figure
 //!   ([`graph::GraphRunner`]) from what happens on the boat ([`CrewCues`]: the boat's
-//!   situation, orders, shocks, who is talking); clips change with a short cross-fade.
+//!   situation, orders, shocks, who is talking); a clip that starts from the current pose
+//!   (the data's track flag) runs on from the figure's pose, any other cross-fades.
 //!   Gun crews follow their gun through the socket's driver clip (the loader's `…_fire`
 //!   clip from the last shot).
 //! - **Faces** ([`face`]) and **lip-sync** ([`lips`]): expression and mouth morphs of the
@@ -100,8 +101,10 @@ pub const BINOCULAR_FILES: [&str; 2] = [
     "data/Library/Binocular01.dat",
     "data/Library/HBinocular01.dat",
 ];
-/// Cross-fade between two clips (seconds). *Our choice*: long enough to hide a jump
-/// between poses, short against the clips (0.4–12 s).
+/// Cross-fade between two clips (seconds), for a clip whose tracks do not start from the
+/// current pose (most crew clips do: they run from the figure's pose to their key 1 instead,
+/// `crate::anim::TrackFlags`). *Our choice*: long enough to hide a jump between poses,
+/// short against the clips (0.4–12 s).
 pub const FADE_SECONDS: f64 = 0.25;
 /// Half-width of the bridge watch's sweep (`StartRotate`; degrees). *Our guess*: each
 /// lookout covers his quarter (the four face the bow, the beams and the stern).

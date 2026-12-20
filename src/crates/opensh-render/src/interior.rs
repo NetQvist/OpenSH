@@ -11,7 +11,9 @@
 //!   the camera, lighting and lamps of the frame. [`InteriorCamera`] is the look-around
 //!   from the room's fixed eye points. Crew figures stand at the room's sockets
 //!   ([`InteriorView::with_crew`]; the game's cues and the hull recorded every frame by
-//!   [`InteriorView::record`], shown or not, and the crew and the hanging items brought up
+//!   [`InteriorView::record`], the hull's place by [`InteriorView::record_motion`] and
+//!   blasts by [`InteriorView::record_blast`], shown or not, and the crew and the hanging
+//!   items brought up
 //!   to the game's time only when the room is drawn, `opensh_assets::crew::CrewTimeline`;
 //!   never from the camera; bodies and faces written by [`InteriorView::flush_crew`];
 //!   hidden from their own station's camera, the only thing the camera decides about

@@ -62,10 +62,10 @@ impl Caustics {
         TextureAnimation {
             tiles: [1, FRAMES],
             frames: FRAMES,
-            speed_per_ms: f64::from(self.fps) / 1000.0,
+            speed: f64::from(self.fps),
             mode: PlayMode::Loop,
-            start_delay_ms: 0.0,
-            reverse_delay_ms: 0.0,
+            start_delay_s: 0.0,
+            reverse_delay_s: 0.0,
             unit: TexUnit::Base,
         }
     }
@@ -98,7 +98,7 @@ mod tests {
         let still = Caustics { fps: 0.0, ..c };
         assert_eq!(still.frame_at(10.0), 0);
         // The third frame is the third band from the top.
-        let t = c.flip_book().uv_transform(2.5 / 16.0);
+        let t = c.flip_book().sheet_transform(2.5 / 16.0);
         assert_eq!(t.to_array(), [1.0, 0.25, 0.0, 0.5]);
     }
 }

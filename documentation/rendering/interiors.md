@@ -35,12 +35,28 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Hull: the room turns about its origin (the first fixed eye) with roll (positive heels to
   starboard) and pitch (positive bow up), and the camera's eye rides along: a fixed pivot,
   so the room and its crew stand where the hull puts them wherever the camera is; `InteriorCamera::hull_follow` (0.3) is how much the head follows, so
-  the room sways on screen. Hanging items swing as damped pendulums towards gravity, on a
-  fixed lattice of game time (1/120 s) over the hull's attitude the room records every frame
-  (`InteriorPose::record_hull`), shown or not: a room not shown does no pendulum steps, and
-  when shown its items are swung over the recorded motion, from rest `PENDULUM_MEMORY`
-  (30 s, by then the earlier swing has died down) before at most, so their swing does not
-  depend on whether the room was shown before.
+  the room sways on screen.
+- Hanging items (`obj_Pendulum`, `InteriorPose`): each a damped pendulum about its node's
+  origin, pulled towards the way gravity less the hull's acceleration points in the room.
+  Stiffness 9.81 × k / L (L the item's length from its mesh, k drawn from 1 to 2 by its
+  node, `stiffness_factor`, so items do not swing in step), damping ratio 0.016
+  (`PENDULUM_DAMPING`): they keep swinging for tens of seconds after a shock or a turn
+  (*reference*). The pull: the hull's attitude (`record_hull`, every frame), its linear
+  acceleration from the simulation's positions and heading (`record_motion`, every
+  snapshot: the velocity change between records, in the hull's level frame, held until the
+  next record; surge, turns and wave heave), and the blasts (`record_blast`: a shock near the
+  boat, `opensh::interior::blast_push`, pushes for 0.1 s at shock / 100 of 1 g, sideways in
+  a direction drawn from its time, *ours*); the acceleration and the pushes together capped
+  at 1 g (`MAX_FORCING_G`, *reference*). The items step on a fixed lattice of game time
+  (1/120 s) over the records, shown or not: a room not shown does no pendulum steps, and
+  when shown its items are swung over the recorded motion, from rest `InteriorPose::memory`
+  before at most. The memory is set from the room's slowest item: by then its largest swing
+  (45°, a push of 1 g) has died down below 0.1° (between 30 s and 10 min; a 1 m item with k = 1 about
+  2 minutes, *ours*), so the swing does not visibly depend on whether the room
+  was shown before. Unit tests (`opensh-assets` `interior::tests`): a 1 m lamp tipped 10°
+  falls below 1° after ln 10 / (0.016 ω), ω = √(9.81 k) (33–46 s for k 2–1); a hull gaining a
+  third of a g leans an item aft by atan ⅓; a 5 g blast swings an item as far as a 1 g
+  one; the forced swing is the same shown all along, twice or only at the end.
 - Eyes: `Interior::eyes` with the library camera's field of view (`AngularAngle` 75° read
   as the vertical field at every aspect, Hor+: about 91° across at 4:3, 106° at 16:9,
   127° at 21:9), yaw and pitch limits and links; `switch_to(eye)` moves between
@@ -127,7 +143,9 @@ figure at every station socket of the room; after the upload `view.bind(&uploade
 `record(time, cues, hull)`, every frame for every loaded room shown or not
 (`opensh::interior::Interiors::record`), records what the crew reacts to (`CrewCues`: the
 boat's state, orders, shocks, who speaks, the living men per compartment) and the hull's
-attitude; cheap, no animation. `prepare` (with the game `time`, only for the room drawn)
+attitude; `record_motion(time, position, heading)` the hull's place from each snapshot
+(`Interiors::record_motion`) and `record_blast(time, push)` a shock's push (from
+`CrewCues::shock` in `Interiors::record`); cheap, no animation. `prepare` (with the game `time`, only for the room drawn)
 brings the room up to the game's time: the hanging items, and the crew from the recorded
 cues (`opensh_assets::crew::CrewTimeline::catch_up`: the seats the crew page fills manned,
 men walking between seats and to and from the middle of the room, `CrewSet::walk`, the

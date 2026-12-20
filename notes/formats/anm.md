@@ -30,7 +30,7 @@ model node it drives.
 
 | Offset | Size | Type | Meaning | Confidence |
 |--------|------|------|---------|------------|
-| 16 | 2 | u16 | low byte = track kind (= type-10 subtype); high bits flags (`0x8000` in 905 of the 999 stock `.anm` tracks of each of kinds 1, 2, 4; none in stock `.dat` tracks except `0x0200` in 11) | Confirmed (low byte) |
+| 16 | 2 | u16 | low byte = track kind (= type-10 subtype); high byte flags (`0x8000` in 905 of the 999 stock `.anm` tracks of each of kinds 1, 2, 4; none in stock `.dat` tracks except `0x0200` in 11). Flag byte: low bits the curve (0 linear, 1 step, 2 Bezier), bit 7 (`0x80`) "start from the current pose" (key 0 replaced by the node's pose when the clip starts); OpenSH plays them so (`opensh-assets::anim::TrackFlags`) | Confirmed (low byte); Likely (flag meanings) |
 | 18 | 2 | u16 | key count `c` | Confirmed |
 | 20 | … | keys | per kind, below | |
 
@@ -39,7 +39,7 @@ model node it drives.
 | 1 position | `f32 time, f32[3] position` | n = 20 + 16c | 1407/1407 stock; times strictly increasing in all |
 | 2 rotation | `f32 time, f32[4] quaternion` | n = 20 + 20c | 1498/1498 stock; all quaternions unit length (1e-3) |
 | 4 transform | `c = 0`; 18 × f32: node pivot `p` f32[3] + pivot angles `pr` f32[3], parent term `q` f32[3] + `qr` f32[3] (see "Pivots"), then rest translation f32[3] + rotation f32[3] (radians, like a node) | n = 92 | 1508/1508 stock |
-| 0 scalar | kind word `0x0200`; `c × (f32 time, f32 value)` | n = 20 + 8c | 17/17 (stock 5, OAE 7, GWX 5); empty-name sub-0 controllers in `.dat`, targeting light nodes; animated quantity Unknown (controller reader, 2026-12-11) |
+| 0 scalar | kind word `0x0200` (Bezier); `c × (f32 time, f32 value)` | n = 20 + 8c | 17/17 (stock 5, OAE 7, GWX 5); empty-name sub-0 controllers in `.dat`, targeting light nodes, all in `data/Library` files: 5 in the materials library in every set (the lightning lights and one more), 1 in OAE's buoy-light library (21 keys); animated quantity Unknown (controller reader, 2026-12-11; files, 2026-12-20) |
 | 5 vertex morph | `c × (f32 time, u16 frame index)`, then `u32 F` (frames), `u32 V` (vertices), then `F ×` (8-byte frame header + `V × u16` packed per-vertex data) | n = 20 + 6c + 8 + F(8 + 2V) | 475/486 stock (11 `.anm` tracks differ) |
 
 Time values look like seconds (sampled tracks use steps such as 0.08; the gun clips below span
@@ -255,7 +255,8 @@ with its target, keys and frame size) and `real_morph` (`opensh-assets/tests/it/
   position jumps on static figures: no morph, nothing idle.
 
 ## Open questions
-- Flag bits in the kind word; whether `qr` (the parent pivot angles) precede or follow `T(q)`.
+- Whether `qr` (the parent pivot angles) precede or follow `T(q)`; how the step curve acts on
+  vector tracks (OpenSH holds the earlier key; no data track uses it).
 - What picks the face's speech set (mood) and expression in the game beyond the state
   graphs' `FacialChangeSet` / `LipsChangeSet` actions.
 - What the kind-0 scalar tracks on light nodes animate (intensity, range?).

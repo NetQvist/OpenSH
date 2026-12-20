@@ -611,3 +611,76 @@ fn the_first_known_crew_places_men_without_walking() {
     timeline.catch_up(&mut set, 1.5, seat, None, |_| None);
     assert!(matches!(set.figures[1].walk, Walk::Moving { .. }));
 }
+
+/// A clip whose position track starts from the current pose (the data's flag bit 7): key 0
+/// far off at x = 5, key 1 at 0.2 s, key 2 at 0.5 s.
+fn from_pose_clip(name: &str) -> Arc<BakedClip> {
+    let mut t = crate::anim::NodeTrack::new("Arm");
+    t.position_flags = crate::anim::TrackFlags::from_byte(0x80);
+    t.positions = [(0.0, Vec3::X * 5.0), (0.2, Vec3::Y), (0.5, Vec3::Y * 2.0)]
+        .into_iter()
+        .map(|(time, value)| crate::anim::Key { time, value })
+        .collect();
+    let clip = Arc::new(Clip {
+        name: name.into(),
+        source: "s".into(),
+        tracks: vec![t],
+        morphs: vec![],
+        unresolved: vec![],
+    });
+    Arc::new(BakedClip {
+        clip,
+        times: vec![0.0, 0.25, 0.5],
+        bodies: vec![],
+        quant: (Vec3::ZERO, Vec3::ZERO),
+        rest: None,
+    })
+}
+
+#[test]
+fn clips_with_the_flag_start_from_the_pose_without_a_fade() {
+    let mut f = figure(None, false);
+    let dive = from_pose_clip("dive");
+    let binding = ClipBinding::new(&f.figure.model, dive.clip.clone(), 0, None).unwrap();
+    f.clips[1] = (dive, binding);
+    let calm = CrewCues::default();
+    for i in 0..=30 {
+        f.update(f64::from(i) * 0.05, &calm, None);
+    }
+    let before = f.part_transforms().next().unwrap().w_axis.truncate();
+    let order = CrewCues {
+        orders: vec![CrewOrder {
+            name: "CrashDive".into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    f.update(1.55, &order, None);
+    assert_eq!(f.playing(), Some("dive"));
+    // No cross-fade: the clip runs from where the arm was to key 1 over 0.2 s (it is
+    // 0.05 s in after the tick that started it); key 0 (x = 5) never shows.
+    assert!(f.fading().is_none());
+    assert!(f.starting_from_pose());
+    let arm = f.part_transforms().next().unwrap().w_axis.truncate();
+    let want = before.lerp(Vec3::Y, 0.25);
+    assert!(arm.abs_diff_eq(want, 1e-4), "{arm} vs {want}");
+    // From key 1 on the clip's own keys, and the start state is over.
+    for i in 1..=4 {
+        f.update(1.55 + f64::from(i) * 0.05, &calm, None);
+    }
+    let arm = f.part_transforms().next().unwrap().w_axis.truncate();
+    assert!(arm.abs_diff_eq(Vec3::Y * (1.0 + 0.05 / 0.3), 1e-4), "{arm}");
+    f.update(1.8, &calm, None);
+    assert!(!f.starting_from_pose());
+}
+
+#[test]
+fn clips_without_the_flag_keep_the_cross_fade() {
+    let clip = super::sample::baked("idle", 1.0);
+    assert!(!clip.clip.starts_from_current());
+    assert_eq!(clip.clip.start_span(), 0.0);
+    let flagged = from_pose_clip("x");
+    assert!(flagged.clip.starts_from_current());
+    assert!((flagged.clip.start_span() - 0.2).abs() < 1e-6);
+}

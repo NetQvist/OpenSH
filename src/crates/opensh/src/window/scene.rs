@@ -268,6 +268,7 @@ impl Scene3d {
         let boat = snap.player.as_ref().and_then(|p| snap.unit(p.id));
         self.interiors
             .record(&crew_cues, crate::interior::hull_of(boat), at);
+        self.interiors.record_motion(boat, snap.tick.seconds());
         // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
         let mut phrases = self.crews.take_phrases();
         phrases.extend(self.interiors.take_crew_phrases());

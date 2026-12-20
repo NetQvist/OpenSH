@@ -2,8 +2,9 @@
 //! `notes/formats/controllers/dat-rendering.md`, "`AnimatedTexture`", and "Texture
 //! animation in the data"): the survey of the time-driven texture controllers over every
 //! `.dat` of a set. `AnimatedTexture` occurs only in the packs' flag library (OAE 2, GWX 1),
-//! decodes as a 2 × 2 sheet of 4 tiles, and stays still there because the flag textures
-//! are single pictures; `Caustics` carries its frame rate on hundreds of nodes.
+//! decodes as a 2 × 2 grid of 4 tiles stepped about every 1,111 s over a single picture
+//! (the flag shifts by half a tile then); `Caustics` carries its frame rate on hundreds of
+//! nodes.
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_texanim -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
@@ -104,7 +105,7 @@ fn real_texanim_survey() {
             s.animated.len(),
             s.animated
                 .iter()
-                .map(|(_, a)| a.map(|a| (a.tiles, a.frames, a.speed_per_ms, a.unit)))
+                .map(|(_, a)| a.map(|a| (a.tiles, a.frames, a.speed, a.unit)))
                 .collect::<Vec<_>>(),
             s.caustics,
             s.caustic_rates
@@ -131,7 +132,7 @@ fn real_texanim_survey() {
             );
             let a = a.expect("decodes");
             assert_eq!((a.tiles, a.frames), ([2, 2], 4), "{set}");
-            assert!(a.speed_per_ms > 0.0);
+            assert!(a.speed > 0.0);
         }
         assert!(s.caustics > 100, "{set}: Caustics on many nodes");
         assert!(
@@ -146,12 +147,13 @@ fn real_texanim_survey() {
     );
 }
 
-/// The packs' flags: the controller's textures are single pictures (not a sheet of its
-/// tiles), so the built flag library has no animated material; the civilian flag's
-/// controller names the second texture stage, which its material lacks.
+/// The packs' flags: the war flag's material plays its animation, shifting the single
+/// picture by half a tile at the first step, about 1,111 s into the game; the picture is
+/// not a sheet of the tiles (the inspection aid says so). The civilian flag's controller
+/// names the second texture stage, which its material lacks: it stays still.
 #[test]
 #[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
-fn real_texanim_flags_stay_still() {
+fn real_texanim_flags_shift_slowly() {
     par_sets(|set, vfs| {
         if !vfs.exists(FLAG_LIBRARY) {
             assert_eq!(set, "stock", "{set}: the packs have the flag library");
@@ -169,22 +171,25 @@ fn real_texanim_flags_stay_still() {
         b.add_file(FLAG_LIBRARY, Mat4::IDENTITY)
             .expect("flag library builds");
         let model = b.finish();
-        assert!(
-            model.materials.iter().all(|m| m.animation.is_none()),
-            "{set}: no animated material"
-        );
-        // The base-texture animation (the war flag) meets a single picture.
-        let flag = model
+        let war = model
             .materials
             .iter()
-            .find(|m| m.name.to_lowercase().contains("mil"))
-            .and_then(|m| m.base_texture.clone())
-            .expect("war flag texture");
+            .find(|m| m.name.to_lowercase().contains("mil") && m.animation.is_some())
+            .expect("the war flag plays its animation");
+        let a = war.animation.expect("animated");
+        let first_step = a.start_delay_s + 1.0 / a.speed;
+        assert!(
+            (1000.0..1250.0).contains(&first_step),
+            "{set}: first tile step at {first_step} s"
+        );
+        assert_eq!(a.frame_at(first_step - 1.0), 0, "{set}");
+        assert_eq!(a.frame_at(first_step + 1.0), 1, "{set}");
+        let flag = war.base_texture.clone().expect("war flag texture");
         for a in animations.iter().filter(|a| a.unit == TexUnit::Base) {
             assert!(!a.is_sheet(&flag), "{set}: the war flag is one picture");
         }
         println!(
-            "{set}: {} AnimatedTexture, flag texture {}x{}: still",
+            "{set}: {} AnimatedTexture, flag texture {}x{}: first step at {first_step:.1} s",
             animations.len(),
             flag.width,
             flag.height

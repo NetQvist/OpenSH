@@ -1,13 +1,14 @@
 # Texture animation
 
-Materials whose texture changes with time: the data's `AnimatedTexture` flip-book over a
-sheet of tiles. Code: `opensh_assets::texanim` (decoding, tile at a time, the sheet check),
-`opensh_render` `texanim.rs` (the animated materials and their clock).
+Materials whose texture changes with time: the data's `AnimatedTexture`, which shifts a
+material's UVs from tile to tile of a grid. Code: `opensh_assets::texanim` (decoding, tile at
+a time, the shift; the sheet check as an inspection aid), `opensh_render` `texanim.rs` (the
+animated materials and their clock).
 
-Status: **v1** — the flip-book works for units, rooms and stations alike (every model goes
-through `ModelBuilder`). The data's only `AnimatedTexture` uses, the packs' flag library,
-stay still: their textures are single pictures, not sheets (below). The caustics picture
-plays as a 1 × 4 flip-book at each `Caustics` controller's `FPS` (below, and
+Status: **v1** — the animation works for units, rooms and stations alike (every model goes
+through `ModelBuilder`). The data's only `AnimatedTexture` uses, the packs' flag library, step
+about every 1,111 s of game time over a single picture of the flag (below). The caustics
+picture plays as a 1 × 4 flip-book at each `Caustics` controller's `FPS` (below, and
 `under-water/surfaces-and-caustics.md`, "Caustics").
 
 ## Data to material
@@ -17,33 +18,33 @@ plays as a 1 × 4 flip-book at each `Caustics` controller's `FPS` (below, and
   bodies with fewer than two tiles or no speed are ignored). A variant is made once per
   material and animation; other nodes keep the still material.
 - `TexUnit` 0 animates the base texture (first UV set), 1 the second texture stage (the
-  light map, second UV set). No texture on that unit → no variant.
-- **Sheet check** (`TextureAnimation::is_sheet`, our rule): the texture is played only if
-  each tile looks like the next one (mean absolute difference of 8 × 8 box-filtered copies
-  at most `SHEET_TILE_DIFFERENCE` = 0.08 per channel). Frames of one picture pass (the
-  caustics sheet: 0.003–0.004); the quarters of one picture do not (the packs' flags:
-  0.13–0.26). Both packs carry the controller over a full flag picture, which a 2 × 2 tile
-  step would show as its quarters flashing by, a look the packs cannot have meant; the flag
-  is drawn whole. Headless comparison (local, not tracked):
-  `tools/local/animtex/shots/strip.png` (top: the OAE flag with the tiles forced, 0 s and
-  1.5 s; bottom: OAE and GWX as drawn).
+  light map, second UV set). No texture on that unit → no variant (the packs' civilian
+  flag names the second stage, which its material lacks: it stays still).
+- Every texture plays, sheet or not. **Sheet check** (`TextureAnimation::is_sheet`, *ours*,
+  an inspection aid only): each tile looks like the next one (mean absolute difference of
+  8 × 8 box-filtered copies at most `SHEET_TILE_DIFFERENCE` = 0.08 per channel). Frames of
+  one picture pass (the caustics sheet: 0.003–0.004); the quarters of one picture do not
+  (the packs' flags: 0.13–0.26): their UVs cover the whole picture, so each step shows the
+  picture shifted by half its width or height (wrapped).
 - `opensh_render::import` copies the animation into `MaterialDesc::animation`.
 
 ## Timing (`TextureAnimation::frame_at`)
 
 A pure function of the world clock (s): deterministic, repeatable, paused with the game.
+`Speed` is in tiles per second, `StartDelay` and `ReverseDelay` in seconds (*reference*).
+The sweep lasts `Tiles_number / Speed`; within it the tile is `floor(time × Speed)`, held at
+the last.
 
-- `t_ms = seconds × 1000 − StartDelay`; before 0 the first tile shows.
-- `PlayMode` 0, loop: tile `floor(t_ms × Speed) mod Tiles_number`.
-- `PlayMode` 1, ping-pong: a sweep up (each tile `1 / Speed` ms), `ReverseDelay` ms on the
-  last tile, a sweep down, `ReverseDelay` ms on the first, repeat.
+- `PlayMode` 0, loop: the first tile for `StartDelay`, then the sweep over and over.
+- `PlayMode` 1, ping-pong (*reference*): a cycle of the first tile for `StartDelay`, the
+  sweep up, the last tile for `ReverseDelay`, the sweep mirrored back down; repeat.
 - Tile `k` is column `k mod XTiles`, row `k div XTiles` from the top left (UV (0, 0) is the
-  image's top left): UV scale `(1 / XTiles, 1 / YTiles)`, offset `(column / XTiles,
-  row / YTiles)` (`uv_transform`).
-
-The units (`Speed` per millisecond, `ReverseDelay` in milliseconds) and the two play modes
-are readings of the names and values (`documentation/open-values.md`); no set has a played
-case to check them against.
+  image's top left). `uv_transform` shifts the UVs by `(column / XTiles, row / YTiles)`
+  with scale 1 (*reference*: translation only, the mesh's own UVs span one tile).
+  `sheet_transform` also scales by `(1 / XTiles, 1 / YTiles)`: the caustics flip-book,
+  whose bands are picked from UVs spanning the whole picture.
+- The packs' flags (2 × 2 tiles, 4 played, ping-pong, `Speed` about 0.0009): the first
+  shift by half a tile comes about 1,111 s into the game, the next ones about every 1,111 s.
 
 ## Renderer
 
@@ -55,9 +56,10 @@ case to check them against.
 - `Renderer::add_material` registers a material with an animation in
   `texanim::AnimatedMaterials` (its uniform buffer gets `COPY_DST`; still materials do
   not); `remove_material` forgets it. Each entry names the transform it steps
-  (`texanim::Slot`: `uv0`, `uv1` or `caustic_tile`, the caustics picture's frame band of a
-  material with `MaterialDesc::caustics`, `Caustics::flip_book`: 1 × 4 tiles, looping at
-  the controller's `FPS`; caustics with `FPS` 0 are written once and not registered).
+  (`texanim::Slot`: `uv0` or `uv1` with `uv_transform`, or `caustic_tile` with
+  `sheet_transform`, the caustics picture's frame band of a material with
+  `MaterialDesc::caustics`, `Caustics::flip_book`: 1 × 4 tiles, looping at the
+  controller's `FPS`; caustics with `FPS` 0 are written once and not registered).
   `animated_material_count()` counts both kinds.
 - `Renderer::set_material_clock(seconds)` sets the clock. Each frame (`encode_frame`)
   `write_texture_animations` rewrites the 16 bytes of the materials whose tile changed
@@ -69,15 +71,18 @@ case to check them against.
 
 ## Tests
 
-- `opensh-assets` unit tests (`texanim`): tiles at given times in both modes, the start
-  delay, the UV transform, long clocks, the sheet check.
-- `opensh-render` unit tests (`texanim`): only changed tiles are written; nothing runs
-  without animated materials.
-- `gpu_texanim`: a 2 × 2 colour sheet shows red, green, blue, white, red at 0.5 … 4.5 s and
-  goes back with the clock; a still material is not tracked.
+- `opensh-assets` unit tests (`texanim`): tiles at given times in both modes with both
+  holds, the start delay, the shift without scaling and the caustics' sheet transform, the
+  flag's first shift after about 1,111 s, long clocks, the sheet check.
+- `opensh-render` unit tests (`texanim`): only changed tiles are written, with scale 1;
+  nothing runs without animated materials.
+- `gpu_texanim`: a 2 × 2 colour sheet on a quad whose UVs span one tile shows red, green,
+  blue, white, red at 0.5 … 4.5 s and goes back with the clock; a still material is not
+  tracked.
 - `real_texanim` (opensh-assets): the survey per set (counts and decoding, the `Caustics`
-  frame rates and placements) and the packs' flags built still; the caustics picture is a
-  1 × 4 sheet and the sensors library builds materials with caustics.
+  frame rates and placements); the packs' war flag plays, its first shift between 1,000 and
+  1,250 s, its picture not a sheet; the caustics picture is a 1 × 4 sheet and the sensors
+  library builds materials with caustics.
 - `opensh-render` unit test `caustics_step_their_frames`; `gpu_render_caustics_follow_the_data`.
 
 ## Not done

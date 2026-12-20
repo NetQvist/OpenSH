@@ -588,9 +588,25 @@ impl Interiors {
     /// `time`. Cheap (no animation): a room is brought up to the game's time when it is
     /// shown ([`Self::frame`]), so its men and hanging items are where the game has them
     /// whatever the player looked at before.
+    /// A shock near the boat (`CrewCues::shock`) also pushes the rooms' hanging items
+    /// ([`blast_push`]).
     pub fn record(&mut self, cues: &opensh_assets::crew::CrewCues, hull: HullAttitude, time: f64) {
+        let push = cues.shock.map(|s| blast_push(s, time));
         for l in &mut self.rooms {
             l.view.record(time, cues, hull);
+            if let Some(p) = push {
+                l.view.record_blast(time, p);
+            }
+        }
+    }
+
+    /// Records the player's boat's place from the simulation snapshot of game time `time`
+    /// (every frame, shown or not; a repeated snapshot is ignored): the rooms' hanging
+    /// items swing with the hull's acceleration (surge, turns, heave).
+    pub fn record_motion(&mut self, boat: Option<&UnitView>, time: f64) {
+        let Some(b) = boat else { return };
+        for l in &mut self.rooms {
+            l.view.record_motion(time, b.position, b.heading);
         }
     }
 
@@ -653,5 +669,32 @@ impl Interiors {
     }
 }
 
+/// The push of a shock on the hanging items (m/s², the hull's level frame): `shock` on the
+/// crew's 0..100 scale (100 = a hit on the boat) as a share of 1 g, sideways in a direction
+/// drawn from the time of the shock (*ours*: the shock cue carries no direction; the push
+/// is capped at 1 g with the hull's own acceleration).
+pub fn blast_push(shock: f32, time: f64) -> glam::Vec3 {
+    let strength = (shock / 100.0).clamp(0.0, 1.0) * 9.81;
+    let bits = opensh_core::rng::splitmix64(time.to_bits());
+    let angle = opensh_core::rng::unit_f32(bits) * std::f32::consts::TAU;
+    glam::Vec3::new(angle.cos(), 0.0, angle.sin()) * strength
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod blast_tests {
+    use super::blast_push;
+
+    #[test]
+    fn shocks_push_sideways_up_to_one_g() {
+        let hit = blast_push(100.0, 12.5);
+        assert!((hit.length() - 9.81).abs() < 1e-4);
+        assert_eq!(hit.y, 0.0);
+        assert!((blast_push(250.0, 12.5).length() - 9.81).abs() < 1e-4);
+        assert!((blast_push(30.0, 12.5).length() - 0.3 * 9.81).abs() < 1e-4);
+        // The same shock at the same time pushes the same way.
+        assert_eq!(blast_push(50.0, 3.0), blast_push(50.0, 3.0));
+    }
+}

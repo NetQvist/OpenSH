@@ -17,12 +17,14 @@ morph on the GPU ("Vertex morphs").
 | Type | Meaning |
 |------|---------|
 | `Clip { name, source, tracks, morphs, unresolved }` | One `AnimationObject` of a `.anm` or `.dat` file. `duration()` = last key time over all tracks (keys start at 0 in all data). Immutable, shared as `Arc<Clip>`. |
-| `NodeTrack { node, flags, pre, post, rest_translation, rest_rotation, positions, rotations }` | One driven node. Keys `Key<Vec3>` / `Key<Quat>` sorted by time (`f32` seconds as stored), already in the engine frame. `pre`/`post` are the pivot terms from the transform track. |
-| `MorphClipTrack { node, keys, frame_count, vertex_count }` | Vertex-morph track of a clip; the crew decode it (`crew`), the fittings and deck crew through `morph` below. |
+| `NodeTrack { node, flags, position_flags, rotation_flags, pre, post, rest_translation, rest_rotation, positions, rotations }` | One driven node. Keys `Key<Vec3>` / `Key<Quat>` sorted by time (`f32` seconds as stored), already in the engine frame. `pre`/`post` are the pivot terms from the transform track; `flags` the transform track's flag byte as stored, `position_flags`/`rotation_flags` the key tracks' decoded flags (`TrackFlags`). |
+| `TrackFlags { curve, from_current }`, `Curve::{Linear, Step, Bezier}` | The flag byte of a track's kind word (*data*, every track; the meanings *reference*): low bits the curve (0 linear, 1 step, 2 Bezier), bit 7 (`0x80`) "start from the current pose". |
+| `MorphClipTrack { node, flags, keys, frame_count, vertex_count }` | Vertex-morph track of a clip; the crew decode it (`crew`), the fittings and deck crew through `morph` below. |
+| `ScalarTrack { target, flags, keys }` | A kind-0 track: one value over time on a light node (`scalar_tracks_from_scene`; `value_at(t)` with the track's curve). |
 | `ClipBinding { clip, root, targets, adjust, driver }` | A clip bound to a `Model`: per track the model node it drives (`None` if not found), a left correction that keeps the model's stored rest transform exact (identity where the pivot rule holds), and the `ExtAnimCtl` value range. |
 | `Driver { min, max }` | `ExtAnimCtl` `MinValue..MaxValue`: `time_for(value, clip)` maps the controlling value (elevation, bearing) linearly onto the clip (Likely). |
-| `Pose` | Local and model-space transforms of every model node: `new`/`reset` (rest), `apply(binding, t)`, `compose`, `world()`, `part_transforms(model)`. |
-| `Wrap::{Loop, Clamp}` | What the caller does past the end; the data has no readable loop flag. |
+| `Pose` | Local and model-space transforms of every model node: `new`/`reset` (rest), `apply(binding, t)`, `apply_from(binding, t, start)` (a clip that started with the model in pose `start`), `compose`, `world()`, `part_transforms(model)`. |
+| `Wrap::{Loop, Clamp}` | What the caller does past the end; the tracks carry no loop flag. |
 
 `Model` (in `opensh-assets::model`) now keeps the hierarchy: `nodes: Vec<ModelNode { name,
 parent, local }>` (parents before children; roots' `local` is model space), `Part::node`,
@@ -40,12 +42,34 @@ parent, track }` per door (shutter, cap) and poses a leaf relative to its first 
 
 ## Sampling
 
-- Position keys: linear. Rotation keys: spherical-linear on the short arc (glam `slerp`). Before
-  the first key the first value holds, after the last the last one; no keys → the transform
-  track's rest value. No tangents or step flags exist in the data.
+- Each key track joins its keys by its flag byte's curve (the byte *data*, the meanings
+  *reference*):
+  - **linear** (0): positions straight, rotations spherical-linear on the short arc (glam
+    `slerp`);
+  - **step** (1): each key holds until the next;
+  - **Bezier** (2): a cubic Hermite curve through the keys, the tangent at a key the
+    difference of its neighbours over their time span, one-sided at the ends (*ours*: the
+    data stores no tangents); with two keys the straight line. Rotations run on the
+    quaternion components (turned to one hemisphere) and are renormalised.
+  Before the first key the first value holds, after the last the last one; no keys → the
+  transform track's rest value. In the data: bit 7 on the crew clips' tracks (stock 905 of
+  999 position, rotation and transform tracks of the `.anm` files), Bezier on a few `.dat`
+  tracks (stock 11 carry `0x0200`), the kind-0 light tracks among them.
+- **Start from the current pose** (bit 7: the bit *data*, its meaning *reference*): when the
+  clip starts, the track's key 0 is the pose its node is in then (`NodeTrack::local_from(t, start)`, `Pose::apply_from`), so
+  the motion runs from wherever the node is to key 1 over the first key interval (typically
+  0.04–0.16 s) with no jump. The start pose is turned into the track's own frame
+  (`pre⁻¹ · local · post⁻¹`) first. `NodeTrack::start_span` / `Clip::start_span`: how long the
+  start pose shapes the motion (the first key interval; Bezier: the second, whose tangent
+  leans on key 0). Morph tracks carry the flag too (`Clip::morph_start_span`): the crew body
+  runs from its current shape to the frame of key 1.
 - Local transform of a driven node: `pre · T(position(t)) · R(rotation(t)) · post`
   (`NodeTrack::local_at`), in the engine frame. At the rest values this is the node's stored
   transform (stock 39/39).
+- **Scalar tracks** (kind 0, `scalar_tracks_from_scene`): a value over time on a light node,
+  all of the data's Bezier; `ScalarTrack::value_at`. Every one sits in a library file
+  (`data/Library`: the lightning flashes' lights in all sets, a buoy light in OAE), none in
+  the crew, room or unit files.
 - `Clip::sample(t) -> Vec<Mat4>`: per track, the local transform at `t` seconds.
 - Hierarchy: `Pose::compose` multiplies parent world × local in node order; parts read the world
   transform of their node.
@@ -152,10 +176,14 @@ five storage buffers per stage.
 
 - Unit (`opensh-assets`): `frame::rotation_key` against node Euler angles; linear and held
   positions, short-arc slerp, pivots, duration/wrap/driver mapping, binding keys, hierarchy
-  following an animated parent, rest-pose correction. `opensh-render` import: part → instance
-  ranges and `update_desc`.
+  following an animated parent, rest-pose correction; `anim::curve_tests`: flag bytes,
+  hand-made tracks for linear, step and Bezier, Bezier rotations unit length on the short
+  way, key 0 replaced by the start pose (also through pivots), scalar tracks on their curve.
+  `opensh-render` import: part → instance ranges and `update_desc`.
 - Unit (`opensh-assets::crew`): graph decoding and runner (events, idle loops, talking
-  waits, reproducible random branches), playback with cross-fades into an order, transform
+  waits, reproducible random branches), playback with cross-fades into an order, a clip with
+  the start-from-current flag running from the figure's pose to its key 1 with no
+  cross-fade (`clips_with_the_flag_start_from_the_pose_without_a_fade`), transform
   and body blending, quantised poses and the rest remap, the loader's firing cycle, the
   bridge sweep, the bridge watch turning to a contact on the starboard beam (world-space
   direction through the socket and boat transforms) and scanning again once it is lost, the
@@ -225,7 +253,10 @@ five storage buffers per stage.
 
 ## Not yet
 
-- Kind-0 scalar tracks on lights (bound by no `AnimationObject`).
+- The kind-0 light tracks are decoded and sampled (`ScalarTrack`) but not yet driven from
+  the lights that own them: the lightning flash (`opensh_world::storm`) samples its keys
+  linearly, and OAE's buoy light is not placed.
+- The step curve on scalar and vector tracks is the earlier key held.
 - Morphs on the CPU without compute shaders.
 - Morphs of the harbour pieces in the viewer's coast view (the game poses them).
 - `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer

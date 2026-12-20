@@ -21,12 +21,11 @@ which also carries `MeshAnimation`).
 | `ReverseDelay` | f32 | 0 (war flag), 5e+06 (civil flag) |
 | `TexUnit` | i32 | 0 (war flag), 1 (civil flag) |
 
-Readings (Guess, from the names and values only; nothing in stock plays one): a sheet of
-`XTiles` × `YTiles` tiles of which `Tiles_number` play, row by row from the top left;
-`Speed` in tiles per millisecond (0.0009 = a tile every 1.1 s; per second it would be one
-every 18 min); the delays in milliseconds; `PlayMode` 1 ping-pong with `ReverseDelay` at
-the ends (the name), 0 a plain loop; `TexUnit` the texture stage (0 the base texture, 1 the
-second stage).
+Readings: a grid of `XTiles` × `YTiles` tiles of which `Tiles_number` play, row by row from
+the top left; `Speed` in tiles per second (0.0009 = a tile every 18 min) and the delays in
+seconds, the UVs shifted by whole tiles without scaling (*reference*); `PlayMode` 1
+ping-pong with `ReverseDelay` at the ends (the name), 0 a plain loop; `TexUnit` the texture
+stage (0 the base texture, 1 the second stage; Guess, from the names and values).
 
 **The flag textures are not sheets** (OpenSH reader, 2026-12-15): the war flag's texture
 (OAE 256 × 128 embedded, GWX 800 × 480 RLE embedded) and the civil flag's (128 × 64) are each
@@ -35,7 +34,9 @@ one picture of the whole flag, and the flag meshes' UVs span 0..1 (OAE 882 posit
 box-filtered copies the quarters differ by 0.13–0.26 per channel on average, where the
 four frames of a real sheet (the caustics texture, below) differ by 0.003–0.004. The civil
 flag's material has no second texture, so `TexUnit` 1 has nothing to act on. OpenSH plays
-the controller only over a sheet (`documentation/rendering/texture-animation.md`).
+the controller over any texture with `Speed` in tiles per second, the delays in seconds and
+a shift of the UVs by whole tiles without scaling: the war flag's picture shifts by half a
+tile about 1,111 s into the game (`documentation/rendering/texture-animation.md`).
 
 #### Texture animation in the data (survey)
 

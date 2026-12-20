@@ -88,10 +88,15 @@ impl AnimatedMaterials {
     }
 
     /// Calls `write(material, slot, transform)` for every material whose tile changed
-    /// since the last call.
+    /// since the last call. A material's texture shifts by whole tiles
+    /// (`TextureAnimation::uv_transform`); the caustics picture's band is also scaled
+    /// into view (`TextureAnimation::sheet_transform`).
     pub fn update(&mut self, mut write: impl FnMut(MaterialHandle, Slot, Vec4)) {
         for e in &mut self.entries {
-            let t = e.animation.uv_transform(self.clock);
+            let t = match e.slot {
+                Slot::Caustics => e.animation.sheet_transform(self.clock),
+                Slot::Base | Slot::Second => e.animation.uv_transform(self.clock),
+            };
             if t != e.written {
                 write(e.material, e.slot, t);
                 e.written = t;
@@ -110,10 +115,10 @@ mod tests {
         TextureAnimation {
             tiles: [2, 2],
             frames: 4,
-            speed_per_ms: 0.001,
+            speed: 1.0,
             mode: PlayMode::Loop,
-            start_delay_ms: 0.0,
-            reverse_delay_ms: 0.0,
+            start_delay_s: 0.0,
+            reverse_delay_s: 0.0,
             unit: TexUnit::Base,
         }
     }
@@ -129,8 +134,11 @@ mod tests {
             a.set_clock(t);
             a.update(|m, u, x| writes.push((m, u, x)));
         }
+        // The first tile is the identity shift: nothing to write until the second.
         let offsets: Vec<[f32; 2]> = writes.iter().map(|w| [w.2.z, w.2.w]).collect();
-        assert_eq!(offsets, [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]);
+        assert_eq!(offsets, [[0.5, 0.0], [0.0, 0.5]]);
+        // Translation only: the scale stays 1.
+        assert!(writes.iter().all(|w| w.2.x == 1.0 && w.2.y == 1.0));
         assert!(writes.iter().all(|w| w.0 == h && w.1 == Slot::Base));
         a.remove(h);
         assert_eq!(a.len(), 0);
@@ -149,7 +157,7 @@ mod tests {
         };
         let book = c.flip_book();
         let mut a = AnimatedMaterials::default();
-        a.add(h, book, Slot::Caustics, book.uv_transform(0.0));
+        a.add(h, book, Slot::Caustics, book.sheet_transform(0.0));
         let mut writes = Vec::new();
         for t in [0.01, 0.07, 0.13, 0.2, 0.26] {
             a.set_clock(t);

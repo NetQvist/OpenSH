@@ -105,6 +105,22 @@ impl InteriorView {
         }
     }
 
+    /// Records the hull's place at game time `time` (each simulation snapshot, shown or
+    /// not): its position in the world (metres) and compass heading (radians). The hanging
+    /// items swing with the hull's acceleration from these records
+    /// (`InteriorPose::record_motion`).
+    pub fn record_motion(&mut self, time: f64, position: glam::DVec3, heading: f64) {
+        self.pose.record_motion(time, position, heading);
+    }
+
+    /// Records a blast's push on the hull at game time `time` (shown or not): an
+    /// acceleration in the hull's level frame (m/s², −Z ahead, +X to starboard, +Y up) that
+    /// swings the hanging items (`InteriorPose::record_blast`; capped at 1 g with the hull's
+    /// own acceleration).
+    pub fn record_blast(&mut self, time: f64, push: Vec3) {
+        self.pose.record_blast(time, push);
+    }
+
     /// Animation work done so far: the crew's ticks and poses, the pendulum steps.
     pub fn work(&self) -> (CrewWork, u64) {
         (self.timeline.work(), self.pose.pendulum_steps())

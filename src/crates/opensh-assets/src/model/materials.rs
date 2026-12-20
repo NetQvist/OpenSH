@@ -47,17 +47,16 @@ impl ModelBuilder<'_> {
     }
 
     /// The variant of material `index` that plays `animation`; `index` itself when the
-    /// texture animated is missing or not a sheet of the animation's tiles
-    /// ([`TextureAnimation::is_sheet`]).
+    /// material has no texture on the animated unit.
     pub(super) fn animated_material(&mut self, index: usize, animation: TextureAnimation) -> usize {
         let m = &self.model.materials[index];
         let texture = match animation.unit {
             crate::texanim::TexUnit::Base => m.base_texture.as_ref(),
             crate::texanim::TexUnit::Second => m.light_map.as_ref(),
         };
-        if !texture.is_some_and(|t| animation.is_sheet(t)) {
+        if texture.is_none() {
             tracing::debug!(
-                "material {:?}: AnimatedTexture {:?} not played (no sheet of its tiles)",
+                "material {:?}: AnimatedTexture {:?} not played (no texture on its unit)",
                 m.name,
                 animation.tiles
             );

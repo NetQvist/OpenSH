@@ -263,7 +263,7 @@ impl Renderer {
                 [c.scale[0], c.scale[1], c.scale[2], c.offset_y]
             }),
             caustic_tile: caustic_book.map_or([0.0; 4], |(_, b)| {
-                b.uv_transform(self.animated.clock()).to_array()
+                b.sheet_transform(self.animated.clock()).to_array()
             }),
             city: m
                 .city_lights

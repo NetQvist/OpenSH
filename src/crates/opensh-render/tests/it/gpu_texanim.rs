@@ -12,7 +12,8 @@ use opensh_render::{
 };
 
 /// A quad facing the camera showing an 8 × 8 texture of four 4 × 4 tiles: red, green
-/// (top row), blue, white (bottom row); `animated` plays them at a tile a second.
+/// (top row), blue, white (bottom row); `animated` plays them at a tile a second, the
+/// quad's UVs spanning one tile (the animation shifts them by whole tiles).
 fn sheet_scene(animated: bool) -> SceneDesc {
     let mut s = SceneDesc {
         lighting: Lighting {
@@ -36,16 +37,17 @@ fn sheet_scene(animated: bool) -> SceneDesc {
         pixels,
         color_space: ColorSpace::Srgb,
     });
-    let mesh = s.add_mesh(quad(Vec3::ZERO, Vec3::X * 0.5, Vec3::Y * 0.5, 1.0));
+    let uv_span = if animated { 0.5 } else { 1.0 };
+    let mesh = s.add_mesh(quad(Vec3::ZERO, Vec3::X * 0.5, Vec3::Y * 0.5, uv_span));
     let mat = s.add_material(MaterialDesc {
         base_color_texture: Some(TextureRef::clamp(tex)),
         animation: animated.then_some(TextureAnimation {
             tiles: [2, 2],
             frames: 4,
-            speed_per_ms: 0.001,
+            speed: 1.0,
             mode: PlayMode::Loop,
-            start_delay_ms: 0.0,
-            reverse_delay_ms: 0.0,
+            start_delay_s: 0.0,
+            reverse_delay_s: 0.0,
             unit: TexUnit::Base,
         }),
         ..Default::default()

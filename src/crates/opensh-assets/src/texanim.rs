@@ -2,16 +2,22 @@
 //! (`notes/formats/controllers/dat-rendering.md`, "`AnimatedTexture`";
 //! `documentation/rendering/texture-animation.md`).
 //!
-//! A node carrying the controller shows its materials' texture as a sheet of `XTiles` ×
-//! `YTiles` tiles and steps through the first `Tiles_number` of them, row by row from the
-//! top left, at `Speed` tiles a millisecond. [`TextureAnimation::frame_at`] gives the tile
-//! shown at a world-clock time and [`TextureAnimation::uv_transform`] the scale and offset
-//! the renderer applies to the texture's UVs; both are pure functions of the time
+//! A node carrying the controller steps its materials' texture through the first
+//! `Tiles_number` tiles of an `XTiles` × `YTiles` grid, row by row from the top left, at
+//! `Speed` tiles a second (*reference*). [`TextureAnimation::frame_at`] gives the tile shown
+//! at a world-clock time and [`TextureAnimation::uv_transform`] the shift the renderer adds
+//! to the texture's UVs: a translation by (column / `XTiles`, row / `YTiles`) only, the
+//! mesh's own UVs spanning one tile (*reference*). Both are pure functions of the time
 //! (deterministic, paused with the clock that drives them).
 //!
-//! Only a texture that is a sheet plays ([`TextureAnimation::is_sheet`]): the data's only
-//! uses (the packs' flag library) carry the controller over a single picture of the flag,
-//! whose quarters would flash by in turn; those flags stay still.
+//! The packs' flag library carries the controller over a single picture of the flag whose
+//! UVs cover the whole picture: at its `Speed` (about 0.0009 tiles a second) the flag shows
+//! its picture shifted by half a tile once the first step comes, about 1,111 s into the
+//! game. [`TextureAnimation::is_sheet`] tells a real sheet from such a picture, for
+//! inspection only.
+//!
+//! The caustics picture (`crate::caustics`) uses the same clock as a flip-book whose bands
+//! are scaled into view ([`TextureAnimation::sheet_transform`]).
 
 use glam::Vec4;
 use opensh_formats::controllers::{self, Value};
@@ -20,9 +26,9 @@ use opensh_formats::scene::Controller;
 use crate::textures::TextureAsset;
 
 /// Most a tile may differ from the next one, on average per channel (0..1) over an
-/// 8 × 8 box-filtered copy, for the texture to count as a sheet of frames. Measured: the
-/// caustics sheet's four frames 0.003–0.004, the packs' flag pictures' quarters 0.13–0.26
-/// (our rule).
+/// 8 × 8 box-filtered copy, for the texture to count as a sheet of frames
+/// ([`TextureAnimation::is_sheet`], an inspection aid). Measured: the caustics sheet's four
+/// frames 0.003–0.004, the packs' flag pictures' quarters 0.13–0.26 (*ours*).
 pub const SHEET_TILE_DIFFERENCE: f32 = 0.08;
 
 /// The controller class.
@@ -36,8 +42,9 @@ pub const IDENTITY: Vec4 = Vec4::new(1.0, 1.0, 0.0, 0.0);
 pub enum PlayMode {
     /// `0`: first to last, then again from the first.
     Loop,
-    /// `1`: first to last, a pause of `ReverseDelay`, back to the first, the same pause,
-    /// and so on (the reading of the name; every body in the data has it).
+    /// `1`: the first tile held `StartDelay`, first to last, the last held `ReverseDelay`,
+    /// back to the first, and again (time mirrored about the sweep; *reference*; every body
+    /// in the data has it).
     PingPong,
 }
 
@@ -58,14 +65,15 @@ pub struct TextureAnimation {
     pub tiles: [u32; 2],
     /// Tiles played (`Tiles_number`), 1 ..= columns × rows.
     pub frames: u32,
-    /// Tiles a millisecond (`Speed`).
-    pub speed_per_ms: f64,
+    /// Tiles a second (`Speed`, *reference* unit).
+    pub speed: f64,
     /// Order of the tiles.
     pub mode: PlayMode,
-    /// The first tile is held this long before the animation starts (`StartDelay`, ms).
-    pub start_delay_ms: f64,
-    /// Ping-pong only: the pause at either end (`ReverseDelay`, ms).
-    pub reverse_delay_ms: f64,
+    /// The first tile is held this long (`StartDelay`, seconds, *reference* unit): before
+    /// a loop starts, and at the start of every ping-pong cycle.
+    pub start_delay_s: f64,
+    /// Ping-pong only: how long the last tile is held (`ReverseDelay`, seconds).
+    pub reverse_delay_s: f64,
     /// The texture animated.
     pub unit: TexUnit,
 }
@@ -85,21 +93,21 @@ impl TextureAnimation {
             number("YTiles").max(1.0) as u32,
         ];
         let frames = (number("Tiles_number").max(0.0) as u32).min(tiles[0] * tiles[1]);
-        let speed_per_ms = number("Speed");
-        if frames < 2 || speed_per_ms <= 0.0 || !speed_per_ms.is_finite() {
+        let speed = number("Speed");
+        if frames < 2 || speed <= 0.0 || !speed.is_finite() {
             return None;
         }
         Some(Self {
             tiles,
             frames,
-            speed_per_ms,
+            speed,
             mode: if number("PlayMode") as i32 == 1 {
                 PlayMode::PingPong
             } else {
                 PlayMode::Loop
             },
-            start_delay_ms: number("StartDelay").max(0.0),
-            reverse_delay_ms: number("ReverseDelay").max(0.0),
+            start_delay_s: number("StartDelay").max(0.0),
+            reverse_delay_s: number("ReverseDelay").max(0.0),
             unit: if number("TexUnit") as i32 == 1 {
                 TexUnit::Second
             } else {
@@ -110,7 +118,7 @@ impl TextureAnimation {
 
     /// True when `texture` is a sheet of this animation's tiles: every tile looks like the
     /// next ([`SHEET_TILE_DIFFERENCE`]), as frames of one picture do; the quarters of one
-    /// picture do not.
+    /// picture do not. For inspection: playback does not depend on it.
     pub fn is_sheet(&self, texture: &TextureAsset) -> bool {
         let [cols, rows] = self.tiles;
         let (w, h) = (texture.width / cols, texture.height / rows);
@@ -156,48 +164,64 @@ impl TextureAnimation {
     }
 
     /// The tile shown `seconds` into the world clock (any origin; times before the start
-    /// show the first tile).
+    /// show the first tile). The sweep lasts `Tiles_number / Speed`; within it the tile is
+    /// `floor(time × Speed)`, held at the last.
     pub fn frame_at(&self, seconds: f64) -> u32 {
-        let ms = seconds * 1000.0 - self.start_delay_ms;
-        if !ms.is_finite() || ms <= 0.0 {
+        if !seconds.is_finite() || seconds <= 0.0 {
             return 0;
         }
-        let n = f64::from(self.frames);
         let last = self.frames - 1;
+        let sweep = f64::from(self.frames) / self.speed;
+        let step = |t: f64| ((t * self.speed).floor().max(0.0) as u32).min(last);
         match self.mode {
-            PlayMode::Loop => ((ms * self.speed_per_ms).floor() % n) as u32,
+            PlayMode::Loop => {
+                let t = seconds - self.start_delay_s;
+                if t <= 0.0 {
+                    return 0;
+                }
+                step(t % sweep)
+            }
             PlayMode::PingPong => {
-                // One sweep shows every tile once; a cycle is a sweep up, a pause, a sweep
-                // down, a pause.
-                let sweep = n / self.speed_per_ms;
-                let pause = self.reverse_delay_ms;
-                let phase = ms % (2.0 * (sweep + pause));
-                let step = |t: f64| ((t * self.speed_per_ms).floor() as u32).min(last);
-                if phase < sweep {
-                    step(phase)
-                } else if phase < sweep + pause {
-                    last
-                } else if phase < 2.0 * sweep + pause {
-                    last - step(phase - sweep - pause)
-                } else {
+                // A cycle: the first tile held, a sweep up, the last held, the sweep
+                // mirrored back down.
+                let (hold_first, hold_last) = (self.start_delay_s, self.reverse_delay_s);
+                let cycle = hold_first + 2.0 * sweep + hold_last;
+                let phase = seconds % cycle;
+                if phase < hold_first {
                     0
+                } else if phase < hold_first + sweep {
+                    step(phase - hold_first)
+                } else if phase < hold_first + sweep + hold_last {
+                    last
+                } else {
+                    step(cycle - phase)
                 }
             }
         }
     }
 
-    /// Scale (xy) and offset (zw) of the animated texture's UVs at `seconds`: UV (0, 0) is
-    /// the top left of the image, tiles count along rows from there.
+    /// The shift (xy = 1, 1; zw = offset) of the animated texture's UVs at `seconds`: tile
+    /// `k` moves the UVs by (column / `XTiles`, row / `YTiles`), UV (0, 0) being the top left
+    /// of the image. Translation only: the mesh's UVs are taken to span one tile.
     pub fn uv_transform(&self, seconds: f64) -> Vec4 {
+        let offset = self.tile_offset(seconds);
+        Vec4::new(1.0, 1.0, offset[0], offset[1])
+    }
+
+    /// Scale (xy) and offset (zw) that show tile `k` of a sheet on UVs spanning the whole
+    /// image: the caustics flip-book's bands (`crate::caustics`).
+    pub fn sheet_transform(&self, seconds: f64) -> Vec4 {
+        let [cols, rows] = self.tiles;
+        let offset = self.tile_offset(seconds);
+        Vec4::new(1.0 / cols as f32, 1.0 / rows as f32, offset[0], offset[1])
+    }
+
+    /// The top-left corner of the tile shown at `seconds` (UV units).
+    fn tile_offset(&self, seconds: f64) -> [f32; 2] {
         let frame = self.frame_at(seconds);
         let [cols, rows] = self.tiles;
         let (col, row) = (frame % cols, frame / cols);
-        Vec4::new(
-            1.0 / cols as f32,
-            1.0 / rows as f32,
-            col as f32 / cols as f32,
-            row as f32 / rows as f32,
-        )
+        [col as f32 / cols as f32, row as f32 / rows as f32]
     }
 }
 
@@ -205,22 +229,22 @@ impl TextureAnimation {
 mod tests {
     use super::*;
 
-    fn sheet(mode: PlayMode, speed_per_ms: f64, reverse_delay_ms: f64) -> TextureAnimation {
+    fn sheet(mode: PlayMode, speed: f64, reverse_delay_s: f64) -> TextureAnimation {
         TextureAnimation {
             tiles: [2, 2],
             frames: 4,
-            speed_per_ms,
+            speed,
             mode,
-            start_delay_ms: 0.0,
-            reverse_delay_ms,
+            start_delay_s: 0.0,
+            reverse_delay_s,
             unit: TexUnit::Base,
         }
     }
 
     #[test]
     fn loop_steps_and_wraps() {
-        // 0.0009 tiles a millisecond: a new tile every 1.11 s.
-        let a = sheet(PlayMode::Loop, 0.0009, 0.0);
+        // 0.9 tiles a second: a new tile every 1.11 s.
+        let a = sheet(PlayMode::Loop, 0.9, 0.0);
         let at = |s: f64| a.frame_at(s);
         assert_eq!(at(0.0), 0);
         assert_eq!(at(1.0), 0);
@@ -232,28 +256,50 @@ mod tests {
     }
 
     #[test]
-    fn ping_pong_pauses_at_the_ends() {
-        // A tile a second, a two-second pause: 0 1 2 3 | 3 3 | 3 2 1 0 | 0 0 | 0 …
-        let a = sheet(PlayMode::PingPong, 0.001, 2000.0);
-        let frames: Vec<u32> = (0..13).map(|s| a.frame_at(s as f64 + 0.5)).collect();
-        assert_eq!(frames, [0, 1, 2, 3, 3, 3, 3, 2, 1, 0, 0, 0, 0]);
+    fn ping_pong_holds_the_ends() {
+        // A tile a second, the first tile held a second, the last two:
+        // 0 | 0 1 2 3 | 3 3 | 3 2 1 0 | 0 | 0 1 2 …
+        let mut a = sheet(PlayMode::PingPong, 1.0, 2.0);
+        a.start_delay_s = 1.0;
+        let frames: Vec<u32> = (0..15).map(|s| a.frame_at(s as f64 + 0.5)).collect();
+        assert_eq!(frames, [0, 0, 1, 2, 3, 3, 3, 3, 2, 1, 0, 0, 0, 1, 2]);
     }
 
     #[test]
     fn start_delay_holds_the_first_tile() {
-        let mut a = sheet(PlayMode::Loop, 0.001, 0.0);
-        a.start_delay_ms = 3000.0;
+        let mut a = sheet(PlayMode::Loop, 1.0, 0.0);
+        a.start_delay_s = 3.0;
         assert_eq!(a.frame_at(2.9), 0);
         assert_eq!(a.frame_at(4.5), 1);
     }
 
     #[test]
-    fn uv_transform_picks_the_tile() {
-        let a = sheet(PlayMode::Loop, 0.001, 0.0);
-        assert_eq!(a.uv_transform(0.5), Vec4::new(0.5, 0.5, 0.0, 0.0));
-        assert_eq!(a.uv_transform(1.5), Vec4::new(0.5, 0.5, 0.5, 0.0));
-        assert_eq!(a.uv_transform(2.5), Vec4::new(0.5, 0.5, 0.0, 0.5));
-        assert_eq!(a.uv_transform(3.5), Vec4::new(0.5, 0.5, 0.5, 0.5));
+    fn uv_transform_shifts_without_scaling() {
+        let a = sheet(PlayMode::Loop, 1.0, 0.0);
+        assert_eq!(a.uv_transform(0.5), Vec4::new(1.0, 1.0, 0.0, 0.0));
+        assert_eq!(a.uv_transform(1.5), Vec4::new(1.0, 1.0, 0.5, 0.0));
+        assert_eq!(a.uv_transform(2.5), Vec4::new(1.0, 1.0, 0.0, 0.5));
+        assert_eq!(a.uv_transform(3.5), Vec4::new(1.0, 1.0, 0.5, 0.5));
+        // The caustics' sheet transform scales the band into view as well.
+        assert_eq!(a.sheet_transform(3.5), Vec4::new(0.5, 0.5, 0.5, 0.5));
+    }
+
+    /// The packs' flag (2 × 2 tiles, ping-pong, about 0.0009 tiles a second): the picture
+    /// holds for about 1,111 s of game time, then shifts by half a tile.
+    #[test]
+    fn slow_flags_shift_after_about_1111_seconds() {
+        let a = sheet(PlayMode::PingPong, 0.0009, 0.0);
+        let first_step = 1.0 / a.speed;
+        assert!((first_step - 1111.1).abs() < 0.1);
+        assert_eq!(a.uv_transform(0.0), Vec4::new(1.0, 1.0, 0.0, 0.0));
+        assert_eq!(a.uv_transform(1111.0), Vec4::new(1.0, 1.0, 0.0, 0.0));
+        assert_eq!(a.uv_transform(1112.0), Vec4::new(1.0, 1.0, 0.5, 0.0));
+        assert_eq!(a.frame_at(2223.0), 2);
+        assert_eq!(a.frame_at(3334.0), 3);
+        // The sweep back down: the last tile again just after the top, the first at the end.
+        let sweep = 4.0 / a.speed;
+        assert_eq!(a.frame_at(sweep + 1.0), 3);
+        assert_eq!(a.frame_at(2.0 * sweep - 1.0), 0);
     }
 
     /// A 2 × 2 texture of flat tiles.
@@ -276,7 +322,7 @@ mod tests {
 
     #[test]
     fn sheets_have_alike_tiles() {
-        let a = sheet(PlayMode::Loop, 0.001, 0.0);
+        let a = sheet(PlayMode::Loop, 1.0, 0.0);
         let g = [120, 120, 120];
         assert!(a.is_sheet(&tiles([g, [125, 118, 121], g, [118, 122, 120]])));
         // Quarters of one picture (red, white, black, red).
@@ -286,7 +332,7 @@ mod tests {
     #[test]
     fn deterministic_over_long_clocks() {
         // Two months of world time: still a valid tile, the same on every call.
-        let a = sheet(PlayMode::PingPong, 0.0003, 5.0e6);
+        let a = sheet(PlayMode::PingPong, 0.3, 5.0e3);
         let t = 61.0 * 86_400.0 + 0.123;
         assert!(a.frame_at(t) < 4);
         assert_eq!(a.frame_at(t), a.frame_at(t));
