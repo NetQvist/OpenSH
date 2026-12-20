@@ -78,6 +78,9 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `asw.attack_star_interval` | 60 | 10–3600 | s | *guess* | Hard escorts: how often an attacking escort fires a star shell at night (`escorts/contacts-and-crews.md`, Star shells; `asw::escort::STAR_INTERVAL_ENGAGED` is the default) |
 | `asw.listener_standoff` | 300 | 0–500 | m | *ours* | how close the listener of an attack plan comes to the remembered contact (`escorts/hunt-and-plans.md`, Group roles; `asw::escort::LISTENER_STANDOFF` is the default) |
 | `air.homing_check_interval` | 1 | 0.05–60 | s | *guess* | how often an aircraft's homing torpedo checks whether it reaches the boat (`aircraft.md`, Homing torpedoes; `air::homing::CHECK_INTERVAL` is the default) |
+| `guns.ai_ranging_start` | 10 | 1–50 | × | *guess* | with the extra `ai_gunnery_warmup`: the factor on an AI surface gun's laying errors at its first volley at a target (`guns.md`, "AI gunnery") |
+| `guns.ai_ranging_volleys` | 40 | 1–400 | volleys | *guess* | with the extra `ai_gunnery_warmup`: the volleys at one target after which those errors are settled |
+| `guns.ai_elevation_error` | 0.0015 | 0–0.05 | rad | *guess* | with the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

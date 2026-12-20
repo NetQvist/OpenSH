@@ -138,6 +138,12 @@ tunables! {
     /// How often an aircraft's homing torpedo checks whether it reaches the boat.
     AirHomingCheckInterval = "air.homing_check_interval",
         crate::air::homing::CHECK_INTERVAL, 0.05, 60.0, "s", Guess;
+    /// With the extra `ai_gunnery_warmup`: the factor on an AI surface gun's laying errors at its first volley at a target.
+    AiRangingStart = "guns.ai_ranging_start", 10.0, 1.0, 50.0, "x", Guess;
+    /// With the extra `ai_gunnery_warmup`: volleys at one target after which an AI surface gun's laying errors are settled.
+    AiRangingVolleys = "guns.ai_ranging_volleys", 40.0, 1.0, 400.0, "volleys", Guess;
+    /// With the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating.
+    AiElevationError = "guns.ai_elevation_error", 0.0015, 0.0, 0.05, "rad", Guess;
 }
 
 impl Tunable {

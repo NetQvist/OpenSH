@@ -2,13 +2,19 @@
 //! mount's pause, reload and damage (part of [`super`]).
 
 use super::*;
+use crate::fidelity::Switch;
+use crate::tunables::Tunable;
 
 /// Fires the guns and lands the shells (after weapons, before ASW and damage).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let sea = sea_state(state);
-    // The rounds at aircraft fly on (`flak`) before anything new is fired.
+    // The rounds in flight fly on before anything new is fired: an AI ship's rounds at ships
+    // and boats against their target's hull (`shells::fly_surface`), then the rounds at
+    // aircraft (`flak`).
+    fly_surface(state);
     flak::fly(state);
+    unpark_surface(state);
     // Every player boat (several in multiplayer): holds fire until ordered, and
     // its gun crews tire while their guns fire.
     let mut players = std::mem::take(&mut state.scratch.guns.players);
@@ -346,7 +352,6 @@ struct Round {
     sea: f64,
     crew: f64,
     draws: [f64; 8],
-    ai_draws: [f64; 2],
     /// The laying error of the volley this round belongs to (training, elevation; uniform
     /// 0..1), held by the layer for every round of it ([`burst_draws`]).
     burst: [f64; 2],
@@ -431,16 +436,17 @@ pub(super) fn fire_round(
         sea,
         crew,
         draws,
-        ai_draws,
         burst,
     };
-    let (fate, flight) = if target_kind == UnitKind::Aircraft {
-        match air_round(state, &round) {
-            Some((fate, flight)) => (Some(fate), Some(flight)),
-            None => (None, None),
-        }
-    } else {
-        (surface_round(state, &round), None)
+    let flown = match (target_kind, ai_class) {
+        (UnitKind::Aircraft, _) => Some(air_round(state, &round)),
+        (_, Some(c)) => Some(ai_surface_round(state, &round, c)),
+        _ => None,
+    };
+    let (fate, flight) = match flown {
+        Some(Some((fate, flight))) => (Some(fate), Some(flight)),
+        Some(None) => (None, None),
+        None => (surface_round(state, &round), None),
     };
     let Some((outcome, end, time)) = fate else {
         return false;
@@ -451,11 +457,8 @@ pub(super) fn fire_round(
     m.fired += 1;
     m.loaded_kind = Some(kind);
     // AI crews wait a random moment before each volley, up to the data's `Max fire wait`
-    // scaled by their rating (the observer, 2026-12-13); the player's crews and aircraft fire
-    // when ready.
-    let pause = ai_class.map_or(0.0, |c| {
-        ai_draws[1] * c.max_fire_wait * skill_pause_factor(ai_skill)
-    });
+    // scaled by their rating ([`ai_pause`]); the player's crews and aircraft fire when ready.
+    let pause = ai_class.map_or(0.0, |c| ai_pause(c.max_fire_wait, ai_skill, ai_draws[1]));
     after_round(m, pause, badly_damaged);
     let impact = Tick(tick.0 + (time / DT).round().max(1.0) as u64);
     events.push(SimEvent {
@@ -486,7 +489,7 @@ pub(super) fn fire_round(
 }
 
 /// A round's random draws from the seed (`salt`: the mount's rounds fired and its index):
-/// eight for its flight, two for the AI gunnery's bearing error and pause.
+/// eight for its flight, two for the AI gunnery (the second its pause).
 pub(super) fn round_draws(seed: u64, tick: Tick, id: UnitId, salt: u64) -> ([f64; 8], [f64; 2]) {
     let draws: [f64; 8] = std::array::from_fn(|k| {
         unit_random(seed, tick, id, Stream::GunShot.salt() + salt * 8 + k as u64)
@@ -683,18 +686,136 @@ pub(super) fn lay_mount(m: &mut Mount, relative: f64, elevation: f64) -> bool {
         && off_elevation <= gun.elevation_tolerance.to_radians() + 1e-9
 }
 
-/// Where a round at a surface target is laid: the trajectory point, how far beyond the
-/// gun's reach the target is (0 within it), the line of fire and its perpendicular, the
-/// target's future position, and the round's errors across (`lateral`) and along the line
-/// of fire and its height (`z`) at the target.
+/// A round of an AI ship's gun at a ship or boat, flown as a real shell (`shells::fly_surface`;
+/// the hit is wherever it meets her hull, `shells::target_parts`). The gun lays for each
+/// volley on a random point of the target's box ([`ai_aim_point`]; a dived boat showing only
+/// her masts on her highest point, the tip of her highest mast), led by her motion over the
+/// time of flight, at the elevation that brings the shell there ([`ballistics::lay_elevation`];
+/// beyond the gun's reach the elevation of its longest range, so the round falls short). The
+/// round leaves off that line by the volley's laying error ([`ai_laying_error`]: evenly within
+/// ± `Max error angle` × (1 − skill) in training and in elevation, held for the volley,
+/// [`burst_draws`]) at the gun's muzzle speed ± [`MUZZLE_SPEED_SPREAD`] ([`flak::launch`]).
+/// With the extra `ai_gunnery_warmup` ([`ai_error_scale`]) the errors are wider while the gun finds
+/// the range, with a vertical error and the sea's share on top. Its planned fate (where it
+/// falls if it strikes nothing) and its flight; `None`: nothing to lay on, or no range table.
+fn ai_surface_round(state: &mut SimState, r: &Round, c: AiGunClass) -> Option<(Fate, Flight)> {
+    let (gun, tb, tv, rnd) = (&r.gun, &r.tb, r.tv, |k| r.rnd(k));
+    let (along, height) = ai_aim(state, r)?;
+    let aim = DVec3::new(tb.position.x, 0.0, tb.position.z) + tb.forward() * along;
+    // Led by the target's motion over the time of flight.
+    let reach = gun.table.max_range();
+    let flight_time = |d: f64| {
+        gun.table
+            .at(d.min(reach))
+            .map_or(d / gun.table.muzzle_speed.max(1.0), |p| p.time)
+    };
+    let mut future = aim;
+    for _ in 0..3 {
+        future = aim + tv * flight_time(horizontal(future - r.origin));
+    }
+    let range = horizontal(future - r.origin).max(1.0);
+    let traj = gun
+        .table
+        .at(range)
+        .or_else(|| gun.table.points.last().copied())?;
+    let elevation = if range <= reach {
+        let rise = height - r.origin.y;
+        ballistics::lay_elevation(
+            gun.table.muzzle_speed,
+            gun.table.drag,
+            range,
+            rise,
+            traj.elevation,
+        )
+    } else {
+        traj.elevation
+    };
+    let skill = crate::asw::crew_skill(state, r.id);
+    let warm = ai_error_scale(state, r.id, r.mi, gun.role);
+    let (mut train, mut elevate) = ai_laying_error(c.max_error_deg, skill, warm, r.burst);
+    if state.fidelity.on(Switch::AiGunneryWarmup) {
+        // The extra: the layer's vertical error for his rating and the sea's share, drawn
+        // for each round.
+        let vertical = state.tunables.get(Tunable::AiElevationError) * skill_error_factor(skill)
+            / skill_error_factor(DEFAULT_SKILL);
+        let sea = ballistics::SEA_ANGULAR_SIGMA * r.sea.max(0.0);
+        train += normal(rnd(2), rnd(3)) * sea;
+        elevate += normal(rnd(4), rnd(5)) * vertical * warm + normal(rnd(6), rnd(1)) * sea;
+    }
+    let los = {
+        let d = future - r.origin;
+        DVec3::new(d.x, 0.0, d.z).normalize_or(DVec3::NEG_Z)
+    };
+    let (s, co) = train.sin_cos();
+    let across = DVec3::new(los.x * co - los.z * s, 0.0, los.x * s + los.z * co);
+    let e = elevation + elevate;
+    let dir = across * e.cos() + DVec3::Y * e.sin();
+    let flight = flak::launch(gun, r.origin, dir, DVec3::ZERO, rnd(0), (NO_FUSE, NO_FUSE));
+    let (end, ticks) = surface_plan(flight);
+    Some(((ShellOutcome::Water, end, ticks as f64 * DT), flight))
+}
+
+/// [`ai_surface_round`]: where on the target the gun lays for this volley, along her (m
+/// forward of her reference point) and in height above the sea: a dived boat showing only her
+/// masts at the tip of her highest one; any other on a random point of the box round her hull
+/// parts ([`ai_aim_point`], a new one each volley). `None`: nothing of her to lay on.
+fn ai_aim(state: &mut SimState, r: &Round) -> Option<(f64, f64)> {
+    if r.target_kind == UnitKind::Submarine && mast_boat(state, r.t) {
+        return crate::sensors::periscope::exposure(state, r.t).map(|(_, _, tip)| (0.0, tip));
+    }
+    let mut parts = std::mem::take(&mut state.scratch.guns.parts);
+    target_parts(state, r.t, &mut parts);
+    let bound = parts
+        .iter()
+        .filter(|p| p.part == Part::Hull)
+        .map(|p| (p.centre - p.half, p.centre + p.half))
+        .reduce(|(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+    state.scratch.guns.parts = parts;
+    let (lo, hi) = bound?;
+    let volley = state.guns.rows[r.id.index()].mounts[r.mi].volleys;
+    let v = |k: u64| {
+        unit_random(
+            state.seed,
+            Tick(u64::from(volley)),
+            r.id,
+            Stream::BoatAimPoint.salt() + r.mi as u64 * 4 + k,
+        )
+    };
+    Some(ai_aim_point(
+        0.5 * (lo.x + hi.x),
+        hi.x - lo.x,
+        lo.y,
+        hi.y,
+        v(0),
+        v(1),
+    ))
+}
+
+/// The factor on the laying errors of mount `mi` of `id` (an AI gun of `role`,
+/// [`ai_laying_error`]): 1, or with the extra `ai_gunnery_warmup` on a surface gun's
+/// [`ranging_factor`] after its volleys at its target (the tunables `guns.ai_ranging_start`,
+/// `guns.ai_ranging_volleys`; light flak walks its tracer on and has none, *our choice*).
+pub(super) fn ai_error_scale(state: &SimState, id: UnitId, mi: usize, role: GunRole) -> f64 {
+    if !state.fidelity.on(Switch::AiGunneryWarmup) || role != GunRole::Surface {
+        return 1.0;
+    }
+    ranging_factor(
+        state.guns.rows[id.index()].mounts[mi].ranged,
+        state.tunables.get(Tunable::AiRangingStart),
+        state.tunables.get(Tunable::AiRangingVolleys),
+    )
+}
+
+/// Where the player's round (or an aircraft's) at a surface target is laid: the trajectory
+/// point, the line of fire and its perpendicular, the target's future position, and the
+/// round's error across the line of fire (`lateral`) and its height (`z`) at the target (the
+/// error along it is in the height).
 struct Laid {
     traj: ballistics::TrajectoryPoint,
-    beyond: f64,
     los: DVec3,
     perp: DVec3,
     future: DVec3,
     lateral: f64,
-    along: f64,
     z: f64,
     /// Target length, beam and tower height.
     l: f64,
@@ -702,29 +823,22 @@ struct Laid {
     tower_height: f64,
 }
 
-/// A round at a ship or a surfaced boat: laid with the gunnery's errors ([`lay_round`]),
-/// then a hull hit or a fall in the water ([`strike`]). `None`: out of range.
+/// A round of the player's guns or an aircraft's at a ship or a surfaced boat: laid with the
+/// gunnery's errors ([`lay_round`]), then a hull hit or a fall in the water ([`strike`]).
+/// `None`: out of range.
 fn surface_round(state: &mut SimState, r: &Round) -> Option<Fate> {
     let laid = lay_round(state, r)?;
     Some(strike(state, r, &laid))
 }
 
-/// Lays a round at a surface target: range table, dispersion, the AI's bearing error and
-/// aim point on a boat, the range bias or the range set by hand, and the elevation error.
+/// Lays a round at a surface target: range table, dispersion, the range bias or the range
+/// set by hand, and the aim height.
 fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
-    let (id, mi, t, i) = (r.id, r.mi, r.t, r.id.index());
-    let (gun, tb, tv, origin, ai_class, rnd) =
-        (&r.gun, &r.tb, r.tv, r.origin, r.ai_class, |k| r.rnd(k));
-    let (sea, crew, ai_draws) = (r.sea, r.crew, r.ai_draws);
+    let (t, i) = (r.t, r.id.index());
+    let (gun, tb, tv, origin, rnd) = (&r.gun, &r.tb, r.tv, r.origin, |k| r.rnd(k));
+    let (sea, crew) = (r.sea, r.crew);
     let target_range = horizontal(tb.position - origin);
-    // AI guns fire beyond their reach too (their open-fire distance is the only limit):
-    // laid at the longest range, the round falls short.
-    let (traj, beyond) = gun.table.at(target_range).map(|t| (t, 0.0)).or_else(|| {
-        let max = gun.table.max_range();
-        ai_class
-            .and_then(|_| gun.table.at(max))
-            .map(|t| (t, target_range - max))
-    })?;
+    let traj = gun.table.at(target_range)?;
     let range = traj.range;
     let time = traj.time;
     let future = tb.position + tv * time;
@@ -741,54 +855,29 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
         sigma.lateral *= AIRCRAFT_GUN_SPREAD;
         sigma.along *= AIRCRAFT_GUN_SPREAD;
     }
-    // An AI surface gun still finding the range of this target lays wider
-    // ([`ranging_factor`]); light flak walks its tracer on within a burst.
-    let ranging = if gun.role == GunRole::Surface {
-        ranging_factor(state.guns.rows[i].mounts[mi].ranged)
-    } else {
-        1.0
-    };
-    let lateral = match ai_class {
-        // A bearing error up to the data's angle (uniform), scaled by the crew's
-        // rating and the ranging, plus the sea's share of the dispersion.
-        Some(c) => {
-            let skill = crate::asw::crew_skill(state, id);
-            let angle = (c.max_error_deg * skill_error_factor(skill) * ranging).to_radians();
-            (2.0 * ai_draws[0] - 1.0) * angle.tan() * range
-                + normal(rnd(2), rnd(3)) * range * ballistics::SEA_ANGULAR_SIGMA * sea.max(0.0)
-        }
-        None => normal(rnd(2), rnd(3)) * sigma.lateral,
-    };
+    let lateral = normal(rnd(2), rnd(3)) * sigma.lateral;
     let (l, b) = state.class_of(t).length_beam();
-    let fwd = tb.forward();
     let tower_height = match &state.class_of(t).params {
         ClassParams::Submarine(p) => p.tower_height(),
         _ => crate::physics::params::TOWER_HEIGHT,
     };
-    // AI guns on a surfaced boat lay on a random point of what she shows above the
-    // water, a new one each volley (the observer, 2026-12-13); the rounds scatter round it.
-    let boat_aim = boat_aim(state, r, l, tower_height);
-    let lateral = lateral + boat_aim.map_or(0.0, |(a, _)| a * fwd.dot(perp));
     // A range set by hand: the round falls where it is laid, whatever the target's range.
     let by_hand =
         state.guns.rows[i].laid[GunStation::of(gun.role).index()].map_or(0.0, |l| l - target_range);
-    let m = &mut state.guns.rows[i].mounts[mi];
+    let m = &mut state.guns.rows[i].mounts[r.mi];
     let along = if by_hand != 0.0 {
         by_hand + normal(rnd(0), rnd(1)) * sigma.along
     } else {
         m.bias + normal(rnd(0), rnd(1)) * sigma.along
     };
     m.bias *= 0.5;
-    // ... with an error in elevation.
-    let z = lay_height(state, r, boat_aim, along, &traj, ranging);
+    let z = lay_height(state, r, along, &traj);
     Some(Laid {
         traj,
-        beyond,
         los,
         perp,
         future,
         lateral,
-        along,
         z,
         l,
         b,
@@ -796,68 +885,22 @@ fn lay_round(state: &mut SimState, r: &Round) -> Option<Laid> {
     })
 }
 
-/// [`lay_round`], an AI gun on a surfaced boat: the point of what she shows above the water
-/// it lays on, along her length and in height (`l`: her length; a new one each volley).
-fn boat_aim(state: &SimState, r: &Round, l: f64, tower_height: f64) -> Option<(f64, f64)> {
-    let (mi, i) = (r.mi, r.id.index());
-    match r.ai_class {
-        // A dived boat: the middle of the highest mast out of the water (5.1 (A)).
-        Some(_) if r.target_kind == UnitKind::Submarine && mast_boat(state, r.t) => {
-            crate::sensors::periscope::exposure(state, r.t).map(|(_, _, tip)| (0.0, 0.5 * tip))
-        }
-        Some(_) if r.target_kind == UnitKind::Submarine => {
-            let volley = state.guns.rows[i].mounts[mi].volleys;
-            let v = |k: u64| {
-                unit_random(
-                    state.seed,
-                    Tick(u64::from(volley)),
-                    r.id,
-                    Stream::BoatAimPoint.salt() + mi as u64 * 4 + k,
-                )
-            };
-            Some(silhouette_aim(l, tower_height, v(0), v(1), v(2)))
-        }
-        _ => None,
-    }
-}
-
-/// [`lay_round`], the height (`z`) a round reaches at the target: the AI's aim point on a
-/// boat with its elevation error, else the aim height (the officer's on a ship for the
-/// player's deck gun), plus the fall over the error `along` the line of fire.
-fn lay_height(
-    state: &SimState,
-    r: &Round,
-    boat_aim: Option<(f64, f64)>,
-    along: f64,
-    traj: &ballistics::TrajectoryPoint,
-    ranging: f64,
-) -> f64 {
-    let (id, t, i, ai_class, rnd) = (r.id, r.t, r.id.index(), r.ai_class, |k| r.rnd(k));
-    let range = traj.range;
-    match boat_aim {
-        Some((_, height)) => {
-            let skill = crate::asw::crew_skill(state, id);
-            height
-                + along * traj.descent.tan()
-                + normal(rnd(4), rnd(5)) * AI_ELEVATION_ERROR * skill_error_factor(skill)
-                    / skill_error_factor(DEFAULT_SKILL)
-                    * ranging
-                    * range
-        }
-        _ => {
-            // The player's deck gun on a ship lays at the officer's aim point.
-            let base = if ai_class.is_none() && !r.from_air && r.target_kind == UnitKind::Ship {
-                let height = state
-                    .damage
-                    .hull(t)
-                    .map_or(5.0 / SHIP_TARGET_HEIGHT, |h| h.height);
-                aim_height(state.guns.rows[i].aim[GunStation::Deck.index()], height)
-            } else {
-                AIM_HEIGHT
-            };
-            base + along * traj.descent.tan()
-        }
-    }
+/// [`lay_round`], the height (`z`) a round reaches at the target: the aim height (the
+/// officer's on a ship for the player's deck gun), plus the fall over the error `along` the
+/// line of fire.
+fn lay_height(state: &SimState, r: &Round, along: f64, traj: &ballistics::TrajectoryPoint) -> f64 {
+    let (t, i) = (r.t, r.id.index());
+    // The player's deck gun on a ship lays at the officer's aim point.
+    let base = if !r.from_air && r.target_kind == UnitKind::Ship {
+        let height = state
+            .damage
+            .hull(t)
+            .map_or(5.0 / SHIP_TARGET_HEIGHT, |h| h.height);
+        aim_height(state.guns.rows[i].aim[GunStation::Deck.index()], height)
+    } else {
+        AIM_HEIGHT
+    };
+    base + along * traj.descent.tan()
 }
 
 /// Where a laid round lands: on the hull when it falls within the target's outline and
@@ -866,7 +909,6 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
     let (t, tb, origin, kind, target_kind) = (r.t, &r.tb, r.origin, r.kind, r.target_kind);
     let Laid {
         traj,
-        beyond,
         los,
         perp,
         future,
@@ -883,14 +925,14 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
     let aspect = (crate::air::flight::bearing(origin, future) - tb.heading)
         .sin()
         .abs();
-    // A dived boat: only her raised masts stand out of the water (5.1 (A)); a round that
-    // passes them falls in the water.
+    // A dived boat: only her raised masts stand out of the water; a round that passes them
+    // falls in the water.
     if target_kind == UnitKind::Submarine && mast_boat(state, t) {
         let masts = crate::sensors::periscope::masts(state, t).unwrap_or([None; 2]);
         let hit = masts.iter().enumerate().find_map(|(k, m)| {
             let m = (*m)?;
             let half = 0.5 * (m.along * aspect + m.across * (1.0 - aspect));
-            (beyond <= 0.0 && lateral.abs() <= half && (0.0..=m.tip).contains(&z)).then_some(k)
+            (lateral.abs() <= half && (0.0..=m.tip).contains(&z)).then_some(k)
         });
         if let Some(k) = hit {
             let point = future + perp * lateral + DVec3::Y * z;
@@ -916,12 +958,8 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
     // Rounds from an aircraft come down steeply: one short of the hull is in the water.
     // Fused rounds (HE, AA) burst on the water short of the hull (*guess*); only solid
     // shot (AP, star) runs on to strike it under water.
-    let lowest = if r.from_air || matches!(kind, AmmoKind::HighExplosive | AmmoKind::AntiAircraft) {
-        0.0
-    } else {
-        -UNDERWATER_HIT
-    };
-    if beyond <= 0.0 && lateral.abs() <= half_width && z >= lowest && z <= top {
+    let lowest = if r.from_air { 0.0 } else { lowest_strike(kind) };
+    if lateral.abs() <= half_width && z >= lowest && z <= top {
         let right = DVec3::new(tb.heading.cos(), 0.0, tb.heading.sin());
         let tower = target_kind == UnitKind::Submarine && z > BOAT_DECK;
         let outline = Outline {
@@ -940,29 +978,23 @@ fn strike(state: &SimState, r: &Round, laid: &Laid) -> Fate {
     }
 }
 
-/// A round short or over: where it meets the water (out of reach: at the gun's longest
-/// range). A round at height `z` over the target's plane comes down at its descent angle:
-/// over the target by z / tan(descent) when it passes high (never past the gun's longest
-/// range), short of it when it is already below the water there.
+/// A round short or over: where it meets the water. A round at height `z` over the target's
+/// plane comes down at its descent angle: over the target by z / tan(descent) when it passes
+/// high (never past the gun's longest range), short of it when it is already below the water
+/// there.
 fn water_fate(r: &Round, laid: &Laid) -> Fate {
     let Laid {
         traj,
-        beyond,
         los,
         perp,
         future,
         lateral,
-        along,
         z,
         ..
     } = *laid;
-    let (range, time, origin) = (traj.range, traj.time, r.origin);
-    let water = if beyond > 0.0 {
-        DVec3::new(origin.x, 0.0, origin.z) + los * (range + along) + perp * lateral
-    } else {
-        let over = miss_over(z, traj.descent, r.gun.table.max_range(), range);
-        future + perp * lateral + los * over
-    };
+    let (range, time) = (traj.range, traj.time);
+    let over = miss_over(z, traj.descent, r.gun.table.max_range(), range);
+    let water = future + perp * lateral + los * over;
     (ShellOutcome::Water, DVec3::new(water.x, 0.0, water.z), time)
 }
 

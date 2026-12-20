@@ -877,3 +877,219 @@ fn an_ai_battleship_opens_fire_on_an_enemy_destroyer() {
         .count();
     assert!(at_dd > 0, "the battleship fires at the destroyer");
 }
+
+#[test]
+fn the_ai_laying_error_spread_shrinks_with_skill() {
+    // Evenly within ± `Max error angle` × (1 − skill), in training and in elevation: the
+    // extreme draws reach the edge, the middle draw is dead on; elite crews have none.
+    let max_deg: f64 = 3.0;
+    let mut last = f64::INFINITY;
+    for rating in 0..=4 {
+        let skill = crate::asw::Skill::from_rating(rating).0;
+        let edge = max_deg.to_radians() * (1.0 - skill);
+        let (lo_t, lo_e) = ai_laying_error(max_deg, skill, 1.0, [0.0, 0.0]);
+        let (hi_t, hi_e) = ai_laying_error(max_deg, skill, 1.0, [1.0, 1.0]);
+        assert!((lo_t + edge).abs() < 1e-12 && (lo_e + edge).abs() < 1e-12);
+        assert!((hi_t - edge).abs() < 1e-12 && (hi_e - edge).abs() < 1e-12);
+        assert_eq!(ai_laying_error(max_deg, skill, 1.0, [0.5, 0.5]), (0.0, 0.0));
+        // Evenly spread: the mean absolute error is half the edge.
+        let n = 1000;
+        let mean = (0..n)
+            .map(|k| {
+                let u = (f64::from(k) + 0.5) / f64::from(n);
+                ai_laying_error(max_deg, skill, 1.0, [u, 0.5]).0.abs()
+            })
+            .sum::<f64>()
+            / f64::from(n);
+        assert!((mean - 0.5 * edge).abs() < 1e-6, "rating {rating}: {mean}");
+        assert!(edge < last, "rating {rating}: the spread shrinks");
+        last = edge;
+    }
+    assert_eq!(last, 0.0, "elite crews lay dead on");
+}
+
+#[test]
+fn ai_aim_points_lie_on_the_box_above_the_water() {
+    // A 78 m merchant, keel 6.8 m under the sea, top 12 m above it, her box's middle 1 m
+    // aft of her reference point.
+    for (u, v) in [(0.0, 0.0), (1.0, 1.0), (0.5, 0.5), (0.2, 0.9)] {
+        let (along, height) = ai_aim_point(-1.0, 78.0, -6.8, 12.0, u, v);
+        assert!(
+            (along + 1.0).abs() <= AI_AIM_LENGTH_SHARE * 78.0 + 1e-9,
+            "{along}"
+        );
+        assert!((0.0..=12.0).contains(&height), "{height}");
+    }
+    assert_eq!(
+        ai_aim_point(0.0, 78.0, -6.8, 12.0, 1.0, 0.0),
+        (0.45 * 78.0, 0.0)
+    );
+    // A box resting above the sea (a raised hull part) is laid on from its bottom.
+    assert_eq!(ai_aim_point(0.0, 10.0, 2.0, 6.0, 0.5, 0.0), (0.0, 2.0));
+    // A boat wholly under the water: her highest point.
+    assert_eq!(ai_aim_point(0.0, 67.0, -12.0, -1.5, 0.3, 0.7).1, -1.5);
+}
+
+#[test]
+fn the_ai_burst_and_pause_law() {
+    // Pause = ((1 − skill) + 0.2) × a random part of `Max fire wait`.
+    for (skill, share) in [(0.2, 1.0), (0.6, 0.6), (0.8, 0.4), (1.0, 0.2)] {
+        assert!((ai_pause(12.0, skill, 1.0) - 12.0 * share).abs() < 1e-12);
+        assert!((ai_pause(12.0, skill, 0.25) - 3.0 * share).abs() < 1e-12);
+        assert_eq!(ai_pause(12.0, skill, 0.0), 0.0);
+    }
+    // Bursts of at most 10 from a 25-round load: 10, 10, 5; the gun's own round time inside
+    // a burst, the round time plus the pause after it, the reload plus the pause after the
+    // load.
+    let mut gun = GunParams::stand_in_flak();
+    gun.clip = 25;
+    gun.round_interval = 0.2;
+    gun.reload = 4.0;
+    let mut m = Mount::new(Arc::new(gun));
+    let pause = ai_pause(7.0, 0.8, 0.5);
+    let mut waits = Vec::new();
+    for _ in 0..25 {
+        let before = m.cooldown;
+        after_round(&mut m, pause, false);
+        waits.push(m.cooldown - before);
+    }
+    let ends: Vec<usize> = (0..25).filter(|&k| waits[k] > 0.25).collect();
+    assert_eq!(ends, [9, 19, 24]);
+    assert!((waits[0] - 0.2).abs() < 1e-12);
+    assert!((waits[9] - (0.2 + pause)).abs() < 1e-12);
+    assert!((waits[24] - (0.2 + 4.0 + pause)).abs() < 1e-12);
+    assert_eq!(m.volleys, 3);
+}
+
+#[test]
+fn no_ai_gunnery_warm_up_by_default() {
+    // Faithful: the first volley at a target lays as well as the hundredth. The extra
+    // `ai_gunnery_warmup` (on in OpenSH+) restores the ranging: 10 × at the first volley,
+    // falling to 1 × by the 40th; light flak never ranges.
+    use crate::fidelity::{Fidelity, Profile, Switch};
+    let (mut state, escort, _boat, _plane) = escort_scene(900.0, GunParams::stand_in_ship_gun());
+    assert!(!state.fidelity.on(Switch::AiGunneryWarmup));
+    state.guns.rows[escort.index()].mounts[0].ranged = 0;
+    assert_eq!(ai_error_scale(&state, escort, 0, GunRole::Surface), 1.0);
+    state.set_fidelity(Fidelity::new(Profile::OpenShPlus));
+    assert_eq!(ai_error_scale(&state, escort, 0, GunRole::Surface), 10.0);
+    assert_eq!(
+        ai_error_scale(&state, escort, 0, GunRole::AntiAircraft),
+        1.0
+    );
+    state.guns.rows[escort.index()].mounts[0].ranged = 20;
+    assert!((ai_error_scale(&state, escort, 0, GunRole::Surface) - 5.5).abs() < 1e-12);
+    state.guns.rows[escort.index()].mounts[0].ranged = 40;
+    assert_eq!(ai_error_scale(&state, escort, 0, GunRole::Surface), 1.0);
+    let mut only_warmup = Fidelity::default();
+    only_warmup.set(Switch::AiGunneryWarmup, true);
+    state.set_fidelity(only_warmup);
+    state.guns.rows[escort.index()].mounts[0].ranged = 0;
+    assert_eq!(ai_error_scale(&state, escort, 0, GunRole::Surface), 10.0);
+}
+
+/// Runs the escort scene for `seconds` with the escort's crew at `rating`, the boat held
+/// surfaced: (rounds fired at the boat, all flown as shells, hits on the boat).
+fn shell_the_boat(rating: i64, seconds: f64) -> (usize, bool, usize) {
+    let (mut state, escort, boat, plane) = escort_scene(900.0, GunParams::stand_in_ship_gun());
+    state.units[plane.index()].alive = false;
+    crate::asw::set_crew_rating(&mut state, escort, rating);
+    let mut events = Vec::new();
+    let mut seen: Vec<Tick> = Vec::new();
+    let mut flown = true;
+    for _ in 0..(seconds / DT) as u64 {
+        state.bodies[boat.index()].position = DVec3::ZERO;
+        state.bodies[escort.index()].position = DVec3::new(0.0, 0.0, -900.0);
+        state.sensors.force_hold(escort, boat);
+        step(&mut state, &[], &mut events);
+        for sh in state.guns.shells.iter().filter(|s| s.shooter == escort) {
+            if sh.fired == state.tick && !seen.contains(&sh.fired) {
+                seen.push(sh.fired);
+                flown &= sh.flight.is_some();
+            }
+        }
+    }
+    let fired = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::GunFired { unit, target: Some(t), .. } if unit == escort && t == boat))
+        .count();
+    let hits = events
+        .iter()
+        .filter(|e| matches!(e.kind, SimEventKind::ShellHit { shooter, target, .. } if shooter == escort && target == boat))
+        .count();
+    (fired, flown, hits)
+}
+
+#[test]
+fn ai_rounds_fly_as_shells_and_strike_the_hull_they_meet() {
+    // An elite crew lays dead on a point of the boat's box: its rounds, flown as real
+    // shells, strike her; a green crew's spread over ± 2.4° at 900 m mostly misses.
+    let (fired, flown, elite) = shell_the_boat(4, 90.0);
+    assert!(fired > 0, "the escort fires");
+    assert!(flown, "every round flies as a shell");
+    assert!(
+        elite > 0,
+        "an elite crew strikes the boat ({elite} of {fired})"
+    );
+    let (green_fired, _, green) = shell_the_boat(0, 90.0);
+    assert!(green_fired > 0);
+    let share = |h: usize, f: usize| h as f64 / f as f64;
+    assert!(
+        share(green, green_fired) < share(elite, fired),
+        "green {green}/{green_fired}, elite {elite}/{fired}"
+    );
+}
+
+#[test]
+fn a_flown_round_strikes_the_first_box_on_its_path_or_splashes() {
+    // A level round 2 m up flying north at 700 m/s, a 10 m box 200 m ahead.
+    let flight = |y: f64| Flight {
+        at: DVec3::new(0.0, y, 0.0),
+        velocity: DVec3::new(0.0, 0.0, -700.0),
+        drag: 0.0,
+        fuse: NO_FUSE,
+        reach: NO_FUSE,
+    };
+    let mark = HullMark::of(&crate::state::Body {
+        position: DVec3::new(0.0, 0.0, -200.0),
+        ..crate::state::Body::default()
+    });
+    let parts = [PartBox {
+        centre: DVec3::new(0.0, 1.0, 0.0),
+        half: DVec3::new(5.0, 4.0, 3.0),
+        part: Part::Hull,
+    }];
+    let fly = |mut f: Flight, lowest: f64| {
+        for n in 0..200 {
+            match surface_advance(&mut f, n as f64 * DT, lowest, &mark, &parts) {
+                Strike::Flying => {}
+                end => return end,
+            }
+        }
+        Strike::Flying
+    };
+    // Struck on the near face (the box's after end faces the gun: 5 m from her middle).
+    match fly(flight(2.0), 0.0) {
+        Strike::Struck(Part::Hull, local, world) => {
+            assert!((local.x + 5.0).abs() < 1e-6, "{local}");
+            assert!((world.z + 195.0).abs() < 1e-6, "{world}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Over the top (6 m up): it passes and falls far beyond.
+    match fly(flight(6.0), 0.0) {
+        Strike::Water(p) => assert!(p.z < -300.0, "{p}"),
+        other => panic!("{other:?}"),
+    }
+    // Planned: where it falls with nothing in the way.
+    let (end, ticks) = surface_plan(flight(6.0));
+    assert!(end.z < -300.0 && ticks > 1, "{end} {ticks}");
+    // Coming down just short of the box (meeting the sea about 190 m out): a fused round
+    // bursts on the water, solid shot runs on under it into the hull.
+    let dropping = flight(0.36);
+    assert!(matches!(fly(dropping, 0.0), Strike::Water(_)));
+    assert!(matches!(
+        fly(dropping, -UNDERWATER_HIT),
+        Strike::Struck(Part::Hull, ..)
+    ));
+}

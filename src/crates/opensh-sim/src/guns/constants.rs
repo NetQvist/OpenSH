@@ -60,36 +60,64 @@ pub const LAY_TIME: f64 = 5.0;
 pub const RANGE_ESTIMATE_ERROR: f64 = 0.05;
 /// Height above the waterline aimed at (m; gunners aimed at the waterline). *Guess.*
 pub const AIM_HEIGHT: f64 = 0.5;
-/// Error in elevation of an AI gun's laying (σ, radians, × the crew factor
-/// [`skill_error_factor`]): the vertical spread at the target is this × the range (about
-/// 1.4 m at 900 m). *Guess* (a layer's error of about a mil); the range error alone gives
-/// almost none on a flat trajectory.
-pub const AI_ELEVATION_ERROR: f64 = 0.0015;
-/// AI gunners find the range on a new target by the fall of shot: the first volley's
-/// bearing and elevation errors ([`AI_ELEVATION_ERROR`], the data's `Max error angle`) are
-/// this many times the settled ones, falling linearly to them over
-/// [`AI_RANGING_VOLLEYS`] volleys ([`ranging_factor`]). *Guess*, fitted so that a stock
-/// merchant shelling a surfaced boat at 900 m does its first damage only after 3–6 minutes,
-/// then bursts every minute or two. Counted in volleys, so a gun that fires faster (the
-/// data's round time and `Max fire wait`) finds the range sooner. Surface guns only: light
-/// flak walks its tracer onto the target within a burst (*our choice*).
-pub const AI_RANGING_START: f64 = 10.0;
-/// Volleys at one target after which an AI gun's errors are settled ([`AI_RANGING_START`]).
-/// *Guess* (about 3½ minutes of the stock 4.7-inch merchant gun).
-pub const AI_RANGING_VOLLEYS: u32 = 40;
-
-/// The factor on an AI gun's bearing and elevation errors after `volleys` volleys at its
-/// current target: [`AI_RANGING_START`] at the first, falling linearly to 1 at
-/// [`AI_RANGING_VOLLEYS`].
-pub fn ranging_factor(volleys: u32) -> f64 {
-    let left = 1.0 - f64::from(volleys) / f64::from(AI_RANGING_VOLLEYS.max(1));
-    1.0 + (AI_RANGING_START - 1.0) * left.max(0.0)
+/// The factor on an AI surface gun's laying errors after `volleys` volleys at its current
+/// target, with the extra `ai_gunnery_warmup` on (`documentation/simulation/fidelity.md`):
+/// `start` at the first, falling linearly to 1 at `settled` volleys (the tunables
+/// `guns.ai_ranging_start` and `guns.ai_ranging_volleys`). Without the extra the factor is 1.
+pub fn ranging_factor(volleys: u32, start: f64, settled: f64) -> f64 {
+    let left = 1.0 - f64::from(volleys) / settled.max(1.0);
+    1.0 + (start - 1.0) * left.max(0.0)
 }
 
-/// The skill of the default `CrewRating` 3 ([`crate::asw::Skill::from_rating`]): the crew the fitted
-/// [`AI_ELEVATION_ERROR`] is for (the rating scales it in proportion to
-/// [`skill_error_factor`]: green 4 ×, elite none).
+/// The skill of the default `CrewRating` 3 ([`crate::asw::Skill::from_rating`]): the crew the
+/// extra `ai_gunnery_warmup`'s vertical error (the tunable `guns.ai_elevation_error`) is
+/// set for (the rating scales it in proportion to [`skill_error_factor`]: green 4 ×, elite
+/// none).
 pub const DEFAULT_SKILL: f64 = 0.8;
+
+/// An AI gun lays on a random point within this share of the target's length either side of
+/// the middle of her box (*reference*), at a random height between the waterline (or the
+/// box's bottom, if higher) and its top ([`ai_aim_point`]).
+pub const AI_AIM_LENGTH_SHARE: f64 = 0.45;
+
+/// Where an AI gun lays on a target's box for one volley: `centre` (m forward of the unit's
+/// reference point) and `length` of the box along her, `bottom` and `top` its heights above
+/// the sea (m); `u`, `v` uniform in 0..1. Returns the point's place along her (m forward)
+/// and its height above the sea: within [`AI_AIM_LENGTH_SHARE`] × `length` of `centre`,
+/// between the waterline (or `bottom`, if higher) and `top`; a box wholly under the water
+/// is laid on at its top, her highest point.
+pub fn ai_aim_point(centre: f64, length: f64, bottom: f64, top: f64, u: f64, v: f64) -> (f64, f64) {
+    let along = centre + (2.0 * u - 1.0) * AI_AIM_LENGTH_SHARE * length;
+    let low = bottom.max(0.0);
+    let height = if top <= low {
+        top
+    } else {
+        low + v * (top - low)
+    };
+    (along, height)
+}
+
+/// An AI gun's laying error for one volley (rad, training and elevation): each drawn evenly
+/// (`train`, `elevate` uniform in 0..1) within ± `max_error_deg` (the data's `Max error
+/// angle`) × the crew's spread factor ([`skill_error_factor`]: 1 − skill) × `scale` (1; the
+/// extra `ai_gunnery_warmup`'s [`ranging_factor`] while a gun finds the range).
+pub fn ai_laying_error(
+    max_error_deg: f64,
+    skill: f64,
+    scale: f64,
+    [train, elevate]: [f64; 2],
+) -> (f64, f64) {
+    let max = max_error_deg.to_radians() * skill_error_factor(skill) * scale;
+    ((2.0 * train - 1.0) * max, (2.0 * elevate - 1.0) * max)
+}
+
+/// An AI crew's pause before its next volley (s; *reference*): ((1 − skill) + 0.2) × a
+/// random part `u` (uniform 0..1) of the data's `Max fire wait` ([`skill_pause_factor`]); the
+/// gun's own round time or reload (*data*) comes on top ([`after_round`]).
+pub fn ai_pause(max_fire_wait: f64, skill: f64, u: f64) -> f64 {
+    u * max_fire_wait * skill_pause_factor(skill)
+}
+
 /// Hits down to this depth below the waterline count (m): the low end of the spread
 /// strikes at or just below the waterline, a round falling well short splashes (the
 /// observer, 2026-12-13). *Guess* (was 1 m, unsupported).
@@ -151,9 +179,10 @@ pub fn aim_height(aim: AimPoint, hull_height: f64) -> f64 {
 }
 
 /// A round's muzzle speed varies by an even draw of up to this either way along the barrel
-/// (m/s; twoteam/behaviour_spec_two_team.md 6.10 (A), round 5). Applied to the rounds flown
-/// as real shells (at aircraft, [`super::flak::launch`]); a round at a surface target keeps
-/// the range table's dispersion.
+/// (m/s; *reference*; twoteam/behaviour_spec_two_team.md 6.10 (A), round 5). Applied to the
+/// rounds flown as real shells ([`super::flak::launch`]: every round at an aircraft and an AI
+/// ship's rounds at ships and boats); the player's rounds at a surface target keep the range
+/// table's dispersion.
 pub const MUZZLE_SPEED_SPREAD: f64 = 20.0;
 /// Muzzle height of a boat's or ship's gun above the sea (m). *Guess.*
 pub const MUZZLE_HEIGHT: f64 = 3.0;

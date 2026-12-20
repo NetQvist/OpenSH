@@ -103,8 +103,9 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   integrity). All checks pass. Hits at the waterline are a minority (an OAE trace over
   four seeds: 33 of 234 hits, 1 in 7, land 0.2 m up or lower), but each holes a
   400-point compartment by up to about 0.6, so a pack boat floods only after several.
-- Current rules (the AI surface guns' ranging, the 0.8 m waterline band, casing hits
-  reaching the deck gun and the rooms' gear but not the tower's): stock 89–90 rounds,
+- With the AI surface guns' ranging (now the extra `ai_gunnery_warmup`), the AI's rounds
+  decided against an outline when fired, the 0.8 m waterline band and casing hits reaching
+  the deck gun and the rooms' gear but not the tower's: stock 89–90 rounds,
   8–14 hits, first damage 73 / 232 / 166 / 141 s, integrity 1.00 at 2 min on every seed,
   1.00 / 0.98 / 0.91 / 0.90 at 5 min, 1.00 / 0.90 / 0.82 / 0.84 at 10 min, no leak, afloat
   and level; the items reported are mostly the rooms' gear (fuel tank, batteries, diesels,
@@ -114,6 +115,13 @@ first casualty; then integrity, flooding and men down at 3, 5 and 10 min:
   346–404 s on three seeds, afloat at 0.33 on one; GWX 1696–1763 rounds, 255–308 hits,
   first hit 28–43 s, integrity 0.30–0.41 at 10 min, afloat. Dive test: stock 0–1 hits
   before she is under, hull 1.00; OAE one seed lost; GWX none. All checks pass.
+- Current rules: an AI ship's rounds fly as real shells against the target's hull parts,
+  laid on a random point of her box with only the data's even error × (1 − skill) and the
+  muzzle-speed spread (`guns.md`, "AI gunnery"). Not yet measured on the real data: the
+  shelling figures above (first damage, hits, integrity) are owed again. Synthetic
+  (`guns::tests::ai_rounds_fly_as_shells_and_strike_the_hull_they_meet`, the stand-in ship
+  gun bow-on at 900 m from a stopped surfaced boat, 90 s): an elite crew strikes her with
+  every round (11 of 11), a green one with none of 7.
 
 Escort rates of fire (`real_gunfire_slow_escort_rates`: every escort class, cfg `UnitType` 3–4,
 its 1942-06 fit, stopped broadside 900 m from the stopped, surfaced boat, 120 s; every

@@ -7,6 +7,8 @@
 //! numbers, not a drag law); quadratic drag is the textbook form for supersonic shells.
 //! A table of (elevation → range, time of flight, descent angle) is computed once per gun.
 
+use glam::DVec3;
+
 /// Gravity (m/s²).
 pub const G: f64 = 9.81;
 /// Integration step of the trajectory (s).
@@ -154,6 +156,89 @@ impl RangeTable {
     }
 }
 
+/// Integration step of [`height_at`] (s): the step a shell flown tick by tick takes (five
+/// a tick, `flak`). *Ours.*
+const FLIGHT_STEP: f64 = 0.01;
+/// Longest flight [`height_at`] follows (s). *Ours*, a bound only (a round within its gun's
+/// reach arrives well before).
+const LONGEST_FLIGHT: f64 = 120.0;
+
+/// Height (m, relative to the muzzle) at which a shell leaving at `muzzle_speed` and
+/// `elevation` (rad) with drag `drag` passes the horizontal distance `range` (m), flown by
+/// the steps of a shell in flight; `None` if it never gets that far (it falls below 10 km
+/// under the muzzle or flies longer than two minutes first).
+pub fn height_at(muzzle_speed: f64, drag: f64, elevation: f64, range: f64) -> Option<f64> {
+    let (mut x, mut y) = (0.0_f64, 0.0_f64);
+    let (mut vx, mut vy) = (
+        muzzle_speed * elevation.cos(),
+        muzzle_speed * elevation.sin(),
+    );
+    let steps = (LONGEST_FLIGHT / FLIGHT_STEP) as u32;
+    for _ in 0..steps {
+        if x >= range {
+            return Some(y);
+        }
+        let v = (vx * vx + vy * vy).sqrt();
+        let (px, py) = (x, y);
+        vx += -drag * v * vx * FLIGHT_STEP;
+        vy += (-drag * v * vy - G) * FLIGHT_STEP;
+        x += vx * FLIGHT_STEP;
+        y += vy * FLIGHT_STEP;
+        if x >= range {
+            let f = (range - px) / (x - px).max(1e-12);
+            return Some(py + (y - py) * f);
+        }
+        if y < -10_000.0 || vx <= 0.0 {
+            return None;
+        }
+    }
+    None
+}
+
+/// The elevation (rad) that lays a shell of `muzzle_speed` and `drag` on a point `range` m
+/// off and `rise` m above the muzzle (below: negative), from the estimate `start` (the range
+/// table's elevation): corrected by the height it passes there, a few times; the estimate
+/// itself where the point is out of reach.
+pub fn lay_elevation(muzzle_speed: f64, drag: f64, range: f64, rise: f64, start: f64) -> f64 {
+    let range = range.max(1.0);
+    let mut e = start + (rise / range).atan();
+    for _ in 0..4 {
+        let Some(h) = height_at(muzzle_speed, drag, e, range) else {
+            return start;
+        };
+        let off = rise - h;
+        if off.abs() < 0.01 {
+            break;
+        }
+        e += (off / range).atan();
+    }
+    e
+}
+
+/// Where a straight segment from `a` to `b` first enters an upright box (`centre`, `half`
+/// extents, in the same frame): the share 0..=1 of the way along it (0 when `a` lies
+/// inside), `None` if it misses the box.
+pub fn segment_box(a: DVec3, b: DVec3, centre: DVec3, half: DVec3) -> Option<f64> {
+    let d = b - a;
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for k in 0..3 {
+        let (lo, hi) = (centre[k] - half[k], centre[k] + half[k]);
+        if d[k].abs() < 1e-12 {
+            if a[k] < lo || a[k] > hi {
+                return None;
+            }
+            continue;
+        }
+        let (t0, t1) = ((lo - a[k]) / d[k], (hi - a[k]) / d[k]);
+        enter = enter.max(t0.min(t1));
+        leave = leave.min(t0.max(t1));
+        if enter > leave {
+            return None;
+        }
+    }
+    Some(enter)
+}
+
 /// Dispersion of one shot against a surface target (metres, one standard deviation).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dispersion {
@@ -228,6 +313,53 @@ mod tests {
         assert!(p.time > 2.6 && p.time < 4.0, "time {}", p.time);
         assert!(p.elevation.to_degrees() < 3.0);
         assert!(t.at(20_000.0).is_none());
+    }
+
+    #[test]
+    fn a_laid_shell_passes_the_point_it_is_laid_on() {
+        let t = RangeTable::new(750.0, 14_175.0, 43.0, 43.0);
+        // The table's trajectory comes back to the muzzle height at its range.
+        let p = t.at(3000.0).unwrap();
+        let h = height_at(750.0, t.drag, p.elevation, 3000.0).unwrap();
+        assert!(h.abs() < 0.5, "{h}");
+        // Laid 3 m below the muzzle at 900 m, and 4 m above it at 3 km.
+        for (range, rise) in [(900.0, -3.0), (3000.0, 4.0)] {
+            let start = t.at(range).unwrap().elevation;
+            let e = lay_elevation(750.0, t.drag, range, rise, start);
+            let h = height_at(750.0, t.drag, e, range).unwrap();
+            assert!((h - rise).abs() < 0.05, "{range} m: {h}");
+        }
+        // Out of reach: none.
+        assert!(height_at(750.0, t.drag, 0.01, 30_000.0).is_none());
+    }
+
+    #[test]
+    fn a_segment_enters_a_box_at_its_near_face() {
+        let (c, h) = (DVec3::ZERO, DVec3::new(5.0, 2.0, 3.0));
+        let u = segment_box(
+            DVec3::new(-10.0, 0.0, 0.0),
+            DVec3::new(10.0, 0.0, 0.0),
+            c,
+            h,
+        );
+        assert!((u.unwrap() - 0.25).abs() < 1e-12);
+        // Passing over it, or stopping short: none.
+        let over = segment_box(
+            DVec3::new(-10.0, 3.0, 0.0),
+            DVec3::new(10.0, 3.0, 0.0),
+            c,
+            h,
+        );
+        assert!(over.is_none());
+        let short = segment_box(
+            DVec3::new(-10.0, 0.0, 0.0),
+            DVec3::new(-6.0, 0.0, 0.0),
+            c,
+            h,
+        );
+        assert!(short.is_none());
+        // Starting inside: at once.
+        assert_eq!(segment_box(DVec3::ZERO, DVec3::X, c, h), Some(0.0));
     }
 
     #[test]
