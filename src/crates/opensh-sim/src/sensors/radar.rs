@@ -5,6 +5,11 @@
 //! `ProbInsideArc` when its echo is in range. Contacts are held while echoes keep coming.
 //! A radar that is on and working radiates: enemy warning receivers hear it
 //! (`sensors::warning::emitters`).
+//!
+//! The enemy's radar rule lives here too ([`enemy_rate`], [`enemy_echo`]): a set of
+//! `AI_Sensors.dat` sees a target's seen area inside its band by the enemy's detection rule
+//! (`super::detect`) at the observer's detection rounds. The aircraft's radar runs it
+//! (`air`).
 
 use std::sync::Arc;
 
@@ -27,10 +32,12 @@ pub const RADAR_HORIZON: f64 = 4120.0;
 /// Visible height of a ship's echo as a share of its mast height (as the visual
 /// silhouette, `sensors`). *Guess.*
 pub const SHIP_ECHO_HEIGHT: f64 = 0.4;
-/// Visible height of a surfaced boat (m; as `sensors`, `air`).
+/// Visible height of a surfaced boat (m; as `sensors`).
 pub const BOAT_ECHO_HEIGHT: f64 = 2.5;
-/// Echo of a snorkel head (m²; as `air`). *Guess.*
+/// Echo of a snorkel head for the boats' own radar (m²). *Guess.*
 pub const SNORKEL_ECHO: f64 = 0.5;
+/// Echo of a raised periscope head for the boats' own radar (m²). *Guess.*
+pub const PERISCOPE_ECHO: f64 = 0.1;
 /// A surfaced boat's radar is swamped from this sea state (WMO; waves over the aerial).
 /// *Guess* (the packs' documents: the radar goes off in high waves).
 pub const SWAMP_SEA_STATE: f64 = 6.0;
@@ -343,8 +350,8 @@ impl RadarState {
 }
 
 /// The radar's range against an echo of `area` m² (m): the set's range at its reference
-/// echo `Surface`, falling with the fourth root of the area below it (radar equation,
-/// as the enemy radars' `air::radar_range`), × the family's range factor, × health (set
+/// echo `Surface`, falling with the fourth root of the area below it (radar equation),
+/// × the family's range factor, × health (set
 /// and aerial; crew where the data says so). The weather's clutter lowers the echo
 /// (`super::clutter`) before it comes here.
 pub fn radar_range(set: &ElectronicSet, family: &RadarFamily, area: f64, health: f64) -> f64 {
@@ -366,7 +373,7 @@ pub fn radar_horizon(aerial: f64, height: f64) -> f64 {
 /// The echo a unit shows a radar at `from` (area m², height of its top m), if any: a
 /// ship its silhouette (length or beam × [`SHIP_ECHO_HEIGHT`] × mast, blended by the
 /// aspect), a surfaced boat length × [`BOAT_ECHO_HEIGHT`], a snorkelling boat
-/// [`SNORKEL_ECHO`], a raised periscope head above the water `air::PERISCOPE_ECHO`, an
+/// [`SNORKEL_ECHO`], a raised periscope head above the water [`PERISCOPE_ECHO`], an
 /// aircraft its presented area at its height; props that are no contacts (buoys, icebergs:
 /// `ShipParams::contact`) none.
 pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Option<(f64, f64)> {
@@ -399,7 +406,7 @@ pub fn echo(state: &SimState, t: UnitId, from: DVec3, aspect_weight: f64) -> Opt
             } else if p.keel_depth(body) <= p.depths.periscope
                 && super::periscope::head_exposed(state, t)
             {
-                Some((crate::air::PERISCOPE_ECHO, 1.0))
+                Some((PERISCOPE_ECHO, 1.0))
             } else {
                 None
             }
@@ -822,6 +829,101 @@ pub fn view(state: &SimState, id: UnitId) -> Option<RadarView> {
             })
             .collect(),
     })
+}
+
+/// What one enemy radar has of one target in a round ([`enemy_rate`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnemyRadarLook {
+    /// Horizontal distance from the aerial (m).
+    pub range: f64,
+    /// The target's seen area inside the set's band, after the weather's clutter (m²;
+    /// [`enemy_echo`], `super::clutter::Clutter::through`).
+    pub area: f64,
+    /// The sea figure at the observer (m; `super::detect::wave_figure`).
+    pub waves: f64,
+    /// The weather clutter's range factor on the strength
+    /// (`super::clutter::Clutter::range_factor`; 1 without clutter).
+    pub clutter: f64,
+}
+
+/// The enemy radar's rate (per second) on one target (twoteam/ai_escorts_spec_two_team.md
+/// 2.2–2.5 (A)): within the set's `MaxRange`, no radar horizon, with only the area beyond its
+/// `MinSurface` counting (none at or below it); the strength by the enemy's detection rule
+/// (`super::detect::ai_strength`: the distance fall-off over the set's range, the `Sim.cfg
+/// [Radar]` `Waves factor` and `Enemy surface factor` terms) times the clutter's range factor,
+/// rescaled by the `[Radar]` `Sensitivity` over its `Detection time`
+/// (`super::detect::ai_rate`). A round's chance and the ×200 for a held contact are
+/// `super::detect::look_chance`'s.
+pub fn enemy_rate(family: &RadarFamily, set: &crate::air::RadarSet, look: &EnemyRadarLook) -> f64 {
+    use super::detect::{AiKeys, AiLook, ai_rate, ai_strength};
+    let in_reach = look.range <= set.max_range && look.area > set.min_surface;
+    if !in_reach {
+        return 0.0;
+    }
+    let keys = AiKeys {
+        detection_time: family.detection_time,
+        sensitivity: family.sensitivity,
+        waves: family.sim_waves,
+        surface: family.surface,
+        ..Default::default()
+    };
+    let ai = AiLook {
+        distance: look.range,
+        band: (0.0, set.max_range),
+        visibility: f64::INFINITY,
+        light: 1.0,
+        waves: look.waves,
+        area: look.area,
+        min_surface: set.min_surface,
+        target_speed: 0.0,
+        own_speed: 0.0,
+        noise: 1.0,
+    };
+    let s = keys.sensitivity;
+    ai_rate(
+        ai_strength(&keys, s, &ai) * look.clutter.max(0.0),
+        s,
+        keys.detection_time,
+    )
+}
+
+/// The seen area (m²) unit `t` shows an enemy radar at `from` whose band starts `low` m above
+/// the sea, if any (twoteam/ai_escorts_spec_two_team.md 2.4, 2.14 (A)): a ship always, a boat
+/// surfaced or at periscope depth with a raised mast above the water; the area is the eyes'
+/// (`super::seen_area`: hull side, end and deck by the angle off her bow, the tower, the raised
+/// masts, each inside the band). Other units show none.
+pub fn enemy_echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
+    let info = state.units.get(t.index())?;
+    if !info.alive || !super::is_contact(&state.class_of(t).params) {
+        return None;
+    }
+    let shows = match (&state.class_of(t).params, info.kind) {
+        (ClassParams::Ship(_), UnitKind::Ship) => true,
+        (ClassParams::Submarine(p), UnitKind::Submarine) => {
+            let body = &state.bodies[t.index()];
+            crate::physics::SubmarineParams::surfaced(body)
+                || (p.keel_depth(body) <= p.depths.periscope
+                    && super::periscope::exposure(state, t).is_some())
+        }
+        _ => false,
+    };
+    if !shows {
+        return None;
+    }
+    let area = super::seen_area(state, t, from, low);
+    (area > 0.0).then_some(area)
+}
+
+/// The lower edge of an enemy radar set's band (m above the sea): its record's `MinHeight`
+/// (`AI_Sensors.dat`, at least 0; `asw::AswLibrary::radar_low`), 0 when the library has
+/// none for it.
+pub fn enemy_band_low(state: &SimState, set: &crate::air::RadarSet) -> f64 {
+    state
+        .asw
+        .library
+        .as_ref()
+        .and_then(|l| l.radar_low.get(&set.name.to_ascii_lowercase()).copied())
+        .unwrap_or(0.0)
 }
 
 impl Default for RadarTrack {

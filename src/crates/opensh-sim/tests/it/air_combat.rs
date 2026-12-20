@@ -249,6 +249,14 @@ fn a_bomber_with_both_prefers_the_ship_and_a_patrol_aircraft_the_boat() {
             DVec3::new(0.0, 300.0, -8000.0),
             180.0,
         );
+        // Unarmed until it holds both: the larger ship shows sooner, and the choice ranks
+        // only the targets held.
+        w.state.air.set_stores(plane, Vec::new());
+        let held = |w: &World, t: UnitId| {
+            w.state.air.radar_holds(plane, t) || w.state.sensors.holds(plane, t)
+        };
+        let both = w.run_until(300.0, |w| held(w, ship) && held(w, boat));
+        assert!(both.is_some(), "type {unit_type} holds both");
         w.state.air.set_stores(
             plane,
             vec![bomb(), bomb(), StoreParams::stock_air_depth_charge()],

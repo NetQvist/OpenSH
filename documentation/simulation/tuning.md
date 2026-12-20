@@ -77,6 +77,7 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `damage.realistic_sinking_factor` | 3 | 1–10 | × | *guess* | ships flood this many times slower with "Realistic ship sinking time" on, only with the extra `realistic_damage_factors` (`damage-ships.md`, Sinking pace; `damage::ship::REALISTIC_SINKING_FACTOR` is the default) |
 | `asw.attack_star_interval` | 60 | 10–3600 | s | *guess* | Hard escorts: how often an attacking escort fires a star shell at night (`escorts/contacts-and-crews.md`, Star shells; `asw::escort::STAR_INTERVAL_ENGAGED` is the default) |
 | `asw.listener_standoff` | 300 | 0–500 | m | *ours* | how close the listener of an attack plan comes to the remembered contact (`escorts/hunt-and-plans.md`, Group roles; `asw::escort::LISTENER_STANDOFF` is the default) |
+| `air.homing_check_interval` | 1 | 0.05–60 | s | *guess* | how often an aircraft's homing torpedo checks whether it reaches the boat (`aircraft.md`, Homing torpedoes; `air::homing::CHECK_INTERVAL` is the default) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

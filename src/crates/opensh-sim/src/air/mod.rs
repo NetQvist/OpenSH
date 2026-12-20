@@ -3,16 +3,18 @@
 //! numbers and sources: `documentation/simulation/aircraft.md`, "Aircraft".
 //!
 //! Aircraft are units (`UnitKind::Aircraft`) moved by this module, not by physics
-//! ([`flight`]); `Body::position.y` is the height above the sea. Every second (staggered by
-//! unit) an aircraft thinks: radar sweep, target choice, fuel and damage checks; every tick
-//! it flies towards its goal and, in an attack run, releases its stick. Stores fall under
+//! ([`flight`]); `Body::position.y` is the height above the sea. Its radar looks at its
+//! detection rounds by the enemy's radar rule (`sensors::radar::enemy_rate`, the aircraft's
+//! height as the aerial); every second (staggered by unit) it thinks: target choice and fuel;
+//! every tick it flies towards its goal and, in an attack run, releases its stick. Only the
+//! crash rules end a sortie early ([`parts`]). Stores fall under
 //! gravity; on the water a bomb that strikes a hull explodes there, everything else goes
 //! into the water as a charge of `asw` (sinks at its `fall_speed`, explodes at its depth
 //! ± precision: `DepthChargeLaunched`, `DepthChargeDetonated`, `Explosion`), so the
 //! damage model's shock path applies. An aerial torpedo (`T` pylon) is a bomb-type store
 //! when it is a store (GWX's `AirTorpedo`) and a gun when the gun library mounts it (GWX's
-//! racks); none runs in the water ([`torpedo`] keeps saved runs). A data set's homing rule
-//! drops a homing torpedo with the first stick on a boat ([`homing`]).
+//! racks); none runs in the water ([`torpedo`] keeps saved runs). With the pack option on, a
+//! data set's homing rule drops a homing torpedo with the first stick on a boat ([`homing`]).
 
 mod attack;
 pub mod data;
@@ -93,14 +95,13 @@ pub const RELEASE_WINDOW_PER_SKILL: f64 = 450.0;
 /// A level bomber's window grows by this per extra bomb of the stick (m;
 /// twoteam/behaviour_spec_two_team.md 11.5 (A)).
 pub const RELEASE_WINDOW_PER_EXTRA_BOMB: f64 = 40.0;
-/// A bomb is let go only with the target at least this far below the aircraft (m;
-/// twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// A bomb is let go only with the target at least this far below the aircraft (m; *ours*).
 pub const RELEASE_MIN_ABOVE_TARGET: f64 = 20.0;
-/// Cross-track miss under which a bomb is let go: this plus (1 - skill) times
-/// [`CROSS_HEIGHT_SHARE`] of the height (m; twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// Miss of the aim point across the track under which a bomb is let go: this plus
+/// (1 − skill) times [`CROSS_HEIGHT_SHARE`] of the height (m; *ours*).
 pub const CROSS_LIMIT_BASE: f64 = 50.0;
-/// Share of the height added to the cross-track limit for a crew without skill
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A): a tenth).
+/// Share of the height added to the cross-track limit for a crew without skill (*ours*: a
+/// tenth).
 pub const CROSS_HEIGHT_SHARE: f64 = 0.1;
 /// Spacing of a level bomber's stick on the water (m): one store about every 40 m of travel
 /// (twoteam/behaviour_spec_two_team.md 2.10 (A); no data key holds it).
@@ -114,13 +115,9 @@ pub const RELEASE_GATE_MIN: f64 = 250.0;
 /// The release rate inside the window is at most this (per s; twoteam/behaviour_spec_two_team.md
 /// 11.5 (A): for the aircraft that are not level bombers; a level bomber's stick has no cap).
 pub const RELEASE_RATE_MAX: f64 = 4.0;
-/// An aircraft's radar keeps a track it no longer paints this long (s) before the track's
-/// progress is forgotten. *Guess.* (Its attack keeps the target the data's `Lost contact
-/// time` after the last detection, dived or not, as the ships keep a contact: it makes its
-/// passes over the dead-reckoned datum while it has stores.)
-pub const RADAR_TRACK_MEMORY: f64 = 30.0;
-/// Damage share at which an aircraft breaks off and returns (*guess*: damaged aircraft
-/// usually broke off their attack).
+/// Damage share at which an aircraft breaks off and returns, only with the
+/// `aircraft_damage_abort` extra on (`fidelity`; *guess*: damaged aircraft usually broke
+/// off their attack). Without it only the crash rules end a sortie ([`parts::crashes`]).
 pub const ABORT_DAMAGE: f64 = 0.5;
 /// Fuel kept in hand beyond the distance home (m of cruise range). *Guess.*
 pub const FUEL_RESERVE: f64 = 50_000.0;
@@ -137,25 +134,11 @@ pub const ARRIVAL: f64 = 1000.0;
 pub const SEARCH_LEG: f64 = 10_000.0;
 /// Patrol height when the mission gives none (m). *Guess.*
 pub const DEFAULT_HEIGHT: f64 = 300.0;
-/// Radar detection time at zero range (s); grows with range like the visual time. *Guess.*
-pub const RADAR_TIME: f64 = 5.0;
-/// Radar range factor: full range against echoes this many times the set's
-/// `MinSurface`, falling with the fourth root of the area below (radar equation). *Guess.*
-pub const RADAR_FULL_ECHO: f64 = 16.0;
-/// Radar horizon per square root of height (m per √m, 4/3 earth radius).
-const RADAR_HORIZON: f64 = 4120.0;
-/// Echo area of a snorkel head (m²). *Guess.*
-pub const SNORKEL_ECHO: f64 = 0.5;
-/// Echo area of a periscope head (m²). *Guess.*
-pub const PERISCOPE_ECHO: f64 = 0.1;
-/// Visible height of a surfaced boat for the radar horizon and echo (m; as `sensors`).
-const BOAT_HEIGHT: f64 = 2.5;
 /// Range out to which an aircraft's guns strafe the target during the run (m). *Guess.*
 pub const STRAFE_RANGE: f64 = 1200.0;
-/// Height of a ship's radar echo above the water (m): its echo area is length × this.
-/// *Guess* (hull and superstructure of a merchant or escort; a surfaced boat is
-/// [`BOAT_HEIGHT`]).
-const SHIP_ECHO_HEIGHT: f64 = 8.0;
+/// Top of a ship without a model above her reference point (m; the dive's aim, `think`).
+/// *Guess* (hull and superstructure of a merchant or escort).
+const SHIP_TOP: f64 = 8.0;
 /// An aircraft holding a hostile submarine calls its side's escorts within this range to
 /// the sighting (m). *Our choice* (voice radio between aircraft and ships of a group).
 pub const SPOT_CALL_RANGE: f64 = 30_000.0;
@@ -218,12 +201,12 @@ pub enum AttackPhase {
     Breakaway,
 }
 
+/// A contact the aircraft's radar holds: kept the enemy contact's grace after its last
+/// detection (`sensors::detect::CONTACT_GRACE`).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct RadarTrack {
     target: UnitId,
-    progress: f64,
-    held: bool,
     last_seen: Tick,
 }
 
@@ -555,7 +538,7 @@ impl AirState {
     pub fn radar_holds(&self, aircraft: UnitId, target: UnitId) -> bool {
         self.rows
             .get(aircraft.index())
-            .is_some_and(|r| r.radar_tracks.iter().any(|t| t.target == target && t.held))
+            .is_some_and(|r| r.radar_tracks.iter().any(|t| t.target == target))
     }
 }
 
@@ -570,11 +553,11 @@ enum Prey {
     Aircraft,
 }
 
-/// The aircraft's per-tick buffer (`scratch`): one radar sweep's echoes (boat, time to
-/// hold it).
+/// The aircraft's per-tick buffer (`scratch`): one radar round's looks (target, rate,
+/// whether its eyes hold the target).
 #[derive(Default)]
 pub(crate) struct AirScratch {
-    seen: Vec<(UnitId, f64)>,
+    seen: Vec<(UnitId, f64, bool)>,
 }
 
 #[cfg(test)]
@@ -600,8 +583,6 @@ mod release_tests {
         ];
         row.radar_tracks = vec![RadarTrack {
             target: UnitId(1),
-            progress: 1.0,
-            held: true,
             last_seen: Tick(0),
         }];
         air.rows.push(row);

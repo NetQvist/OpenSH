@@ -1,4 +1,4 @@
-//! What an aircraft may attack: prey, stores against it, preferences, echo and radar range.
+//! What an aircraft may attack: prey, stores against it, preferences, radar reach; damage.
 
 use super::*;
 
@@ -23,7 +23,8 @@ pub struct Burst {
 /// 11.4 (A)): a class with crash parts takes it part by part ([`parts::burst_damage`]) and
 /// comes down by the crash rules ([`parts::crashes`]); one without takes it in its pool of
 /// hit points by the burst's fall-off at its presented radius (all of it on a contact) and
-/// comes down when the pool is spent.
+/// comes down when the pool is spent. A damaged aircraft goes on with its attack: only the
+/// crash rules end a sortie, unless the `aircraft_damage_abort` extra is on ([`breaks_off`]).
 pub(crate) fn shell_burst(state: &mut SimState, id: UnitId, b: Burst, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let i = id.index();
@@ -92,9 +93,22 @@ pub(crate) fn shell_burst(state: &mut SimState, id: UnitId, b: Burst, events: &m
     });
     if down {
         bring_down(state, id, b.by, events);
-    } else if health <= 1.0 - ABORT_DAMAGE && state.air.rows[i].mode == AirMode::Attack {
+    } else if state.air.rows[i].mode == AirMode::Attack
+        && breaks_off(
+            state
+                .fidelity
+                .on(crate::fidelity::Switch::AircraftDamageAbort),
+            health,
+        )
+    {
         state.air.rows[i].mode = AirMode::Return;
     }
+}
+
+/// Whether an attacking aircraft at `health` (0..1) breaks off and goes home: never, unless
+/// the `aircraft_damage_abort` extra is on (`abort`), and then at [`ABORT_DAMAGE`] damage.
+pub fn breaks_off(abort: bool, health: f64) -> bool {
+    abort && health <= 1.0 - ABORT_DAMAGE
 }
 
 /// The aircraft is brought down (by `by`'s fire, or striking the sea): it glides down with
@@ -262,32 +276,41 @@ pub(super) fn prey_alive(
     }
 }
 
-/// Echo area of a boat or ship for the radar (m²), `None` if it shows nothing above the
-/// water.
-pub(super) fn echo_area(state: &SimState, id: UnitId) -> Option<f64> {
-    if state.units[id.index()].kind == UnitKind::Ship {
-        let (l, _) = state.class_of(id).length_beam();
-        return Some(l * SHIP_ECHO_HEIGHT);
-    }
-    let body = &state.bodies[id.index()];
-    let (keel, periscope, snorkel) = boat_depth(state, id)?;
-    if SubmarineParams::surfaced(body) {
-        let (l, _) = state.class_of(id).length_beam();
-        Some(l * BOAT_HEIGHT)
-    } else if snorkel {
-        Some(SNORKEL_ECHO)
-    } else if keel <= periscope && crate::sensors::periscope::head_exposed(state, id) {
-        Some(PERISCOPE_ECHO)
+/// How far an enemy radar `set` can see an echo of `area` m² (m): its `MaxRange` when the
+/// area exceeds its `MinSurface`, else 0. No radar horizon limits it; within that reach the
+/// enemy's detection rule decides how fast (`sensors::radar::enemy_rate`).
+pub fn radar_range(set: &RadarSet, area: f64) -> f64 {
+    if area > set.min_surface {
+        set.max_range.max(0.0)
     } else {
-        None
+        0.0
     }
 }
 
-/// Radar range against an echo of `area` m² (m; 0 = not seen).
-pub fn radar_range(set: &RadarSet, area: f64) -> f64 {
-    let min = set.min_surface.max(0.01);
-    if area < min {
-        return 0.0;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_aircraft_breaks_off_only_with_the_extra() {
+        // 0.6 damage (health 0.4): by default it keeps attacking.
+        assert!(!breaks_off(false, 0.4));
+        assert!(!breaks_off(false, 0.0));
+        // The extra restores the break-off at half damage.
+        assert!(breaks_off(true, 0.4));
+        assert!(breaks_off(true, 0.5));
+        assert!(!breaks_off(true, 0.6));
     }
-    set.max_range * (area / (RADAR_FULL_ECHO * min)).powf(0.25).min(1.0)
+
+    #[test]
+    fn the_reach_is_the_range_beyond_the_smallest_echo() {
+        let set = RadarSet {
+            name: "ASVMarkIII".into(),
+            max_range: 12_000.0,
+            min_surface: 0.3,
+        };
+        assert_eq!(radar_range(&set, 167.0), 12_000.0);
+        assert_eq!(radar_range(&set, 0.3), 0.0);
+        assert_eq!(radar_range(&set, 0.1), 0.0);
+    }
 }

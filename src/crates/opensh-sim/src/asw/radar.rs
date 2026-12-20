@@ -226,6 +226,9 @@ mod tests {
         let surfaced = ship_radar_range(&set, 167.0);
         assert!((surfaced - 10_000.0).abs() < 1.0, "{surfaced}");
         // A periscope head is below this set's smallest echo.
-        assert_eq!(ship_radar_range(&set, crate::air::PERISCOPE_ECHO), 0.0);
+        assert_eq!(
+            ship_radar_range(&set, crate::sensors::radar::PERISCOPE_ECHO),
+            0.0
+        );
     }
 }

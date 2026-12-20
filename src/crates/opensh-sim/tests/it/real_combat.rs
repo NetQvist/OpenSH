@@ -89,7 +89,7 @@ fn real_combat_aircraft_classes_and_libraries() {
                 r.max_range,
                 r.min_surface,
                 air::radar_range(r, 67.0 * 2.5),
-                air::radar_range(r, air::SNORKEL_ECHO)
+                air::radar_range(r, opensh_sim::sensors::radar::SNORKEL_ECHO)
             );
         }
         assert!(!planes.is_empty());

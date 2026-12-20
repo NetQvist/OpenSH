@@ -33,8 +33,6 @@ impl Default for RadarTrack {
     fn default() -> Self {
         Self {
             target: UnitId(0),
-            progress: 0.0,
-            held: false,
             last_seen: Tick(0),
         }
     }
@@ -141,8 +139,6 @@ mod tests {
             });
             r.radar_tracks = vec![RadarTrack {
                 target: UnitId(0),
-                progress: 0.37,
-                held: true,
                 last_seen: Tick(44),
             }];
             r.target = Some(UnitId(0));
@@ -186,6 +182,7 @@ mod tests {
             position: DVec3::new(1.0, -10.0, 2.0),
             until: Tick(99),
             charge: Some(2100.5),
+            next: Tick(61),
         });
         a.bases
             .push((crate::state::Side::Allies, DVec3::new(-5.0e5, 0.0, 2.0e5)));

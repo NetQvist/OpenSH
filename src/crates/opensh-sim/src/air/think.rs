@@ -374,16 +374,16 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
 /// model object alone (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the masts: parts
 /// the model holds as separate objects below it are not included)), read with the class's
 /// other data
-/// (`asw::AswState::tops`); without a model a boat's [`BOAT_HEIGHT`], a ship's
-/// [`SHIP_ECHO_HEIGHT`] (*guess*).
+/// (`asw::AswState::tops`); without a model a boat's surfaced silhouette height
+/// (`sensors::radar::BOAT_ECHO_HEIGHT`), a ship's [`SHIP_TOP`] (*guesses*).
 fn target_top(state: &SimState, t: Option<UnitId>) -> f64 {
-    let Some(t) = t else { return SHIP_ECHO_HEIGHT };
+    let Some(t) = t else { return SHIP_TOP };
     if let Some(top) = state.asw.tops.get(&state.class_of(t).model) {
         return *top;
     }
     match state.units[t.index()].kind {
-        UnitKind::Submarine => BOAT_HEIGHT,
-        _ => SHIP_ECHO_HEIGHT,
+        UnitKind::Submarine => crate::sensors::radar::BOAT_ECHO_HEIGHT,
+        _ => SHIP_TOP,
     }
 }
 

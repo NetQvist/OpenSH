@@ -1,4 +1,4 @@
-//! The aircraft's tick: carriers, take-off, radar sweeps, sighting reports.
+//! The aircraft's tick: carriers, take-off, radar rounds, sighting reports.
 
 use super::*;
 
@@ -24,8 +24,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if !state.air.rows[i].started {
             start(state, id);
         }
+        radar_sweep(state, id);
         if (state.tick.0 + i as u64).is_multiple_of(u64::from(TICKS_PER_SECOND)) {
-            radar_sweep(state, id);
             think(state, id, events);
         }
         if state.air.rows[i].mode == AirMode::Landed {
@@ -194,18 +194,40 @@ pub(super) fn start(state: &mut SimState, id: UnitId) {
     }
 }
 
-/// One radar sweep a second: build, hold and drop tracks on hostile boats.
+/// The aircraft's radar at its detection rounds (`sensors::detect::Rounds`): the enemy's
+/// radar rule (`sensors::radar::enemy_rate`) on every hostile boat or ship showing a seen
+/// area inside the set's band, from the aircraft's height as the aerial (the weather's
+/// clutter at that height), within the set's `MaxRange` and beyond its `MinSurface`, with no
+/// radar horizon. A round's chance is `1 − e^(−rate·L)`, ×200 on a contact the radar already
+/// holds (at least 50 a second) or its eyes hold (`sensors::detect::look_chance`); a contact
+/// not caught again is kept the 3 s grace after its last detection
+/// (`sensors::detect::CONTACT_GRACE`), then dropped.
 pub(super) fn radar_sweep(state: &mut SimState, id: UnitId) {
+    use crate::sensors::detect::{self, CONTACT_GRACE, Known};
     let i = id.index();
+    let tick = state.tick;
+    // A contact not caught again within the grace is dropped, between rounds too.
+    state.air.rows[i]
+        .radar_tracks
+        .retain(|k| tick.0.saturating_sub(k.last_seen.0) as f64 * DT < CONTACT_GRACE);
+    // Between rounds nothing more (and no copy of the set every tick).
+    let Some(round) = state.sensors.rounds.round(id, tick) else {
+        return;
+    };
     let Some(set) = state.air.rows[i].radar.clone() else {
         return;
     };
-    let tick = state.tick;
     let me = state.bodies[i].position;
     let side = state.units[i].side;
-    // The weather's clutter under the aircraft (`sensors::clutter`).
+    let aerial = me.y.max(1.0);
+    let family = state.sensors.radar.family;
+    // The weather's clutter at the aircraft (`sensors::clutter`) and the sea under it.
     let clutter = crate::sensors::clutter::at_unit(state, id, me);
     let band = crate::sensors::warning::Band::of_enemy_set(&set);
+    let sea = crate::weather::local_sea::unit_sea_state(state, id)
+        .unwrap_or(state.sensors.environment.sea_state);
+    let waves = detect::wave_figure_of(sea);
+    let low = crate::sensors::radar::enemy_band_low(state, &set);
     let mut scratch = std::mem::take(&mut state.scratch.air);
     let seen = &mut scratch.seen;
     seen.clear();
@@ -217,43 +239,44 @@ pub(super) fn radar_sweep(state: &mut SimState, id: UnitId) {
         {
             continue;
         }
-        let Some(area) = echo_area(state, t) else {
+        let Some(area) = crate::sensors::radar::enemy_echo(state, t, me, low) else {
             continue;
         };
-        let tp = state.bodies[t.index()].position;
-        let range = horizontal(tp - me);
-        let target_height = if info.kind == UnitKind::Ship {
-            SHIP_ECHO_HEIGHT
-        } else if area > 1.0 {
-            BOAT_HEIGHT
-        } else {
-            1.0
+        let range = horizontal(state.bodies[t.index()].position - me);
+        let look = crate::sensors::radar::EnemyRadarLook {
+            range,
+            area: clutter.through(band, area, range, aerial),
+            waves,
+            clutter: clutter.range_factor(band),
         };
-        let horizon = RADAR_HORIZON * (me.y.max(0.0).sqrt() + target_height.sqrt());
-        let area = clutter.through(band, area, range, me.y.max(1.0));
-        let r_eff = (radar_range(&set, area) * clutter.range_factor(band)).min(horizon);
-        if range <= r_eff && r_eff > 0.0 {
-            seen.push((t, RADAR_TIME * (1.0 + range / r_eff)));
+        let rate = crate::sensors::radar::enemy_rate(&family, &set, &look);
+        if rate > 0.0 {
+            seen.push((t, rate, state.sensors.holds(id, t)));
         }
     }
+    let seed = state.seed;
     let row = &mut state.air.rows[i];
-    for (t, time) in seen.iter() {
-        match row.radar_tracks.iter_mut().find(|k| k.target == *t) {
-            Some(k) => {
-                k.progress = (k.progress + 1.0 / time).min(1.0);
-                k.held |= k.progress >= 1.0;
-                k.last_seen = tick;
-            }
+    for &(t, rate, eyes) in seen.iter() {
+        let known = if row.radar_tracks.iter().any(|k| k.target == t) {
+            Known::Own
+        } else if eyes {
+            Known::Helped
+        } else {
+            Known::No
+        };
+        let chance = detect::look_chance(rate, known, Some(round));
+        let draw = detect::draw(seed, tick, id, t, detect::RADAR);
+        if draw.partial_cmp(&chance) != Some(std::cmp::Ordering::Less) {
+            continue;
+        }
+        match row.radar_tracks.iter_mut().find(|k| k.target == t) {
+            Some(k) => k.last_seen = tick,
             None => row.radar_tracks.push(RadarTrack {
-                target: *t,
-                progress: 1.0 / time,
-                held: 1.0 / time >= 1.0,
+                target: t,
                 last_seen: tick,
             }),
         }
     }
-    row.radar_tracks
-        .retain(|k| (tick.0 - k.last_seen.0) as f64 * DT <= RADAR_TRACK_MEMORY);
     state.scratch.air = scratch;
 }
 
@@ -310,4 +333,177 @@ pub(super) fn announce(
             target,
         },
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
+    use crate::sensors::radar::{EnemyRadarLook, enemy_echo, enemy_rate};
+
+    /// A surfaced boat (Axis) at the origin and a patrol aircraft (Allies) `range` m north
+    /// at 300 m with an ASV set of 12 km and 0.3 m².
+    fn world(seed: u64, range: f64) -> (SimState, UnitId, UnitId) {
+        let mut state = SimState::new(seed);
+        let boat = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams {
+                ship: ShipParams {
+                    hull: HullDims {
+                        length: 67.1,
+                        beam: 6.2,
+                        draught: 4.8,
+                    },
+                    mass: 761.0e3,
+                    propulsion: Propulsion {
+                        max_speed: 17.0 * KNOT,
+                        ..Propulsion::default()
+                    },
+                    ..ShipParams::default()
+                },
+                submerged_mass: 865.0e3,
+                ..SubmarineParams::default()
+            }),
+        });
+        let plane = state.add_class(UnitClass {
+            name: "plane".into(),
+            model: String::new(),
+            params: ClassParams::Aircraft(AircraftParams::stand_in_patrol()),
+        });
+        let b = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            true,
+            Body::default(),
+        );
+        let p = state.spawn(
+            "plane",
+            UnitKind::Aircraft,
+            Side::Allies,
+            plane,
+            false,
+            Body {
+                position: DVec3::new(0.0, 300.0, -range),
+                heading: std::f64::consts::PI,
+                speed: 60.0,
+                ..Body::default()
+            },
+        );
+        state.air.set_radar(
+            p,
+            Some(RadarSet {
+                name: "ASVMarkIII".into(),
+                max_range: 12_000.0,
+                min_surface: 0.3,
+            }),
+        );
+        (state, b, p)
+    }
+
+    /// One tick of the aircraft's radar alone: the rounds, then its look.
+    fn tick(state: &mut SimState, plane: UnitId) {
+        crate::sensors::begin_rounds(state);
+        radar_sweep(state, plane);
+        state.tick = state.tick.next();
+    }
+
+    #[test]
+    fn a_surfaced_boat_is_gained_at_the_rules_rate_and_lost_after_the_grace() {
+        let range = 10_000.0;
+        // The rule's rate on her from the aircraft (no clutter, a calm sea).
+        let (state, boat, plane) = world(0, range);
+        let set = state.air.rows[plane.index()].radar.clone().unwrap();
+        let from = state.bodies[plane.index()].position;
+        let area = enemy_echo(&state, boat, from, 0.0).expect("a surfaced boat shows");
+        let rate = enemy_rate(
+            &state.sensors.radar.family,
+            &set,
+            &EnemyRadarLook {
+                range,
+                area,
+                waves: crate::sensors::detect::wave_figure_of(state.sensors.environment.sea_state),
+                clutter: 1.0,
+            },
+        );
+        assert!(rate > 0.0 && rate < 1.0, "{rate}");
+        // The mean time to the first detection over many seeds: 1 / rate, plus about half a
+        // round (0.7–1.3 s) for the round that ends at the catch.
+        let seeds = 400;
+        let mut total = 0.0;
+        for seed in 0..seeds {
+            let (mut state, boat, plane) = world(seed, range);
+            let mut t = None;
+            for _ in 0..(600 * 20) {
+                tick(&mut state, plane);
+                if state.air.radar_holds(plane, boat) {
+                    t = Some(state.tick.seconds());
+                    break;
+                }
+            }
+            total += t.expect("gained within ten minutes");
+        }
+        let mean = total / f64::from(seeds as u32);
+        let expected = 1.0 / rate + 0.5;
+        eprintln!("rate {rate:.4}/s: mean {mean:.1} s, expected {expected:.1} s");
+        assert!(
+            (mean / expected - 1.0).abs() < 0.15,
+            "mean {mean:.1} s, expected {expected:.1} s"
+        );
+        // Held, she is renewed at every round (×200); dived deep she shows nothing, and the
+        // contact goes 3 s after its last detection.
+        let (mut state, boat, plane) = world(1, range);
+        while !state.air.radar_holds(plane, boat) {
+            tick(&mut state, plane);
+        }
+        for _ in 0..(30 * 20) {
+            tick(&mut state, plane);
+            assert!(state.air.radar_holds(plane, boat));
+        }
+        state.bodies[boat.index()].position.y = -60.0;
+        let last = state.air.rows[plane.index()].radar_tracks[0].last_seen;
+        let mut gone = None;
+        for _ in 0..(10 * 20) {
+            tick(&mut state, plane);
+            if !state.air.radar_holds(plane, boat) {
+                gone = Some((state.tick.0 - 1 - last.0) as f64 * DT);
+                break;
+            }
+        }
+        let gone = gone.expect("the contact is dropped");
+        assert!((gone - 3.0).abs() < 1e-9, "{gone}");
+    }
+
+    #[test]
+    fn no_radar_horizon_and_nothing_beyond_the_range_or_the_smallest_echo() {
+        // 11.9 km at 300 m is beyond the old radar horizon to a 2.5 m hull (about 78 km is
+        // not, but the boat at 11.9 km is well inside); beyond 12 km nothing.
+        let (state, boat, plane) = world(0, 11_900.0);
+        let set = state.air.rows[plane.index()].radar.clone().unwrap();
+        let family = state.sensors.radar.family;
+        let from = state.bodies[plane.index()].position;
+        let area = enemy_echo(&state, boat, from, 0.0).unwrap();
+        let look = |range: f64, area: f64| EnemyRadarLook {
+            range,
+            area,
+            waves: 0.0,
+            clutter: 1.0,
+        };
+        assert!(enemy_rate(&family, &set, &look(11_900.0, area)) > 0.0);
+        assert_eq!(enemy_rate(&family, &set, &look(12_100.0, area)), 0.0);
+        // At or below the set's smallest echo: no chance.
+        assert_eq!(enemy_rate(&family, &set, &look(1000.0, 0.3)), 0.0);
+        // Nearer is faster.
+        assert!(
+            enemy_rate(&family, &set, &look(2000.0, area))
+                > enemy_rate(&family, &set, &look(8000.0, area))
+        );
+        // A deep boat shows nothing.
+        let (mut state, boat, plane) = world(0, 5000.0);
+        state.bodies[boat.index()].position.y = -60.0;
+        let from = state.bodies[plane.index()].position;
+        assert_eq!(enemy_echo(&state, boat, from, 0.0), None);
+    }
 }

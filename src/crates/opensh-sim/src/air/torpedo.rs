@@ -3,7 +3,8 @@
 //! that makes it run (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read), round 4):
 //! GWX's `AirTorpedo` is a bomb-type store ([`super::AirLibrary::torpedo_store`]) and its
 //! racks are gun mounts (`guns::data::GunLibrary::mounts`); stock and OAE aircraft carry no
-//! aerial torpedoes. A run loaded from a save goes on as before: at [`AIR_TORPEDO_DEPTH`]
+//! aerial torpedoes. A saved homing one hunts only with the `pack_air_homing_torpedoes`
+//! option on. A run loaded from a save goes on as before: at [`AIR_TORPEDO_DEPTH`]
 //! and [`AIR_TORPEDO_SPEED`] on its heading for its range; the first ship or surfaced boat
 //! whose hull it meets takes a contact explosion of its damage record's effect (rolled
 //! between `MinEF` and `MaxEF`, on the damage model's scale, `damage::EffectScale`). Model:
@@ -42,7 +43,8 @@ pub struct TorpedoRun {
 }
 
 /// A torpedo store reaches the water at `point`: a straight one starts its run, a homing
-/// one its hunt for the boat it was dropped on ([`super::homing::launch`]).
+/// one its hunt for the boat it was dropped on ([`super::homing::launch`]) only with the
+/// `pack_air_homing_torpedoes` option on (otherwise it is lost).
 pub(super) fn enter(
     state: &mut SimState,
     store: &FallingStore,
@@ -52,9 +54,12 @@ pub(super) fn enter(
 ) {
     let charge = effect_charge(state, store.aircraft, &torpedo.damage, 0);
     if torpedo.homing {
+        let allowed = state
+            .fidelity
+            .on(crate::fidelity::Switch::PackAirHomingTorpedoes);
         if let Some(t) = store
             .target
-            .filter(|t| state.units[t.index()].kind == UnitKind::Submarine)
+            .filter(|t| allowed && state.units[t.index()].kind == UnitKind::Submarine)
         {
             let search = torpedo.range / super::homing::HOMING_SPEED;
             super::homing::launch(

@@ -46,11 +46,28 @@ pub fn release_rate(speed: f64, ahead: f64, window: f64) -> f64 {
     (speed.max(0.0) / half).min(RELEASE_RATE_MAX)
 }
 
-/// The largest cross-track miss at which a store is let go (m): 50 m plus a tenth of the
-/// height for a crew without skill, less as the skill grows (twoteam/behaviour_spec_two_team.md
-/// 11.5 (A)). Nothing is drawn at random across the track.
+/// The largest miss of the aim point across the track at which a store is let go (m):
+/// 50 m + (1 − skill) × a tenth of the height (*ours*). Nothing is drawn at random across
+/// the track.
 pub fn cross_limit(skill: f64, height: f64) -> f64 {
     CROSS_LIMIT_BASE + (1.0 - skill.clamp(0.0, 1.0)) * CROSS_HEIGHT_SHARE * height.max(0.0)
+}
+
+/// Whether a crew of `skill` at `height` may let a store go with the aim point `ahead` m
+/// beyond and `across` m to the side of its stores' point of impact ([`drop_miss`]) and
+/// `below` m under the aircraft (*ours*): the aim point inside the along-track window
+/// `window` (both ways), within [`cross_limit`] across the track, and at least
+/// [`RELEASE_MIN_ABOVE_TARGET`] below.
+pub fn in_release_window(
+    (ahead, across): (f64, f64),
+    window: f64,
+    skill: f64,
+    height: f64,
+    below: f64,
+) -> bool {
+    ahead.abs() <= window
+        && across.abs() <= cross_limit(skill, height)
+        && below >= RELEASE_MIN_ABOVE_TARGET
 }
 
 /// Where a store let go now comes down (its height is the aircraft's). It leaves with the
@@ -138,13 +155,10 @@ pub(super) fn release(state: &mut SimState, id: UnitId, events: &mut Vec<SimEven
             return;
         }
         // Let go only inside the window (a hard limit both ways), with the target ahead and
-        // more than 20 m below, and the path within the skill's cross-track limit
-        // (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+        // at least 20 m below, and the path within the skill's cross-track limit (*ours*).
         let skill = crate::asw::crew_skill(state, id);
-        if ahead.abs() > window
-            || body.position.y - tp.y < RELEASE_MIN_ABOVE_TARGET
-            || across.abs() > cross_limit(skill, body.position.y)
-        {
+        let below = body.position.y - tp.y;
+        if !in_release_window((ahead, across), window, skill, body.position.y, below) {
             return;
         }
         if level {
@@ -415,6 +429,21 @@ mod tests {
         );
         let aim = attack_height(500.0, 5.0, reach, full, 100.0);
         assert!((aim - (5.0 - DIVE_AIM_ANGLE.tan() * 500.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_release_window_at_two_skills() {
+        // At 300 m: an elite crew (1.0) lets go within 50 m of the aim point across the
+        // track, a green one (0.2) within 74 m; never on a target less than 20 m below.
+        let window = 100.0;
+        assert!(in_release_window((10.0, 49.0), window, 1.0, 300.0, 300.0));
+        assert!(!in_release_window((10.0, 51.0), window, 1.0, 300.0, 300.0));
+        assert!(in_release_window((10.0, -73.0), window, 0.2, 300.0, 300.0));
+        assert!(!in_release_window((10.0, -75.0), window, 0.2, 300.0, 300.0));
+        assert!(!in_release_window((0.0, 0.0), window, 0.2, 300.0, 19.0));
+        assert!(in_release_window((0.0, 0.0), window, 0.2, 300.0, 20.0));
+        // Along the track the window holds both ways.
+        assert!(!in_release_window((-101.0, 0.0), window, 1.0, 300.0, 300.0));
     }
 
     #[test]

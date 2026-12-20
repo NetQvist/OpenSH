@@ -68,7 +68,7 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `campaign_air_takeoff_delay` | extra | campaign aircraft take off after a delay | not yet wired |
 | `campaign_air_direction_finding` | extra | direction-finding fixes on the boat's radio messages send campaign aircraft to her | not yet wired |
 | `ai_gunnery_warmup` | extra | AI gunners range in with a growing accuracy, an extra vertical error and a cap on the hull wear | not yet wired |
-| `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | not yet wired |
+| `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | `air` (`aircraft.md`, Damage: at half damage) |
 | `auto_repair_team` | extra | the repair team goes to the worst damage without an order | not yet wired |
 | `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | `sensors::acoustic` (`Command::SonarPing`, `Command::EchoSounding`): every hydrophone within the sonar's range × the tunable `sensors.ping_betrayal_reach` (1.5) detects her (`sensors-periscopes-acoustic.md`, Player sonar, Echo sounding) |
 | `merchant_flight` | extra | merchants flee from a threat | not yet wired |
