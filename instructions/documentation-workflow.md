@@ -14,8 +14,8 @@ and real-world history (`history/`): only what the data files and history source
 - **`documentation/` describes OpenSH as it is now**: its rules, values, code, the data it
   loads, its tests and its own choices. No dates, no "confirmed by", no "the user said", no
   history of how a value was reached (that lives in the commit log), and no comparison with
-  another game. Value markers that describe the engine today stay (*data*, *historical*,
-  *tuning*, *ours*, *guess*; `provenance.md`), and open values are tracked in
+  another game. Value markers that describe the engine today stay (*data*, *reference*,
+  *historical*, *tuning*, *ours*, *guess*; `provenance.md`), and open values are tracked in
   `documentation/open-values/`.
 - **Document everything important as you go**, not at the end: each finding (a format
   detail, a data quirk, a count), decision, workaround or changed behaviour is written into

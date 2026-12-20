@@ -9,6 +9,7 @@ Every documented value carries one marker:
 | Marker | Meaning |
 |--------|---------|
 | *data* | Read from a data file OpenSH loads; name the file or record ("`Sim.cfg [Mech] Waves amplitude`"). Name the data sets it was checked in. |
+| *reference* | A reference target OpenSH matches. Changed only by measuring again against the reference, never by feel or a playtest; a test that checks it keeps its tolerance. |
 | *historical* | A real-world value from a history source (`sources.md`). |
 | *tuning* / *our fit* | Set by OpenSH to meet a target from its own playtests or tests. |
 | *ours* / *our choice* | A rule OpenSH decides for itself. |
@@ -21,7 +22,8 @@ Every documented data field carries one of:
 - **Unknown**: not known; list it under "Open questions" rather than guessing.
 
 ## Value precedence
-- Data files first, then historical values, then our tuning and choices; guesses last.
+- Data files first, then *reference* values, then historical values, then our tuning and
+  choices; guesses last. A *reference* value never overrides what a data file carries.
 - **Search the data before any guess.** Many values sit in the data: weapon and sensor
   records, the sim, zones and main config blocks, unit cfg/sim/zon/dat files, mission and
   campaign files. Look for each value in all three sets (stock, OAE, GWX) and name the
