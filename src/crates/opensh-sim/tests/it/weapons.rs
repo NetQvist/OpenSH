@@ -161,6 +161,15 @@ const MERCHANT: HullDims = HullDims {
     draught: 7.0,
 };
 
+/// Time at full speed plus the distance lost while accelerating from the tube exit speed.
+fn expected_seconds(distance: f64, speed: f64) -> f64 {
+    let eject = opensh_sim::weapons::EJECT_SECONDS;
+    let exit = opensh_sim::weapons::TORPEDO_LENGTH / eject;
+    eject
+        + distance / speed
+        + (speed - exit).powi(2) / (2.0 * opensh_sim::weapons::ACCELERATION * speed)
+}
+
 #[test]
 fn run_time_and_range_per_setting() {
     for (setting, &(kn, range)) in SPEEDS_KN.iter().enumerate() {
@@ -175,13 +184,7 @@ fn run_time_and_range_per_setting() {
             .iter()
             .find(|e| matches!(e.kind, SimEventKind::TorpedoRanOut { torpedo } if torpedo == t))
             .expect("ran out");
-        // The run starts when the torpedo is out of its tube, after the eject time, and
-        // builds from the boat's speed (here none) at `ACCELERATION`
-        // (twoteam/behaviour_spec_two_team.md 2.20 (A)).
-        let v = kn * KNOT;
-        let expected = range / v
-            + v / (2.0 * opensh_sim::weapons::ACCELERATION)
-            + opensh_sim::weapons::EJECT_SECONDS;
+        let expected = expected_seconds(range, kn * KNOT);
         let seconds = end.tick.seconds();
         assert!(
             (seconds - expected).abs() <= 0.06,
@@ -195,6 +198,65 @@ fn run_time_and_range_per_setting() {
         // (the torpedo starts nose at the bow's tip and slides out its own length first)
         assert!((-p.z - 33.5 - HALF_TORPEDO - range).abs() < 1.0, "{p}");
         assert!(p.x.abs() < 1e-6);
+    }
+}
+
+#[test]
+fn four_tubes_keep_moving_and_level_at_the_ordered_depth() {
+    use opensh_sim::time::DT;
+    // Both rows dive from the surface, then rise from a submerged launch.
+    // The second duration clears the tube partway through a tick.
+    for (eject, boat_depth, ordered) in [(1.2, 0.0, 20.0), (1.271, 12.0, 2.0)] {
+        let (mut state, boat, _) = scenario_with(
+            SubmarineFit {
+                eject_seconds: eject,
+                ..fit()
+            },
+            None,
+        );
+        state.bodies[boat.index()].position.y = -boat_depth;
+        let class = state.units[boat.index()].class.0 as usize;
+        if let ClassParams::Submarine(sub) = &mut state.classes[class].params {
+            sub.tube_mouths = Box::new([
+                Some([-0.5, -2.0, -28.0]),
+                Some([0.5, -2.0, -28.0]),
+                Some([-0.5, -4.0, -28.0]),
+                Some([0.5, -4.0, -28.0]),
+            ]);
+        }
+        let orders: Vec<_> = (0..4)
+            .map(|tube| fire(boat, tube, 0.0, ordered, 2))
+            .collect();
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        let shots: [UnitId; 4] = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                SimEventKind::TorpedoFired { torpedo, .. } => Some(torpedo),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        let slide = opensh_sim::weapons::TORPEDO_LENGTH / eject;
+        for _ in 0..(16.0 / DT) as usize {
+            let before = shots.map(|t| state.bodies[t.index()].position);
+            step(&mut state, &[], &mut events);
+            for (&t, start) in shots.iter().zip(before) {
+                let body = state.bodies[t.index()];
+                let run = state.weapons.run(t).unwrap();
+                assert_eq!(run.depth, ordered);
+                assert!(
+                    body.position.distance(start) >= slide * DT - 1e-8,
+                    "{eject}: {body:?}"
+                );
+                let remaining = (ordered - body.depth()) * (ordered - boat_depth).signum();
+                assert!(remaining >= -1e-6, "overshoot: {body:?}");
+            }
+        }
+        for t in shots {
+            assert!((state.bodies[t.index()].depth() - ordered).abs() < 0.01);
+        }
     }
 }
 
@@ -336,10 +398,7 @@ fn hit_on_stationary_broadside_target() {
     assert!((hit.2.z - (-1000.0 + 8.0)).abs() < 1e-6, "{}", hit.2);
     assert!(hit.2.x.abs() < 1e-6);
     let distance = 1000.0 - 8.0 - 33.5 - HALF_TORPEDO;
-    let v = 40.0 * KNOT;
-    let expected = distance / v
-        + v / (2.0 * opensh_sim::weapons::ACCELERATION)
-        + opensh_sim::weapons::EJECT_SECONDS;
+    let expected = expected_seconds(distance, 40.0 * KNOT);
     assert!(
         (hit.0.seconds() - expected).abs() <= 0.06,
         "{} vs {expected}",

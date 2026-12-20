@@ -18,6 +18,16 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-20 — torpedoes stalled at tube exit and overshot their depth
+- What happened: torpedoes paused after sliding out. Fast shots from different tube rows
+  could cross the selected depth while still pitched steeply.
+- Cause: the run inherited only boat speed. The depth keeper allowed too little distance
+  to level at the existing pitch rate.
+- Fix: carry the axial slide speed into the run, split the exit tick and allow enough
+  room for the pitch to return to level.
+- Prevention / migrated to: the four-tube regression checks motion and depth every tick
+  during a dive and a rise, including an eject time between ticks.
+
 ### 2026-12-20 — a damage field skipped in the save as "set each tick"
 - What happened: every real save round trip failed in all three sets: the restored damage
   table had no boat rooms marked above the sea (`Row::dry`), the running one had them.

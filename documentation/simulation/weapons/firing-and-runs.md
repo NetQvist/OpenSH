@@ -2,9 +2,9 @@
 
 **Fire.** `Command::Fire` succeeds if the tube is loaded and the boat's keel depth ≤
 `TorpLaunchMaxDepth` (VIIC 20 m). The torpedo is spawned (kind `Torpedo`, its class added
-to `SimState::classes` at the first shot) at the bow (stern) end of the hull, 3 m below the
-boat's reference point *(guess)*, heading along the boat (stern tubes: reversed), and runs
-at the set speed. The gyro angle (course − launch heading; for a stern tube measured from
+to `SimState::classes` at the first shot) in its tube, heading along the boat (stern tubes
+reversed). See **Tube doors** below for the starting position and ejection.
+The gyro angle (course − launch heading; for a stern tube measured from
 the reversed heading, so a stern shot at a target ahead needs nearly 180° and ends on the
 reversed heading ± the limit) is wrapped to ±180° and clamped to the dated limit (below;
 the data's `max_turn_angle` is read but replaced by it);
@@ -14,18 +14,24 @@ any setting from 1 m is run, one under 1 m runs at
 `TorpedoFired`.
 
 **Run** (`run::advance`). Per tick in 4 fixed
-sub-steps. The torpedo leaves the tube with the boat's speed and gains 5.15 m/s every second
-(`run::ACCELERATION`) up to its setting (about 3 s to 30 kt; test
+sub-steps. The torpedo keeps its exit speed along the tube. This is its length divided
+by the eject time plus the boat's velocity projected onto the launch heading
+(`flight::eject_velocity`, *our model*). Ahead motion adds speed to a bow shot and
+subtracts it from a stern shot. Speed approaches the setting at 5.15 m/s²
+(`run::ACCELERATION`, test
 `a_torpedo_gains_5_15_m_s_each_second`). After 10 m of run
 (`GYRO_TURN_AFTER`) it turns toward the gyro course at the set speed ÷ 95 m, a rate fixed by the
 setting (about 9.3°/s at 30 kt, 13.6°/s at 44 kt), so the path is a little tighter while it still
 gathers speed and a 75° turn at 30 kt takes about 8 s *(a fixed 95 m for every
-type, no data key)*. Test `gyro_turn_to_course`: at 30 kt a 90° turn ends about
-3 m inside the plain 10 m + 95 m arc. It
+type, no data key)*. Test `gyro_turn_to_course` checks the turn at 30 kt. It
 holds depth by pitch: the nose aims at `max_dive_angle` (data; 20° when unset) × the depth
 error ÷ 10 m (the full angle from 10 m off, `DEPTH_FULL_ANGLE`), the pitch changing at most
-5°/s (`PITCH_RATE`), and it moves along its pitched heading, so it eases onto its depth and
-can overshoot by a metre or two. The last step is shortened so the run ends exactly at the
+5°/s (`PITCH_RATE`). The requested angle is limited so there is enough depth left for
+this step and the return to level at that pitch rate, allowing for acceleration up to
+the set speed (*our model*). Different rows of tubes can start at different depths.
+Each sound torpedo in a salvo settles at the same ordered depth. OAE can separately
+assign a failed shot a running depth of 25 m (see `pistols-and-sightings.md`).
+The last step is shortened so the run ends exactly at the
 setting's range (`TorpedoRanOut`, `alive = false`; run time about range / speed, e.g.
 12 500 m at 30 kn = 810 s). OpenSH removes a spent torpedo at once (the same for any ship it
 would meet).
@@ -142,10 +148,11 @@ or held. The rules:
   starts at the hull's tip (`hulls` length, `TUBE_DEPTH` below the boat); the TDC's launch point (`LoadedTube::offset`) is the mouth's distance along the launch heading, else half the hull length. During the eject it
   slides along the tube, its own length (`TorpedoParams::length`: the class's model's bounding
   box along its axis, *data*, 7.1-7.5 m; `TORPEDO_LENGTH` 7.2 m where no model is found)
-  over the eject time, so its tail clears the mouth as the run starts. The door is
+  over the eject time. If its tail clears mid-tick, the remaining time advances the run.
+  Test `four_tubes_keep_moving_and_level_at_the_ordered_depth` checks both eject times
+  and both directions of depth change. The door is
   held open for that time and then shuts by itself over the same 5 s *(guess: the clip
-  played back)*; the empty tube cannot be opened again until it is reloaded. Not modelled:
-  the boat's motion added to the torpedo's at the start of its run.
+  played back)*; the empty tube cannot be opened again until it is reloaded.
 - **Reloads.** The room works on a tube (reload or unload) only with its door shut: the work
   waits while the door is held open and shuts (6.2 s after a shot); a reload or unload also
   orders the door shut. Real U-boats likewise shut the outer door and drained the tube into

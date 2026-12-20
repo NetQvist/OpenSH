@@ -343,7 +343,11 @@ pub fn fire(
     let torpedo_body = Body {
         position,
         heading: opensh_core::angle::wrap_pi(launch_heading),
-        speed,
+        speed: if eject > 0.0 {
+            super::flight::eject_velocity(&body, dir, length, eject).dot(dir)
+        } else {
+            speed
+        },
         ..Body::default()
     };
     let program = program(

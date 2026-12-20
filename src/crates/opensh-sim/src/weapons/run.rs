@@ -151,8 +151,7 @@ use opensh_core::angle::wrap_pi;
 /// The circle of a pattern's turns between legs (m; twoteam/behaviour_spec_two_team.md 2.20
 /// (A): about 105 m, not the gyro's 95 m), for every type, with no data key.
 pub const PATTERN_TURN_RADIUS: f64 = 105.0;
-/// A torpedo gains speed at this rate after leaving the tube (m/s per s: about 3 s to
-/// 30 kt).
+/// Rate at which the torpedo approaches its setting after clearing the tube (m/s²).
 pub const ACCELERATION: f64 = 5.15;
 /// The depth error (m) from which the nose takes its full `max_dive_angle` (2.20 (A): 10 m;
 /// less error, a proportional share).
@@ -170,8 +169,8 @@ pub const GYRO_TURN_AFTER: f64 = 10.0;
 /// [`PATTERN_TURN_RADIUS`]; [`pattern::steer`]; a rate fixed by the setting, so the path is
 /// tighter while the torpedo still gathers speed, 2.8 (A), round 7; no turn before
 /// [`GYRO_TURN_AFTER`]), aims its nose up or down at `max_dive_angle` × the depth error ÷
-/// [`DEPTH_FULL_ANGLE`] (the full angle beyond) with the pitch changing at most
-/// [`PITCH_RATE`], moves along its pitched heading and tests the swept segment against every
+/// [`DEPTH_FULL_ANGLE`] (the full angle beyond), allowing room to level at [`PITCH_RATE`],
+/// moves along its pitched heading and tests the swept segment against every
 /// target box (the earliest contact wins; the shooter is ignored until the torpedo is
 /// armed). An armed magnetic pistol fires as its reading of the nearest surface in reach
 /// falls ([`magnetic_reading`], 2.18 (A)), under a hull or, `floor` being the sea bed's depth
@@ -188,7 +187,8 @@ pub fn advance(
 ) -> Outcome {
     let h = dt / substeps as f64;
     for _ in 0..substeps {
-        body.speed = (body.speed + ACCELERATION * h).min(run.speed).max(0.0);
+        let dv = ACCELERATION * h;
+        body.speed = run.speed.clamp(body.speed - dv, body.speed + dv).max(0.0);
         let full = body.speed * h;
         let step = full.min(run.range - run.travelled);
         if step <= 0.0 || full <= 0.0 {
@@ -231,6 +231,12 @@ pub fn advance(
         let error = run.depth - body.depth();
         let want = -params.max_dive_angle * (error / DEPTH_FULL_ANGLE).clamp(-1.0, 1.0);
         let dp = PITCH_RATE * h;
+        // Leave enough depth to level out. At pitch p, this step and the turn back
+        // to level take at most v * (p*h + p²/(2*PITCH_RATE)) vertically, since
+        // sin(p) <= p for p >= 0. Use the higher speed even during acceleration.
+        let v = run.speed.max(body.speed);
+        let limit = ((dp * dp + 2.0 * PITCH_RATE * error.abs() / v).sqrt() - dp).max(0.0);
+        let want = want.clamp(-limit, limit);
         body.pitch += (want - body.pitch).clamp(-dp, dp);
         let (rise, horizontal) = (step * body.pitch.sin(), step * body.pitch.cos());
         let start = body.position;

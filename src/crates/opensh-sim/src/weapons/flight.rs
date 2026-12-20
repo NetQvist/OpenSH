@@ -150,6 +150,12 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
     }
 }
 
+/// Velocity during ejection, in the mission frame. The boat contributes in the
+/// opposite direction for a stern tube. Only called for a positive eject time.
+pub(super) fn eject_velocity(boat: &Body, axis: DVec3, length: f64, seconds: f64) -> DVec3 {
+    boat.forward() * boat.speed + axis * (length / seconds)
+}
+
 /// Advances torpedo `i` (if it is one and running) by one tick and resolves its outcome
 /// (`targets`: a buffer for its homing targets).
 fn advance_torpedo(
@@ -172,27 +178,32 @@ fn advance_torpedo(
         return;
     };
     let mut body = state.bodies[i];
+    let mut run_dt = DT;
     if torpedo.ejecting > 0.0 {
         // Still sliding out of the tube: it moves with the boat and starts its run at the
         // end of the eject time (twoteam/behaviour_spec_two_team.md 3.4 (A)).
         let boat = state.bodies[torpedo.shooter.index()];
-        let f = boat.forward();
-        body.position += glam::DVec3::new(f.x, 0.0, f.z) * boat.speed * DT;
-        // It slides along its tube, its own length over the eject time (nose out first).
+        // Move exactly one length relative to the boat, even when the tail clears
+        // between ticks. Keep the velocity along the tube for the start of the run.
         let total = state.weapons.launchers[torpedo.shooter.index()]
             .as_ref()
             .map_or(EJECT_SECONDS, |l| l.eject_seconds)
-            .max(DT);
-        body.position += heading_vector(body.heading) * (params.length * DT / total);
-        torpedo.ejecting -= DT;
-        // It leaves with the boat's motion and gains speed on its run (`run::advance`).
-        body.speed = boat.speed.max(0.0);
+            .max(torpedo.ejecting);
+        let slide_dt = torpedo.ejecting.min(DT);
+        let axis = body.forward();
+        let velocity = eject_velocity(&boat, axis, params.length, total);
+        body.position += velocity * slide_dt;
+        body.speed = velocity.dot(axis);
+        torpedo.ejecting -= slide_dt;
+        run_dt -= slide_dt;
         if torpedo.ejecting <= 1e-9 {
             torpedo.ejecting = 0.0;
         }
         state.bodies[i] = body;
-        state.weapons.runs[i] = Some(torpedo);
-        return;
+        if run_dt <= 1e-9 {
+            state.weapons.runs[i] = Some(torpedo);
+            return;
+        }
     }
     fill_targets(state, id, targets);
     let floor = state.seabed.depth_at(body.position.x, body.position.z);
@@ -202,7 +213,7 @@ fn advance_torpedo(
         params,
         targets,
         floor,
-        (DT, SUBSTEPS),
+        (run_dt, SUBSTEPS),
     );
     let warhead = Warhead {
         impulse: params.impulse,
