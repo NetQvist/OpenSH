@@ -274,7 +274,7 @@ impl Hud {
             &font,
             &text,
             dst,
-            &TextStyle::new(0x1, scale, TEXT_COLOUR),
+            &TextStyle::new(0x1 | crate::draw::TEXT_NO_CLIP, scale, TEXT_COLOUR),
             out,
         );
     }

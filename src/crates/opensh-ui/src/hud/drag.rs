@@ -44,6 +44,8 @@ pub(super) enum SheetDrag {
         start: (f32, f32),
         base: (f32, f32),
         scale: f32,
+        /// The press has become a drag ([`drag_started`]); until then the unit stays.
+        moved: bool,
     },
     /// A protractor disc turned by its degree ring.
     Turn {
@@ -52,6 +54,10 @@ pub(super) enum SheetDrag {
         centre: (f32, f32),
         start: (f32, f32),
         base: f32,
+        /// The canvas -> screen scale and whether the press has become a drag
+        /// ([`drag_started`]); until then the disc stays.
+        scale: f32,
+        moved: bool,
     },
     /// The nomograph's index line slid along a scale.
     Slide {
@@ -67,8 +73,11 @@ const SCALE_MARGIN: f32 = 6.0;
 /// The red of the index line and readings (the map's newest drawing is red, observed).
 const INK: [u8; 4] = [190, 25, 25, 255];
 
-/// Pointer travel (screen pixels) that turns a press on a torpedo into a drag.
-pub(super) const WEAPON_DRAG_START: f32 = 4.0;
+/// Whether a press moved `(dx, dy)` screen pixels on a page drawn at `scale` is a drag:
+/// the interface's shared rule in layout pixels ([`crate::placement::drag_started`]).
+pub(super) fn drag_started(dx: f32, dy: f32, scale: f32) -> bool {
+    crate::placement::drag_started(dx, dy, scale)
+}
 
 impl Hud {
     /// A press on a draggable picture of the layout (`Drag=true`: the packs' chart sheets,
@@ -116,6 +125,8 @@ impl Hud {
                                 centre,
                                 start: (x, y),
                                 base: self.state.turn(p.node),
+                                scale: p.scale.max(1e-3),
+                                moved: false,
                             });
                             return true;
                         }
@@ -151,6 +162,7 @@ impl Hud {
                 start: (x, y),
                 base: self.state.node_offset(unit).unwrap_or((0.0, 0.0)),
                 scale: p.scale.max(1e-3),
+                moved: false,
             });
             return true;
         }
@@ -168,31 +180,39 @@ impl Hud {
     }
 
     /// Moves, turns or slides what is in hand with the pointer; true while one is held.
+    /// A sheet or disc moves only once the press has become a drag ([`drag_started`]).
     pub(super) fn sheet_drag_moved(&mut self, x: f32, y: f32) -> bool {
-        let Some(d) = self.sheet_drag else {
+        let Some(d) = self.sheet_drag.as_mut() else {
             return false;
         };
-        match d {
+        match *d {
             SheetDrag::Move {
                 unit,
                 start,
                 base,
                 scale,
+                ref mut moved,
             } => {
-                let shift = (
-                    base.0 + (x - start.0) / scale,
-                    base.1 + (y - start.1) / scale,
-                );
-                self.state.set_node_offset(unit, Some(shift));
+                let (dx, dy) = (x - start.0, y - start.1);
+                *moved |= drag_started(dx, dy, scale);
+                if *moved {
+                    let shift = (base.0 + dx / scale, base.1 + dy / scale);
+                    self.state.set_node_offset(unit, Some(shift));
+                }
             }
             SheetDrag::Turn {
                 disc,
                 centre,
                 start,
                 base,
+                scale,
+                ref mut moved,
             } => {
-                let turn = protractor_turn(centre, base, start, (x, y));
-                self.state.set_turn(disc, turn);
+                *moved |= drag_started(x - start.0, y - start.1, scale);
+                if *moved {
+                    let turn = protractor_turn(centre, base, start, (x, y));
+                    self.state.set_turn(disc, turn);
+                }
             }
             SheetDrag::Slide { scale, rect } => {
                 let k = (rect.w / nomo::WIDTH).max(1e-3);
@@ -311,7 +331,7 @@ impl Hud {
                 &font,
                 &text,
                 rect,
-                &TextStyle::new(flags, k.clamp(0.5, 2.0), INK),
+                &TextStyle::new(flags | crate::draw::TEXT_NO_CLIP, k.clamp(0.5, 2.0), INK),
                 out,
             );
         }
@@ -354,7 +374,7 @@ impl Hud {
             return false;
         };
         let (dx, dy) = (x - d.start.0, y - d.start.1);
-        d.moved |= dx.hypot(dy) >= WEAPON_DRAG_START;
+        d.moved |= drag_started(dx, dy, d.scale);
         if d.moved {
             self.state
                 .set_offset(d.pict, Some((dx / d.scale, dy / d.scale)));
@@ -442,5 +462,48 @@ fn pencil_line(a: (f32, f32), b: (f32, f32), width: f32, out: &mut Vec<DrawCmd>)
             dst: Rect::new(x - width * 0.5, y - width * 0.5, width, width),
             color: INK,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::placement::Viewport;
+    use crate::screens::Input;
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::MenuLayout;
+
+    /// A chart sheet follows the pointer only once the press has become a drag by the
+    /// interface's rule (more than 4 layout pixels across or 3 down).
+    #[test]
+    fn a_sheet_moves_only_once_the_press_is_a_drag() {
+        const L: &str = "[Main groups and pages]\r\n1=3F;Page layout\r\n\r\n\
+            [G3F I1]\r\nType=1027\r\nItemID=0x3F000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\nName=Page layout\r\n\
+            [G3F I2]\r\nType=1031\r\nItemID=0x3F000001\r\nParentID=0x3F000000\r\nPos=100,600,200,200\r\nName=Sheet\r\nDrag=true\r\nMat 0=sheet.tga\r\n";
+        let mut ui = Ui {
+            vfs: opensh_vfs::Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
+            strings: opensh_formats::menu::StringTable::default(),
+            own: opensh_formats::menu::StringTable::default(),
+            textures: crate::assets::TextureStore::default(),
+            fonts: crate::assets::FontStore::default(),
+            help: Default::default(),
+        };
+        let sheet = ui.tree.node(ItemId(0x3F00_0001)).unwrap();
+        let mut hud = Hud::new(&ui);
+        hud.update(&ui, super::super::HudModel::default());
+        // Stock canvas at 768 lines: one screen pixel per layout pixel.
+        hud.draw(&mut ui, Viewport::new(1024, 768));
+        assert!(hud.handle(&ui, &Input::PointerDown { x: 150.0, y: 250.0 }));
+        hud.handle(&ui, &Input::PointerMoved { x: 154.0, y: 253.0 });
+        assert_eq!(hud.state.node_offset(sheet), None, "inside the box: stays");
+        hud.handle(&ui, &Input::PointerMoved { x: 150.0, y: 253.5 });
+        assert_eq!(hud.state.node_offset(sheet), Some((0.0, 3.5)));
+        hud.handle(&ui, &Input::PointerMoved { x: 151.0, y: 250.0 });
+        assert_eq!(
+            hud.state.node_offset(sheet),
+            Some((1.0, 0.0)),
+            "a drag stays one"
+        );
     }
 }

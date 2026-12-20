@@ -411,22 +411,26 @@ pub struct GlyphRect {
 
 /// A bitmap font ready for layout.
 ///
-/// Metrics not stored in the file (`notes/formats/off.md`): line height = the tallest
-/// glyph; advance = the glyph's rectangle width, with no letter spacing (the original's
-/// station titles measure exactly their glyphs' widths, `BRIDGE` 44 px; the rectangles are
-/// cut tight to the ink, and the one face with a built-in gap carries it in its
-/// rectangles); space = the common width of a fixed-pitch face, else the width of the
-/// digit `0` (fitted: 8 px in the titles' face, as observed between words), else 40 % of
-/// the line height.
+/// Metrics from the glyph table (`notes/formats/off.md`): a glyph's advance is its
+/// rectangle's width plus the header's letter spacing; line height = the tallest glyph
+/// plus the header's line gap; the space (no face of the data has one) is as wide as glyph
+/// 127, else the digit `0`, else half the widest glyph (*reference*); a code without a
+/// glyph advances like a space (ours).
 #[derive(Debug, Clone)]
 pub struct BitmapFont {
     /// The atlas.
     pub texture: TextureId,
     glyphs: Box<[Option<GlyphRect>; 256]>,
-    /// Line height in font pixels.
+    /// Line height in font pixels (tallest glyph + line gap).
     pub line_height: f32,
-    /// Width of a space in font pixels.
+    /// Width of a space in font pixels (without the letter spacing).
     pub space: f32,
+    /// Letter spacing in font pixels, added after every glyph (*data*: the glyph table's
+    /// header).
+    pub spacing: f32,
+    /// Extra line gap in font pixels, part of [`BitmapFont::line_height`] (*data*: the
+    /// glyph table's header).
+    pub line_gap: f32,
 }
 
 impl BitmapFont {
@@ -461,28 +465,26 @@ impl BitmapFont {
                 glyphs[code] = glyphs[usize::from(plain)];
             }
         }
-        let line_height = table.line_height() as f32;
-        let mut widths: HashMap<u32, usize> = HashMap::new();
-        for g in &table.glyphs {
-            *widths.entry(g.width).or_default() += 1;
-        }
-        let (common, count) = widths
-            .iter()
-            .max_by_key(|(w, n)| (**n, **w))
-            .map_or((0, 0), |(w, n)| (*w, *n));
-        let fixed = !table.glyphs.is_empty() && count * 10 >= table.glyphs.len() * 9;
-        let space = if fixed {
-            common as f32
-        } else if let Some(zero) = table.glyphs.iter().find(|g| g.code == b'0' && g.width > 0) {
-            zero.width as f32
-        } else {
-            (line_height * 0.4).round().max(2.0)
+        // The space: glyph 127's width, else the digit 0's, else half the widest glyph's
+        // (the table's rectangles, not the clamped ones; *reference*).
+        let width_of = |code: u8| {
+            table
+                .glyphs
+                .iter()
+                .find(|g| g.code == code && g.width > 0)
+                .map(|g| g.width as f32)
         };
+        let widest = table.glyphs.iter().map(|g| g.width).max().unwrap_or(0);
+        let space = width_of(0x7F)
+            .or_else(|| width_of(b'0'))
+            .unwrap_or(widest as f32 * 0.5);
         BitmapFont {
             texture,
             glyphs,
-            line_height,
+            line_height: table.line_height() as f32,
             space,
+            spacing: table.spacing as f32,
+            line_gap: table.line_gap as f32,
         }
     }
 
@@ -508,17 +510,35 @@ impl BitmapFont {
         out
     }
 
-    /// Advance of a code in font pixels (space or unknown codes advance by `space`).
-    pub fn advance(&self, code: u8) -> f32 {
+    /// Width of a code's own cell in font pixels, without the letter spacing: the glyph's
+    /// rectangle, the space's width for a space or a code without a glyph. A glyph whose
+    /// pen position plus this passes a box's right edge does not fit.
+    pub fn ink(&self, code: u8) -> f32 {
         match self.glyph(code) {
-            Some(g) => g.w,
-            None => self.space,
+            Some(g) if code != b' ' => g.w,
+            _ => self.space,
         }
     }
 
-    /// Width of one line of cp1252 codes in font pixels.
+    /// Pen advance of a code in font pixels: [`BitmapFont::ink`] plus the letter spacing.
+    pub fn advance(&self, code: u8) -> f32 {
+        self.ink(code) + self.spacing
+    }
+
+    /// Width of one line of cp1252 codes in font pixels: the sum of the advances (the
+    /// letter spacing after every glyph, the last one's too).
     pub fn line_width(&self, codes: &[u8]) -> f32 {
         codes.iter().map(|&c| self.advance(c)).sum()
+    }
+
+    /// Width a line is aligned by (centred or right-aligned): [`BitmapFont::line_width`]
+    /// less one letter spacing (*reference*).
+    pub fn align_width(&self, codes: &[u8]) -> f32 {
+        if codes.is_empty() {
+            0.0
+        } else {
+            self.line_width(codes) - self.spacing
+        }
     }
 }
 

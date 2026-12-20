@@ -631,8 +631,7 @@ pub const DIALOG_BUTTON_X: [&[f32]; 4] = [
 /// the group at [`DIALOG_POINT`], every part keeping its layout offset from it (stock's box
 /// x 300-596, lines 326-468 from the top; GWX's layout puts the group at the canvas origin
 /// and is moved there too); the shown answers placed afresh by their number
-/// ([`DIALOG_BUTTON_X`], top [`DIALOG_BUTTON_TOP`] above the point);
-/// the title and the text never shrunk (`UiState::set_text_boxed`).
+/// ([`DIALOG_BUTTON_X`], top [`DIALOG_BUTTON_TOP`] above the point).
 pub(crate) fn place_dialog(ui: &Ui, state: &mut UiState) {
     let tree = &ui.tree;
     let Some(group) = tree.node(ItemId(message::GROUP)) else {
@@ -673,8 +672,5 @@ pub(crate) fn place_dialog(ui: &Ui, state: &mut UiState) {
         };
         let want = (at.x + x, at.y - DIALOG_BUTTON_TOP);
         state.set_offset(ItemId(b), Some((want.0 - r.x, want.1 - r.y)));
-    }
-    for id in [message::TITLE, message::TEXT] {
-        state.set_text_boxed(ItemId(id), true);
     }
 }

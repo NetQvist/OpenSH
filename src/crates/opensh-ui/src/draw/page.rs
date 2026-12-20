@@ -79,8 +79,6 @@ pub(super) fn shifted(r: Rect, (dx, dy): (f32, f32)) -> Rect {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ItemPlace {
     pub(super) node: NodeIndex,
-    /// Canvas rectangle.
-    pub(super) canvas: Rect,
     /// Screen rectangle.
     pub(super) rect: Rect,
     /// Canvas → screen.
@@ -159,7 +157,6 @@ impl Ui {
                 });
                 let place = ItemPlace {
                     node,
-                    canvas: canvas_rect,
                     rect,
                     scale: placement.scale,
                     content: placement.content,
@@ -184,7 +181,6 @@ impl Ui {
                 let rect = placement.to_screen(&r, placement.anchor_of(&self.tree, target));
                 let place = ItemPlace {
                     node: marker,
-                    canvas: r,
                     rect,
                     scale: placement.scale,
                     content: placement.content,
@@ -198,12 +194,22 @@ impl Ui {
         list
     }
 
-    /// True if the page has a ticker text ([`TEXT_TICKER`]).
+    /// True if the page is the ticker page ([`TICKER_PAGE`]) and has a text.
     pub(super) fn has_ticker(&self, page: NodeIndex) -> bool {
-        self.tree.subtree(page).into_iter().any(|n| {
-            let item = &self.tree.layout.items[n];
-            item.kind == ItemKind::StaticText && item.text_flags.unwrap_or(0) & TEXT_TICKER != 0
-        })
+        self.is_ticker_page(page)
+            && self
+                .tree
+                .subtree(page)
+                .into_iter()
+                .any(|n| self.tree.layout.items[n].kind == ItemKind::StaticText)
+    }
+
+    /// True if `page` is the main menu's ticker page ([`TICKER_PAGE`]).
+    pub(super) fn is_ticker_page(&self, page: NodeIndex) -> bool {
+        self.tree.layout.items[page]
+            .name
+            .as_deref()
+            .is_some_and(|n| crate::placement::normalise_page_name(n) == TICKER_PAGE)
     }
 
     /// Text colour: `Color` times the state colour (`StatesColors`, for interactive

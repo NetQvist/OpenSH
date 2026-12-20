@@ -196,7 +196,7 @@ impl GunPage {
                 &font,
                 &format!("{range:.0}"),
                 t,
-                &crate::draw::TextStyle::new(0x1, scale, RANGE_MARK),
+                &crate::draw::TextStyle::new(0x1 | crate::draw::TEXT_NO_CLIP, scale, RANGE_MARK),
                 out,
             );
         }
@@ -209,7 +209,7 @@ impl GunPage {
                 &font,
                 &value.to_string(),
                 text,
-                &crate::draw::TextStyle::new(flags, scale, colour),
+                &crate::draw::TextStyle::new(flags | crate::draw::TEXT_NO_CLIP, scale, colour),
                 out,
             );
         }

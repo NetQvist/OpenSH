@@ -244,8 +244,9 @@ impl GameHud {
             } else {
                 [255, 200, 90, 255]
             };
-            // Centred both ways (`TextFlags` bits 0 and 2).
-            let style = opensh_ui::draw::TextStyle::new(1 | 4, scale, tint);
+            // Centred both ways (`TextFlags` bits 0 and 2), never broken or clipped.
+            let flags = 1 | 4 | opensh_ui::draw::TEXT_NO_CLIP;
+            let style = opensh_ui::draw::TextStyle::new(flags, scale, tint);
             opensh_ui::draw::layout_text(&font, &c.text, c.rect, &style, &mut list.cmds);
         }
     }

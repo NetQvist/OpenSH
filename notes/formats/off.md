@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Confirmed (layout); Likely (advance/spacing/line-height semantics) |
+| **Status** | Confirmed (layout); header words 2 and 3 read as letter spacing and line gap (*reference*) |
 | **Provenance** | Bytes of the data files only. Hypothesis built on a few files, checked on every .off in all three sets; glyph rectangles cut out of the paired image and inspected as contact sheets (scratchpad, not tracked). The menu layout file names the font images (see `menu-ini/README.md`). |
 | **Files** | `data/Menu/Fonts/*.off`: stock 14, OAE 21, GWX 22 (each .off has a .tga of the same stem, except two OAE files, see below). |
 | **OpenSH parser** | `opensh-formats::off` (`Font::parse`); test `real_off_all_files` (tests/it/real_terrain_fonts.rs). |
@@ -20,8 +20,8 @@ Header (12 bytes):
 | Offset | Size | Type | Meaning | Confidence |
 |-------:|-----:|------|---------|------------|
 | 0 | 4 | u32 | glyph count N | Confirmed (size formula in all files) |
-| 4 | 4 | u32 | flag, 0 or 1 | Unknown meaning. 1 in stock FPCond12 (proportional, 9 distinct glyph heights) and in OAE/GWX: MFPCond12, an Inconsolata-style 16, a 13-glyph digit font, one GWX digit font. 0 in all other files. No visible correlation with layout. |
-| 8 | 4 | u32 | always 0 | Confirmed (all files), probably reserved |
+| 4 | 4 | u32 | letter spacing in pixels, added after every glyph | OpenSH's reading (*reference*). 1 in FPCond12 (all three sets) and in OAE/GWX: MFPCond12, an Inconsolata-style 16, a 13-glyph digit font, one GWX digit font. 0 in all other files. |
+| 8 | 4 | u32 | line gap in pixels, added to the tallest glyph's height | OpenSH's reading (*reference*). 0 in all files. |
 
 Glyph record (17 bytes, N of them, starting at offset 12):
 
@@ -40,14 +40,15 @@ Details:
 - Character codes are single bytes, in the Windows Western (cp1252-like) layout: ASCII
   33..126 plus 128..252 (euro sign, trade mark, accented Latin letters, guillemets, etc. found
   at the cp1252 positions). Min 33, max 252 in every font with letters. No code 32 (space) is
-  present in any file: the width of a space is not stored in the table (open question). No
-  duplicate codes inside a file (0 duplicates in all files).
+  present in any file, nor code 127: OpenSH takes the space as wide as glyph 127, else the
+  digit `0`, else half the widest glyph (*reference*). No duplicate codes inside a file
+  (0 duplicates in all files).
 - Records are in atlas packing order (row by row), not sorted by code. Do not assume order.
 - Digit-only fonts exist (10 or 11 glyphs, codes 48..57 plus ':' in one), a 7-glyph font
   (codes 68..85, a few letters), a 13-glyph one (digits, '+', '-', 'P'), etc. Glyph count in
   stock: 121 (most), 119, 144 (FPCond12), 11, 10, 10, 7.
 - No per-glyph advance, bearing, baseline or kerning field exists. The rectangle is the only
-  metric.
+  per-glyph metric; the header's spacing and line gap apply to every glyph.
 - Rectangle layout in the atlas: shelf-packed rows; row pitch is constant per font (e.g. 14,
   18, 22, 23, 25, 36, 63) and h is at most the pitch. Neighbouring rects in a row are separated
   by 1 px (proportional fonts) or touch (fixed-pitch fonts, e.g. the largest typewriter face
@@ -56,11 +57,10 @@ Details:
   ink touches the bottom edge of the rect in 142 of 144 glyphs while the top margin varies
   (0 for caps/ascenders, more for x-height letters, a high margin for '-' etc.). So the rect
   starts at the line top and is trimmed at the bottom: draw each glyph with its rect top
-  at the line top, no offset (Likely). Line height is therefore not stored; the maximum h
-  or the row pitch is the natural line height (Likely).
-- Horizontal advance is not stored. Natural choice, consistent with the packed 1 px gaps:
-  advance = w (+ optional letter-spacing). For the fixed-pitch faces w is the pitch. Not
-  verifiable from data alone. The rectangles are cut
+  at the line top, no offset (Likely). Line height = the maximum h plus the header's line
+  gap (*reference*).
+- Advance = w plus the header's letter spacing (*reference*). For the fixed-pitch faces w is
+  the pitch. The rectangles are cut
   tight to the ink in the stock proportional faces (alpha above 0: no blank left column in
   nearly all glyphs, a blank right column in 0–20 of 121–144), except the pencil face,
   whose rectangles keep one blank column on the right in 104 of 119 glyphs: its gap is in
@@ -109,16 +109,14 @@ different versions of the font. Counts outside the atlas: stock 1, OAE 1, GWX 29
   two .off files without any .tga in the data set (FPDickL, FPHand: 36 glyphs, codes 48..57 and
   65..90, 15x20 cells; the images are absent, so they are unusable and unreferenced by the
   menu file).
-- GWX: every stock .off is present and identical except FPHunt15 and ShellsNr (header flag and
-  digit widths differ). The .tga atlases differ from stock for all 14 shared fonts (most are
+- GWX: every stock .off is present and identical except FPHunt15 and ShellsNr (glyph widths
+  differ; GWX's ShellsNr also has letter spacing 1). The .tga atlases differ from stock for all 14 shared fonts (most are
   RLE-compressed, type 10, with coloured RGB instead of white; the rectangles still fit). New fonts: F7LatMon18, LatMon18 (124 glyphs), LatMonHI2, HI01 (39 glyphs,
-  coloured), Inconsolata_16 (144 glyphs, flag 1), nos_15 (13 glyphs), FPHunt15a, FPHunt26A.
+  coloured), Inconsolata_16 (144 glyphs, spacing 1), nos_15 (13 glyphs), FPHunt15a, FPHunt26A.
 - The coloured RGB variants mean a font's colour is not always pure white: do not assume
   alpha-only; tint multiply (colour * texel) still works.
 
 ## Open questions
-- Space width, inter-glyph spacing and line gap are not in the file.
-- Meaning of header flag at offset 4.
 - Exact mapping of codes above 127 to Unicode (assumed cp1252; the glyph shapes in the paired atlases agree).
 - Whether the engine applies a half-pixel or 1-px offset when sampling rect edges.
 - How text with codes not in the table (e.g. 32, and codes missing from some fonts) is drawn.

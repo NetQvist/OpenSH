@@ -1,8 +1,8 @@
 //! Bitmap-font glyph tables, `.off` files (`notes/formats/off.md`).
 //!
 //! A font is a glyph table plus a same-stem `.tga` atlas (decoded with [`crate::tga`]).
-//! The table only stores one rectangle per character code; advance, spacing and line
-//! gap are not in the file.
+//! The header carries the glyph count, the letter spacing and the line gap; each glyph
+//! record one rectangle per character code (its width is the glyph's advance).
 
 use crate::FormatError;
 use crate::reader::Reader;
@@ -13,8 +13,12 @@ const GLYPH_SIZE: usize = 17;
 /// A parsed glyph table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Font {
-    /// Header flag (0 or 1 in the data; meaning unknown).
-    pub flag: u32,
+    /// Letter spacing in pixels, added after every glyph (header word 2; 0 or 1 in the
+    /// data).
+    pub spacing: u32,
+    /// Extra line gap in pixels, added to the tallest glyph's height (header word 3; 0 in
+    /// every file of the data).
+    pub line_gap: u32,
     /// Glyphs in file order (atlas packing order, not sorted by code).
     pub glyphs: Vec<Glyph>,
 }
@@ -35,16 +39,12 @@ pub struct Glyph {
 }
 
 impl Font {
-    /// Parses a glyph table. The file size must be exactly `12 + 17 * count`. A non-zero
-    /// reserved word is tolerated (logged only).
+    /// Parses a glyph table. The file size must be exactly `12 + 17 * count`.
     pub fn parse(bytes: &[u8]) -> Result<Font, FormatError> {
         let mut r = Reader::new(bytes, 0);
         let count = r.u32()? as usize;
-        let flag = r.u32()?;
-        let reserved = r.u32()?;
-        if reserved != 0 {
-            tracing::warn!(reserved, "font table: reserved word is not zero");
-        }
+        let spacing = r.u32()?;
+        let line_gap = r.u32()?;
         let body = r.array(count, GLYPH_SIZE)?;
         if !r.is_empty() {
             return Err(FormatError::invalid(
@@ -66,7 +66,11 @@ impl Font {
                 height: g.u32()?,
             });
         }
-        Ok(Font { flag, glyphs })
+        Ok(Font {
+            spacing,
+            line_gap,
+            glyphs,
+        })
     }
 
     /// The glyph for a character code (first match; codes are unique in the data).
@@ -74,10 +78,14 @@ impl Font {
         self.glyphs.iter().find(|g| g.code == code)
     }
 
-    /// Natural line height: the largest glyph height (0 for an empty font). Likely, not
-    /// stored in the file.
-    pub fn line_height(&self) -> u32 {
+    /// The tallest glyph's height (0 for an empty font).
+    pub fn tallest(&self) -> u32 {
         self.glyphs.iter().map(|g| g.height).max().unwrap_or(0)
+    }
+
+    /// Line height: the tallest glyph plus the header's line gap.
+    pub fn line_height(&self) -> u32 {
+        self.tallest().saturating_add(self.line_gap)
     }
 }
 
@@ -85,11 +93,11 @@ impl Font {
 mod tests {
     use super::*;
 
-    fn table(flag: u32, reserved: u32, glyphs: &[(u8, u32, u32, u32, u32)]) -> Vec<u8> {
+    fn table(spacing: u32, gap: u32, glyphs: &[(u8, u32, u32, u32, u32)]) -> Vec<u8> {
         let mut v = Vec::new();
         v.extend((glyphs.len() as u32).to_le_bytes());
-        v.extend(flag.to_le_bytes());
-        v.extend(reserved.to_le_bytes());
+        v.extend(spacing.to_le_bytes());
+        v.extend(gap.to_le_bytes());
         for &(c, x, y, w, h) in glyphs {
             v.push(c);
             for n in [x, y, w, h] {
@@ -102,7 +110,7 @@ mod tests {
     #[test]
     fn parses_glyphs() {
         let f = Font::parse(&table(1, 0, &[(b'A', 1, 2, 7, 9), (b'b', 10, 0, 5, 12)])).unwrap();
-        assert_eq!(f.flag, 1);
+        assert_eq!((f.spacing, f.line_gap), (1, 0));
         assert_eq!(f.glyphs.len(), 2);
         assert_eq!(
             f.glyph(b'b'),
@@ -119,10 +127,13 @@ mod tests {
     }
 
     #[test]
-    fn empty_font_and_lenient_reserved() {
+    fn empty_font_and_line_gap() {
         let f = Font::parse(&table(0, 5, &[])).unwrap();
         assert!(f.glyphs.is_empty());
-        assert_eq!(f.line_height(), 0);
+        assert_eq!(f.line_gap, 5);
+        assert_eq!(f.line_height(), 5);
+        let f = Font::parse(&table(2, 3, &[(b'A', 0, 0, 4, 9), (b'g', 4, 0, 4, 11)])).unwrap();
+        assert_eq!((f.spacing, f.tallest(), f.line_height()), (2, 11, 14));
     }
 
     #[test]

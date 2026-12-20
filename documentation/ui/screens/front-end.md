@@ -36,10 +36,8 @@ origin), every part keeping its layout offset from it (stock's paper x 300-596, 
 326-468 from the top); the shown answers placed afresh by their number, 64 × 32, their top
 33 above the group's point (`DIALOG_BUTTON_TOP`), x from it 96 / 63, 129 / 31, 96, 161 /
 −1, 64, 128, 193 (`DIALOG_BUTTON_X`), on the first buttons the layout places (the packs
-place two); the title and the text never shrink: `UiState::set_text_boxed` wraps also after
-a comma, draws only whole lines above the box's bottom, starts an overfull text at the top
-(a two-line title shows its first line) and drops a letter ending past the box's right
-edge), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
+place two); the title and the text follow the text layout of every box
+(`ui/pipeline.md`, "Text": an overfull title shows its first line)), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
 `Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. A screen that drags
 things gets each pointer event first (`Screen::pointer` with a `PointerEvent`: phase, the
 point and every item drawn under it with its scale; `Some(nav)` takes it from the items):

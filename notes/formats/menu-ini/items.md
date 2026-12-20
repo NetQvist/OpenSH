@@ -70,15 +70,16 @@ Split by topic from the menu layout note; status, provenance, file counts and op
   How the mods show the last two kinds on a 1920x1080 screen (top-left at pixel scale,
     offset, or scaled) is not in the layout data (open question in [overview.md](overview.md)).
 - **The event camera page** (`Page event camera`, 0x23; read 2026-12-13) is rebuilt in both
-  mods but has no wide item, so the rule below leaves it at 1024x768. Its items fit only
+  mods but has no wide item, so the per-page rule below would leave it at 1024x768. Its items fit only
   the 1920x1080 reading: OAE's `Border` (y-up top 883) and `Close` (872) lie above a
   768-high canvas; on 1080 lines they frame the window at canvas 2,197 with the button
   in the frame's top right, GWX's at 9,748 likewise. Both mods' frames are the same
   size (363x363 `EvCamB.tga`, frame crop 340x255 / 356x265 drawn `No stretch`), the
   stock-sized group (228x150) stays as a leftover, and a material-less `Cam Area`
   (180x175) is added. Likely. OpenSH puts the page on the HUD page's canvas.
-- OpenSH's per-page canvas rule (a page is 1920x1080 when an item reaches right of x 1180 or
-  is wider than 1100, `opensh-ui::tree`) gives: stock 0 of 87 page-list entries wide; OAE 63
+- A per-page canvas rule (a page is 1920x1080 when an item reaches right of x 1180 or
+  is wider than 1100; no longer OpenSH's, which reads one canvas per layout from its
+  full-screen items, `documentation/ui/pipeline.md`) gives: stock 0 of 87 page-list entries wide; OAE 63
   wide, 24 at 1024x768; GWX 59 wide, 28 at 1024x768 (the 1024 counts include the five
   icon groups and small pop-up pages). The y extent is no evidence: stock slide-in covers
   start above the canvas.
@@ -184,14 +185,16 @@ Split by topic from the menu layout note; status, provenance, file counts and op
 - `Font=<k>` font id (see `[Fonts]`), `TextFlags=` bit field (0x0 ×333, 0x4, 0x5, 0x6, 0x15,
   0x10, 0x2, ...), `TextPosFlags=` (0x0/0x1/0x2, 95 items), `TextOffsetY=`, `TextMaxLen=`
   (edit boxes). Reading used by OpenSH (`real_ui_text_survey`):
-  - bit 0 centre, bit 1 right, bit 2 vertically centred (Likely: main menu entries 0x4 =
+  - bit 0 centre, bit 1 right (over bit 0), bit 2 vertically centred, only when the text
+    fits (*reference*; seen in the data: main menu entries 0x4 =
     left + middle, the title 0x2 = right, version label 0x6).
-  - 0x8 bottom aligned (Likely: tab labels sitting under their icons).
-  - 0x10 word wrap (Likely: the 433x516 briefing text, scroll texts, the message-box text
+  - 0x8 bottom aligned, over 0x4 (*reference*; tab labels sitting under their icons).
+  - 0x10 word wrap (*reference*; the 433x516 briefing text, scroll texts, the message-box text
     0x15; long strings fit only when wrapped).
-  - 0x20 Unknown. On the main menu it marks the zero-width static text at x 1024 in
-    `Page fore` whose string is the motto of the bottom banner, moving right
-    to left: OpenSH treats 0x20 there as a ticker (ours). That page (`fore`) keeps the
+  - 0x20 single line, never broken and never shortened by its length (*reference*). On the main menu it marks the zero-width
+    static text at x 1024 in `Page fore` whose string is the motto of the bottom banner,
+    moving right to left: OpenSH scrolls that page's text as a ticker (ours). Bit 0x100: no
+    clipping and no breaking (*reference*; no item of the three sets has it). That page (`fore`) keeps the
     1024x768 canvas in the mod sets whose `main` is 1920x1080; the line's y and the x 1024
     fit the paper strip at the bottom-left of their backgrounds only when the page sits in
     the bottom-left corner at the same scale (Likely). Also on the Transfer page's

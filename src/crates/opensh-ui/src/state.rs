@@ -209,7 +209,6 @@ pub struct UiState {
     fills: HashMap<ItemId, (usize, f32)>,
     tabs: HashMap<ItemId, f32>,
     tabs_second: HashMap<ItemId, f32>,
-    boxed: HashSet<ItemId>,
     insets: HashMap<ItemId, (f32, f32)>,
     ticker: f32,
     dragging: Option<ItemId>,
@@ -593,18 +592,6 @@ impl UiState {
         self.tabs_second.get(&id).copied()
     }
 
-    /// Gives a text item the question box's text rules (`on`; [`crate::draw::TextStyle::boxed`]):
-    /// never shrunk, the wrap also after a comma, only whole lines above the box's bottom
-    /// edge (an overfull text starting at the top), no letter past its right edge
-    /// (twoteam/behaviour_spec_two_team.md 4.4 "The question box" (A)).
-    pub fn set_text_boxed(&mut self, id: ItemId, on: bool) {
-        if on {
-            self.boxed.insert(id);
-        } else {
-            self.boxed.remove(&id);
-        }
-    }
-
     /// Draws a text item's text `(dx, dy)` canvas pixels inside its box on every side
     /// (its bitmap keeps the whole box); `None` clears it.
     pub fn set_text_inset(&mut self, id: ItemId, inset: Option<(f32, f32)>) {
@@ -617,11 +604,6 @@ impl UiState {
     /// The text inset of an item, if set ([`UiState::set_text_inset`]).
     pub fn text_inset(&self, id: ItemId) -> Option<(f32, f32)> {
         self.insets.get(&id).copied()
-    }
-
-    /// Whether a text item follows the question box's text rules.
-    pub fn text_boxed(&self, id: ItemId) -> bool {
-        self.boxed.contains(&id)
     }
 
     /// The tab stops of a text item, if set.

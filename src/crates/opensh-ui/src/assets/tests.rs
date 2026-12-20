@@ -19,7 +19,16 @@ fn texture_key_prefixes_stack() {
 }
 
 fn font(glyphs: Vec<Glyph>) -> BitmapFont {
-    BitmapFont::new(&off::Font { flag: 0, glyphs }, TextureId(0), 64, 32)
+    BitmapFont::new(
+        &off::Font {
+            spacing: 0,
+            line_gap: 0,
+            glyphs,
+        },
+        TextureId(0),
+        64,
+        32,
+    )
 }
 
 fn g(code: u8, x: u32, w: u32, h: u32) -> Glyph {
@@ -67,7 +76,7 @@ fn proportional_metrics() {
     assert_eq!(f.line_height, 10.0);
     // The space is as wide as the digit 0 (its rectangle, not the clamped one).
     assert_eq!(f.space, 6.0);
-    // No letter spacing: the advance is the rectangle's width.
+    // No letter spacing in the header: the advance is the rectangle's width.
     assert_eq!(f.advance(b'A'), 7.0);
     assert_eq!(f.line_width(b"Ai"), 10.0);
     assert_eq!(f.line_width(b"A "), 13.0);
@@ -79,7 +88,8 @@ fn proportional_metrics() {
         g(b'i', 8, 3, 8),
         g(b'B', 12, 6, 10),
     ]);
-    assert_eq!(f.space, 4.0);
+    // No glyph 127 and no digit 0: half the widest glyph.
+    assert_eq!(f.space, 3.5);
 }
 
 #[test]
@@ -89,8 +99,9 @@ fn fixed_pitch_metrics() {
             .map(|i| g(b'A' + i, u32::from(i) * 3, 3, 5))
             .collect(),
     );
-    assert_eq!(f.space, 3.0);
-    assert_eq!(f.line_width(b"AB C"), 12.0);
+    // A fixed-pitch face without a digit 0: half its glyph width.
+    assert_eq!(f.space, 1.5);
+    assert_eq!(f.line_width(b"AB C"), 10.5);
 }
 
 /// A 32-bit uncompressed top-left TGA of one colour (synthetic fixture).

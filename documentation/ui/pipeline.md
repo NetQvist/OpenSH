@@ -5,7 +5,7 @@
 | Step | Module | What |
 |------|--------|------|
 | Parse | `opensh_formats::menu` | `MenuLayout`: fonts, settings, page list, items (ids, y-up `Pos`, materials with `Crop`, text ids, colours, raw keys); `StringTable` |
-| Tree | `tree` | `UiTree`: parents from `ParentID` (fallback: the id's group, then page), canvas per page, absolute top-down canvas rectangles |
+| Tree | `tree` | `UiTree`: parents from `ParentID` (fallback: the id's group, then page), one canvas per layout, absolute top-down canvas rectangles |
 | Place | `placement` | `PagePlacement`: uniform scale, centred screen pages, anchored HUD pieces |
 | Assets | `assets` | `TextureStore` (TGA → RGBA8 + sRGB-correct mip chain), `FontStore`/`BitmapFont`, `load_strings` |
 | Shape fields | `field` | distance fields of glyph and turning-piece outlines, made at load (`ShapeField`, see "Shape fields") |
@@ -56,17 +56,68 @@ pointer events to `UiState::pointer_moved/pressed/released` with `DrawList::plac
   text in the highlighted colour). Bitmap arrays show slot `UiState::value`; check boxes/radios slot 0/1.
 - Text: `Text` id → string; `|` breaks lines (markup after `|` not decoded); trailing
   blanks count; of `;`-separated alternatives (`Kts;knots`) the first is shown (our
-  choice, open). `TextFlags`: bit 0 centre, bit 1 right, bit 2 vertical centre (Likely).
+  choice, open). One layout for every box (`draw::layout_text`, lines from
+  `draw::break_text`; *reference*):
+  - `TextFlags`: 0x1 centre, 0x2 right, 0x4 vertical centre, 0x8 bottom (over 0x4),
+    0x10 word wrap, 0x20 single line, 0x100 no clipping and no breaking.
+  - Breaking: with 0x10 a line breaks before a word that does not fit, after a space,
+    a `|` or a comma, and a word wider than the box is split between its letters; without
+    it a line breaks before the first letter that would pass the box's right edge. A glyph
+    wider than the box takes a line of its own, so a box narrower than every glyph holds
+    one glyph a line. 0x20 and 0x100 never break (the text's own `|` still does, ours), and
+    such a line is kept whole however long it is. With 0x10 the blanks at a break are
+    dropped; without it a run of blanks cut off on its own is dropped (blanks before a
+    letter on the next line stay); breaking never leaves a line without a glyph (ours).
+    At most 1 024 lines with glyphs (a safety bound on real content: blank lines from
+    `||` do not count, ours).
+  - Alignment: by the line's advances less one letter spacing; a centred or right-aligned
+    line wider than the box starts at its left edge. Vertical centring and bottom
+    alignment only when all the text's lines fit the box's height, scrolled or not
+    (lines × line height, less the line gap for one line); else from the top.
+  - Clipping (not with 0x100): a glyph whose right edge passes the box's is dropped with
+    the rest of its line, except a line's first glyph (one wider than the box is drawn
+    from its left edge); a single line is so cut by the box's width, never by its length.
+    Only whole lines within the box's height are drawn. Scrolling
+    texts show their lines from the scroll position and also clip to their box.
+  - The main-menu ticker is the text of the ticker page (`Page fore`, `draw::TICKER_PAGE`):
+    it scrolls in from the right, unbroken and unclipped by its zero-width box (ours).
+    OpenSH's own overlays (the HUD's clocks, the dial entry box, the plot tools' figures,
+    the gun's readouts) draw with 0x100.
 - Movies (`.bik`) are not decoded; their area shows what lies beneath.
 
-## Canvas per page
-`CanvasPolicy::Auto`: a page is on the 1920x1080 canvas when any item reaches right of
-x 1180 or is wider than 1100, else on 1024x768. Stock: all 4:3. OAE: 63 page-list entries
-wide; GWX: 59 (the rest are the pages the mods left at stock positions). `Stock`/`Wide`
-force one canvas. `UiTree::set_canvas` moves one page to another canvas (its items keep
-their y-up positions) for pages the rule cannot tell: the event camera's page follows the
-HUD page's canvas (`documentation/game/event-camera.md`, "Event camera"; the mods rebuilt it next to
-their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the top).
+## Canvas per layout
+The whole layout is drawn on one canvas, in its own pixels, y up from the bottom-left
+(`CanvasPolicy::Auto`). Its size is read from the layout's full-screen items
+(`tree::layout_canvas`): items whose absolute `Pos` is `0,H,W,H` and at least 320x240
+(backdrops, night filters, click-capture layers); the size most of them share wins, a tie
+the larger (*ours*). Any size is allowed (a layout for 1360x768 or 1366x768 is read as
+such); without a full-screen item the canvas is 1024x768. Stock: 1024x768; OAE and GWX:
+1920x1080. A page a pack left at stock coordinates therefore lies in the lower-left
+1024x768 of the larger canvas, and a page a pack moved stays where the pack put it: OAE's
+recognition manual at the left edge (x 0..576), the pause banner centred on x 961.
+`Stock`, `Wide` and `Sized { width, height }` force one canvas; `UiTree::layout_canvas`
+gives the canvas in use.
+
+**Stock-page list.** `UiTree::recentre_stock_pages(names)` puts named pages back on the
+stock 1024x768 canvas, where they are placed centred on their own: the profile's `[UI]
+StockPages` (*ours*, read through `opensh::profile::ui_stock_pages`; OAE: the main menu's
+ticker page `fore` (`placement.md`, "Ticker placement"), the console, in-game options,
+multiplayer chat and login pages; GWX: those and the multiplayer mission settings; stock:
+none). The game HUD (window and headless still) reads the list from the profile's settings
+with the user's override file; the front end from the built-in profile. Each page is
+checked when the front end's and the game HUD's interfaces load: a page the layout lacks, or one whose items reach outside 1024x768
+(items parked wholly off the layout's canvas, like GWX's multiplayer box at x −2000, do
+not count), stays on the layout's canvas with a warning (`StockPageIssue`). `UiTree::set_canvas` moves one page to
+another canvas (its items keep their y-up positions); the event camera's page follows the
+HUD page's canvas (`documentation/game/event-camera.md`, "Event camera").
+
+**Drags.** Every press in the interface (the weapons page's torpedoes, the crew page's and
+the barracks' men, the packs' chart sheets and protractor disc, the maps) becomes a drag by
+one rule, `placement::drag_started`: the
+pointer's travel from the press point, converted to layout pixels with the page's
+placement scale (the UI scale included; the maps use the chart's layout scale), is more
+than 4 across or more than 3 down or up (*reference*; per axis). A press that stays inside
+is a click; a drag stays one until released.
 
 ## Drawing quality
 - Texels filtered in linear light with premultiplied alpha; layers blended in gamma space
@@ -89,11 +140,13 @@ their 1920x1080 HUD with no wide item, and on 768 lines OAE's frame runs off the
 - An item tinted fully transparent at run time (`UiState::set_tint` with alpha 0) draws
   nothing but stays placed (its rectangle still counts, e.g. for an optic's opening).
 - Bitmap fonts: the atlas glyph rectangles (clamped to the atlas) drawn like any other
-  sprite (magnified, with their shape fields: "Shape fields"). Metrics not in the files: line height = tallest glyph; advance = the glyph
-  rectangle's width, no letter spacing (fitted to the stock station titles); space = the common width of
-  a fixed-pitch face, else the width of the digit `0` (fitted), else 40 % of the line
-  height. The fixed-pitch
-  typewriter face matches the main-menu text width to about 1 canvas px.
+  sprite (magnified, with their shape fields: "Shape fields"). Metrics from the glyph
+  table (`assets::BitmapFont`): advance = the glyph rectangle's width plus the header's
+  letter spacing (*data*; 1 in the condensed 12-px face of every set and in three GWX
+  faces, 0 elsewhere), in font pixels, scaled with the text (ours); line height = the
+  tallest glyph plus the header's line gap (*data*; 0 in every face); space = the width
+  of glyph 127, else of the digit `0`, else half the widest glyph (*reference*; no face
+  has a space glyph), plus the spacing.
   Typographic quotes no face has (cp1252 „ ‘ ’ “ ”, used by some German and French
   strings) borrow the plain `"` / `'` glyphs (ours); a code without a glyph (the no-break
   space) advances by a space (`game/languages.md`, "Fonts").

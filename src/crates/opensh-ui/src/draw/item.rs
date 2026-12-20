@@ -331,9 +331,10 @@ impl Ui {
                 (rect.h - 2.0 * dy).max(0.0),
             )
         });
-        if flags & TEXT_TICKER != 0 && kind == ItemKind::StaticText && at.canvas.w < 1.0 {
-            // Zero-width text at the page's right edge: scroll in from the right
-            // and start again when it has left the page (observed main menu).
+        if kind == ItemKind::StaticText && self.is_ticker_page(self.tree.nodes[node].root) {
+            // The ticker page's text: scroll in from the right and start again when it has
+            // left the page (observed main menu), unbroken and unclipped by its zero-width
+            // box (ours).
             let width = self
                 .fonts
                 .load(&self.vfs, &self.tree.layout, &mut self.textures, f)
@@ -343,7 +344,7 @@ impl Ui {
             style.shift_x = -t * TICKER_SPEED * scale;
             // The strip: the page's width, the line's own height.
             style.clip = Some(Rect::new(at.content.x, at.rect.y, at.content.w, at.rect.h));
-            style.flags &= !3;
+            style.flags = (style.flags & !(TEXT_CENTRE | TEXT_RIGHT)) | TEXT_NO_CLIP;
         } else if kind == ItemKind::AnimScroll {
             // Rolls up from below the box through its top, then again (ours).
             let lines = self
@@ -382,7 +383,6 @@ impl Ui {
         style.highlight = state.text_highlight(id);
         style.tab = state.text_tab(id);
         style.tab_second = state.text_tab_second(id);
-        style.boxed = state.text_boxed(id);
         self.draw_text(f, &text, rect, &style, out);
     }
 

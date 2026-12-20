@@ -272,7 +272,8 @@ mod tests {
     fn a_synthetic_font_draws_its_glyph() {
         // One 2 × 3 glyph for `A` at (0, 0) of a 4 × 4 atlas, fully opaque white.
         let table = off::Font {
-            flag: 0,
+            spacing: 0,
+            line_gap: 0,
             glyphs: vec![off::Glyph {
                 code: b'A',
                 x: 0,
@@ -305,7 +306,8 @@ mod tests {
     fn a_quarter_turned_label_lies_on_its_side() {
         // One 2 × 6 glyph: upright it is tall, turned a quarter it is wide.
         let table = off::Font {
-            flag: 0,
+            spacing: 0,
+            line_gap: 0,
             glyphs: vec![off::Glyph {
                 code: b'I',
                 x: 0,

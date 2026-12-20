@@ -10,7 +10,7 @@ the placement rules. It has no game logic: screens set item state and read click
 
 | File | Covers | Read when |
 |------|--------|-----------|
-| `pipeline.md` | Pipeline, reading the layout, canvas per page, drawing quality, headless tool. | Read first when touching `opensh-ui`. |
+| `pipeline.md` | Pipeline, reading the layout, one canvas per layout, drawing quality, headless tool. | Read first when touching `opensh-ui`. |
 | `placement.md` | Placement on modern screens, ticker placement, status. | changing aspect-ratio handling. |
 | `screens/` | Runtime state and the front-end screens: screen stack and option pages, career pages and debriefing, academy and museum, credits and help (index `screens/README.md`). | adding or changing a menu screen. |
 | `multiplayer-pages.md` | The multiplayer pages: models, actions, how the game drives them. | changing a multiplayer page or wiring the network to it. |
