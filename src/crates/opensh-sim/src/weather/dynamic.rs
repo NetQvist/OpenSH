@@ -208,6 +208,7 @@ impl DynamicWeather {
             changing: self.rules.changes() || !self.forced.is_empty() || self.held.is_some(),
             held: self.held,
             night: crate::sensors::factors::NightLook::NONE,
+            season: 0.0,
         }
     }
 

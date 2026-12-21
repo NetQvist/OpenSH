@@ -99,21 +99,22 @@ impl PlottedCourse {
     /// selected one and lays `p` after it; with `insert` (Ctrl+click) `p` goes in after it and
     /// the rest stays. The new point becomes the selected one. Without a selection `p` is
     /// appended ([`PlottedCourse::add`]). With the boat's start selected the "after" is the
-    /// very beginning: a plain click starts a fresh course, Ctrl+click puts `p` first.
+    /// very beginning: a plain click starts a fresh course, Ctrl+click puts `p` first of the
+    /// points still ahead.
     pub fn add_after_selected(&mut self, p: DVec2, insert: bool) {
         if self.start_selected {
             self.start_selected = false;
             if insert {
-                self.waypoints.insert(0, p);
-                if self.next > 0 {
-                    self.next += 1;
-                }
+                // First from where the boat is now: before the next waypoint, after the
+                // ones already passed.
+                self.next = self.next.min(self.waypoints.len());
+                self.waypoints.insert(self.next, p);
             } else {
                 self.waypoints.clear();
                 self.waypoints.push(p);
                 self.next = 0;
             }
-            self.selected = Some(0);
+            self.selected = Some(self.next);
             self.plotting = true;
             return;
         }
@@ -130,10 +131,21 @@ impl PlottedCourse {
         } else {
             self.waypoints.truncate(i + 1);
             self.waypoints.push(p);
-            self.next = self.next.min(self.waypoints.len());
+            // After a waypoint already passed the new point is the next one to sail to.
+            self.next = self.next.min(i + 1);
         }
         self.selected = Some(i + 1);
         self.plotting = true;
+    }
+
+    /// Lays `points` after the last waypoint (on their own once the course is finished) and
+    /// follows the course.
+    pub fn append(&mut self, points: &[DVec2]) {
+        for &p in points {
+            self.add(p);
+        }
+        self.plotting = false;
+        self.following = !self.remaining().is_empty();
     }
 
     /// Removes the selected waypoint (Del); false if none is selected (the boat's start
@@ -374,6 +386,28 @@ mod tests {
         c.add_after_selected(DVec2::new(5.0, 5.0), true);
         assert_eq!(c.next, 4, "still the same waypoint");
         assert_eq!(c.waypoints[c.next], DVec2::new(3000.0, 5000.0));
+    }
+
+    #[test]
+    fn a_point_laid_after_a_passed_one_is_sailed_to() {
+        let (p, q) = (DVec2::new(-1.0, -1.0), DVec2::new(-2.0, -2.0));
+        // Two of three points passed; plotting on from the first.
+        let mut c = course_of(3);
+        c.finish();
+        c.next = 2;
+        c.select(0);
+        c.add_after_selected(p, false);
+        c.add_after_selected(q, false);
+        assert_eq!(c.remaining(), [p, q]);
+        assert_eq!(c.finish(), Some(NavReport::Following));
+
+        // Ctrl+click from the boat: first of the points still ahead.
+        let mut c = course_of(3);
+        c.next = 2;
+        c.select_start();
+        c.add_after_selected(p, true);
+        assert_eq!(c.remaining(), [p, DVec2::new(2000.0, 5000.0)]);
+        assert_eq!(c.selected, Some(2));
     }
 
     #[test]

@@ -146,8 +146,7 @@ teaching overlays.
 - Interface and content: the optional mods have OpenSH's "Mod options" page
   (`game/front-end.md`) but no data of their own in our data set (no mod folders, no
   selector data): the catalogue comes from the profile, the folders from the player's
-  install; the launcher's other settings (Commander tool) are not offered; some naval-grid
-  squares guessed.
+  install; the launcher's other settings (Commander tool) are not offered.
 
 ## Open questions
 Gathered from the open items above; to be checked in play, then settled here.

@@ -704,9 +704,14 @@ impl Snapshot {
             player,
             contacts,
             depth_charges: state.asw.views(),
-            weather: state.weather.as_ref().map(|w| crate::weather::WeatherView {
-                night: crate::sensors::factors::night_look(state),
-                ..w.view(state.sea.sea_state())
+            weather: state.weather.as_ref().map(|w| {
+                let view = w.view(state.sea.sea_state());
+                let (day, lat) = crate::weather::season_place(state, view.month);
+                crate::weather::WeatherView {
+                    night: crate::sensors::factors::night_look(state),
+                    season: crate::weather::season_share(day, lat),
+                    ..view
+                }
             }),
             sea_scale: std::sync::Arc::new(crate::weather::local_sea::sea_scale_grid_for(
                 state, viewer,

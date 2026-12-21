@@ -55,20 +55,20 @@ fn rows_are_contiguous_and_squares_fit_their_rows() {
         assert!(b.width > 8.0 && b.width < 28.5, "{b:?}");
     }
     // Neighbouring squares share their edges.
-    for (a, b) in [("AK", "AL"), ("AL", "AM"), ("CE", "CF"), ("CF", "CG")] {
+    for (a, b) in [("AD", "AE"), ("CE", "CF"), ("CF", "CG"), ("CJ", "CK")] {
         let (a, b) = (GridSquare::parse(a).unwrap(), GridSquare::parse(b).unwrap());
-        assert!((a.east - b.west).abs() < 0.02, "{a:?} {b:?}");
+        assert!((a.east - b.west).abs() < 0.11, "{a:?} {b:?}");
     }
     for (a, b) in [("AJ", "BC"), ("BD", "CD"), ("DD", "DQ"), ("FA", "FJ")] {
         let (a, b) = (GridSquare::parse(a).unwrap(), GridSquare::parse(b).unwrap());
         assert!((a.south - b.north).abs() < 0.02, "{a:?} {b:?}");
     }
-    // AK..AO meet the arctic row (within the two maps' disagreement).
+    // AK..AO meet the arctic row.
     let (ae, al) = (
         GridSquare::parse("AE").unwrap(),
         GridSquare::parse("AL").unwrap(),
     );
-    assert!((ae.south - al.north).abs() < 0.1);
+    assert!((ae.south - al.north).abs() < 1e-9);
 }
 
 #[test]
@@ -219,6 +219,130 @@ fn labels_match_the_observed_navigation_map() {
             GridSquare::name_at(g, 2).as_deref(),
             Some(label),
             "career ({x}, {y})"
+        );
+    }
+}
+
+/// Every irregular square: its labels stand for one place each, its rows' squares join on
+/// to each other, and every place in it has that square's name.
+#[test]
+fn irregular_squares_name_every_place_once() {
+    for s in IRREGULAR {
+        let cells: Vec<GridSquare> = s.cells().collect();
+        let mut names: Vec<&str> = cells.iter().map(|c| c.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), cells.len(), "{}: every label once", s.name);
+        for c in &cells {
+            assert!(c.east > c.west && c.north > c.south, "{c:?}");
+            assert_eq!(GridSquare::parse(&c.name).as_ref(), Some(c));
+            assert_eq!(GridSquare::name_at(c.centre(), 2).as_ref(), Some(&c.name));
+        }
+    }
+    // Rows of 0.9° from 51.0° to 60.9° N, coast to coast, without a hole (the last one to
+    // 23° E), and so from the Bay of Biscay to the Baltic.
+    for (south, north, west, east) in [(51.0, 56.4, -66.9, 29.9), (45.6, 51.0, -78.9, 21.4)] {
+        let mut lat = south + 0.45;
+        while lat < north {
+            let mut lon = west;
+            while lon < east {
+                assert!(
+                    GridSquare::name_at(geo(lon, lat), 2).is_some(),
+                    "{lon} {lat}"
+                );
+                lon += 0.35;
+            }
+            lat += 0.9;
+        }
+    }
+}
+
+/// Well-known places of the patrol orders lie in the squares the grid gives them.
+#[test]
+fn patrol_squares_lie_where_the_sea_is() {
+    let at = |lon, lat| GridSquare::name_at(geo(lon, lat), 2).unwrap();
+    // The Irish Sea, the western approaches of the Channel and of Ireland.
+    assert_eq!(at(-4.7, 54.1), "AM68");
+    assert_eq!(at(-6.2, 51.4), "AM97");
+    assert_eq!(at(-7.7, 55.9), "AM53");
+    // Off Danzig; the Biscay bases.
+    assert_eq!(at(19.2, 54.9), "AO95");
+    assert_eq!(at(-4.5, 48.1), "BF52");
+    // Gibraltar Strait and Malta.
+    assert_eq!(&at(-5.6, 35.9)[..2], "CG");
+    assert_eq!(&at(14.5, 35.9)[..2], "CN");
+}
+
+/// Sixty places over the northern squares, regular and irregular (*reference*).
+#[test]
+fn squares_of_sixty_places() {
+    let places: &[(f64, f64, &str)] = &[
+        (-38.26, 35.51, "CD97"),
+        (-6.21, 32.64, "DJ29"),
+        (-64.32, 48.52, "BB17"),
+        (-66.33, 45.83, "BA69"),
+        (-28.4, 60.18, "AK31"),
+        (-57.87, 38.15, "CB69"),
+        (-13.44, 44.48, "BE95"),
+        (25.67, 31.7, "CO91"),
+        (14.13, 40.57, "CJ67"),
+        (-39.77, 59.79, "AD97"),
+        (-52.29, 51.23, "AJ77"),
+        (-7.39, 43.59, "BF87"),
+        (-39.21, 51.37, "AK77"),
+        (-25.59, 40.94, "CE39"),
+        (-18.53, 61.94, "AE76"),
+        (1.49, 40.51, "CH28"),
+        (26.06, 34.31, "CO62"),
+        (-29.02, 57.64, "AK37"),
+        (-55.11, 47.85, "BB61"),
+        (-66.16, 54.39, "AH47"),
+        (4.93, 50.92, "BG11"),
+        (15.8, 41.45, "CJ65"),
+        (-1.86, 51.69, "AN77"),
+        (-13.17, 46.65, "BE65"),
+        (10.55, 40.39, "CJ57"),
+        (-32.19, 54.41, "AK59"),
+        (-67.79, 46.85, "BA65"),
+        (-64.22, 58.04, "AH16"),
+        (-57.32, 39.04, "CB66"),
+        (-62.1, 46.4, "BB49"),
+        (-16.15, 62.24, "AE84"),
+        (10.29, 61.54, "AF97"),
+        (-42.71, 45.16, "BC91"),
+        (-34.84, 62.27, "AD75"),
+        (23.86, 35.51, "CO29"),
+        (-52.73, 38.47, "CC54"),
+        (-47.13, 47.7, "BC51"),
+        (-12.27, 39.59, "CG43"),
+        (-69.6, 45.29, "BA91"),
+        (-33.81, 50.67, "BD21"),
+        (23.4, 55.2, "AO96"),
+        (-19.48, 52.54, "AL94"),
+        (-3.73, 31.97, "DJ62"),
+        (18.15, 58.47, "AO52"),
+        (-31.55, 44.56, "BD85"),
+        (-59.85, 53.15, "AH82"),
+        (-63.9, 32.46, "DD19"),
+        (-49.54, 35.92, "CC94"),
+        (-69.98, 35.52, "CA98"),
+        (-60.06, 43.27, "BB87"),
+        (-9.82, 35.42, "CG88"),
+        (-45.28, 42.68, "CD11"),
+        (-24.33, 47.66, "BE41"),
+        (-61.58, 33.73, "DD25"),
+        (-36.42, 39.66, "CD63"),
+        (11.23, 35.89, "CN24"),
+        (-18.23, 35.35, "CF97"),
+        (-16.77, 30.99, "DH56"),
+        (-18.25, 65.72, "AE43"),
+        (14.61, 55.41, "AO83"),
+    ];
+    for &(lon, lat, name) in places {
+        assert_eq!(
+            GridSquare::name_at(geo(lon, lat), 2).as_deref(),
+            Some(name),
+            "{lon} {lat}"
         );
     }
 }

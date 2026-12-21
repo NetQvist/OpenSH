@@ -134,7 +134,7 @@ renderer.set_cloud_textures(Some(&broken), Some(&overcast))?;
 | `Clouds` 0..2 | Clear, Partial, Overcast | cover 0 / 0.5 / 1; 2 → overcast deck | Likely |
 | `Precip` 0..2 | None, Medium, Heavy | intensity 0 / 0.5 / 1, rain; any rain raises cover to ≥ 0.85 (overcast deck; heavy → storm deck); rain visibility 12 → 1.5 km, wetness 0.5–1 | names Likely; physics of rain visibility; deck rule **guess** |
 | `SeaType` 150 (Arctic) | — | its own colour tables; the same rain as elsewhere, never snow in any month | the data has no snow string, texture or effect |
-| `WindHeading`, `WindSpeed` | — | wind towards the heading (as the game's sea); rain slant, cloud drift, spray haze above 11 m/s (full at 25 m/s, 2.5 km) | towards/from Unknown; spray **guess** |
+| `WindHeading`, `WindSpeed` | — | wind from the heading (as the game's sea); rain slant, cloud drift, spray haze above 11 m/s (full at 25 m/s, 2.5 km) | from: *data* (the weather report's German line); spray **guess** |
 
 `FogRand`, `CloudsRand`, `PrecipRand`, `WindRand` and `WeatherRndInterval` (weather changes
 during the mission) belong to the simulation; the renderer only draws the current state.

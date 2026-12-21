@@ -11,9 +11,9 @@ drawn sea: `tests/it/real_sea.rs` (`real_sea_slow_heavy_motion`).
 wave keys. Missions: `Sea::from_weather` = the mission wind sea (`SeaState::observed`: a
 young, steep sea, `H_s` 0.45 / 3.0 / 5.0 m and peak wavelength 18 / 65 / 95 m at
 3 / 10 / 15 m/s; `documentation/ocean.md` "Spectrum") at `U₁₀` = `WindSpeed`
-blowing towards `WindHeading` (from/to Unknown; taken as "towards", `x` = sin,
-`z` = −cos of the compass heading); seed = `SimState::seed`. The slice scenario uses
-`SLICE_WEATHER` (5 m/s towards 180°, the game's stand-in). Default (`SimState::new`): not
+coming from `WindHeading` (*data*: the German weather report, string 4128; the sea runs
+along `x` = −sin, `z` = cos of the compass heading); seed = `SimState::seed`. The slice scenario uses
+`SLICE_WEATHER` (5 m/s from 0°, the game's stand-in). Default (`SimState::new`): not
 modelled, nothing moves with waves and sensors keep the game's sea state.
 `SimState::set_sea_state` replaces it (e.g. the game's `--wind`). The field is built on
 first use (about 20 ms release; `Sea::prepare` builds it up front) and shared read-only by

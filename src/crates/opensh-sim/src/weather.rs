@@ -425,6 +425,9 @@ pub struct WeatherView {
     /// `sensors::factors::night_look`; the snapshot fills it): the drawn moonlight's
     /// multiple and the factor on the drawn fog's visibility, as the watch's.
     pub night: crate::sensors::factors::NightLook,
+    /// The season's share ([`season_share`]) on today's date at the player's boat (the
+    /// snapshot fills it): the lightning's season.
+    pub season: f64,
 }
 
 /// What a save needs to resume the weather (the rules come from the scenario again).

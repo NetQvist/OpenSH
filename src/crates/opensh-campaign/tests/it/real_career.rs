@@ -209,10 +209,11 @@ fn real_campaign_grid_pool_sea() {
                 .join(", ")
         );
         assert!(placed > 0, "{label}: no pool square placed");
-        // Measured table: stock 24 of 581, OAE 28 of 1139, GWX 29 of 1146 below half
-        // (the pools hold coastal squares too).
+        assert!(unplaced.is_empty(), "{label}: {unplaced:?} not in the grid");
+        // Stock 10 of 581, OAE 24 of 1139, GWX 17 of 1146 below half (the pools hold
+        // coastal squares too).
         assert!(
-            low.len() * 20 <= placed,
+            low.len() * 40 <= placed,
             "{label}: {} of {placed} pool squares less than half at sea",
             low.len()
         );

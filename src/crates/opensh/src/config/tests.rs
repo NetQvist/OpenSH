@@ -82,13 +82,16 @@ fn graphics_options_round_trip_and_clamp() {
     let back = from_text(to_text(&s).as_bytes(), Settings::default());
     assert_eq!(back.video.graphics, s.video.graphics);
     let odd = from_text(
-            b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
-              Sharpen=300\nUiFilter=pixels\nReflections=low\nAntiAliasing=taa\nPaperWhite=9\nClouds=off\n",
-            Settings::default(),
-        );
+        b"[Video]\nRenderScale=900\nAnisotropy=12\nAntiAliasing=SSAA\nFieldOfView=5\n\
+              Sharpen=300\nUiFilter=pixels\nReflections=low\nPaperWhite=9\nClouds=off\n",
+        Settings::default(),
+    );
     let g = &odd.video.graphics;
     assert_eq!((g.render_scale, g.anisotropy, g.fov), (200, 8, 30));
-    assert_eq!(g.anti_aliasing, AntiAliasing::Taa);
+    let default = Settings::default().video.graphics.anti_aliasing;
+    assert_eq!(g.anti_aliasing, default, "an unknown word changes nothing");
+    let taa = from_text(b"[Video]\nAntiAliasing=taa\n", Settings::default());
+    assert_eq!(taa.video.graphics.anti_aliasing, AntiAliasing::Taa);
     assert_eq!(g.paper_white, opensh_ui::settings::PAPER_WHITE_RANGE.0);
     assert_eq!(g.sharpen, 100);
     assert_eq!(g.ui_filter, opensh_ui::settings::UiFilter::Pixels);

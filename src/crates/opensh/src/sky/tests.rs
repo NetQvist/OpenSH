@@ -134,7 +134,11 @@ fn mission_keys_become_the_weather() {
     // No snow in any set: the Arctic winter rains too.
     let arctic = mission_weather(&w, &info(1), Some(150));
     assert_eq!(arctic.precipitation, PrecipitationKind::Rain);
-    assert!((rain.wind.length() - 12.0).abs() < 1e-3);
+    // From the east, as the sea the hulls ride (`sea::wind_direction`).
+    assert!(
+        rain.wind
+            .abs_diff_eq(glam::Vec3::new(-12.0, 0.0, 0.0), 1e-3)
+    );
 }
 
 #[test]

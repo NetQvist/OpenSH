@@ -2,7 +2,7 @@
 
 | | |
 |-|-|
-| **Status** | Likely for the measured rows (map-measured, pools fit); Medium for the vertical place of `AK`..`AO`; Low for rows and squares the map does not draw (`AP`..`AS`, `AA`..`AC`, `CL`, `CM`, `GR`) and for the inner layout of `AN`. Confidence per claim below. |
+| **Status** | Measurement of the printed map: the regular rows agree with the grid OpenSH uses (`opensh_campaign::grid`) within about 0.15°. The layout of the irregular squares is not on the printed map; the patrol pools of all three sets fit the one OpenSH uses (below). Low for rows and squares neither draws (`AP`..`AS`, `AA`..`AC`, `CL`, `CM`). |
 | **Provenance** | (1) The stock install's printed campaign map, a 2834 × 2400 px picture file in its documentation folder, measured 2026-12-12 with a throw-away `cargo test` probe in `opensh-campaign` (crop, thin-line filter, line profiles; probe deleted). (2) The patrol pools of `data/Cfg/Flotilla.cfg` (stock, OAE, GWX; `../rules/flotillas.md`) against the world relief (`Map1`, sea below relief byte 46). (3) `notes/history/navigation-and-radio.md` (no new history source read). |
 | **Used by** | `opensh_campaign::grid` (`BANDS`, `IRREGULAR`, `GridSquare::{parse, at, name_at, part, cells_in, squares_in}`); the navigation map's grid (`opensh::map::grid`); real-data check `real_campaign_grid_pool_sea` in `opensh-campaign/tests/it/real_career.rs`. |
 
@@ -98,20 +98,23 @@ Distinct pool names per data set, the share of 7 × 7 sample points at sea:
 | stock | AN irregular (2026-12-12) | 9 | 7 | 10 | 555 | 0.943 |
 | OAE | AN irregular | 12 | 11 | 55 | 1061 | 0.934 |
 | GWX | AN irregular | 12 | 10 | 22 | 1102 | 0.932 |
+| stock | fifteen irregular squares | 4 | 6 | 14 | 557 | 0.969 |
+| OAE | fifteen irregular squares | 5 | 19 | 53 | 1062 | 0.948 |
+| GWX | fifteen irregular squares | 6 | 11 | 25 | 1104 | 0.948 |
 
-Squares less than half at sea: stock 24 → 24 → 16, OAE 69 → 28 → 23, GWX 67 → 29 → 22 (old
-bands → measured → irregular AN). The mods' squares
+Every pool name of the three sets is a label of that last layout, though nine of its squares
+leave numbers out (AL has no 43, 46 or 49, BG nothing above 66, CF no 11, 14 or 17): the pools
+were written for it.
+
+Squares less than half at sea: stock 24 → 24 → 16 → 10, OAE 69 → 28 → 23 → 24, GWX 67 → 29 →
+22 → 17 (old bands → measured → irregular AN → fifteen irregular squares). The mods' squares
 off West Africa (EU, EV, FO, FP, GH: about 40 on land before) all lie at sea now. The old
 bands were fitted to the stock pools, so stock barely changes. What stays on land is
-mostly coastal: North Sea and Scottish squares (AM6x, AM8x/9x; of AN only AN76 on the
-Essex coast, and on the mods AN54, AN73, AN79), BF61 (inland
-Brittany), CH94 (Algiers coast), CJ22/CJ56 (Italian coast), AD19 (Greenland coast) and
-AO98 (Poland). The test requires at most 5 % below half on each set.
+mostly coastal: Scottish and Irish squares (AM64, AM66, AM93), AN76 on the Essex coast,
+BF61 (inland Brittany), BF89 and BF97 (Biscay coast), CJ22/CJ56 (Italian coast) and, in the
+packs, the US coast (CA7x). The test requires every name placed and at most 2.5 % below half
+on each set.
 
 ## Open questions
-- AN's inner layout (the data has no grid labels).
-- Whether other large squares near land are irregular too.
-- Which square holds the strip south of 52.8 N outside AN (English Channel west of 2.5° W,
-  the Dutch and German coast east of 9.5° E) in the game.
 - Rows north of 69° (AP..AS of the mods' arctic pools) and the Black Sea squares (CL, CM)
   are not drawn on the printed map.

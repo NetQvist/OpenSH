@@ -3,10 +3,11 @@
 //! `Report_range_to_course_end`, `Search_pattern_1..3`, `Plot_course`).
 //!
 //! **Search patterns:** the data's `Menu/Patterns/Patterns.cfg` names three mission files
-//! whose one unit has a start and waypoints; the pattern is the waypoints' offsets from
-//! that start, turned by the boat's heading less the unit's (*ours*: the pattern is laid
-//! ahead of the boat as drawn ahead of the unit) and laid from the boat; it replaces the
-//! plotted course and the navigator follows it.
+//! whose one unit has waypoints; the pattern is their offsets from the first one, which is
+//! where it starts. It goes on from the end of the plotted course (from the boat without
+//! one), never turned, only mirrored east-west and north-south to go on the way the last
+//! leg runs (without a course: the way the boat heads), and the navigator follows it. The
+//! packs' second and third patterns are the Kiel Canal out and in, point by point.
 
 use glam::DVec2;
 use opensh_vfs::Vfs;
@@ -43,8 +44,8 @@ mod id {
 /// about half a knot).
 const MIN_SPEED: f64 = 0.25;
 
-/// One search pattern: the waypoints' offsets (east, north; m) from the pattern unit's
-/// start, turned so that the unit's heading is north.
+/// One search pattern: the offsets (east, north; m) of the pattern unit's waypoints from its
+/// first one, without that first one.
 pub type Pattern = Vec<DVec2>;
 
 /// The data's search patterns in `Patterns.cfg` order (empty without the file).
@@ -68,27 +69,34 @@ pub fn load_patterns(vfs: &Vfs) -> Vec<Pattern> {
         .collect()
 }
 
-/// The pattern of a pattern mission: its first unit's waypoints from its start.
+/// The pattern of a pattern mission: its first unit's waypoints from the first of them.
 fn pattern_of(m: &opensh_sim::mission::mis::MisFile) -> Option<Pattern> {
-    let u = m.units.first()?;
-    let turn = -u.heading_deg.to_radians();
+    let (first, rest) = m.units.first()?.waypoints.split_first()?;
     Some(
-        u.waypoints
-            .iter()
-            .map(|w| rotate(DVec2::new(w.long - u.long, w.lat - u.lat), turn))
+        rest.iter()
+            .map(|w| DVec2::new(w.long - first.long, w.lat - first.lat))
             .collect(),
     )
 }
 
-/// `v` (east, north) turned clockwise by `angle` (radians, compass sense).
-fn rotate(v: DVec2, angle: f64) -> DVec2 {
-    let (s, c) = angle.sin_cos();
-    DVec2::new(v.x * c + v.y * s, -v.x * s + v.y * c)
-}
-
-/// The pattern's waypoints laid from `boat` heading `heading` (compass radians).
-pub fn lay_pattern(pattern: &[DVec2], boat: DVec2, heading: f64) -> Vec<DVec2> {
-    pattern.iter().map(|&p| boat + rotate(p, heading)).collect()
+/// The pattern's waypoints for a boat at `boat` heading `heading` (compass radians) with
+/// the waypoints `ahead` still to sail: from the last of them (from the boat without one),
+/// mirrored to go on the way the last leg runs (without one: the heading's quadrant, the
+/// pattern as drawn for a boat heading between north and east).
+pub fn lay_pattern(pattern: &[DVec2], boat: DVec2, heading: f64, ahead: &[DVec2]) -> Vec<DVec2> {
+    let (from, east, north) = match *ahead {
+        [] => {
+            let h = heading.to_degrees().rem_euclid(360.0);
+            (boat, h <= 180.0, h <= 90.0 || h > 270.0)
+        }
+        [.., last] => {
+            let before = ahead.len().checked_sub(2).map_or(boat, |i| ahead[i]);
+            (last, last.x > before.x, last.y > before.y)
+        }
+    };
+    let side = |ahead: bool| if ahead { 1.0 } else { -1.0 };
+    let mirror = DVec2::new(side(east), side(north));
+    pattern.iter().map(|&p| from + p * mirror).collect()
 }
 
 impl MapState {
@@ -121,8 +129,9 @@ impl MapState {
         MapOutput::report(format!("NA: {text}"))
     }
 
-    /// The navigator lays search pattern `n` (1-based) from the boat and follows it
-    /// (the pattern being laid out, then laid out).
+    /// The navigator lays search pattern `n` (1-based) after the plotted course's last point
+    /// (from the boat without one) and follows the course (the pattern being laid out, then
+    /// laid out).
     pub fn search_pattern(&mut self, n: u8) -> MapOutput {
         let Some(pattern) = usize::from(n)
             .checked_sub(1)
@@ -137,11 +146,8 @@ impl MapState {
         let Some(o) = self.own else {
             return MapOutput::default();
         };
-        let points = lay_pattern(pattern, o.pos, o.heading);
-        self.course.waypoints = points;
-        self.course.next = 0;
-        self.course.plotting = false;
-        self.course.following = true;
+        let points = lay_pattern(pattern, o.pos, o.heading, self.course.remaining());
+        self.course.append(&points);
         let m = &self.messages;
         MapOutput {
             commands: Vec::new(),
@@ -172,22 +178,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn patterns_turn_with_the_boat() {
-        let p = vec![DVec2::new(0.0, 1000.0), DVec2::new(1000.0, 1000.0)];
-        // Heading east: ahead is east, the pattern's right is south.
-        let laid = lay_pattern(&p, DVec2::new(10.0, 20.0), std::f64::consts::FRAC_PI_2);
-        assert!(
-            (laid[0] - DVec2::new(1010.0, 20.0)).length() < 1e-6,
-            "{laid:?}"
-        );
-        assert!(
-            (laid[1] - DVec2::new(1010.0, -980.0)).length() < 1e-6,
-            "{laid:?}"
-        );
-        assert!(
-            (rotate(DVec2::new(0.0, 1.0), -std::f64::consts::FRAC_PI_2) - DVec2::new(-1.0, 0.0))
-                .length()
-                < 1e-9
-        );
+    fn a_pattern_goes_on_from_the_course_unturned() {
+        let p = [DVec2::new(1000.0, 200.0), DVec2::new(3000.0, 500.0)];
+        let boat = DVec2::new(10.0, 20.0);
+        let laid = |deg: f64, ahead: &[DVec2]| lay_pattern(&p, boat, deg.to_radians(), ahead);
+        // As drawn for every heading between north and east.
+        for deg in [0.0, 10.0, 55.0, 90.0] {
+            assert_eq!(laid(deg, &[]), [boat + p[0], boat + p[1]], "{deg}");
+        }
+        // Mirrored by the heading's quadrant.
+        assert_eq!(laid(135.0, &[])[0], boat + DVec2::new(1000.0, -200.0));
+        assert_eq!(laid(225.0, &[])[0], boat + DVec2::new(-1000.0, -200.0));
+        assert_eq!(laid(315.0, &[])[0], boat + DVec2::new(-1000.0, 200.0));
+        // After the plotted course's last point, on the way its last leg runs.
+        let (a, b) = (DVec2::new(5000.0, 5000.0), DVec2::new(4000.0, 9000.0));
+        assert_eq!(laid(135.0, &[a])[0], a + DVec2::new(1000.0, 200.0));
+        assert_eq!(laid(135.0, &[a, b])[0], b + DVec2::new(-1000.0, 200.0));
+    }
+
+    /// The packs' second and third patterns are the Kiel Canal: laid by a boat at its mouth
+    /// on any heading towards it they follow the canal to the other end. Every set: a
+    /// pattern starts where the boat is, not a day's sail away.
+    #[test]
+    #[ignore = "needs game data (OPENSH_DATA)"]
+    fn real_patterns_start_at_the_boat() {
+        let root = std::env::var("OPENSH_DATA").expect("OPENSH_DATA");
+        let vfs = Vfs::new([root]).unwrap();
+        let ini = vfs.read("data/Menu/Patterns/Pattern2.mis").unwrap();
+        let mis = opensh_sim::mission::mis::parse(&ini).unwrap();
+        let points = &mis.units[0].waypoints;
+        let at = |i: usize| DVec2::new(points[i].long, points[i].lat);
+        let patterns = load_patterns(&vfs);
+        assert_eq!(patterns.len(), 3);
+        assert_eq!(patterns[1].len(), points.len() - 1);
+        let laid = lay_pattern(&patterns[1], at(0), 0.3, &[]);
+        assert!((laid[0] - at(1)).length() < 1e-3);
+        assert!((laid[laid.len() - 1] - at(points.len() - 1)).length() < 1e-3);
     }
 }

@@ -95,9 +95,8 @@
 - **Sea** (`sea.rs`): the renderer's ocean pass (`rendering/ocean/README.md`, "Ocean") fed with wave grids
   from `opensh-ocean` (`ocean.md`).
   - Sea state: a fully developed wind sea, `U₁₀` = the mission's `WindSpeed` (m/s),
-    direction from `WindHeading`. Whether that heading is where the wind comes from or goes
-    to is not known; we take it as the direction of travel, the wave model's
-    convention (`wind_direction`), until it is checked in play. The built-in slice
+    direction from `WindHeading`: where the wind comes from, as the weather report says it
+    (`wind_direction` gives the way it blows). The built-in slice
     scenario sets no weather; the game gives it 5 m/s (the mission editor's default)
     blowing south (`sea::scenario_weather`) until the slice carries its own. `--wind`
     overrides the speed. Seed: the simulation's seed. The field is rebuilt

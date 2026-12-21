@@ -253,7 +253,7 @@ pub fn wind_speed(state: &SimState) -> Option<f64> {
         .or_else(|| state.sea.sea_state().map(|s| s.wind.speed))
 }
 
-/// The world `(x, z)` direction a heading in degrees blows towards (`sea::wind_direction`).
+/// The wind as a world `(x, z)` vector (m/s), the way it blows (`sea::wind_direction`).
 pub fn wind_vector(c: &Conditions) -> DVec2 {
     sea::wind_direction(c.wind_heading_deg) * c.wind_speed
 }

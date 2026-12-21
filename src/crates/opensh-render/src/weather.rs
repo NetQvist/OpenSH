@@ -231,8 +231,7 @@ pub struct MissionWeather {
     pub clouds: i64,
     /// `Precip` 0..2.
     pub precip: i64,
-    /// `WindHeading`, compass degrees, taken as the direction the wind blows towards (as
-    /// the game's sea does; from or towards is not known).
+    /// `WindHeading`, compass degrees: where the wind comes from (as the game's sea).
     pub wind_heading_deg: f64,
     /// `WindSpeed`, m/s.
     pub wind_speed: f64,
