@@ -21,6 +21,10 @@ Stations, HUD and 2D UI at any aspect ratio, interior and crew, orders and
 officers, torpedo fire control, sound and speech, single missions, then the career and
 campaign, saves.
 
+Known faults are fixed in every data set as they are met, with no switch and no settings
+page: the list, with the test that holds each, is `game/fixes.md`. OpenSH's own extras and
+the packs' optional rules are the switches of `simulation/fidelity.md`.
+
 ## Later phases (deferred, but designed for now)
 These are not built early, but the earlier phases must not block them.
 

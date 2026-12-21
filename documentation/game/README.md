@@ -41,5 +41,6 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `tests.md` | Game tests. | adding or running game tests. |
 | `interiors.md` | Interiors in the game. | changing interior stations. |
 | `data-profile.md` | Data profile (stock/OAE/GWX detection). | behaviour differs per data set. |
+| `fixes.md` | Faults OpenSH fixes in every data set with no switch: each with its sets and the test that holds it. | fixing a fault (add its row), or checking whether OpenSH guards against one. |
 | `weapons-screen.md` | Weapons screen. | changing the weapons/loadout page. |
 | `open-points.md` | Open points. | looking for unfinished game work. |

@@ -73,6 +73,14 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
 - **Interface round, open:** the crew's flooding work rate (0.03 m3/s, ours) is to be checked in play with one Flooding Recovery time for a room of known size.
 - The one function over about 120 lines is `role` in `opensh-gamesound` (`speech/classify.rs`, 123 lines), kept whole on purpose: one exhaustive match, so the compiler checks that every report is covered.
 
+## Fixes without a test
+Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S each.
+- The units the player hit saved with a career patrol, so a ship that sinks after a load is
+  still credited (`opensh` career run, `saves.md`).
+- A settings line of any length read whole (`opensh-formats` INI dialect).
+- Career and crew lists of any length: more flotillas, aces, ships sunk or longer names than
+  any set ships (`opensh-campaign`).
+
 ## Partial, open points
 
 - **Career between patrols** (`campaign/careers/dockyard.md` "Between patrols"): the dockyard,
