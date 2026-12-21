@@ -256,20 +256,25 @@ pub const NIGHT_LIGHT_CLASSES: [&str; 4] = ["clear", "cloudy", "overcast", "over
 /// The enemy's light factor at night (OAE's global tuning file; read whatever the crew
 /// visuals switch says): the `Sim.cfg` `[Visual]` `Light factor` the enemy's eyes divide
 /// the light on a target by is the file's day value while the sun is up, moves towards the
-/// weather's night value as the sun sinks below the horizon and is then divided by the
-/// moon's term ([`NightLight::value`]). The player's side keeps [`Moonlight`].
+/// weather's night factor as the sun sinks below the horizon and is then lowered by the
+/// moon (× (1 − impact × the moon's share), the file's own worked example) and the
+/// northern lights, so a bright moon lets the enemy see farther. [`NightLight::value`]
+/// works in the light's weight, the factor's reciprocal ([`light_weight`],
+/// [`eye_light_factor`]). The player's side keeps [`Moonlight`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NightLight {
     /// The night light factors by weather class ([`NIGHT_LIGHT_CLASSES`]) as the file gives
-    /// them: the night's value is their reciprocal (OAE 1.4 each: 1 / 1.4 ≈ 0.71). A
-    /// class at 0 or below keeps the day's value (*ours*: the file allows 0, which has no
-    /// reciprocal).
+    /// them: the factor the enemy's eyes divide by in full dark without a moon (OAE 1.4
+    /// each; "higher means less chance of detection"); the night's weight is their
+    /// reciprocal (1 / 1.4 ≈ 0.71). A class at 0 or below keeps the day's weight (*ours*:
+    /// the file allows 0, which has no reciprocal).
     pub night: [f64; 4],
     /// The sun's tangent below the horizon at which the night's value is reached (the
     /// file's "Night light threshold sun under horizon"; OAE −0.25, about 14° down).
     pub threshold_tan: f64,
-    /// How much a full moon high in a clear sky takes away of the divisor (the file's
-    /// "Impact full moon on light factor"; OAE 0.6).
+    /// How much a full moon high in a clear sky takes away of the night's factor (the
+    /// file's "Impact full moon on light factor"; OAE 0.6: its example, 20 with an impact
+    /// of 0.25 becomes 15 under a full moon).
     pub full_moon_impact: f64,
     /// The moon's light under a cloudy sky, as a share of a clear sky's (the file's "Moon
     /// light intensity cloudy as % from clear wheather"; OAE 0.6).
@@ -298,7 +303,7 @@ pub struct NightSky {
     /// Moon elevation (degrees).
     pub moon_elevation_deg: f64,
     /// The northern lights' share `s` ([`northern_lights_share`]; 0 without them): the
-    /// value gains the night's base × `s` after the moon's divisor.
+    /// weight gains the night's base × `s` after the moon's divisor.
     pub northern_lights: f64,
 }
 
@@ -328,8 +333,9 @@ impl NightLight {
         })
     }
 
-    /// The night's value under weather classes `classes`: the classes' reciprocal night
-    /// factors blended by their shares, a class without a factor at `day`.
+    /// The night's weight under weather classes `classes`: the classes' reciprocal night
+    /// factors blended by their shares, a class without a factor at `day` (the day's
+    /// weight, [`light_weight`]).
     pub fn night_value(&self, classes: &[f64; 4], day: f64) -> f64 {
         classes
             .iter()
@@ -338,7 +344,7 @@ impl NightLight {
             .sum()
     }
 
-    /// The value at the sun's tangent `sun_tan` before the moon: `day` with the sun up,
+    /// The weight at the sun's tangent `sun_tan` before the moon: `day` with the sun up,
     /// then linear in the tangent to `night` at [`NightLight::threshold_tan`], `night`
     /// below.
     pub fn ramp(&self, day: f64, night: f64, sun_tan: f64) -> f64 {
@@ -376,19 +382,22 @@ impl NightLight {
         phase * fade * moon_through(classes, self.cloudy_share)
     }
 
-    /// The moon's divisor: 1 − the full moon's impact × `share`, 1 where that is 0 or less.
+    /// The moon's divisor on the weight: 1 − the full moon's impact × `share` (the factor
+    /// × that), 1 where that is 0 or less.
     pub fn moon_divisor(&self, share: f64) -> f64 {
         let d = 1.0 - self.full_moon_impact * share;
         if d > 0.0 { d } else { 1.0 }
     }
 
-    /// The night light's value under `sky` from the day's `day` (`Sim.cfg`'s light factor)
-    /// with the moon's phase multiplier `albedo`: `day` with the sun up; below the horizon
-    /// the ramp ([`NightLight::ramp`]) to the weather's night value, divided by the moon's
-    /// divisor, plus that base × the northern lights' share (`base × J / (1 − impact × J)`,
-    /// [`super::aurora::NorthernLights::share`]): the aurora's term sits beside the moon's,
-    /// before the one conversion, so both act the same way. [`eye_light_factor`] turns it
-    /// into the factor the enemy's eyes divide by.
+    /// The night light's value, the weight the enemy's eyes give the light on a target,
+    /// under `sky` from the day's weight `day` ([`light_weight`] of `Sim.cfg`'s light
+    /// factor) with the moon's phase multiplier `albedo`: `day` with the sun up; below the
+    /// horizon the ramp ([`NightLight::ramp`]) to the weather's night weight, divided by
+    /// the moon's divisor, plus that base × the northern lights' share (`base × J / (1 −
+    /// impact × J)`, [`super::aurora::NorthernLights::share`]): the aurora's term sits
+    /// beside the moon's, before the one conversion, so both raise the weight and both let
+    /// the enemy see farther. [`eye_light_factor`] turns it into the factor the enemy's
+    /// eyes divide by.
     pub fn value(&self, day: f64, sky: &NightSky, albedo: f64) -> f64 {
         let sun_tan = sky.sun_elevation_deg.clamp(-89.0, 89.0).to_radians().tan();
         if sun_tan >= 0.0 {
@@ -405,11 +414,24 @@ impl NightLight {
     }
 }
 
+/// The weight the enemy's eyes give the light on a target under light factor `factor`
+/// (`Sim.cfg`'s, or a night light factor): its reciprocal, the terms [`NightLight::value`]
+/// works in; `None` for a factor of 0 or less (the light term off).
+pub fn light_weight(factor: f64) -> Option<f64> {
+    (factor > 0.0).then(|| 1.0 / factor)
+}
+
 /// The light factor the enemy's eyes divide the light on a target by, from the night
 /// light's value ([`NightLight::value`]): the one place where that value becomes the
-/// eyes' factor. The value is that factor itself.
+/// eyes' factor, its reciprocal (the file: a night factor's "higher means less chance of
+/// detection", and the moon lowers it). No weight: no sight by the light (an endless
+/// factor).
 pub fn eye_light_factor(value: f64) -> f64 {
-    value.max(0.0)
+    if value > 0.0 {
+        1.0 / value
+    } else {
+        f64::INFINITY
+    }
 }
 
 /// The northern lights' share on the night light's value ([`NightSky::northern_lights`]):
@@ -427,7 +449,8 @@ fn aurora_share(aurora: Option<(super::aurora::NorthernLights, f64)>) -> f64 {
 /// The light factor the enemy's eyes divide by now, from `day` (`Sim.cfg`'s): the data
 /// set's night light ([`NightLight`]) under the sky clock's last light at the player's
 /// place (its sun and moon), the sky's cloud cover and the weather's rain here; `None`
-/// without the set's night light or the sky clock's light (the day's value stands).
+/// without the set's night light, the sky clock's light or a day factor above 0 (the
+/// day's value stands).
 pub fn enemy_light_factor(state: &crate::state::SimState, day: f64) -> Option<f64> {
     enemy_light_factor_with(state, day, super::aurora::now(state))
 }
@@ -440,6 +463,7 @@ pub fn enemy_light_factor_with(
     aurora: Option<(super::aurora::NorthernLights, f64)>,
 ) -> Option<f64> {
     let n = state.tuning.sensor_factors.night_light?;
+    let day = light_weight(day)?;
     let clock = state.sensors.sky?;
     let light = clock.light?;
     let rain = state

@@ -8,8 +8,10 @@
 //! eyes first hold the boat is printed beside the pack's own detection guide
 //! (mod-pack documentation `oae/nsap-detection-guide`, its escort rows): full moon clear
 //! 4.2–4.6 km, half moon 2.2–2.3 km, new moon 1.0–1.3 km, heavy cloud 0.4–1.1 km whatever the
-//! moon. The distances are reported, not asserted: which way the moon moves the enemy's
-//! factor is what the comparison shows.
+//! moon (*reference*). Asserted: the moon lets her see farther (full, then half, then new),
+//! heavy cloud blocks it and is no farther than a clear new moon, and the runs reach the
+//! guide's new-moon and heavy-cloud bands. The full and half moon's bands lie beyond what
+//! the data's night light can give: printed, not asserted.
 
 use glam::DVec3;
 use opensh_core::astro::{JulianDay, UtcDateTime};
@@ -66,7 +68,7 @@ fn night_factors(vfs: &Vfs) -> SensorFactors {
     f
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Moon {
     Full,
     Half,
@@ -204,7 +206,8 @@ fn real_night_light_escort_sighting_by_moon_and_cloud() {
     let factors = night_factors(&vfs);
     let night = factors.night_light.expect("OAE's night light keys");
     println!("night light: {night:?}");
-    // The night light's value at full dark under a clear full moon high: 1 / 1.4 / (1 − 0.6).
+    // The eyes' factor at full dark under a clear full moon high: the night's 1.4 less the
+    // full moon's impact, 1.4 × (1 − 0.6) (the file's own worked example).
     let sky = factors::NightSky {
         sun_elevation_deg: -30.0,
         classes: factors::sky_classes(0.0, 0.0),
@@ -212,8 +215,9 @@ fn real_night_light_escort_sighting_by_moon_and_cloud() {
         moon_elevation_deg: 60.0,
         northern_lights: 0.0,
     };
-    let full = night.value(1.3, &sky, factors::MOON_ALBEDO);
-    assert!((full - 1.0 / 1.4 / 0.4).abs() < 1e-6, "{full}");
+    let day = factors::light_weight(1.3).expect("day weight");
+    let full = factors::eye_light_factor(night.value(day, &sky, factors::MOON_ALBEDO));
+    assert!((full - 1.4 * 0.4).abs() < 1e-6, "{full}");
     let class = destroyer(&vfs);
     let origin = opensh_sim::mission::slice_scenario(&vfs, 1)
         .expect("slice scenario")
@@ -222,12 +226,6 @@ fn real_night_light_escort_sighting_by_moon_and_cloud() {
         .sky
         .expect("slice clock")
         .origin;
-    let guide = |moon: Moon, clouds: i64| match (moon, clouds) {
-        (_, 2) => "0.4-1.1 km",
-        (Moon::Full, _) => "4.2-4.6 km",
-        (Moon::Half, _) => "2.2-2.3 km",
-        (Moon::New, _) => "1.0-1.3 km",
-    };
     let mut runs = Vec::new();
     for moon in [Moon::Full, Moon::Half, Moon::New] {
         let at = night_of(moon, origin);
@@ -244,22 +242,88 @@ fn real_night_light_escort_sighting_by_moon_and_cloud() {
         "destroyer {} at {ESCORT_KN} kn from {START_M} m, boat stopped beam-on",
         class.name
     );
+    // The distances by condition, one per seed (never seen: 0 m).
+    let mut by = std::collections::HashMap::new();
     for (i, chunk) in runs.chunks(SEEDS as usize).enumerate() {
         let (moon, at, clouds, _) = chunk[0];
         let geo = origin.to_geo();
         let l = daylight::light_at(at, geo.lat, geo.lon, daylight::cloud_cover(clouds, 0));
-        let ranges: Vec<String> = seen[i * SEEDS as usize..(i + 1) * SEEDS as usize]
+        let got = &seen[i * SEEDS as usize..(i + 1) * SEEDS as usize];
+        let ranges: Vec<String> = got
             .iter()
             .map(|r| r.map_or_else(|| "not seen".to_owned(), |m| format!("{:.0} m", m)))
             .collect();
+        let (lo, hi) = guide(moon, clouds);
+        let d: Vec<f64> = got.iter().map(|r| r.unwrap_or(0.0)).collect();
+        let verdict = if overlaps(&d, (lo, hi)) {
+            "reaches the band"
+        } else if d.iter().all(|&m| m < lo) {
+            "below the band"
+        } else {
+            "above the band"
+        };
         println!(
             "{moon:?} moon ({:.0} % lit, {:.0} deg up, sun {:.0} deg), clouds {clouds}: {} \
-             (guide {})",
+             (guide {:.1}-{:.1} km: {verdict})",
             100.0 * l.moon_illuminated,
             l.moon_elevation_deg,
             l.sun_elevation_deg,
             ranges.join(", "),
-            guide(moon, clouds),
+            lo / 1000.0,
+            hi / 1000.0,
+        );
+        by.insert((moon, clouds), d);
+    }
+    let at = |moon: Moon, clouds: i64| &by[&(moon, clouds)];
+    let mean = |d: &[f64]| d.iter().sum::<f64>() / d.len() as f64;
+    // The moon helps the enemy see: by seed a full moon no nearer than a half, a half no
+    // nearer than a new; a clear full moon on average at least a fifth farther than a new
+    // one (*ours*: the margin).
+    for k in 0..SEEDS as usize {
+        let (f, h, n) = (
+            at(Moon::Full, 0)[k],
+            at(Moon::Half, 0)[k],
+            at(Moon::New, 0)[k],
+        );
+        assert!(
+            f >= h && h >= n,
+            "seed {}: full {f}, half {h}, new {n}",
+            k + 1
         );
     }
+    let (f, n) = (mean(at(Moon::Full, 0)), mean(at(Moon::New, 0)));
+    assert!(f >= 1.2 * n, "full moon {f:.0} m against new moon {n:.0} m");
+    // Heavy cloud blocks the moon (the guide: "effectively the same as New Moon"): by seed
+    // the same distance whatever the moon, and no farther than a clear new moon.
+    for k in 0..SEEDS as usize {
+        let c = at(Moon::New, 2)[k];
+        for moon in [Moon::Full, Moon::Half] {
+            assert!((at(moon, 2)[k] - c).abs() < 1.0, "seed {}: {moon:?}", k + 1);
+        }
+        assert!(c <= at(Moon::New, 0)[k], "seed {}: cloud {c}", k + 1);
+    }
+    // The guide's bands the runs reach: the new moon's and heavy cloud's. The full and half
+    // moon's lie beyond the night light's reach (printed above; `sensor-factors.md`).
+    assert!(overlaps(at(Moon::New, 0), guide(Moon::New, 0)));
+    assert!(overlaps(at(Moon::New, 2), guide(Moon::New, 2)));
+}
+
+/// The pack's guide's escort range (m) for `moon` under `clouds` (mod-pack documentation
+/// `oae/nsap-detection-guide`, *reference*): heavy cloud (2) 0.4–1.1 km whatever the moon,
+/// else full 4.2–4.6 km, half 2.2–2.3 km, new 1.0–1.3 km.
+fn guide(moon: Moon, clouds: i64) -> (f64, f64) {
+    match (moon, clouds) {
+        (_, 2) => (400.0, 1100.0),
+        (Moon::Full, _) => (4200.0, 4600.0),
+        (Moon::Half, _) => (2200.0, 2300.0),
+        (Moon::New, _) => (1000.0, 1300.0),
+    }
+}
+
+/// Whether the runs `d` reach into the band `(lo, hi)`: the nearest no farther than its
+/// far end and the farthest no nearer than its near end.
+fn overlaps(d: &[f64], (lo, hi): (f64, f64)) -> bool {
+    let min = d.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = d.iter().copied().fold(0.0, f64::max);
+    min <= hi && max >= lo
 }

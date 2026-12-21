@@ -684,6 +684,9 @@ struct Look<'a> {
     brute: bool,
     realistic: bool,
     night_visibility: f64,
+    /// The night's fog distance on the player's side's visibility
+    /// (`factors::NightFogDistance::visibility_scale`; 1 without).
+    night_fog: f64,
     lookouts: &'a [f64],
     local_visibility: &'a [f64],
     scope_eyes: &'a [Option<f64>],

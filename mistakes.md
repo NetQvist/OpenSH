@@ -18,6 +18,20 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-21 — OAE's night light factor took the moon the wrong way
+- What happened: the enemy's eyes saw least under a clear full moon and the same in every
+  other night; the guide's distances (farthest under a full moon) were missed.
+- Cause: the rule's value, which works in the factor's reciprocal, was handed to the eyes as
+  the factor itself, though the file's own comments say a higher factor means less sight and
+  its worked example lowers the factor under a full moon; and the night fog distance, which
+  the file gives the crew, scaled the enemy's visibility too.
+- Fix: `factors::light_weight` / `eye_light_factor` convert at the two ends (the eyes divide
+  by the weight's reciprocal); the night fog distance now reaches the player's side only;
+  `real_night_light` asserts the moon's direction and the guide bands that hold.
+- Prevention / migrated to: read a value's direction from the data file's own comments and
+  worked examples before building it, and check a new rule against the target it serves
+  (here the pack's guide) in the same change.
+
 ### 2026-12-21 — a new switch in the middle of the registry shifted the rules page's labels
 - What happened: an extra added between two existing switches, with no label or note line,
   moved every later switch onto its neighbour's line on the rules page and in the lobby; the

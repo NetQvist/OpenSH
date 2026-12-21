@@ -94,8 +94,9 @@ struct Observer<'a> {
     wave_height: f64,
     /// The observer's speed as the crew's own-speed term counts it (`sight::speed_share`).
     own_share: f64,
-    /// The visibility × this: the pack option's night cut on the player's lookouts
-    /// ([`night_cut`]); 1 for the enemy's eyes and with the option off.
+    /// The visibility × this: on the player's side the night's fog distance
+    /// (`factors::NightFogDistance`) and the pack option's night cut on its lookouts
+    /// ([`night_cut`]); 1 for the enemy's eyes, which neither reaches.
     night_cut: f64,
     /// An enemy eye with the packs' wolfpack record under the data set's rule
     /// (`pack_eye`; `None`: the enemy's rule as usual), and the weather level it reads.
@@ -115,6 +116,7 @@ impl<'a> Observer<'a> {
             scope_eyes,
             rounds,
             night_visibility,
+            night_fog,
             ..
         } = *look;
         let observer = UnitId(o as u32);
@@ -192,7 +194,8 @@ impl<'a> Observer<'a> {
             waves,
             wave_height,
             own_share: speed_share(state, observer, body.speed),
-            night_cut: night_cut(state, ai_observer, body.position, night_visibility),
+            night_cut: night_cut(state, ai_observer, body.position, night_visibility)
+                * if ai_observer { 1.0 } else { night_fog },
             pack,
             weather_level,
         }

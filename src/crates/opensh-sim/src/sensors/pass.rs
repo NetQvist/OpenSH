@@ -32,6 +32,7 @@ struct VisualTerms {
     widest_top_root: f64,
     realistic: bool,
     night_visibility: f64,
+    night_fog: f64,
 }
 
 /// Starts the enemy units' detection rounds due this tick (twoteam/ai_escorts_spec_two_team.md
@@ -160,7 +161,7 @@ fn visual_terms(
     });
     // The periscopes move first; then what each boat sees through them and shows of them.
     periscope::update(state, events);
-    let (env, cfg, _) = light(state);
+    let (env, cfg, night_fog) = light(state);
     // One weather everywhere (no fronts): no visibility field, the environment's applies.
     local_visibility.clear();
     // `RealisticSensors` off: the player's own lookouts and periscope are not limited by
@@ -224,6 +225,7 @@ fn visual_terms(
         widest_top_root,
         realistic,
         night_visibility,
+        night_fog,
     }
 }
 
@@ -298,6 +300,7 @@ fn visual_passes(
         widest_top_root,
         realistic,
         night_visibility,
+        night_fog,
     } = terms;
     let rounds = std::mem::take(&mut state.sensors.rounds);
     state.sensors.positions.clear();
@@ -338,6 +341,7 @@ fn visual_passes(
         brute,
         realistic,
         night_visibility,
+        night_fog,
         lookouts,
         local_visibility,
         scope_eyes,
@@ -375,10 +379,13 @@ fn visual_passes(
 }
 
 /// The sensors' light and visual constants this tick (as the visual pass uses them): the
-/// environment with the sea's state and the night's fog distance, the visual constants
-/// with the night's fog factor and the enemy's night light factor, and the night's
-/// visibility scale. The environment's daylight is the sky's: the data set's moonlight
-/// acts on the light on each target by who looks ([`as_seen`]).
+/// environment with the sea's state, the visual constants with the night's fog factor and
+/// the enemy's night light factor, and the night's visibility scale (the night's fog
+/// distance, `factors::NightFogDistance`), which the player's side's visibility takes
+/// (`observer::Observer`) and the enemy's eyes do not: the data set's file gives it to the
+/// crew's detection ("increase the range where the crew will detect ships"). The
+/// environment's daylight is the sky's: the data set's moonlight acts on the light on each
+/// target by who looks ([`as_seen`]).
 pub(super) fn light(state: &SimState) -> (SensorEnvironment, VisualConfig, f64) {
     let mut env = state.sensors.environment;
     if let Some(s) = state.sea.douglas_sea_state() {
@@ -401,7 +408,6 @@ pub(super) fn light(state: &SimState) -> (SensorEnvironment, VisualConfig, f64) 
     if let Some(f) = factors::enemy_light_factor_with(state, cfg.light_factor, aurora) {
         cfg.light_factor = f;
     }
-    env.visibility *= night.visibility_scale;
     (env, cfg, night.visibility_scale)
 }
 

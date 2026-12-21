@@ -1,8 +1,9 @@
 //! The northern lights (`documentation/simulation/sensor-factors.md`, "Northern lights"): a
 //! data set's aurora as one pure function of the mission's seed, the mission clock, the
 //! player's latitude and the sun's height. Nothing is saved: the same seed and time give the
-//! same aurora, so a loaded save and a replay show it again as it was. Their strength lifts
-//! the enemy's night light factor (`factors::NightLight::value`) and drives the sky scene's
+//! same aurora, so a loaded save and a replay show it again as it was. Their strength lowers
+//! the enemy's night light factor, so the enemy sees farther (`factors::NightLight::value`;
+//! the way the file's comment lowers the factor), and drives the sky scene's
 //! aurora object (`factors::NightLook`, the snapshot's `WeatherView::night`). Stock and GWX
 //! have none; OAE's values come from its global tuning file (*data*, read by
 //! `opensh::profile::sensor_factors`).
@@ -43,8 +44,9 @@ pub struct NorthernLights {
     /// The longest episode (s; the file gives hours, OAE 2 h).
     pub max_duration_s: f64,
     /// The impact on the night light factor (the file's "Impact Norther lights on night
-    /// light factor"; OAE 0.15): the factor gains `base × J / (1 − impact × J)` at strength
-    /// `J` ([`NorthernLights::share`]).
+    /// light factor"; OAE 0.15): the night light's weight, the factor's reciprocal, gains
+    /// `base × J / (1 − impact × J)` at strength `J` ([`NorthernLights::share`]), which
+    /// lowers the factor.
     pub impact: f64,
     /// The sun's tangent below the horizon by which they are at full strength (OAE −0.25,
     /// about 14° down); none with the sun up, a linear fade in between (the file's comment).

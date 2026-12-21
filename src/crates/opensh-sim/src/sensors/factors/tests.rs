@@ -191,21 +191,28 @@ fn oae_night_light() -> NightLight {
 
 const CLEAR: [f64; 4] = [1.0, 0.0, 0.0, 0.0];
 
+/// OAE's day weight: the reciprocal of `Sim.cfg`'s light factor 1.3 (*data*).
+const DAY: f64 = 1.0 / 1.3;
+
 #[test]
 fn the_night_light_ramps_in_the_suns_tangent_to_the_weathers_reciprocal() {
     let n = oae_night_light();
-    let night = n.night_value(&CLEAR, 1.3);
+    assert_eq!(light_weight(1.3), Some(DAY));
+    assert_eq!(light_weight(0.0), None);
+    let night = n.night_value(&CLEAR, DAY);
     assert!((night - 1.0 / 1.4).abs() < 1e-12);
-    // Sun at the horizon: the day's value; halfway down the tangent: halfway; at the
+    // Sun at the horizon: the day's weight; halfway down the tangent: halfway; at the
     // threshold and below: the night's.
-    assert_eq!(n.ramp(1.3, night, 0.0), 1.3);
-    let half = n.ramp(1.3, night, -0.125);
-    assert!((half - 0.5 * (1.3 + 1.0 / 1.4)).abs() < 1e-12, "{half}");
-    assert!((n.ramp(1.3, night, -0.25) - night).abs() < 1e-12);
-    assert!((n.ramp(1.3, night, -0.6) - night).abs() < 1e-12);
+    assert_eq!(n.ramp(DAY, night, 0.0), DAY);
+    let half = n.ramp(DAY, night, -0.125);
+    assert!((half - 0.5 * (DAY + 1.0 / 1.4)).abs() < 1e-12, "{half}");
+    assert!((n.ramp(DAY, night, -0.25) - night).abs() < 1e-12);
+    assert!((n.ramp(DAY, night, -0.6) - night).abs() < 1e-12);
+    // In full dark without a moon the eyes divide by the file's night factor itself.
+    assert!((eye_light_factor(night) - 1.4).abs() < 1e-12);
     // A plain linear ramp: the same tangent gives the same value every time, it does not
     // drift back towards the day's.
-    assert_eq!(n.ramp(1.3, night, -0.2), n.ramp(1.3, night, -0.2));
+    assert_eq!(n.ramp(DAY, night, -0.2), n.ramp(DAY, night, -0.2));
     // The sun up keeps the day's value whatever the moon.
     let day_sky = NightSky {
         sun_elevation_deg: 10.0,
@@ -214,16 +221,17 @@ fn the_night_light_ramps_in_the_suns_tangent_to_the_weathers_reciprocal() {
         moon_elevation_deg: 60.0,
         northern_lights: 0.0,
     };
-    assert_eq!(n.value(1.3, &day_sky, MOON_ALBEDO), 1.3);
+    assert_eq!(n.value(DAY, &day_sky, MOON_ALBEDO), DAY);
+    assert!((eye_light_factor(DAY) - 1.3).abs() < 1e-12);
     // The weather's factors blend by the classes' shares (their reciprocals); a class at 0
-    // keeps the day's value.
+    // keeps the day's weight.
     let mixed = NightLight {
         night: [2.0, 4.0, 0.0, 1.0],
         ..n
     };
-    let v = mixed.night_value(&[0.5, 0.5, 0.0, 0.0], 1.3);
+    let v = mixed.night_value(&[0.5, 0.5, 0.0, 0.0], DAY);
     assert!((v - (0.25 + 0.125)).abs() < 1e-12);
-    assert!((mixed.night_value(&[0.0, 0.0, 1.0, 0.0], 1.3) - 1.3).abs() < 1e-12);
+    assert!((mixed.night_value(&[0.0, 0.0, 1.0, 0.0], DAY) - DAY).abs() < 1e-12);
 }
 
 #[test]
@@ -252,7 +260,8 @@ fn the_moon_share_is_the_cube_of_the_phase_faded_low_and_clouded() {
     assert!((phase_brightness(1.0) - 1.0).abs() < 1e-12);
     assert!((phase_brightness(0.5) - 0.5).abs() < 1e-12);
     assert!(phase_brightness(0.0).abs() < 1e-12);
-    // A clear full moon high at full dark: 0.714 / 0.4 = 1.79.
+    // A clear full moon high at full dark: the weight 0.714 / 0.4 = 1.79, so the eyes
+    // divide by 1.4 × 0.4 = 0.56 (the file's example: the factor less impact × factor).
     let sky = NightSky {
         sun_elevation_deg: -30.0,
         classes: CLEAR,
@@ -260,15 +269,25 @@ fn the_moon_share_is_the_cube_of_the_phase_faded_low_and_clouded() {
         moon_elevation_deg: 60.0,
         northern_lights: 0.0,
     };
-    let v = n.value(1.3, &sky, MOON_ALBEDO);
+    let v = n.value(DAY, &sky, MOON_ALBEDO);
     assert!((v - 1.0 / 1.4 / 0.4).abs() < 1e-9, "{v}");
+    assert!((eye_light_factor(v) - 0.56).abs() < 1e-9);
+    // A half moon lowers it by an eighth as much, a new moon not at all.
+    let half = NightSky {
+        moon_brightness: 0.5,
+        ..sky
+    };
+    let h = eye_light_factor(n.value(DAY, &half, MOON_ALBEDO));
+    assert!((h - 1.4 * (1.0 - 0.6 * 0.125)).abs() < 1e-9, "{h}");
+    assert!(eye_light_factor(v) < h && h < 1.4);
     // The northern lights add the night's base × their share after the moon's divisor.
     let lit = NightSky {
         northern_lights: 0.1,
         ..sky
     };
-    assert!((n.value(1.3, &lit, MOON_ALBEDO) - v - 0.1 / 1.4).abs() < 1e-12);
-    assert_eq!(eye_light_factor(v), v);
+    assert!((n.value(DAY, &lit, MOON_ALBEDO) - v - 0.1 / 1.4).abs() < 1e-12);
+    // No weight: no sight by the light.
+    assert_eq!(eye_light_factor(0.0), f64::INFINITY);
 }
 
 #[test]
@@ -296,8 +315,10 @@ fn the_northern_lights_raise_the_night_light_beside_the_moon() {
         northern_lights: aurora.share(0.5),
     };
     let base = 1.0 / 1.4;
-    let v = n.value(1.3, &dark, MOON_ALBEDO);
+    let v = n.value(DAY, &dark, MOON_ALBEDO);
     assert!((v - (base + base * 0.5 / 0.925)).abs() < 1e-12, "{v}");
+    // A lower factor than the moonless night's 1.4: the aurora helps the enemy see.
+    assert!(eye_light_factor(v) < 1.4);
     // The term rides beside the moon's, before the one conversion: a clear full moon
     // divides the base, the aurora still adds base × share.
     let moon = NightSky {
@@ -305,16 +326,16 @@ fn the_northern_lights_raise_the_night_light_beside_the_moon() {
         moon_elevation_deg: 60.0,
         ..dark
     };
-    let m = n.value(1.3, &moon, MOON_ALBEDO);
+    let m = n.value(DAY, &moon, MOON_ALBEDO);
     assert!((m - (base / 0.4 + base * 0.5 / 0.925)).abs() < 1e-12, "{m}");
     // By day nothing: the day's value stands.
     let day = NightSky {
         sun_elevation_deg: 10.0,
         ..dark
     };
-    assert_eq!(n.value(1.3, &day, MOON_ALBEDO), 1.3);
-    // Through the state: a night at 68° N in an episode lifts the enemy's factor and draws
-    // the aurora; stock has none.
+    assert_eq!(n.value(DAY, &day, MOON_ALBEDO), DAY);
+    // Through the state: a night at 68° N in an episode lowers the enemy's factor (more
+    // sight) and draws the aurora; stock has none.
     let mut state = moonlit_night(SensorFactors {
         night_light: Some(n),
         northern_lights: Some(aurora),
@@ -337,7 +358,7 @@ fn the_northern_lights_raise_the_night_light_beside_the_moon() {
     plain.tuning.sensor_factors = without;
     let lifted = enemy_light_factor(&state, 1.3).unwrap();
     let before = enemy_light_factor(&plain, 1.3).unwrap();
-    assert!(lifted > before, "{lifted} {before}");
+    assert!(lifted < before, "{lifted} {before}");
     let look = night_look(&state);
     assert!((look.aurora_light - 5.0).abs() < 1e-12);
     assert!((look.aurora_opacity - 0.6).abs() < 1e-12);
@@ -448,20 +469,32 @@ fn the_enemys_factor_moves_at_night_while_stock_and_the_player_side_stay() {
     let (env, cfg, _) = pass::light(&stock);
     assert_eq!(cfg.light_factor, stock.sensors.visual.light_factor);
     assert_eq!(env.daylight, 0.2);
-    // OAE: the enemy's factor follows the night light (a clear full moon high: 1.79).
+    // OAE: the enemy's factor follows the night light (a clear full moon high: 1.4 × 0.4).
     let oae = moonlit_night(SensorFactors {
         moonlight: Some(oae_moonlight()),
         night_light: Some(oae_night_light()),
         ..SensorFactors::default()
     });
     let f = enemy_light_factor(&oae, 1.3).expect("night light");
-    assert!((f - 1.0 / 1.4 / 0.4).abs() < 1e-9, "{f}");
+    assert!((f - 0.56).abs() < 1e-9, "{f}");
     let mut oae_day = oae.clone();
     oae_day.sensors.visual.light_factor = 1.3;
     let (env, cfg, _) = pass::light(&oae_day);
     assert!((cfg.light_factor - f).abs() < 1e-12);
     // The environment's daylight stays the sky's: the moon acts by who looks.
     assert_eq!(env.daylight, 0.2);
+    // The night's fog distance is handed on for the player's side alone: the environment's
+    // visibility, which the enemy's eyes read, stays the weather's.
+    let mut foggy = oae_day;
+    foggy.tuning.sensor_factors.night_fog_distance = Some(NightFogDistance {
+        full_moon: vec![0.35],
+        new_moon: vec![0.25],
+        new_moon_impact: 1.0,
+        day: vec![0.8],
+    });
+    let (env, _, scale) = pass::light(&foggy);
+    assert_eq!(env.visibility, foggy.sensors.environment.visibility);
+    assert!(scale < 1.0, "{scale}");
     // The light on a target: the player's side keeps the moon's darkness scaling, the
     // enemy's eyes see the sky's light where the night light carries the moon, and every
     // eye keeps it in a set without the night light.
