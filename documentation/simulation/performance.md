@@ -36,6 +36,9 @@ ticks a second and a snapshot 0.10 ms, off the render thread.
   every tick (detection times unchanged). An enemy eye looks at its rounds only (about once
   a second), at its held contacts too, and keeps them in between. In a convoy by day nearly
   every pair is in sight, so the two carry most of the gain.
+- **Hulls that hide contacts** (`blocking::Screens`): the hulls in play are noted once per
+  tick, and only a look that would catch a contact is tested against them, by place and
+  height before any angle.
 - **Acoustic sensors:** pairs beyond the set's own maximum range skip the exact geometry;
   no set is cloned per tick; target velocities and disturbed water once per tick. Exact.
 - **Spatial broad phase** (`broad`): no pairwise query loops over every pair. A

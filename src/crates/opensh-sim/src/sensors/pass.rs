@@ -10,6 +10,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut scratch = std::mem::take(&mut state.scratch.visual);
     let brute = state.scratch.brute_force;
     let terms = visual_terms(state, events, &mut scratch, tick, n);
+    // The hulls that hide others from the player's sensors, for every pass of this tick.
+    scratch.screens.note(state, &scratch.play);
     // The player boats' tracks as they stand before the passes, for the terrain filter.
     let mut terrain = std::mem::take(&mut scratch.terrain);
     terrain.note_eyes(state);
@@ -299,6 +301,7 @@ fn visual_passes(
         index,
         visit,
         lanes,
+        screens,
         ..
     } = scratch;
     let VisualTerms {
@@ -354,6 +357,7 @@ fn visual_passes(
         shown,
         velocities,
         index,
+        screens,
     };
     let (rows, busy) = tracks.rows_mut();
     if blocks <= 1 {

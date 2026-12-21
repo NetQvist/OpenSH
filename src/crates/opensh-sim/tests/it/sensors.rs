@@ -168,6 +168,110 @@ fn an_enemy_eye_looks_at_a_held_contact_at_every_round() {
     }
 }
 
+/// A long freighter 2 km north of the boat, beam-on, between her and the small merchant 4 km
+/// north ([`scenario`]).
+fn put_between(state: &mut SimState) -> UnitId {
+    let class = state.add_class(UnitClass {
+        name: "freighter".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 160.0,
+                beam: 20.0,
+                draught: 8.0,
+            },
+            mass: 1.2e7,
+            mast: Some(30.0),
+            ..ShipParams::default()
+        }),
+    });
+    let body = Body {
+        position: DVec3::new(0.0, 0.0, -2000.0),
+        heading: std::f64::consts::FRAC_PI_2,
+        ..Body::default()
+    };
+    state.spawn(
+        "freighter",
+        UnitKind::Ship,
+        Side::Allies,
+        class,
+        false,
+        body,
+    )
+}
+
+/// A ship behind another hull is not caught by the boat's watch, hydrophone or radar, while
+/// the hull in front is; with realistic sensors off nothing hides her.
+#[test]
+fn a_ship_behind_another_hull_is_not_detected() {
+    use opensh_sim::sensors::library::ElectronicSet;
+    use opensh_sim::sensors::radar::RadarCommand;
+    // The watch, the hydrophone and the radar on [the merchant, the freighter].
+    let look = |realistic: bool, depth: f64| {
+        let (mut state, boat, merchant) = scenario(4000.0, depth);
+        state.realism.realistic_sensors = realistic;
+        // Heading east: the ships are abeam, in the hydrophone's arc.
+        state.bodies[boat.index()].heading = std::f64::consts::FRAC_PI_2;
+        let freighter = put_between(&mut state);
+        let set = ElectronicSet {
+            max_range: 10_000.0,
+            windows: vec![(0.0, std::f64::consts::TAU)],
+            ..ElectronicSet::stock_gema()
+        };
+        state.sensors.radar.set_radar(boat, Some(set));
+        let order = |unit, command| Order { unit, command };
+        let orders = [
+            order(boat, Command::Radar(RadarCommand::Power(true))),
+            order(merchant, Command::Speed(5.0)),
+            order(freighter, Command::Speed(5.0)),
+        ];
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        let mut caught = [[false; 3]; 2];
+        for _ in 0..(300 * 20) {
+            state.bodies[boat.index()].position.y = -depth;
+            for (k, id) in [merchant, freighter].into_iter().enumerate() {
+                // Under way for the hydrophone, held in place for the line.
+                let b = &mut state.bodies[id.index()];
+                b.speed = 5.0;
+                b.position.x = 0.0;
+                caught[k][0] |= state.sensors.holds(boat, id);
+                caught[k][1] |= state.sensors.acoustic.hydrophone_fix(boat, id).is_some();
+                caught[k][2] |= state.sensors.radar.holds(boat, id);
+            }
+            step(&mut state, &[], &mut events);
+        }
+        caught
+    };
+    // On the surface the watch and the radar, 20 m down the hydrophone.
+    for (depth, sensors) in [(0.0, [true, false, true]), (20.0, [false, true, false])] {
+        let [behind, before] = look(true, depth);
+        assert_eq!(behind, [false; 3], "behind her, {depth} m down");
+        assert_eq!(before, sensors, "the hull in front, {depth} m down");
+        assert_eq!(look(false, depth), [sensors; 2], "realistic sensors off");
+    }
+}
+
+/// A contact the watch holds stays for its decay time once another hull hides the ship, as
+/// one out of sight does, and is found again when the hull is gone.
+#[test]
+fn a_held_contact_fades_behind_another_hull() {
+    let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+    let mut events = Vec::new();
+    run(&mut state, 60.0, &mut events);
+    assert!(state.sensors.holds(boat, merchant));
+    let freighter = put_between(&mut state);
+    let hidden = state.tick.seconds();
+    events.clear();
+    run(&mut state, 70.0, &mut events);
+    let lost = first(&events, false, boat, merchant).expect("lost") - hidden;
+    assert!((59.9..=60.4).contains(&lost), "lost after {lost} s");
+    assert!(first(&events, true, boat, freighter).is_some());
+    state.bodies[freighter.index()].position.x = 3000.0;
+    run(&mut state, 5.0, &mut events);
+    assert!(state.sensors.holds(boat, merchant), "found again");
+}
+
 #[test]
 fn periscope_rule() {
     // At periscope depth (reference point 6 m down: keel 11.8 m) with the periscope down the

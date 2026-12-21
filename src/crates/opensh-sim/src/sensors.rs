@@ -561,6 +561,8 @@ pub(crate) struct VisualScratch {
     lanes: Vec<(IdSet, Vec<SimEvent>)>,
     /// The player boats' tracks before this tick's passes (`terrain_mask`).
     terrain: terrain_mask::Before,
+    /// The hulls that hide others from the player's sensors this tick (`blocking`).
+    screens: blocking::Screens,
 }
 
 /// What a target shows this tick, whoever looks (computed once per target and tick).
@@ -693,6 +695,8 @@ struct Look<'a> {
     shown: &'a [Option<Shown>],
     velocities: &'a [DVec3],
     index: &'a SweepIndex,
+    /// The hulls that hide others from the player's watch.
+    screens: &'a blocking::Screens,
 }
 
 /// Fewest observers that look (alive, in play) for which the visual passes go to the

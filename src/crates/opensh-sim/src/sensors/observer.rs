@@ -453,7 +453,9 @@ fn follow(
         };
         detect::look_chance(rate, known, round)
     });
-    let seen = chance > 0.0 && detect::draw(seed, tick, observer, target, detect::VISUAL) < chance;
+    let seen = chance > 0.0
+        && detect::draw(seed, tick, observer, target, detect::VISUAL) < chance
+        && !hidden(look, ob, target);
     if seen {
         track.in_view = true;
         track.last_seen = tick;
@@ -497,6 +499,16 @@ fn follow(
             kind: SimEventKind::ContactLost { observer, target },
         });
     }
+}
+
+/// Whether other hulls hide `target` from the player's watch (`blocking::Screens`; an enemy
+/// eye's own test is part of its rate, [`sighting`]). A contact hidden this way is not
+/// renewed: it stays for the time the watch keeps one out of sight.
+fn hidden(look: &Look, ob: &Observer, target: UnitId) -> bool {
+    !ob.ai_observer
+        && ob
+            .eye
+            .is_some_and(|height| look.screens.hide(ob.observer, height, target))
 }
 
 /// [`observe`] for the consecutive observers from `first` (rows `rows`, non-idle sets
