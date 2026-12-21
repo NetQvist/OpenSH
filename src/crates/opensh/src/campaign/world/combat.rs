@@ -1,3 +1,5 @@
+use opensh_sim::{SimEvent, SimEventKind};
+
 use super::*;
 
 impl WorldRun {
@@ -58,12 +60,45 @@ impl WorldRun {
             .map(|&(_, boat)| boat)
     }
 
-    /// Follows the AI boats' torpedoes (call after every tick): one that ended beside a
-    /// ship struck it. The first call after a load drops what the restored simulation no
-    /// longer holds (`drop_gone`).
-    pub fn track_torpedoes(&mut self, state: &SimState) {
+    /// Follows the AI boats' torpedoes (call after every tick with the tick's `events`): a
+    /// shot that waited for its tube's door is followed from its launch (its
+    /// `TorpedoFired`), and one that ended beside a ship struck it. A waiting shot the
+    /// simulation no longer holds (the door shut first, the tube emptied, the boat gone) is
+    /// forgotten. The first call after a load drops what the restored simulation no longer
+    /// holds (`drop_gone`).
+    pub fn track_torpedoes(&mut self, state: &SimState, events: &[SimEvent]) {
         if std::mem::take(&mut self.check_loaded) {
             self.drop_gone(state);
+        }
+        if !self.waiting_shots.is_empty() {
+            for e in events {
+                let SimEventKind::TorpedoFired {
+                    shooter,
+                    torpedo,
+                    tube,
+                    ..
+                } = e.kind
+                else {
+                    continue;
+                };
+                let Some(i) = self
+                    .waiting_shots
+                    .iter()
+                    .position(|&w| w == (shooter, tube))
+                else {
+                    continue;
+                };
+                self.waiting_shots.remove(i);
+                if let Some(body) = state.bodies.get(torpedo.index()) {
+                    self.ai_torpedoes.push(AiTorpedo {
+                        torpedo,
+                        boat: shooter,
+                        last: body.position,
+                    });
+                }
+            }
+            self.waiting_shots
+                .retain(|&(boat, tube)| shot_waiting(state, boat, tube));
         }
         if self.ai_torpedoes.is_empty() {
             return;
@@ -158,19 +193,27 @@ impl WorldRun {
             let Some((target, shot)) = aim(state, boat) else {
                 continue;
             };
-            if let Some(torpedo) = opensh_sim::weapons::fire(state, boat, &shot, &mut events) {
-                self.last_shot.insert(boat, now);
-                self.ai_torpedoes.push(AiTorpedo {
+            match opensh_sim::weapons::fire(state, boat, &shot, &mut events) {
+                Some(torpedo) => self.ai_torpedoes.push(AiTorpedo {
                     torpedo,
                     boat,
                     last: state.bodies[torpedo.index()].position,
-                });
-                tracing::info!(
-                    "campaign: {} fires at {}",
-                    state.units[boat.index()].name,
-                    state.units[target.index()].name
-                );
+                }),
+                // The tube's door opens first and the torpedo leaves once it is open
+                // (`Self::track_torpedoes` follows it from its launch).
+                None if shot_waiting(state, boat, shot.tube) => {
+                    if !self.waiting_shots.contains(&(boat, shot.tube)) {
+                        self.waiting_shots.push((boat, shot.tube));
+                    }
+                }
+                None => continue,
             }
+            self.last_shot.insert(boat, now);
+            tracing::info!(
+                "campaign: {} fires at {}",
+                state.units[boat.index()].name,
+                state.units[target.index()].name
+            );
         }
     }
 
@@ -242,5 +285,153 @@ impl WorldRun {
                 tracing::info!("campaign: pack boat {} joins at its convoy", p.name);
             }
         }
+    }
+}
+
+/// A shot of boat `boat`'s tube `tube` waits for the tube's door to open.
+fn shot_waiting(state: &SimState, boat: UnitId, tube: u8) -> bool {
+    state
+        .weapons
+        .tubes(boat)
+        .get(usize::from(tube))
+        .is_some_and(|t| t.shot_waiting)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_sim::physics::{ShipParams, SubmarineParams};
+    use opensh_sim::state::{Body, UnitClass};
+    use opensh_sim::weapons::{DOOR_SECONDS, KNOT, SubmarineFit, TorpedoParams};
+
+    /// An empty data set's world.
+    fn world() -> WorldRun {
+        let vfs = opensh_vfs::Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+        let campaign =
+            Campaign::from_layers(Vec::new(), opensh_campaign::roster::Roster::default());
+        WorldRun::new(&vfs, &campaign, 1, "en", Default::default())
+    }
+
+    /// The player's boat, an AI boat with loaded tubes whose doors are shut, and a merchant
+    /// 2 km off her.
+    fn state() -> (SimState, UnitId) {
+        let mut state = SimState::new(1);
+        let eel = UnitClass {
+            name: "eel".into(),
+            model: String::new(),
+            params: ClassParams::Torpedo(TorpedoParams {
+                speeds: vec![(30.0 * KNOT, 12_500.0)],
+                ..TorpedoParams::default()
+            }),
+        };
+        state.weapons.register_fit(
+            "boat",
+            SubmarineFit {
+                unit: "boat".into(),
+                class_name: "boat".into(),
+                fore_tubes: 4,
+                aft_tubes: 1,
+                kinds: vec![eel],
+                tubes: vec![Some(0); 5],
+                fore_reserve: Vec::new(),
+                aft_reserve: Vec::new(),
+                fore_external: Vec::new(),
+                aft_external: Vec::new(),
+                fore_reload_seconds: 600.0,
+                aft_reload_seconds: 600.0,
+                transfer_seconds: 396.0,
+                eject_seconds: opensh_sim::weapons::EJECT_SECONDS,
+                salvos: Vec::new(),
+                slots: Default::default(),
+            },
+        );
+        let boat = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let cargo = state.add_class(UnitClass {
+            name: "cargo".into(),
+            model: String::new(),
+            params: ClassParams::Ship(ShipParams {
+                unit_type: 102,
+                ..ShipParams::default()
+            }),
+        });
+        let at = |x: f64, z: f64| Body {
+            position: DVec3::new(x, 0.0, z),
+            ..Body::default()
+        };
+        state.spawn(
+            "U",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            true,
+            at(0.0, -20_000.0),
+        );
+        let ai = state.spawn(
+            "U-Ahead",
+            UnitKind::Submarine,
+            Side::Axis,
+            boat,
+            false,
+            at(0.0, 0.0),
+        );
+        state.spawn(
+            "Merchant",
+            UnitKind::Ship,
+            Side::Allies,
+            cargo,
+            false,
+            at(0.0, 2000.0),
+        );
+        (state, ai)
+    }
+
+    /// The doors start shut: the shot waits for its door, the torpedo is followed from its
+    /// launch about [`DOOR_SECONDS`] later, and the boat fires once in its interval.
+    #[test]
+    fn an_ai_shot_from_a_shut_tube_is_followed_from_its_launch() {
+        let (mut state, ai) = state();
+        let mut w = world();
+        let fired_at = state.tick.seconds();
+        w.ai_fire(&mut state);
+        assert_eq!(w.ai_torpedoes().count(), 0, "the door opens first");
+        assert_eq!(w.last_shot.get(&ai), Some(&fired_at));
+        assert_eq!(w.waiting_shots.len(), 1);
+        let mut seen = None;
+        let mut launches = 0;
+        let mut events = Vec::new();
+        while state.tick.seconds() < fired_at + 60.0 {
+            events.clear();
+            opensh_sim::step(&mut state, &[], &mut events);
+            launches += events
+                .iter()
+                .filter(|e| {
+                    matches!(e.kind, SimEventKind::TorpedoFired { shooter, .. } if shooter == ai)
+                })
+                .count();
+            w.track_torpedoes(&state, &events);
+            if seen.is_none()
+                && let Some((torpedo, boat)) = w.ai_torpedoes().next()
+            {
+                assert_eq!(boat, ai);
+                assert_eq!(state.units[torpedo.index()].kind, UnitKind::Torpedo);
+                seen = Some(state.tick.seconds());
+            }
+            // Asked every tick: the interval holds her to the one shot.
+            w.ai_fire(&mut state);
+        }
+        let seen = seen.expect("the torpedo is followed");
+        assert!(
+            (seen - fired_at - DOOR_SECONDS).abs() <= 0.5,
+            "launched {:.2} s after the order",
+            seen - fired_at
+        );
+        assert_eq!(launches, 1, "one shot per interval");
+        assert_eq!(w.ai_torpedoes().count(), 1);
+        assert!(w.waiting_shots.is_empty());
+        assert_eq!(w.last_shot.get(&ai), Some(&fired_at));
     }
 }

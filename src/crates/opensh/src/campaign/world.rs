@@ -324,6 +324,10 @@ pub struct WorldRun {
     struck: Vec<(UnitId, UnitId)>,
     /// Each AI boat's last shot (simulation seconds; saved).
     last_shot: HashMap<UnitId, f64>,
+    /// AI shots waiting for their tube's door to open, (boat, tube): the torpedo is
+    /// followed from its launch a few seconds later ([`Self::track_torpedoes`]; saved, as
+    /// the simulation saves the waiting shot).
+    waiting_shots: Vec<(UnitId, u8)>,
     /// A save was just loaded: the next [`Self::track_torpedoes`] first drops the AI
     /// torpedoes and struck ships the restored simulation no longer holds.
     check_loaded: bool,
@@ -439,6 +443,7 @@ impl WorldRun {
             ai_torpedoes: Vec::new(),
             struck: Vec::new(),
             last_shot: HashMap::new(),
+            waiting_shots: Vec::new(),
             check_loaded: false,
             fog: 0,
             wind: 0.0,

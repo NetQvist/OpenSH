@@ -4,8 +4,9 @@ use super::*;
 
 /// The world's patrol state in a patrol save (`crate::saves`, `campaign.world`), with the
 /// stragglers in play, the damage the units out of play keep, and the AI boats' torpedoes
-/// running, the ships they struck and each boat's last shot (so a hit or a sinking after
-/// the load is still that boat's; a save without them loads with none). The air
+/// running, the shots waiting for their tube's door, the ships they struck and each boat's
+/// last shot (so a hit or a sinking after the load is still that boat's; a save without
+/// them loads with none). The air
 /// patrols, reports, orders, resupply and attacks load into the rebuilt world's in place
 /// (their rules, the sea and the cached contacts stay the rebuilt ones). Keys of older saves
 /// no longer read (a pending repeat request, `error_reply`) are ignored.
@@ -34,6 +35,8 @@ pub struct SavedWorld {
     struck: Vec<(UnitId, UnitId)>,
     /// Each AI boat's last shot (simulation seconds), by unit number.
     last_shots: Vec<(UnitId, f64)>,
+    /// AI shots waiting for their tube's door: (boat, tube).
+    waiting_shots: Vec<(UnitId, u8)>,
 }
 
 impl WorldRun {
@@ -67,6 +70,7 @@ impl WorldRun {
                 shots.sort_by_key(|&(b, _)| b);
                 shots
             },
+            waiting_shots: self.waiting_shots.clone(),
         }
     }
 
@@ -99,6 +103,7 @@ impl WorldRun {
         self.ai_torpedoes = s.ai_torpedoes;
         self.struck = s.struck;
         self.last_shot = s.last_shots.into_iter().collect();
+        self.waiting_shots = s.waiting_shots;
         self.check_loaded = true;
         Ok(())
     }
@@ -189,10 +194,12 @@ mod tests {
         ];
         a.struck = vec![(UnitId(5), UnitId(3)), (UnitId(6), UnitId(4))];
         a.last_shot = [(UnitId(4), 610.0), (UnitId(3), 12.5)].into();
+        a.waiting_shots = vec![(UnitId(8), 2)];
         let b = reloaded(&a);
         assert_eq!(b.ai_torpedoes, a.ai_torpedoes);
         assert_eq!(b.struck, a.struck);
         assert_eq!(b.last_shot, a.last_shot);
+        assert_eq!(b.waiting_shots, a.waiting_shots);
         assert!(b.check_loaded, "checked against the restored simulation");
         // The saved form does not depend on the map's order: saved twice, the same text.
         let once = opensh_save::to_value(&b.saved()).to_string();
@@ -206,13 +213,14 @@ mod tests {
     fn an_older_save_loads_with_no_ai_torpedoes() {
         let mut old = opensh_save::to_value(&world().saved());
         let map = old.as_object_mut().unwrap();
-        for key in ["ai_torpedoes", "struck", "last_shots"] {
+        for key in ["ai_torpedoes", "struck", "last_shots", "waiting_shots"] {
             assert!(map.remove(key).is_some(), "{key} is saved");
         }
         let mut w = world();
         w.struck.push((UnitId(1), UnitId(2)));
         w.load_saved(&old).unwrap();
         assert!(w.ai_torpedoes.is_empty() && w.struck.is_empty() && w.last_shot.is_empty());
+        assert!(w.waiting_shots.is_empty());
     }
 
     /// Saved while the torpedo runs: after the load its hit is recorded and the ship's
@@ -226,20 +234,20 @@ mod tests {
             boat: ai,
             last: state.bodies[torpedo.index()].position,
         });
-        a.track_torpedoes(&state);
+        a.track_torpedoes(&state, &[]);
         let mut b = reloaded(&a);
         // The first tick after the load: still running.
-        b.track_torpedoes(&state);
+        b.track_torpedoes(&state, &[]);
         assert_eq!(b.ai_torpedoes().collect::<Vec<_>>(), [(torpedo, ai)]);
         // It ends beside the merchant: struck by the AI boat.
         state.units[torpedo.index()].alive = false;
         state.units[torpedo.index()].removed = true;
-        b.track_torpedoes(&state);
+        b.track_torpedoes(&state, &[]);
         assert_eq!(b.ai_torpedoes().count(), 0);
         assert_eq!(b.struck_by(ship), Some(ai));
         // Saved again and loaded, she sinks: the AI boat's kill.
         let mut c = reloaded(&b);
-        c.track_torpedoes(&state);
+        c.track_torpedoes(&state, &[]);
         state.units[ship.index()].alive = false;
         let vfs = opensh_vfs::Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
         let catalog = UnitCatalog::build(&vfs);
@@ -289,14 +297,14 @@ mod tests {
         // The real torpedo ended in the first tick after the load.
         state.units[torpedo.index()].alive = false;
         state.units[torpedo.index()].removed = true;
-        b.track_torpedoes(&state);
+        b.track_torpedoes(&state, &[]);
         assert_eq!(b.ai_torpedoes().count(), 0);
         assert_eq!(b.struck, [(ship, ai)]);
         // A torpedo released for good in the restored simulation is gone too.
         let mut c = reloaded(&a);
         c.struck.clear();
         state.units[torpedo.index()].released = true;
-        c.track_torpedoes(&state);
+        c.track_torpedoes(&state, &[]);
         assert_eq!(c.ai_torpedoes().count(), 0);
         assert!(c.struck.is_empty());
     }

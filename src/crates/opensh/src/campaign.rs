@@ -256,7 +256,7 @@ impl PatrolStreamer {
         events: &[SimEvent],
         requests: &[opensh_hud::game_hud::PatrolRequest],
     ) -> bool {
-        self.world.track_torpedoes(state);
+        self.world.track_torpedoes(state, events);
         if state.tick.seconds() >= self.next_update {
             self.update(state);
         }

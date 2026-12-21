@@ -166,7 +166,8 @@ fn real_campaign_slow_ticks_read_no_files() {
 /// the torpedo runs and loaded: after the load the hit is recorded against the AI boat,
 /// and the merchant's sinking is the AI boat's kill, never the player's. The boat is
 /// placed 800 m abeam of the merchant nearest the start (*ours*: well inside the 3 km the
-/// AI boats fire at). Should she still float 20 minutes after the hit, her hull is broken
+/// AI boats fire at), at 12 m (her deck gun unmanned, so only her torpedo strikes), the
+/// tick before a streaming update (her shot is ordered at once). Should she still float 20 minutes after the hit, her hull is broken
 /// by script (the sinking itself is the damage model's; the kill's credit is tested here).
 #[test]
 #[ignore = "needs OPENSH_DATA"]
@@ -240,7 +241,21 @@ fn real_campaign_ai_torpedo_credit_survives_a_load() {
             }),
         "no merchant came into play"
     );
-    let target = merchant(&state, &patrol).unwrap();
+    // To the tick before the next streaming update.
+    let dt = 1.0 / f64::from(opensh_sim::TICKS_PER_SECOND);
+    let due = |s: &SimState, p: &opensh::campaign::PatrolStreamer| {
+        s.tick.seconds() + dt >= p.last_update() + STREAM_INTERVAL - 1e-9
+    };
+    if !due(&state, &patrol) {
+        assert!(run_until(
+            &mut state,
+            &mut patrol,
+            STREAM_INTERVAL as u64 + 1,
+            &mut credit,
+            |s, p, _| due(s, p)
+        ));
+    }
+    let target = merchant(&state, &patrol).expect("the merchant is still in play");
     // The AI boat 800 m on the merchant's starboard beam, bows on her.
     let tb = state.bodies[target.index()];
     let beam = opensh_core::angle::heading_vector(tb.heading + std::f64::consts::FRAC_PI_2);
@@ -261,6 +276,8 @@ fn real_campaign_ai_torpedo_credit_survives_a_load() {
             lat,
             heading_deg: at.bearing_to(origin.offset(tb.position)),
             speed_kn: 0.0,
+            // Submerged: her deck gun is not manned.
+            height: -12.0,
             crew_rating: opensh_sim::mission::mis::DEFAULT_CREW_RATING,
             ..Default::default()
         }],
@@ -271,7 +288,8 @@ fn real_campaign_ai_torpedo_credit_survives_a_load() {
     let date = start.time.date_code();
     let (ids, _) = opensh_sim::mission::spawn_group(&mut state, &vfs, &catalog, &group, date);
     let boat = *ids.first().expect("the AI boat spawned");
-    // She fires at the next streaming update.
+    // She fires at the streaming update of the next tick; the torpedo leaves once the
+    // tube's door is open.
     assert!(
         run_until(&mut state, &mut patrol, 180, &mut credit, |_, p, _| {
             p.world().ai_torpedoes().any(|(_, b)| b == boat)

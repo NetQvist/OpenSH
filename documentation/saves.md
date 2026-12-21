@@ -248,7 +248,9 @@ and their packs, the resupply state with the last U-tanker supply, the other boa
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
 the port docked at, the pack boats brought into play, its message log and counts, the AI
 boats' torpedoes running (`ai_torpedoes`: torpedo, boat, last position), the ships they
-struck (`struck`: ship, boat) and each AI boat's last shot (`last_shots`),
+struck (`struck`: ship, boat), each AI boat's last shot (`last_shots`) and the AI shots
+waiting for their tube's door (`waiting_shots`: boat, tube; the simulation saves the
+waiting shot, so its torpedo is still followed after the load),
 `campaign/living-world.md` "The living world"; missing in older saves: none). At the first
 tick after a load a saved AI torpedo whose torpedo the restored simulation does not hold
 (no such unit, not a torpedo, or released) is dropped with a log line, as is a struck pair
