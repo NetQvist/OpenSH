@@ -55,7 +55,7 @@ pub use waves::{HullResponse, WavePose, WaveView};
 
 use engine::*;
 pub(crate) use kinematic::settle;
-pub use orders::{apply_order, crew_answers, refuse_creep_orders, refuse_dives, silent_orders};
+pub use orders::{apply_order, crew_answers, refuse_dives, silent_orders};
 use orders::{carry_out_orders, indicate};
 use step::*;
 pub use step::{snorkel_top_speed, surfaced_motor_speed};
@@ -228,10 +228,6 @@ struct Row {
     /// The last depth order was given on the surface (kept in saves; the dive tank's
     /// depth keeping no longer depends on it, [`dive::ordinary_tank_wanted`]).
     surface_dive: bool,
-    /// The ordered depth the depth gauge still shows after a blow under a data set's
-    /// silent-running creep (`Tuning::silent_depth_creep`, [`orders`]: the gauge is not set
-    /// to the surface); `None`: the gauge shows the ordered depth.
-    gauge_held: Option<f64>,
     /// Standard propulsion ([`Command::Propulsion`]): no diesel charges the battery. Off
     /// (recharge mode) by default and again whenever the boat is fully submerged, so she
     /// surfaces on recharge (the OAE documentation: the boat goes into recharge mode on
@@ -310,7 +306,6 @@ impl Default for Row {
             motor_wait: 0.0,
             shaft_rpm: 0.0,
             surface_dive: false,
-            gauge_held: None,
             standard_propulsion: false,
             storm_cap: None,
             sea_scale: 1.0,
@@ -474,8 +469,8 @@ struct Hurt {
     /// Silent running: no pumps.
     silent: bool,
     /// Rigged for silent running under a data set's depth creep
-    /// (`Tuning::silent_depth_creep`): the keel depth below which the ordered depth
-    /// follows the sinking boat (the seepage depth).
+    /// (`Tuning::silent_depth_creep`): the keel depth below which the ordered depth grows
+    /// (`Tuning::silent_creep_depth`).
     creep_below: Option<f64>,
     /// Health of the pumps, 0..1.
     pumps: f64,

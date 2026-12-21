@@ -21,9 +21,7 @@ use opensh_sim::sensors::factors::{
     DepthEffect, Moonlight, SensorFactors, ThermalLayers, ThermalRegion,
 };
 use opensh_sim::supplies::AirModel;
-use opensh_sim::tuning::{
-    DieselOverload, FailurePeriod, SilentSeepage, SnorkelWind, StormReload, Tuning,
-};
+use opensh_sim::tuning::{DieselOverload, FailurePeriod, SnorkelWind, StormReload, Tuning};
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
 use opensh_ui::screens::mod_options::{ModOptionRow, ModOptionsData};

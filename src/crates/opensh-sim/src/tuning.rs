@@ -185,29 +185,6 @@ pub struct AirHoming {
     pub hull_share: f64,
 }
 
-/// Water seeping into a boat rigged for silent running deep down, while its pumps are off
-/// (OAE: mod-pack documentation, clean-room rewrite, `oae/stiebler-4c-patch` and
-/// `oae/oae-edition-manual`: below about 100 m the boat slowly grows heavier and sinks
-/// when too slow for the planes to hold her). Stock has none.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SilentSeepage {
-    /// Keel depth (m) below which water seeps in.
-    pub depth: f64,
-    /// Inflow at that depth for the whole boat (m³/s); it grows with √(keel / depth).
-    pub rate: f64,
-}
-
-impl SilentSeepage {
-    /// Inflow (m³/s) at `keel` depth (m): 0 at or above [`SilentSeepage::depth`].
-    pub fn inflow(&self, keel: f64) -> f64 {
-        if keel <= self.depth || self.depth <= 0.0 {
-            0.0
-        } else {
-            self.rate.max(0.0) * (keel / self.depth).sqrt()
-        }
-    }
-}
-
 /// What a data set's snorkel rule allows ([`SnorkelWind::limit`]; the telegraph shares are
 /// the physics' `vertical::snorkel_cap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,8 +349,6 @@ pub struct Tuning {
     pub hydrophone_deaf_on_snorkel: bool,
     /// Tube reloads stop near the surface above the boat's own storm wind (`None`: never).
     pub storm_reload: Option<StormReload>,
-    /// Water seeps in while rigged for silent running deep (`None`: never, stock).
-    pub silent_seepage: Option<SilentSeepage>,
     /// The periscopes are lowered (and stay down) above this speed through the water (m/s;
     /// `None`: never, stock).
     pub periscope_max_speed: Option<f64>,
@@ -413,11 +388,14 @@ pub struct Tuning {
     /// sea depth − this, and is refused when that is shallower than periscope depth
     /// (`physics`, twoteam/diving_spec_two_team.md 4.6 (A); `None`: stock, no correction).
     pub crash_dive_keel: Option<f64>,
-    /// Rigged for silent running below the seepage depth, the ordered depth follows the
-    /// boat down as she grows heavier (OAE; stock false: the crew pumps once she sinks
-    /// past it, `physics`); twoteam/diving_spec_two_team.md 11.5 (A?): the ordered depth
-    /// itself grows slowly at low speed, shallower orders put back to it up to 1.8 kt.
+    /// Rigged for silent running with the keel below [`Tuning::silent_creep_depth`], the
+    /// ordered depth itself grows slowly by the speed band the boat makes
+    /// (`physics::vertical::creep_rate`); a shallower depth order is taken as usual (OAE;
+    /// stock false).
     pub silent_depth_creep: bool,
+    /// The keel depth (m) below which the silent-running creep acts (OAE 100 m,
+    /// *reference*: `[DIVING] SilentCreepDepth`; the default the same).
+    pub silent_creep_depth: f64,
     /// The packs' fix of the crash dive's dive tank: when its fast mode ends (an order given
     /// during a crash dive) the dive tank is set to half at once; stock false leaves it
     /// flooded for the pumps (`physics`, twoteam/diving_spec_two_team.md 4.4 (A)).
@@ -482,7 +460,6 @@ impl Default for Tuning {
             torpedo: TorpedoTuning::default(),
             hydrophone_deaf_on_snorkel: false,
             storm_reload: None,
-            silent_seepage: None,
             periscope_max_speed: None,
             periscope_blur_speed: None,
             night_visibility: 1.0,
@@ -496,6 +473,7 @@ impl Default for Tuning {
             external_reload: None,
             crash_dive_keel: None,
             silent_depth_creep: false,
+            silent_creep_depth: crate::physics::vertical::CREEP_DEPTH,
             crash_tank_fix: false,
             crush_depth_spread: None,
             charge_push: 0.0,
@@ -546,7 +524,7 @@ mod tests {
         assert!(t.repair_estimate_step.is_none());
         assert!(t.torpedo.failure_periods.is_empty() && !t.torpedo.wave_depth_failure);
         assert_eq!(t.torpedo.wave_failure_chance(1.0, 15.0, 0.1), 0.0);
-        assert!(t.storm_reload.is_none() && t.silent_seepage.is_none());
+        assert!(t.storm_reload.is_none() && !t.silent_depth_creep);
         assert!(t.periscope_max_speed.is_none() && t.periscope_blur_speed.is_none());
         assert_eq!(t.night_visibility, 1.0);
         assert_eq!(t.boat_collision_factor, 1.0);
@@ -590,17 +568,6 @@ mod tests {
         assert!(Tuning::default().snorkel_wind.is_none());
         assert!(Tuning::default().diesel_overload.is_none());
         assert_eq!(Tuning::default().weather, WeatherRule::default());
-    }
-
-    #[test]
-    fn seepage_grows_with_depth() {
-        let s = SilentSeepage {
-            depth: 100.0,
-            rate: 0.001,
-        };
-        assert_eq!(s.inflow(80.0), 0.0);
-        assert_eq!(s.inflow(100.0), 0.0);
-        assert!((s.inflow(400.0) - 0.002).abs() < 1e-12);
     }
 
     #[test]

@@ -28,15 +28,15 @@
   *guess*) or loses a quarter of its reserve (`damage::SILENT_PUMP_LIMIT`, *guess*): then
   the crew pumps anyway until back within 5 m and under half the limit
   (`PhysicsState::pumps_anyway`, *ours*). *Depth creep* (`Tuning::silent_depth_creep`; OAE, GWX ships it off):
-  rigged for silent running with the keel below the seepage depth
-  (`Tuning::silent_seepage`, 100 m) the ordered depth itself grows, 0.0025 m/s at up to
-  1.8 kt and 0.001 m/s at up to 3.3 kt, nothing faster, to 300 m at most
-  (`vertical::{creep_rate, CREEP_MAX_DEPTH}`; about 9 m an hour at the slowest). At up to
-  1.8 kt any shallower depth order is put back to the crept depth at once
-  (`refuse_creep_orders`, before the orders are applied; no reply, *our choice*), and an
-  emergency blow still blows while the gauge keeps the crept depth (`Row::gauge_held`,
-  saved) until the next depth order; a deeper order and a crash dive go through. Stock and
-  GWX: no creep (tests `tests/it/tuning.rs`, `silent_creep_*`).
+  rigged for silent running with the keel below `Tuning::silent_creep_depth` (`[DIVING]
+  SilentCreepDepth`, OAE 100 m, *reference*) the ordered depth itself grows every step by
+  the speed band the boat makes: 0.0025 m/s at up to 1.8 kn (9 m an hour) and 0.001 m/s at
+  up to 3.3 kn (3.6 m an hour), nothing faster, to 300 m at most
+  (`vertical::{creep_rate, CREEP_MAX_DEPTH}`, *reference*). The boat follows it through her
+  usual depth keeping. Silent running lets no water in and changes no weight. Every depth
+  order is taken as usual, a shallower one too, and the creep goes on from it; an emergency
+  blow sets the gauge to the surface like any blow. Stock and GWX: no creep (tests
+  `tests/it/tuning.rs`, `silent_creep_*`).
 - *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
   boat submerged and the snorkel head still above the calm sea
   (the keel no deeper than the head's line, `SubmarineParams::snorkel_line`: the

@@ -63,15 +63,10 @@ impl PhysicsState {
 
     /// The helm of a unit as ordered: the order indicators (ordered telegraph, speed,
     /// course and depth) show the player's newest orders at once, even while the crew has
-    /// not yet answered them; `rudder` is the rudder's actual angle. After a blow under a
-    /// data set's silent-running creep the ordered depth keeps its old reading until the
-    /// next depth order ([`orders`]).
+    /// not yet answered them; `rudder` is the rudder's actual angle.
     pub fn helm(&self, id: UnitId) -> Helm {
         let row = &self.rows[id.index()];
         let mut helm = row.helm;
-        if let Some(d) = row.gauge_held {
-            helm.ordered_depth = d;
-        }
         for p in self.pending_orders(id) {
             indicate(&mut helm, &p.shown, &p.command);
         }
@@ -79,8 +74,7 @@ impl PhysicsState {
     }
 
     /// The helm as the crew has answered it (the answering telegraph needle and what the
-    /// machinery follows; equal to [`Self::helm`] when no order waits and the gauge is not
-    /// held after a blow).
+    /// machinery follows; equal to [`Self::helm`] when no order waits).
     pub fn answered(&self, id: UnitId) -> Helm {
         self.rows[id.index()].helm
     }

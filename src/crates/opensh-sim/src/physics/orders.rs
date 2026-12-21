@@ -248,7 +248,6 @@ pub(super) fn shown_order(state: &SimState, order: Order) -> orders::Shown {
         ClassParams::Ship(p) => (&p.telegraph, p.max_speed(), None),
         ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => return orders::Shown::default(),
     };
-    let held = creep_holds_gauge(state, order.unit);
     let mut shown = orders::Shown::default();
     match order.command {
         Command::Telegraph(t) => shown.telegraph = Some(t),
@@ -260,7 +259,7 @@ pub(super) fn shown_order(state: &SimState, order: Order) -> orders::Shown {
         }
         Command::Course(c) => shown.course = Some(opensh_core::angle::wrap_tau(c)),
         Command::Depth(d) => shown.depth = Some(d.max(0.0)),
-        Command::BlowBallast if !held => shown.depth = Some(0.0),
+        Command::BlowBallast => shown.depth = Some(0.0),
         Command::CrashDive => {
             if let Some(depth) = crash {
                 shown.depth = Some(depth);
@@ -403,7 +402,6 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         Some(CrashTarget::Level(d)) => Some(d),
         _ => None,
     };
-    let held = creep_holds_gauge(state, order.unit);
     let keel = sub.as_ref().map(|p| p.keel_depth(&body));
     let tank_fix = state.tuning.crash_tank_fix;
     // A depth order is "pending" (reported when reached) if it moves the boat.
@@ -442,7 +440,6 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
             }
             row.fast_blow = None;
             row.helm.ordered_depth = d.max(0.0);
-            row.gauge_held = None;
             row.crash = false;
             row.blowing = false;
             row.depth_ordered = true;
@@ -451,8 +448,6 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         Command::BlowBallast => {
             if sub.is_some() {
                 row.surface_dive = false;
-                // The creep's fault: the gauge keeps the ordered depth it had.
-                row.gauge_held = held.then(|| row.gauge_held.unwrap_or(row.helm.ordered_depth));
                 row.helm.ordered_depth = 0.0;
                 row.crash = false;
                 row.blowing = true;
@@ -480,7 +475,6 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
             // (`crash_target`).
             if let Some(depth) = crash_level {
                 row.helm.ordered_depth = depth;
-                row.gauge_held = None;
                 row.helm.telegraph = EngineOrder::Flank;
                 row.helm.ordered_speed = None;
                 row.depth_pending = moves(depth);
@@ -738,56 +732,14 @@ fn refuse_dive_orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mu
     *orders = kept;
 }
 
-/// The seepage depth below which a data set's silent-running depth creep acts on `unit`
-/// (`Tuning::silent_depth_creep` with `Tuning::silent_seepage`), while it is rigged for
-/// silent running; `None` otherwise (stock, GWX, not silent).
+/// The keel depth below which a data set's silent-running depth creep acts on `unit`
+/// (`Tuning::silent_depth_creep`, at `Tuning::silent_creep_depth`), while it is rigged for
+/// silent running; `None` otherwise (stock, GWX, not silent). The creep only moves the
+/// ordered depth (`vertical_step`): every depth order is taken as usual, and a blow shows
+/// the surface on the gauge.
 pub(super) fn creep_depth(state: &SimState, unit: UnitId) -> Option<f64> {
-    state
-        .tuning
-        .silent_seepage
-        .filter(|_| state.tuning.silent_depth_creep && state.sensors.acoustic.silent_running(unit))
-        .map(|s| s.depth)
-}
-
-/// Under a data set's silent-running creep (`Tuning::silent_depth_creep`), with the gauge
-/// below the seepage depth at up to [`vertical::CREEP_SLOW_SPEED`], the crept ordered depth
-/// is not given up: a shallower order is put back to it (twoteam/diving_spec_two_team.md
-/// 11.5 (A?)).
-fn creep_holds(state: &SimState, unit: UnitId) -> bool {
-    let ClassParams::Submarine(p) = &state.class_of(unit).params else {
-        return false;
-    };
-    let body = &state.bodies[unit.index()];
-    creep_depth(state, unit).is_some_and(|below| p.keel_depth(body) > below)
-        && body.speed.abs() <= vertical::CREEP_SLOW_SPEED
-}
-
-/// The creep's hold on the gauge: an emergency blow ordered while the crept depth holds
-/// ([`creep_holds`]) still blows (the tanks answer), but the gauge's ordered depth keeps
-/// the crept depth until the next depth order (`Row::gauge_held`;
-/// twoteam/diving_spec_two_team.md 11.5 (A?)).
-fn creep_holds_gauge(state: &SimState, unit: UnitId) -> bool {
-    creep_holds(state, unit)
-}
-
-/// The creep's hold on depth orders: while the crept depth holds (`creep_holds`: below
-/// the seepage depth at up to 1.8 kt) a depth order shallower than the gauge's ordered
-/// depth is put back to it at once (it is not taken; *our choice*: no reply from the
-/// crew). A deeper order, a blow and a crash dive go through
-/// (twoteam/diving_spec_two_team.md 11.5 (A?)). Runs before the orders are applied.
-pub fn refuse_creep_orders(state: &SimState, orders: &mut Vec<Order>) {
-    if !state.tuning.silent_depth_creep {
-        return;
-    }
-    orders.retain(|o| {
-        let Command::Depth(d) = o.command else {
-            return true;
-        };
-        if !creep_holds(state, o.unit) {
-            return true;
-        }
-        d.max(0.0) >= state.physics.helm(o.unit).ordered_depth
-    });
+    (state.tuning.silent_depth_creep && state.sensors.acoustic.silent_running(unit))
+        .then_some(state.tuning.silent_creep_depth)
 }
 
 /// Where a crash dive of a boat would level off.

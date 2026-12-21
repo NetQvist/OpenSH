@@ -76,10 +76,10 @@ fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) ->
     if row.blow_wait > 0.0 {
         row.blow_wait -= DT;
     }
-    // A data set's silent-running creep: rigged for silent running with the gauge below
-    // the seepage depth, the ordered depth itself grows slowly by the speed the boat makes,
-    // to 300 m, without a new order (the tanks' order settings are not redone;
-    // twoteam/diving_spec_two_team.md 11.5 (A?, round 4 (A) for the gauge and the speed)).
+    // A data set's silent-running creep: rigged for silent running with the keel below
+    // the creep depth, the ordered depth itself grows every step by the speed band the boat
+    // makes, to 300 m, without a new order (the tanks' order settings are not redone). A
+    // newer depth order replaces it, shallower or deeper, and the creep goes on from there.
     if let Some(below) = hurt.creep_below
         && keel > below
         && !row.blowing

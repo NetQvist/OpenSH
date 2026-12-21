@@ -58,31 +58,10 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     // The pumps move ballast and trim water only, never flood water (twoteam/
     // behaviour_spec_two_team.md 6.16 (A)): what `physics` counts as pumped is dropped.
     let _ = state.physics.take_pumped_out(id);
-    let seepage = state
-        .tuning
-        .silent_seepage
-        .filter(|_| state.sensors.acoustic.silent_running(id));
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
         return;
     };
-    // A data set's seepage while rigged for silent running deep (`tuning::SilentSeepage`;
-    // stock none), shared out by the intact compartments' volumes.
-    if let Some(s) = seepage
-        && !row.broken
-    {
-        let water = s.inflow(keel_of(row, &body)) * DT;
-        let room: f64 = (0..hull.compartments)
-            .filter(|&c| !row.destroyed[c])
-            .map(|c| row.capacity[c])
-            .sum();
-        if water > 0.0 && room > 0.0 {
-            for c in (0..hull.compartments).filter(|&c| !row.destroyed[c]) {
-                row.flooded[c] =
-                    (row.flooded[c] + water * row.capacity[c] / room).min(row.capacity[c]);
-            }
-        }
-    }
     row.pumping = false;
     let keel = keel_of(row, &body);
     // The hull wears by the depth of her centre of gravity: the keel datum less `gc_height`,

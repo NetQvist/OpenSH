@@ -85,7 +85,7 @@ fn real_profile_tuning_oae() {
         assert!(t.attention.fog_change_near_surface);
         assert_eq!(t.storm_reload.unwrap().depth, 16.0);
         assert_pack_reload_rules(&t, ProfileId::Oae);
-        assert!(t.silent_seepage.is_some());
+        assert!(t.silent_depth_creep && t.silent_creep_depth == 100.0);
         // the patch settings file Val2, Val18, Val19: night visibility, periscope blur and lowering speeds.
         assert_eq!(t.night_visibility, 0.5);
         assert!((t.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-9);
@@ -182,7 +182,7 @@ fn real_profile_tuning_gwx() {
         assert_eq!(t.pack_type_depth, Some([12.0, 13.0, 13.6, 16.0]));
         assert!(t.attention.fog_change_near_surface);
         assert!(!t.torpedo.wave_depth_failure);
-        assert!(!t.hydrophone_deaf_on_snorkel && t.silent_seepage.is_none());
+        assert!(!t.hydrophone_deaf_on_snorkel && !t.silent_depth_creep);
         assert!(t.storm_reload.is_some());
         assert_pack_reload_rules(&t, ProfileId::Gwx);
         assert_eq!(t.night_visibility, 0.5);

@@ -6,10 +6,6 @@ use super::*;
 /// Flooded share of the reserve buoyancy above which a boat rigged for silent running
 /// pumps anyway (the crew would rather be heard than sink). *Guess.*
 pub const SILENT_PUMP_LIMIT: f64 = 0.25;
-/// Seepage into a whole boat rigged for silent running at the seepage depth (m³/s), for
-/// data sets that have it (`tuning::SilentSeepage`; OAE's profile). *Guess*: the documents
-/// only say the boat sinks "very slowly".
-pub const SILENT_SEEPAGE_RATE: f64 = 0.0002;
 /// Charge of the stock torpedo warhead (`amun_Torpedo.Detonating.impulse`, `.sim`); the
 /// reference for all damage constants below.
 pub const REFERENCE_CHARGE: f64 = 2000.0;

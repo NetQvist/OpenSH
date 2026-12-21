@@ -19,7 +19,7 @@ fn tuning_from_the_built_in_profiles() {
     // the patch settings file (data; `real_profile_tuning`), not from the built-in profile.
     assert!(oae.hydrophone_deaf_on_snorkel && oae.torpedo.wave_depth_failure);
     assert!(oae.dive_waits_for_transfer && !stock.dive_waits_for_transfer);
-    assert_eq!(oae.silent_seepage.unwrap().depth, 100.0);
+    assert!(oae.silent_depth_creep && oae.silent_creep_depth == 100.0);
     assert!((oae.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-12);
     assert!((oae.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-12);
     assert_eq!(oae.night_visibility, 0.5);
@@ -33,7 +33,7 @@ fn tuning_from_the_built_in_profiles() {
     let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
     assert!(!gwx.torpedo.wave_depth_failure);
     assert!(gwx.dive_waits_for_transfer);
-    assert!(gwx.silent_seepage.is_none());
+    assert!(!gwx.silent_depth_creep && !stock.silent_depth_creep);
     // GWX ships the patch's periscope rule off (twoteam/diving_spec_two_team.md 7.2 (A)).
     assert_eq!(gwx.periscope_max_speed, None);
     assert_eq!(gwx.periscope_blur_speed, None);

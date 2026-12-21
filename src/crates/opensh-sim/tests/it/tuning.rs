@@ -163,78 +163,50 @@ fn shallow_torpedoes_fail_in_a_seaway() {
     assert!(fails(&state, 2.0) >= 185, "{}", fails(&state, 2.0));
 }
 
-#[test]
-fn silent_running_deep_seeps_water_with_the_tuning() {
-    use opensh_sim::tuning::SilentSeepage;
-    use opensh_sim::{Command, Order};
-    // A boat at 120 m keel, creeping at 1 m/s, rigged for silent running: with the seepage
-    // she grows heavier and sinks.
-    let deep = |tuning: Option<Tuning>| {
-        let (mut state, boat) = world(tuning);
-        state.bodies[boat.index()].position.y = -115.2;
-        let mut events = Vec::new();
-        let orders = [
-            Order {
-                unit: boat,
-                command: Command::Depth(120.0),
-            },
-            Order {
-                unit: boat,
-                command: Command::Speed(1.0),
-            },
-            Order {
-                unit: boat,
-                command: Command::SilentRunning(true),
-            },
-        ];
-        step(&mut state, &orders, &mut events);
-        run(&mut state, 180.0);
-        let water = state.damage.flooding(boat);
-        run(&mut state, 1620.0);
-        (water, -state.bodies[boat.index()].position.y)
-    };
-    let (dry, stock_depth) = deep(None);
-    let seepage = Tuning {
-        silent_seepage: Some(SilentSeepage {
-            depth: 100.0,
-            rate: opensh_sim::damage::SILENT_SEEPAGE_RATE,
-        }),
-        ..Tuning::default()
-    };
-    let (wet, tuned_depth) = deep(Some(seepage));
-    eprintln!(
-        "silent at 120 m: flooding after 3 min stock {dry:.4}, seepage {wet:.4}; depth after \
-         30 min stock {stock_depth:.1} m, seepage {tuned_depth:.1} m"
-    );
-    assert_eq!(dry, 0.0);
-    assert!(wet > 0.0);
-    // She sinks until the crew pumps anyway (20 m past the ordered depth, `physics`); her
-    // planes hold her against part of the water (twoteam/diving_spec_two_team.md 3.1 (A),
-    // round 4: about 9 m deeper after 30 min).
-    assert!(
-        tuned_depth > stock_depth + 5.0,
-        "{tuned_depth} {stock_depth}"
-    );
-}
-
-/// A boat at 120 m keel rigged for silent running, under OAE's depth creep (`Some`) or
-/// stock (`None`), after a minute to settle.
-fn silent_at_120(creep: bool) -> (SimState, UnitId) {
-    use opensh_sim::tuning::SilentSeepage;
+/// A boat at 120 m keel rigged for silent running at `knots`, under OAE's depth creep
+/// (`creep`, below 100 m) or stock, after five minutes to settle at her speed.
+fn silent_at_120(creep: bool, knots: f64) -> (SimState, UnitId) {
     use opensh_sim::{Command, Order};
     let tuning = creep.then(|| Tuning {
-        silent_seepage: Some(SilentSeepage {
-            depth: 100.0,
-            rate: opensh_sim::damage::SILENT_SEEPAGE_RATE,
-        }),
         silent_depth_creep: true,
+        silent_creep_depth: 100.0,
         ..Tuning::default()
     });
-    let (mut state, boat) = world(tuning);
-    state.bodies[boat.index()].position.y = -115.2;
+    let mut state = SimState::new(5);
+    if let Some(t) = tuning {
+        state.set_tuning(t);
+    }
+    // A VIIC-sized boat whose motors are fast enough that Ahead Slow, the most while
+    // rigged for silent running, still allows 4 kn.
+    let mut sub = SubmarineParams::default();
+    sub.ship.hull = HullDims {
+        length: 67.0,
+        beam: 6.0,
+        draught: 4.8,
+    };
+    sub.ship.propulsion.max_speed = 17.0 * opensh_sim::physics::KNOT;
+    sub.electric.max_speed = 12.0 * opensh_sim::physics::KNOT;
+    sub.submerged_mass = 1.14 * sub.ship.mass;
+    sub.submerged_draught = 6.4;
+    let class = state.add_class(UnitClass {
+        name: "TestBoat".into(),
+        model: "boat.dat".into(),
+        params: ClassParams::Submarine(sub),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        true,
+        Body {
+            position: DVec3::new(0.0, -115.2, 0.0),
+            ..Body::default()
+        },
+    );
     let orders = [
         Command::Depth(120.0),
-        Command::Speed(1.0),
+        Command::Speed(knots * opensh_sim::physics::KNOT),
         Command::SilentRunning(true),
     ]
     .map(|command| Order {
@@ -242,8 +214,48 @@ fn silent_at_120(creep: bool) -> (SimState, UnitId) {
         command,
     });
     step(&mut state, &orders, &mut Vec::new());
-    run(&mut state, 60.0);
+    run(&mut state, 300.0);
     (state, boat)
+}
+
+/// The ordered depth's growth (m per game hour, from half an hour) of a silent boat at
+/// 120 m and `knots`, with no water in any room and no damage weight at the end.
+fn creep_per_hour(creep: bool, knots: f64) -> f64 {
+    let (mut state, boat) = silent_at_120(creep, knots);
+    let before = state.physics.helm(boat).ordered_depth;
+    run(&mut state, 1800.0);
+    let after = state.physics.helm(boat).ordered_depth;
+    let speed = state.bodies[boat.index()].speed / opensh_sim::physics::KNOT;
+    eprintln!("creep {creep} at {knots} kn (makes {speed:.2}): {before:.2} -> {after:.2} m");
+    // Silent running lets no water in: every room dry, her weight unchanged.
+    assert!(state.damage.compartments(boat).iter().all(|&w| w == 0.0));
+    assert_eq!(state.damage.loads(boat).mass(), 0.0);
+    assert_eq!(state.damage.flooding(boat), 0.0);
+    (after - before) * 2.0
+}
+
+/// The creep by speed band: 9 m an hour at up to 1.8 kn, 3.6 m up to 3.3 kn, none faster;
+/// stock (and GWX, whose profile has no creep) none.
+#[test]
+fn silent_creep_moves_the_ordered_depth_by_speed_band() {
+    let rates: Vec<(bool, f64, f64)> = std::thread::scope(|s| {
+        let runs: Vec<_> = [(true, 1.5), (true, 2.5), (true, 4.0), (false, 1.5)]
+            .into_iter()
+            .map(|(creep, kn)| s.spawn(move || (creep, kn, creep_per_hour(creep, kn))))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    for (creep, kn, rate) in rates {
+        let want = match (creep, kn) {
+            (true, 1.5) => 9.0,
+            (true, 2.5) => 3.6,
+            _ => 0.0,
+        };
+        assert!(
+            (rate - want).abs() < 0.01,
+            "creep {creep} at {kn} kn: {rate} m/h"
+        );
+    }
 }
 
 fn order(state: &mut SimState, boat: UnitId, command: opensh_sim::Command) {
@@ -254,52 +266,51 @@ fn order(state: &mut SimState, boat: UnitId, command: opensh_sim::Command) {
     step(state, &[o], &mut Vec::new());
 }
 
+/// The creep stops at 300 m on the gauge.
 #[test]
-fn silent_creep_blow_leaves_the_gauge_reading() {
+fn silent_creep_is_capped_at_300_m() {
+    use opensh_sim::Command;
+    let (mut state, boat) = silent_at_120(true, 1.5);
+    order(&mut state, boat, Command::Depth(299.95));
+    run(&mut state, 60.0);
+    assert_eq!(state.physics.helm(boat).ordered_depth, 300.0);
+}
+
+/// After a blow the gauge shows the blow's order (the surface), and the next depth order
+/// sets it again.
+#[test]
+fn silent_creep_blow_sets_the_gauge() {
     use opensh_sim::Command;
     for creep in [false, true] {
-        let (mut state, boat) = silent_at_120(creep);
-        let before = state.physics.helm(boat).ordered_depth;
+        let (mut state, boat) = silent_at_120(creep, 1.5);
         let y0 = state.bodies[boat.index()].position.y;
         order(&mut state, boat, Command::BlowBallast);
         run(&mut state, 60.0);
         let gauge = state.physics.helm(boat).ordered_depth;
         let risen = state.bodies[boat.index()].position.y - y0;
-        eprintln!("creep {creep}: gauge {before:.1} -> {gauge:.1} m, risen {risen:.1} m");
-        // The blow works either way.
+        eprintln!("creep {creep}: gauge {gauge:.1} m, risen {risen:.1} m");
         assert!(risen > 5.0);
-        if creep {
-            // The gauge keeps the crept depth (it may creep on a few ticks).
-            assert!((gauge - before).abs() < 0.05, "{gauge} {before}");
-            // The next depth order sets the gauge again.
-            order(&mut state, boat, Command::Depth(50.0));
-            assert_eq!(state.physics.helm(boat).ordered_depth, 50.0);
-        } else {
-            assert_eq!(gauge, 0.0);
-        }
+        assert_eq!(gauge, 0.0);
+        order(&mut state, boat, Command::Depth(50.0));
+        assert_eq!(state.physics.helm(boat).ordered_depth, 50.0);
     }
 }
 
-/// At up to 1.8 kt every shallower depth order is put back to the crept depth; a deeper
-/// one is taken (twoteam/diving_spec_two_team.md 11.5 (A?)).
+/// A shallower depth order is taken at the slowest band, and so is a deeper one; the creep
+/// goes on from the new order.
 #[test]
-fn silent_creep_refuses_a_shallower_order() {
+fn silent_creep_takes_a_shallower_order() {
     use opensh_sim::Command;
     for creep in [false, true] {
-        let (mut state, boat) = silent_at_120(creep);
+        let (mut state, boat) = silent_at_120(creep, 1.5);
         let speed = state.bodies[boat.index()].speed / opensh_sim::physics::KNOT;
+        assert!(speed <= 1.8, "{speed}");
         let gauge = state.physics.helm(boat).ordered_depth;
         order(&mut state, boat, Command::Depth(gauge - 2.0));
-        let after = state.physics.helm(boat).ordered_depth;
-        if creep {
-            assert!(speed <= 1.8, "{speed}");
-            assert!((after - gauge).abs() < 0.01, "{after} {gauge}");
-            order(&mut state, boat, Command::Depth(gauge - 20.0));
-            assert!(state.physics.helm(boat).ordered_depth > gauge - 0.01);
-            order(&mut state, boat, Command::Depth(gauge + 5.0));
-            assert!((state.physics.helm(boat).ordered_depth - (gauge + 5.0)).abs() < 0.01);
-        } else {
-            assert_eq!(after, gauge - 2.0);
-        }
+        assert!((state.physics.helm(boat).ordered_depth - (gauge - 2.0)).abs() < 0.01);
+        order(&mut state, boat, Command::Depth(gauge - 20.0));
+        assert!((state.physics.helm(boat).ordered_depth - (gauge - 20.0)).abs() < 0.01);
+        order(&mut state, boat, Command::Depth(gauge + 5.0));
+        assert!((state.physics.helm(boat).ordered_depth - (gauge + 5.0)).abs() < 0.01);
     }
 }

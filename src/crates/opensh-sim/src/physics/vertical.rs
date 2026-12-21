@@ -344,20 +344,22 @@ pub fn crash_level(depths: &super::params::Depths) -> f64 {
 /// `physics.crew_trim_silent_slip`). *Guess.*
 pub const SILENT_PUMP_SLIP: f64 = 20.0;
 
-/// A data set's silent-running creep (`Tuning::silent_depth_creep`; OAE,
-/// twoteam/diving_spec_two_team.md 11.5 (A?)): rigged for silent running with the gauge
-/// deeper than the seepage depth the ordered depth itself grows, by this much a second
-/// (m/s) at up to [`CREEP_SLOW_SPEED`] ...
+/// A data set's silent-running creep (`Tuning::silent_depth_creep`; OAE): rigged for
+/// silent running with the keel deeper than `Tuning::silent_creep_depth` the ordered depth
+/// itself grows every second, by this much (m/s, *reference*: 9 m an hour) at up to
+/// [`CREEP_SLOW_SPEED`] ...
 pub const CREEP_SLOW_RATE: f64 = 0.0025;
-/// ... by this at up to [`CREEP_SPEED`] ...
+/// ... by this (m/s, *reference*: 3.6 m an hour) at up to [`CREEP_SPEED`] ...
 pub const CREEP_RATE: f64 = 0.001;
-/// ... (m/s, 1.8 kt; at up to this speed every shallower depth order is put back to the
-/// crept depth) ...
+/// ... (m/s, 1.8 kt, *reference*) ...
 pub const CREEP_SLOW_SPEED: f64 = 1.8 * KNOT;
-/// ... (m/s, 3.3 kt; faster, nothing) ...
+/// ... (m/s, 3.3 kt, *reference*; faster, nothing) ...
 pub const CREEP_SPEED: f64 = 3.3 * KNOT;
-/// ... no deeper than this (m).
+/// ... no deeper than this (m, *reference*).
 pub const CREEP_MAX_DEPTH: f64 = 300.0;
+/// The keel depth (m) below which the creep acts when a profile does not name it
+/// (`[DIVING] SilentCreepDepth`; *reference*, OAE's value).
+pub const CREEP_DEPTH: f64 = 100.0;
 
 /// The creep's step a second (m/s) at speed `speed` (m/s): [`CREEP_SLOW_RATE`],
 /// [`CREEP_RATE`] or nothing.
@@ -834,5 +836,9 @@ mod tests {
         assert_eq!(creep_rate(1.0 * KNOT), CREEP_SLOW_RATE);
         assert_eq!(creep_rate(3.0 * KNOT), CREEP_RATE);
         assert_eq!(creep_rate(4.0 * KNOT), 0.0);
+        // An hour's creep: 9 m at 1.5 kn, 3.6 m at 2.5 kn, astern alike.
+        assert!((creep_rate(1.5 * KNOT) * 3600.0 - 9.0).abs() < 1e-9);
+        assert!((creep_rate(2.5 * KNOT) * 3600.0 - 3.6).abs() < 1e-9);
+        assert!((creep_rate(-1.5 * KNOT) * 3600.0 - 9.0).abs() < 1e-9);
     }
 }

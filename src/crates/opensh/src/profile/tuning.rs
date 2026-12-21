@@ -235,7 +235,12 @@ fn tuning_sensors(
     }
 }
 
-/// The repair factors, estimate step and silent seepage.
+/// `[REPAIR]` keys a profile may still name that OpenSH no longer reads.
+const RETIRED_REPAIR_KEYS: [&str; 2] = ["SilentSeepageDepth", "SilentSeepageRate"];
+
+/// The repair factors and estimate step. The retired silent-seepage keys
+/// (`[REPAIR] SilentSeepageDepth`, `SilentSeepageRate`) are only noted in the log: silent
+/// running lets no water in.
 fn tuning_repair(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&PatchSettings>) {
     if let Some(r) = patch
         .as_ref()
@@ -271,18 +276,18 @@ fn tuning_repair(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&Patc
         log_value("EstimateStep", &r);
         t.repair_estimate_step = Some(r.value);
     }
-    let seep_depth = settings.get_f64("REPAIR", "SilentSeepageDepth");
-    let seep_rate = settings.get_f64("REPAIR", "SilentSeepageRate");
-    if let (Some(d), Some(r)) = (seep_depth, seep_rate)
-        && d.value > 0.0
-        && r.value > 0.0
-    {
-        log_value("SilentSeepageDepth", &d);
-        log_value("SilentSeepageRate", &r);
-        t.silent_seepage = Some(SilentSeepage {
-            depth: d.value,
-            rate: r.value,
-        });
+    for key in RETIRED_REPAIR_KEYS {
+        if let Some(r) = settings
+            .get("REPAIR", key)
+            .filter(|r| !r.value.trim().is_empty())
+        {
+            tracing::info!(
+                "profile [REPAIR] {key} = {} ({}) is no longer read: silent running lets no \
+                 water in",
+                r.value,
+                source(&r.source)
+            );
+        }
     }
 }
 
@@ -388,8 +393,8 @@ pub(super) const DATA_CRUSH_RANDOM_SWITCH: &str = "Switch randomize crush depth 
 /// while the work or the securing runs, `ExternalReloadSecure` = shortest, longest
 /// seconds), the crash dive's least water under the keel (the data's global
 /// tuning file first, then `[DIVING] CrashDiveKeel`), the silent-running depth creep
-/// (`[DIVING] SilentDepthCreep`), the packs' crash-dive tank fix (`[DIVING]
-/// CrashDiveTankFix`), the random crush depth (the data's global tuning file), the push of near charges (`[DIVING] ChargePush`, m),
+/// (`[DIVING] SilentDepthCreep`, below `SilentCreepDepth` m keel), the packs' crash-dive
+/// tank fix (`[DIVING] CrashDiveTankFix`), the random crush depth (the data's global tuning file), the push of near charges (`[DIVING] ChargePush`, m),
 /// the aircraft's homing torpedoes (`[AIRCRAFT] HomingTorpedoFrom` = `YYYYMMDD`,
 /// `HomingTorpedoSearch` s, `HomingTorpedoHullShare`; they act only with the pack option
 /// `pack_air_homing_torpedoes`) and the fixed forward radar beside
@@ -455,6 +460,13 @@ pub(super) fn load_combat_rules(
     if let Some(r) = settings.get_bool("DIVING", "SilentDepthCreep") {
         log_value("SilentDepthCreep", &r);
         t.silent_depth_creep = r.value;
+    }
+    if let Some(r) = settings
+        .get_f64("DIVING", "SilentCreepDepth")
+        .filter(|r| r.value >= 0.0)
+    {
+        log_value("SilentCreepDepth", &r);
+        t.silent_creep_depth = r.value;
     }
     if let Some(r) = settings.get_bool("DIVING", "CrashDiveTankFix") {
         log_value("CrashDiveTankFix", &r);

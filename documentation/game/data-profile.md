@@ -36,6 +36,9 @@ file next to the settings file. From the data set:
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,
   `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both
   packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
+  `[DIVING] SilentDepthCreep`, `SilentCreepDepth` (OAE: the silent-running depth creep below
+  100 m keel, *reference*; a profile that still names `[REPAIR] SilentSeepageDepth` or
+  `SilentSeepageRate` loads with a note in the log, the keys are not read);
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadDepth` (the patch settings
   file's `Val24` first; the storm wind is each boat's own `StormConditions`),
   `ExternalReloadSpeedCap`/`ExternalReloadSecure`;

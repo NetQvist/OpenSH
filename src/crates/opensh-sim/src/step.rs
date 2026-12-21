@@ -62,7 +62,6 @@ pub fn step_probed<P: StepProbe>(
     crate::avoid::update(state, &mut all);
     crate::crew::posts::refuse_orders(state, &mut all, events);
     crate::physics::refuse_dives(state, &mut all, events);
-    crate::physics::refuse_creep_orders(state, &mut all);
     crate::physics::silent_orders(state, &mut all);
     for order in &all {
         if !state.units.get(order.unit.index()).is_some_and(|u| u.alive) {
