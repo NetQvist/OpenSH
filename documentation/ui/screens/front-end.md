@@ -6,7 +6,9 @@
 `set_text` (replaces an item's string; use `format::format` for templates), `set_rows` /
 `select_row` (lists and selectors), `set_slider` (0..1), `set_angle` (degrees clockwise,
 `Display=5` items), `set_scroll`, `set_wrap` (a selector's value wraps at its ends),
-`tick(dt)` (ticker, and the held list arrow's repeat). Input:
+`tick(dt)` (ticker, the held list arrow's repeat and the animations: `show` with a time,
+`reveal_list`, `scramble`, `type_text`, `count_up`, ended at once by `finish_animations`;
+`ui/pipeline.md`, "Animations"). Input:
 `pointer_moved/pressed/released`, `wheel`, `text_input`, `key` (an edit box's Backspace,
 Enter, Escape) and `nav_key` (every interface key, with the keyboard focus; `ui/pipeline.md`,
 "Keyboard focus") with `DrawList::placed`; they return `UiEvent`s (`Clicked`, `Toggled`,
@@ -58,6 +60,27 @@ point and every item drawn under it with its scale; `Some(nav)` takes it from th
 `stack.handle(&mut ui, input) -> Vec<Action>`, `stack.draw(&mut ui, viewport) -> DrawList`.
 Scripted input: `item_by_text`, `item_named`, `item_rect`, `click_item`, `click_at`,
 `dialog_button`.
+
+### Page fades and menu animations
+When the top screen changes (`Push`, `Pop`, `Replace`, `Root`), the pages the new screen
+does not share with the old one fade in over 0.2 s (*reference*, `PAGE_FADE_SECONDS`, at
+rate 1 / time) while the old screen's own pages fade out under them over the same time;
+pages both show stay as they are, and the pages left are drawn over them (a shared
+`background` stays under both). The pages left are only drawn (never hit, no tooltips)
+and dropped once clear. The first screen of a stack comes up at once (*ours*: nothing to
+fade from). Each opened screen also reveals its lists' rows (the last 20 % of a 0.2 s timer)
+and types in its titles (static texts named `Title`, 30 characters a second; *ours* which
+items: `Page Uboat`'s `UBOAT`, the in-game options' titles). A selector whose value the
+player changes (arrow, key, held arrow) shows the new value scrambled for 6 steps of 0.05 s.
+The career office's calendar day counts up from 1 to the date over 1 s when the office opens
+(not on return from its sub-screens). The message box and the help page appear at once.
+
+No animation locks input: the controls take the pointer and keys during every fade, and a
+press, the wheel or a key first ends all running animations (`finish_animations`: the left
+pages gone, the new ones full, lists shown, texts whole) and is then handled as usual; a
+pointer move leaves them running. A draw right after a navigation without a `Tick` shows the
+fade's first frame (the page left, at full strength); scripted screenshots (`opensh` menu
+scripts, the real-data flow stills) show the new page after a `Tick` of 0.2 s or more.
 
 `screens::frontend` builds the flow on the layout's pages, finding items by string id
 (the mods renumber items but keep strings): `MainMenu` (GO TO GAME only while a mission

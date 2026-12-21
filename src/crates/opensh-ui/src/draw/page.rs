@@ -121,6 +121,8 @@ impl Ui {
             let mut hidden: Vec<bool> = vec![false; self.tree.nodes.len()];
             // Accumulated shifts (`UiState::set_offset`) of each node's subtree.
             let mut shift: Vec<(f32, f32)> = vec![(0.0, 0.0); self.tree.nodes.len()];
+            // Alpha of each node's subtree while it fades (`UiState::show`).
+            let mut alpha: Vec<f32> = vec![1.0; self.tree.nodes.len()];
             // Markers drawn over another item, after the page (`UiState::set_follow`).
             let mut markers: Vec<(NodeIndex, NodeIndex)> = Vec::new();
             for node in order {
@@ -138,6 +140,8 @@ impl Ui {
                     .node_offset(node)
                     .map_or(own, |n| (own.0 + n.0, own.1 + n.1));
                 shift[node] = (inherited.0 + own.0, inherited.1 + own.1);
+                alpha[node] =
+                    self.tree.nodes[node].parent.map_or(1.0, |p| alpha[p]) * state.alpha(id);
                 if let Some(target) = state.follow(id).and_then(|t| self.tree.node(t))
                     && self.tree.nodes[target].root == self.tree.nodes[node].root
                 {
@@ -161,7 +165,9 @@ impl Ui {
                     scale: placement.scale,
                     content: placement.content,
                 };
+                let first = list.cmds.len();
                 self.draw_item(&place, state, &mut list.cmds);
+                widgets::fade_cmds(&mut list.cmds[first..], alpha[node]);
                 if Some(node) == backdrop {
                     list.cmds.push(DrawCmd::ExtendEdges {
                         content: placement.content,
@@ -185,7 +191,9 @@ impl Ui {
                     scale: placement.scale,
                     content: placement.content,
                 };
+                let first = list.cmds.len();
                 self.draw_item(&place, state, &mut list.cmds);
+                widgets::fade_cmds(&mut list.cmds[first..], alpha[marker]);
             }
             if placement.mode == PageMode::Screen {
                 clip_to_page(&mut list.cmds, first_cmd, placement.content);
@@ -251,15 +259,16 @@ impl Ui {
 
     /// The text an item shows: the run-time text, else its `Text` string (of
     /// `;`-separated alternatives the first: `Kts;knots`, `0;min`; our choice, open).
+    /// A typed or counted text shows its part (`UiState::shown_text`).
     pub(super) fn item_text(&self, item: &Item, state: &UiState) -> Option<String> {
         if let Some(t) = state.text(item.id) {
-            return Some(t.to_string());
+            return Some(state.shown_text(item.id, t).into_owned());
         }
         item.text
             .and_then(|id| self.strings.get(id))
             .map(crate::format::first_alternative)
             .filter(|s| !s.trim().is_empty())
-            .map(str::to_string)
+            .map(|s| state.shown_text(item.id, s).into_owned())
     }
 
     /// Width of `text` on one line in font `font_id`, in the font's pixels (canvas units);

@@ -453,12 +453,15 @@ impl Ui {
         let layout = widgets::list(&item, at.rect, at.scale);
         let (rows, selected, first) = self.list_rows(&item, state);
         let flags = item.text_flags.unwrap_or(0);
-        if let Some(f) = item.font {
+        // Rows show late in the list's reveal, fading in (`UiState::reveal_list`).
+        let reveal = state.list_alpha(item.id);
+        if let Some(f) = item.font.filter(|_| reveal > 0.0) {
             for (i, r) in layout.rows.iter().enumerate() {
                 let row = first + i;
                 let Some(text) = rows.get(row) else { break };
                 let slot = if selected == Some(row) { 2 } else { 1 };
-                let tint = self.text_tint(&item, slot, true);
+                let mut tint = self.text_tint(&item, slot, true);
+                tint[3] = (f32::from(tint[3]) * reveal).round() as u8;
                 let mut style = TextStyle::new(flags & !TEXT_WRAP, at.scale, tint);
                 style.clip = Some(*r);
                 let pad = 4.0 * at.scale;
@@ -507,7 +510,9 @@ impl Ui {
             let mut style =
                 TextStyle::new(item.text_flags.unwrap_or(0x5) & !TEXT_WRAP, at.scale, tint);
             style.clip = Some(layout.body);
-            self.draw_text(f, text, layout.body, &style, out);
+            // A new value shows scrambled for a few steps (`UiState::scramble`).
+            let text = state.selector_text(item.id, text);
+            self.draw_text(f, &text, layout.body, &style, out);
         }
     }
 }

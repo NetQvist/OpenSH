@@ -6,7 +6,9 @@
 //! selectable, selectable, selected, highlighted (`notes/formats/menu-ini/README.md`, order Likely).
 //! Widget readings (check box slots, list arrows, slider thumbs) are in [`crate::widgets`].
 //! Keyboard focus, the arrow keys' moves between controls, the list and selector keys, the
-//! held list arrow's repeat and the row double click are in `state/focus.rs`.
+//! held list arrow's repeat and the row double click are in `state/focus.rs`. Show and
+//! hide fades, list reveals, scrambled selector texts and typed or counted texts run in
+//! `state/anim.rs`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +17,7 @@ use opensh_formats::menu::{ItemId, ItemKind};
 use crate::tree::{NodeIndex, Rect, UiTree};
 use crate::widgets;
 
+mod anim;
 mod focus;
 mod pointer;
 
@@ -257,6 +260,8 @@ pub struct UiState {
     insets: HashMap<ItemId, (f32, f32)>,
     ticker: f32,
     dragging: Option<ItemId>,
+    /// Fades, reveals, scrambles and text animations (`state/anim.rs`).
+    anim: anim::Animations,
 }
 
 impl UiState {
@@ -326,8 +331,10 @@ impl UiState {
         }
     }
 
-    /// Shows or hides an item (and with it its subtree).
+    /// Shows or hides an item (and with it its subtree) at once; a fade of it
+    /// ([`UiState::show`]) ends.
     pub fn set_visible(&mut self, id: ItemId, on: bool) {
+        self.stop_fade(id);
         if on {
             self.hidden.remove(&id);
         } else {
@@ -660,11 +667,13 @@ impl UiState {
         self.tabs.get(&id).copied()
     }
 
-    /// Advances animations (the main-menu ticker) and a list arrow held by the pointer
-    /// (its repeated steps wait in [`UiState::take_repeats`]) by `dt` seconds.
+    /// Advances animations (the main-menu ticker, fades, reveals, scrambles, typed and
+    /// counted texts) and a list arrow held by the pointer (its repeated steps wait in
+    /// [`UiState::take_repeats`]) by `dt` seconds.
     pub fn tick(&mut self, dt: f32) {
         self.ticker += dt.max(0.0);
         self.repeat_arrow(dt.max(0.0));
+        self.tick_animations(dt.max(0.0));
     }
 
     /// Seconds of animation time so far (ticker position).

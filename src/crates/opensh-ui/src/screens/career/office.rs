@@ -60,6 +60,10 @@ impl Screen for CareerOffice {
         };
         set(cx, "Year", y.to_string());
         set(cx, "Data", d.to_string());
+        // The calendar's day counts up to the date as the office opens.
+        if let Some(id) = cx.item_named("Data").filter(|_| !again) {
+            cx.state.count_up(id, 1);
+        }
         let month = cx.string(office_strings::JANUARY + m.clamp(1, 12) - 1);
         set(cx, "Month", month);
         let day = cx.string(office_strings::SUNDAY + weekday(y, m, d));

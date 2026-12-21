@@ -296,9 +296,15 @@ pub struct Hud {
 
 /// How long the station title stays up after a change of station (seconds). The
 /// title is shown right after each switch and gone 3 to 5 s later, on every
-/// station; OpenSH takes 4 s (tuned) and hides it at once (no fade). It shares
-/// the top-left corner with the launched-torpedo icons and the mods' chart tabs.
+/// station; OpenSH takes 4 s (tuned). A hide fades only over a time the data gives
+/// ([`crate::state::UiState::show`]); no set's layout gives the title group one, so it
+/// goes at once ([`TITLE_HIDE_SECONDS`]). It shares the top-left corner with the
+/// launched-torpedo icons and the mods' chart tabs.
 pub const TITLE_SECONDS: f32 = 4.0;
+
+/// The station title's hide time: none (*data*: the layout's `Title` group carries no
+/// time key in stock, OAE or GWX), so it is hidden at once.
+pub const TITLE_HIDE_SECONDS: Option<f32> = None;
 
 impl Hud {
     /// Binds the HUD and station pages of the loaded layout and the dials of
@@ -517,7 +523,10 @@ impl Hud {
             d.swing(&mut self.state, self.clock);
         }
         if let Some(g) = self.items.title_group {
-            self.state.set_visible(g, self.title_age < TITLE_SECONDS);
+            let on = self.title_age < TITLE_SECONDS;
+            if on != self.state.is_visible(g) {
+                self.state.show(g, on, TITLE_HIDE_SECONDS);
+            }
         }
     }
 

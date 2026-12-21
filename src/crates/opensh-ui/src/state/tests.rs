@@ -537,3 +537,104 @@ fn edit_boxes_and_sliders_under_the_keys() {
     assert_eq!(s.nav_key(&t, &p, Key::Enter), Some(UiEvent::Clicked(edit)));
     assert_eq!(s.focus, Some(edit), "typing again");
 }
+
+/// A show or hide given a time fades the item's alpha at 1 / time: none, half and full
+/// (or clear and hidden) at 0, half and the whole time; without a time it switches.
+#[test]
+fn show_and_hide_fade_at_one_over_the_time() {
+    let id = ItemId(0x0A00_0005);
+    let mut s = UiState::default();
+    s.set_visible(id, false);
+    s.show(id, true, Some(0.2));
+    assert!(s.is_visible(id));
+    assert_eq!(s.alpha(id), 0.0);
+    s.tick(0.1);
+    assert!((s.alpha(id) - 0.5).abs() < 1e-5);
+    s.tick(0.1);
+    assert_eq!(s.alpha(id), 1.0);
+    assert!(!s.animating());
+    s.show(id, false, Some(0.2));
+    assert!(s.is_visible(id), "still shown while it fades out");
+    assert_eq!(s.alpha(id), 1.0);
+    s.tick(0.1);
+    assert!((s.alpha(id) - 0.5).abs() < 1e-5);
+    s.tick(0.1);
+    assert!(!s.is_visible(id));
+    // Shown again half way out: back in from where it was.
+    s.show(id, true, None);
+    s.show(id, false, Some(0.2));
+    s.tick(0.1);
+    s.show(id, true, Some(0.2));
+    assert!((s.alpha(id) - 0.5).abs() < 1e-5);
+    s.tick(0.1);
+    assert_eq!(s.alpha(id), 1.0);
+    // No time: at once; a switch at once ends a fade.
+    s.show(id, false, None);
+    assert!(!s.is_visible(id));
+    s.show(id, true, Some(1.0));
+    s.set_visible(id, true);
+    assert_eq!(s.alpha(id), 1.0);
+}
+
+/// A list's rows stay invisible before 80 % of its reveal and rise to full at its end.
+#[test]
+fn a_list_reveals_its_rows_late_in_its_timer() {
+    let list = ItemId(0x0A00_0007);
+    let mut s = UiState::default();
+    assert_eq!(s.list_alpha(list), 1.0);
+    s.reveal_list(list, 0.2);
+    assert_eq!(s.list_alpha(list), 0.0);
+    s.tick(0.15);
+    assert_eq!(s.list_alpha(list), 0.0, "invisible before 80 %");
+    s.tick(0.02);
+    assert!((s.list_alpha(list) - 0.25).abs() < 1e-3);
+    s.tick(0.03);
+    assert_eq!(s.list_alpha(list), 1.0);
+    assert!(!s.animating());
+}
+
+/// A selector's new value is scrambled for its steps, a new shift each step, the count
+/// running down to the plain text.
+#[test]
+fn the_selector_scramble_runs_down() {
+    let sel = ItemId(0x0A00_0008);
+    let mut s = UiState::default();
+    assert_eq!(s.selector_text(sel, "Hard"), "Hard");
+    s.scramble(sel);
+    assert_eq!(s.scramble_steps(sel), widgets::SCRAMBLE_STEPS);
+    let first = s.selector_text(sel, "Hard").into_owned();
+    assert_ne!(first, "Hard");
+    assert_eq!(first, first.to_lowercase());
+    let mut steps = vec![s.scramble_steps(sel)];
+    for _ in 0..widgets::SCRAMBLE_STEPS {
+        s.tick(widgets::SCRAMBLE_STEP_SECONDS);
+        steps.push(s.scramble_steps(sel));
+    }
+    let want: Vec<u32> = (0..=widgets::SCRAMBLE_STEPS).rev().collect();
+    assert_eq!(steps, want);
+    assert_eq!(s.selector_text(sel, "Hard"), "Hard");
+}
+
+/// Typed and counted texts show their part while they run; finishing ends every
+/// animation as at its end.
+#[test]
+fn texts_type_and_count_and_finish_on_input() {
+    let (title, day, list) = (ItemId(1), ItemId(2), ItemId(3));
+    let mut s = UiState::default();
+    s.type_text(title, 7);
+    s.count_up(day, 1);
+    s.reveal_list(list, 0.2);
+    s.set_visible(ItemId(4), true);
+    s.show(ItemId(4), false, Some(0.2));
+    assert_eq!(s.shown_text(title, "OPTIONS"), "");
+    assert_eq!(s.shown_text(day, "17"), "1");
+    s.tick(0.1);
+    assert_eq!(s.shown_text(title, "OPTIONS"), "OPT");
+    assert_eq!(s.shown_text(day, "17"), "3");
+    s.finish_animations();
+    assert!(!s.animating());
+    assert_eq!(s.shown_text(title, "OPTIONS"), "OPTIONS");
+    assert_eq!(s.shown_text(day, "17"), "17");
+    assert_eq!(s.list_alpha(list), 1.0);
+    assert!(!s.is_visible(ItemId(4)), "a hide in progress ends hidden");
+}

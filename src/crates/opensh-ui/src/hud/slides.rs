@@ -64,9 +64,9 @@ pub struct Slide {
 
 impl Slide {
     /// The group's canvas shift now: between [`Slide::travel`] (closed) and
-    /// [`Slide::pull`] (open).
+    /// [`Slide::pull`] (open), eased ([`crate::widgets::ease`]) over the move's time.
     pub fn shift(&self) -> (f32, f32) {
-        let k = self.open;
+        let k = crate::widgets::ease(self.open);
         (
             self.travel.0 + (self.pull.0 - self.travel.0) * k,
             self.travel.1 + (self.pull.1 - self.travel.1) * k,

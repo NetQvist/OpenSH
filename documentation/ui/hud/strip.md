@@ -3,8 +3,9 @@
 ## Strips, officers and instruments
 - Station title (`Title` group of `Page layout`: dark box and text): up for
   `hud::TITLE_SECONDS` (4 s) after each change of station (or of the shown title, e.g. the
-  flak seat), then hidden (`Hud::tick` ages it; headless stills age it by the run's
-  simulated time).
+  flak seat), then hidden at once (`Hud::tick` ages it; headless stills age it by the run's
+  simulated time): the layout's `Title` group gives no hide time in any set
+  (`hud::TITLE_HIDE_SECONDS`), so it does not fade.
   Its dark box (`Bkgr`, 200 canvas pixels wide in the layout) is drawn as wide as
   the title's text with the text's inset (3 px) on both sides, at most the text item's
   width (`layout::TitleBox`; e.g. "NAVIGATION MAP" in a box from canvas x 46 to 170,

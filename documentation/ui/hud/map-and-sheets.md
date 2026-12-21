@@ -58,7 +58,8 @@
   while another sheet lies on the nomograph.
 - Slide-out panels (`hud::slides`): groups with `HorizSlide`/`VertSlide` start pushed off
   by that amount and slide in while the pointer is over their visible sliver or open
-  extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, at once otherwise.
+  extent, at the layout's `SlidingSpeed` (px/s) when `tick` is called, eased over that
+  time (`widgets::ease`, smoothstep), at once otherwise.
   This collapses the stock stations column and map tool strip and the mods' extra panels
   (attack disc, big compass, rudder/depth, GWX TDC dials), so the stock buttons are free.
 - Pull-out handles on the navigation map (`slides::pull_out`, `Slides::bind_pull_outs`,

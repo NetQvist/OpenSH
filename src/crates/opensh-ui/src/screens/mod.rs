@@ -643,4 +643,167 @@ mod tests {
         s.draw(&mut ui, Viewport::new(1024, 768));
         assert_eq!(s.tip.item(), None);
     }
+
+    /// Three pages for the animation tests: `pa` with a button and a red bar, `pb` with a
+    /// green bar, a list, a value selector and a title, and `pbg` with a blue bar, under
+    /// both.
+    const FADES: &str = "[Main groups and pages]\r\nGroupsNo=3\r\n1=70;Page pa\r\n2=71;Page pb\r\n3=72;Page pbg\r\n\r\n\
+        [G70 I1]\r\nType=1027\r\nItemID=0x70000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G70 I2]\r\nType=1032\r\nItemID=0x70000001\r\nParentID=0x70000000\r\nPos=0,768,200,40\r\n\
+        [G70 I3]\r\nType=1039\r\nItemID=0x70000002\r\nParentID=0x70000000\r\nPos=300,768,100,20\r\nRGB=0xFF0000FF, 0x800000FF\r\n\
+        [G71 I1]\r\nType=1027\r\nItemID=0x71000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G71 I2]\r\nType=1039\r\nItemID=0x71000002\r\nParentID=0x71000000\r\nPos=300,768,100,20\r\nRGB=0x00FF00FF, 0x008000FF\r\n\
+        [G71 I3]\r\nType=1037\r\nItemID=0x71000003\r\nParentID=0x71000000\r\nPos=0,600,300,120\r\nVisibleItems=4\r\n\
+        [G71 I4]\r\nType=1041\r\nItemID=0x71000004\r\nParentID=0x71000000\r\nPos=400,600,200,32\r\nMaterials=12\r\nMat 8=l.tga\r\nMat 10=r.tga\r\n\
+        [G71 I5]\r\nType=1029\r\nItemID=0x71000005\r\nParentID=0x71000000\r\nPos=0,700,300,30\r\nName=Title\r\nText=7\r\n\
+        [G71 I6]\r\nType=1032\r\nItemID=0x71000006\r\nParentID=0x71000000\r\nPos=0,40,40,40\r\nName=BackB\r\n\
+        [G72 I1]\r\nType=1027\r\nItemID=0x72000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+        [G72 I2]\r\nType=1039\r\nItemID=0x72000002\r\nParentID=0x72000000\r\nPos=600,768,100,20\r\nRGB=0x0000FFFF, 0x000080FF\r\n";
+
+    const SELECTOR: ItemId = ItemId(0x7100_0004);
+
+    #[derive(Debug)]
+    struct PageA;
+
+    impl Screen for PageA {
+        fn name(&self) -> &'static str {
+            "a"
+        }
+        fn pages(&self) -> Vec<&'static str> {
+            vec!["pbg", "pa"]
+        }
+        fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+            cx.state.set_slider(ItemId(0x7000_0002), 1.0);
+            cx.state.set_slider(ItemId(0x7200_0002), 1.0);
+        }
+        fn event(&mut self, _cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
+            match event {
+                UiEvent::Clicked(_) => Nav::Push(Box::new(PageB)),
+                _ => Nav::Stay,
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct PageB;
+
+    impl Screen for PageB {
+        fn name(&self) -> &'static str {
+            "b"
+        }
+        fn pages(&self) -> Vec<&'static str> {
+            vec!["pbg", "pb"]
+        }
+        fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+            cx.state.set_slider(ItemId(0x7100_0002), 1.0);
+            cx.state.set_slider(ItemId(0x7200_0002), 1.0);
+            cx.state
+                .set_rows(SELECTOR, vec!["Easy".into(), "Hard".into()]);
+            cx.state.select_row(SELECTOR, Some(0), 1);
+        }
+        fn event(&mut self, _cx: &mut ScreenCtx<'_>, _event: &UiEvent) -> Nav {
+            Nav::Stay
+        }
+    }
+
+    fn fades_ui() -> Ui {
+        Ui {
+            vfs: Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(FADES.as_bytes()), CanvasPolicy::Auto),
+            strings: StringTable::parse(b"7=OPTIONS\r\n"),
+            own: StringTable::default(),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+            help: Default::default(),
+        }
+    }
+
+    /// A bar's background drawn: (command index, alpha).
+    type Bar = Option<(usize, u8)>;
+
+    /// The bars' backgrounds drawn: (red page, green page, blue page under both).
+    fn bars(s: &mut ScreenStack, ui: &mut Ui) -> (Bar, Bar, Bar) {
+        let list = s.draw(ui, Viewport::new(1024, 768));
+        let find = |rgb: [u8; 3]| {
+            list.cmds.iter().enumerate().find_map(|(i, c)| match c {
+                crate::draw::DrawCmd::Fill { color, .. } if color[..3] == rgb => {
+                    Some((i, color[3]))
+                }
+                _ => None,
+            })
+        };
+        (find([0x80, 0, 0]), find([0, 0x80, 0]), find([0, 0, 0x80]))
+    }
+
+    /// The alpha of the bars' backgrounds drawn: (red page, green page); the shared blue
+    /// page is drawn at full under both.
+    fn bar_alphas(s: &mut ScreenStack, ui: &mut Ui) -> (Option<u8>, Option<u8>) {
+        let (red, green, blue) = bars(s, ui);
+        let (b, alpha) = blue.expect("the shared page is drawn");
+        assert_eq!(alpha, 255, "the shared page does not fade");
+        for (i, _) in [red, green].into_iter().flatten() {
+            assert!(i > b, "the pages drawn over the shared page");
+        }
+        (red.map(|r| r.1), green.map(|g| g.1))
+    }
+
+    /// The first screen shows at once; a pushed page fades in over 0.2 s while the page
+    /// left fades out under it, and back the same way.
+    #[test]
+    fn a_pushed_page_fades_in_over_the_page_left() {
+        let mut ui = fades_ui();
+        let mut s = ScreenStack::new(&mut ui, FrontEndData::default(), Box::new(PageA));
+        assert_eq!(bar_alphas(&mut s, &mut ui), (Some(255), None));
+        s.click_item(&mut ui, ItemId(0x7000_0001));
+        assert_eq!(s.current(), "b");
+        assert_eq!(bar_alphas(&mut s, &mut ui), (Some(255), Some(0)));
+        let (red, green, _) = bars(&mut s, &mut ui);
+        assert!(
+            red.unwrap().0 < green.unwrap().0,
+            "the page left under the new one"
+        );
+        s.handle(&mut ui, Input::Tick(0.5 * PAGE_FADE_SECONDS));
+        assert_eq!(bar_alphas(&mut s, &mut ui), (Some(128), Some(128)));
+        s.handle(&mut ui, Input::Tick(0.5 * PAGE_FADE_SECONDS));
+        assert_eq!(bar_alphas(&mut s, &mut ui), (None, Some(255)));
+        assert!(s.leaving.is_none());
+        // Back: the same fade the other way.
+        s.handle(&mut ui, Input::Key(Key::Escape));
+        assert_eq!(s.current(), "a");
+        assert_eq!(bar_alphas(&mut s, &mut ui), (Some(0), Some(255)));
+        s.handle(&mut ui, Input::Tick(PAGE_FADE_SECONDS));
+        assert_eq!(bar_alphas(&mut s, &mut ui), (Some(255), None));
+    }
+
+    /// Input during an animation is taken at once and ends the animations: the list
+    /// reveal, the typed title and the page fade jump to their end.
+    #[test]
+    fn input_during_an_animation_is_taken_at_once() {
+        let mut ui = fades_ui();
+        let mut s = ScreenStack::new(&mut ui, FrontEndData::default(), Box::new(PageA));
+        s.draw(&mut ui, Viewport::new(1024, 768));
+        s.click_item(&mut ui, ItemId(0x7000_0001));
+        let st = s.state().unwrap();
+        assert!(s.animating());
+        assert_eq!(st.list_alpha(ItemId(0x7100_0003)), 0.0, "the list reveals");
+        assert_eq!(
+            st.shown_text(ItemId(0x7100_0005), "OPTIONS"),
+            "",
+            "the title types"
+        );
+        // The selector's arrow at once, mid-fade: its value moves on and shows scrambled.
+        s.draw(&mut ui, Viewport::new(1024, 768));
+        let r = s.item_rect(SELECTOR, &ui).expect("drawn");
+        s.click_at(&mut ui, r.right() - 2.0, r.y + r.h * 0.5);
+        let st = s.state().unwrap();
+        assert_eq!(st.selected_row(SELECTOR), Some(1));
+        assert_eq!(st.list_alpha(ItemId(0x7100_0003)), 1.0);
+        assert_eq!(st.shown_text(ItemId(0x7100_0005), "OPTIONS"), "OPTIONS");
+        assert_eq!(st.scramble_steps(SELECTOR), crate::widgets::SCRAMBLE_STEPS);
+        assert!(s.leaving.is_none());
+        assert_eq!(bar_alphas(&mut s, &mut ui), (None, Some(255)));
+        s.handle(&mut ui, Input::Tick(1.0));
+        assert_eq!(s.state().unwrap().scramble_steps(SELECTOR), 0);
+        assert!(!s.animating());
+    }
 }

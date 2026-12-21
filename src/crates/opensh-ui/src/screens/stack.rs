@@ -1,10 +1,26 @@
 use super::*;
+use crate::widgets;
 
 /// The help page shown over a screen (the key table's `Help` in the front end's contexts).
 #[derive(Debug)]
 pub(super) struct HelpOverlay {
     pub(super) view: crate::hud::help::HelpView,
     pub(super) state: UiState,
+}
+
+/// How long a front-end page takes to fade in when it opens and out when it leaves,
+/// seconds (*reference*).
+pub const PAGE_FADE_SECONDS: f32 = 0.2;
+
+/// The pages of the screen just left, fading out under the new one's own pages (drawn
+/// only).
+#[derive(Debug)]
+pub(super) struct Leaving {
+    pub(super) pages: Vec<NodeIndex>,
+    pub(super) state: UiState,
+    /// The new screen's leading pages the old one showed too (a shared background): the
+    /// pages left are drawn over them, under the new screen's own pages.
+    pub(super) below: usize,
 }
 
 #[derive(Debug)]
@@ -19,6 +35,8 @@ pub(super) struct Entry {
 #[derive(Debug)]
 pub struct ScreenStack {
     pub(super) stack: Vec<Entry>,
+    /// The pages of the screen just left while they fade out ([`PAGE_FADE_SECONDS`]).
+    pub(super) leaving: Option<Leaving>,
     pub(super) dialog: Option<(Dialog, UiState)>,
     /// The help page over the top screen (and its message box), if open.
     pub(super) help: Option<HelpOverlay>,
@@ -42,6 +60,7 @@ impl ScreenStack {
     pub fn new(ui: &mut Ui, data: FrontEndData, root: Box<dyn Screen>) -> ScreenStack {
         let mut s = ScreenStack {
             stack: Vec::new(),
+            leaving: None,
             dialog: None,
             help: None,
             placed: Vec::new(),
@@ -54,7 +73,94 @@ impl ScreenStack {
         };
         let mut actions = Vec::new();
         s.push(ui, root, &mut actions);
+        // The first screen comes up at once: there is no page to fade from (*ours*).
+        s.open_top(ui, &[]);
         s
+    }
+
+    /// Starts the opening animations of the top screen: the `fade` pages fade in over
+    /// [`PAGE_FADE_SECONDS`], its lists reveal their rows ([`widgets::LIST_REVEAL_SECONDS`])
+    /// and its titles (static texts named `Title`, *ours*) are typed in.
+    pub(super) fn open_top(&mut self, ui: &Ui, fade: &[NodeIndex]) {
+        let Some(e) = self.stack.last_mut() else {
+            return;
+        };
+        let tree = &ui.tree;
+        for &p in fade {
+            let id = tree.layout.items[p].id;
+            if e.state.is_visible(id) {
+                e.state.set_visible(id, false);
+                e.state.show(id, true, Some(PAGE_FADE_SECONDS));
+            }
+        }
+        for &p in &e.pages {
+            for n in tree.subtree(p) {
+                let item = &tree.layout.items[n];
+                match item.kind {
+                    ItemKind::ListBox => {
+                        e.state.reveal_list(item.id, widgets::LIST_REVEAL_SECONDS);
+                    }
+                    ItemKind::StaticText if find::is_named(tree, n, "title") => {
+                        let chars = match e.state.text(item.id) {
+                            Some(t) => t.chars().count(),
+                            None => item.text.map_or(0, |t| ui.menu_string(t).chars().count()),
+                        };
+                        e.state.type_text(item.id, chars);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The top screen changed from `old` (its pages and state): its pages that the new
+    /// screen does not show fade out over it, the new screen's own pages fade in
+    /// ([`PAGE_FADE_SECONDS`]); pages both show stay as they are.
+    fn cross_fade(&mut self, ui: &Ui, old: (Vec<NodeIndex>, UiState)) {
+        let (old_pages, mut state) = old;
+        let new_pages = self.stack.last().map_or(Vec::new(), |e| e.pages.clone());
+        let below = new_pages
+            .iter()
+            .take_while(|p| old_pages.contains(p))
+            .count();
+        let fade_in: Vec<NodeIndex> = new_pages
+            .iter()
+            .copied()
+            .filter(|p| !old_pages.contains(p))
+            .collect();
+        let pages: Vec<NodeIndex> = old_pages
+            .into_iter()
+            .filter(|p| !new_pages.contains(p))
+            .collect();
+        for &p in &pages {
+            state.show(ui.tree.layout.items[p].id, false, Some(PAGE_FADE_SECONDS));
+        }
+        self.leaving = (!pages.is_empty()).then_some(Leaving {
+            pages,
+            state,
+            below,
+        });
+        self.open_top(ui, &fade_in);
+    }
+
+    /// Ends every animation on screen at once (a press, the wheel or a key does so before
+    /// it is handled): no input waits for an animation.
+    pub fn finish_animations(&mut self) {
+        self.leaving = None;
+        if let Some(e) = self.stack.last_mut() {
+            e.state.finish_animations();
+        }
+        if let Some((_, st)) = self.dialog.as_mut() {
+            st.finish_animations();
+        }
+        if let Some(h) = self.help.as_mut() {
+            h.state.finish_animations();
+        }
+    }
+
+    /// True while a page fades or an item of the top screen animates.
+    pub fn animating(&self) -> bool {
+        self.leaving.is_some() || self.stack.last().is_some_and(|e| e.state.animating())
     }
 
     /// The interface sounds the inputs since the last call asked for (button clicks, check
@@ -244,6 +350,16 @@ impl ScreenStack {
     }
 
     pub(super) fn apply(&mut self, ui: &mut Ui, nav: Nav, actions: &mut Vec<Action>) {
+        let changes = match &nav {
+            Nav::Push(_) | Nav::Replace(_) | Nav::Root(_) => true,
+            Nav::Pop => self.stack.len() > 1,
+            Nav::Stay | Nav::Ask(_) => false,
+        };
+        let old = self
+            .stack
+            .last()
+            .filter(|_| changes)
+            .map(|e| (e.pages.clone(), e.state.clone()));
         match nav {
             Nav::Stay => {}
             Nav::Push(s) => self.push(ui, s, actions),
@@ -262,6 +378,9 @@ impl ScreenStack {
                 self.push(ui, s, actions);
             }
             Nav::Ask(d) => self.open_dialog(ui, d),
+        }
+        if let Some(old) = old {
+            self.cross_fade(ui, old);
         }
     }
 
@@ -326,6 +445,19 @@ impl ScreenStack {
                 h.state.take_repeats();
             }
             self.tip.tick(dt);
+            if let Some(l) = self.leaving.as_mut() {
+                l.state.tick(dt);
+                let tree = &ui.tree;
+                if l.pages
+                    .iter()
+                    .all(|&p| !l.state.is_visible(tree.layout.items[p].id))
+                {
+                    self.leaving = None;
+                }
+            }
+            if let Some((_, st)) = self.dialog.as_mut() {
+                st.tick(dt);
+            }
             // A list arrow held down steps on (`UiState::tick`), until a step opens a
             // message box or another screen.
             let depth = self.stack.len();
@@ -346,6 +478,19 @@ impl ScreenStack {
                     e.state.end_arrow_hold();
                 }
             }
+        }
+        // No input waits for an animation: a press, the wheel or a key ends them all and
+        // is then taken as usual (a pointer move leaves them running).
+        if matches!(
+            input,
+            Input::PointerDown { .. }
+                | Input::SecondaryDown { .. }
+                | Input::Wheel { .. }
+                | Input::Text(_)
+                | Input::Key(_)
+                | Input::Chord(_)
+        ) {
+            self.finish_animations();
         }
         if std::mem::take(&mut self.chord_taken) && matches!(input, Input::Key(_)) {
             return actions;
@@ -465,6 +610,16 @@ impl ScreenStack {
             UiEvent::Toggled(_, on) => self.sounds.push(crate::sound::UiSound::Check(*on)),
             _ => {}
         }
+        // A value selector's new value shows scrambled for a few steps.
+        if let UiEvent::Selected { item, .. } = ev
+            && ui
+                .tree
+                .node(item)
+                .is_some_and(|n| ui.tree.layout.items[n].kind == ItemKind::HorizListBox)
+            && let Some(e) = self.stack.last_mut()
+        {
+            e.state.scramble(item);
+        }
         let is_back = matches!(ev, UiEvent::Clicked(id) if is_back_button(ui, id));
         let nav = self
             .with_top(ui, actions, |s, cx| {
@@ -579,6 +734,23 @@ impl ScreenStack {
             let mut d = ui.draw(&pages[next..], viewport, &h.state, &Default::default());
             list.cmds.append(&mut d.cmds);
             list.placed.append(&mut d.placed);
+        }
+        // The pages just left fade out over the pages both screens show and under the new
+        // screen's own pages (drawn, never hit). The shared pages are drawn with each
+        // state only to find where their commands end (and to place the pages left as
+        // over them).
+        if let Some(l) = &self.leaving
+            && let Some(top) = self.stack.last()
+        {
+            let shared = &pages[..l.below.min(top.pages.len())];
+            let none = Default::default();
+            let at = ui.draw(shared, viewport, &top.state, &none).cmds.len();
+            let skip = ui.draw(shared, viewport, &l.state, &none).cmds.len();
+            let with: Vec<NodeIndex> = shared.iter().chain(&l.pages).copied().collect();
+            let mut under = ui.draw(&with, viewport, &l.state, &none);
+            let left = under.cmds.split_off(skip.min(under.cmds.len()));
+            let at = at.min(list.cmds.len());
+            list.cmds.splice(at..at, left);
         }
         self.placed = list.placed.clone();
         list

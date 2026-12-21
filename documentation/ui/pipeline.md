@@ -12,8 +12,8 @@
 | Draw | `draw` | `Ui::draw(pages, viewport, state, overrides) -> DrawList` (quads, fills, placed rects) |
 | Raster | `raster` | CPU backend: `rasterize(list, textures, w, h, background) -> RgbaImage` |
 | GPU | `gpu` | GPU backend glue: `GpuUi::set(renderer, list, textures, w, h)` → `Renderer::set_ui`; `gpu::render_image` (headless) |
-| State | `state` | `UiState`: hover, pressed, keyboard focus, selected, disabled, hidden, values, texts, list rows, sliders, angles, scroll; hit-testing, keys, `UiEvent`s |
-| Widgets | `widgets` | `Display` modes (centred, three-/nine-slice, rotation), check box, list and slider geometry |
+| State | `state` | `UiState`: hover, pressed, keyboard focus, selected, disabled, hidden, values, texts, list rows, sliders, angles, scroll, animations; hit-testing, keys, `UiEvent`s |
+| Widgets | `widgets` | `Display` modes (centred, three-/nine-slice, rotation), check box, list and slider geometry; the animations' rules (`widgets/motion.rs`) |
 | Text | `format` | printf subset for the strings' `%d`/`%s`/`%.0f` placeholders (`format(template, &[Arg])`) |
 | Dials | `dials` | `cfg/Dials.cfg`: needle items, value ↔ angle |
 | Front end | `screens`, `missions`, `settings` | screen stack, the menu flow, single-mission list, settings model |
@@ -56,6 +56,28 @@ the HUD's own lists and buttons never take the keyboard focus.
 A list arrow held by the pointer ends when the button's release goes elsewhere: the screen
 stack ends it when a message box or the help page comes over the screen, or a release lands
 on another screen, and a held step that opens one stops the steps after it.
+
+## Animations
+
+The interface's small animations are presentation only: their rules are pure functions in
+`widgets/motion.rs`, their clocks live in each `UiState` (`state/anim.rs`) and advance with
+`UiState::tick`, and drawing reads them. None holds input back: input during an animation is
+taken at once, and a press, the wheel or a key (`ScreenStack::finish_animations`; a pointer
+move does not) first ends every running animation as at its end (*ours*).
+
+| Animation | Rule | Values |
+|-----------|------|--------|
+| Show and hide fade | `UiState::show(id, on, Some(time))`: the item's alpha moves at `1 / time` per second (negative for a hide) from where it is towards full or clear; a hidden item is hidden once clear; `None` switches at once, and `set_visible` ends a fade. `Ui::draw` multiplies the alpha down the subtree (`widgets::fade_cmds` on each item's commands) | the front-end pages 0.2 s (*reference*, `screens::PAGE_FADE_SECONDS`) |
+| List reveal | `UiState::reveal_list(id, time)`: the rows show only in the last 20 % of the timer (*reference*, `LIST_REVEAL_HIDDEN`), their alpha rising to full at its end (`list_reveal_alpha`) | 0.2 s (*guess*, `LIST_REVEAL_SECONDS`) |
+| Selector scramble | `UiState::scramble(id)`: a value selector's new value shows lower case with every letter moved by a seeded random shift (`scrambled`, `scramble_shift`), a new shift each step, the steps counting down to the plain text | 6 steps (*guess*, `SCRAMBLE_STEPS`) of 0.05 s (*ours*, `SCRAMBLE_STEP_SECONDS`) |
+| Typed text | `UiState::type_text(id, chars)`: the text's characters appear one by one (`typed`) | 30 a second (*guess*, `TYPED_CHARS_PER_SECOND`) |
+| Count-up | `UiState::count_up(id, from)`: the text's first number counts up from `from` to its value (`counted_up`) | 1 s (*guess*, `COUNT_UP_SECONDS`) |
+| Ease | `widgets::ease` (smoothstep) on page and control moves: the slide-out panels (`hud::slides`) move eased over the time their `SlidingSpeed` gives them | smoothstep (*guess*) |
+
+Typed and counted texts are applied where an item's text is drawn (`UiState::shown_text`),
+the scramble where a selector draws its value (`UiState::selector_text`), the reveal where a
+list draws its rows (`UiState::list_alpha`). The screens' use of them is in
+`ui/screens/front-end.md` ("Page fades and menu animations").
 
 Typical use: `Ui::load(vfs, "en", CanvasPolicy::Auto)`, `ui.tree.find_page("main")`,
 `ui.draw(&[background, main], Viewport::new(w, h), &state, &overrides)`, then either

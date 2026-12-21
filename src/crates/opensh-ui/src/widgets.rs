@@ -1,6 +1,8 @@
 //! Geometry of the original's widgets, shared by drawing ([`crate::draw`]) and pointer
 //! handling ([`crate::state`]): bitmap stretch modes (`Display`), check boxes, list boxes
-//! with their arrows, horizontal list boxes (value selectors), sliders, and dial needles.
+//! with their arrows, horizontal list boxes (value selectors), sliders, and dial needles;
+//! the small animations' rules (a list's reveal, a selector's scrambled text, the ease of
+//! moves, typed and counted texts) are in `widgets/motion.rs`.
 //!
 //! Readings and their confidence are in `notes/formats/menu-ini/README.md` ("Widgets at run time");
 //! the short version:
@@ -18,6 +20,9 @@ use opensh_formats::ini::{parse_f64, split_list};
 use opensh_formats::menu::{Item, ItemKind};
 
 use crate::tree::Rect;
+
+mod motion;
+pub use motion::*;
 
 /// The `Display` stretch mode of a bitmap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
