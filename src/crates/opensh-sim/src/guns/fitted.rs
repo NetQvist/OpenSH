@@ -40,10 +40,43 @@ pub fn mount_name(basic: &Ini, pos: GunPos, gun: u32) -> Option<String> {
 /// their `[AMMO_TYPE]`s. A fit without guns, or whose guns the library does not have,
 /// leaves the class's guns. Returns the number of mounts fitted.
 pub fn fit_player(state: &mut SimState, id: UnitId, basic: &Ini, fit: &BoatFit) -> usize {
-    let Some(lib) = state.guns.library.clone() else {
+    let guns = fitted_guns(state, basic, fit);
+    if guns.is_empty() {
         return 0;
-    };
+    }
+    let n = guns.len();
+    let stock = fitted_stock(basic, &guns);
+    state
+        .guns
+        .set_mounts(id, guns.into_iter().map(|(g, _)| g).collect());
+    if let Some(r) = state.guns.rows.get_mut(id.index()) {
+        stock::apply(&mut r.mounts, &stock);
+    }
+    n
+}
+
+/// Fills the magazines of the guns [`fit_player`] gave the player's boat `id` again, from
+/// the same `[AMMO_TYPE]`s; the mounts stay as they are. `false` (nothing done) where it
+/// leaves the class's guns: those are stocked by the class ([`stock::stock_player`]).
+pub(crate) fn restock_player(state: &mut SimState, id: UnitId, basic: &Ini, fit: &BoatFit) -> bool {
+    let guns = fitted_guns(state, basic, fit);
+    if guns.is_empty() {
+        return false;
+    }
+    let stock = fitted_stock(basic, &guns);
+    if let Some(r) = state.guns.rows.get_mut(id.index()) {
+        stock::apply(&mut r.mounts, &stock);
+    }
+    true
+}
+
+/// The guns of `fit` the library has, with their `[AMMO_TYPE]` indices, as they are mounted:
+/// the deck gun first (the stock fills the first deck mount), then in position order.
+fn fitted_guns(state: &SimState, basic: &Ini, fit: &BoatFit) -> Vec<(Arc<GunParams>, u32)> {
     let mut guns: Vec<(Arc<GunParams>, u32)> = Vec::new();
+    let Some(lib) = &state.guns.library else {
+        return guns;
+    };
     for pos in GunPos::ALL {
         let Some(&gun) = fit.guns.get(&pos) else {
             continue;
@@ -57,28 +90,22 @@ pub fn fit_player(state: &mut SimState, id: UnitId, basic: &Ini, fit: &BoatFit) 
             None => tracing::warn!(%name, "fit: gun not in the library"),
         }
     }
-    if guns.is_empty() {
-        return 0;
-    }
+    guns.sort_by_key(|(g, _)| GunStation::of(g.role) != GunStation::Deck);
+    guns
+}
+
+/// The rounds of fitted `guns` ([`fitted_guns`]), from their `[AMMO_TYPE]`s.
+fn fitted_stock(basic: &Ini, guns: &[(Arc<GunParams>, u32)]) -> GunStock {
     let types = |station: GunStation| {
         guns.iter()
             .filter(|(g, _)| GunStation::of(g.role) == station)
             .filter_map(|(_, i)| stock::ammo_type(basic, i64::from(*i)))
             .collect::<Vec<_>>()
     };
-    let gun_stock = GunStock {
+    GunStock {
         deck: types(GunStation::Deck).into_iter().next(),
         flak: types(GunStation::Flak),
-    };
-    // The deck mounts first (the stock fills the first deck mount from `deck`).
-    let mut ordered: Vec<Arc<GunParams>> = guns.iter().map(|(g, _)| g.clone()).collect();
-    ordered.sort_by_key(|g| GunStation::of(g.role) != GunStation::Deck);
-    let n = ordered.len();
-    state.guns.set_mounts(id, ordered);
-    if let Some(r) = state.guns.rows.get_mut(id.index()) {
-        stock::apply(&mut r.mounts, &gun_stock);
     }
-    n
 }
 
 /// Flak crew places of a fitted flak gun on position `pos`: one on a light flak position
@@ -154,6 +181,65 @@ mod tests {
             Some((0, 2))
         );
         assert_eq!(gun_places(&BoatFit::default(), 3), None);
+    }
+
+    /// A resupply fills the guns the boat carries: a heavy flak gun fitted on `S01` gets its
+    /// own type's rounds back, whatever the class's year row lists, and the mounts stay.
+    #[test]
+    fn a_resupply_restocks_the_fitted_guns() {
+        use super::super::data::{AmmoKind, GunLibrary};
+        use crate::state::{ClassParams, Side, UnitClass, UnitKind};
+        let ini = Ini::parse_str(
+            "[M01]\nNbGuns=1\nIdx0=1\nDummy0=Deck\n\
+             [S01]\nNbGuns=1\nIdx0=4\nDummy0=Heavy\n\
+             [AMMO_TYPE1]\nIdx=1\nAP=40\nAA=20\n\
+             [AMMO_TYPE4]\nIdx=4\nAP=700\n",
+            Comments::Inline,
+        );
+        let mut state = SimState::new(1);
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(Default::default()),
+        });
+        let boat = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            class,
+            true,
+            crate::Body::default(),
+        );
+        let fit = BoatFit {
+            guns: [(GunPos::S01, 4), (GunPos::M01, 1)].into_iter().collect(),
+            ..BoatFit::default()
+        };
+        assert!(!restock_player(&mut state, boat, &ini, &fit), "no library");
+        state.guns.library = Some(Arc::new(GunLibrary {
+            guns: [
+                ("deck".to_string(), Arc::new(GunParams::stand_in_deck_gun())),
+                ("heavy".to_string(), Arc::new(GunParams::stand_in_flak())),
+            ]
+            .into_iter()
+            .collect(),
+            ..GunLibrary::default()
+        }));
+        assert_eq!(fit_player(&mut state, boat, &ini, &fit), 2);
+        let full = state.guns.mounts(boat).to_vec();
+        assert_eq!(full[0].gun.ammo[1].kind, AmmoKind::AntiAircraft);
+        assert_eq!(full[0].ammo, [40, 20]);
+        assert_eq!(full[1].ammo, [700]);
+        let row = &mut state.guns.rows[boat.index()];
+        for m in &mut row.mounts {
+            m.ammo.fill(0);
+            m.fired = 9;
+        }
+        assert!(restock_player(&mut state, boat, &ini, &fit));
+        for (m, full) in state.guns.mounts(boat).iter().zip(&full) {
+            assert_eq!(m.ammo, full.ammo);
+            assert_eq!(m.fired, 9, "the mount itself stays");
+        }
+        assert!(!restock_player(&mut state, boat, &ini, &BoatFit::default()));
     }
 
     #[test]
