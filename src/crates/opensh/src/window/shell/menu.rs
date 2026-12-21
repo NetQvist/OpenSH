@@ -75,8 +75,8 @@ impl Shell {
                     self.resume_game();
                     Ok(())
                 }
-                UiAction::PlayReplay(path) => {
-                    self.play_replay(&path);
+                UiAction::PlayReplay { path, from } => {
+                    self.play_replay(&path, from);
                     Ok(())
                 }
                 UiAction::ContinueMission => {

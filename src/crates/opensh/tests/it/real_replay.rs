@@ -1,7 +1,9 @@
 //! Replays (`opensh::replay`) over real data: a scripted mission and a short campaign
 //! patrol recorded, written to text and read back, rebuilt and played back in step; an
-//! altered order is found out. Ignored by default; run from `src/` with `OPENSH_DATA`
-//! (and the packs' roots for those sets):
+//! altered order is found out; a seek matches playing to the tick and a save taken there
+//! rebuilds to the playback's state; recorded engagements regenerated as balance fixtures,
+//! their outcomes printed and compared with the previous run's. Ignored by default; run from
+//! `src/` with `OPENSH_DATA` (and the packs' roots for those sets):
 //! `cargo test -p opensh --profile realtest --test it -- --ignored real_replay`.
 
 use opensh::campaign::PatrolStart;
@@ -9,7 +11,7 @@ use opensh::replay::{self, Playback, RecordSpec, Recorder, Replay, Verdict};
 use opensh::saves::Source;
 use opensh::session::{Loaded, Session};
 use opensh_save::SaveProfile;
-use opensh_sim::{Command, EngineOrder};
+use opensh_sim::{Command, EngineOrder, Tick};
 use opensh_testkit::par_sets;
 use opensh_vfs::Vfs;
 
@@ -120,5 +122,150 @@ fn real_replay_campaign_patrol_plays_back_in_step() {
         let (verdict, _) = play(vfs, r);
         assert_eq!(verdict, Verdict::InStep, "{set}");
         eprintln!("{set}: campaign patrol in step");
+    });
+}
+
+/// The data set's tuning, as the window keeps it for a seek.
+fn tuning(vfs: &Vfs) -> opensh_sim::tuning::Tuning {
+    let profile = opensh::profile::GameProfile::choose(vfs, None, None);
+    let limits = opensh::profile::CompressionLimits::load(vfs, &profile.settings);
+    opensh::profile::load_tuning(vfs, &profile.settings, &limits)
+}
+
+/// Eleven minutes of the escort scenario (two snapshots): a seek past the second one gives
+/// the state playing to the tick gives, and a save taken there ("take command here")
+/// rebuilds to the playback's state.
+#[test]
+#[ignore]
+fn real_replay_seek_matches_playing_and_takes_command() {
+    par_sets(|set, vfs| {
+        let scenario = opensh::session::load_scenario(vfs, None, "escort", 5).unwrap();
+        let loaded = Loaded {
+            scenario,
+            own_weather: false,
+            patrol: None,
+        };
+        let script = "t=0:telegraph full; t=20:course 120; t=40:fire 0 bearing=30; \
+                      t=60:depth 40; t=330:telegraph slow; t=500:course 200";
+        let r = record(vfs, Source::Builtin("escort".into()), loaded, script, 660);
+        assert_eq!(
+            r.snapshots.len(),
+            2,
+            "{set}: a snapshot every {} ticks",
+            replay::SNAPSHOT_EVERY
+        );
+        let target = Tick(2 * replay::SNAPSHOT_EVERY + 500);
+        let rules = opensh::profile::SetRules::detect(vfs);
+        let profile = opensh::profile::GameProfile::choose(vfs, None, None);
+        let data = replay::data_fingerprint(vfs);
+        // Played from the start.
+        let mut played = replay::rebuild_start(vfs, &rules, &r).unwrap();
+        replay::prepare(vfs, &profile, &mut played, None).unwrap();
+        let mut playback = Playback::new(r.clone(), data);
+        assert_eq!(replay::run_until(&mut played, &mut playback, target), None);
+        // Sought from the second snapshot.
+        let (sought, sought_playback) =
+            replay::seek(vfs, &rules, r.clone(), target, &tuning(vfs), None).unwrap();
+        assert_eq!(sought.scenario.state.tick, target, "{set}");
+        assert_eq!(sought_playback.out_of_step(), None, "{set}");
+        assert_eq!(
+            replay::full_hash(&sought.scenario.state, None),
+            replay::full_hash(&played.scenario.state, None),
+            "{set}: seeking and playing reach the same state"
+        );
+        // Take command: the save rebuilds to the playback's state.
+        let save_profile = SaveProfile::new("test");
+        let text = replay::take_command(&r, &sought.scenario.state, None, &save_profile).unwrap();
+        let file = opensh::saves::parse(&text, &save_profile).unwrap();
+        let back = opensh::saves::rebuild(vfs, &rules, None, &file).unwrap();
+        assert_eq!(
+            replay::state_hash(&back.scenario.state),
+            replay::state_hash(&sought.scenario.state),
+            "{set}: the save taken over is the playback's state"
+        );
+        eprintln!("{set}: seek to tick {} in step, command taken", target.0);
+    });
+}
+
+/// One recorded engagement of the fixtures: a built-in scenario, its seed, a fixed order
+/// script and how long it runs (seconds).
+struct Engagement {
+    name: &'static str,
+    scenario: &'static str,
+    seed: u64,
+    script: &'static str,
+    seconds: u64,
+}
+
+/// The engagements regenerated as balance fixtures (no replay file is kept in the
+/// repository): an attack on the escorted merchant, the escort's hunt of a boat that runs
+/// deep and silent, the boat under air attack.
+const ENGAGEMENTS: [Engagement; 3] = [
+    Engagement {
+        name: "escort-attack",
+        scenario: "escort",
+        seed: 5,
+        script: "t=0:telegraph standard; t=30:fire 0 bearing=0; t=40:fire 1 bearing=5; \
+                 t=60:depth 30; t=300:telegraph slow",
+        seconds: 600,
+    },
+    Engagement {
+        name: "escort-evade",
+        scenario: "escort",
+        seed: 7,
+        script: "t=0:depth 60; t=10:telegraph standard; t=120:course 200; t=200:silent on; \
+                 t=400:telegraph slow",
+        seconds: 600,
+    },
+    Engagement {
+        name: "air-attack",
+        scenario: "air",
+        seed: 3,
+        script: "t=0:telegraph full; t=120:depth 30; t=300:surface",
+        seconds: 600,
+    },
+];
+
+/// The recorded engagements as balance fixtures: each regenerated from its scenario and
+/// script, played back in step through the after-action run, its outcome (ships sunk, the
+/// boat sunk, torpedoes and hits, depth charges dropped, the boat's hull integrity) printed;
+/// a change from the previous run's outcome (kept in the test build's temporary folder)
+/// prints the difference. A changed outcome is reported, not failed: a rule change moves it
+/// on purpose, and the output shows how.
+#[test]
+#[ignore]
+fn real_replay_engagements_as_fixtures() {
+    let kept = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("replay-fixtures");
+    std::fs::create_dir_all(&kept).unwrap();
+    par_sets(|set, vfs| {
+        for e in &ENGAGEMENTS {
+            let scenario = opensh::session::load_scenario(vfs, None, e.scenario, e.seed).unwrap();
+            let loaded = Loaded {
+                scenario,
+                own_weather: false,
+                patrol: None,
+            };
+            let source = Source::Builtin(e.scenario.into());
+            let r = record(vfs, source, loaded, e.script, e.seconds);
+            let rules = opensh::profile::SetRules::detect(vfs);
+            let profile = opensh::profile::GameProfile::choose(vfs, None, None);
+            let mut start = replay::rebuild_start(vfs, &rules, &r).unwrap();
+            replay::prepare(vfs, &profile, &mut start, None).unwrap();
+            let mut playback = Playback::new(r, replay::data_fingerprint(vfs));
+            let (battle, verdict) = replay::after_action(&mut start, &mut playback);
+            assert_eq!(verdict, Verdict::InStep, "{set} {}", e.name);
+            let lines = battle.outcome().lines();
+            eprintln!("{set} {}: {}", e.name, lines.join(" "));
+            let file = kept.join(format!("{set}-{}.txt", e.name));
+            if let Ok(before) = std::fs::read_to_string(&file) {
+                let before: Vec<&str> = before.lines().collect();
+                for (was, now) in before.iter().zip(&lines) {
+                    if was != now {
+                        eprintln!("{set} {}: outcome changed: {was} -> {now}", e.name);
+                    }
+                }
+            }
+            std::fs::write(&file, lines.join("\n")).unwrap();
+        }
     });
 }

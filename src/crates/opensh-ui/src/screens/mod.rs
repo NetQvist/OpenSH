@@ -149,8 +149,15 @@ pub enum Action {
         /// The replay's name (the file stem).
         name: String,
     },
-    /// Play a replay back (the replay list's Start; [`replays::ReplayList`]).
-    PlayReplay(std::path::PathBuf),
+    /// Play a replay back (the replay list's Start; [`replays::ReplayList`]), from the
+    /// place its seek bar shows.
+    PlayReplay {
+        /// The replay.
+        path: std::path::PathBuf,
+        /// Where the playback begins: seconds of simulated time after the replay's start
+        /// (0: its start).
+        from: f64,
+    },
     /// "Return to base" at the dock prompt (`debrief::Debrief::dock_prompt`): end the
     /// career patrol at the port docked at; the game resumes until the patrol ends.
     EndPatrolAtPort,

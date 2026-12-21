@@ -706,3 +706,6 @@
 91851=Kurs setzen: die Navigationskarte öffnen und Wegpunkte plotten. Der Navigator steuert sie an.
 91852=In offener See tauchen.
 91853=Wieder auftauchen.
+
+; Replay list: the seek bar (91900-91929)
+91900=Ab %s von %s

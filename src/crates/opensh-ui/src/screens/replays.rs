@@ -4,17 +4,27 @@
 //! data leads to it), and the pause menu's "Save Replay" (string 1921, an added copy of its
 //! buttons; [`super::saves::PauseMenu`]).
 //!
+//! The list page has OpenSH's seek bar under the list (*ours*): a copy of the video
+//! settings page's slider and of the page's top-left text line, which reads where the
+//! playback begins (`From 0:12:00 of 1:30:00`, string 91900). Dragging the bar or the keys
+//! Left/Right (one minute) and Shift+Left/Shift+Right (ten minutes) move it; Start plays the
+//! chosen replay from there. The replay's length is read from the file's `replay` member
+//! (`seconds`); a replay without it (an older format) plays from its start, without a bar.
+//!
 //! The game does the reading, writing and playing ([`Action::PlayReplay`],
 //! [`Action::SaveReplay`]); the replays are the `*.replay` files of
 //! [`super::FrontEndData::replays_dir`], newest first.
 
+use std::io::BufRead;
 use std::path::Path;
 
 use opensh_formats::menu::{Item, ItemId, ItemKind};
 
 use super::frontend::{profile_line, strings as front, text_of};
+use super::own;
 use super::saves::{SavedPatrol, list_files};
 use super::{Action, Dialog, Nav, Screen, ScreenCtx};
+use crate::format::{Arg, format};
 use crate::state::UiEvent;
 
 /// Menu strings of the replay pages and messages (stock string table; the mods keep them).
@@ -46,6 +56,46 @@ pub mod ids {
     pub const ENTRY: u32 = 0x1F00_00F1;
     /// The pause menu's "Save Replay" (under Exit Patrol).
     pub const SAVE: u32 = 0x1A01_00F1;
+    /// The replay list's seek bar (a copy of the video settings page's slider).
+    pub const SEEK: u32 = 0x1B00_00F1;
+    /// The seek bar's text line: where the playback begins.
+    pub const SEEK_TIME: u32 = 0x1B00_00F2;
+}
+
+/// The seek bar's steps: the keys Left/Right move it by [`SEEK_STEP`] seconds, with Shift
+/// by [`SEEK_LONG_STEP`] (*ours*).
+pub const SEEK_STEP: f64 = 60.0;
+/// The seek bar's long step (seconds; *ours*).
+pub const SEEK_LONG_STEP: f64 = 600.0;
+/// Space between the list's bottom and the seek bar, and between the bar and its text line
+/// (layout units; *ours*).
+const SEEK_GAP: f32 = 12.0;
+
+/// The simulated time a replay file covers, in seconds: its `replay` member's `seconds`,
+/// read line by line up to that member (the file is not parsed whole; the save framework
+/// writes a top-level member two spaces in, its fields four). `None` when the file does not
+/// read or has no such member (an older format).
+pub fn replay_span(path: &Path) -> Option<f64> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut lines = std::io::BufReader::new(file).lines();
+    lines
+        .by_ref()
+        .map_while(Result::ok)
+        .find(|l| l.trim_end() == "  \"replay\": {")?;
+    lines
+        .map_while(Result::ok)
+        .take_while(|l| l.starts_with("    "))
+        .find_map(|l| {
+            let value = l.trim().strip_prefix("\"seconds\":")?;
+            value.trim().trim_end_matches(',').parse::<f64>().ok()
+        })
+        .filter(|s| s.is_finite() && *s >= 0.0)
+}
+
+/// `H:MM:SS` of `seconds`.
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0).floor() as u64;
+    format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
 /// The replays of `dir`, newest first.
@@ -143,11 +193,78 @@ pub(super) fn add_save_button(cx: &mut ScreenCtx<'_>, (continue_text, exit_text)
     }
 }
 
+/// Adds the replay list's seek bar and its text line (once per interface): copies of the
+/// video settings page's slider and of the page's top-left text line, under the list box,
+/// as wide as it. Without a slider to copy there is no bar (the replays play from their
+/// start).
+fn add_seek_bar(cx: &mut ScreenCtx<'_>) {
+    if cx.ui.tree.node(ItemId(ids::SEEK)).is_some() {
+        return;
+    }
+    let tree = &cx.ui.tree;
+    let Some(list) = list_box(cx).and_then(|id| tree.node(id)) else {
+        return;
+    };
+    let list = tree.layout.items[list].clone();
+    let Some(lp) = list.pos else {
+        return;
+    };
+    let slider = tree.find_page("video settings").and_then(|p| {
+        tree.subtree(p)
+            .into_iter()
+            .map(|n| &tree.layout.items[n])
+            .find(|i| i.kind == ItemKind::Slider && i.pos.is_some())
+            .cloned()
+    });
+    let Some(mut bar) = slider else {
+        return;
+    };
+    let line = cx
+        .pages
+        .iter()
+        .flat_map(|&p| tree.subtree(p))
+        .map(|n| &tree.layout.items[n])
+        .find(|i| i.kind == ItemKind::StaticText && i.text == Some(0) && i.pos.is_some())
+        .cloned();
+    let bar_h = bar.pos.map_or(16.0, |p| p.h);
+    let bar_y = lp.y - lp.h - SEEK_GAP;
+    bar.id = ItemId(ids::SEEK);
+    bar.parent = list.parent;
+    bar.name = Some("SeekBar".into());
+    bar.tooltip_text = None;
+    bar.pos = Some(opensh_formats::menu::Pos {
+        x: lp.x,
+        y: bar_y,
+        w: lp.w,
+        h: bar_h,
+    });
+    cx.ui.tree.push_item(bar);
+    if let Some(mut text) = line {
+        let h = text.pos.map_or(20.0, |p| p.h);
+        text.id = ItemId(ids::SEEK_TIME);
+        text.parent = list.parent;
+        text.name = Some("SeekTime".into());
+        text.text = None;
+        text.tooltip_text = None;
+        text.pos = Some(opensh_formats::menu::Pos {
+            x: lp.x,
+            y: bar_y - bar_h - SEEK_GAP / 2.0,
+            w: lp.w,
+            h,
+        });
+        cx.ui.tree.push_item(text);
+    }
+}
+
 /// The replay list (`Page Replay`).
 #[derive(Debug, Default)]
 pub struct ReplayList {
     replays: Vec<SavedPatrol>,
     selected: usize,
+    /// The chosen replay's length in seconds ([`replay_span`]; `None`: no seek bar).
+    span: Option<f64>,
+    /// Where its playback begins, seconds after its start (the seek bar).
+    from: f64,
 }
 
 impl ReplayList {
@@ -169,11 +286,51 @@ impl ReplayList {
             let row = (!self.replays.is_empty()).then_some(self.selected);
             cx.state.select_row(list, row, 1);
         }
+        self.choose(cx, self.selected);
+    }
+
+    /// Chooses the replay of `row`: its length read, the seek bar at its start.
+    fn choose(&mut self, cx: &mut ScreenCtx<'_>, row: usize) {
+        self.selected = row.min(self.replays.len().saturating_sub(1));
+        self.span = self.selected().and_then(|r| replay_span(&r.path));
+        self.from = 0.0;
+        self.show_seek(cx);
+    }
+
+    /// Moves the playback's beginning to `from` seconds (kept within the replay).
+    fn seek_to(&mut self, cx: &mut ScreenCtx<'_>, from: f64) {
+        if let Some(span) = self.span {
+            self.from = from.clamp(0.0, span).round();
+            self.show_seek(cx);
+        }
+    }
+
+    /// The seek bar and its line as the chosen replay stands (hidden without a length).
+    fn show_seek(&self, cx: &mut ScreenCtx<'_>) {
+        let (bar, line) = (ItemId(ids::SEEK), ItemId(ids::SEEK_TIME));
+        let span = self.span.filter(|_| cx.ui.tree.node(bar).is_some());
+        cx.state.set_visible(bar, span.is_some());
+        cx.state.set_visible(line, span.is_some());
+        if let Some(span) = span {
+            let f = if span > 0.0 { self.from / span } else { 0.0 };
+            cx.state.set_slider(bar, f as f32);
+            let (at, of) = (clock(self.from), clock(span));
+            let text = format(
+                &cx.string(own::REPLAY_FROM),
+                &[Arg::from(&at), Arg::from(&of)],
+            );
+            cx.state.set_text(line, text);
+        }
     }
 
     /// The replay chosen, if any.
     pub fn selected(&self) -> Option<&SavedPatrol> {
         self.replays.get(self.selected)
+    }
+
+    /// Where the chosen replay's playback begins, seconds after its start (the seek bar).
+    pub fn from(&self) -> f64 {
+        self.from
     }
 }
 
@@ -197,6 +354,7 @@ impl Screen for ReplayList {
     }
 
     fn enter(&mut self, cx: &mut ScreenCtx<'_>, _again: bool) {
+        add_seek_bar(cx);
         profile_line(cx);
         self.list(cx);
     }
@@ -204,13 +362,23 @@ impl Screen for ReplayList {
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
         match *event {
             UiEvent::Selected { row, .. } => {
-                self.selected = row.min(self.replays.len().saturating_sub(1));
+                if row != self.selected {
+                    self.choose(cx, row);
+                }
+                Nav::Stay
+            }
+            UiEvent::SliderChanged { item, fraction } if item.0 == ids::SEEK => {
+                let span = self.span.unwrap_or(0.0);
+                self.seek_to(cx, f64::from(fraction) * span);
                 Nav::Stay
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::START) => {
                     if let Some(r) = self.replays.get(self.selected) {
-                        cx.emit(Action::PlayReplay(r.path.clone()));
+                        cx.emit(Action::PlayReplay {
+                            path: r.path.clone(),
+                            from: self.from,
+                        });
                     }
                     Nav::Stay
                 }
@@ -225,6 +393,19 @@ impl Screen for ReplayList {
             },
             _ => Nav::Stay,
         }
+    }
+
+    fn chord(&mut self, cx: &mut ScreenCtx<'_>, name: &str) -> Option<Nav> {
+        let step = match name {
+            "Left" => -SEEK_STEP,
+            "Right" => SEEK_STEP,
+            "Shift+Left" => -SEEK_LONG_STEP,
+            "Shift+Right" => SEEK_LONG_STEP,
+            _ => return None,
+        };
+        self.span?;
+        self.seek_to(cx, self.from + step);
+        Some(Nav::Stay)
     }
 
     fn dialog(&mut self, cx: &mut ScreenCtx<'_>, tag: &'static str, button: usize) -> Nav {

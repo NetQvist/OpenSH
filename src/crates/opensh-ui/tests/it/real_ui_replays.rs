@@ -1,7 +1,8 @@
 //! The replay pages on real data (`documentation/game/replays.md`, "In the menus"): the
 //! pause menu's added "Save Replay" lies under the column's buttons without touching one,
 //! in every set; the SINGLE MISSION menu's REPLAY entry opens the replay list where the
-//! set's page is placed (stock, OAE) and is left out where it is not (GWX). Stills in
+//! set's page is placed (stock, OAE) and is left out where it is not (GWX); the list's seek
+//! bar lies under the list, clear of its buttons, with its line under it. Stills in
 //! `tools/local/front/<set>-*.png` (repository root).
 
 use crate::common::data;
@@ -33,6 +34,18 @@ fn real_ui_replays_pages() {
         let mut ui = Ui::load(vfs, "en", CanvasPolicy::Auto).expect("layout");
         // The pause menu: Save Replay under the column, clear of every button.
         let mut data = data::front_end_data(&ui.vfs, "en");
+        // One replay of 1.5 hours to choose (as far as the list reads the file).
+        let dir = std::env::temp_dir().join(format!(
+            "opensh-real-ui-replays-{label}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("replays folder");
+        std::fs::write(
+            dir.join("Fixture.replay"),
+            "{\n  \"replay\": {\n    \"seconds\": 5400.0,\n    \"start\": 0\n  }\n}\n",
+        )
+        .expect("replay");
+        data.replays_dir = Some(dir.clone());
         data.game_running = true;
         let mut s = ScreenStack::new(&mut ui, data.clone(), Box::new(PauseMenu::default()));
         s.draw(&mut ui, Viewport::new(W, H));
@@ -60,11 +73,52 @@ fn real_ui_replays_pages() {
         let entry = s.item_rect(ItemId(ids::ENTRY), &ui);
         if label == "gwx" {
             assert!(entry.is_none(), "[{label}] the set empties its replay page");
+            let _ = std::fs::remove_dir_all(&dir);
             return;
         }
         assert!(entry.is_some(), "[{label}] the REPLAY entry");
         s.click_item(&mut ui, ItemId(ids::ENTRY));
         assert_eq!(s.current(), "replays", "[{label}]");
+        // The seek bar: under the list, as wide as it, its line under it, clear of the
+        // page's buttons, on screen.
+        s.draw(&mut ui, Viewport::new(W, H));
+        let list = s
+            .item_rect(ItemId(0x1B00_0004), &ui)
+            .unwrap_or_else(|| panic!("[{label}] the list"));
+        let bar = s
+            .item_rect(ItemId(ids::SEEK), &ui)
+            .unwrap_or_else(|| panic!("[{label}] the seek bar"));
+        let line = s
+            .item_rect(ItemId(ids::SEEK_TIME), &ui)
+            .unwrap_or_else(|| panic!("[{label}] the seek bar's line"));
+        assert!(
+            bar.y >= list.bottom() - 0.5,
+            "[{label}] {bar:?} under {list:?}"
+        );
+        assert!(
+            line.y >= bar.bottom() - 0.5,
+            "[{label}] {line:?} under {bar:?}"
+        );
+        assert!(line.bottom() <= H as f32, "[{label}] on screen: {line:?}");
+        for t in [strings::DELETE, strings::START] {
+            let b = s
+                .item_by_text(&ui, t)
+                .and_then(|id| s.item_rect(id, &ui))
+                .unwrap_or_else(|| panic!("[{label}] button {t}"));
+            for r in [&bar, &line] {
+                let apart = r.bottom() <= b.y + 0.5
+                    || r.y >= b.bottom() - 0.5
+                    || r.x + r.w <= b.x + 0.5
+                    || r.x >= b.x + b.w - 0.5;
+                assert!(apart, "[{label}] {r:?} clear of {b:?}");
+            }
+        }
+        assert_eq!(
+            s.state().and_then(|st| st.text(ItemId(ids::SEEK_TIME))),
+            Some("From 0:00:00 of 1:30:00"),
+            "[{label}]"
+        );
         shot(&mut s, &mut ui, &format!("{label}-replay-list"));
+        let _ = std::fs::remove_dir_all(&dir);
     });
 }

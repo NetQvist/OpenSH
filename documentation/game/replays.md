@@ -6,6 +6,9 @@ A replay is a mission or patrol recorded as its start plus the orders given at e
 (keys, the HUD, the maps, the officers, the debug panel, the career requests of the radio
 room and the dock prompt; `threads.md`), so feeding the same orders at the same ticks to the
 same start gives the same game. Cameras, the HUD and time compression never touch the world, so a playback can be watched freely.
+Snapshots in the file let a playback begin anywhere (seek), a save taken during a playback
+continues as a normal game ("take command here"), and a full-speed run of a replay draws the
+after-action map.
 
 ## Recording
 
@@ -23,7 +26,13 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 - **What is recorded** (`sim_thread`, `session::Session::recorder`): the orders and career
   requests passed to each step, in order, including the game's own (the fatigue hold a data
   set's compression rule orders, a headless run's periscope kept up); the state hash every
-  600 ticks (30 s); at the end the hash of the whole state.
+  600 ticks (30 s); a snapshot every 6,000 ticks (5 minutes; `replay::SNAPSHOT_EVERY`,
+  *ours*): the patrol save body of that tick, the campaign streaming included (none once a
+  career patrol is over); at the end the hash of the whole state.
+- **Size.** A snapshot is one line of compact JSON; with the packs' career traffic (about 120
+  units) it is 0.8-1.0 MB, so a 2-hour patrol's file grows by some 20-25 MB (24 snapshots;
+  a stock patrol less). The orders and hashes stay small. A seek runs at most 5 minutes of
+  simulation after rebuilding a snapshot.
 - **The start** is a patrol save body captured at the first tick (`saves::capture`: the
   simulation, the campaign streaming, a career patrol's run and career; `documentation/saves.md`),
   with the source it is rebuilt from and the seed. A replay therefore starts from a save as
@@ -36,16 +45,18 @@ same start gives the same game. Cameras, the HUD and time compression never touc
 
 A save document of kind `replay` (`opensh_save`): one JSON object with the header
 members (format, data profile and mod layers) and the members below; written atomically.
-Format 1 is the base version (`saves.md`, "Development phase").
+Format 2 (current) adds the snapshots and `replay.seconds`; format 1, the base version
+(`saves.md`, "Development phase"), still reads, without snapshots.
 
 ```
 format, kind, ...       the header (kind "replay")
 replay                  data (fingerprint, 16 hex digits), start, end (ticks), hash_every (600),
-                        final (hash, 16 hex digits)
+                        final (hash, 16 hex digits), seconds (the time covered; for the menu)
 patrol                  source, seed, title (as in a patrol save)
 orders                  "<tick>": ["<order>", ...]      per tick with orders
 requests                "<tick>": ["<request>", ...]    career requests (NewGrid, StatusReport, ...)
 hashes                  "<tick>": "<hash> <hash> ..."   up to 32 hashes, 600 ticks apart from <tick>
+snapshots               "<tick>": "<patrol save body as one line of JSON>"   every 6,000 ticks
 sim, campaign, career   the start (a patrol save's body)
 ```
 
@@ -88,6 +99,41 @@ from the recording, and the check says when.
   (the first hash that differs and the last that matched; the difference lies between) and
   exits with an error when out of step or when the final state differs.
 
+## Seek
+
+`replay::seek` puts a playback at a tick: it rebuilds the last snapshot at or before it
+(`saves::rebuild_in_step`: the state exactly as saved, as a multiplayer resync, so it goes on
+in step with the recording), prepares it as the start is prepared (`replay::prepare_tuned`)
+and runs the recorded orders forward to the tick at full speed (`replay::run_until`), the
+hashes checked on the way. The state reached is the one a playback from the start reaches
+(test `seeking_to_a_tick_gives_the_state_playing_to_it_gives`). With no snapshot before the
+tick (a replay of format 1, or a tick in the first 5 minutes) the seek starts from the start;
+a snapshot that does not read or rebuild is passed over the same way, with a warning. A tick
+past the end stops at the end.
+
+In the window the replay list's seek bar chooses the tick (below): Start with the bar past
+the start seeks before the game is made (the menus wait for it), then plays from there.
+
+## Take command here
+
+A save made during a playback (the pause menu's Save) is a patrol save of the playback's
+state at that tick, through the patrol save's own path (`replay::take_command`,
+`saves::capture`, `saves::compose`): the replay's source, seed and title. Loading it
+continues as a normal game: the recorded orders stop and the player's start (test
+`taking_command_saves_the_playback_state_as_a_patrol_that_loads`: its state hash equals the
+playback's). Its name carries a note of the game time it was taken at
+(`replay::command_name`: `Night attack (replay 1h02m05s)`). A multiplayer battle's replay is
+refused (*ours*: only single-player games branch).
+
+## After-action map
+
+`replay::after_action` plays a replay through at full speed and collects the battle
+(`opensh_map::after_action::Battle`): every unit's track (a point every 10 s, every 2 s for a
+torpedo; *ours*), the torpedoes fired, the depth charges where they entered the water, the
+torpedo hits and the sinkings. The battle is over, so it is the truth, not the crew's
+contacts. `AfterActionView` draws it (`maps.md`, "After-action map"), and
+`Battle::outcome` sums it up for the fixtures (below).
+
 ## In the menus
 
 The data's replay pages and strings, on OpenSH's
@@ -99,6 +145,14 @@ replays (`opensh_ui::screens::replays`):
   the window reads its header (a refused file is reported in the log and the menus stay),
   rebuilds its start on the loader thread behind the loading screen (`menu::Launch::Replay`)
   and plays it as `--replay` does. Delete asks "Delete replay?" (1972), then removes the file.
+- **The seek bar** (*ours*): under the list, as wide as it, a copy of the video settings
+  page's slider, with a copy of the page's top-left text line under it reading where the
+  playback begins ("From 0:12:00 of 1:30:00", own line 91900). Dragging the bar, Left/Right
+  (a minute) and Shift+Left/Shift+Right (ten minutes) move it within the chosen replay; a
+  new choice puts it back at the start. Start plays from there (`Action::PlayReplay`'s
+  `from`, seconds after the start; the window seeks, above). The replay's length is the
+  file's `replay.seconds`, read line by line up to that member (`replays::replay_span`); a
+  file without it (format 1) shows no bar and plays from its start.
 - **The entry to it** (*ours*: no page of the data leads there): "REPLAY" (1452) under
   SAVED MISSIONS on the SINGLE MISSION menu, a copy of that button one row down. Not added
   when the data set's replay page has no place on screen (GWX empties its items).
@@ -144,7 +198,23 @@ tests catch it (`real_replay`, `tests.md`). Things that would break replays:
   records only with the setting on, off by default (`replay`, `config`); the Graphics
   page's row turns it on and off and its label and note are own lines past the graphics
   block (`graphics`).
+- Seek, take command, after-action (`replay`, synthetic scenario): a recording has a
+  snapshot every 6,000 ticks and reads back with them; seeking to a tick gives the full hash
+  playing to it gives, from the right snapshot or the start; a replay of format 1 plays and
+  seeks from its start; the take-command save loads to the playback's state, a multiplayer
+  replay is refused; the after-action run tracks every unit. The battle's points, marks,
+  outcome, drawing and slider (`opensh_map::after_action`). The seek bar's place, keys,
+  click and the action's `from`; no bar for a format-1 file (`opensh-ui`
+  `screens::replays`).
 - Real data (`real_replay`): the escort scenario recorded with helm, depth, a torpedo and
   silent running, read back from its text, rebuilt and played back in step; the same with one
   telegraph order changed parts and names the tick; a ten-minute free campaign patrol
-  (traffic streaming in and out) plays back in step.
+  (traffic streaming in and out) plays back in step; eleven minutes of the escort scenario
+  seek to a tick past the second snapshot and match playing to it, and the take-command save
+  rebuilds to the playback's state. **Fixtures** (`real_replay_engagements_as_fixtures`):
+  recorded engagements regenerated from the built-in scenarios and fixed order scripts on
+  every set (no replay file is kept in the repository), each played back in step through
+  the after-action run; the outcome (ships sunk, the boat sunk, torpedoes fired and hits,
+  depth charges dropped, the boat's hull integrity) goes to the test output, and a change
+  from the previous run's outcome (kept in the test build's temporary folder) prints the
+  difference. The seek bar on each set's replay page (`real_ui_replays`).

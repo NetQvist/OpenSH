@@ -738,7 +738,7 @@ impl Runner {
             .is_some_and(|p| p.take_radio_cut())
             .then_some(self.limits.radio_report);
         if let Some(r) = self.recorder.as_mut() {
-            r.after_tick(&self.state);
+            r.after_tick(&self.state, self.patrol.as_ref());
         }
         if let Some(p) = self.playback.as_mut()
             && p.after_tick(&self.state, self.patrol.as_ref()).is_some()

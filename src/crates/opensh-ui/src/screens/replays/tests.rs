@@ -2,16 +2,18 @@ use super::*;
 use crate::Ui;
 use crate::assets::{FontStore, TextureStore};
 use crate::placement::Viewport;
+use crate::screens::Input;
 use crate::screens::frontend::SingleMissionMenu;
 use crate::screens::saves::PauseMenu;
 use crate::screens::{FrontEndData, ScreenStack};
 use crate::tree::{CanvasPolicy, UiTree};
 use opensh_formats::menu::{MenuLayout, StringTable};
 
-/// The single-mission menu, the replay page, the pause page and the message box as the
-/// stock layout has them (ids, kinds, strings, positions; authored).
-const L: &str = "[Main groups and pages]\r\nGroupsNo=4\r\n1=1F;Page SelMission\r\n\
-    2=1B;Page Replay\r\n3=1A;Page SaveInGame\r\n4=10;Page message\r\n\r\n\
+/// The single-mission menu, the replay page, the pause page, the message box and the video
+/// settings page's slider as the stock layout has them (ids, kinds, strings, positions;
+/// authored).
+const L: &str = "[Main groups and pages]\r\nGroupsNo=5\r\n1=1F;Page SelMission\r\n\
+    2=1B;Page Replay\r\n3=1A;Page SaveInGame\r\n4=10;Page message\r\n5=1D;video settings\r\n\r\n\
     [G1F I1]\r\nType=1027\r\nItemID=0x1F000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
     [G1F I2]\r\nType=1032\r\nItemID=0x1F000005\r\nParentID=0x1F000000\r\nPos=80,448,400,40\r\nText=1941\r\n\
     [G1F I3]\r\nType=1032\r\nItemID=0x1F000002\r\nParentID=0x1F000000\r\nPos=80,408,530,40\r\nText=1943\r\n\
@@ -20,6 +22,9 @@ const L: &str = "[Main groups and pages]\r\nGroupsNo=4\r\n1=1F;Page SelMission\r
     [G1B I3]\r\nType=1037\r\nItemID=0x1B000004\r\nParentID=0x1B000000\r\nPos=622,622,294,399\r\nVisibleItems=12\r\n\
     [G1B I4]\r\nType=1032\r\nItemID=0x1B000001\r\nParentID=0x1B000000\r\nPos=693,79,80,43\r\nText=1971\r\n\
     [G1B I5]\r\nType=1032\r\nItemID=0x1B000002\r\nParentID=0x1B000000\r\nPos=851,80,80,43\r\nText=4010\r\n\
+    [G1B I6]\r\nType=1029\r\nItemID=0x1B000006\r\nParentID=0x1B000000\r\nPos=5,763,300,20\r\nText=0\r\n\
+    [G1D I1]\r\nType=1027\r\nItemID=0x1D000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+    [G1D I2]\r\nType=1034\r\nItemID=0x1D000009\r\nParentID=0x1D000000\r\nPos=100,400,200,16\r\nSliderNumSteps=100\r\n\
     [G1A I1]\r\nType=1027\r\nItemID=0x1A000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
     [G1A I2]\r\nName=Edit grp\r\nType=1026\r\nItemID=0x1A020000\r\nParentID=0x1A000000\r\nPos=397,497,438,349\r\n\
     [G1A I3]\r\nName=NameEdit\r\nType=1035\r\nItemID=0x1A020008\r\nParentID=0x1A020000\r\nPos=34,-60,250,35\r\nText=0\r\n\
@@ -44,7 +49,7 @@ fn ui() -> Ui {
         vfs: opensh_vfs::Vfs::default(),
         tree: UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto),
         strings: StringTable::parse(S),
-        own: StringTable::parse(b"90846=Replays are not recorded.\r\n"),
+        own: StringTable::parse(b"90846=Replays are not recorded.\r\n91900=From %s of %s\r\n"),
         textures: TextureStore::default(),
         fonts: FontStore::default(),
         help: Default::default(),
@@ -91,9 +96,10 @@ fn the_list_plays_and_deletes_replays_reached_from_single_mission() {
     let rows = &st.list(ItemId(0x1B00_0004)).expect("rows").rows;
     assert_eq!(rows.len(), 2, "replays only: {rows:?}");
     let out = s.click_item(&mut ui, ItemId(0x1B00_0002)).expect("Start");
-    let Some(Action::PlayReplay(path)) = out.first() else {
+    let Some(Action::PlayReplay { path, from }) = out.first() else {
         panic!("no PlayReplay: {out:?}");
     };
+    assert_eq!(*from, 0.0, "from the start");
     assert_eq!(path.extension().and_then(|e| e.to_str()), Some("replay"));
     // Delete asks, Yes removes the file.
     s.click_item(&mut ui, ItemId(0x1B00_0001));
@@ -180,6 +186,100 @@ fn save_replay_names_the_recording_or_says_it_is_off() {
         out,
         vec![Action::SaveReplay {
             name: "Replay 1".into()
+        }]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A replay file's text as far as the list reads it: the `replay` member with its length.
+fn replay_text(seconds: Option<f64>) -> String {
+    let seconds = seconds.map_or(String::new(), |s| format!("    \"seconds\": {s:?},\n"));
+    format!(
+        "{{\n  \"format\": 2,\n  \"hashes\": {{}},\n  \"replay\": {{\n    \"end\": 36000,\n\
+         {seconds}    \"start\": 0\n  }},\n  \"sim\": {{}}\n}}\n"
+    )
+}
+
+#[test]
+fn the_seek_bar_chooses_where_the_playback_begins() {
+    let dir = temp_dir("replay-seek");
+    let (long, old) = (dir.join("Long.replay"), dir.join("Old.replay"));
+    std::fs::write(&long, replay_text(Some(1800.0))).unwrap();
+    std::fs::write(&old, replay_text(None)).unwrap();
+    // The long one newest: listed first, chosen.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&long)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert_eq!(replay_span(&long), Some(1800.0));
+    assert_eq!(replay_span(&old), None, "an older format has no length");
+    let mut ui = ui();
+    let vp = Viewport::new(1024, 768);
+    let data = FrontEndData {
+        replays_dir: Some(dir.clone()),
+        ..Default::default()
+    };
+    let mut s = ScreenStack::new(&mut ui, data, Box::new(ReplayList::default()));
+    s.draw(&mut ui, vp);
+    let line = |s: &ScreenStack| {
+        s.state()
+            .unwrap()
+            .text(ItemId(ids::SEEK_TIME))
+            .unwrap_or_default()
+            .to_string()
+    };
+    // Under the list, as wide as it; the line under the bar.
+    let list = s.item_rect(ItemId(0x1B00_0004), &ui).expect("the list");
+    let bar = s.item_rect(ItemId(ids::SEEK), &ui).expect("the seek bar");
+    let text = s.item_rect(ItemId(ids::SEEK_TIME), &ui).expect("its line");
+    assert!(
+        bar.y >= list.bottom() && (bar.w - list.w).abs() < 1.0,
+        "{bar:?} {list:?}"
+    );
+    assert!(text.y >= bar.bottom(), "{text:?} under {bar:?}");
+    assert!(s.state().unwrap().is_visible(ItemId(ids::SEEK)));
+    assert_eq!(line(&s), "From 0:00:00 of 0:30:00");
+    // The keys: a minute, ten with Shift, kept within the replay.
+    s.handle(&mut ui, Input::Chord("Right".into()));
+    assert_eq!(line(&s), "From 0:01:00 of 0:30:00");
+    s.handle(&mut ui, Input::Chord("Shift+Right".into()));
+    assert_eq!(line(&s), "From 0:11:00 of 0:30:00");
+    for _ in 0..3 {
+        s.handle(&mut ui, Input::Chord("Shift+Right".into()));
+    }
+    assert_eq!(line(&s), "From 0:30:00 of 0:30:00");
+    s.handle(&mut ui, Input::Chord("Shift+Left".into()));
+    assert_eq!(line(&s), "From 0:20:00 of 0:30:00");
+    // A click halfway along the bar.
+    s.draw(&mut ui, vp);
+    s.click_at(&mut ui, bar.x + bar.w / 2.0, bar.y + bar.h / 2.0);
+    let from = match s
+        .click_item(&mut ui, ItemId(0x1B00_0002))
+        .expect("Start")
+        .first()
+    {
+        Some(Action::PlayReplay { path, from }) => {
+            assert_eq!(path, &long);
+            *from
+        }
+        other => panic!("no PlayReplay: {other:?}"),
+    };
+    assert!((from - 900.0).abs() <= 20.0, "halfway: {from}");
+    // The older replay: no bar, the keys left alone, played from its start.
+    s.draw(&mut ui, vp);
+    let row = list.h / 12.0;
+    s.click_at(&mut ui, list.x + 10.0, list.y + row * 1.5);
+    assert!(!s.state().unwrap().is_visible(ItemId(ids::SEEK)));
+    s.handle(&mut ui, Input::Chord("Right".into()));
+    let out = s.click_item(&mut ui, ItemId(0x1B00_0002)).expect("Start");
+    assert_eq!(
+        out,
+        vec![Action::PlayReplay {
+            path: old,
+            from: 0.0
         }]
     );
     let _ = std::fs::remove_dir_all(&dir);

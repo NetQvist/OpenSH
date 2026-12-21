@@ -14,6 +14,8 @@
 //! - [`MapState::render`] renders the open map as a full-screen image into the map's own
 //!   buffer (reused from draw to draw); [`MapState::draw`] hands the image over (stills).
 //!   The window draws the HUD over it.
+//! - [`after_action`]: the after-action map of a played replay (every unit's track, the
+//!   torpedo runs and charge drops, a time slider), drawn on its own canvas.
 //! - Input: [`MapState::key`], [`MapState::mouse_down`] / [`MapState::mouse_up`] /
 //!   [`MapState::mouse_move`] (true only when something drawn moved) / [`MapState::wheel`],
 //!   and the original page's tool buttons ([`MapState::press_tool`]).
@@ -32,6 +34,7 @@
 
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
+pub mod after_action;
 mod chart;
 pub mod contacts;
 pub mod course;

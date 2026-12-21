@@ -507,7 +507,7 @@ impl Session {
                 s.after_tick(&self.state, &self.info, &self.log);
             }
             if let Some(r) = self.recorder.as_mut() {
-                r.after_tick(&self.state);
+                r.after_tick(&self.state, self.patrol.as_ref());
             }
             // Orders are echoed and arrivals noticed from snapshots: after every order and
             // once per second.

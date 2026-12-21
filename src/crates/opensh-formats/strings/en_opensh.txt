@@ -712,3 +712,6 @@
 91851=Set a course: open the navigation map and plot waypoints. The navigator steers along them.
 91852=In open water, dive.
 91853=Surface again.
+
+; Replay list: the seek bar (91900-91929)
+91900=From %s of %s

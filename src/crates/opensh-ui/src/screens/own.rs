@@ -303,3 +303,6 @@ pub const TEACHING: u32 = 91756;
 /// The pause menu's "Save Replay" while the game is not recorded (`[Replays] Record` off;
 /// in the game lines' replay block beside `opensh_player::text_ids::REPLAY_PLAYING`).
 pub const REPLAYS_OFF: u32 = 90846;
+/// The replay list's seek bar line: where the playback begins, of the replay's length
+/// (`%s` each `H:MM:SS`; [`super::replays`]).
+pub const REPLAY_FROM: u32 = 91900;

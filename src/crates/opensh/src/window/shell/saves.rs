@@ -50,6 +50,12 @@ impl Shell {
             .game
             .as_mut()
             .ok_or_else(|| "no game running".to_string())?;
+        // A save during a playback takes command there (`crate::replay::take_command`):
+        // named with the game time, never from a multiplayer battle's replay.
+        let playing = game.link.sim.is_playing();
+        if playing && matches!(source, crate::saves::Source::Multiplayer(_)) {
+            return Err(crate::replay::CommandRefused::Multiplayer.to_string());
+        }
         let t = Instant::now();
         let (tx, rx) = mpsc::channel();
         // The thread carries out the orders it holds, publishes up to the captured tick
@@ -68,12 +74,18 @@ impl Shell {
             tracing::warn!(?shown, captured = ?captured.tick, "save: game part at another tick");
         }
         // The game's state only changes at the next drain: the simulation may go on.
+        let captured_tick = captured.tick;
         let mut body = captured.release();
         game.save_parts(&mut body, self.sound.as_ref());
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let text = crate::saves::compose(&source, "", &body, &profile);
         crate::bench::time("save compose", t.elapsed());
-        let path = crate::saves::save_path(&dir, name);
+        let name = if playing {
+            crate::replay::command_name(name, captured_tick)
+        } else {
+            name.to_string()
+        };
+        let path = crate::saves::save_path(&dir, &name);
         crate::bench::timed("save write", || crate::saves::write(&path, &text))
             .map_err(|e| format!("{e:#}"))?;
         Ok(path)
@@ -128,8 +140,10 @@ impl Shell {
 
     /// Plays a replay back from the menus (the replay list's Start): its header and data
     /// are checked here (a refused file is reported and the menus stay), its start is
-    /// rebuilt on the loader thread, and the game plays it as `--replay` does.
-    pub(in crate::window) fn play_replay(&mut self, path: &std::path::Path) {
+    /// rebuilt on the loader thread, and the game plays it as `--replay` does. A place
+    /// `from` seconds after the start is sought here first (`crate::replay::seek`: the
+    /// last snapshot before it rebuilt and run forward; the menus wait for it).
+    pub(in crate::window) fn play_replay(&mut self, path: &std::path::Path, from: f64) {
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let replay = match crate::replay::Replay::read(path, &profile) {
             Ok(r) => r,
@@ -140,11 +154,32 @@ impl Shell {
             }
         };
         let source = replay.source.clone();
-        let playback =
-            crate::replay::Playback::new(replay, crate::replay::data_fingerprint(&self.vfs));
         let launch = crate::menu::Launch::Replay(path.to_path_buf(), source);
         tracing::info!("loading {}", launch.describe());
-        if let Err(e) = self.start_loading(Some(launch), None) {
+        let (ready, playback) = if from > 0.0 {
+            let target = replay.tick_after(from);
+            let floor = self.land_data();
+            let sought = crate::replay::seek(
+                &self.vfs,
+                &self.rules,
+                replay,
+                target,
+                &self.tuning,
+                floor.as_ref(),
+            );
+            match sought {
+                Ok((loaded, playback)) => (Some(loaded), playback),
+                Err(e) => {
+                    tracing::warn!("{e:#}");
+                    eprintln!("error: {e:#}");
+                    return;
+                }
+            }
+        } else {
+            let data = crate::replay::data_fingerprint(&self.vfs);
+            (None, crate::replay::Playback::new(replay, data))
+        };
+        if let Err(e) = self.start_loading(Some(launch), ready) {
             tracing::error!("{e:#}");
             self.load = None;
             let _ = self.open_menu();

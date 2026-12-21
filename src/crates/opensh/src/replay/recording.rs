@@ -119,7 +119,8 @@ pub(super) fn prune(dir: &Path) {
 }
 
 /// Records a running game: started on the state about to run, told every tick's orders
-/// and requests ([`Recorder::record`]) and state ([`Recorder::after_tick`]).
+/// and requests ([`Recorder::record`]) and state ([`Recorder::after_tick`]: the hashes and
+/// the snapshots).
 #[derive(Debug)]
 pub struct Recorder {
     pub(super) replay: Replay,
@@ -156,6 +157,7 @@ impl Recorder {
                 hashes: BTreeMap::new(),
                 final_hash: 0,
                 start,
+                snapshots: BTreeMap::new(),
             },
             path: spec.path,
             profile: spec.profile,
@@ -180,11 +182,19 @@ impl Recorder {
         }
     }
 
-    /// After a tick (and the patrol's step): the state hash when one is due.
-    pub fn after_tick(&mut self, state: &SimState) {
+    /// After a tick (and the patrol's step): the state hash when one is due, and every
+    /// [`SNAPSHOT_EVERY`] ticks a snapshot of the state with the patrol's streaming (none
+    /// once a career patrol is over: such a state is never saved).
+    pub fn after_tick(&mut self, state: &SimState, patrol: Option<&PatrolStreamer>) {
         let t = state.tick.0;
         if t.is_multiple_of(self.replay.hash_every) {
             self.replay.hashes.insert(t, state_hash(state));
+        }
+        if t.is_multiple_of(SNAPSHOT_EVERY)
+            && t > self.replay.start_tick.0
+            && let Ok(doc) = crate::saves::capture(state, patrol)
+        {
+            self.replay.snapshots.insert(t, snapshot_text(doc));
         }
         self.replay.end_tick = state.tick;
     }

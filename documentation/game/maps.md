@@ -325,3 +325,16 @@ the eraser removes a mark on a click, not on a drag over it, and Clear map remov
 (the contact colours and the "No map contact update" option are set: enemy red, own
 blue, nothing drawn with the option); the attack map's land and grid when zoomed out;
 search patterns; a loader thread for chart cells; a navigator for headless scripts.
+
+## After-action map
+
+`opensh-map/src/after_action.rs` (*ours*): a played replay's battle (`replays.md`,
+"After-action map") on its own canvas, north up, fitted to every track above a time slider
+along the bottom. Up to the time shown: each unit's track in its side's contact colour (the
+player's boat dark and thicker) with a dot where it is then, torpedo runs dashed olive,
+depth charges as small blue rings where they entered the water, hits as orange dots,
+sinkings as a black cross where the track ends; a scale bar upper left. The slider shows
+the time played of the whole (`H:MM:SS`); a click on it moves the time there,
+`AfterActionView::step` a minute or ten. No page of the window opens it yet: the replay
+fixtures build the battle headless (`replays.md`, "Tests"). Tests
+`a_battle_keeps_tracks_marks_and_its_outcome`, `the_map_draws_up_to_the_time_on_its_slider`.
