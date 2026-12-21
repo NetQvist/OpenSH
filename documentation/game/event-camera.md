@@ -26,13 +26,44 @@ torpedo icon per own torpedo in the water at the top left.
   running shot, an equal one only when the new event's `IntrSamePrio` is set, the same event on the same subject does not restart;
   a shot ends at its life, a run shot also when its torpedo ends. The camera follows the segment speeds (m/s) on Hermite curves,
   holds at a speed-0 end, and looks at the target path's point (*Likely* readings, `open-values/weapons.md`).
-  Events raised by the engine: the player's torpedo launch (`Torpedo_Launch_Left/Right` by the tube's side, on the boat in the
-  launch course's frame), 2.25 s later the run shot (`Torpedo_Cruise` on the torpedo), the player's torpedo hit (the four
-  impact shots by front/back and side of the hit point in the ship's frame, with the `[TorpedoImpact]` shake and blur), a ship or
-  boat sinking (the shot starts once the hull's reference point is a little under the sea, `SINK_SHOT_DEPTH_SHARE` 2 % of her length, at least 2 m, *guess*, or 240 s after the loss at the latest), an escort's depth charge launch and a charge's detonation, an aircraft hit, dropping a store or attacking the
-  player's boat, and a failed or lost mission (the end shots, by whether the boat is dived). Other units' events show only within
-  `EVENT_RANGE_M` (4 km, *guess*) of the player. `Torpedo_Target_Left` is not raised. Without the file the torpedo-only shots
-  described next run as before (and the hit lingers `HIT_LINGER_S`).
+  A shot whose `LifeTime` is 0 (or missing) has no time limit (`script::life_of`, *ours*; it ends by its own gate or the event range; no shot of any set has 0).
+  A shot ends at once when the player's boat is farther than the event range from its subject or its look-at point
+  (`out_of_range`), and a shot that would be out of it does not start (the running shot keeps the picture). The event range is the gameplay range less 2,000 m
+  (`event_range`, `EVENT_RANGE_MARGIN_M`, *reference*); OpenSH has no gameplay range setting, so its 6,000 m default
+  stands for it (`GAMEPLAY_RANGE_DEFAULT_M`, *reference*): `EVENT_RANGE_M` 4,000 m.
+  The gates (pure functions of positions in `event_cam::play`, fed from the published snapshots and events):
+  - *Torpedo launch*: the player's launch (`Torpedo_Launch_Left/Right` by the tube's side, on the boat in the launch
+    course's frame); 2.25 s later the run shot (`Torpedo_Cruise` on the torpedo; the observed cut, `CRUISE_AFTER_S`).
+  - *Launch shake*: during the launch shots, the torpedo passing strictly within 6 m of the camera
+    (`LAUNCH_SHAKE_NEAR_M`) starts a small shake, 0.04 rad at 3 Hz for 3 s (`LAUNCH_SHAKE`, *reference*; the amplitude
+    read as radians as the impact shake's), a triangle wave as below; the fallback launch shot takes it too (the
+    check sees the camera over a calm sea).
+  - *Target pass* (`target_pass`): the aimed ship is the TDC's locked target in the snapshot published with the
+    launch. When a player's torpedo first comes strictly within 200 m of her reference point (`TARGET_PASS_M`,
+    *reference*), `Torpedo_Target_Left` starts on the torpedo (the shot's subject, *ours*), once per torpedo; on her starboard side (the sign of
+    the torpedo's position across her length axis) the shot is mirrored across the torpedo's length axis (the data
+    holds the left-hand shot only; *ours*). It ends with its life or when the torpedo ends.
+  - *Impact view* (`impact_view`): a torpedo ending with a blast (a hit, or an early detonation, *ours*) strictly within
+    200 m of its aimed ship (`IMPACT_VIEW_M`, *reference*) shows one of the four impact shots on her: front or back
+    by the sign of the end point along her length axis, left or right by its sign across, with the
+    `[TorpedoImpact]` shake and blur. A torpedo ending farther from her (a hit on another ship), or one fired without
+    a lock, shows no impact view.
+  - *Sinking* (`sink_shot_due`): a ship or boat lost within the event range starts `Ship_Sink` once her reference
+    point is more than 7 m below the calm sea (`SINK_SHOT_DEPTH_M`, *reference*), however long that takes; raised
+    once (a running shot of higher priority keeps the picture).
+  - *Depth charge* (`near_charges`): a charge in the water coming strictly within 55 m of the player's boat
+    (`CHARGE_NEAR_M`, *reference*) starts `Depth_Charge`, fixed where the charge is, in the boat's heading; once per
+    charge (a charge is the same from one snapshot to the next within 3 m across, `CHARGE_SAME_M`, *ours*: the
+    snapshot names no charges). An escort's launch starts the separate `Depth_Charges_Launch` on the escort.
+  - *Aircraft*: an aircraft attacking the player's boat starts `Plane_Cruise`. An aircraft shot down while above
+    the water starts `Plane_Damaged` (the plane's explosion: the data's nearest shot, *ours*; one already in the sea raises nothing), which ends 4 s
+    after the plane reaches the sea (`PLANE_END_AFTER_SEA_S`, *reference*). `Plane_Fire_Bomb` starts once per attack
+    when the attacked unit lies within the store's reach and within 15 degrees of the aircraft's heading
+    (`plane_firing`, `PLANE_FIRING_CONE_DEG`, *reference*); the reach is where a store let go now comes down, level
+    flight without drag (`store_reach`, *ours*: the snapshot carries no store ranges), and a store let go before the
+    gate saw it (an aircraft torpedo's longer run) raises it too.
+  - *End of mission*: a failed or lost mission (the end shots, by whether the boat is dived below 3 m).
+  Without the file the torpedo-only shots described next run as before (and the hit lingers `HIT_LINGER_S`).
 - **Window.** `Page event camera` drawn from the layout with OpenSH's HUD placement (group
   `Event cam`, its `Border` and `Close`, found by name once per followed torpedo:
   `EventCam::window`, `WindowNodes`) on the HUD page's canvas (`UiTree::set_canvas`;
@@ -78,10 +109,15 @@ torpedo icon per own torpedo in the water at the top left.
 - **Impact shake and blur** (`EventCam::set_impact`, `ImpactShake`): the data's
   `data/Cfg/EventCamera.cfg` `[TorpedoImpact]` (the same in every set): for
   `ShakeDuration` (2 s) after the hit the look swings by `ShakeMagnitude` (0.02, read as
-  radians) at `ShakeFrequency` (30 Hz), two out-of-step sines fading linearly (*our shape*);
-  for `BlurDuration` (1 s) the picture is blurred by `BlurIntensity` (0.01, read as a share
-  of the picture's width: 4 px in a 400 px window), fading linearly (`SecondaryView::blur`,
-  the tonemap's scene blur). A set without the file keeps the shot steady and sharp.
+  radians) at `ShakeFrequency` (30 Hz): a triangle wave (`shake::triangle`) with a seeded
+  weight per axis, 0.5 to 1 either way for yaw and pitch (`Shake::weights`, seeded by the
+  shot's start time and torpedo; the sizes *ours*), fading linearly (*ours*). The blur is
+  `BlurIntensity / BlurDuration × time left`, clamped to 0..1 (*reference*), of the main
+  blur effect's strength: `data/Cfg/Effects.cfg` `[BlurEffect] MaxBlurMipMap` (4 in every
+  set) read as a radius of 2^4 = 16 px (*ours*), so 0.16 px at the hit with the data's 0.01,
+  fading to nothing over `BlurDuration` (1 s) (`ImpactShake::blur_strength`, `blur_px`;
+  `SecondaryView::blur`, the tonemap's scene blur). A set without the files keeps the shot
+  steady (no `EventCamera.cfg`) or sharp (no `[BlurEffect]`).
 - Not done: the trail's look under water.
 
 ### Remote camera (`remote_cam.rs`)
@@ -121,6 +157,10 @@ The controls page binds it.
 - Tests: `replay.rs` (`the_replay_camera_goes_round_the_ships_from_the_player`).
 - Tests: `opensh-hud/src/event_cam/tests.rs` (open on launch, close at the end, a hit lingers, newest and
   fallback, close button and option, the focus, others' launches ignored, the launch shot ahead of
-  the mouth looking back, shots around the torpedo under water); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
+  the mouth looking back, shots around the torpedo under water; each gate just inside and outside
+  its threshold: target pass and its side, the impact views, the 7 m sink, the 55 m charge, the
+  plane's 15 degree cone and reach, the event range; the target-pass shot mirrored, no impact view
+  away from the aimed ship, the run shot ending beyond the range, a far shot not cutting a near one, the plane explosion's 4 s, the
+  launch shake's start, size and length, the triangle wave, the blur over time, a 0 life); `real_eventcam::real_eventcam_layout` (`tests/it`): the picture's rectangle
   per set at its canvas size, on screen with the button in its top right and the frame's
   aspect at 4:3, 16:9 and an ultra-wide screen.

@@ -29,7 +29,13 @@ pub mod script;
 mod shake;
 mod shots;
 mod window;
-pub use play::{CRUISE_AFTER_S, DIVED_BELOW_M, EVENT_RANGE_M, shot_look};
+pub use play::{
+    CHARGE_NEAR_M, CHARGE_SAME_M, CRUISE_AFTER_S, DIVED_BELOW_M, EVENT_RANGE_M,
+    EVENT_RANGE_MARGIN_M, GAMEPLAY_RANGE_DEFAULT_M, IMPACT_VIEW_M, PLANE_END_AFTER_SEA_S,
+    PLANE_FIRING_CONE_DEG, SINK_SHOT_DEPTH_M, TARGET_PASS_M, event_range, impact_view,
+    near_charges, out_of_range, plane_firing, shot_look, shot_look_mirrored, sink_shot_due,
+    store_reach, target_pass,
+};
 pub use script::EventScript;
 pub use shake::*;
 pub use shots::*;
@@ -197,9 +203,25 @@ pub struct EventCam {
     active: Option<play::Active>,
     /// The player's torpedo whose run shot starts at the time.
     cruise_due: Option<(UnitId, f64)>,
-    /// Ships lost near the player whose sinking shot waits for the hull to go under
-    /// ([`play::SINK_SHOT_DEPTH_SHARE`]), with the time of the loss.
-    sinking_due: Vec<(UnitId, f64)>,
+    /// Ships lost near the player whose sinking shot waits for the hull to go deep
+    /// enough ([`play::sink_shot_due`]).
+    sinking_due: Vec<UnitId>,
+    /// The player's running torpedoes with the ship each was aimed at: the TDC's locked
+    /// target in the snapshot published with the launch.
+    aimed: Vec<(UnitId, UnitId)>,
+    /// Torpedoes whose target-pass shot was raised.
+    passed: Vec<UnitId>,
+    /// Depth charges whose shot was raised, where they were in the last snapshot.
+    charges_near: Vec<DVec3>,
+    /// Aircraft attacking, with their targets (`AircraftAttacking`).
+    attacks: Vec<(UnitId, UnitId)>,
+    /// Aircraft whose plane-firing shot was raised in their present attack.
+    plane_fired: Vec<UnitId>,
+    /// The launch shake: when it started and its per-axis weights.
+    launch_shake: Option<(f64, [f64; 2])>,
+    /// The player's boat in the snapshot taken last: a shot out of the event range from it
+    /// does not start ([`play::out_of_range`]).
+    boat: Option<DVec3>,
 }
 
 impl EventCam {
@@ -326,6 +348,7 @@ impl EventCam {
     pub fn on_events(&mut self, events: &[SimEvent], snapshot: &Snapshot) {
         let player = snapshot.player.as_ref().map(|p| p.id);
         let now = snapshot.tick.seconds();
+        self.boat = player.and_then(|id| snapshot.unit(id)).map(|u| u.position);
         for e in events {
             match &e.kind {
                 SimEventKind::TorpedoFired {
@@ -333,6 +356,14 @@ impl EventCam {
                 } if Some(*shooter) == player => {
                     let at = e.tick.seconds();
                     self.running.push((*torpedo, at));
+                    if let Some(ship) = snapshot
+                        .player
+                        .as_ref()
+                        .and_then(|p| p.tdc.as_ref())
+                        .and_then(|t| t.tdc.lock)
+                    {
+                        self.aimed.push((*torpedo, ship));
+                    }
                     if snapshot
                         .unit(*torpedo)
                         .is_some_and(|u| opensh_present::effects::steam_torpedo(&u.class))
@@ -359,22 +390,21 @@ impl EventCam {
                             mouth,
                         });
                         self.last = None;
+                        self.launch_shake = None;
                     }
                 }
                 SimEventKind::TorpedoHit {
-                    torpedo,
-                    target,
-                    position,
+                    torpedo, position, ..
                 } if self.scripted() => {
                     if self.running.iter().any(|r| r.0 == *torpedo) {
-                        let heading = snapshot.unit(*torpedo).map_or(0.0, |u| u.heading);
-                        self.scripted_impact(
-                            *target,
-                            *position,
-                            heading,
-                            e.tick.seconds(),
-                            snapshot,
-                        );
+                        self.scripted_impact(*torpedo, *position, e.tick.seconds(), snapshot);
+                    }
+                    self.ended(*torpedo, None);
+                }
+                // An early detonation ends the torpedo with a blast too.
+                SimEventKind::TorpedoPremature { torpedo, position } if self.scripted() => {
+                    if self.running.iter().any(|r| r.0 == *torpedo) {
+                        self.scripted_impact(*torpedo, *position, e.tick.seconds(), snapshot);
                     }
                     self.ended(*torpedo, None);
                 }
@@ -411,6 +441,11 @@ impl EventCam {
     }
 
     fn observe_at(&mut self, snapshot: &Snapshot, now: f64) {
+        self.boat = snapshot
+            .player
+            .as_ref()
+            .and_then(|p| snapshot.unit(p.id))
+            .map(|u| u.position);
         let alive = |id: UnitId| {
             snapshot
                 .unit(id)
@@ -439,6 +474,19 @@ impl EventCam {
                 && u.id == f.torpedo
             {
                 self.last = Some((u.position, u.heading));
+                // The launch shot: a torpedo passing close to the camera shakes it (the
+                // camera's height on a calm sea).
+                if now - f.launched < SHOTS[0].start_s
+                    && self.launch_shake.is_none()
+                    && let Some(m) = f.mouth
+                    && let Some(boat) = snapshot.unit(m.boat)
+                {
+                    let (eye, _) = launch_shot(boat.position, boat.heading, m, &|_, _| 0.0);
+                    if launch_shake_due(eye, u.position) {
+                        let weights = Shake::weights(shake_seed(now, Some(f.torpedo)));
+                        self.launch_shake = Some((now, weights));
+                    }
+                }
             }
         }
     }
@@ -447,6 +495,8 @@ impl EventCam {
     fn ended(&mut self, torpedo: UnitId, hit: Option<Hit>) {
         self.running.retain(|r| r.0 != torpedo);
         self.steam.retain(|&t| t != torpedo);
+        self.aimed.retain(|a| a.0 != torpedo);
+        self.passed.retain(|&t| t != torpedo);
         let Some(f) = self.follow.as_mut().filter(|f| f.torpedo == torpedo) else {
             return;
         };
@@ -510,16 +560,17 @@ impl EventCam {
         self.impact = impact;
     }
 
-    /// The picture's blur radius (pixels) at simulation time `time` in a picture `width`
-    /// pixels wide: the data's impact blur after a hit, else 0.
-    pub fn blur(&self, time: f64, width: u32) -> f32 {
+    /// The picture's blur radius (pixels) at simulation time `time`: the data's impact
+    /// blur after a hit ([`ImpactShake::blur_px`]), else 0. The main blur's strength is a
+    /// size in pixels, so the picture's `_width` does not scale it.
+    pub fn blur(&self, time: f64, _width: u32) -> f32 {
         let hit_at = self
             .follow
             .and_then(|f| f.hit)
             .map(|h| h.at)
             .or_else(|| self.scripted_impact_start());
         match (hit_at, self.impact) {
-            (Some(at), Some(s)) => s.blur_px(time - at, width),
+            (Some(at), Some(s)) => s.blur_px(time - at),
             _ => 0.0,
         }
     }
@@ -543,12 +594,8 @@ impl EventCam {
         if let Some(h) = f.hit {
             let (eye, mut target) = hit_shot(h.position, h.heading, sea);
             if let Some(shake) = self.impact {
-                let (yaw, pitch) = shake.swing(time - h.at);
-                let look = target - eye;
-                let side = look.cross(DVec3::Y).normalize_or_zero();
-                target = eye
-                    + glam::DQuat::from_axis_angle(DVec3::Y, yaw)
-                        * (glam::DQuat::from_axis_angle(side, pitch) * look);
+                let weights = Shake::weights(shake_seed(h.at, Some(f.torpedo)));
+                target = shaken(eye, target, shake.swing(time - h.at, weights));
             }
             return Some(Camera::look_at(
                 local(eye),
@@ -565,6 +612,7 @@ impl EventCam {
             && let Some(boat) = pose_of(m.boat)
         {
             let (eye, target) = launch_shot(boat.position, boat.heading, m, sea);
+            let target = self.launch_shaken(eye, target, time);
             return Some(Camera::look_at(
                 local(eye),
                 local(target),
@@ -575,6 +623,7 @@ impl EventCam {
         }
         let pose = pose_of(f.torpedo)?;
         let (eye, target) = run_shot(pose.position, pose.heading, elapsed, sea);
+        let target = self.launch_shaken(eye, target, time);
         Some(Camera::look_at(
             local(eye),
             local(target),
@@ -583,6 +632,38 @@ impl EventCam {
             20_000.0,
         ))
     }
+
+    /// `target` swung by the launch shake at `time` while it lasts ([`LAUNCH_SHAKE`]).
+    fn launch_shaken(&self, eye: DVec3, target: DVec3, time: f64) -> DVec3 {
+        match self.launch_shake {
+            Some((at, weights)) => shaken(eye, target, LAUNCH_SHAKE.swing(time - at, weights)),
+            None => target,
+        }
+    }
+
+    /// The launch shake's start, when one was raised for the present launch.
+    pub fn launch_shake_start(&self) -> Option<f64> {
+        self.launch_shake.map(|s| s.0)
+    }
+}
+
+/// The look from `eye` at `target` turned by `yaw` about the vertical and `pitch` about
+/// the look's side axis (radians): the shaken look-at point.
+fn shaken(eye: DVec3, target: DVec3, (yaw, pitch): (f64, f64)) -> DVec3 {
+    if yaw == 0.0 && pitch == 0.0 {
+        return target;
+    }
+    let look = target - eye;
+    let side = look.cross(DVec3::Y).normalize_or_zero();
+    eye + glam::DQuat::from_axis_angle(DVec3::Y, yaw)
+        * (glam::DQuat::from_axis_angle(side, pitch) * look)
+}
+
+/// The seed of a shake's per-axis weights: the time it started (in milliseconds of
+/// simulation time) and the torpedo it belongs to.
+fn shake_seed(at: f64, torpedo: Option<UnitId>) -> u64 {
+    let ms = (at.max(0.0) * 1000.0).round() as u64;
+    ms ^ torpedo.map_or(0, |t| u64::from(t.0) << 40)
 }
 
 #[cfg(test)]

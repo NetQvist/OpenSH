@@ -25,7 +25,8 @@ pub mod event {
     pub const TORPEDO_LAUNCH_RIGHT: i32 = 3;
     /// The camera orbits a running torpedo.
     pub const TORPEDO_CRUISE: i32 = 4;
-    /// `Torpedo_Target_Left` (nothing in the engine raises it).
+    /// A torpedo comes near the ship it was aimed at (`Torpedo_Target_Left`; mirrored for
+    /// the right).
     pub const TORPEDO_TARGET_LEFT: i32 = 5;
     /// A torpedo hits the front left of a ship.
     pub const IMPACT_FRONT_LEFT: i32 = 6;
@@ -35,7 +36,7 @@ pub mod event {
     pub const IMPACT_BACK_LEFT: i32 = 8;
     /// A torpedo hits the back right of a ship.
     pub const IMPACT_BACK_RIGHT: i32 = 9;
-    /// A depth charge sinks and goes off.
+    /// A depth charge comes near the boat.
     pub const DEPTH_CHARGE: i32 = 10;
     /// A ship sinks.
     pub const SHIP_SINK: i32 = 11;
@@ -43,7 +44,7 @@ pub mod event {
     pub const PLANE_FIRE_BOMB: i32 = 12;
     /// An aircraft is followed.
     pub const PLANE_CRUISE: i32 = 13;
-    /// An aircraft is hit.
+    /// An aircraft explodes (shot down above the water).
     pub const PLANE_DAMAGED: i32 = 14;
     /// The mission ends with the boat under water.
     pub const END_MISSION_UNDERWATER: i32 = 15;
@@ -358,11 +359,7 @@ impl EventScript {
                 name: name_of(n.id).to_string(),
                 priority: t.get("Priority").and_then(|v| v.as_i32()).unwrap_or(0),
                 interrupt_same: t.number("IntrSamePrio").unwrap_or(0.0) != 0.0,
-                life: if life.is_finite() && life > 0.0 {
-                    life
-                } else {
-                    10.0
-                },
+                life: life_of(life),
                 camera,
                 target,
                 camera_follow: follow(cam),
@@ -389,5 +386,16 @@ fn follow_of(t: &opensh_formats::controllers::PropertyTree) -> Follow {
         translate: flags("Translation"),
         yaw: flags("Rotation")[1],
         default: DVec3::new(d(0), d(1), d(2)),
+    }
+}
+
+/// A shot's `LifeTime` as seconds: a positive value as it stands; 0 (or a missing or
+/// unreadable value) is no time limit, the shot ending only by its own gate or the event
+/// range (*ours*: the data's evident intent for a 0).
+pub fn life_of(life: f64) -> f64 {
+    if life.is_finite() && life > 0.0 {
+        life
+    } else {
+        f64::INFINITY
     }
 }
