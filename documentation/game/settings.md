@@ -73,10 +73,11 @@ when one is set); the options' Advanced realism page edits it (`game/front-end.m
 | `[Fidelity.<profile>]` `<switch>` | 0/1 | a pack option set apart from the data profile's shipped state (`pack_repair_time=0`); an extra or unknown name there is left out |
 
 The data profile is the one the data roots show (`FidelityOptions::data_profile`, set when
-the settings are read for the data, `config::load_for`): its section's options join the
-overrides, the other profiles' sections are kept as read and written back. A pack option an
-older file kept in `[Fidelity]` applies to the active data profile and is written to its
-section; without a known data profile (headless) the options stay in `[Fidelity]`.
+the settings are read for the data, `config::load_for`; a headless menu script's,
+`config::load_profiled`): its section's options join the overrides, the other profiles'
+sections are kept as read and written back. A pack option an older file kept in `[Fidelity]`
+applies to the active data profile and is written to its section; without a known data
+profile (other headless reads) the options stay in `[Fidelity]`.
 
 The page lists the profile, the escort doctrine and the switches: the pack options the
 active data profile carries (`config::offered`, `Tuning::offers`; stock none) and every

@@ -75,9 +75,6 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
 
 ## Fixes without a test
 Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S each.
-- The units the player hit saved with a career patrol, so a ship that sinks after a load is
-  still credited (`opensh` career run, `saves.md`).
-- A settings line of any length read whole (`opensh-formats` INI dialect).
 - Career and crew lists of any length: more flotillas, aces, ships sunk or longer names than
   any set ships (`opensh-campaign`).
 

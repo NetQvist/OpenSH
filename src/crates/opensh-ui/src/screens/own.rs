@@ -1,8 +1,9 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499, 90520–90599, 91500–91599, 91600–91619 and 91660–91679): the text of the pages only OpenSH has (graphics,
-//! controls, mod options, career import, advanced realism, game rules) and of what no set's string table words. [`crate::Ui::menu_string`]
-//! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
-//! line's text comes from").
+//! 90300–90499, 90520–90599, 91500–91599, 91600–91619 and 91660–91679): the text of the
+//! pages only OpenSH has (graphics, controls, mod options, career import, advanced realism,
+//! game rules) and of what no set's string table words. [`crate::Ui::menu_string`] resolves
+//! them after the set's own strings (`documentation/game/event-log.md`, "Where a line's text
+//! comes from").
 
 /// The graphics page's row labels, by [`super::graphics::Row`] (+0 … +19).
 pub const GRAPHICS_ROWS: u32 = 90300;

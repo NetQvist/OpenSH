@@ -60,7 +60,12 @@ impl Shell {
         let mut body = captured.release();
         game.save_parts(&mut body, self.sound.as_ref());
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
-        let owner = crate::saves::SaveOwner::of(&source, &body);
+        let mut owner = crate::saves::SaveOwner::of(&source, &body);
+        if playing {
+            // Taking command branches off the replay: never over an ironman career's one
+            // save (that would put the career back to the replay's moment).
+            owner.ironman = None;
+        }
         // A named save during a playback is named with the game time.
         let commanded;
         let target = match target {

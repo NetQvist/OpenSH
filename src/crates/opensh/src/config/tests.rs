@@ -587,3 +587,19 @@ fn save_options_round_trip_and_default_to_autosave_on() {
         }
     );
 }
+
+/// A headless menu script's settings take the active data profile's pack options, as the
+/// window's do.
+#[test]
+fn a_profiled_load_applies_the_active_packs_options() {
+    let dir = std::env::temp_dir().join(format!("opensh-profiled-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(FILE_NAME);
+    std::fs::write(&file, "[Fidelity.oae]\npack_collision_damage=0\n").unwrap();
+    let model = RealismModel::default();
+    let oae = load_profiled(Some(&file), &model, "oae").fidelity;
+    assert_eq!(oae.overrides.get("pack_collision_damage"), Some(&false));
+    let stock = load_profiled(Some(&file), &model, "stock").fidelity;
+    assert!(!stock.overrides.contains_key("pack_collision_damage"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

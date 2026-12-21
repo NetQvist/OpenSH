@@ -511,7 +511,10 @@ impl DataReload {
             }
         }
         if let Some(t) = &self.tuning {
-            state.set_tuning(t.clone());
+            // As a start or load installs it: the data profile's pack defaults, then the
+            // running game's pack-option overrides on top, so a reload keeps them.
+            state.fidelity.pack_defaults = t.pack_defaults();
+            state.set_tuning(t.with_pack_options(&state.fidelity));
         }
         let mut lines = self.report(state);
         lines.extend(late.iter().map(ToString::to_string));
@@ -674,6 +677,46 @@ mod tests {
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("keeps the table as it was"), "{lines:?}");
         assert!((st.damage.location_damage(id, room) - 0.25).abs() < 1e-12);
+    }
+
+    /// A reloaded tuning keeps the running game's pack-option overrides: an option the
+    /// player turned off stays off, its values neutral.
+    #[test]
+    fn a_reloaded_tuning_keeps_the_pack_option_overrides() {
+        use crate::fidelity::Switch;
+        use crate::tuning::Tuning;
+        let shipped = Tuning::ship(
+            Tuning {
+                equipment_repair_factor: 60.0,
+                ..Tuning::default()
+            },
+            &Default::default(),
+        );
+        assert!(shipped.offers(Switch::PackRepairTime));
+        let mut st = SimState::new(1);
+        st.fidelity.set(Switch::PackRepairTime, false);
+        DataReload {
+            tuning: Some(shipped.clone()),
+            ..DataReload::default()
+        }
+        .apply(&mut st);
+        assert_eq!(
+            st.fidelity.pack_defaults.get(&Switch::PackRepairTime),
+            Some(&true)
+        );
+        assert_eq!(
+            st.tuning.equipment_repair_factor,
+            Tuning::default().equipment_repair_factor,
+            "the override stays: off, neutral"
+        );
+        // Without an override the shipped state.
+        st.fidelity.overrides.clear();
+        DataReload {
+            tuning: Some(shipped.clone()),
+            ..DataReload::default()
+        }
+        .apply(&mut st);
+        assert_eq!(st.tuning, shipped);
     }
 
     #[test]

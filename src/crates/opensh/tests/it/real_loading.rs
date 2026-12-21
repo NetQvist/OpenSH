@@ -114,7 +114,7 @@ fn real_hot_reload_of_unchanged_data_changes_nothing() {
         let profile = opensh::profile::SetRules::detect(vfs).profile;
         let tuning = opensh::session::data_tuning(vfs, profile, None);
         let mut state = scenario.state;
-        state.set_tuning(tuning.clone());
+        opensh::profile::install_tuning(&mut state, &tuning);
         run(&mut state, 60, &[]);
         let mut walked = vfs.clone();
         assert!(walked.rescan().unwrap().is_empty(), "{set}: a file changed");

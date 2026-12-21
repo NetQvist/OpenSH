@@ -92,6 +92,15 @@ pub fn load_for(
     load_over(path, defaults)
 }
 
+/// [`load`] for the active data profile `profile` (`[Fidelity.<profile>]` joins the
+/// overrides, as [`load_for`] does) without the data's language defaults: for a headless
+/// menu script.
+pub fn load_profiled(path: Option<&Path>, model: &RealismModel, profile: &str) -> Settings {
+    let mut defaults = defaults(model);
+    defaults.fidelity.data_profile = profile.to_string();
+    load_over(path, defaults)
+}
+
 /// The text language of a run without the front end (headless): the settings file's
 /// (`--config`), else the data's (`opensh_assets::language::data_text_language`).
 pub fn text_language(path: Option<&Path>, vfs: &opensh_vfs::Vfs) -> String {

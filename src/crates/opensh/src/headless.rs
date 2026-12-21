@@ -685,7 +685,12 @@ pub fn menu_launch(
 ) -> Result<Option<Loaded>> {
     let steps = crate::menu::parse_script(script)?;
     let realism = crate::menu::realism_model(vfs);
-    let settings = crate::config::load(args.config.as_deref(), &realism);
+    // The active data profile's pack options (`[Fidelity.<profile>]`) apply, as in the window.
+    let settings = crate::config::load_profiled(
+        args.config.as_deref(),
+        &realism,
+        profile.settings.id().as_str(),
+    );
     let mut front = FrontEnd::open(vfs.roots(), settings, realism, false, rules.profile)?;
     front.stack.data.mod_options = profile.mod_options_page();
     let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);

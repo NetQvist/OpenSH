@@ -122,8 +122,11 @@ state at that tick, through the patrol save's own path (`replay::take_command`,
 continues as a normal game: the recorded orders stop and the player's start (test
 `taking_command_saves_the_playback_state_as_a_patrol_that_loads`: its state hash equals the
 playback's). Its name carries a note of the game time it was taken at
-(`replay::command_name`: `Night attack (replay 1h02m05s)`). A multiplayer battle's replay is
-refused (*ours*: only single-player games branch).
+(`replay::command_name`: `Night attack (replay 1h02m05s)`), also for a replay of an ironman
+career: it never goes to the career's one save (`window/shell/saves.rs`, *ours*: a branch
+must not put the career back). Quick saves and autosaves are not written during a playback
+(`game/saving.md`). A multiplayer battle's replay is refused (*ours*: only single-player
+games branch).
 
 ## After-action map
 

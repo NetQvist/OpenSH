@@ -31,3 +31,4 @@ Paths in backticks inside `documentation/` are relative to `documentation/` (e.g
 | `astronomy.md` | Sun and moon positions, moon phase, twilight (`opensh-core::astro`). | touching day/night or celestial positions. |
 | `audio/README.md` | The sound engine: sound bank, mixer, 3D sound, event → sound mapping for the game. | changing sound playback or which event plays which sound. |
 | `saves.md` | Save files: header, versions and upgrades, end marker, career and patrol saves. | changing what a save file holds. |
+| `save-contents.md` | What each member of a patrol save holds: the simulation's subsystems, the game's, a campaign or career patrol's and the window's parts. | adding state to a patrol save or reading one. |

@@ -110,7 +110,7 @@ or not, and reports "no data file changed" when nothing did.
 | Unit classes | a unit folder's `.cfg` and `.sim` (`data/Sea`, `data/Submarine`, `data/Air`) | the class's parameters, read again as at the mission's load; every unit of the class follows |
 | Damage zones | `Zones.cfg`, a unit folder's `.zon` | the class's hull record; the player's boat's compartments, outer zones, equipment items, armour rule and hull armour (the boats whose zones come from the data) |
 | Sensors | a unit folder's `.sns`, the library's sensor files, `Sensors.cfg`, `Sim.cfg`, `Contacts.cfg` | the AI units' hydrophone, sonar, radar and eyes of their fit; the visual, acoustic, radar and warning constants and the escorts' constants |
-| Tuning | whatever the profile reads | the simulation's tuning, read again (`opensh::session::data_tuning`) and applied when it differs |
+| Tuning | whatever the profile reads | the simulation's tuning, read again (`opensh::session::data_tuning`) and applied when it differs, with the running game's pack-option overrides on top as at a start or load |
 | Interface layouts | `data/Menu/*.ini`, `*.txt` | the menus, built again at their next opening; the HUD pages from the next mission |
 | Effects | the particle and material libraries | the renderer's effect definitions, when the effects are the same list in the same order as at the start (the running game holds their ids); otherwise needs a restart |
 | Anything else | models, textures, missions, campaign layers | not applied: reported as needing a restart |

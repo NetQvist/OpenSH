@@ -120,6 +120,10 @@ Coast defences are read ahead the same way: the worker builds its own `LandCatal
 reads a land class's `data/Land` folder (`.eqp`, `.sim`, `.zon` and the model `.dat`, which a
 site's strength reads as bytes), and the damage zones table (`Zones.cfg`) at the start, so
 `land::add_sites` of a land group entering reads nothing.
+The debug mode's hot reload (`game/debug.md`, "Hot reload of the data") reads the changed
+tables on a helper thread of its own (`hot reload read`, `sim_thread::data_changed`); the
+simulation thread only applies them at a tick boundary; the data walk and the tuning run on
+the window's watcher thread (`hot_reload::Watcher`).
 **Streaming ahead** (`campaign::ahead::PlacementsAhead`): a streaming update (once a game
 minute) used to place the campaign's groups for the next update's time on the ticking
 thread, to know which classes to read ahead (the groups within 1.25 × the leave radius), and
