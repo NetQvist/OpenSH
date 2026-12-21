@@ -184,7 +184,8 @@ impl VisualConfig {
 }
 
 /// An enemy ship's or boat's eyes: band (m), lowest target top (m), `MinSurface` (m²), own sensitivity (0:
-/// `Sim.cfg`'s) and bearing limits (radians off the bow, both sides).
+/// `Sim.cfg`'s), bearing limits (radians off the bow, both sides) and whether the record is
+/// the packs' wolfpack record (`pack_eye`, known by its range).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct AiEyeLimits {
     pub(super) band: (f64, f64),
@@ -192,12 +193,14 @@ pub(super) struct AiEyeLimits {
     pub(super) min_surface: f64,
     pub(super) sensitivity: f64,
     pub(super) bearings: (f64, f64),
+    pub(super) pack: bool,
 }
 
 /// The eyes of enemy unit `id` (not an aircraft): the visual record its `.sns` links on
 /// the date, or the default eyes (twoteam/ai_escorts_spec_two_team.md 2.13 (A): each
-/// class's own record, the packs' `WP_Visual` too), `AI_Visual`'s values without a fit.
-/// Always some: a unit left without eyes gets the default ones.
+/// class's own record, the packs' wolfpack record too, which sees by its own rule where the
+/// profile gives one, `pack_eye`), `AI_Visual`'s values without a fit. Always some: a unit
+/// left without eyes gets the default ones.
 pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
     use crate::asw::data::EyeFit;
     let cfg = &state.sensors.visual;
@@ -208,6 +211,7 @@ pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
             min_surface: e.min_surface,
             sensitivity: e.sensitivity,
             bearings: e.bearings,
+            pack: e.is_pack_record(),
         }),
         _ => Some(AiEyeLimits {
             band: (cfg.ai_min_range, cfg.ai_range),
@@ -215,6 +219,7 @@ pub(super) fn ai_eye(state: &SimState, id: UnitId) -> Option<AiEyeLimits> {
             min_surface: 0.0,
             sensitivity: cfg.ai_sensitivity,
             bearings: (0.0, std::f64::consts::PI),
+            pack: super::pack_eye::is_pack_record(cfg.ai_range),
         }),
     }
 }

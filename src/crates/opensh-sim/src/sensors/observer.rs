@@ -97,6 +97,10 @@ struct Observer<'a> {
     /// The visibility × this: the pack option's night cut on the player's lookouts
     /// ([`night_cut`]); 1 for the enemy's eyes and with the option off.
     night_cut: f64,
+    /// An enemy eye with the packs' wolfpack record under the data set's rule
+    /// (`pack_eye`; `None`: the enemy's rule as usual), and the weather level it reads.
+    pack: Option<pack_eye::PackEye>,
+    weather_level: i64,
 }
 
 impl<'a> Observer<'a> {
@@ -147,6 +151,13 @@ impl<'a> Observer<'a> {
         };
         // The eye's band: its set's range (the data's long contact range without a set).
         let cap = unit_eye_cap(state, observer, through_periscope);
+        // The packs' wolfpack record sees by its own rule where the data set's profile
+        // gives one (`pack_eye`).
+        let pack = own_eye
+            .flatten()
+            .filter(|e| e.pack)
+            .and(state.tuning.pack_eye);
+        let weather_level = pack.map_or(0, |_| pack_eye::weather_level(state));
         let (min_range, min_height, min_surface, sensitivity) = match own_eye.flatten() {
             Some(e) => (e.band.0, e.min_height, e.min_surface, e.sensitivity),
             None => (cfg.ai_min_range, cfg.ai_min_height, 0.0, cfg.ai_sensitivity),
@@ -182,6 +193,8 @@ impl<'a> Observer<'a> {
             wave_height,
             own_share: speed_share(state, observer, body.speed),
             night_cut: night_cut(state, ai_observer, body.position, night_visibility),
+            pack,
+            weather_level,
         }
     }
 }
@@ -290,6 +303,17 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
         && super::blocking::blocked(look.state, look.index, ob.observer, UnitId(t as u32), s.top)
     {
         return Some(0.0);
+    }
+    // The packs' wolfpack eye: its level from the distance and the weather level alone, in
+    // place of the fall-off and the factors (`pack_eye`); a manned eye only.
+    if let Some(pack) = ob.pack {
+        let level = pack.level(distance, ob.weather_level);
+        let rate = pack_eye::rate(level, &cfg.ai_keys(), ob.sensitivity);
+        return Some(if ob.lookout > 0.0 {
+            rate * ob.lookout
+        } else {
+            0.0
+        });
     }
     // The weather at the observer too (the thicker of the two places; the sea the
     // observer's), with the pack option's night cut on the player's lookouts.

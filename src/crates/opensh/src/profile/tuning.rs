@@ -91,6 +91,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
         }
         log_value("PackTypeDepth", &r);
     }
+    t.pack_eye = pack_eye(settings);
     if let Some(g) = global.as_ref() {
         t.sensor_factors = sensor_factors(g);
         if let Some(d) = t.sensor_factors.night_fog_distance.as_mut() {
@@ -109,6 +110,31 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     t.fixed_front_radar &= front_radar_mod_applied(vfs, settings);
     tracing::info!("simulation tuning: {t:?}");
     t
+}
+
+/// The packs' wolfpack eye (`opensh_sim::sensors::pack_eye`): `[SENSORS] PackEyeNear`,
+/// `PackEyeFar` (m) and `PackEyeCertain` (the certain level), all three or none (*reference*,
+/// no data key; stock: none, an ordinary eye).
+fn pack_eye(settings: &ProfileSettings) -> Option<opensh_sim::sensors::pack_eye::PackEye> {
+    let value = |key: &str| {
+        settings
+            .get_f64("SENSORS", key)
+            .inspect(|r| log_value(key, r))
+            .map(|r| r.value)
+    };
+    let (near, far, certain) = (
+        value("PackEyeNear"),
+        value("PackEyeFar"),
+        value("PackEyeCertain"),
+    );
+    let eye = opensh_sim::sensors::pack_eye::PackEye::new(near, far, certain);
+    if eye.is_none() && (near.is_some() || far.is_some() || certain.is_some()) {
+        tracing::warn!(
+            "profile PackEyeNear/PackEyeFar/PackEyeCertain: needs all three, 0 <= near <= \
+             far: {near:?} {far:?} {certain:?}; an ordinary eye"
+        );
+    }
+    eye
 }
 
 /// The packs' hydrophone block (`opensh_sim::tuning::Tuning::hydrophone_block_depth`):

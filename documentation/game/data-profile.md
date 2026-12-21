@@ -37,6 +37,11 @@ file next to the settings file. From the data set:
   `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its optional tower mod, the
   option the profile's `FixedFrontRadarMod` names, is laid over the data;
   `simulation/sensors-radar.md`);
+  `PackEyeNear`, `PackEyeFar`, `PackEyeCertain` (the packs' wolfpack eye, `1000`, `6000`,
+  `10000` in OAE and GWX, *reference*, all three or none: `simulation/sensors.md`,
+  "Detection rule"),
+  `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its tower option, `Stiebler
+  Turms`, is laid over the data; `simulation/sensors-radar.md`);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,

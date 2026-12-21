@@ -33,7 +33,8 @@ use crate::state::{ClassParams, UnitClass};
 /// AI sensor library (`obj_Sensor` bodies).
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
 /// The AI sensor libraries a unit's `.sns` may link a visual record from (the packs add
-/// two to the stock one; twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+/// two to the stock one; twoteam/ai_escorts_spec_two_team.md 2.13 (A)). The packs' wolfpack
+/// library holds the wolfpack visual record ([`AiEye::is_pack_record`]).
 pub const AI_SENSOR_LIBRARIES: [&str; 3] = [
     AI_SENSORS_DAT,
     "data/Library/AI_Sensors_WP.dat",
@@ -62,6 +63,13 @@ pub struct AiEye {
 }
 
 impl AiEye {
+    /// Whether this is the packs' wolfpack record, known by its `MaxRange`
+    /// (`sensors::pack_eye::is_pack_record`): it sees by the wolfpack eye's rule where the
+    /// data set's profile gives one (`Tuning::pack_eye`).
+    pub fn is_pack_record(&self) -> bool {
+        crate::sensors::pack_eye::is_pack_record(self.band.1)
+    }
+
     /// The default eyes of a unit left without a visual record (twoteam/
     /// ai_escorts_spec_two_team.md 2.13 (A)): range 0–10 000 m, height band from the
     /// surface, full arcs, no minimum area, the `Sim.cfg` visual sensitivity.

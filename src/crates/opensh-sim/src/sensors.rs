@@ -30,6 +30,7 @@ pub mod impairment;
 pub mod intercept;
 pub mod library;
 mod observer;
+pub mod pack_eye;
 mod pass;
 pub mod periscope;
 pub mod radar;

@@ -163,3 +163,49 @@ fn real_units_library_with_a_spaced_name_names_its_guns() {
         println!("{label}: {pairs} spaced library pairs");
     }
 }
+
+/// The packs' wolfpack visual record, known by its range (`sensors::pack_eye`, never by its
+/// name): one in OAE's and GWX's AI sensor libraries, none in stock; the ship and submarine
+/// classes whose `.sns` links it on a mid-war date are listed (at least one in each pack).
+#[test]
+#[ignore]
+fn real_units_wolfpack_eye() {
+    use opensh_sim::asw::AswLibrary;
+    use opensh_sim::asw::data::EyeFit;
+
+    for (label, vfs) in data_sets() {
+        let lib = AswLibrary::load(&vfs);
+        let records: Vec<&str> = lib
+            .eyes
+            .values()
+            .filter(|e| e.is_pack_record())
+            .map(|e| e.name.as_str())
+            .collect();
+        let catalog = UnitCatalog::build(&vfs);
+        let mut carriers = Vec::new();
+        for e in catalog.entries() {
+            if e.kind == UnitKind::Aircraft {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            if let EyeFit::Own(eye) = lib.fit(&vfs, &class, 19420601).eye
+                && eye.is_pack_record()
+            {
+                carriers.push(e.class_name.clone());
+            }
+        }
+        println!(
+            "{label}: {} wolfpack visual record(s) {records:?}; {} class(es) carry it: {carriers:?}",
+            records.len(),
+            carriers.len()
+        );
+        if label == "stock" {
+            assert!(records.is_empty() && carriers.is_empty());
+        } else {
+            assert_eq!(records.len(), 1, "{label}");
+            assert!(!carriers.is_empty(), "{label}");
+        }
+    }
+}

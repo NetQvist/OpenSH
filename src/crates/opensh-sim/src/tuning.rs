@@ -439,6 +439,11 @@ pub struct Tuning {
     /// after every load (`sensors::radar`), and the watch's fog warning is given only
     /// shallower than her type's depth + 2 m (`attention`).
     pub pack_type_depth: Option<[f64; 4]>,
+    /// The packs' wolfpack eye: a visual record of the packs' wolfpack range sees by
+    /// distance and weather level alone (`sensors::pack_eye`; profile `[SENSORS]
+    /// PackEyeNear`, `PackEyeFar`, `PackEyeCertain`, *reference*; `None`: stock, an
+    /// ordinary eye).
+    pub pack_eye: Option<crate::sensors::pack_eye::PackEye>,
     /// The enemy notices a boat's radar and takes a fix on it (`sensors::intercept`; our own
     /// rule, off: twoteam/behaviour_spec_two_team.md 2.13 (A), nothing in the original
     /// detects the boat's radar or radio).
@@ -486,6 +491,7 @@ impl Default for Tuning {
             sensor_factors: crate::sensors::factors::SensorFactors::default(),
             radar_resumes_after_waves: false,
             pack_type_depth: None,
+            pack_eye: None,
             enemy_radar_intercept: false,
             radar_clutter: false,
             estimate_range: RangeRounding::default(),

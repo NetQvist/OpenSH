@@ -35,6 +35,7 @@ without tuning are unchanged.
 | `polar_wind_floor` | the lowest wind of a weather change in far northern waters (`sensors-light-weather.md`, Weather: Changes) | 7.5 m/s (stock, GWX) | `[WEATHER] PolarWindFloor` (OAE 5) |
 | `radar_resumes_after_waves` | the boat's radar after high waves (`sensors-radar.md`, Radar: High waves) | off (stays off) | `[SENSORS] RadarResumesAfterWaves` (OAE, GWX true; profile) |
 | `pack_type_depth` | the player's radar off below her type's depth and after a load (`sensors-radar.md`, Radar: Type depth and loads); the fog warning's depth gate (`attention.md`) | none | `[SENSORS] PackTypeDepth` (OAE, GWX II 12, VII 13, IX 13.6, XXI 16 m; *reference*) |
+| `pack_eye` | the wolfpack eye: an enemy visual record of 29 999 m sees by distance and weather level alone (`sensors.md`, Detection rule: Wolfpack eye) | none (an ordinary eye) | `[SENSORS] PackEyeNear`, `PackEyeFar`, `PackEyeCertain`, all three or none (OAE, GWX 1000 m, 6000 m, 10 000; *reference*) |
 | `night_visibility` | the night-vision factor, only with the pack option `pack_night_vision_cut` (off in every set): the player's lookouts' visibility × a factor ramping from 1 at sun height 0° to this at −15°; never the enemy's eyes (`sensors-light-weather.md`, Night-vision cut) | 1 | `[SENSORS] NightVisibility` (OAE and GWX 0.5; the patch settings file `Val2`) |
 
 Tests: `tuning.rs` unit

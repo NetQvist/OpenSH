@@ -620,3 +620,107 @@ fn real_sensors_light_scan() {
     }
     println!("ranges (m): {RANGES:?}");
 }
+
+/// The packs' wolfpack eye: an enemy boat whose visual record has the wolfpack range
+/// (`sensors::pack_eye`) at the origin and a stopped small merchant `range` metres north of
+/// it; the player's boat 500 m south of the enemy boat. `rule`: the packs' profile values on
+/// (else none, as in stock); `max_range` the record's `MaxRange`.
+fn pack_scene(range: f64, rule: bool, max_range: f64) -> (SimState, UnitId, UnitId) {
+    use opensh_sim::asw::AswFit;
+    use opensh_sim::asw::data::{AiEye, EyeFit};
+    use opensh_sim::sensors::pack_eye::PackEye;
+
+    let (mut state, boat, merchant) = scenario(range, 0.0);
+    state.bodies[boat.index()].position = DVec3::new(0.0, 0.0, 500.0);
+    let class = state.units[boat.index()].class;
+    let pack = state.spawn(
+        "pack boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        false,
+        Body::default(),
+    );
+    opensh_sim::asw::set_fit(
+        &mut state,
+        pack,
+        AswFit {
+            eye: EyeFit::Own(AiEye {
+                band: (0.0, max_range),
+                ..AiEye::default_eyes()
+            }),
+            ..AswFit::default()
+        },
+    );
+    state.detail.set_force_full(true);
+    state.tuning.pack_eye = rule
+        .then(|| PackEye::new(Some(1000.0), Some(6000.0), Some(10_000.0)))
+        .flatten();
+    (state, pack, merchant)
+}
+
+/// The packs' wolfpack eye sees a ship within the far range at its first round, by day and
+/// by night (its level replaces the fall-off and the factors), never beyond the far range
+/// nor in the heaviest fog.
+#[test]
+fn the_wolfpack_eye_sees_for_certain_within_its_far_range() {
+    const RECORD: f64 = opensh_sim::sensors::pack_eye::PACK_EYE_RANGE;
+    let gained = |range: f64, daylight: f64, fog_level: Option<i64>, seconds: f64| {
+        let (mut state, pack, merchant) = pack_scene(range, true, RECORD);
+        state.sensors.environment.daylight = daylight;
+        if let Some(level) = fog_level {
+            state.sensors.environment.visibility =
+                opensh_core::visibility::fog_level_visibility(level);
+        }
+        let mut events = Vec::new();
+        run(&mut state, seconds, &mut events);
+        first(&events, true, pack, merchant)
+    };
+    // At once: the first round ends within 1.3 s.
+    for range in [900.0, 3000.0] {
+        let t = gained(range, 1.0, None, 2.0).expect("seen at once");
+        assert!(t <= 1.35, "{range} m: seen after {t} s");
+        let t = gained(range, 0.0, None, 2.0).expect("seen at once at night");
+        assert!(t <= 1.35, "{range} m at night: seen after {t} s");
+    }
+    assert_eq!(
+        gained(6500.0, 1.0, None, 60.0),
+        None,
+        "beyond the far range"
+    );
+    assert_eq!(gained(900.0, 1.0, Some(3), 60.0), None, "the heaviest fog");
+    assert!(gained(900.0, 1.0, Some(2), 2.0).is_some(), "lighter fog");
+}
+
+/// Without the packs' rule (stock) the same record is an ordinary eye: the enemy's rule
+/// with its fall-off and factors (nothing at night; a mean time far beyond the wolfpack
+/// eye's far range by day); the rule leaves an ordinary record alone.
+#[test]
+fn the_wolfpack_rule_leaves_ordinary_eyes_alone() {
+    const RECORD: f64 = opensh_sim::sensors::pack_eye::PACK_EYE_RANGE;
+    let eta = |range: f64, rule: bool, max_range: f64, daylight: f64| {
+        let (mut state, pack, merchant) = pack_scene(range, rule, max_range);
+        state.sensors.environment.daylight = daylight;
+        let mut events = Vec::new();
+        run(&mut state, 1.5, &mut events);
+        (
+            state.sensors.time_to_detect(pack, merchant),
+            first(&events, true, pack, merchant),
+        )
+    };
+    // The record under the ordinary rule: nothing at night, a mean time at 12 km by day.
+    assert_eq!(eta(3000.0, false, RECORD, 0.0), (None, None), "night");
+    let (far, _) = eta(12_000.0, false, RECORD, 1.0);
+    assert!(far.is_some_and(|t| t > 0.0), "{far:?}");
+    // Under the rule: nothing beyond the far range, held at once within it at night.
+    assert_eq!(eta(12_000.0, true, RECORD, 1.0), (None, None));
+    assert_eq!(eta(3000.0, true, RECORD, 0.0).0, Some(0.0));
+    // An ordinary record the same with the packs' rule on or off.
+    for (range, daylight) in [(3000.0, 1.0), (7000.0, 1.0), (3000.0, 0.3)] {
+        assert_eq!(
+            eta(range, true, 8000.0, daylight),
+            eta(range, false, 8000.0, daylight),
+            "{range} m, daylight {daylight}"
+        );
+    }
+}
