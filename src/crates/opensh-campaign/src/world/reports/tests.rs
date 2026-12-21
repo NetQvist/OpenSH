@@ -67,16 +67,55 @@ fn a_group_is_reported_once_per_slot_by_the_boat_near_it() {
     );
     assert!(first.grid.len() >= 4, "{}", first.grid);
     let texts = WorldTexts::from_table(StringTable::parse(
-        b"[STRINGS]\n4256=small group\n816=heard %s %s, %s, heading %s, %s kn\n",
+        b"[STRINGS]\n2114=east\n4251=our\n4252=enemy\n4256=small group\n\
+        816=heard %s %s, %s, heading %s, %s kn\n",
     ));
     let text = first.text(&texts);
     assert!(
-        text.contains("small group (6 ships)") && text.contains("heading 090"),
+        text.contains("heard enemy small group, ") && text.contains("heading east, "),
         "{text}"
     );
-    // An Allied player hears nothing of an Allied convoy.
+    // An Allied player hears of the Allied convoy too, as his own side's, from headquarters.
     let mut r = ContactReports::new(1);
-    assert!(r.update(&c, t, boat, 1).reports.is_empty());
+    let start = CampaignTime::from_codes(19410101, 600).unwrap();
+    let mut at = start;
+    let own = loop {
+        if let Some(own) = r.update(&c, at, boat, 1).reports.pop() {
+            break own;
+        }
+        at = at.plus_minutes(30.0);
+        assert!(at.minutes_since(start) < 24 * 60, "never reported");
+    };
+    assert_eq!(own.standing, Standing::Friendly);
+    assert_eq!(own.reporter, Reporter::Headquarters);
+    assert!(own.text(&texts).contains("our small group"));
+}
+
+/// The sighting lines are about enemies; a neutral convoy is named as one.
+#[test]
+fn a_neutral_convoy_is_reported_as_neutral() {
+    let texts = WorldTexts::from_table(StringTable::parse(
+        b"[STRINGS]\n2125=NNW\n4202=Sighted, %d kn, %d\n4250=neutral\n4257=convoy\n\
+        4260=lone warship\n816=heard %s %s, %s, heading %s, %d kn\n",
+    ));
+    let mut r = ContactReport {
+        kind: ContactKind::Convoy,
+        size: ContactSize::Medium,
+        course_deg: 348.0,
+        speed_kn: 7.9,
+        ..ContactReport::default()
+    };
+    assert!(r.text(&texts).contains("Sighted"));
+    r.standing = Standing::Neutral;
+    let text = r.text(&texts);
+    assert!(text.contains("heard neutral convoy, "), "{text}");
+    assert!(text.contains("heading NNW, 7 kn"), "{text}");
+    r.kind = ContactKind::Ships;
+    r.warship = true;
+    assert_eq!(r.kind_word(&texts), "lone warship");
+    assert_eq!(compass_text_id(0.0), 2110);
+    assert_eq!(compass_text_id(359.0), 2110);
+    assert_eq!(compass_text_id(90.0), 2114);
 }
 
 #[test]
@@ -201,13 +240,19 @@ fn groups_are_sized_and_named_by_the_data() {
 fn contacts_cfg_text_gives_decay_times_ranges_and_sizes_with_stock_fallbacks() {
     let text = b"[ContactSettings]\r\nDisplay Range To Important Radio Contacts=500\t;[>0] kilometers\r\n\
         Decay Time For Precise Sensor Contacts=90\r\nDecay Time For Imprecise Sensor Contacts=300\r\n\
-        Decay Time For Opportunity Radio Contacts=21600\r\nLarge Contact Min Size=16\r\n";
+        Decay Time For Opportunity Radio Contacts=21600\r\nLarge Contact Min Size=16\r\n\
+        [ContactSpeeds]\r\nConvoy=0.1,5,9,12 ;[kts]\r\n";
     let rc = RadioContacts::parse(text);
     assert_eq!(rc.important_range_m, 500_000.0);
     assert_eq!(rc.precise_decay_s, 90.0);
     assert_eq!(rc.imprecise_decay_s, 300.0);
     assert_eq!(rc.opportunity_decay_min, 360.0);
     assert_eq!(rc.sizes.large, 16);
+    let class = |kn| rc.speed_class(kn);
+    assert_eq!(
+        [class(0.0), class(4.9), class(5.0), class(12.0)],
+        [0, 1, 2, 4]
+    );
     // Keys the file lacks keep stock's values.
     let stock = RadioContacts::default();
     assert_eq!(rc.opportunity_range_m, stock.opportunity_range_m);

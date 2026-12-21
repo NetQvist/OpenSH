@@ -55,6 +55,8 @@ impl Game {
             }
             GameOp::Request { request, order } => self.patrol_request(request, &order),
             GameOp::OfficerSolution => self.officer_solution(),
+            GameOp::TorpedoTarget(order) => self.torpedo_target(order),
+            GameOp::GunTarget(order) => self.gun_target(order),
             GameOp::MapTool(tool) => {
                 let out = self.map.press_tool(tool);
                 self.apply_map(out);
@@ -213,6 +215,68 @@ impl Game {
             self.attack_action(AttackAction::Lock);
             self.attack_action(AttackAction::Send);
         }
+    }
+
+    /// The weapons officer locks the TDC on the target he finds; with assisted targeting
+    /// his estimate goes to the TDC with it.
+    fn torpedo_target(&mut self, order: opensh_hud::officer_targets::TargetOrder) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let range = self.scene.combat_view.crew.torpedo_recommended;
+        let found = opensh_hud::officer_targets::torpedo_target(&snap, order, range);
+        self.target_answer(order, found.is_some());
+        let Some(target) = found else {
+            return;
+        };
+        let pick = opensh_hud::tdc_panel::TargetPick::Unit(target);
+        self.attack_action_on(AttackAction::Lock, pick);
+        let assisted = snap
+            .player
+            .as_ref()
+            .is_some_and(|p| !p.realism.manual_targeting);
+        if assisted {
+            self.attack_action_on(AttackAction::Send, pick);
+        }
+    }
+
+    /// The watch officer gives the deck gun the target he finds.
+    fn gun_target(&mut self, order: opensh_hud::officer_targets::TargetOrder) {
+        use opensh_sim::guns::{GunCommand, GunStation};
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let combat = &self.scene.combat_view;
+        let found = opensh_hud::officer_targets::gun_target(
+            &snap,
+            order,
+            combat.crew.deck_recommended,
+            &combat.stations,
+        );
+        self.target_answer(order, found.is_some());
+        if let (Some(target), Some(me)) = (found, self.link.player_id()) {
+            self.link.order(
+                me,
+                opensh_sim::Command::Guns(GunCommand::Target {
+                    station: GunStation::Deck,
+                    target: Some(target),
+                }),
+            );
+        }
+    }
+
+    fn target_answer(&mut self, order: opensh_hud::officer_targets::TargetOrder, found: bool) {
+        let Some(snap) = self.link.latest() else {
+            return;
+        };
+        let id = if found {
+            order.answer()
+        } else {
+            order.none_found()
+        };
+        let line = self.log.messages().text(id).to_string();
+        self.log.push(snap.tick, line);
+        self.hud.dirty = true;
     }
 
     fn gramophone(&mut self, order: opensh_gamesound::gramophone::GramophoneOrder) {

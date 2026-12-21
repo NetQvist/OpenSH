@@ -335,6 +335,20 @@ impl PatrolStreamer {
                 heard_at: (r.at.0 - self.start.time.0) as f64 * 60.0,
                 important: r.warship,
                 ships: r.ships,
+                group: r.group,
+                side: match r.standing {
+                    opensh_campaign::world::Standing::Neutral => opensh_sim::Side::Neutral,
+                    opensh_campaign::world::Standing::Friendly => opensh_sim::Side::Axis,
+                    opensh_campaign::world::Standing::Enemy => opensh_sim::Side::Allies,
+                },
+                kind: r.kind,
+                size: r.size,
+                course_deg: r.course_deg,
+                speed_kn: r.speed_kn,
+                clock: {
+                    let (.., hour, minute) = r.at.ymd_hm();
+                    (hour, minute)
+                },
             })
             .collect()
     }
@@ -774,6 +788,10 @@ fn group_report(
         kind,
         ships: alive.len(),
         size,
+        standing: opensh_campaign::world::Standing::of(
+            world::side_code(state.units[first.index()].side),
+            world::PLAYER_SIDE,
+        ),
         reporter,
         warship: !alive.is_empty() && count(ShipCategory::Warship) >= alive.len(),
     })
@@ -841,6 +859,13 @@ mod tests {
                 heard_at: 30.0,
                 important: false,
                 ships: 9,
+                group: 7,
+                side: opensh_sim::Side::Neutral,
+                kind: opensh_campaign::world::ContactKind::Convoy,
+                size: opensh_campaign::world::ContactSize::Medium,
+                course_deg: 90.0,
+                speed_kn: 7.0,
+                clock: (12, 0),
             }]
             .into();
             b.radio_plot_revision += 1;

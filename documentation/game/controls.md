@@ -166,8 +166,8 @@ lists them for binding): `Maintain_current_depth`, `Navigation_map`, `Attack_map
 `Deactivate_radar`, `Man_the_deck_gun`, `Man_the_flak_gun`, `Man_the_deck_and_flak_guns`,
 `Knuckle_*` and `Double_knuckle_*` (hard over, as the chief's menu), `Lock_target` /
 `Unlock_target`, `Select_tube_1`..`6`, `WP_Target_nearest_*` / `WP_Target_recommended`
-(the weapons officer's solution), `WA_Target_nearest_*` / `WA_Target_recommended` (the
-watch officer's menu entries: lock and send), `Send_contact_report`, `Send_patrol_report`
+(the weapons officer's target for the TDC), `WA_Target_nearest_*` / `WA_Target_recommended`
+(the watch officer's for the deck gun; `ui/officer-orders.md`, "The target orders"), `Send_contact_report`, `Send_patrol_report`
 (the radio man's menu entries), `Return_to_course` (the navigator back on the plotted
 course). The officers' menu orders and their data commands (the navigator's reports,
 `Plot_course` and `Search_pattern_1..3`, the gramophone's `Gramophone_*`, the gun crews'

@@ -18,6 +18,8 @@ pub trait CameraView: std::fmt::Debug {
     fn zoomed(&self) -> bool;
     /// First-person view direction relative to the bow (compass sense, radians).
     fn look(&self) -> f64;
+    /// First-person view elevation (radians, positive = up).
+    fn look_up(&self) -> f64;
     /// Periscope head height above the boat's reference point (metres).
     fn periscope_height(&self) -> f64;
     /// The optic looked through, if any.
@@ -42,6 +44,7 @@ pub(crate) struct TestView {
     pub mode: ViewMode,
     pub zoomed: bool,
     pub look: f64,
+    pub look_up: f64,
     pub optics: crate::periscope::OpticSet,
 }
 
@@ -53,6 +56,7 @@ impl Default for TestView {
             mode: ViewMode::External,
             zoomed: false,
             look: 0.0,
+            look_up: 0.0,
             optics: crate::periscope::OpticSet::default(),
         }
     }
@@ -68,6 +72,9 @@ impl CameraView for TestView {
     }
     fn look(&self) -> f64 {
         self.look
+    }
+    fn look_up(&self) -> f64 {
+        self.look_up
     }
     fn periscope_height(&self) -> f64 {
         7.0

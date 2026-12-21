@@ -443,7 +443,11 @@ impl MapState {
         // down.
         if self.tools.tool == Tool::Pan && screen == MapScreen::Navigation {
             self.selected = self.contact_at(p, PICK_PX * cam.mpp);
-            if self.selected.is_some() {
+            self.selected_radio = match self.selected {
+                None => self.radio_contact_at(p, PICK_PX * cam.mpp),
+                Some(_) => None,
+            };
+            if self.selected.is_some() || self.selected_radio.is_some() {
                 return MapOutput::default();
             }
         }
@@ -611,12 +615,7 @@ impl MapState {
     pub fn set_radio_reports(&mut self, reports: &[crate::contacts::RadioReport]) {
         let contacts = reports
             .iter()
-            .map(|r| crate::contacts::RadioContact {
-                pos: self.frame.plane(r.at),
-                heard_at: r.heard_at,
-                important: r.important,
-                ships: r.ships,
-            })
+            .map(|r| crate::contacts::RadioContact::placed(r, self.frame.plane(r.at)))
             .collect();
         self.set_radio_contacts(contacts);
     }

@@ -34,6 +34,7 @@ use opensh_sim::{ShipCategory, Side, Snapshot, UnitId, UnitKind};
 use opensh_campaign::world::RadioContacts;
 
 use crate::style::SymbolKind;
+use opensh_player::messages::Messages;
 
 /// Contacts within this many layout pixels of a group's first member share one symbol
 /// (*guess*: no data value; `Contacts.cfg` only gives the group sizes).
@@ -211,6 +212,12 @@ impl ContactBook {
     }
 }
 
+/// The label of a reported contact's time (+1 its type, +2 its course, +3 its speed; menu
+/// strings of all sets).
+const LABEL_TIME: u32 = 2100;
+/// The speed words of a reported contact, stationary to very fast (all sets).
+const SPEED_WORDS: u32 = 2126;
+
 /// A contact reported by radio (headquarters or another boat): the reported position and
 /// when it was heard. The navigation map shows it fading over the data's decay time of its
 /// kind and within the data's display range ([`RadioContacts`]), also with the realism
@@ -226,9 +233,63 @@ pub struct RadioContact {
     pub important: bool,
     /// Ships in the reported group.
     pub ships: usize,
+    /// The reported group (the campaign's key): a later report of it keeps the pick.
+    pub group: u64,
+    /// Whose the ships are: the symbol's colour.
+    pub side: Side,
+    /// What was reported.
+    pub kind: opensh_campaign::world::ContactKind,
+    /// How large it is.
+    pub size: opensh_campaign::world::ContactSize,
+    /// Reported course (degrees).
+    pub course_deg: f64,
+    /// Reported speed (knots).
+    pub speed_kn: f64,
+    /// Clock time of the report (hour, minute).
+    pub clock: (u32, u32),
 }
 
 impl RadioContact {
+    /// The report `r` placed at `pos` of the map's plane.
+    pub fn placed(r: &RadioReport, pos: DVec2) -> Self {
+        Self {
+            pos,
+            heard_at: r.heard_at,
+            important: r.important,
+            ships: r.ships,
+            group: r.group,
+            side: r.side,
+            kind: r.kind,
+            size: r.size,
+            course_deg: r.course_deg,
+            speed_kn: r.speed_kn,
+            clock: r.clock,
+        }
+    }
+
+    /// The lines beside a picked contact, in the data's words (all sets): the time of the
+    /// report, what it is, its course by its compass name and its speed class
+    /// ([`RadioContacts::speed_class`]).
+    pub fn lines(&self, m: &Messages, settings: &RadioContacts) -> [String; 4] {
+        use opensh_campaign::world::{compass_text_id, kind_text_id};
+        let word = |label: u32, value: &str| format!("{} {value}", m.text(label).trim_end());
+        [
+            word(
+                LABEL_TIME,
+                &format!("{:02}:{:02}", self.clock.0, self.clock.1),
+            ),
+            word(
+                LABEL_TIME + 1,
+                m.text(kind_text_id(self.kind, self.size, self.important)),
+            ),
+            word(LABEL_TIME + 2, m.text(compass_text_id(self.course_deg))),
+            word(
+                LABEL_TIME + 3,
+                m.text(SPEED_WORDS + settings.speed_class(self.speed_kn)),
+            ),
+        ]
+    }
+
     /// How much of its colour the map shows at game time `now`, 0 once it decayed.
     pub fn alpha(&self, now: f64, settings: &RadioContacts) -> f64 {
         let decay_min = if self.important {
@@ -267,6 +328,20 @@ pub struct RadioReport {
     pub important: bool,
     /// Ships in the reported group.
     pub ships: usize,
+    /// The reported group (the campaign's key).
+    pub group: u64,
+    /// Whose the ships are.
+    pub side: Side,
+    /// What was reported.
+    pub kind: opensh_campaign::world::ContactKind,
+    /// How large it is.
+    pub size: opensh_campaign::world::ContactSize,
+    /// Reported course (degrees).
+    pub course_deg: f64,
+    /// Reported speed (knots).
+    pub speed_kn: f64,
+    /// Clock time of the report (hour, minute).
+    pub clock: (u32, u32),
 }
 
 /// A symbol on the map: one contact or a group.

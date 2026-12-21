@@ -22,10 +22,23 @@ OAE 43 and 10 column buttons, GWX 37; none not carried out in any set.
 |---|---|---|
 | Chief engineer | propulsion (Standard, Recharge, snorkel up / down, silent running), maneuvers (knuckles, Leave decoys), emergency (Crash dive, Blow balast), reports (fuel, CO2, air), periscope depth; OAE's Heading to view, Surface, captain's bunk view; GWX's "CE NEW Maneuvers" (Rudder left / right / amidship, maintain depth, dive, surface, snorkel depth, periscope depth) and "use periscope" (each scope up / down) | the keyed commands of the same orders (`GameOp::Command`: `deploy_decoys`, `heading_to_view`, `rudder_hard_to_port`, `order_maintain_depth`, `dive`, `snorkel_depth`, `captains_bed_view`, `rise_whole_periscope`, ...). GWX's rudder entries are the hard rudder of the stock keys (*our reading*), its periscope entries move the scope all the way |
 | Navigator | Plot course, Pattern 1–3, reports (the stock entry "Time to turn" is the maximum range at the current speed, its tooltip 2847; Time / Range to course end; Depth under keel; Weather), Return to course | "Plot course" opens the navigation map with the course tool in hand ("Plotting course!", 4700). A pattern goes on from the plotted course's end and is followed ("Plotting search pattern!", "Search pattern plotted, sir!", 4703 / 4704; below). The reports: "Maximum range at current speed is N km!" (4716; the fuel's range at the present speed from the supplies; else 4717), "Time to end is N hours!" (4718: the remaining course over the present speed; at under about half a knot 4719), "Range to end is N km!" (4720); without a course "No course plotted, sir!" (4713) |
-| Weapons officer | target nearest ship / merchant / warship / recommended, Identify target, Solution to target, Fire torpedo, Solution on map, Weapons management; the packs' Open / Close tube | Solution on map opens the attack map (the TDC's solution drawn there); Open / Close tube are `Q` / `W` (the salvo's doors) |
+| Weapons officer | target nearest ship / merchant / warship / recommended, Identify target, Solution to target, Fire torpedo, Solution on map, Weapons management; the packs' Open / Close tube | the target orders below; Solution on map opens the attack map (the TDC's solution drawn there); Open / Close tube are `Q` / `W` (the salvo's doors) |
 | Sound man | reports and hydrophone orders (`game/controls.md`), "Estimate / Precise range to contact" | the range orders ping along the locked target's bearing (`Command::SonarPing`) and answer at once from the contact's range: "Range to target is N!" (4915, 10 m steps) or the range word (4916–4918, the data's `Contacts.cfg` ranges); without a lock on a contact "No target selected!" (4914). *Ours*: the answer does not wait for the echo |
 | Radio man | reports and requests (`game/hud.md`), radar One sweep / Continuous sweep / Turn off, gramophone Play / Stop / Prev / Next | the radar entries are the packs' radar keys' orders; the gramophone below |
-| Watch officer | target choice, crew on deck (man the deck gun, the flak, both, Watch crew), deck gun and flak orders, Nearest visual contact, GWX's Weather | Watch crew mans the bridge (`CrewCommand::Station(Bridge)`); the gun orders below |
+| Watch officer | target choice, crew on deck (man the deck gun, the flak, both, Watch crew), deck gun and flak orders, Nearest visual contact, GWX's Weather | the target orders below; Watch crew mans the bridge (`CrewCommand::Station(Bridge)`); the gun orders below |
+
+**The target orders** (`officer_targets`; both officers' menu entries and the data's
+`WP_Target_*` / `WA_Target_*` commands). "Target nearest merchant / warship / ship" takes
+the nearest enemy of that kind within 8000 m *(reference)* that the boat holds or has in
+plain sight, wherever the view looks; neutrals, own ships and submarines never. "Target
+recommended": the weapons officer takes, within `CrewAI.cfg`'s `Recomended Torpedo Range`,
+the enemy that needs the smallest gyro angle from the tube chosen, reckoned with a 30-knot
+torpedo *(reference)*; the watch officer, within `Recomended Deck Guns Range` and the deck
+gun's traverse, the one lying closest to beam on *(reference)*. The weapons officer locks the
+TDC on his target and with assisted targeting sends his estimate; the watch officer gives his
+to the deck gun, whose fire orders stand as they are. Answers: 4506–4508, 1053; none found:
+4530 for a recommendation, else 4914 (*ours*). The realism switch "no weapons officer
+assistance" stops only "Solution to target" and "Identify target" *(reference)*.
 
 **The gun crews' orders** (`guns_ui::officer_order`, `crew_order`; the data's `DGuns_*` /
 `AAGuns_*` commands likewise): a `DGuns` entry is for the deck gun, an `AAGuns` entry for

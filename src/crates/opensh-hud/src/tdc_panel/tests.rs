@@ -191,6 +191,24 @@ fn send_puts_bearing_then_notepad_data() {
             Command::Tdc(TdcCommand::AngleOnBow(-0.6)),
         ]
     );
+    // The bearing dial set by hand stays: only the notepad goes to the TDC.
+    let mut by_hand = view();
+    by_hand.tdc.optic_input = false;
+    let manual = snapshot(Some(by_hand));
+    let out = ui.apply(
+        AttackAction::Send,
+        &AttackContext {
+            snap: &manual,
+            ..ctx
+        },
+        &mut fire,
+    );
+    assert_eq!(
+        out.commands[0],
+        Command::Tdc(TdcCommand::Range(1200.0)),
+        "{:?}",
+        out.commands
+    );
     let out = ui.apply(AttackAction::Lock, &ctx, &mut fire);
     assert!(
         out.commands.is_empty() && out.message.is_some(),

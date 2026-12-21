@@ -22,7 +22,9 @@ pub(super) const PLACE: Rgba = [52, 55, 240, 255];
 pub(super) const PLACE_ENEMY: Rgba = [160, 30, 30, 255];
 /// The scale bar (black, as observed).
 pub(super) const SCALE_INK: Rgba = [8, 8, 8, 255];
-/// A radio contact's symbol (*ours*).
+/// Length of a radio contact's wake without the data's symbol image (layout px).
+pub(super) const RADIO_WAKE_PX: f64 = 16.0;
+/// The ring round a radio contact's symbol (*ours*).
 pub(super) const RADIO: Rgba = [90, 60, 150, 255];
 /// Contact symbols by side (*ours*): enemy, own side, neutral.
 pub(super) const SIDE_ENEMY: Rgba = [190, 25, 25, 255];

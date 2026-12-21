@@ -305,6 +305,54 @@ fn arrow_keys_and_the_screen_edge_scroll_the_view() {
     assert!(m.attack_offset.x < at.x);
 }
 
+fn radio_report(at: opensh_core::coords::GeoPos) -> crate::contacts::RadioReport {
+    use opensh_campaign::world::{ContactKind, ContactSize};
+    crate::contacts::RadioReport {
+        at,
+        heard_at: 0.0,
+        important: false,
+        ships: 9,
+        group: 7,
+        side: opensh_sim::Side::Neutral,
+        kind: ContactKind::Convoy,
+        size: ContactSize::Medium,
+        course_deg: 92.0,
+        speed_kn: 7.0,
+        clock: (4, 5),
+    }
+}
+
+/// A click on a radio contact picks it: when it was reported, what it is, where it goes and
+/// how fast, in the data's words. A later report of the group keeps the pick, a click on
+/// open water drops it.
+#[test]
+fn a_click_on_a_radio_contact_shows_what_was_reported() {
+    let table = opensh_formats::menu::StringTable::parse(
+        b"[STRINGS]\n2100=When: \n2101=What: \n2102=Where to: \n2103=How fast: \n\
+        2114=east\n2127=slow\n4257=many ships\n",
+    );
+    let messages = Messages::from_table(table);
+    let mut m = MapState::new(&info(), None, messages.clone());
+    m.update(&snapshot(0));
+    let place = DVec2::new(20_000.0, -5_000.0);
+    let at = m.frame.geo(place);
+    m.set_radio_reports(&[radio_report(at)]);
+    let lines = m.radio_contacts()[0].lines(&messages, m.contacts.settings());
+    assert_eq!(
+        lines,
+        [
+            "When: 04:05",
+            "What: many ships",
+            "Where to: east",
+            "How fast: slow"
+        ]
+    );
+    assert_eq!(m.radio_contact_at(place + DVec2::X * 100.0, 500.0), Some(7));
+    assert_eq!(m.radio_contact_at(place + DVec2::X * 900.0, 500.0), None);
+    m.time = 1e9;
+    assert_eq!(m.radio_contact_at(place, 500.0), None, "decayed");
+}
+
 #[test]
 fn radio_contacts_fade_evenly_over_their_decay_time_within_the_display_range() {
     use crate::contacts::RadioContact;
@@ -314,6 +362,7 @@ fn radio_contacts_fade_evenly_over_their_decay_time_within_the_display_range() {
         heard_at: 100.0,
         important: false,
         ships: 3,
+        ..RadioContact::placed(&radio_report(Default::default()), DVec2::ZERO)
     };
     let decay = s.opportunity_decay_min * 60.0;
     assert_eq!(r.alpha(100.0, &s), 1.0);
@@ -332,10 +381,9 @@ fn a_radio_report_reaches_the_navigation_map() {
     m.update(&snapshot(0));
     let at = m.frame.geo(DVec2::new(20_000.0, -5_000.0));
     m.set_radio_reports(&[RadioReport {
-        at,
-        heard_at: 0.0,
         important: true,
         ships: 4,
+        ..radio_report(at)
     }]);
     let r = m.radio_contacts();
     assert_eq!(r.len(), 1);

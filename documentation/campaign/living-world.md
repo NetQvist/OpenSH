@@ -60,12 +60,14 @@ other boats' sinkings (`BoatKillReports=false`: no data line).
 `[ContactSettings]` and `[ContactRange] Long`), and for the navigation map's remembered sensor contacts `Decay Time For Precise` / `Imprecise Sensor Contacts` (`RadioContacts::precise_decay_s`, `imprecise_decay_s`; `game/maps.md`). A group's `ReportPosMin` / `ReportPosProbability` (the
 layer's report settings) are its radio reports: every `ReportPosMin` minutes, at the start of
 each slot, a report with that probability; a group first seen waits for its next slot.
-Groups of a hostile side of at least the data's `Single Contact Min Size` (1 in every set)
-are heard: single ships are reported too. Sunk ships are never reported: a group's size and
+Groups of any side of at least the data's `Single Contact Min Size` (1 in every set)
+are heard, neutral and own-side ones too (*reference*; `world::Standing`), single ships as
+well; only enemies give orders, packs and the "sighted" lines below, and own-side ships are
+always headquarters' news (*ours*). Sunk ships are never reported: a group's size and
 kind count its living ships only (the ships the player and the other boats sank,
 `BoatAttacks::is_gone`), a group with every ship sunk is not reported, and a sunk friendly
 boat reports nothing. The data's sizes name
-them (`world::ContactSizes`): a single contact `Ship` (4255), warships only (type codes
+them (`world::ContactSizes`): a single contact `Ship` (4255) or `Warship` (4260), warships only (type codes
 0–16) a `Task Force` (4261), else `Small Convoy` / `Convoy` / `Large Convoy` (4256–4258)
 from the small, medium and large sizes. The reporter: a friendly
 submarine in the same group (the packs place German boats, `VIIC/41` and `Resupply Uboat`,
@@ -80,9 +82,10 @@ How long a report stands still goes by the reporter (the important decay for hea
 the opportunity decay for a boat). Values per set: `open-values.md`.
 Text: headquarters' convoy and task-force reports in the data's "Convoy sighted.|Estimated
 speed %d knots.|Estimated course %d degrees." (4202) / "Task Force sighted. ..." (4203)
-with "%s. Position %s" (4201, the size word with the ship count and the grid); single
-ships and a boat's own report in "Radio Report Received! %s %s, %s, Course %s, Speed %d
-KTS!" (816, all sets); every headquarters message is from BdU (string 4193), laid out by 4192 (`From|To|text`, the boat's
+with "%s. Position %s" (4201, the size word with the ship count and the grid) for enemies;
+single ships, a boat's own report and ships of other sides in "Radio Report Received! %s %s,
+%s, Course %s, Speed %d KTS!" (816, all sets: whose they are, 4250–4252, the kind, the grid,
+the course's compass name, 2110–2125, whole knots cut off; *reference*); every headquarters message is from BdU (string 4193), laid out by 4192 (`From|To|text`, the boat's
 name as receiver) and headed on the radio messages page by 4194 for a radio contact report and 4190
 for any other, with 4191 as the message log's line for those (`WorldTexts::hq_line`,
 `hq_contact_line`, `RadioFormat`); the weather reply is a plain

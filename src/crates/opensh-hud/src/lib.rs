@@ -33,6 +33,7 @@ pub mod eyepiece;
 pub mod game_hud;
 pub mod guns_ui;
 pub mod officer_gate;
+pub mod officer_targets;
 pub mod overlay_hud;
 pub mod periscope;
 pub mod radar_page;

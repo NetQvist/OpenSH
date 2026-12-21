@@ -39,8 +39,8 @@ pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
     HELD_NEWS_IGNORED_S, HeldGroups, PLAYER_REPORT_WINDOW_S, RadioContacts, ReportScan, Reporter,
-    nearest_contact_line, nearest_radio_contact, player_report_entry, player_reports, plot_holds,
-    radio_decay_min, radio_plot,
+    Standing, compass_text_id, kind_text_id, nearest_contact_line, nearest_radio_contact,
+    player_report_entry, player_reports, plot_holds, radio_decay_min, radio_plot,
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerOutcome,
@@ -152,6 +152,10 @@ pub mod text_ids {
     pub const TASK_FORCE_SIGHTED: u32 = 4203;
     /// The first month's name ("January"; the twelve in order, all sets).
     pub const MONTHS: u32 = 691;
+    /// The first compass name ("N"; the sixteen clockwise in order, all sets).
+    pub const COMPASS: u32 = 2110;
+    /// Whose ships are reported: neutral (+1 friendly, +2 enemy; all sets).
+    pub const NEUTRAL: u32 = 4250;
     /// A single contact's name (all sets).
     pub const SHIP: u32 = 4255;
     /// Size word: small convoy.
@@ -160,6 +164,8 @@ pub mod text_ids {
     pub const CONVOY: u32 = 4257;
     /// Size word: large convoy.
     pub const LARGE_CONVOY: u32 = 4258;
+    /// A single warship's name (all sets).
+    pub const WARSHIP: u32 = 4260;
     /// Size word: task force.
     pub const TASK_FORCE: u32 = 4261;
     /// Close the supply boat first (the crew, near a supply point but not
@@ -233,8 +239,6 @@ pub mod text_ids {
     pub const REPORT_FAILED: u32 = 4812;
     /// OpenSH's own: a contact's kind word with its ship count.
     pub const OWN_WHAT: u32 = 90200;
-    /// OpenSH's own: a ship count in a report.
-    pub const OWN_SHIPS: u32 = 90201;
     /// OpenSH's own: a grid square in a report.
     pub const OWN_GRID: u32 = 90202;
     /// OpenSH's own: headquarters' intercept order (the objective).

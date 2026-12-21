@@ -1,5 +1,6 @@
 use super::*;
 use crate::camera::TestView;
+use crate::officer_targets::TargetOrder;
 
 use glam::Vec3;
 
@@ -143,6 +144,14 @@ fn supply_and_request_orders() {
     );
     assert_eq!(
         op(Officer::Weapons, "WP Target nearest ship"),
+        vec![HudOp::Game(GameOp::TorpedoTarget(TargetOrder::NearestShip))]
+    );
+    assert_eq!(
+        op(Officer::Watch, "WA Target nearest warship"),
+        vec![HudOp::Game(GameOp::GunTarget(TargetOrder::NearestWarship))]
+    );
+    assert_eq!(
+        op(Officer::Weapons, "WP Solution to target"),
         vec![HudOp::Game(GameOp::OfficerSolution)]
     );
     // The chief's propulsion modes, the officers' reports, the identification.
@@ -522,4 +531,69 @@ fn real_officer_orders_not_carried_out() {
         );
         assert!(clicked > 0 && commands > 0, "{var}: no order clicked");
     }
+}
+
+/// The locked target's mark: at the target in the view, above or below its centre line,
+/// with the solution's gyro angle; none under manual targeting or without a lock.
+#[test]
+fn the_locked_target_is_marked_in_the_optic() {
+    use opensh_sim::UnitId;
+    use opensh_sim::snapshot::{PlayerView, UnitView};
+    use opensh_sim::tdc::{Tdc, TdcView};
+    let unit = |id: u32, x: f64, z: f64| UnitView {
+        id: UnitId(id),
+        alive: true,
+        position: glam::DVec3::new(x, 0.0, z),
+        ..UnitView::default()
+    };
+    // 2 km away, 10° to starboard of a boat heading north.
+    let to = 10f64.to_radians();
+    let mut snap = Snapshot {
+        player: Some(PlayerView {
+            id: UnitId(0),
+            tdc: Some(TdcView {
+                tdc: Tdc {
+                    lock: Some(UnitId(1)),
+                    ..Tdc::default()
+                },
+                aob: 0.0,
+                solution: None,
+                torpedo_speed: None,
+                salvo_presets: Default::default(),
+            }),
+            ..PlayerView::default()
+        }),
+        units: vec![
+            unit(0, 0.0, 0.0),
+            unit(1, 2000.0 * to.sin(), -2000.0 * to.cos()),
+        ],
+        ..Snapshot::capture(&opensh_sim::SimState::new(0))
+    };
+    let mark = |snap: &Snapshot, view: &TestView| {
+        super::model::target_mark(snap, snap.player.as_ref().unwrap(), view)
+    };
+    let mut view = TestView {
+        mode: ViewMode::Periscope,
+        look: to,
+        look_up: -0.1,
+        ..TestView::default()
+    };
+    let m = mark(&snap, &view).expect("marked");
+    assert!(m.x.abs() < 1e-3 && m.above, "{m:?}");
+    assert!((m.gyro - 10.0).abs() < 1e-3, "straight at it: {m:?}");
+    view.look = 0.0;
+    view.look_up = 0.1;
+    let m = mark(&snap, &view).unwrap();
+    assert!(m.x > 0.0 && !m.above, "{m:?}");
+    // Behind the view: beside it.
+    view.look = std::f64::consts::PI;
+    assert!(mark(&snap, &view).unwrap().x.is_infinite());
+    // No optic, no lock, or the player measures himself: no mark.
+    assert_eq!(mark(&snap, &TestView::default()), None);
+    snap.player.as_mut().unwrap().realism.manual_targeting = true;
+    assert_eq!(mark(&snap, &view), None);
+    let p = snap.player.as_mut().unwrap();
+    p.realism.manual_targeting = false;
+    p.tdc.as_mut().unwrap().tdc.lock = None;
+    assert_eq!(mark(&snap, &view), None);
 }

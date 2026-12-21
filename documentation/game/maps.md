@@ -111,8 +111,11 @@ and the latitude/longitude grid is straight. North is up.
   reported position (a report was entered only from within the data's `Display Range To
   Important / Opportunity Radio Contacts` of the boat, below), fading evenly over `Decay Time For Important / Opportunity Radio
   Contacts` from when it was heard; warships (a single warship, a task force) are the
-  important ones, the rest of opportunity; its symbol is sized by the group's ship count (the data's contact sizes) and a
-  group of several carries the count. They show also with "No map contact update".
+  important ones, the rest of opportunity; its symbol, in the side's colour, is sized by the
+  group's ship count (the data's contact sizes) with a line astern of the reported course as
+  long as the symbol is wide *(reference)*, and a group of several carries the count. A click
+  on it writes the report beside it: time, type, course by compass name and speed class
+  (strings 2100–2103, 2110–2130; classes from `[ContactSpeeds] Convoy`; `RadioContact::lines`). They show also with "No map contact update".
   The plot holds one entry per reported group: a later report of it moves the entry
   to the newly reported position and starts its full decay again, the decay chosen anew at
   each update by the contact's kind (a warship or warship group important, all else

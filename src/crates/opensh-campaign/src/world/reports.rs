@@ -1,4 +1,4 @@
-//! Contact reports: enemy groups whose position headquarters or a friendly U-boat radios to
+//! Contact reports: groups whose position headquarters or a friendly U-boat radios to
 //! the player (the observer, 2026-12-13: "HQ radios convoy sightings and contact reports").
 //!
 //! **Which groups and how often** (*data*): a group's `ReportPosMin` (minutes) and
@@ -9,8 +9,8 @@
 //! (no burst of reports when a patrol starts). Groups with `ReportPosMin` ≤ 0 or
 //! probability 0 are never reported.
 //!
-//! **Which groups the player hears of**: groups of a side hostile to the player of at least
-//! the data's single contact size (`Contacts.cfg` `Single Contact Min Size`, *data*: 1 in
+//! **Which groups the player hears of**: groups of any side (*reference*; the line names
+//! whose they are, [`Standing`], and the map shows it by the colour) of at least the data's single contact size (`Contacts.cfg` `Single Contact Min Size`, *data*: 1 in
 //! every set; the observer, 2026-12-14: single ships are reported), named by the data's size
 //! words (`Ship`, `Small Convoy`, `Convoy`, `Large Convoy`, `Task Force`; [`kind_of`],
 //! [`ContactSizes`]), within the data's display range of radio contacts from the boat
@@ -144,6 +144,9 @@ pub struct RadioContacts {
     pub long_range_m: f64,
     /// The group sizes.
     pub sizes: ContactSizes,
+    /// `[ContactSpeeds] Convoy` (knots): below each a reported contact counts as stationary,
+    /// slow, medium and fast; from the last on very fast ([`Self::speed_class`]).
+    pub speeds_kn: [f64; 4],
 }
 
 impl Default for RadioContacts {
@@ -157,11 +160,18 @@ impl Default for RadioContacts {
             imprecise_decay_s: 600.0,
             long_range_m: 20_000.0,
             sizes: ContactSizes::default(),
+            speeds_kn: [0.1, 8.0, 12.0, 35.0],
         }
     }
 }
 
 impl RadioContacts {
+    /// The speed class of a reported contact, 0 stationary to 4 very fast.
+    pub fn speed_class(&self, speed_kn: f64) -> u32 {
+        let v = speed_kn.abs();
+        self.speeds_kn.iter().filter(|&&s| v >= s).count() as u32
+    }
+
     /// Reads `data/Cfg/Contacts.cfg`; missing keys keep stock's values.
     pub fn load(vfs: &Vfs) -> Self {
         let Ok(bytes) = vfs.read("data/Cfg/Contacts.cfg") else {
@@ -197,6 +207,13 @@ impl RadioContacts {
         }
         if let Some(s) = get("Decay Time For Imprecise Sensor Contacts") {
             out.imprecise_decay_s = s;
+        }
+        let speeds: Vec<f64> = ini
+            .get("ContactSpeeds", "Convoy")
+            .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+            .unwrap_or_default();
+        if let Ok(speeds) = <[f64; 4]>::try_from(speeds) {
+            out.speeds_kn = speeds;
         }
         for (key, slot) in [
             ("Single Contact Min Size", &mut out.sizes.single),
@@ -247,6 +264,62 @@ pub enum ContactKind {
     Ships,
 }
 
+/// Whose the reported ships are, as the player sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Standing {
+    /// Neutral.
+    Neutral,
+    /// Of the player's side.
+    Friendly,
+    /// Hostile: orders, packs and headquarters' sighting lines are about these only.
+    #[default]
+    Enemy,
+}
+
+impl Standing {
+    /// The standing of side `side` to a player of `player_side` (0 neutral, 1 Allies,
+    /// 2 Axis).
+    pub fn of(side: i64, player_side: i64) -> Self {
+        if side == 0 {
+            Self::Neutral
+        } else if side == player_side {
+            Self::Friendly
+        } else {
+            Self::Enemy
+        }
+    }
+
+    /// Its word in the data (all sets).
+    pub fn text_id(self) -> u32 {
+        text_ids::NEUTRAL
+            + match self {
+                Self::Neutral => 0,
+                Self::Friendly => 1,
+                Self::Enemy => 2,
+            }
+    }
+}
+
+/// The data's word for a reported contact (all sets): single ship 4255 or warship 4260,
+/// small convoy 4256, convoy 4257, large convoy 4258, task force 4261.
+pub fn kind_text_id(kind: ContactKind, size: ContactSize, warship: bool) -> u32 {
+    match (kind, size) {
+        (ContactKind::TaskForce, _) => text_ids::TASK_FORCE,
+        (ContactKind::Ships, _) if warship => text_ids::WARSHIP,
+        (ContactKind::Ships, _) => text_ids::SHIP,
+        (ContactKind::Convoy, ContactSize::Large) => text_ids::LARGE_CONVOY,
+        (ContactKind::Convoy, ContactSize::Small | ContactSize::Single) => text_ids::SMALL_CONVOY,
+        (ContactKind::Convoy, ContactSize::Medium) => text_ids::CONVOY,
+    }
+}
+
+/// The data's compass name of a course in degrees (2110 north, clockwise by 22.5°; all
+/// sets).
+pub fn compass_text_id(course_deg: f64) -> u32 {
+    let point = (course_deg.rem_euclid(360.0) / 22.5).round() as u32 % 16;
+    text_ids::COMPASS + point
+}
+
 /// Who radioed the report.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Reporter {
@@ -278,6 +351,8 @@ pub struct ContactReport {
     pub ships: usize,
     /// Its size class (the data's sizes).
     pub size: ContactSize,
+    /// Whose the ships are.
+    pub standing: Standing,
     /// Who reported it.
     pub reporter: Reporter,
     /// Warships only (a single warship or a task force): such a report is heard within the
@@ -287,28 +362,20 @@ pub struct ContactReport {
 }
 
 impl ContactReport {
-    /// The contact's name in the data's words (single ship 4255, small convoy 4256,
-    /// convoy 4257, large convoy 4258, task force 4261; all sets).
+    /// The contact's name in the data's words ([`kind_text_id`]).
     pub fn kind_word(&self, texts: &WorldTexts) -> String {
-        texts.text(match (self.kind, self.size) {
-            (ContactKind::TaskForce, _) => text_ids::TASK_FORCE,
-            (ContactKind::Ships, _) => text_ids::SHIP,
-            (ContactKind::Convoy, ContactSize::Large) => text_ids::LARGE_CONVOY,
-            (ContactKind::Convoy, ContactSize::Small | ContactSize::Single) => {
-                text_ids::SMALL_CONVOY
-            }
-            (ContactKind::Convoy, ContactSize::Medium) => text_ids::CONVOY,
-        })
+        texts.text(kind_text_id(self.kind, self.size, self.warship))
     }
 
     /// The radio line of a report heard, in the data's words: headquarters' convoy or
     /// task force sighting with estimated speed and course (4202, 4203; the observer,
-    /// 2026-12-14) with the contact and its position (4201) after it; anything else (a
-    /// single ship, a boat's own report) the set's report-heard line (816, all sets). The
-    /// reporter goes in front. The fields' order is our reading. Empty if the set has no
-    /// such line.
+    /// 2026-12-14) with the contact and its position (4201) after it, for enemies; anything
+    /// else (a single ship, a boat's own report, neutral and own-side ships) the set's
+    /// report-heard line (816, all sets: whose, what, where, the course's compass name, the
+    /// speed; *reference*). The reporter goes in front. Empty if the set has no such line.
     pub fn text(&self, texts: &WorldTexts) -> String {
         let sighted = match (&self.reporter, self.kind) {
+            _ if self.standing != Standing::Enemy => None,
             (Reporter::Headquarters, ContactKind::Convoy) => texts.get(text_ids::CONVOY_SIGHTED),
             (Reporter::Headquarters, ContactKind::TaskForce) => {
                 texts.get(text_ids::TASK_FORCE_SIGHTED)
@@ -363,11 +430,11 @@ impl ContactReport {
         fill(
             &format,
             &[
+                texts.text(self.standing.text_id()),
                 self.kind_word(texts),
-                fill(&texts.text(text_ids::OWN_SHIPS), &[self.ships.to_string()]),
                 self.grid_words(texts),
-                // Course and speed are cut off to whole numbers, not rounded.
-                format!("{:03.0}", self.course_deg.rem_euclid(360.0).trunc()),
+                texts.text(compass_text_id(self.course_deg)),
+                // Cut off to whole knots, not rounded.
                 format!("{:.0}", self.speed_kn.trunc()),
             ],
         )
@@ -604,10 +671,6 @@ fn side_of(group: &SpawnGroup) -> i64 {
     group.units.get(group.command).map_or(0, |u| u.side)
 }
 
-fn hostile(a: i64, b: i64) -> bool {
-    a != b && a != 0 && b != 0
-}
-
 /// The friendly boats among `groups`: every submarine of `player_side` that is not a
 /// U-tanker, alone or sailing in another side's group (a shadower).
 pub fn friendly_boats(groups: &[SpawnGroup], player_side: i64) -> Vec<FriendlyBoat> {
@@ -691,13 +754,10 @@ impl ContactReports {
         let mut reports = Vec::new();
         for g in groups {
             let (every, percent) = g.report_pos;
-            if g.category != GroupCategory::Sea
-                || every <= 0
-                || percent <= 0
-                || !hostile(side_of(g), player_side)
-            {
+            if g.category != GroupCategory::Sea || every <= 0 || percent <= 0 {
                 continue;
             }
+            let standing = Standing::of(side_of(g), player_side);
             let key = pack_key(g.key);
             let living = living(g, |name| sunk(key, name));
             let g = living.as_ref();
@@ -719,8 +779,10 @@ impl ContactReports {
             if !roll.chance(percent, 0) {
                 continue;
             }
+            // Headquarters know their own side's ships without a boat's word (*ours*).
             let reporter = friends
                 .iter()
+                .filter(|_| standing != Standing::Friendly)
                 .map(|f| {
                     let d = if f.group == key {
                         0.0
@@ -758,6 +820,7 @@ impl ContactReports {
                 kind,
                 ships,
                 size,
+                standing,
                 reporter,
                 warship,
             });

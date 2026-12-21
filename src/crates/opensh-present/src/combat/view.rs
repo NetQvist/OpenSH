@@ -151,6 +151,7 @@ impl CombatView {
         Self {
             stations: player.map_or_else(Vec::new, |p| guns::station_views(state, p)),
             guns_too_rough: player.is_some_and(|p| guns::guns_too_rough(state, p)),
+            crew: state.guns.crew,
             shells,
             stores,
             aircraft: state.air.views(),

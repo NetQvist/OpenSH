@@ -11,8 +11,8 @@ use super::draw::Canvas;
 use super::font::{chart_text, chart_text_height, chart_text_turned, chart_text_width};
 use super::palette::{
     AIRCRAFT, ATTACK_OWN, ATTACK_TORPEDO, ATTACK_TRACK, CARD, DEAD, DRAW_TEXT, LABEL_BACK, MOVING,
-    OWN, OWN_MARK, RADAR_BEAM, RADAR_BLIP, RADIO, RING, SHIP, SOLUTION, SOLUTION_INVALID,
-    SOUND_LINE, SUB, TDC_TARGET, TEXT, TORPEDO, TORPEDO_OLD,
+    OWN, OWN_MARK, RADAR_BEAM, RADAR_BLIP, RADIO, RADIO_WAKE_PX, RING, SHIP, SOLUTION,
+    SOLUTION_INVALID, SOUND_LINE, SUB, TDC_TARGET, TEXT, TORPEDO, TORPEDO_OLD,
 };
 use super::render::Plot;
 use super::style::SymbolKind;
@@ -218,28 +218,55 @@ impl MapState {
         };
         let (ls, ts) = (self.layout_scale(), self.text_scale());
         let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
+        let mut picked = None;
         for r in &self.radio {
             let alpha = r.alpha(self.time, settings);
             if alpha <= 0.0 || !r.in_range(own.pos, settings) {
                 continue;
             }
             let s = p.cam.to_screen(r.pos, p.size);
-            let color = faded(side_color(opensh_sim::Side::Allies, true), alpha);
+            let color = faded(side_color(r.side, true), alpha);
             let kind = if r.important {
                 SymbolKind::Warship
             } else {
                 SymbolKind::Merchant
             };
-            match self.art.symbol(kind, settings.sizes.size(r.ships)) {
+            let image = self.art.symbol(kind, settings.sizes.size(r.ships));
+            // Its wake: a line astern along the reported course, as long as the symbol is wide.
+            let length = image.map_or(RADIO_WAKE_PX, |i| f64::from(i.width)) * ls;
+            let course = r.course_deg.to_radians();
+            let astern = s - DVec2::new(course.sin(), -course.cos()) * length;
+            c.line(s, astern, 2.0 * ls, color);
+            match image {
                 Some(img) => blit_tinted(c, img, s, ls, color),
                 None => symbol(c, s, UnitKind::Ship, true, color, p.scale),
             }
             c.circle(s, 9.0 * ls, 1.0, faded(RADIO, alpha));
+            if self.selected_radio == Some(r.group) {
+                picked = Some((s, r));
+            }
             if r.ships > 1 {
                 let at = s + DVec2::new(10.0 * ls, -14.0 * ls);
                 chart_text(c, font, at, &r.ships.to_string(), color, ts);
             }
         }
+        // Over the other symbols.
+        if let Some((s, r)) = picked {
+            self.contact_lines(c, s, &r.lines(&self.messages, settings));
+        }
+    }
+
+    /// The radio contact shown nearest to the plane point `at` within `radius`, for a click
+    /// on the navigation map.
+    pub(super) fn radio_contact_at(&self, at: DVec2, radius: f64) -> Option<u64> {
+        let (own, settings) = (self.own.as_ref()?, self.contacts.settings());
+        self.radio
+            .iter()
+            .filter(|r| r.alpha(self.time, settings) > 0.0 && r.in_range(own.pos, settings))
+            .map(|r| (r.group, (r.pos - at).length()))
+            .filter(|(_, d)| *d <= radius)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(group, _)| group)
     }
 
     /// The live contact nearest to the screen point `at` within the pick radius, for a
@@ -297,9 +324,13 @@ impl MapState {
                 ],
             ));
         }
+        self.contact_lines(c, p.cam.to_screen(k.pos, p.size), &lines);
+    }
+
+    /// Rings the picked contact at `s` and writes `lines` beside it.
+    fn contact_lines(&self, c: &mut Canvas, s: DVec2, lines: &[String]) {
         let (ls, ts) = (self.layout_scale(), self.text_scale());
         let font = self.art.pencil.as_ref().or(self.art.font.as_ref());
-        let s = p.cam.to_screen(k.pos, p.size);
         c.circle(s, 12.0 * ls, 1.5, SOLUTION);
         let th = chart_text_height(font, ts);
         let width = lines

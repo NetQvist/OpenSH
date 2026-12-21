@@ -591,6 +591,51 @@ fn model_tdc(
         }
     });
     m.attack = p.tdc.map(|t| attack_model(p, &t));
+    m.target_mark = target_mark(c.snapshot, p, c.view);
+}
+
+/// The locked target's mark on an optic page ([`opensh_ui::hud::TargetMark`]), with
+/// assisted targeting: where the target lies in the view and the gyro angle of the TDC's
+/// solution (without one, of a shot straight at the target).
+pub(super) fn target_mark(
+    snap: &Snapshot,
+    p: &opensh_sim::snapshot::PlayerView,
+    view: &dyn crate::camera::CameraView,
+) -> Option<opensh_ui::hud::TargetMark> {
+    use opensh_core::angle::wrap_pi;
+    use opensh_sim::tdc::solve;
+    let optic = view.optic().filter(|_| !p.realism.manual_targeting)?;
+    let t = p.tdc?;
+    let (own, target) = (snap.unit(p.id)?, snap.unit(t.tdc.lock?)?);
+    let away = solve::plane(target.position) - solve::plane(own.position);
+    let bearing = solve::compass(away);
+    let off = wrap_pi(bearing - own.heading - view.look());
+    let half_field = optic.field(view.magnification()) / 2.0;
+    // Abeam of the view or behind it: beside the view on that side.
+    let x = if off.abs() < std::f64::consts::FRAC_PI_2 {
+        off.tan() / half_field.tan()
+    } else {
+        f64::INFINITY.copysign(off)
+    };
+    let drop = target.position.y - own.position.y - view.periscope_height();
+    let gyro = t.solution.map_or_else(
+        || {
+            let stern = t
+                .tdc
+                .firing_tubes(p.tubes.len())
+                .first()
+                .and_then(|i| p.tubes.iter().find(|t| t.index == *i))
+                .is_some_and(|t| t.stern);
+            let tube = own.heading + if stern { std::f64::consts::PI } else { 0.0 };
+            wrap_pi(bearing - tube)
+        },
+        |s| s.gyro,
+    );
+    Some(opensh_ui::hud::TargetMark {
+        x: x as f32,
+        above: drop.atan2(away.length()) > view.look_up(),
+        gyro: gyro.abs().to_degrees() as f32,
+    })
 }
 
 /// The weapons screen (`HudModel.weapons`): tubes with their lamps (the HUD's tube

@@ -53,13 +53,21 @@ reading); `profile::engine_reticle`, "Data profile"). Stock draws all of them; O
 optic pages carry their own reticle art); GWX the centre cross and the stadimeter line
 (its pages carry the graduations; *reference*). The readout under the optic and the notes
 (blind, blurred, awash) always show. Missing key: all; a part name OpenSH does not know:
-all, with a warning. On the data layout's pages the engine-drawn reticle, bearing strip and
-lock mark are bound to the stock pages' look only (`ui/hud/optics.md`), so the packs' pages
+all, with a warning. On the data layout's pages the engine-drawn reticle and bearing strip
+are bound to the stock pages' look only (`ui/hud/optics.md`), so the packs' pages
 show their own art there in any case; on the stock pages the setting acts too
 (`Hud::set_engine_reticle`): `centre` the centre lines, `graduations` the rulers and their
-ticks of the periscope and UZO reticles, `lock` the UZO's lock mark. The layout pages have
+ticks of the periscope and UZO reticles. The layout pages have
 no engine-drawn stadimeter line or bearing scale, so those two parts act on the overlay
-HUD's optics only.
+HUD's optics only, as `lock` does.
+
+**Target mark.** With assisted targeting the periscope and UZO pages of every set mark the
+locked target (`HudModel::target_mark`, `hud::stations::target_mark`; *reference*): a
+triangle whose tip stands on the view's horizontal centre line at the target, pointing up or
+down to it, or at the view's edge pointing outwards when the target lies beside the view. Its
+colour tells the gyro angle of the TDC's solution, either way (without a solution, that of a
+shot straight at the target: *ours*): green under 5°, yellow under 45°, orange under 135°,
+red beyond. Manual targeting has no mark, nor have the binoculars.
 
 **Each periscope its own aim.** The attack and observation periscopes are separate
 instruments: each keeps its own train (bearing relative to the bow), elevation and power
@@ -97,8 +105,9 @@ were, and each mission load sets the copy back from the setting. In OAE and GWX 
 RangeSteps` (`Tuning::estimate_range`: 50 m to 1 km, 100 m to 2 km, 200 m to 4 km, 500 m to
 9 km, 1 km to 12 km, 2 km beyond, to the nearest step); stock keeps it exact. The same steps round the watch officer's nearest-contact report;
 no other report (sound man, radar, sonar echo) is rounded. The gyro-angle counter shows the TDC's
-solution and so changes when the card is sent. The weapons officer's "target nearest"
-orders lock and send. No realism setting for the tick was found in the data. With the TDC's
+solution and so changes when the card is sent. The weapons officer's target orders lock the
+enemy they name and, with assisted targeting, send his estimate (`ui/officer-orders.md`,
+"The target orders"). No realism setting for the tick was found in the data. With the TDC's
 input switch on manual (`simulation/tdc.md`, "Input switch") the TDC page's bearing, range,
 AOB and speed dials take the player's values and the TDC holds them.
 

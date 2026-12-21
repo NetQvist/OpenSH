@@ -19,6 +19,10 @@ impl CameraView for View {
         self.look
     }
 
+    fn look_up(&self) -> f64 {
+        self.look_pitch
+    }
+
     fn periscope_height(&self) -> f64 {
         self.periscope_height
     }

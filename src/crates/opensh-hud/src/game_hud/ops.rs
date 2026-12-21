@@ -1,4 +1,5 @@
 use super::*;
+use crate::officer_targets::TargetOrder;
 
 /// A request from the interface to a career patrol (radio room, dock prompt).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,9 +74,13 @@ pub enum GameOp {
         /// The menu entry (layout name).
         order: String,
     },
-    /// The weapons officer picks a target and sends his solution to the TDC (refused with
-    /// the realism switch `NoWeaponOfficerAssist`).
+    /// The weapons officer sends his solution to the TDC ("Solution to target"; refused
+    /// with the realism switch `NoWeaponOfficerAssist`).
     OfficerSolution,
+    /// The weapons officer finds a target and locks the TDC on it.
+    TorpedoTarget(TargetOrder),
+    /// The watch officer finds the deck gun's target.
+    GunTarget(TargetOrder),
     /// An order to the sound man (`opensh::sonar_watch`): report, follow, sweep, repeat.
     Sonar(opensh_player::reports::SonarOrder),
     /// A map tool button.
@@ -180,19 +185,17 @@ pub(super) fn officer_order(officer: Officer, order: &str) -> Vec<HudOp> {
         "report contacts" | "abandon" => request(PatrolRequest::AbandonShip),
         "request_new_grid" | "request new grid" => request(PatrolRequest::NewGrid),
         "wp fire torpedo" | "fire torpedo" => order_op(Action::Fire(FireSpec::default())),
-        // The weapons officer's own target and solution (realism may refuse it).
-        _ if officer == Officer::Weapons
-            && (n.contains("target nearest")
-                || n.contains("target recommended")
-                || n.contains("solution to target")) =>
-        {
+        // The weapons officer finds a torpedo target, the watch officer the deck gun's.
+        _ if TargetOrder::parse(n).is_some() => TargetOrder::parse(n)
+            .map(|target| match officer {
+                Officer::Watch => vec![HudOp::Game(GameOp::GunTarget(target))],
+                _ => vec![HudOp::Game(GameOp::TorpedoTarget(target))],
+            })
+            .unwrap_or_default(),
+        // The weapons officer's own solution (realism may refuse it).
+        _ if officer == Officer::Weapons && n.contains("solution to target") => {
             vec![HudOp::Game(GameOp::OfficerSolution)]
         }
-        // The weapons officer locks and gives his estimate (the card's tick).
-        _ if n.contains("target nearest") || n.contains("target recommended") => vec![
-            HudOp::Order(Action::Attack(AttackAction::Lock)),
-            HudOp::Order(Action::Attack(AttackAction::Send)),
-        ],
         "one sweep" | "continuous sweep" if officer == Officer::Sonar => {
             order_op(Action::SonarPing)
         }
