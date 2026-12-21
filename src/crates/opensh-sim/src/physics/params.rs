@@ -130,11 +130,13 @@ pub struct ShipParams {
     /// Largest rudder angle in radians (not in the data; historical Type VIIC value
     /// [`super::model::MAX_RUDDER`]).
     pub max_rudder: f64,
-    /// Raw `Rudders.drag` (submarines: the rudder gain of
-    /// [`SubmarineHandling`](super::handling::SubmarineHandling), *guess*; ships: unused).
+    /// Raw `Rudders.drag`: the rudder's force coefficient of every hull's rudder force law
+    /// ([`HullSteer`](super::handling::HullSteer); submarines also the rudder gain of
+    /// [`SubmarineHandling`](super::handling::SubmarineHandling)).
     pub rudder_drag: f64,
-    /// Raw `Rudders.prop_fact`, signed (submarines 0 or 0.05: the rudder's authority with no
-    /// propeller wash, *Likely*; ships −10..0.05, meaning Unknown, unused).
+    /// Raw `Rudders.prop_fact`, signed (submarines 0 or 0.05, ships −10..0.05): the screws'
+    /// push on the rudder in the rudder force law, a negative value read as 0
+    /// ([`HullSteer`](super::handling::HullSteer)).
     pub rudder_prop_fact: f64,
     /// Raw surfaced `obj_Hydro` drag factors.
     pub drag_surfaced: HydroDrag,
@@ -142,6 +144,9 @@ pub struct ShipParams {
     pub drag_submerged: HydroDrag,
     /// Height of the centre of gravity (`obj_Hydro.gc_height`, metres; Likely).
     pub gc_height: f64,
+    /// The `.sim`'s `obj_Hydro.fr_ratio` (0 where it has none): the forward three hull
+    /// sections' share of the length, the centre of gravity's place along the hull.
+    pub fr_ratio: f64,
     /// Unit type code (cfg `UnitType`; `notes/content/units/README.md`): 0–16 warships and
     /// props, 100–105 merchants/civilian, 200/203 submarines; −1 if missing.
     pub unit_type: i32,
@@ -187,6 +192,7 @@ impl Default for ShipParams {
             drag_surfaced: HydroDrag::default(),
             drag_submerged: HydroDrag::default(),
             gc_height: 0.0,
+            fr_ratio: 0.0,
             unit_type: -1,
             contact: true,
             propellers: None,

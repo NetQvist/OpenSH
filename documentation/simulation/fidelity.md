@@ -34,8 +34,8 @@ Other profile names are refused.
 
 | Doctrine | Text name | Meaning |
 |----------|-----------|---------|
-| Faithful (the default) | `faithful` | the escorts' standard hunt: random rack and K-gun clocks, a lead by crew skill, a remembered contact that drifts to a stop, measured attack speeds, waiting escorts stopped, 15 kt searches |
-| Hard | `hard` | a harder hunt (*ours*): sticks centred on the aim, a full intercept lead, tracks kept from bearings, committed flank runs, band-working while waiting or reacquiring, a star shell a minute while attacking |
+| Faithful (the default) | `faithful` | the escorts' standard hunt: random rack and K-gun clocks, a lead by crew skill, a remembered contact that drifts to a stop, measured attack speeds, waiting escorts stopped, 15 kt searches; a convoy's screen keeps station, sweeping out now and then (`convoys.md`, "Screen") |
+| Hard | `hard` | a harder hunt (*ours*): sticks centred on the aim, a full intercept lead, tracks kept from bearings, committed flank runs, band-working while waiting or reacquiring, a star shell a minute while attacking; a convoy's screen weaves about its stations |
 
 The escorts read the doctrine as a table (`asw::Tactics::of`, `asw::Tactics::in_force`;
 `escorts/hunt-and-plans.md`, "Escort doctrine", has every row). The listener tactic, the

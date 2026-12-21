@@ -221,7 +221,8 @@ fn check_sockets(
             names,
             at
         );
-        // The second bridge set is not manned (`crew::assign`); stock lacks its clips.
+        // The bridge's storm set takes its post's man (`crew::assign`) and stands only in a
+        // storm (`CrewSet::set_storm`): not placed alone here.
         if s.alternate {
             continue;
         }

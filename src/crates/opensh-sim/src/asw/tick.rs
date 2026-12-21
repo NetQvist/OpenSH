@@ -281,15 +281,20 @@ pub(super) fn apply_kicks(state: &mut SimState) {
     }
 }
 
+/// A boat's hull, for a charge striking it, reaches this far above her reference point (m;
+/// [`on_hull`]).
+pub const BOAT_HULL_TOP: f64 = 3.0;
+
 /// True if `p` touches the hull of a boat at `b` (length `l`, beam `w`; height from the
-/// reference point −8 .. +3 m, a guess for a hull about 5 m deep plus the tower).
+/// reference point −8 .. +[`BOAT_HULL_TOP`] m, a guess for a hull about 5 m deep plus the
+/// tower).
 pub(super) fn on_hull(p: DVec3, b: &Body, l: f64, w: f64) -> bool {
     let d = p - b.position;
     let fwd = b.forward();
     let right = DVec3::new(b.heading.cos(), 0.0, b.heading.sin());
     d.dot(fwd).abs() <= 0.5 * l
         && d.dot(right).abs() <= 0.5 * w + 0.5
-        && (-8.0..=3.0).contains(&d.y)
+        && (-8.0..=BOAT_HULL_TOP).contains(&d.y)
 }
 
 /// True if `p` lies inside a ship's hull box (`hull`, from `weapons`: length × beam, keel to

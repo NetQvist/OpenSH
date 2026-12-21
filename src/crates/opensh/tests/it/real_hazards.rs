@@ -357,10 +357,11 @@ fn real_hazards_brest_field_crossings() {
         );
     }
     let results = [
-        // The band centred on `HeightIntervalMin`, 10-20 m (twoteam/behaviour_spec_two_team.md
-        // 11.2 (A)): a surfaced boat (keel 4.6 m) passes over; at 30 m the tower top
-        // (about 19 m) is in it. Observed with the earlier 4-15 m band: about 0.05 / 0.08
-        // surfaced, 1-1.5 at periscope depth, none at 30 m (the specification wins).
+        // The mines lie across the mission's stated range, `HeightIntervalMax` to
+        // `HeightIntervalMin` (printed above; `hazards::field`): a surfaced boat (keel 4.6 m)
+        // passes over a band that starts below her keel; at 30 m her tower top (about 19 m)
+        // meets a band that reaches it. The ranges below were taken on a band centred on
+        // `HeightIntervalMin`; they are to be measured again on the stated range.
         ("#23 surfaced", crossings(&f23, surfaced, 1500), 0.0..1e-9),
         ("#26 surfaced", crossings(&f26, surfaced, 1500), 0.0..1e-9),
         ("#23 periscope", crossings(&f23, periscope, 300), 0.2..0.5),

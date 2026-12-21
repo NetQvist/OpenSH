@@ -40,25 +40,29 @@ loader, read only): length, beam, draught, mass (`obj_Hydro.mass`, t), flank spe
   from `m/(ρLBT)` comes out low for warships (Fletcher 0.27, clamped to 0.35; real about
   0.5).
 
-## The current model in numbers
+## Review baseline (per-type turning)
 
-Reproduced from `physics/model.rs` (same equations, DT 0.05 s, telegraph ramp 0.2/s,
-rudder 4.4°/s to 32°) for the classes above, starting at flank, hard over:
+The figures this review started from: a model with per-type turning and a telegraph ramp
+of 0.2/s (rudder 4.4°/s to 32°, DT 0.05 s), for the classes above, starting at flank. They
+are not the current model's: ships now turn by their forces and their engines answer
+within a second; the current turning and way figures are in `simulation/physics.md`
+("Speed", "Steering") and their residuals in `open-values/motion.md`. The turning columns
+are left out.
 
-| Class | 0→90 % | coast to 1 kn | crash stop (full astern −0.53) | tactical dia. | 180° | heel in turn | roll period (GM) |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `KSS` | 99 s | 237 s, 5.6 L | 89 s, 2.6 L | 3.8 L | 109 s | 0.8° | 8.5 s (0.99 m) |
-| `LL` Liberty | 207 s | 314 s, 4.4 L | 133 s, 2.1 L | 3.7 L | 186 s | 0.5° | 9.9 s (2.15 m) |
-| `KLS` C2 | 180 s | 358 s, 6.7 L | 124 s, 3.1 L | 3.9 L | 127 s | 1.1° | 12.9 s (1.47 m) |
-| `OTMST2` T2 | 229 s | 364 s, 5.9 L | 139 s, 2.9 L | 3.9 L | 150 s | 0.9° | 24.6 s (0.38 m) |
-| `PPL` liner | 192 s | 403 s, 6.5 L | 128 s, 3.0 L | 4.0 L | 139 s | 1.4° | 22.1 s (1.06 m) |
-| `COFlower` | 71 s | 248 s, 9.1 L | 70 s, 3.9 L | 4.2 L | 64 s | 2.0° | 10.2 s (0.58 m) |
-| `DERiver` | 77 s | 287 s, 8.1 L | 74 s, 3.5 L | 4.2 L | 78 s | 2.1° | 6.1 s (2.19 m) |
-| `DDFletcher` | 49 s | 318 s, 9.8 L | 53 s, 3.8 L | 5.0 L | 60 s | 5.6° | 5.8 s (3.80 m) |
-| `CLFiji` | 100 s | 383 s, 8.3 L | 89 s, 3.5 L | 4.4 L | 92 s | 2.9° | 8.6 s (3.14 m) |
-| `BBKingGeorgeV` | 138 s | 407 s, 6.1 L | 108 s, 2.7 L | 4.1 L | 136 s | 1.7° | 9.7 s (8.83 m) |
+| Class | 0→90 % | coast to 1 kn | crash stop (full astern −0.53) | roll period (GM) |
+|---|---:|---:|---:|---:|
+| `KSS` | 99 s | 237 s, 5.6 L | 89 s, 2.6 L | 8.5 s (0.99 m) |
+| `LL` Liberty | 207 s | 314 s, 4.4 L | 133 s, 2.1 L | 9.9 s (2.15 m) |
+| `KLS` C2 | 180 s | 358 s, 6.7 L | 124 s, 3.1 L | 12.9 s (1.47 m) |
+| `OTMST2` T2 | 229 s | 364 s, 5.9 L | 139 s, 2.9 L | 24.6 s (0.38 m) |
+| `PPL` liner | 192 s | 403 s, 6.5 L | 128 s, 3.0 L | 22.1 s (1.06 m) |
+| `COFlower` | 71 s | 248 s, 9.1 L | 70 s, 3.9 L | 10.2 s (0.58 m) |
+| `DERiver` | 77 s | 287 s, 8.1 L | 74 s, 3.5 L | 6.1 s (2.19 m) |
+| `DDFletcher` | 49 s | 318 s, 9.8 L | 53 s, 3.8 L | 5.8 s (3.80 m) |
+| `CLFiji` | 100 s | 383 s, 8.3 L | 89 s, 3.5 L | 8.6 s (3.14 m) |
+| `BBKingGeorgeV` | 138 s | 407 s, 6.1 L | 108 s, 2.7 L | 9.7 s (8.83 m) |
 
-(L = ship lengths; tactical diameter = transfer at 180°; GM from `HullResponse::for_ship`.)
+(L = ship lengths; GM from `HullResponse::for_ship`.)
 
 ## What is right
 
@@ -172,8 +176,8 @@ the data's fraction like the other steps.
 
 Ships turn by the boats' law (`simulation/physics.md`, "Steering"): the rudder's force at
 its place, `c(1 + |c|)·Rudders.drag·m` plus the screws' push × `prop_fact` × sin δ, ×
-the rudder's efficiency (1 − the rudder zone's damage, `handling::ship_rudder_health`; not
-yet passed to the step, so 1), against the six sections' sideways resistance by the `LR`
+the rudder's efficiency (1 − the rudder zone's damage, `handling::ship_rudder_health`,
+passed by the tick as `Hurt::steering`), against the six sections' sideways resistance by the `LR`
 line and the yaw inertia `m(L² + B²)/12`; the rudder ±40° at 10°/s for every type. No type
 table: the history below is a set of targets, not inputs.
 

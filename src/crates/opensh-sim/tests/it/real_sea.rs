@@ -82,8 +82,9 @@ fn rms(sum2: f64, n: f64) -> f64 {
 }
 
 /// The checks on one unit's figures in a wind of `wind` m/s (the game's winds, up to
-/// 15 m/s; 20 m/s is only printed).
-fn check(wind: f64, w: &Watch, a: &Acc) {
+/// 15 m/s; 20 m/s is only printed), the hulls meeting the drawn sea × `amplitude` (the
+/// data's `Waves amplitude`).
+fn check(wind: f64, amplitude: f64, w: &Watch, a: &Acc) {
     if wind > 15.0 {
         return;
     }
@@ -120,18 +121,27 @@ fn check(wind: f64, w: &Watch, a: &Acc) {
         a.max
     );
     if w.label.starts_with("VIIC") && wind >= 15.0 {
-        // A 67 m boat in a 5 m sea: heave near the waves', pitch several degrees, roll
-        // 10–20° at its peaks beam on.
+        // A 67 m boat in a 5 m sea, meeting it × `Waves amplitude`: heave near that water's,
+        // pitch several degrees, roll 10–20° at its peaks beam on, both × the amplitude
+        // (heave is linear in the water's height, the angles very nearly so).
         assert!(
-            heave > 0.7 * rms(a.wave2[0], ns),
+            heave > 0.7 * amplitude * rms(a.wave2[0], ns),
             "{}: heave {heave}",
             w.label
         );
         if w.label.ends_with("head") {
-            assert!(pitch > 2.0 && a.max[1] > 5.0, "{}: pitch {pitch}", w.label);
+            assert!(
+                pitch > 2.0 * amplitude && a.max[1] > 5.0 * amplitude,
+                "{}: pitch {pitch}",
+                w.label
+            );
         }
         if w.label.ends_with("beam") {
-            assert!(roll > 4.0 && a.max[2] > 12.0, "{}: roll {roll}", w.label);
+            assert!(
+                roll > 4.0 * amplitude && a.max[2] > 12.0 * amplitude,
+                "{}: roll {roll}",
+                w.label
+            );
         }
     }
 }
@@ -347,7 +357,7 @@ fn real_sea_slow_heavy_motion() {
             "rel rms b/s/p/s"
         );
         for (w, a) in watches.iter().zip(&acc) {
-            check(wind, w, a);
+            check(wind, config.amplitude, w, a);
             let ns = a.n / 5.0;
             let _ = writeln!(
                 out,

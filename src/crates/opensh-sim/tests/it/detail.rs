@@ -301,6 +301,65 @@ fn far_turn(turning: f64, rudder: Option<f64>) -> (f64, f64, Option<f64>) {
     )
 }
 
+/// The cargo ship at flank, `north` metres north of the stopped boat, hard over for ten
+/// minutes after her way has settled: (her detail level, her speed in kn).
+fn circling(north: f64) -> (Detail, f64) {
+    let mut state = SimState::new(1);
+    let boat = state.add_class(boat_class());
+    let m = state.add_class(cargo());
+    state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat,
+        true,
+        Body::default(),
+    );
+    let body = Body {
+        position: DVec3::new(0.0, 0.0, -north),
+        speed: 14.0 * KNOT,
+        ..Body::default()
+    };
+    let ship = state.spawn("ship", UnitKind::Ship, Side::Allies, m, false, body);
+    let mut events = Vec::new();
+    let order = |command| opensh_sim::Order {
+        unit: ship,
+        command,
+    };
+    step(
+        &mut state,
+        &[
+            order(opensh_sim::Command::Telegraph(
+                opensh_sim::command::EngineOrder::Flank,
+            )),
+            order(opensh_sim::Command::Rudder(
+                opensh_sim::physics::handling::SHIP_MAX_RUDDER,
+            )),
+        ],
+        &mut events,
+    );
+    for _ in 0..12_000 {
+        step(&mut state, &[], &mut events);
+    }
+    (
+        state.detail.level(ship),
+        state.bodies[ship.index()].speed / KNOT,
+    )
+}
+
+/// A ship out of play loses way in a turn as one in play does (her own steering forces'
+/// steady turn), so a far turn does not keep her full speed.
+#[test]
+fn a_far_ship_loses_way_in_a_turn_as_one_in_play() {
+    let (near_level, near) = circling(1500.0);
+    let (far_level, far) = circling(80_000.0);
+    assert_eq!(near_level, Detail::Full);
+    assert_eq!(far_level, Detail::Kinematic);
+    eprintln!("hard over at flank: in play {near:.2} kn, out of play {far:.2} kn");
+    assert!(near < 13.0, "{near}");
+    assert!((far - near).abs() < 0.1 * near, "{far} {near}");
+}
+
 #[test]
 fn a_far_ship_without_a_course_goes_straight_or_holds_her_rudder() {
     // No order: the turn she had does not go on for ever.

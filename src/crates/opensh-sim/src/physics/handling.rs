@@ -13,22 +13,6 @@ use std::f64::consts::PI;
 use super::params::{ShipParams, SubmarineParams};
 use super::{model, vertical};
 
-/// The kind of main machinery (not in the data). No rule reads it: a ship's way and turn
-/// follow her power, mass and steering forces alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Machinery {
-    /// Triple-expansion steam (tramps, Liberty ships, corvettes, frigates).
-    TripleExpansion,
-    /// Geared steam turbines (destroyers, cruisers, battleships, liners).
-    Turbine,
-    /// Turbo-electric (T2 tankers).
-    TurboElectric,
-    /// Diesel (motor ships, small craft).
-    Diesel,
-    /// Submarine diesel-electric plant (diesels surfaced, motors submerged).
-    Submarine,
-}
-
 /// How fast a surface ship's screws follow the order (revolution share per second): the
 /// whole range in about a second, with no slow raising of steam or power and no rule per
 /// machinery or for merchants (twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the
@@ -292,10 +276,6 @@ pub struct Handling {
     pub max_rudder: f64,
     /// Rudder slew rate (rad/s).
     pub rudder_rate: f64,
-    /// Turn drag coefficient c of a separate turning term `κ·c·(r·L)²`: 0 for every hull
-    /// (no such term: the way a turn costs comes from the hull's forces, `step::surge`,
-    /// `step::ship_turn`); the far step (`kinematic`) still passes it on.
-    pub turn_drag: f64,
     /// Submerged gain law `K′ = k₀/(1 + β·u_kt)` (submarines): (k₀, β per knot).
     pub submerged: Option<(f64, f64)>,
     /// The rudder's `(drive, response)` flow speeds (m/s) when they differ from the speed
@@ -334,8 +314,8 @@ const SHIP_RUDDER_DRAG_FALLBACK: f64 = 0.03;
 /// A ship's `LR` line where her data gives none: the stock ships' 0.5 (*ours*: without it
 /// nothing would resist her drift or her turn).
 const SHIP_LR_FALLBACK: f64 = 0.5;
-/// The forward sections' share of a ship's hull (*ours*: her parameters carry no
-/// `fr_ratio`; every set's boats hold a half).
+/// The forward sections' share of a ship's hull where her `.sim` gives no `fr_ratio`
+/// (*ours*: every set's boats hold a half).
 const SHIP_FORWARD_SHARE: f64 = 0.5;
 
 /// A boat's `Rudders.drag` where her data gives none: the stock VIIC's 0.05 (*ours*, for
@@ -399,8 +379,9 @@ pub struct HullSteer {
 
 impl HullSteer {
     /// A surface ship's terms from her `.sim` and cfg (`Rudders.drag`, `Rudders.prop_fact`,
-    /// the surfaced `LR`, length and beam); the rudder at [`RUDDER_PLACE_SHARE`] of the
-    /// length aft (her parameters carry no rudder part).
+    /// the surfaced `LR`, `obj_Hydro.fr_ratio` (else [`SHIP_FORWARD_SHARE`]), length and
+    /// beam); the rudder at [`RUDDER_PLACE_SHARE`] of the length aft (her parameters carry
+    /// no rudder part: the sim reads no ship's model).
     pub fn of_ship(p: &ShipParams) -> Self {
         let line = |v: f64, fallback: f64| if v > 0.0 { v } else { fallback };
         let lr = line(p.drag_surfaced.lr, SHIP_LR_FALLBACK);
@@ -413,7 +394,11 @@ impl HullSteer {
             lr: [lr, line(p.drag_submerged.lr, lr)],
             length,
             beam: p.hull.beam.max(0.0),
-            forward: SHIP_FORWARD_SHARE,
+            forward: if p.fr_ratio > 0.0 && p.fr_ratio < 1.0 {
+                p.fr_ratio
+            } else {
+                SHIP_FORWARD_SHARE
+            },
         }
     }
 
@@ -531,6 +516,43 @@ impl HullSteer {
     /// speed `u` (m/s): [`steady_turn`](Self::steady_turn) from straight running.
     pub fn steady_rate(&self, delta: f64, u: f64) -> f64 {
         self.steady_turn(u, delta, (0.0, 0.0)).1
+    }
+
+    /// The same hull with her rudder working at `efficiency` (0..1, its damage): the
+    /// rudder's force × the efficiency (`step::rudder_force`) is its own law with its
+    /// coefficients × the efficiency.
+    pub fn with_efficiency(self, efficiency: f64) -> Self {
+        let e = efficiency.clamp(0.0, 1.0);
+        Self {
+            rudder_drag: self.rudder_drag * e,
+            prop_fact: self.prop_fact * e,
+            ..self
+        }
+    }
+
+    /// The steady turn rate (rad/s) with the rudder held at `delta` (rad) at speed `u`
+    /// (m/s), and the way that turn costs (m/s², against the way): `step::ship_turn`'s
+    /// terms at the steady drift and rate ([`steady_turn`](Self::steady_turn)): the rudder's
+    /// force along the hull by the sine of its angle, the side-by-side sections' forward
+    /// flows differing by the turn rate × a quarter of the beam (the resistance law `d`
+    /// ahead), less the drift turning into her heading (`v·r`); the screws' small push on
+    /// the rudder left out. No loss going astern or at rest (as `ship_turn`), never below 0.
+    pub fn steady_turn_loss(&self, d: &model::SpeedDynamics, u: f64, delta: f64) -> (f64, f64) {
+        let (sway, rate) = self.steady_turn(u, delta, (0.0, 0.0));
+        if rate == 0.0 || u <= 0.0 {
+            return (rate, 0.0);
+        }
+        let normal = super::step::rudder_force(self, u, sway, rate, delta, 0.0, 1.0, 1.0);
+        let along = normal * delta.sin() / self.mass;
+        let side = rate * 0.25 * self.beam;
+        let ahead = self
+            .sections()
+            .iter()
+            .zip(super::step::SIDE_BY_SIDE)
+            .map(|(sec, at)| sec.share * d.drag(u + at * side))
+            .sum::<f64>()
+            - d.drag(u);
+        (rate, (along + ahead - sway * rate).max(0.0))
     }
 
     /// The hull's own yaw time constant (s) at speed `u`: the slower of the two modes of the
@@ -654,7 +676,6 @@ impl Handling {
         nomoto_t: model::NOMOTO_T,
         max_rudder: model::MAX_RUDDER,
         rudder_rate: model::RUDDER_RATE,
-        turn_drag: 0.0,
         submerged: Some((SUBMERGED_NOMOTO_K, SUBMERGED_GAIN_SLOPE)),
         flow: None,
         forces: None,
@@ -669,7 +690,6 @@ impl Handling {
             nomoto_t: 0.0,
             max_rudder: SHIP_MAX_RUDDER,
             rudder_rate: SHIP_RUDDER_RATE,
-            turn_drag: 0.0,
             submerged: None,
             flow: None,
             forces: Some(HullSteer::of_ship(p)),

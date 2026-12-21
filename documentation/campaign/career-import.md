@@ -40,7 +40,7 @@ career). The save is written with the running data profile.
 | Decorations | `Medal<k>` ≥ 0 as a `MedalScore` index (*ours*), dated on the import's date |
 | Since in flotilla | the history's last `StartYear/Month/DayInFlotilla<k>` |
 | War over | `WarOver=true` ends the career |
-| Crew | `Crew_Career_<nn>.cfg` read as a roster (`parse_roster`) and placed as a new career's crew (`Barracks::from_entries`: men aboard up to the complement, start compartments); `HeadIdx`, `MedalsInx<k>` (place k holds the number k, menu-string order; a number in another place is ignored:), `WasWounded`; no crew file: the flotilla's starting crew |
+| Crew | `Crew_Career_<nn>.cfg` read as a roster (`parse_roster`) and placed as a new career's crew (`Barracks::from_entries`: men aboard up to the complement, start compartments); `HeadIdx`, `MedalsInx<k>` (place k holds the number k, menu-string order; a number in another place is ignored), each medal with what an award gives (`Crewman::add_medal_bonuses`: `HpStep` or `HpStep1stClass` hit points, the badge's morale floor, the wound badge's fatigue ceiling; `campaign/careers/barracks.md`), `WasWounded`; no crew file: the flotilla's starting crew |
 | Log | started; each finished patrol |
 
 Ships sunk: the files keep only counts and tonnage, so each finished patrol gets one entry per

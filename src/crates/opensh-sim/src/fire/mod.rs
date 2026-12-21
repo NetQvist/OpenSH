@@ -12,8 +12,10 @@
 //! spread to neighbours and no burn-out (twoteam/behaviour_spec_two_team.md 6.6, 6.7
 //! (A)). A box that carries cargo explodes once, when its own damage reaches whole: `Ammo`
 //! and `Fuel` boxes always, `Custom` ones only with the unit's mission cargo (`CargoInt`
-//! 1–3); strength half its own volume × the cargo factor, reach `CargoExplosionRange` × the
-//! factor; the blast strikes its own ship and her other boxes too, so blasts chain; the
+//! 1–3); strength half its own volume × the cargo factor (the data's `AmmoForceMultiplyer`
+//! for ammunition, `FuelForceMultiplyer` for fuel and other cargo) × a seeded 60–140 %
+//! spread, reach `CargoExplosionRange` × the factor × √(strength ÷ 100) (`ignite`); the
+//! blast strikes its own ship and her other boxes too, so blasts chain; the
 //! cargo's own explosion effect is raised as an event (6.8 (A)). A boat never burns (twoteam/damage_control_spec_two_team.md 2.1
 //! (A)): her compartments only play their data effects (bubbles, an oil trace) by the
 //! room's damage. Fires damage the hull girder. Burning oil zones hit below the waterline,

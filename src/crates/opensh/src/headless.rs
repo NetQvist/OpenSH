@@ -248,7 +248,12 @@ fn load_scenario(
             None => return Ok(None),
         },
         None => {
-            crate::memory::with_tag(crate::memory::Tag::SIM, || load_from_args(vfs, rules, args))?
+            let mut loaded = crate::memory::with_tag(crate::memory::Tag::SIM, || {
+                load_from_args(vfs, rules, args)
+            })?;
+            // A game from the flags is always new: the flags' fidelity setting.
+            crate::menu::start_fidelity(&mut loaded.scenario.state, &args.fidelity_setting());
+            loaded
         }
     }))
 }
@@ -370,8 +375,9 @@ fn start_session(
     Ok((session, weather))
 }
 
-/// The run's realism, fidelity setting and tunable overrides from the flags (`--realism`,
-/// `--fidelity`, `--escorts`, `--switch`, `--tune`), set before the first tick.
+/// The run's realism and tunable overrides from the flags (`--realism`, `--tune`), set
+/// before the first tick. The fidelity flags set a new game's setting when it is loaded
+/// ([`load_scenario`]); a loaded save keeps its own.
 fn apply_run_settings(
     args: &Args,
     vfs: &opensh_vfs::Vfs,
@@ -381,7 +387,6 @@ fn apply_run_settings(
         let presets = opensh_sim::realism::RealismSettings::load(vfs).unwrap_or_default();
         state.set_realism(crate::cli::parse_realism(spec, &presets)?);
     }
-    state.set_fidelity(args.fidelity_setting());
     if let Some(path) = &args.tune {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("--tune: reading {}", path.display()))?;

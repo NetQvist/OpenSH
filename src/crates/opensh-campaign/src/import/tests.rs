@@ -31,7 +31,7 @@ const PATROLS: &str = "[INIT]\r\nPatrols=1\r\n\r\n[PATROL 000]\r\nPatrolNumber=0
 /// Two men: a wounded officer with a medal, a seaman not aboard.
 const CREW: &str = "[CREW_MEMBER_0]\r\nName=Otto Erster \r\nIndex=5\r\nNrComp=0\r\nType=2\r\n\
     Grad=7\r\nExperience=400.000000\r\nPatrols=3\r\nNrQual=1\r\nQualification0=1\r\n\
-    HealthStatus=0\r\nWasWounded=Yes\r\nMedalsInx0=-1\r\nMedalsInx1=7\r\nMedalsInx7=7\r\nHeadIdx=2\r\n\
+    HealthStatus=0\r\nWasWounded=Yes\r\nMedalsInx0=-1\r\nMedalsInx1=7\r\nMedalsInx3=3\r\nMedalsInx7=7\r\nHeadIdx=2\r\n\
     Prom=Yes\r\n\r\n[CREW_MEMBER_1]\r\nName=\r\nType=0\r\n\r\n[CREW_MEMBER_2]\r\n\
     Name=Karl Zweiter\r\nNrComp=-1\r\nType=0\r\nGrad=1\r\nExperience=20\r\n";
 
@@ -127,7 +127,13 @@ fn the_crew_file_gives_the_men() {
     let m = &c.barracks.men[0];
     assert_eq!((m.grade, m.patrols, m.head), (7, 3, 2));
     assert_eq!(m.qualifications, vec![1]);
-    assert_eq!(m.medals, vec![Medal::Badge]);
+    assert_eq!(m.medals, vec![Medal::KnightsCross, Medal::Badge]);
+    // Each medal gives what an award gives: the Knight's Cross the first-class hit points,
+    // the badge the plain step and the morale floor.
+    let mr = &d.crew.medals;
+    assert_eq!(m.hp_bonus, mr.hp_step_first + mr.hp_step);
+    assert_eq!(m.morale_bonus, mr.morale);
+    assert_eq!(m.fatigue_bonus, 0.0);
     assert!(m.wounded);
     assert_eq!(m.wounded_at, Some(1));
     assert_eq!(c.crew.officers, 1);

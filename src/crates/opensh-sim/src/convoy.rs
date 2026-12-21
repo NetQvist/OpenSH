@@ -159,9 +159,6 @@ struct Member {
     last_speed: Option<f64>,
     /// The escort AI had the unit last tick.
     hunted: bool,
-    /// Not read: an escort's sonar detects at all times (`sensors::acoustic`). Older saves
-    /// carry it.
-    sonar_on: bool,
 }
 
 /// A screen escort sweeping out from her station (`drive`, `asw::doctrine::Screen::Station`):
@@ -529,7 +526,8 @@ fn is_escort(state: &SimState, id: UnitId) -> bool {
 
 /// Makes a formation of `ids` (ships only; at least two) around `leader`, whose route
 /// (its helmsman's) the convoy follows; stations are the members' present offsets from
-/// the leader in its heading's frame. `date` (`YYYYMMDD`) dates the escorts' doctrine.
+/// the leader in its heading's frame. `date` (`YYYYMMDD`) is kept with the formation and
+/// saved; no rule reads it.
 /// Returns `None` (and changes nothing) for fewer than two ships.
 pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> Option<ConvoyId> {
     let ships: Vec<UnitId> = ids
@@ -582,7 +580,6 @@ pub fn form(state: &mut SimState, ids: &[UnitId], leader: UnitId, date: u32) -> 
                 last_course: None,
                 last_speed: None,
                 hunted: false,
-                sonar_on: false,
             }
         })
         .collect();

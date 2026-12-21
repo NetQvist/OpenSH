@@ -632,22 +632,56 @@ pub fn self_safe_setting(
     behind: f64,
     hull: &crate::damage::HullProfile,
 ) -> f64 {
-    let reach = blast_reach(charge);
-    let fall = charge.fall_speed.max(0.1);
-    let side = (lateral.abs() - hull.beam / 2.0).max(0.0);
-    let clear = |burst: f64| {
-        let along = (speed.max(0.0) * burst / fall - behind).max(0.0);
-        let below = (burst - hull.draft).max(0.0);
-        (side * side + along * along + below * below).sqrt() > reach
-    };
     let mut setting = 0.0;
     while setting < super::LOST_DEPTH {
-        if clear((setting - charge.depth_precision).max(2.0)) {
+        let burst = (setting - charge.depth_precision).max(2.0);
+        if burst_clear(charge, speed, lateral, behind, hull, burst) {
             return setting;
         }
         setting += 0.5;
     }
     setting
+}
+
+/// Whether a charge put in the water as for [`self_safe_setting`] and going off at `burst`
+/// m lies farther than [`blast_reach`] from the ship's own hull then.
+fn burst_clear(
+    charge: &super::DepthChargeParams,
+    speed: f64,
+    lateral: f64,
+    behind: f64,
+    hull: &crate::damage::HullProfile,
+    burst: f64,
+) -> bool {
+    let fall = charge.fall_speed.max(0.1);
+    let side = (lateral.abs() - hull.beam / 2.0).max(0.0);
+    let along = (speed.max(0.0) * burst / fall - behind).max(0.0);
+    let below = (burst - hull.draft).max(0.0);
+    (side * side + along * along + below * below).sqrt() > blast_reach(charge)
+}
+
+/// Whether a charge put in the water as for [`self_safe_setting`] and set to `setting` m
+/// could strike the hunted boat, `contact` m deep at the last detection, above where it is
+/// clear of the ship's own hull: it goes off at once on her hull (`tick::on_hull`), whose
+/// top lies [`super::tick::BOAT_HULL_TOP`] above her depth, whatever its setting. A charge
+/// whose deepest burst (the setting plus its `depth_precision`) lies above her top goes off
+/// at its setting first; no contact depth known, no such strike reckoned. *Ours* (the ship
+/// never hurts herself).
+pub fn strike_clear(
+    charge: &super::DepthChargeParams,
+    speed: f64,
+    lateral: f64,
+    behind: f64,
+    hull: &crate::damage::HullProfile,
+    setting: f64,
+    contact: Option<f64>,
+) -> bool {
+    let Some(depth) = contact else {
+        return true;
+    };
+    let top = (depth - super::tick::BOAT_HULL_TOP).max(2.0);
+    let deepest = (setting + charge.depth_precision).max(2.0);
+    top >= deepest || burst_clear(charge, speed, lateral, behind, hull, top)
 }
 
 /// The throw (m) of thrower `l` for a charge wanted `want` m to the side: of its data
@@ -1196,9 +1230,33 @@ pub(crate) fn run_patterns(
                 }
             }
         }
-        // The run's first charges: `DepthChargesInWater` with the charges of the pass (the
-        // racks' stick plus the K-guns), at least those already dropped.
-        if run.dropped > 0 && run.dropped as usize == launches.len() {
+        let attacks = u64::from(row.attacks);
+        let depth = row.depth;
+        let salted = run.dropped;
+        // The settings first: a charge that could strike the boat's hull within reach of her
+        // own stays aboard and counts as not dropped (*ours*, [`strike_clear`]).
+        let mut fired = Vec::with_capacity(launches.len());
+        for (n, &(pos, k, lateral, behind)) in launches.iter().enumerate() {
+            let params = state.asw.rows[i].launchers[k].charge.clone();
+            let salt = (attacks * 256 + u64::from(salted)) * 64 + n as u64;
+            let r = roll(state, tick, id, 0xD5_0000_0000 + salt);
+            let setting = depth_setting(
+                depth.unwrap_or(params.default_depth),
+                r,
+                self_safe_setting(&params, speed, lateral, behind, &hull),
+                charge_depth_limit(state, id),
+            );
+            if strike_clear(&params, speed, lateral, behind, &hull, setting, depth) {
+                fired.push((pos, setting, params, salt));
+            } else {
+                state.asw.rows[i].launchers[k].ammo += 1;
+                run.dropped -= 1;
+            }
+        }
+        let row = &mut state.asw.rows[i];
+        // The run's first charges in the water: `DepthChargesInWater` with the charges of the
+        // pass (the racks' stick plus the K-guns), at least those already dropped.
+        if run.dropped > 0 && run.dropped as usize == fired.len() {
             let throwers = row
                 .launchers
                 .iter()
@@ -1213,18 +1271,7 @@ pub(crate) fn run_patterns(
             });
         }
         row.run = Some(run);
-        let attacks = u64::from(row.attacks);
-        let depth = row.depth;
-        for (n, &(pos, k, lateral, behind)) in launches.iter().enumerate() {
-            let params = state.asw.rows[i].launchers[k].charge.clone();
-            let salt = (attacks * 256 + u64::from(run.dropped)) * 64 + n as u64;
-            let r = roll(state, tick, id, 0xD5_0000_0000 + salt);
-            let setting = depth_setting(
-                depth.unwrap_or(params.default_depth),
-                r,
-                self_safe_setting(&params, speed, lateral, behind, &hull),
-                charge_depth_limit(state, id),
-            );
+        for (pos, setting, params, salt) in fired {
             launch(state, id, pos, setting, &params, salt, events);
         }
     }
@@ -1441,6 +1488,65 @@ mod tests {
         assert_eq!(kgun_throw(&k, 0.0, 10.0), 75.0);
         assert_eq!(kgun_throw(&k, 80.0, 10.0), 75.0);
         assert_eq!(kgun_throw(&k, 300.0, 10.0), 120.0);
+        // Set below a boat at 20 m, a charge off the stern of a ship at 8 kn would strike
+        // her deck at 17 m, within reach of the ship's own hull: kept aboard; at 30 kn, or
+        // thrown 75 m abeam, or set to go off above the deck (10 ± 5 m), clear; no depth
+        // known, nothing reckoned.
+        let deep = self_safe_setting(&charge, 8.0 * KNOT, 0.0, 0.0, &hull).max(25.0);
+        assert!(!strike_clear(
+            &charge,
+            8.0 * KNOT,
+            0.0,
+            0.0,
+            &hull,
+            deep,
+            Some(20.0)
+        ));
+        assert!(strike_clear(
+            &charge,
+            30.0 * KNOT,
+            0.0,
+            0.0,
+            &hull,
+            deep,
+            Some(20.0)
+        ));
+        assert!(strike_clear(
+            &charge,
+            8.0 * KNOT,
+            75.0,
+            50.0,
+            &hull,
+            deep,
+            Some(20.0)
+        ));
+        assert!(strike_clear(
+            &charge,
+            8.0 * KNOT,
+            0.0,
+            0.0,
+            &hull,
+            10.0,
+            Some(20.0)
+        ));
+        assert!(!strike_clear(
+            &charge,
+            8.0 * KNOT,
+            0.0,
+            0.0,
+            &hull,
+            15.0,
+            Some(20.0)
+        ));
+        assert!(strike_clear(
+            &charge,
+            8.0 * KNOT,
+            0.0,
+            0.0,
+            &hull,
+            deep,
+            None
+        ));
     }
 
     #[test]

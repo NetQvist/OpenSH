@@ -53,7 +53,7 @@ Rank = effect on what the player sees and does × how wrong the current model is
 | 4 | Snorkel | none | Diesels at snorkel depth, ≤ 6 kt, head valve shuts in waves, charging | **Missing** (period feature from mid-1943; data has `SnorkelDepth` and the `.eqp` snorkel) |
 | 5 | Submerged turning | surfaced Nomoto calibration (about 206-230 m at all submerged speeds) | 280 m at 8 kt down to 180 m at 1.5 kt (VIIC, port) | **Too flat**: separate submerged gain |
 | 6 | Submerged inertia | submerged displacement × 1.1 | Free-flooding water moves with the boat: ≈ total displacement (VIIC 1070 t vs 865 t) | **Low by about 20 %** (submerged acceleration and coasting) |
-| 7 | Waves at depth | `exp(−0.03·d)` for every sea; submerged boat uses surfaced natural periods | Each component decays with its own k (k_p = ω_p²/g); no heave stiffness submerged, pitch/roll stiffness from BG | **Too much motion at depth in moderate seas** (5-10 m/s wind); right in storms |
+| 7 | Waves at depth | `1 / (1 + 1.85·(a·d)²)` with the data's `Waves attenuation` `a` for every sea; submerged boat uses surfaced natural periods | Each component decays with its own k (k_p = ω_p²/g); no heave stiffness submerged, pitch/roll stiffness from BG | **Too much motion at depth in moderate seas** (5-10 m/s wind); right in storms |
 | 8 | Periscope depth in waves | heave offset only | Upward suction ∝ H²·exp(−2k_p·d): boat rises/broaches unless trimmed heavy | **Missing** (gameplay at periscope depth in a seaway) |
 | 9 | Ballast / dive phases | flood fraction 0..1 gates the downward rate; flood 90 s (crash 60 s), blow 20 s | Reserve buoyancy lost as MBT flood (no historical time; guess 15-20 s with all vents open); negative tank; awash phase; exhaust blowing after surfacing | **Simplified but calibrated**; restructure with #1-2 |
 | 10 | Heel in turns | `±(u·r/g)` rad, outward surfaced / inward submerged | Surfaced `(V²/gR)·(KG − T/2)/GM`: about 0 for G at half draught; submerged `(V²/gR)·z_L/BG` inward, about 1° for a VIIC, more for a fast XXI | **Direction right, magnitudes off** (cosmetic) |
@@ -184,9 +184,9 @@ rest then about 79 s instead of 64 s.
   value (0.03 ≈ k_p at 15 m/s, as `simulation/sea.md` notes); moderate seas lose their motion
   at depth as physics says. This changes the reading of the data key (an assumption, not a
   fact), so it must be checked in play (boat motion at periscope depth and at
-  50 m in 5 and 10 m/s wind, already on the list in `simulation/sea.md`). Not in the
-  model: the waves a hull meets fade by `1 / (1 + 1.85·(a·d)²)` with the data's
-  `Waves attenuation` `a` and no peak-wavenumber floor (`simulation/sea.md`, "Sea").
+  50 m in 5 and 10 m/s wind, already on the list in `simulation/sea.md`). Not built: the
+  model fades the waves a hull meets by `1 / (1 + 1.85·(a·d)²)` with the data's
+  `Waves attenuation` `a`, with no peak-wavenumber floor (`simulation/sea.md`, "Sea").
 - Submerged response: heave without stiffness (follow the attenuated excitation through a
   first-order lag of about 2 s), roll and pitch with `BG = 0.6·GM_surf` (*historical*
   stability ratio 3 : 5) and the same gyradii. VIIC: roll about 5.7 s, pitch long (the

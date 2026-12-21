@@ -199,19 +199,7 @@ impl Career {
             .ok_or(CrewRefusal::NoMan)?;
         m.medals.push(medal);
         m.medals.sort_unstable();
-        m.hp_bonus += if medal.first_class() {
-            mr.hp_step_first
-        } else {
-            mr.hp_step
-        };
-        // `IncreaseMoraleMin` belongs to the U-boat war badge and `DecreaseFatigueMax` to
-        // the wound badge, once each; they do not add up per decoration (twoteam/
-        // crew_spec_two_team.md 5.3 (A), which decoration each is: A?).
-        match medal {
-            Medal::Badge => m.morale_bonus = mr.morale,
-            Medal::Wound => m.fatigue_bonus = mr.fatigue,
-            _ => {}
-        }
+        m.add_medal_bonuses(medal, mr);
         let name = m.name.clone();
         self.log(LogEvent::Medal {
             name,

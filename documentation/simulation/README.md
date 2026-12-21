@@ -20,7 +20,7 @@ that names a data key are data.
 | `performance-long-patrols.md` | Performance over a long patrol: rows of units ever streamed in, removed units' rows, streaming ahead. | memory or the tick grows over a long patrol. |
 | `detail-levels.md` | Detail levels: which units run the full model, which a cheap one; the watch, convoys as a group. | a system skips units out of play or a far unit behaves differently. |
 | `unit-data.md` | Unit data: module `data`, what the sim reads per unit class from the data files. | a unit value comes from the data or a class loads wrong. |
-| `physics.md` | Physics module; telegraph, speed/drag/thrust, machinery table, steering (Nomoto, helmsman). | changing speed, acceleration, stopping, turning or the telegraph. |
+| `physics.md` | Physics module; telegraph, speed/drag/thrust, steering by the rudder's force (every hull), the helmsman. | changing speed, acceleration, stopping, turning or the telegraph. |
 | `depth/README.md` | Submarine depth (folder): depth datum (keel gauge), vertical forces, ballast, dive sequence, per-boat handling, crash dive in shallow water, silent-running depth creep. | touching depth, diving, surfacing, trim or the depth gauge. |
 | `orders-and-power.md` | Order execution, attitude (heel, pitch), battery, diesel overload. | changing how orders are carried out, heel/pitch, battery drain or overload. |
 | `physics-validation.md` | Type VIIC in the model, target curves, what to check. | checking a physics constant against a target or planning a measurement. |

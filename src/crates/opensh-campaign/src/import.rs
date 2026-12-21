@@ -730,7 +730,8 @@ fn medal_of_index(index: i64) -> Option<Medal> {
 
 /// The crew of the career's crew file (the data rosters' form, `[CREW_MEMBER_n]`),
 /// placed as a new career's crew; medals (`MedalsInx<k>`: place k holds the number k, the award
-/// names' order, menu strings 330-338, [`medal_of_index`]) and the last patrol's wounds carried over.
+/// names' order, menu strings 330-338, [`medal_of_index`]) with what each gives
+/// (`Crewman::add_medal_bonuses`, as an award) and the last patrol's wounds carried over.
 fn crew_of(
     data: &CareerData,
     ini: &Ini,
@@ -754,6 +755,7 @@ fn crew_of(
             };
             if let Some(m) = medal_of_index(v) {
                 man.medals.push(m);
+                man.add_medal_bonuses(m, &data.crew.medals);
             }
         }
         if yes(s, "WasWounded") || e.member.health == Health::Wounded {

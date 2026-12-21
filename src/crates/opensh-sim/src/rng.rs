@@ -91,8 +91,9 @@ pub(crate) enum Stream {
     GroundingHit,
     /// An active sonar ping's range error.
     PingRange,
-    /// Whether a decoy fools an observer.
-    DecoyFool,
+    /// A sonar's look at a decoy's echo (combined with the decoy's serial number by xor),
+    /// and that echo track's slips.
+    DecoyEcho,
     /// The thermal layer's depth draw.
     ThermalLayer,
     /// A radar warning receiver's range error (combined with the emitter id by xor).
@@ -146,7 +147,7 @@ impl Stream {
         Stream::NetHit,
         Stream::GroundingHit,
         Stream::PingRange,
-        Stream::DecoyFool,
+        Stream::DecoyEcho,
         Stream::ThermalLayer,
         Stream::Intercept,
         Stream::RadarBeam,
@@ -193,7 +194,7 @@ impl Stream {
             Stream::NetHit => 0x4E_4554,
             Stream::GroundingHit => 0x5EA_000,
             Stream::PingRange => 0x5_0A12,
-            Stream::DecoyFool => 0x4445_434f_5900_0000,
+            Stream::DecoyEcho => 0x4445_434f_5900_0000,
             Stream::ThermalLayer => 0x5448_4552_4d00_0000,
             Stream::Intercept => 0x494E_5445_5200_0000,
             Stream::RadarBeam => 0x5241_4441_0000_0000,

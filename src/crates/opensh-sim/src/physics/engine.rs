@@ -28,7 +28,6 @@ pub(super) fn step_ship_engine(
     dynamics: &SpeedDynamics,
     plant_max: f64,
     max_force: f64,
-    length: f64,
     row: &mut Row,
     body: &mut Body,
 ) {
@@ -38,7 +37,7 @@ pub(super) fn step_ship_engine(
         row.engine_dir = row.throttle.signum();
     }
     row.reversing = 0.0;
-    body.speed = ship_way(dynamics, row.throttle, max_force, body, length, DT);
+    body.speed = ship_way(dynamics, row.throttle, max_force, body, 0.0, DT);
 }
 
 /// The revolution share a ship's engines are asked for: the telegraph's step, or for a speed
@@ -77,13 +76,16 @@ pub(super) fn ship_wanted(telegraph: &Telegraph, plant_max: f64, row: &mut Row, 
     }
 }
 
-/// A surface ship's speed after `dt` at revolution share `r` ([`step_ship_engine`]).
+/// A surface ship's speed after `dt` at revolution share `r` ([`step_ship_engine`]), with
+/// `loss` (m/s², ≥ 0) taken off the way by a turn the step does not model itself (the far
+/// step, `kinematic`; 0 in play, where `step::ship_turn` takes it). The loss never
+/// carries her backwards.
 pub(super) fn ship_way(
     d: &SpeedDynamics,
     r: f64,
     max_force: f64,
     body: &Body,
-    length: f64,
+    loss: f64,
     dt: f64,
 ) -> f64 {
     let v = body.speed;
@@ -97,11 +99,10 @@ pub(super) fn ship_way(
         let most = max_force * model::G;
         push = push.clamp(-most, most);
     }
-    let sweep = body.turn_rate * length;
     let turn = if v == 0.0 {
         0.0
     } else {
-        d.kappa * d.turn_drag * sweep * sweep * v.signum()
+        loss.clamp(0.0, v.abs() / dt.max(f64::MIN_POSITIVE)) * v.signum()
     };
     let next = v + (push - d.drag(v) - turn) * dt;
     // With the screws stopped the drag never carries her backwards.
@@ -111,7 +112,7 @@ pub(super) fn ship_way(
     // Never step across the revolutions' steady speed: a stiff unit (much power on little
     // mass: OAE's float planes on the water, 3.7 MW on 20 t for 2 kt) would overshoot it
     // further each tick until the speed ran to infinity (*ours*, as
-    // [`model::SpeedDynamics::step_turning`]; exact for small steps).
+    // [`model::SpeedDynamics::step`]; exact for small steps).
     let target = r * d.max_speed;
     if (v - target) * (next - target) < 0.0 {
         target
@@ -260,7 +261,7 @@ mod tests {
         let d = SpeedDynamics::new(&plant, 20_321.0);
         let mut body = Body::default();
         for _ in 0..(60.0 / DT) as usize {
-            body.speed = ship_way(&d, 1.0, 0.0, &body, 13.1, DT);
+            body.speed = ship_way(&d, 1.0, 0.0, &body, 0.0, DT);
             assert!(body.speed.is_finite() && body.speed <= plant.max_speed + 1e-9);
         }
         assert!(

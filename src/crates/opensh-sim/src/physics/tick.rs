@@ -32,21 +32,29 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             crate::detail::Detail::Group => continue,
             crate::detail::Detail::Kinematic => {
                 let p = match &class.params {
-                    ClassParams::Ship(p) => Some((p, 0.0)),
-                    ClassParams::Submarine(s) => Some((&s.ship, s.keel_depth(&state.bodies[i]))),
+                    ClassParams::Ship(p) => Some((p, None, 0.0)),
+                    ClassParams::Submarine(s) => {
+                        Some((&s.ship, Some(s), s.keel_depth(&state.bodies[i])))
+                    }
                     _ => None,
                 };
-                if let Some((p, keel)) = p {
+                if let Some((p, boat, keel)) = p {
                     // Once a second (spread by unit id): far off only where it goes counts.
                     if !(tick.0 + i as u64).is_multiple_of(kinematic::FAR_TICKS) {
                         continue;
                     }
                     let factor = speed_factor(state, id).clamp(0.0, 1.0);
+                    let steer = boat
+                        .map_or_else(
+                            || handling::HullSteer::of_ship(p),
+                            handling::HullSteer::of_boat,
+                        )
+                        .with_efficiency(steering(state, id));
                     let body = &mut state.bodies[i];
                     let row = &mut state.physics.rows[i];
                     body.vertical_speed = 0.0;
                     let dt = kinematic::FAR_TICKS as f64 * crate::time::DT;
-                    kinematic::step_ship_far(p, row, body, factor, keel, dt);
+                    kinematic::step_ship_far(p, &steer, row, body, factor, keel, dt);
                     continue;
                 }
             }
@@ -259,9 +267,22 @@ fn speed_factor(state: &SimState, id: UnitId) -> f64 {
     state.damage.revolution_share(id, plant, damage)
 }
 
+/// How well unit `id`'s rudder works (0..1, `Hurt::steering`): a boat's steering crew's
+/// efficiency × her rudder's health; a ship's rudder, 1 less her `Rudders` zone's wreck
+/// (`handling::ship_rudder_health`; she has no crew stations and no boat systems).
+fn steering(state: &SimState, id: UnitId) -> f64 {
+    if state.units[id.index()].kind == UnitKind::Submarine {
+        crew::efficiency(state, id, System::Steering)
+            * state.damage.system_health(id, BoatSystem::Rudder)
+    } else {
+        handling::ship_rudder_health(state, id)
+    }
+}
+
 impl Hurt {
     /// Crew efficiency (`crew::efficiency`, 1.0 without a crew), boat system health
-    /// (`DamageState::system_health`, 1.0 for ships), the engines' share
+    /// (`DamageState::system_health`, 1.0 for ships; a ship's steering is her rudder's
+    /// health, `handling::ship_rudder_health`), the engines' share
     /// ([`speed_factor`]) and the damage's load points for unit `id`.
     pub(super) fn of(state: &SimState, id: UnitId) -> Self {
         let health = |s| state.damage.system_health(id, s);
@@ -276,7 +297,7 @@ impl Hurt {
             plant: eff(System::Propulsion).min(1.0) * health(BoatSystem::Propellers),
             diving: eff(System::Diving),
             planes: 0.5 * (health(BoatSystem::BowPlanes) + health(BoatSystem::SternPlanes)),
-            steering: eff(System::Steering) * health(BoatSystem::Rudder),
+            steering: steering(state, id),
             heavy: if submarine {
                 state.damage.flooding(id)
             } else {
@@ -435,5 +456,108 @@ mod tests {
             .damage
             .add_water(id, crate::damage::DIESEL_ROOM, reserve);
         assert!((speed_factor(&state, id) - 0.5).abs() < 1e-9);
+    }
+
+    /// A small merchant at 10 kn with a `Rudders` zone in her zone plan, its two boxes
+    /// wrecked by `wreck`: her turn rate (°/s) after a minute hard over.
+    fn hard_over_rate(wreck: f64) -> f64 {
+        use crate::damage::flotation::{FloatBox, FloatPlan, FloatTable, Reach};
+        use crate::physics::params::HullRecord;
+        use std::sync::Arc;
+        let cfg = "[Zones List]\r\n0=Keel\r\n1=Rudders\r\n\r\n[Keel]\r\nHitPoints=120\r\n\r\n\
+                   [Rudders]\r\nHitPoints=10\r\n";
+        let table = FloatTable::parse(cfg.as_bytes());
+        let b = |zone, z: f64| FloatBox {
+            zone,
+            centre: DVec3::new(0.0, -3.0, z),
+            half: DVec3::splat(1.0),
+            armour: None,
+            afloat: zone == 0,
+        };
+        let plan = FloatPlan {
+            boxes: vec![b(0, 0.0), b(1, -36.0), b(1, -37.0)],
+            zones: table.zones,
+            hull_points: 300.0,
+            reach: Reach {
+                inner: 4.0,
+                outer: 5.0,
+                piercing: 100.0,
+            },
+            penetration: table.penetration,
+            seam: None,
+        };
+        let mut state = SimState::new(3);
+        state.realism.realistic_ship_sinking_time = false;
+        let class = state.add_class(UnitClass {
+            name: "small merchant".into(),
+            model: String::new(),
+            params: ClassParams::Ship(ShipParams {
+                hull: HullDims {
+                    length: 78.3,
+                    beam: 10.6,
+                    draught: 6.8,
+                },
+                mass: 2.325e6,
+                propulsion: Propulsion {
+                    max_speed: 10.0 * KNOT,
+                    power: 1.0e6,
+                    ..Propulsion::default()
+                },
+                unit_type: -1,
+                hull_record: Some(HullRecord {
+                    hit_points: 300.0,
+                    ..HullRecord::DEFAULT
+                }),
+                ..ShipParams::default()
+            }),
+        });
+        let id = state.spawn(
+            "ship",
+            UnitKind::Ship,
+            crate::state::Side::Allies,
+            class,
+            false,
+            Body {
+                speed: 10.0 * KNOT,
+                ..Body::default()
+            },
+        );
+        state.damage.fit_flotation(id, Some(&plan));
+        state.damage.keel.set_plan(id, Some(Arc::new(plan)));
+        let zones = state.damage.flotation_zones_mut(id);
+        assert_eq!(zones.len(), 3);
+        for w in &mut zones[1..] {
+            w.wreck = wreck;
+        }
+        assert!((Hurt::of(&state, id).steering - (1.0 - wreck)).abs() < 1e-12);
+        let mut events = Vec::new();
+        let orders = [
+            Order {
+                unit: id,
+                command: Command::Telegraph(EngineOrder::Flank),
+            },
+            Order {
+                unit: id,
+                command: Command::Rudder(handling::SHIP_MAX_RUDDER),
+            },
+        ];
+        crate::step(&mut state, &orders, &mut events);
+        run(&mut state, 60.0);
+        state.bodies[id.index()].turn_rate.to_degrees()
+    }
+
+    /// A ship's rudder damage (her `Rudders` zone's wreck) reaches her turn: whole she turns
+    /// hard over at her full rate, half wrecked more slowly, wrecked not at all.
+    #[test]
+    fn a_wrecked_rudder_zone_slows_a_ships_turn() {
+        let (whole, half, gone) = (
+            hard_over_rate(0.0),
+            hard_over_rate(0.5),
+            hard_over_rate(1.0),
+        );
+        eprintln!("hard over: whole {whole:.3}, half {half:.3}, wrecked {gone:.3} °/s");
+        assert!(whole > 0.2, "{whole}");
+        assert!(half > 0.0 && half < 0.9 * whole, "{half} {whole}");
+        assert!(gone.abs() < 1e-6, "{gone}");
     }
 }

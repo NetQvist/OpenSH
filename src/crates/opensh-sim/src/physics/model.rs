@@ -259,9 +259,6 @@ pub struct SpeedDynamics {
     /// (the astern thrust follows [`astern`](Self::astern)). Submarines:
     /// [`SUBMARINE_ASTERN_SPEED`](super::handling::SUBMARINE_ASTERN_SPEED).
     pub astern_speed: f64,
-    /// Turn drag coefficient c of a separate turning term `κ·c·(r·L)²`: 0 (no hull has
-    /// one; the way a turn costs comes from her steering forces, `step::ship_turn`).
-    pub turn_drag: f64,
     /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
     /// bollard pull); 0 = thrust ∝ rpm² (ships).
     pub bollard: f64,
@@ -299,7 +296,6 @@ impl SpeedDynamics {
             max_speed: v,
             astern: 1.0,
             astern_speed: 0.0,
-            turn_drag: 0.0,
             bollard: 0.0,
             bollard_follows_order: false,
             thrust_exponent: 1.0,
@@ -377,18 +373,11 @@ impl SpeedDynamics {
     /// Speed after one step of `dt` with the engines at `throttle` (signed fraction of
     /// flank). Thrust balances the drag at `throttle·max_speed`, so that is the steady
     /// speed (propeller thrust ∝ rpm², rpm ∝ telegraph fraction).
-    pub fn step(&self, v: f64, throttle: f64, dt: f64) -> f64 {
-        self.step_turning(v, throttle, 0.0, 0.0, dt)
-    }
-
-    /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
-    /// adds the turn drag `κ·c·(r·L)²` against the motion (none while
-    /// [`turn_drag`](Self::turn_drag) is 0).
     #[expect(
         clippy::float_cmp,
         reason = "an astern factor of exactly 1 is the neutral one"
     )]
-    pub fn step_turning(&self, v: f64, throttle: f64, rate: f64, length: f64, dt: f64) -> f64 {
+    pub fn step(&self, v: f64, throttle: f64, dt: f64) -> f64 {
         let thrust = self.thrust_at(throttle, v) * self.thrust_share.clamp(0.0, 1.0);
         let target = if throttle < 0.0 && self.astern_speed > 0.0 {
             self.ordered(throttle)
@@ -397,10 +386,7 @@ impl SpeedDynamics {
         } else {
             throttle * self.max_speed
         };
-        let sweep = rate * length;
-        let turn = self.kappa * self.turn_drag * sweep * sweep * v.signum();
-        let turn = if v == 0.0 { 0.0 } else { turn };
-        let next = v + (thrust - self.drag(v) - turn) * dt;
+        let next = v + (thrust - self.drag(v)) * dt;
         // Never step across the target (exact for small dt; guards stiff units).
         let next = if (v - target) * (next - target) < 0.0 {
             target

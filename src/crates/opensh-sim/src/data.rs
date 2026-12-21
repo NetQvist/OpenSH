@@ -721,6 +721,7 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
             .and_then(|s| s.tree.number(&format!("{}obj_Hydro.gc_height", s.prefix)))
             .unwrap_or(0.0),
         max_force: f("Propulsion.max_force").unwrap_or(0.0),
+        fr_ratio: f("obj_Hydro.fr_ratio").unwrap_or(0.0),
         unit_type: unit
             .get_i64("UnitType")
             .and_then(|t| i32::try_from(t).ok())

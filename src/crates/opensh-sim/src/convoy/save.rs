@@ -19,7 +19,6 @@ impl Default for Member {
             last_course: None,
             last_speed: None,
             hunted: false,
-            sonar_on: false,
         }
     }
 }
@@ -69,7 +68,6 @@ mod tests {
             last_course: Some(1.234_567_890_123),
             last_speed: None,
             hunted: true,
-            sonar_on: false,
         };
         a.convoys.push(Convoy {
             id: ConvoyId(0),
@@ -90,5 +88,14 @@ mod tests {
         let mut b = ConvoyState::default();
         assert_eq!(round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(b.convoys, a.convoys);
+    }
+
+    /// A member saved with the sonar flag older saves carry still loads.
+    #[test]
+    fn an_older_members_sonar_flag_is_ignored() {
+        let text = r#"{"unit":4,"hunted":true,"sonar_on":true}"#;
+        let value = opensh_save::parse_value(text).expect("parses");
+        let m: Member = opensh_save::json::from_value(&value).expect("an older member loads");
+        assert_eq!((m.unit, m.hunted), (UnitId(4), true));
     }
 }

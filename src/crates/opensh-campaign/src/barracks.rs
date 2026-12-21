@@ -221,6 +221,24 @@ pub struct Crewman {
 }
 
 impl Crewman {
+    /// Adds what holding `medal` gives (`[MEDALS_CREW]`, `rules`): its hit points
+    /// (`HpStep`, the first-class and higher `HpStep1stClass`); the U-boat war badge sets
+    /// the morale floor's share (`IncreaseMoraleMin`) and the wound badge the fatigue
+    /// ceiling's (`DecreaseFatigueMax`), once each: they do not add up per decoration
+    /// (twoteam/crew_spec_two_team.md 5.3 (A), which decoration each is: A?).
+    pub fn add_medal_bonuses(&mut self, medal: Medal, rules: &MedalRules) {
+        self.hp_bonus += if medal.first_class() {
+            rules.hp_step_first
+        } else {
+            rules.hp_step
+        };
+        match medal {
+            Medal::Badge => self.morale_bonus = rules.morale,
+            Medal::Wound => self.fatigue_bonus = rules.fatigue,
+            _ => {}
+        }
+    }
+
     /// His group.
     pub fn group(&self) -> Group {
         Group::of_grade(self.grade)

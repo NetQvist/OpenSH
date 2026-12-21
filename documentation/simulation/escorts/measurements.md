@@ -16,22 +16,14 @@ round (1 s) and the second after two, both heading for one fix 1.5–2.5 km from
 
 No ramming run (`tests/it/asw.rs`, `an_escort_makes_no_ramming_run_and_spares_a_surfaced_boat_its_charges`): a stopped escort that sights a stopped surfaced boat 2 km off attacks, comes over it and drops no charge.
 
-**Screen alert** (test group `real_academy`, stock). A screen's sonars detect at all times;
-a ship is heard pinging only once she holds a contact of the boat and her sonar has her or
-reads above S ("Pings" in `sensors-periscopes-acoustic.md`), so the escorts do not ping the
-boat at a mission's start before something finds her. The figures below were measured while
-the screen's sonars waited for an alert (an escort hunting or a torpedo hit) and are to be
-taken again (`real_academy_escorts_do_not_ping_at_the_start`):
-on the mission's own start (3 kn towards the convoy's track) no ping and no sensor holds the
-boat for 2 minutes (it is then about 700 m off the destroyer; the hydrophone hears it at
-about 550 m, after 150 s, and the destroyer investigates, pinging); stopped at the start, the
-screen passes about 600 m off and nothing hears, sees or pings it for 10 minutes. A boat
-closing the destroyer at standard speed (`real_academy_pinging_escort_finds_a_closing_boat`)
-is heard at 1090 m after 36 s, pinged from 72 s and gained by the sonar (the stock 1939 set,
-1200 m, forward arc) at 210 m after 542 s. (The pinging times here were measured while every
-switched-on sonar was heard pinging; the boat now hears a ping only while the sonar has her or
-gives her a strength above S, "Pings" in `sensors-periscopes-acoustic.md`: to be measured
-again.)
+**Screen at the start** (test group `real_academy`, stock). A screen's sonars detect at all
+times; a ship is heard pinging only once she holds a contact of the boat and her sonar has
+her or reads above S ("Pings" in `sensors-periscopes-acoustic.md`), so the escorts do not
+ping the boat at a mission's start before something finds her
+(`real_academy_escorts_do_not_ping_at_the_start`). How soon the screen hears, pings and
+gains the boat on the mission's own start, stopped at the start, and closing the destroyer
+at standard speed (`real_academy_pinging_escort_finds_a_closing_boat`) is not measured on
+this rule yet.
 
 **Escorts at night** (test `real_asw_night_surfaced_boat`, stock): a clear, calm, moonless night, two destroyers
 2.5 and 5.5 km north of a surfaced Type VIIC steaming east at 6 kn with a convoy, the boat
@@ -85,8 +77,8 @@ The median kill comes after 4.7 minutes in stock, 5.2 in GWX and 6.5 in OAE; the
 take 23 (stock), 11 (GWX) and 26 minutes (OAE), all the 1940 destroyers' with two
 launchers against a boat running at 4-6 kn. 150 m before 1942 is skipped, below the year's deepest setting and spread.
 
-The real-data figures in "Screen alert", "Escorts at night" and "The academy's convoy
-course" were measured with the earlier escort model (reaction delay, hold-off, fixed run
+The real-data figures in "Escorts at night" and "The academy's convoy course" were
+measured with the earlier escort model (reaction delay, hold-off, fixed run
 radius) and are to be taken again with this one.
 
 To measure: the search time by crew and set, whether and how often escorts sweep ahead of a convoy at night, the illumination pace while searching and attacking, how many

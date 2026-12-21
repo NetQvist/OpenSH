@@ -689,6 +689,7 @@ pub(super) fn hydrophone_pass(
             slip: None,
             // Another sensor of the ship holds the target: ×200 (2.6 (A)).
             helped: h.ai[o] && ears.helped(acoustic.sonar.get(o, t), t),
+            slip_key: 0,
         };
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -843,6 +844,7 @@ pub(super) fn sonar_pass(
             slip: h.ai[o].then_some(cfg.sonar_decay),
             // Another sensor of the ship holds the target: ×200 (2.6 (A)).
             helped: h.ai[o] && ears.helped(acoustic.hydro.get(o, t), t),
+            slip_key: 0,
         };
         step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -925,14 +927,15 @@ fn decoy_pass(
             observer: l.observer,
             target: d.owner,
             // The decoys' stream with the decoy's serial number: apart from every look at a
-            // unit.
-            kind: crate::rng::Stream::DecoyFool.salt() ^ u64::from(d.id),
+            // unit, its slips too.
+            kind: crate::rng::Stream::DecoyEcho.salt() ^ u64::from(d.id),
             round: h.rounds[o],
             crew: &crew,
             decay: crate::sensors::detect::CONTACT_GRACE,
             regain: 1.0,
             slip: Some(cfg.sonar_decay),
             helped: false,
+            slip_key: crate::rng::Stream::DecoyEcho.salt() ^ u64::from(d.id),
         };
         let track = acoustic.decoy_echoes.track_mut(o as u32, d.id, boat as u32);
         track_step(track, det, &look);
@@ -1007,6 +1010,10 @@ pub(super) struct StepLook<'a> {
     /// acoustic set): a contact this set does not hold itself works plainly ×200 (2.6 (A),
     /// `detect::Known::Helped`).
     pub(super) helped: bool,
+    /// Keys the slip draw apart from the observer's track of the target itself: 0 for a
+    /// look at a unit, the look's [`kind`](Self::kind) for a look at a decoy's echo (so an
+    /// echo slips on its own draw, not with the sonar's track of the boat that let it go).
+    pub(super) slip_key: u64,
 }
 
 /// Advances one track with a look (rate per second, position, velocity; `None` outside
@@ -1036,7 +1043,8 @@ pub(super) fn track_step(
     // rate with the chance round length ÷ `Lose time` (2.6 (A)).
     let slipped = match (look.slip, look.round) {
         (Some(lose), Some(length)) if track.held && lose > 0.0 => {
-            detect::draw(look.seed, tick, look.observer, look.target, detect::SLIP) < length / lose
+            let key = detect::SLIP ^ look.slip_key;
+            detect::draw(look.seed, tick, look.observer, look.target, key) < length / lose
         }
         _ => false,
     };
@@ -1135,6 +1143,7 @@ mod tests {
                 regain: 1.0,
                 slip: None,
                 helped,
+                slip_key: 0,
             };
             let mut track = Track::default();
             if track_step(&mut track, Some((rate, DVec3::ZERO, DVec3::ZERO)), &look) {

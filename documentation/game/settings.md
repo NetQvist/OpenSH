@@ -66,8 +66,11 @@ Faithful, faithful escorts and no switch set.
 
 A new single mission, academy course or career patrol takes the setting at its load
 (`menu::Launch::load_with`, `menu::start_fidelity`); a running game keeps the setting it
-started with, and a loaded save or replay its own (`saves.md`, "What is in it"). Headless
-runs take the flags' instead (`--fidelity`, `--escorts`, `--switch`; `game/running.md`). A
+started with, and a loaded save or replay its own (`saves.md`, "What is in it"). A window
+game started from the command line (`--mission`, `--campaign`, a built-in scenario) is
+new and takes the setting too, or the flags' where any is given (`--fidelity`,
+`--escorts`, `--switch`; `game/running.md`). Headless runs take the flags' for a new game
+(a save loaded by a menu script keeps its own). A
 lobby the window hosts takes the setting as its game rules, with no tunable overrides
 (`game/multiplayer.md`, "Game rules"). Tests: `config/tests.rs`
 `fidelity_round_trips_and_corrected_reads_as_faithful`,

@@ -217,7 +217,7 @@
 90525=OpenSH+
 90526=Hard
 90527=Faithful: the intended behaviour and numbers. OpenSH+: Faithful with OpenSH's own extras on
-90528=Faithful: escorts hunt as intended. Hard: a harder hunt (OpenSH's own)
+90528=Faithful: escorts hunt as intended and screens keep station. Hard: a harder hunt and weaving screens (OpenSH's own)
 90529=%s (set)
 90530=Select a rule, then Previous / Next. Apply keeps it for new missions, patrols and careers
 90531=Saved: new missions, patrols and careers start with it (a loaded save keeps its own)

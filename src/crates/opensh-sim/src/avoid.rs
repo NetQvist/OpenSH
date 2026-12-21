@@ -35,6 +35,7 @@ use glam::DVec2;
 
 use crate::broad::{IdSet, SweepIndex};
 use crate::command::{Command, Order};
+use crate::physics::handling::{HullSteer, SHIP_MAX_RUDDER};
 use crate::scratch::refill;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 
@@ -68,9 +69,13 @@ pub const SHOAL_LOOK_AHEAD: f64 = 180.0;
 /// stop order leaves her (s). *Guess* (a merchant at 10 kt stopped runs on some hundreds of
 /// metres).
 pub const SHOAL_BRAKE: f64 = 60.0;
-/// Rate a ship's or a surfaced boat's heading swings onto a new course, for the shoal
-/// track (°/s). *Guess* (a surfaced boat in the soak turned about 1°/s).
-pub const SHOAL_TURN_RATE: f64 = 1.0;
+/// Share of her own steady hard-over turn rate a ship's or a surfaced boat's heading is
+/// planned to swing at onto a new course, for the shoal track (*ours*: the helmsman, the
+/// rudder's travel and the hull's yaw lag come first).
+pub const SHOAL_TURN_SHARE: f64 = 0.8;
+/// The least speed (m/s) the shoal track's turn is reckoned at: a hull at rest turns on
+/// the spot of her first way (*ours*).
+const SHOAL_TURN_SPEED: f64 = 1.0;
 /// Spacing of the floor samples along the track (m). *Guess* (the relief's coast ramp is
 /// a few hundred metres wide).
 const SHOAL_STEP: f64 = 50.0;
@@ -293,8 +298,12 @@ struct Shoal<'a> {
     need: f64,
     /// Her speed now (m/s): she cannot stop at once ([`SHOAL_BRAKE`]).
     speed: f64,
-    /// Her heading now (rad): she cannot turn at once ([`SHOAL_TURN_RATE`]).
+    /// Her heading now (rad): she cannot turn at once ([`Shoal::turn`]).
     heading: f64,
+    /// Her heading's swing per metre run (rad/m): [`SHOAL_TURN_SHARE`] of her own steady
+    /// hard-over turn (her steering forces, `physics::handling::HullSteer`) at her speed
+    /// (at least [`SHOAL_TURN_SPEED`]), over that speed.
+    turn: f64,
 }
 
 impl<'a> Shoal<'a> {
@@ -304,13 +313,15 @@ impl<'a> Shoal<'a> {
             return None;
         }
         let body = &state.bodies[me.id.index()];
-        let keel = match &state.class_of(me.id).params {
-            ClassParams::Ship(p) => p.hull.draught,
+        let (keel, steer) = match &state.class_of(me.id).params {
+            ClassParams::Ship(p) => (p.hull.draught, HullSteer::of_ship(p)),
             ClassParams::Submarine(p) if crate::physics::SubmarineParams::surfaced(body) => {
-                p.keel_depth(body)
+                (p.keel_depth(body), HullSteer::of_boat(p))
             }
             _ => return None,
         };
+        let at = body.speed.max(SHOAL_TURN_SPEED);
+        let turn = SHOAL_TURN_SHARE * steer.steady_rate(SHIP_MAX_RUDDER, at).abs() / at;
         let f = body.forward();
         let bow = me.position + DVec2::new(f.x, f.z).normalize_or_zero() * me.half_length;
         // Exempt from the floor (it started where the relief is too shallow for it): only
@@ -326,22 +337,30 @@ impl<'a> Shoal<'a> {
             need,
             speed: body.speed.max(0.0),
             heading: body.heading,
+            turn,
         })
     }
 
     /// The clearance margin of a course and speed (as [`margin`]): the distance along the
-    /// track (an arc from her heading onto the course, [`SHOAL_TURN_RATE`]; the speed over [`SHOAL_LOOK_AHEAD`] plus the way she still
-    /// carries, her present speed over [`SHOAL_BRAKE`]) to the first shoal less the
-    /// track's length (negative: unsafe), infinite when the track stays in deep enough
-    /// water.
+    /// track (an arc from her heading onto the course at her own turn, [`Shoal::turn`]; the
+    /// speed over [`SHOAL_LOOK_AHEAD`], under way at least the half circle of her turn, so
+    /// that a slow track still sees the water she needs to turn about in (*ours*), plus the
+    /// way she still carries, her present speed over [`SHOAL_BRAKE`]) to the first shoal
+    /// less the track's length (negative: unsafe), infinite when the track stays in deep
+    /// enough water.
     fn margin(&self, course: f64, speed: f64) -> f64 {
-        let len = speed.max(0.0) * SHOAL_LOOK_AHEAD + self.speed * SHOAL_BRAKE;
+        let run = if speed > 0.0 {
+            (speed * SHOAL_LOOK_AHEAD).max(std::f64::consts::PI / self.turn.max(1e-9))
+        } else {
+            0.0
+        };
+        let len = run + self.speed * SHOAL_BRAKE;
         if len < 1e-3 {
             return f64::INFINITY;
         }
-        // She swings from her heading onto the course at the turn rate, at her present
+        // She swings from her heading onto the course at her own turn, at her present
         // speed: an arc of radius speed / rate, then straight on.
-        let per_metre = SHOAL_TURN_RATE.to_radians() / self.speed.max(1.0);
+        let per_metre = self.turn;
         let n = (len / SHOAL_STEP).ceil().max(1.0) as u32;
         let step = len / f64::from(n);
         let (mut p, mut heading) = (self.bow, self.heading);

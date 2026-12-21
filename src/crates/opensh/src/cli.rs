@@ -482,6 +482,11 @@ impl Args {
         self.scenario.as_deref().unwrap_or("slice")
     }
 
+    /// Whether any fidelity flag is given (`--fidelity`, `--escorts`, `--switch`).
+    pub fn fidelity_flags(&self) -> bool {
+        self.fidelity.is_some() || self.escorts.is_some() || !self.switches.is_empty()
+    }
+
     /// The fidelity setting the flags ask for (`--fidelity`, `--escorts`, `--switch`).
     pub fn fidelity_setting(&self) -> Fidelity {
         let mut f = Fidelity::new(self.fidelity.unwrap_or_default());

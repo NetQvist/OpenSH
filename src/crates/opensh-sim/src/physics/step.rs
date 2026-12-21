@@ -19,7 +19,6 @@ pub(super) fn step_ship(p: &ShipParams, row: &mut Row, body: &mut Body, hurt: Hu
         &dynamics,
         p.max_speed(),
         p.max_force,
-        p.hull.length,
         row,
         body,
     );
@@ -380,7 +379,7 @@ fn surge(
 
 /// Which side of the centre line each of the six hull sections lies on (+1 starboard, −1
 /// port, 0 on it; `vertical::hull_sections`' order: the two side by side forward and aft).
-const SIDE_BY_SIDE: [f64; vertical::HULL_SECTIONS] = [0.0, 1.0, -1.0, 1.0, -1.0, 0.0];
+pub(super) const SIDE_BY_SIDE: [f64; vertical::HULL_SECTIONS] = [0.0, 1.0, -1.0, 1.0, -1.0, 0.0];
 
 /// The horizontal unit vector to starboard of compass heading `heading`.
 fn starboard(heading: f64) -> glam::DVec3 {
@@ -596,17 +595,23 @@ fn ship_push(d: &SpeedDynamics, r: f64, max_force: f64, v: f64) -> f64 {
 
 /// A ship's rudder in the water (1) or out of it ([`handling::RUDDER_OUT_OF_WATER`]): its
 /// point, [`handling::RUDDER_DEPTH_SHARE`] of her draught under her waterline at the rudder's
-/// place, against the sea's surface there (the midship surface and its slope less the
-/// hull's own wave motion, `waves::WaveView`); in the water in a calm sea and for a hull
-/// whose data gives no draught (*ours*: no height to place the rudder by).
+/// place, against the water the hull meets there (its midship height and slope less the
+/// hull's own wave motion, `waves::WaveView`, as her sections and screws); in the water in a
+/// calm sea and for a hull whose data gives no draught (*ours*: no height to place the
+/// rudder by).
 fn ship_rudder_wet(p: &ShipParams, steer: &HullSteer, row: &Row) -> f64 {
-    let view = row.waves.view();
-    if !view.active || p.hull.draught <= 0.0 {
+    rudder_wet_in(&row.waves.view(), steer.place, p.hull.draught)
+}
+
+/// [`ship_rudder_wet`] for the wave view `view`, the rudder's `place` (m, + forward of
+/// midship) and the hull's `draught` (m).
+fn rudder_wet_in(view: &super::waves::WaveView, place: f64, draught: f64) -> f64 {
+    if !view.active || draught <= 0.0 {
         return 1.0;
     }
-    let water = view.surface + steer.place * view.slope.tan();
-    let hull = view.pose.heave + steer.place * view.pose.pitch.sin();
-    let depth = handling::RUDDER_DEPTH_SHARE * p.hull.draught + water - hull;
+    let water = view.hull_surface + place * view.slope.tan();
+    let hull = view.pose.heave + place * view.pose.pitch.sin();
+    let depth = handling::RUDDER_DEPTH_SHARE * draught + water - hull;
     if depth > 0.0 {
         1.0
     } else {
@@ -940,4 +945,47 @@ pub(super) fn step_heel(body: &mut Body, submerged: bool) {
     let sign = if submerged { 1.0 } else { -1.0 };
     let target = (sign * model::HEEL_GAIN * lateral).clamp(-model::MAX_ROLL, model::MAX_ROLL);
     body.roll = model::lag(body.roll, target, model::ROLL_TAU, DT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::waves::{WavePose, WaveView};
+    use super::*;
+
+    /// A hull riding the water she meets (at `Waves amplitude` 0.5, half the drawn sea)
+    /// keeps her rudder wet in the drawn sea's trough, as `sections_in_waves` keeps her
+    /// sections there (both judged against `hull_surface`); only water falling away from
+    /// her own motion bares it.
+    #[test]
+    fn a_ship_riding_a_half_amplitude_sea_keeps_her_rudder_wet() {
+        let (draught, place) = (8.0, -60.0);
+        for (drawn, slope) in [(-6.0, 0.05), (6.0, -0.05), (-6.0, -0.05)] {
+            let water = 0.5 * drawn;
+            let view = WaveView {
+                active: true,
+                pose: WavePose {
+                    heave: water,
+                    pitch: slope,
+                    roll: 0.0,
+                },
+                surface: drawn,
+                hull_surface: water,
+                slope,
+            };
+            assert_eq!(rudder_wet_in(&view, place, draught), 1.0, "{drawn} {slope}");
+        }
+        // The water falling away under a hull that does not follow it bares the rudder.
+        let dry = WaveView {
+            active: true,
+            pose: WavePose::default(),
+            surface: -12.0,
+            hull_surface: -6.0,
+            slope: 0.0,
+        };
+        assert_eq!(
+            rudder_wet_in(&dry, place, draught),
+            handling::RUDDER_OUT_OF_WATER
+        );
+        assert_eq!(rudder_wet_in(&WaveView::default(), place, draught), 1.0);
+    }
 }

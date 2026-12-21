@@ -535,6 +535,13 @@ pub const SCREEN_RUN_DISTANCE: f64 = 300.0;
 pub const SCREEN_PLACE_GAIN: f64 = STATION_PLACE_GAIN;
 /// Within this distance of her station (m) she may sweep out ... *Reference.*
 pub const SWEEP_ON_STATION: f64 = 50.0;
+/// A formation slower than this (m/s, about 1 kt) is at rest for its screen: an escort off
+/// her station closes on it by the distance itself, not by how far it lies ahead (*ours*:
+/// at rest no run of the formation brings her station to her).
+pub const SCREEN_REST_SPEED: f64 = 0.5;
+/// With the formation at rest an escort stops within this distance of her station (m;
+/// *ours*: half the on-station distance, so she can still sweep from there).
+pub const SCREEN_HOLD: f64 = 0.5 * SWEEP_ON_STATION;
 /// ... on a seeded clock with this mean (s; a chance of 1/1200 per second). *Reference.*
 pub const SWEEP_MEAN: f64 = 1200.0;
 /// The sweep's point lies this far out from her station (m) ... *Reference.*
@@ -595,7 +602,10 @@ pub(super) struct ScreenStep {
 /// - else she steers for the point [`SCREEN_LEAD_TIME`] of the formation's run ahead of her
 ///   station (at most [`SCREEN_LEAD_MAX`]); farther than [`SCREEN_RUN_DISTANCE`] from her
 ///   station at her top speed, nearer at the formation's speed plus [`SCREEN_PLACE_GAIN`] of
-///   her top speed per metre her station lies ahead of her;
+///   her top speed per metre her station lies ahead of her; with the formation at rest
+///   (slower than [`SCREEN_REST_SPEED`]) at least [`SCREEN_PLACE_GAIN`] of her top speed
+///   per metre to her station, until within [`SCREEN_HOLD`] of it (so an escort abeam or
+///   ahead of her station closes on it rather than wait for a run that never comes);
 /// - within [`SWEEP_ON_STATION`] of her station, when her clock runs out, she starts a
 ///   sweep: [`SWEEP_OUT`] × a share within [`SWEEP_SPREAD`] from her station, along the
 ///   way out from the formation's centre plus `ahead_share` of its course (her station on
@@ -650,7 +660,13 @@ pub(super) fn screen_steer(l: &ScreenLook) -> ScreenStep {
     let speed = if dist > SCREEN_RUN_DISTANCE {
         top
     } else {
-        (lead + SCREEN_PLACE_GAIN * top * err.dot(fwd)).clamp(0.0, top)
+        let along = lead + SCREEN_PLACE_GAIN * top * err.dot(fwd);
+        let close = if lead < SCREEN_REST_SPEED && dist > SCREEN_HOLD {
+            SCREEN_PLACE_GAIN * top * dist
+        } else {
+            0.0
+        };
+        along.max(close).clamp(0.0, top)
     };
     ScreenStep {
         course,
@@ -750,6 +766,40 @@ mod tests {
             ..look()
         });
         assert_eq!(far.speed, 16.0 * KNOT);
+    }
+
+    /// With the formation at rest an escort abeam or ahead of her station closes on it
+    /// and stops near it; she never waits off station for a run that does not come.
+    #[test]
+    fn at_rest_an_escort_off_her_station_closes_on_it() {
+        let at_rest = |pos: DVec3| {
+            screen_steer(&ScreenLook {
+                pos,
+                velocity: DVec3::ZERO,
+                ..look()
+            })
+        };
+        let gain = STATION_PLACE_GAIN * 16.0 * KNOT;
+        let station = look().station;
+        // 60 m abeam: towards the station at the place gain.
+        let pos = DVec3::new(940.0, 0.0, -500.0);
+        let abeam = at_rest(pos);
+        assert!((abeam.speed - gain * 60.0).abs() < 1e-9, "{abeam:?}");
+        assert!(
+            (abeam.course - bearing_of(station - pos)).abs() < 1e-9,
+            "{abeam:?}"
+        );
+        // 80 m ahead: she comes about and closes.
+        let pos = DVec3::new(1000.0, 0.0, -580.0);
+        let ahead = at_rest(pos);
+        assert!((ahead.speed - gain * 80.0).abs() < 1e-9, "{ahead:?}");
+        assert!(
+            (ahead.course - bearing_of(station - pos)).abs() < 1e-9,
+            "{ahead:?}"
+        );
+        assert!((ahead.course - bearing_of(-heading_vector(0.0))).abs() < 1e-9);
+        // Within the hold distance she stops.
+        assert_eq!(at_rest(DVec3::new(990.0, 0.0, -500.0)).speed, 0.0);
     }
 
     #[test]

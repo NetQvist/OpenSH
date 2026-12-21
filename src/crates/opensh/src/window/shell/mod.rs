@@ -402,7 +402,17 @@ fn start_workers(
                 let r = crate::memory::with_tag(crate::memory::Tag::SIM, || match &args.replay {
                     Some(path) => crate::replay::load(vfs, rules, path)
                         .map(|(loaded, playback)| (loaded, Some(Box::new(playback)))),
-                    None => load_from_args(vfs, rules, args).map(|loaded| (loaded, None)),
+                    // A game from the flags is always new: the fidelity flags' setting,
+                    // else the settings' game rules (`crate::config::fidelity`).
+                    None => load_from_args(vfs, rules, args).map(|mut loaded| {
+                        let fidelity = if args.fidelity_flags() {
+                            args.fidelity_setting()
+                        } else {
+                            crate::config::fidelity(&settings.fidelity)
+                        };
+                        crate::menu::start_fidelity(&mut loaded.scenario.state, &fidelity);
+                        (loaded, None)
+                    }),
                 });
                 crate::bench::mark("scenario read");
                 r

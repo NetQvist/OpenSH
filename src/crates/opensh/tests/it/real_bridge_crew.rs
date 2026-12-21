@@ -60,10 +60,15 @@ struct Point {
     at: Vec3,
 }
 
-/// Every vertex of every figure (parts, the posed body), in boat model space.
+/// Every vertex of every figure standing his post (parts, the posed body), in boat model
+/// space: a figure not shown or off duty (the storm set, built but unmanned in fair weather)
+/// is skipped, as the world draws it.
 fn crew_points(set: &CrewSet, rest: &[Mat4]) -> Vec<Point> {
     let mut out = Vec::new();
     for (k, f) in set.figures.iter().enumerate() {
+        if !f.walk.shown() || !f.runner.on_duty() {
+            continue;
+        }
         let Some(&r) = rest.get(f.socket) else {
             continue;
         };

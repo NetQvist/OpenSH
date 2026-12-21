@@ -40,9 +40,9 @@ Module `data` (`src/crates/opensh-sim/src/data.rs`).
 | `model_shift`, `hull_length` | the drawn model's offset from the reference point (its hull part's lowest point at the gauge's datum, its centre of gravity at `fr_ratio` of the hull part's box on the body's line) and that box's length, over which the six sections lie (`data::shift_model_points`, `data::hull_box`) |
 | `depths` | cfg `[Properties]` `SurfaceDepth PeriscopeDepth SnorkelDepth CrashDepth MaxDepth TorpLaunchMaxDepth` (defaults = stock VIIC); `keel` (the gauge's datum) the `.sim`'s surfaced draught, else the cfg's `Draft` ("Depth datum") |
 | `range_surfaced` / `range_submerged` | `.sim` `Ranges.Surfaced/Submerged` `miles`, `knots` |
-| `rudder_drag` / `rudder_prop_fact` | `.sim` `Rudders.drag` / `prop_fact` (submarines: "Per-boat handling"; ships read, unused) |
+| `rudder_drag` / `rudder_prop_fact` | `.sim` `Rudders.drag` / `prop_fact` (submarines: "Per-boat handling"; every hull: the rudder's force, `simulation/physics.md` "Steering"; a negative `prop_fact` read as 0) |
 | `dive_plane_drag` / `dive_plane_prop_fact` | `.sim` `Front_diveplane` / `Rear_diveplane` `drag` / `prop_fact` |
-| `drag_surfaced` / `drag_submerged` | `.sim` `obj_Hydro.Surfaced/Submerged.drag` (`UD` the up-and-down resistance, `FR` the resistance ahead where a plant gives no power; `LR` read) |
+| `drag_surfaced` / `drag_submerged` | `.sim` `obj_Hydro.Surfaced/Submerged.drag` (`UD` the up-and-down resistance, `FR` the resistance ahead where a plant gives no power; `LR` the sections' sideways resistance, boats and ships) |
 | `ballast_flood_speed` | `.sim` `Ballast.ManBT_flood_speed` (the main-tank flood time with the ballast) |
 | `museum_dive_time` | the `Dive time:` field of the unit's English museum text (`<stem>_en.log`); description only, unused by the handling |
 | `handling` | `SubmarineHandling::derive` from the above ("Per-boat handling") |

@@ -372,6 +372,15 @@ impl DamageState {
             .map_or(&[], |f| f.zones.as_slice())
     }
 
+    /// [`flotation_zones`](Self::flotation_zones), to set by hand (tests).
+    #[cfg(test)]
+    pub(crate) fn flotation_zones_mut(&mut self, id: UnitId) -> &mut [flotation::ZoneWater] {
+        self.rows
+            .get_mut(id.index())
+            .and_then(|r| r.flood.as_mut())
+            .map_or(&mut [], |f| f.zones.as_mut_slice())
+    }
+
     /// The set's `Armor Level Factor` for `id` (4 without armour data).
     pub(crate) fn armour_factor(&self, id: UnitId) -> f64 {
         self.rows

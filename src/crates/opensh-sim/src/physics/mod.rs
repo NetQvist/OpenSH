@@ -3,8 +3,9 @@
 //!
 //! Per tick, for every live ship and submarine (torpedoes are moved by `weapons`):
 //! telegraph or ordered speed → engine throttle → speed (thrust against quadratic + linear
-//! drag, plus the turn drag); rudder
-//! (rate-limited, set by the course helmsman or held) → turn rate (Nomoto first order);
+//! drag); rudder (rate-limited, set by the course helmsman or held) → the rudder's force
+//! against the hull's sideways resistance → drift, turn rate and the way the turn costs
+//! (`step::ship_turn`, `step::surge`; no turn-rate law);
 //! submarines: depth helmsman → vertical speed (ballast + dive planes, crash dive),
 //! diesel on the surface and electric below, battery; cosmetic pitch and heel; speed loss
 //! in waves; then the wave motion of the hull ([`waves`]: heave, pitch and roll from the
@@ -45,7 +46,7 @@ use crate::state::{Body, ClassParams, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use crate::tuning::SnorkelLimit;
 
-pub use handling::{Handling, Machinery};
+pub use handling::Handling;
 pub use kinematic::FAR_TICKS;
 use model::SpeedDynamics;
 pub use waves::{HullResponse, WavePose, WaveView};

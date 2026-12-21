@@ -57,6 +57,12 @@ const OWN_HIT_LENGTHS: f64 = 0.75;
 /// The zig-zag legs of a running merchant are offset by this much per unit index (s), so
 /// two ships do not turn together. *Guess.*
 const ZIG_PHASE: f64 = 37.0;
+/// A running merchant's zig-zag leg lasts at least this many times the swing from one leg
+/// to the other at her own hard-over turn rate at top speed (*ours*: hard over she loses
+/// about half her way, and with it half her rate, so the swing takes about twice that; the
+/// rest of the leg she runs straight and gathers way again, rather than spend every leg
+/// turning).
+const ZIG_SWING_SHARE: f64 = 4.0;
 
 /// Ahead telegraph positions an AI helmsman chooses from.
 const AHEAD: [EngineOrder; 5] = [
@@ -132,12 +138,13 @@ pub struct ZigZag {
 
 impl ZigZag {
     /// An alerted merchant's evasive zig-zag: 30 degrees to either side, 2 minutes per
-    /// leg. *Guess*: the data has no evasion parameters (no zig-zag, evasion or crew
-    /// values for merchants in the `.cfg` files of stock, OAE or GWX); the observer's rule of
-    /// thumb (2026-12-12, from play): unarmed merchants run and zig-zag.
-    pub fn evasive() -> Self {
+    /// leg, longer for a hull that turns slowly ([`evasive_legs`]). *Guess*: the data has
+    /// no evasion parameters (no zig-zag, evasion or crew values for merchants in the
+    /// `.cfg` files of stock, OAE or GWX); the observer's rule of thumb (2026-12-12, from
+    /// play): unarmed merchants run and zig-zag.
+    pub fn evasive(hull: Option<&crate::physics::ShipParams>) -> Self {
         Self {
-            legs: evasive_legs().to_vec(),
+            legs: evasive_legs(hull).to_vec(),
         }
     }
 
@@ -164,17 +171,28 @@ impl ZigZag {
     }
 }
 
-/// The legs of [`ZigZag::evasive`].
-fn evasive_legs() -> [ZigLeg; 2] {
+/// The legs of [`ZigZag::evasive`] for `hull` (none: the base legs): each 2 minutes, or
+/// [`ZIG_SWING_SHARE`] × the time her own hard-over turn at top speed takes to swing from
+/// one leg to the other (`physics::handling::HullSteer`), whichever is longer.
+fn evasive_legs(hull: Option<&crate::physics::ShipParams>) -> [ZigLeg; 2] {
+    use crate::physics::handling::{HullSteer, SHIP_MAX_RUDDER};
     let offset = 30.0_f64.to_radians();
+    let rate = hull.map_or(0.0, |p| {
+        HullSteer::of_ship(p)
+            .steady_rate(SHIP_MAX_RUDDER, p.max_speed())
+            .abs()
+    });
+    let swing = if rate > 0.0 {
+        ZIG_SWING_SHARE * 2.0 * offset / rate
+    } else {
+        0.0
+    };
+    let seconds = swing.max(120.0);
     [
-        ZigLeg {
-            offset,
-            seconds: 120.0,
-        },
+        ZigLeg { offset, seconds },
         ZigLeg {
             offset: -offset,
-            seconds: 120.0,
+            seconds,
         },
     ]
 }
@@ -573,7 +591,11 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
             });
             let since = ai.alerted[index].map_or(0, |t| tick.0.saturating_sub(t.0));
             let elapsed = since as f64 / f64::from(TICKS_PER_SECOND) + ZIG_PHASE * index as f64;
-            (flee, legs_offset_at(&evasive_legs(), elapsed))
+            let hull = match classes.get(info.class.0 as usize).map(|c| &c.params) {
+                Some(ClassParams::Ship(p)) => Some(p),
+                _ => None,
+            };
+            (flee, legs_offset_at(&evasive_legs(hull), elapsed))
         });
         let alarm = Alarm { evade, flank, run };
         steer(h, id, *tick, *seed, body, alarm, orders);

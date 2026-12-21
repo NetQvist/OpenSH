@@ -107,9 +107,8 @@ half (`damage::speed_factor`); a flooding
 submarine's top speed falls by 0.7 × the share (*ours*). A turn costs way only through the
 hull's forces ("Steering"); there is no turning term.
 
-**Machinery** (`physics/handling.rs`; no data value). No rule reads a machinery type:
-surface ships' engines follow the one law above and every hull turns by her forces
-("Steering"). A submarine's
+**Machinery** (no data value). No rule reads a machinery type: surface ships' engines
+follow the one law above and every hull turns by her forces ("Steering"). A submarine's
 throttle follows the telegraph at 2.0 of flank a second, reversing through stop at once; astern by speed: 0.82 of the data's speed at the
 fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to the reference
 Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from
@@ -192,9 +191,9 @@ forces, a submarine's from the Nomoto values below.
 | Screws' push on the rudder | `Rudders.prop_fact` (0.05 on most ships; 0 on some mod bodies); below 0 (one GWX battleship's −10) read as 0 | *data*; the floor *ours* |
 | Sideways resistance | the surfaced `LR` line (stock ships 0.5; mod bodies 0.1-0.8); none in the data: 0.5 | *data*; fallback *ours* |
 | Rudder's place | 0.43 of the length aft of the centre of gravity (`RUDDER_PLACE_SHARE`): a ship's parameters carry no rudder part | *ours* |
-| Sections | six, the forward three a half (`hull_sections` at ½) | *ours* (no `fr_ratio` read for ships) |
-| Rudder out of the water | its point (half the draught under her waterline at its place, *ours*) above the sea's surface there: drag × 0.00123 | *reference* |
-| Rudder efficiency | the steering share the tick passes (`Hurt::steering`) scales the force, not the rudder's rate; a ship's own is 1 − the mean wreck of her `Zones.cfg` `Rudders` boxes (`handling::ship_rudder_health`), which the tick does not pass yet, so a ship's rudder keeps its whole force | *reference* |
+| Sections | six, the forward three her `.sim`'s `obj_Hydro.fr_ratio` of the length (`hull_sections`); none in the data: a half | *data*; fallback *ours* |
+| Rudder out of the water | its point (half the draught under her waterline at its place, *ours*) above the water the hull meets there (the drawn sea × `Waves amplitude` and its slope, as her sections; `waves::WaveView::hull_surface`): drag × 0.00123 | *reference* |
+| Rudder efficiency | the steering share the tick passes (`Hurt::steering`) scales the force, not the rudder's rate; a ship's is 1 − the mean wreck of her `Zones.cfg` `Rudders` boxes (`handling::ship_rudder_health`; test `a_wrecked_rudder_zone_slows_a_ships_turn`: half wrecked, a small merchant's hard-over rate falls from 0.76 to 0.59°/s; wrecked, she does not turn) | *reference* |
 
   A C2-like hull (140.5 × 19.5 m, 14 225 t, 10 000 hp, 16.5 kt, stock lines) hard over from
   flank: tactical diameter 853 m (6.1 L), 180° in 326 s, 0.47 of her speed after 120 s; a
@@ -211,5 +210,10 @@ turning motion about straight running, both solved from her own forces
 (`HullSteer::rudder_for_rate`); a submarine's come from the Nomoto values, her rudder by
 the linear gain. No overshoot and no endless swing (tests: VIIC and a 140 m cargo ship,
 2°–135° course changes, < 0.5°; `ship_helm_settles_without_endless_swing`, a C2-like and a
-destroyer-like hull, 2°–170°, none past the course). Out of play (`kinematic`) a ship turns
-at her steady hard-over rate at her speed, without the turn's loss of way.
+destroyer-like hull, 2°–170°, none past the course). Out of play (`kinematic`) a ship or
+boat turns at her own steady hard-over rate at her speed, with her steering share, and
+loses the way that steady turn costs (`HullSteer::steady_turn_loss`: the same terms at
+the steady drift and rate, × the square of the share of hard over's rate turned, *ours*),
+her speed following a ship's way law of play (`engine::ship_way`, a boat's too) (test
+`a_far_ship_loses_way_in_a_turn_as_one_in_play`: a 130 m cargo ship hard over at flank
+settles at 5.3 kn in and out of play).

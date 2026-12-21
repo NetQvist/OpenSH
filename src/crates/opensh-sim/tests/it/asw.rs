@@ -406,6 +406,17 @@ fn no_escort_is_hurt_by_friendly_charges() {
                 w.state.units[w.boat.index()].alive
             );
             assert!(first + other > 0, "{doctrine:?} {depth}: no charge dropped");
+            // A pass's alarm comes only with a charge in the water (one kept aboard,
+            // `strike_clear`, raises none).
+            for ev in &w.events {
+                if let SimEventKind::DepthChargesInWater { escort, .. } = ev.kind {
+                    assert!(
+                        w.events.iter().any(|l| l.tick == ev.tick
+                            && matches!(l.kind, SimEventKind::DepthChargeLaunched { escort: e, .. } if e == escort)),
+                        "{doctrine:?}, boat at {depth} m: an alarm with no charge"
+                    );
+                }
+            }
             for id in [w.escort, second, merchant] {
                 assert_eq!(
                     w.state.damage.integrity(id),
