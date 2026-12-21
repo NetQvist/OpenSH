@@ -1830,8 +1830,15 @@ dependencies = [
  "anyhow",
  "clap",
  "image",
+ "opensh-assets",
+ "opensh-campaign",
  "opensh-formats",
+ "opensh-sim",
+ "opensh-testkit",
  "opensh-vfs",
+ "rayon",
+ "serde_json",
+ "tracing",
  "tracing-subscriber",
 ]
 

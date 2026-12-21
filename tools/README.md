@@ -26,3 +26,4 @@ Scripts and helpers for developing OpenSH. Every tool is listed here. Rules: `in
 - Full name scan: `python tools/name_check.py --all` (tracked files plus new, not-ignored ones)
 - Documentation consistency: `python tools/doc_check.py`
 - Mod-pack document register check: `python tools/mod_docs_check.py`
+- Data check, from `src/`: `cargo run -p opensh-inspect -- check --data <root> [--mod <layer>]... [--json] [--strict]` (exit 0 clean, 1 warnings, 2 errors, 3 data not opened; `documentation/game/data-checker.md`)

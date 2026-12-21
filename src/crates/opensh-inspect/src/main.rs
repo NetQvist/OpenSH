@@ -1,6 +1,8 @@
 //! `opensh-inspect`: list and dump original data files through the VFS and the format
-//! parsers. Read-only; prints to stdout.
+//! parsers, and check the layered data for modders (`check`). Read-only; prints to stdout.
 #![cfg_attr(test, allow(clippy::float_cmp))]
+
+mod check;
 
 use std::path::PathBuf;
 
@@ -25,6 +27,25 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Check the layered data for broken references, out-of-range values, portability
+    /// issues, malformed records and layer overrides (`documentation/game/data-checker.md`).
+    /// Prints `level  path[:line]  rule  message`; exit 0 clean (info only), 1 warnings,
+    /// 2 errors, 3 the data could not be opened.
+    Check {
+        /// A mod layer over the data roots (a folder holding `data/`); repeatable, later
+        /// layers win.
+        #[arg(long = "mod")]
+        mods: Vec<PathBuf>,
+        /// Print the findings as one JSON object instead of lines.
+        #[arg(long)]
+        json: bool,
+        /// Count warnings as errors.
+        #[arg(long)]
+        strict: bool,
+        /// List the rules (id, level, summary) and exit; needs no data.
+        #[arg(long)]
+        rules: bool,
+    },
     /// List files (virtual paths and sizes).
     Files {
         /// Only this extension (e.g. `dat`).
@@ -114,6 +135,16 @@ fn main() -> Result<()> {
     {
         return crop(input, output, rect, *scale);
     }
+    if let Command::Check {
+        mods,
+        json,
+        strict,
+        rules,
+    } = &cli.command
+    {
+        let code = run_check(&cli.data, mods, *json, *strict, *rules);
+        std::process::exit(code);
+    }
     let mut roots = cli.data;
     if roots.is_empty() {
         match opensh_vfs::env_root("OPENSH_DATA") {
@@ -135,8 +166,63 @@ fn main() -> Result<()> {
         Command::Morphs { dir } => morphs(&vfs, dir.as_deref()),
         Command::Mesh { path, index } => mesh_csv(&vfs, &path, index),
         Command::Tga { path, png } => tga_info(&vfs, &path, png.as_deref()),
-        Command::Crop { .. } => unreachable!("handled before the data root"),
+        Command::Crop { .. } | Command::Check { .. } => {
+            unreachable!("handled before the data root")
+        }
     }
+}
+
+/// `check`: opens the data roots (`OPENSH_DATA` without `--data`) and the mod layers,
+/// runs every rule and prints the report; returns the exit code.
+fn run_check(
+    data: &[PathBuf],
+    mods: &[PathBuf],
+    json: bool,
+    strict: bool,
+    list_rules: bool,
+) -> i32 {
+    if list_rules {
+        for r in check::rules() {
+            println!("{:<26} {:<8} {}", r.id, r.level.word(), r.summary);
+        }
+        return check::EXIT_CLEAN;
+    }
+    let mut roots = data.to_vec();
+    if roots.is_empty() {
+        match opensh_vfs::env_root("OPENSH_DATA") {
+            Some(r) => roots.push(r),
+            None => {
+                eprintln!("no data root: pass --data <dir> or set OPENSH_DATA");
+                return check::EXIT_NO_DATA;
+            }
+        }
+    }
+    roots.extend(mods.iter().cloned());
+    let vfs = match Vfs::new(roots) {
+        Ok(v)
+            if v.files()
+                .iter()
+                .any(|e| e.path.to_ascii_lowercase().starts_with("data/")) =>
+        {
+            v
+        }
+        Ok(_) => {
+            eprintln!("the data roots hold no data folder");
+            return check::EXIT_NO_DATA;
+        }
+        Err(e) => {
+            eprintln!("opening the data: {e}");
+            return check::EXIT_NO_DATA;
+        }
+    };
+    let report = check::run(&vfs);
+    if json {
+        println!("{}", report.json(strict));
+    } else {
+        print!("{}", report.text(strict));
+        println!("{}", report.summary(strict));
+    }
+    report.exit_code(strict)
 }
 
 fn files(vfs: &Vfs, ext: Option<&str>, dir: Option<&str>) -> Result<()> {
