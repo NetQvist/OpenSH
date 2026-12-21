@@ -11,7 +11,8 @@
 //! in waves; ships: the buoyant body ([`ship_body`]: heave, trim and list from the hull's
 //! sections against the water the damage puts in her, to the end of a lost ship's way
 //! down); then the wave motion of the hull ([`waves`]: heave, pitch and roll from the sea,
-//! an offset on the calm-water pose). Plain `f64` arithmetic in unit order: deterministic.
+//! an offset on the calm-water pose). Then the ships' shafts ([`shafts`]: the revolutions
+//! law, a second behind). Plain `f64` arithmetic in unit order: deterministic.
 
 pub mod dive;
 mod engine;
@@ -22,6 +23,7 @@ pub mod model;
 pub mod orders;
 pub mod params;
 mod save;
+pub mod shafts;
 pub mod ship_body;
 mod state_access;
 mod step;
@@ -33,6 +35,13 @@ pub mod waves;
 
 pub use tick::*;
 use wave_ride::*;
+
+/// Integrates one tick of motion ([`tick::update`]: every live ship and submarine, and
+/// every lost ship still on her way down), then the ships' shafts ([`shafts::update`]).
+pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
+    tick::update(state, events);
+    shafts::update(state);
+}
 
 pub use params::{
     Depths, Endurance, HullCrush, HullDims, HydroDrag, KNOT, NAUTICAL_MILE, Propulsion, ShipParams,
@@ -328,6 +337,10 @@ pub struct PhysicsState {
     pending: Vec<orders::PendingOrder>,
     /// The player's orders wait for the crew ([`orders`]); off, they act at once.
     crew_orders: bool,
+    /// Each ship's shaft revolutions per minute now (signed; [`shafts`]), by unit index;
+    /// `None` (or past the end) until her first step: she starts at her target, as does
+    /// every ship of a save without them.
+    ship_shafts: Vec<Option<f64>>,
 }
 
 impl Default for PhysicsState {
@@ -336,6 +349,7 @@ impl Default for PhysicsState {
             rows: Vec::new(),
             pending: Vec::new(),
             crew_orders: true,
+            ship_shafts: Vec::new(),
         }
     }
 }

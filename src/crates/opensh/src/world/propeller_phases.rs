@@ -16,6 +16,10 @@ pub const MODEL_LOAD_RANGE: f64 = 30_000.0;
 /// A model is released when no unit using it is within this distance of the focus, m
 /// (hysteresis over [`MODEL_LOAD_RANGE`]). *Our choice*.
 pub const MODEL_KEEP_RANGE: f64 = 40_000.0;
+/// The most a ship's or boat's screws turn in one 20 Hz simulation step (radians,
+/// *reference*): above it the drawn blades step by this, so fast screws show the
+/// stroboscopic look of a shaft at about 143 rpm or slower.
+pub const BLADE_STEP_CAP: f64 = 0.75;
 
 /// Shaft angles of every unit's propellers and the clock of its looping aerials, advanced
 /// with simulation time, and how hard
@@ -32,11 +36,12 @@ pub struct PropellerPhases {
 impl PropellerPhases {
     /// Shaft speed in turns per second for a unit (negative = astern). Ships and
     /// submarines: the simulation's shaft revolutions ([`UnitView::shaft_rpm`]: the engine
-    /// throttle × the driving plant's rated rpm), so the screws spin up and down with the
-    /// engines, reverse astern and stand at all stop whatever the hull's speed. Torpedoes:
-    /// from the speed through the water; aircraft: a fixed rate.
+    /// throttle through the driving plant's rated rpm, a second behind), so the screws spin
+    /// up and down with the engines, reverse astern and stand at all stop whatever the
+    /// hull's speed; a lost ship's run down. Torpedoes: from the speed through the water;
+    /// aircraft: a fixed rate. 0 for a lost unit other than a ship.
     pub fn turns_per_second(unit: &UnitView) -> f64 {
-        if !unit.alive {
+        if !unit.alive && unit.kind != UnitKind::Ship {
             return 0.0;
         }
         match unit.kind {
@@ -48,7 +53,23 @@ impl PropellerPhases {
         }
     }
 
-    /// Turns every unit's shafts by `seconds` of simulation time at its current speed.
+    /// The angle (radians, signed) a unit's shafts turn through in `seconds` of simulation
+    /// time: [`Self::turns_per_second`], for ships and submarines at most
+    /// [`BLADE_STEP_CAP`] per 20 Hz step of that time (the cap on the rate).
+    pub fn shaft_turn(unit: &UnitView, seconds: f64) -> f64 {
+        let rate = Self::turns_per_second(unit) * std::f64::consts::TAU;
+        let rate = match unit.kind {
+            UnitKind::Submarine | UnitKind::Ship => {
+                let most = BLADE_STEP_CAP / opensh_sim::time::DT;
+                rate.clamp(-most, most)
+            }
+            UnitKind::Torpedo | UnitKind::Aircraft => rate,
+        };
+        rate * seconds
+    }
+
+    /// Turns every unit's shafts by `seconds` of simulation time at its current speed
+    /// ([`Self::shaft_turn`]).
     pub fn advance(&mut self, units: &[UnitView], seconds: f64) {
         if !(seconds.is_finite() && seconds > 0.0) {
             return;
@@ -57,10 +78,10 @@ impl PropellerPhases {
             if u.alive {
                 *self.aerials.entry(u.id).or_insert(0.0) += seconds;
             }
-            let turns = Self::turns_per_second(u) * seconds;
-            if turns != 0.0 {
+            let turn = Self::shaft_turn(u, seconds);
+            if turn != 0.0 {
                 let a = self.angles.entry(u.id).or_insert(0.0);
-                *a = (*a + turns * std::f64::consts::TAU).rem_euclid(std::f64::consts::TAU);
+                *a = (*a + turn).rem_euclid(std::f64::consts::TAU);
             }
             // Load: steady 0.3, raised at once by acceleration or deceleration, falling
             // back over a few seconds (an order change works the screws hard).
@@ -90,5 +111,49 @@ impl PropellerPhases {
     /// The shaft angle of a unit (radians).
     pub fn angle(&self, id: UnitId) -> f32 {
         self.angles.get(&id).copied().unwrap_or(0.0) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(kind: UnitKind, alive: bool, rpm: f64) -> UnitView {
+        UnitView {
+            kind,
+            alive,
+            shaft_rpm: rpm,
+            ..UnitView::default()
+        }
+    }
+
+    #[test]
+    fn fast_screws_step_by_the_blade_cap() {
+        let dt = opensh_sim::time::DT;
+        // 60 rpm: 2π rad/s, 0.31 rad a step, under the cap.
+        let slow = unit(UnitKind::Ship, true, 60.0);
+        let turn = PropellerPhases::shaft_turn(&slow, dt);
+        assert!((turn - std::f64::consts::TAU * dt).abs() < 1e-12);
+        // 400 rpm astern on a boat: 2.1 rad a step, held to the cap.
+        let fast = unit(UnitKind::Submarine, true, -400.0);
+        assert!((PropellerPhases::shaft_turn(&fast, dt) + BLADE_STEP_CAP).abs() < 1e-12);
+        // Per step of the shown time: a second is twenty capped steps.
+        assert!((PropellerPhases::shaft_turn(&fast, 1.0) + 20.0 * BLADE_STEP_CAP).abs() < 1e-9);
+        // The aircraft's fixed rate is not capped.
+        let plane = unit(UnitKind::Aircraft, true, 0.0);
+        let turn = PropellerPhases::shaft_turn(&plane, dt);
+        assert!((turn - AIRCRAFT_PROP_TURNS * std::f64::consts::TAU * dt).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_lost_ships_screws_run_down_with_her_shafts() {
+        let lost = unit(UnitKind::Ship, false, 30.0);
+        assert_eq!(PropellerPhases::turns_per_second(&lost), 0.5);
+        let mut phases = PropellerPhases::default();
+        phases.advance(std::slice::from_ref(&lost), 0.1);
+        assert!(phases.angle(lost.id) > 0.0);
+        // A lost boat's stand.
+        let boat = unit(UnitKind::Submarine, false, 30.0);
+        assert_eq!(PropellerPhases::turns_per_second(&boat), 0.0);
     }
 }

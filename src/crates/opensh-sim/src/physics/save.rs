@@ -1,7 +1,9 @@
 //! Save of the physics table (`sim.physics`): per unit the helm, rudder, throttle,
 //! battery, ballast and trim state, HP air, snorkel and wave motion (`WaveRow`), the
-//! player's pending crew orders and the crew-orders switch (all derived; this file holds
-//! what a derive cannot say).
+//! player's pending crew orders, the crew-orders switch and each ship's shaft revolutions
+//! (`PhysicsState::ship_shafts`; all derived; this file holds what a derive cannot say). A
+//! save without the ships' shafts loads with none, so every ship's start at their target
+//! on her first step (`shafts::update`).
 //!
 //! Left out: the hull's wave response (`WaveRow::response`), set from the class when the
 //! unit spawns. Pending orders other than physics commands never occur (`Station::of` is
@@ -122,9 +124,62 @@ mod tests {
             station: Station::Engines,
             ..PendingOrder::default()
         });
+        a.ship_shafts = vec![None, Some(-61.25)];
         let mut b = class_less(2);
         assert_eq!(crate::save::round_trip(&a, &mut b).unwrap(), None);
         assert_eq!(a.pending, b.pending);
         assert_eq!(a.rows, b.rows);
+        assert_eq!(a.ship_shafts, b.ship_shafts);
+    }
+
+    /// A save written before the ships' shafts were kept loads with none, and each ship's
+    /// shafts start at their target rather than at rest.
+    #[test]
+    fn a_save_without_the_ships_shafts_loads_them_at_their_target() {
+        use opensh_save::json;
+        let mut st = SimState::new(1);
+        let class = st.add_class(UnitClass {
+            name: "C".into(),
+            model: "m".into(),
+            params: ClassParams::Ship(ShipParams {
+                mass: 5.0e6,
+                propulsion: Propulsion {
+                    max_speed: 10.0 * KNOT,
+                    power: 1.5e6,
+                    rpm: 100.0,
+                },
+                ..Default::default()
+            }),
+        });
+        let id = st.spawn(
+            "a",
+            UnitKind::Ship,
+            crate::state::Side::Allies,
+            class,
+            true,
+            Body::default(),
+        );
+        st.physics.set_crew_orders(false);
+        let mut events = Vec::new();
+        let order = Order {
+            unit: id,
+            command: Command::Telegraph(EngineOrder::OneThird),
+        };
+        crate::step::step(&mut st, &[order], &mut events);
+        for _ in 0..600 {
+            crate::step::step(&mut st, &[], &mut events);
+        }
+        let settled = shafts::ship_shaft_rpm(&st, id);
+        assert!(settled > 30.0, "under way: {settled}");
+        let mut value = json::to_value(&st.physics);
+        if let opensh_save::Value::Object(map) = &mut value {
+            assert!(map.remove("ship_shafts").is_some());
+        }
+        let parsed = opensh_save::parse_value(&json::to_text(&value)).unwrap();
+        json::load_into(&mut st.physics, &parsed).unwrap();
+        assert!(st.physics.ship_shafts.is_empty());
+        assert_eq!(shafts::ship_shaft_rpm(&st, id), settled, "at the target");
+        crate::step::step(&mut st, &[], &mut events);
+        assert_eq!(shafts::ship_shaft_rpm(&st, id), settled, "and kept there");
     }
 }

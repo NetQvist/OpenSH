@@ -194,9 +194,9 @@ the leading edge). `SurfaceRig::of` takes each surface's node subtree with its i
   where the simulation holds it (the rudder stops with no rate; the planes as the dive
   model keeps them).
 - **Pose**: `World::draw_list` turns the instances about the hinge, `hinge · R(axis, a) ·
-  hinge⁻¹` (the per-node path of the propellers, guns and masts): a rudder at + swings its
-  trailing edge to starboard, bow planes at + put their leading edge up, stern planes at +
-  their trailing edge up. A ship broken in two keeps them at rest.
+  hinge⁻¹` (the per-node path of the propellers, `game/rendering.md`, guns and masts): a
+  rudder at + swings its trailing edge to starboard, bow planes at + put their leading edge
+  up, stern planes at + their trailing edge up. A ship broken in two keeps them at rest.
 - **Checked**: headless stills of the stock VIIC and the OAE XXI at full port, centre and
   full starboard, seen from below against the surface (the trailing edges swing to
   starboard at a starboard rudder), a VIIC hard dive from the side (the dive model's

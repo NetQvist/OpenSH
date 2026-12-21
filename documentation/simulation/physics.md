@@ -6,7 +6,8 @@ Module `physics` (`src/crates/opensh-sim/src/physics/`: `mod.rs` table and tick,
 crew-executed orders and dive refusals, `step.rs` ships' and submarines' motion (drive
 mode, snorkel, steering, heel), `engine.rs` engines and battery, `vertical_step.rs` the
 submarine's vertical plane per tick in phases (setup, ballast, trim, planes, motion),
-`vertical.rs` and `model.rs` constants and pure functions, `params.rs` class parameters). Moves live ships
+`vertical.rs` and `model.rs` constants and pure functions, `params.rs` class parameters,
+`shafts.rs` ships' shaft revolutions). Moves live ships
 and submarines; torpedoes are `weapons`'. Plain `f64`, units in id order, no maps: two
 runs are equal bit for bit (test `deterministic_bit_for_bit`).
 
@@ -120,6 +121,25 @@ A unit spawned under way keeps its way even when an order arrives before its fir
 so a stopped boat shows no screw wash. Crash stop from flank to dead in the water (test `crash_stop_by_machinery`):
 106 m destroyer from 36 kt 33 s, 314 m (3.0 L); 140 m cargo ship from 16 kt 177 s,
 779 m (5.6 L).
+
+**Shaft speed (ships).** A ship's screws (`physics::shafts`, after the motion's step each
+tick) turn at a target from her engine throttle `r` by the revolutions law (*reference*):
+rated rpm × `((|s| + 1) s² / ((V + 1) V²))^⅓ × sign(s)`, `s = r·V`, `V` her top speed in
+m/s (`.sim` `Propulsion.max_speed`, *data*): the cube root of the hull law's power share,
+so full ahead turns the rated revolutions and a third about 0.35 of them (more than linear,
+the more so the slower the ship). Rated rpm: `.sim` `Propulsion.eng_rpm` (*data*), else
+the flank knots × 8 (*our choice*, `ShipParams::rated_rpm`). The target is × the share her
+damage leaves her engines (`damage::speed_factor`: her screws' revolution share by their
+engine rooms' wreck × her flooding's cut, the share her push takes); none with the engines
+out or once she is lost. The shafts follow it exponentially with the boats' 1 s time
+constant (`dive::SHAFT_TAU`, *reference*; 63 % of a change in a second), so an engine out
+or a lost ship's run down rather than stop, and settle on it within 0.01 rpm (*ours*).
+Nothing else cuts them: screws out of the water keep turning. A ship out of play follows
+once a simulated second. Saved per ship (`PhysicsState::ship_shafts`); a ship's first step,
+or a save without them, starts them at their target. `UnitView::shaft_rpm` shows them and
+`UnitView::shaft_share` their share of the rated revolutions (the wash, smoke and engine
+sounds); the enemy hears the engine throttle (`snapshot::shaft_share`). Tests in
+`physics/shafts.rs`.
 
 **Steering.** Every hull turns by the rudder's force against her sections' sideways
 resistance (above; `handling::HullSteer`, `step::{rudder_force, side_forces, turn_motion}`),
