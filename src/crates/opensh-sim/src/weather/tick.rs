@@ -7,7 +7,9 @@ use super::*;
 /// Runs first in the tick (`step`). Without weather ([`SimState::weather`] `None`) it does
 /// nothing. The interval is re-read every second from the date and the latitude
 /// ([`season_place`]; twoteam/behaviour_spec_two_team.md 5.1 (A)) and counts from the last
-/// change.
+/// change. With `WeatherRule::change_at_start` (OAE) the first change comes at the first
+/// update, before the first interval; none while the weather is held or a forced change is
+/// due then.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let seed = state.seed;
@@ -37,17 +39,26 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             None => interval_hours(day, lat),
         };
         let interval = Tick::from_seconds(hours * 3600.0).0.max(1);
-        let last = *w.last_change.get_or_insert_with(|| {
-            // OAE and GWX start the first interval's clock at a random point of it; stock at
-            // its beginning.
-            let into = if rule.random_first {
+        if w.last_change.is_none() {
+            // OAE: the first change at the start, a walk from the starting weather, unless
+            // the weather is held or a forced change is due then.
+            let forced_now = w.forced.first().is_some_and(|&(at, _)| at <= tick);
+            if rule.change_at_start && w.changes == 0 && w.held.is_none() && !forced_now {
+                let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
+                change_now(w, seed, &rule, floor, tick, events);
+            }
+            // OAE and GWX start the first interval's clock at a random point of it; stock
+            // at its beginning. It counts from the start (and its change).
+            w.walk.first_cut = if rule.random_first {
                 (roll(seed, 0, 99) * interval as f64) as u64
             } else {
                 0
             };
-            Tick(tick.0.saturating_sub(into))
-        });
-        w.next_change = Some(Tick(last.0 + interval));
+            w.last_change = Some(tick);
+        }
+        let last = w.last_change.unwrap_or(tick);
+        let left = interval.saturating_sub(w.walk.first_cut).max(1);
+        w.next_change = Some(Tick(last.0 + left));
     }
     // Natural changes go on under held weather, unreported (`held`).
     let mut unheard = Vec::new();
@@ -66,12 +77,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     if let Some(next) = w.next_change
         && tick >= next
     {
-        w.changes += 1;
         let lat = place.and_then(|p| p.1);
         let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
-        let (levels, walk) = w.draw(seed, w.changes, &rule, floor, tick);
-        w.walk = walk;
-        w.retarget(levels, tick, events);
+        change_now(w, seed, &rule, floor, tick, events);
+        w.walk.first_cut = 0;
         w.last_change = Some(tick);
         w.next_change = None;
     }
@@ -126,6 +135,22 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     {
         state.sea = sea::Sea::new(sea_state, seed, state.sea.config());
     }
+}
+
+/// One weather change at `tick`: the next change's walk ([`DynamicWeather::draw`]) under
+/// `rule` with the place's least wind `floor`, taken as the new target.
+fn change_now(
+    w: &mut DynamicWeather,
+    seed: u64,
+    rule: &WeatherRule,
+    floor: f64,
+    tick: Tick,
+    events: &mut Vec<SimEvent>,
+) {
+    w.changes += 1;
+    let (levels, walk) = w.draw(seed, w.changes, rule, floor, tick);
+    w.walk = walk;
+    w.retarget(levels, tick, events);
 }
 
 /// The day of the year (as [`season_share`] counts it) and the latitude (degrees, + north)

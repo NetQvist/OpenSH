@@ -421,7 +421,8 @@ pub struct DynamicWeather {
     sea_type: Option<i64>,
     month: Option<u32>,
     next_change: Option<Tick>,
-    /// The interval's start: the last change (or the first interval's random start).
+    /// The interval's start: the last change (or the start of the first interval, which
+    /// [`Walk::first_cut`] shortens).
     last_change: Option<Tick>,
     changes: u64,
     walk: Walk,
@@ -452,6 +453,9 @@ pub struct Walk {
     /// GWX: the levels held before the last change were at the rain level (the stamp's
     /// test, 5.1 (A), round 9).
     pub rain_before: bool,
+    /// Ticks the first interval is cut short by: its clock starts at a random point of it
+    /// (`WeatherRule::random_first`); 0 from the first scheduled change on.
+    pub first_cut: u64,
 }
 
 impl Default for DynamicWeather {

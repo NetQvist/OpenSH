@@ -56,17 +56,17 @@ pub(super) fn level_step(u: f64) -> i64 {
 /// order wind, heading, cloud, rain, level). Returns the new levels and the walk's memory.
 /// - OAE's storm end: a change made while the levels are at the rain level is counted; from
 ///   the [`STORM_END_CHANGE`]-th on the wind aimed at starts from a whole 0..[`STORM_END_WIND`]
-///   m/s and the weather level from 0 (clouds and rain as they stand); at
+///   m/s raised to the floor and the weather level from 0 (clouds and rain as they stand); at
 ///   [`STORM_COUNT_CYCLE`] the count starts again at 0. The change then walks on as usual.
 /// - GWX's storm start is stamped at a change when the levels held since the last change
 ///   are rain and the ones before were not (one change after the change that brought it).
 /// - The wind aimed at moves by a uniform −[`WIND_WALK`]..+[`WIND_WALK`]; after
 ///   [`RISES_IN_A_ROW`] rises the next rise is turned into a fall. A walk below the floor is
 ///   held at the floor first; then past [`MAX_WIND`] stock holds it there, OAE draws a fresh
-///   whole value 0..15, GWX folds it within a stamped storm's [`STORM_WINDOW_H`] the first
-///   [`STORM_FOLDS`] times (the excess kept), else resets: the fold count to 0, the wind to
-///   [`STORM_CALM_WIND`] and, at the rain level, the weather level to 1 and the window
-///   closed (the rain falling is not cleared).
+///   whole value 0..15 raised to the floor, GWX folds it within a stamped storm's
+///   [`STORM_WINDOW_H`] the first [`STORM_FOLDS`] times (the excess kept), else resets: the
+///   fold count to 0, the wind to [`STORM_CALM_WIND`] and, at the rain level, the weather
+///   level to 1 and the window closed (the rain falling is not cleared).
 /// - The heading moves by a uniform −[`HEADING_WALK`]..+[`HEADING_WALK`].
 /// - The cloud level steps by [`level_step`], clamped to 0..2. Rain only under overcast:
 ///   the rain before plus its own step, clamped to none, half, full; and every change that
@@ -82,13 +82,17 @@ pub(super) fn walk_step(
     now: Tick,
     r: &impl Fn(u64) -> f64,
 ) -> (Levels, Walk) {
+    let floor = floor.clamp(0.0, MAX_WIND);
     let raining = is_storm(from);
     let mut wind_from = from.wind_speed;
     let mut level_from = from.fog.min(2);
     if rule.storm_end && raining {
         walk.rain_changes += 1;
         if walk.rain_changes >= STORM_END_CHANGE {
-            wind_from = (r(20) * (STORM_END_WIND + 1.0)).floor().min(STORM_END_WIND);
+            wind_from = (r(20) * (STORM_END_WIND + 1.0))
+                .floor()
+                .min(STORM_END_WIND)
+                .max(floor);
             level_from = 0;
         }
         if walk.rain_changes >= STORM_COUNT_CYCLE {
@@ -107,13 +111,15 @@ pub(super) fn walk_step(
         by = -by;
     }
     walk.rises = if by > 0.0 { walk.rises + 1 } else { 0 };
-    let floor = floor.clamp(0.0, MAX_WIND);
     let mut wind = (wind_from + by).max(floor);
     let heading = from.wind_heading_deg + (2.0 * r(8) - 1.0) * HEADING_WALK;
     if wind > MAX_WIND {
         match rule.past_max {
             WindPastMax::Clamp => wind = MAX_WIND,
-            WindPastMax::Redraw => wind = (r(9) * (MAX_WIND + 1.0)).floor().min(MAX_WIND),
+            // A fresh whole value, never under the place's least wind.
+            WindPastMax::Redraw => {
+                wind = (r(9) * (MAX_WIND + 1.0)).floor().min(MAX_WIND).max(floor);
+            }
             WindPastMax::Fold => {
                 let window = walk.storm_start.is_some_and(|s| {
                     now.0.saturating_sub(s.0) as f64 / f64::from(TICKS_PER_SECOND)

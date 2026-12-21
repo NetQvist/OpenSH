@@ -1,13 +1,14 @@
 //! Dynamic weather on the real data (`#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` set together): a campaign patrol's weather changes at the set's
-//! intervals (stock and GWX seasonal, OAE every 19 h) and keeps the set's rules (wind at
-//! most 15 m/s, GWX never under 3 m/s; twoteam/behaviour_spec_two_team.md 5.1 (A)). Run
+//! intervals (stock and GWX seasonal, OAE every 19 h after a first change at the start) and
+//! keeps the set's rules (wind at most 15 m/s, never under the place's least wind, GWX
+//! never under 3 m/s; twoteam/behaviour_spec_two_team.md 5.1 (A)). Run
 //! with `python tools/test.py area weather -p opensh`.
 
 use opensh::campaign::{PatrolStart, patrol_scenario};
 use opensh::profile::{CompressionLimits, load_tuning};
 use opensh_app::profile::{self, ProfileSettings};
-use opensh_sim::weather::{self, Drift, MAX_WIND, SEA_STEP, is_storm};
+use opensh_sim::weather::{self, Drift, MAX_WIND, SEA_STEP, WIND_FLOOR, is_storm};
 use opensh_sim::{SimState, Tick};
 
 /// Thirty days of winter patrol weather south of Iceland, the weather alone stepped a
@@ -37,7 +38,11 @@ fn real_weather_patrol_changes_within_the_data_limits() {
         // The sea from the first update on: OAE draws the patrol's random start weather
         // there (`weather::start`), which the sea takes at once.
         weather::update(&mut s, &mut events);
+        // OAE's first change comes at the start; stock's and GWX's after the first interval.
+        let at_start = s.weather.as_ref().unwrap().changes();
+        assert_eq!(at_start, u64::from(rule.change_at_start), "{set}");
         let mut reports = 0;
+        let mut walk = s.weather.as_ref().unwrap().saved().walk;
         while s.tick.0 < end {
             weather::update(&mut s, &mut events);
             let w = s.weather.as_ref().unwrap();
@@ -54,9 +59,15 @@ fn real_weather_patrol_changes_within_the_data_limits() {
                 changes = w.changes();
                 let l = w.levels();
                 assert!((0.0..=MAX_WIND).contains(&l.wind_speed), "{set}: {l:?}");
-                if let Some(least) = rule.least_wind {
-                    assert!(l.wind_speed >= least - 1e-9, "{set}: {l:?}");
-                }
+                // Never under the place's least wind (57 degrees north: the low floor; GWX
+                // 3 m/s), a redrawn wind included, but what a GWX fold leaves (a new storm's
+                // stamp restarts the fold count first). Targets are kept to 0.1 m/s.
+                let after = w.saved().walk;
+                let fold = after.folds > walk.folds
+                    || (after.folds == 1 && after.storm_start != walk.storm_start);
+                walk = after;
+                let least = rule.least_wind.unwrap_or(WIND_FLOOR);
+                assert!(fold || l.wind_speed >= least - 0.05 - 1e-9, "{set}: {l:?}");
                 // Rain only under overcast.
                 assert!(!is_storm(l) || l.clouds == 2, "{set}: {l:?}");
                 fogs += u32::from(l.fog > 0);
@@ -69,10 +80,13 @@ fn real_weather_patrol_changes_within_the_data_limits() {
             "{set}: {changes} changes, {reports} navigator reports, fog in {fogs}, rain in \
              {storms}, rule {rule:?}"
         );
+        // OAE: the change at the start plus one every 19 h, the first interval cut short at
+        // random (38 or 39 in 30 days); stock and GWX: 87 h intervals (8, or 9 with GWX's
+        // random first interval).
         let expected = if rule.fixed_interval_h.is_some() {
-            35..=39
+            38..=39
         } else {
-            7..=10
+            8..=9
         };
         assert!(expected.contains(&changes), "{set}: {changes}");
         let _ = (storms, reports);

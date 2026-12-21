@@ -294,6 +294,10 @@ pub struct WeatherRule {
     /// The first interval's clock starts at a random point of it (OAE, GWX); stock at its
     /// beginning.
     pub random_first: bool,
+    /// The first change comes at the mission's start (a walk from the starting weather; the
+    /// first interval counts from it), unless the weather is held or a forced change is due
+    /// then (OAE, *reference*); stock and GWX change first after the first interval.
+    pub change_at_start: bool,
     /// The wind walk past the most.
     pub past_max: WindPastMax,
     /// OAE's storm end: the second change at the rain level (the count starting again after

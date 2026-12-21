@@ -485,6 +485,10 @@ fn load_weather_rule(t: &mut Tuning, settings: &ProfileSettings) {
         log_value("RandomFirstChange", &r);
         w.random_first = r.value;
     }
+    if let Some(r) = settings.get_bool("WEATHER", "ChangeAtStart") {
+        log_value("ChangeAtStart", &r);
+        w.change_at_start = r.value;
+    }
     if let Some(r) = settings.get("WEATHER", "WindPastMax") {
         log_value("WindPastMax", &r);
         w.past_max = match r.value.trim().to_ascii_lowercase().as_str() {
@@ -513,7 +517,7 @@ fn load_weather_rule(t: &mut Tuning, settings: &ProfileSettings) {
 /// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
 /// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the weather's
 /// rules (`[WEATHER] PolarWindFloor`, `FixedIntervalHours`, `RandomFirstChange`,
-/// `WindPastMax`, `StormEnd`, `LeastWind`: the packs' patch, twoteam/behaviour_spec_two_team.md
+/// `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`: the packs' patch, twoteam/behaviour_spec_two_team.md
 /// 5.1 (A)), the enemy's
 /// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
 /// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.

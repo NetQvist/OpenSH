@@ -226,6 +226,7 @@ fn the_packs_change_on_their_own_rules() {
     let oae = WeatherRule {
         fixed_interval_h: Some(18.0),
         random_first: true,
+        change_at_start: false,
         past_max: WindPastMax::Redraw,
         storm_end: true,
         least_wind: None,
@@ -478,4 +479,208 @@ fn the_season_counts_whole_days() {
     let mut s = SimState::new(1);
     s.sensors.sky = SkyClock::from_mission((1941, 6, 2, 0, 10, 0), origin, 0, 0);
     assert_eq!(season_place(&s, None).0, 153.5);
+}
+
+/// OAE's rules with the change at the start.
+fn oae_rule() -> WeatherRule {
+    WeatherRule {
+        fixed_interval_h: Some(18.0),
+        random_first: true,
+        change_at_start: true,
+        past_max: WindPastMax::Redraw,
+        storm_end: true,
+        ..WeatherRule::default()
+    }
+}
+
+/// The hours of the first `n` changes of a mission's weather under `rule` with seed `seed`
+/// (`prepare` sets the weather up before the first update), stepped a minute at a time.
+fn change_hours(
+    seed: u64,
+    rule: WeatherRule,
+    n: usize,
+    prepare: impl FnOnce(&mut DynamicWeather),
+) -> Vec<f64> {
+    let mut w = DynamicWeather::new(
+        levels(0, 1, 0, 8.0),
+        WeatherRules::from_header(&MisHeader::default()),
+    )
+    .with_region(Some(0), Some(1));
+    prepare(&mut w);
+    let mut s = state_no_sea(seed, w);
+    s.tuning.weather = rule;
+    let mut out = Vec::new();
+    run(&mut s, 24.0 * 8.0, 60, |s, _| {
+        let w = s.weather.as_ref().unwrap();
+        while out.len() < n && out.len() < w.changes() as usize {
+            out.push(s.tick.seconds() / 3600.0);
+        }
+    });
+    out
+}
+
+#[test]
+fn a_redraw_past_the_most_keeps_the_place_floor() {
+    // OAE at 65 degrees north: the polar floor (OAE 5 m/s).
+    let floor = wind_floor(Some(65.0), None, 5.0, None);
+    assert_eq!(floor, 5.0);
+    let oae = oae_rule();
+    let from = levels(0, 0, 0, 15.0);
+    let (mut redrawn, mut raised) = (0, 0);
+    for n in 1..4000u64 {
+        let r = |salt: u64| roll(12, n, salt);
+        let (l, _) = change::walk_step(&from, Walk::default(), &oae, floor, Tick(n), &r);
+        assert!(l.wind_speed >= floor, "{l:?}");
+        // A rise from 15 m/s passes the most and is redrawn (no overcast wind added).
+        if r(7) > 0.5 && l.clouds < 2 {
+            let drawn = (r(9) * (MAX_WIND + 1.0)).floor().min(MAX_WIND);
+            assert_eq!(l.wind_speed, drawn.max(floor), "{l:?}");
+            redrawn += 1;
+            raised += u32::from(drawn < floor);
+        }
+    }
+    assert!(redrawn > 500 && raised > 50, "{redrawn} {raised}");
+    // Stock and GWX keep their own rules past the most: held at 15, folded.
+    let r = |salt: u64| if salt == 7 { 0.9 } else { 0.1 };
+    let stock = WeatherRule::default();
+    let (l, _) = change::walk_step(&from, Walk::default(), &stock, floor, Tick(1), &r);
+    assert_eq!(l.wind_speed, MAX_WIND);
+    let gwx = WeatherRule {
+        past_max: WindPastMax::Fold,
+        least_wind: Some(3.0),
+        ..WeatherRule::default()
+    };
+    let (l, _) = change::walk_step(&from, Walk::default(), &gwx, 3.0, Tick(1), &r);
+    assert_eq!(l.wind_speed, STORM_CALM_WIND);
+}
+
+#[test]
+fn the_storm_end_wind_keeps_the_place_floor() {
+    let oae = oae_rule();
+    let floor = 5.0;
+    let storm = levels(3, 2, 2, 15.0);
+    let walk = Walk {
+        rain_changes: 1,
+        ..Walk::default()
+    };
+    let mut checked = 0;
+    for n in 1..4000u64 {
+        let r = |salt: u64| roll(13, n, salt);
+        let (l, w) = change::walk_step(&storm, walk, &oae, floor, Tick(n), &r);
+        assert_eq!(w.rain_changes, 2);
+        assert!(l.wind_speed >= floor, "{l:?}");
+        // Under a clear sky the wind is the floored low start plus the walk.
+        let by = (2.0 * r(7) - 1.0) * WIND_WALK;
+        let low = (r(20) * (STORM_END_WIND + 1.0)).floor().min(STORM_END_WIND);
+        if l.clouds < 2 && by > 0.0 && floor + by <= MAX_WIND {
+            assert!((l.wind_speed - (low.max(floor) + by)).abs() < 1e-9, "{l:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked}");
+}
+
+#[test]
+fn oae_changes_at_the_start_then_after_the_interval() {
+    let oae = oae_rule();
+    let start = levels(0, 1, 0, 8.0);
+    let w = DynamicWeather::new(start, WeatherRules::from_header(&MisHeader::default()))
+        .with_region(Some(0), Some(1));
+    let mut s = state_no_sea(21, w);
+    s.tuning.weather = oae;
+    let mut events = Vec::new();
+    update(&mut s, &mut events);
+    let w = s.weather.as_ref().unwrap();
+    assert_eq!(w.changes(), 1, "the first change at tick 0");
+    // A normal walk from the starting weather (change number 1).
+    let r = |salt: u64| roll(21, 1, salt);
+    let (mut want, _) = change::walk_step(&start, Walk::default(), &oae, WIND_FLOOR, Tick(0), &r);
+    want.wind_speed = (want.wind_speed * 10.0).round() / 10.0;
+    assert_eq!(*w.levels(), want);
+    // The first interval (19 h) counts from it, its clock started at a random point.
+    let interval = Tick::from_seconds(19.0 * 3600.0).0;
+    let next = w.next_change().expect("scheduled").0;
+    assert!(next > 0 && next <= interval, "{next}");
+    assert_eq!(next, interval - w.walk.first_cut);
+    let hours = change_hours(21, oae, 4, |_| {});
+    assert_eq!(hours[0], 0.0);
+    assert!(hours[1] > 0.0 && hours[1] <= 19.0 + 1e-9, "{hours:?}");
+    for d in hours[1..].windows(2) {
+        assert!((d[1] - d[0] - 19.0).abs() < 0.02, "{hours:?}");
+    }
+    // A save in the first interval resumes it.
+    let mut s2 = s.clone();
+    run(&mut s2, 1.0, 60, |_, _| {});
+    let w2 = s2.weather.clone().unwrap();
+    let back = DynamicWeather::restore(*w2.rules(), &w2.saved());
+    assert_eq!(back.walk.first_cut, w.walk.first_cut);
+    // The random first point differs between seeds.
+    let firsts: std::collections::BTreeSet<u64> = (30..40u64)
+        .map(|seed| (change_hours(seed, oae, 2, |_| {})[1] * 60.0).round() as u64)
+        .collect();
+    assert!(firsts.len() > 5, "{firsts:?}");
+}
+
+#[test]
+fn held_or_forced_weather_has_no_change_at_the_start() {
+    let oae = oae_rule();
+    let held = HeldWeather {
+        fog: 2,
+        clouds: 2,
+        wind_speed: 6.0,
+        ..HeldWeather::default()
+    };
+    let hours = change_hours(22, oae, 3, |w| w.hold(Some(held)));
+    assert!(hours[0] > 0.0 && hours[0] <= 19.0 + 1e-9, "{hours:?}");
+    // Released later, the start's change does not come late.
+    let w = DynamicWeather::new(
+        levels(0, 1, 0, 8.0),
+        WeatherRules::from_header(&MisHeader::default()),
+    );
+    let mut s = state_no_sea(22, w);
+    s.tuning.weather = oae;
+    s.weather.as_mut().unwrap().hold(Some(held));
+    let mut events = Vec::new();
+    update(&mut s, &mut events);
+    assert_eq!(s.weather.as_ref().unwrap().changes(), 0);
+    s.weather.as_mut().unwrap().hold(None);
+    s.tick = Tick(20);
+    update(&mut s, &mut events);
+    assert_eq!(s.weather.as_ref().unwrap().changes(), 0);
+    // A change forced at the start is kept as the start's weather.
+    let fog = levels(2, 2, 0, 4.0);
+    let mut w = DynamicWeather::new(
+        levels(0, 1, 0, 8.0),
+        WeatherRules::from_header(&MisHeader::default()),
+    );
+    w.force(Tick(0), fog);
+    let mut s = state_no_sea(22, w);
+    s.tuning.weather = oae;
+    update(&mut s, &mut events);
+    let w = s.weather.as_ref().unwrap();
+    assert_eq!((w.changes(), *w.levels()), (0, fog));
+}
+
+#[test]
+fn stock_and_gwx_have_no_change_at_the_start() {
+    // Stock: the first change after a whole interval (96 h on 1 January, no sky clock: the
+    // middle of January, 82 h).
+    let stock = change_hours(23, WeatherRule::default(), 2, |_| {});
+    let first = interval_hours(season_day(1, 15, 0.0), None);
+    assert!((stock[0] - first).abs() < 0.02, "{stock:?} {first}");
+    // GWX: the first change at a random point of the first interval, never at the start.
+    let gwx = WeatherRule {
+        random_first: true,
+        past_max: WindPastMax::Fold,
+        least_wind: Some(3.0),
+        ..WeatherRule::default()
+    };
+    let firsts: Vec<f64> = (40..48u64)
+        .map(|seed| change_hours(seed, gwx, 1, |_| {})[0])
+        .collect();
+    assert!(
+        firsts.iter().all(|&h| h > 0.0 && h <= first + 0.02),
+        "{firsts:?}"
+    );
+    assert!(firsts.iter().any(|&h| h < first - 1.0), "{firsts:?}");
 }
