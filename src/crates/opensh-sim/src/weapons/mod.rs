@@ -343,7 +343,8 @@ pub struct StoresView {
     /// Every torpedo ordered down from a deck container, in order of the orders.
     pub transfers: Vec<TransferView>,
     /// Seconds the crew still needs to secure the deck after an alarm broke off a
-    /// transfer (the packs; 0: nothing to secure). The boat cannot dive meanwhile.
+    /// transfer (the packs; whole seconds when drawn; 0: nothing to secure). The boat
+    /// cannot dive meanwhile and her telegraph stays capped.
     pub securing: f64,
     /// The work on each tube (tube order; `None`: none): what the weapons page shows on the
     /// tube's place.
@@ -361,6 +362,11 @@ pub struct StoresView {
     /// Structure damage 0..1 of the bow and stern torpedo rooms ([`stores::room_damage`];
     /// [`stores::view`] fills it, 0 elsewhere).
     pub room_damage: [f64; 2],
+    /// The sea holds the tube work under way (a loading, unloading or restow waits): the
+    /// wind above the boat's own storm limit near the surface ([`storm_holds_reload`];
+    /// [`stores::view`] fills it, false elsewhere). Its start and end are the "held by the
+    /// sea" and "reloading resumes" moments.
+    pub reload_held_by_sea: bool,
 }
 
 /// Loading or unloading under way on a tube, as the weapons page shows it.
@@ -565,7 +571,8 @@ struct Launcher {
     #[serde(default, rename = "transfer", skip_serializing)]
     old_transfer: Option<stores::Transfer>,
     /// Seconds the crew still needs to secure the deck after an alarm broke off a
-    /// transfer (`tuning::ExternalReload`); the boat cannot dive meanwhile.
+    /// transfer (`tuning::ExternalReload`); the boat cannot dive meanwhile and her
+    /// telegraph stays capped.
     securing: f64,
     /// Next value of [`Tube::reload_order`].
     next_order: u64,
@@ -780,6 +787,23 @@ impl WeaponsState {
         }
     }
 
+    /// Whether a unit's crew works on deck: a torpedo ordered down from a deck container,
+    /// or the deck being secured after an alarm.
+    pub fn deck_work_under_way(&self, id: UnitId) -> bool {
+        self.launchers
+            .get(id.index())
+            .and_then(Option::as_ref)
+            .is_some_and(|l| l.deck_work_ordered() || l.securing > 0.0)
+    }
+
+    /// The units whose crew works on deck ([`WeaponsState::deck_work_under_way`]).
+    pub(crate) fn deck_workers(&self) -> Vec<UnitId> {
+        (0..self.launchers.len())
+            .map(|i| UnitId(i as u32))
+            .filter(|&id| self.deck_work_under_way(id))
+            .collect()
+    }
+
     /// The torpedoes of a unit outside its tubes (empty for units without tubes).
     pub fn stores(&self, id: UnitId) -> StoresView {
         let Some(Some(l)) = self.launchers.get(id.index()) else {
@@ -822,6 +846,7 @@ impl WeaponsState {
             room_pace: [1.0; 2],
             restows: l.restows.iter().map(|r| l.restow_view(r)).collect(),
             room_damage: [0.0; 2],
+            reload_held_by_sea: false,
         }
     }
 

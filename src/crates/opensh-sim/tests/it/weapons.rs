@@ -1908,24 +1908,20 @@ fn deck_containers_need_only_the_surface_in_stock() {
     assert_eq!(state.weapons.stores(boat).aft_external, vec![None]);
 }
 
-/// The packs' deck-reload rule (`tuning::ExternalReload`).
+/// The packs' deck-reload rule (`tuning::ExternalReload`): the telegraph capped at a
+/// quarter of flank, 270-781 s to secure the deck.
 fn pack_rule() -> opensh_sim::tuning::ExternalReload {
     opensh_sim::tuning::ExternalReload {
-        slow_only: true,
-        secure: (240.0, 780.0),
+        speed_cap: Some(0.25),
+        secure: (270.0, 781.0),
     }
 }
 
 #[test]
-fn deck_containers_need_calm_sea_and_no_enemy_in_the_packs() {
+fn deck_containers_need_calm_weather_in_the_packs() {
     use opensh_sim::weapons::TransferRefusal;
     let (mut state, boat, ship) = deck_scene();
     state.tuning.external_reload = Some(pack_rule());
-    // The enemy in sight: refused.
-    assert_eq!(
-        stern_container_down(&mut state, boat),
-        Err(TransferRefusal::EnemyNear)
-    );
     state.units[ship.index()].alive = false;
     // A heavy sea: refused (no storm data here: significant height above 1 m).
     state.set_sea_state(opensh_ocean::SeaState::wind(15.0, glam::DVec2::X));
@@ -1945,19 +1941,382 @@ fn deck_containers_need_calm_sea_and_no_enemy_in_the_packs() {
     );
     state.set_sea_state(opensh_ocean::SeaState::wind(6.0, glam::DVec2::X));
     stern_container_down(&mut state, boat).unwrap();
-    // A quarter of the way the weather turns: the work starts over once it clears.
+    // A quarter of the way (three quarters left) the weather turns: the work is held with
+    // what is done kept, and goes on once it clears.
     run_seconds(&mut state, 100);
     state.set_sea_state(opensh_ocean::SeaState::wind(8.0, glam::DVec2::X));
     run_seconds(&mut state, 1);
-    let t = state.weapons.stores(boat).transfer.unwrap();
-    assert!(!t.started && t.seconds_left == t.total, "{t:?}");
-    // Nearly done when it turns: finished at once.
+    let held = state.weapons.stores(boat).transfer.unwrap();
+    assert!(held.started && held.seconds_left < held.total, "{held:?}");
+    run_seconds(&mut state, 60);
+    let still = state.weapons.stores(boat).transfer.unwrap();
+    assert_eq!(still.seconds_left, held.seconds_left, "held");
+    // A quarter or less left when it turns again: finished at once.
     state.set_sea_state(opensh_ocean::SeaState::wind(6.0, glam::DVec2::X));
-    run_seconds(&mut state, 300);
+    run_seconds(&mut state, 250);
     assert_eq!(state.weapons.reserves(boat).1, 0);
+    let t = state.weapons.stores(boat).transfer.unwrap();
+    assert!(t.seconds_left <= 0.25 * t.total, "{t:?}");
     state.set_sea_state(opensh_ocean::SeaState::wind(8.0, glam::DVec2::X));
     run_seconds(&mut state, 1);
     assert_eq!(state.weapons.reserves(boat).1, 1);
+}
+
+#[test]
+fn an_enemy_near_breaks_deck_work_off_only_with_the_extra() {
+    use opensh_sim::fidelity::Switch;
+    use opensh_sim::weapons::TransferRefusal;
+    let (mut state, boat, ship) = deck_scene();
+    state.tuning.external_reload = Some(pack_rule());
+    state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -2000.0);
+    run_seconds(&mut state, 1);
+    assert!(state.sensors.holds(boat, ship), "the ship is seen at 2 km");
+    // Faithful: the enemy 2 km off neither refuses nor breaks off the work.
+    stern_container_down(&mut state, boat).unwrap();
+    run_seconds(&mut state, 400);
+    assert_eq!(state.weapons.reserves(boat).1, 1, "brought down");
+    assert_eq!(state.weapons.stores(boat).securing, 0.0);
+    // With the extra the crew stays below while the enemy is near.
+    let (mut state, boat, ship) = deck_scene();
+    state.tuning.external_reload = Some(pack_rule());
+    state.bodies[ship.index()].position = DVec3::new(0.0, 0.0, -2000.0);
+    state.fidelity.set(Switch::DeckWorkEnemyWatch, true);
+    run_seconds(&mut state, 1);
+    assert_eq!(
+        stern_container_down(&mut state, boat),
+        Err(TransferRefusal::EnemyNear)
+    );
+    // An enemy coming near during the work breaks it off and the deck is secured.
+    state.fidelity.set(Switch::DeckWorkEnemyWatch, false);
+    stern_container_down(&mut state, boat).unwrap();
+    run_seconds(&mut state, 10);
+    state.fidelity.set(Switch::DeckWorkEnemyWatch, true);
+    run_seconds(&mut state, 1);
+    let stores = state.weapons.stores(boat);
+    assert!(
+        stores.transfers.is_empty() && stores.securing >= 260.0,
+        "{stores:?}"
+    );
+}
+
+/// The telegraph's share of flank the helm orders (an exact speed over the surface plant's
+/// flank, else the telegraph step's share).
+fn ordered_share(state: &SimState, boat: UnitId) -> f64 {
+    let ClassParams::Submarine(p) = &state.class_of(boat).params else {
+        unreachable!()
+    };
+    let helm = state.physics.helm(boat);
+    helm.ordered_speed.map_or_else(
+        || p.ship.telegraph.fraction(helm.telegraph),
+        |v| v / p.ship.max_speed(),
+    )
+}
+
+#[test]
+fn deck_work_caps_the_telegraph_at_a_quarter_and_never_pauses_for_speed() {
+    use opensh_sim::command::EngineOrder;
+    let (mut state, boat, ship) = deck_scene();
+    state.tuning.external_reload = Some(pack_rule());
+    state.units[ship.index()].alive = false;
+    let telegraph = |t| Order {
+        unit: boat,
+        command: Command::Telegraph(t),
+    };
+    // Already at flank when the work starts: rung down to a quarter.
+    let mut events = Vec::new();
+    step(&mut state, &[telegraph(EngineOrder::Flank)], &mut events);
+    run_seconds(&mut state, 5);
+    assert_eq!(ordered_share(&state, boat), 1.0);
+    stern_container_down(&mut state, boat).unwrap();
+    run_seconds(&mut state, 1);
+    assert!((ordered_share(&state, boat) - 0.25).abs() < 1e-9);
+    // Flank ordered during the work: cut back to the cap, the work goes on.
+    step(&mut state, &[telegraph(EngineOrder::Flank)], &mut events);
+    run_seconds(&mut state, 120);
+    assert!((ordered_share(&state, boat) - 0.25).abs() < 1e-9);
+    assert!(
+        (state.physics.throttle(boat) - 0.25).abs() < 0.02,
+        "{}",
+        state.physics.throttle(boat)
+    );
+    let t = state.weapons.stores(boat).transfer.unwrap();
+    assert!(t.started && t.seconds_left < t.total - 100.0, "{t:?}");
+    // Astern alike.
+    step(
+        &mut state,
+        &[telegraph(EngineOrder::FullAstern)],
+        &mut events,
+    );
+    run_seconds(&mut state, 1);
+    assert!((ordered_share(&state, boat) + 0.25).abs() < 1e-9);
+    // Slower orders stand as given.
+    step(&mut state, &[telegraph(EngineOrder::Stop)], &mut events);
+    run_seconds(&mut state, 1);
+    assert_eq!(ordered_share(&state, boat), 0.0);
+    // The work ends in its own time; then any speed may be ordered.
+    run_seconds(&mut state, 400);
+    assert_eq!(state.weapons.reserves(boat).1, 1);
+    step(&mut state, &[telegraph(EngineOrder::Flank)], &mut events);
+    run_seconds(&mut state, 1);
+    assert_eq!(ordered_share(&state, boat), 1.0);
+}
+
+#[test]
+fn a_crash_dive_breaks_the_work_off_and_the_deck_is_secured_in_whole_seconds() {
+    let (mut state, boat, ship) = deck_scene();
+    state.tuning.external_reload = Some(pack_rule());
+    state.tuning.dive_waits_for_transfer = true;
+    state.units[ship.index()].alive = false;
+    stern_container_down(&mut state, boat).unwrap();
+    run_seconds(&mut state, 30);
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::CrashDive,
+        }],
+        &mut events,
+    );
+    let refused = events.iter().find_map(|e| match e.kind {
+        SimEventKind::DiveRefused { seconds, crash, .. } => Some((seconds, crash)),
+        _ => None,
+    });
+    let (seconds, crash) = refused.expect("the dive waits");
+    assert!(crash && (270.0..=781.0).contains(&seconds), "{seconds}");
+    assert_eq!(seconds.fract(), 0.0, "whole seconds");
+    let stores = state.weapons.stores(boat);
+    assert!(stores.transfers.is_empty() && stores.securing > 0.0);
+    // The telegraph stays capped while the deck is secured.
+    assert!(state.weapons.deck_work_under_way(boat));
+}
+
+/// Puts a boat's depth gauge (keel depth) at `keel` m.
+fn set_keel(state: &mut SimState, boat: UnitId, keel: f64) {
+    let ClassParams::Submarine(p) = &state.class_of(boat).params else {
+        unreachable!()
+    };
+    let datum = p.depths.datum();
+    state.bodies[boat.index()].position.y = -(keel - datum);
+}
+
+/// The player's boat in a 10 m/s wind with a tube reloading, under the packs' storm rule
+/// (the patch settings' 16 m), her storm limit `limit_wind`.
+fn storm_scene(limit_wind: f64) -> (SimState, UnitId) {
+    let (mut state, boat, _) = scenario_with(page_fit(), None);
+    let mut events = Vec::new();
+    step(&mut state, &[fire(boat, 0, 0.0, 4.0, 0)], &mut events);
+    run_seconds(&mut state, 20);
+    assert!(
+        state.weapons.stores(boat).tube_work[0].is_some(),
+        "reloading"
+    );
+    state.tuning.storm_reload = Some(opensh_sim::tuning::StormReload { depth: 16.0 });
+    let limit = opensh_sim::guns::StormLimit::parse(&format!("{limit_wind},0.1"));
+    state.guns.set_storm_limit(boat, limit);
+    state.set_sea_state(opensh_ocean::SeaState::wind(10.0, glam::DVec2::X));
+    (state, boat)
+}
+
+#[test]
+fn a_storm_holds_the_reload_near_the_surface_by_the_boats_own_limit() {
+    use opensh_sim::weapons::{reload_rates, stores};
+    // A VIIC (9 m/s) in 10 m/s at 10 m: held, and the weapons page says so.
+    let (mut state, boat) = storm_scene(9.0);
+    set_keel(&mut state, boat, 10.0);
+    assert_eq!(reload_rates(&state, boat), [0.0; 2]);
+    assert!(stores::view(&state, boat).reload_held_by_sea);
+    // At 16 m the reload goes on.
+    set_keel(&mut state, boat, 16.0);
+    assert_eq!(reload_rates(&state, boat), [1.0; 2]);
+    assert!(!stores::view(&state, boat).reload_held_by_sea);
+    // Rain does not count for the tube work (only for deck work): the limit's rain is
+    // 0.1 and the wind under the limit leaves the reload going.
+    set_keel(&mut state, boat, 10.0);
+    state.set_sea_state(opensh_ocean::SeaState::wind(9.0, glam::DVec2::X));
+    assert_eq!(reload_rates(&state, boat), [1.0; 2]);
+    // A XXI (13 m/s) in 10 m/s keeps reloading at any depth.
+    let (mut state, boat) = storm_scene(13.0);
+    set_keel(&mut state, boat, 5.0);
+    assert_eq!(reload_rates(&state, boat), [1.0; 2]);
+    assert!(!stores::view(&state, boat).reload_held_by_sea);
+    // A boat without a storm limit is never held.
+    state.guns.set_storm_limit(boat, None);
+    state.set_sea_state(opensh_ocean::SeaState::wind(20.0, glam::DVec2::X));
+    assert_eq!(reload_rates(&state, boat), [1.0; 2]);
+}
+
+#[test]
+fn a_held_reload_does_not_advance_and_resumes_with_its_work_kept() {
+    let (mut state, boat) = storm_scene(9.0);
+    let left = |s: &SimState| s.weapons.stores(boat).tube_work[0].unwrap().work_left;
+    // The boat's physics holds her on the surface: her gauge reads under 16 m.
+    let before = left(&state);
+    run_seconds(&mut state, 30);
+    assert_eq!(left(&state), before, "held");
+    state.set_sea_state(opensh_ocean::SeaState::wind(5.0, glam::DVec2::X));
+    run_seconds(&mut state, 30);
+    assert!((before - left(&state) - 30.0).abs() < 0.1, "resumed");
+}
+
+#[test]
+fn an_ai_boat_is_held_by_its_own_depth() {
+    use opensh_sim::weapons::reload_rates;
+    let (mut state, player) = storm_scene(9.0);
+    let class = state.units[player.index()].class;
+    let ai = state.spawn(
+        "ai",
+        UnitKind::Submarine,
+        Side::Axis,
+        class,
+        false,
+        Body::default(),
+    );
+    let limit = opensh_sim::guns::StormLimit::parse("9,0.1");
+    state.guns.set_storm_limit(ai, limit);
+    // The player deep, the AI boat on the surface: only the AI boat is held.
+    set_keel(&mut state, player, 30.0);
+    set_keel(&mut state, ai, 4.5);
+    assert_eq!(reload_rates(&state, player), [1.0; 2]);
+    assert_eq!(reload_rates(&state, ai), [0.0; 2]);
+    // And the other way round.
+    set_keel(&mut state, player, 4.5);
+    set_keel(&mut state, ai, 30.0);
+    assert_eq!(reload_rates(&state, player), [0.0; 2]);
+    assert_eq!(reload_rates(&state, ai), [1.0; 2]);
+}
+
+/// Torpedoes aboard: in the tubes, on their way into or out of one, in the stores and in
+/// the deck containers.
+fn torpedoes_aboard(state: &SimState, boat: UnitId) -> usize {
+    let s = state.weapons.stores(boat);
+    let places: usize = [
+        &s.fore_reserve,
+        &s.aft_reserve,
+        &s.fore_external,
+        &s.aft_external,
+    ]
+    .iter()
+    .map(|v| v.iter().flatten().count())
+    .sum();
+    let tubes = state
+        .weapons
+        .tubes(boat)
+        .iter()
+        .filter(|t| t.loaded.is_some())
+        .count();
+    places + tubes + s.tube_work.iter().flatten().count()
+}
+
+/// A boat with eight bow deck containers: drags while the crew brings torpedoes down are
+/// refused with their reason or queued, nothing panics and no torpedo is lost.
+#[test]
+fn drags_during_deck_work_with_eight_bow_containers_lose_nothing() {
+    use opensh_sim::weapons::{Store, TransferRefusal, WeaponsCommand};
+    let fit = SubmarineFit {
+        fore_tubes: 4,
+        aft_tubes: 2,
+        tubes: vec![Some(0); 6],
+        fore_reserve: vec![0; 4],
+        aft_reserve: vec![0],
+        fore_external: vec![0; 8],
+        aft_external: vec![],
+        slots: opensh_sim::weapons::StoreSlots {
+            fore_intern: 6,
+            aft_intern: 1,
+            fore_external: 8,
+            ..Default::default()
+        },
+        ..medium_fit()
+    };
+    let (mut state, boat, _) = scenario_with(fit, None);
+    state.tuning.external_reload = Some(pack_rule());
+    state.tuning.dive_waits_for_transfer = true;
+    shut_doors(&mut state, boat);
+    let aboard = torpedoes_aboard(&state, boat);
+    assert_eq!(aboard, 6 + 4 + 1 + 8);
+    let drag = |from: (Store, u8), to: (Store, u8)| {
+        page_order(
+            boat,
+            WeaponsCommand::Move {
+                from: place(from.0, from.1),
+                to: place(to.0, to.1),
+            },
+        )
+    };
+    let all_down: Vec<Order> = (0..8)
+        .map(|i| drag((Store::ForeExternal, i), (Store::ForeReserve, 0)))
+        .collect();
+    let mut events = Vec::new();
+    step(&mut state, &all_down, &mut events);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::TorpedoMoveRefused { .. })),
+        "two free places: every container is ordered"
+    );
+    assert_eq!(state.weapons.stores(boat).transfers.len(), 8);
+    run_seconds(&mut state, 100);
+    // Drags while the work runs.
+    let cases = [
+        (
+            (Store::ForeExternal, 5),
+            (Store::Tube, 0),
+            Some(TransferRefusal::NotAllowed),
+        ),
+        (
+            (Store::ForeExternal, 5),
+            (Store::ForeExternal, 6),
+            Some(TransferRefusal::NotAllowed),
+        ),
+        (
+            (Store::ForeReserve, 0),
+            (Store::ForeExternal, 7),
+            Some(TransferRefusal::NotAllowed),
+        ),
+        (
+            (Store::ForeExternal, 1),
+            (Store::AftReserve, 0),
+            Some(TransferRefusal::OtherRoom),
+        ),
+        ((Store::ForeExternal, 2), (Store::ForeReserve, 3), None),
+        ((Store::ForeReserve, 0), (Store::ForeReserve, 5), None),
+        ((Store::Tube, 0), (Store::ForeReserve, 4), None),
+    ];
+    for (from, to, refusal) in cases {
+        let mut events = Vec::new();
+        step(&mut state, &[drag(from, to)], &mut events);
+        let got = events.iter().find_map(|e| match e.kind {
+            SimEventKind::TorpedoMoveRefused { reason, .. } => Some(reason),
+            _ => None,
+        });
+        assert_eq!(got, refusal, "{from:?} -> {to:?}");
+        assert_eq!(torpedoes_aboard(&state, boat), aboard, "{from:?} -> {to:?}");
+    }
+    // A dive is refused while the work runs; the work goes on to the end.
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::Depth(20.0),
+        }],
+        &mut events,
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::DiveRefused { crash: false, .. }))
+    );
+    for _ in 0..60 {
+        run_seconds(&mut state, 60);
+        assert_eq!(torpedoes_aboard(&state, boat), aboard);
+    }
+    let stores = state.weapons.stores(boat);
+    assert!(stores.transfers.is_empty(), "{:?}", stores.transfers);
+    // The room took what it had room for; the rest stays on deck.
+    assert!(stores.fore_external.iter().flatten().count() < 8);
+    assert!(stores.fore_reserve.iter().all(Option::is_some));
 }
 
 #[test]

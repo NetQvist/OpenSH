@@ -108,13 +108,14 @@ fn storm_stops_reloads_near_the_surface() {
     // Stock: no storm rule.
     assert_eq!(opensh_sim::weapons::reload_rates(&state, boat), [1.0; 2]);
     let t = Tuning {
-        storm_reload: Some(StormReload {
-            wind: 15.0,
-            depth: 16.0,
-        }),
+        storm_reload: Some(StormReload { depth: 16.0 }),
         ..Tuning::default()
     };
     state.set_tuning(t);
+    // Without the boat's own storm limit: no hold; with a limit of 9 m/s: held.
+    assert_eq!(opensh_sim::weapons::reload_rates(&state, boat), [1.0; 2]);
+    let limit = opensh_sim::guns::StormLimit::parse("9,0.1");
+    state.guns.set_storm_limit(boat, limit);
     assert_eq!(opensh_sim::weapons::reload_rates(&state, boat), [0.0; 2]);
     state.bodies[boat.index()].position.y = -20.0;
     assert_eq!(opensh_sim::weapons::reload_rates(&state, boat), [1.0; 2]);

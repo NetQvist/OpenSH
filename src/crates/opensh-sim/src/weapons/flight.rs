@@ -100,8 +100,8 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
         } else {
             (Ok(()), [0.0; 2])
         };
-        // Under the packs' rules an enemy coming near is an alarm: the work is broken off
-        // and the deck secured (`interrupt_transfer`).
+        // With the extra `deck_work_enemy_watch` under the packs' rules an enemy coming near
+        // is an alarm: the work is broken off and the deck secured (`interrupt_transfer`).
         if ordered && allowed == Err(TransferRefusal::EnemyNear) {
             interrupt_transfer(state, unit);
         }

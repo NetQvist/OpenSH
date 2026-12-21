@@ -32,6 +32,22 @@ fn tuning(var: &str, expected: ProfileId) -> Option<Tuning> {
     Some(t)
 }
 
+/// The packs' deck-reload rule (profile, *reference*): the telegraph held to a quarter of
+/// flank while the work or the securing runs, 270-781 s to secure the deck; the storm hold
+/// of the tube work takes each boat's own storm wind, no profile wind.
+fn assert_pack_reload_rules(t: &Tuning, id: ProfileId) {
+    let r = t.external_reload.expect("deck-reload rule");
+    assert_eq!(r.speed_cap, Some(0.25));
+    assert_eq!(r.secure, (270.0, 781.0));
+    let settings = ProfileSettings::built_in(id);
+    assert!(settings.get_f64("TORPEDOES", "StormReloadWind").is_none());
+    assert!(
+        settings
+            .get_bool("TORPEDOES", "ExternalReloadSlowOnly")
+            .is_none()
+    );
+}
+
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_profile_tuning_stock_is_unchanged() {
@@ -62,6 +78,7 @@ fn real_profile_tuning_oae() {
         assert_eq!((p[0].impact_dud, p[0].magnetic_failure), (0.20, 0.35));
         assert_eq!((p[2].impact_dud, p[2].magnetic_failure), (0.05, 0.10));
         assert_eq!(t.storm_reload.unwrap().depth, 16.0);
+        assert_pack_reload_rules(&t, ProfileId::Oae);
         assert!(t.silent_seepage.is_some());
         // the patch settings file Val2, Val18, Val19: night visibility, periscope blur and lowering speeds.
         assert_eq!(t.night_visibility, 0.5);
@@ -156,6 +173,7 @@ fn real_profile_tuning_gwx() {
         assert!(!t.torpedo.wave_depth_failure);
         assert!(!t.hydrophone_deaf_on_snorkel && t.silent_seepage.is_none());
         assert!(t.storm_reload.is_some());
+        assert_pack_reload_rules(&t, ProfileId::Gwx);
         assert_eq!(t.night_visibility, 0.5);
         // The patch settings file holds the periscope speeds (Val18/19: 4.5, 7.0), but GWX
         // ships the rule off (profile `[SENSORS] PeriscopeRule`;

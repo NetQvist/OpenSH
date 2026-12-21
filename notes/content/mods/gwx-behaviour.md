@@ -74,8 +74,8 @@ time unit of the fatigue rates (per hour, `documentation/simulation/crew.md` Cre
 | Behaviour | Ed. | Data | OpenSH | Conf. |
 |---|---|---|---|---|
 | Failure model as OAE (wind/4 and 0.4 × wind depths, 98 %, period rates 25/15, 10/10, 3/2 %, failed runs at 25 m), **optional and off by default** | KC | – | profile keys exist, off in `gwx.ini` (commented values for a user override) | S |
-| Internal reloads stop in a storm unless below 16 m | KC | – | **profile** `StormReloadWind=15`, `StormReloadDepth=16` | S |
-| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | menu strings 4819–4824 (D) | **profile** `[TORPEDOES] ExternalReloadSlowOnly=true`, `ExternalReloadSecure=240,780`, as OAE (`documentation/simulation/weapons/torpedo-room.md`) | S, D |
+| Internal reloads stop in a storm unless below 16 m | KC | – | **data** each boat's own `StormConditions` wind and the patch settings' `Val24` against her own gauge, as OAE | S |
+| External reloads barred in bad weather, slow speed, no diving, 4–13 min interruption | KC | menu strings 4819–4824 (D) | **profile** `[TORPEDOES] ExternalReloadSpeedCap=0.25`, `ExternalReloadSecure=270,781`, as OAE (`documentation/simulation/weapons/torpedo-room.md`) | S, D |
 | Pistol change applies to the whole salvo | KC | – | done | S |
 | Loadouts (Type II 5, IXB 22, external reserves G7a) and availability dates | L | `Basic.cfg`, upgrade data | data | S |
 | Torpedo ranges and speeds | L, KC | torpedo data | data (the documents disagree with each other; the data decides) | S |

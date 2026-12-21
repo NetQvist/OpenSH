@@ -594,16 +594,89 @@ pub fn silent_orders(state: &SimState, orders: &mut Vec<Order>) {
 /// ([`SimEventKind::DiveRefused`]) and stays up until the transfer is done ("We must wait …
 /// minutes to dive"; the order does nothing). Runs before the orders are applied.
 ///
-/// Under a data set's deck-reload rule (`Tuning::external_reload`) a crash dive is an
-/// alarm: it breaks the transfer off and the boat waits the crew's securing time
-/// (`weapons::interrupt_transfer`); any dive waits while the deck is being secured. A
-/// crash dive with too little water under the keel (`Tuning::crash_dive_keel`) is refused
-/// ([`crate::crew::CrewRefusal::ShallowCrashDive`]: the player hears only "We're in
-/// shallow waters, sir!", twoteam/diving_spec_two_team.md 4.6 (A)).
+/// Under a data set's deck-reload rule (`Tuning::external_reload`) a crash dive is the
+/// alarm, and the only order that breaks the work off: the transfer stops and the boat
+/// waits the crew's securing time (`weapons::interrupt_transfer`); any dive waits while
+/// the deck is being secured. A crash dive with too little water under the keel
+/// (`Tuning::crash_dive_keel`) is refused ([`crate::crew::CrewRefusal::ShallowCrashDive`]:
+/// the player hears only "We're in shallow waters, sir!", twoteam/diving_spec_two_team.md
+/// 4.6 (A)). Then the telegraph of a boat at deck work is held to the rule's cap
+/// ([`cap_deck_work_telegraph`]), every tick.
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
-    if !state.tuning.dive_waits_for_transfer && state.tuning.crash_dive_keel.is_none() {
-        return;
+    if state.tuning.dive_waits_for_transfer || state.tuning.crash_dive_keel.is_some() {
+        refuse_dive_orders(state, orders, events);
     }
+    cap_deck_work_telegraph(state, orders);
+}
+
+/// Speed shares within this of a deck-work cap count as at the cap (rounding).
+const CAP_SLACK: f64 = 1e-9;
+
+/// Under a data set's deck-reload rule with a telegraph cap (`ExternalReload::speed_cap`,
+/// *reference*: a quarter of flank in both packs) a surfaced boat whose crew brings
+/// torpedoes in from the deck containers or secures the deck runs at no more than that
+/// share of flank, ahead or astern: a telegraph or speed order for more is cut back to the
+/// cap (an exact speed at the cap, the telegraph showing the nearest step), and a boat
+/// faster than the cap when the work starts is rung down to it. The cut order stands when
+/// the work ends. The deck work itself never pauses for speed.
+pub(crate) fn cap_deck_work_telegraph(state: &SimState, orders: &mut Vec<Order>) {
+    let Some(cap) = state.tuning.external_reload.and_then(|r| r.speed_cap) else {
+        return;
+    };
+    let cap = cap.clamp(0.0, 1.0);
+    // The telegraph and the surface plant's flank speed of a boat at deck work.
+    let limit = |unit: UnitId| -> Option<(&Telegraph, f64)> {
+        if unit.index() >= state.physics.rows.len()
+            || !state.units.get(unit.index()).is_some_and(|u| u.alive)
+            || !state.weapons.deck_work_under_way(unit)
+        {
+            return None;
+        }
+        let ClassParams::Submarine(p) = &state.class_of(unit).params else {
+            return None;
+        };
+        let max = p.ship.max_speed();
+        (SubmarineParams::surfaced(&state.bodies[unit.index()]) && max > 0.0)
+            .then_some((&p.ship.telegraph, max))
+    };
+    let mut ordered = Vec::new();
+    for o in orders.iter_mut() {
+        let Some((telegraph, max)) = limit(o.unit) else {
+            continue;
+        };
+        let share = match o.command {
+            Command::Telegraph(t) => telegraph.fraction(t),
+            Command::Speed(v) if v.is_finite() => v / max,
+            _ => continue,
+        };
+        ordered.push(o.unit);
+        if share.abs() > cap + CAP_SLACK {
+            o.command = Command::Speed(cap.copysign(share) * max);
+        }
+    }
+    for unit in state.weapons.deck_workers() {
+        if ordered.contains(&unit) {
+            continue;
+        }
+        let Some((telegraph, max)) = limit(unit) else {
+            continue;
+        };
+        let helm = state.physics.helm(unit);
+        let share = match helm.ordered_speed {
+            Some(v) if v.is_finite() => v / max,
+            _ => telegraph.fraction(helm.telegraph),
+        };
+        if share.abs() > cap + CAP_SLACK {
+            orders.push(Order {
+                unit,
+                command: Command::Speed(cap.copysign(share) * max),
+            });
+        }
+    }
+}
+
+/// The dive refusals of [`refuse_dives`].
+fn refuse_dive_orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let mut kept = Vec::with_capacity(orders.len());
     for o in orders.drain(..) {

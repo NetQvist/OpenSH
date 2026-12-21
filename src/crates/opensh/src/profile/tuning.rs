@@ -294,18 +294,17 @@ fn tuning_torpedoes(t: &mut Tuning, settings: &ProfileSettings, patch: Option<&P
         log_value("DiveWaitsForTransfer", &r);
         t.dive_waits_for_transfer = r.value;
     }
-    let wind = settings.get_f64("TORPEDOES", "StormReloadWind");
+    // The storm hold of the tube work: each boat's own `StormConditions` wind (read with
+    // her guns, `opensh_sim::guns::storm_limit`) and this depth; a boat without that wind
+    // is never held (her storm limit's reader logs it).
     let depth = patch
         .as_ref()
         .and_then(|h| h.storm_reload_depth)
         .map(from_patch)
         .or_else(|| settings.get_f64("TORPEDOES", "StormReloadDepth"));
-    if let (Some(w), Some(d)) = (wind, depth) {
-        log_value("StormReloadWind", &w);
-        t.storm_reload = Some(StormReload {
-            wind: w.value,
-            depth: d.value,
-        });
+    if let Some(d) = depth {
+        log_value("StormReloadDepth", &d);
+        t.storm_reload = Some(StormReload { depth: d.value });
     }
 }
 
@@ -355,8 +354,9 @@ pub(super) const DATA_CRUSH_RANDOM_SHARE: &str =
 pub(super) const DATA_CRUSH_RANDOM_SWITCH: &str = "Switch randomize crush depth on or off";
 
 /// The packs' combat rules (`documentation/simulation/tuning.md`): deck-container
-/// reloads (`[TORPEDOES] ExternalReloadSlowOnly`, `ExternalReloadSecure` = shortest,
-/// longest seconds), the crash dive's least water under the keel (the data's global
+/// reloads (`[TORPEDOES] ExternalReloadSpeedCap` = the telegraph's largest share of flank
+/// while the work or the securing runs, `ExternalReloadSecure` = shortest, longest
+/// seconds), the crash dive's least water under the keel (the data's global
 /// tuning file first, then `[DIVING] CrashDiveKeel`), the silent-running depth creep
 /// (`[DIVING] SilentDepthCreep`), the packs' crash-dive tank fix (`[DIVING]
 /// CrashDiveTankFix`), the random crush depth (the data's global tuning file), the push of near charges (`[DIVING] ChargePush`, m),
@@ -369,11 +369,13 @@ pub(super) fn load_combat_rules(
     global: Option<&GlobalTuning>,
     settings: &ProfileSettings,
 ) {
-    let slow = settings.get_bool("TORPEDOES", "ExternalReloadSlowOnly");
+    let cap = settings
+        .get_f64("TORPEDOES", "ExternalReloadSpeedCap")
+        .filter(|r| (0.0..=1.0).contains(&r.value));
     let secure = settings
         .get_list("TORPEDOES", "ExternalReloadSecure")
         .filter(|r| !r.value.is_empty());
-    if slow.is_some() || secure.is_some() {
+    if cap.is_some() || secure.is_some() {
         let secs: Vec<f64> = secure
             .as_ref()
             .map(|r| {
@@ -385,14 +387,14 @@ pub(super) fn load_combat_rules(
             .unwrap_or_default();
         let lo = secs.first().copied().unwrap_or(0.0).max(0.0);
         let hi = secs.get(1).copied().unwrap_or(lo).max(lo);
-        if let Some(r) = &slow {
-            log_value("ExternalReloadSlowOnly", r);
+        if let Some(r) = &cap {
+            log_value("ExternalReloadSpeedCap", r);
         }
         if let Some(r) = &secure {
             log_value("ExternalReloadSecure", r);
         }
         t.external_reload = Some(opensh_sim::tuning::ExternalReload {
-            slow_only: slow.is_some_and(|r| r.value),
+            speed_cap: cap.map(|r| r.value),
             secure: (lo, hi),
         });
     }

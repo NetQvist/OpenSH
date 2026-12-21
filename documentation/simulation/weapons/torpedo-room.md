@@ -56,6 +56,18 @@ short crew lower the level (the men's effect, `1 − CoefFatigue·fatigue` each,
 tube at a time, oldest first, and the bow and stern rooms work at the same time;
 `TubeView::reload_seconds` includes the wait.
 
+**In a storm** (`Tuning::storm_reload`, OAE and GWX; stock none) a boat's tube work (loading,
+unloading, restowing) is held while the wind at her is above her own storm limit's wind
+(`[Properties] StormConditions` of the boat `.cfg`, *data*: OAE 7 m/s for the II, 8 for the
+VIIB, 9 for the VIIC and IX, 13 for the XXI; the rain value does not count here) and her
+own depth gauge reads less than the packs' patch settings file `Val24` (16 m, *data*);
+from that depth it goes on in any wind (`weapons::storm_holds_reload`). Every boat, AI
+boats too, is judged by her own wind limit and her own gauge. A boat without
+`StormConditions` is never held (its reader logs the missing key). The held work keeps
+what is done and goes on when the wind drops or the boat goes deeper.
+`StoresView::reload_held_by_sea` is set while the sea holds tube work under way (its start
+is "held by the sea", its end "reloading resumes").
+
 **Stores and moves** (`weapons::stores`; `Command::Weapons(WeaponsCommand)`). Each store is
 a row of places from the `Basic.cfg` counts (`StoreSlots`: `ForeResIntern`, `ForeResExtra`,
 `AftResIntern`, `ForeResExtern`, `AftResExtern`, *data*); the bow room's extra places
@@ -117,45 +129,63 @@ Rules:
   into deck orders at the next tick (`adopt_old_transfer`).
 - **What holds deck work.** Stock checks only that the boat is surfaced
   (`deck_containers_need_only_the_surface_in_stock`). The packs' rules
-  (`Tuning::external_reload`; OAE and GWX, stock none) add, checked every tick while an
-  order stands: a **rough sea** (`RoughSea`: the wind above the boat's `StormConditions`
-  wind, see "Guns"; without that data a significant wave height above
-  `TRANSFER_MAX_WAVE_HEIGHT`, *guess 1 m*), a boat **too fast** (`TooFast`: the telegraph, or
-  the step nearest an ordered speed, above Ahead Slow, ahead or astern) and an **enemy
-  near**: a hostile ship, aircraft or surfaced boat held within `DECK_WORK_ENEMY_RANGE`
-  *(guess 10 km)* (`EnemyNear`). Too fast only pauses the work; the weather has the packs'
-  own rule (`Launcher::weather_turns`): an order with at most `DECK_WORK_NEARLY_DONE`
-  (25 %) of its work left when the sea turns rough **finishes at once**, any other that has
-  begun **starts over** and waits for better weather; one that has not begun is kept. A
-  drag is refused under the same rules when ordered. With
-  `Tuning::dive_waits_for_transfer` a dive order while a transfer runs is refused with the
-  time left ("We must wait N minutes to dive", `DiveRefused`). An alarm breaks the work
-  off (`weapons::interrupt_transfer`): an enemy coming within `DECK_WORK_ENEMY_RANGE`, or a
-  crash dive ordered during the work. Every order is dropped (the torpedoes stay in their
-  containers, the work done is lost) and the
-  crew secures the deck for a time drawn uniformly between the two values of
-  `ExternalReloadSecure` (packs 4–13 min, profile; *ours* as the securing time); every
-  dive order meanwhile is refused
-  with the time left (the crash dive's with the alarm line, "Alaaaarm! We must wait …"), and
-  no new transfer starts (`Busy`). The bad-weather limit is the boat's own deck-work limit
-  above. The packs' lines "Reloading external torpedoes." / "External torpedoes
-  reloaded." / "Bad weather. Cannot reload external torpedoes." / "We can dive now" (menu
-  strings 4819–4821, 4824) are the interface's: `EventLog::observe_status` says them when
+  (`Tuning::external_reload`; OAE and GWX, stock none):
+  - **Weather.** Checked every tick while an order stands: the weather above the boat's
+    storm limit, wind or rain (`RoughSea`: the wind or the rain at the boat above her
+    `StormConditions`, see "Guns"; without that data a significant wave height above
+    `TRANSFER_MAX_WAVE_HEIGHT`, *guess 1 m*). An order with at most
+    `DECK_WORK_NEARLY_DONE` (a quarter, *reference*) of its work left is then **finished at
+    once**; any other is **held** as it stands (the work done is kept, *ours*) and goes on
+    when the weather allows (`Launcher::weather_turns`). A drag is refused in that weather
+    when ordered.
+  - **Speed.** The work never pauses for speed. While a transfer or the securing below
+    runs, the boat's telegraph is held to at most `ExternalReloadSpeedCap` of flank, ahead
+    or astern (a quarter in both packs, *reference*; profile): every tick the order layer
+    (`physics::refuse_dives`) cuts a telegraph or speed order for more back to an exact
+    speed at the cap (the telegraph shows the nearest step) and rings a boat that is
+    faster when the work starts down to it. The cut order stands after the work.
+  - **Dives.** With `Tuning::dive_waits_for_transfer` a dive order while a transfer runs is
+    refused with the time left ("We must wait N minutes to dive", `DiveRefused`).
+  - **The alarm.** Only the **crash-dive order** breaks the work off
+    (`weapons::interrupt_transfer`, from `physics::refuse_dives`). Every order is dropped
+    (the torpedoes stay in their containers, the work done is lost) and the crew secures
+    the deck for a whole number of seconds drawn evenly between the two values of
+    `ExternalReloadSecure` (270-781 s in both packs: 270 s and a draw of 0..511 s,
+    *reference*; profile); every dive order meanwhile is refused with the time left (the
+    crash dive's with the alarm line, "Alaaaarm! We must wait …"), no new transfer starts
+    (`Busy`) and the telegraph stays capped. `StoresView::securing` carries the seconds left.
+  - **An enemy near** stops nothing in Faithful. With OpenSH's extra
+    `deck_work_enemy_watch` (`../fidelity.md`) a hostile ship, aircraft or surfaced boat the
+    boat holds within the tunable `weapons.deck_work_enemy_range` (`DECK_WORK_ENEMY_RANGE`,
+    *guess* 10 km) refuses a transfer (`EnemyNear`) and breaks a running one off as the
+    crash dive does.
+  The packs' lines "Reloading external torpedoes." / "External torpedoes reloaded." / "Bad
+  weather. Cannot reload external torpedoes." / "We can dive now" (menu strings 4819–4821,
+  4824) are the interface's: `EventLog::observe_status` says them when
   `StoresView.transfer` starts or ends and `securing` runs out (not when an alarm broke the
   transfer off), and the refused start in a rough sea says 4821 (`Report::DeckWork`); only
   where the data has the string (stock does not).
 Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
 `transfers` (every deck order, with the work left and whether it has begun), `transfer`
-(the one nearest done), `securing`: seconds left to secure the deck; `tube_work` (per tube the
+(the one nearest done), `securing`: seconds left to secure the deck; `reload_held_by_sea`:
+the storm holds the tube work under way; `tube_work` (per tube the
 torpedo, loading or unloading, work left and total, begun or queued), `restows`, `crew_pace`
 and `room_pace` per room, `room_damage` per room: what the weapons page shows,
 `game/weapons-screen.md`). Tests: `tests/it/weapons.rs` `deck_transfer_*`, `auto_loading_*`,
-`moves_*`, `a_refused_move_is_reported`, `deck_containers_*`, `the_bow_and_stern_crews_bring_torpedoes_down_at_once`,
+`moves_*`, `a_refused_move_is_reported`, `deck_containers_*`, `deck_work_caps_the_telegraph_at_a_quarter_and_never_pauses_for_speed`,
+`an_enemy_near_breaks_deck_work_off_only_with_the_extra`,
+`a_crash_dive_breaks_the_work_off_and_the_deck_is_secured_in_whole_seconds`,
+`drags_during_deck_work_with_eight_bow_containers_lose_nothing`,
+`a_storm_holds_the_reload_near_the_surface_by_the_boats_own_limit`,
+`a_held_reload_does_not_advance_and_resumes_with_its_work_kept`,
+`an_ai_boat_is_held_by_its_own_depth`, `the_bow_and_stern_crews_bring_torpedoes_down_at_once`,
 `the_stern_room_restows_in_a_load_time_once_its_tube_is_loaded`, `an_emptied_tube_reloads_by_itself`;
 unit tests in `weapons/stores.rs` (`deck_orders_queue_and_the_one_nearest_done_runs`,
 `deck_work_waits_while_the_room_works_on_a_tube`,
-`under_the_weather_rule_nearly_done_finishes_and_the_rest_starts_over`,
+`under_the_weather_rule_nearly_done_finishes_and_the_rest_is_held`,
+`an_enemy_near_stops_deck_work_only_with_the_extra`,
 `restowing_takes_the_rooms_load_time_at_the_crews_pace`, `a_restow_onto_a_filled_place_swaps_both_in_one_work_time`,
 `deck_work_stops_with_badly_damaged_tubes_or_silent_running`,
-`an_alarm_drops_the_deck_orders_and_the_crew_secures_the_deck`); real data
+`an_alarm_drops_the_deck_orders_and_the_crew_secures_the_deck`; `weapons/transfer.rs`
+`the_securing_draw_is_whole_seconds_from_270_to_781`); real data
 `tests/it/real_weapons_page.rs`.

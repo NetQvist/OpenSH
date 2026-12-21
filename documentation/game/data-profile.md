@@ -33,6 +33,10 @@ file next to the settings file. From the data set:
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
   `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadWind`/`StormReloadDepth`;
+  `[WEATHER] RandomStart`, `PolarWindFloor`; `[REPAIR] EquipmentFactor`, `RealisticFactor`; `[DAMAGE] DieselOverload` (the diesel overload rule, absent = off: both packs ship it off; its values are the patch settings file's); `[BATTERY] ElectricFloorKw`;
+  `[TORPEDOES] FailurePeriods`, `WaveDepthFailure`, `StormReloadDepth` (the patch settings
+  file's `Val24` first; the storm wind is each boat's own `StormConditions`),
+  `ExternalReloadSpeedCap`/`ExternalReloadSecure`;
   `[COMPRESSION RULES] FogChange`. (The crew's rest and decoration rules are the same in every set, no profile keys: `simulation/crew.md`.) The game's own
   compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
   fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,

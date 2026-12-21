@@ -29,11 +29,9 @@ pub enum TransferRefusal {
     /// Every container of the group is ordered down already, the crew is securing the
     /// deck, or the tube is at work.
     Busy,
-    /// An enemy is near ([`DECK_WORK_ENEMY_RANGE`], the packs): nobody works on deck.
+    /// An enemy is near ([`DECK_WORK_ENEMY_RANGE`]; only with the extra
+    /// `deck_work_enemy_watch` under the packs' rule): nobody works on deck.
     EnemyNear,
-    /// Faster than Ahead Slow while the data set allows deck work only at slow speed
-    /// (`tuning::ExternalReload::slow_only`).
-    TooFast,
     /// No torpedo at the place dragged from.
     Empty,
     /// The tube dragged to is loaded or at work.
@@ -50,7 +48,7 @@ pub enum TransferRefusal {
 }
 
 /// Whether deck work may run now ([`stores::deck_work_allowed`]: surfaced; the packs add
-/// weather, speed and alarm rules).
+/// the weather rule).
 pub(super) fn transfer_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferRefusal> {
     stores::deck_work_allowed(state, unit)
 }
@@ -93,8 +91,11 @@ pub(super) const RELOAD_EPSILON: f64 = 1e-9;
 
 /// An alarm breaks off the deck work under a data set's rules (`tuning::ExternalReload`):
 /// every order is dropped (the torpedoes stay in their containers, the work done is lost)
-/// and the crew needs the drawn securing time before the boat may dive. Returns the
-/// seconds left to secure (`None`: no such rule, or nothing on deck to secure).
+/// and the crew needs the drawn securing time (whole seconds,
+/// [`crate::tuning::ExternalReload::secure_time`]) before the boat may dive. Returns the
+/// seconds left to secure (`None`: no such rule, or nothing on deck to secure). The alarm
+/// is the crash-dive order (`physics::refuse_dives`), and with the extra
+/// `deck_work_enemy_watch` an enemy coming near.
 pub(crate) fn interrupt_transfer(state: &mut SimState, unit: UnitId) -> Option<f64> {
     let rule = state.tuning.external_reload?;
     let realistic = state.realism.realistic_reload;
@@ -135,10 +136,35 @@ pub(super) fn deck_paces(state: &SimState, unit: UnitId) -> [f64; 2] {
     ]
 }
 
+/// Whether the sea holds a unit's tube work under a data set's storm rule
+/// (`tuning::StormReload`): the wind at the boat (`weather::wind_at`) above her own storm
+/// limit's wind (`StormConditions`, [`crate::guns::storm_limit`]; the rain does not count)
+/// while her own depth gauge (keel depth) reads less than the rule's depth. A boat without
+/// a storm limit (the reader logs it) or without any wind is never held.
+pub fn storm_holds_reload(state: &SimState, unit: UnitId) -> bool {
+    let Some(rule) = state.tuning.storm_reload else {
+        return false;
+    };
+    let Some(limit) = crate::guns::storm_limit(state, unit) else {
+        return false;
+    };
+    let Some(body) = state.bodies.get(unit.index()) else {
+        return false;
+    };
+    let Some(wind) = crate::weather::wind_at(state, body.position) else {
+        return false;
+    };
+    let keel = match &state.class_of(unit).params {
+        crate::state::ClassParams::Submarine(p) => p.keel_depth(body),
+        _ => body.depth(),
+    };
+    rule.holds(wind, limit.max_wind, keel)
+}
+
 /// Reload rate of a unit's bow and stern room: crew efficiency of the room
 /// (`crew::System::BowReload` / `SternReload`, 1.0 without a crew; 0 = no reload) × the
 /// tubes' health (`damage::BoatSystem::BowTubes` / `SternTubes`); 0 while rigged for
-/// silent running.
+/// silent running or held by the sea ([`storm_holds_reload`]).
 pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
     use crate::crew::{self, System};
     use crate::damage::BoatSystem;
@@ -147,11 +173,8 @@ pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
         return [0.0; 2];
     }
     // A data set may stop reloads near the surface in a storm (`tuning::StormReload`).
-    if let Some(storm) = state.tuning.storm_reload {
-        let wind = state.sea.sea_state().map_or(0.0, |s| s.wind.speed);
-        if !storm.allows(wind, state.bodies[unit.index()].depth()) {
-            return [0.0; 2];
-        }
+    if storm_holds_reload(state, unit) {
+        return [0.0; 2];
     }
     [
         crew::reload_speed(state, unit, System::BowReload)
@@ -159,4 +182,33 @@ pub fn reload_rates(state: &SimState, unit: UnitId) -> [f64; 2] {
         crew::reload_speed(state, unit, System::SternReload)
             * state.damage.system_health(unit, BoatSystem::SternTubes),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tuning::ExternalReload;
+
+    /// The securing time after an alarm: 270 s and a whole draw of 0..=511 s.
+    #[test]
+    fn the_securing_draw_is_whole_seconds_from_270_to_781() {
+        let rule = ExternalReload {
+            speed_cap: Some(0.25),
+            secure: (270.0, 781.0),
+        };
+        assert_eq!(rule.secure_time(0.0), 270.0);
+        assert_eq!(rule.secure_time(1.0 - 1e-12), 781.0);
+        assert_eq!(rule.secure_time(1.0), 781.0);
+        let mut seen = std::collections::BTreeSet::new();
+        for seed in 0..4000u64 {
+            let u = super::roll(seed, seed * 7 + 3, crate::state::UnitId(seed as u32 % 5));
+            let t = rule.secure_time(u);
+            assert!((270.0..=781.0).contains(&t) && t.fract() == 0.0, "{t}");
+            seen.insert(t as u32);
+        }
+        // The draws spread over the whole range.
+        assert!(
+            seen.first() < Some(&300) && seen.last() > Some(&750),
+            "{seen:?}"
+        );
+    }
 }

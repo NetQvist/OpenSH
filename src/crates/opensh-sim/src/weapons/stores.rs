@@ -27,30 +27,34 @@
 //! pace and stops while the room's tubes are badly damaged. The torpedo stays in its
 //! container until the work is done and then goes to the first free place of the room;
 //! with none free it stays on deck. Diving drops every order (the work done is lost, the
-//! torpedoes stay on deck). The packs add their weather, speed and alarm rules
-//! (`tuning::ExternalReload`). Nothing goes from a room up into a deck container at sea.
+//! torpedoes stay on deck). The packs add their weather rule, the telegraph cap and the
+//! crash-dive alarm (`tuning::ExternalReload`). Nothing goes from a room up into a deck
+//! container at sea.
 //! A room busy restowing brings nothing down until it is done.
 //! In port everything is allowed and immediate (restowing under way is finished at once).
 
 use crate::command::Order;
 use crate::event::{SimEvent, SimEventKind};
+use crate::fidelity::Switch;
 use crate::physics::SubmarineParams;
 use crate::sensors::acoustic::hostile;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::DT;
+use crate::tunables::Tunable;
 
 use super::{Launcher, TRANSFER_MAX_WAVE_HEIGHT, TransferRefusal};
 
-/// GUESS: under the packs' deck-reload rule (`tuning::ExternalReload`) an enemy (ship,
-/// aircraft or surfaced boat) the boat holds within this range (m) is an alarm that stops
-/// deck work: nobody brings a torpedo up through the hatches with the enemy about (the
-/// observer, 2026-12-12: "no enemy close by"; the distance is ours). Stock has no such
-/// rule.
+/// GUESS: with OpenSH's extra `deck_work_enemy_watch` (off in Faithful) and the packs'
+/// deck-reload rule (`tuning::ExternalReload`), an enemy (ship, aircraft or surfaced boat)
+/// the boat holds within this range (m) is an alarm that stops deck work: nobody brings a
+/// torpedo up through the hatches with the enemy about (the distance is ours; tunable
+/// `weapons.deck_work_enemy_range`). Without the extra nothing breaks the work off when an
+/// enemy comes near.
 pub const DECK_WORK_ENEMY_RANGE: f64 = 10_000.0;
 
-/// Under the packs' rule a transfer whose work left is at most this share of its whole
-/// time when the weather turns is finished at once; any other that has begun starts over
-/// and waits for better weather.
+/// *Reference*: under the packs' rule a transfer whose work left is at most this share of
+/// its whole time when the weather turns is finished at once; any other is held (its work
+/// done kept) until the weather allows deck work again.
 pub const DECK_WORK_NEARLY_DONE: f64 = 0.25;
 
 /// Health of a room's tubes (0..1) below which its crew brings nothing down from the deck.
@@ -588,18 +592,16 @@ impl Launcher {
         self.deck_orders = kept;
     }
 
-    /// The weather turns under the packs' rule ([`DECK_WORK_NEARLY_DONE`]): a transfer
-    /// nearly done is finished at once, any other begun starts over.
+    /// The weather is too bad for deck work under the packs' rule
+    /// ([`DECK_WORK_NEARLY_DONE`]): a transfer nearly done is finished at once, any other
+    /// is held as it stands (the work done is kept; it does not advance meanwhile).
     pub(super) fn weather_turns(&mut self) {
         let orders = std::mem::take(&mut self.deck_orders);
         let mut kept = Vec::with_capacity(orders.len());
-        for mut o in orders {
-            if !o.started() {
-                kept.push(o);
-            } else if o.left <= o.total * DECK_WORK_NEARLY_DONE {
+        for o in orders {
+            if o.started() && o.left <= o.total * DECK_WORK_NEARLY_DONE {
                 self.finish_order(o);
             } else {
-                o.left = o.total;
                 kept.push(o);
             }
         }
@@ -682,44 +684,33 @@ impl Launcher {
 }
 
 /// Whether deck work may run now: the boat surfaced. Under a data set's deck-reload rule
-/// (`tuning::ExternalReload`, the packs) also the sea within the boat's storm limit
-/// (`guns::deck_too_rough`; without the data a significant wave height ≤
-/// [`TRANSFER_MAX_WAVE_HEIGHT`]), no enemy near ([`DECK_WORK_ENEMY_RANGE`]) and, with its
-/// `slow_only`, no faster than Ahead Slow.
+/// (`tuning::ExternalReload`, the packs) also the weather within the boat's storm limit,
+/// wind or rain (`guns::deck_too_rough`; without the data a significant wave height ≤
+/// [`TRANSFER_MAX_WAVE_HEIGHT`]), and, with the extra `deck_work_enemy_watch`, no enemy
+/// near ([`DECK_WORK_ENEMY_RANGE`]). Speed never stops the work: the telegraph is capped
+/// instead (`physics::refuse_dives`).
 pub fn deck_work_allowed(state: &SimState, unit: UnitId) -> Result<(), TransferRefusal> {
     if !SubmarineParams::surfaced(&state.bodies[unit.index()]) {
         return Err(TransferRefusal::NotSurfaced);
     }
-    let Some(rule) = state.tuning.external_reload else {
+    if state.tuning.external_reload.is_none() {
         return Ok(());
-    };
+    }
     let rough = crate::guns::deck_too_rough(state, unit)
         .unwrap_or_else(|| state.sea.significant_height() > TRANSFER_MAX_WAVE_HEIGHT);
     if rough {
         return Err(TransferRefusal::RoughSea);
     }
-    if enemy_near(state, unit) {
+    if state.fidelity.on(Switch::DeckWorkEnemyWatch) && enemy_near(state, unit) {
         return Err(TransferRefusal::EnemyNear);
-    }
-    if rule.slow_only && faster_than_slow(state, unit) {
-        return Err(TransferRefusal::TooFast);
     }
     Ok(())
 }
 
-/// The telegraph (or the step nearest an ordered speed) stands above Ahead Slow, ahead or
-/// astern.
-fn faster_than_slow(state: &SimState, unit: UnitId) -> bool {
-    use crate::command::EngineOrder as E;
-    !matches!(
-        state.physics.helm(unit).telegraph,
-        E::Stop | E::Slow | E::SlowAstern
-    )
-}
-
 /// A hostile ship, aircraft or surfaced boat the unit holds within
-/// [`DECK_WORK_ENEMY_RANGE`].
+/// [`DECK_WORK_ENEMY_RANGE`] (tunable `weapons.deck_work_enemy_range`).
 fn enemy_near(state: &SimState, unit: UnitId) -> bool {
+    let range = state.tunables.get(Tunable::DeckWorkEnemyRange);
     let me = state.bodies[unit.index()].position;
     let side = state.units[unit.index()].side;
     state.live_ids().any(|t| {
@@ -735,7 +726,7 @@ fn enemy_near(state: &SimState, unit: UnitId) -> bool {
             && kind_ok
             && hostile(side, u.side)
             && state.sensors.holds(unit, t)
-            && (d.x * d.x + d.z * d.z).sqrt() <= DECK_WORK_ENEMY_RANGE
+            && (d.x * d.x + d.z * d.z).sqrt() <= range
     })
 }
 
@@ -767,7 +758,8 @@ pub fn set_in_port(state: &mut SimState, unit: UnitId, in_port: bool) {
 
 /// The stores as the weapons page shows them: [`super::WeaponsState::stores`] with the
 /// bow and stern rooms' crew pace and working pace (the time a tube's work still takes is
-/// its work left over the working pace; a crew pace of 0: the room has too few men).
+/// its work left over the working pace; a crew pace of 0: the room has too few men) and
+/// whether the sea holds the tube work under way.
 pub fn view(state: &SimState, unit: UnitId) -> super::StoresView {
     use crate::crew::{System, reload_speed};
     let mut v = state.weapons.stores(unit);
@@ -777,6 +769,8 @@ pub fn view(state: &SimState, unit: UnitId) -> super::StoresView {
     ];
     v.room_pace = super::reload_rates(state, unit);
     v.room_damage = room_damage(state, unit);
+    v.reload_held_by_sea = super::storm_holds_reload(state, unit)
+        && (v.tube_work.iter().any(Option::is_some) || !v.restows.is_empty());
     v
 }
 
@@ -1107,19 +1101,24 @@ mod tests {
     }
 
     #[test]
-    fn under_the_weather_rule_nearly_done_finishes_and_the_rest_starts_over() {
+    fn under_the_weather_rule_nearly_done_finishes_and_the_rest_is_held() {
         let (mut state, boat) = deck_boat();
         let l = launcher(&mut state, boat);
         l.fore_reserve = vec![None, None, None];
         l.order_down(false, 0, false).unwrap();
         l.order_down(false, 2, false).unwrap();
         let total = l.deck_orders[0].total;
-        l.deck_orders[0].left = total * 0.2;
+        // A quarter left exactly: finished; half left: held with its work done kept.
+        l.deck_orders[0].left = total * DECK_WORK_NEARLY_DONE;
         l.deck_orders[1].left = total * 0.5;
         l.weather_turns();
         assert_eq!(l.fore_external, vec![None, None, Some(0)]);
+        assert_eq!(l.fore_reserve, vec![Some(0), None, None]);
         assert_eq!(l.deck_orders.len(), 1);
-        assert_eq!(l.deck_orders[0].left, total);
+        assert_eq!(l.deck_orders[0].left, total * 0.5);
+        // Still bad weather: nothing changes.
+        l.weather_turns();
+        assert_eq!(l.deck_orders[0].left, total * 0.5);
     }
 
     /// Ticks of restowing at `rates` until the room's last order is done (at most an hour).
@@ -1390,17 +1389,60 @@ mod tests {
         // Under the packs' rule the order is dropped, the torpedo stays in its container and
         // the crew secures the deck for its drawn time; meanwhile nothing is ordered down.
         state.tuning.external_reload = Some(crate::tuning::ExternalReload {
-            slow_only: true,
-            secure: (240.0, 780.0),
+            speed_cap: Some(0.25),
+            secure: (270.0, 781.0),
         });
         let secure = interrupt_transfer(&mut state, boat).expect("securing");
-        assert!((240.0..=780.0).contains(&secure), "{secure}");
+        assert!(
+            (270.0..=781.0).contains(&secure) && secure.fract() == 0.0,
+            "{secure}"
+        );
         let l = launcher(&mut state, boat);
         assert!(l.deck_orders.is_empty());
         assert_eq!(l.fore_external, vec![Some(0), None, Some(0)]);
         assert_eq!(l.order_down(false, 2, false), Err(TransferRefusal::Busy));
         // Asked again while securing: the time left, nothing else.
         assert_eq!(interrupt_transfer(&mut state, boat), Some(secure));
+    }
+
+    /// An enemy near stops deck work only with the extra `deck_work_enemy_watch`.
+    #[test]
+    fn an_enemy_near_stops_deck_work_only_with_the_extra() {
+        use crate::fidelity::{Profile, Switch};
+        use crate::state::{Body, ClassParams, Side};
+        let (mut state, boat) = deck_boat();
+        state.tuning.external_reload = Some(crate::tuning::ExternalReload {
+            speed_cap: Some(0.25),
+            secure: (270.0, 781.0),
+        });
+        let ship_class = state.add_class(UnitClass {
+            name: "Ship".into(),
+            model: "ship.dat".into(),
+            params: ClassParams::Ship(crate::physics::ShipParams::default()),
+        });
+        let ship = state.spawn(
+            "ship",
+            UnitKind::Ship,
+            Side::Allies,
+            ship_class,
+            false,
+            Body {
+                position: glam::DVec3::new(0.0, 0.0, -2000.0),
+                ..Body::default()
+            },
+        );
+        state.sensors.force_hold(boat, ship);
+        assert!(state.sensors.holds(boat, ship));
+        // Faithful: an enemy 2 km off changes nothing.
+        assert_eq!(deck_work_allowed(&state, boat), Ok(()));
+        // OpenSH+ (the extra on): the crew stays below.
+        state.fidelity = crate::fidelity::Fidelity::new(Profile::OpenShPlus);
+        assert_eq!(
+            deck_work_allowed(&state, boat),
+            Err(TransferRefusal::EnemyNear)
+        );
+        state.fidelity.set(Switch::DeckWorkEnemyWatch, false);
+        assert_eq!(deck_work_allowed(&state, boat), Ok(()));
     }
 
     #[test]

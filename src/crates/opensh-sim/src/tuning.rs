@@ -133,33 +133,38 @@ impl TorpedoTuning {
     }
 }
 
-/// Reloading tubes in heavy weather.
+/// Reloading tubes in heavy weather: the tube work of a boat stops while the wind at her is
+/// above her own storm limit's wind (`StormConditions`, `guns::storm_limit`; the rain does
+/// not count) and her depth gauge reads less than [`StormReload::depth`]
+/// (`weapons::storm_holds_reload`). A boat without a storm limit is never held.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StormReload {
-    /// Wind speed (m/s) from which a reload near the surface stops.
-    pub wind: f64,
-    /// Keel depth (m) below which the reload goes on in that wind.
+    /// Keel depth (m) from which the reload goes on in any wind.
     pub depth: f64,
 }
 
 /// Torpedoes moved in from the deck containers under the packs' rules (both packs' manuals:
-/// not in bad weather, only at slow speed, no diving while the work runs, and an alarm
-/// costs 4–13 minutes to secure the deck). The weather limit is the boat's own deck-work
-/// limit (`weapons::stores::deck_work_allowed`). Stock: none of it.
+/// not in bad weather, at slow speed, no diving while the work runs, and an alarm costs
+/// minutes to secure the deck). The weather limit is the boat's own deck-work limit
+/// (`weapons::stores::deck_work_allowed`). Stock: none of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExternalReload {
-    /// The work runs only at Ahead Slow or slower (telegraph).
-    pub slow_only: bool,
-    /// Seconds the crew needs to secure the deck after an alarm interrupts the work
-    /// (shortest, longest; drawn uniformly).
+    /// While a transfer or the securing runs, the telegraph is held to at most this share
+    /// of flank, ahead or astern (`physics::refuse_dives`); the work never pauses for speed.
+    /// `None`: no cap.
+    pub speed_cap: Option<f64>,
+    /// Seconds the crew needs to secure the deck after a crash dive interrupts the work
+    /// (shortest, longest; drawn in whole seconds, each equally likely).
     pub secure: (f64, f64),
 }
 
 impl ExternalReload {
-    /// The securing time for a draw `u` in 0..1.
+    /// The securing time for a draw `u` in 0..1: a whole number of seconds from the
+    /// shortest to the longest, each equally likely.
     pub fn secure_time(&self, u: f64) -> f64 {
-        let (lo, hi) = self.secure;
-        (lo + u.clamp(0.0, 1.0) * (hi - lo).max(0.0)).max(0.0)
+        let lo = self.secure.0.max(0.0).round();
+        let hi = self.secure.1.round().max(lo);
+        (lo + (u.clamp(0.0, 1.0) * (hi - lo + 1.0)).floor()).min(hi)
     }
 }
 
@@ -362,7 +367,7 @@ pub struct Tuning {
     pub torpedo: TorpedoTuning,
     /// The player's hydrophone hears nothing while the diesels run on the snorkel.
     pub hydrophone_deaf_on_snorkel: bool,
-    /// Tube reloads stop near the surface in heavy weather (`None`: never).
+    /// Tube reloads stop near the surface above the boat's own storm wind (`None`: never).
     pub storm_reload: Option<StormReload>,
     /// Water seeps in while rigged for silent running deep (`None`: never, stock).
     pub silent_seepage: Option<SilentSeepage>,
@@ -397,8 +402,8 @@ pub struct Tuning {
     /// A surfaced boat refuses to dive while a torpedo comes in from a deck container
     /// (`physics::refuse_dives`; the packs, the observer 2026-12-13; stock: false).
     pub dive_waits_for_transfer: bool,
-    /// Deck-container reloads limited by speed and interrupted by an alarm (`None`:
-    /// stock, `weapons`).
+    /// Deck-container reloads: the telegraph cap and the securing time after a crash dive
+    /// (`None`: stock, `weapons`).
     pub external_reload: Option<ExternalReload>,
     /// Least water under the keel a crash dive leaves (m; OAE's tuning file, `Minimum
     /// depth under keel crash dive`): in shallow water the crash dive levels off at the
@@ -500,9 +505,10 @@ impl Default for Tuning {
 }
 
 impl StormReload {
-    /// Reloading may go on at `keel` depth (m) in `wind` (m/s).
-    pub fn allows(&self, wind: f64, keel: f64) -> bool {
-        wind < self.wind || keel >= self.depth
+    /// The reload is held at `keel` depth (m) in `wind` (m/s) for a boat whose storm limit
+    /// allows `limit_wind` (m/s).
+    pub fn holds(&self, wind: f64, limit_wind: f64, keel: f64) -> bool {
+        wind > limit_wind && keel < self.depth
     }
 }
 
@@ -609,10 +615,10 @@ mod tests {
         };
         assert_eq!(t.period(19391001).unwrap().impact_dud, 0.25);
         assert_eq!(t.period(19400701).unwrap().impact_dud, 0.1);
-        let s = StormReload {
-            wind: 15.0,
-            depth: 16.0,
-        };
-        assert!(s.allows(10.0, 0.0) && !s.allows(15.0, 5.0) && s.allows(15.0, 16.0));
+        // A VIIC's limit of 9 m/s: held in 10 m/s at 10 m, going on at 16 m or in 9 m/s.
+        let s = StormReload { depth: 16.0 };
+        assert!(s.holds(10.0, 9.0, 10.0) && !s.holds(10.0, 9.0, 16.0) && !s.holds(9.0, 9.0, 0.0));
+        // A XXI's 13 m/s: not held in 10 m/s.
+        assert!(!s.holds(10.0, 13.0, 0.0));
     }
 }

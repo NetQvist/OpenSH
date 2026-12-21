@@ -102,6 +102,9 @@ tunables! {
     /// The wind at which the enemy impairment's near-surface hydrophone share is full (calm: none).
     NearSurfaceMaxWind = "sensors.near_surface_max_wind",
         crate::sensors::impairment::NEAR_SURFACE_MAX_WIND, 1.0, 50.0, "m/s", Reference;
+    /// With the extra deck_work_enemy_watch: how near an enemy the boat holds stops her deck transfer.
+    DeckWorkEnemyRange = "weapons.deck_work_enemy_range",
+        crate::weapons::DECK_WORK_ENEMY_RANGE, 0.0, 100_000.0, "m", Guess;
     /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
     PingBetrayalReach = "sensors.ping_betrayal_reach",
         crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;
