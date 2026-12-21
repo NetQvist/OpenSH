@@ -94,9 +94,10 @@ pub enum DiagnosticKind {
         /// Class name in the body header.
         header: String,
     },
-    /// The inner length of the body header (`L1`) does not match the bytes present.
+    /// A length of the body header does not match the bytes present: the total `L0` (offset
+    /// 0, bounded by the chunk) or the inner length `L1` (offset 4).
     BadFraming {
-        /// `L1` as stored.
+        /// The length as stored.
         declared: usize,
         /// Bytes after it.
         actual: usize,

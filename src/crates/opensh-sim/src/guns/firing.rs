@@ -164,13 +164,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                     .is_none_or(|l| l.open(state.guns.rows[i].mounts[mi].train.to_degrees())),
                 "mount {mi} of unit {i} fires from a closed bearing"
             );
-            let mut shots = 0;
-            while state.guns.rows[i].mounts[mi].cooldown <= 0.0 && shots < 8 {
-                shots += 1;
-                if !fire_round(state, id, mi, t, sea, crew, events) {
-                    break;
-                }
-            }
+            fire_ready(state, id, mi, t, sea, crew, events);
             if let Some(k) = seat(id) {
                 firing_player[k][station.index()] = true;
             }
@@ -458,7 +452,12 @@ pub(super) fn fire_round(
     // AI crews wait a random moment before each volley, up to the data's `Max fire wait`
     // scaled by their rating ([`ai_pause`]); the player's crews and aircraft fire when ready.
     let pause = ai_class.map_or(0.0, |c| ai_pause(c.max_fire_wait, ai_skill, ai_draws[1]));
+    let ready = m.cooldown;
     after_round(m, pause, badly_damaged);
+    // An aircraft's rail lets the rest of its salvo go with this round.
+    if round.from_air && m.in_clip > 0 && fires_as_salvo(&m.gun) {
+        m.cooldown = ready;
+    }
     let impact = Tick(tick.0 + (time / DT).round().max(1.0) as u64);
     events.push(SimEvent {
         tick,
@@ -485,6 +484,54 @@ pub(super) fn fire_round(
         flight,
     });
     true
+}
+
+/// Most rounds a mount fires in one step (*ours*: a fast gun's rounds due within it; a salvo goes
+/// whole, [`salvo_size`]).
+const ROUNDS_PER_STEP: u32 = 8;
+
+/// Fires the rounds mount `mi` has ready at `t` in this step: each as its time comes, at
+/// most [`ROUNDS_PER_STEP`], a salvo all together ([`salvo_size`]). Returns the rounds fired.
+pub(super) fn fire_ready(
+    state: &mut SimState,
+    id: UnitId,
+    mi: usize,
+    t: UnitId,
+    sea: f64,
+    crew: f64,
+    events: &mut Vec<SimEvent>,
+) -> u32 {
+    let most = salvo_size(state, id, mi).max(ROUNDS_PER_STEP);
+    let mut shots = 0;
+    while state.guns.rows[id.index()].mounts[mi].cooldown <= 0.0 && shots < most {
+        if !fire_round(state, id, mi, t, sea, crew, events) {
+            break;
+        }
+        shots += 1;
+    }
+    shots
+}
+
+/// Whether a gun fires its whole load as one salvo (a rocket rail): a surface gun (`type` 0)
+/// whose clip holds every round it carries, more than one, each on a launcher of its own
+/// (the clip no larger than its `Fire.Muzzles`). Known by the data, not by name (*data*:
+/// OAE's and GWX's 3-inch rails, 4 muzzles, `clip_size` 4, 4 rounds; their 5-inch rails 3 of
+/// each; the aircraft's machine guns carry more rounds than muzzles).
+pub(super) fn fires_as_salvo(gun: &GunParams) -> bool {
+    let carried: u32 = gun.ammo.iter().map(|a| a.amount).sum();
+    gun.role == GunRole::Surface && gun.clip >= 2 && gun.clip <= gun.barrels && carried <= gun.clip
+}
+
+/// The rounds mount `mi` fires together: an aircraft's rail ([`fires_as_salvo`]) its
+/// loaded clip, all at once, one salvo a sortie (the rail carries no more); 0 for any other
+/// mount, whose rounds go one by one at the gun's round time.
+fn salvo_size(state: &SimState, id: UnitId, mi: usize) -> u32 {
+    let m = &state.guns.rows[id.index()].mounts[mi];
+    if state.units[id.index()].kind == UnitKind::Aircraft && fires_as_salvo(&m.gun) {
+        m.in_clip
+    } else {
+        0
+    }
 }
 
 /// A round's random draws from the seed (`salt`: the mount's rounds fired and its index):
@@ -1105,6 +1152,138 @@ mod tests {
         let n = 4000;
         let mean = (0..n).map(|v| burst_draws(11, id, 0, v)[0]).sum::<f64>() / f64::from(n);
         assert!((mean - 0.5).abs() < 0.02, "{mean}");
+    }
+
+    /// A 4-round rocket rail as the data gives it: a surface gun, four muzzles, a clip of
+    /// four and four rounds, 1 s a round, 29 s to reload.
+    fn rail() -> GunParams {
+        let mut g = GunParams::stand_in_ship_gun();
+        g.clip = 4;
+        g.barrels = 4;
+        g.round_interval = 1.0;
+        g.reload = 29.0;
+        g.ammo[0].amount = 4;
+        g
+    }
+
+    /// A unit of `kind` at 100 m flying (or steaming) north at 80 m/s with `gun`, and a
+    /// hostile ship 800 m ahead. Returns (state, shooter, ship).
+    fn rail_scene(kind: UnitKind, gun: GunParams) -> (SimState, UnitId, UnitId) {
+        use crate::physics::{HullDims, ShipParams};
+        use crate::state::{Side, UnitClass};
+        let mut state = SimState::new(5);
+        let class = |params| UnitClass {
+            name: "unit".into(),
+            model: String::new(),
+            params,
+        };
+        let params = match kind {
+            UnitKind::Aircraft => {
+                ClassParams::Aircraft(crate::air::AircraftParams::stand_in_patrol())
+            }
+            _ => ClassParams::Ship(ShipParams::default()),
+        };
+        let c = state.add_class(class(params));
+        let height = if kind == UnitKind::Aircraft {
+            100.0
+        } else {
+            0.0
+        };
+        let shooter = state.spawn(
+            "shooter",
+            kind,
+            Side::Allies,
+            c,
+            false,
+            crate::Body {
+                position: DVec3::new(0.0, height, 0.0),
+                speed: 80.0,
+                ..crate::Body::default()
+            },
+        );
+        let s = state.add_class(class(ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 78.3,
+                beam: 10.6,
+                draught: 6.8,
+            },
+            mass: 2.325e6,
+            ..ShipParams::default()
+        })));
+        let ship = state.spawn(
+            "ship",
+            UnitKind::Ship,
+            Side::Axis,
+            s,
+            false,
+            crate::Body {
+                position: DVec3::new(0.0, 0.0, -800.0),
+                ..crate::Body::default()
+            },
+        );
+        state.guns.set_mounts(shooter, vec![Arc::new(gun)]);
+        (state, shooter, ship)
+    }
+
+    /// Steps the mount's clock and fires what it has ready for `seconds`: the rounds fired.
+    fn fire_for(state: &mut SimState, id: UnitId, t: UnitId, seconds: f64) -> u32 {
+        let mut events = Vec::new();
+        let mut n = 0;
+        for _ in 0..(seconds / DT).round() as u64 {
+            state.tick = Tick(state.tick.0 + 1);
+            let tick = state.tick;
+            state.guns.rows[id.index()].mounts[0].count_down(DT, tick);
+            n += fire_ready(state, id, 0, t, 0.0, 1.0, &mut events);
+        }
+        n
+    }
+
+    #[test]
+    fn an_aircrafts_rocket_rail_fires_its_four_rounds_as_one_salvo_then_none() {
+        assert!(fires_as_salvo(&rail()));
+        let (mut state, plane, ship) = rail_scene(UnitKind::Aircraft, rail());
+        let mut events = Vec::new();
+        assert_eq!(
+            fire_ready(&mut state, plane, 0, ship, 0.0, 1.0, &mut events),
+            4
+        );
+        let ticks: Vec<Tick> = events
+            .iter()
+            .filter(|e| matches!(e.kind, SimEventKind::GunFired { .. }))
+            .map(|e| e.tick)
+            .collect();
+        assert_eq!(ticks, [state.tick; 4], "the four rounds leave together");
+        // None for the rest of the sortie: past the rail's 29 s reload it carries no more.
+        assert_eq!(fire_for(&mut state, plane, ship, 120.0), 0);
+        assert_eq!(state.guns.rows[plane.index()].mounts[0].ammo, [0]);
+    }
+
+    #[test]
+    fn only_a_rail_on_an_aircraft_fires_as_a_salvo() {
+        // More rounds than the clip holds: a gun reloading in the air, round by round.
+        let mut g = rail();
+        g.ammo[0].amount = 8;
+        assert!(!fires_as_salvo(&g));
+        let (mut state, plane, ship) = rail_scene(UnitKind::Aircraft, g);
+        assert_eq!(fire_for(&mut state, plane, ship, DT), 1);
+        assert_eq!(fire_for(&mut state, plane, ship, 3.5), 3, "1 s a round");
+        // More rounds in the clip than muzzles, or an anti-aircraft gun: no rail.
+        let mut g = rail();
+        g.barrels = 3;
+        assert!(!fires_as_salvo(&g));
+        let mut g = rail();
+        g.role = GunRole::AntiAircraft;
+        assert!(!fires_as_salvo(&g));
+        // An aircraft's machine gun whose clip is its whole load: more rounds than muzzles.
+        let mut mg = GunParams::stand_in_flak();
+        mg.clip = 200;
+        mg.ammo[0].amount = 200;
+        mg.barrels = 2;
+        assert!(!fires_as_salvo(&mg));
+        // The rail on a ship fires round by round.
+        let (mut state, firer, ship) = rail_scene(UnitKind::Ship, rail());
+        assert_eq!(salvo_size(&state, firer, 0), 0);
+        assert_eq!(fire_for(&mut state, firer, ship, DT), 1);
     }
 
     #[test]

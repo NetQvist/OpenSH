@@ -139,7 +139,11 @@ the rest of it parses strictly. The GWX `.cam` difference is one `Focusable3DObj
 data records (both complete trees, differing in `Tooltip` and `Hide`); the reader decodes the first and flags the second. The
 4 `ParticleGenerator` exceptions are reproduced (OAE 3, GWX 1). The "1 GWX `.sim` body with a mismatching class header" above is
 not reproduced: every GWX `.sim` body parses strictly; the earlier count likely meant the `.dat` `FastParticleGenerator`. One
-OAE `.sim` `wpn_Cannon` body (an aircraft) has `L0` = length − 2 (two bytes missing) and is kept raw.
+OAE `.sim` `wpn_Cannon` body (an aircraft's ventral turret) has `L0` = length − 2 and `L1` = `L0` − 4: both declare two bytes
+more than the chunk holds, while its property records fill the chunk exactly (a byte scan of every type-6 body of the three
+sets finds no other total past its chunk). The reader bounds a total up to two bytes over by the chunk when the records fit it,
+with one `BadFraming` diagnostic at offset 0 (declared and present length); a larger overrun or records that do not fit are
+still not decoded (test `real_controllers_aircraft_gun_blocks_decode`).
 
 Other bodies (stock / OAE / GWX): `LipsSyncMng` phrases 29155 / 29128 / 29155, all within the layout and ranges above (shape -1
 or 1..8, times non-decreasing, the `u32` after the name 0); `AnimationObject` 427 / 576 / 504; `StateMachineClass` 22 / 72 / 53;
@@ -187,5 +191,5 @@ whose texture names are the particle sprites; `opensh-viewer/tests/it/real_sink.
 - Four malformed mod `ParticleGenerator` bodies: whether a reader can tolerate them.
 - Lip-sync key order: (shape, time) after a `u32 0`, or (time, shape) pairs from time 0 (both fit the bytes).
 - What the scalar tracks (kind 0, on light nodes) animate; the flag byte 0x02.
-- Whether a reader can tolerate the mod bodies with broken framing (`FastParticleGenerator` `L1`, the truncated `wpn_Cannon`)
-  and which of the two `Focusable3DObj` data records is used.
+- Whether a reader can tolerate the mod bodies with broken framing (`FastParticleGenerator` `L1`; the overlong `wpn_Cannon` is
+  read bounded by its chunk) and which of the two `Focusable3DObj` data records is used.

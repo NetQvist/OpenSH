@@ -209,3 +209,54 @@ fn real_units_wolfpack_eye() {
         }
     }
 }
+
+/// Every aircraft class mounts the guns of its own `.sim`: each `wpn_Cannon` there is one of
+/// its fitted guns, by the node it targets. In OAE this includes the ventral turret of the
+/// aircraft whose gun block declares a total two bytes past its chunk (bounded by the chunk
+/// at load).
+#[test]
+#[ignore]
+fn real_units_aircraft_mount_the_guns_of_their_own_sim() {
+    use opensh_formats::scene::Scene;
+    use opensh_sim::guns::GunLibrary;
+    for (label, vfs) in data_sets() {
+        let guns = GunLibrary::load(&vfs);
+        let catalog = UnitCatalog::build(&vfs);
+        let (mut classes, mut own) = (0, 0);
+        for e in catalog.entries() {
+            if e.kind != UnitKind::Aircraft {
+                continue;
+            }
+            let Ok(class) = catalog.load(&vfs, &e.class_name) else {
+                continue;
+            };
+            let sim = opensh_vfs::sibling(&class.model, "sim");
+            let (Ok(sim_bytes), Ok(dat_bytes)) = (vfs.read(&sim), vfs.read(&class.model)) else {
+                continue;
+            };
+            let scene = Scene::parse(&sim_bytes).unwrap();
+            let names = Scene::parse_names(&dat_bytes).unwrap().names;
+            let wanted: Vec<String> = scene
+                .controllers
+                .iter()
+                .filter(|c| c.class == "wpn_Cannon")
+                .filter_map(|c| names.get(&c.target).cloned())
+                .collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            classes += 1;
+            own += wanted.len();
+            let fitted = guns.unit_guns(&vfs, &class.model, 19430601, None);
+            for w in &wanted {
+                assert!(
+                    fitted.iter().any(|g| g.name == *w),
+                    "{label}: {}: gun {w:?} of its own .sim not mounted",
+                    e.class_name
+                );
+            }
+        }
+        println!("{label}: {classes} aircraft classes mount their {own} own guns");
+        assert!(classes > 0, "{label}");
+    }
+}

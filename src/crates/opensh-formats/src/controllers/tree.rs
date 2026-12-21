@@ -11,16 +11,28 @@ use crate::text::decode_cp1252;
 const MAX_DEPTH: usize = 32;
 /// Longest property name, excluding the NUL.
 const MAX_NAME: usize = 64;
+/// How many bytes a body's declared total (`L0`) may run past its chunk and still be
+/// decoded, bounded by the chunk (*ours*: the one such body in the data, an OAE aircraft's
+/// gun block, runs 2 bytes over while its records fill the chunk exactly).
+const MAX_TOTAL_OVERRUN: usize = 2;
 
 /// Decodes a type-6 body (after the 16 common bytes) as a property tree of `class` (the
 /// type-10 name; if empty, the body's class header is used). `None` if the body does not
 /// have the property-tree framing (`u32 L0 = len − 4`, `u32 L1`, class name). An inner
 /// length `L1 ≠ L0 − 4` is diagnosed and the rest of the body decoded anyway.
+///
+/// A total `L0` up to [`MAX_TOTAL_OVERRUN`] bytes past the chunk is bounded by the chunk:
+/// the body decodes, with one [`DiagnosticKind::BadFraming`] at offset 0 naming the declared
+/// and the present length, if its property records fill the chunk exactly; an `L1` that
+/// runs over by the same amount is part of that one fault. A larger overrun, a shorter
+/// total, or records that do not fill the chunk give `None`.
 pub(crate) fn decode_tree(class: &str, body: &[u8]) -> Option<PropertyTree> {
     let mut r = Reader::new(body, 0);
     let l0 = r.u32().ok()? as usize;
     let l1 = r.u32().ok()? as usize;
-    if l0 != body.len() - 4 {
+    let total = body.len() - 4;
+    let overrun = l0.checked_sub(total)?;
+    if overrun > MAX_TOTAL_OVERRUN {
         return None;
     }
     let content = &body[8..];
@@ -29,7 +41,28 @@ pub(crate) fn decode_tree(class: &str, body: &[u8]) -> Option<PropertyTree> {
     let props_off = 8 + header.len() + 1;
 
     let mut dec = Decoder::default();
-    if l1 != content.len() {
+    if overrun > 0 {
+        // Bounded by the chunk only where the records inside fit it exactly.
+        if !rest.is_empty() && split_named(rest, props_off).is_none() {
+            return None;
+        }
+        tracing::debug!(
+            class,
+            declared = l0,
+            present = total,
+            "property tree's total runs {overrun} bytes past its chunk; bounded by the chunk"
+        );
+        dec.diag(
+            &PathNode::ROOT,
+            0,
+            DiagnosticKind::BadFraming {
+                declared: l0,
+                actual: total,
+            },
+        );
+    }
+    let l1_fits = l1 == content.len() || (overrun > 0 && l1 + 4 == l0);
+    if !l1_fits {
         dec.diag(
             &PathNode::ROOT,
             4,

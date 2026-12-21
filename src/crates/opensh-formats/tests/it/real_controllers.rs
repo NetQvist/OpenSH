@@ -170,6 +170,40 @@ fn real_controllers_decode_all() {
     }
 }
 
+/// Every gun block (`wpn_Cannon`) of the aircraft `.sim` files decodes as a property tree.
+/// A total that runs up to two bytes past its chunk is bounded by the chunk with one framing
+/// diagnostic at offset 0: one OAE aircraft's gun block (its ventral turret), none in stock
+/// or GWX.
+#[test]
+#[ignore]
+fn real_controllers_aircraft_gun_blocks_decode() {
+    for (label, vfs) in data_sets() {
+        let (mut blocks, mut bounded) = (0, 0);
+        for e in vfs.files_in("data/Air") {
+            if e.extension() != "sim" {
+                continue;
+            }
+            let scene = Scene::parse(&vfs.read(&e.path).unwrap()).unwrap();
+            for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
+                blocks += 1;
+                let body = controllers::decode(c).unwrap();
+                let t = body
+                    .tree()
+                    .unwrap_or_else(|| panic!("{label}: a gun block of {} kept raw", e.path));
+                assert!(t.get("clip_size").is_some(), "{label}: {}", e.path);
+                if t.diagnostics.iter().any(|d| {
+                    d.offset == 0 && matches!(d.kind, DiagnosticKind::BadFraming { declared, actual } if declared > actual)
+                }) {
+                    bounded += 1;
+                }
+            }
+        }
+        println!("[{label}] {blocks} aircraft gun blocks, {bounded} bounded by their chunk");
+        assert!(blocks > 0, "{label}");
+        assert_eq!(bounded, usize::from(label == "oae"), "{label}");
+    }
+}
+
 /// Counts empty elements of lists of strings (the note's one-byte `00` elements).
 fn count_empty_list_elements(t: &controllers::PropertyTree, st: &mut Stats) {
     fn walk(v: &controllers::Value, st: &mut Stats) {

@@ -169,3 +169,70 @@ fn framing_and_garbage() {
     let t = decode_tree("Nope", &body("Nope", &[prop("D", &v)])).unwrap();
     assert!(!t.is_strict());
 }
+
+/// `body` with its total (`L0`) and inner length (`L1`) both raised by `over` bytes, the
+/// records left as they are (a gun block that declares more than its chunk holds).
+fn overrun(mut b: Vec<u8>, over: u32) -> Vec<u8> {
+    for at in [0, 4] {
+        let v = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) + over;
+        b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    b
+}
+
+fn cannon() -> Vec<u8> {
+    body(
+        "wpn_Cannon",
+        &[
+            prop("type", &1i32.to_le_bytes()),
+            prop("shell_speed", &f(835.0)),
+            prop("clip_size", &1000i32.to_le_bytes()),
+        ],
+    )
+}
+
+#[test]
+fn a_total_two_bytes_past_its_chunk_is_bounded_by_the_chunk() {
+    let strict = decode_tree("wpn_Cannon", &cannon()).unwrap();
+    assert!(strict.is_strict(), "{:?}", strict.diagnostics);
+    for over in [1, 2] {
+        let b = overrun(cannon(), over);
+        let t = decode_tree("wpn_Cannon", &b).unwrap();
+        // One diagnostic naming the declared and the present total; the records decode.
+        assert_eq!(
+            t.diagnostics,
+            [Diagnostic {
+                path: String::new(),
+                offset: 0,
+                kind: DiagnosticKind::BadFraming {
+                    declared: b.len() - 4 + over as usize,
+                    actual: b.len() - 4,
+                },
+            }]
+        );
+        assert_eq!(t.properties, strict.properties);
+        assert_eq!(t.get("shell_speed").unwrap().as_f32(), Some(835.0));
+    }
+    // Only the total over, the inner length right: still the one diagnostic.
+    let mut b = cannon();
+    let l0 = u32::from_le_bytes(b[0..4].try_into().unwrap()) + 2;
+    b[0..4].copy_from_slice(&l0.to_le_bytes());
+    let t = decode_tree("wpn_Cannon", &b).unwrap();
+    assert_eq!(t.diagnostics.len(), 1, "{:?}", t.diagnostics);
+}
+
+#[test]
+fn a_larger_overrun_or_a_record_past_the_chunk_is_refused() {
+    assert!(decode_tree("wpn_Cannon", &overrun(cannon(), 3)).is_none());
+    assert!(decode_tree("wpn_Cannon", &overrun(cannon(), 200)).is_none());
+    // Two bytes over, but the last record declares more than the chunk holds.
+    let mut b = cannon();
+    let last = b.len() - (4 + "clip_size".len() + 1 + 4);
+    let len = u32::from_le_bytes(b[last..last + 4].try_into().unwrap()) + 2;
+    b[last..last + 4].copy_from_slice(&len.to_le_bytes());
+    assert!(decode_tree("wpn_Cannon", &overrun(b, 2)).is_none());
+    // A stray byte after the records, the total two bytes past the chunk.
+    let mut b = cannon();
+    b.push(7);
+    assert!(decode_tree("wpn_Cannon", &overrun(b, 3)).is_none());
+}
