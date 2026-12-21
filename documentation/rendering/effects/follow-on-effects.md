@@ -28,8 +28,9 @@ launched (logged at load).
 - **Owners** (`opensh_present::effects`, `launchers`): a data effect the effects tracker
   starts (a burst, a damage zone effect, a follow-on), a fire starting on a unit (the
   `FireStarted` kind's fire effect, its place the snapshot's fire spot) and a patch of
-  burning oil appearing on the sea (from its spill time) start their effect's launchers: a
-  plain list of pending launchers, each with its owner and its due time (start + delay).
+  burning oil appearing on the sea (from its spill time) start their effect's launchers (for
+  a data effect the one that plays after its choice where it starts,
+  `data-effect-choices.md`): a plain list of pending launchers, each with its owner and its due time (start + delay).
   The sinking foam's and the crewmen's debris launchers are read but never start: OpenSH
   plays neither as a data effect of the tracker.
 - **Timing** (simulation time): from its due time on, every effect update (each snapshot,
@@ -40,10 +41,12 @@ launched (logged at load).
   is removed only when it fires or when its owner is gone (the burst or zone effect over, the
   fire out, the patch burnt out, the unit removed). A fire starting again in the same zone
   replaces the earlier fire's launchers (*ours*).
-- **Follow-ons**: drawn as point effects (`PointEffectKind::Data`) at the launch point,
-  carried with the unit when the owner rides one, for the effect's duration (at most 60 s);
+- **Follow-ons**: drawn as point effects at the launch point, carried with the unit when the
+  owner rides one, for the effect's duration (at most 60 s); the linked effect's root
+  choice is made once at the launch point's height (`PointEffectKind::DataChosen`;
+  `data-effect-choices.md`), and what plays starts its launchers;
   like every point effect they are drawn in the effect's own axes, so the aim
   (`EffectLauncher::direction`) is kept but does not turn the picture;
-  a follow-on ends with its owner and its unit (*ours*), and starts its own effect's launchers (they
-  are checked from the next update on). At most `MAX_FOLLOW_ONS` 256 play at once (*ours*,
+  a follow-on ends with its owner and its unit (*ours*); its launchers are checked from the
+  next update on. At most `MAX_FOLLOW_ONS` 256 play at once (*ours*,
   a guard against a ring of links; more are dropped, logged once).

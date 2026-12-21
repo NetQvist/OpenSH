@@ -40,7 +40,9 @@ ship camera round and over as a drag does (`View::ship_keys`), at its orbit's
 *data*; the reading as the keyed rate *ours*); the rate follows the keys as
 `rate + (keys − rate) × min(1, 10 dt)` (*reference*: about a tenth of a second to start and
 stop), on the wall clock, so the same at any frame rate and time compression; the keys stop at
-the camera's azimuth and elevation limits (none in any set's ship camera). **Mouse look (never inverted):** in every look and orbit view (external, ship and
+the camera's azimuth and elevation limits (none in any set's ship camera). In the ship camera
+the turn, tilt and up/down keys give no other order meanwhile (stock's plain Left/Right no
+course step; `KeyMap::ship_camera_key`), while its forward and strafe keys keep theirs. **Mouse look (never inverted):** in every look and orbit view (external, ship and
 free cameras, bridge, binoculars, UZO, both periscopes, the deck and flak guns and a gun
 laid by hand, the rooms' eye points and free camera, the viewer's orbit and fly cameras) a
 held-button drag turns the view the way the mouse moves: left turns the view left, right

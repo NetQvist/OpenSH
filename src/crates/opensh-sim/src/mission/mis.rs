@@ -301,7 +301,7 @@ pub enum TriggerKind {
         /// Minutes.
         minutes: f64,
     },
-    /// 2: an objective reached a state (`ObjState`: 0 = completed, *Likely*).
+    /// 2: an objective reached a state (`ObjState`: 0 = completed, 1 = failed, *reference*).
     Objective {
         /// `ObjName`.
         objective: String,

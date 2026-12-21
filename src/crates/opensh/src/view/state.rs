@@ -438,10 +438,30 @@ impl View {
     }
 
     /// The listener at this camera over a snapshot's own poses (headless runs: no
-    /// interpolation); `station_open` as in [`ViewFrame::ears`].
-    pub fn snapshot_ears(&self, snap: &opensh_sim::Snapshot, station_open: bool) -> Ears {
+    /// interpolation); `station_open` as in [`ViewFrame::ears`]. The place as the game's
+    /// frame takes it: the camera library's `Environment` of the view's camera
+    /// (`environment`, e.g. `GameAudio::camera_environment`; none behind a station screen)
+    /// through `sound_map::listening_at`.
+    pub fn snapshot_ears(
+        &self,
+        snap: &opensh_sim::Snapshot,
+        station_open: bool,
+        environment: impl Fn(opensh_gamesound::sound_map::DataCamera<'_>) -> Option<i32>,
+    ) -> Ears {
         let poses: Vec<UnitPose> = snap.units.iter().map(UnitPose::of).collect();
-        self.frame(&poses, snap.player.as_ref().map(|p| p.id))
-            .ears(station_open)
+        let mut ears = self
+            .frame(&poses, snap.player.as_ref().map(|p| p.id))
+            .ears(station_open);
+        let camera = self
+            .mode
+            .library_camera()
+            .filter(|_| !station_open)
+            .map(opensh_gamesound::sound_map::DataCamera::Named);
+        ears.listening = opensh_gamesound::sound_map::listening_at(
+            self.mode.vantage(station_open),
+            camera.and_then(environment),
+            ears.position.y,
+        );
+        ears
     }
 }

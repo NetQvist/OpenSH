@@ -28,6 +28,13 @@ fn a_beam_ends_on_the_sea_and_lights_it() {
     assert_eq!(d.lights.len(), 1);
     // 10 m up, 1 % down: on the sea at 1000 m.
     assert!((d.lights[0].position.x - 1000.0).abs() < 1.0);
+    // The sea 6 m below the frame's zero (the eye's height): 16 m above it, 1600 m on.
+    let low = View {
+        sea_level: -6.0,
+        ..view()
+    };
+    let d = derive(&st, 1.0, &low);
+    assert!((d.lights[0].position.x - 1600.0).abs() < 1.0);
 }
 
 fn view() -> View {
@@ -36,6 +43,7 @@ fn view() -> View {
         per_px: 2.0 * (0.5f32 * 1.0).tan() / 1080.0,
         splash: Default::default(),
         data: Default::default(),
+        sea_level: 0.0,
     }
 }
 

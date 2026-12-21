@@ -16,7 +16,10 @@ Nothing is keyed to a set: the reader takes every emitter whose bitmaps are all 
 - `load` keeps the cloud emitters (`is_bank`) and the aurora emitters (`is_aurora`), resolves their textures (embedded in the file) and turns
   each bitmap into the renderer's `DataBitmap` with the weapons' effects' conversion
   (`data_effects::data_bitmap`: global scales, colour keys to linear, the colour keys'
-  opacity as the opacity curve), then back from metres to the sky scene's units.
+  opacity as the opacity curve), then back from metres to the sky scene's units. The
+  generator's `IsDensityModifierActive` (0 on every bank, *data*) goes on its bitmaps
+  (`DataBitmap::full_density`): the particle-density setting leaves the banks whole, as the
+  banks' pass does in any case.
 - Hooks: `sky_banks::apply(&vfs, &mut renderer)` in the game window, the headless stills
   and the viewer (`Renderer::set_sky_banks`).
 
@@ -153,6 +156,5 @@ quarter-resolution picture is still cleared each frame.
 
 ## Not yet
 
-The bank picture (and its mirror) in the secondary view; `IsDensityModifierActive` (0 on
-every bank, so nothing thins them with the weather); `WaterReflection` `ClipHeight` (0 on
+The bank picture (and its mirror) in the secondary view; `WaterReflection` `ClipHeight` (0 on
 every bank, below every puff; not applied).

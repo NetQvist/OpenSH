@@ -46,6 +46,7 @@ pub fn emitter(
         .iter()
         .map(|b| {
             let mut out = crate::data_effects::data_bitmap(b, &p.global, sprite(b));
+            out.full_density = !p.density_modifier;
             out.speed /= UNIT_METRES;
             out.speed_variation /= UNIT_METRES;
             out

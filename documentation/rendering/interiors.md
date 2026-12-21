@@ -346,7 +346,8 @@ conning tower) and OAE's trim handle. Stock has none.
   offered once when the clip ends (*ours*: so a handle never stays on a step the orders
   have left). A prop shows the clip on it: playing, held at its end, or held where
   the graph's `StopAnim` stopped it. Tracks that start from the node's pose start where
-  the clip before left it. Seeds of random draws come from the node (*ours*). Not saved:
+  the clip before left it. Props play on the game clock at any time compression, also above
+  `CharacterAnim`, where the crew beside them hold their clips' ends (*ours*). Seeds of random draws come from the node (*ours*). Not saved:
   a loaded game starts the props at their stored pose.
 - **What the packs' graphs do** (read from their graphs): the telegraph handles play
   `EOT_5`, `EOT_4`, `EOT_3`, `EOT_2`, `EOT_1` on ahead flank, full, standard, one third and

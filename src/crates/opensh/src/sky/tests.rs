@@ -212,3 +212,13 @@ fn night_sky_follows_the_clock() {
     let b = sun.night_sky(6.0 * 3600.0);
     assert_ne!(a, b, "the stars turn with the sidereal time");
 }
+
+#[test]
+fn the_rain_loop_follows_the_drawn_rain() {
+    use opensh_core::visibility::Precipitation as P;
+    // Light rain the sky draws is heard; snow never plays the rain.
+    assert_eq!(sound_rain(0.1, P::Rain), 1);
+    assert_eq!(sound_rain(0.9, P::Rain), 2);
+    assert_eq!(sound_rain(0.0, P::Rain), 0);
+    assert_eq!(sound_rain(0.8, P::Snow), 0);
+}

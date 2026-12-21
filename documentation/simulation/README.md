@@ -42,7 +42,8 @@ that names a data key are data.
 | `sensors-periscopes-acoustic.md` | Periscopes as observers and targets; hydrophone and sonar. | touching periscope detection, hydrophone or sonar. |
 | `sensors-radar.md` | Radar (a fixed forward set beside a rotating one), warning receivers (with the snorkel head's), decoys, the enemy's radar intercepts. | touching radar, warning receivers or decoys. |
 | `sensor-factors.md` | The data sets' extra sensor factors (enemy sensors by year, near the surface, shallow water, thermal layers, moonlight) and the `RealisticSensors` switch. | touching those factors or what realistic sensors changes. |
-| `missions.md` | Missions: loading, mission script, slice scenario. | changing mission loading or scripted goals. |
+| `missions.md` | Missions: loading, slice scenario. | changing mission loading. |
+| `mission-script.md` | The mission script: names, deaths and credit, objectives, the class count, triggers, events, messages, status, the debriefing. | changing scripted goals, triggers or messages. |
 | `ai.md` | AI: behaviour, collision avoidance, ramming. | changing ship AI. |
 | `ai-behaviours.md` | Every AI behaviour against the data and its tests (escort search, depth charges, zig-zag, flight, scatter, aircraft, gunnery, the boat's gun crews, crew skill, packs). | checking whether an AI behaviour is data-driven or tested. |
 | `aircraft.md` | Aircraft in the sim, their homing torpedoes. | touching air patrols or attacks in the sim. |

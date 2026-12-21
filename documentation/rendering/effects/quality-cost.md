@@ -3,7 +3,9 @@
 Part of [effects](README.md) (input types, determinism).
 
 **Quality** (`EffectsSettings`): `wakes`, `kelvin_waves`, `particles`,
-`particle_density` (0.1–1, scales every particle count and emission rate).
+`particle_density` (0.1–1: thins OpenSH's own effects and the data's generators flagged
+`IsDensityModifierActive`, the hull sprays, streams and bubbles included; see
+`data-effect-choices.md`, "Density").
 
 **Cost** (RTX 4090, Vulkan, 1920×1080, MSAA 4x; 10 wakes, 2 water columns + 1 explosion,
 3 funnels + 2 fires = 1,095 particles; `stress_render_effects_cost` and `effects_shot`):

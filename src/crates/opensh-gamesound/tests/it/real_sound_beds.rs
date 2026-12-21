@@ -304,7 +304,7 @@ fn real_sound_mission_start_fades_in() {
             .1
     };
     assert_eq!(effects(&r.audio), 1.0);
-    r.audio.begin_mission();
+    r.audio.begin_mission(0);
     r.run(Listening::Deck, DT);
     let start = effects(&r.audio);
     assert!(

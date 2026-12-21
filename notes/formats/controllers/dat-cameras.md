@@ -14,6 +14,9 @@ Split by topic from the controller-classes note; status, provenance, file counts
 | `BlurDuration` | f32 | 0..15 |
 | `Radius` | f32 | 0,0.03,0.1 |
 
+OpenSH: `opensh-present::station_eye::CameraEffects` (in `camera_rules.rs`; `Radius` × 10 m), read
+per camera chain.
+
 #### `CameraParams`
 
 Camera definition: `AngularAngle` (50.75..95), `ClipDistance`, `FarDistance` (20..22000), `FreeMode`, `Environment` (1..3), `Viewport` Left/Right/Top/Bottom (0..1 screen fractions).

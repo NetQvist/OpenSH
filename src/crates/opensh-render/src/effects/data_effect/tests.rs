@@ -39,6 +39,8 @@ fn run(effect: &DataEffect, age: f32) -> Vec<Particle> {
             density: 1.0,
             wind: Vec3::ZERO,
             ceiling: None,
+            sea: 0.0,
+            root_chosen: false,
         },
         &mut out,
     );
@@ -261,6 +263,8 @@ fn an_under_water_effect_stays_below_the_sea() {
         density: 1.0,
         wind: Vec3::ZERO,
         ceiling,
+        sea: 0.0,
+        root_chosen: false,
     };
     emit(&DataEffects::default(), &e, at(Some(0.0)), &mut out);
     assert!(!out.is_empty() && out.iter().all(|p| p.pos.y <= 0.0));
@@ -292,6 +296,8 @@ fn run_at(
             density,
             wind: Vec3::ZERO,
             ceiling: sea,
+            sea: sea.unwrap_or(0.0),
+            root_chosen: false,
         },
         &mut out,
     );
@@ -369,6 +375,56 @@ fn an_effect_below_its_height_plays_its_alternative_or_nothing() {
     };
     let e = choosing(true, 0.0, Some(DataEffectId(0)));
     assert!(run_at(&looping, &e, Vec3::new(0.0, -1.0, 0.0), None, 1.0).is_empty());
+}
+
+#[test]
+fn a_root_chosen_at_the_start_is_not_chosen_again() {
+    let effects = DataEffects::default();
+    let e = choosing(true, 0.0, None);
+    // Under the sea it would play nothing; chosen where it started, it plays.
+    let mut out = Vec::new();
+    let at = DataEmit {
+        origin: Vec3::new(0.0, -1.0, 0.0),
+        age: 1.5,
+        scale: 1.0,
+        rotation: Quat::IDENTITY,
+        seed: 7,
+        density: 1.0,
+        wind: Vec3::ZERO,
+        ceiling: None,
+        sea: 0.0,
+        root_chosen: true,
+    };
+    emit(&effects, &e, at, &mut out);
+    assert!(!out.is_empty());
+    out.clear();
+    emit(
+        &effects,
+        &e,
+        DataEmit {
+            root_chosen: false,
+            ..at
+        },
+        &mut out,
+    );
+    assert!(out.is_empty());
+}
+
+#[test]
+fn root_choices_follow_the_alternatives_from_the_start_height() {
+    let choices = RootChoices::of(&[
+        choosing(true, 0.0, Some(DataEffectId(1))),
+        splash(),
+        choosing(true, 0.0, None),
+        choosing(true, 0.0, Some(DataEffectId(3))),
+    ]);
+    assert_eq!(choices.choose(DataEffectId(0), 2.0), Some(DataEffectId(0)));
+    assert_eq!(choices.choose(DataEffectId(0), -2.0), Some(DataEffectId(1)));
+    assert_eq!(choices.choose(DataEffectId(2), -2.0), None);
+    // An alternative choosing itself again stops after a few swaps: nothing plays.
+    assert_eq!(choices.choose(DataEffectId(3), -2.0), None);
+    // An effect the table does not know plays as it is.
+    assert_eq!(choices.choose(DataEffectId(9), -2.0), Some(DataEffectId(9)));
 }
 
 #[test]

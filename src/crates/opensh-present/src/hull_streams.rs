@@ -112,6 +112,7 @@ fn generator(
                 .material
                 .and_then(|m| book.sprite(vfs, lib, lib_path, m, mode));
             let mut out = opensh_fxdata::data_effects::data_bitmap(b, &p.global, sprite);
+            out.full_density = !p.density_modifier;
             // In the node's frame, as long as the data gives it (as the hull sprays').
             let [x, y, z] = vec3(item.path("Velocity.SpeedDirection"));
             out.direction = Vec3::new(x, y, -z);

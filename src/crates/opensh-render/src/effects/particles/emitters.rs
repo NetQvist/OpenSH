@@ -238,13 +238,13 @@ pub(super) fn ship_particles(
     src: &ShipParticles,
     (time, data): (f64, &super::super::data_effect::DataEffects),
     density: f32,
-    wind: Vec3,
+    (wind, sea_level): (Vec3, f32),
     smoke_share: f32,
     out: &mut Vec<Particle>,
 ) {
     match src {
         ShipParticles::Fire { .. } => ship_fire(src, (time, data), density, wind, smoke_share, out),
-        ShipParticles::OilSpots { .. } => ship_oil_spots(src, data, density, out),
+        ShipParticles::OilSpots { .. } => ship_oil_spots(src, data, density, sea_level, out),
         ShipParticles::Bubbles { .. } => ship_bubbles(src, time, density, out),
         ShipParticles::Burst { .. } => ship_burst(src, time, density, wind, out),
         ShipParticles::OilFire { .. } => ship_oil_fire(src, time, density, wind, out),
@@ -307,6 +307,7 @@ fn ship_oil_spots(
     src: &ShipParticles,
     data: &super::super::data_effect::DataEffects,
     density: f32,
+    sea_level: f32,
     out: &mut Vec<Particle>,
 ) {
     let ShipParticles::OilSpots {
@@ -351,6 +352,8 @@ fn ship_oil_spots(
                 density,
                 wind: drift,
                 ceiling: None,
+                sea: sea_level,
+                root_chosen: false,
             },
             out,
         );

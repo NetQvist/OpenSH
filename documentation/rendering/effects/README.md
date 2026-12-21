@@ -48,8 +48,9 @@ renderer.set_effects(Some(&EffectsFrame {
   caller puts it on the sea surface).
 - `PointEffectKind::Data(id)` plays a registered data effect (`Renderer::set_data_effects`):
   its choices may swap it for another by its height above the sea, and the particle-density
-  setting thins only the generators the data flags (`particles.md`, "Choices, strength and
-  density").
+  setting thins only the generators the data flags (`data-effect-choices.md`).
+  `PointEffectKind::DataChosen(id)` is the same with its root's choice already made where it
+  started (a carried effect), so the renderer does not choose it again.
 - `SmokeKind`: `Funnel` (a thin dark wisp, drifts), `Fire` (flames + black column); `velocity`
   is the ship's, so the plume trails behind a moving ship in the relative wind.
   `Renderer::set_funnel_smoke(FunnelSmokeLook)` sets the funnel smoke's life, opacity, colour
@@ -74,5 +75,6 @@ Parts of this topic (all under `rendering/effects/`):
 - `wake-wash-and-cost.md`: mast feathers, the hull wash particles, the cost per sea pixel, real-data tests.
 - `wake-physics.md`: the real physics of ship and submarine wakes (Kelvin pattern, bow and stern waves, foam and calm-band widths and lifetimes, turning, published real-time techniques) with sources, and what it means for our wake model; read before changing the wake model.
 - `particles.md`: particles (water columns, explosions, smoke, fire, storm spray) and their drawing.
+- `data-effect-choices.md`: the data effects' choices by height, their strength scaling and the particle-density flag.
 - `follow-on-effects.md`: the data effects' launchers: a linked effect started after a delay under the same owner (reading, owners, timing).
 - `quality-cost.md`: quality settings, cost, screenshots, the suggested game mapping, what is not done yet.

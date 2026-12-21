@@ -542,8 +542,9 @@ impl GameAudio {
     /// situation and boat state (the loaded sounds and the menu music stay; the
     /// situation music takes over by the config's timing), and fades its sound in from the
     /// first update over [`START_FADE_SECONDS`] of shown game time ([`start_fade_factor`]).
-    pub fn begin_mission(&mut self) {
-        self.forget_mission();
+    /// The wind's gusts draw from the run's seed and `mission_seed` (the mission's seed).
+    pub fn begin_mission(&mut self, mission_seed: u64) {
+        self.forget_mission(mission_seed);
         self.start_fade = Some(StartFade {
             begun: None,
             level: start_fade_factor(START_FADE_SECONDS),
@@ -579,7 +580,7 @@ impl GameAudio {
     /// situation and boat state are forgotten, and the menu track plays
     /// ([`GameAudio::enter_menu`]).
     pub fn stop_mission(&mut self) {
-        self.forget_mission();
+        self.forget_mission(0);
         self.enter_menu();
     }
 
@@ -608,8 +609,8 @@ impl GameAudio {
     }
 
     /// Stops the mission's sounds and forgets its state (the loaded sounds and the music
-    /// player's playlists stay).
-    fn forget_mission(&mut self) {
+    /// player's playlists stay); the gusts start again from `mission_seed`.
+    fn forget_mission(&mut self, mission_seed: u64) {
         self.stop_everything(0.3);
         self.crew.speaker.stop_all(&mut self.audio, 0.3);
         self.loops.units.clear();
@@ -620,7 +621,7 @@ impl GameAudio {
             }
         }
         self.listening = None;
-        self.ambience.restart();
+        self.ambience.restart(mission_seed);
         if self.start_fade.take().is_some() {
             self.apply_buses(0.3);
         }

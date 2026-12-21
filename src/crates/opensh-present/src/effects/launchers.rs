@@ -90,7 +90,8 @@ pub(super) struct Pending {
 /// A follow-on effect playing under its owner.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct FollowOn {
-    pub(super) effect: DataEffectId,
+    /// What plays (`EffectsTracker::start_kind`).
+    pub(super) kind: PointEffectKind,
     pub(super) anchor: Anchor,
     pub(super) start: f64,
     pub(super) seed: u32,
@@ -99,7 +100,7 @@ pub(super) struct FollowOn {
 
 impl FollowOn {
     fn over(&self, now: f64) -> bool {
-        now - self.start > f64::from(PointEffectKind::Data(self.effect).duration())
+        now - self.start > f64::from(self.kind.duration())
     }
 }
 
@@ -251,14 +252,21 @@ impl EffectsTracker {
                 waiting.push(p);
                 continue;
             }
-            self.launch_follow_on(p, at, now);
+            self.launch_follow_on(p, at, height, now);
         }
         waiting.append(&mut self.launch.pending);
         self.launch.pending = waiting;
     }
 
-    /// Starts the follow-on of launcher `p` at `at`; its own launchers start with it.
-    fn launch_follow_on(&mut self, p: Pending, at: Anchor, now: f64) {
+    /// Starts the follow-on of launcher `p` at `at`, `height` m above the sea (its root
+    /// chosen there); its own launchers start with it.
+    fn launch_follow_on(&mut self, p: Pending, at: Anchor, height: f64, now: f64) {
+        let Some(kind) = self.start_kind(p.launcher.effect, height) else {
+            return;
+        };
+        let (PointEffectKind::Data(effect) | PointEffectKind::DataChosen(effect)) = kind else {
+            return;
+        };
         if self.launch.follow_ons.len() >= MAX_FOLLOW_ONS {
             if !self.launch.full_logged {
                 self.launch.full_logged = true;
@@ -269,13 +277,13 @@ impl EffectsTracker {
         self.count = self.count.wrapping_add(1);
         let seed = self.count.wrapping_mul(0x9E37_79B9);
         self.launch.follow_ons.push(FollowOn {
-            effect: p.launcher.effect,
+            kind,
             anchor: at,
             start: now,
             seed,
             owner: p.owner,
         });
-        self.start_launchers(p.launcher.effect, Owner::Effect(seed), now);
+        self.start_launchers(effect, Owner::Effect(seed), now);
     }
 
     /// Patches of burning oil new on the sea start the burning oil's launchers at their
@@ -316,7 +324,7 @@ impl EffectsTracker {
                 }
             };
             out.points.push(PointEffect {
-                kind: PointEffectKind::Data(f.effect),
+                kind: f.kind,
                 position: (p - input.origin).as_vec3(),
                 age: age as f32,
                 strength: 1.0,
@@ -429,7 +437,7 @@ mod tests {
         assert_eq!(t.pending_launcher_count(), 0, "removed once it fired");
         // The follow-on plays at the fire, carried with the ship.
         let f = t.launch.follow_ons[0];
-        assert_eq!(f.effect, SMOKE);
+        assert_eq!(f.kind, PointEffectKind::Data(SMOKE));
         assert_eq!(
             f.anchor,
             Anchor::Unit {

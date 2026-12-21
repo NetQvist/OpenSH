@@ -54,7 +54,7 @@ impl Game {
         let officer = self.hud.ghud.as_ref().and_then(|g| g.hud.officer());
         self.scene.crews.set_officer(officer);
         let clock = SceneClock { at, rate, dt };
-        self.apply_compression_switches(renderer, at);
+        self.apply_compression_switches(renderer);
         self.scene
             .advance(vfs, &snap, &mut poses, clock, scene_sound);
         self.map
@@ -252,15 +252,13 @@ impl Game {
         (hud_frame, optic_area)
     }
 
-    /// The free, ship and interior free cameras move with the held keys (every frame: an
-    /// idle frame resets the held-key ramps).
-    /// What the data's `[TIME COMPRESSION]` switches off above its levels, at shown time
-    /// `at`: the crew's animations above `CharacterAnim` (they stand still), the particle
-    /// effects above `Particles` (none drawn). The sound's one-shots (`SoundEffects`) are
-    /// gated in the sound itself.
-    fn apply_compression_switches(&mut self, renderer: &mut Renderer, at: f64) {
+    /// What the data's `[TIME COMPRESSION]` switches off above its levels: the crew's clips
+    /// above `CharacterAnim` play out and hold while their graphs move on
+    /// (`Crews::set_quick` -> `CrewCues::quick`), the particle effects above `Particles`
+    /// (none drawn). The sound's one-shots (`SoundEffects`) are gated in the sound itself.
+    fn apply_compression_switches(&mut self, renderer: &mut Renderer) {
         let (c, limits) = (self.link.compression, self.link.limits);
-        self.scene.crews.freeze(c > limits.character_anim, at);
+        self.scene.crews.set_quick(c > limits.character_anim);
         let mut fx = renderer.effects_settings();
         let particles = c <= limits.particles;
         if fx.particles != particles {
@@ -269,6 +267,8 @@ impl Game {
         }
     }
 
+    /// The free, ship and interior free cameras move with the held keys (every frame: an
+    /// idle frame resets the held-key ramps).
     fn move_cameras(&mut self, dt: Option<f32>) {
         let input = &self.input;
         if self.view.mode == ViewMode::Free && !self.map.is_open() {
@@ -282,7 +282,7 @@ impl Game {
             let m = input
                 .keymap
                 .free_move(&input.held, input.shift, input.ctrl, input.dragging);
-            self.view.ship_move(m.rise, f64::from(dt.unwrap_or(0.0)));
+            self.view.ship_keys(m, f64::from(dt.unwrap_or(0.0)));
         }
         // An optic turns with the held arrows (the data's `To_*` commands).
         if self.optic_turning() {
@@ -405,7 +405,7 @@ impl Game {
         let camera = match self.scene.interiors.place() {
             _ if covered => None,
             Some(place) => Some(room_camera(place)),
-            None => view_camera(frame.mode).map(DataCamera::Named),
+            None => frame.mode.library_camera().map(DataCamera::Named),
         };
         let environment = camera.and_then(|c| sound.camera_environment(c));
         let mut ears = frame.ears(station);
@@ -450,23 +450,6 @@ pub(in crate::window) fn play_ui_sound(sound: &mut GameAudio, s: &opensh_ui::sou
         UiSound::Click => sound.ui_sound(interface::CLICK),
         UiSound::Check(on) => sound.ui_sound(interface::check(*on)),
         UiSound::Dial(name) => sound.ui_sound(name),
-    }
-}
-
-/// The camera library's camera (its dummy's name without `_Dummy_Cam_`) behind a view, for
-/// the listening place; `None` for OpenSH's own cameras (the orbit, the free camera, the
-/// remote camera), which keep the views' own places. The flak guns' cameras all carry the
-/// same `Environment` (every set), so the 2 cm port gun's stands for them.
-fn view_camera(mode: ViewMode) -> Option<&'static str> {
-    match mode {
-        ViewMode::Bridge => Some("ConningDeck"),
-        ViewMode::Periscope => Some("Periscope"),
-        ViewMode::ObsPeriscope => Some("Obs_Periscope"),
-        ViewMode::Uzo => Some("UZO"),
-        ViewMode::DeckGun => Some("DeckGun"),
-        ViewMode::Flak => Some("AA20mmPortGun"),
-        ViewMode::Ship => Some("ObjectView"),
-        ViewMode::External | ViewMode::Free | ViewMode::Remote => None,
     }
 }
 
@@ -603,11 +586,11 @@ mod tests {
     fn the_views_and_rooms_name_their_library_cameras() {
         // The periscopes (data Environment 2) are heard inside, the bridge (3) on deck
         // above the water and under it when dived; OpenSH's own cameras have none.
-        assert_eq!(view_camera(ViewMode::Periscope), Some("Periscope"));
-        assert_eq!(view_camera(ViewMode::Bridge), Some("ConningDeck"));
-        assert_eq!(view_camera(ViewMode::External), None);
-        assert_eq!(view_camera(ViewMode::Free), None);
-        assert_eq!(view_camera(ViewMode::Remote), None);
+        assert_eq!(ViewMode::Periscope.library_camera(), Some("Periscope"));
+        assert_eq!(ViewMode::Bridge.library_camera(), Some("ConningDeck"));
+        assert_eq!(ViewMode::External.library_camera(), None);
+        assert_eq!(ViewMode::Free.library_camera(), None);
+        assert_eq!(ViewMode::Remote.library_camera(), None);
         let at = |mode: ViewMode, env, y| sound_map::listening_at(mode.vantage(false), env, y);
         assert_eq!(at(ViewMode::Periscope, Some(2), 9.0), Listening::Interior);
         assert_eq!(at(ViewMode::Bridge, Some(3), 5.0), Listening::Deck);

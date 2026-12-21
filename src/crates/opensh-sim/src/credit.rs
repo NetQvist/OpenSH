@@ -2,7 +2,7 @@
 //! after any such hit — at once or later from that damage (fire, flooding) — is the
 //! player's kill; one only the sea, a mine, a grounding, another boat's torpedo or another
 //! ship's ram killed is not. *Ours:* the data has no rule for shared kills, so any hit of
-//! the player's while it was alive credits the whole sinking (`documentation/simulation/missions.md`,
+//! the player's while it was alive credits the whole sinking (`documentation/simulation/mission-script.md`,
 //! Credit). Used by the mission script and the career's kill count.
 //!
 //! With several player boats (multiplayer; [`PlayerCredit::note_all`]) a kill is

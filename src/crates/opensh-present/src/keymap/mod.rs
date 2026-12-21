@@ -301,6 +301,22 @@ impl KeyMap {
         })
     }
 
+    /// Whether a key moves the ship camera with these modifiers: the free camera's turn,
+    /// tilt and up/down keys (the game's `View::ship_keys`; the forward and strafe keys keep
+    /// their usual orders there). Without a table the stock defaults less Up/Down and
+    /// numpad 8/2.
+    pub fn ship_camera_key(&self, code: K, shift: bool, ctrl: bool, captured: bool) -> bool {
+        if self.free.is_empty() {
+            return is_free_camera_key(code)
+                && !matches!(code, K::ArrowUp | K::ArrowDown | K::Numpad8 | K::Numpad2);
+        }
+        self.free.iter().any(|&(axis, _, _, b)| {
+            matches!(axis, Axis::Turn | Axis::Tilt | Axis::Rise)
+                && b.chord == chord(code, shift, ctrl)
+                && b.mouse.is_none_or(|m| m == captured)
+        })
+    }
+
     /// The free camera's movement from the keys held: each held key with the modifiers
     /// held matches the data's movement commands (`_fast` ones move five times as fast);
     /// without a table the stock defaults.

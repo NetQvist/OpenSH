@@ -41,7 +41,7 @@ before (saves, replays and hashes unchanged).
 | Guns | Every boat holds fire until ordered; each crew tires with its own guns firing. |
 | Attention | Raised per boat; `SimEventKind::Attention::boat` names it (`attention::limit_where`, `boat_detected`, `detection_time`). |
 | Survivors | Seen when any player boat holds the ship. |
-| Mission script and credit | Zones met by any boat, messages delivered when any can listen, the boat lost only when every one is; each kill credited to the boat whose hit came last (`credit::PlayerCredit::note_all`, `MissionScript::killer`, `Debriefing::of_boat`; `missions.md`). |
+| Mission script and credit | Zones met by any boat, messages delivered when any can listen, the boat lost only when every one is; each kill credited to the boat whose hit came last (`credit::PlayerCredit::note_all`, `MissionScript::killer`, `Debriefing::of_boat`; `mission-script.md`). |
 | Fitting | `mission::fit_class_boat` fits each boat for its own class. |
 | Snapshot | `capture_for(viewer)`: `player`, `contacts`, `sea_scale`, the hazards' mines and nets, the hydrophone signals, the stealth time and the layer's quiet are the viewer's; a sunk viewer (an observer) keeps its player view, of the wreck; `None` gives no player view and no contacts. |
 

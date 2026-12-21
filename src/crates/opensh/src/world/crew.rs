@@ -206,7 +206,7 @@ pub struct Crews {
     lips: cues::SpeechLips,
     /// This frame's cues ([`Crews::frame_cues`]).
     cues: CrewCues,
-    /// The time compression is above the data's `CharacterAnim` ([`Crews::freeze`]): the
+    /// The time compression is above the data's `CharacterAnim` ([`Crews::set_quick`]): the
     /// men's clips play out and their graphs move on without new clips
     /// ([`CrewCues::quick`]).
     quick: bool,
@@ -248,7 +248,7 @@ impl Crews {
     /// the game clock and holds its last pose, and his graph moves on with its clip
     /// starts, interrupts and voice lines done at once. Recorded with the cues, so a crew
     /// caught up later runs the same ticks.
-    pub fn freeze(&mut self, above: bool, _time: f64) {
+    pub fn set_quick(&mut self, above: bool) {
         self.quick = above;
         self.cues.quick = above;
     }

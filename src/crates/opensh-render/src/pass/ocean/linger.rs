@@ -78,7 +78,7 @@ pub(crate) fn foam_sources(
                 (SHELL_SCALE * c * COLUMN_SURGE * surge.max(0.15), fade)
             }
             PointEffectKind::Dome => (c * DOME_RADIUS, fade),
-            PointEffectKind::Data(id) => match data.get(id) {
+            PointEffectKind::Data(id) | PointEffectKind::DataChosen(id) => match data.get(id) {
                 Some(fx) => data_patch(fx, age),
                 None => (0.0, 0.0),
             },

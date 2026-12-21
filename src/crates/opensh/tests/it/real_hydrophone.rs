@@ -240,7 +240,8 @@ fn real_hydrophone_turning_raises_the_sound() {
                 })
             });
             sound.set_headphones(worn);
-            sound.tick(view.snapshot_ears(snap, true), snap, events, log);
+            let ears = view.snapshot_ears(snap, true, |c| sound.camera_environment(c));
+            sound.tick(ears, snap, events, log);
             if let Some((id, from)) = target {
                 let g = sound
                     .headphone_gains()

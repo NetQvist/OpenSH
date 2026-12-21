@@ -5,7 +5,7 @@
 | **Status** | Confirmed for syntax, section types and key sets (parsed in 302/302 files); Likely for most field meanings; a few fields Unknown (see Open questions). |
 | **Provenance** | Bytes of every `.mis` in `assets/{stock,oae,gwx}` (45 / 19 / 238 files); cross-checked against the unit-class files under `data/Roster/`. No community documentation used. |
 | **Files** | Stock 45, OAE 19, GWX 238 (302 total). Under `data/SingleMissions/<Language>/<Mission>/`, `data/MultiMissions/<Language>/<Mission>/`, `data/NavalAcademy/<Course>/<Language>/<Mission>/`, `data/Campaigns/Campaign/` (3 layer files), `data/Menu/Patterns/` (3), `data/Museum/` (1). |
-| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation/missions.md`, "Mission script"). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood (`real_missions_slow_script_kinds`; survey below, "Mission script survey"; the one `ObjState=-1` read as unset, below). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/it/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/it/real_campaign.rs`). |
+| **OpenSH parser** | `opensh-sim::mission::mis` (single missions: header, groups, units, waypoints, map zones, objectives, triggers, events; other sections counted); the script that evaluates objectives, triggers and events is `opensh-sim::mission::script` (`documentation/simulation/mission-script.md`). Every single, academy and multiplayer mission of all three sets loads with its script, every kind understood (`real_missions_slow_script_kinds`; survey below, "Mission script survey"; the one `ObjState=-1` read as unset, below). Every stock/OAE/GWX single mission loads (`opensh-sim/tests/it/real_missions.rs`). Waypoint `Loop` is read as a 0-based waypoint index: every stock `Loop` value is 0 (42/42 ship waypoints with a loop; GWX 81/98). Campaign layers: `opensh-campaign::layers` (reuses that parser for groups and units, reads the extra keys, random groups and ordnance itself; all 3 layers of all 3 sets load, `opensh-campaign/tests/it/real_campaign.rs`). |
 
 ## Syntax (file level)
 
@@ -180,9 +180,11 @@ bytes, 2026-12-15; scratch scripts, then `real_missions_slow_keys_explained`):
   an earlier entry date also gives a head start,
   `CrewRating` scale names, unit-type codes (`Type`) -> semantic names, `Category` 0/1/2
   (and -1) in groups.
-- `ObjType` 3 (read as a bonus objective shown when achieved); `TonnageType` 0..2 names;
-  `Trigger.Time` unit and absolute vs relative; `Event.Cmd` Fail=2 and Delete=2 (never in the
-  data); the `ObjState` value for "failed"; whether events run more than once.
+- `TonnageType` 0..2 names; `Event.Cmd` Fail=2 and Delete=2 (never in the data); whether
+  events run more than once; whether completing a hidden bonus objective (`ObjType` 3)
+  shows it. Settled for OpenSH (*reference*, `documentation/simulation/mission-script.md`):
+  `ObjType` 2 / 3 hidden primary / secondary, shown as one by an event; `Trigger.Time` in
+  minutes after the script's first tick; `ObjState` 0 = completed, 1 = failed.
 - 20 GWX references to objectives that do not exist (15 events, 5 triggers): mostly the
   French and German copies naming the English objective text (e.g. a convoy mission's tanker
   events); OpenSH lists them and the event never runs.

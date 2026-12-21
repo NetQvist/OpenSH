@@ -52,7 +52,12 @@ fn real_campaign_patrol_streams_traffic() {
 }
 
 /// A small radius next to a fast patrol boat: it enters at the start and is taken out of
-/// the running scenario once it is beyond 1.2× the radius.
+/// the running scenario once it is beyond 1.2× the radius. The start point is placed about
+/// 15 km astern of a scripted 25 kn patrol boat that has been on its looping route since
+/// over a year before the start (*our fit*: 15.0 km at the start, 26.6 km at +15 min,
+/// 26.9 km at +30 min; a start right on the boat fails, as it turns about 12 km on and
+/// stays inside 24 km). Its position depends on how long routes are dead-reckoned, so a
+/// change to route speeds moves it and the point is refitted.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_campaign_groups_leave() {
@@ -61,7 +66,7 @@ fn real_campaign_groups_leave() {
         return;
     };
     let vfs = open_vfs(&[root]).unwrap();
-    let start = PatrolStart::parse("1941-06-01T12:00", "49.0N,5.1W", "SSTypeVIIC", 20.0).unwrap();
+    let start = PatrolStart::parse("1941-06-01T12:00", "49.04N,5.46W", "SSTypeVIIC", 20.0).unwrap();
     let (scenario, streamer) = patrol_scenario(&vfs, &start, 1, Default::default()).unwrap();
     let mut session = Session::new(scenario).unwrap();
     session.patrol = Some(streamer);

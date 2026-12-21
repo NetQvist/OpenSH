@@ -97,9 +97,10 @@ by step (Likely; four steps). The nine crew ranks and their experience threshold
 
 **Time between patrols** (Likely, 2026-12-14). The items' `DaysSpent` are 1 to 3 for
 systems, 2 for guns, 21 for the tower (`[Z01]`, `boats.md`), and stock's `NbDaysInBase` is
-28. OpenSH reads it as: the stay is `NbDaysInBase` plus a day per percent of hull lost, and
-every purchase adds its days. Open: whether the extras add to the base stay or only lengthen
-it past it; the new boat's days: no key names them; each `[SUBMARINEn]` block's
+28. OpenSH reads it as: the stay is the larger of `NbDaysInBase` (at least one day) and the
+repairs, 100 less the whole percent of hull integrity left (a part-percent of damage costs a
+full day) plus the yard days of the equipment still damaged; every purchase then adds its
+days (`opensh-campaign::career::rules::CareerRules::stay_days`). Open: the new boat's days: no key names them; each `[SUBMARINEn]` block's
 `DaysSpentInBase` (28 in all sets) is the boat type's key left unused by the stay (*ours*:
 read as the yard time of taking that type).
 
@@ -187,8 +188,7 @@ moderately and shortens the stay in base to 20 days.
   (stock and GWX: four names in the first column, the fifth row's first empty, five in the
   second; OAE five in both). OpenSH names the levels by the first column; when the
   second is used (a start above the first rank?) is unknown.
-- The days in the yard of a new boat, and whether purchases and repairs add to
-  `NbDaysInBase` or only lengthen the stay past it (Time between patrols, above).
+- The days in the yard of a new boat (Time between patrols, above).
 - Which 20 medals `medals.cfg` indexes and how the seven player decorations relate to them.
 - How many wound badges a patrol earns, and whether a man gets it more than once.
 - Naval Academy: which of levels 1 and 2 starts Average (see above); whether the realism

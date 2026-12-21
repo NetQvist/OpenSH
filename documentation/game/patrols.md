@@ -74,8 +74,7 @@ run or the world after the next tick (`game/threads.md`) (`campaign/careers/requ
 
 ## Debriefing
 
-Single missions and academy courses carry a mission script (`documentation/simulation/missions.md`,
-"Mission script"): objectives complete or fail, messages arrive (`SimEventKind::MissionMessage`),
+Single missions and academy courses carry a mission script (`documentation/simulation/mission-script.md`): objectives complete or fail, messages arrive (`SimEventKind::MissionMessage`),
 held-back groups enter, and the mission is accomplished, failed or ended by the boat's loss
 (`MissionStatusChanged`). `opensh_sim::mission::debrief::Debriefing::of(state, end)` collects
 the end data: status and end reason (boat lost, or `EndReason::Quit` passed by the game when

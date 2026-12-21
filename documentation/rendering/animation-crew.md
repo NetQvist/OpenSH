@@ -217,7 +217,7 @@ and one drawn only now run the same ticks and show the same men.
 **Above the character-animation compression.** While the time compression is above the
 data's `[TIME COMPRESSION] CharacterAnim` (*data*, `Main.cfg`: 4 in all sets;
 `CompressionLimits::character_anim`; *our reading*: strictly above, so ×4 still plays) the
-crew's cues say so (`CrewCues::quick`, set by the window each frame through `Crews::freeze`,
+crew's cues say so (`CrewCues::quick`, set by the window each frame through `Crews::set_quick`,
 outside and in the rooms, recorded with the other cues): each man's clip on show plays on
 to its end on the game clock and holds its last pose; what was queued behind it counts as
 played; the graph's clip starts, interrupts and voice lines count as done at once
@@ -230,8 +230,8 @@ next clips start from the pose he holds. A man with no clip on show (back from a
 placed) takes his graph's clips as when placed, its voice lines unsaid; a figure without a graph holds the clip of
 its idle loop it was in and goes back to the loop by the game clock afterwards, cross-faded;
 the walking clip and the gun crews' clips (driven by their gun) run as at any speed (*ours*).
-An unseen crew is caught up through the same ticks. The rooms' hanging items swing on the
-game clock at any compression (`interiors.md`).
+An unseen crew is caught up through the same ticks. The rooms' hanging items swing, and their
+props (`PropRunner`) play, on the game clock at any compression (`interiors.md`, "Props").
 
 Differences, documented:
 more than `CREW_CATCH_UP` (120 s) unseen, the men are put back into their stations instead

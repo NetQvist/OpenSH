@@ -116,7 +116,7 @@ The data's switches above set levels (`CompressionLimits::sound_effects`, `chara
 `particles`; stock 2 / 4 / 8, the packs 2 / 4 / 32), applied by the window each frame:
 above `SoundEffects` no one-shot sound effect starts (`GameAudio::set_one_shot_max`; loops,
 beds and voices go on); above `CharacterAnim` the crew's clips on show play out and hold, on the bridge
-and in the rooms, while their graphs move on without starting new ones (`Crews::freeze`,
+and in the rooms, while their graphs move on without starting new ones (`Crews::set_quick`,
 `CrewCues::quick`; `rendering/animation-crew.md`); above `Particles` no particle effect is drawn (`EffectsSettings::particles` off;
 the effects' state still advances). `3DRender` keeps the 3D views at or below it
 (`game/data-profile.md`).

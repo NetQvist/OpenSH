@@ -58,8 +58,13 @@ Readings (OpenSH, `opensh_fxdata::prop_wash`):
 - `Weight` a share of gravity, negative rising (Likely: −0.1 × 9.81 m/s² with the 0.2 m/s
   start lifts a bubble about 2.6 m in its 2.1 s).
 - `Size` half the sprite's width (*our reading*).
-- `IsDensityModifierActive`: the rate follows the throttle (the share of the plant's rated
-  revolutions), none at all stop (*our reading*; `MaxParticles` caps it at the data's rate).
+- `IsDensityModifierActive`: the graphics particle-density setting thins the generator
+  (*our reading*; false on the halos, flashes and flat patches on the sea: stock 19 of the
+  particle library's 112 generators, OAE 2, GWX none; true without the flag, a *guess*).
+  OpenSH: `opensh-assets::particle_gen::ParticleGen::density_modifier`, taken by every
+  loader of a data generator onto its bitmaps (`DataBitmap::full_density`). An earlier
+  reading had the rate follow the throttle (the share of the plant's rated revolutions);
+  OpenSH's screws scale their births by the throttle on their own, whatever the flag.
 - The packs' far scale: the density falls from `DensityScale` at 10 m from the camera to 0
   at 35 m (Likely; linear between them is ours).
 - The three textures are white (RGB 255, 248 in the packs) with the coverage in the alpha

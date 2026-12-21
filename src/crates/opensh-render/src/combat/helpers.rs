@@ -69,6 +69,8 @@ pub(super) fn data_effect(
             density,
             wind,
             ceiling: None,
+            sea: v.sea_level,
+            root_chosen: false,
         },
         &mut g,
     );

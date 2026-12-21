@@ -238,6 +238,42 @@ pub struct EffectChoice {
     pub alternative: Option<DataEffectId>,
 }
 
+/// The root choices of a set of effects ([`DataEffect::root_choice`], by
+/// [`DataEffectId`]): what plays for an effect started at a height, chosen once where it
+/// starts (a ship's zone effect, a follow-on carried with its unit; drawn as
+/// `PointEffectKind::DataChosen`, so the ship's heave does not switch it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RootChoices(Vec<Option<EffectChoice>>);
+
+impl RootChoices {
+    /// The root choices of `effects` (`DataEffectId(i)` = the `i`th).
+    pub fn of<'a>(effects: impl IntoIterator<Item = &'a DataEffect>) -> Self {
+        Self(effects.into_iter().map(DataEffect::root_choice).collect())
+    }
+
+    /// No effects known (OpenSH's own effects only).
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The effect that plays for `id` started `height` m above the sea: itself, or its
+    /// alternative's choice in turn (at most [`MAX_CHOICE_HOPS`] swaps, the renderer's own
+    /// limit); `None`: nothing plays.
+    pub fn choose(&self, id: DataEffectId, height: f32) -> Option<DataEffectId> {
+        let mut id = id;
+        for hop in 0..=MAX_CHOICE_HOPS {
+            let choice = self.0.get(usize::from(id.0)).copied().flatten();
+            match choice.map_or(Chosen::Keep, |c| c.choose(height)) {
+                Chosen::Keep => return Some(id),
+                // Past the hops nothing plays, as in the renderer.
+                Chosen::Replace(next) if hop < MAX_CHOICE_HOPS => id = next?,
+                Chosen::Replace(_) => return None,
+            }
+        }
+        None
+    }
+}
+
 /// What an [`EffectChoice`] makes of an effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chosen {

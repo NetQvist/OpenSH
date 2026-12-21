@@ -532,7 +532,8 @@ fn bitmap_particles(
     if alive <= 0.0 {
         return;
     }
-    let base = (near_count(e.part) * frame.density.clamp(0.1, 1.0))
+    // The particle-density setting thins only the generators the data flags for it.
+    let base = (near_count(e.part) * b.density(frame.density).clamp(0.1, 1.0))
         .min(alive)
         .max(1.0);
     let base_interval = longest / base;

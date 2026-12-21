@@ -159,7 +159,8 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
                     let (wind, precip) = sky::sound_weather(w);
                     sound.set_weather(wind, precip);
                 }
-                sound.tick(view.snapshot_ears(snap, args.crew), snap, events, log);
+                let ears = view.snapshot_ears(snap, args.crew, |c| sound.camera_environment(c));
+                sound.tick(ears, snap, events, log);
                 event_cam.on_events(events, snap);
                 ride(snap, events, log);
             };

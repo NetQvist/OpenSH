@@ -1229,8 +1229,8 @@ pub fn data_bitmap(
         wind: b.wind_coef,
         spin_variation: b.spin_variation.to_radians() * s.spin,
         start: b.time_to_start[0],
-        // Thinned by the density setting; the effects of the particle library take their
-        // generator's flag (`Builder::emitter`).
+        // Thinned by the density setting; each caller takes its generator's flag (the
+        // particle library's `Builder::emitter`, the hull sprays, streams and bubbles).
         full_density: false,
     }
 }

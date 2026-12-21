@@ -370,13 +370,24 @@ pub fn force_weather_changes(
     Ok(())
 }
 
-/// The ambience's wind (m/s) and precipitation level 0..2 of the simulation's weather.
+/// The ambience's wind (m/s) and rain level 0..2 of the simulation's weather
+/// ([`sound_rain`]).
 pub fn sound_weather(w: &opensh_sim::weather::WeatherView) -> (f64, i64) {
-    let i = w.conditions.precip_intensity;
     (
         w.conditions.wind_speed,
-        (i * 2.0).round().clamp(0.0, 2.0) as i64,
+        sound_rain(w.conditions.precip_intensity, w.precipitation),
     )
+}
+
+/// The rain level 0..2 the ambience hears for precipitation `intensity` (0..1) of `kind`:
+/// above 0 exactly while the sky draws rain ([`view_weather`]: any intensity above 0 that is
+/// not snow), so the rain loop plays under drawn rain, light rain too, and never under snow.
+pub fn sound_rain(intensity: f64, kind: opensh_core::visibility::Precipitation) -> i64 {
+    let i = intensity.clamp(0.0, 1.0);
+    if i <= 0.0 || kind == opensh_core::visibility::Precipitation::Snow {
+        return 0;
+    }
+    (i * 2.0).round().clamp(1.0, 2.0) as i64
 }
 
 /// Two water looks blended (`t` 0 → `a`, 1 → `b`).

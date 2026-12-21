@@ -1186,6 +1186,113 @@ fn a_zone_effect_rides_the_ship_and_a_higher_line_takes_over() {
 }
 
 #[test]
+fn a_zone_effect_chooses_where_it_starts_and_keeps_it_as_the_ship_heaves() {
+    use opensh_render::{DataEffect, DataEffectId, DataEmitter, EffectChoice, NodeChoice};
+    // The blast (0) plays its alternative (1) under the sea, as the data's splinter blasts.
+    let blast = DataEffect {
+        emitters: vec![DataEmitter {
+            choices: vec![NodeChoice {
+                node: 0,
+                offset: glam::Vec3::ZERO,
+                choice: EffectChoice {
+                    under: true,
+                    height: 0.0,
+                    alternative: Some(DataEffectId(1)),
+                },
+            }],
+            ..DataEmitter::default()
+        }],
+        ..DataEffect::default()
+    };
+    let mut tracker = EffectsTracker::default();
+    tracker.set_zone_effects(vec![("#blast".into(), DataEffectId(0))]);
+    tracker.set_root_choices(opensh_render::RootChoices::of(&[
+        blast,
+        DataEffect::default(),
+    ]));
+    let ship = unit(5, UnitKind::Ship, 5.0, 0.0);
+    tracker.on_events(&[
+        zone_event(100, 5, 1, "#blast", DVec3::new(0.0, 0.5, 0.0)),
+        zone_event(100, 5, 2, "#blast", DVec3::new(0.0, -0.5, 0.0)),
+    ]);
+    tracker.observe(&snap(100, vec![ship.clone()]));
+    let b = build(&tracker, &[ship], Tick(100).seconds() + 1.0);
+    let kinds: Vec<_> = b.points.iter().map(|p| p.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            PointEffectKind::DataChosen(DataEffectId(0)),
+            PointEffectKind::DataChosen(DataEffectId(1)),
+        ]
+    );
+}
+
+#[test]
+fn a_burst_starts_the_launchers_of_the_effect_that_plays() {
+    use opensh_fxdata::data_effects::{EffectLauncher, LAUNCH_FORWARD};
+    use opensh_render::{
+        DataEffect, DataEffectId, DataEmitter, EffectChoice, NodeChoice, ShipFireEffects,
+    };
+    // The blast (0) plays its alternative (1) under the sea; only the alternative launches.
+    let blast = DataEffect {
+        emitters: vec![DataEmitter {
+            choices: vec![NodeChoice {
+                node: 0,
+                offset: glam::Vec3::ZERO,
+                choice: EffectChoice {
+                    under: true,
+                    height: 0.0,
+                    alternative: Some(DataEffectId(1)),
+                },
+            }],
+            ..DataEmitter::default()
+        }],
+        ..DataEffect::default()
+    };
+    let launcher = EffectLauncher {
+        delay: 1.0,
+        offset: glam::Vec3::ZERO,
+        direction: LAUNCH_FORWARD,
+        effect: DataEffectId(2),
+    };
+    let started = |y: f64| {
+        let mut tracker = EffectsTracker::default();
+        tracker.set_zone_effects(vec![("#blast".into(), DataEffectId(0))]);
+        tracker.set_root_choices(opensh_render::RootChoices::of(&[
+            blast.clone(),
+            DataEffect::default(),
+            DataEffect::default(),
+        ]));
+        tracker.set_effect_launchers(
+            std::collections::BTreeMap::from([(DataEffectId(1), vec![launcher])]),
+            ShipFireEffects::default(),
+            None,
+        );
+        tracker.on_events(&[SimEvent {
+            tick: Tick(10),
+            kind: SimEventKind::CargoExplosionEffect {
+                unit: UnitId(5),
+                position: DVec3::new(0.0, y, 0.0),
+                effect: "#blast".into(),
+                size: 8.0,
+                reach: 100.0,
+            },
+        }]);
+        tracker.pending_launcher_count()
+    };
+    assert_eq!(
+        started(-1.0),
+        1,
+        "under the sea: the alternative's launcher"
+    );
+    assert_eq!(
+        started(1.0),
+        0,
+        "above it: the blast itself, which launches nothing"
+    );
+}
+
+#[test]
 fn a_cargo_explosion_plays_its_effect_unscaled() {
     let mut tracker = EffectsTracker::default();
     tracker.set_zone_effects(vec![(

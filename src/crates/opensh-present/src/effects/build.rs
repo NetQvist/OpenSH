@@ -660,7 +660,7 @@ impl EffectsTracker {
                 p = pose_point(pose, offset);
             }
             out.points.push(PointEffect {
-                kind: PointEffectKind::Data(z.effect),
+                kind: z.kind,
                 position: (p - input.origin).as_vec3(),
                 age: age as f32,
                 strength: 1.0,

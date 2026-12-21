@@ -1,5 +1,5 @@
 //! The mission script: objectives, triggers and events of a `.mis` file evaluated while the
-//! mission runs (design: `documentation/simulation/missions.md`, "Mission script"; layouts and
+//! mission runs (design: `documentation/simulation/mission-script.md`; layouts and
 //! evidence: `notes/formats/mis/README.md`).
 //!
 //! [`MissionScript::new`] resolves the file's names (zones, objectives, triggers, units,

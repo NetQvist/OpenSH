@@ -61,17 +61,23 @@ pub(crate) struct DataEmit {
     pub density: f32,
     /// Wind (m/s, horizontal).
     pub wind: Vec3,
-    /// The sea level (render frame) an under-water effect stays below (`None`: unbounded);
-    /// also the level the effect's choices measure its height from (`None`: the render
-    /// frame's zero; a frame drawing the sea always gives its level).
+    /// The sea level (render frame) an under-water effect stays below (`None`: unbounded).
     pub ceiling: Option<f32>,
+    /// The sea level (render frame y) the effect's choices measure its height from: the
+    /// frame's mean sea (its zero only where no sea is set).
+    pub sea: f32,
+    /// The root's choice was made where the effect started
+    /// (`PointEffectKind::DataChosen`, [`RootChoices`]): only the nodes below it choose.
+    pub root_chosen: bool,
 }
 
 /// The particles of `effect` at `e.age` into `out`. The data's choices pick what plays
 /// ([`EffectChoice`]): one on the effect's root swaps the whole effect for its alternative
 /// at the same point (or for nothing); one on a node below drops that node's generators and
-/// plays the alternative at the node. The height is the node's at this frame: for an effect
-/// standing still (every burst, a launched effect) its height where it started.
+/// plays the alternative at the node. The height is the node's above [`DataEmit::sea`] at
+/// this frame: for an effect standing still (every burst, a launched effect) its height
+/// where it started. An effect carried by a ship has its root chosen where it started
+/// ([`DataEmit::root_chosen`]).
 pub(crate) fn emit(
     effects: &DataEffects,
     effect: &DataEffect,
@@ -92,17 +98,23 @@ fn emit_chosen(
     if !(e.age >= 0.0 && e.age.is_finite()) {
         return;
     }
-    let sea = e.ceiling.unwrap_or(0.0);
+    let sea = e.sea;
     let point = |offset: Vec3| e.origin + e.rotation * offset * e.scale;
     // The alternative of a swapped node, played at the node (nothing past the hops).
     let swap = |alternative: Option<DataEffectId>, at: Vec3, out: &mut Vec<Particle>| {
         if let Some(fx) = alternative.and_then(|id| effects.get(id))
             && hops < MAX_CHOICE_HOPS
         {
-            emit_chosen(effects, fx, DataEmit { origin: at, ..e }, out, hops + 1);
+            let at = DataEmit {
+                origin: at,
+                root_chosen: false,
+                ..e
+            };
+            emit_chosen(effects, fx, at, out, hops + 1);
         }
     };
-    if let Some(c) = effect.root_choice()
+    if !e.root_chosen
+        && let Some(c) = effect.root_choice()
         && let Chosen::Replace(alternative) = c.choose(e.origin.y - sea)
     {
         swap(alternative, e.origin, out);

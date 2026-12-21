@@ -23,15 +23,20 @@
 Each `UiState` has one keyboard focus (`state/focus.rs`, *ours*): the control the pointer
 last came onto or clicked, or that a key moved to. Focusable are the visible, enabled,
 interactive controls of the last draw (`DrawList::placed`), except a backdrop (a control
-more than twice another's size covering its centre: a page's click-capture layer). The
-arrow keys move it by geometry, as the layouts carry no links between controls: from the
-focused control's centre, only controls whose centre lies at least half a pixel further in
-the key's direction count, scored by the distance along the direction plus twice the
-distance across it; the lowest score wins (ties: draw order), nothing that way keeps the
-focus, and a control covering the focused one never takes it. Tab goes to the next control
-in reading order (top to bottom, left to right) and wraps; with nothing focused, Down, Right
-and Tab take the first control in reading order, Up and Left the last. Screen rectangles are
-used throughout, so it works at every screen size and canvas, with no assumed layout height.
+more than twice another's size covering its centre: a page's click-capture layer) and a
+control parked wholly left of or above the screen. The arrow keys move it by geometry, as
+the layouts carry no links between controls: from the focused control's centre, only
+controls whose centre lies at least half a pixel further in the key's direction count, those
+whose centre lies past the focused one's far edge first (so a neighbour in the row a few
+pixels lower never takes Down), scored by the distance along the direction (centre to
+centre) plus twice the gap between the two rectangles across it (0 where they overlap, so a
+column of buttons of mixed widths aligned on one edge is walked entry by entry); the lowest
+score wins (ties: the smaller centre offset across, then draw order), nothing that way keeps
+the focus, and a control covering the focused one never takes it. Tab goes to the next
+control in reading order (top to bottom, left to right) and wraps; with nothing focused,
+Down, Right and Tab take the first control in reading order, Up and Left the last. Screen
+rectangles are used throughout, so it works at every screen size and canvas, with no assumed
+layout height.
 
 The focused control's keys come first: a list takes Up/Down (a row, scrolled into view;
 Up past the first row, Down past the last or on an empty list move the focus on, so a list

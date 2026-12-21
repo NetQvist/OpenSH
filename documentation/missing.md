@@ -12,10 +12,10 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
 
 ## Actionable (not blocked), most value first
 
-1. **Data presentation not applied** (main rule): the GWX sky banks' `IsDensityModifierActive`
-   (0 on every bank) is read but changes nothing, and `WaterReflection` `ClipHeight` (0, below
-   every puff) is not read by the banks' loader (`rendering/sky-banks.md`, "Not yet");
-   everything else the data carries for the look is read. S; `opensh-app`, `opensh-render`.
+1. **Data presentation not applied** (main rule): the GWX sky banks' `WaterReflection`
+   `ClipHeight` (0, below every puff) is not read by the banks' loader
+   (`rendering/sky-banks.md`, "Not yet"); everything else the data carries for the look is
+   read. S; `opensh-app`, `opensh-render`.
 6. **Daylight look**: the sky is the data's picture as stored at every hour; the sea is not
    yet: at twilight brighter and bluer than intended, by day darker near the horizon away
    from the sun and its glitter into the sun weaker; the night sea's hue; the towers' lit

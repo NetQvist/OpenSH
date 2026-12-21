@@ -121,7 +121,8 @@ impl CareerRun {
     /// Headquarters' one answer to a status report, when due (`hq::StatusReplies`): in the
     /// packs the line their table chooses by the patrol's tonnage, the hull and the fuel now
     /// (`hq::status_answer`); in stock "Keep up the good work!" for a patrol with enemy
-    /// tonnage sunk, "Be more aggressive!" without.
+    /// tonnage sunk, "Be more aggressive!" without. The tonnage is the counted kills'
+    /// ([`Kill::counted`]: a submarine sunk counts in neither).
     fn status_reply_due(&mut self, t: CampaignTime, state: &SimState) {
         use opensh_campaign::career::hq;
         if !self.status_replies.take_due(t) {
@@ -130,7 +131,7 @@ impl CareerRun {
         let line = if self.switches.hq_replies {
             let player = state.player().filter(|p| state.units[p.index()].alive);
             let standing = hq::PatrolStanding {
-                tonnage: hq::patrol_tonnage(self.tracker.kills.iter().map(|k| (k.side, k.tonnage))),
+                tonnage: standing_tonnage(&self.tracker.kills),
                 hull: player.map_or(1.0, |p| state.damage.integrity(p)),
                 fuel: player.map_or(1.0, |p| state.supplies.fuel(p)),
             };
@@ -146,12 +147,7 @@ impl CareerRun {
                 n,
             )
         } else {
-            let tonnage = self
-                .tracker
-                .kills
-                .iter()
-                .any(|k| k.side == KillSide::Allied && k.tonnage > 0.0);
-            hq::stock_status_answer(&self.texts, tonnage)
+            hq::stock_status_answer(&self.texts, enemy_tonnage_sunk(&self.tracker.kills))
         };
         if let Some(line) = line {
             self.radio(t, line);
@@ -232,10 +228,30 @@ impl CareerRun {
     }
 }
 
+/// The patrol's tonnage for the packs' status answer: the counted kills' ([`Kill::counted`]),
+/// a neutral or friendly ship's taken off (`hq::patrol_tonnage`).
+fn standing_tonnage(kills: &[Kill]) -> f64 {
+    opensh_campaign::career::hq::patrol_tonnage(
+        kills
+            .iter()
+            .filter(|k| k.counted())
+            .map(|k| (k.side, k.tonnage)),
+    )
+}
+
+/// Whether the patrol sank enemy tonnage, for stock's status answer: a counted kill
+/// ([`Kill::counted`]) of the enemy with tonnage.
+fn enemy_tonnage_sunk(kills: &[Kill]) -> bool {
+    kills
+        .iter()
+        .any(|k| k.counted() && k.side == KillSide::Allied && k.tonnage > 0.0)
+}
+
 /// Headquarters' lines on the sinking `kill` after `earlier` kills of the patrol: only with
 /// OpenSH's own extra `hq_sinking_replies` (off in Faithful) and the set's reply rules
 /// (`hq_replies`, the packs); without either nothing is sent when a ship sinks
-/// (`opensh_campaign::career::hq::replies`).
+/// (`opensh_campaign::career::hq::replies`). Only counted kills ([`Kill::counted`]) carry
+/// tonnage towards the lines: a submarine sunk crosses no tonnage line.
 fn sinking_lines(
     texts: &WorldTexts,
     hq_replies: bool,
@@ -247,14 +263,19 @@ fn sinking_lines(
     if !hq_replies || !fidelity.on(opensh_sim::fidelity::Switch::HqSinkingReplies) {
         return Vec::new();
     }
-    let before: f64 = earlier.iter().map(|k| k.tonnage).sum();
+    let before: f64 = earlier
+        .iter()
+        .filter(|k| k.counted())
+        .map(|k| k.tonnage)
+        .sum();
+    let tons = if kill.counted() { kill.tonnage } else { 0.0 };
     opensh_campaign::career::hq::replies(
         texts,
         seed,
         earlier.len() as u64,
-        kill.tonnage,
+        tons,
         before,
-        before + kill.tonnage,
+        before + tons,
         kill.side != KillSide::Allied,
     )
 }
@@ -298,5 +319,47 @@ mod tests {
         );
         // A set without the reply rules (stock): nothing, the extra on or not.
         assert!(sinking_lines(&texts, false, &on, 7, &[], &kill).is_empty());
+    }
+
+    fn submarine(tonnage: f64) -> Kill {
+        Kill {
+            kind: KillKind::Submarine,
+            ..sunk(tonnage)
+        }
+    }
+
+    #[test]
+    fn a_submarine_sunk_crosses_no_tonnage_line() {
+        let texts = pack_texts();
+        let mut on = Fidelity::new(Profile::Faithful);
+        on.set(Switch::HqSinkingReplies, true);
+        let earlier = [sunk(19_500.0)];
+        assert!(sinking_lines(&texts, true, &on, 7, &earlier, &submarine(1_000.0)).is_empty());
+        // An earlier submarine adds nothing to the patrol's tonnage either.
+        let earlier = [submarine(19_500.0)];
+        assert!(sinking_lines(&texts, true, &on, 7, &earlier, &sunk(1_000.0)).is_empty());
+        let earlier = [sunk(19_500.0)];
+        assert_eq!(
+            sinking_lines(&texts, true, &on, 7, &earlier, &sunk(1_000.0)),
+            ["BdU: Twenty thousand."]
+        );
+    }
+
+    #[test]
+    fn a_submarine_sunk_alone_is_no_tonnage_for_the_status_answer() {
+        let only = [submarine(750.0)];
+        assert_eq!(standing_tonnage(&only), 0.0);
+        assert!(!enemy_tonnage_sunk(&only));
+        let texts = WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4193=BdU\r\n4197=More.\r\n4198=Good.\r\n",
+        ));
+        assert_eq!(
+            opensh_campaign::career::hq::stock_status_answer(&texts, enemy_tonnage_sunk(&only))
+                .as_deref(),
+            Some("BdU: More.")
+        );
+        let both = [submarine(750.0), sunk(4_000.0)];
+        assert_eq!(standing_tonnage(&both), 4_000.0);
+        assert!(enemy_tonnage_sunk(&both));
     }
 }

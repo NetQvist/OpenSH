@@ -18,6 +18,20 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-21 — parallel changes merged with duplicate doc rows and an unwired call
+- What happened: after a round of changes built side by side, `game/sound.md` held two Music
+  and two Ambience rows (one naming constants that no longer exist), `game/data-profile.md`
+  the compression sentence twice, two docs went over the size caps, and the ship camera's
+  keyed turning (`View::ship_keys`) had no caller, though `game/controls.md` described it.
+- Cause: the merges resolved the doc hunks by keeping both sides; a change that needed one
+  line in a file another change owned left that line for later, and nothing checked it.
+- Fix: the stale rows removed, the sentence merged, the long sections moved to their own
+  files (`rendering/effects/data-effect-choices.md`, `simulation/mission-script.md`), the
+  call wired with its keys kept from other orders (`KeyMap::ship_camera_key`).
+- Prevention / migrated to: after merging parallel changes, run `tools/doc_check.py` and
+  search each touched doc table for repeated row heads; a change that leaves a call for
+  another file to make lists it in its report, and the merge makes it.
+
 ### 2026-12-21 — OAE's night light factor took the moon the wrong way
 - What happened: the enemy's eyes saw least under a clear full moon and the same in every
   other night; the guide's distances (farthest under a full moon) were missed.

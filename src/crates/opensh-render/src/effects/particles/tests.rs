@@ -45,7 +45,7 @@ fn spots(data: &super::super::data_effect::DataEffects, age: f32, fed: f32) -> V
         },
         (0.0, data),
         1.0,
-        Vec3::ZERO,
+        (Vec3::ZERO, 0.0),
         1.0,
         &mut out,
     );

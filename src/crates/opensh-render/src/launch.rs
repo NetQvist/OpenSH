@@ -235,6 +235,8 @@ fn eject(
             density,
             wind: Vec3::ZERO,
             ceiling: l.surface,
+            sea: l.surface.unwrap_or(0.0),
+            root_chosen: false,
         },
         out,
     );

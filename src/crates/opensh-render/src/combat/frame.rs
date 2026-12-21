@@ -92,9 +92,9 @@ pub(super) const BEAM_PIECES: usize = 48;
 /// a light where it falls on the sea or reaches its end.
 fn beam(b: &SearchBeam, v: &View, d: &mut Derived) {
     let dir = b.direction.normalize();
-    // Where the beam meets the sea, if it points down before its reach.
+    // Where the beam meets the mean sea, if it points down before its reach.
     let length = if dir.y < -1e-4 {
-        (b.origin.y / -dir.y).min(b.reach)
+        ((b.origin.y - v.sea_level) / -dir.y).min(b.reach)
     } else {
         b.reach
     };

@@ -358,6 +358,7 @@ impl HullSprayBook {
                         .material
                         .and_then(|m| self.sprite(vfs, &val, &val_path, m, mode));
                     let mut out = crate::data_effects::data_bitmap(b, &s, sprite);
+                    out.full_density = !p.density_modifier;
                     // The direction as long as the data gives it (*our reading*: its
                     // length scales the throw; a zero one throws nothing).
                     out.direction = g.world.transform_vector3(Vec3::new(d[0], d[1], -d[2]));

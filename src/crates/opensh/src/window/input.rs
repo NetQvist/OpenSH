@@ -526,6 +526,20 @@ impl Game {
         {
             return GameSignal::None;
         }
+        // The ship camera turns, tilts and moves away with the same keys' turn, tilt and
+        // up/down commands (`View::ship_keys`); they give no other order meanwhile (the
+        // arrows' course steps).
+        if self.view.mode == ViewMode::Ship
+            && !self.map.is_open()
+            && self.input.keymap.ship_camera_key(
+                code,
+                self.input.shift,
+                self.input.ctrl,
+                self.input.dragging,
+            )
+        {
+            return GameSignal::None;
+        }
         // At an optic the data's `To_*` keys (the arrows: plain, Shift fast, Ctrl slow) turn
         // the view every frame while held (`frame.rs`); no other order meanwhile.
         if self.optic_turning()

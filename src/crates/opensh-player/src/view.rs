@@ -108,6 +108,24 @@ impl ViewMode {
         matches!(self, Self::DeckGun | Self::Flak)
     }
 
+    /// The camera library's camera behind the view (its dummy's name without
+    /// `_Dummy_Cam_`), for the listening place; `None` for OpenSH's own cameras (the orbit,
+    /// the free camera, the remote camera), which keep the views' own places. The flak
+    /// guns' cameras all carry the same `Environment` (every set), so the 2 cm port gun's
+    /// stands for them.
+    pub fn library_camera(self) -> Option<&'static str> {
+        match self {
+            Self::Bridge => Some("ConningDeck"),
+            Self::Periscope => Some("Periscope"),
+            Self::ObsPeriscope => Some("Obs_Periscope"),
+            Self::Uzo => Some("UZO"),
+            Self::DeckGun => Some("DeckGun"),
+            Self::Flak => Some("AA20mmPortGun"),
+            Self::Ship => Some("ObjectView"),
+            Self::External | Self::Free | Self::Remote => None,
+        }
+    }
+
     /// Where this camera hears from: inside the hull at a periscope or when a station
     /// screen covers the view (`station_open`: maps, crew screen, recognition manual, the
     /// 2D pages such as the briefing, or one of the boat's rooms), on deck at the bridge,

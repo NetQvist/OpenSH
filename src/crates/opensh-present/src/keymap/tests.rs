@@ -90,6 +90,13 @@ fn free_camera_and_mouse_flags_follow_the_table() {
     assert_eq!((f.forward, f.speed), (1.0, 5.0));
     assert!(m.free_camera_key(K::ArrowLeft, false, false, false));
     assert!(!m.free_camera_key(K::ArrowUp, false, false, false));
+    // The ship camera takes the turn keys only: forward stays the telegraph's.
+    assert!(m.ship_camera_key(K::ArrowLeft, false, false, false));
+    assert!(!m.ship_camera_key(K::ArrowLeft, false, false, true));
+    assert!(!m.ship_camera_key(K::ArrowUp, true, false, false));
+    let none = KeyMap::default();
+    assert!(none.ship_camera_key(K::ArrowRight, false, false, false));
+    assert!(!none.ship_camera_key(K::ArrowUp, false, false, false));
 }
 
 #[test]

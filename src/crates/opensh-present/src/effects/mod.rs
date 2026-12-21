@@ -293,6 +293,9 @@ pub struct EffectsTracker {
     zone_names: Vec<(String, opensh_render::DataEffectId)>,
     /// Zone effects playing on ships ([`ZoneFx`]).
     zone_fx: Vec<ZoneFx>,
+    /// The data effects' root choices ([`EffectsTracker::set_root_choices`]): the effects
+    /// carried with their units choose once, where they start ([`EffectsTracker::start_kind`]).
+    root_choices: opensh_render::RootChoices,
     /// Zone effect names already reported as unknown.
     zone_unknown: HashSet<String>,
     /// The data effects' launchers waiting and the follow-on effects they started
@@ -307,7 +310,8 @@ pub struct EffectsTracker {
 struct ZoneFx {
     unit: UnitId,
     zone: u16,
-    effect: opensh_render::DataEffectId,
+    /// What plays ([`EffectsTracker::start_kind`]).
+    kind: PointEffectKind,
     /// Where it began (mission frame) until [`ZoneFx::offset`] is worked out.
     position: DVec3,
     /// The place in the ship's own frame, taken from the first snapshot that has the unit.
@@ -320,8 +324,7 @@ struct ZoneFx {
 
 impl ZoneFx {
     fn over(&self, now: f64) -> bool {
-        now >= self.end
-            || now - self.start > f64::from(PointEffectKind::Data(self.effect).duration())
+        now >= self.end || now - self.start > f64::from(self.kind.duration())
     }
 }
 
@@ -606,6 +609,24 @@ impl EffectsTracker {
         self.zone_names = names;
     }
 
+    /// The data effects' root choices (the set the renderer was given).
+    pub fn set_root_choices(&mut self, choices: opensh_render::RootChoices) {
+        self.root_choices = choices;
+    }
+
+    /// What plays for the data effect `id` started `height` m above the sea (mission frame)
+    /// and carried with its unit: its root chosen here, once
+    /// (`PointEffectKind::DataChosen`, so the unit's heave does not switch it; *ours*);
+    /// `None`: nothing plays. Without the data's table the effect as it is.
+    fn start_kind(&self, id: opensh_render::DataEffectId, height: f64) -> Option<PointEffectKind> {
+        if self.root_choices.is_empty() {
+            return Some(PointEffectKind::Data(id));
+        }
+        self.root_choices
+            .choose(id, height as f32)
+            .map(PointEffectKind::DataChosen)
+    }
+
     /// Zone effects still playing (for tests and the HUD).
     pub fn zone_effect_count(&self) -> usize {
         self.zone_fx.len()
@@ -696,6 +717,9 @@ pub fn use_data_effects(
 ) {
     effects.set_charge_effects(set.roles.charges);
     effects.set_zone_effects(set.zone_effects.clone());
+    effects.set_root_choices(opensh_render::RootChoices::of(
+        set.effects.iter().map(|(_, e)| e),
+    ));
     effects.set_torpedo_bubbles(set.roles.torpedoes.clone());
     effects.set_effect_launchers(set.launchers.clone(), set.ship_fire, set.burning_oil);
     combat.set_data_effects(set.roles.clone(), set.durations());

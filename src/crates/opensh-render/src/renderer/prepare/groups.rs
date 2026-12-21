@@ -111,6 +111,7 @@ impl Renderer {
                 per_px: 2.0 * (0.5 * camera.fov_y).tan() / v.height as f32,
                 splash: self.effects.splash,
                 data: self.effects.data.clone(),
+                sea_level: self.ocean.sea_level().unwrap_or(0.0),
             };
             combat::derive(&self.combat, fx.particle_density, &view)
         } else {

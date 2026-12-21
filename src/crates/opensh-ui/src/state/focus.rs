@@ -18,8 +18,8 @@ pub const ARROW_REPEAT_SECONDS: f32 = 0.1;
 /// window of the HUD's crew page and dials).
 pub const ROW_DOUBLE_CLICK_SECONDS: f32 = 0.5;
 
-/// Weight of the distance across the direction against the distance along it when the
-/// arrow keys pick the next control (*ours*).
+/// Weight of the gap across the direction against the distance along it when the arrow
+/// keys pick the next control (*ours*).
 const CROSS_WEIGHT: f32 = 2.0;
 
 /// Smallest move along the direction, in screen pixels, for a control to lie in it
@@ -430,11 +430,13 @@ impl UiState {
 
     /// Moves the keyboard focus to the nearest focusable control in `dir` from the focused
     /// one (`placed`: the last draw's items): only controls whose centre lies beyond the
-    /// focused one's in that direction count, scored by the distance along the direction
-    /// plus twice the distance across it (*ours*); a control that covers the focused one
-    /// (a page's click-capture layer) never takes it. Returns the new focus, `None` (the
-    /// focus stays) when nothing lies that way. With nothing focused the first control in
-    /// reading order takes it.
+    /// focused one's in that direction count, those whose centre lies past its far edge
+    /// first; they are scored by the distance along the direction (centre to centre) plus
+    /// twice the gap between the two rectangles across it, 0 where they overlap (*ours*);
+    /// equal scores go to the smaller centre offset across, then to draw order. A control
+    /// that covers the focused one (a page's click-capture layer) never takes it. Returns
+    /// the new focus, `None` (the focus stays) when nothing lies that way. With nothing
+    /// focused the first control in reading order takes it.
     pub fn move_focus(
         &mut self,
         tree: &UiTree,
@@ -457,9 +459,10 @@ impl UiState {
         Some(next)
     }
 
-    /// The controls the focus can rest on: visible, enabled, interactive and with an area,
-    /// but no backdrop (a control over twice the size of another whose centre it covers:
-    /// a page's click-capture layer; *ours*).
+    /// The controls the focus can rest on: visible, enabled, interactive, with an area and
+    /// not wholly left of or above the screen (a control parked off screen), but no
+    /// backdrop (a control over twice the size of another whose centre it covers: a page's
+    /// click-capture layer; *ours*).
     fn focusable(&self, tree: &UiTree, placed: &[Placed]) -> Vec<Placed> {
         let controls: Vec<Placed> = placed
             .iter()
@@ -467,6 +470,8 @@ impl UiState {
                 let id = tree.layout.items[p.node].id;
                 p.rect.w > 0.0
                     && p.rect.h > 0.0
+                    && p.rect.x + p.rect.w > 0.0
+                    && p.rect.y + p.rect.h > 0.0
                     && is_interactive(tree, p.node)
                     && !self.disabled.contains(&id)
                     && self.is_visible(id)
@@ -561,9 +566,26 @@ fn nearest(tree: &UiTree, focusable: &[Placed], cur: &Placed, dir: Direction) ->
             let (px, py) = centre(&p.rect);
             let (dx, dy) = (px - cx, py - cy);
             let along = dx * ax + dy * ay;
-            let cross = (dx * ay - dy * ax).abs();
-            (along >= MIN_ALONG).then_some((along + CROSS_WEIGHT * cross, p))
+            // Across: the gap between the two rectangles (0 where they overlap), so a
+            // column of buttons of mixed widths aligned on one edge is one column.
+            let (c, r) = (&cur.rect, &p.rect);
+            let gap = if ax != 0.0 {
+                (r.y - (c.y + c.h)).max(c.y - (r.y + r.h))
+            } else {
+                (r.x - (c.x + c.w)).max(c.x - (r.x + r.w))
+            }
+            .max(0.0);
+            // A control whose centre lies past the focused one's far edge comes first, so
+            // a neighbour in the row a few pixels lower never takes Down.
+            let half = (c.w * ax.abs() + c.h * ay.abs()) / 2.0;
+            let beside = along <= half;
+            let offset = (dx * ay - dy * ax).abs();
+            (along >= MIN_ALONG).then_some((beside, along + CROSS_WEIGHT * gap, offset, p))
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, p)| id(p))
+        .min_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(a.1.total_cmp(&b.1))
+                .then(a.2.total_cmp(&b.2))
+        })
+        .map(|(_, _, _, p)| id(p))
 }

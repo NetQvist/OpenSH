@@ -324,7 +324,8 @@ The same cut and crossing ages drive the wet sheen on a nearby submarine
     Larger airborne drops narrow, fade and stretch along their velocity so
     closely spaced emitters merge less into bright clumps. Flat surface rings
     keep their own shape. The nearest streams within 800 m share a hard
-    limit of 12 000 particles, with emission scaled by `particle_density`.
+    limit of 12 000 particles, the sprites thinned by `particle_density` where the
+    generator's `IsDensityModifierActive` asks for it (`effects/data-effect-choices.md`).
   - *Cost* (headless, release, the OAE Type VIIC surfacing, one frame): up to about 120
     nodes running at once and 100–1 300 particles close up; laying them out about 1.3 ms;
     the first frame's look-back about 4.5 ms for the boat's 242 nodes (once per boat as it

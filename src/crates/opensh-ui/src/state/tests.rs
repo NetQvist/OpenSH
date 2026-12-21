@@ -266,6 +266,74 @@ fn arrow_keys_move_the_focus_by_geometry() {
     }
 }
 
+/// A left-aligned column of buttons of two widths, and a control parked off screen.
+const COLUMN: &str = "[G0C I1]\r\nType=1027\r\nItemID=0xC000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+    [G0C I2]\r\nType=1032\r\nItemID=0xC000001\r\nParentID=0xC000000\r\nPos=70,700,700,30\r\n\
+    [G0C I3]\r\nType=1032\r\nItemID=0xC000002\r\nParentID=0xC000000\r\nPos=70,660,400,30\r\n\
+    [G0C I4]\r\nType=1032\r\nItemID=0xC000003\r\nParentID=0xC000000\r\nPos=70,620,400,30\r\n\
+    [G0C I5]\r\nType=1032\r\nItemID=0xC000004\r\nParentID=0xC000000\r\nPos=70,580,700,30\r\n\
+    [G0C I6]\r\nType=1032\r\nItemID=0xC000005\r\nParentID=0xC000000\r\nPos=70,540,400,30\r\n\
+    [G0C I7]\r\nType=1032\r\nItemID=0xC000006\r\nParentID=0xC000000\r\nPos=70,500,700,30\r\n\
+    [G0C I8]\r\nType=1032\r\nItemID=0xC000007\r\nParentID=0xC000000\r\nPos=-1000,1,1,1\r\n";
+
+/// Down and Up walk a left-aligned column of mixed-width buttons one by one (across counts
+/// the gap between the rectangles, not between their centres), and never onto a control
+/// parked off screen.
+#[test]
+fn arrow_keys_walk_a_mixed_width_column() {
+    let t = UiTree::new(MenuLayout::parse(COLUMN.as_bytes()), CanvasPolicy::Auto);
+    let id = |n: u32| ItemId(0x0C00_0000 + n);
+    for (k, ox, oy) in [(1.0, 0.0, 0.0), (1.40625, 240.0, 0.0)] {
+        let p = placed_at(&t, k, ox, oy);
+        let mut s = UiState::default();
+        s.set_key_focus(Some(id(1)));
+        for want in 2..=6 {
+            assert_eq!(s.nav_key(&t, &p, Key::Down), None);
+            assert_eq!(s.key_focus(), Some(id(want)), "Down at scale {k}");
+        }
+        assert_eq!(
+            s.move_focus(&t, &p, Direction::Down),
+            None,
+            "the parked one"
+        );
+        assert_eq!(s.key_focus(), Some(id(6)));
+        for want in (1..=5).rev() {
+            s.nav_key(&t, &p, Key::Up);
+            assert_eq!(s.key_focus(), Some(id(want)), "Up at scale {k}");
+        }
+    }
+}
+
+/// Two buttons side by side, the right one a little lower and taller, over a third.
+const ROW: &str = "[G0D I1]\r\nType=1027\r\nItemID=0xD000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+    [G0D I2]\r\nType=1032\r\nItemID=0xD000001\r\nParentID=0xD000000\r\nPos=100,500,100,30\r\n\
+    [G0D I3]\r\nType=1032\r\nItemID=0xD000002\r\nParentID=0xD000000\r\nPos=205,499,100,40\r\n\
+    [G0D I4]\r\nType=1032\r\nItemID=0xD000003\r\nParentID=0xD000000\r\nPos=100,440,100,30\r\n";
+
+/// Down from a button goes to the one below it, not to its neighbour in the row whose
+/// centre lies a little lower; Right still goes to the neighbour.
+#[test]
+fn arrow_keys_prefer_controls_wholly_beyond() {
+    let t = UiTree::new(MenuLayout::parse(ROW.as_bytes()), CanvasPolicy::Auto);
+    let id = |n: u32| ItemId(0x0D00_0000 + n);
+    for (k, ox, oy) in [(1.0, 0.0, 0.0), (1.40625, 240.0, 0.0)] {
+        let p = placed_at(&t, k, ox, oy);
+        let mut s = UiState::default();
+        s.set_key_focus(Some(id(1)));
+        assert_eq!(
+            s.move_focus(&t, &p, Direction::Down),
+            Some(id(3)),
+            "scale {k}"
+        );
+        s.set_key_focus(Some(id(1)));
+        assert_eq!(
+            s.move_focus(&t, &p, Direction::Right),
+            Some(id(2)),
+            "scale {k}"
+        );
+    }
+}
+
 /// A focused list: Up/Down a row scrolled into view, Page Up/Down a page, Home/End the
 /// ends, Left/Right previous and next, Enter activates the selected row.
 #[test]

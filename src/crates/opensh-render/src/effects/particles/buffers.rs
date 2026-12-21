@@ -136,7 +136,8 @@ pub(crate) fn build_into<'b>(
             ShipParticles::Fire { .. } => share.next().unwrap_or(1.0),
             _ => 1.0,
         };
-        ship_particles(src, (time, &state.data), density, wind, k, group);
+        let sea = sea_level.unwrap_or(0.0);
+        ship_particles(src, (time, &state.data), density, (wind, sea), k, group);
         flush(group, particles, (lens_reach.spray, lens_reach.rate[4]));
     }
     for g in extra {
@@ -259,7 +260,7 @@ pub(super) fn point_particles(
         ),
         // No particles: it whites out the view (`flash_veil`).
         PointEffectKind::Flash => {}
-        PointEffectKind::Data(id) => {
+        PointEffectKind::Data(id) | PointEffectKind::DataChosen(id) => {
             if let Some(fx) = state.data.get(id) {
                 super::super::data_effect::emit(
                     &state.data,
@@ -273,6 +274,8 @@ pub(super) fn point_particles(
                         density,
                         wind,
                         ceiling: sea_level,
+                        sea: sea_level.unwrap_or(0.0),
+                        root_chosen: matches!(e.kind, PointEffectKind::DataChosen(_)),
                     },
                     group,
                 );

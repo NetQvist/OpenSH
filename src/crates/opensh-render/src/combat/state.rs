@@ -110,6 +110,9 @@ pub(crate) struct View {
     pub splash: crate::effects::SplashLook,
     /// The data's effects (bursts and flashes that name one).
     pub data: std::sync::Arc<crate::effects::data_effect::DataEffects>,
+    /// The mean sea level (render frame y; 0 where no sea is set): the data effects'
+    /// choices measure their height from it.
+    pub sea_level: f32,
 }
 
 impl View {

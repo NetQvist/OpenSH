@@ -176,6 +176,9 @@ pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Option<SkyBanks> {
                 }
             };
             let mut bitmap = data_bitmap(p, &g.global, None);
+            // The bank's own flag (0 on every GWX bank: the density setting leaves it whole;
+            // the banks' pass never thins anyway).
+            bitmap.full_density = !b.density_modifier;
             // Back from metres to the sky scene's units.
             for v in [
                 &mut bitmap.size,

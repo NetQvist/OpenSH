@@ -87,7 +87,8 @@ fn render(
     let view = View::default();
     let script = script::parse(script_text).unwrap();
     let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
-        sound.tick(view.snapshot_ears(snap, false), snap, events, log);
+        let ears = view.snapshot_ears(snap, false, |c| sound.camera_environment(c));
+        sound.tick(ears, snap, events, log);
     };
     session.run_observed(&script, seconds * 20, |_| 0.0, Some(&mut observe));
     let buffer = sound.finish().unwrap().unwrap();
@@ -202,7 +203,8 @@ fn real_audio_music_situations() {
     let view = View::default();
     let mut seen: Vec<(u64, Situation, Option<String>)> = Vec::new();
     let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
-        sound.tick(view.snapshot_ears(snap, false), snap, events, log);
+        let ears = view.snapshot_ears(snap, false, |c| sound.camera_environment(c));
+        sound.tick(ears, snap, events, log);
         if snap.tick.0.is_multiple_of(200) {
             let (s, track) = sound.music_state(snap, snap.tick.seconds());
             seen.push((snap.tick.0 / 20, s, track));

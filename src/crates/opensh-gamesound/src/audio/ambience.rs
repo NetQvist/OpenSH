@@ -50,7 +50,7 @@ pub(super) struct Ambience {
     gusts: WindGusts,
     /// The wind's voice while a gust runs.
     pub(super) wind: Option<WindVoice>,
-    /// The gusts' seed (each mission starts them afresh).
+    /// The run's gusts seed (each mission starts them afresh with its own seed mixed in).
     seed: u64,
     /// The camera library's `Environment` values.
     cameras: CameraEnvironments,
@@ -72,10 +72,11 @@ impl Ambience {
         }
     }
 
-    /// A new mission: the gusts start afresh from the seed (the voices are stopped by the
-    /// caller).
-    pub(super) fn restart(&mut self) {
-        self.gusts = WindGusts::new(self.seed);
+    /// A new mission: the gusts start afresh from the run's seed and `mission_seed` (the
+    /// mission's own seed, so each mission draws its own gusts; the voices are stopped by
+    /// the caller).
+    pub(super) fn restart(&mut self, mission_seed: u64) {
+        self.gusts = WindGusts::new(self.seed ^ mission_seed);
         self.wind = None;
     }
 }
@@ -283,5 +284,33 @@ impl GameAudio {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first gusts' starts over 10 minutes of a steady 12 m/s wind.
+    fn starts(a: &mut Ambience) -> Vec<u32> {
+        (0..6000u32)
+            .filter(|_| {
+                matches!(
+                    a.gusts.update(0.1, 12.0),
+                    WindNow::Gust { started: true, .. }
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_mission_draws_its_own_gusts() {
+        let mut a = Ambience::new(7, CameraEnvironments::default());
+        a.restart(1);
+        let first = starts(&mut a);
+        a.restart(1);
+        assert_eq!(starts(&mut a), first, "same mission seed, same gusts");
+        a.restart(2);
+        assert_ne!(starts(&mut a), first, "another mission, other gusts");
     }
 }

@@ -21,8 +21,13 @@ impl EffectsTracker {
             strength,
             seed,
         });
-        if let PointEffectKind::Data(effect) = kind {
-            self.start_launchers(effect, launchers::Owner::Effect(seed), start);
+        // The launchers of the effect that plays: a burst stands where it started, so the
+        // renderer's choice there is the one made here.
+        if let PointEffectKind::Data(effect) = kind
+            && let Some(PointEffectKind::Data(played) | PointEffectKind::DataChosen(played)) =
+                self.start_kind(effect, position.y)
+        {
+            self.start_launchers(played, launchers::Owner::Effect(seed), start);
         }
     }
 
@@ -212,12 +217,19 @@ impl EffectsTracker {
                 old.end = t;
             }
         }
+        // Chosen where it starts: the zone's height above the sea then.
+        let Some(kind) = self.start_kind(effect, position.y) else {
+            return;
+        };
+        let (PointEffectKind::Data(effect) | PointEffectKind::DataChosen(effect)) = kind else {
+            return;
+        };
         self.count = self.count.wrapping_add(1);
         let seed = self.count.wrapping_mul(0x9E37_79B9);
         self.zone_fx.push(ZoneFx {
             unit,
             zone,
-            effect,
+            kind,
             position,
             offset: None,
             start: t,

@@ -17,7 +17,7 @@
 pub(crate) mod data_effect;
 pub use data_effect::{
     Chosen, DataBitmap, DataEffect, DataEffectId, DataEmitter, EffectChoice, MAX_CHOICE_HOPS,
-    NodeChoice, StrengthScaling, strength_scale,
+    NodeChoice, RootChoices, StrengthScaling, strength_scale,
 };
 pub(crate) mod hull_bubbles;
 pub use hull_bubbles::HullBubble;
@@ -334,6 +334,11 @@ pub enum PointEffectKind {
     /// [`PointEffect::strength`] is its size factor (1: the data's size). Nothing when no
     /// such effect is registered.
     Data(DataEffectId),
+    /// As [`Self::Data`], its root's choice already made where it started (a ship's zone
+    /// effect or a follow-on carried with its unit; [`data_effect::RootChoices`]): drawn
+    /// without choosing the root again, so it does not switch as its ship heaves. The
+    /// nodes below the root still choose.
+    DataChosen(DataEffectId),
     /// The shock ring of a burst at or near the sea surface (a bomb striking, a shallow
     /// charge): a pale ring flat on the sea at `position`, racing out to about
     /// [`crate::combat::RING_REACH`] m × strength^(1/3) and gone after
@@ -352,7 +357,7 @@ impl PointEffectKind {
             Self::UnderwaterBlast => 14.0,
             Self::Dome => 16.0,
             Self::Flash => particles::FLASH_GONE,
-            Self::Data(_) => data_effect::MAX_DURATION,
+            Self::Data(_) | Self::DataChosen(_) => data_effect::MAX_DURATION,
             Self::ShockRing => crate::combat::RING_LIFE,
         }
     }

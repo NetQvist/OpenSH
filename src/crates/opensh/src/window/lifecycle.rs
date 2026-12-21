@@ -549,7 +549,7 @@ impl Game {
         // The simulation's sea must be the one drawn (same weather, seed and wave parameters).
         let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
         if let Some(s) = sound {
-            s.begin_mission();
+            s.begin_mission(scenario.state.seed);
             s.set_weather(weather.wind_speed, weather.precip);
         }
         let sea_state = sea::sea_state(&weather);

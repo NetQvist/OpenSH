@@ -24,6 +24,10 @@ No properties.
 | `Water.Height` | f32 | 0,5 |
 | `Water.Alternative` | id (8) | link; zero in 13 of 36 |
 
+Per set: stock 9, OAE 14, GWX 13, all in the particle library. OpenSH:
+`opensh-assets::particle_gen` (read with the effect's nodes), used by
+`opensh-render::effects::data_effect` (`EffectChoice`, `RootChoices`).
+
 #### `EffectLauncher`
 
 `Delay`, `Direction.Position` (zero), `Object` (21/21 resolve to nodes).
@@ -93,6 +97,10 @@ the dangling `Damage_37mmSA_UFlak_High_Body` is on a child node, which OpenSH do
 | `GlobalScale.SizeScale` | f32 | 0..4 |
 | `GlobalScale.SpinScale` | f32 | 0..1.2 |
 | `MoveTo` | id (8) | link; zero in 24 of 26 |
+
+Per set: stock 6, OAE 7, GWX 13 (the fires and their smoke, the funnel smokes,
+`@helix_bubbles`, OAE's `#White_smoke`). OpenSH: read onto each generator at or below its node
+(`opensh-render::effects::data_effect::StrengthScaling`); no source value is handed over yet.
 | `Scale` | f32 | 0,1 |
 
 `ParticleGenerator`: [dat-particle-generator.md](dat-particle-generator.md). `TrailParticleGenerator` and the torpedo bubbles: [dat-trail-particles.md](dat-trail-particles.md).

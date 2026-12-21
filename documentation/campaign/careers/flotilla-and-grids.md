@@ -65,10 +65,10 @@
   A ship sinking later from the player's damage (fire, flooding) counts; groundings, mines,
   collisions among other ships and other boats' torpedoes do not, own-side ships included.
   Shared kills: any hit of the player's credits the whole sinking *(ours: the data has no
-  rule; `simulation/missions.md`, Credit)*. An own-side ship the player hit keeps the data's
+  rule; `simulation/mission-script.md`, Credit)*. An own-side ship the player hit keeps the data's
   deduction (Renown accounting). The patrol report, the patrol log and the headquarters'
   replies list only these kills.
-  It stays separate from the single missions' script (`simulation/missions.md`, "Mission script"):
+  It stays separate from the single missions' script (`simulation/mission-script.md`):
   its goals are grid squares and campaign time, not a mission file's zones and triggers, and
   the campaign has no mission script.
 - Departure time: a patrol leaves at a seeded random hour:minute of the day, night
