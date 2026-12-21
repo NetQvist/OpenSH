@@ -52,6 +52,7 @@ impl World {
                 wrecks: true,
                 ..UnitOptions::default()
             },
+            fit_days: HashMap::new(),
             player_fit: None,
             focus: None,
             hazards: crate::hazards::HazardModels::default(),

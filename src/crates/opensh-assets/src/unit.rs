@@ -150,6 +150,27 @@ pub fn dated_entries(eqp: &[u8], node: &str) -> Vec<DatedEntry> {
         .collect()
 }
 
+/// The days (`YYYYMMDD` codes, ascending) from which an `.eqp` can mount something else than
+/// the day before: its entries' `StartDate`s and the codes after their `EndDate`s, in every
+/// loadout. Between two of them [`select_equipment`] chooses alike (it compares the codes, so
+/// one after a month's end serves).
+pub fn equipment_days(eqp: &[u8]) -> Vec<u32> {
+    let ini = Ini::parse(eqp, Comments::Inline);
+    let mut days: Vec<u32> = ini
+        .sections
+        .iter()
+        .flat_map(|s| {
+            let date = |key: &str| s.get(key).and_then(parse_i64);
+            [date("StartDate"), date("EndDate").map(|d| d + 1)]
+        })
+        .flatten()
+        .filter_map(|d| u32::try_from(d).ok())
+        .collect();
+    days.sort_unstable();
+    days.dedup();
+    days
+}
+
 fn select_pass(ini: &Ini, options: &UnitOptions, labelled: bool, chosen: &mut Vec<EquipmentEntry>) {
     for section in &ini.sections {
         let (Some(node), Some(link)) = (section.get("NodeName"), section.get("LinkName")) else {
