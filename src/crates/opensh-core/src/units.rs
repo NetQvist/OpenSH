@@ -4,6 +4,11 @@
 pub const NAUTICAL_MILE: f64 = 1852.0;
 /// Metres per second per knot (`1852 / 3600`).
 pub const KNOT: f64 = 1852.0 / 3600.0;
+/// Metres per second per knot for movement by the mission and campaign layers, the units
+/// they move off the physics (a campaign route walked to a time, a mission's head start):
+/// 0.51499933, about 0.1 % above [`KNOT`] (*reference*). The mission layer's movement
+/// convention; physics-driven units, air launches and every display keep [`KNOT`].
+pub const MISSION_KNOT: f64 = 0.514_999_33;
 /// Metres per second per knot in `f32` (`1852 / 3600` rounded once to `f32`).
 pub const KNOT_F32: f32 = 1852.0 / 3600.0;
 /// Knots per metre per second (`3600 / 1852`).
@@ -27,5 +32,14 @@ mod tests {
         assert!((10.0 * KNOT * MS_TO_KNOTS - 10.0).abs() < 1e-12);
         assert!((f64::from(KNOT_F32) - KNOT).abs() < 1e-7);
         assert_eq!(NAUTICAL_MILE / 3600.0, KNOT);
+    }
+
+    #[test]
+    fn the_mission_layer_knot_is_a_tenth_of_a_percent_long() {
+        let ratio = MISSION_KNOT / KNOT;
+        assert!((1.0010..1.0012).contains(&ratio), "{ratio}");
+        // A day at 8 knots: about 384 m more on the mission layer.
+        let more = 8.0 * (MISSION_KNOT - KNOT) * 86_400.0;
+        assert!((more - 383.5).abs() < 1.0, "{more}");
     }
 }

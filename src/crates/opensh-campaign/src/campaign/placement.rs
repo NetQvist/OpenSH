@@ -14,6 +14,11 @@ pub(super) fn unique_names(units: &mut [SpawnUnit]) {
     }
 }
 
+/// The oldest an instance on a route that ends only after chance back jumps is placed
+/// (minutes): 180 days (*ours*). Such an instance sails its rolled route until a roll lets
+/// it reach its last waypoint; this only bounds the walk of one whose rolls keep it looping.
+pub(super) const CHANCE_LOOP_SAFETY_CAP_MIN: f64 = 180.0 * 1440.0;
+
 pub(super) fn random_entry(group: RandomGroup) -> RandomEntry {
     let mut bounds = Bounds::EMPTY;
     bounds.add(
@@ -44,14 +49,21 @@ pub(super) fn random_entry(group: RandomGroup) -> RandomEntry {
         .collect();
     // Placement draws are zero-radius here, so `nominal` is the unrandomised route.
     let bound = route::route_bound((group.long, group.lat), group.speed_kn, &nominal, &slack);
-    let lifetime = match bound {
-        _ if !group.delete_on_last_waypoint => None,
-        RouteBound::Finite(m) => Some(m * 1.05 + 1.0),
-        RouteBound::Chance(m) => Some((m * 1.05 + 1.0).max(HEAD_START_CAP_MIN)),
-        RouteBound::Endless => None,
+    // One pass of the route with a margin for the waypoint radii.
+    let pass = |m: f64| m * 1.05 + 1.0;
+    let running = || {
+        route::running_time((group.long, group.lat), group.speed_kn, &nominal)
+            .unwrap_or(HEAD_START_CAP_MIN)
     };
-    let head_min = route::running_time((group.long, group.lat), group.speed_kn, &nominal)
-        .unwrap_or(HEAD_START_CAP_MIN);
+    let (lifetime, head_min) = match bound {
+        _ if !group.delete_on_last_waypoint => (None, running()),
+        RouteBound::Finite(m) => (Some(pass(m)), pass(m)),
+        RouteBound::Chance(m) => {
+            let head = pass(m).max(HEAD_START_CAP_MIN);
+            (Some(CHANCE_LOOP_SAFETY_CAP_MIN.max(head)), head)
+        }
+        RouteBound::Endless => (None, running()),
+    };
     RandomEntry {
         group,
         bounds,
@@ -100,8 +112,10 @@ pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 /// before a patrol's start only those of the last running time of the route (one pass of
 /// it; [`HEAD_START_CAP_MIN`], three weeks, when none can be worked out) are placed; `origin` is the patrol's start (the asked time itself
 /// when the campaign has none), and every later roll up to `t` adds an instance. Routes
-/// that end only after chance back jumps repeat like finite ones, each instance living at
-/// most [`HEAD_START_CAP_MIN`].
+/// that end only after chance back jumps repeat like finite ones: of the rolls before
+/// `origin` those of the last [`HEAD_START_CAP_MIN`] (never less than one pass of the
+/// route) are placed, every later roll adds an instance, and each sails its rolled route
+/// until it reaches its last waypoint, at most [`CHANCE_LOOP_SAFETY_CAP_MIN`].
 ///
 /// This is the traffic's head start: every instance that set out before `t` and is still
 /// on its route is placed where its route has taken it by `t`, computed directly.
@@ -159,16 +173,18 @@ pub(super) fn random_instances(
             }
         }
         Some(life) => {
+            // The earliest set-out placed: no older than the instance's lifetime, nor before
+            // the head start ahead of the patrol's start (a finite route's head start is its
+            // lifetime, so only a chance loop's is the nearer bound).
+            let oldest = (t.0 as f64 - life).max(origin.0.min(t.0) as f64 - e.head_min);
             let k_min = if interval > 0 {
-                ((t.0 as f64 - life - first as f64) / interval as f64)
-                    .ceil()
-                    .max(0.0) as i64
+                ((oldest - first as f64) / interval as f64).ceil().max(0.0) as i64
             } else {
                 0
             };
             for k in k_min.max(k_first).max(k_max - MAX_ATTEMPTS)..=k_max {
                 let spawned = first + k * interval;
-                if (t.0 - spawned) as f64 > life {
+                if (spawned as f64) < oldest {
                     continue;
                 }
                 if spawn_ok(k)

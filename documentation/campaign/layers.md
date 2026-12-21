@@ -61,9 +61,14 @@ its evidence level.
   instances follow from the seed and the time.)
 - Routes that end only after chance back jumps (a `Loop` to an earlier or the same
   waypoint below 100 %: 9 stock / 79 OAE / 92 GWX templates, e.g. coastal patrols and a
-  Gibraltar convoy series) repeat like finite ones; each instance lives at most
-  `HEAD_START_CAP_MIN` = 21 days (never less than one pass of its route; *guess*, see
-  "Head start").
+  Gibraltar convoy series) repeat like finite ones, and each instance sails its rolled route
+  until a roll lets it reach its last waypoint (`DeleteOnLastWaypoint`) or it is destroyed:
+  no lifetime cap, so long-lived coastal patrols build up over a patrol. At a patrol start
+  the head start places the rolls of the last `HEAD_START_CAP_MIN` = 21 days before it
+  (never less than one pass of the route; *guess*, see "Head start"); every later roll adds
+  one. Only the walk is bounded: an instance older than `CHANCE_LOOP_SAFETY_CAP_MIN` = 180
+  days is not placed (*ours*, a bound on computation; at a back jump of 99 % about half the
+  instances of a route of three-day laps are still at sea then).
 - Units: every copy (`No`) of every `RndUnit` is present with its own `SpawnProbability`.
   A unit without `Class` gets a class of its `Origin` and `Type` from the roster, available
   on the spawn date (any date if none is); none was left unresolved in a world snapshot of
@@ -112,13 +117,21 @@ applies from that waypoint on; a missing `Speed` key keeps the current speed, a 
 the unit to waypoint `L` (0-based) with `LoopProbability` percent, else to `k + 1`; most
 jumps in the random layer point forward (route alternatives), the rest back (patrol
 cycles). Deterministic cycles are fast-forwarded, so years of patrol loops cost one lap.
+Speeds convert with the mission layer's knot, `MISSION_KNOT` = 0.51499933 m/s
+(`opensh_core::units`; *reference*), about 0.1 % above the nautical knot (1852/3600 m/s):
+a group at 8 knots covers 8 x 0.51499933 x 86,400 m, about 384 m more a day than at true
+knots. It is the movement convention of the campaign and mission layers (route walking
+here, a mission's head start); once spawned, the sim's physics moves the units at true
+knots, and air launches and every display keep true knots.
 
 ## Head start
 At a patrol start (and at every later query) the sea already holds the traffic that set
 out before it: `spawns_in(t, ..)` places every random instance whose attempt lies before
 `t` and whose route has not ended by `t` (finite routes: back to their own route duration,
-which bounds them; chance loops: back to the 21-day cap; endless routes: every instance
-rolled since one route pass before the patrol's start), and every scripted group inside its window, each
+which bounds them; chance loops: every instance rolled since 21 days, at least one route
+pass, before the patrol's start, each until its route ends, at most 180 days old; endless
+routes: every instance rolled since one route pass before the patrol's start; without a
+patrol start these count back from the time asked), and every scripted group inside its window, each
 dead-reckoned to `t` directly along its rolled route (no stepping through the days),
 deterministic from the seed. It is in formation about its place at `t`, turned to its
 course there, with the rest of its route. When a convoy comes into play its zig-zag clock
@@ -127,9 +140,10 @@ phase follows from when it set out. Only the groups in the streaming bubble are 
 the rest stay abstract until they enter (see "Streaming"). No set's data has a head start or
 pre-roll setting (searched: the layers' header and group keys, `data/Cfg`); a head start
 of "up to about three weeks" is met by the routes'
-own durations (most under three weeks) and sets the chance loops' cap.
+own durations (most under three weeks) and sets the chance loops' head start.
 
-Random sea groups at sea world-wide at a patrol start, seed 1 (`real_campaign_head_start`):
+Random sea groups at sea world-wide at a patrol start, seed 1 (`real_campaign_head_start`,
+asked without a patrol start, so at the time asked as at a patrol start):
 with the chance loops' repeats; in brackets those that set out a day or more before the
 start, and the groups in five 200 km bubbles (off New York, off Norfolk, west of
 Gibraltar, Biscay, off Batum).

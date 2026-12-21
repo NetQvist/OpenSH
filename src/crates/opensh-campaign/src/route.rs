@@ -12,10 +12,12 @@
 //! at the last waypoint's speed.
 //!
 //! Positions are map metres (`Long` east, `Lat` north; map space is flat and is
-//! the gameplay metric), so dead reckoning matches what the sim does with the same route.
+//! the gameplay metric), so dead reckoning follows the same route the sim steers. Speeds
+//! convert with the mission layer's knot ([`MISSION_KNOT`], about 0.1 % above the nautical
+//! knot the physics uses), as for every unit the campaign and mission layers move.
 
 use opensh_core::angle::compass_degrees;
-use opensh_sim::physics::KNOT;
+use opensh_core::units::MISSION_KNOT;
 
 /// One waypoint of a route, already placed (radius applied), in map metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -132,7 +134,7 @@ pub(crate) fn walk(
         let p = points[target];
         let (de, dn) = (p.east - pos.0, p.north - pos.1);
         let dist = de.hypot(dn);
-        let rate = speed * KNOT * 60.0; // metres per minute
+        let rate = speed * MISSION_KNOT * 60.0; // metres per minute
         if dist > 0.0 && rate > 0.0 {
             course = bearing_deg(pos, (p.east, p.north));
         }
@@ -193,7 +195,7 @@ pub(crate) fn walk(
         };
         if next >= points.len() {
             if end == PathEnd::Continue && speed > 0.0 {
-                let metres = remaining * speed * KNOT * 60.0;
+                let metres = remaining * speed * MISSION_KNOT * 60.0;
                 let (sin, cos) = course.to_radians().sin_cos();
                 return Motion {
                     east: pos.0 + sin * metres,
@@ -248,7 +250,7 @@ pub(crate) fn running_time(
             if speed <= 0.0 {
                 return None;
             }
-            total += dist / (speed * KNOT * 60.0);
+            total += dist / (speed * MISSION_KNOT * 60.0);
         }
         pos = (p.east, p.north);
         if p.speed_kn > 0.0 {
@@ -298,7 +300,7 @@ pub(crate) fn route_bound(
             if speed <= 0.0 {
                 return RouteBound::Endless;
             }
-            total += dist / (speed * KNOT * 60.0);
+            total += dist / (speed * MISSION_KNOT * 60.0);
         }
         pos = (p.east, p.north);
         if p.speed_kn > 0.0 {
@@ -330,7 +332,7 @@ mod tests {
 
     /// Minutes to cover `m` metres at `kn` knots.
     fn minutes(m: f64, kn: f64) -> f64 {
-        m / (kn * KNOT * 60.0)
+        m / (kn * MISSION_KNOT * 60.0)
     }
 
     #[test]
@@ -469,6 +471,26 @@ mod tests {
             route_bound((0.0, 0.0), 10.0, &pts, &[]),
             RouteBound::Endless
         );
+    }
+
+    #[test]
+    fn a_day_at_eight_knots_uses_the_mission_layer_knot() {
+        let pts = [pt(0.0, 1.0e7, f64::NAN, None)];
+        let m = walk(
+            (0.0, 0.0),
+            8.0,
+            0.0,
+            &pts,
+            PathEnd::Delete,
+            1440.0,
+            |_, _| false,
+        );
+        let day = 8.0 * 0.514_999_33 * 86_400.0;
+        assert!((m.north - day).abs() < 1e-6, "{}", m.north);
+        // Longer than a day at true knots by about 384 m.
+        assert!(m.north - 8.0 * opensh_core::units::KNOT * 86_400.0 > 380.0);
+        let run = running_time((0.0, 0.0), 8.0, &[pt(0.0, day, f64::NAN, None)]).unwrap();
+        assert!((run - 1440.0).abs() < 1e-9, "{run}");
     }
 
     #[test]

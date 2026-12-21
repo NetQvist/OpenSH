@@ -11,12 +11,13 @@
 //! waypoints keep their station (move with the command unit). The player's boat never
 //! moves, and an entry time of 0 (the editor's default, no time set) is no head start
 //! (*ours*). Positions stay in map metres; [`advance`] runs after the random radii
-//! ([`super::placement::scatter`]).
+//! ([`super::placement::scatter`]). Speeds convert with the mission layer's knot
+//! ([`MISSION_KNOT`], about 0.1 % above the nautical knot), as for every unit the mission
+//! and campaign layers move off the physics; once spawned a unit sails at true knots.
+
+use opensh_core::units::MISSION_KNOT;
 
 use super::mis::{MisFile, MisUnit};
-
-/// Metres per second per knot.
-const KNOT: f64 = 1852.0 / 3600.0;
 
 /// Legs walked at most per unit (a cap against a loop of waypoints at one point).
 const MAX_LEGS: usize = 10_000;
@@ -59,7 +60,7 @@ fn reckon(unit: &MisUnit, minutes: i64) -> Reckoned {
     let mut left = minutes as f64 * 60.0;
     let wps = &unit.waypoints;
     for _ in 0..MAX_LEGS {
-        let step = speed.max(0.0) * KNOT;
+        let step = speed.max(0.0) * MISSION_KNOT;
         if left <= 0.0 || step <= 0.0 {
             break;
         }
@@ -212,13 +213,16 @@ mod tests {
 
     #[test]
     fn a_group_that_entered_earlier_is_under_way_at_the_start() {
-        // Entered 12:00, start 12:45: 30 min at 10 kn to the first waypoint (5 nm), then
-        // 15 min at 20 kn north.
+        // Entered 12:00, start 12:45: about 30 min at 10 kn to the first waypoint (5 nm), then
+        // 15 min at 20 kn north (in mission-layer knots: the first leg ends a little
+        // sooner, the second runs a little longer).
         let mut f = file(1200);
         assert_eq!(advance(&mut f), 2);
         let (l, m) = (&f.groups[0].units[0], &f.groups[0].units[1]);
         assert!((l.long - 1852.0 * 5.0).abs() < 1e-6, "{}", l.long);
-        assert!((l.lat - 1852.0 * 5.0).abs() < 1e-6, "{}", l.lat);
+        let first_leg_s = 1852.0 * 5.0 / (10.0 * MISSION_KNOT);
+        let north = (45.0 * 60.0 - first_leg_s) * 20.0 * MISSION_KNOT;
+        assert!((l.lat - north).abs() < 1e-6, "{}", l.lat);
         assert_eq!((l.heading_deg, l.speed_kn, l.next_wp), (0.0, 20.0, 1));
         // The member keeps its station.
         assert!((m.long - l.long).abs() < 1e-6 && (m.lat - l.lat - 500.0).abs() < 1e-6);
@@ -233,6 +237,22 @@ mod tests {
             assert_eq!(advance(&mut f), 0);
             assert_eq!(f, before);
         }
+    }
+
+    #[test]
+    fn a_day_at_eight_knots_uses_the_mission_layer_knot() {
+        let unit = MisUnit {
+            speed_kn: 8.0,
+            waypoints: vec![wp(0.0, 1.0e7, f64::NAN)],
+            ..MisUnit::default()
+        };
+        let r = reckon(&unit, 1440);
+        let day = 8.0 * 0.514_999_33 * 86_400.0;
+        assert!((r.north - day).abs() < 1e-6, "{}", r.north);
+        assert!(r.east.abs() < 1e-9);
+        // The speed handed on stays in knots; the physics converts it with the true knot.
+        assert_eq!(r.speed_kn, 8.0);
+        assert_eq!(crate::physics::KNOT, 1852.0 / 3600.0);
     }
 
     #[test]

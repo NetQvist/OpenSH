@@ -36,12 +36,13 @@ const FORMATION_MARGIN_M: f64 = 25_000.0;
 const MAX_ATTEMPTS: i64 = 100_000;
 
 /// The head start of a route that ends only after chance back jumps (a `Loop` to an
-/// earlier waypoint below 100 %): its instances live at most this long (minutes; never
-/// shorter than one pass of the route), so the ones that set out up to this long before a
-/// patrol start are at sea at its start. Three weeks: the observer's "up to about three
-/// weeks" of traffic already at sea at a patrol start (*guess*, `open-values.md`); no set's
-/// data has a head start or pre-roll setting. Finite routes need no cap (their own duration
-/// bounds them); endless ones keep every instance rolled from this long before the start.
+/// earlier waypoint below 100 %): the instances that set out up to this long before a
+/// patrol start (minutes; never shorter than one pass of the route) are at sea at its start;
+/// after it they sail on until their rolls let them reach their last waypoint (no lifetime
+/// cap). Three weeks: the observer's "up to about three weeks" of traffic already at sea at
+/// a patrol start (*guess*, `open-values.md`); no set's data has a head start or pre-roll
+/// setting. Finite routes need none (their own duration bounds them); endless ones use it
+/// only when no running time of the route can be worked out.
 pub const HEAD_START_CAP_MIN: f64 = 21.0 * 1440.0;
 
 /// Errors loading a campaign.
@@ -66,12 +67,13 @@ struct RandomEntry {
     group: RandomGroup,
     bounds: Bounds,
     /// Upper bound of an instance's lifetime in minutes; `None` = lives until the group's
-    /// exit (endless loop or kept at the end). For chance back jumps a cut
-    /// ([`HEAD_START_CAP_MIN`]): an older instance is gone even if its route goes on.
+    /// exit (endless loop or kept at the end). For chance back jumps only the bound of the
+    /// walk (`CHANCE_LOOP_SAFETY_CAP_MIN`).
     lifetime: Option<f64>,
-    /// How far before a patrol's start an endless route's rolls are placed (minutes): the
-    /// route's running time ([`route::running_time`]), [`HEAD_START_CAP_MIN`] when none can
-    /// be worked out (twoteam/behaviour_spec_two_team.md 9.1 (A)).
+    /// How far before a patrol's start the rolls are placed (minutes): for an endless route
+    /// the route's running time ([`route::running_time`]), [`HEAD_START_CAP_MIN`] when none
+    /// can be worked out (twoteam/behaviour_spec_two_team.md 9.1 (A)); for chance back jumps
+    /// [`HEAD_START_CAP_MIN`], never less than one pass; for a finite route its lifetime.
     head_min: f64,
 }
 
@@ -281,9 +283,10 @@ impl Campaign {
     }
 
     /// The campaign for a patrol starting at `start`: a random group whose route never ends
-    /// has the instances of the [`HEAD_START_CAP_MIN`] of rolls before `start` and every
-    /// roll after it (twoteam/behaviour_spec_two_team.md 9.1 (A)). Without it the head start
-    /// counts back from the time asked.
+    /// has the instances of one route pass of rolls before `start` and every roll after it
+    /// (twoteam/behaviour_spec_two_team.md 9.1 (A)); one whose route ends only after chance
+    /// back jumps those of the [`HEAD_START_CAP_MIN`] before `start` and every roll after
+    /// it, each until it ends. Without it the head start counts back from the time asked.
     pub fn with_head_start(mut self, start: CampaignTime) -> Self {
         self.head_start = Some(start);
         self
