@@ -462,7 +462,8 @@ fn light_preference(state: &SimState, id: UnitId) -> u8 {
     }
 }
 
-/// The contact a light turns on: among those within [`REACH_M`] its owner knows of (a
+/// The contact a light turns on: among the hostile ones within [`REACH_M`] (for a ship
+/// `asw::hostile_units`: for a neutral, a boat that attacked neutrals) its owner knows of (a
 /// ship's: held by any of her sensors or remembered by her hunt, [`knowledge`]; a site's:
 /// in its sight), the highest [`light_preference`], then the nearest.
 fn nearest_spotted(
@@ -475,7 +476,10 @@ fn nearest_spotted(
     candidates
         .iter()
         .copied()
-        .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
+        .filter(|&id| match l.unit {
+            Some(u) => crate::asw::hostile_units(state, UnitId(u), id),
+            None => crate::sensors::acoustic::hostile(side, state.units[id.index()].side),
+        })
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
             d <= REACH_M
@@ -611,6 +615,20 @@ mod tests {
         far.sensors.force_hold(UnitId(1), UnitId(0));
         update(&mut far);
         assert_eq!(far.searchlights.lights[0].target, None);
+    }
+
+    #[test]
+    fn a_neutral_escort_lights_up_a_boat_that_attacked_neutrals() {
+        let mut s = scene(0.0, 1500.0);
+        s.units[1].side = Side::Neutral;
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        update(&mut s);
+        assert_eq!(s.searchlights.lights[0].target, None, "at peace");
+        s.asw
+            .offenders
+            .push((UnitId(0), crate::time::Tick(1_000_000)));
+        update(&mut s);
+        assert_eq!(s.searchlights.lights[0].target, Some(0));
     }
 
     #[test]

@@ -429,11 +429,10 @@ pub(super) fn attackers_left(state: &SimState, i: usize, hunting: &[usize]) -> b
 
 /// Whether `u`'s own sensors hold a live hostile ship, submarine or aircraft.
 fn holds_hostile(state: &SimState, u: UnitId) -> bool {
-    let side = state.units[u.index()].side;
     state.sensors.held_by(u).any(|t| {
         state.units.get(t.index()).is_some_and(|x| {
             x.alive
-                && crate::sensors::acoustic::hostile(side, x.side)
+                && crate::asw::hostile_units(state, u, t)
                 && matches!(
                     x.kind,
                     UnitKind::Ship | UnitKind::Submarine | UnitKind::Aircraft

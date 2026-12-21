@@ -42,9 +42,9 @@ A unit comes into play at the reach + `enter_margin` and leaves only beyond the 
 station is wanted, all are.
 
 **Watching.** A ship or submarine at full detail other than the player's boat *watches*
-(its sensors look and listen, `DetailState::observes`) only while a hostile unit is within
-either's reach of any target (the same test, reaches and margins as for play) or while it
-is engaged, and for `hold` after the last such check. Otherwise it stays a target for
+(its sensors look and listen, `DetailState::observes`) only while a hostile unit
+(`asw::hostile_units`: for a neutral, one that attacked neutrals) is within either's reach
+of any target (the same test, reaches and margins as for play) or while it is engaged, and for `hold` after the last such check. Otherwise it stays a target for
 everyone and its own contacts fade as out of sight. Nothing but a unit's own sensors reads
 its contacts of units that are not hostile to it: the AI, escorts, guns, convoy reactions,
 ramming, searchlights and aircraft all pick hostile targets, and the game reads only the

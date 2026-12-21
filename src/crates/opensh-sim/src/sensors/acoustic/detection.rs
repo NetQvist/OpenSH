@@ -544,7 +544,6 @@ fn fill_others(state: &SimState, h: &Hearing, o: usize, listens: bool, others: &
     }
     others.seen.sort_unstable();
     others.seen.dedup();
-    let side = state.units[o].side;
     others.lures.extend(
         state
             .sensors
@@ -552,12 +551,7 @@ fn fill_others(state: &SimState, h: &Hearing, o: usize, listens: bool, others: &
             .decoys()
             .iter()
             .enumerate()
-            .filter(|(_, d)| {
-                state
-                    .units
-                    .get(d.owner.index())
-                    .is_some_and(|u| hostile(side, u.side))
-            })
+            .filter(|(_, d)| crate::asw::hostile_units(state, observer, d.owner))
             .map(|(k, _)| k),
     );
 }
