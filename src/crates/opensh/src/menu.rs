@@ -752,7 +752,7 @@ pub enum MenuStep {
     Row(MenuTarget, usize),
     /// `answer:<n>`: the message box's answer `n` (0-based; `yes` = 0, `no` = 1).
     Answer(usize),
-    /// `key:escape|enter|backspace`.
+    /// `key:escape|enter|backspace|up|down|left|right|pageup|pagedown|home|end|tab`.
     Key(Key),
     /// `text:<characters>`: typed into the focused edit box (click it first).
     Text(String),
@@ -811,7 +811,19 @@ pub fn parse_script(s: &str) -> Result<Vec<MenuStep>> {
                     "escape" | "esc" => Key::Escape,
                     "enter" => Key::Enter,
                     "backspace" => Key::Backspace,
-                    k => bail!("unknown key `{k}` (escape, enter, backspace)"),
+                    "up" => Key::Up,
+                    "down" => Key::Down,
+                    "left" => Key::Left,
+                    "right" => Key::Right,
+                    "pageup" => Key::PageUp,
+                    "pagedown" => Key::PageDown,
+                    "home" => Key::Home,
+                    "end" => Key::End,
+                    "tab" => Key::Tab,
+                    k => bail!(
+                        "unknown key `{k}` (escape, enter, backspace, up, down, left, right, \
+                         pageup, pagedown, home, end, tab)"
+                    ),
                 }),
                 "text" => MenuStep::Text(rest.to_string()),
                 "tick" => MenuStep::Tick(rest.trim().parse().context("tick seconds")?),
@@ -1039,6 +1051,15 @@ mod tests {
                 MenuStep::Shot(PathBuf::from("a/b.png")),
             ]
         );
+        assert_eq!(
+            parse_script("key:Down; key:pageup; key:tab").unwrap(),
+            vec![
+                MenuStep::Key(Key::Down),
+                MenuStep::Key(Key::PageUp),
+                MenuStep::Key(Key::Tab),
+            ]
+        );
+        assert!(parse_script("key:f1").is_err());
         assert!(parse_script("jump:1").is_err());
         assert!(parse_script("row:3").is_err());
         assert_eq!(parse_script(START_FIRST_MISSION).unwrap().len(), 3);

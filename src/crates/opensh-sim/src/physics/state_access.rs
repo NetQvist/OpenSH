@@ -256,6 +256,19 @@ impl PhysicsState {
             .is_some_and(|r| r.diesels && !r.standard_propulsion)
     }
 
+    /// What the diesels do besides driving this tick, as the last step ran it: a declutched
+    /// charge with both whole, a shared one with one damaged, or none ([`ChargeMode`]).
+    pub fn charge_mode(&self, id: UnitId) -> ChargeMode {
+        match self.rows.get(id.index()) {
+            Some(r) if r.declutched => ChargeMode::Declutched,
+            Some(Row {
+                shared_charge: Some(x),
+                ..
+            }) => ChargeMode::Shared { x: *x },
+            _ => ChargeMode::None,
+        }
+    }
+
     /// Rigged for silent running, the crew pumps its trim water anyway: the boat sank more
     /// than [`vertical::CrewTrim::silent_slip`] past the ordered depth or lost
     /// [`crate::damage::SILENT_PUMP_LIMIT`] of its reserve (until back within a quarter of

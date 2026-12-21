@@ -555,6 +555,9 @@ impl GameAudio {
         self.loops.units.clear();
         if self.headphones.worn.take().is_some() {
             self.apply_buses(0.3);
+            if let Some(m) = self.music.player.as_mut() {
+                m.reset_headphones();
+            }
         }
         self.listening = None;
         self.boat.dive = None;

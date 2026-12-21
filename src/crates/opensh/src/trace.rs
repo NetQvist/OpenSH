@@ -414,6 +414,7 @@ impl<W: Write> Tracer<W> {
                 shooter,
                 torpedo,
                 tube,
+                ..
             } => {
                 put("kind", "torpedo_fired".into());
                 put("unit", name(*shooter));

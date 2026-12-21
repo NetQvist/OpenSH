@@ -472,6 +472,7 @@ fn torpedo_until_sunk(
                     shooter: player,
                     torpedo,
                     tube: 0,
+                    aimed: None,
                 },
                 SimEventKind::TorpedoHit {
                     torpedo,
@@ -772,6 +773,7 @@ fn real_missions_academy_convoy_sunk() {
                             shooter: player,
                             torpedo: player,
                             tube: 0,
+                            aimed: None,
                         },
                         opensh_sim::SimEventKind::TorpedoHit {
                             torpedo: player,

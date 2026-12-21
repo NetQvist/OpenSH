@@ -55,6 +55,7 @@ fn torpedo_until_sunk(s: &mut Session, target: UnitId, limit: f64) -> Vec<SimEve
                     shooter: player,
                     torpedo: player,
                     tube: 0,
+                    aimed: None,
                 },
                 SimEventKind::TorpedoHit {
                     torpedo: player,

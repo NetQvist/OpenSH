@@ -16,9 +16,9 @@ pub const MODEL_LOAD_RANGE: f64 = 30_000.0;
 /// A model is released when no unit using it is within this distance of the focus, m
 /// (hysteresis over [`MODEL_LOAD_RANGE`]). *Our choice*.
 pub const MODEL_KEEP_RANGE: f64 = 40_000.0;
-/// The most a ship's or boat's screws turn in one 20 Hz simulation step (radians,
-/// *reference*): above it the drawn blades step by this, so fast screws show the
-/// stroboscopic look of a shaft at about 143 rpm or slower.
+/// The most a ship's or boat's screws turn in one 20 Hz step of the shown time (radians,
+/// *reference*): the drawn turning rate is capped at this, so no shaft is drawn faster than
+/// about 143 rpm (the turning stays smooth).
 pub const BLADE_STEP_CAP: f64 = 0.75;
 
 /// Shaft angles of every unit's propellers and the clock of its looping aerials, advanced

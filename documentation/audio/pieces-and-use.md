@@ -9,7 +9,7 @@
 | `pcm` | `PcmBuffer` (interleaved `i16`, mono/stereo), `decode` by magic: own RIFF/WAVE reader, Ogg Vorbis via `lewton` (a stream it refuses, e.g. one GWX speech file, falls back to `symphonia` Vorbis through `mp3::Mp3Reader::vorbis`; see [vorbis-fallback.md](vorbis-fallback.md)), MP3 via `mp3`; `encode_wav` for tools. |
 | `mp3` | `Mp3Reader`: pull decoder over `symphonia` (MP3 only, MPL-2.0). |
 | `stream` | Streaming decode: `PcmSource` (Vorbis, MP3, WAV), `Pump` fills a wait-free ring of stereo `i16` from a decoder thread (`spawn`; device and null backends) or on the caller's thread (`fill`: the offline backend keeps its pumps and `Audio::pump_streams` fills them before each render, so an offline mix with music or other streams is the same every run; `step` by hand); looping restarts the decoder and keeps pushing (no gap); `StreamShared` counters (pushed/consumed frames, underruns, ended). |
-| `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, random pick (repeats allowed) or sequence, streamed tracks, equal-power cross-fades (`crossfade_gains`). |
+| `music` | `MusicPlayer`: a playlist per situation from `music.cfg` (`opensh_formats::music`), debounce, random pick (repeats allowed) or sequence, streamed tracks; the hand-over: Begin first, a 3 s load window, the old track falling 100 − 40c² over `FadeTime` then cut, the new at full level (`fade_out_level`, `LOAD_WINDOW`); `rise_level` on leaving the headphones. |
 | `creaks` | `HullCreaks` (seeded schedule: reference-point depth -> level 1..4 by fixed steps, a growing interval, the playlist pick; `creak_level`, `interval_range`, `pick_level`) and `CreakSounds` (the four files and the playlist record's volume). |
 | `spatial` | `Listener`, `distance_gain` (with the roll-off factor, `ROLLOFF_AIR` / `ROLLOFF_WATER`), `pan`/`pan_gains`, `doppler`, `cutoff`/`lowpass_coefficient`, `occlusion_gain` — pure functions. |
 | `mixer` | `Mixer` (audio thread) + `MixerLink` (game side): `Command`s in, `Event::Finished` out through `rtrb` rings. |
@@ -33,7 +33,7 @@ audio.set_bus_volume(Bus::Music, 0.5, 1.0);
 audio.stop(engine, 0.3);                                 // fade out
 audio.update(dt);                                        // once per frame; audio.finished()
 
-// Music: playlists per situation (`Music/music.cfg`), streamed, cross-faded.
+// Music: playlists per situation (`Music/music.cfg`), streamed, handed over.
 let cfg = MusicConfig::parse(&bank.read_file(&bank.resolve("Music/music.cfg").unwrap()).unwrap())?;
 let mut music = MusicPlayer::new(cfg, seed);             // shuffle; .with_order(Order::Sequence)
 music.set_situation(Situation::Battle);                  // takes effect after the config's timing rules
@@ -55,7 +55,7 @@ if let Some(c) = creaks.update(dt, reference_depth) { if inside { sounds.play(&m
 - `play_file(path, bus, params)` plays any file (voice lines) with neutral values.
 - Positions are `f32` metres in the engine frame around the local origin;
   the listener and sources must use the same frame.
-- Streams (`play_stream`) are 2D stereo on a bus (music by default) with gain and fades through `set_volume`/`stop`; up to 8 at once; the ring holds 4 s by default, so the player sees a piece end 4 s ahead and can start the next one under the fade.
+- Streams (`play_stream`) are 2D stereo on a bus (music by default) with gain and fades through `set_volume`/`stop`; up to 8 at once; the ring holds 4 s by default, so the player sees a piece end 4 s ahead: the next track is chosen `LOAD_WINDOW` (3 s) before the current one ends and starts at its end.
 - Backends: `Audio::open_device` (cpal), `Audio::null` (headless: `update(dt)` advances
   the mixer), `Audio::offline` (returns the `Mixer`; call `Audio::pump_streams` and then
   `render(&mut buf, channels)`; `GameAudio::render_until` does both).

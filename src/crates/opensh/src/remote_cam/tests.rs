@@ -46,6 +46,7 @@ fn fired(t: u64) -> SimEvent {
             shooter: BOAT,
             torpedo: TORP,
             tube: 0,
+            aimed: None,
         },
     }
 }

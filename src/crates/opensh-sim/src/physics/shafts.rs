@@ -22,19 +22,17 @@ pub const SHAFT_SETTLE: f64 = 0.01;
 /// The share of the rated revolutions (signed) a ship's screws are driven at by engine
 /// throttle `throttle` (−1 ..= 1) with top speed `max_speed` (m/s): with `s` = throttle ×
 /// top speed and `V` the top speed, `((|s| + 1) s² / ((V + 1) V²))^⅓ × sign(s)`
-/// (*reference*). Full ahead turns the rated revolutions; a third of the throttle about
-/// 0.35 of them (a little more than linear, the more so the slower the ship). 0 without a
-/// top speed.
+/// (*reference*): the hull law of [`model::motor_revolutions`], which the boats' screws,
+/// battery drain and fuel burn use too. Full ahead turns the rated revolutions; a third of
+/// the throttle about 0.35 of them (a little more than linear, the more so the slower the
+/// ship). 0 without a top speed.
 pub fn revolution_share(throttle: f64, max_speed: f64) -> f64 {
     let v = max_speed;
     if !(v.is_finite() && v > 0.0) {
         return 0.0;
     }
     let s = throttle.clamp(-1.0, 1.0) * v;
-    if s == 0.0 {
-        return 0.0;
-    }
-    ((s.abs() + 1.0) * s * s / ((v + 1.0) * v * v)).cbrt() * s.signum()
+    model::motor_revolutions(s, v) * s.signum()
 }
 
 impl ShipParams {

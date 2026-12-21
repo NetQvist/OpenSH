@@ -183,7 +183,11 @@ impl GameAudio {
                 // The hull grinding on the bottom (harder contacts also bring the damage
                 // sounds of their `Damaged` event).
                 SimEventKind::SeabedContact { unit, damaged, .. }
-                    if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
+                    if Some(*unit) == player
+                        && super::boat::creak_heard(
+                            self.listening == Some(Listening::Interior),
+                            self.run.compression,
+                        ) =>
                 {
                     self.boat.creak_sounds.play(
                         &mut self.audio,
@@ -206,7 +210,11 @@ impl GameAudio {
                     }
                 }
                 SimEventKind::CrushDepth { unit, .. }
-                    if Some(*unit) == player && self.listening == Some(Listening::Interior) =>
+                    if Some(*unit) == player
+                        && super::boat::creak_heard(
+                            self.listening == Some(Listening::Interior),
+                            self.run.compression,
+                        ) =>
                 {
                     self.boat.creak_sounds.play(
                         &mut self.audio,

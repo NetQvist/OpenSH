@@ -162,7 +162,7 @@
     hand-built boats). **The screws** turn for the plant's own law: the wanted revolutions
     `r` solve `r³ = k·v_o²(1 + v_o)/P` at the ordered speed `v_o` (the throttle × the
     plant's top speed, × the astern share astern), within the damage, battery and boost
-    caps; their power `share·P·r³` follows it about a second behind (`SHAFT_TAU`), and the
+    caps; their power `share·P·r³` follows it about a second behind (`SHAFT_TAU`, *reference*), and the
     push is that power × the screws' immersion over the speed through the water (at least
     0.1 m/s), capped at the `.sim`'s `max_force` × the weight where it is not 0 (stock 0:
     no cap). So with the telegraph held the push is the ordered speed's resistance × the

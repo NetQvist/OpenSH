@@ -532,6 +532,10 @@ impl Hud {
             if self.page_state.scope_lever != 0 {
                 self.commands.push(HudCommand::PeriscopeLever(0));
             }
+            if self.page_state.log_entry {
+                // The log entry's edit box loses the keyboard with its page.
+                self.state.focus = None;
+            }
             self.page_state = PageState::default();
             self.captains_first = None;
         }

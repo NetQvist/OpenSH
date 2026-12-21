@@ -33,7 +33,10 @@ burns half the rated burn at full revolutions times its own load, never below
 r³ reaches it below about 46 % of the revolutions (about 7.5 kt on a Type VIIC). With both
 diesels whole, a charge (recharge mode, the battery short of full) runs on one declutched at
 full revolutions while the other drives; with one damaged, the other charges at its shaft's
-revolutions and drives with what the charge leaves (`fuel::Charge`). The rated burn, both
+revolutions and drives with what the charge leaves (`fuel::Charge`). The burn takes the
+charge the physics ran that tick (`PhysicsState::charge_mode`: none, declutched, or shared at
+the charging screw's share of its full revolutions within the revolutions' cap), so the two
+never disagree. The rated burn, both
 diesels driving at flank, is set so that the boat's `Ranges.Surfaced` (*data*, the `.sim`;
 one point per boat, 12 kt in every set) comes out exactly at its speed
 (`fuel::rated_burn`), so the range at a steady `v` is `R_ref · (v / u_ref) · max(r_ref³,

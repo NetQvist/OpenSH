@@ -131,7 +131,7 @@ game, all on one renderer and one sound output.
 `--menu-script` steps, separated by `;`: `click:<target>` (target: a decimal menu string
 id, e.g. `4` = SINGLE MISSION; `0x…` an item id; else an item name), `row:<target>:<n>`
 (visible row `n` of a list), `answer:<n>` / `yes` / `no` (the message box), `key:escape|
-enter|backspace`, `text:<characters>` (typed into the edit box clicked before), `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
+enter|backspace|up|down|left|right|pageup|pagedown|home|end|tab`, `text:<characters>` (typed into the edit box clicked before), `tick:<seconds>`, `shot:<file>` (renders what the front end shows on
 the GPU, also the loading screen after a launch), `progress:<0..1>` (sets the loading
 bar, for screenshots) and `pause` / `pause:detected` (the in-game pause menu as over a
 running mission without figures, the enemy unaware or aware of the boat: stills of the

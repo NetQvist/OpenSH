@@ -44,8 +44,9 @@ pub const DIESEL_FADE: f64 = 4.0;
 /// Fully submerged, the crew waits this long with nothing driving her before the motors
 /// are engaged (s); back above the engines' line meanwhile the wait starts over. *Estimate.*
 pub const MOTOR_WAIT: f64 = 5.0;
-/// The shafts follow their target revolutions (the plant's power at the throttle) about
-/// this far behind (s; a first-order lag: about 3 s to spin up or wind down). *Estimate.*
+/// The shafts follow their target revolutions (the plant's power at the throttle) with a
+/// first-order lag of this time constant (s: 63 % of a change in one second); the boats'
+/// shafts (`step`) and the ships' ([`super::shafts`]). *Reference.*
 pub const SHAFT_TAU: f64 = 1.0;
 
 /// The diesels' share of their power at changeover clock `clock` (s): full surfaced,

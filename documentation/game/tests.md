@@ -85,8 +85,9 @@
   identical for the same seed; the escort scenario's 430 s mix has a peak above 5× the
   quiet level at each of its 10 depth-charge detonations (render: 0.4 s / 1 s at 22 kHz,
   release; these renders run without music, whose streams decode on threads);
-  `real_audio_music_situations`: the escort scenario's music goes from tension (the escort
-  is in contact at once) to high tension at the attack, a piece playing throughout.
+  `real_audio_music_situations`: the escort scenario's boat crash dives and goes on to
+  180 m: her music goes from the Begin track to tension (hunted or under attack submerged)
+  and to high tension once her reference point is below 150 m, a piece playing throughout.
   `music::tests`: situations by events (holds, charge range, warship contacts, victory
   only for the player's hits, defeat sticks).
 - Front end: `menu::tests` (script syntax), `config::tests` (round trip, defaults for

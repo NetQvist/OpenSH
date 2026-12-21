@@ -310,6 +310,12 @@ impl MusicPlayer {
         }
     }
 
+    /// Forgets the headphones without a rise: the mission they were worn in has ended, and
+    /// the music bus comes back with the menu, not as a change of listening place.
+    pub fn reset_headphones(&mut self) {
+        self.headphones = false;
+    }
+
     /// Asks for a situation. The change takes effect once it has been asked for
     /// continuously for `CertainityTime` seconds and the current piece has played
     /// the minimum play time ([`effective_min_duration`]; victory and defeat wait only
@@ -375,7 +381,8 @@ impl MusicPlayer {
     }
 
     /// True when the state names tracks and all of them are placeholder files (`Empty`): the
-    /// set is silence (the packs' start and cruising sets).
+    /// set is silence (the packs' start and cruising sets; a silent start set is skipped at
+    /// the mission's start, [`MusicPlayer::begin_mission`]).
     fn is_silent_set(&self, state: usize) -> bool {
         let tracks = &self.config.states[state].tracks;
         !tracks.is_empty() && tracks.iter().all(|t| is_placeholder(t))
@@ -873,6 +880,27 @@ mod tests {
         assert_eq!(player.current_track(), Some("start.wav"));
         rig.run(&mut player, 4.25 + 3.2);
         assert_eq!(player.current_track(), Some("deep.wav"));
+    }
+
+    /// Taking the headphones off makes the playing track rise; headphones forgotten with
+    /// the mission they were worn in do not, at the next mission's first update.
+    #[test]
+    fn forgotten_headphones_make_no_rise() {
+        let mut rig = Rig::new(&[("menu.wav", constant(10.0, 16384))]);
+        let cfg = config(&[("NORMAL", &["menu.wav"])], "FadeTime=2");
+        let mut player = MusicPlayer::new(cfg, 1);
+        player
+            .play_file(&mut rig.audio, "data/Sound/Music/menu.wav", true)
+            .unwrap();
+        rig.run(&mut player, 0.5);
+        player.set_headphones(true);
+        player.set_headphones(false);
+        assert!(player.current.as_ref().is_some_and(|c| c.rise.is_some()));
+        rig.run(&mut player, 3.0);
+        player.set_headphones(true);
+        player.reset_headphones();
+        player.set_headphones(false);
+        assert!(player.current.as_ref().is_some_and(|c| c.rise.is_none()));
     }
 
     /// A music file with no track in any situation plays nothing and does not panic.

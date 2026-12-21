@@ -174,8 +174,9 @@ fn real_audio_escort_depth_charges() {
     );
 }
 
-/// The music follows the escort scenario: Begin at the start, then tension and depth-charge
-/// music while the escort hunts; a piece plays throughout.
+/// The music follows the escort scenario: the Begin track first (it starts about 3 s in), then
+/// tension while the escort attacks the dived boat and high tension once her reference point is
+/// below 150 m; a piece plays throughout.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_music_situations() {
@@ -207,13 +208,14 @@ fn real_audio_music_situations() {
             seen.push((snap.tick.0 / 20, s, track));
         }
     };
-    let script = script::parse("t=0:telegraph standard; t=60:crash").unwrap();
-    session.run_observed(&script, 430 * 20, |_| 0.0, Some(&mut observe));
+    let script = script::parse("t=0:telegraph standard; t=60:crash; t=120:depth 180").unwrap();
+    session.run_observed(&script, 600 * 20, |_| 0.0, Some(&mut observe));
     for (t, s, track) in &seen {
         println!("{t:>4} s {s:?} {track:?}");
     }
-    // The boat runs surfaced for a minute (the escort sights her), then crash dives: tension
-    // while the escort holds her, the high-tension music at depth.
+    // The boat runs surfaced for a minute (the escort sights her), crash dives and goes on down
+    // to 180 m: tension while the escort attacks her, high tension below 150 m at the
+    // reference point (`opensh_gamesound::music::HIGH_TENSION_DEPTH`).
     assert!(seen.iter().any(|(_, s, _)| *s == Situation::Tension));
     assert!(seen.iter().any(|(_, s, _)| *s == Situation::HighTension));
     let playing = seen.iter().filter(|(_, _, t)| t.is_some()).count();

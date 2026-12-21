@@ -36,7 +36,7 @@ use crate::damage::BoatSystem;
 use crate::damage::equipment::EquipmentDef;
 use crate::event::{SimEvent, SimEventKind};
 use crate::fidelity::Switch;
-use crate::physics::{Endurance, Propulsion, SubmarineParams};
+use crate::physics::{ChargeMode, Endurance, Propulsion, SubmarineParams};
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::DT;
 use crate::tunables::Tunable;
@@ -366,8 +366,6 @@ struct Plant {
     electric: Propulsion,
     /// The surfaced range point (`Ranges.Surfaced`).
     range: Endurance,
-    /// The diesels' rated shaft revolutions per minute (`SubmarineParams::rated_rpm`).
-    rated_rpm: f64,
 }
 
 impl Plant {
@@ -376,7 +374,6 @@ impl Plant {
             diesel: p.ship.propulsion,
             electric: p.electric,
             range: p.range_surfaced,
-            rated_rpm: p.rated_rpm(true),
         }
     }
 }
@@ -424,16 +421,6 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEve
     }
 }
 
-/// The diesels count as whole at this health or more, and one of them can charge above
-/// [`DIESELS_CHARGE`]: the thresholds of the physics' charge (`physics::tick`, the damage
-/// model's one health for both diesels; *ours*).
-const DIESELS_WHOLE: f64 = 0.999;
-/// See [`DIESELS_WHOLE`].
-const DIESELS_CHARGE: f64 = 0.25;
-/// A charge runs while the battery is short of full by more than this (the physics' charge
-/// margin; *ours*).
-const CHARGE_FULL_MARGIN: f64 = 1.0e-4;
-
 /// Fuel: the diesels burn what they give (`fuel::plant_burn`): the screws' power by the hull
 /// law at the throttle's revolutions, less with damaged screws, and a charge's power; each
 /// running diesel at least its floor.
@@ -459,39 +446,19 @@ fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
         .clamp(0.0, 1.0);
     let drive =
         fuel::drive_load(top, t.abs() * top * astern) * state.physics.diesel_power(id) * screws;
-    let rate = fuel::plant_burn(
-        &p.range,
-        &p.diesel,
-        &p.electric,
-        drive,
-        charge(state, id, p),
-    );
+    let rate = fuel::plant_burn(&p.range, &p.diesel, &p.electric, drive, charge(state, id));
     let row = state.supplies.row_mut(id);
     row.fuel = (row.fuel - rate * DT).max(0.0);
 }
 
-/// What the diesels do besides driving, as the physics' charge has it: in recharge mode with
-/// the battery short of full and a diesel fit to charge, both whole one charges declutched,
-/// else the other charges and drives at its shaft's revolutions.
-fn charge(state: &SimState, id: UnitId, p: &Plant) -> fuel::Charge {
+/// What the diesels do besides driving, as the physics ran its charge this tick
+/// ([`crate::physics::PhysicsState::charge_mode`]), with the battery's charge now.
+fn charge(state: &SimState, id: UnitId) -> fuel::Charge {
     let c = state.physics.battery(id);
-    let diesels = state.damage.system_health(id, BoatSystem::Diesels);
-    let has_motors = p.electric.max_speed > 0.0;
-    if !has_motors
-        || !state.physics.charging(id)
-        || c >= 1.0 - CHARGE_FULL_MARGIN
-        || diesels <= DIESELS_CHARGE
-    {
-        fuel::Charge::None
-    } else if diesels >= DIESELS_WHOLE {
-        fuel::Charge::Declutched { c }
-    } else {
-        let x = if p.rated_rpm > 0.0 {
-            (state.physics.shaft_rpm(id).abs() / p.rated_rpm).min(1.0)
-        } else {
-            0.0
-        };
-        fuel::Charge::Shared { x, c }
+    match state.physics.charge_mode(id) {
+        ChargeMode::None => fuel::Charge::None,
+        ChargeMode::Declutched => fuel::Charge::Declutched { c },
+        ChargeMode::Shared { x } => fuel::Charge::Shared { x, c },
     }
 }
 
@@ -644,6 +611,7 @@ mod tests {
                 shooter: id,
                 torpedo: UnitId(9),
                 tube,
+                aimed: None,
             },
         };
         let events = vec![fired(0), fired(1)];

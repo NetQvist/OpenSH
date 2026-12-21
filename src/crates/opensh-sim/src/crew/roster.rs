@@ -806,11 +806,13 @@ mod tests {
                 shooter: me,
                 torpedo: crate::state::UnitId(5),
                 tube: 0,
+                aimed: None,
             }),
             at(SimEventKind::TorpedoFired {
                 shooter: me,
                 torpedo: crate::state::UnitId(6),
                 tube: 1,
+                aimed: None,
             }),
             at(SimEventKind::TorpedoHit {
                 torpedo: crate::state::UnitId(5),

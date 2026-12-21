@@ -14,12 +14,13 @@
   gate (`limit`: radius, per-source merging, per-sound window, global cap and replacement, a
   30 s flood of ten mounts).
 - Streaming and music (`tests/it/streaming.rs`, default, offline backend with synthetic WAV files in
-  memory, streams pumped before each render): equal-power curve, a stream plays once and ends,
+  memory, streams pumped before each render): a stream plays once and ends,
   the same mix twice from the same start, a 120 s
   looping render (resampled 22.05 -> 48 kHz) with zero underruns and no step at the loop point,
   playlist in sequence and as a seeded random pick, debounce / minimum duration / victory
-  override / `LOOP`, cross-fade without a gap, placeholder and missing tracks; unit tests for the
-  pump, the creak model and `MusicConfig`.
+  override / `LOOP`, the gapless hand-over at a track's end, placeholder and missing tracks;
+  unit tests for the pump, the creak model, `MusicConfig` and the music player (`music.rs`:
+  the falling level, the load window, Begin first, headphones forgotten without a rise).
 - Real data (`#[ignore]`): `real_sdl_*` (formats), `real_audio_*` (resolved files per set,
   WAV + Vorbis + voice-line decode, decode of every table sound, `decode_every_sound_file`
   (every .ogg/.wav of each set, whole-file and streaming open), offline render

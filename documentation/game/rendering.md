@@ -59,8 +59,8 @@
   includes the shaft, so its bounds centre lies metres forward of the hub) along the
   node's Z axis (the stock shafts are toed out about 3°, ships' nodes point the other
   way: the axis is taken pointing aft). Angle += rpm/60 · 2π · seconds of simulation time
-  shown, at most 0.75 rad per 20 Hz step of that time (`BLADE_STEP_CAP`, *reference*: the
-  stroboscopic look of fast screws, above about 143 rpm), rpm = the simulation's shaft
+  shown, capped at 0.75 rad per 20 Hz step of that time (`BLADE_STEP_CAP`, *reference*), so no
+  shaft is drawn faster than about 143 rpm, rpm = the simulation's shaft
   revolutions `UnitView::shaft_rpm` (signed: the engine throttle, which follows the
   telegraph or ordered speed at the machinery's rate, through the rated `eng_rpm` of the
   plant driving now, a second behind: `.sim` `Propulsion` for ships (by the revolutions law,

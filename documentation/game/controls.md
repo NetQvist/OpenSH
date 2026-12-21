@@ -237,8 +237,8 @@ takes Up / Down, Page Up / Page Down, Home / End, Left / Right and Enter (its ro
 action: a single mission starts, a save or career loads; a double click on the row does the
 same), a focused selector Left / Right and Enter; the message box's answers take the arrows
 and Enter; Escape goes back. In game (*ours*) a key goes to the HUD only while
-one of its edit boxes holds the keyboard (the console, a dial's typed value; `input.rs`
-`key_to_interface`), and the menus over the paused game take every key; a click on a HUD
+one of its edit boxes holds the keyboard (the console, a dial's typed value, the captain's
+log entry until it is closed or the station changes; `input.rs` `key_to_interface`), and the menus over the paused game take every key; a click on a HUD
 button, dial or station control never takes the keyboard (the HUD's controls take no
 keyboard focus), so the arrow keys stay with the rudder, the optics' turning and the
 periscope. Each page keeps its own focus, so a page closed takes its focus along. **Key

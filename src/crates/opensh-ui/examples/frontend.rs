@@ -190,13 +190,9 @@ impl ApplicationHandler for App {
                         ..
                     },
                 ..
-            } => match logical_key {
-                WKey::Named(NamedKey::Escape) => self.input(event_loop, Input::Key(Key::Escape)),
-                WKey::Named(NamedKey::Enter) => self.input(event_loop, Input::Key(Key::Enter)),
-                WKey::Named(NamedKey::Backspace) => {
-                    self.input(event_loop, Input::Key(Key::Backspace))
-                }
-                _ => {
+            } => match ui_key(&logical_key) {
+                Some(k) => self.input(event_loop, Input::Key(k)),
+                None => {
                     if let Some(t) = text.filter(|t| !t.chars().any(char::is_control)) {
                         self.input(event_loop, Input::Text(t.to_string()));
                     }
@@ -224,6 +220,25 @@ impl ApplicationHandler for App {
             event_loop.exit();
         }
     }
+}
+
+/// The interface key of a key press (the game window's table: `opensh` `window/input.rs`).
+fn ui_key(key: &WKey) -> Option<Key> {
+    Some(match key {
+        WKey::Named(NamedKey::Escape) => Key::Escape,
+        WKey::Named(NamedKey::Enter) => Key::Enter,
+        WKey::Named(NamedKey::Backspace) => Key::Backspace,
+        WKey::Named(NamedKey::ArrowUp) => Key::Up,
+        WKey::Named(NamedKey::ArrowDown) => Key::Down,
+        WKey::Named(NamedKey::ArrowLeft) => Key::Left,
+        WKey::Named(NamedKey::ArrowRight) => Key::Right,
+        WKey::Named(NamedKey::PageUp) => Key::PageUp,
+        WKey::Named(NamedKey::PageDown) => Key::PageDown,
+        WKey::Named(NamedKey::Home) => Key::Home,
+        WKey::Named(NamedKey::End) => Key::End,
+        WKey::Named(NamedKey::Tab) => Key::Tab,
+        _ => return None,
+    })
 }
 
 fn main() -> Result<()> {

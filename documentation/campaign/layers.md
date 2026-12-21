@@ -63,7 +63,8 @@ its evidence level.
   waypoint below 100 %: 9 stock / 79 OAE / 92 GWX templates, e.g. coastal patrols and a
   Gibraltar convoy series) repeat like finite ones, and each instance sails its rolled route
   until a roll lets it reach its last waypoint (`DeleteOnLastWaypoint`) or it is destroyed:
-  no lifetime cap, so long-lived coastal patrols build up over a patrol. At a patrol start
+  no lifetime cap short of the 180-day walk bound below, so long-lived coastal patrols
+  build up over a patrol. At a patrol start
   the head start places the rolls of the last `HEAD_START_CAP_MIN` = 21 days before it
   (never less than one pass of the route; *guess*, see "Head start"); every later roll adds
   one. Only the walk is bounded: an instance older than `CHANCE_LOOP_SAFETY_CAP_MIN` = 180

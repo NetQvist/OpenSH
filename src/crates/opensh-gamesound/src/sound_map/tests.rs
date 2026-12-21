@@ -208,6 +208,7 @@ fn the_boats_fittings_are_lower_from_inside() {
         shooter: UnitId(0),
         torpedo: UnitId(5),
         tube: 0,
+        aimed: None,
     });
     let cues = event_cues(&fired, &snap(), &ctx(Listening::Interior));
     assert_eq!(cues[0].volume, 0.85);
@@ -365,6 +366,7 @@ fn torpedo_and_damage_events() {
         shooter: UnitId(0),
         torpedo: UnitId(5),
         tube: 0,
+        aimed: None,
     });
     let cues = event_cues(&fired, &s, &c);
     assert_eq!(names(&cues), ["Submarine.TorpDoor", "Submarine.TorpPush"]);

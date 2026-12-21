@@ -143,6 +143,7 @@ fn mod_added_lines_have_their_situations() {
             shooter: UnitId(1),
             torpedo: UnitId(2),
             tube: 0,
+            aimed: None,
         },
     );
     assert!(log.reports_of(&fired, &s).is_empty());
@@ -472,6 +473,7 @@ fn torpedo_fired_then_running_and_battery_steps() {
             shooter: UnitId(0),
             torpedo: UnitId(5),
             tube: 1,
+            aimed: None,
         },
     );
     log.extend(&[fired], Some(&s));

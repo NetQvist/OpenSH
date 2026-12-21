@@ -395,6 +395,7 @@ pub fn fire(
             shooter,
             torpedo: id,
             tube,
+            aimed: state.tdc.get(shooter).and_then(|t| t.lock),
         },
     });
     Some(id)

@@ -104,6 +104,23 @@ impl Default for Helm {
     }
 }
 
+/// What a boat's diesels do this tick besides driving her screws
+/// ([`PhysicsState::charge_mode`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ChargeMode {
+    /// No charge runs.
+    None,
+    /// Both diesels whole: one screw is declutched and its diesel charges at full
+    /// revolutions.
+    Declutched,
+    /// One diesel damaged: the other charges and drives, its screw at the share `x` of its
+    /// full revolutions.
+    Shared {
+        /// The charging diesel's screw revolutions over its full ones (0..1).
+        x: f64,
+    },
+}
+
 /// How a computer-controlled ship's throttle answers her speed this tick
 /// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9; set each tick by her AI,
 /// [`PhysicsState::set_speed_law`], and used up by that tick's step).
@@ -163,6 +180,9 @@ struct Row {
     /// full revolutions charging only (twoteam/behaviour_spec_two_team.md 1.3 (A); its
     /// exhaust counts as full, diving_spec 5.1 (A)).
     declutched: bool,
+    /// A charge runs with one diesel damaged (a boat with motors): the charging diesel also
+    /// drives, its screw at this share of its full revolutions ([`ChargeMode::Shared`]).
+    shared_charge: Option<f64>,
     /// Depth the planesmen still steer for while a new depth order reaches the planes
     /// (`planes_wait` > 0; `orders::PLANES_DELAY`).
     planes_target: f64,
@@ -284,6 +304,7 @@ impl Default for Row {
             pitch_rate: 0.0,
             roll_rate: 0.0,
             declutched: false,
+            shared_charge: None,
             planes_target: 0.0,
             planes_wait: 0.0,
             blow_wait: 0.0,

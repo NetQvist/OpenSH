@@ -24,12 +24,16 @@ impl GameAudio {
     }
 
     /// The front end opens: every game sound stops (the music too unless the menu track
-    /// replaces it) and the menu track plays, looping, cross-faded from what played.
+    /// replaces it) and the menu track plays, looping, at full level while what played falls
+    /// away (`MusicPlayer::play_file`).
     pub fn enter_menu(&mut self) {
         self.stop_everything(0.3);
         // Off the headphones: the music bus comes back for the menu track.
         if self.headphones.worn.take().is_some() {
             self.apply_buses(0.3);
+            if let Some(m) = self.music.player.as_mut() {
+                m.reset_headphones();
+            }
         }
         self.run.paused = true;
         let track = self.menu_track();

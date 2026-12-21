@@ -504,9 +504,10 @@ impl Game {
         self.hud.dirty = true;
     }
 
-    /// Mouse input to the original HUD first, and the keys while a TDC dial takes a typed
-    /// value (`opensh_ui::hud` `dial_entry`); true if it took the event (then the camera,
-    /// map, screens and key table do not see it).
+    /// Mouse input to the original HUD first, and the keys while one of its edit boxes holds
+    /// the keyboard: a TDC dial's typed value (`opensh_ui::hud` `dial_entry`) or the captain's
+    /// log entry (`Hud::log_entry_open`); true if it took the event (then the camera, map,
+    /// screens and key table do not see it).
     pub(super) fn hud_pointer(&mut self, event: &WindowEvent) -> bool {
         use opensh_ui::screens::Input;
         if let WindowEvent::KeyboardInput { event: key, .. } = event
@@ -514,10 +515,10 @@ impl Game {
                 .hud
                 .ghud
                 .as_ref()
-                .is_some_and(|g| g.hud.dial_entry_open())
+                .is_some_and(|g| g.hud.dial_entry_open() || g.hud.log_entry_open())
         {
             if key.state == ElementState::Pressed {
-                // The typed value holds the keyboard: every key goes to it.
+                // The edit box holds the keyboard: every key goes to it.
                 let input =
                     super::input::key_to_interface(true, &key.logical_key, key.text.as_deref());
                 if let Some(input) = input {

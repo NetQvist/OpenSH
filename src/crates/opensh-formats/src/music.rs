@@ -18,7 +18,7 @@ pub struct MusicGeneral {
     /// `MinDuration`: how long a piece plays at least before another situation may
     /// replace it. Stock 20.
     pub min_duration: f32,
-    /// `FadeTime`: length of the cross-fade between pieces. Stock 2.
+    /// `FadeTime`: how long the outgoing piece falls (100 → 60) before it is cut. Stock 2.
     pub fade_time: f32,
 }
 

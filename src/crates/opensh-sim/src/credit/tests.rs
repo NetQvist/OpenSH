@@ -95,6 +95,7 @@ fn losses_to_the_sea_and_others_are_not_credited() {
                 shooter: s.ai_boat,
                 torpedo: s.torpedo,
                 tube: 0,
+                aimed: None,
             },
         ),
         at(
@@ -131,6 +132,7 @@ fn the_players_hits_are_credited() {
                 shooter: s.player,
                 torpedo: s.torpedo,
                 tube: 1,
+                aimed: None,
             },
         )],
     );
@@ -228,6 +230,7 @@ fn several_boats_credit_the_last_hit() {
                     shooter: s.ai_boat,
                     torpedo: s.torpedo,
                     tube: 0,
+                    aimed: None,
                 },
             ),
             at(

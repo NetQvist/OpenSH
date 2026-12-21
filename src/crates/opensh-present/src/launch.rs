@@ -27,6 +27,7 @@ pub fn record(launches: &mut Vec<Launch>, events: &[SimEvent]) {
             shooter,
             torpedo,
             tube,
+            ..
         } = e.kind
         {
             launches.push(Launch {
@@ -55,6 +56,7 @@ mod tests {
                 shooter: UnitId(0),
                 torpedo: UnitId(torpedo),
                 tube: 1,
+                aimed: None,
             },
         };
         let mut l = Vec::new();

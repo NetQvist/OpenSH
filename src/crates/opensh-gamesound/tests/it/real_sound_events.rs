@@ -339,7 +339,7 @@ fn real_sound_events_back_in_harbour_is_normal() {
         if label != "oae" {
             assert_eq!(present, joy.tracks.len(), "[{label}]");
         }
-        // Out of harbour and back: Normal.
+        // In harbour and at sea: Normal; the mission's first track comes from `take_start`.
         let mut state = SimState::new(1);
         let class = state.add_class(UnitClass {
             name: "boat".into(),
@@ -358,8 +358,10 @@ fn real_sound_events_back_in_harbour_is_normal() {
         opensh_sim::fittings::set_harbour(&mut state, boat, true);
         assert_eq!(
             d.situation(&Snapshot::capture(&state), 0.0),
-            Situation::Begin
+            Situation::Normal
         );
+        assert!(d.take_start(), "the mission's start");
+        assert!(!d.take_start(), "once");
         // The situation is judged at the music's checks (`music::CHECK_INTERVAL`, 10 s):
         // each time is at or past the next check.
         opensh_sim::fittings::set_harbour(&mut state, boat, false);

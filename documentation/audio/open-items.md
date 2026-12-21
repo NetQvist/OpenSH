@@ -2,7 +2,7 @@
 
 ## Open items
 
-- To check in play: whether the music shuffles and cross-fades the way `MusicPlayer` does (the config only gives
+- To check in play: whether the music shuffles and hands over the way `MusicPlayer` does (the config only gives
   three timing values); the situation rules beyond the config
   (`documentation/game/sound.md`, "Music").
 - Exact meaning of `Play`, `Priority`, `Category` 1/5/6, mood letters.

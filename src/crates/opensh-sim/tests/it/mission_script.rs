@@ -154,6 +154,7 @@ fn player_torpedo_hit(state: &SimState, target: UnitId) -> Vec<SimEventKind> {
             shooter: player,
             torpedo,
             tube: 0,
+            aimed: None,
         },
         SimEventKind::TorpedoHit {
             torpedo,

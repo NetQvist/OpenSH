@@ -352,16 +352,14 @@ impl EventCam {
         for e in events {
             match &e.kind {
                 SimEventKind::TorpedoFired {
-                    shooter, torpedo, ..
+                    shooter,
+                    torpedo,
+                    aimed,
+                    ..
                 } if Some(*shooter) == player => {
                     let at = e.tick.seconds();
                     self.running.push((*torpedo, at));
-                    if let Some(ship) = snapshot
-                        .player
-                        .as_ref()
-                        .and_then(|p| p.tdc.as_ref())
-                        .and_then(|t| t.tdc.lock)
-                    {
+                    if let Some(ship) = *aimed {
                         self.aimed.push((*torpedo, ship));
                     }
                     if snapshot

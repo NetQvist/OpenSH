@@ -95,6 +95,7 @@ fn own_torpedoes_cheer_or_disappoint() {
             shooter: me,
             torpedo,
             tube: 0,
+            aimed: None,
         })
     };
     t.on_events(&[fired(fish)], at);

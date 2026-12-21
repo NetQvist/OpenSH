@@ -125,8 +125,9 @@ so a stopped boat shows no screw wash. Crash stop from flank to dead in the wate
 **Shaft speed (ships).** A ship's screws (`physics::shafts`, after the motion's step each
 tick) turn at a target from her engine throttle `r` by the revolutions law (*reference*):
 rated rpm × `((|s| + 1) s² / ((V + 1) V²))^⅓ × sign(s)`, `s = r·V`, `V` her top speed in
-m/s (`.sim` `Propulsion.max_speed`, *data*): the cube root of the hull law's power share,
-so full ahead turns the rated revolutions and a third about 0.35 of them (more than linear,
+m/s (`.sim` `Propulsion.max_speed`, *data*): the cube root of the hull law's power share
+(`model::motor_revolutions`, the same hull law the boats' screws, battery drain and fuel
+burn use), so full ahead turns the rated revolutions and a third about 0.35 of them (more than linear,
 the more so the slower the ship). Rated rpm: `.sim` `Propulsion.eng_rpm` (*data*), else
 the flank knots × 8 (*our choice*, `ShipParams::rated_rpm`). The target is × the share her
 damage leaves her engines (`damage::speed_factor`: her screws' revolution share by their

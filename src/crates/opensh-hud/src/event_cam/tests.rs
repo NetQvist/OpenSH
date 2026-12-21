@@ -175,12 +175,18 @@ fn event(t: u64, kind: SimEventKind) -> SimEvent {
 }
 
 fn fired(t: u64, torpedo: u32) -> SimEvent {
+    fired_at(t, torpedo, None)
+}
+
+/// A launch by the boat with her TDC locked on `aimed`.
+fn fired_at(t: u64, torpedo: u32, aimed: Option<UnitId>) -> SimEvent {
     event(
         t,
         SimEventKind::TorpedoFired {
             shooter: BOAT,
             torpedo: UnitId(torpedo),
             tube: 0,
+            aimed,
         },
     )
 }
@@ -318,6 +324,7 @@ fn launches_by_others_are_ignored() {
             shooter: UnitId(7),
             torpedo: UnitId(1),
             tube: 0,
+            aimed: None,
         },
     );
     cam.on_events(&[other], &snapshot(10, &[(1, true)]));
@@ -697,7 +704,7 @@ fn the_target_pass_shot_follows_the_torpedo_near_its_aimed_ship() {
         let mut cam = EventCam::new(true);
         cam.set_script(Some(all_shots()));
         let launch = aimed_snapshot(0, Some(DVec3::new(0.0, -3.0, -5.0)), ship);
-        cam.on_events(&[fired(0, 1)], &launch);
+        cam.on_events(&[fired_at(0, 1, Some(SHIP))], &launch);
         cam.observe(&aimed_snapshot(
             ticks(60.0),
             Some(ship + DVec3::new(x, -3.0, 200.5)),
@@ -748,7 +755,7 @@ fn the_impact_view_needs_the_end_near_the_aimed_ship() {
     let mut cam = EventCam::new(true);
     cam.set_script(Some(all_shots()));
     cam.on_events(
-        &[fired(0, 1)],
+        &[fired_at(0, 1, Some(SHIP))],
         &aimed_snapshot(0, Some(DVec3::new(0.0, -3.0, -5.0)), ship),
     );
     // On her starboard bow.
@@ -759,7 +766,7 @@ fn the_impact_view_needs_the_end_near_the_aimed_ship() {
     let mut cam = EventCam::new(true);
     cam.set_script(Some(all_shots()));
     cam.on_events(
-        &[fired(0, 1)],
+        &[fired_at(0, 1, Some(SHIP))],
         &aimed_snapshot(0, Some(DVec3::new(0.0, -3.0, -5.0)), ship),
     );
     let elsewhere = ship + DVec3::new(300.0, -4.0, 0.0);
@@ -778,7 +785,7 @@ fn the_cruise_shot_ends_beyond_the_event_range() {
     let mut cam = EventCam::new(true);
     cam.set_script(Some(all_shots()));
     cam.on_events(
-        &[fired(0, 1)],
+        &[fired_at(0, 1, Some(SHIP))],
         &aimed_snapshot(0, Some(DVec3::new(0.0, -3.0, -5.0)), ship),
     );
     cam.observe(&aimed_snapshot(
@@ -922,7 +929,10 @@ fn a_shot_out_of_the_event_range_does_not_cut_the_running_one() {
     };
     let mut cam = EventCam::new(true);
     cam.set_script(Some(all_shots()));
-    cam.on_events(&[fired(0, 1)], &with_plane(0, DVec3::new(0.0, -3.0, -5.0)));
+    cam.on_events(
+        &[fired_at(0, 1, Some(SHIP))],
+        &with_plane(0, DVec3::new(0.0, -3.0, -5.0)),
+    );
     let down = event(
         ticks(2.0),
         SimEventKind::AircraftDestroyed {

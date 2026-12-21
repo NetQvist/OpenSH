@@ -26,6 +26,8 @@ pub enum SimEventKind {
         torpedo: UnitId,
         /// Tube index.
         tube: u8,
+        /// The ship the shooter's TDC was locked on at the launch, if any.
+        aimed: Option<UnitId>,
     },
     /// A torpedo hit a hull and detonated.
     TorpedoHit {

@@ -270,6 +270,7 @@ pub(in crate::window) mod mission_reset_tests {
                 shooter: player,
                 torpedo: player,
                 tube: 0,
+                aimed: None,
             },
         };
         // Battle music while the boat's own torpedo runs, judged at the music's 10 s checks

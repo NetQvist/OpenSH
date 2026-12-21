@@ -38,8 +38,8 @@ torpedo icon per own torpedo in the water at the top left.
     (`LAUNCH_SHAKE_NEAR_M`) starts a small shake, 0.04 rad at 3 Hz for 3 s (`LAUNCH_SHAKE`, *reference*; the amplitude
     read as radians as the impact shake's), a triangle wave as below; the fallback launch shot takes it too (the
     check sees the camera over a calm sea).
-  - *Target pass* (`target_pass`): the aimed ship is the TDC's locked target in the snapshot published with the
-    launch. When a player's torpedo first comes strictly within 200 m of her reference point (`TARGET_PASS_M`,
+  - *Target pass* (`target_pass`): the aimed ship is the ship the TDC was locked on at the launch tick (carried by
+    the launch event, `SimEventKind::TorpedoFired::aimed`). When a player's torpedo first comes strictly within 200 m of her reference point (`TARGET_PASS_M`,
     *reference*), `Torpedo_Target_Left` starts on the torpedo (the shot's subject, *ours*), once per torpedo; on her starboard side (the sign of
     the torpedo's position across her length axis) the shot is mirrored across the torpedo's length axis (the data
     holds the left-hand shot only; *ours*). It ends with its life or when the torpedo ends.

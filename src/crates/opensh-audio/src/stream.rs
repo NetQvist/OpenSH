@@ -16,7 +16,7 @@ use crate::mp3::Mp3Reader;
 use crate::pcm::{self, Encoding, PcmBuffer};
 
 /// Seconds of decoded audio the ring holds by default (also the longest look-ahead the
-/// game can use to start a cross-fade before a piece ends).
+/// game can use to choose the next piece before one ends).
 pub const DEFAULT_RING_SECONDS: f32 = 4.0;
 
 /// Samples a step needs free in the ring before it decodes another chunk.

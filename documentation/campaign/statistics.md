@@ -5,9 +5,7 @@ From `tests/it/real_campaign.rs` (`real_campaign_monthly_north_atlantic`, `real_
 A "convoy" is a random sea group with at least 5 non-escort ships and at least 1 escort.
 The queries are asked without a patrol start, so instances on routes with chance back jumps
 are those set out within their head start before the time asked (`layers.md`, "Random
-layer"). To be re-measured: the layers' groups move at the mission layer's knot
-(`layers.md`, "Movement"), so their routes end about 0.1 % sooner; the group counts may
-move by a few.
+layer").
 
 | | Stock | OAE | GWX |
 |-|------:|----:|----:|

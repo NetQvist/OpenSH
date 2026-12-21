@@ -5,6 +5,12 @@ use crate::Ui;
 use crate::tree::NodeIndex;
 
 impl Hud {
+    /// The captain's log entry editor is open: it holds the keyboard, so the window sends
+    /// it every key (a station change closes it, [`Hud::update`]).
+    pub fn log_entry_open(&self) -> bool {
+        self.page_state.log_entry
+    }
+
     /// Pages the captain's log by whole screens of lines.
     pub(super) fn scroll_captains_log(&mut self, ui: &mut Ui) {
         let Some(t) = self
@@ -103,5 +109,52 @@ impl Hud {
             }
         }
         self.refresh(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Ui;
+    use crate::assets::{FontStore, TextureStore};
+    use crate::hud::{Hud, HudModel, Station};
+    use crate::screens::Input;
+    use crate::state::Key;
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::{MenuLayout, StringTable};
+
+    /// The open log entry takes typed text and keys; Escape closes it, and so does a station
+    /// change, after which keys are no longer taken.
+    #[test]
+    fn the_log_entry_holds_the_keyboard_until_closed() {
+        let ui = Ui {
+            vfs: opensh_vfs::Vfs::default(),
+            tree: UiTree::new(MenuLayout::parse(b""), CanvasPolicy::Auto),
+            strings: StringTable::parse(b""),
+            own: StringTable::default(),
+            textures: TextureStore::default(),
+            fonts: FontStore::default(),
+            help: Default::default(),
+        };
+        let mut hud = Hud::new(&ui);
+        let at = |station| HudModel {
+            station,
+            ..HudModel::default()
+        };
+        hud.update(&ui, at(Station::CaptainsLog));
+        assert!(!hud.log_entry_open());
+        assert!(
+            !hud.handle(&ui, &Input::Text("a".into())),
+            "closed: not taken"
+        );
+        hud.log_entry(&ui, Some(true));
+        assert!(hud.log_entry_open());
+        assert!(hud.handle(&ui, &Input::Text("a".into())));
+        assert!(hud.handle(&ui, &Input::Key(Key::Left)));
+        assert!(hud.handle(&ui, &Input::Key(Key::Escape)));
+        assert!(!hud.log_entry_open());
+        hud.log_entry(&ui, Some(true));
+        hud.update(&ui, at(Station::NavigationMap));
+        assert!(!hud.log_entry_open(), "a station change closes it");
+        assert!(!hud.handle(&ui, &Input::Key(Key::Left)));
     }
 }

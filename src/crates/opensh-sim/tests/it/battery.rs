@@ -438,6 +438,36 @@ fn flank_with_diesels_running_warns_when_the_rule_is_on() {
     assert_eq!(warned(true, EngineOrder::Full).1, None);
 }
 
+/// The charge the physics runs on the surface in recharge mode, as it publishes it for the
+/// fuel burn: declutched with both diesels whole, shared at the shaft's share with one
+/// damaged, none with the diesels past charging (the crew's repair still short of a quarter
+/// after the run) or on standard propulsion.
+#[test]
+fn the_charge_mode_follows_the_diesels() {
+    use opensh_sim::physics::ChargeMode;
+    let mode = |diesels: f64, recharge: bool| {
+        let (mut s, id) = boat(0.0, 8.0);
+        s.physics.set_battery(id, 0.5);
+        if diesels < 1.0 {
+            s.damage.set_system_health(id, BoatSystem::Diesels, diesels);
+        }
+        let mut events = Vec::new();
+        let orders = [
+            order(id, Command::Telegraph(EngineOrder::Standard)),
+            order(id, Command::Propulsion { recharge }),
+        ];
+        run(&mut s, &orders, 30.0, &mut events);
+        s.physics.charge_mode(id)
+    };
+    assert_eq!(mode(1.0, true), ChargeMode::Declutched);
+    match mode(0.5, true) {
+        ChargeMode::Shared { x } => assert!(x > 0.0 && x <= 1.0, "{x}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(mode(0.05, true), ChargeMode::None);
+    assert_eq!(mode(1.0, false), ChargeMode::None);
+}
+
 #[test]
 fn standard_propulsion_stops_the_charge_until_the_boat_dives() {
     let (mut s, id) = boat(0.0, 8.0);

@@ -183,6 +183,10 @@ pub(super) fn step_submarine(p: &SubmarineParams, row: &mut Row, body: &mut Body
         row.shaft_rpm = 0.0;
     }
     row.declutched = drive.charge_half;
+    // With one diesel damaged, the charging one's screw share, for the fuel burn
+    // ([`PhysicsState::charge_mode`]).
+    row.shared_charge = (p.electric.max_speed > 0.0 && on_diesels_charging(row, &hurt))
+        .then(|| charge_screw_share(p, row, cap));
     // Fully submerged the boat goes back to recharge mode, so she surfaces on it.
     if !surfaced && !row.snorkelling {
         row.standard_propulsion = false;
@@ -867,13 +871,19 @@ pub(super) fn charge_revolutions(p: &SubmarineParams, row: &Row, whole: bool, ca
     if whole {
         return r0;
     }
+    charge_screw_share(p, row, cap) * r0
+}
+
+/// The charging diesel's screw at its share x of its full revolutions with one diesel
+/// damaged (x of [`charge_revolutions`]): the shaft's revolutions over the diesels' rated
+/// ones, within the revolutions' cap `cap`; 0 without rated revolutions.
+fn charge_screw_share(p: &SubmarineParams, row: &Row, cap: f64) -> f64 {
     let rated = p.rated_rpm(true);
-    let x = if rated > 0.0 {
+    if rated > 0.0 {
         (row.shaft_rpm.abs() / rated).min(cap.min(1.0))
     } else {
         0.0
-    };
-    x * r0
+    }
 }
 
 /// The charging diesel's power share the charge takes first with one diesel damaged: the
