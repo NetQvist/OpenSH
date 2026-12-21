@@ -189,8 +189,8 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         }
         GunRole::Surface => state.guns.crew.deck_selection,
     };
-    // The player's deck gun: the nearest ship within the officer's selection range and
-    // the gun's reach.
+    // The player's deck gun: the nearest ship or surfaced boat within the officer's
+    // selection range and the gun's reach.
     let range = range
         .min(m.gun.table.max_range().max(m.gun.max_range))
         .min(row.engage[s].unwrap_or(f64::INFINITY));
@@ -198,7 +198,7 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         state,
         me,
         candidates()
-            .filter(|&t| state.units[t.index()].kind == UnitKind::Ship)
+            .filter(|&t| state.units[t.index()].kind == UnitKind::Ship || surfaced_boat(state, t))
             .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range)
             .filter(|&t| super::firing::bears(state, id, m, t)),
     )

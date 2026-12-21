@@ -220,7 +220,7 @@ fn real_fixes_gun_crews_firing_at_will_spare_friendly_and_neutral_units() {
 
 /// A surfaced enemy submarine is a target the deck gun takes when firing at will.
 #[test]
-#[ignore = "fault: the player's deck gun firing at will takes enemy ships only; a surfaced enemy boat is never offered"]
+#[ignore]
 fn real_fixes_a_surfaced_enemy_boat_is_offered_to_the_deck_gun() {
     par_sets(|set, vfs| {
         let catalog = UnitCatalog::build(vfs);
@@ -508,7 +508,7 @@ fn real_fixes_the_wounded_move_to_free_bunks_above_the_watch_compression() {
 /// for a while she makes no screw noise, and the dived boat's hydrophone loses her before
 /// she is gone.
 #[test]
-#[ignore = "fault: a foundering ship whose screws have stopped is still heard; her screw noise follows her engine throttle, not her turning screws"]
+#[ignore]
 fn real_fixes_a_sinking_ships_screws_stop_and_the_hydrophone_loses_her() {
     par_sets(|set, vfs| {
         let mut state = opensh_sim::mission::slice_scenario(vfs, 7)

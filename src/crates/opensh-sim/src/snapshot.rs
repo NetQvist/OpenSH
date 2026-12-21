@@ -203,15 +203,25 @@ pub fn shaft_rpm(state: &SimState, id: UnitId) -> f64 {
 
 /// A unit's throttle magnitude now, 0 ..= 1, the share the enemy hears her screws by
 /// (`sensors::acoustic::unit_noise`): a boat's shafts' share of her plant's rated
-/// revolutions (`|shaft_rpm|` over the rated rpm), a ship's engine throttle's magnitude; 0
-/// for a lost unit, a torpedo or an aircraft.
+/// revolutions (`|shaft_rpm|` over the rated rpm), a ship's engine throttle's magnitude but
+/// never more than the share of her rated revolutions her screws turn ([`view_shaft_share`]),
+/// so screws that have run down (engines out, a ship going down) make no noise; 0 for a lost
+/// unit, a torpedo or an aircraft.
 pub fn shaft_share(state: &SimState, id: UnitId) -> f64 {
     if !state.units[id.index()].alive {
         return 0.0;
     }
     match &state.class_of(id).params {
         ClassParams::Submarine(p) => submarine_shaft_share(state, id, p).min(1.0),
-        ClassParams::Ship(_) => state.physics.throttle(id).abs().min(1.0),
+        ClassParams::Ship(p) => {
+            let throttle = state.physics.throttle(id).abs().min(1.0);
+            let rated = p.rated_rpm();
+            if rated > 0.0 {
+                throttle.min(shaft_rpm(state, id).abs() / rated)
+            } else {
+                throttle
+            }
+        }
         ClassParams::Torpedo(_) | ClassParams::Aircraft(_) => 0.0,
     }
 }

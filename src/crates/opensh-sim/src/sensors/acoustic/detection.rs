@@ -214,17 +214,24 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
 }
 
 /// A unit's share of its class's full revolutions: speed over top speed (0 for a class
-/// without a top speed). Propeller revolutions follow speed (our reading of the share).
+/// without a top speed). Propeller revolutions follow speed (our reading of the share); a
+/// ship's never more than the share of her rated revolutions her screws turn
+/// (`snapshot::view_shaft_share`), so a ship running on with her screws stopped (engines
+/// out, going down) falls below the set's `RPMDetLevel` and is no longer heard.
 fn revolution_share(state: &SimState, id: UnitId) -> f64 {
-    let top = match &state.class_of(id).params {
-        ClassParams::Ship(p) => p.max_speed(),
-        ClassParams::Submarine(p) => p.ship.max_speed(),
-        _ => 0.0,
+    let (top, ship) = match &state.class_of(id).params {
+        ClassParams::Ship(p) => (p.max_speed(), true),
+        ClassParams::Submarine(p) => (p.ship.max_speed(), false),
+        _ => (0.0, false),
     };
-    if top > 0.0 {
-        state.bodies[id.index()].speed.abs() / top
+    if top <= 0.0 {
+        return 0.0;
+    }
+    let share = state.bodies[id.index()].speed.abs() / top;
+    if ship {
+        share.min(crate::snapshot::view_shaft_share(state, id))
     } else {
-        0.0
+        share
     }
 }
 
