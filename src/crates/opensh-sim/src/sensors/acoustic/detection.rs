@@ -13,9 +13,9 @@ use crate::weather::local_sea;
 /// band test needs a body, and the cloud is a metre or so across).
 const DECOY_HEIGHT: f64 = 1.0;
 
-/// Per-tick values every listener's passes read ([`update`]): the sea, the player, and
-/// per unit its contact class, operators, sensor factors and what it presents as a target
-/// (the per-unit lists borrowed from [`AcousticScratch`]).
+/// Per-tick values every listener's passes read ([`update`]): the sea, the player, the
+/// enemy's impairment totals, and per unit its contact class, operators and what it presents
+/// as a target (the per-unit lists borrowed from [`AcousticScratch`]).
 pub(super) struct Hearing<'a> {
     tick: Tick,
     n: usize,
@@ -32,8 +32,12 @@ pub(super) struct Hearing<'a> {
     play: &'a [UnitId],
     classes: &'a [ContactClass],
     operators: &'a [f64],
-    factors: crate::sensors::factors::AcousticFactors,
-    floors: &'a [Option<f64>],
+    /// The patrol's factors on the enemy's (hydrophone, sonar) health (`SensorFactors::
+    /// enemy_acoustic_scale`; 1 without the random sonar option).
+    enemy_scale: (f64, f64),
+    /// The enemy's impairment totals by player boat, worked out once this update
+    /// (`sensors::impairment`): read only.
+    impairment: &'a crate::sensors::impairment::Impairment,
     boats: &'a [bool],
     ai: &'a [bool],
     realistic: bool,
@@ -66,7 +70,6 @@ pub(crate) struct AcousticScratch {
     classes: Vec<ContactClass>,
     operators: Rows<f64>,
     noises: Rows<f64>,
-    floors: Rows<Option<f64>>,
     boats: Vec<bool>,
     ai: Vec<bool>,
     deaf: Rows<bool>,
@@ -86,6 +89,8 @@ pub(crate) struct AcousticScratch {
     near: Near,
     /// Per target: in water disturbed by depth charges.
     stirred: Rows<bool>,
+    /// The enemy's impairment totals this update (`sensors::impairment::compute`).
+    impairment: crate::sensors::impairment::Impairment,
 }
 
 /// What one enemy listener's passes read besides its own sets, refilled per listener: the
@@ -154,7 +159,9 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
     // worked out for them only; every other row gets what a gone unit gets.
     let mut play = std::mem::take(&mut buf.play);
     crate::scratch::refill(&mut play, state.live_ids().filter(|&id| !gone(id)));
-    let factors = fill_listeners(state, buf, known, &play, gone);
+    fill_listeners(state, buf, known, &play, gone);
+    // The enemy's impairment totals, once for every listener (`sensors::impairment`).
+    crate::sensors::impairment::compute(state, &mut buf.impairment);
     // `RealisticSensors` off: the player's hydrophone and sonar are not limited by the sea
     // or their own speed (`documentation/simulation/sensor-factors.md`, "Realistic sensors").
     let realistic = state.realism.realistic_sensors;
@@ -187,8 +194,8 @@ pub(super) fn hearing<'a>(state: &SimState, buf: &'a mut AcousticScratch) -> Hea
         play: &buf.play,
         classes: &buf.classes,
         operators: &buf.operators,
-        factors,
-        floors: &buf.floors,
+        enemy_scale: state.tuning.sensor_factors.enemy_acoustic_scale(state.seed),
+        impairment: &buf.impairment,
         boats: &buf.boats,
         ai: &buf.ai,
         realistic,
@@ -219,16 +226,16 @@ fn revolution_share(state: &SimState, id: UnitId) -> f64 {
     }
 }
 
-/// [`hearing`], the listeners' values: operators, radiated noise, the data set's sensor
-/// factors (returned) and the floor under each boat, which units are boats and which AI
-/// (`known`: the rows whose kind is already filled; `play`, `gone`: as in [`hearing`]).
+/// [`hearing`], the listeners' values: operators, radiated noise, which units are boats and
+/// which AI (`known`: the rows whose kind is already filled; `play`, `gone`: as in
+/// [`hearing`]).
 fn fill_listeners(
     state: &SimState,
     buf: &mut AcousticScratch,
     known: usize,
     play: &[UnitId],
     gone: impl Fn(UnitId) -> bool + Copy,
-) -> crate::sensors::factors::AcousticFactors {
+) {
     use crate::scratch::refill;
     let n = state.units.len();
     // The radio room's efficiency (1.0 without a crew) scales both sets' ranges.
@@ -252,15 +259,6 @@ fn fill_listeners(
     buf.shares.fill(n, 0.0, play.iter().copied(), |id| {
         revolution_share(state, id)
     });
-    // The data set's sensor factors (`factors`: year, near the surface, shallow water,
-    // thermal layers; stock none) and the sea floor under each boat they need.
-    let factors = crate::sensors::factors::acoustic(state);
-    buf.floors.fill(n, None, play.iter().copied(), |id| {
-        let (b, u) = (&state.bodies[id.index()], &state.units[id.index()]);
-        (factors.shallow_water.is_some() && u.kind == UnitKind::Submarine && !gone(id))
-            .then(|| state.seabed.depth_at(b.position.x, b.position.z))
-            .flatten()
-    });
     buf.boats.truncate(known);
     buf.boats.extend(
         state.units[known..n]
@@ -268,7 +266,6 @@ fn fill_listeners(
             .map(|u| u.kind == UnitKind::Submarine),
     );
     refill(&mut buf.ai, state.units.iter().map(|u| !u.player));
-    factors
 }
 
 /// [`hearing`], the targets' values: body, hull, keel and noise of every unit that can be
@@ -356,6 +353,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut near = std::mem::take(&mut buf.near);
     let mut stirred = std::mem::take(&mut buf.stirred);
     near.brute = state.scratch.brute_force;
+    // Spent detonations leave the impairment's ring; a blinding that ran out ends.
+    let tick = state.tick;
+    state.sensors.acoustic.impairment.expire(tick);
     let h = hearing(state, &mut buf);
     // Only the units in play make a target (every other row is `None`), in id order.
     near.index.rebuild(h.play.iter().filter_map(|&id| {
@@ -623,11 +623,16 @@ pub(super) fn hydrophone_pass(
             if h.shares[t] < set.rpm_level {
                 return None;
             }
-            let (fh, _) = if l.unlimited {
-                (1.0, 1.0)
+            // The enemy's: the patrol's factor on its health, its keys under the
+            // impairment total of the boat it listens for (the player's sets: neither).
+            let (fh, family) = if h.ai[o] {
+                let total = h.impairment.against(t).hydrophone;
+                (
+                    h.enemy_scale.0,
+                    cfg.hydrophone.impaired(AcousticKind::Hydrophone, total),
+                )
             } else {
-                h.factors
-                    .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
+                (1.0, cfg.hydrophone)
             };
             let heard = |distance, noise| Heard {
                 distance,
@@ -641,10 +646,10 @@ pub(super) fn hydrophone_pass(
                 wave_height: l.waves(),
                 health: hhealth * fh,
             };
-            let rate = acoustic_rate(&cfg.hydrophone, set, rule, &heard(g.range, noise));
+            let rate = acoustic_rate(&family, set, rule, &heard(g.range, noise));
             if rate > 0.0 && player {
                 // How loud it is: the rate against the set's at the boat.
-                let full = acoustic_rate(&cfg.hydrophone, set, rule, &heard(set.min_range, 1.0));
+                let full = acoustic_rate(&family, set, rule, &heard(set.min_range, 1.0));
                 let margin = if full > 0.0 {
                     (rate / full).min(0.999)
                 } else {
@@ -773,6 +778,18 @@ pub(super) fn sonar_pass(
     looks.retain(|k| k.listener != o as u32);
     let mut cursor = 0;
     for t in ears.near.visit.iter() {
+        // The enemy's sonar under the impairment total of the boat it listens for: its keys
+        // and its `Lose time` ÷ the total (the player's set: none).
+        let (fs, family, lose) = if h.ai[o] {
+            let total = h.impairment.against(t).sonar;
+            (
+                h.enemy_scale.1,
+                cfg.sonar.impaired(AcousticKind::Sonar, total),
+                cfg.sonar_decay / total,
+            )
+        } else {
+            (1.0, cfg.sonar, cfg.sonar_decay)
+        };
         let det = sset.filter(|_| t != o && !l.disturbed).and_then(|set| {
             let (tb, td, tk, _) = h.targets[t]?;
             let tk_height = td.height;
@@ -787,12 +804,6 @@ pub(super) fn sonar_pass(
             if !covers(set, &g, tk, top) {
                 return None;
             }
-            let (_, fs) = if l.unlimited {
-                (1.0, 1.0)
-            } else {
-                h.factors
-                    .ranges(h.ai[o], h.boats[t], okeel, tk, h.floors[t])
-            };
             let heard = |distance, area| Heard {
                 distance,
                 noise: 1.0,
@@ -807,7 +818,7 @@ pub(super) fn sonar_pass(
             };
             let area = echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top));
             if h.ai[o] && h.players.contains(&UnitId(t as u32)) {
-                let (strength, s) = ai_acoustic_strength(&cfg.sonar, set, &heard(g.range, area));
+                let (strength, s) = ai_acoustic_strength(&family, set, &heard(g.range, area));
                 looks.push(SonarLook {
                     listener: o as u32,
                     target: t as u32,
@@ -815,7 +826,7 @@ pub(super) fn sonar_pass(
                     s,
                 });
             }
-            let rate = acoustic_rate(&cfg.sonar, set, rule, &heard(g.range, area));
+            let rate = acoustic_rate(&family, set, rule, &heard(g.range, area));
             // A sweeping crew set finds only inside its sweep's window.
             let rate = if in_sweep_window(set, rule, &l.beams[1], g.bearing - ob.heading) {
                 rate
@@ -841,7 +852,7 @@ pub(super) fn sonar_pass(
                 cfg.sonar_decay
             },
             regain: regain(h, o, t),
-            slip: h.ai[o].then_some(cfg.sonar_decay),
+            slip: h.ai[o].then_some(lose),
             // Another sensor of the ship holds the target: ×200 (2.6 (A)).
             helped: h.ai[o] && ears.helped(acoustic.hydro.get(o, t), t),
             slip_key: 0,
@@ -894,6 +905,9 @@ fn decoy_pass(
         let body = decoy_body(d);
         let depth = -d.position.y;
         let boat = d.owner.index();
+        // The impairment total of the boat whose decoy it is.
+        let total = h.impairment.against(boat).sonar;
+        let family = cfg.sonar.impaired(AcousticKind::Sonar, total);
         let det = sset.filter(|_| !l.disturbed).and_then(|set| {
             if beyond(&ob, &body, set.max_range)
                 || acoustic.disturbed(d.position, tick, h.disturbance_time)
@@ -904,7 +918,6 @@ fn decoy_pass(
             if !covers(set, &g, depth, d.position.y + DECOY_HEIGHT) {
                 return None;
             }
-            let (_, fs) = h.factors.ranges(true, true, okeel, depth, None);
             let heard = Heard {
                 distance: g.range,
                 noise: 0.0,
@@ -915,9 +928,9 @@ fn decoy_pass(
                 target_height: DECOY_HEIGHT,
                 waves: l.waves(),
                 wave_height: l.waves(),
-                health: shealth * fs,
+                health: shealth * h.enemy_scale.1,
             };
-            let rate = acoustic_rate(&cfg.sonar, set, rule, &heard);
+            let rate = acoustic_rate(&family, set, rule, &heard);
             let open = in_sweep_window(set, rule, &l.beams[1], g.bearing - ob.heading);
             Some((if open { rate } else { 0.0 }, d.position, d.velocity))
         });
@@ -933,7 +946,7 @@ fn decoy_pass(
             crew: &crew,
             decay: crate::sensors::detect::CONTACT_GRACE,
             regain: 1.0,
-            slip: Some(cfg.sonar_decay),
+            slip: Some(cfg.sonar_decay / total),
             helped: false,
             slip_key: crate::rng::Stream::DecoyEcho.salt() ^ u64::from(d.id),
         };

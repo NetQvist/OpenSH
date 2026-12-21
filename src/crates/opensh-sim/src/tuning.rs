@@ -341,9 +341,9 @@ impl RangeRounding {
 pub struct Tuning {
     /// Time-compression caps of the attention events.
     pub attention: AttentionCaps,
-    /// How long a depth-charge explosion disturbs hydrophone and sonar (s; 0 = no
-    /// disturbance, stock and GWX; OAE: its tuning file). The extra `charge_deafening` gives
-    /// sets without one its own time (`sensors::acoustic::disturbance_time`).
+    /// How long the extra `charge_deafening`'s blanket lasts after a depth-charge explosion
+    /// (s; 0 = the extra's own time, stock and GWX; OAE: its tuning file). Without the extra
+    /// no set has the blanket (`sensors::acoustic::disturbance_time`).
     pub disturbance_time: f64,
     /// Equipment repair times × this (compartment structure, flooding and leak work
     /// unchanged; the packs' patch settings file `Val1`).

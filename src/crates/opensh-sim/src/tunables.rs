@@ -99,6 +99,9 @@ tunables! {
     /// How long a depth-charge burst deafens hydrophones and sonars with the extra charge_deafening where the data set's tuning gives no time.
     ChargeDeafeningTime = "sensors.charge_deafening_time",
         crate::sensors::acoustic::DISTURBANCE_TIME, 0.0, 600.0, "s", Guess;
+    /// The wind at which the enemy impairment's near-surface hydrophone share is full (calm: none).
+    NearSurfaceMaxWind = "sensors.near_surface_max_wind",
+        crate::sensors::impairment::NEAR_SURFACE_MAX_WIND, 1.0, 50.0, "m/s", Reference;
     /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
     PingBetrayalReach = "sensors.ping_betrayal_reach",
         crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;

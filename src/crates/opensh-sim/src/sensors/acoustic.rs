@@ -171,12 +171,13 @@ pub fn ping_loudness(range: f64, max_range: f64, caught: bool, roll: f64) -> f64
 /// Shortest interval between two "Enemy is pinging us" reports (s). *Guess*: about 3 game
 /// minutes.
 pub const PING_REPORT_INTERVAL: f64 = 180.0;
-/// After a depth-charge explosion the water is too disturbed for hydrophone and sonar
-/// within this radius (m), while a disturbance lasts ([`disturbance_time`]). *Guess.*
+/// With the extra `charge_deafening`, after a depth-charge explosion the water is too
+/// disturbed for hydrophone and sonar within this radius (m), while a disturbance lasts
+/// ([`disturbance_time`]). *Guess.*
 pub const DISTURBANCE_RADIUS: f64 = 400.0;
 /// How long the disturbance of the extra `charge_deafening` lasts (s) in a data set whose
 /// tuning gives none (the tunable `sensors.charge_deafening_time`). *Guess*, taken from
-/// the OAE tuning file's value (60 s, `notes/content/rules/misc.md`).
+/// the OAE tuning file's duration (60 s, `notes/content/rules/misc.md`).
 pub const DISTURBANCE_TIME: f64 = 60.0;
 /// Shortest interval between two reports of the same sound contact whose description
 /// (speed, closing, range class) changed (s). *Guess.*
@@ -391,8 +392,12 @@ pub struct AcousticState {
     silent: Vec<bool>,
     hydro: TrackTable,
     sonar: TrackTable,
-    /// Depth-charge explosions (position, tick) that still disturb the water.
+    /// Depth-charge explosions (position, tick) that still disturb the water (the extra
+    /// `charge_deafening`'s blanket, [`disturbance_time`]).
     disturbances: Vec<(DVec3, Tick)>,
+    /// The enemy impairment's ring of detonations, count of empty fire calls and blinding
+    /// (`super::impairment`; a save without it loads empty).
+    pub impairment: super::impairment::ImpairmentState,
     last_pinged: Vec<Option<Tick>>,
     /// Per unit: its last ping the player heard, or when its pinging started (`None` while
     /// the player hears none of its pings): the next comes [`ping_interval`] later
@@ -641,7 +646,8 @@ impl AcousticState {
         self.hydrophone_fix(observer, target).is_some()
     }
 
-    /// Records a depth-charge explosion that disturbs the water.
+    /// Records a depth-charge explosion that disturbs the water (the extra
+    /// `charge_deafening`'s blanket, [`disturbance_time`]).
     pub fn add_disturbance(&mut self, position: DVec3, tick: Tick) {
         self.disturbances.push((position, tick));
     }
@@ -657,18 +663,20 @@ impl AcousticState {
     }
 }
 
-/// How long a depth-charge explosion disturbs hydrophone and sonar (s): the data set's
-/// tuning (`Tuning::disturbance_time`: OAE's tuning file; none in stock and GWX), else with
-/// the extra `charge_deafening` the tunable `sensors.charge_deafening_time` (60 s), else 0:
-/// no disturbance.
+/// How long a depth-charge explosion deafens hydrophone and sonar within
+/// [`DISTURBANCE_RADIUS`] (s): only with the extra `charge_deafening`, for the data set's
+/// time (`Tuning::disturbance_time`: OAE's tuning file) or else the tunable
+/// `sensors.charge_deafening_time` (60 s); without the extra 0, no blanket in any set (OAE's
+/// charges act through the impairment totals instead, `super::impairment`).
 pub fn disturbance_time(state: &SimState) -> f64 {
+    if !state.fidelity.on(Switch::ChargeDeafening) {
+        return 0.0;
+    }
     let tuned = state.tuning.disturbance_time;
     if tuned > 0.0 {
         tuned
-    } else if state.fidelity.on(Switch::ChargeDeafening) {
-        state.tunables.get(Tunable::ChargeDeafeningTime)
     } else {
-        0.0
+        state.tunables.get(Tunable::ChargeDeafeningTime)
     }
 }
 
@@ -993,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn charge_deafening_only_where_tuned_or_switched_on() {
+    fn charge_deafening_only_with_the_extra() {
         let mut state = SimState::new(1);
         assert_eq!(disturbance_time(&state), 0.0, "stock and GWX: none");
         state.fidelity.set(Switch::ChargeDeafening, true);
@@ -1004,11 +1012,17 @@ mod tests {
             45.0,
             "the data set's own time wins"
         );
+        // Without the extra no set has the blanket, OAE's tuned time or not.
         state.fidelity.set(Switch::ChargeDeafening, false);
-        assert_eq!(disturbance_time(&state), 45.0);
+        assert_eq!(disturbance_time(&state), 0.0);
         // No time: nothing is disturbed, even right at the burst.
         let mut acoustic = AcousticState::default();
         acoustic.add_disturbance(DVec3::ZERO, Tick(10));
+        assert_eq!(
+            acoustic.impairment,
+            Default::default(),
+            "no ring without the data"
+        );
         assert!(!acoustic.disturbed(DVec3::ZERO, Tick(10), 0.0));
         assert!(acoustic.disturbed(DVec3::new(300.0, 0.0, 0.0), Tick(20), 60.0));
         assert!(!acoustic.disturbed(DVec3::new(500.0, 0.0, 0.0), Tick(20), 60.0));

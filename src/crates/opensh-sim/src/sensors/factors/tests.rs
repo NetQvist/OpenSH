@@ -1,36 +1,45 @@
 use super::*;
 
+/// Midnight UTC of a date as a Julian day.
+fn day(y: i32, m: u8, d: u8) -> JulianDay {
+    UtcDateTime::midnight(y, m, d).unwrap().julian_day()
+}
+
 #[test]
-fn stock_changes_nothing_and_the_year_softens_the_effects() {
+fn stock_changes_nothing_and_the_year_runs_by_the_hour() {
     let f = SensorFactors::default();
     assert!(f.is_empty());
-    assert_eq!(f.year_factor(Some(1943)), 1.0);
-    assert_eq!(
-        AcousticFactors::NONE.ranges(true, true, 10.0, 80.0, Some(20.0)),
-        (1.0, 1.0)
-    );
+    assert_eq!(f.year_factor(Some(day(1943, 7, 1))), 1.0);
+    // OAE's table (*data*).
     let f = SensorFactors {
-        year_effect: vec![(1939, 1.0), (1941, 0.9), (1943, 0.5), (1945, 0.1)],
+        year_effect: vec![
+            (1939, 1.0),
+            (1940, 1.0),
+            (1941, 0.9),
+            (1942, 0.8),
+            (1943, 0.5),
+            (1944, 0.3),
+            (1945, 0.1),
+        ],
         ..SensorFactors::default()
     };
-    assert_eq!(f.year_factor(Some(1938)), 1.0);
-    assert_eq!(f.year_factor(Some(1944)), 0.5);
-    let shallow = DepthEffect {
-        hydrophone: 0.0,
-        sonar: 8.0,
-        max_depth: 100.0,
-    };
-    let a = AcousticFactors {
-        year: 1.0,
-        shallow_water: Some(shallow),
-        ..AcousticFactors::NONE
-    };
-    // 50 m of water: weight 0.5, sonar range / 5.
-    let (h, s) = a.ranges(true, true, 5.0, 40.0, Some(50.0));
-    assert_eq!(h, 1.0);
-    assert!((s - 0.2).abs() < 1e-12);
-    let late = AcousticFactors { year: 0.1, ..a };
-    assert!(late.ranges(true, true, 5.0, 40.0, Some(50.0)).1 > 0.6);
+    assert_eq!(f.year_value(1938), 1.0);
+    assert_eq!(f.year_value(1944), 0.3);
+    assert_eq!(f.year_factor(None), 1.0);
+    // 1 January: this year's value; 1 July 1943 (hour 4344 of 8760): about halfway from
+    // 0.5 to 0.3.
+    assert!((f.year_factor(Some(day(1943, 1, 1))) - 0.5).abs() < 1e-12);
+    let july = f.year_factor(Some(day(1943, 7, 1)));
+    assert!(
+        (july - (0.5 - 0.2 * 4344.0 / 8760.0)).abs() < 1e-9,
+        "{july}"
+    );
+    assert!((july - 0.40).abs() < 0.005);
+    // The last entry holds after the table.
+    assert!((f.year_factor(Some(day(1945, 9, 1))) - 0.1).abs() < 1e-12);
+    // It rises nowhere it should fall: 1942 → 1943 falls smoothly through the year.
+    let late = f.year_factor(Some(day(1942, 12, 31)));
+    assert!(late > 0.5 && late < 0.502, "{late}");
 }
 
 fn season_region() -> (ThermalLayers, ThermalRegion) {
@@ -167,10 +176,4 @@ fn random_options_scale_per_patrol_and_only_the_enemy() {
     assert!((0..50).all(|s| (0.75..=1.25).contains(&f.thermocline_scale(s))));
     assert_eq!(SensorFactors::default().enemy_acoustic_scale(3), (1.0, 1.0));
     assert_eq!(SensorFactors::default().thermocline_scale(3), 1.0);
-    let a = AcousticFactors {
-        enemy_scale: (0.8, 1.1),
-        ..AcousticFactors::NONE
-    };
-    assert_eq!(a.ranges(true, true, 5.0, 40.0, None), (0.8, 1.1));
-    assert_eq!(a.ranges(false, false, 5.0, 40.0, None), (1.0, 1.0));
 }

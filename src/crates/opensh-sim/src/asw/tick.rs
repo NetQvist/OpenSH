@@ -141,6 +141,10 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         });
         jolt_boats(state, jolted, position, strength, range);
         state.sensors.acoustic.add_disturbance(position, tick);
+        // The data set's charge disturbance (OAE): a slot of the enemy impairment's ring.
+        if let Some(c) = state.tuning.sensor_factors.charge_disturbance {
+            state.sensors.acoustic.impairment.record_charge(tick, &c);
+        }
         events.push(SimEvent {
             tick,
             kind: SimEventKind::Explosion { position, strength },

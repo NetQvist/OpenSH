@@ -86,78 +86,154 @@ fn own_speed_dulls_the_set_in_a_straight_line() {
     }
 }
 
+/// The stopped boat at 20 m with four merchants at 8 kn heading east 14 km to her north (the
+/// first `near` m off), under the data set's sensor factors `factors`; each tick of
+/// `seconds` stepped, the ships her hydrophone holds. With a charge disturbance in
+/// `factors`, a charge goes off every 10 s, so the enemy's totals stay well above 1.
+fn convoy(
+    near: Option<f64>,
+    factors: opensh_sim::sensors::factors::SensorFactors,
+    seconds: u64,
+) -> Vec<Vec<UnitId>> {
+    let stir = factors.charge_disturbance;
+    let mut state = SimState::new(3);
+    state.tuning.sensor_factors = factors;
+    let sub = state.add_class(UnitClass {
+        name: "boat".into(),
+        model: String::new(),
+        params: ClassParams::Submarine(SubmarineParams::default()),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "merchant".into(),
+        model: String::new(),
+        params: ClassParams::Ship(ShipParams {
+            hull: HullDims {
+                length: 120.0,
+                beam: 16.0,
+                draught: 7.0,
+            },
+            unit_type: 102,
+            ..ShipParams::default()
+        }),
+    });
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        sub,
+        true,
+        Body {
+            position: DVec3::new(0.0, -20.0, 0.0),
+            // Heading east: the ships to the north are abeam, in the set's arc.
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Body::default()
+        },
+    );
+    let mut ships: Vec<UnitId> = Vec::new();
+    for k in 0..4 {
+        let r = if k == 0 {
+            near.unwrap_or(14_000.0)
+        } else {
+            14_000.0
+        };
+        ships.push(state.spawn(
+            "merchant",
+            UnitKind::Ship,
+            Side::Allies,
+            ship,
+            false,
+            Body {
+                position: DVec3::new(-600.0 + 400.0 * k as f64, 0.0, -r),
+                heading: std::f64::consts::FRAC_PI_2,
+                speed: 8.0 * KNOT,
+                ..Body::default()
+            },
+        ));
+    }
+    let mut events = Vec::new();
+    let mut held = Vec::new();
+    for k in 0..seconds * 20 {
+        if let Some(c) = stir.filter(|_| k % 200 == 0) {
+            let now = state.tick;
+            state.sensors.acoustic.impairment.record_charge(now, &c);
+        }
+        for &s in &ships {
+            state.bodies[s.index()].speed = 8.0 * KNOT;
+        }
+        state.bodies[boat.index()].position.y = -20.0;
+        state.bodies[boat.index()].speed = 0.0;
+        step(&mut state, &[], &mut events);
+        held.push(
+            ships
+                .iter()
+                .copied()
+                .filter(|&s| state.sensors.acoustic.hydrophone_fix(boat, s).is_some())
+                .collect(),
+        );
+    }
+    if stir.is_some() {
+        // The run was impaired for the enemy: the boat's hydrophone total is well above 1.
+        let mut out = opensh_sim::sensors::impairment::Impairment::default();
+        opensh_sim::sensors::impairment::compute(&state, &mut out);
+        let total = out.against(boat.index()).hydrophone;
+        assert!(total > 2.0, "the enemy's hydrophone total {total}");
+    }
+    held
+}
+
 /// The crew's rule has no threshold: four merchants at 8 kn 14 km off are all heard
 /// within three minutes, and one brought to 9 km too.
 #[test]
 fn a_convoy_14_km_off_is_heard() {
     let heard = |near: Option<f64>| {
-        let mut state = SimState::new(3);
-        let sub = state.add_class(UnitClass {
-            name: "boat".into(),
-            model: String::new(),
-            params: ClassParams::Submarine(SubmarineParams::default()),
-        });
-        let ship = state.add_class(UnitClass {
-            name: "merchant".into(),
-            model: String::new(),
-            params: ClassParams::Ship(ShipParams {
-                hull: HullDims {
-                    length: 120.0,
-                    beam: 16.0,
-                    draught: 7.0,
-                },
-                unit_type: 102,
-                ..ShipParams::default()
-            }),
-        });
-        let boat = state.spawn(
-            "boat",
-            UnitKind::Submarine,
-            Side::Axis,
-            sub,
-            true,
-            Body {
-                position: DVec3::new(0.0, -20.0, 0.0),
-                // Heading east: the ships to the north are abeam, in the set's arc.
-                heading: std::f64::consts::FRAC_PI_2,
-                ..Body::default()
-            },
-        );
-        let mut ships: Vec<UnitId> = Vec::new();
-        for k in 0..4 {
-            let r = if k == 0 {
-                near.unwrap_or(14_000.0)
-            } else {
-                14_000.0
-            };
-            ships.push(state.spawn(
-                "merchant",
-                UnitKind::Ship,
-                Side::Allies,
-                ship,
-                false,
-                Body {
-                    position: DVec3::new(-600.0 + 400.0 * k as f64, 0.0, -r),
-                    heading: std::f64::consts::FRAC_PI_2,
-                    speed: 8.0 * KNOT,
-                    ..Body::default()
-                },
-            ));
-        }
-        let mut events = Vec::new();
-        for _ in 0..180 * 20 {
-            for &s in &ships {
-                state.bodies[s.index()].speed = 8.0 * KNOT;
-            }
-            state.bodies[boat.index()].position.y = -20.0;
-            state.bodies[boat.index()].speed = 0.0;
-            step(&mut state, &[], &mut events);
-        }
-        ships
-            .iter()
-            .filter(|&&s| state.sensors.acoustic.hydrophone_fix(boat, s).is_some())
-            .count()
+        convoy(near, Default::default(), 180)
+            .last()
+            .map_or(0, Vec::len)
     };
     assert_eq!(heard(None), 4, "a convoy of 8 kn merchants 14 km off");
     assert_eq!(heard(Some(9000.0)), 4, "its nearest ship at 9 km");
+}
+
+/// The enemy impairment's totals act on the enemy's sets only
+/// (`documentation/simulation/sensor-factors.md`, "Impairment totals"): with OAE-like values
+/// and charges going off all the while (an enemy hydrophone total of about 4 to 7), the
+/// boat's own hydrophone near the surface hears tick for tick exactly as without them.
+#[test]
+fn the_enemy_impairment_leaves_the_boats_hydrophone_alone() {
+    use opensh_sim::sensors::factors::{DepthEffect, SensorFactors};
+    use opensh_sim::sensors::impairment::{ChargeDisturbance, OutOfCharges, ShallowWater};
+    let oae = SensorFactors {
+        year_effect: vec![(1939, 1.0), (1945, 0.1)],
+        charge_disturbance: Some(ChargeDisturbance {
+            duration: 60.0,
+            fading_point: 0.0,
+            hydrophone: 3.0,
+            sonar: 0.3,
+            own_hydrophone: 3.0,
+        }),
+        near_surface: Some(DepthEffect {
+            hydrophone: 1.5,
+            sonar: 0.0,
+            max_depth: 40.0,
+        }),
+        shallow_water: Some(ShallowWater {
+            effect: DepthEffect {
+                hydrophone: 4.0,
+                sonar: 8.0,
+                max_depth: 100.0,
+            },
+            linear: 0.3,
+            exponential: 0.1,
+        }),
+        out_of_charges: Some(OutOfCharges {
+            attempts: 60,
+            hours: 2.0,
+            message: 0,
+        }),
+        ..SensorFactors::default()
+    };
+    let near = Some(9000.0);
+    let stock = convoy(near, Default::default(), 120);
+    assert!(stock.iter().any(|h| !h.is_empty()), "something is heard");
+    assert_eq!(convoy(near, oae, 120), stock);
 }

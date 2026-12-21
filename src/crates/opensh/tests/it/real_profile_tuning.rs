@@ -113,6 +113,33 @@ fn real_profile_tuning_oae() {
         assert!((d.visibility_scale(0, 0.0, 0.0) - 0.25 / 0.8).abs() < 1e-6);
         assert!((d.visibility_scale(0, 1.0, 0.0) - 0.35 / 0.8).abs() < 1e-6);
         assert_eq!(d.visibility_scale(0, 1.0, 1.0), 1.0);
+        // The enemy impairment's values (`sensors::impairment`): the charge disturbance, the
+        // shallow-water blend, the out-of-charges rule and the year table.
+        let c = f.charge_disturbance.expect("charge disturbance");
+        assert_eq!((c.duration, c.fading_point), (60.0, 0.0));
+        assert_eq!((c.hydrophone, c.sonar, c.own_hydrophone), (3.0, 0.3, 0.0));
+        let s = f.shallow_water.expect("shallow water");
+        assert_eq!((s.effect.hydrophone, s.effect.sonar), (0.0, 8.0));
+        assert_eq!(
+            (s.effect.max_depth, s.linear, s.exponential),
+            (100.0, 0.3, 0.1)
+        );
+        let n = f.near_surface.expect("near surface");
+        assert_eq!((n.hydrophone, n.sonar, n.max_depth), (1.5, 0.0, 40.0));
+        let o = f.out_of_charges.expect("out of charges");
+        assert_eq!((o.attempts, o.hours, o.message), (60, 2.0, 0));
+        assert_eq!(
+            f.year_effect,
+            [
+                (1939, 1.0),
+                (1940, 1.0),
+                (1941, 0.9),
+                (1942, 0.8),
+                (1943, 0.5),
+                (1944, 0.3),
+                (1945, 0.1)
+            ]
+        );
     }
 }
 

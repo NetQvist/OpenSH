@@ -20,11 +20,46 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
         );
     }
     if on("Switch impact Shallow water on sensors on or off") {
-        f.shallow_water = depth_effect(
+        let effect = depth_effect(
             num("Effect of disturbance of Hydrophone in shallow water"),
             num("Effect of disturbance of Sonar in shallow water"),
             num("Maximum depth impact of sensors in shallow water"),
         );
+        f.shallow_water = (|| {
+            Some(opensh_sim::sensors::impairment::ShallowWater {
+                effect: effect?,
+                linear: num("Percentage lineair handling of effect with depth")?,
+                exponential: num("Percentage exponential factor (h) from seadepth")?,
+            })
+        })();
+    }
+    // The enemy impairment's charge disturbance and out-of-charges rule
+    // (`opensh_sim::sensors::impairment`).
+    if on(DATA_DISTURBANCE_SWITCH) {
+        f.charge_disturbance = (|| {
+            Some(opensh_sim::sensors::impairment::ChargeDisturbance {
+                duration: num(DATA_DISTURBANCE_TIME)?,
+                fading_point: num("Fading point of duration water disturbance DC (% of Duration)")?,
+                hydrophone: num("Effect of disturbance of Hydrophone per DC")?,
+                sonar: num("Effect of disturbance of Sonar per DC")?,
+                own_hydrophone: num("Effect of disturbance of Hydrophone uboat per DC")
+                    .unwrap_or(0.0),
+            })
+        })();
+    }
+    if on("Switch out of depth charge messages on or off") {
+        let whole = |v: f64| v.max(0.0).round() as u32;
+        f.out_of_charges = (|| {
+            Some(opensh_sim::sensors::impairment::OutOfCharges {
+                attempts: whole(num(
+                    "When out of DC's the destroyers will give up after this number of attempts",
+                )?),
+                hours: num(
+                    "Number of hours during which their sensors are not working and the u-boat can escape",
+                )?,
+                message: num("Menu id (en_menu.txt) for message out of Dc's").map_or(0, whole),
+            })
+        })();
     }
     if on("Switch Thermal layers or off") {
         let region = |name: &str| -> Option<ThermalRegion> {

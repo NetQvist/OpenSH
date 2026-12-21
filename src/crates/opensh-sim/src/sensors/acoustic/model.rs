@@ -141,6 +141,24 @@ impl AcousticFamily {
         }
     }
 
+    /// This family as an enemy listener of kind `kind` uses it under the impairment total
+    /// `total` (`sensors::impairment`; 1 changes nothing), on the data's own keys: a sonar's
+    /// `Detection time` × the total (slower to gain) and its `Sensitivity` ÷ it; a
+    /// hydrophone's `Noise factor` × the total (the boat is heard as if quieter), its
+    /// sensitivity and detection time kept. The sonar's `Lose time` ÷ the total is the
+    /// slip's (`detection`). [`AcousticFamily::ai_keys`] reads the result.
+    pub fn impaired(&self, kind: AcousticKind, total: f64) -> Self {
+        let mut f = *self;
+        match kind {
+            AcousticKind::Sonar => {
+                f.detection_time *= total;
+                f.sensitivity /= total;
+            }
+            AcousticKind::Hydrophone => f.noise *= total,
+        }
+        f
+    }
+
     /// The `Sensors.cfg` keys of the crew's rule for this family with the base rate of
     /// `set`'s record (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A):
     /// `detect::crew_base_rate` over the set's bearing sectors, both sides of the bow; no

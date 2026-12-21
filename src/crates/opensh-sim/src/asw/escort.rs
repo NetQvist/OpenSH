@@ -1045,7 +1045,9 @@ pub fn tell_datum(state: &mut SimState, id: UnitId, datum: DVec3) -> Result<(), 
 /// charge's default depth) ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`] (4.6 (A)) and
 /// no shallower than the ship's own safe setting ([`self_safe_setting`]); its own precision
 /// comes in [`super::launch`]. No charge goes in the water while a ship of her own side could
-/// be within its reach when it goes off ([`friend_in_reach`]).
+/// be within its reach when it goes off ([`friend_in_reach`]). With the data set's
+/// out-of-charges rule every rack and K-gun fire call goes to its count ([`fire_calls`]): an
+/// empty launcher calls when a loaded one in its place would fire by the clocks above.
 pub(crate) fn run_patterns(
     state: &mut SimState,
     launches: &mut Vec<(DVec3, usize, f64, f64)>,
@@ -1106,6 +1108,23 @@ pub(crate) fn run_patterns(
                 .collect(),
             Releases::Stick => Vec::new(),
         };
+        // The empty launchers' clocks, for the fire calls that find no charge (only with the
+        // data set's out-of-charges rule; the same draws as a loaded launcher's).
+        let empty_draws: Vec<(usize, f64)> = if state.tuning.sensor_factors.out_of_charges.is_some()
+        {
+            (0..nl)
+                .filter(|&k| state.asw.rows[i].launchers[k].ammo == 0)
+                .map(|k| {
+                    let r = draws
+                        .get(k)
+                        .copied()
+                        .unwrap_or_else(|| roll(state, tick, id, 0xD6_0000 + k as u64));
+                    (k, r)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         launches.clear();
         let row = &mut state.asw.rows[i];
         if row.reloads.len() < nl {
@@ -1125,6 +1144,27 @@ pub(crate) fn run_patterns(
             racks.iter().map(|&k| each.min(row.launchers[k].ammo)).sum()
         };
         let beside = from_stern.dot(right).abs() <= OVER_BOX;
+        // The fire calls of the empty launchers this tick: each in its window, its clock due
+        // (both doctrines; a K-gun reloaded).
+        let mut calls: Vec<(usize, bool)> = empty_draws
+            .iter()
+            .filter(|&&(k, r)| match row.launchers[k].kind {
+                LauncherKind::Rack => {
+                    along.abs() <= RACK_REACH
+                        && beside
+                        && speed > RACK_MIN_SPEED
+                        && rack_fires(speed, fresh, r)
+                }
+                LauncherKind::Thrower => {
+                    ahead.abs() <= KGUN_ALONG
+                        && side.abs() <= KGUN_SIDE
+                        && tick >= row.reloads[k]
+                        && kgun_fires(speed, r)
+                }
+                LauncherKind::Hedgehog => false,
+            })
+            .map(|&(k, _)| (k, false))
+            .collect();
         match tactics.releases {
             Releases::Clocks => {
                 // The racks: the aim within [`RACK_REACH`] of the stern along the hull and
@@ -1251,6 +1291,7 @@ pub(crate) fn run_patterns(
             );
             if strike_clear(&params, speed, lateral, behind, &hull, setting, depth) {
                 fired.push((pos, setting, params, salt));
+                calls.push((k, true));
             } else {
                 state.asw.rows[i].launchers[k].ammo += 1;
                 run.dropped -= 1;
@@ -1276,6 +1317,36 @@ pub(crate) fn run_patterns(
         row.run = Some(run);
         for (pos, setting, params, salt) in fired {
             launch(state, id, pos, setting, &params, salt, events);
+        }
+        fire_calls(state, &mut calls, events);
+    }
+}
+
+/// One escort's rack and K-gun fire calls of this tick (`calls`: launcher index, whether it
+/// released a charge), in launcher order, to the enemy impairment's out-of-charges count
+/// (`sensors::impairment::ImpairmentState::fire_call`; only with the data set's rule): an
+/// empty call adds one, a release sets it back to 0. When the blinding starts and the
+/// data's message id is not 0, [`SimEventKind::EscortsOutOfCharges`].
+fn fire_calls(state: &mut SimState, calls: &mut [(usize, bool)], events: &mut Vec<SimEvent>) {
+    let Some(rule) = state.tuning.sensor_factors.out_of_charges else {
+        return;
+    };
+    calls.sort_by_key(|&(k, _)| k);
+    let tick = state.tick;
+    for &(_, released) in calls.iter() {
+        if state
+            .sensors
+            .acoustic
+            .impairment
+            .fire_call(released, &rule, tick)
+            && rule.message != 0
+        {
+            events.push(SimEvent {
+                tick,
+                kind: SimEventKind::EscortsOutOfCharges {
+                    message: rule.message,
+                },
+            });
         }
     }
 }
@@ -1464,6 +1535,115 @@ fn fire_hedgehog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_fire_calls_count_in_launcher_order_and_a_message_marks_the_blinding() {
+        let rule = |message| crate::sensors::impairment::OutOfCharges {
+            attempts: 3,
+            hours: 2.0,
+            message,
+        };
+        let mut state = SimState::new(1);
+        let mut events = Vec::new();
+        // Without the data's rule nothing is counted.
+        fire_calls(
+            &mut state,
+            &mut [(0, false), (1, false), (2, false)],
+            &mut events,
+        );
+        assert_eq!(state.sensors.acoustic.impairment.empty_calls(), 0);
+        // In launcher order: launcher 0's release comes before 1's and 2's empty calls.
+        state.tuning.sensor_factors.out_of_charges = Some(rule(0));
+        fire_calls(
+            &mut state,
+            &mut [(2, false), (0, true), (1, false)],
+            &mut events,
+        );
+        assert_eq!(state.sensors.acoustic.impairment.empty_calls(), 2);
+        // The third empty call blinds the escorts; message id 0: no event.
+        fire_calls(&mut state, &mut [(4, false)], &mut events);
+        assert!(state.sensors.acoustic.impairment.blind(state.tick));
+        assert!(events.is_empty());
+        // Another mod's id: the event as the blinding starts.
+        let mut state = SimState::new(1);
+        state.tuning.sensor_factors.out_of_charges = Some(rule(4321));
+        fire_calls(
+            &mut state,
+            &mut [(0, false), (1, false), (2, false)],
+            &mut events,
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].kind,
+            SimEventKind::EscortsOutOfCharges { message: 4321 }
+        );
+    }
+
+    /// An escort over the boat with every rack and K-gun empty makes fire calls in her run
+    /// under either doctrine: at the rule's attempts the escorts are blinded, with the
+    /// message's event once; no charge goes in the water.
+    #[test]
+    fn an_empty_escort_over_the_boat_calls_until_the_escorts_are_blinded() {
+        use crate::fidelity::EscortDoctrine;
+        use crate::state::{Body, Side};
+        for doctrine in [EscortDoctrine::Faithful, EscortDoctrine::Hard] {
+            let mut state = SimState::new(5);
+            state.fidelity.escorts = doctrine;
+            state.tuning.sensor_factors.out_of_charges =
+                Some(crate::sensors::impairment::OutOfCharges {
+                    attempts: 5,
+                    hours: 1.0,
+                    message: 7,
+                });
+            let c = state.add_class(crate::asw::stand_in_escort_class());
+            let id = state.spawn(
+                "escort",
+                UnitKind::Ship,
+                Side::Allies,
+                c,
+                false,
+                Body {
+                    speed: 15.0 * KNOT,
+                    ..Body::default()
+                },
+            );
+            let length = state.damage.hull(id).expect("hull").length;
+            let body = state.bodies[id.index()];
+            let row = &mut state.asw.rows[id.index()];
+            assert!(
+                row.launchers
+                    .iter()
+                    .any(|l| matches!(l.kind, LauncherKind::Rack | LauncherKind::Thrower))
+            );
+            for l in &mut row.launchers {
+                l.ammo = 0;
+            }
+            row.mode = EscortMode::Attack;
+            row.run = Some(Run {
+                // Right over her stern: the racks' and the K-guns' windows both hold it.
+                aim: body.position - body.forward() * (length / 2.0),
+                ..Run::default()
+            });
+            let (mut launches, mut events) = (Vec::new(), Vec::new());
+            for _ in 0..60 * 20 {
+                run_patterns(&mut state, &mut launches, &mut events);
+                if state.sensors.acoustic.impairment.blind(state.tick) {
+                    break;
+                }
+                state.tick = Tick(state.tick.0 + 1);
+            }
+            assert!(
+                state.sensors.acoustic.impairment.blind(state.tick),
+                "{doctrine:?}: blinded within a minute over the boat"
+            );
+            let kinds: Vec<_> = events.iter().map(|e| &e.kind).collect();
+            assert_eq!(
+                kinds,
+                [&SimEventKind::EscortsOutOfCharges { message: 7 }],
+                "{doctrine:?}"
+            );
+        }
+    }
 
     #[test]
     fn own_charges_are_set_and_thrown_clear_of_the_ship() {

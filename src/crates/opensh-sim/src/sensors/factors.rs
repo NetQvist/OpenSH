@@ -1,17 +1,15 @@
 //! One mechanism for the data sets' extra sensor factors
 //! (`documentation/simulation/sensor-factors.md`, "Sensor factors"): the enemy's sensors by
-//! year of the war, a boat near the surface, shallow water, thermal layers and moonlight. Stock has none of them
+//! year of the war, the water stirred by depth charges, a boat near the surface, shallow
+//! water, thermal layers, escorts out of charges and moonlight. Stock has none of them
 //! ([`SensorFactors::default`] changes nothing); OAE's values come from its global tuning
 //! file (*data*, read by the executable: `opensh::profile::load_tuning`).
 //!
-//! The file names the effects and their sizes but not the arithmetic, so the forms here are
-//! *our reading*: an effect `e` with weight `w` (0..1, how fully it applies here) divides a
-//! sensor's range by `1 + e × w` ([`impairment`]); on the enemy's sensors `w` is also scaled
-//! by the year's factor (the file: 1 = "fully impacted by depth charges, thermal layers
-//! etc.", 0.1 = "slightly affected"). Weights fall linearly with depth to the effect's
-//! maximum depth.
+//! The acoustic groups act on the enemy's sensors through one hydrophone and one sonar total
+//! per player boat (`super::impairment`); this module holds the data's values, the year
+//! factor, the layer's depth and the interior's quiet under it.
 
-use opensh_core::astro::JulianDay;
+use opensh_core::astro::{JulianDay, UtcDateTime};
 
 /// A depth-limited effect on hydrophone and sonar (near the surface, shallow water).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -358,13 +356,17 @@ pub use opensh_core::visibility::nearest_fog_level as fog_level_of;
 /// (stock).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SensorFactors {
-    /// How strongly the effects below act on the enemy's sensors, by year (first year,
+    /// How strongly the acoustic effects act on the enemy's sensors, by year (first year,
     /// factor), oldest first; empty: fully (1).
     pub year_effect: Vec<(i32, f64)>,
+    /// The water stirred by each depth charge going off.
+    pub charge_disturbance: Option<super::impairment::ChargeDisturbance>,
     /// A boat near the surface is hidden in the waves' noise.
     pub near_surface: Option<DepthEffect>,
     /// Echoes in shallow water (the sea depth under the boat).
-    pub shallow_water: Option<DepthEffect>,
+    pub shallow_water: Option<super::impairment::ShallowWater>,
+    /// The escorts' sensors fail for a while once their fire calls keep finding no charge.
+    pub out_of_charges: Option<super::impairment::OutOfCharges>,
     /// Thermal layers.
     pub thermal: Option<ThermalLayers>,
     /// Moonlight on visual detection.
@@ -387,6 +389,8 @@ impl SensorFactors {
     /// True if nothing is set (stock).
     pub fn is_empty(&self) -> bool {
         self.near_surface.is_none()
+            && self.charge_disturbance.is_none()
+            && self.out_of_charges.is_none()
             && self.shallow_water.is_none()
             && self.thermal.is_none()
             && self.moonlight.is_none()
@@ -429,118 +433,34 @@ impl SensorFactors {
         Self::patrol_factor(seed, self.random_thermocline, 0x5448_4552)
     }
 
-    /// The enemy's year factor in `year`: the latest entry not after it (the first entry
-    /// before the table), 1 without a table or a year.
-    pub fn year_factor(&self, year: Option<i32>) -> f64 {
-        let Some(y) = year else { return 1.0 };
+    /// The year table's value for `year`: the latest entry not after it (the first entry
+    /// before the table), 1 without a table.
+    pub fn year_value(&self, year: i32) -> f64 {
         self.year_effect
             .iter()
             .rev()
-            .find(|(from, _)| *from <= y)
+            .find(|(from, _)| *from <= year)
             .or(self.year_effect.first())
             .map_or(1.0, |(_, f)| f.max(0.0))
     }
-}
 
-/// A sensor's range multiplier under effect `effect` at weight `weight`: 1 / (1 + e × w).
-/// *Our reading.*
-pub fn impairment(effect: f64, weight: f64) -> f64 {
-    1.0 / (1.0 + effect.max(0.0) * weight.max(0.0))
-}
-
-/// What the acoustic sensors need of the factors for one update.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AcousticFactors {
-    /// The year factor on the enemy's sensors.
-    pub year: f64,
-    /// Near the surface.
-    pub near_surface: Option<DepthEffect>,
-    /// Shallow water.
-    pub shallow_water: Option<DepthEffect>,
-    /// The thermal layer here: (depth m, region).
-    pub layer: Option<(f64, ThermalRegion)>,
-    /// The patrol's factors on the enemy's (hydrophone, sonar) ranges (random sonar).
-    pub enemy_scale: (f64, f64),
-}
-
-impl AcousticFactors {
-    /// None of them.
-    pub const NONE: AcousticFactors = AcousticFactors {
-        year: 1.0,
-        near_surface: None,
-        shallow_water: None,
-        layer: None,
-        enemy_scale: (1.0, 1.0),
-    };
-
-    /// The (hydrophone, sonar) range multipliers for a listener at keel depth `listener`
-    /// against a target at keel depth `target` with `floor` m of water under it (`None`:
-    /// deep), for an enemy (AI) listener (`enemy`: the year factor applies) or the player's
-    /// own (near the surface only for the listener itself, thermal layers, no year factor).
-    /// Near the surface and shallow water act on the enemy only against a boat
-    /// (`boat_target`).
-    pub fn ranges(
-        &self,
-        enemy: bool,
-        boat_target: bool,
-        listener: f64,
-        target: f64,
-        floor: Option<f64>,
-    ) -> (f64, f64) {
-        let year = if enemy { self.year } else { 1.0 };
-        let (mut h, mut s) = (1.0, 1.0);
-        if let Some(e) = self.near_surface.filter(|_| boat_target || !enemy) {
-            // The enemy hears a boat near the surface worse; the boat near the surface
-            // hears worse itself.
-            let w = e.weight(if enemy { target } else { listener }) * year;
-            h *= impairment(e.hydrophone, w);
-            s *= impairment(e.sonar, w);
-        }
-        if enemy
-            && boat_target
-            && let (Some(e), Some(floor)) = (self.shallow_water, floor)
-        {
-            let w = e.weight(floor) * year;
-            h *= impairment(e.hydrophone, w);
-            s *= impairment(e.sonar, w);
-        }
-        if let Some((depth, r)) = self.layer {
-            let (top, bottom) = if listener < target {
-                (listener, target)
-            } else {
-                (target, listener)
-            };
-            if top < depth && bottom > depth {
-                let w = (1.0 - (r.k.min(0.0) * (bottom - depth)).exp()).clamp(0.0, 1.0) * year;
-                h *= impairment(r.hydrophone, w);
-                s *= impairment(r.sonar, w);
-            }
-        }
-        if enemy {
-            h *= self.enemy_scale.0;
-            s *= self.enemy_scale.1;
-        }
-        (h, s)
-    }
-}
-
-/// The factors for this update of the acoustic sensors: the year from the mission's
-/// clock, the thermal region at the player's latitude (else the mission origin's), its
-/// layer depth under the wind here.
-pub fn acoustic(state: &crate::state::SimState) -> AcousticFactors {
-    let f = &state.tuning.sensor_factors;
-    if f.is_empty() {
-        return AcousticFactors::NONE;
-    }
-    let clock = state.sensors.sky;
-    let seconds = state.tick.0 as f64 / f64::from(crate::time::TICKS_PER_SECOND);
-    let year = clock.map(|c| year_of(c.time_at(seconds as u64)));
-    AcousticFactors {
-        year: f.year_factor(year),
-        near_surface: f.near_surface,
-        shallow_water: f.shallow_water,
-        layer: layer_here(state),
-        enemy_scale: f.enemy_acoustic_scale(state.seed),
+    /// The enemy's year factor at instant `at`: linear by the hour of the year from this
+    /// year's value ([`SensorFactors::year_value`]) to the next year's (the last entry holds
+    /// after the table); 1 without a table or an instant.
+    pub fn year_factor(&self, at: Option<JulianDay>) -> f64 {
+        let Some(t) = at.filter(|_| !self.year_effect.is_empty()) else {
+            return 1.0;
+        };
+        let year = t.to_utc().year;
+        let (this, next) = (self.year_value(year), self.year_value(year + 1));
+        let start = |y: i32| UtcDateTime::midnight(y, 1, 1).map(|u| u.julian_day().0);
+        let (Some(a), Some(b)) = (start(year), start(year + 1)) else {
+            return this;
+        };
+        let hours = ((b - a) * 24.0).round().max(1.0);
+        // Whole hours; the small margin keeps an exact hour from falling to the one before.
+        let hour = ((t.0 - a) * 24.0 + 1.0e-6).floor().clamp(0.0, hours);
+        this + (next - this) * hour / hours
     }
 }
 

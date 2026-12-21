@@ -25,6 +25,7 @@ pub mod detect;
 pub mod factors;
 pub mod firelight;
 mod grace;
+pub mod impairment;
 pub mod intercept;
 pub mod library;
 mod observer;
