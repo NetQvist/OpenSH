@@ -173,3 +173,40 @@ fn real_refit_two_patrols_buy_and_fit() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// An approved transfer says so in every set's own words, and moves the career.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_refit_an_approved_transfer_says_so() {
+    use opensh_campaign::career::TOP_RANK;
+    use opensh_ui::screens::career_desk::CareerDesk;
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let id = SetRules::detect(&vfs).profile;
+        let profile = save_profile(&vfs, id);
+        let data = CareerData::load(&vfs);
+        let menu = vfs.read("data/Menu/en_menu.txt").expect("menu strings");
+        let strings = opensh_formats::menu::StringTable::parse(&menu);
+        let mut career = data
+            .new_career("Test", 0, 0, Vec::new(), 3)
+            .expect("a career");
+        // The top rank transfers without a waiting period.
+        (career.rank, career.renown) = (TOP_RANK, 0.0);
+        let to = data.transfer_targets(&career)[0];
+        let dir =
+            std::env::temp_dir().join(format!("opensh-desk-test-{label}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("desk.career");
+        write_save(&path, &career, &profile).unwrap();
+        let desk = desk::GameDesk::new(&vfs, id).unwrap();
+        let said = desk.transfer(&path, to).expect("approved");
+        let text = said.string.and_then(|s| strings.get(s)).unwrap_or_default();
+        assert!(
+            text.to_lowercase().contains("approved"),
+            "{label}: {:?} {text}",
+            said.string
+        );
+        let career = read_save(&path, &profile).unwrap();
+        assert_eq!(career.flotilla, to, "{label}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

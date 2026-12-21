@@ -23,8 +23,8 @@ use opensh_vfs::Vfs;
 
 use super::career::{read_save, write_save};
 
-/// `Request approved` (`Page_Transfer`).
-const TRANSFER_APPROVED: u32 = 91;
+/// `Request approved` (`Page_Transfer`; 91 is its `No request`, 92 `Request denied`).
+const TRANSFER_APPROVED: u32 = 93;
 /// First menu string of the qualifications (365 Watchman .. 373 Repair).
 const QUALIFICATION_STRING: u32 = 365;
 /// The officer faces of the data (`Off0<a><b>`: three faces, each with the peaked cap in
