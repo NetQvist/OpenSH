@@ -138,6 +138,9 @@ tunables! {
     /// How close the listener of an attack plan comes to the remembered contact while the others attack.
     AswListenerStandoff = "asw.listener_standoff",
         crate::asw::escort::LISTENER_STANDOFF, 0.0, 500.0, "m", Ours;
+    /// The weight of the formation's course against the way out from its centre in the direction a screen escort sweeps out.
+    ConvoySweepAhead = "convoy.sweep_ahead_share",
+        crate::convoy::SWEEP_AHEAD_SHARE, 0.0, 2.0, "x", Guess;
     /// How often an aircraft's homing torpedo checks whether it reaches the boat.
     AirHomingCheckInterval = "air.homing_check_interval",
         crate::air::homing::CHECK_INTERVAL, 0.05, 60.0, "s", Guess;

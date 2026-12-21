@@ -1,9 +1,10 @@
 //! An enemy active sonar's pings, one by one (`PingHeard`), and the rate-limited
 //! "Enemy is pinging us" report (`Pinged`) that comes with a heard ping: tied to the sonar's
 //! own result (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A);
-//! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`). The boat's own
-//! manual ping and echo sounding: their range error and that no enemy hears them (the
-//! extra `ping_betrayal` aside); an escort's hydrophone beside a pattern of charges.
+//! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`); the sonar detects
+//! whether or not it pings. Decoys as sonar targets of their own. The boat's own manual
+//! ping and echo sounding: their range error and that no enemy hears them (the extra
+//! `ping_betrayal` aside); an escort's hydrophone beside a pattern of charges.
 
 use glam::DVec3;
 
@@ -14,13 +15,14 @@ use opensh_sim::physics::{HullDims, KNOT, ShipParams};
 use opensh_sim::sensors::acoustic::{
     AcousticSet, PING_RANGE_ERROR, PING_REPORT_INTERVAL, ping_interval,
 };
+use opensh_sim::sensors::library::DecoyType;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Command, Order, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitId, UnitKind, step,
 };
 
-/// The player's boat 1 km ahead of a stopped enemy ship whose active sonar is on (`on`),
-/// her reference point `depth` m down (her keel 4.8 m deeper).
+/// The player's boat 1 km ahead of a stopped enemy ship fitted with an active sonar (`on`;
+/// else none), her reference point `depth` m down (her keel 4.8 m deeper).
 fn world_at(side: Side, on: bool, depth: f64) -> (SimState, UnitId, UnitId) {
     let mut state = SimState::new(7);
     let b = state.add_class(boat_class());
@@ -49,9 +51,8 @@ fn world_at(side: Side, on: bool, depth: f64) -> (SimState, UnitId, UnitId) {
         },
     );
     let ship = state.spawn("ship", UnitKind::Ship, side, s, false, Body::default());
-    let acoustic = &mut state.sensors.acoustic;
-    acoustic.set_sets(ship, None, Some(AcousticSet::ai_sonar()));
-    acoustic.set_sonar_active(ship, on);
+    let sonar = on.then(AcousticSet::ai_sonar);
+    state.sensors.acoustic.set_sets(ship, None, sonar);
     (state, boat, ship)
 }
 
@@ -109,6 +110,8 @@ fn each_ping_is_heard_and_the_report_comes_with_the_first() {
     let (mut state, boat, ship) = world(Side::Allies, true);
     let events = run(&mut state, 180.0);
     assert!(state.sensors.acoustic.sonar_fix(ship, boat).is_some());
+    // Her pinging state follows the pings heard.
+    assert!(state.sensors.acoustic.sonar_active(ship));
     let pings = times(
         &events,
         |k| matches!(k, SimEventKind::PingHeard { by, target, .. } if *by == ship && *target == boat),
@@ -178,7 +181,7 @@ fn a_boat_out_of_the_sonars_band_is_not_pinged() {
 }
 
 #[test]
-fn no_pings_from_a_silent_sonar_or_a_friend() {
+fn no_pings_from_a_ship_without_a_sonar_or_a_friend() {
     for (side, on) in [(Side::Allies, false), (Side::Axis, true)] {
         let (mut state, ..) = world(side, on);
         let events = run(&mut state, 45.0);
@@ -233,6 +236,111 @@ fn a_ship_with_no_contact_of_the_boat_never_pings() {
         pings.iter().all(|&t| t >= first_fix - 1.0),
         "{pings:?} {first_fix}"
     );
+}
+
+/// The player's boat 60 m down and stopped at the origin with a decoy launcher; two enemy
+/// escorts (sonar and hydrophone) 800 m east and 900 m west of her and a third with a
+/// hydrophone only 700 m south (seed `seed`).
+fn decoy_world(seed: u64) -> (SimState, UnitId, [UnitId; 3]) {
+    let mut state = SimState::new(seed);
+    let b = state.add_class(boat_class());
+    let e = state.add_class(asw::stand_in_escort_class());
+    let boat = state.spawn(
+        "boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        b,
+        true,
+        Body {
+            position: DVec3::new(0.0, -60.0, 0.0),
+            ..Body::default()
+        },
+    );
+    let mut escort = |x: f64, z: f64| {
+        state.spawn(
+            "escort",
+            UnitKind::Ship,
+            Side::Allies,
+            e,
+            false,
+            Body {
+                position: DVec3::new(x, 0.0, z),
+                ..Body::default()
+            },
+        )
+    };
+    let escorts = [escort(800.0, 0.0), escort(-900.0, 0.0), escort(0.0, 700.0)];
+    state
+        .sensors
+        .acoustic
+        .set_sets(escorts[2], Some(AcousticSet::ai_hydrophone()), None);
+    state.sensors.decoys.set_launcher(
+        boat,
+        Some(DecoyType {
+            life: 900.0,
+            ..DecoyType::stock_first()
+        }),
+    );
+    (state, boat, escorts)
+}
+
+#[test]
+fn one_decoy_draws_one_pinging_escort_of_two_and_never_a_hydrophone() {
+    // A decoy is a sonar target of its own: each pinging escort holds it and the boat, and
+    // the target choice (fewest other ships, then the nearer) puts one on each. It makes no
+    // noise: the escort that only listens stays on the boat.
+    for seed in 1..=4 {
+        let (mut state, boat, [a, b, c]) = decoy_world(seed);
+        for _ in 0..120 {
+            run(&mut state, 1.0);
+            let a_ = &state.sensors.acoustic;
+            if a_.sonar_fix(a, boat).is_some() && a_.sonar_fix(b, boat).is_some() {
+                break;
+            }
+        }
+        let acoustic = &state.sensors.acoustic;
+        assert!(
+            acoustic.sonar_fix(a, boat).is_some() && acoustic.sonar_fix(b, boat).is_some(),
+            "{seed}: both sonars hold her"
+        );
+        assert!(
+            acoustic.sonar_active(a) && acoustic.sonar_active(b) && !acoustic.sonar_active(c),
+            "{seed}: the two sonars ping her"
+        );
+        step(
+            &mut state,
+            &[Order {
+                unit: boat,
+                command: Command::LaunchDecoy,
+            }],
+            &mut Vec::new(),
+        );
+        assert_eq!(state.sensors.decoys.decoys().len(), 1, "{seed}");
+        run(&mut state, 60.0);
+        let acoustic = &state.sensors.acoustic;
+        let decoy = state.sensors.decoys.decoys()[0].clone();
+        let on_decoy = [a, b]
+            .iter()
+            .filter(|&&e| acoustic.sonar_follows_decoy(e, boat) == Some(decoy.id))
+            .count();
+        assert_eq!(on_decoy, 1, "{seed}: one escort of two on the decoy");
+        for e in [a, b] {
+            let fix = acoustic.sonar_fix(e, boat).expect("held");
+            let on = if acoustic.sonar_follows_decoy(e, boat).is_some() {
+                decoy.position
+            } else {
+                state.bodies[boat.index()].position
+            };
+            assert!((fix.position - on).length() < 1.0, "{seed}: {fix:?}");
+        }
+        // The listener: no sonar fix, never a decoy, and its bearing on the boat.
+        assert!(acoustic.sonar_fix(c, boat).is_none());
+        assert_eq!(acoustic.sonar_follows_decoy(c, boat), None);
+        if let Some(f) = acoustic.hydrophone_fix(c, boat) {
+            let at = state.bodies[boat.index()].position;
+            assert!((f.position - at).length() < 1.0, "{seed}: {f:?}");
+        }
+    }
 }
 
 /// An escort (stock stand-in corvette, hydrophone only, stopped at the origin) and the

@@ -1,21 +1,22 @@
 //! Sonar decoys (`documentation/simulation/sensors-radar.md`, "Radar, warning receivers and decoys"):
 //! a boat fitted with a decoy type (`Sensors.sim` `amun_Bold` + `wpn_BoldsLauncher`,
-//! `sensors::library`) ejects one astern on the player's order; the decoy hangs at the depth it
-//! was launched at and gives active sonar an echo of its `surface` for its `life_time`.
-//! Its `noise` is 0 in every set: hydrophones do not hear it.
+//! `sensors::library`) ejects one astern on the player's order; the decoy drifts at the depth
+//! it was launched at and gives active sonar an echo of its `surface` for its `life_time`,
+//! then sinks away and gives none. Its `noise` is 0 in every set: hydrophones never hear it.
 //!
-//! The doctrine rule (twoteam/behaviour_spec_two_team.md 2.14 (A): a decoy works for its data
-//! `life_time` and is never seen through; to sonar it looks a little larger than a boat, so
-//! it is often preferred): an escort whose sonar covers a live decoy of the boat it pings
-//! takes the decoy for the boat with the chance decoy echo / (decoy echo + the boat's echo),
-//! drawn once per escort and decoy, for as long as the decoy lives. The hook is in
-//! `sensors::acoustic` (the sonar and hydrophone steps), so the escorts' own code (`asw`)
-//! needs no change.
+//! A decoy is a target of its own in the enemy sonars' tables ([`DecoyEchoes`]): a short-lived
+//! submarine-kind echo with no noise. Each enemy sonar finds it by the common detection rule
+//! (its echo area in place of the boat's) and holds it as a track of its own. While a sonar
+//! holds more than one echo of a boat (the boat's own and her decoys'), the ship follows one
+//! of them by the target choice (fewest other ships on it, then the nearer, the present one
+//! kept unless another lies [`crate::asw::escort::TARGET_NEARER`] nearer), and her sonar's fix
+//! of the boat is the followed echo's (`AcousticState::sonar_fix`). So escorts tend to split
+//! between the boat and her decoy, and a decoy is never seen through while it works.
 
 use glam::DVec3;
 
-use super::SURFACED_MAX_DEPTH;
 use super::library::DecoyType;
+use super::{SURFACED_MAX_DEPTH, Track};
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
@@ -27,6 +28,8 @@ pub const RELOAD_TIME: f64 = 10.0;
 pub const STOP_TIME: f64 = 4.0;
 /// Equipment slot of the decoy launcher (`Basic.cfg`; stern room).
 pub const LAUNCHER_SLOT: u16 = 42;
+/// A decoy's echo area (m²) when its data node gives no `surface`. *Reference.*
+pub const DEFAULT_SURFACE: f64 = 300.0;
 /// Why a launch was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecoyRefusal {
@@ -77,24 +80,6 @@ pub struct DecoyLauncherView {
     pub life: f64,
 }
 
-/// An escort that took a decoy for the boat, and since when.
-#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-struct Taken {
-    observer: u32,
-    decoy: u32,
-    at: Tick,
-}
-
-/// A decoy taken for the boat by one sensor: the detection rate, where, how it moves.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Lure {
-    pub(crate) rate: f64,
-    pub(crate) position: DVec3,
-    pub(crate) velocity: DVec3,
-    pub(crate) decoy: u32,
-}
-
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Row {
@@ -104,17 +89,6 @@ struct Row {
     last: Option<Tick>,
 }
 
-/// What [`DecoyState::lure`] is asked about: the seed, the listening unit and where it is,
-/// the boat it listens for, and her echo area (the chance a decoy fools the escort).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct LureQuery {
-    pub seed: u64,
-    pub observer: UnitId,
-    pub observer_position: DVec3,
-    pub target: UnitId,
-    pub boat_echo: f64,
-}
-
 /// Launchers (one row per unit) and the decoys in the water (part of `SensorState`).
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -122,7 +96,6 @@ pub struct DecoyState {
     rows: Vec<Row>,
     decoys: Vec<Decoy>,
     next_id: u32,
-    taken: Vec<Taken>,
 }
 
 impl DecoyState {
@@ -177,80 +150,161 @@ impl DecoyState {
     }
 }
 
-impl DecoyState {
-    /// Records that `observer`'s sonar took `decoy` for the boat at `tick` (the first time
-    /// counts).
-    pub(crate) fn note_taken(&mut self, observer: UnitId, decoy: u32, tick: Tick) {
-        if !self
-            .taken
+/// One enemy sonar's echo of one decoy: its own track (part of [`DecoyEchoes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Echo {
+    listener: u32,
+    decoy: u32,
+    /// The boat that launched it.
+    boat: u32,
+    track: Track,
+}
+
+/// Which echo of a boat with decoys out one enemy sonar follows: her own (`decoy` `None`) or
+/// one of her decoys'.
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Follow {
+    listener: u32,
+    boat: u32,
+    decoy: Option<u32>,
+}
+
+/// The decoys as targets in the enemy sonars' tables (part of `AcousticState`, saved with
+/// it): each sonar's track of each decoy it looks at, and per sonar and boat with decoys out
+/// the echo it follows (see the module docs).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct DecoyEchoes {
+    echoes: Vec<Echo>,
+    follows: Vec<Follow>,
+}
+
+impl DecoyEchoes {
+    /// Drops the echoes of decoys no longer in the water and the choices of boats with none
+    /// left (`live`: the decoys working now).
+    pub(super) fn prune(&mut self, live: &[Decoy]) {
+        if self.echoes.is_empty() && self.follows.is_empty() {
+            return;
+        }
+        self.echoes.retain(|e| live.iter().any(|d| d.id == e.decoy));
+        self.follows.retain(|f| {
+            live.iter().any(|d| d.owner.0 == f.boat)
+                && f.decoy.is_none_or(|k| live.iter().any(|d| d.id == k))
+        });
+    }
+
+    /// `listener`'s track of `decoy` (launched by `boat`), made untouched when it has none.
+    pub(super) fn track_mut(&mut self, listener: u32, decoy: u32, boat: u32) -> &mut Track {
+        let k = match self
+            .echoes
             .iter()
-            .any(|t| t.observer == observer.0 && t.decoy == decoy)
+            .position(|e| e.listener == listener && e.decoy == decoy)
         {
-            self.taken.push(Taken {
-                observer: observer.0,
+            Some(k) => k,
+            None => {
+                self.echoes.push(Echo {
+                    listener,
+                    decoy,
+                    boat,
+                    track: Track::default(),
+                });
+                self.echoes.len() - 1
+            }
+        };
+        &mut self.echoes[k].track
+    }
+
+    /// A listener that cannot listen: its held echoes are dropped once unheard for `decay`
+    /// seconds (at once when it is dead), and it follows nothing.
+    pub(super) fn drop_listener(&mut self, listener: u32, tick: Tick, alive: bool, decay: f64) {
+        for e in self.echoes.iter_mut().filter(|e| e.listener == listener) {
+            let t = &mut e.track;
+            if t.held && (!alive || tick.0.saturating_sub(t.last_seen.0) as f64 * DT >= decay) {
+                t.held = false;
+                t.lost_at = Some(tick);
+            }
+        }
+        self.follows.retain(|f| f.listener != listener);
+    }
+
+    /// The echo of `boat` that `listener` follows when it is one of her decoys' and held:
+    /// that decoy's fix (`None`: her own echo, or nothing followed).
+    pub(super) fn fix(&self, listener: UnitId, boat: UnitId) -> Option<super::acoustic::Fix> {
+        let f = self
+            .follows
+            .iter()
+            .find(|f| f.listener == listener.0 && f.boat == boat.0)?;
+        let decoy = f.decoy?;
+        let e = self
+            .echoes
+            .iter()
+            .find(|e| e.listener == listener.0 && e.decoy == decoy)?;
+        e.track.held.then_some(super::acoustic::Fix {
+            position: e.track.last_position,
+            velocity: e.track.last_velocity,
+            at: e.track.last_seen,
+        })
+    }
+
+    /// The decoy of `boat` that `listener` follows (`None`: her own echo or nothing).
+    pub(super) fn followed(&self, listener: UnitId, boat: UnitId) -> Option<u32> {
+        self.follows
+            .iter()
+            .find(|f| f.listener == listener.0 && f.boat == boat.0)
+            .and_then(|f| f.decoy)
+    }
+
+    /// `listener` at `from` picks the echo of `boat` it follows (after its sonar's round):
+    /// among her own echo (`own`: where its sonar holds her, if it does) and the decoys' echoes
+    /// it holds, the one the fewest other sonars follow, then the nearer, the present one
+    /// counted `keep` m nearer (the target choice; `crate::asw::escort::TARGET_NEARER`).
+    /// Holding none, it follows nothing.
+    pub(super) fn choose(
+        &mut self,
+        listener: u32,
+        boat: u32,
+        from: DVec3,
+        own: Option<DVec3>,
+        keep: f64,
+    ) {
+        let present = self
+            .follows
+            .iter()
+            .position(|f| f.listener == listener && f.boat == boat);
+        let current = present.map(|k| self.follows[k].decoy);
+        let held = self
+            .echoes
+            .iter()
+            .filter(|e| e.listener == listener && e.boat == boat && e.track.held)
+            .map(|e| (Some(e.decoy), e.track.last_position));
+        let mut best: Option<(usize, f64, Option<u32>)> = None;
+        for (echo, at) in own.map(|p| (None, p)).into_iter().chain(held) {
+            let others = self
+                .follows
+                .iter()
+                .filter(|f| f.listener != listener && f.boat == boat && f.decoy == echo)
+                .count();
+            let d = at - from;
+            let d = d.x.hypot(d.z) - if current == Some(echo) { keep } else { 0.0 };
+            if best.is_none_or(|(bo, bd, _)| others < bo || (others == bo && d < bd)) {
+                best = Some((others, d, echo));
+            }
+        }
+        match (best, present) {
+            (Some((_, _, decoy)), Some(k)) => self.follows[k].decoy = decoy,
+            (Some((_, _, decoy)), None) => self.follows.push(Follow {
+                listener,
+                boat,
                 decoy,
-                at: tick,
-            });
+            }),
+            (None, Some(k)) => {
+                self.follows.swap_remove(k);
+            }
+            (None, None) => {}
         }
     }
-
-    /// The decoy of `target` that `observer`'s sonar (or hydrophone) takes for the boat
-    /// now, if any: the nearest live decoy the sensor may detect (`detect` gives its
-    /// detection rate) that the escort is fooled by (see the module docs).
-    pub(crate) fn lure(
-        &self,
-        q: &LureQuery,
-        mut detect: impl FnMut(&Decoy) -> Option<f64>,
-    ) -> Option<Lure> {
-        let LureQuery {
-            seed,
-            observer,
-            observer_position,
-            target,
-            boat_echo,
-            ..
-        } = *q;
-        let mut best: Option<(f64, Lure)> = None;
-        for decoy in self.of(target) {
-            if !fooled(seed, observer, decoy, boat_echo) {
-                continue;
-            }
-            let Some(rate) = detect(decoy) else { continue };
-            let r = (decoy.position - observer_position).length();
-            if best.as_ref().is_none_or(|(br, _)| r < *br) {
-                best = Some((
-                    r,
-                    Lure {
-                        rate,
-                        position: decoy.position,
-                        velocity: decoy.velocity,
-                        decoy: decoy.id,
-                    },
-                ));
-            }
-        }
-        best.map(|b| b.1)
-    }
-}
-
-/// The chance that an escort takes a decoy for the boat: decoy echo / (decoy echo + the
-/// boat's echo). *Our rule.*
-pub fn fool_chance(decoy_surface: f64, boat_echo: f64) -> f64 {
-    let d = decoy_surface.max(0.0);
-    let b = boat_echo.max(0.0);
-    if d + b <= 0.0 { 0.0 } else { d / (d + b) }
-}
-
-/// Whether `observer` takes decoy `decoy` for the boat (one deterministic draw per escort
-/// and decoy).
-pub fn fooled(seed: u64, observer: UnitId, decoy: &Decoy, boat_echo: f64) -> bool {
-    let draw = crate::rng::unit_random(
-        seed,
-        Tick(u64::from(decoy.id)),
-        observer,
-        crate::rng::Stream::DecoyFool.salt(),
-    );
-    draw < fool_chance(decoy.surface, boat_echo)
 }
 
 /// Launches a decoy from `unit` (the player's order).
@@ -301,7 +355,11 @@ pub fn launch(state: &mut SimState, unit: UnitId, events: &mut Vec<SimEvent>) {
         velocity,
         launched: tick,
         expires,
-        surface: kind.surface,
+        surface: if kind.surface > 0.0 {
+            kind.surface
+        } else {
+            DEFAULT_SURFACE
+        },
     });
     let row = &mut state.sensors.decoys.rows[unit.index()];
     row.left -= 1;
@@ -323,15 +381,12 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let slow = (-DT / STOP_TIME).exp();
     let decoys = &mut state.sensors.decoys.decoys;
     for d in decoys.iter_mut() {
+        // It drifts on with what is left of its ejection and keeps its depth while it works
+        // (the data gives no sink rate); at the end of its life it sinks away.
         d.position += d.velocity * DT;
-        // The can keeps its depth (the data gives no sink rate).
         d.velocity *= slow;
         d.velocity.y = 0.0;
     }
-    let taken = &mut state.sensors.decoys.taken;
-    let decoys = &state.sensors.decoys.decoys;
-    taken.retain(|t| decoys.iter().any(|d| d.id == t.decoy));
-    let decoys = &mut state.sensors.decoys.decoys;
     decoys.retain(|d| {
         let live = tick.0 < d.expires.0;
         if !live {
@@ -386,55 +441,66 @@ impl Default for Decoy {
 mod tests {
     use super::*;
 
+    fn held_at(x: f64) -> Track {
+        Track {
+            held: true,
+            last_position: DVec3::new(x, -60.0, 0.0),
+            ..Track::default()
+        }
+    }
+
+    /// Two pinging escorts, both holding the boat and her one decoy: the target choice puts
+    /// one on each, and they stay so round after round.
     #[test]
-    fn the_bigger_echo_fools_more_often() {
-        // A VIIC side on (67 m × 6 m) against the first and last decoy.
-        assert!((fool_chance(250.0, 400.0) - 250.0 / 650.0).abs() < 1e-12);
-        assert!(fool_chance(350.0, 400.0) > fool_chance(250.0, 400.0));
-        // End on the boat's echo is small: the decoy nearly always wins.
-        assert!(fool_chance(250.0, 36.0) > 0.85);
-        assert_eq!(fool_chance(0.0, 0.0), 0.0);
-        // The draw is fixed per escort and decoy.
-        let d = Decoy {
-            id: 3,
-            owner: UnitId(0),
-            position: DVec3::ZERO,
-            velocity: DVec3::ZERO,
-            launched: Tick(0),
-            expires: Tick(100),
-            surface: 250.0,
-        };
-        let a = fooled(7, UnitId(1), &d, 400.0);
-        assert_eq!(a, fooled(7, UnitId(1), &d, 400.0));
-        let n = (0..200)
-            .filter(|&o| fooled(7, UnitId(o), &d, 400.0))
-            .count();
-        assert!((50..110).contains(&n), "{n} of 200");
+    fn one_decoy_draws_one_escort_of_two() {
+        let mut e = DecoyEchoes::default();
+        let (boat, decoy) = (0, 7);
+        for listener in [1, 2] {
+            *e.track_mut(listener, decoy, boat) = held_at(80.0);
+        }
+        // Both escorts nearer the decoy than the boat.
+        let from = DVec3::new(1000.0, 0.0, 0.0);
+        let own = Some(DVec3::new(0.0, -60.0, 0.0));
+        for _ in 0..5 {
+            for listener in [1, 2] {
+                e.choose(listener, boat, from, own, 100.0);
+            }
+            let a = e.followed(UnitId(1), UnitId(boat));
+            let b = e.followed(UnitId(2), UnitId(boat));
+            assert_eq!(a, Some(decoy), "the first takes the nearer echo");
+            assert_eq!(b, None, "the second the one nobody follows");
+        }
+        // The decoy's fix stands for the boat's on the first escort's sonar.
+        let f = e.fix(UnitId(1), UnitId(boat)).expect("followed");
+        assert_eq!(f.position.x, 80.0);
+        assert!(e.fix(UnitId(2), UnitId(boat)).is_none());
+        // A lone escort takes the nearer echo, keeps it unless another is 100 m nearer.
+        let mut lone = DecoyEchoes::default();
+        *lone.track_mut(1, decoy, boat) = held_at(80.0);
+        lone.choose(1, boat, from, own, 100.0);
+        assert_eq!(lone.followed(UnitId(1), UnitId(boat)), Some(decoy));
+        let nearer_boat = Some(DVec3::new(950.0, -60.0, 0.0));
+        lone.choose(1, boat, from, nearer_boat, 100.0);
+        assert_eq!(lone.followed(UnitId(1), UnitId(boat)), None);
     }
 
     #[test]
-    fn a_decoy_lures_for_its_whole_life_and_overhead() {
-        let mut st = DecoyState::default();
-        st.decoys.push(Decoy {
-            id: 1,
-            owner: UnitId(0),
-            position: DVec3::new(100.0, -30.0, 0.0),
-            velocity: DVec3::ZERO,
-            launched: Tick(0),
-            expires: Tick(100_000),
-            surface: 250.0,
-        });
-        let q = LureQuery {
-            seed: 1,
-            observer: UnitId(1),
-            observer_position: DVec3::ZERO,
-            target: UnitId(0),
-            boat_echo: 0.0,
-        };
-        // The echo is the boat's own, so the escort always takes the decoy: no time limit,
-        // no plotting apart, no overhead exception (twoteam 2.14 (A)).
-        assert!(st.lure(&q, |_| Some(1.0)).is_some());
-        st.note_taken(UnitId(1), 1, Tick(0));
-        assert!(st.lure(&q, |_| Some(1.0)).is_some());
+    fn spent_decoys_and_deaf_listeners_follow_nothing() {
+        let mut e = DecoyEchoes::default();
+        *e.track_mut(1, 3, 0) = held_at(10.0);
+        e.choose(1, 0, DVec3::ZERO, None, 100.0);
+        assert_eq!(e.followed(UnitId(1), UnitId(0)), Some(3));
+        // Not holding anything any more: nothing followed.
+        e.track_mut(1, 3, 0).held = false;
+        e.choose(1, 0, DVec3::ZERO, None, 100.0);
+        assert!(e.follows.is_empty());
+        // A listener that cannot listen drops its echo after the grace and follows nothing.
+        *e.track_mut(1, 3, 0) = held_at(10.0);
+        e.choose(1, 0, DVec3::ZERO, None, 100.0);
+        e.drop_listener(1, Tick(100), true, 3.0);
+        assert!(e.follows.is_empty() && !e.echoes[0].track.held);
+        // The decoy spent: its echoes go.
+        e.prune(&[]);
+        assert!(e.echoes.is_empty());
     }
 }

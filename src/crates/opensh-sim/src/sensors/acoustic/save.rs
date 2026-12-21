@@ -1,7 +1,8 @@
 //! Patrol-save of the hydrophone and sonar tables (`crate::save`).
 //!
 //! Saved: whether each sonar is pinging and each boat running silent, the hydrophone and
-//! sonar tracks, the water disturbances, the last ping and ping-report ticks, the sound reports, the
+//! sonar tracks, each sonar's tracks of the decoys and the echo it follows (a save without
+//! them loads with none), the water disturbances, the last ping and ping-report ticks, the sound reports, the
 //! manual pings and what the player's hydrophone hears this tick (`heard`; a save without
 //! it loads as nothing heard).
 //!
@@ -41,6 +42,10 @@ mod tests {
             (SpeedClass::Slow, false, RangeClass::Short, Tick(9)),
         );
         a.pings.insert((0, 1), 3);
+        *a.decoy_echoes.track_mut(1, 4, 0) = t;
+        a.decoy_echoes
+            .choose(1, 0, DVec3::ZERO, Some(DVec3::new(900.0, 0.0, 0.0)), 100.0);
+        assert_eq!(a.decoy_echoes.followed(UnitId(1), UnitId(0)), Some(4));
         a.heard = vec![HydrophoneSignal {
             target: UnitId(2),
             bearing: 1.5,

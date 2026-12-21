@@ -149,10 +149,6 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
             // An escort out of the fight (8.2 (A)) drops its hunt.
             if state.asw.rows[i].mode != EscortMode::Patrol && !ctx.escorts[i] {
                 state.asw.rows[i].set_mode(EscortMode::Patrol, tick);
-                state
-                    .sensors
-                    .acoustic
-                    .set_sonar_active(UnitId(i as u32), false);
             }
         } else {
             think_one(state, i, &ctx, &mut pending, orders, events);
@@ -228,7 +224,6 @@ pub(super) fn think_one(
     }
 
     // Mode changes.
-    let was = row.mode;
     if first_damage && row.mode != EscortMode::Patrol {
         row.set_mode(EscortMode::Patrol, tick);
         row.partner = None;
@@ -272,21 +267,18 @@ pub(super) fn think_one(
         }
     }
 
-    // Steering.
+    // Steering. The sonar detects in every mode; whether it pings audibly follows its own
+    // rule (`sensors::acoustic::ping_sounds`), not the mode.
     if row.mode == EscortMode::Patrol {
         row.last_course = None;
         row.last_speed = None;
         row.last_rudder = None;
-        if was != EscortMode::Patrol {
-            state.sensors.acoustic.set_sonar_active(id, false);
-        }
         state.ai.resume(id);
         return;
     }
     // No ramming run (twoteam/ai_escorts_spec_two_team.md 7.5 (A)): a boat in sight near the
     // surface gets no charges and the escort comes on through the lead point (4.5 (A)).
     let (helm, speed) = steer(row, &s, ctx, (fresh_quality, fix_age));
-    state.sensors.acoustic.set_sonar_active(id, true);
     let row = &mut state.asw.rows[i];
     match helm {
         Helm::Course(course) => {

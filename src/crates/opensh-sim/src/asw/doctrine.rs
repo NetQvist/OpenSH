@@ -9,20 +9,16 @@
 
 /// Escort tactics in force at a date. Escorts keep the same tactics in
 /// every year (twoteam/ai_escorts_spec_two_team.md 3.8, 4.4 (A): the limits are the same in
-/// every year, "without any doctrine by date"); only the screen's sonar rule is left here.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Doctrine {
-    /// Screening escorts sweep with their sonar on station once the convoy is alerted (an
-    /// escort hunting, a torpedo hit; `convoy::drive::alerted`); before that they listen.
-    /// Observed (the observer, 2026-12-13): escorts do not ping the boat at a mission's
-    /// start.
-    pub screen_pings: bool,
-}
+/// every year, "without any doctrine by date"), so nothing is left here; the tactics are the
+/// fidelity setting's table ([`Tactics`]). Every escort's sonar detects at all times, on
+/// station or hunting (`sensors::acoustic`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Doctrine;
 
 impl Doctrine {
     /// The doctrine on `date` (`YYYYMMDD`; 0 = unknown): the same in every year.
     pub fn for_date(_date: u32) -> Self {
-        Self { screen_pings: true }
+        Self
     }
 }
 
@@ -71,6 +67,19 @@ pub enum Pace {
     Driven,
 }
 
+/// How a convoy's screen keeps station (a row of [`Tactics`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// Each escort steers for a point 200 s of the formation's run ahead of its station (at
+    /// most 300 m) and trims its speed by the station law; within 50 m of its station it
+    /// sweeps out now and then (a seeded clock, 20 minutes on average) to a point 640-960 m
+    /// out, mostly away from the formation, at the formation's speed + 5 kt, and comes back
+    /// once within 300 m of it (`convoy::drive`).
+    Station,
+    /// Each escort weaves about its station course on legs of 210 s (*ours*).
+    Weave,
+}
+
 /// The escort doctrine as a table: what each part of the hunt does under the fidelity
 /// setting's escort doctrine (`fidelity::EscortDoctrine`), read by the escorts' decisions.
 /// The listener tactic (`escort::LISTENER_CHANCE`), the star-shell hold-back
@@ -93,6 +102,8 @@ pub struct Tactics {
     /// An attacking escort fires its star shells at the faster attack interval
     /// (`Tunable::AswAttackStarInterval`) instead of the hunting clock.
     pub attack_stars: bool,
+    /// How a convoy's screen keeps station.
+    pub screen: Screen,
 }
 
 impl Tactics {
@@ -104,6 +115,7 @@ impl Tactics {
         bearing_tracks: false,
         pace: Pace::Measured,
         attack_stars: false,
+        screen: Screen::Station,
     };
 
     /// Hard escorts: OpenSH's deadly hunt (*ours*).
@@ -114,6 +126,7 @@ impl Tactics {
         bearing_tracks: true,
         pace: Pace::Driven,
         attack_stars: true,
+        screen: Screen::Weave,
     };
 
     /// The table of an escort doctrine.
@@ -173,12 +186,14 @@ mod tests {
             (Releases::Clocks, Lead::Skill, Pace::Measured)
         );
         assert!(f.track_reckon == 0.0 && !f.bearing_tracks && !f.attack_stars);
+        assert_eq!(f.screen, Screen::Station);
         let h = Tactics::of(EscortDoctrine::Hard);
         assert_eq!(
             (h.releases, h.lead, h.pace),
             (Releases::Stick, Lead::Intercept, Pace::Driven)
         );
         assert!(h.track_reckon == 900.0 && h.bearing_tracks && h.attack_stars);
+        assert_eq!(h.screen, Screen::Weave);
         assert_eq!(
             Tactics::in_force(&crate::state::SimState::new(1)),
             Tactics::FAITHFUL

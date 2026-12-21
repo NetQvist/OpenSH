@@ -16,12 +16,12 @@ round (1 s) and the second after two, both heading for one fix 1.5–2.5 km from
 
 No ramming run (`tests/it/asw.rs`, `an_escort_makes_no_ramming_run_and_spares_a_surfaced_boat_its_charges`): a stopped escort that sights a stopped surfaced boat 2 km off attacks, comes over it and drops no charge.
 
-**Screen alert** (`convoy::drive::alerted`; test group `real_academy`, stock). A convoy's
-screen pings only once the convoy is alerted: one of its escorts hunts (Investigate or
-beyond), or a torpedo hit one of its ships within the data's lost-contact time (`Sim.cfg`
-`[AI detection]`, stock 15 min); then every screening escort sweeps, and it stops again when
-neither holds (*our choice*, `open-values.md`), so the escorts do not ping the boat at a mission's
-start; they ping once something has alerted them. Now (`real_academy_escorts_do_not_ping_at_the_start`):
+**Screen alert** (test group `real_academy`, stock). A screen's sonars detect at all times;
+a ship is heard pinging only once she holds a contact of the boat and her sonar has her or
+reads above S ("Pings" in `sensors-periscopes-acoustic.md`), so the escorts do not ping the
+boat at a mission's start before something finds her. The figures below were measured while
+the screen's sonars waited for an alert (an escort hunting or a torpedo hit) and are to be
+taken again (`real_academy_escorts_do_not_ping_at_the_start`):
 on the mission's own start (3 kn towards the convoy's track) no ping and no sensor holds the
 boat for 2 minutes (it is then about 700 m off the destroyer; the hydrophone hears it at
 about 550 m, after 150 s, and the destroyer investigates, pinging); stopped at the start, the

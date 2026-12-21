@@ -1,6 +1,7 @@
 //! The enemy pings the player's boat hears ([`ping_sounds`]): tied to the enemy sonar's own
 //! result, not to the ship's hunt (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the
-//! player hears" (A); part of [`super`]).
+//! player hears" (A); part of [`super`]). An enemy sonar detects at all times; only its
+//! audible ping, the ship's pinging state (`AcousticState::sonar_active`), follows this rule.
 
 use super::*;
 
@@ -41,7 +42,9 @@ struct Candidate {
 ///   and goes on from there once she has one again (A?);
 /// - each ping heard is a `PingHeard` with its loudness ([`ping_loudness`]), and "Enemy is
 ///   pinging us" (`Pinged`) comes with a heard ping at most every [`PING_REPORT_INTERVAL`]
-///   (when the report is given is not settled by the specification; ours).
+///   (when the report is given is not settled by the specification; ours);
+/// - every enemy ship's pinging state (`AcousticState::sonar_active`) is set to whether she is
+///   one of the ships heard: it drives only the sound and the report, never her detection.
 pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let players: Vec<UnitId> = state.players().collect();
@@ -79,6 +82,14 @@ pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
         })
         .collect();
     let acoustic = &mut state.sensors.acoustic;
+    // The pinging state: the enemy ships heard, and no other.
+    for (o, unit) in state.units.iter().enumerate() {
+        if !unit.player
+            && let Some(on) = acoustic.sonar_active.get_mut(o)
+        {
+            *on = heard.iter().any(|c| c.ship.index() == o);
+        }
+    }
     let n = acoustic.last_ping.len();
     acoustic.ping_paused.resize(n, None);
     for (o, &lost) in lost.iter().enumerate().take(n) {
@@ -150,13 +161,14 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     let (ship, boat) = (UnitId(look.listener), UnitId(look.target));
     let (o, p) = (ship.index(), boat.index());
     let (su, bu) = (state.units.get(o)?, state.units.get(p)?);
-    if !su.alive || !bu.alive || su.removed || bu.removed || !hostile(su.side, bu.side) {
+    if !su.alive || !bu.alive || su.removed || bu.removed || su.player || !hostile(su.side, bu.side)
+    {
         return None;
     }
     let a = &state.sensors.acoustic;
     let body = state.bodies[o];
     let keel = keel_depth(&body, state.damage.hull(ship).as_ref());
-    let set = detection::active_sonar(a, o, keel)?;
+    let set = detection::active_sonar(a, o, keel, true)?;
     // The ship's chosen target: one of its contacts, the hunt's own first (2.2, "The chosen
     // target" (A)). A ship hunting another boat does not ping this one; a ship with no
     // contact of her never pings her.

@@ -32,7 +32,7 @@ controls alone):
 | The plan's listener | closing at the attack speed beyond 600 m, stopped within it, drawing off at no more than 12 kt inside 300 m (`hunt-and-plans.md`, "Group roles") | the same, closing at flank beyond 2 km, else at the listening speed |
 | While a hedgehog salvo leaves the launcher | the telegraph for 0.5 m/s minus its present speed: full astern from any fair speed, for the salvo's release only, a few seconds (`hedgehog_brake`) | the same |
 | Night sweep | up to 30 kt to the point 1 km short of abreast the contact, then 9 kt out to its side | the same |
-| Back from the hunt | 95 % of flank until within 1 km of its station (`convoys.md`) | the same |
+| Back from the hunt | a convoy escort: full (what she can make now) until within 300 m of her station (`convoys.md`, Screen) | 95 % of flank until within 1 km of her station (`convoys.md`) |
 
 The ship physics turns the order into speed by the class's own power and mass
 (`physics.md`). The real-data hunt measurements (`real_academy_hunt_*`) are to be taken

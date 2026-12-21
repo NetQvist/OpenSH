@@ -7,7 +7,8 @@
 //! runs the command unit's route at the convoy's speed of advance. Per tick ([`orders`],
 //! after the helmsmen, before the escorts) the guide advances, wheels to a new leg, zig-zags
 //! or turns away from an attack, and every member gets the course and speed that brings it
-//! back to its station; screening escorts weave on theirs and sweep with their sonar. The
+//! back to its station; screening escorts keep theirs and now and then sweep out from it
+//! (the escort doctrine's screen row, `asw::doctrine::Screen`; Hard escorts weave). The
 //! helmsman of a member is suspended while the convoy steers it (`ai`); the escort AI
 //! (`asw`) takes an escort away to hunt and the convoy brings it back. After the tick's
 //! weapons ([`update`]) a torpedoed convoy turns together away, a convoy facing a surface
@@ -158,7 +159,29 @@ struct Member {
     last_speed: Option<f64>,
     /// The escort AI had the unit last tick.
     hunted: bool,
+    /// Not read: an escort's sonar detects at all times (`sensors::acoustic`). Older saves
+    /// carry it.
     sonar_on: bool,
+}
+
+/// A screen escort sweeping out from her station (`drive`, `asw::doctrine::Screen::Station`):
+/// the point she runs to and since when.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct Sweep {
+    unit: UnitId,
+    to: DVec3,
+    since: Tick,
+}
+
+impl Default for Sweep {
+    fn default() -> Self {
+        Self {
+            unit: UnitId(0),
+            to: DVec3::ZERO,
+            since: Tick(0),
+        }
+    }
 }
 
 /// One convoy (or formation).
@@ -247,6 +270,8 @@ pub struct ConvoyState {
     convoys: Vec<Convoy>,
     /// (convoy, member) of every unit.
     member_of: Vec<Option<(u32, u32)>>,
+    /// The screen escorts sweeping out from their stations (`drive`).
+    sweeps: Vec<Sweep>,
 }
 
 impl ConvoyState {
@@ -296,6 +321,12 @@ impl ConvoyState {
         })
     }
 
+    /// The point a screen escort is sweeping out to, while she is (`drive`; the debug view
+    /// and tests).
+    pub fn sweep_point(&self, id: UnitId) -> Option<DVec3> {
+        self.sweeps.iter().find(|s| s.unit == id).map(|s| s.to)
+    }
+
     /// The ship a convoy forms on (its guide; the escort AI's group leader).
     pub fn leader(&self, id: ConvoyId) -> Option<UnitId> {
         self.convoys.get(id.0 as usize).map(|c| c.leader)
@@ -343,6 +374,7 @@ impl ConvoyState {
             c.zigzag = None;
             c.hits = Vec::new();
         }
+        self.sweeps.retain(|s| !released(s.unit));
     }
 
     /// Every convoy.
@@ -637,16 +669,16 @@ fn formation_motion(c: &Convoy, tick: Tick) -> (f64, f64) {
 }
 
 /// Starts running convoy `id` as a group (`detail`): every member on station is placed
-/// on its station at the formation's course and speed; the members' last orders and
-/// straggling records are cleared and the screen stops pinging.
+/// on its station at the formation's course and speed; the members' last orders,
+/// straggling records and screen sweeps are cleared.
 pub fn enter_group(state: &mut SimState, id: ConvoyId) {
     let ci = id.0 as usize;
     if ci >= state.convoy.convoys.len() {
         return;
     }
     let tick = state.tick;
-    let mut quiet = Vec::new();
     {
+        let sweeps = &mut state.convoy.sweeps;
         let c = &mut state.convoy.convoys[ci];
         let (course, speed) = formation_motion(c, tick);
         let points: Vec<(usize, DVec3)> = c
@@ -661,15 +693,9 @@ pub fn enter_group(state: &mut SimState, id: ConvoyId) {
             m.behind = None;
             m.last_course = None;
             m.last_speed = None;
-            if m.sonar_on {
-                m.sonar_on = false;
-                quiet.push(m.unit);
-            }
+            sweeps.retain(|s| s.unit != m.unit);
             place(&mut state.bodies[m.unit.index()], at, course, speed);
         }
-    }
-    for u in quiet {
-        state.sensors.acoustic.set_sonar_active(u, false);
     }
 }
 

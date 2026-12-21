@@ -1,7 +1,8 @@
 //! Convoys (`convoy`) and the escort AI against a boat (`asw`): formation keeping through
-//! a turn, zig-zag, emergency turn, straggler, scatter, an escort's hunt and return,
-//! hedgehog and star shells; synthetic classes, no data. The 40-ship timing is the
-//! `stress_convoy_*` test (`--ignored`).
+//! a turn, zig-zag, emergency turn, straggler, scatter, the screen's station and sweeps out,
+//! a screen sonar finding a boat unpinged, an escort's hunt and return, hedgehog and star
+//! shells; synthetic classes, no data. The 40-ship timing is the `stress_convoy_*` test
+//! (`--ignored`).
 
 use crate::common::boat_class;
 use glam::DVec3;
@@ -386,6 +387,108 @@ fn a_surface_raider_scatters_the_convoy() {
         .map(|h| opensh_sim::physics::model::angle_diff(h.to_radians(), 0.0).to_degrees())
         .fold((f64::MAX, f64::MIN), |(a, b), h| (a.min(h), b.max(h)));
     assert!(spread.1 - spread.0 > 100.0, "fanned out: {headings:?}");
+}
+
+#[test]
+fn the_screen_sits_on_station_and_sweeps_out_now_and_then() {
+    // Faithful escorts: each screen escort keeps her station and now and then (a seeded
+    // clock, 20 minutes on average) runs 640-960 m out and back; no collision, none stuck.
+    // Hard escorts weave instead and never sweep.
+    let mut c = convoy(2, 2, 2, 8.0, 19_410_601, 9);
+    let escorts = c.escorts.clone();
+    let mut sweeps = 0;
+    let mut reach = (f64::MAX, 0.0f64);
+    let mut was = [false; 2];
+    let mut settled = [false; 2];
+    for _ in 0..(90 * 60) {
+        c.run(1.0, |_| {});
+        for (k, &e) in escorts.iter().enumerate() {
+            let out = c.state.convoy.sweep_point(e);
+            if let (Some(to), false) = (out, was[k]) {
+                // Its point out from her station as the sweep starts.
+                sweeps += 1;
+                let station = c.state.convoy.station_position(e).unwrap();
+                let d = (to - station).with_y(0.0).length();
+                reach = (reach.0.min(d), reach.1.max(d));
+            }
+            was[k] = out.is_some();
+            settled[k] |= out.is_none() && c.station_error(e) < 50.0;
+        }
+    }
+    eprintln!("{sweeps} sweeps, points {reach:?} m out");
+    assert!(settled.iter().all(|&s| s), "on station between sweeps");
+    assert!((2..=12).contains(&sweeps), "{sweeps} sweeps in 90 minutes");
+    // 800 m × 0.8-1.2 from her station (within a tick's run of the formation).
+    assert!(reach.0 > 630.0 && reach.1 < 970.0, "{reach:?}");
+    assert_eq!(c.count(|k| matches!(k, SimEventKind::Collision { .. })), 0);
+    for &e in &escorts {
+        assert!(c.station_error(e) < 1200.0, "escort {e:?} near its station");
+    }
+    let mut hard = convoy(2, 2, 2, 8.0, 19_410_601, 9);
+    hard.state.fidelity.escorts = opensh_sim::fidelity::EscortDoctrine::Hard;
+    let mut swept = false;
+    for _ in 0..(30 * 60) {
+        hard.run(1.0, |_| {});
+        swept |= hard
+            .escorts
+            .iter()
+            .any(|&e| hard.state.convoy.sweep_point(e).is_some());
+    }
+    assert!(!swept, "Hard escorts weave");
+}
+
+#[test]
+fn a_screen_sonar_finds_a_boat_at_periscope_depth_before_any_ping() {
+    // Every enemy sonar detects at all times: a screen escort (the formation's leader, at
+    // rest, the stock `AI_Sonar` and no hydrophone) gains a boat at periscope depth (keel
+    // 12 m) creeping by at 3 kt 600 m off, with no ping heard before.
+    let mut state = SimState::new(13);
+    let m = state.add_class(cargo(11.0));
+    let e = state.add_class(asw::stand_in_escort_class());
+    let escort = state.spawn(
+        "escort",
+        UnitKind::Ship,
+        Side::Allies,
+        e,
+        false,
+        Body::default(),
+    );
+    let merchant = state.spawn(
+        "merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        m,
+        false,
+        Body {
+            position: DVec3::new(0.0, 0.0, 1500.0),
+            ..Body::default()
+        },
+    );
+    convoy::form(&mut state, &[escort, merchant], escort, 19_410_601).expect("formed");
+    state
+        .sensors
+        .acoustic
+        .set_sets(escort, None, Some(AcousticSet::ai_sonar()));
+    let boat = add_boat(&mut state, DVec3::new(-1500.0, -7.2, -600.0), 90.0, 3.0);
+    let mut events = Vec::new();
+    let mut gained = None;
+    for _ in 0..(1500 * 20) {
+        step(&mut state, &[], &mut events);
+        if state.sensors.acoustic.sonar_fix(escort, boat).is_some() {
+            gained = Some(state.tick.seconds());
+            break;
+        }
+    }
+    let at = state.bodies[boat.index()].position;
+    eprintln!("gained at {gained:?} s, the boat at {at:?}");
+    assert!(gained.is_some(), "the screen's sonar gains her");
+    assert!(
+        !events.iter().any(|e| matches!(
+            e.kind,
+            SimEventKind::PingHeard { .. } | SimEventKind::Pinged { .. }
+        )),
+        "no ping before the gain"
+    );
 }
 
 fn add_boat(state: &mut SimState, at: DVec3, heading_deg: f64, speed_kn: f64) -> UnitId {

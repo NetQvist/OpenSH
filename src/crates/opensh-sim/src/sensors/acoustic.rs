@@ -384,6 +384,9 @@ pub struct AcousticState {
     /// up from a save starts its beams at the first sector, answers_round5_detect AI 2.5
     /// (A): saved for a load in step only, `save::restore_in_step`).
     beams: Vec<[crate::sensors::detect::Beam; 2]>,
+    /// Per unit: its sonar is pinging. An enemy sonar detects at all times; this drives only
+    /// the pings the player hears and the report ([`ping_sounds`] sets it every tick). The
+    /// player's own sonar looks only while it is set.
     sonar_active: Vec<bool>,
     silent: Vec<bool>,
     hydro: TrackTable,
@@ -398,6 +401,9 @@ pub struct AcousticState {
     /// Per unit: when its pinging stopped for want of any contact of the boat, its
     /// countdown held where it stood (`last_ping` kept; [`ping_sounds`], 2.2 (A?)).
     ping_paused: Vec<Option<Tick>>,
+    /// The decoys in the water as targets of the enemy sonars: their tracks and the echo
+    /// of each boat every sonar follows (`super::decoy::DecoyEchoes`).
+    decoy_echoes: super::decoy::DecoyEchoes,
     /// Each enemy sonar's look at the player boats in its last detection round
     /// ([`SonarLook`]). Saved: the pings heard between rounds come from it, and a sonar's
     /// next round can be seconds away.
@@ -443,6 +449,7 @@ impl AcousticState {
         }
         self.reports.retain(|&(a, b), _| a != id.0 && b != id.0);
         self.pings.retain(|&(a, b), _| a != id.0 && b != id.0);
+        self.decoy_echoes.drop_listener(id.0, Tick(0), false, 0.0);
     }
 
     /// Drops the idle hydrophone and sonar tracks of the targets `gone` names, units
@@ -525,14 +532,16 @@ impl AcousticState {
         self.sonars.get(id.index())?.as_ref()
     }
 
-    /// Switches a unit's active sonar on or off (AI escorts while hunting).
+    /// Sets whether a unit's sonar pings: the player's own sonar looks only while it is on;
+    /// an enemy's is set every tick by the pinging rule ([`ping_sounds`]).
     pub fn set_sonar_active(&mut self, id: UnitId, on: bool) {
         if let Some(a) = self.sonar_active.get_mut(id.index()) {
             *a = on;
         }
     }
 
-    /// True while the unit's sonar is pinging.
+    /// True while the unit's sonar is pinging (an enemy's: pinging a player boat it holds a
+    /// contact of, [`ping_sounds`]).
     pub fn sonar_active(&self, id: UnitId) -> bool {
         self.sonar_active.get(id.index()).copied().unwrap_or(false)
     }
@@ -556,9 +565,18 @@ impl AcousticState {
         fix(&self.hydro, observer, target)
     }
 
-    /// The last sonar fix of `target` held by `observer`.
+    /// The last sonar fix of `target` held by `observer`: while it follows one of her
+    /// decoys' echoes (`super::decoy`), that decoy's.
     pub fn sonar_fix(&self, observer: UnitId, target: UnitId) -> Option<Fix> {
-        fix(&self.sonar, observer, target)
+        self.decoy_echoes
+            .fix(observer, target)
+            .or_else(|| fix(&self.sonar, observer, target))
+    }
+
+    /// The decoy of boat `target` whose echo `observer`'s sonar follows in place of hers
+    /// (`super::decoy`; `None`: her own echo, or none).
+    pub fn sonar_follows_decoy(&self, observer: UnitId, target: UnitId) -> Option<u32> {
+        self.decoy_echoes.followed(observer, target)
     }
 
     /// Seconds until `observer` holds `target` on its hydrophone or sonar (see

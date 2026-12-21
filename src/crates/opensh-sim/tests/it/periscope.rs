@@ -69,6 +69,8 @@ fn scenario_with(range: f64, knots: f64, unit_type: i32) -> (SimState, UnitId, U
             ..Body::default()
         },
     );
+    // The eyes alone: no hydrophone or sonar (an enemy sonar looks at all times).
+    state.sensors.acoustic.set_sets(observer, None, None);
     state.physics.set_crew_orders(false);
     let mut events = Vec::new();
     step(

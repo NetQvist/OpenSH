@@ -80,12 +80,22 @@ pub(crate) struct AcousticScratch {
     /// Each hunting listener's memory of its boat (`asw::escort::memory`; read for the
     /// listeners in play only).
     memory: Rows<Option<crate::asw::escort::Memory>>,
-    /// Decoys taken for boats this tick: (listener, decoy).
-    taken: Vec<(UnitId, u32)>,
+    /// One listener's buffers ([`Others`]).
+    others: Others,
     /// The targets by position (broad phase) and the ones a pass visits.
     near: Near,
     /// Per target: in water disturbed by depth charges.
     stirred: Rows<bool>,
+}
+
+/// What one enemy listener's passes read besides its own sets, refilled per listener: the
+/// targets its eyes or radar hold (sorted ids; the cross-sensor help, `detect::Known::Helped`)
+/// and the decoys in the water of the boats hostile to it (indices into
+/// `DecoyState::decoys`).
+#[derive(Default)]
+pub(super) struct Others {
+    seen: Vec<u32>,
+    lures: Vec<usize>,
 }
 
 /// The broad phase of the acoustic passes: the targets by position, and the set of
@@ -339,8 +349,10 @@ const BEAM_HEALTH_MIN: f64 = 0.4;
 /// Runs hydrophone and sonar detection (after visual detection).
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let mut buf = std::mem::take(&mut state.scratch.acoustic);
-    let mut taken = std::mem::take(&mut buf.taken);
-    taken.clear();
+    let mut others = std::mem::take(&mut buf.others);
+    // The decoys spent since the last tick leave the sonars' tables.
+    let live = state.sensors.decoys.decoys();
+    state.sensors.acoustic.decoy_echoes.prune(live);
     let mut near = std::mem::take(&mut buf.near);
     let mut stirred = std::mem::take(&mut buf.stirred);
     near.brute = state.scratch.brute_force;
@@ -350,18 +362,15 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let (b, ..) = h.targets[id.index()].as_ref()?;
         Some((id.0, b.position.x, b.position.z))
     }));
-    let (tick, n) = (h.tick, h.n);
+    let n = h.n;
     let cfg = prepare(&mut state.sensors.acoustic, &h, &mut stirred);
     // The rows' widths only grow: all at once (nothing in the passes reads them).
     state.sensors.acoustic.hydro.widen_all(n);
     state.sensors.acoustic.sonar.widen_all(n);
     for o in 0..n {
-        listen(state, &h, &cfg, o, &mut near, &stirred, &mut taken, events);
+        listen(state, &h, &cfg, o, &mut near, &stirred, &mut others, events);
     }
-    for &(observer, decoy) in &taken {
-        state.sensors.decoys.note_taken(observer, decoy, tick);
-    }
-    buf.taken = taken;
+    buf.others = others;
     buf.near = near;
     buf.stirred = stirred;
     state.scratch.acoustic = buf;
@@ -397,12 +406,13 @@ fn listen(
     o: usize,
     near: &mut Near,
     stirred: &[bool],
-    taken: &mut Vec<(UnitId, u32)>,
+    others: &mut Others,
     events: &mut Vec<SimEvent>,
 ) {
     let tick = h.tick;
     let observer = UnitId(o as u32);
     let listener = h.targets[o].filter(|_| state.detail.observes(observer));
+    fill_others(state, h, o, listener.is_some(), others);
     // Only a listener that listens reads its own speed's share.
     let own_share = if listener.is_some() {
         crate::sensors::sight::speed_share(state, observer, state.bodies[o].speed)
@@ -410,7 +420,7 @@ fn listen(
         0.0
     };
     let acoustic = &mut state.sensors.acoustic;
-    // Decoys in the water may be taken for the boat that launched them (`decoy`).
+    // Decoys in the water are targets of the enemy's sonar (`decoy`).
     let decoys = &state.sensors.decoys;
     let alive = state.units[o].alive
         && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
@@ -424,6 +434,9 @@ fn listen(
         };
         drop_all(&mut acoustic.hydro, o, tick, alive, hd);
         drop_all(&mut acoustic.sonar, o, tick, alive, sd);
+        acoustic
+            .decoy_echoes
+            .drop_listener(o as u32, tick, alive, sd);
         acoustic.sonar_looks.retain(|k| k.listener != o as u32);
         return;
     };
@@ -465,38 +478,108 @@ fn listen(
     let ears = Ears {
         near: &mut *near,
         stirred,
+        seen: &others.seen,
     };
-    hydrophone_pass(h, cfg, acoustic, decoys, &l, hhealth, ears, events);
+    hydrophone_pass(h, cfg, acoustic, &l, hhealth, ears, events);
     let shealth = state.damage.system_health(observer, BoatSystem::Sonar) * h.operators[o];
     let ears = Ears {
         near: &mut *near,
         stirred,
+        seen: &others.seen,
     };
-    sonar_pass(h, cfg, acoustic, decoys, &l, shealth, ears, taken);
+    sonar_pass(h, cfg, acoustic, &l, shealth, ears);
+    let lures = Lures {
+        decoys: decoys.decoys(),
+        of: &others.lures,
+    };
+    decoy_pass(h, cfg, acoustic, &l, shealth, &lures);
 }
 
-/// Unit `o`'s sonar when it is pinging and at a depth it works at.
-pub(super) fn active_sonar(acoustic: &AcousticState, o: usize, okeel: f64) -> Option<&AcousticSet> {
-    acoustic.sonars[o]
-        .as_ref()
-        .filter(|s| acoustic.sonar_active[o] && listening(s, okeel))
+/// [`listen`], the enemy listener `o`'s [`Others`] at its round (`listens`: it is in play):
+/// the targets its eyes or radar hold, and the hostile boats' decoys in the water. Empty for
+/// the crew's sets and between rounds.
+fn fill_others(state: &SimState, h: &Hearing, o: usize, listens: bool, others: &mut Others) {
+    others.seen.clear();
+    others.lures.clear();
+    if !listens || !h.ai[o] || h.rounds[o].is_none() {
+        return;
+    }
+    let observer = UnitId(o as u32);
+    others
+        .seen
+        .extend(state.sensors.held_by(observer).map(|t| t.0));
+    if let Some(row) = state.asw.rows.get(o) {
+        others.seen.extend(
+            row.radar_tracks
+                .iter()
+                .filter(|k| k.held)
+                .map(|k| k.target.0),
+        );
+    }
+    others.seen.sort_unstable();
+    others.seen.dedup();
+    let side = state.units[o].side;
+    others.lures.extend(
+        state
+            .sensors
+            .decoys
+            .decoys()
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| {
+                state
+                    .units
+                    .get(d.owner.index())
+                    .is_some_and(|u| hostile(side, u.side))
+            })
+            .map(|(k, _)| k),
+    );
 }
 
-/// What the passes share besides the hearing: the broad phase and the disturbed water.
+/// Unit `o`'s sonar at a depth it works at, while it looks: an enemy's (`ai`) always (it
+/// detects whether or not it pings), the player's own only while switched on.
+pub(super) fn active_sonar(
+    acoustic: &AcousticState,
+    o: usize,
+    okeel: f64,
+    ai: bool,
+) -> Option<&AcousticSet> {
+    active_sonar_set(&acoustic.sonars, &acoustic.sonar_active, o, okeel, ai)
+}
+
+/// What the passes share besides the hearing: the broad phase, the disturbed water and the
+/// targets another sensor of the listener holds.
 pub(super) struct Ears<'a> {
     near: &'a mut Near,
     /// Per target: in disturbed water.
     stirred: &'a [bool],
+    /// The targets the listener's eyes or radar hold ([`Others`]).
+    seen: &'a [u32],
+}
+
+impl Ears<'_> {
+    /// Whether another sensor of the listener holds target `t`: its eyes or radar, or its
+    /// `other` acoustic set (the cross-sensor help, `detect::Known::Helped`).
+    fn helped(&self, other: Option<&Track>, t: usize) -> bool {
+        other.is_some_and(|k| k.held) || self.seen.binary_search(&(t as u32)).is_ok()
+    }
+}
+
+/// The decoys an enemy sonar looks at in its round ([`decoy_pass`]).
+pub(super) struct Lures<'a> {
+    /// Every decoy in the water.
+    decoys: &'a [crate::sensors::decoy::Decoy],
+    /// Those of the boats hostile to the listener (indices into `decoys`).
+    of: &'a [usize],
 }
 
 /// The hydrophone pass of one listener over the targets in reach and those not idle:
-/// detection (or a decoy's lure), the track, and the player's sound-contact reports.
-#[allow(clippy::too_many_arguments)]
+/// detection, the track, and the player's sound-contact reports. Decoys make no noise: no
+/// hydrophone hears them.
 pub(super) fn hydrophone_pass(
     h: &Hearing,
     cfg: &AcousticConfig,
     acoustic: &mut AcousticState,
-    decoys: &crate::sensors::decoy::DecoyState,
     l: &Listener,
     hhealth: f64,
     ears: Ears,
@@ -504,7 +587,6 @@ pub(super) fn hydrophone_pass(
 ) {
     let (tick, n, seed) = (h.tick, h.n, h.seed);
     let player = h.players.contains(&l.observer);
-    let any_decoys = !decoys.decoys().is_empty();
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
     // The enemy listens only at its detection rounds (twoteam/ai_escorts_spec_two_team.md
     // 2.1 (A)).
@@ -579,25 +661,7 @@ pub(super) fn hydrophone_pass(
             // is what the set picks up, whatever the window).
             let open = in_sweep_window(set, rule, &l.beams[0], g.bearing - ob.heading);
             let rate = if open { rate } else { 0.0 };
-            let real = Some((rate, tb.position, h.velocities[t]));
-            if !any_decoys {
-                return real;
-            }
-            // The bubbling can, heard as the boat for a few seconds.
-            let query = crate::sensors::decoy::LureQuery {
-                seed,
-                observer,
-                observer_position: ob.position,
-                target: UnitId(t as u32),
-                boat_echo: echo_area(&td, tb.heading, g.bearing, band_part(set, tk, top)),
-            };
-            let lure = decoys.lure(&query, |d| {
-                let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
-                covers(set, &dg, -d.position.y, d.position.y + DECOY_HEIGHT)
-                    .then(|| acoustic_rate(&cfg.hydrophone, set, rule, &heard(dg.range, noise)))
-                    .filter(|r| *r > 0.0)
-            });
-            lure.map(|l| (l.rate, l.position, l.velocity)).or(real)
+            Some((rate, tb.position, h.velocities[t]))
         });
         if let Some(s) = signal {
             if Some(observer) == h.player {
@@ -623,6 +687,8 @@ pub(super) fn hydrophone_pass(
             },
             regain: regain(h, o, t),
             slip: None,
+            // Another sensor of the ship holds the target: ×200 (2.6 (A)).
+            helped: h.ai[o] && ears.helped(acoustic.sonar.get(o, t), t),
         };
         let (gained, track) = step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
@@ -681,27 +747,21 @@ fn rule_of(h: &Hearing, l: &Listener) -> Option<Rule> {
 }
 
 /// The active-sonar pass of one listener over the targets in reach and those not idle:
-/// detection (or a decoy's echo taken for the boat, noted in `taken`) and the track.
-#[allow(clippy::too_many_arguments)]
+/// detection and the track. An enemy sonar looks at every round, whether or not it pings.
 pub(super) fn sonar_pass(
     h: &Hearing,
     cfg: &AcousticConfig,
     acoustic: &mut AcousticState,
-    decoys: &crate::sensors::decoy::DecoyState,
     l: &Listener,
     shealth: f64,
     ears: Ears,
-    taken: &mut Vec<(UnitId, u32)>,
 ) {
     let (tick, seed) = (h.tick, h.seed);
-    let any_decoys = !decoys.decoys().is_empty();
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
     let Some(rule) = rule_of(h, l) else {
         return;
     };
-    let sset = acoustic.sonars[o]
-        .as_ref()
-        .filter(|s| acoustic.sonar_active[o] && listening(s, okeel));
+    let sset = active_sonar_set(&acoustic.sonars, &acoustic.sonar_active, o, okeel, h.ai[o]);
     // No set reaches beyond its own range.
     let sreach = sset.map_or(0.0, |s| s.max_range);
     let (row, busy) = acoustic.sonar.pass(o);
@@ -761,38 +821,7 @@ pub(super) fn sonar_pass(
             } else {
                 0.0
             };
-            let real = Some((rate, tb.position, h.velocities[t]));
-            if !any_decoys {
-                return real;
-            }
-            // A decoy's echo taken for the boat (`decoy`).
-            let query = crate::sensors::decoy::LureQuery {
-                seed,
-                observer,
-                observer_position: ob.position,
-                target: UnitId(t as u32),
-                boat_echo: area,
-            };
-            let lure = decoys.lure(&query, |d| {
-                let dg = geometry(&ob, okeel, &decoy_body(d), -d.position.y);
-                if !covers(set, &dg, -d.position.y, d.position.y + DECOY_HEIGHT) {
-                    return None;
-                }
-                Some(acoustic_rate(
-                    &cfg.sonar,
-                    set,
-                    rule,
-                    &heard(dg.range, d.surface),
-                ))
-                .filter(|r| *r > 0.0)
-            });
-            match lure {
-                Some(l) => {
-                    taken.push((observer, l.decoy));
-                    Some((l.rate, l.position, l.velocity))
-                }
-                None => real,
-            }
+            Some((rate, tb.position, h.velocities[t]))
         });
         let look = StepLook {
             tick,
@@ -812,10 +841,120 @@ pub(super) fn sonar_pass(
             },
             regain: regain(h, o, t),
             slip: h.ai[o].then_some(cfg.sonar_decay),
+            // Another sensor of the ship holds the target: ×200 (2.6 (A)).
+            helped: h.ai[o] && ears.helped(acoustic.hydro.get(o, t), t),
         };
         step(row, busy, &mut cursor, t, |track| {
             track_step(track, det, &look)
         });
+    }
+}
+
+/// [`active_sonar`] on the sets and switches alone (a pass's borrow of the tables).
+fn active_sonar_set<'a>(
+    sonars: &'a [Option<AcousticSet>],
+    switched: &[bool],
+    o: usize,
+    okeel: f64,
+    ai: bool,
+) -> Option<&'a AcousticSet> {
+    let looks = ai || switched.get(o).copied().unwrap_or(false);
+    sonars
+        .get(o)?
+        .as_ref()
+        .filter(|s| looks && listening(s, okeel))
+}
+
+/// The enemy sonar's look at the decoys in the water in its round ([`Lures`]): each decoy is
+/// a target of its own, a submarine-kind echo of the decoy's surface with no noise, found by
+/// the common rule and held as its own track; then for each boat with decoys out the ship
+/// picks the echo it follows (`decoy::DecoyEchoes::choose`).
+fn decoy_pass(
+    h: &Hearing,
+    cfg: &AcousticConfig,
+    acoustic: &mut AcousticState,
+    l: &Listener,
+    shealth: f64,
+    lures: &Lures,
+) {
+    let (o, ob, okeel) = (l.o, l.ob, l.okeel);
+    if lures.of.is_empty() || !h.ai[o] {
+        return;
+    }
+    let Some(rule) = rule_of(h, l) else {
+        return;
+    };
+    let tick = h.tick;
+    let sset = active_sonar_set(&acoustic.sonars, &acoustic.sonar_active, o, okeel, true);
+    let crew = sset.map(|s| cfg.sonar.crew_keys(s)).unwrap_or_default();
+    for &k in lures.of {
+        let d = &lures.decoys[k];
+        let body = decoy_body(d);
+        let depth = -d.position.y;
+        let boat = d.owner.index();
+        let det = sset.filter(|_| !l.disturbed).and_then(|set| {
+            if beyond(&ob, &body, set.max_range)
+                || acoustic.disturbed(d.position, tick, h.disturbance_time)
+            {
+                return None;
+            }
+            let g = geometry(&ob, okeel, &body, depth);
+            if !covers(set, &g, depth, d.position.y + DECOY_HEIGHT) {
+                return None;
+            }
+            let (_, fs) = h.factors.ranges(true, true, okeel, depth, None);
+            let heard = Heard {
+                distance: g.range,
+                noise: 0.0,
+                area: d.surface,
+                own_speed: l.speed,
+                own_share: l.own_share,
+                revs: 0.0,
+                target_height: DECOY_HEIGHT,
+                waves: l.waves(),
+                wave_height: l.waves(),
+                health: shealth * fs,
+            };
+            let rate = acoustic_rate(&cfg.sonar, set, rule, &heard);
+            let open = in_sweep_window(set, rule, &l.beams[1], g.bearing - ob.heading);
+            Some((if open { rate } else { 0.0 }, d.position, d.velocity))
+        });
+        let look = StepLook {
+            tick,
+            seed: h.seed,
+            observer: l.observer,
+            target: d.owner,
+            // The decoys' stream with the decoy's serial number: apart from every look at a
+            // unit.
+            kind: crate::rng::Stream::DecoyFool.salt() ^ u64::from(d.id),
+            round: h.rounds[o],
+            crew: &crew,
+            decay: crate::sensors::detect::CONTACT_GRACE,
+            regain: 1.0,
+            slip: Some(cfg.sonar_decay),
+            helped: false,
+        };
+        let track = acoustic.decoy_echoes.track_mut(o as u32, d.id, boat as u32);
+        track_step(track, det, &look);
+    }
+    // Per boat with decoys out, the echo the ship follows.
+    for (j, &k) in lures.of.iter().enumerate() {
+        let boat = lures.decoys[k].owner;
+        if lures.of[..j].iter().any(|&e| lures.decoys[e].owner == boat) {
+            continue;
+        }
+        let own = acoustic
+            .sonar
+            .get(o, boat.index())
+            .filter(|t| t.held)
+            .map(|t| t.last_position);
+        acoustic.decoy_echoes.choose(
+            o as u32,
+            boat.0,
+            ob.position,
+            own,
+            crate::asw::escort::TARGET_NEARER,
+        );
     }
 }
 
@@ -864,6 +1003,10 @@ pub(super) struct StepLook<'a> {
     /// The enemy sonar's `Lose time` (s; `Sim.cfg [Sonar]`): a held contact slips back to
     /// the normal rate for a round with the chance round length ÷ it (2.6 (A)).
     pub(super) slip: Option<f64>,
+    /// Another sensor of the enemy's ship holds the target (its eyes, radar or other
+    /// acoustic set): a contact this set does not hold itself works plainly ×200 (2.6 (A),
+    /// `detect::Known::Helped`).
+    pub(super) helped: bool,
 }
 
 /// Advances one track with a look (rate per second, position, velocity; `None` outside
@@ -899,6 +1042,8 @@ pub(super) fn track_step(
     };
     let known = if track.held && !slipped {
         detect::Known::Own
+    } else if look.helped {
+        detect::Known::Helped
     } else {
         detect::Known::No
     };
@@ -965,4 +1110,66 @@ pub(super) fn drop_all(
         }
         !t.idle()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sensors::detect;
+
+    /// The share of `n` fresh tracks an enemy hydrophone gains in one round of 1 s at `rate`,
+    /// with or without another sensor of the ship holding the target.
+    fn gained(rate: f64, helped: bool, n: u64) -> f64 {
+        let crew = detect::CrewKeys::default();
+        let mut count = 0;
+        for k in 0..n {
+            let look = StepLook {
+                tick: Tick(k),
+                seed: 3,
+                observer: UnitId(1),
+                target: UnitId(2),
+                kind: detect::HYDROPHONE,
+                round: Some(1.0),
+                crew: &crew,
+                decay: detect::CONTACT_GRACE,
+                regain: 1.0,
+                slip: None,
+                helped,
+            };
+            let mut track = Track::default();
+            if track_step(&mut track, Some((rate, DVec3::ZERO, DVec3::ZERO)), &look) {
+                count += 1;
+            }
+        }
+        count as f64 / n as f64
+    }
+
+    /// A hydrophone gains a target at 200 times its rate while another sensor of the ship
+    /// (here its eyes) holds it (2.6 (A), the cross-sensor help).
+    #[test]
+    fn another_sensor_holding_the_target_speeds_the_hydrophone_200_times() {
+        let (rate, n) = (0.001, 100_000);
+        let alone = gained(rate, false, n);
+        let helped = gained(rate, true, n);
+        let expect = |r: f64| detect::round_chance(r, 1.0);
+        assert!((alone / expect(rate) - 1.0).abs() < 0.25, "{alone}");
+        assert!(
+            (helped / expect(200.0 * rate) - 1.0).abs() < 0.03,
+            "{helped}"
+        );
+        // The eyes' or radar's hold, or the other acoustic set's, is the help.
+        let mut near = Near::default();
+        let ears = Ears {
+            near: &mut near,
+            stirred: &[],
+            seen: &[2, 5],
+        };
+        assert!(ears.helped(None, 2) && ears.helped(None, 5) && !ears.helped(None, 3));
+        let held = Track {
+            held: true,
+            ..Track::default()
+        };
+        assert!(ears.helped(Some(&held), 3));
+        assert!(!ears.helped(Some(&Track::default()), 3));
+    }
 }
