@@ -47,6 +47,7 @@ impl Launcher {
             restows: Vec::new(),
             old_transfer: None,
             securing: 0.0,
+            deck_held: false,
             next_order: 0,
             slots,
             auto_loading: true,

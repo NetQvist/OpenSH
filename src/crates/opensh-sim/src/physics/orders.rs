@@ -597,11 +597,12 @@ pub fn silent_orders(state: &SimState, orders: &mut Vec<Order>) {
 /// Under a data set's deck-reload rule (`Tuning::external_reload`) a crash dive is the
 /// alarm, and the only order that breaks the work off: the transfer stops and the boat
 /// waits the crew's securing time (`weapons::interrupt_transfer`); any dive waits while
-/// the deck is being secured. A crash dive with too little water under the keel
-/// (`Tuning::crash_dive_keel`) is refused ([`crate::crew::CrewRefusal::ShallowCrashDive`]:
-/// the player hears only "We're in shallow waters, sir!", twoteam/diving_spec_two_team.md
-/// 4.6 (A)). Then the telegraph of a boat at deck work is held to the rule's cap
-/// ([`cap_deck_work_telegraph`]), every tick.
+/// the deck is being secured. Work held by the weather (`WeaponsState::deck_work_held`)
+/// neither refuses a dive nor is an alarm: the dive drops it. A crash dive with too little
+/// water under the keel (`Tuning::crash_dive_keel`) is refused
+/// ([`crate::crew::CrewRefusal::ShallowCrashDive`]: the player hears only "We're in
+/// shallow waters, sir!", twoteam/diving_spec_two_team.md 4.6 (A)). Then the telegraph of
+/// a boat at deck work is held to the rule's cap ([`cap_deck_work_telegraph`]), every tick.
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     if state.tuning.dive_waits_for_transfer || state.tuning.crash_dive_keel.is_some() {
         refuse_dive_orders(state, orders, events);
@@ -707,9 +708,13 @@ fn refuse_dive_orders(state: &mut SimState, orders: &mut Vec<Order>, events: &mu
             continue;
         }
         let stores = state.weapons.stores(o.unit);
+        // Work held by the weather has nobody on deck: the boat dives and drops it.
+        let running = stores
+            .transfer
+            .filter(|_| !state.weapons.deck_work_held(o.unit));
         let wait = if stores.securing > 0.0 {
             Some(stores.securing)
-        } else if let Some(transfer) = stores.transfer {
+        } else if let Some(transfer) = running {
             let alarm = crash
                 .then(|| crate::weapons::interrupt_transfer(state, o.unit))
                 .flatten();

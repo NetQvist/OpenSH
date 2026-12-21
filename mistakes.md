@@ -18,6 +18,18 @@ has the history. With no open entries, the section just says _None._
 
 ## Open entries
 
+### 2026-12-21 — a new switch in the middle of the registry shifted the rules page's labels
+- What happened: an extra added between two existing switches, with no label or note line,
+  moved every later switch onto its neighbour's line on the rules page and in the lobby; the
+  last switch showed its raw name, and the lobby test failed.
+- Cause: a switch's label and note are `SWITCH_LABELS` / `SWITCH_NOTES` + its place in
+  `switches!`, so the order is part of the string ids; two parallel changes each added one.
+- Fix: the new switch moved to the end of the registry, with its label and note in both
+  string files; the rules-page test now checks that every switch has both lines in English
+  and German.
+- Prevention / migrated to: append new switches at the end of `switches!` and add their
+  label and note lines in the same change.
+
 ### 2026-12-21 — the ship body change left the sinking-time tests failing
 - What happened: after ships got a buoyant body, the history tests of sinking times failed:
   a liner hit twice forward lost in 65 s (history: about an hour), a Liberty and a large

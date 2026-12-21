@@ -385,7 +385,8 @@ pub fn fire(
     );
     let date = (entered != 0).then_some(entered);
     run.faults = launch_faults_on(state, id, params, shot.pistol, range, date);
-    run.faults.depth_error += wave_depth_fault_on(state, id, run.depth, shot.pistol, date);
+    let fired = failure_period_date(today, entered);
+    run.faults.depth_error += wave_depth_fault_on(state, id, run.depth, shot.pistol, fired);
     run.depth += run.faults.depth_error;
     state.weapons.runs[id.index()] = Some(run);
     events.push(SimEvent {
@@ -513,7 +514,14 @@ pub fn wave_depth_fault(state: &SimState, torpedo: UnitId, depth: f64, pistol: P
     wave_depth_fault_on(state, torpedo, depth, pistol, None)
 }
 
-/// [`wave_depth_fault`] for a torpedo whose tube was loaded on `date` (`None`: the mission's).
+/// The date that picks the packs' failure period at firing: the firing (running) date, or
+/// the date the torpedo entered its tube without a running date (`None`: neither, the
+/// mission's date then). The dated reliability keeps the tube-entry date.
+fn failure_period_date(today: u32, entered: u32) -> Option<u32> {
+    [today, entered].into_iter().find(|&d| d != 0)
+}
+
+/// [`wave_depth_fault`] for a torpedo fired on `date` (`None`: the mission's date).
 pub fn wave_depth_fault_on(
     state: &SimState,
     torpedo: UnitId,
@@ -555,6 +563,32 @@ pub(super) fn torpedo_class_id(state: &mut SimState, class: &UnitClass) -> Class
 mod tests {
     use super::*;
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+
+    #[test]
+    fn the_failure_period_at_firing_follows_the_firing_date() {
+        let t = crate::tuning::TorpedoTuning {
+            failure_periods: vec![
+                crate::tuning::FailurePeriod {
+                    from: 0,
+                    impact_dud: 0.2,
+                    magnetic_failure: 0.35,
+                },
+                crate::tuning::FailurePeriod {
+                    from: 19400615,
+                    impact_dud: 0.1,
+                    magnetic_failure: 0.2,
+                },
+            ],
+            wave_depth_failure: true,
+        };
+        // Loaded on 14 June 1940, fired on 16 June: the later period.
+        let date = failure_period_date(19400616, 19400614).unwrap();
+        assert_eq!(date, 19400616);
+        assert_eq!(t.launch_failure_chance(date, false, 20.0, 0.0), 0.1);
+        // No running date: the tube-entry date; neither: the mission's.
+        assert_eq!(failure_period_date(0, 19400614), Some(19400614));
+        assert_eq!(failure_period_date(0, 0), None);
+    }
 
     #[test]
     fn a_fat_runs_2500_m_unset_and_ladders_along_the_launch_axis() {

@@ -574,6 +574,11 @@ struct Launcher {
     /// transfer (`tuning::ExternalReload`); the boat cannot dive meanwhile and her
     /// telegraph stays capped.
     securing: f64,
+    /// The deck orders are held by the weather under the packs' rule
+    /// ([`stores::Launcher::weather_turns`]): nobody is on deck, so the held work neither caps
+    /// the telegraph nor keeps the boat from diving. Set each tick by the weapons step.
+    #[serde(default)]
+    deck_held: bool,
     /// Next value of [`Tube::reload_order`].
     next_order: u64,
     /// Places of the stores (at least as many as loaded at the start).
@@ -787,13 +792,24 @@ impl WeaponsState {
         }
     }
 
-    /// Whether a unit's crew works on deck: a torpedo ordered down from a deck container,
-    /// or the deck being secured after an alarm.
+    /// Whether a unit's crew works on deck: a torpedo ordered down from a deck container
+    /// and not held by the weather ([`WeaponsState::deck_work_held`]), or the deck being
+    /// secured after an alarm.
     pub fn deck_work_under_way(&self, id: UnitId) -> bool {
         self.launchers
             .get(id.index())
             .and_then(Option::as_ref)
-            .is_some_and(|l| l.deck_work_ordered() || l.securing > 0.0)
+            .is_some_and(|l| (l.deck_work_ordered() && !l.deck_held) || l.securing > 0.0)
+    }
+
+    /// Whether a unit's deck orders stand held by the weather under the packs' rule: the work
+    /// done is kept, but nobody is on deck (no telegraph cap, no dive wait; diving drops the
+    /// orders as it always does).
+    pub fn deck_work_held(&self, id: UnitId) -> bool {
+        self.launchers
+            .get(id.index())
+            .and_then(Option::as_ref)
+            .is_some_and(|l| l.deck_held && l.deck_work_ordered())
     }
 
     /// The units whose crew works on deck ([`WeaponsState::deck_work_under_way`]).

@@ -293,5 +293,14 @@ fn the_rules_page_offers_pack_options_only_with_their_values() {
         assert_eq!(row.name, s.name());
         assert_eq!((row.label, row.note), (SWITCH_LABELS + i, SWITCH_NOTES + i));
         assert_eq!(row.defaults, [false, !row.pack_option]);
+        // Every switch has its own label and note, in English and German.
+        for lang in ["en", "de"] {
+            let own = opensh_formats::lines::built_in_for(lang).expect("built in");
+            assert!(
+                own.get(row.label).is_some() && own.get(row.note).is_some(),
+                "{lang}: {}",
+                row.name
+            );
+        }
     }
 }

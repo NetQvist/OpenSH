@@ -40,13 +40,18 @@ pub fn random_start(seed: u64, c: Climate) -> Levels {
 
 impl DynamicWeather {
     /// Starts again settled at `start` (before the first change): the sensors, the sky
-    /// and the sea take it at the next update.
+    /// and the sea take it at the next update. The region, the month, a hold and the forced
+    /// changes still to come are kept.
     pub fn restart(&mut self, start: Levels) {
         let rules = self.rules;
         let (sea_type, month) = (self.sea_type, self.month);
+        let held = self.held;
+        let forced = std::mem::take(&mut self.forced);
         *self = Self::new(start, rules);
         self.sea_type = sea_type;
         self.month = month;
+        self.held = held;
+        self.forced = forced;
         self.applied = (f64::NAN, f64::NAN);
         self.sea_built = (f64::NAN, f64::NAN);
     }

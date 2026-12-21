@@ -118,8 +118,9 @@ pub mod text_ids {
     /// A contact report heard: what, size, grid, course, speed (all sets; GWX words it
     /// its own way).
     pub const REPORT_RECEIVED: u32 = 816;
-    /// Headquarters' incoming contact report: what, size, grid, course, speed (all sets);
-    /// never the player's own report ([`PLAYER_REPORT`]).
+    /// "Contact Reported": what, size, grid, course, speed (all sets). Not used: never the
+    /// player's own report ([`PLAYER_REPORT`]), and headquarters' relayed sightings take
+    /// [`CONVOY_SIGHTED`] / [`TASK_FORCE_SIGHTED`] (the observer, 2026-12-14).
     pub const REPORTED: u32 = 4195;
     /// Stock: headquarters' acknowledgement of the player's
     /// report (the observer, 2026-12-14); the packs reword it (logged and plotted, attack

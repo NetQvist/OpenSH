@@ -102,26 +102,16 @@ impl CareerRun {
                 kill.tonnage,
                 kill.renown(&self.data.rules) * self.data.rules.realism_scale(&self.career.realism)
             );
-            // OpenSH's own extra `hq_sinking_replies` (off in Faithful): a line on each
-            // sinking; without it nothing is sent when a ship sinks.
-            if self.switches.hq_replies
-                && state
-                    .fidelity
-                    .on(opensh_sim::fidelity::Switch::HqSinkingReplies)
-            {
-                let before: f64 = self.tracker.kills.iter().map(|k| k.tonnage).sum();
-                let lines = opensh_campaign::career::hq::replies(
-                    &self.texts,
-                    self.career.seed,
-                    self.tracker.kills.len() as u64,
-                    kill.tonnage,
-                    before,
-                    before + kill.tonnage,
-                    kill.side != KillSide::Allied,
-                );
-                for l in lines {
-                    self.radio(t, l);
-                }
+            let lines = sinking_lines(
+                &self.texts,
+                self.switches.hq_replies,
+                &state.fidelity,
+                self.career.seed,
+                &self.tracker.kills,
+                &kill,
+            );
+            for l in lines {
+                self.radio(t, l);
             }
             self.tracker.add_kill(kill);
         }
@@ -238,5 +228,73 @@ impl CareerRun {
             self.post();
         }
         events
+    }
+}
+
+/// Headquarters' lines on the sinking `kill` after `earlier` kills of the patrol: only with
+/// OpenSH's own extra `hq_sinking_replies` (off in Faithful) and the set's reply rules
+/// (`hq_replies`, the packs); without either nothing is sent when a ship sinks
+/// (`opensh_campaign::career::hq::replies`).
+fn sinking_lines(
+    texts: &WorldTexts,
+    hq_replies: bool,
+    fidelity: &opensh_sim::fidelity::Fidelity,
+    seed: u64,
+    earlier: &[Kill],
+    kill: &Kill,
+) -> Vec<String> {
+    if !hq_replies || !fidelity.on(opensh_sim::fidelity::Switch::HqSinkingReplies) {
+        return Vec::new();
+    }
+    let before: f64 = earlier.iter().map(|k| k.tonnage).sum();
+    opensh_campaign::career::hq::replies(
+        texts,
+        seed,
+        earlier.len() as u64,
+        kill.tonnage,
+        before,
+        before + kill.tonnage,
+        kill.side != KillSide::Allied,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::menu::StringTable;
+    use opensh_sim::fidelity::{Fidelity, Profile, Switch};
+
+    /// The packs' first tonnage-category line in our own words.
+    fn pack_texts() -> WorldTexts {
+        WorldTexts::from_table(StringTable::parse(
+            b"[STRINGS]\r\n4193=BdU\r\n4835=Wrong ship.\r\n4838=Twenty thousand.\r\n",
+        ))
+    }
+
+    fn sunk(tonnage: f64) -> Kill {
+        Kill {
+            class: "c".into(),
+            name: "n".into(),
+            kind: KillKind::Merchant,
+            side: KillSide::Allied,
+            tonnage,
+            renown_awarded: 0.0,
+            time: CampaignTime::from_ymd_hm(1941, 6, 1, 12, 0).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_sinking_sends_a_line_only_with_the_extra_and_the_packs_rules() {
+        let texts = pack_texts();
+        let kill = sunk(21_000.0);
+        let mut on = Fidelity::new(Profile::Faithful);
+        assert!(sinking_lines(&texts, true, &on, 7, &[], &kill).is_empty());
+        on.set(Switch::HqSinkingReplies, true);
+        assert_eq!(
+            sinking_lines(&texts, true, &on, 7, &[], &kill),
+            ["BdU: Twenty thousand."]
+        );
+        // A set without the reply rules (stock): nothing, the extra on or not.
+        assert!(sinking_lines(&texts, false, &on, 7, &[], &kill).is_empty());
     }
 }

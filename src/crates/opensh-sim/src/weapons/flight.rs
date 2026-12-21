@@ -128,6 +128,7 @@ fn tick_launchers(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 _ => {}
             }
         }
+        l.deck_held = ordered && allowed == Err(TransferRefusal::RoughSea) && l.deck_work_ordered();
         for t in &mut l.tubes {
             t.door.tick(t.reloading.is_some());
             if t.door.is_open()

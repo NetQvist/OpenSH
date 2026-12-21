@@ -4,7 +4,8 @@ use super::*;
 
 /// The world's patrol state in a patrol save (`crate::saves`, `campaign.world`). The air
 /// patrols, reports, orders, resupply and attacks load into the rebuilt world's in place
-/// (their rules, the sea and the cached contacts stay the rebuilt ones).
+/// (their rules, the sea and the cached contacts stay the rebuilt ones). Keys of older saves
+/// no longer read (a pending repeat request, `error_reply`) are ignored.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SavedWorld {
@@ -13,7 +14,6 @@ pub struct SavedWorld {
     report_reply: Option<CampaignTime>,
     reply_id: u32,
     reply_text: Option<String>,
-    error_reply: Option<CampaignTime>,
     left_start: bool,
     aircraft: Vec<(UnitId, f64)>,
     reports: Value,
@@ -37,7 +37,6 @@ impl WorldRun {
             report_reply: self.report_reply,
             reply_id: self.reply_id,
             reply_text: self.reply_text.clone(),
-            error_reply: self.error_reply,
             left_start: self.left_start,
             aircraft: self.aircraft.clone(),
             reports: to_value(&self.reports),
@@ -61,7 +60,6 @@ impl WorldRun {
         self.report_reply = s.report_reply;
         self.reply_id = s.reply_id;
         self.reply_text = s.reply_text;
-        self.error_reply = s.error_reply;
         self.left_start = s.left_start;
         self.aircraft = s.aircraft;
         load_into(&mut self.reports, &s.reports).map_err(|e| at(e.at_key("reports")))?;

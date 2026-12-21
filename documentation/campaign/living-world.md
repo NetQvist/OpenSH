@@ -11,7 +11,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Switches | `world::WorldRules`: the profile's per-set switches (below). |
 | Texts | `world::WorldTexts::load(vfs, lang)`: the menu string table's lines for reports, orders, packs and docking (`world::text_ids`; a line missing in a set falls back to ours). `fill(text, args)` fills its `%s`/`%d`/`%1.0f`. |
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
-| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
+| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
@@ -178,7 +178,8 @@ the date (as the captain's log writes it), the boat and her grid ("%s. Position 
 4201); then one line per contact, a task force (warships only) "Task Force sighted.
 Estimated speed %d knots. Estimated course %d degrees." (4203), anything else "Convoy
 sighted. ..." (4202), speed and course cut off to whole numbers. "Contact Reported. ..."
-(4195) is headquarters' incoming report, never the player's. Then "Report sent!"
+(4195) is not used: never the player's, and headquarters' relayed sightings take 4202 / 4203
+(as observed in play). Then "Report sent!"
 (4811). The report always arrives. In the packs the order and pack rules follow for the
 nearest contact (with the contact holder's replies above); headquarters answers once for all reports sent since its last answer, counted from the latest
 (`hq::contact_reply_delay`):

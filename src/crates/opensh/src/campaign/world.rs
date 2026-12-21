@@ -313,9 +313,6 @@ pub struct WorldRun {
     /// The packs' line chosen when the latest report was sent (4.14 (A)), held until the
     /// answer; `None`: the acknowledgement.
     reply_text: Option<String>,
-    /// A repeat request ("Error in transmission!", 4836) a save of an earlier version still
-    /// holds; nothing sets it now (contact reports always arrive).
-    error_reply: Option<CampaignTime>,
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
     start_at: Option<WorldPos>,
     left_start: bool,
@@ -404,7 +401,6 @@ impl WorldRun {
             report_reply: None,
             reply_id: world::text_ids::REPORT_ACKNOWLEDGED,
             reply_text: None,
-            error_reply: None,
             start_at: None,
             left_start: false,
             reach: None,
@@ -607,11 +603,6 @@ impl WorldRun {
                 Some(l) => l,
                 None => self.texts.text(self.reply_id),
             };
-            self.say(t, super::career::hq_line(&self.texts, &line));
-        }
-        if self.error_reply.is_some_and(|due| t >= due) {
-            self.error_reply = None;
-            let line = self.texts.text(world::text_ids::TRANSMISSION_ERROR);
             self.say(t, super::career::hq_line(&self.texts, &line));
         }
         // The sessions' targets besides the boat, the light they fly in, and OpenSH's

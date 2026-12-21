@@ -179,6 +179,8 @@ pub struct Boat {
     pub sea: Option<f64>,
     /// The thermal layer here: its depth (m) and region (`factors::layer_here`).
     pub layer: Option<(f64, ThermalRegion)>,
+    /// The wind at her (m/s; `weather::wind_at`).
+    pub wind: f64,
 }
 
 /// What the totals read of the world.
@@ -186,8 +188,6 @@ pub struct Boat {
 pub struct World {
     /// The year factor (`SensorFactors::year_factor`).
     pub year: f64,
-    /// The wind here (m/s).
-    pub wind: f64,
     /// The wind of a full near-surface hydrophone share (m/s; [`NEAR_SURFACE_MAX_WIND`]).
     pub max_wind: f64,
     /// The charge ring's terms now ([`ImpairmentState::charge_terms`]).
@@ -197,15 +197,15 @@ pub struct World {
 }
 
 /// The near-surface terms: while she is submerged and shallower than the effect's maximum
-/// depth, weight 1 − keel ÷ maximum; the hydrophone's share × the effect × wind ÷ maximum
-/// wind (none in a calm, at most whole), the sonar's × its effect alone.
-pub fn near_surface(e: &DepthEffect, boat: &Boat, wind: f64, max_wind: f64) -> Pair {
+/// depth, weight 1 − keel ÷ maximum; the hydrophone's share × the effect × the wind at her
+/// ÷ maximum wind (none in a calm, at most whole), the sonar's × its effect alone.
+pub fn near_surface(e: &DepthEffect, boat: &Boat, max_wind: f64) -> Pair {
     if !boat.submerged || e.max_depth <= 0.0 || boat.keel >= e.max_depth {
         return Pair::ZERO;
     }
     let w = e.weight(boat.keel);
     let gust = if max_wind > 0.0 {
-        (wind / max_wind).clamp(0.0, 1.0)
+        (boat.wind / max_wind).clamp(0.0, 1.0)
     } else {
         0.0
     };
@@ -253,7 +253,7 @@ pub fn totals(f: &SensorFactors, world: &World, boat: &Boat) -> Pair {
         sum = sum.add(shallow_water(s, boat));
     }
     if let Some(e) = f.near_surface.as_ref() {
-        sum = sum.add(near_surface(e, boat, world.wind, world.max_wind));
+        sum = sum.add(near_surface(e, boat, world.max_wind));
     }
     if f.thermal.is_some() {
         sum = sum.add(thermal_layer(boat));
@@ -379,8 +379,8 @@ pub fn applies(f: &SensorFactors) -> bool {
 }
 
 /// Fills `out` with this update's totals, one per player boat (state's `players`):
-/// the year from the mission clock, the wind here, the ring and the blinding from the
-/// acoustic state, each boat's keel, sea floor and the layer at the player's latitude
+/// the year from the mission clock, the ring and the blinding from the acoustic state, each
+/// boat's keel, sea floor and the wind at her, and the layer at the player's latitude
 /// (`factors::layer_here`). Empty (every total 1) when the data set has none of the groups.
 pub fn compute(state: &SimState, out: &mut Impairment) {
     out.boats.clear();
@@ -393,7 +393,6 @@ pub fn compute(state: &SimState, out: &mut Impairment) {
     let seconds = tick.0 / u64::from(crate::time::TICKS_PER_SECOND);
     let world = World {
         year: f.year_factor(state.sensors.sky.map(|c| c.time_at(seconds))),
-        wind: crate::weather::wind_speed(state).unwrap_or(0.0),
         max_wind: state.tunables.get(Tunable::NearSurfaceMaxWind),
         charges: f
             .charge_disturbance
@@ -414,6 +413,7 @@ pub fn compute(state: &SimState, out: &mut Impairment) {
             submerged: !crate::physics::SubmarineParams::surfaced(body),
             sea: state.seabed.depth_at(body.position.x, body.position.z),
             layer,
+            wind: crate::weather::wind_at(state, body.position).unwrap_or(0.0),
         };
         out.boats.push((p, totals(f, &world, &boat)));
     }
@@ -459,10 +459,9 @@ mod tests {
         }
     }
 
-    fn world(year: f64, wind: f64) -> World {
+    fn world(year: f64) -> World {
         World {
             year,
-            wind,
             max_wind: NEAR_SURFACE_MAX_WIND,
             charges: Pair::ZERO,
             blind: false,
@@ -475,6 +474,7 @@ mod tests {
             submerged: true,
             sea: None,
             layer: None,
+            wind: 0.0,
         }
     }
 
@@ -486,19 +486,42 @@ mod tests {
     fn near_the_surface_the_enemy_hydrophone_hears_worse_only_in_wind() {
         let f = oae();
         // 20 m: weight 1 − 20 ÷ 40 = 0.5. Calm: nothing; 15 m/s: 0.5 × 1.5 = 0.75.
-        assert_eq!(totals(&f, &world(1.0, 0.0), &deep(20.0)), Pair::ONE);
-        let gale = totals(&f, &world(1.0, 15.0), &deep(20.0));
+        assert_eq!(totals(&f, &world(1.0), &deep(20.0)), Pair::ONE);
+        let gale = totals(
+            &f,
+            &world(1.0),
+            &Boat {
+                wind: 15.0,
+                ..deep(20.0)
+            },
+        );
         assert!(
             close(gale.hydrophone, 1.75) && gale.sonar == 1.0,
             "{gale:?}"
         );
         // Half the wind, half the share; the year factor scales the sum.
         assert!(close(
-            totals(&f, &world(1.0, 7.5), &deep(20.0)).hydrophone,
+            totals(
+                &f,
+                &world(1.0),
+                &Boat {
+                    wind: 7.5,
+                    ..deep(20.0)
+                }
+            )
+            .hydrophone,
             1.375
         ));
         assert!(close(
-            totals(&f, &world(0.4, 15.0), &deep(20.0)).hydrophone,
+            totals(
+                &f,
+                &world(0.4),
+                &Boat {
+                    wind: 15.0,
+                    ..deep(20.0)
+                }
+            )
+            .hydrophone,
             1.3
         ));
         // Surfaced or at 40 m and deeper: nothing.
@@ -506,8 +529,28 @@ mod tests {
             submerged: false,
             ..deep(5.0)
         };
-        assert_eq!(totals(&f, &world(1.0, 15.0), &surfaced), Pair::ONE);
-        assert_eq!(totals(&f, &world(1.0, 15.0), &deep(40.0)), Pair::ONE);
+        assert_eq!(
+            totals(
+                &f,
+                &world(1.0),
+                &Boat {
+                    wind: 15.0,
+                    ..surfaced
+                }
+            ),
+            Pair::ONE
+        );
+        assert_eq!(
+            totals(
+                &f,
+                &world(1.0),
+                &Boat {
+                    wind: 15.0,
+                    ..deep(40.0)
+                }
+            ),
+            Pair::ONE
+        );
     }
 
     #[test]
@@ -519,7 +562,7 @@ mod tests {
             ..deep(40.0)
         };
         let w = 0.15 + 0.35 * (-1.0f64).exp();
-        let t = totals(&f, &world(1.0, 0.0), &boat);
+        let t = totals(&f, &world(1.0), &boat);
         assert!(
             close(t.sonar, 1.0 + 8.0 * w) && t.hydrophone == 1.0,
             "{t:?}"
@@ -533,7 +576,7 @@ mod tests {
             submerged: false,
             ..boat
         };
-        assert_eq!(totals(&f, &world(1.0, 0.0), &surfaced), Pair::ONE);
+        assert_eq!(totals(&f, &world(1.0), &surfaced), Pair::ONE);
     }
 
     #[test]
@@ -552,9 +595,9 @@ mod tests {
             layer: Some((100.0, region)),
             ..deep(keel)
         };
-        assert_eq!(totals(&f, &world(1.0, 0.0), &at(90.0)), Pair::ONE);
+        assert_eq!(totals(&f, &world(1.0), &at(90.0)), Pair::ONE);
         let w = 1.0 - (-0.085f64 * 20.0).exp();
-        let t = totals(&f, &world(1.0, 0.0), &at(120.0));
+        let t = totals(&f, &world(1.0), &at(120.0));
         assert!(close(t.hydrophone, 1.0 + 3.0 * w) && close(t.sonar, 1.0 + 2.5 * w));
     }
 
@@ -570,7 +613,7 @@ mod tests {
             let now = Tick::from_seconds(at);
             let w = World {
                 charges: s.charge_terms(&c, now),
-                ..world(1.0, 0.0)
+                ..world(1.0)
             };
             totals(&f, &w, &deep(200.0))
         };
@@ -620,7 +663,7 @@ mod tests {
         // Blinded: the total gains 1000 after the year factor.
         let w = World {
             blind: true,
-            ..world(0.1, 0.0)
+            ..world(0.1)
         };
         assert!(close(totals(&oae(), &w, &deep(200.0)).sonar, 1001.0));
         // More empty calls start nothing more; at the end timer and count reset.

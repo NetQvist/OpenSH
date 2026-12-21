@@ -136,17 +136,21 @@ Rules:
     `TRANSFER_MAX_WAVE_HEIGHT`, *guess 1 m*). An order with at most
     `DECK_WORK_NEARLY_DONE` (a quarter, *reference*) of its work left is then **finished at
     once**; any other is **held** as it stands (the work done is kept, *ours*) and goes on
-    when the weather allows (`Launcher::weather_turns`). A drag is refused in that weather
-    when ordered.
-  - **Speed.** The work never pauses for speed. While a transfer or the securing below
-    runs, the boat's telegraph is held to at most `ExternalReloadSpeedCap` of flank, ahead
+    when the weather allows (`Launcher::weather_turns`). Nobody is on deck while it is
+    held (`WeaponsState::deck_work_held`): held work neither caps the telegraph nor keeps
+    the boat from diving, and a dive, crash dive included, drops it as diving drops every
+    order (no alarm, no securing; test
+    `deck_work_held_by_the_weather_neither_caps_the_telegraph_nor_stops_a_dive`). A drag is
+    refused in that weather when ordered.
+  - **Speed.** The work never pauses for speed. While a transfer (not one held by the
+    weather) or the securing below runs, the boat's telegraph is held to at most `ExternalReloadSpeedCap` of flank, ahead
     or astern (a quarter in both packs, *reference*; profile): every tick the order layer
     (`physics::refuse_dives`) cuts a telegraph or speed order for more back to an exact
     speed at the cap (the telegraph shows the nearest step) and rings a boat that is
     faster when the work starts down to it. The cut order stands after the work.
-  - **Dives.** With `Tuning::dive_waits_for_transfer` a dive order while a transfer runs is
-    refused with the time left ("We must wait N minutes to dive", `DiveRefused`).
-  - **The alarm.** Only the **crash-dive order** breaks the work off
+  - **Dives.** With `Tuning::dive_waits_for_transfer` a dive order while a transfer runs (not one
+    held by the weather) is refused with the time left ("We must wait N minutes to dive", `DiveRefused`).
+  - **The alarm.** Only the **crash-dive order** breaks running work off
     (`weapons::interrupt_transfer`, from `physics::refuse_dives`). Every order is dropped
     (the torpedoes stay in their containers, the work done is lost) and the crew secures
     the deck for a whole number of seconds drawn evenly between the two values of
@@ -162,8 +166,8 @@ Rules:
   The packs' lines "Reloading external torpedoes." / "External torpedoes reloaded." / "Bad
   weather. Cannot reload external torpedoes." / "We can dive now" (menu strings 4819–4821,
   4824) are the interface's: `EventLog::observe_status` says them when
-  `StoresView.transfer` starts or ends and `securing` runs out (not when an alarm broke the
-  transfer off), and the refused start in a rough sea says 4821 (`Report::DeckWork`); only
+  `StoresView.transfer` starts or ends with a torpedo brought down and `securing` runs out
+  (not when an alarm broke the transfer off or a dive dropped it), and the refused start in a rough sea says 4821 (`Report::DeckWork`); only
   where the data has the string (stock does not).
 Snapshot: `StoresView` (places as `Option<type index>`, `fore_extra`, `auto_loading`,
 `transfers` (every deck order, with the work left and whether it has begun), `transfer`

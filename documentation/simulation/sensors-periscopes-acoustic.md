@@ -96,7 +96,7 @@ within 5 % and no smaller on the tenth ping than on the first); real data
 loses her within seconds of her surfacing and stops pinging while its eyes or radar have her;
 the set's general `AI_Hydrophone` hears her exactly when its band reaches the surface); unit
 tests in the module (`only_the_hull_inside_the_band_is_heard`, `heard_pings_follow_range_and_catch`,
-`boat_noise_follows_the_data_sensitivity`, `charge_deafening_only_where_tuned_or_switched_on`,
+`boat_noise_follows_the_data_sensitivity`, `charge_deafening_only_with_the_extra`,
 `sounded_depth_lies_within_five_percent`; `acoustic::detection`:
 `another_sensor_holding_the_target_speeds_the_hydrophone_200_times`); `tests/it/convoy.rs`
 `a_screen_sonar_finds_a_boat_at_periscope_depth_before_any_ping` (a screen escort with only a

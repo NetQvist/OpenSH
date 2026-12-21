@@ -197,14 +197,14 @@ switches! {
     ConvoyEmergencyTurns = "convoy_emergency_turns", Extra;
     /// A convoy scatters after repeated hits.
     ConvoyScatter = "convoy_scatter", Extra;
-    /// Under the packs' deck-reload rule an enemy held near the boat stops the deck transfer and the crew secures the deck.
-    DeckWorkEnemyWatch = "deck_work_enemy_watch", Extra;
     /// At night the player's lookouts see less by the data set's night factor (never the enemy's eyes).
     PackNightVisionCut = "pack_night_vision_cut", PackOption;
     /// Aircraft carry homing torpedoes from the data set's date.
     PackAirHomingTorpedoes = "pack_air_homing_torpedoes", PackOption;
     /// Headquarters radios a line on each sinking: a new tonnage category of the patrol, a large single sinking, a wrong ship.
     HqSinkingReplies = "hq_sinking_replies", Extra;
+    /// Under the packs' deck-reload rule an enemy held near the boat stops the deck transfer and the crew secures the deck.
+    DeckWorkEnemyWatch = "deck_work_enemy_watch", Extra;
 }
 
 impl Switch {
@@ -408,8 +408,8 @@ mod tests {
             ("merchant_flight", Switch::MerchantFlight),
             ("convoy_emergency_turns", Switch::ConvoyEmergencyTurns),
             ("convoy_scatter", Switch::ConvoyScatter),
-            ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
             ("hq_sinking_replies", Switch::HqSinkingReplies),
+            ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

@@ -1963,6 +1963,62 @@ fn deck_containers_need_calm_weather_in_the_packs() {
 }
 
 #[test]
+fn deck_work_held_by_the_weather_neither_caps_the_telegraph_nor_stops_a_dive() {
+    use opensh_sim::command::EngineOrder;
+    let (mut state, boat, ship) = deck_scene();
+    state.tuning.external_reload = Some(pack_rule());
+    state.tuning.dive_waits_for_transfer = true;
+    state.units[ship.index()].alive = false;
+    state.guns.set_storm_limit(
+        boat,
+        Some(opensh_sim::guns::StormLimit::parse("7,0.1").unwrap()),
+    );
+    state.set_sea_state(opensh_ocean::SeaState::wind(6.0, glam::DVec2::X));
+    stern_container_down(&mut state, boat).unwrap();
+    run_seconds(&mut state, 60);
+    assert!(state.weapons.deck_work_under_way(boat));
+    // The weather turns: the work is held, nobody on deck, so no cap.
+    state.set_sea_state(opensh_ocean::SeaState::wind(8.0, glam::DVec2::X));
+    run_seconds(&mut state, 1);
+    assert!(state.weapons.deck_work_held(boat));
+    assert!(!state.weapons.deck_work_under_way(boat));
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::Telegraph(EngineOrder::Flank),
+        }],
+        &mut events,
+    );
+    run_seconds(&mut state, 1);
+    assert_eq!(ordered_share(&state, boat), 1.0);
+    // A dive is not refused and is no alarm: the boat goes down and drops the held order.
+    let mut events = Vec::new();
+    step(
+        &mut state,
+        &[Order {
+            unit: boat,
+            command: Command::CrashDive,
+        }],
+        &mut events,
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::DiveRefused { .. })),
+        "{events:?}"
+    );
+    run_seconds(&mut state, 60);
+    let stores = state.weapons.stores(boat);
+    assert!(
+        stores.transfers.is_empty() && stores.securing == 0.0,
+        "{stores:?}"
+    );
+    assert_eq!(state.weapons.reserves(boat).1, 0, "nothing brought down");
+}
+
+#[test]
 fn an_enemy_near_breaks_deck_work_off_only_with_the_extra() {
     use opensh_sim::fidelity::Switch;
     use opensh_sim::weapons::TransferRefusal;

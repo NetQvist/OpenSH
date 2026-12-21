@@ -30,7 +30,9 @@ the stand-in (no model in a data set without the stock corvette's folder, drawn 
 missing-model box) only when the data has no corvette.
 
 **Other ASW aids.** Thermal layers come from each set's data: OAE's global tuning file
-describes them and the sensor factors apply them to every listener; stock and GWX have none,
+describes them; they act on the enemy's hydrophones and sonars only, through the impairment
+totals, counting only the boat's own depth below the layer (`sensor-factors.md`, "Impairment
+totals"); stock and GWX have none,
 so no layer hides the boat there (`sensor-factors.md`, "Thermal layers"). An escort
 carrier's aircraft fly to the datum of an escort hunting near her, and an aircraft holding
 the boat calls the escorts within 30 km (`aircraft.md`, "Escorts"). Radio direction

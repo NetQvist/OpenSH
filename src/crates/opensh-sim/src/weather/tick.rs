@@ -25,8 +25,16 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let Some(w) = state.weather.as_mut() else {
         return;
     };
-    if w.next_change.is_none() && w.rules.drift == Drift::Patrol && random_start && w.changes == 0 {
-        // OAE: a patrol starts in a random weather of its region (`start`).
+    let forced_now = w.forced.first().is_some_and(|&(at, _)| at <= tick);
+    if w.next_change.is_none()
+        && w.rules.drift == Drift::Patrol
+        && random_start
+        && w.changes == 0
+        && w.held.is_none()
+        && !forced_now
+    {
+        // OAE: a patrol starts in a random weather of its region (`start`), unless the
+        // weather is held or a change is forced for the start.
         let c = climate(w.sea_type, w.month);
         w.restart(start::random_start(seed, c));
     }
@@ -42,7 +50,6 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if w.last_change.is_none() {
             // OAE: the first change at the start, a walk from the starting weather, unless
             // the weather is held or a forced change is due then.
-            let forced_now = w.forced.first().is_some_and(|&(at, _)| at <= tick);
             if rule.change_at_start && w.changes == 0 && w.held.is_none() && !forced_now {
                 let floor = wind_floor(lat, w.sea_type, polar_wind_floor, rule.least_wind);
                 change_now(w, seed, &rule, floor, tick, events);

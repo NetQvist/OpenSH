@@ -104,6 +104,8 @@ fn real_profile_tuning_oae() {
         let w = t.weather;
         assert_eq!(w.fixed_interval_h, Some(18.0));
         assert!(w.random_first && w.storm_end);
+        // OAE's first change at the mission's start (profile `[WEATHER] ChangeAtStart`).
+        assert!(w.change_at_start);
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Redraw);
         assert_eq!(w.least_wind, None);
         assert!(!t.wind_cuts_orders);
@@ -198,6 +200,7 @@ fn real_profile_tuning_gwx() {
         let w = t.weather;
         assert_eq!(w.fixed_interval_h, None);
         assert!(w.random_first && !w.storm_end);
+        assert!(!w.change_at_start);
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Fold);
         assert_eq!(w.least_wind, Some(3.0));
         assert!(t.wind_cuts_orders);

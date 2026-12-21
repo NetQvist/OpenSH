@@ -1,4 +1,4 @@
-//! Follow-on effects (`documentation/rendering/effects/particles.md`, "Follow-on effects"):
+//! Follow-on effects (`documentation/rendering/effects/follow-on-effects.md`):
 //! the data effects' launchers (`opensh_fxdata::data_effects::EffectLauncher`).
 //!
 //! An effect the tracker starts (a burst, a zone effect, a follow-on), a fire starting on a

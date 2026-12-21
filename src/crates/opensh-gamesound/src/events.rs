@@ -133,6 +133,9 @@ pub struct EventLog {
     reloading: Vec<bool>,
     /// The deck transfer was running, and the crew securing the deck, when last seen.
     deck_work: (bool, bool),
+    /// Torpedoes in the deck containers when last seen (a transfer that ends with none
+    /// brought down was dropped by a dive, not finished).
+    deck_torpedoes: usize,
     /// Silent running when last seen.
     silent: Option<bool>,
     /// Each compartment's flooding calls made, one bit per band (`observe::flooding_line`):

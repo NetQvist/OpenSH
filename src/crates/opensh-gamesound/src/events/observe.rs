@@ -187,10 +187,18 @@ impl EventLog {
         // The packs' deck-reload lines, only where the data set has the strings.
         let deck = (p.stores.transfer.is_some(), p.stores.securing > 0.0);
         let before = std::mem::replace(&mut self.deck_work, deck);
+        let on_deck = p
+            .stores
+            .fore_external
+            .iter()
+            .chain(&p.stores.aft_external)
+            .filter(|t| t.is_some())
+            .count();
+        let brought_down = on_deck < std::mem::replace(&mut self.deck_torpedoes, on_deck);
         if self.messages.has(id::DECK_RELOADING) {
             if !before.0 && deck.0 {
                 reports.push(Report::DeckWork(DeckWork::Reloading));
-            } else if before.0 && !deck.0 && !deck.1 && !before.1 {
+            } else if before.0 && !deck.0 && !deck.1 && !before.1 && brought_down {
                 reports.push(Report::DeckWork(DeckWork::Reloaded));
             }
             if before.1 && !deck.1 {
@@ -320,7 +328,7 @@ impl EventLog {
 
     /// The packs' oxygen model: the chief reports the shown value, the oxygen rounded to
     /// the nearest whole percent as the data's `%02.0f` line prints it (half to even), each
-    /// time it falls; the limit (17 %, where the bottles take over) once the oxygen is down
+    /// time it falls; the limit (17.5 %, where the bottles take over) once the oxygen is down
     /// to it; and the return to normal once it is back at a full 21 % after venting.
     /// Rising, he says nothing until it is back to normal.
     pub(super) fn observe_oxygen(&mut self, oxygen: f64, reports: &mut Vec<Report>) {

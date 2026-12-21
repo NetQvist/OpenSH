@@ -70,4 +70,5 @@ Parts of this topic (all under `rendering/effects/`):
 - `wake-wash-and-cost.md`: mast feathers, the hull wash particles, the cost per sea pixel, real-data tests.
 - `wake-physics.md`: the real physics of ship and submarine wakes (Kelvin pattern, bow and stern waves, foam and calm-band widths and lifetimes, turning, published real-time techniques) with sources, and what it means for our wake model; read before changing the wake model.
 - `particles.md`: particles (water columns, explosions, smoke, fire, storm spray) and their drawing.
+- `follow-on-effects.md`: the data effects' launchers: a linked effect started after a delay under the same owner (reading, owners, timing).
 - `quality-cost.md`: quality settings, cost, screenshots, the suggested game mapping, what is not done yet.

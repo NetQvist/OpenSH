@@ -501,7 +501,7 @@ fn torpedo_fired_then_running_and_battery_steps() {
 }
 
 /// The shown value is the oxygen rounded half to even (`%02.0f`): the first 10-minute
-/// step of a dive (20.94 %) still shows 21; the limit only at 17 %, normal only at 21 %.
+/// step of a dive (20.94 %) still shows 21; the limit only at or below 17.5 %, normal only at 21 %.
 #[test]
 fn packs_oxygen_reports_each_percent_the_limit_and_normal() {
     let mut log = test_log();
@@ -677,4 +677,39 @@ fn the_overload_warning_follows_the_flank_echo() {
     let lines = texts(&log, 9);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[1].starts_with("CE: "), "{lines:?}");
+}
+
+/// The packs' deck lines: a transfer that ends with a torpedo brought down is "reloaded";
+/// one dropped by a dive (the torpedo still in its container) says nothing.
+#[test]
+fn a_deck_transfer_dropped_by_a_dive_is_not_reported_reloaded() {
+    use opensh_sim::weapons::TransferView;
+    const TABLE: &[u8] = b"[STRINGS]\n4819=reloading\n4820=reloaded\n";
+    let mut log = EventLog::new(
+        Messages::from_table(StringTable::parse(TABLE)),
+        ReportRules::default(),
+    );
+    let order = TransferView {
+        stern: true,
+        outward: false,
+        seconds_left: 100.0,
+        total: 300.0,
+        place: Some(0),
+        type_index: Some(0),
+        started: true,
+    };
+    let frame = |tick, transfer: Option<TransferView>, on_deck: bool| {
+        let mut p = player(EngineOrder::Stop, None, 0.0);
+        p.stores.aft_external = vec![on_deck.then_some(0)];
+        p.stores.transfer = transfer;
+        snap(tick, p, 0.0, vec![])
+    };
+    log.observe(&frame(0, None, true));
+    log.observe(&frame(1, Some(order), true));
+    log.observe(&frame(2, None, true));
+    assert_eq!(texts(&log, 5), ["WO: reloading"]);
+    log.observe(&frame(3, Some(order), true));
+    log.observe(&frame(4, None, false));
+    // (The second start repeats the first line within its repeat time: not said again.)
+    assert_eq!(texts(&log, 5), ["WO: reloading", "WO: reloaded"]);
 }

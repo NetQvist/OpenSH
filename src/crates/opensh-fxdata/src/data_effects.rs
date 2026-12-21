@@ -616,7 +616,7 @@ pub struct LauncherRecord {
 
 /// A follow-on effect of a registered effect: after `delay` seconds the effects tracker
 /// starts `effect` under the effect's owner (`documentation/rendering/effects/
-/// particles.md`, "Follow-on effects").
+/// follow-on-effects.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EffectLauncher {
     /// Seconds after the effect starts.

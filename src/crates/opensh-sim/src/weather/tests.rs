@@ -662,6 +662,38 @@ fn held_or_forced_weather_has_no_change_at_the_start() {
 }
 
 #[test]
+fn an_oae_patrol_keeps_a_forced_or_held_start() {
+    let oae = oae_rule();
+    let patrol = |prepare: &dyn Fn(&mut DynamicWeather)| {
+        let mut w = DynamicWeather::new(levels(0, 1, 0, 8.0), WeatherRules::patrol())
+            .with_region(Some(0), Some(1));
+        prepare(&mut w);
+        let mut s = state_no_sea(24, w);
+        s.tuning.weather = oae;
+        s.tuning.random_start_weather = true;
+        let mut events = Vec::new();
+        update(&mut s, &mut events);
+        s.weather.unwrap()
+    };
+    // A change forced for the start: no random start, no change at the start.
+    let fog = levels(2, 2, 0, 4.0);
+    let w = patrol(&|w| w.force(Tick(0), fog));
+    assert_eq!((w.changes(), *w.levels()), (0, fog));
+    // Held: kept, and no change at the start.
+    let held = HeldWeather {
+        fog: 2,
+        clouds: 2,
+        wind_speed: 6.0,
+        ..HeldWeather::default()
+    };
+    let w = patrol(&|w| w.hold(Some(held)));
+    assert_eq!((w.changes(), w.held()), (0, Some(held.clean())));
+    // Neither: the random start, then the change at the start.
+    let w = patrol(&|_| {});
+    assert_eq!(w.changes(), 1);
+}
+
+#[test]
 fn stock_and_gwx_have_no_change_at_the_start() {
     // Stock: the first change after a whole interval (96 h on 1 January, no sky clock: the
     // middle of January, 82 h).

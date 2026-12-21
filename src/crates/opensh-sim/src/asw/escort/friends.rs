@@ -6,8 +6,8 @@
 //!   the aim ([`lead_keep_off`]): one inside it turns away and runs no pattern of her own
 //!   (`approach::attack_steer`), the attack plan's listener stands off at least as far.
 //! - No charge goes in the water while a ship of her side could be within its damage reach
-//!   when it goes off ([`friend_in_reach`]): the escort holds her releases that tick
-//!   ([`run_patterns`]) and drops on once the ship is clear.
+//!   when it goes off ([`friend_in_reach`]): the escort holds her releases, and her empty
+//!   launchers' fire calls, that tick ([`run_patterns`]) and drops on once the ship is clear.
 
 use super::*;
 
@@ -51,7 +51,9 @@ pub(super) fn lead_keep_off(state: &SimState, leader: UnitId, own: UnitId) -> f6
 /// (or each charge's default) ± [`DEPTH_SPREAD`] within the year's limit, no shallower than
 /// her own safe setting at `speed` and `hull` off the stern ([`self_safe_setting`]), widened
 /// by each charge's `depth_precision` and never above 2 m; with the slowest fall speed and
-/// the largest reach of her loaded charges. `None` with nothing loaded.
+/// the largest reach of her charges. Every charge launcher counts, loaded or empty: an
+/// empty launcher's fire call (the data set's out-of-charges count) is held exactly where a
+/// loaded one in its place would be. `None` without charge launchers.
 fn burst_span(
     state: &SimState,
     id: UnitId,
@@ -61,7 +63,6 @@ fn burst_span(
     let row = &state.asw.rows[id.index()];
     let limit = charge_depth_limit(state, id);
     charge_launchers(&row.launchers)
-        .filter(|l| l.ammo > 0)
         .map(|l| {
             let c = &l.charge;
             let depth = row.depth.unwrap_or(c.default_depth);
@@ -181,6 +182,21 @@ mod tests {
         assert!(!friend_in_reach(&state, a, 8.0, &hull));
         // Another side's ship is not held for.
         let (state, a, _) = two_escorts(120.0, Side::Axis);
+        assert!(!friend_in_reach(&state, a, 8.0, &hull));
+    }
+
+    #[test]
+    fn an_empty_escort_is_held_where_a_loaded_one_would_be() {
+        let (mut state, a, _) = two_escorts(120.0, Side::Allies);
+        let hull = state.damage.hull(a).expect("hull");
+        for l in &mut state.asw.rows[a.index()].launchers {
+            l.ammo = 0;
+        }
+        assert!(friend_in_reach(&state, a, 8.0, &hull));
+        let (mut state, a, _) = two_escorts(2000.0, Side::Allies);
+        for l in &mut state.asw.rows[a.index()].launchers {
+            l.ammo = 0;
+        }
         assert!(!friend_in_reach(&state, a, 8.0, &hull));
     }
 

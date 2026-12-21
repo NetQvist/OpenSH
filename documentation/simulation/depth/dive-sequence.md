@@ -205,8 +205,9 @@
     watch officer says the packs' "We must wait %2.0f minutes to dive.", the alarm line for
     a crash dive). Stock dives and pauses the transfer. With the packs' deck rules
     (`Tuning::external_reload`) a crash dive is an alarm that breaks the transfer off and
-    waits the crew's securing time instead (`simulation/weapons/torpedo-room.md`, "Deck containers under the packs'
-    rules").
+    waits the crew's securing time instead; work held by the weather has nobody on deck
+    and is simply dropped by the dive (`simulation/weapons/torpedo-room.md`, "Stores and
+    moves": the "Weather", "Dives" and "The alarm" items).
   - *Crew lines*: P (exactly the boat's `PeriscopeDepth`) is repeated as "Periscope
     depth", any other depth as "New depth N meters!" (`opensh` `speech::depth_order`).
   Measured (test `real_handling_response_dive_sequence`, all three sets; P from the

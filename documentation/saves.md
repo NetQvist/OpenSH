@@ -198,7 +198,7 @@ back are released after loading. A save whose
 classes or start units do not match the rebuilt scenario (a changed mission file or data)
 is refused with `cannot restore the save: ...`.
 
-**Re-made at load.** Two states a loaded game starts afresh on purpose
+**Re-made at load.** Three states a loaded game starts afresh on purpose
 (they are saved all the same, for a load in step, below). The sweeping beams of the watches, hydrophones and sonars start at
 their first sector (AI), and the player boat's
 crush-depth spread is drawn again from the save time. With the packs' type depths the player's
@@ -210,9 +210,9 @@ save, soak and replay determinism checks (`real_save_*`, `real_saves_*`,
 reference run at the save moment too, so the run that goes on and the resumed one meet the
 same resets and must then stay identical; any other field a load does not restore exactly
 still shows as a difference (`save::differences`). A load that goes on in step with the
-running game it was saved from, a multiplayer resync, re-makes neither:
+running game it was saved from, a multiplayer resync, re-makes none of them:
 `opensh_sim::save::restore_in_step` (through `saves::rebuild_in_step`,
-`net_game::battle::rebuild_resync`) keeps the saved beams and spread, so the client equals the
+`net_game::battle::rebuild_resync`) keeps the saved beams, spread and radar, so the client equals the
 host again.
 
 How a subsystem saves its state and how to add one: "Saving a state type" above.
@@ -227,7 +227,7 @@ How a subsystem saves its state and how to add one: "Saving a state type" above.
 | `sea`, `seabed` | the sea model's keys and state (rebuilt if it changed); the floor samples and grounding |
 | `avoid`, `ram`, `collisions` | collision avoidance, ramming runs, contacts in progress (between hulls, and of hulls with quays and piers: touching, exempt, tested last tick; the quays' walls are rebuilt from the data) |
 | `weapons`, `tdc` | torpedoes in the tubes and in the reload racks, reloads part-way, torpedoes running, the TDC's inputs, lock and solution |
-| `sensors`, `crew` | environment, sky clock and the light by place of its last update, every observer's visual, hydrophone and sonar tracks, each enemy sonar's last look at the player boats (the pings heard between its rounds), masts, radar, warning receiver, decoys and the enemy's radar intercepts; every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
+| `sensors`, `crew` | environment, sky clock and the light by place of its last update, every observer's visual, hydrophone and sonar tracks, each enemy sonar's last look at the player boats (the pings heard between its rounds), masts, radar, warning receiver, decoys and the enemy's radar intercepts, the enemy impairment's charge ring, out-of-charges count and blinding (`AcousticState::impairment`; missing in older saves: empty); every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding (with which boat compartments stand above the sea, read by the first tick's hits and repairs); guns, reloads and shells; escorts' hunts (with their plans and night sweeps), depth charges in the water, the units hostile to neutrals and until when |

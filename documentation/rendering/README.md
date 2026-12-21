@@ -20,7 +20,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `terrain.md` | Terrain rendering. | changing land drawing. |
 | `forests.md` | Forests: the data's vegetation patches stamped onto the land by terrain type and season, trees drawn as instances with distance thinning. | changing trees on the land. |
 | `under-water/` | Under water (`README.md`): the water volume and its optics, tint and exposure, surfaces and caustics, the sun shafts (`pass/sun_shafts.rs`). | touching the submerged view. |
-| `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
+| `effects/` | Effects: input and determinism (`README.md`), `wakes.md`, `wake-foam-trail.md`, `wake-wash-and-cost.md` (wakes, Kelvin waves, foam, trails, the hull wash), `particles.md` (explosions, columns, smoke, fire, storm spray), `follow-on-effects.md` (effects started by other effects), `quality-cost.md` (quality, cost, game mapping). | changing wakes or explosions, smoke, water columns, fire. |
 | `hulls-in-water.md` | Hulls in the water: the sea deforms round the hulls; surfacing and diving looks from each station's motion. | changing how hulls meet the sea. |
 | `propeller-wash.md` | Propeller wash. | changing screw wash. |
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame; the flood water in the rooms (ours, `pass/room_water.rs`). | changing interior rendering. |
