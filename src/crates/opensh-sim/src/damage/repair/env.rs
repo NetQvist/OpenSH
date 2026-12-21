@@ -26,20 +26,19 @@ impl Env {
             for k in Compartment::ALL {
                 local[k.id()] = c.factor(k);
                 if c.layout.has(k) {
-                    // Only men at the place repair it ("crew present at a location
-                    // repair any minor damage there"; a deck casing nobody
-                    // stands on stays damaged for minutes):
-                    // the bridge officer's share in the deck stations, which leads their
-                    // guns, repairs nothing.
-                    strength[k.id()] = if count[k.id()] > 0 {
-                        c.strength(k)
-                    } else {
-                        0.0
-                    };
+                    // The place's bar, the crew page's (twoteam/
+                    // damage_control_spec_two_team.md 4.3 (A)): its men's worth (morale and
+                    // fatigue, `QualEffect`) over its `[COMPARTMENT]` row's `Interval3`,
+                    // capped at 1; which row a place reads is `Crew::row` (*ours*). Only
+                    // men at the place repair it ("crew present at a location repair any
+                    // minor damage there"; a deck casing nobody stands on stays damaged
+                    // for minutes): the bridge officer's share in the deck stations, which
+                    // leads their guns, repairs nothing.
+                    strength[k.id()] = if count[k.id()] > 0 { c.bar(k) } else { 0.0 };
                 }
             }
             men = Some((count, count[Compartment::DamageControl.id()]));
-            team_strength = c.strength(Compartment::DamageControl);
+            team_strength = c.bar(Compartment::DamageControl);
         }
         Self {
             silent,
@@ -57,6 +56,7 @@ impl Env {
             },
             equipment: state.tuning.equipment_repair_factor.max(f64::MIN_POSITIVE),
             estimate_step: state.tuning.repair_estimate_step,
+            auto_team: state.fidelity.on(crate::fidelity::Switch::AutoRepairTeam),
         }
     }
 

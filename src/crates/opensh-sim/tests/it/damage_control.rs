@@ -1,6 +1,6 @@
 //! Damage control: a depth-charge near miss opens leaks the damage-control team seals; a
-//! breach the crew holds only up to its clearing pace; repair times; the team's assignment (synthetic
-//! classes and crew, no original data).
+//! breach the crew holds only up to its clearing pace; repair times at the crew bar; the
+//! team's assignment and its placement (synthetic classes and crew, no game data).
 
 use glam::DVec3;
 use opensh_sim::asw::{self, DepthChargeParams};
@@ -32,8 +32,8 @@ fn boat_class() -> UnitClass {
     class
 }
 
-/// One rank without fatigue or morale effects; a compartment with all its slots filled is
-/// Normal (factor 1).
+/// One rank without fatigue or morale effects; a compartment with all its places filled
+/// reads a full bar (its effect at the row's `Interval3`, level High).
 fn rules() -> CrewRules {
     let rank = RankParams {
         qual_effect: 1.0,
@@ -51,7 +51,7 @@ fn rules() -> CrewRules {
         efficiency: (1..=40)
             .map(|n| EfficiencyRow {
                 crew: n,
-                intervals: [0.5 * n as f64, 0.7 * n as f64, 1.3 * n as f64],
+                intervals: [0.5 * n as f64, 0.7 * n as f64, n as f64],
             })
             .collect(),
         fatigue: [FatigueRates {
@@ -102,7 +102,9 @@ struct World {
 
 impl World {
     /// The player's boat with its crew at `depth` m (ordered to hold it), a neutral escort
-    /// 3 km away (the launcher of the test's depth charges).
+    /// 3 km away (the launcher of the test's depth charges). The extra `auto_repair_team`
+    /// is on: the team goes to the damage by itself, as a player would send it (cleared in
+    /// the tests of the default placement).
     fn new(depth: f64) -> Self {
         let mut state = SimState::new(7);
         let b = state.add_class(boat_class());
@@ -142,6 +144,9 @@ impl World {
                 hit_points: 250.0,
             },
         );
+        state
+            .fidelity
+            .set(opensh_sim::fidelity::Switch::AutoRepairTeam, true);
         let mut w = Self {
             state,
             boat,
@@ -715,7 +720,8 @@ fn the_player_assigns_the_team_and_some_places_wait_for_the_surface() {
     w.run(1.0);
     assert_eq!(w.view().team_at, Some(Compartment::DieselEngines));
     assert_eq!(w.view().team_order, Some(Compartment::DieselEngines));
-    // Back to automatic: the stern room's structure is the more urgent.
+    // Back to automatic (the extra `auto_repair_team`): the stern room's structure is the
+    // more urgent.
     assert_eq!(w.crew_order(CrewCommand::Repair(None)), None);
     w.run(1.0);
     assert_eq!(w.view().team_at, Some(Compartment::SternTorpedo));
@@ -1024,4 +1030,109 @@ fn the_tower_casing_and_flak_are_repaired_by_the_men_posted_there() {
         .set_location_damage(d.boat, Compartment::Bridge, 0.2);
     d.run(60.0);
     assert!((d.state.damage.location_damage(d.boat, Compartment::Bridge) - 0.2).abs() < 1e-12);
+}
+
+/// Without an order the team stays where it is sent and nowhere else: by default nothing
+/// places it; an order sends it, `Repair(None)` leaves it idle again.
+#[test]
+fn no_automatic_team_placement_by_default() {
+    let mut w = World::new(40.0);
+    w.state
+        .fidelity
+        .clear(opensh_sim::fidelity::Switch::AutoRepairTeam);
+    w.run(2.0);
+    w.state
+        .damage
+        .set_system_health(w.boat, BoatSystem::Diesels, 0.4);
+    w.state.damage.set_compartment_damage(w.boat, 0, 0.5);
+    w.run(2.0);
+    assert_eq!(w.view().team_at, None);
+    assert_eq!(
+        w.count(|k| matches!(k, SimEventKind::RepairTeamMoved { .. })),
+        0
+    );
+    assert_eq!(
+        w.crew_order(CrewCommand::Repair(Some(Compartment::DieselEngines))),
+        None
+    );
+    w.run(1.0);
+    assert_eq!(w.view().team_at, Some(Compartment::DieselEngines));
+    assert_eq!(w.crew_order(CrewCommand::Repair(None)), None);
+    w.run(1.0);
+    assert_eq!(w.view().team_at, None);
+}
+
+/// The pace is 0.4 of the crew bar per minute, 0.2 with realistic repair: the bar is the
+/// crew page's, the men's worth (here halved by fatigue, `CoefFatigue` 0.5 at fatigue 1)
+/// over the row's `Interval3`, capped at 1. The main pump at 30 %: 45 s at a full bar,
+/// 90 s at half (realistic repair on: 90 s and 180 s).
+#[test]
+fn repairs_follow_the_crew_bar_with_realistic_repair_on_and_off() {
+    for (realistic, slow) in [(false, 1.0), (true, 2.0)] {
+        for (fatigue, bar) in [(0.0, 1.0), (1.0, 0.5)] {
+            let mut w = repair_world(realistic, 1.0, false, 0);
+            let crew = w.state.crew.get_mut(w.boat).unwrap();
+            crew.rules.ranks[0].coef_fatigue = 0.5;
+            for m in crew.members_in(Compartment::CommandRoom) {
+                crew.members[usize::from(m)].fatigue = fatigue;
+            }
+            let (estimate, took) = pump_repair(&mut w, 0.3, true);
+            let read = w.view();
+            let shown = Snapshot::capture(&w.state)
+                .player
+                .unwrap()
+                .crew
+                .unwrap()
+                .compartments
+                .into_iter()
+                .find(|c| c.compartment == Compartment::CommandRoom)
+                .unwrap()
+                .bar;
+            let (estimate, took) = (estimate.unwrap(), took.unwrap());
+            eprintln!(
+                "realistic {realistic}, bar {bar}: estimate {estimate:.1} s, took {took:.1} s, \
+                 crew page bar {shown:.2}, team {:?}",
+                read.team_at
+            );
+            let want = 45.0 * slow / bar;
+            assert!(close(estimate, want, 0.01), "{estimate} vs {want}");
+            assert!(
+                (took - want).abs() <= 0.03 * want + 1.05,
+                "{took} vs {want}"
+            );
+            assert!((shown - bar).abs() < 1e-9, "{shown}");
+        }
+    }
+}
+
+/// A station's men gain no fatigue while its damage share plus its `RegularFactor` is above
+/// one half; the other stations tire as usual (silent running holds the repairs).
+#[test]
+fn the_men_of_a_badly_damaged_room_gain_no_fatigue() {
+    let mut w = World::new(40.0);
+    w.run(2.0);
+    w.order(Command::SilentRunning(true));
+    {
+        let crew = w.state.crew.get_mut(w.boat).unwrap();
+        for c in [Compartment::BowTorpedo, Compartment::CommandRoom] {
+            crew.rules.fatigue[c.id()] = FatigueRates {
+                regular: [Some(0.01), Some(0.01)],
+                specific: [Some(0.03), Some(0.03)],
+                bad_weather: 0.02,
+            };
+        }
+    }
+    // The bow torpedo room (hull index 7) at 0.6.
+    w.state.damage.set_compartment_damage(w.boat, 7, 0.6);
+    w.run(600.0);
+    let crew = w.state.crew.get(w.boat).unwrap();
+    let fatigue = |c: Compartment| crew.members[usize::from(crew.members_in(c)[0])].fatigue;
+    eprintln!(
+        "after 10 min dived: bow room {:.4}, command room {:.4}",
+        fatigue(Compartment::BowTorpedo),
+        fatigue(Compartment::CommandRoom)
+    );
+    assert_eq!(fatigue(Compartment::BowTorpedo), 0.0);
+    // Submerged the bad-weather term applies: 0.03 + 0.02 per 10 minutes.
+    assert!((fatigue(Compartment::CommandRoom) - 0.05).abs() < 1e-3);
 }

@@ -97,8 +97,9 @@ pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut V
     let env = Env::of(state, id);
     let tick = state.tick;
     let row = &mut state.damage.rows[id.index()];
-    // Where the team goes: the player's order while work waits there, else the most
-    // urgent place it can reach.
+    // Where the team goes: the player's order while work waits there; without one it stays
+    // idle (twoteam/damage_control_spec_two_team.md 4.3 (A?): nothing places it), or with
+    // the extra `auto_repair_team` goes to the most urgent place it can reach.
     let places = locations(row);
     if let Some(o) = row.repair.order
         && urgency(row, o) <= 0.0
@@ -107,6 +108,9 @@ pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut V
     }
     let reachable = |row: &Row, at: Compartment| env.accessible(row, at) && env.team > 0.0;
     let at = row.repair.order.filter(|&o| reachable(row, o)).or_else(|| {
+        if !env.auto_team {
+            return None;
+        }
         places
             .iter()
             .copied()

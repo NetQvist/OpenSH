@@ -66,7 +66,7 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `campaign_air_direction_finding` | extra | direction-finding fixes on the boat's radio messages send campaign aircraft to her | the air sessions (`AirSessionOptions::direction_finding`) |
 | `ai_gunnery_warmup` | extra | AI gunners range in with a growing accuracy, with an extra vertical error and the sea's share on the laying | `guns` (`firing::ai_error_scale`, an AI ship's rounds at ships and boats): the ranging (10 × falling to 1 × over 40 volleys at a target), a vertical error and the sea's share on the laying (`guns.md`, "AI gunnery"; tunables `guns.ai_ranging_start`, `guns.ai_ranging_volleys`, `guns.ai_elevation_error`) |
 | `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | `air` (`aircraft.md`, Damage: at half damage) |
-| `auto_repair_team` | extra | the repair team goes to the worst damage without an order | not yet wired |
+| `auto_repair_team` | extra | the repair team goes to the worst damage without an order | `damage::repair` (`damage-control.md`, "The team's place"): off, the team stays idle until the player sends it |
 | `ping_betrayal` | extra | the echo sounding and the boat's own active sonar pings make enemy hydrophones detect her | `sensors::acoustic` (`Command::SonarPing`, `Command::EchoSounding`): every hydrophone within the sonar's range × the tunable `sensors.ping_betrayal_reach` (1.5) detects her (`sensors-periscopes-acoustic.md`, Player sonar, Echo sounding) |
 | `merchant_flight` | extra | merchants flee from a threat | not yet wired |
 | `convoy_emergency_turns` | extra | a convoy turns away from the side a torpedo hit | not yet wired |

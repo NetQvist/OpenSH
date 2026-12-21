@@ -43,16 +43,20 @@ pub const ROUGH_SEA_STATE: f64 = 4.0;
 
 /// Wind (m/s) above which a surfaced boat's stations take the `BadWeather` fatigue
 /// (twoteam/crew_spec_two_team.md 4.3 (A): the wind speed in m/s, strictly above 6; 6 itself
-/// is calm).
+/// is calm). Submerged the term always applies (*reference*).
 pub const BAD_WEATHER_WIND: f64 = 6.0;
+
+/// A station's men gain no fatigue while its damage share plus its `RegularFactor<c><k>`
+/// is above this (*reference*; the data carries the factor, not the limit).
+pub const FATIGUE_DAMAGE_LIMIT: f64 = 0.5;
 
 /// What the crew needs to know about its boat this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Env {
     /// On the surface.
     pub surfaced: bool,
-    /// Bad weather: surfaced with the wind above [`BAD_WEATHER_WIND`] (the `BadWeather`
-    /// fatigue).
+    /// The wind is above [`BAD_WEATHER_WIND`] (surfaced, the `BadWeather` fatigue; submerged
+    /// the term applies whatever the wind).
     pub rough: bool,
     /// Too rough to man the guns (`guns::guns_too_rough`: the boat's storm limit).
     pub guns_rough: bool,
@@ -60,6 +64,10 @@ pub struct Env {
     pub reloading: [bool; 2],
     /// Fatigue is held (`CrewState::fatigue_held`).
     pub fatigue_held: bool,
+    /// Each station's damage share 0..1 by compartment id
+    /// (`damage::repair::station_damage`): the fatigue's damage limit
+    /// ([`FATIGUE_DAMAGE_LIMIT`]).
+    pub station_damage: [f64; COMPARTMENTS],
 }
 
 impl Env {
@@ -81,8 +89,15 @@ impl Env {
             guns_rough: crate::guns::guns_too_rough(state, unit),
             reloading,
             fatigue_held: state.crew.fatigue_held,
+            station_damage: crate::damage::repair::station_damage(state, unit),
         }
     }
+}
+
+/// A man's fatigue ceiling: his rank's `FatigueMax` × (1 − the Wound Badge's share), at least
+/// the rank's `FatigueMin`.
+pub fn fatigue_ceiling(rank: &super::RankParams, m: &super::CrewMember) -> f64 {
+    (rank.fatigue_max * (1.0 - m.fatigue_ceiling_cut)).max(rank.fatigue_min)
 }
 
 /// The state of an effect sum against a row's thresholds.
@@ -182,8 +197,8 @@ impl Crew {
             let s = &mut status[c.id()];
             // A fully flooded or wrecked room has zero efficiency (twoteam/
             // behaviour_spec_two_team.md 1.4 (A)): its level reads None whatever men stand
-            // in it. The effect sum stays: it is the repair crew's strength, and the men
-            // still clear the water ([`Crew::strength`]).
+            // in it. The effect sum stays (nobody works in such a room:
+            // `damage::repair::WRECKED_ROOM`, `INACCESSIBLE_FLOODING`).
             if self.ruined[c.id()] {
                 s.level = EfficiencyLevel::None;
                 continue;
@@ -341,9 +356,22 @@ impl Crew {
             .count() as u32
     }
 
+    /// Moves a man into `c`. A healthy man moved into a station from elsewhere gains that
+    /// station's first `RegularFactor<c>0` of fatigue once, up to his ceiling
+    /// ([`fatigue_ceiling`]; *reference*); a man put where he already is gains nothing, nor
+    /// does one going to the quarters, a wounded man or a holder of the German Cross or
+    /// the Knight's Cross.
     pub(super) fn put(&mut self, member: u16, c: Compartment) {
         if let Some(m) = self.members.get_mut(usize::from(member)) {
+            let moved = m.compartment != Some(c);
             m.compartment = Some(c);
+            if moved && !c.is_quarters() && m.health == Health::Healthy && !m.fatigue_immune {
+                let rank = self.rules.rank(m.grade);
+                let gain = self.rules.fatigue[c.id()].regular(0).max(0.0);
+                m.fatigue = m
+                    .fatigue
+                    .max((m.fatigue + gain).min(fatigue_ceiling(&rank, m)));
+            }
         }
         // Bridge and guns can be manned together by hand: a watch put on the bridge while
         // the guns are manned is not the "guns just manned" move (it would send it below).
@@ -794,9 +822,11 @@ impl Crew {
     /// Fatigue, rest and healing per man (rates per 10 minutes, [`FATIGUE_RATE_SECONDS`];
     /// `k` = 0 surfaced, 1 submerged; twoteam/crew_spec_two_team.md 4.3, 4.4, 5.2, 8.2 (A)):
     /// - in every station but the quarters he tires by `SpecificFactor<c><k>`, whether the
-    ///   station works or not; `RegularFactor` is not added; surfaced with the wind above
-    ///   [`BAD_WEATHER_WIND`] `BadWeather<c>` on top; capped at his ceiling (the rank's
-    ///   `FatigueMax` × (1 − the Wound Badge's share)) and floored at `FatigueMin`;
+    ///   station works or not, plus `BadWeather<c>` submerged, or surfaced with the wind
+    ///   above [`BAD_WEATHER_WIND`] (*reference*); `RegularFactor` is not added per tick
+    ///   (a man moved in gains it once, [`Crew::put`]); no gain while the station's damage
+    ///   share plus `RegularFactor<c><k>` is above [`FATIGUE_DAMAGE_LIMIT`] (*reference*);
+    ///   capped at his ceiling ([`fatigue_ceiling`]) and floored at `FatigueMin`;
     /// - only the quarters rest, in every data set (an idle engine room does not, 4.4 (A)):
     ///   there he recovers `FatigueStep`, and a healthy man regains `MoraleStep` of morale
     ///   up to `MoraleMax`;
@@ -867,14 +897,18 @@ impl Crew {
                 -rank.fatigue_step.max(0.0)
             } else {
                 let rates = rules.fatigue[c.id()];
-                let weather = if env.rough && env.surfaced {
-                    rates.bad_weather
-                } else {
+                if env.station_damage[c.id()] + rates.regular(k) > FATIGUE_DAMAGE_LIMIT {
                     0.0
-                };
-                rates.specific(k) + weather
+                } else {
+                    let weather = if env.rough || !env.surfaced {
+                        rates.bad_weather
+                    } else {
+                        0.0
+                    };
+                    rates.specific(k) + weather
+                }
             };
-            let ceiling = (rank.fatigue_max * (1.0 - m.fatigue_ceiling_cut)).max(rank.fatigue_min);
+            let ceiling = fatigue_ceiling(&rank, m);
             m.fatigue = (m.fatigue + rate * units).clamp(rank.fatigue_min, ceiling);
         }
     }
@@ -909,3 +943,6 @@ impl Crew {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

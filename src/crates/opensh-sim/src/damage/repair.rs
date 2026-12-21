@@ -2,9 +2,10 @@
 //! the damage page's data: `notes/content/rules/damage-page.md`).
 //!
 //! Each tick, per location (the eight pressure-hull compartments, the bridge and the two
-//! gun positions): the compartment's own crew repairs at a pace proportional to its
-//! strength (`Crew::strength`; unmanned: nothing), the damage-control team adds to it where
-//! the player sent it or, without an order, where it is needed most. The men of a place do
+//! gun positions): the compartment's own crew repairs at a pace proportional to its bar
+//! (`Crew::bar`, the crew page's; unmanned: nothing), the damage-control team adds its own
+//! bar where the player sent it (without an order it stays idle; with the extra
+//! `auto_repair_team` it goes where it is needed most). The men of a place do
 //! all its work at once, each job at the place's full pace: leaks, the water standing in
 //! the room, the
 //! structure and its hole, every damaged item. Every repair follows one basic pace
@@ -36,11 +37,12 @@ pub use view::*;
 pub use work::*;
 
 /// The basic repair pace: seconds a full bar needs per whole item of damage (damage share
-/// 1), "Realistic repair time" off: two fifths of the bar per minute, the same at every
-/// damage level (~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %). Every repair (equipment, structure,
-/// water) runs at this pace; see [`base_time`].
+/// 1), "Realistic repair time" off: 0.4 of the bar per minute (*reference*; 0.2 with
+/// realistic repair, [`REALISTIC_REPAIR`]), the same at every damage level (~15 s at 10 %,
+/// ~45 s at 30 %, ~1¾ min at 70 %). Every repair (equipment, structure, water) runs at this
+/// pace; see [`base_time`].
 pub const BASE_PACE: f64 = 150.0;
-/// Seconds a full fresh crew needs to clear a wholly flooded room (the crew clears flood
+/// Seconds a full bar needs to clear a wholly flooded room (the crew clears flood
 /// water linearly in the room's share, at the basic repair pace [`BASE_PACE`]: a tenth-
 /// flooded room about 15 s); the clock follows the men in the room.
 pub const FLOOD_CLEAR_PACE: f64 = BASE_PACE;
@@ -56,7 +58,7 @@ pub const REALISTIC_REPAIR: f64 = 2.0;
 
 /// Fewest men not dead at a place (its own and the team's where the team works) for any
 /// repair or bailing there: twoteam/damage_control_spec_two_team.md 4.2 (A). Wounded men count
-/// toward it (spec 4.2, A?) though they add nothing to the crew's strength.
+/// toward it (spec 4.2, A?) though they add nothing to the crew bar.
 pub const MIN_MEN: u32 = 2;
 /// [`MIN_MEN`] in the diesel room (spec 4.2 (A)).
 pub const MIN_MEN_DIESEL: u32 = 4;
@@ -247,11 +249,32 @@ impl SystemStatus {
     }
 }
 
+/// Each crew station's damage share 0..1 by compartment id, for the crew's fatigue
+/// (`crew::model::FATIGUE_DAMAGE_LIMIT`): a pressure-hull room's structure, the tower's,
+/// deck casing's or flak's zone; 0 for the damage-control team, which has no room of its
+/// own, and for a place the boat lacks (*ours*: the structure stands for the station's
+/// damage).
+pub fn station_damage(state: &SimState, unit: UnitId) -> [f64; crate::crew::COMPARTMENTS] {
+    let mut out = [0.0; crate::crew::COMPARTMENTS];
+    let Some(row) = state.damage.rows.get(unit.index()) else {
+        return out;
+    };
+    for c in Compartment::ALL {
+        out[c.id()] = match equipment::hull_index(c) {
+            Some(h) if h < row.zone_damage.len() && row.present(h) => structure_share(row, h),
+            Some(_) => 0.0,
+            None => equipment::outer_index(c).map_or(0.0, |o| row.outer_share(o)),
+        };
+    }
+    out
+}
+
 /// The damage-control state of a boat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct RepairState {
-    /// The player's order (`None`: the team goes where it is needed most).
+    /// The player's order (`None`: the team stays idle; with the extra `auto_repair_team`
+    /// it goes where it is needed most).
     pub order: Option<Compartment>,
     /// Where the team works now.
     pub at: Option<Compartment>,
@@ -370,14 +393,16 @@ struct Env {
     team: f64,
     /// The compartments' efficiency factors (leak sealing).
     local: [f64; crate::crew::COMPARTMENTS],
-    /// The compartments' crew strength (`Crew::strength`; 1 without a crew model).
+    /// The compartments' crew bar (`Crew::bar`; 1 without a crew model).
     strength: [f64; crate::crew::COMPARTMENTS],
     /// Men not dead in each compartment, and in the team (`None` without a crew model:
     /// enough everywhere; [`MIN_MEN`]).
     men: Option<([u32; crate::crew::COMPARTMENTS], u32)>,
-    /// The team's strength (`Crew::strength` of the damage-control team; 0 without a crew
-    /// model).
+    /// The team's bar (`Crew::bar` of the damage-control team; 0 without a crew model).
     team_strength: f64,
+    /// The team goes to the most urgent place without an order (the extra
+    /// `auto_repair_team`).
+    auto_team: bool,
     /// Repair times × this ("Realistic repair time").
     slow: f64,
     /// Equipment repair times × this (`tuning::Tuning::equipment_repair_factor`).
@@ -405,7 +430,7 @@ mod tests {
     }
 
     /// The observer's table (2026-12-12): ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %
-    /// for a full fresh crew, stock, realistic repair off; the same pace to the end
+    /// at a full crew bar, stock, realistic repair off; the same pace to the end
     /// (twoteam/damage_control_spec_two_team.md 5.1 (A): a whole in 2½ min).
     #[test]
     fn the_basic_pace_hits_the_owners_table() {
@@ -422,6 +447,16 @@ mod tests {
             let pack = base_time(d) * 60.0;
             assert!((pack - off * 60.0).abs() < 1e-6);
             assert!((pack * REALISTIC_REPAIR - off * 120.0).abs() < 1e-6);
+        }
+    }
+
+    /// 0.4 of the bar per minute, 0.2 with realistic repair (*reference*).
+    #[test]
+    fn the_pace_is_two_fifths_of_the_bar_a_minute() {
+        for bar in [1.0, 0.75, 0.5] {
+            let per_minute = |slow: f64| 60.0 * work_speed(bar, None) / (BASE_PACE * slow);
+            assert!((per_minute(1.0) - 0.4 * bar).abs() < 1e-12);
+            assert!((per_minute(REALISTIC_REPAIR) - 0.2 * bar).abs() < 1e-12);
         }
     }
 

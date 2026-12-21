@@ -794,6 +794,7 @@ mod tests {
             guns_rough: false,
             reloading: [false; 2],
             fatigue_held: false,
+            station_damage: [0.0; COMPARTMENTS],
         };
         let at = |kind| SimEvent {
             tick: crate::time::Tick(0),
@@ -841,6 +842,7 @@ mod tests {
             guns_rough: false,
             reloading: [false; 2],
             fatigue_held: false,
+            station_damage: [0.0; COMPARTMENTS],
         };
         // Ten minutes in the bunks: +2 for the hurt man.
         for _ in 0..(600 * crate::time::TICKS_PER_SECOND) {
