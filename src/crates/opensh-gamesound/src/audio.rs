@@ -428,7 +428,7 @@ impl GameAudio {
                 cast: VoiceCast::default(),
                 speaker: SpeechPlayer::new(SpeechSettings::default()),
             },
-            ambience: Ambience::new(seed, cameras),
+            ambience: Ambience::new(seed, cameras, &bank),
             boat: Self::boat_sounds(creak_sounds, seed),
             music: MusicState {
                 director: music::new_director(music.as_ref()),

@@ -32,6 +32,14 @@ impl PcmBuffer {
         self.frames() as f64 / self.sample_rate.max(1) as f64
     }
 
+    /// How loud the recording is: the root mean square of all its samples in decibels
+    /// below full scale (0 the loudest possible); `None` for an empty or silent one.
+    pub fn loudness_db(&self) -> Option<f32> {
+        let sum: f64 = self.samples.iter().map(|&s| f64::from(s).powi(2)).sum();
+        let mean = sum / self.samples.len().max(1) as f64;
+        (mean > 0.0).then(|| (10.0 * (mean / 32768f64.powi(2)).log10()) as f32)
+    }
+
     /// Bytes of sample memory (for the cache budget).
     pub fn bytes(&self) -> usize {
         self.samples.len() * 2

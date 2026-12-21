@@ -151,13 +151,15 @@ pub fn run(args: &Args, ticks: u64) -> Result<()> {
     };
     match sound.as_mut() {
         Some(sound) => {
-            let (wind, precip) =
-                snap_weather_sound(&session.state).unwrap_or((weather.wind_speed, weather.precip));
-            sound.set_weather(wind, precip);
+            let (wind, rain) = snap_weather_sound(&session.state).unwrap_or((
+                weather.wind_speed,
+                opensh_core::visibility::precip_level_intensity(weather.precip),
+            ));
+            sound.set_weather(wind, rain);
             let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {
                 if let Some(w) = &snap.weather {
-                    let (wind, precip) = sky::sound_weather(w);
-                    sound.set_weather(wind, precip);
+                    let (wind, rain) = sky::sound_weather(w);
+                    sound.set_weather(wind, rain);
                 }
                 let ears = view.snapshot_ears(snap, args.crew, |c| sound.camera_environment(c));
                 sound.tick(ears, snap, events, log);

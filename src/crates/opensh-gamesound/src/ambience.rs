@@ -68,6 +68,36 @@ pub const SEA_CALM_WIND: f64 = 4.0;
 /// See [`SEA_CALM_WIND`].
 pub const SEA_ROUGH_WIND: f64 = 15.0;
 
+/// From this wind (m/s) on the rough sea's loop plays above the water, below it the calm
+/// sea's.
+pub const ROUGH_SEA_WIND: f64 = 7.0;
+/// The loudest a weather loop (sea, wind, rain) is heard at its full level (dB below full
+/// scale, the recording's own loudness and its table volume together; *ours*): a little
+/// over the own boat's engines at flank speed from the external camera, well under speech.
+/// The sets' recordings differ by up to 15 dB, so the table's volumes alone do not say how
+/// loud a loop is heard.
+pub const WEATHER_CEILING_DB: f32 = -32.0;
+
+/// The gain that brings a loop heard at `loudness_db` down to `ceiling_db`; 1 for a quieter
+/// one (never louder than the table has it).
+pub fn ceiling_gain(loudness_db: f32, ceiling_db: f32) -> f32 {
+    let over = loudness_db - ceiling_db;
+    if over > 0.0 {
+        10f32.powf(-over / 20.0)
+    } else {
+        1.0
+    }
+}
+
+/// The rain loop's gain for the rain's `intensity` (0..1): in step with it, so rain setting
+/// in is heard as faintly as it falls and light rain (0.5) is 6 dB below heavy.
+pub fn rain_gain(intensity: f64) -> f32 {
+    if intensity.is_nan() {
+        return 0.0;
+    }
+    intensity.clamp(0.0, 1.0) as f32
+}
+
 /// Where a bed is in a switch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Switch {
@@ -339,6 +369,16 @@ pub fn hydrophone_bed(depth: f64, loudest: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_is_heard_as_hard_as_it_falls() {
+        assert_eq!(rain_gain(0.0), 0.0);
+        assert_eq!(rain_gain(1.0), 1.0);
+        assert_eq!(rain_gain(f64::NAN), 0.0);
+        // The first second of rain setting in is all but silent.
+        assert!(rain_gain(1.0 / 1200.0) < 0.001);
+        assert_eq!(rain_gain(0.5), 0.5);
+    }
 
     /// The switch run at `fps` until the bed going out stops: the levels of both beds at
     /// each frame and the seconds it took.

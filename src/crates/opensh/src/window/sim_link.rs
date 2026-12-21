@@ -463,8 +463,8 @@ impl Game {
                 }
                 self.scene.sky.follow(w);
                 if let Some(sound) = sound {
-                    let (wind, precip) = crate::sky::sound_weather(w);
-                    sound.set_weather(wind, precip);
+                    let (wind, rain) = crate::sky::sound_weather(w);
+                    sound.set_weather(wind, rain);
                 }
             }
             self.follow_debug_clock(&p.snapshot);

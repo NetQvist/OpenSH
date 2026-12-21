@@ -231,12 +231,12 @@ pub fn compression_mix(compression: u32) -> (f32, f32) {
     }
 }
 
-/// Whether the rain loop is heard: the sky's rain is on (the mission weather's
-/// precipitation level `precip`, 0..2, above 0) and the camera is inside the rain
+/// Whether the rain loop is heard: the sky's rain is on (its `intensity`, 0..1, above 0;
+/// how loud is [`crate::ambience::rain_gain`]) and the camera is inside the rain
 /// (`in_rain`: OpenSH draws its rain in a box around the camera wherever it is, so a camera
 /// is always inside it while it rains).
-pub fn rain_heard(precip: i64, in_rain: bool) -> bool {
-    precip > 0 && in_rain
+pub fn rain_heard(intensity: f64, in_rain: bool) -> bool {
+    intensity > 0.0 && in_rain
 }
 
 /// The ambience beds for a place and the weather: (table name, volume level factor). Wind
@@ -248,10 +248,10 @@ pub fn beds(l: Listening, wind: f64, rain: bool) -> Vec<(&'static str, f32)> {
     let mut v = Vec::new();
     match l {
         Listening::AboveWater | Listening::Deck => {
-            // The sea swells with the wind. Below 7 m/s the calm sea's own recording plays
-            // at its table level: it is already about as quiet as the full sea lowered for
-            // a wind just under 7 m/s, so the change of loop is not heard as a step.
-            v.push(if wind >= 7.0 {
+            // The sea swells with the wind. Below `ROUGH_SEA_WIND` the calm sea's own
+            // recording plays, held no louder than the rough sea at the change of loop
+            // (`GameAudio`'s weather trims).
+            v.push(if wind >= crate::ambience::ROUGH_SEA_WIND {
                 ("Ambient.OceanSkyline", crate::ambience::sea_level(wind))
             } else {
                 ("Ambient.OceanSkylineLight", 1.0)
@@ -309,8 +309,8 @@ mod bed_tests {
         assert_eq!(names(Listening::BelowWater, true), ["Ambient.Underwater"]);
         assert_eq!(names(Listening::Interior, true), ["Ambient.Interior"]);
         // Rain is heard while the sky's rain is on and the camera is inside it.
-        assert!(rain_heard(1, true) && rain_heard(2, true));
-        assert!(!rain_heard(0, true));
-        assert!(!rain_heard(2, false));
+        assert!(rain_heard(0.01, true) && rain_heard(1.0, true));
+        assert!(!rain_heard(0.0, true));
+        assert!(!rain_heard(1.0, false));
     }
 }

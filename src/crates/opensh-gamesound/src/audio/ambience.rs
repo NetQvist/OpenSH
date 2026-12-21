@@ -42,8 +42,10 @@ pub(super) struct WindVoice {
 #[derive(Debug)]
 pub(super) struct Ambience {
     pub(super) beds: Vec<Bed>,
-    /// Wind (m/s) and precipitation (0..2).
-    pub(super) weather: (f64, i64),
+    /// Wind (m/s) and the rain's intensity (0..1).
+    pub(super) weather: (f64, f64),
+    /// Each weather loop's gain under the common ceiling ([`weather_trims`]).
+    trims: Vec<(&'static str, f32)>,
     /// Share by which the interior ambience is lowered (a thermal layer above the boat).
     pub(super) layer_quiet: f64,
     /// The own boat's depth (m, positive down; the hydrophone's background).
@@ -62,12 +64,44 @@ pub(super) struct Ambience {
     gulls: GullCalls,
 }
 
+/// The weather loops' gains: each loop is heard at most at [`amb::WEATHER_CEILING_DB`] at
+/// its full level, and the calm sea at most as loud as the rough sea where the loops change
+/// ([`amb::ROUGH_SEA_WIND`]), so a rising wind never makes the sea quieter. Measured on the
+/// data's own recordings; a loop without one keeps its table level.
+fn weather_trims(bank: &SoundBank) -> Vec<(&'static str, f32)> {
+    // A loop's loudness (dB) at the level factor `factor` of its table volume.
+    let heard = |name: &str, factor: f32| -> Option<f32> {
+        let id = bank.id(name)?;
+        let level = bank.def(id)?.level;
+        let own = bank.buffer(id).ok()?.loudness_db()?;
+        Some(own + 20.0 * opensh_audio::level_gain(level * factor).log10())
+    };
+    let trim = |name: &str, ceiling: f32| {
+        heard(name, 1.0).map_or(1.0, |db| amb::ceiling_gain(db, ceiling))
+    };
+    let rough = trim(ROUGH_SEA, amb::WEATHER_CEILING_DB);
+    let at_change = heard(ROUGH_SEA, amb::sea_level(amb::ROUGH_SEA_WIND))
+        .map_or(amb::WEATHER_CEILING_DB, |db| db + 20.0 * rough.log10());
+    let mut trims = vec![(ROUGH_SEA, rough), (CALM_SEA, trim(CALM_SEA, at_change))];
+    for name in [amb::WIND_BED, RAIN, RAIN_ON_DECK] {
+        trims.push((name, trim(name, amb::WEATHER_CEILING_DB)));
+    }
+    trims
+}
+
+/// The weather's loops above the water ([`sound_map::beds`]).
+const ROUGH_SEA: &str = "Ambient.OceanSkyline";
+const CALM_SEA: &str = "Ambient.OceanSkylineLight";
+const RAIN: &str = "Ambient.Rain";
+const RAIN_ON_DECK: &str = "Ambient.RainLocal";
+
 impl Ambience {
-    pub(super) fn new(seed: u64, cameras: CameraEnvironments) -> Self {
+    pub(super) fn new(seed: u64, cameras: CameraEnvironments, bank: &SoundBank) -> Self {
         let seed = seed ^ 0x6057_5EED;
         Self {
             beds: Vec::new(),
-            weather: (5.0, 0),
+            weather: (5.0, 0.0),
+            trims: weather_trims(bank),
             layer_quiet: 0.0,
             depth: 0.0,
             radio_room: false,
@@ -77,6 +111,14 @@ impl Ambience {
             cameras,
             gulls: GullCalls::new(seed),
         }
+    }
+
+    /// The weather loop `name`'s gain under the ceiling (1 for every other bed).
+    fn trim(&self, name: &str) -> f32 {
+        self.trims
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(1.0, |(_, g)| *g)
     }
 
     /// The voice of the bed `name`, while it plays. Tests.
@@ -300,9 +342,9 @@ const BED_EPSILON: f32 = 0.002;
 const BED_RAMP: f32 = 0.05;
 
 impl GameAudio {
-    /// Wind (m/s) and precipitation (0..2) for the ambience beds.
-    pub fn set_weather(&mut self, wind: f64, precip: i64) {
-        self.ambience.weather = (wind, precip);
+    /// Wind (m/s) and the rain's intensity (0..1; 0 for snow) for the ambience beds.
+    pub fn set_weather(&mut self, wind: f64, rain: f64) {
+        self.ambience.weather = (wind, rain);
     }
 
     /// The listener is in the radio room (or not): the room's own bed
@@ -336,12 +378,19 @@ impl GameAudio {
     /// The beds wanted for `listening` now: (name, volume level factor, gain factor heard
     /// on top of the level).
     fn wanted_beds(&self, listening: Listening) -> Vec<(&'static str, f32, f32)> {
-        let (wind, precip) = self.ambience.weather;
+        let (wind, intensity) = self.ambience.weather;
         // OpenSH draws its rain around the camera: a camera is inside it while it rains.
-        let rain = sound_map::rain_heard(precip, true);
+        let rain = sound_map::rain_heard(intensity, true);
         let mut want: Vec<(&'static str, f32, f32)> = sound_map::beds(listening, wind, rain)
             .into_iter()
-            .map(|(n, v)| (n, v, 1.0))
+            .map(|(n, v)| {
+                let falling = if matches!(n, RAIN | RAIN_ON_DECK) {
+                    amb::rain_gain(intensity)
+                } else {
+                    1.0
+                };
+                (n, v, falling * self.ambience.trim(n))
+            })
             .collect();
         if self.headphones.worn.is_some() {
             // The headphones: the station's own background replaces every other (one
@@ -485,7 +534,8 @@ impl GameAudio {
         {
             self.ambience.wind = None;
         }
-        let gain = opensh_audio::level_gain(table_level * level * place);
+        let gain = opensh_audio::level_gain(table_level * level * place)
+            * self.ambience.trim(amb::WIND_BED);
         match self.ambience.wind.as_mut() {
             Some(w) => {
                 if (gain - w.sent).abs() > BED_EPSILON {
@@ -526,9 +576,66 @@ mod tests {
             .collect()
     }
 
+    /// A bank of full-level loops, each a square wave of its amplitude (so its loudness).
+    fn bank(loops: &[(&str, i16)]) -> SoundBank {
+        let mut files = opensh_audio::MemoryFiles::default();
+        let mut records = Vec::new();
+        for (name, amplitude) in loops {
+            let wave = format!("{name}.wav");
+            let samples = (0..2000)
+                .map(|i| if i % 20 < 10 { *amplitude } else { -amplitude })
+                .collect();
+            let tone = opensh_audio::pcm::PcmBuffer {
+                sample_rate: 8000,
+                channels: 1,
+                samples,
+            };
+            files.insert(
+                &format!("data/Sound/{wave}"),
+                opensh_audio::pcm::encode_wav(&tone),
+            );
+            records.push(opensh_formats::sdl::SoundRecord {
+                name: (*name).into(),
+                wave_name: wave,
+                looping: true,
+                ..Default::default()
+            });
+        }
+        let table = opensh_formats::sdl::SoundTable::from_records(records);
+        let files: Arc<dyn opensh_audio::SoundFiles> = Arc::new(files);
+        let listing = files.list("data/Sound");
+        SoundBank::with_table(table, files, listing)
+    }
+
+    #[test]
+    fn weather_loops_stay_under_the_ceiling_and_the_calm_sea_under_the_rough() {
+        // −10 dB recordings but for a rain already far below the ceiling.
+        let amplitude = |db: f32| (32768.0 * 10f32.powf(db / 20.0)) as i16;
+        let loud = amplitude(-10.0);
+        let bank = bank(&[
+            (ROUGH_SEA, loud),
+            (CALM_SEA, loud),
+            (amb::WIND_BED, loud),
+            (RAIN, loud),
+            (RAIN_ON_DECK, amplitude(-50.0)),
+        ]);
+        let a = Ambience::new(7, CameraEnvironments::default(), &bank);
+        let db = |name| -10.0 + 20.0 * a.trim(name).log10();
+        for name in [ROUGH_SEA, amb::WIND_BED, RAIN] {
+            assert!((db(name) - amb::WEATHER_CEILING_DB).abs() < 0.1, "{name}");
+        }
+        // A quiet recording keeps its table level, and so does every other bed.
+        assert_eq!(a.trim(RAIN_ON_DECK), 1.0);
+        assert_eq!(a.trim(amb::INTERIOR_BED), 1.0);
+        // The calm sea is as loud as the rough one where the loops change.
+        let factor = opensh_audio::level_gain(amb::sea_level(amb::ROUGH_SEA_WIND));
+        let change = db(ROUGH_SEA) + 20.0 * factor.log10();
+        assert!((db(CALM_SEA) - change).abs() < 0.1, "{}", db(CALM_SEA));
+    }
+
     #[test]
     fn each_mission_draws_its_own_gusts() {
-        let mut a = Ambience::new(7, CameraEnvironments::default());
+        let mut a = Ambience::new(7, CameraEnvironments::default(), &bank(&[]));
         a.restart(1);
         let first = starts(&mut a);
         a.restart(1);

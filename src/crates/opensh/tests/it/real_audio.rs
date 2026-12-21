@@ -83,7 +83,10 @@ fn render(
     let mut sound = GameAudio::open(&[root.to_path_buf()], &output, options, seed)
         .unwrap()
         .expect("the data has a sound table");
-    sound.set_weather(weather.wind_speed, weather.precip);
+    sound.set_weather(
+        weather.wind_speed,
+        opensh_core::visibility::precip_level_intensity(weather.precip),
+    );
     let view = View::default();
     let script = script::parse(script_text).unwrap();
     let mut observe = |snap: &Snapshot, events: &[SimEvent], log: &mut EventLog| {

@@ -1,7 +1,7 @@
 use super::*;
 
-/// The ambience's wind and precipitation of the simulation's weather at the start.
-pub(super) fn snap_weather_sound(state: &opensh_sim::SimState) -> Option<(f64, i64)> {
+/// The ambience's wind and rain intensity of the simulation's weather at the start.
+pub(super) fn snap_weather_sound(state: &opensh_sim::SimState) -> Option<(f64, f64)> {
     let w = state.weather.as_ref()?;
     Some(sky::sound_weather(&w.view(state.sea.sea_state())))
 }

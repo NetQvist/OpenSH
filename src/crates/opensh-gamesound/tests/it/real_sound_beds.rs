@@ -100,13 +100,13 @@ fn real_sound_beds_switch_in_five_steps_and_follow_the_place() {
         let dt = 1.0 / fps;
         let mut r = Run::new(&root);
         // Calm: no wind below 5 m/s.
-        r.audio.set_weather(3.0, 0);
+        r.audio.set_weather(3.0, 0.0);
         let deck = r.run_at(Listening::Deck, 0.5, dt);
         let last = deck.last().unwrap();
         assert!(!has(last, WIND_BED), "{last:?}");
-        // The calm sea's own loop at its table level (stock 97: about −3 dB).
+        // The calm sea's own loop, a little under its table level (stock 97: about −3 dB).
         let sea = gain(last, "Ambient.OceanSkylineLight");
-        assert!(sea > 0.5, "{last:?}");
+        assert!(sea > 0.3, "{last:?}");
         // Down the hatch: the interior comes in and the sea goes out in five steps of
         // 1/60 s, at any frame rate.
         let inside = r.run_at(Listening::Interior, 0.25, dt);
@@ -197,7 +197,7 @@ fn real_sound_wind_gusts_with_silences_louder_with_the_wind() {
     let mut shares = Vec::new();
     for wind in [6.0, 14.0] {
         let mut r = Run::new(&root);
-        r.audio.set_weather(wind, 0);
+        r.audio.set_weather(wind, 0.0);
         let gains: Vec<f32> = r
             .run(Listening::Deck, 240.0)
             .iter()
@@ -228,7 +228,7 @@ fn real_sound_wind_gusts_with_silences_louder_with_the_wind() {
     assert!(shares[1] > shares[0], "{shares:?}");
     // None at or below 5 m/s.
     let mut r = Run::new(&root);
-    r.audio.set_weather(5.0, 0);
+    r.audio.set_weather(5.0, 0.0);
     assert!(
         r.run(Listening::Deck, 120.0)
             .iter()
@@ -486,4 +486,46 @@ fn real_sound_a_slow_sinking_is_heard_to_the_end() {
     r.run(Listening::Interior, 1.0);
     assert!(r.audio.sinking_sounding().is_empty());
     assert!(r.audio.headphone_gains().is_empty());
+}
+
+/// The weather above the water in every data set, as heard (each loop's gain × its
+/// recording's loudness): never over the ceiling, rain setting in all but silent, and a
+/// rising wind never makes the sea quieter.
+#[test]
+#[ignore]
+fn real_sound_weather_is_never_overpowering() {
+    use opensh_gamesound::ambience::WEATHER_CEILING_DB;
+    for (set, root) in opensh_testkit::set_roots() {
+        let files = opensh_vfs::Vfs::new([root.clone()]).expect("data root");
+        let bank = opensh_audio::SoundBank::open(std::sync::Arc::new(files)).expect("sound table");
+        let mut r = Run::new(&root);
+        let mut loudest = |wind: f64, rain: f64, name: &str| -> f32 {
+            r.audio.set_weather(wind, rain);
+            let gain = r
+                .run(Listening::AboveWater, 2.0)
+                .iter()
+                .skip(20)
+                .map(|b| gain(b, name))
+                .fold(0.0, f32::max);
+            let id = bank.id(name).expect("the loop");
+            let own = bank.buffer(id).expect("decodes").loudness_db().unwrap();
+            own + 20.0 * gain.max(1e-9).log10()
+        };
+        let calm = loudest(6.9, 0.0, "Ambient.OceanSkylineLight");
+        let rough = loudest(7.1, 0.0, "Ambient.OceanSkyline");
+        let storm = loudest(15.0, 1.0, "Ambient.OceanSkyline");
+        let heavy = loudest(15.0, 1.0, "Ambient.Rain");
+        let light = loudest(15.0, 0.5, "Ambient.Rain");
+        let trace = loudest(6.9, 1.0 / 1200.0, "Ambient.Rain");
+        println!(
+            "{set}: sea {calm:.1} calm, {rough:.1} at 7.1 m/s, {storm:.1} storm; rain {heavy:.1} heavy, {light:.1} light, {trace:.1} setting in (dB)"
+        );
+        for db in [calm, rough, storm, heavy, light] {
+            assert!(db <= WEATHER_CEILING_DB + 0.2, "{set}: {db}");
+            assert!(db > -60.0, "{set}: still heard, {db}");
+        }
+        assert!(calm <= rough + 0.5 && rough < storm, "{set}");
+        assert!(light < heavy - 5.0, "{set}: {light} against {heavy}");
+        assert!(trace < -80.0, "{set}: {trace}");
+    }
 }

@@ -556,7 +556,10 @@ impl Game {
         let weather = sea::scenario_weather(scenario.weather, own_weather, args.wind);
         if let Some(s) = sound {
             s.begin_mission(scenario.state.seed);
-            s.set_weather(weather.wind_speed, weather.precip);
+            s.set_weather(
+                weather.wind_speed,
+                opensh_core::visibility::precip_level_intensity(weather.precip),
+            );
         }
         let sea_state = sea::sea_state(&weather);
         let info = MissionInfo::of(scenario)?;

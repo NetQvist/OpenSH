@@ -216,9 +216,9 @@ fn night_sky_follows_the_clock() {
 #[test]
 fn the_rain_loop_follows_the_drawn_rain() {
     use opensh_core::visibility::Precipitation as P;
-    // Light rain the sky draws is heard; snow never plays the rain.
-    assert_eq!(sound_rain(0.1, P::Rain), 1);
-    assert_eq!(sound_rain(0.9, P::Rain), 2);
-    assert_eq!(sound_rain(0.0, P::Rain), 0);
-    assert_eq!(sound_rain(0.8, P::Snow), 0);
+    // Heard as hard as the sky draws it; snow never plays the rain.
+    assert_eq!(sound_rain(0.1, P::Rain), 0.1);
+    assert_eq!(sound_rain(1.7, P::Rain), 1.0);
+    assert_eq!(sound_rain(0.0, P::Rain), 0.0);
+    assert_eq!(sound_rain(0.8, P::Snow), 0.0);
 }
