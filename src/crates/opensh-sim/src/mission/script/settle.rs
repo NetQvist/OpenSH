@@ -83,7 +83,8 @@ pub(super) fn fire_triggers(s: &mut MissionScript, state: &SimState) {
                     _ => false,
                 }
             }
-            Condition::Unit(ids) => ids.iter().any(|u| s.dead.get(u.index()) == Some(&true)),
+            // The player's kill, as every destruction goal (*reference*).
+            Condition::Unit(ids) => s.kills.iter().any(|k| k.by_player && ids.contains(&k.unit)),
             Condition::Class(class, count) => s.destroyed_of_class(state, class) >= *count,
             Condition::Tonnage(tons, kind) => *tons > 0.0 && s.tonnage(*kind) >= *tons,
             Condition::Never => false,
