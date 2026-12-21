@@ -47,6 +47,7 @@ fn spec(class: &str, side: Side, x: f64) -> LandSiteSpec {
         name: class.into(),
         class: class.into(),
         side,
+        country: None,
         position: DVec3::new(x, 0.0, 0.0),
         heading: 0.0,
         crew_rating: 4,

@@ -92,6 +92,9 @@ pub fn load_mission_bytes(
     if let Some(p) = player {
         choose_player_boat(&mut file, p);
     }
+    // The start date decides the units' sides and how old their fits are.
+    let sides = std::sync::Arc::new(crate::sides::SideTable::load(vfs));
+    dated::settle(&mut file, &sides, seed);
     let year = file.header.year;
     // The combat libraries (guns, aircraft; kept by the catalogue) and the sensors'
     // equipment tables and electronics library read on two other threads while the units
@@ -147,6 +150,11 @@ pub fn load_mission_bytes(
         .find(|u| u.commander && kind_of_type(u.type_code) == Some(UnitKind::Submarine))
         .map_or(mis::DEFAULT_CREW_RATING, |u| u.crew_rating);
     let date = u32::try_from(file.header.date_code()).unwrap_or(0);
+    scenario.state.sides = Some(crate::sides::DatedSides::starting(
+        sides,
+        date,
+        file.header.hour * 100 + file.header.minute,
+    ));
     if let Some(script) = scenario.state.mission.as_mut() {
         script.class_tonnage = scenario
             .state

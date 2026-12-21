@@ -187,6 +187,7 @@ impl SpawnGroup {
                     // The campaign's traffic is fitted for the campaign date.
                     cfg_date: None,
                     evolve: false,
+                    route_ended: false,
                     waypoints,
                     next_wp: 0,
                 }

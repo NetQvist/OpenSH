@@ -52,6 +52,7 @@ pub fn site_specs(file: &MisFile, origin: WorldPos) -> Vec<LandSiteSpec> {
                 name: u.name.clone(),
                 class: u.class.clone(),
                 side: side_of(u.side),
+                country: (!u.origin.is_empty()).then(|| u.origin.clone()),
                 position: DVec3::new(d.x, 0.0, d.z),
                 heading: u.heading_deg.to_radians().rem_euclid(std::f64::consts::TAU),
                 crew_rating: u.crew_rating,

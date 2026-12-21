@@ -100,6 +100,7 @@ pub mod sea;
 pub mod seabed;
 pub mod searchlight;
 pub mod sensors;
+pub mod sides;
 pub mod snapshot;
 pub mod state;
 pub mod step;

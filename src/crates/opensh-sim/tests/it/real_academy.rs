@@ -1,12 +1,15 @@
-//! Real-data group `real_academy`: the academy's convoy course (stock), where escorts must
-//! hunt the boat ("Combat versus Escorts" in the course's manual pages), and a sweep of
-//! the academy courses and single missions for escorts that never engage. Run:
+//! Real-data group `real_academy`: the academy's convoy course (stock), a peacetime exercise
+//! whose escorts hunt the boat once she has hit somebody; the same convoy put at war
+//! ([`wartime_course`]) as the scene of the hunts; and a sweep of the academy courses and
+//! single missions for escorts that never engage. Run:
 //! `OPENSH_DATA=../assets/stock cargo test -p opensh-sim --release --test real_academy --
 //! --ignored --nocapture`.
 
 use opensh_sim::asw::EscortMode;
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Command, EngineOrder, Order, SimEventKind, SimState, UnitId, UnitKind, step};
+use opensh_sim::{
+    Command, EngineOrder, Order, Side, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
+};
 use opensh_vfs::Vfs;
 
 /// The academy's convoy course (English copy; the German copy is the same mission).
@@ -19,6 +22,20 @@ pub(crate) fn stock() -> Option<Vfs> {
         return None;
     };
     Some(Vfs::new([root]).expect("data root readable"))
+}
+
+/// The course's convoy and boat as in the war: the ships Allied, the boat Axis (stock dates
+/// the course before the war, when everybody is neutral).
+pub(crate) fn wartime_course(vfs: &Vfs) -> SimState {
+    let mut state = opensh_sim::mission::load_mission(vfs, CONVOY_COURSE, 1)
+        .expect("course loads")
+        .state;
+    let boat = state.player().expect("player boat");
+    state.sides = None;
+    for id in state.ids().collect::<Vec<_>>() {
+        state.units[id.index()].side = if id == boat { Side::Axis } else { Side::Allies };
+    }
+    state
 }
 
 fn range(state: &SimState, a: UnitId, b: UnitId) -> f64 {
@@ -64,8 +81,9 @@ fn boat_orders(boat: UnitId, depth: f64, telegraph: EngineOrder, silent: bool) -
 }
 
 /// The course's whole convoy (held back by its command unit's 99-day "until spawned"
-/// delay, which no event releases) is at sea from the start, escorts included; they are
-/// Allied, the boat Axis.
+/// delay, which no event releases) is at sea from the start, escorts included. The course is
+/// dated before the war: everybody, the boat too, is neutral
+/// (`documentation/simulation/missions.md`, "Sides").
 #[test]
 #[ignore]
 fn real_academy_convoy_course_units_present() {
@@ -88,7 +106,7 @@ fn real_academy_convoy_course_units_present() {
     let esc = escorts(&state);
     assert_eq!(esc.len(), 2, "a destroyer and an armed trawler");
     for &e in &esc {
-        assert_eq!(state.units[e.index()].side, opensh_sim::Side::Allies);
+        assert_eq!(state.units[e.index()].side, Side::Neutral);
         println!(
             "escort {} at {:.0} m, charges {}",
             state.units[e.index()].name,
@@ -96,7 +114,91 @@ fn real_academy_convoy_course_units_present() {
             state.asw.ammo(e)
         );
     }
-    assert_eq!(state.units[boat.index()].side, opensh_sim::Side::Axis);
+    assert_eq!(state.units[boat.index()].side, Side::Neutral);
+}
+
+/// The course as the data dates it, before the war: the escorts keep their stations while the
+/// boat shows herself on the surface; her first hit on a ship of the convoy makes her the
+/// neutrals' enemy, and they hunt her and shoot. The ships she sinks count for the course.
+#[test]
+#[ignore]
+fn real_academy_convoy_course_turns_on_the_boat_at_her_first_hit() {
+    let Some(vfs) = stock() else { return };
+    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
+        .expect("course loads")
+        .state;
+    let boat = state.player().expect("boat");
+    let esc = escorts(&state);
+    let mut events = Vec::new();
+    let mut orders = boat_orders(boat, 0.0, EngineOrder::Full, false);
+    orders.push(Order {
+        unit: boat,
+        command: Command::Course(270f64.to_radians()),
+    });
+    step(&mut state, &orders, &mut events);
+    for _ in 0..20 * 60 * 5 {
+        step(&mut state, &[], &mut events);
+        for &e in &esc {
+            assert_eq!(mode(&state, e), EscortMode::Patrol, "at peace");
+        }
+    }
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::GunFired { unit, .. } if unit != boat)),
+        "nobody shoots at her"
+    );
+    // Her shells hit the merchants; two of them go down.
+    let merchants: Vec<UnitId> = state
+        .ids()
+        .filter(|&id| state.units[id.index()].kind == UnitKind::Ship && !esc.contains(&id))
+        .collect();
+    events.clear();
+    for &m in &merchants[..2] {
+        events.push(SimEvent {
+            tick: state.tick,
+            kind: SimEventKind::ShellHit {
+                shooter: boat,
+                mount: 0,
+                target: m,
+                position: state.bodies[m.index()].position,
+            },
+        });
+    }
+    step(&mut state, &[], &mut events);
+    for &m in &merchants[..2] {
+        state.units[m.index()].alive = false;
+    }
+    let (from, mut hunting, mut shot) = (state.tick.seconds(), None, None);
+    for _ in 0..20 * 60 * 5 {
+        let first = events.len();
+        step(&mut state, &[], &mut events);
+        let t = state.tick.seconds() - from;
+        if hunting.is_none() && esc.iter().any(|&e| mode(&state, e) != EscortMode::Patrol) {
+            hunting = Some(t);
+        }
+        if shot.is_none()
+            && events[first..].iter().any(|e| {
+                matches!(e.kind, SimEventKind::GunFired { unit, target, .. }
+                    if esc.contains(&unit) && target == Some(boat))
+            })
+        {
+            shot = Some(t);
+        }
+    }
+    let script = state.mission.as_deref().expect("script");
+    let credited = script.kills.iter().filter(|k| k.by_player).count();
+    println!(
+        "after the first hit: hunting {hunting:?} s, first shot {shot:?} s; {credited} kills hers, objectives {:?}",
+        script
+            .objectives
+            .iter()
+            .map(|o| o.status)
+            .collect::<Vec<_>>()
+    );
+    assert!(hunting.is_some_and(|t| t <= 180.0), "they hunt her");
+    assert!(shot.is_some(), "they shoot at her");
+    assert_eq!(credited, 2, "her kills count");
 }
 
 /// The observer's report: the boat surfaced at speed in plain view of the escorts by day,
@@ -105,9 +207,7 @@ fn real_academy_convoy_course_units_present() {
 #[ignore]
 fn real_academy_escorts_attack_a_surfaced_boat() {
     let Some(vfs) = stock() else { return };
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-        .expect("course loads")
-        .state;
+    let mut state = wartime_course(&vfs);
     let boat = state.player().expect("boat");
     let esc = escorts(&state);
     let mut events = Vec::new();
@@ -174,9 +274,7 @@ fn real_academy_escorts_attack_a_surfaced_boat() {
 #[ignore]
 fn real_academy_escorts_search_for_a_silent_deep_boat() {
     let Some(vfs) = stock() else { return };
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-        .expect("course loads")
-        .state;
+    let mut state = wartime_course(&vfs);
     let boat = state.player().expect("boat");
     let esc = escorts(&state);
     let mut events = Vec::new();
@@ -222,9 +320,7 @@ fn real_academy_escorts_search_for_a_silent_deep_boat() {
 #[ignore]
 fn real_academy_escorts_depth_charge_a_held_boat() {
     let Some(vfs) = stock() else { return };
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-        .expect("course loads")
-        .state;
+    let mut state = wartime_course(&vfs);
     let boat = state.player().expect("boat");
     let esc = escorts(&state);
     let mut events = Vec::new();
@@ -318,12 +414,7 @@ fn real_academy_sweep_escorts_engage() {
         let Some(boat) = state.player() else { continue };
         let esc: Vec<UnitId> = escorts(&state)
             .into_iter()
-            .filter(|&e| {
-                opensh_sim::sensors::acoustic::hostile(
-                    state.units[e.index()].side,
-                    state.units[boat.index()].side,
-                )
-            })
+            .filter(|&e| opensh_sim::asw::hostile_units(&state, e, boat))
             .collect();
         let name = path.rsplit('/').next().unwrap_or(path).to_string();
         if esc.is_empty() {
@@ -406,9 +497,7 @@ fn boat_noticed(state: &SimState, boat: UnitId, esc: &[UnitId]) -> (bool, bool) 
 fn real_academy_escorts_do_not_ping_at_the_start() {
     let Some(vfs) = stock() else { return };
     for (stop, minutes) in [(false, 2.0), (true, 10.0)] {
-        let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-            .expect("course loads")
-            .state;
+        let mut state = wartime_course(&vfs);
         let boat = state.player().expect("boat");
         let esc = escorts(&state);
         let mut events = Vec::new();
@@ -462,9 +551,7 @@ fn real_academy_escorts_do_not_ping_at_the_start() {
 #[ignore]
 fn real_academy_pinging_escort_finds_a_closing_boat() {
     let Some(vfs) = stock() else { return };
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-        .expect("course loads")
-        .state;
+    let mut state = wartime_course(&vfs);
     let boat = state.player().expect("boat");
     let esc = escorts(&state);
     let dd = *esc

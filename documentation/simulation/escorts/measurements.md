@@ -29,23 +29,28 @@ this rule yet.
 2.5 and 5.5 km north of a surfaced Type VIIC steaming east at 6 kn with a convoy, the boat
 coming north at one third (9–10 kn). OpenSH runs the enemy's detection rule ("Sensors", Detection rule): the night's light on the boat comes from the mission's light table ("Daylight", Light on a target: stock's clear night 0.073 looking towards the sun's bearing, 0.105 with the sun abeam, 0.136 with it behind the observer; the moon no light) and enters as the light modifier, so the destroyers first see the surfaced VIIC at about 1.4–1.7 km after 3–8 minutes or not at all (`real_asw_night_surfaced_boat`, three seeds each, measured with the earlier weight that gave 0.072–0.137: at 0.072 not in 10 min, 453 s at 1428 m, 418 s at 1374 m; at 0.137 297, 183 and 418 s at 1407, 1714 and 1374 m). Each escort draws its own chance and the first sighting counts: several escorts that each need a few minutes make a first sighting within a minute about one time in three; a shared contact does not speed the others' eyes. No wake, bow wave or minimum hull adds light or area to the boat. The stock escorts' hydrophone and sonar records (height band −300 to −10 m, heights above the sea, *data*) never hear or ping a surfaced boat; a sighting within a minute is left to several escorts drawing at once, to radar, which stock escorts link from mid-1941 (this January 1941 destroyer has none), or to extra light on the boat; the hull silhouette floor (`sensors::SILHOUETTE_NIGHT_LIGHT`, `SILHOUETTE_NIGHT_RANGE`) now serves only the shore defences (`land.rs`). Overcast and moonlit nights are open, to check in play. The night's effects (`rendering/gunfire.md`): a star shell rises as a small greenish-white dot, bursts into a large soft white disc with a halo that sinks slowly and lights the sea and hulls under it (`asw::FLARE_TIME`, 32 s); the escort's searchlight is a bright white disc with a halo at the lamp, its beam and the lit spot where it falls ("Searchlights"); the guns' flashes and splashes show at night as by day, and the boat's "under attack" and damage lines are said. Not modelled yet: the contact dialog coming back after it is answered.
 
-**The academy's convoy course** (test group `real_academy`, stock). A playtest: surfaced at speed by day in plain view of two escorts 1–3 km off, the boat was
-never attacked. The course's own pages expect the opposite ("The enemy will attack you";
-escorts hunt a detected boat with hydrophones and depth charges). Causes: the convoy group's
-command unit carries the 99-day "until spawned" delay with no event to spawn it, so the
-mission script kept the whole convoy, escorts included, out of play ("Missions"); and a
-contact heard only briefly was forgotten before the crew's reaction delay ran. Now
-(seed 1, June 1939 at 19:35, daylight 0.93): both escorts (a Hunt-class destroyer with 40
-charges, crew rating 1; an armed trawler without charges in the 1939 fit) are in play; a
-boat surfaced at full speed is sighted at 50 s (990 m), hit by the destroyer's guns from 69 s,
-hunted from 90 s, and the destroyer comes within 300 m at 643 s and rams (measured with an
-earlier ramming run that no longer exists); a boat that dives to 60 m
-silent at slow after the sighting is still hunted, with the sonar, 5 minutes later; a boat
-that stays at 30 m at slow is depth-charged 111 s after diving (measured with the earlier fixed patterns). The trawler shells a
-surfaced boat but, without charges, keeps its station. A sweep over the academy courses and
-the English single missions (each boat surfaced and stopped 1500 m abeam of the nearest
-hostile escort, day, calm) finds every mission with hostile escorts engaging within 30 s;
-the other academy courses and the harbour raid have no hostile escorts at the start.
+**The academy's convoy course** (test group `real_academy`, stock, seed 1, June 1939 at
+19:35, daylight 0.93). Dated before the war, the course is an exercise at peace
+(`missions.md`, "Sides"): the boat surfaced at full speed by day in plain view of the two
+escorts (a Hunt-class destroyer with 40 charges, crew rating 1; an armed trawler without
+charges in the 1939 fit) is left alone for as long as she hits nobody. With her first hit
+she is the neutrals' enemy: the destroyer attacks after 5 s, its first shot falls after 27 s
+(`real_academy_convoy_course_turns_on_the_boat_at_her_first_hit`), as the course's own pages
+say of the convoy's escorts; her kills and tons count for its objectives, and with every ship
+sunk the exam gives its top score, 1645 (`real_missions_academy_convoy_sunk`). The convoy
+group's command unit carries the 99-day "until spawned" delay with no event to spawn it; the
+whole convoy is in play from the start ("Missions"). OAE dates the course in the war.
+
+The same convoy at war (`real_academy::wartime_course`: the ships Allied, the boat Axis) is
+the scene of the hunt measurements: a boat surfaced at full speed is hunted from 20 s,
+sighted by an escort's own eyes at 22 s (1170 m), hit by gunfire at 40 s, and the destroyer
+comes within 300 m at 94 s; a boat that dives to 60 m silent at slow after the sighting is
+still hunted, with the sonar, 5 minutes later; a boat that stays at 30 m at slow is
+depth-charged 2 minutes after diving. The trawler shells a surfaced boat but, without
+charges, keeps its station. A sweep over the academy courses and the English single missions
+(each boat surfaced and stopped 1500 m abeam of the nearest hostile escort, day, calm) finds
+every mission with hostile escorts engaging within 5 s; the academy courses and the harbour
+raid have no hostile escorts at the start.
 
 Checks in `tests/it/asw.rs`: give-up times above
 (`escorts_give_up_a_lost_hunt_by_data_date_and_crew`); the generic sonar gains a boat 80 m

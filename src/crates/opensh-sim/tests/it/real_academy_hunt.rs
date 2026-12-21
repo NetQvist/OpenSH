@@ -15,7 +15,7 @@ use opensh_sim::{
     Command, EngineOrder, Order, SimEvent, SimEventKind, SimState, UnitId, UnitKind, step,
 };
 
-use super::real_academy::{CONVOY_COURSE, stock};
+use super::real_academy::{stock, wartime_course};
 
 const KNOT: f64 = 1852.0 / 3600.0;
 /// The boat's distance from the destroyer at the start, away from the convoy (m). The
@@ -89,9 +89,7 @@ struct Hunt {
 /// the escort `doctrine`; prints its log every 15 s.
 fn hunt(minutes: u32, start: Start, doctrine: EscortDoctrine) -> Option<Hunt> {
     let vfs = stock()?;
-    let mut state = opensh_sim::mission::load_mission(&vfs, CONVOY_COURSE, 1)
-        .expect("course loads")
-        .state;
+    let mut state = wartime_course(&vfs);
     state.fidelity.escorts = doctrine;
     let boat = state.player().expect("boat");
     let (dd, top) = destroyer(&state);

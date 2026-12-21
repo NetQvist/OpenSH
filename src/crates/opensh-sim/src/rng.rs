@@ -213,6 +213,8 @@ pub(crate) mod seed_key {
     pub(crate) const SURVIVORS: u64 = 0x5355_5256;
     /// Random start and waypoint radii of a mission (`mission::placement`).
     pub(crate) const PLACEMENT: u64 = 0x504C_4143;
+    /// How old the fits of a mission's units are (`mission::dated`).
+    pub(crate) const FIT_DATE: u64 = 0x4649_5444;
 }
 
 /// A deterministic 64-bit hash of the seed, tick, unit and a salt (SplitMix64).

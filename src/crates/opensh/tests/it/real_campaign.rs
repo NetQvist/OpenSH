@@ -51,6 +51,42 @@ fn real_campaign_patrol_streams_traffic() {
     assert_eq!(dump, again, "same seed, different patrol");
 }
 
+/// The traffic in play follows the calendar: two minutes before the United States enter the
+/// war their ships off New York are neutral, two minutes after midnight every one of them is
+/// Allied; the patrol's boat stays Axis.
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_campaign_ships_in_play_enter_the_war_at_midnight() {
+    use opensh_sim::Side;
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let start = PatrolStart::parse("1941-12-08T23:58", "40.3N,73W", "SSTypeIXB", 200.0).unwrap();
+    let (scenario, streamer) = patrol_scenario(&vfs, &start, 1, Default::default()).unwrap();
+    let mut session = Session::new(scenario).unwrap();
+    session.patrol = Some(streamer);
+    let american = |s: &Session| -> Vec<Side> {
+        s.state
+            .units
+            .iter()
+            .filter(|u| u.alive && !u.removed && u.country.as_deref() == Some("American"))
+            .map(|u| u.side)
+            .collect()
+    };
+    session.run(&[], 20, |_| 0.0);
+    let before = american(&session);
+    println!("{} American units in play", before.len());
+    assert!(!before.is_empty());
+    assert!(before.iter().all(|s| *s == Side::Neutral), "{before:?}");
+    session.run(&[], 240 * 20, |_| 0.0);
+    let after = american(&session);
+    assert!(after.iter().all(|s| *s == Side::Allies), "{after:?}");
+    let boat = session.state.player().unwrap();
+    assert_eq!(session.state.units[boat.index()].side, Side::Axis);
+}
+
 /// A small radius next to a fast patrol boat: it enters at the start and is taken out of
 /// the running scenario once it is beyond 1.2× the radius. The start point is placed about
 /// 15 km astern of a scripted 25 kn patrol boat that has been on its looping route since

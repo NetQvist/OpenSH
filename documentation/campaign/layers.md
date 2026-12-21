@@ -4,13 +4,13 @@
 
 | Item | What |
 |------|------|
-| `Campaign::load(&Vfs)` | Reads `data/Campaigns/Campaign/Campaign_{LND,RND,SCR}.mis` and the roster (`data/Roster`, `DefSide.cfg`). A missing layer is skipped with a warning. |
+| `Campaign::load(&Vfs)` | Reads `data/Campaigns/Campaign/Campaign_{LND,RND,SCR}.mis` and the roster (`data/Roster`; the countries' sides, `DefSide.cfg`, are `opensh_sim::sides`, shared with the missions, `Roster::sides`). A missing layer is skipped with a warning. |
 | `Campaign::spawns_in(t, &Area, seed) -> Vec<SpawnGroup>` | Every group alive at `t` whose reference point lies in the area, dead-reckoned to `t`. Deterministic: the same seed gives the same groups, keys, units and positions whatever the area. |
 | `Campaign::ordnance_in(t, &Area)` | Minefields and nets active at `t`. |
 | `Area` | `World`, `Circle { centre: GeoPos, radius_m }` (map metres, the gameplay metric), `Box { west, east, south, north }` (degrees). |
 | `CampaignTime` | Minutes since 1938-01-01 00:00 UTC; `from_codes(YYYYMMDD, HHMM)`, `parse("1941-06-01T12:00")`. |
 | `SpawnGroup` | `key: GroupKey` (layer, template index, spawn attempt), name, category (sea/air/land), start time, reference position (`WorldPos`), course, speed, `MotionState`, units, remaining route (`Vec<MisWaypoint>`, placed, loop indices rebased), report settings. |
-| `SpawnUnit` | Class, type code and kind, origin, side at `t` (from `DefSide.cfg`, else the file's), escort/docked flags, position, heading, speed, crew rating, cargo, loadout, formation station. |
+| `SpawnUnit` | Class, type code and kind, origin, side at `t` (from `DefSide.cfg`, else the file's; a unit in play changes sides with its country, `simulation/missions.md`, "Sides"), escort/docked flags, position, heading, speed, crew rating, cargo, loadout, formation station. |
 | `SpawnGroup::to_mis_group()`, `to_mis_file(groups, header)` | The group(s) in the sim's mission types: the command unit carries the rest of the route, the others keep station (the mission loader's group rule). |
 | `Streamer::new(radius_m, seed)`, `update(&campaign, t, centre)`, `update_with(.., in_play)` | Groups entering the radius (placed) and keys of groups leaving 1.2 x the radius or ending; with `in_play`, groups in the game judged by their units' position, a group the player holds never leaving ("Streaming"). `forget(key)` drops a group the game removed. `split_stays(centre, &in_play)` and `stragglers(&units, &rule)`: the units fallen out of their groups, streaming on their own. |
 | `AirCover::load(&vfs, &campaign)`, `AirPatrols::update(&cover, t, boat, side)` | Air bases and their squadrons; the air sessions that launch patrol aircraft at the boat (`AirLaunch::to_mis_group()`). See "Air patrols". |

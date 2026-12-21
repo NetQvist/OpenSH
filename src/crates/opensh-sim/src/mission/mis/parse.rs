@@ -185,6 +185,7 @@ pub(super) fn parse_unit(s: &Section) -> MisUnit {
         cargo_ext: Some(s.int_or("CargoExt", -1)).filter(|c| *c >= 0),
         cfg_date: config_date(s.int_or("CfgDate", 0)),
         evolve: s.get_bool("EvolveFromEntryDate").unwrap_or(false),
+        route_ended: false,
         waypoints: Vec::new(),
         next_wp: 0,
     }
