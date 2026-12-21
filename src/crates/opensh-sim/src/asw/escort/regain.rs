@@ -93,7 +93,7 @@ pub(crate) fn regain_factor(state: &SimState, observer: UnitId, target: UnitId) 
     let Some(t) = state.units.get(target.index()) else {
         return 1.0;
     };
-    if t.kind != UnitKind::Submarine || !hostile(state.units[observer.index()].side, t.side) {
+    if t.kind != UnitKind::Submarine || !super::super::hostile_units(state, observer, target) {
         return 1.0;
     }
     memory(state, observer).map_or(1.0, |m| {

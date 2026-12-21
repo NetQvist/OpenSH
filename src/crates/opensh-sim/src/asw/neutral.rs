@@ -1,7 +1,8 @@
 //! Neutrals turn on an offender: a neutral is
 //! hostile to nobody until it is hit; the unit that hit it then counts as hostile to every
 //! neutral for 24 hours of game time, the clock starting again at 24 hours each time any
-//! unit detects the offender. Model in `documentation/simulation/escorts/contacts-and-crews.md`, "Neutrals".
+//! unit detects the offender. A player's boat offends whatever its own side: before the war
+//! it is a neutral too (*reference*). Model in `documentation/simulation/escorts/contacts-and-crews.md`, "Neutrals".
 
 use crate::event::{SimEvent, SimEventKind};
 use crate::state::{Side, SimState, UnitId};
@@ -28,8 +29,7 @@ pub fn hostile_units(state: &SimState, a: UnitId, b: UnitId) -> bool {
             .iter()
             .any(|&(o, until)| o == u && until > state.tick)
     };
-    (ua.side == Side::Neutral && ub.side != Side::Neutral && offends(b))
-        || (ub.side == Side::Neutral && ua.side != Side::Neutral && offends(a))
+    (ua.side == Side::Neutral && offends(b)) || (ub.side == Side::Neutral && offends(a))
 }
 
 /// The hits of this tick on neutrals make their shooters offenders; an offender any unit
@@ -58,9 +58,12 @@ pub(crate) fn update(state: &mut SimState, events: &[SimEvent]) {
         let Some(s) = shooter.filter(|s| s.index() < n) else {
             continue;
         };
+        // A neutral AI unit's stray round starts no war among the neutrals (*ours*).
+        let by = &state.units[s.index()];
         if target.index() < n
+            && target != s
             && state.units[target.index()].side == Side::Neutral
-            && state.units[s.index()].side != Side::Neutral
+            && (by.side != Side::Neutral || by.player)
         {
             hit.push(s);
         }
@@ -93,12 +96,11 @@ pub(crate) fn update(state: &mut SimState, events: &[SimEvent]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Body, UnitKind};
+    use crate::physics::{ShipParams, SubmarineParams};
+    use crate::state::{Body, ClassParams, UnitClass, UnitKind};
 
     #[test]
     fn a_neutral_hit_makes_the_shooter_every_neutrals_enemy_for_a_day() {
-        use crate::physics::{ShipParams, SubmarineParams};
-        use crate::state::{ClassParams, UnitClass};
         let mut state = SimState::new(1);
         let boat_class = state.add_class(UnitClass {
             name: "boat".into(),
@@ -132,5 +134,42 @@ mod tests {
         state.tick = Tick(state.tick.0 + (OFFENDER_TIME / DT) as u64 + 1);
         update(&mut state, &[]);
         assert!(!hostile_units(&state, boat, other));
+    }
+
+    #[test]
+    fn a_neutral_players_hit_makes_it_the_neutrals_enemy_but_a_neutral_ships_does_not() {
+        for player in [true, false] {
+            let mut state = SimState::new(1);
+            let boat_class = state.add_class(UnitClass {
+                name: "boat".into(),
+                model: String::new(),
+                params: ClassParams::Submarine(SubmarineParams::default()),
+            });
+            let ship_class = state.add_class(UnitClass {
+                name: "ship".into(),
+                model: String::new(),
+                params: ClassParams::Ship(ShipParams::default()),
+            });
+            let mut spawn = |kind, class, player| {
+                state.spawn("u", kind, Side::Neutral, class, player, Body::default())
+            };
+            let boat = spawn(UnitKind::Submarine, boat_class, player);
+            let struck = spawn(UnitKind::Ship, ship_class, false);
+            let other = spawn(UnitKind::Ship, ship_class, false);
+            assert!(!hostile_units(&state, other, boat));
+            let events = [SimEvent {
+                tick: state.tick,
+                kind: SimEventKind::ShellHit {
+                    shooter: boat,
+                    mount: 0,
+                    target: struck,
+                    position: glam::DVec3::ZERO,
+                },
+            }];
+            update(&mut state, &events);
+            assert_eq!(hostile_units(&state, other, boat), player);
+            assert_eq!(hostile_units(&state, boat, other), player);
+            assert!(!hostile_units(&state, struck, other));
+        }
     }
 }

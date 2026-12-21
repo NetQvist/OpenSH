@@ -475,7 +475,10 @@ fn nearest_spotted(
     candidates
         .iter()
         .copied()
-        .filter(|&id| crate::sensors::acoustic::hostile(side, state.units[id.index()].side))
+        .filter(|&id| match l.unit {
+            Some(u) => crate::asw::hostile_units(state, UnitId(u), id),
+            None => crate::sensors::acoustic::hostile(side, state.units[id.index()].side),
+        })
         .map(|id| (id, horizontal(state.bodies[id.index()].position - from)))
         .filter(|&(id, d)| {
             d <= REACH_M
@@ -792,6 +795,7 @@ mod tests {
             name: "light".into(),
             class: "CDSearchLight".into(),
             side: Side::Allies,
+            country: None,
             position: DVec3::ZERO,
             heading: 0.0,
             crew_rating: 3,

@@ -139,7 +139,7 @@ the effects' state still advances). `3DRender` keeps the 3D views at or below it
 (`game/data-profile.md`).
 
 `attention::player_detected(state)` (read-only, not an attention event) answers whether an
-enemy has the player's boat detected now: a live unit of the other side holds her on its
+enemy has the player's boat detected now: a live unit hostile to her (`asw::hostile_units`) holds her on its
 sensors, an escort hunts her, or an aircraft attacks her or holds her on radar. The game
 publishes it with every snapshot; leaving the mission then surrenders the boat
 (`game/patrols.md`, "Leaving a mission").

@@ -165,7 +165,7 @@ so their warning reads as their data has it.
 
 Detected (`opensh_sim::attention::player_detected`, read-only, published with every snapshot
 as `Published::player_detected` and given to the pause menu as `FrontEndData::detected` when
-it opens): a live unit of the other side (not neutral) holds the boat on its sensors (sight,
+it opens): a live unit hostile to her (the other side, or a neutral once she has hit one) holds the boat on its sensors (sight,
 radar, sonar, hydrophone), an escort hunts it (`EscortView::target`, not on patrol) or an
 aircraft attacks it or holds it on radar (*ours*: the enemy
 having detected the boat decides). A career patrol left at sea records nothing in the career

@@ -16,7 +16,7 @@ use crate::air::RadarSet;
 use crate::command::{Command, Order};
 use crate::event::{SimEvent, SimEventKind};
 use crate::physics::KNOT;
-use crate::sensors::acoustic::{Fix, hostile};
+use crate::sensors::acoustic::Fix;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 use approach::*;

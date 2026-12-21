@@ -351,8 +351,9 @@ fn shot_by(state: &SimState, torpedo: UnitId, shooter: UnitId) -> bool {
 
 /// Whether an enemy has the player's boat detected now (read-only; what leaving the
 /// mission at sea turns into a surrender, `documentation/game/patrols.md`, "Leaving a
-/// mission"): a live unit of the other side holds the boat on its sensors (sight, radar,
-/// sonar, hydrophone), an escort hunts it, or an aircraft attacks it or holds it on radar.
+/// mission"): a live unit hostile to her ([`crate::asw::hostile_units`]) holds the boat on
+/// its sensors (sight, radar, sonar, hydrophone), an escort hunts it, or an aircraft attacks
+/// it or holds it on radar.
 /// *Ours*: the original only shows that "the enemy has detected you" decides.
 pub fn player_detected(state: &SimState) -> bool {
     state.player().is_some_and(|p| boat_detected(state, p))
@@ -360,13 +361,11 @@ pub fn player_detected(state: &SimState) -> bool {
 
 /// [`player_detected`] of player boat `player` (any of a multiplayer battle's).
 pub fn boat_detected(state: &SimState, player: UnitId) -> bool {
-    let side = state.units[player.index()].side;
     state.units.iter().enumerate().any(|(i, u)| {
         let id = UnitId(i as u32);
         u.alive
             && !u.removed
-            && u.side != side
-            && u.side != crate::state::Side::Neutral
+            && crate::asw::hostile_units(state, id, player)
             && (state.sensors.holds(id, player)
                 || state.air.radar_holds(id, player)
                 || state.asw.escort(id).is_some_and(|e| {
@@ -509,13 +508,12 @@ pub fn detection_time(state: &SimState, player: UnitId) -> Option<f64> {
     if boat_detected(state, player) {
         return Some(0.0);
     }
-    let side = state.units[player.index()].side;
     state
         .units
         .iter()
         .enumerate()
-        .filter(|(_, u)| {
-            u.alive && !u.removed && u.side != side && u.side != crate::state::Side::Neutral
+        .filter(|(i, u)| {
+            u.alive && !u.removed && crate::asw::hostile_units(state, UnitId(*i as u32), player)
         })
         .filter_map(|(i, _)| state.sensors.time_to_detect(UnitId(i as u32), player))
         .min_by(f64::total_cmp)
@@ -748,6 +746,10 @@ mod tests {
             !player_detected(&state),
             "a neutral seeing the boat is no enemy"
         );
+        let until = Tick(state.tick.0 + 100);
+        state.asw.offenders.push((UnitId(0), until));
+        assert!(player_detected(&state), "unless the boat has hit a neutral");
+        state.asw.offenders.clear();
         state.sensors.force_hold(UnitId(2), UnitId(0));
         assert!(player_detected(&state));
     }

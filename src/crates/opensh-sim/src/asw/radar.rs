@@ -8,7 +8,7 @@
 use glam::DVec3;
 
 use crate::air::{RadarSet, radar_range};
-use crate::sensors::acoustic::{Fix, hostile};
+use crate::sensors::acoustic::Fix;
 use crate::state::{ClassParams, SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
@@ -102,7 +102,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         seen.clear();
         for t in state.live_ids() {
             let ti = &state.units[t.index()];
-            if !ti.alive || ti.kind != UnitKind::Submarine || !hostile(info.side, ti.side) {
+            if !ti.alive || ti.kind != UnitKind::Submarine || !super::hostile_units(state, me, t) {
                 continue;
             }
             let Some(area) = echo(state, t, from, low) else {

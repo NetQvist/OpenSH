@@ -2,7 +2,7 @@ use super::*;
 use opensh_sim::physics::ShipParams;
 use opensh_sim::seabed::SeabedSource;
 use opensh_sim::state::ClassParams;
-use opensh_sim::{Body, Command, Order, UnitClass, UnitKind, step as sim_step};
+use opensh_sim::{Body, Command, Order, Side, UnitClass, UnitKind, step as sim_step};
 use std::sync::Arc;
 
 /// Land east of `x = coast`, deep water west of it.

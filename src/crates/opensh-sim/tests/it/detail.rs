@@ -452,6 +452,38 @@ fn an_own_ship_watches_only_with_a_hostile_within_reach() {
     assert!(w.state.detail.observes(mate), "a hostile 3 km off");
 }
 
+/// A neutral ship near the boat does not watch while she is at peace with the neutrals; once
+/// she has hit one of them it watches and holds her in sight.
+#[test]
+fn a_neutral_watches_the_boat_that_hit_a_neutral() {
+    let mut w = world(3, 60_000.0, false);
+    w.state.detail.config.hold = 0.0;
+    let near = w.near;
+    w.state.units[near.index()].side = Side::Neutral;
+    w.state.bodies[near.index()].position = DVec3::new(0.0, 0.0, 1000.0);
+    let player = w.state.player().unwrap();
+    w.run(20 * 60);
+    assert_eq!(w.level(near), Detail::Full, "in sight");
+    assert!(!w.state.detail.observes(near), "at peace");
+    assert!(!w.state.sensors.holds(near, player));
+    let mut events = vec![SimEvent {
+        tick: w.state.tick,
+        kind: SimEventKind::ShellHit {
+            shooter: player,
+            mount: 0,
+            target: near,
+            position: DVec3::ZERO,
+        },
+    }];
+    let mut held = false;
+    for _ in 0..20 * 60 {
+        step(&mut w.state, &[], &mut events);
+        held |= w.state.sensors.holds(near, player);
+    }
+    assert!(w.state.detail.observes(near), "her enemy now");
+    assert!(held, "it sees her");
+}
+
 #[test]
 fn engagement_keeps_a_ship_in_play() {
     let mut w = world(3, 60_000.0, false);
