@@ -4,12 +4,15 @@
 //! them; the rooms' hatches likewise; stock has none. OAE's boats carry the twelve pennant
 //! points and its flag library a waving pennant for every kill type
 //! (`real_fittings_pennants`). The packs' towers' own gun crews play their gun's crew clip
-//! (`real_fittings_tower_crews`).
+//! (`real_fittings_tower_crews`). Every other state-graph node of the rooms and boats that
+//! is not a crew station or crew figure is a prop with its clips bound; the packs' command
+//! rooms carry the telegraph handles, the gramophone, the sound man's periscope well and
+//! (OAE) the trim handle (`real_fittings_props`).
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_fittings -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.
 
-use opensh_assets::fittings::{FittingPart, FittingRig, fitting_rigs};
+use opensh_assets::fittings::{FittingPart, FittingRig, PropRig, fitting_rigs, prop_rigs};
 use opensh_assets::interior::{self, Interior, Room};
 use opensh_assets::pennants::{self, PennantKind};
 use opensh_assets::{AssetCache, Model, UnitOptions, load_unit};
@@ -455,5 +458,154 @@ fn real_fittings_tower_crews() {
     });
     for (set, n, boats) in results {
         println!("{set}: {n} tower gun crew figures {boats:?}");
+    }
+}
+
+/// The state-graph nodes of `model` that are no crew station, crew figure, fitting or prop
+/// of `props` (graph names): what no runner plays.
+fn unrun(vfs: &Vfs, cache: &mut AssetCache, model: &Model, props: &[PropRig]) -> Vec<String> {
+    model
+        .graphs
+        .iter()
+        .filter(|(node, name)| {
+            let station = model.crew_sockets.iter().any(|s| s.node == *node);
+            let figure = name
+                .to_ascii_lowercase()
+                .starts_with(opensh_assets::deck_crew::DECK_FIGURE_GRAPH_PREFIX)
+                || cache.state_graph(vfs, name).is_some_and(|g| {
+                    g.clips().iter().any(|c| {
+                        cache
+                            .anm_clip(vfs, c)
+                            .is_some_and(|clip| !clip.morphs.is_empty())
+                    })
+                });
+            !station
+                && !figure
+                && FittingPart::of_graph(name).is_none()
+                && !props.iter().any(|p| p.node == *node)
+        })
+        .map(|(_, name)| name.clone())
+        .collect()
+}
+
+/// The props (`opensh_assets::fittings::PropRig`): in every room and on every playable
+/// boat each state-graph node that is no crew station, crew figure or fitting has a runner
+/// with its clips bound, or names no clip that moves a node below it (listed). The packs'
+/// command rooms carry the telegraph handles with all nine handle clips, moving no dial
+/// (`EOT_5` .. `EOT_1` ahead, `EOT_B1` .. `EOT_B4` astern), the gramophone
+/// (`rotate_record`) and the sound man's periscope well (`Peri_Up`, `Peri_Down`); OAE's
+/// the trim handle (`TRG_Up`, `TRG_Dn`). Stock's rooms have none, and the fittings stay as they are (the hatches are
+/// fittings, not props).
+#[test]
+#[ignore = "real data (OPENSH_DATA, OPENSH_DATA_OAE, OPENSH_DATA_GWX)"]
+fn real_fittings_props() {
+    let results = par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        // Graph name (lower case) -> clip names bound (lower case).
+        let mut found: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            Default::default();
+        let mut lines = Vec::new();
+        let mut room_unrun = Vec::new();
+        for boat in interior::boat_types(vfs) {
+            for room in interior::rooms_of(vfs, &boat) {
+                let Ok(inside) = Interior::load(vfs, &mut cache, &boat, room) else {
+                    continue;
+                };
+                for p in &inside.props {
+                    assert!(
+                        inside.fittings.iter().all(|f| f.node != p.node),
+                        "{set} {boat} {room:?}: {} is a fitting and a prop",
+                        p.graph_name()
+                    );
+                    // The props' clips move nodes of their own: no dial's (the
+                    // telegraphs' pointers are dials set from the boat's state).
+                    for n in p.nodes() {
+                        assert!(
+                            inside.dials.iter().all(|d| d.node != n),
+                            "{set} {boat} {room:?}: {} moves dial {}",
+                            p.graph_name(),
+                            inside.model.nodes[n].name
+                        );
+                    }
+                    assert!(!p.nodes().is_empty());
+                    found
+                        .entry(p.graph_name().to_ascii_lowercase())
+                        .or_default()
+                        .extend(p.clip_names().map(str::to_ascii_lowercase));
+                }
+                let left = unrun(vfs, &mut cache, &inside.model, &inside.props);
+                if !inside.props.is_empty() || !left.is_empty() {
+                    lines.push(format!(
+                        "{boat} {room:?}: props {:?}; not run {left:?}",
+                        inside
+                            .props
+                            .iter()
+                            .map(|p| format!(
+                                "{} [{}]",
+                                p.graph_name(),
+                                p.clip_names().collect::<Vec<_>>().join(" ")
+                            ))
+                            .collect::<Vec<_>>()
+                    ));
+                }
+                room_unrun.extend(left.into_iter().map(|g| format!("{boat} {room:?} {g}")));
+            }
+        }
+        let mut boats = Vec::new();
+        for path in playable_boats(vfs) {
+            let folder = path.split('/').nth(2).unwrap_or_default().to_string();
+            let options = UnitOptions {
+                date: Some(DATES[1]),
+                geometry_only: true,
+                ..UnitOptions::default()
+            };
+            let model = load_unit(vfs, &mut cache, &path, &options).expect("model");
+            let props = prop_rigs(vfs, &mut cache, &model);
+            let left = unrun(vfs, &mut cache, &model, &props);
+            boats.push(format!(
+                "{folder}: props {:?}; not run {left:?}",
+                props.iter().map(PropRig::graph_name).collect::<Vec<_>>()
+            ));
+        }
+        for l in lines.iter().chain(&boats) {
+            println!("{set} {l}");
+        }
+        let has = |graph: &str, clips: &[&str]| {
+            found.get(graph).is_some_and(|bound| {
+                clips
+                    .iter()
+                    .all(|c| bound.contains(&c.to_ascii_lowercase()))
+            })
+        };
+        match set {
+            "stock" => assert!(found.is_empty(), "{set}: {found:?}"),
+            _ => {
+                let eot = [
+                    "EOT_5", "EOT_4", "EOT_3", "EOT_2", "EOT_1", "EOT_B1", "EOT_B2", "EOT_B3",
+                    "EOT_B4",
+                ];
+                assert!(has("dd_eot", &eot), "{set}: telegraph handles {found:?}");
+                assert!(
+                    has("dd_gramm", &["rotate_record"]),
+                    "{set}: gramophone {found:?}"
+                );
+                assert!(
+                    has("dd_periscope", &["Peri_Up", "Peri_Down"]),
+                    "{set}: periscope well {found:?}"
+                );
+                if set == "oae" {
+                    assert!(
+                        has("ucs_trg", &["TRG_Up", "TRG_Dn"]),
+                        "{set}: trim handle {found:?}"
+                    );
+                }
+                assert!(!found.contains_key("dd_hatch"), "the hatches are fittings");
+            }
+        }
+        assert!(room_unrun.is_empty(), "{set}: not run {room_unrun:?}");
+        (set, found.keys().cloned().collect::<Vec<_>>())
+    });
+    for (set, graphs) in results {
+        println!("{set}: prop graphs {graphs:?}");
     }
 }

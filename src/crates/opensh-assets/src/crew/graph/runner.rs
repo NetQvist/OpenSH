@@ -12,6 +12,9 @@ pub struct GraphOutput {
     pub clips: Vec<String>,
     /// Voice lines the branches said (`PlayPhrase <file stem>`).
     pub phrases: Vec<String>,
+    /// Clips the branches stopped where they stand (`StopAnim <clip>`): the clip's pose
+    /// holds at the moment it was stopped.
+    pub stops: Vec<String>,
 }
 
 /// How much faster than his sweep a bridge man turns to a contact or back to rest
@@ -490,6 +493,8 @@ impl GraphRunner {
                 // never feeds the world: the eyes keep looking ahead.
                 "EyeballSetTarget" => {}
                 "PlayPhrase" if !a.arg().is_empty() => out.phrases.push(a.arg().to_string()),
+                // The clip stops where it stands (its further arguments are not read).
+                "StopAnim" if !a.arg().is_empty() => out.stops.push(a.arg().to_string()),
                 "PlayAnim" | "PlayAnimIntr" => {
                     if a.command == "PlayAnimIntr" && first {
                         out.interrupt = true;
@@ -609,6 +614,267 @@ impl GraphRunner {
             None => false,
         }
     }
+}
+
+/// Seconds between two steps of a prop's graph while it waits with nothing playing: the
+/// simulation's fixed step (20 Hz). The orders of an update take effect at the step at or
+/// before their time.
+pub const PROP_STEP: f64 = 0.05;
+
+/// Clip changes and idle steps a prop takes at most in one update (*ours*: past it a prop
+/// behind the game's time, a clip looping through a long time jump, carries on from the
+/// update's time).
+pub const PROP_MAX_STEPS: usize = 4096;
+
+/// The clip on a prop ([`PropRunner::current`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropClip {
+    /// The clip's name.
+    pub name: String,
+    /// Game time it started (s).
+    pub start: f64,
+    /// Its length (s).
+    pub length: f64,
+    /// Seconds into it where `StopAnim` stopped it; `None`: it plays, or holds its end.
+    pub stopped: Option<f64>,
+    /// It played out and the graph took its next step: it holds its end.
+    done: bool,
+}
+
+impl PropClip {
+    /// Seconds into the clip at game time `time`: where it stopped, else the time since it
+    /// started, held at its end.
+    pub fn at(&self, time: f64) -> f64 {
+        self.stopped
+            .unwrap_or_else(|| (time - self.start).clamp(0.0, self.length))
+    }
+
+    /// Still running (not stopped, not played out).
+    fn running(&self) -> bool {
+        self.stopped.is_none() && !self.done
+    }
+
+    /// Game time it ends.
+    fn end(&self) -> f64 {
+        self.start + self.length
+    }
+}
+
+/// One prop's graph: a model node with a state graph that is not a crew station (the
+/// rooms' telegraph handles, the gramophone, the sound man's periscope well, the trim
+/// handle; `crate::fittings::PropRig`). It plays its graph from the cue stream: the
+/// orders and states the crew's stations get, plus the gramophone's play and stop. Each
+/// update takes the cues at their time: clips that ran out in between hand over to the
+/// next one queued, or the graph takes its polled branches at the clip's end; with nothing
+/// playing it is polled on every [`PROP_STEP`]. The prop then shows the clip on it
+/// ([`PropRunner::current`]): playing, held at its end, or held where `StopAnim` stopped
+/// it. A function of the cue stream and its times only.
+#[derive(Debug, Clone)]
+pub struct PropRunner {
+    runner: GraphRunner,
+    seed: u64,
+    /// Clips queued after the current one.
+    queue: VecDeque<String>,
+    /// The clip on the prop.
+    current: Option<PropClip>,
+    /// The clip the current one took over from and the seconds into it then (where the
+    /// current clip's tracks that start from the node's pose start).
+    from: Option<(String, f64)>,
+    /// The game time reached (on the [`PROP_STEP`] lattice once started).
+    time: f64,
+    started: bool,
+}
+
+impl PropRunner {
+    /// A prop at its graph's start state (its stored pose), `seed` for its random draws.
+    pub fn new(seed: u64) -> Self {
+        PropRunner {
+            runner: GraphRunner::new(seed),
+            seed,
+            queue: VecDeque::new(),
+            current: None,
+            from: None,
+            time: 0.0,
+            started: false,
+        }
+    }
+
+    /// The clip on the prop, if one has played.
+    pub fn current(&self) -> Option<&PropClip> {
+        self.current.as_ref()
+    }
+
+    /// The clip the current one took over from, and the seconds into it then.
+    pub fn from(&self) -> Option<(&str, f64)> {
+        self.from.as_ref().map(|(n, t)| (n.as_str(), *t))
+    }
+
+    /// The graph's state now (index into its states).
+    pub fn state(&self) -> usize {
+        self.runner.state
+    }
+
+    /// Takes the cues of game time `time` (one update's orders, the boat's state now);
+    /// `length` gives a clip's length, `None` for a clip the prop cannot play (it is left
+    /// out). A time before the last one starts the prop again from its graph's start.
+    pub fn record(
+        &mut self,
+        graph: &StateGraph,
+        time: f64,
+        cues: &CrewCues,
+        length: impl Fn(&str) -> Option<f64>,
+    ) {
+        if !time.is_finite() {
+            return;
+        }
+        let t = (time / PROP_STEP + 1e-6).floor() * PROP_STEP;
+        if self.started && t < self.time - 1e-9 {
+            *self = PropRunner::new(self.seed);
+        }
+        // A prop never speaks: the talk conditions see nobody.
+        let states = CrewCues {
+            orders: Vec::new(),
+            shock: None,
+            collision: false,
+            outcome: None,
+            speaking: Vec::new(),
+            ..cues.clone()
+        };
+        if !self.started {
+            self.started = true;
+            self.time = t;
+            let out = self.runner.update(graph, &states, PROP_STATION, true);
+            self.apply(out, t, &length);
+        }
+        self.play_to(graph, &states, t, &length);
+        let events = !cues.orders.is_empty()
+            || cues.shock.is_some()
+            || cues.collision
+            || cues.outcome.is_some();
+        if events {
+            let ev = CrewCues {
+                speaking: Vec::new(),
+                ..cues.clone()
+            };
+            // The polls of this step ran in `play_to`: only the event branches here (and
+            // whatever follows them without a clip).
+            let out = self.runner.update(graph, &ev, PROP_STATION, false);
+            self.apply(out, t, &length);
+        }
+        self.time = t;
+    }
+
+    /// Plays on to `t`: a clip that ran out hands over to the next queued, or the graph
+    /// takes its polled branches at its end; with nothing playing the graph is polled on
+    /// each step up to `t`.
+    fn play_to(
+        &mut self,
+        graph: &StateGraph,
+        states: &CrewCues,
+        t: f64,
+        length: &impl Fn(&str) -> Option<f64>,
+    ) {
+        for _ in 0..PROP_MAX_STEPS {
+            match self
+                .current
+                .as_ref()
+                .filter(|c| c.running())
+                .map(PropClip::end)
+            {
+                Some(end) if end > t => return,
+                Some(end) => {
+                    self.time = self.time.max(end);
+                    if let Some(c) = self.current.as_mut() {
+                        c.done = true;
+                    }
+                    if let Some(next) = self.queue.pop_front() {
+                        self.start(next, end, length);
+                        continue;
+                    }
+                    let out = self.runner.update(graph, states, PROP_STATION, true);
+                    self.apply(out, end, length);
+                }
+                None => {
+                    let next = ((self.time / PROP_STEP + 1e-6).floor() + 1.0) * PROP_STEP;
+                    if next > t + 1e-9 {
+                        return;
+                    }
+                    self.time = next;
+                    let before = self.runner.state;
+                    let out = self.runner.update(graph, states, PROP_STATION, true);
+                    let quiet = out == GraphOutput::default() && self.runner.state == before;
+                    self.apply(out, next, length);
+                    // A wait that draws nothing stays as it is: skip to `t`.
+                    if quiet && !draws(graph, self.runner.state) {
+                        self.time = t;
+                        return;
+                    }
+                }
+            }
+        }
+        // Still behind after the cap: a running clip restarts at `t`.
+        if let Some(c) = self.current.as_mut().filter(|c| c.running() && c.end() < t) {
+            c.start = t;
+        }
+        self.time = self.time.max(t);
+    }
+
+    /// Carries out a graph step's output at game time `at`: stops, queued clips, and the
+    /// next clip when none runs (or the step interrupts).
+    fn apply(&mut self, out: GraphOutput, at: f64, length: &impl Fn(&str) -> Option<f64>) {
+        for s in &out.stops {
+            if let Some(c) = self
+                .current
+                .as_mut()
+                .filter(|c| c.running() && c.name.eq_ignore_ascii_case(s))
+            {
+                c.stopped = Some(c.at(at));
+            }
+            self.queue.retain(|q| !q.eq_ignore_ascii_case(s));
+        }
+        if out.interrupt {
+            self.queue.clear();
+        }
+        self.queue
+            .extend(out.clips.into_iter().filter(|c| length(c).is_some()));
+        let running = self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.running() && c.end() > at);
+        if (!running || out.interrupt)
+            && let Some(next) = self.queue.pop_front()
+        {
+            self.start(next, at, length);
+        }
+    }
+
+    /// Starts clip `name` at game time `at`. A clip shorter than a step (a single pose)
+    /// lasts one step, so a graph looping it waits a step between its plays.
+    fn start(&mut self, name: String, at: f64, length: &impl Fn(&str) -> Option<f64>) {
+        self.from = self.current.as_ref().map(|c| (c.name.clone(), c.at(at)));
+        let length = length(&name).unwrap_or(0.0).max(PROP_STEP);
+        self.current = Some(PropClip {
+            name,
+            start: at,
+            length,
+            stopped: None,
+            done: false,
+        });
+    }
+}
+
+/// The station a prop's graph is run as: none of its conditions asks one (the talk
+/// conditions see no speaker, [`PropRunner::record`]).
+const PROP_STATION: super::super::Station = super::super::Station::Pump;
+
+/// Whether state `state`'s polled branches draw at random (a wait that may change on its
+/// own).
+fn draws(graph: &StateGraph, state: usize) -> bool {
+    graph.states.get(state).is_some_and(|s| {
+        s.branches
+            .iter()
+            .any(|b| b.kind == KIND_POLL && b.condition_name() == "random")
+    })
 }
 
 /// What a room's effect graph asks (the `StateMachineWrapper` graphs of a room's `.sim`:
@@ -792,5 +1058,221 @@ mod room_cue_tests {
                 RoomCommand::Other("PlayAnim".into()),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod prop_tests {
+    use super::*;
+
+    fn branch(to: i32, kind: i32, cond: &[&str], actions: &[(&str, &str)]) -> GraphBranch {
+        GraphBranch {
+            to,
+            kind,
+            condition: cond.iter().map(|s| s.to_string()).collect(),
+            actions: actions
+                .iter()
+                .map(|(c, a)| GraphAction {
+                    command: c.to_string(),
+                    args: vec![a.to_string()],
+                })
+                .collect(),
+        }
+    }
+
+    fn state(id: i32, name: &str, branches: Vec<GraphBranch>) -> GraphState {
+        GraphState {
+            id,
+            name: name.into(),
+            branches,
+        }
+    }
+
+    /// The packs' telegraph-handle shape: from idle each telegraph order plays its
+    /// handle clip and goes back through the start state; `All_stop` has no branch.
+    fn telegraph() -> StateGraph {
+        let orders = [
+            ("Ahead_flank", "EOT_5"),
+            ("Ahead_full", "EOT_4"),
+            ("Back_slow", "EOT_B1"),
+            ("Back_standard", "EOT_B2"),
+        ];
+        let mut idle: Vec<GraphBranch> = orders
+            .iter()
+            .enumerate()
+            .map(|(i, (o, _))| branch(2 + i as i32, KIND_EVENT, &["Order", o], &[]))
+            .collect();
+        idle.push(branch(1, KIND_POLL, &["true"], &[]));
+        let mut states = vec![
+            state(0, "Start", vec![branch(1, KIND_POLL, &["true"], &[])]),
+            state(1, "Idle", idle),
+        ];
+        for (i, (o, clip)) in orders.iter().enumerate() {
+            states.push(state(
+                2 + i as i32,
+                o,
+                vec![branch(0, KIND_POLL, &["true"], &[("PlayAnim", clip)])],
+            ));
+        }
+        StateGraph {
+            name: "eot".into(),
+            states,
+        }
+    }
+
+    /// The packs' gramophone shape: the record turns in a loop while it plays and stops
+    /// where it stands (`StopAnim`) on the stop.
+    fn gramophone() -> StateGraph {
+        StateGraph {
+            name: "gramm".into(),
+            states: vec![
+                state(0, "Start", vec![branch(1, KIND_POLL, &["true"], &[])]),
+                state(
+                    1,
+                    "Idle",
+                    vec![
+                        branch(2, KIND_EVENT, &["Order", "Gramophone_play"], &[]),
+                        branch(1, KIND_POLL, &["true"], &[]),
+                    ],
+                ),
+                state(
+                    2,
+                    "PlayRecord",
+                    vec![
+                        branch(3, KIND_EVENT, &["Order", "Gramophone_stop"], &[]),
+                        branch(2, KIND_POLL, &["true"], &[("PlayAnim", "rotate_record")]),
+                    ],
+                ),
+                state(
+                    3,
+                    "StopRecord",
+                    vec![branch(
+                        1,
+                        KIND_POLL,
+                        &["true"],
+                        &[("StopAnim", "rotate_record")],
+                    )],
+                ),
+            ],
+        }
+    }
+
+    fn length(name: &str) -> Option<f64> {
+        match name {
+            "rotate_record" => Some(2.0),
+            n if n.starts_with("EOT_") => Some(1.5),
+            _ => None,
+        }
+    }
+
+    fn order(name: &str) -> CrewCues {
+        CrewCues {
+            orders: vec![CrewOrder {
+                name: name.into(),
+                group: "AnyManeuver",
+                value: None,
+            }],
+            ..CrewCues::default()
+        }
+    }
+
+    /// Steps `r` through `script` (game time, order) with quiet updates every `dt`
+    /// between them, up to `until`.
+    fn run(g: &StateGraph, r: &mut PropRunner, script: &[(f64, &str)], dt: f64, until: f64) {
+        let mut next = 0;
+        for k in 0..=(until / dt).round() as usize {
+            let t = k as f64 * dt;
+            let cues = match script.get(next) {
+                Some((at, o)) if *at <= t => {
+                    next += 1;
+                    order(o)
+                }
+                _ => CrewCues::default(),
+            };
+            r.record(g, t, &cues, length);
+        }
+    }
+
+    #[test]
+    fn stop_anim_is_an_action_the_runner_reports() {
+        let g = gramophone();
+        let mut r = GraphRunner::new(1);
+        r.state = 3;
+        let out = r.update(&g, &CrewCues::default(), PROP_STATION, true);
+        assert_eq!(out.stops, ["rotate_record"]);
+        assert!(out.clips.is_empty());
+        assert_eq!(r.state, 1);
+    }
+
+    /// Ahead flank, then stop, then the second astern step: the handle plays EOT_5 and
+    /// holds its end through the stop (no branch for it), then plays EOT_B2 from there.
+    #[test]
+    fn telegraph_orders_pose_the_handle_clips() {
+        let g = telegraph();
+        let mut r = PropRunner::new(1);
+        let script = [(1.0, "Ahead_flank"), (5.0, "All_stop"), (6.0, "Back_slow")];
+        run(&g, &mut r, &script[..2], 0.1, 5.5);
+        let c = r.current().expect("a clip");
+        assert_eq!(c.name, "EOT_5");
+        assert!((c.at(5.5) - 1.5).abs() < 1e-9, "held at its end");
+        // Astern, two steps from stop: back slow, then back standard.
+        let script = [(6.0, "Back_slow"), (9.0, "Back_standard")];
+        let mut t = 5.6;
+        for (at, o) in script {
+            while t < at {
+                r.record(&g, t, &CrewCues::default(), length);
+                t += 0.1;
+            }
+            r.record(&g, at, &order(o), length);
+        }
+        let c = r.current().expect("a clip");
+        assert_eq!(c.name, "EOT_B2");
+        assert!((c.start - 9.0).abs() < 1e-9);
+        assert_eq!(r.from(), Some(("EOT_B1", 1.5)));
+        r.record(&g, 20.0, &CrewCues::default(), length);
+        let c = r.current().expect("a clip");
+        assert_eq!(c.name, "EOT_B2");
+        assert!((c.at(20.0) - 1.5).abs() < 1e-9);
+        assert_eq!(r.state(), 1, "back in idle, waiting for the next order");
+    }
+
+    /// The record turns in a loop while it plays and stops where it stands on the stop.
+    #[test]
+    fn stop_anim_holds_the_clip_where_it_stands() {
+        let g = gramophone();
+        let mut r = PropRunner::new(1);
+        run(
+            &g,
+            &mut r,
+            &[(1.0, "Gramophone_play"), (6.0, "Gramophone_stop")],
+            0.05,
+            8.0,
+        );
+        let c = r.current().expect("the record");
+        assert_eq!(c.name, "rotate_record");
+        // Started at 1.0, looped at 3.0 and 5.0: stopped 1 s into the third turn.
+        assert!((c.start - 5.0).abs() < 1e-6, "{c:?}");
+        let stopped = c.stopped.expect("stopped");
+        assert!((stopped - 1.0).abs() < 1e-6, "{stopped}");
+        assert!((c.at(100.0) - stopped).abs() < 1e-12);
+        assert_eq!(r.state(), 1);
+    }
+
+    /// The same cues at the same times give the same prop, however often it is updated
+    /// in between.
+    #[test]
+    fn a_prop_follows_the_cue_stream_not_the_frames() {
+        let g = gramophone();
+        let script = [(1.0, "Gramophone_play"), (7.3, "Gramophone_stop")];
+        let mut a = PropRunner::new(3);
+        let mut b = PropRunner::new(3);
+        run(&g, &mut a, &script, 0.05, 9.0);
+        run(&g, &mut b, &script, 0.1, 9.0);
+        let (ca, cb) = (a.current().unwrap(), b.current().unwrap());
+        assert_eq!(ca.start, cb.start);
+        assert_eq!(ca.stopped, cb.stopped);
+        // A time before the last starts it again from its graph's start.
+        a.record(&g, 0.5, &CrewCues::default(), length);
+        assert!(a.current().is_none());
     }
 }

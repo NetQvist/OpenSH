@@ -311,7 +311,8 @@ renderer.set_launches(Some(&LaunchFrame {
 ## Fittings
 
 The packs' radio aerial, flag and crew on deck move on the player's boat, and the rooms'
-hatches open, as the simulation has them (`simulation/fittings.md`). Stock has none.
+hatches open, as the simulation has them (`simulation/fittings.md`); every other state-graph
+node is a prop run by its own graph (`interiors.md`, "Props"). Stock has none.
 
 - **Rigs** (`opensh_assets::fittings`): every model node carrying a state graph
   (`Model::graphs`, the nodes' `StateMachineCtl.GraphName`) whose name is a fitting's
@@ -355,9 +356,8 @@ hatches open, as the simulation has them (`simulation/fittings.md`). Stock has n
   VII and IX command rooms have hatches); `real_fittings_tower_crews` (OAE 10, GWX 17 tower
   figures play their clip, which fits their mesh and moves; stock none);
   `real_morph_deck_crew_plays` (every OAE deck figure waves on the order, drawn always or
-  only now alike); the simulation's `real_fittings_graph_triggers_move_the_fittings`;
-  headless stills of the OAE and GWX VIIC with the aerial, flag and crew up and down
-  (`--script "fitting aerial up; ..."`).
+  only now alike); the simulation's `real_fittings_graph_triggers_move_the_fittings`; OAE
+  and GWX VIIC headless stills, aerial, flag, crew up and down (`--script "fitting ..."`).
 - **Waving**: once up, the flag waves by its hold clip's vertex morph and OAE's deck crew
   play their own graphs (`CoD_…`: idle, pauses and waves) from the time they came up, fed
   the simulation's wave (`simulation/fittings.md`, "Waving": ahead slow or one third

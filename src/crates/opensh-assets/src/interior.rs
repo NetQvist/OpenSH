@@ -712,6 +712,10 @@ pub struct Interior {
     /// Moving fittings of the room (the hatches; [`crate::fittings`]), posed by
     /// [`InteriorState::hatches`].
     pub fittings: Vec<crate::fittings::FittingRig>,
+    /// The room's props: nodes whose own state graphs play from the crew's cue stream
+    /// (the telegraph handles, the gramophone, the sound man's periscope well, the trim
+    /// handle; [`crate::fittings::PropRig`]), posed by the room's [`InteriorPose`].
+    pub props: Vec<crate::fittings::PropRig>,
     /// Parts drawn with other materials by a state of the boat: the indicator bulbs
     /// (`SelfColor`) and the gauge glass (`TextureChanger`); [`MaterialSwitch`].
     pub switches: Vec<MaterialSwitch>,

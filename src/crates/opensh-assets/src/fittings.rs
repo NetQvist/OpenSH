@@ -13,6 +13,11 @@
 //! [`FittingRig`] poses a fitting from whether it is up and for how long it has been
 //! (simulation time since the last change): the up clip, then the hold loop (each node's
 //! position and rotation from the last clip that keys them); the down clip, then rest.
+//!
+//! Every other node with a state graph that is not a crew station or a crew figure is a
+//! prop ([`PropRig`], [`prop_rigs`]): the rooms' telegraph handles, gramophone, the sound
+//! man's periscope well and the trim handle. A prop runs its own graph on the crew's cue
+//! stream ([`PropRunner`], [`PropSet`]) and shows the clip on it.
 
 use std::sync::Arc;
 
@@ -20,7 +25,7 @@ use glam::{Mat4, Quat, Vec3};
 use opensh_vfs::Vfs;
 
 use crate::anim::{Clip, ClipBinding, NodeTrack, binding_key};
-use crate::crew::graph::{KIND_EVENT, StateGraph};
+use crate::crew::graph::{CrewCues, KIND_EVENT, PropRunner, StateGraph};
 use crate::model::{AssetCache, Model};
 use crate::morph::MeshMorph;
 
@@ -526,6 +531,213 @@ fn each(
             }
             push(node, *adjust * track.local_at(t_over));
         }
+    }
+}
+
+/// A prop: a node whose state graph is neither a crew station's (its node is a crew
+/// socket), a crew figure's (its clips morph a body: the deck crew, the gun crews) nor one
+/// of the fittings the simulation moves ([`FittingPart`]), with the graph's clips that move
+/// nodes below it. The packs' command rooms carry the telegraph handles (`DD_EOT`), the
+/// gramophone (`DD_Gramm`), the sound man's periscope well (`DD_Periscope`) and the trim
+/// handle (`UCS_trg`); the boats' towers and sensors a few more. Which graph is a prop is
+/// read from the data (the node's graph and the clips it names), not from a list.
+///
+/// A prop plays its graph on its own runner ([`PropRunner`]) from the cue stream the
+/// stations get; [`PropSet`] keeps the runners of a model's props.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PropRig {
+    /// The node carrying the graph (index into [`Model::nodes`]).
+    pub node: usize,
+    /// The graph.
+    pub graph: Arc<StateGraph>,
+    /// The graph's clips that move a node below the prop, in the graph's order. A node
+    /// takes the rest correction of the first clip that moves it (the graph starts at the
+    /// stored pose; see [`share_correction`]).
+    clips: Vec<ClipBinding>,
+    /// The stored local transform of every node a clip moves: where a track that starts
+    /// from the node's pose starts when no clip before moved that node.
+    stored: Vec<(usize, Mat4)>,
+}
+
+/// The props of `model` ([`PropRig`]): every node with a state graph that is not a crew
+/// station, a crew figure or a simulation fitting, whose graph is in the library and names
+/// at least one clip that moves a node below it.
+pub fn prop_rigs(vfs: &Vfs, cache: &mut AssetCache, model: &Model) -> Vec<PropRig> {
+    let mut out = Vec::new();
+    for (node, graph_name) in &model.graphs {
+        let station = model.crew_sockets.iter().any(|s| s.node == *node);
+        let deck_figure = graph_name
+            .to_ascii_lowercase()
+            .starts_with(crate::deck_crew::DECK_FIGURE_GRAPH_PREFIX);
+        if station || deck_figure || FittingPart::of_graph(graph_name).is_some() {
+            continue;
+        }
+        let Some(graph) = cache.state_graph(vfs, graph_name) else {
+            tracing::debug!("prop graph {graph_name} not in the library");
+            continue;
+        };
+        let mut clips: Vec<ClipBinding> = Vec::new();
+        let mut figure = false;
+        for name in graph.clips() {
+            let Some(clip) = cache.anm_clip(vfs, &name) else {
+                continue;
+            };
+            if !clip.morphs.is_empty() {
+                figure = true;
+                break;
+            }
+            let Some(mut b) = ClipBinding::new(model, clip, *node, None) else {
+                continue;
+            };
+            // The first clip that moves a node gives it its correction.
+            for earlier in clips.iter().rev() {
+                share_correction(earlier, &mut b);
+            }
+            clips.push(b);
+        }
+        if figure {
+            continue;
+        }
+        if clips.is_empty() {
+            tracing::debug!("prop graph {graph_name}: no clip moves a node");
+            continue;
+        }
+        let mut rig = PropRig {
+            node: *node,
+            graph,
+            clips,
+            stored: Vec::new(),
+        };
+        rig.stored = rig
+            .nodes()
+            .into_iter()
+            .map(|n| (n, model.nodes[n].local))
+            .collect();
+        out.push(rig);
+    }
+    out
+}
+
+impl PropRig {
+    /// The graph's name.
+    pub fn graph_name(&self) -> &str {
+        &self.graph.name
+    }
+
+    /// The names of the clips the prop plays.
+    pub fn clip_names(&self) -> impl Iterator<Item = &str> + '_ {
+        self.clips.iter().map(|b| b.clip.name.as_str())
+    }
+
+    /// The bound clip `name` (case-insensitive).
+    fn clip(&self, name: &str) -> Option<&ClipBinding> {
+        self.clips
+            .iter()
+            .find(|b| b.clip.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Length of clip `name` (s); `None` when the prop has no such clip.
+    pub fn length(&self, name: &str) -> Option<f64> {
+        self.clip(name).map(|b| b.clip.duration())
+    }
+
+    /// Every node a clip of the prop moves.
+    pub fn nodes(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for n in self.clips.iter().flat_map(|b| b.targets.iter().flatten()) {
+            if !out.contains(n) {
+                out.push(*n);
+            }
+        }
+        out
+    }
+
+    /// A runner at the graph's start, its random draws seeded from the node (*ours*: so
+    /// props differ and a room always plays the same).
+    pub fn runner(&self) -> PropRunner {
+        PropRunner::new(self.node as u64 + 1)
+    }
+
+    /// Gives `runner` the cues of game time `time` ([`PropRunner::record`]).
+    pub fn record(&self, runner: &mut PropRunner, time: f64, cues: &CrewCues) {
+        runner.record(&self.graph, time, cues, |n| self.length(n));
+    }
+
+    /// The local transforms (relative to the parent node) of the nodes the clip on the
+    /// prop moves at game time `time`: playing, held at its end, or where `StopAnim`
+    /// stopped it. Tracks that start from the node's pose start where the clip before left
+    /// it, or at the stored pose when no clip before moved the node. Empty before any clip
+    /// played (the stored pose).
+    pub fn locals(&self, runner: &PropRunner, time: f64) -> Vec<(usize, Mat4)> {
+        let Some(c) = runner.current() else {
+            return Vec::new();
+        };
+        let Some(b) = self.clip(&c.name) else {
+            return Vec::new();
+        };
+        let t = c.at(time);
+        let from = runner.from().and_then(|(n, t)| Some((self.clip(n)?, t)));
+        let mut out = Vec::new();
+        for ((track, target), adjust) in b.clip.tracks.iter().zip(&b.targets).zip(&b.adjust) {
+            let Some(node) = *target else { continue };
+            let start = track
+                .starts_from_current()
+                .then(|| {
+                    from.and_then(|(f, ft)| {
+                        let k = f.targets.iter().position(|x| *x == Some(node))?;
+                        Some(f.adjust[k] * f.clip.tracks[k].local_at(ft))
+                    })
+                    .or_else(|| {
+                        self.stored
+                            .iter()
+                            .find(|(n, _)| *n == node)
+                            .map(|(_, m)| *m)
+                    })
+                })
+                .flatten()
+                .map(|local| adjust.inverse() * local)
+                .filter(|m| m.is_finite());
+            out.push((node, *adjust * track.local_from(t, start)));
+        }
+        out
+    }
+}
+
+/// The runners of a model's props ([`PropRig`]), in the rigs' order. Each prop has its own
+/// runner and state: they take the same cues and never read one another.
+#[derive(Debug, Clone, Default)]
+pub struct PropSet {
+    runners: Vec<PropRunner>,
+}
+
+impl PropSet {
+    /// The props of `rigs` at their graphs' start.
+    pub fn new(rigs: &[PropRig]) -> Self {
+        PropSet {
+            runners: rigs.iter().map(PropRig::runner).collect(),
+        }
+    }
+
+    /// The runners, in the rigs' order.
+    pub fn runners(&self) -> &[PropRunner] {
+        &self.runners
+    }
+
+    /// Gives every prop the cues of game time `time` (every frame, the prop shown or not:
+    /// cheap, no posing).
+    pub fn record(&mut self, rigs: &[PropRig], time: f64, cues: &CrewCues) {
+        for (rig, runner) in rigs.iter().zip(&mut self.runners) {
+            rig.record(runner, time, cues);
+        }
+    }
+
+    /// The nodes the props move with their local transforms at game time `time`
+    /// ([`PropRig::locals`]); nodes of a prop not on the list take their stored pose.
+    pub fn locals(&self, rigs: &[PropRig], time: f64) -> Vec<(usize, Mat4)> {
+        rigs.iter()
+            .zip(&self.runners)
+            .flat_map(|(rig, runner)| rig.locals(runner, time))
+            .collect()
     }
 }
 

@@ -76,6 +76,7 @@ fn crewed_room() -> (InteriorView, Vec<DrawInstance>) {
         free_camera: None,
         clickables: Vec::new(),
         fittings: Vec::new(),
+        props: Vec::new(),
         switches: Vec::new(),
     };
     let figures = (1..=2)
@@ -152,6 +153,7 @@ fn switched_parts_draw_their_state() {
         free_camera: None,
         clickables: Vec::new(),
         fittings: Vec::new(),
+        props: Vec::new(),
         switches: vec![MaterialSwitch {
             part: 0,
             drive: SwitchDrive::Lamp(2),

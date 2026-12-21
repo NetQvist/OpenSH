@@ -714,6 +714,12 @@ impl GameAudio {
         self.gramophone.order(&mut self.audio, serial, order);
     }
 
+    /// The gramophone's order for the crew's cue stream since the last call: it started
+    /// playing or fell silent (`crate::gramophone::Gramophone::take_cue`).
+    pub fn take_gramophone_cue(&mut self) -> Option<opensh_assets::crew::CrewOrder> {
+        self.gramophone.take_cue()
+    }
+
     /// The gramophone's records and whether one plays.
     pub fn gramophone_state(&self) -> (usize, bool) {
         (self.gramophone.records().len(), self.gramophone.playing())

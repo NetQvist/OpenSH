@@ -129,6 +129,9 @@ pub struct InteriorPose {
     /// Pendulum steps run (each step of every item counts one; for checks that a room not
     /// shown does none).
     steps: u64,
+    /// The runners of the room's props ([`Interior::props`]), fed by
+    /// [`InteriorPose::record_cues`].
+    props: crate::fittings::PropSet,
 }
 
 impl InteriorPose {
@@ -159,7 +162,14 @@ impl InteriorPose {
             motion: HullMotion::default(),
             swung: None,
             steps: 0,
+            props: crate::fittings::PropSet::new(&interior.props),
         }
+    }
+
+    /// Gives the room's props the crew's cues of game time `time` (every frame, the room
+    /// shown or not; cheap: their graphs only, posed in [`InteriorPose::update`]).
+    pub fn record_cues(&mut self, interior: &Interior, time: f64, cues: &crate::crew::CrewCues) {
+        self.props.record(&interior.props, time, cues);
     }
 
     /// Seconds of the hull's motion the hanging items remember: a room not shown keeps the
@@ -357,6 +367,18 @@ impl InteriorPose {
             for (n, local) in rig.locals(open, since) {
                 self.pose.set_local(n, local);
             }
+        }
+        for n in interior
+            .props
+            .iter()
+            .flat_map(crate::fittings::PropRig::nodes)
+        {
+            if let Some(&rest) = self.rest_local.get(n) {
+                self.pose.set_local(n, rest);
+            }
+        }
+        for (n, local) in self.props.locals(&interior.props, time) {
+            self.pose.set_local(n, local);
         }
         self.pose.compose(&interior.model);
     }

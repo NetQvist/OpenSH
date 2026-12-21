@@ -262,3 +262,151 @@ fn the_down_clip_takes_the_up_clips_correction() {
         "stowed at the stored pose"
     );
 }
+
+/// A telegraph handle as the packs build it: a node with a handle below it, a graph whose
+/// idle state plays a handle clip per telegraph order, and the clips: each turns the handle
+/// from upright to its step over 1 s (flank +50°, back standard −30°).
+fn telegraph_prop() -> PropRig {
+    let model = Model {
+        nodes: vec![
+            ModelNode {
+                name: "EOT_1".into(),
+                parent: None,
+                local: Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0)),
+            },
+            ModelNode {
+                name: "<handle>".into(),
+                parent: Some(0),
+                local: Mat4::IDENTITY,
+            },
+        ],
+        ..Model::default()
+    };
+    let turn = |name: &str, degrees: f32| {
+        let mut track = NodeTrack::new("handle");
+        track.rotations = vec![
+            Key {
+                time: 0.0,
+                value: Quat::IDENTITY,
+            },
+            Key {
+                time: 1.0,
+                value: Quat::from_rotation_x(degrees.to_radians()),
+            },
+        ];
+        Arc::new(Clip {
+            name: name.into(),
+            source: String::new(),
+            tracks: vec![track],
+            morphs: Vec::new(),
+            unresolved: Vec::new(),
+        })
+    };
+    let graph = StateGraph {
+        name: "DD_EOT".into(),
+        states: vec![
+            state(0, "Start", vec![branch(1, 1000, &["true"], None)]),
+            state(
+                1,
+                "Idle",
+                vec![
+                    branch(2, 2, &["Order", "Ahead_flank"], None),
+                    branch(3, 2, &["Order", "Back_standard"], None),
+                    branch(1, 1000, &["true"], None),
+                ],
+            ),
+            state(
+                2,
+                "Ahead_Flank",
+                vec![branch(0, 1000, &["true"], Some("EOT_5"))],
+            ),
+            state(
+                3,
+                "Back_Standard",
+                vec![branch(0, 1000, &["true"], Some("EOT_B2"))],
+            ),
+        ],
+    };
+    let clips = [turn("EOT_5", 50.0), turn("EOT_B2", -30.0)]
+        .into_iter()
+        .filter_map(|c| ClipBinding::new(&model, c, 0, None))
+        .collect();
+    PropRig {
+        node: 0,
+        graph: Arc::new(graph),
+        clips,
+        stored: vec![(1, Mat4::IDENTITY)],
+    }
+}
+
+/// The handle's angle about X (degrees) in a prop's locals.
+fn handle_angle(locals: &[(usize, Mat4)]) -> Option<f32> {
+    let (_, m) = locals.iter().find(|(n, _)| *n == 1)?;
+    let (axis, angle) = Quat::from_mat4(m).to_axis_angle();
+    Some(angle.to_degrees() * axis.x.signum())
+}
+
+/// Ahead flank, all stop, back standard (astern two steps): the handle takes the flank
+/// pose and holds it through the stop (the graph has no branch for it), then takes the
+/// back-standard pose.
+#[test]
+fn the_telegraph_prop_poses_its_handle_by_the_orders() {
+    let prop = telegraph_prop();
+    assert_eq!(prop.nodes(), vec![1]);
+    assert_eq!(prop.clip_names().collect::<Vec<_>>(), ["EOT_5", "EOT_B2"]);
+    let mut set = PropSet::new(std::slice::from_ref(&prop));
+    let rigs = std::slice::from_ref(&prop);
+    let order = |name: &str| CrewCues {
+        orders: vec![crate::crew::graph::CrewOrder {
+            name: name.into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    let quiet = CrewCues::default();
+    set.record(rigs, 0.0, &quiet);
+    assert!(set.locals(rigs, 0.0).is_empty(), "the stored pose");
+    set.record(rigs, 1.0, &order("Ahead_flank"));
+    let half = handle_angle(&set.locals(rigs, 1.5)).expect("posed");
+    assert!((half - 25.0).abs() < 0.1, "{half}");
+    set.record(rigs, 3.0, &order("All_stop"));
+    let flank = handle_angle(&set.locals(rigs, 3.0)).expect("posed");
+    assert!((flank - 50.0).abs() < 0.1, "{flank}");
+    set.record(rigs, 4.0, &order("Back_standard"));
+    set.record(rigs, 6.0, &quiet);
+    let back = handle_angle(&set.locals(rigs, 6.0)).expect("posed");
+    assert!((back + 30.0).abs() < 0.1, "{back}");
+}
+
+/// A handle track that starts from the node's pose begins its first play at the stored
+/// pose (no clip moved the node before), not at the clip's own first key.
+#[test]
+fn a_prop_track_from_the_current_pose_starts_at_the_stored_pose() {
+    let mut prop = telegraph_prop();
+    let clip = prop
+        .clips
+        .iter_mut()
+        .find(|b| b.clip.name == "EOT_5")
+        .expect("flank clip");
+    let mut c = (*clip.clip).clone();
+    c.tracks[0].rotation_flags.from_current = true;
+    c.tracks[0].rotations[0].value = Quat::from_rotation_x(10f32.to_radians());
+    clip.clip = Arc::new(c);
+    let rigs = std::slice::from_ref(&prop);
+    let mut set = PropSet::new(rigs);
+    let flank = CrewCues {
+        orders: vec![crate::crew::graph::CrewOrder {
+            name: "Ahead_flank".into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    set.record(rigs, 0.0, &CrewCues::default());
+    set.record(rigs, 1.0, &flank);
+    let start = handle_angle(&set.locals(rigs, 1.0)).expect("posed");
+    assert!(start.abs() < 0.1, "{start}");
+    let half = handle_angle(&set.locals(rigs, 1.5)).expect("posed");
+    assert!((half - 25.0).abs() < 0.1, "{half}");
+}

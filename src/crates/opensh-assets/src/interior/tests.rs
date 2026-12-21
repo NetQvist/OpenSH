@@ -166,6 +166,7 @@ fn empty() -> Interior {
         free_camera: None,
         clickables: Vec::new(),
         fittings: Vec::new(),
+        props: Vec::new(),
         switches: Vec::new(),
     }
 }

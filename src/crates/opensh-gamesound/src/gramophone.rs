@@ -7,7 +7,13 @@
 //! `Music.GramophoneNoise` (the needle's crackle) plays under them. *Ours*: the order, the
 //! wrap, the bus (music, so the music volume sets it), and the situation music falling
 //! silent while a record plays; the original's gramophone is not observed.
+//!
+//! Whether it plays also goes to the rooms' props ([`Gramophone::take_cue`]): the crew's
+//! cue stream carries the data's `Gramophone_play` when a record starts and
+//! `Gramophone_stop` when it falls silent, and the packs' gramophone graph turns the record
+//! on them (`opensh_assets::fittings::PropRig`).
 
+use opensh_assets::crew::CrewOrder;
 use opensh_audio::{Audio, Bus, PlayParams, StreamParams, VoiceId};
 use opensh_vfs::Vfs;
 
@@ -19,6 +25,15 @@ pub const NOISE: &str = "Music.GramophoneNoise";
 const DEFAULT_FOLDER: &str = "Gramophone";
 /// Fade when a record is stopped or changed (s).
 const FADE: f32 = 0.3;
+/// The order the rooms' props hear when a record starts playing (the data's command of the
+/// radio man's menu; the packs' gramophone graph turns the record on it).
+pub const PLAY_ORDER: &str = "Gramophone_play";
+/// The order the rooms' props hear when the gramophone falls silent (the packs' gramophone
+/// graph stops the record where it stands on it).
+pub const STOP_ORDER: &str = "Gramophone_stop";
+/// The order group of the gramophone's orders: the radio man's (*ours*: his menu holds
+/// them).
+pub const ORDER_GROUP: &str = "AnyRadio";
 
 /// An order to the gramophone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,6 +77,8 @@ pub struct Gramophone {
     noise: Option<VoiceId>,
     /// The last order taken (the game's order number, [`Gramophone::order`]).
     last: Option<u32>,
+    /// Whether the props were last told it plays ([`Gramophone::take_cue`]).
+    cued: bool,
 }
 
 impl Gramophone {
@@ -96,6 +113,14 @@ impl Gramophone {
     /// A record plays.
     pub fn playing(&self) -> bool {
         self.voice.is_some()
+    }
+
+    /// The gramophone's cue for the crew's cue stream: the props' order when it started
+    /// playing ([`PLAY_ORDER`]) or fell silent ([`STOP_ORDER`]) since the last call; `None`
+    /// when that has not changed (a record ending and the next starting is no change).
+    pub fn take_cue(&mut self) -> Option<CrewOrder> {
+        let playing = self.playing();
+        cue(&mut self.cued, playing)
     }
 
     /// Takes the game's order number `serial` with its order, once (the same number again
@@ -166,9 +191,40 @@ impl Gramophone {
     }
 }
 
+/// The order for a gramophone now `playing` that the props were last told `cued` about
+/// (which it updates); `None` without a change.
+fn cue(cued: &mut bool, playing: bool) -> Option<CrewOrder> {
+    if *cued == playing {
+        return None;
+    }
+    *cued = playing;
+    Some(CrewOrder {
+        name: if playing { PLAY_ORDER } else { STOP_ORDER }.to_string(),
+        group: ORDER_GROUP,
+        value: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The props hear the play when a record starts, nothing while records follow one
+    /// another, and the stop when it falls silent.
+    #[test]
+    fn the_cue_is_the_change_of_playing() {
+        let mut cued = false;
+        assert_eq!(cue(&mut cued, false), None);
+        let play = cue(&mut cued, true).expect("play");
+        assert_eq!((play.name.as_str(), play.group), (PLAY_ORDER, ORDER_GROUP));
+        assert_eq!(cue(&mut cued, true), None);
+        assert_eq!(
+            cue(&mut cued, false).map(|o| o.name),
+            Some(STOP_ORDER.into())
+        );
+        assert_eq!(cue(&mut cued, false), None);
+        assert!(Gramophone::default().take_cue().is_none());
+    }
 
     #[test]
     fn records_are_the_audio_files_by_name() {

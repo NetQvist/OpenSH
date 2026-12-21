@@ -124,11 +124,13 @@ pub(super) fn load(
     let free_camera = library.free_camera(free_index);
     // The hatches the hatch order opens (`DD_Hatch` graphs, the packs only).
     let fittings = crate::fittings::fitting_rigs(vfs, cache, &model);
+    let props = crate::fittings::prop_rigs(vfs, cache, &model);
     Ok(Interior {
         boat: boat.to_string(),
         room,
         free_camera,
         fittings,
+        props,
         switches,
         model,
         origin,

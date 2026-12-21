@@ -98,6 +98,7 @@ impl InteriorView {
     pub fn record(&mut self, time: f64, cues: &CrewCues, hull: HullAttitude) {
         self.pose.record_hull(time, hull);
         self.flood.slosh.record(time, hull);
+        self.pose.record_cues(&self.interior, time, cues);
         if !self.crew.figures.is_empty() {
             let wanted = self.crew.manned(cues);
             self.timeline.record(time, cues, &wanted);

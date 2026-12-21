@@ -259,12 +259,20 @@ impl Scene3d {
     ) {
         let SceneClock { at, rate, dt } = clock;
         // What the crew reacts to this frame, outside and in the room (`world::crew::cues`).
-        let crew_cues = self.crews.frame_cues(
+        let mut crew_cues = self.crews.frame_cues(
             vfs,
             f64::from(dt.unwrap_or(0.0)),
             snap,
             sound.as_deref().map(GameAudio::speech_player),
         );
+        // The gramophone's play and stop for the rooms' props (`opensh_assets::fittings`).
+        let mut sound = sound;
+        if let Some(order) = sound
+            .as_deref_mut()
+            .and_then(GameAudio::take_gramophone_cue)
+        {
+            crew_cues.orders.push(order);
+        }
         let boat = snap.player.as_ref().and_then(|p| snap.unit(p.id));
         self.interiors
             .record(&crew_cues, crate::interior::hull_of(boat), at);
