@@ -38,9 +38,11 @@ pub mod world;
 
 pub use air::{AirBase, AirCover, AirLaunch, AirPatrols, AirStrikeSettings};
 pub use area::Area;
-pub use campaign::{CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS_UNIT_M};
+pub use campaign::{
+    CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS_UNIT_M, RouteBranches,
+};
 pub use layers::{GroupCategory, Layer, UnitKind};
-pub use route::MotionState;
+pub use route::{MotionState, Reroute, Reroutes};
 pub use spawn::{ESCORT_SCREEN_M, GroupKey, SpawnGroup, SpawnUnit, formation, to_mis_file};
 pub use stream::{
     InPlay, LEAVE_FACTOR, STOPPED_SPEED_MS, STRAGGLE_DISTANCE_M, StraggleRule, StreamUpdate,

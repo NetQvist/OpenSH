@@ -196,6 +196,10 @@ tunables! {
     /// With the extra `mission_weather_as_written`: the wind one step of a mission's `WindRand` lets it drift from the start wind.
     WeatherWindRandStep = "weather.wind_rand_step",
         crate::weather::WIND_RAND_STEP, 0.0, 15.0, "m/s", Ours;
+    /// With the extra `reactive_air_cover`: the factor on the campaign air sessions' chance in an area just after the boat was sighted there.
+    AirSightingBoost = "air.sighting_boost", 1.5, 1.0, 10.0, "x", Guess;
+    /// With the extra `reactive_air_cover`: days over which that factor falls back to 1.
+    AirSightingDecayDays = "air.sighting_decay_days", 3.0, 0.1, 60.0, "d", Guess;
 }
 
 impl Tunable {

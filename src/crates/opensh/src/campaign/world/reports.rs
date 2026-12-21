@@ -78,6 +78,7 @@ impl WorldRun {
         self.last_player_report = Some(t);
         self.patrols
             .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);
+        self.note_reported(report.group, report.position);
         let events = self.orders.on_player_report(report, centre, &self.texts);
         // The decision is taken now; its line waits for headquarters' reply, which counts
         // from this report and answers every report since the last reply.

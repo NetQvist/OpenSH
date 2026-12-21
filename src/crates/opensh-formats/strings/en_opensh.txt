@@ -251,6 +251,8 @@
 90562=Generated battles preset
 90563=Mission weather as written
 90564=Transit compression
+90565=Convoys reroute after attacks
+90566=Reactive air cover
 90570=The realistic vulnerability and sinking switches also scale the damage taken and the sinking time
 90571=Every depth-charge burst deafens the sonars and hydrophones near it for a while
 90572=The command room's crew efficiency scales diving and steering
@@ -276,6 +278,8 @@
 90592=Generated battles take OpenSH's own composition: a template's leg in six months, the seats in a line at the chosen range
 90593=A single mission's weather follows its own change interval and drift limits instead of the seasonal rule
 90594=Time compression may go above the data's maximum on the navigation map while nothing calls for attention
+90595=A convoy that was attacked turns onto another route the data gives it
+90596=Air patrols over an area grow after the boat is sighted there
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

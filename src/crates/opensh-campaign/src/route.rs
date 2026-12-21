@@ -11,6 +11,10 @@
 //! (`DeleteOnLastWaypoint`), stops there or, for a random group's instance, sails straight on
 //! at the last waypoint's speed.
 //!
+//! Such a forward jump is a branch ([`branch_ahead`]): with OpenSH's own extra
+//! `convoy_reroute` an attacked convoy takes the way of its next branch that leads farther
+//! from the attack ([`far_way`]) instead of rolling it, recorded in [`Reroutes`].
+//!
 //! Positions are map metres (`Long` east, `Lat` north; map space is flat and is
 //! the gameplay metric), so dead reckoning follows the same route the sim steers. Speeds
 //! convert with the mission layer's knot ([`MISSION_KNOT`], about 0.1 % above the nautical
@@ -18,6 +22,9 @@
 
 use opensh_core::angle::compass_degrees;
 use opensh_core::units::MISSION_KNOT;
+
+use crate::spawn::GroupKey;
+use crate::time::CampaignTime;
 
 /// One waypoint of a route, already placed (radius applied), in map metres.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -317,6 +324,165 @@ pub(crate) fn route_bound(
     }
 }
 
+/// A branch of a route: at waypoint `at` the route either sails on to the next waypoint
+/// or jumps ahead to `to`, past one or more waypoints, by the roll of its `LoopProbability`
+/// (the data's alternative routes; [`branch_ahead`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Branch {
+    /// The waypoint where the ways part.
+    pub at: usize,
+    /// The waypoint the jump goes to.
+    pub to: usize,
+}
+
+/// Whether the route loops back anywhere: a `Loop` to an earlier or the same waypoint with a
+/// chance above 0 (a patrol cycle, never rerouted).
+pub(crate) fn loops_back(points: &[PathPoint]) -> bool {
+    points
+        .iter()
+        .enumerate()
+        .any(|(k, p)| matches!(p.jump, Some((to, prob)) if to <= k && prob > 0))
+}
+
+/// The first branch at or after waypoint `next` ([`Branch`]): a forward jump past the
+/// following waypoint (`to > at + 1`) rolled at a chance strictly between 0 and 100 %
+/// (a jump of 0 or 100 % is no choice). `None` on a route that loops back ([`loops_back`]).
+pub(crate) fn branch_ahead(points: &[PathPoint], next: usize) -> Option<Branch> {
+    if loops_back(points) {
+        return None;
+    }
+    points
+        .iter()
+        .enumerate()
+        .skip(next)
+        .find_map(|(at, p)| match p.jump {
+            Some((to, prob)) if to > at + 1 && to < points.len() && prob > 0 && prob < 100 => {
+                Some(Branch { at, to })
+            }
+            _ => None,
+        })
+}
+
+/// Which way of `branch` leads farther from `from` (map metres; east, north): `Some(true)`
+/// the jump, `Some(false)` the waypoints in order; `None` when both lead equally far. The
+/// two ways part at `branch.at` and meet again at `branch.to`, so each is judged where they
+/// differ: the waypoints in order between them (their mean point) against the same point
+/// carried onto the jump's straight leg (its nearest point there; *ours*).
+pub(crate) fn far_way(points: &[PathPoint], branch: Branch, from: (f64, f64)) -> Option<bool> {
+    let (a, b) = (points.get(branch.at)?, points.get(branch.to)?);
+    let between = points.get(branch.at + 1..branch.to)?;
+    if between.is_empty() {
+        return None;
+    }
+    let n = between.len() as f64;
+    let mean = (
+        between.iter().map(|p| p.east).sum::<f64>() / n,
+        between.iter().map(|p| p.north).sum::<f64>() / n,
+    );
+    let (vx, vy) = (b.east - a.east, b.north - a.north);
+    let len2 = vx * vx + vy * vy;
+    let s = if len2 > 0.0 {
+        (((mean.0 - a.east) * vx + (mean.1 - a.north) * vy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let on_leg = (a.east + s * vx, a.north + s * vy);
+    let dist = |p: (f64, f64)| (p.0 - from.0).hypot(p.1 - from.1);
+    match dist(on_leg).total_cmp(&dist(mean)) {
+        std::cmp::Ordering::Greater => Some(true),
+        std::cmp::Ordering::Less => Some(false),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
+/// One reroute of a campaign group ([`Reroutes`]): at waypoint `waypoint` of its route the
+/// group takes the jump (`take`) or sails on in order, whatever the roll.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Reroute {
+    /// The group.
+    pub key: GroupKey,
+    /// The branch waypoint (0-based index of the group's route).
+    pub waypoint: usize,
+    /// It takes the jump there (else the next waypoint in order).
+    pub take: bool,
+    /// The number of waypoints of the route (the simulation's copy of a route in play ends
+    /// with the same waypoints).
+    pub route_len: usize,
+    /// When it was decided.
+    pub at: CampaignTime,
+}
+
+/// The reroutes of the campaign's groups (OpenSH's own extra `convoy_reroute`): an attacked
+/// convoy takes the way of its next branch that leads farther from the attack
+/// (`Campaign::reroute`). Every placement follows them, so a rerouted group stays on its new
+/// way in and out of play; saved with the patrol. Empty without the extra.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Reroutes {
+    /// By group and waypoint, ascending.
+    list: Vec<Reroute>,
+}
+
+impl Reroutes {
+    /// No reroute at all.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Every reroute, by group and waypoint.
+    pub fn iter(&self) -> impl Iterator<Item = &Reroute> {
+        self.list.iter()
+    }
+
+    /// The way group `key` takes at waypoint `waypoint` (`Some(true)`: the jump), if it was
+    /// rerouted there.
+    pub fn way(&self, key: GroupKey, waypoint: usize) -> Option<bool> {
+        self.list
+            .binary_search_by(|r| (r.key, r.waypoint).cmp(&(key, waypoint)))
+            .ok()
+            .map(|i| self.list[i].take)
+    }
+
+    /// Records a reroute; a later one at the same group's waypoint replaces it.
+    pub fn insert(&mut self, r: Reroute) {
+        match self
+            .list
+            .binary_search_by(|x| (x.key, x.waypoint).cmp(&(r.key, r.waypoint)))
+        {
+            Ok(i) => self.list[i] = r,
+            Err(i) => self.list.insert(i, r),
+        }
+    }
+
+    /// The jump decision at waypoint `wp` of group `key`'s route: its reroute there, else
+    /// `roll()`.
+    pub(crate) fn jump_or(&self, key: GroupKey, wp: usize, roll: impl FnOnce() -> bool) -> bool {
+        match self.way(key, wp) {
+            Some(take) => take,
+            None => roll(),
+        }
+    }
+
+    /// Settles the rerouted jumps of group `key`'s waypoints from `next` on in `points` (100 %
+    /// taken, 0 % never), so the route the group sails in play keeps the way chosen.
+    pub(crate) fn settle(&self, key: GroupKey, points: &mut [PathPoint], next: Option<usize>) {
+        let Some(next) = next else {
+            return;
+        };
+        for r in self
+            .list
+            .iter()
+            .filter(|r| r.key == key && r.waypoint >= next)
+        {
+            if let Some(p) = points.get_mut(r.waypoint)
+                && let Some((to, _)) = p.jump
+            {
+                p.jump = Some((to, if r.take { 100 } else { 0 }));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,6 +657,108 @@ mod tests {
         assert!(m.north - 8.0 * opensh_core::units::KNOT * 86_400.0 > 380.0);
         let run = running_time((0.0, 0.0), 8.0, &[pt(0.0, day, f64::NAN, None)]).unwrap();
         assert!((run - 1440.0).abs() < 1e-9, "{run}");
+    }
+
+    /// A route with one branch: at waypoint 1 it sails on to waypoint 2 (a detour 50 km
+    /// north) or jumps straight to waypoint 3 at 50 %.
+    fn branched() -> Vec<PathPoint> {
+        vec![
+            pt(100_000.0, 0.0, f64::NAN, None),
+            pt(200_000.0, 0.0, f64::NAN, Some((3, 50))),
+            pt(300_000.0, 50_000.0, f64::NAN, None),
+            pt(400_000.0, 0.0, f64::NAN, None),
+            pt(500_000.0, 0.0, f64::NAN, None),
+        ]
+    }
+
+    #[test]
+    fn the_branch_ahead_is_a_rolled_forward_jump_past_the_next_waypoint() {
+        let pts = branched();
+        assert_eq!(branch_ahead(&pts, 0), Some(Branch { at: 1, to: 3 }));
+        assert_eq!(branch_ahead(&pts, 1), Some(Branch { at: 1, to: 3 }));
+        assert_eq!(branch_ahead(&pts, 2), None, "passed");
+        // A sure or impossible jump is no choice; a jump to the next waypoint no branch.
+        for jump in [(3, 100), (3, 0), (2, 50)] {
+            let mut p = branched();
+            p[1].jump = Some(jump);
+            assert_eq!(branch_ahead(&p, 0), None, "{jump:?}");
+        }
+        // A route that loops back anywhere is a patrol: never rerouted.
+        let mut patrol = branched();
+        patrol[4].jump = Some((0, 30));
+        assert!(loops_back(&patrol));
+        assert_eq!(branch_ahead(&patrol, 0), None);
+        patrol[4].jump = Some((0, 0));
+        assert!(!loops_back(&patrol), "a back jump of 0 % never happens");
+    }
+
+    #[test]
+    fn the_far_way_is_the_one_that_keeps_farther_from_the_attack_where_the_ways_differ() {
+        let pts = branched();
+        let b = Branch { at: 1, to: 3 };
+        // Attacked north of the route: the detour north is the near way, the jump the far.
+        assert_eq!(far_way(&pts, b, (250_000.0, 80_000.0)), Some(true));
+        // Attacked south: the detour north leads away.
+        assert_eq!(far_way(&pts, b, (250_000.0, -80_000.0)), Some(false));
+        // Attacked on the route behind the branch: the detour bends away from it.
+        assert_eq!(far_way(&pts, b, (50_000.0, 0.0)), Some(false));
+        // Equally far from the detour and its point on the straight leg: no choice.
+        assert_eq!(far_way(&pts, b, (350_000.0, 25_000.0)), None);
+    }
+
+    #[test]
+    fn a_reroute_decides_its_branch_and_settles_the_route_ahead() {
+        let key = |instance| GroupKey {
+            layer: crate::layers::Layer::Random,
+            index: 4,
+            instance,
+        };
+        let r = |instance, take| Reroute {
+            key: key(instance),
+            waypoint: 1,
+            take,
+            route_len: 5,
+            at: CampaignTime(100),
+        };
+        let mut table = Reroutes::default();
+        assert!(table.is_empty());
+        table.insert(r(2, true));
+        table.insert(r(1, false));
+        assert_eq!(table.way(key(2), 1), Some(true));
+        assert_eq!(table.way(key(1), 1), Some(false));
+        assert_eq!(table.way(key(2), 3), None);
+        assert!(table.jump_or(key(2), 1, || false));
+        assert!(table.jump_or(key(3), 1, || true), "the roll elsewhere");
+        // A later attack decides it again.
+        table.insert(r(2, false));
+        assert_eq!(table.way(key(2), 1), Some(false));
+        assert_eq!(table.iter().count(), 2);
+        // The route ahead keeps the way chosen; a branch passed keeps its chance.
+        let mut pts = branched();
+        table.settle(key(1), &mut pts, Some(1));
+        assert_eq!(pts[1].jump, Some((3, 0)));
+        let mut pts = branched();
+        table.insert(r(5, true));
+        table.settle(key(5), &mut pts, Some(1));
+        assert_eq!(pts[1].jump, Some((3, 100)));
+        let mut pts = branched();
+        table.settle(key(5), &mut pts, Some(2));
+        assert_eq!(pts[1].jump, Some((3, 50)));
+        // Walked with the decision, the group takes the way chosen whatever the roll.
+        let t = minutes(200_000.0 + 100_000.0, 10.0);
+        let took = walk(
+            (0.0, 0.0),
+            10.0,
+            90.0,
+            &branched(),
+            PathEnd::Delete,
+            t,
+            |wp, _| table.jump_or(key(5), wp, || false),
+        );
+        assert!((took.east - 300_000.0).abs() < 1e-6 && took.north.abs() < 1e-6);
+        // Saved and read back, the same reroutes.
+        let back: Reroutes = opensh_save::from_value(&opensh_save::to_value(&table)).unwrap();
+        assert_eq!(back, table);
     }
 
     #[test]

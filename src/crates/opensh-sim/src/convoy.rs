@@ -428,6 +428,36 @@ impl ConvoyState {
         })
     }
 
+    /// The number of waypoints of convoy `id`'s route and the index of the one it steers for
+    /// (its length once the route has ended).
+    pub fn route_progress(&self, id: ConvoyId) -> Option<(usize, usize)> {
+        self.convoys.get(id.0 as usize).map(|c| {
+            (
+                c.route.len(),
+                if c.finished { c.route.len() } else { c.next },
+            )
+        })
+    }
+
+    /// Settles the jump at waypoint `index` of convoy `id`'s route while the waypoint still
+    /// lies ahead: taken for sure (`take`) or never, whatever the roll (a campaign convoy
+    /// rerouted after an attack). False when it has no jump there or has passed it.
+    pub fn settle_jump(&mut self, id: ConvoyId, index: usize, take: bool) -> bool {
+        let Some(c) = self.convoys.get_mut(id.0 as usize) else {
+            return false;
+        };
+        if c.finished || index < c.next {
+            return false;
+        }
+        match c.route.get_mut(index).and_then(|w| w.jump.as_mut()) {
+            Some(j) => {
+                j.probability = if take { 100 } else { 0 };
+                true
+            }
+            None => false,
+        }
+    }
+
     /// One convoy.
     pub fn view(&self, id: ConvoyId) -> Option<ConvoyView> {
         self.convoys.get(id.0 as usize).map(Convoy::view)
@@ -942,5 +972,37 @@ mod tests {
         assert_ne!(c.offset(five_min), c.offset(Tick(0)));
         c.under_way = 0.0;
         assert_eq!(c.offset(Tick(0)), plan.offset_at(0.0));
+    }
+
+    /// A settled jump ahead is taken for sure or never; one passed or missing stays.
+    #[test]
+    fn a_jump_ahead_settles_and_one_passed_does_not() {
+        use crate::ai::Jump;
+        let wp = |jump: Option<Jump>| Waypoint {
+            jump,
+            ..Waypoint::new(DVec3::ZERO, 4.0)
+        };
+        let half = Some(Jump {
+            to: 3,
+            probability: 50,
+        });
+        let mut table = ConvoyState {
+            convoys: vec![Convoy {
+                route: vec![wp(half), wp(None), wp(half), wp(None)],
+                next: 1,
+                ..Convoy::default()
+            }],
+            ..ConvoyState::default()
+        };
+        let id = ConvoyId(0);
+        assert_eq!(table.route_progress(id), Some((4, 1)));
+        assert!(table.settle_jump(id, 2, true));
+        assert_eq!(table.convoys[0].route[2].jump.unwrap().probability, 100);
+        assert!(table.settle_jump(id, 2, false));
+        assert_eq!(table.convoys[0].route[2].jump.unwrap().probability, 0);
+        assert!(!table.settle_jump(id, 0, true), "passed");
+        assert_eq!(table.convoys[0].route[0].jump.unwrap().probability, 50);
+        assert!(!table.settle_jump(id, 1, true), "no jump there");
+        assert!(!table.settle_jump(ConvoyId(5), 2, true), "no such convoy");
     }
 }

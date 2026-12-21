@@ -38,6 +38,9 @@ pub struct SavedWorld {
     last_shots: Vec<(UnitId, f64)>,
     /// AI shots waiting for their tube's door: (boat, tube).
     waiting_shots: Vec<(UnitId, u8)>,
+    /// The extra `convoy_reroute`'s attacks and reroutes (only when it holds any).
+    #[serde(skip_serializing_if = "RerouteWatch::is_idle")]
+    reroute: RerouteWatch,
 }
 
 impl WorldRun {
@@ -72,6 +75,7 @@ impl WorldRun {
                 shots
             },
             waiting_shots: self.waiting_shots.clone(),
+            reroute: self.reroute.clone(),
         }
     }
 
@@ -107,6 +111,7 @@ impl WorldRun {
         self.struck = s.struck;
         self.last_shot = s.last_shots.into_iter().collect();
         self.waiting_shots = s.waiting_shots;
+        self.reroute = s.reroute;
         self.check_loaded = true;
         Ok(())
     }

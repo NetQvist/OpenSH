@@ -413,6 +413,7 @@ impl PatrolStreamer {
         self.next_update = s.next_update;
         self.stats = s.stats;
         self.world.load_saved(&s.world)?;
+        self.world.restore_reroutes(&self.campaign);
         self.world_seen = self.world.log.len();
         self.news_seen = self.world.log.len();
         self.groups = s
@@ -650,6 +651,8 @@ impl PatrolStreamer {
         };
         self.world
             .update(state, data, t, centre, radius, &in_bubble);
+        self.world
+            .convoy_reroutes(state, &self.campaign, t, origin, &self.groups);
         self.shadow_reports(state, t, centre);
         let groups = &self.groups;
         let mean_of = |key: u64| -> Option<glam::DVec3> {

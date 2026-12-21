@@ -24,7 +24,11 @@
 //!   struck is that boat's kill, not the player's;
 //! - **the groups in play unit by unit** ([`stragglers`]): what the player holds never
 //!   leaves play, units fallen out of their group stream on their own, and a damaged unit
-//!   keeps its damage while out of play.
+//!   keeps its damage while out of play;
+//! - **OpenSH's living-world extras** (off in Faithful): an attacked convoy takes the branch
+//!   of its route that leads away from the attack (`convoy_reroute`,
+//!   [`WorldRun::convoy_reroutes`]), and a sighting of the boat raises the air sessions'
+//!   chance in her area for some days (`reactive_air_cover`, [`air_sighting_boost`]).
 //!
 //! Messages go to [`WorldRun::log`] (and a career patrol's radio log).
 
@@ -36,7 +40,8 @@ use opensh_campaign::world::{
     SunkShip, SupplyPoint, WorldOrders, WorldTexts, pack_key, supply_points,
 };
 use opensh_campaign::{
-    AirCover, AirPatrols, Area, Campaign, CampaignTime, GroupCategory, SpawnGroup,
+    AirCover, AirPatrols, Area, Campaign, CampaignTime, GroupCategory, GroupKey, Reroutes,
+    SpawnGroup,
 };
 use opensh_core::angle::{heading_vector, horizontal_hypot};
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -126,6 +131,64 @@ pub fn air_options(
         takeoff_delay: fidelity.on(Switch::CampaignAirTakeoffDelay),
         direction_finding: fidelity.on(Switch::CampaignAirDirectionFinding),
         report_strikes: false,
+    }
+}
+
+/// OpenSH's reactive air cover from the fidelity setting and the tunables: with the extra
+/// `reactive_air_cover` (off in Faithful) a sighting of the boat multiplies the air
+/// sessions' chance in her area by `air.sighting_boost`, falling back to 1 over
+/// `air.sighting_decay_days` (`opensh_campaign::air::SightingBoost`); `None` without it.
+pub fn air_sighting_boost(state: &SimState) -> Option<opensh_campaign::air::SightingBoost> {
+    use opensh_sim::fidelity::Switch;
+    use opensh_sim::tunables::Tunable;
+    state
+        .fidelity
+        .on(Switch::ReactiveAirCover)
+        .then(|| opensh_campaign::air::SightingBoost {
+            factor: state.tunables.get(Tunable::AirSightingBoost),
+            decay_days: state.tunables.get(Tunable::AirSightingDecayDays),
+        })
+}
+
+/// What OpenSH's extra `convoy_reroute` watches ([`WorldRun::convoy_reroutes`]; saved when it
+/// holds anything, so a Faithful patrol's save is as without it).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RerouteWatch {
+    /// The extra is on (set at each update; not saved).
+    #[serde(skip)]
+    on: bool,
+    /// The attacks counted on each group ([`world::pack_key`]) at the last update: its
+    /// ships sunk and, while in play, the torpedo hits on its formation.
+    seen: BTreeMap<u64, usize>,
+    /// The player's contact reports since the last update: the group and where it was
+    /// reported.
+    reports: Vec<(u64, WorldPos)>,
+    /// The campaign's reroutes (`Campaign::reroutes`).
+    table: Reroutes,
+}
+
+impl RerouteWatch {
+    /// Nothing watched or rerouted (not saved then).
+    pub fn is_idle(&self) -> bool {
+        self.seen.is_empty() && self.reports.is_empty() && self.table.is_empty()
+    }
+
+    /// The groups attacked since the last count: those whose count of attacks (`counts`, by
+    /// group) rose. The counts are kept for the next time; a count that fell (a formation's
+    /// hits gone with it out of play) counts on from there.
+    fn attacked(&mut self, counts: &BTreeMap<u64, usize>) -> Vec<u64> {
+        let rose = counts
+            .iter()
+            .filter(|&(k, &n)| n > self.seen.get(k).copied().unwrap_or(0))
+            .map(|(&k, _)| k)
+            .collect();
+        self.seen = counts
+            .iter()
+            .filter(|&(_, &n)| n > 0)
+            .map(|(&k, &n)| (k, n))
+            .collect();
+        rose
     }
 }
 
@@ -369,6 +432,8 @@ pub struct WorldRun {
     stragglers: Vec<Straggler>,
     /// The damage of the units out of play ([`world::CarriedDamage`]).
     carried: world::CarriedDamage,
+    /// The extra `convoy_reroute`'s attacks and reroutes ([`Self::convoy_reroutes`]).
+    reroute: RerouteWatch,
     next_report: f64,
     seed: u64,
 }
@@ -461,6 +526,7 @@ impl WorldRun {
             tonnage: HashMap::new(),
             stragglers: Vec::new(),
             carried: world::CarriedDamage::default(),
+            reroute: RerouteWatch::default(),
             next_report: 0.0,
             seed,
         }
@@ -613,6 +679,109 @@ impl WorldRun {
         self.stats.land_sites += added.len();
     }
 
+    /// OpenSH's extra `convoy_reroute` (off in Faithful: nothing is counted or changed), at
+    /// each streaming update after [`Self::update`] with the groups in play (`groups`: their
+    /// keys and units) and the mission's origin: a convoy attacked since the last update (a
+    /// ship of it sunk, by anyone, in play or away; a torpedo hit on its formation in play;
+    /// the player's contact report of it) takes the way of its next branch that leads
+    /// farther from the attack (`Campaign::reroute`): from the report's place, else from
+    /// its units in play, else from where the campaign has it. A convoy in play keeps that
+    /// way in the simulation too (`ConvoyState::settle_jump`). Once per attack; logged.
+    pub fn convoy_reroutes(
+        &mut self,
+        state: &mut SimState,
+        campaign: &Campaign,
+        t: CampaignTime,
+        origin: WorldPos,
+        groups: &BTreeMap<GroupKey, (String, Vec<UnitId>)>,
+    ) {
+        self.reroute.on = state
+            .fidelity
+            .on(opensh_sim::fidelity::Switch::ConvoyReroute);
+        if !self.reroute.on {
+            self.reroute.reports.clear();
+            return;
+        }
+        // Attacks so far: the ships sunk of each group, and the hits on the formations in play.
+        let mut counts: BTreeMap<u64, usize> = self
+            .attacks
+            .gone
+            .iter()
+            .map(|(&k, names)| (k, names.len()))
+            .collect();
+        let mut formation = BTreeMap::new();
+        for (key, (_, ids)) in groups {
+            let k = pack_key(*key);
+            if let Some(c) = ids.iter().find_map(|&id| state.convoy.convoy_of(id)) {
+                formation.insert(k, c);
+                *counts.entry(k).or_insert(0) += state.convoy.view(c).map_or(0, |v| v.hits);
+            }
+        }
+        let mut attacks: Vec<(u64, Option<WorldPos>)> = self
+            .reroute
+            .attacked(&counts)
+            .into_iter()
+            .map(|k| (k, None))
+            .collect();
+        attacks.extend(self.reroute.reports.drain(..).map(|(k, at)| (k, Some(at))));
+        for (k, reported) in attacks {
+            let Some(key) = world::unpack_key(k) else {
+                continue;
+            };
+            let in_play = || {
+                let ids = &groups.get(&key)?.1;
+                let live: Vec<DVec3> = ids
+                    .iter()
+                    .filter(|id| state.units[id.index()].alive)
+                    .map(|id| state.bodies[id.index()].position)
+                    .collect();
+                let at = if live.is_empty() {
+                    ids.iter()
+                        .map(|id| state.bodies[id.index()].position)
+                        .collect()
+                } else {
+                    live
+                };
+                (!at.is_empty())
+                    .then(|| origin.offset(at.iter().copied().sum::<DVec3>() / at.len() as f64))
+            };
+            let from = reported.or_else(in_play);
+            let Some(r) = campaign.reroute(key, t, self.seed, from) else {
+                continue;
+            };
+            let settled = formation.get(&k).is_some_and(|&c| {
+                state.convoy.route_progress(c).is_some_and(|(len, _)| {
+                    (len + r.waypoint)
+                        .checked_sub(r.route_len)
+                        .is_some_and(|i| state.convoy.settle_jump(c, i, r.take))
+                })
+            });
+            tracing::info!(
+                group = k,
+                waypoint = r.waypoint,
+                take = r.take,
+                in_play = settled,
+                "campaign convoy rerouted after an attack"
+            );
+        }
+        self.reroute.table = campaign.reroutes();
+    }
+
+    /// The player's contact report of group `group` ([`world::pack_key`]) at `at`: with the
+    /// extra `convoy_reroute` the reported convoy is rerouted at the next update
+    /// ([`Self::convoy_reroutes`]).
+    pub(crate) fn note_reported(&mut self, group: u64, at: WorldPos) {
+        if self.reroute.on {
+            self.reroute.reports.push((group, at));
+        }
+    }
+
+    /// Gives the campaign the reroutes of a loaded patrol (after [`Self::load_saved`], before
+    /// the next streaming update).
+    pub fn restore_reroutes(&self, campaign: &Campaign) {
+        campaign.set_reroutes(self.reroute.table.clone());
+    }
+
     /// A group left: its land sites go.
     pub fn group_left(&mut self, state: &mut SimState, key: opensh_campaign::GroupKey) {
         opensh_sim::land::remove_group(state, pack_key(key));
@@ -646,12 +815,21 @@ impl WorldRun {
             fog: self.fog,
         };
         self.air_weather = air_weather(state);
+        self.patrols.reactive = air_sighting_boost(state);
         // The enemy detecting the boat raises its air strike probability (*data*:
         // `AirStrike.cfg` `Enemy Air Strike Probability Increase on Player Detection`),
         // once per detection.
         let detected = opensh_sim::attention::player_detected(state);
         if detected && !self.detected {
             self.patrols.player_detected(&self.cover, PLAYER_SIDE);
+        }
+        // With the extra `reactive_air_cover` the area she is seen in draws more air
+        // sessions for some days (kept fresh while she is seen).
+        if detected && self.patrols.sighted(boat, t) && !self.detected {
+            tracing::info!(
+                factor = self.patrols.sighting_factor(boat, t),
+                "campaign air cover grows where the boat was sighted"
+            );
         }
         self.detected = detected;
         if self.report_reply.is_some_and(|due| t >= due) {
@@ -921,6 +1099,83 @@ mod tests {
         one.set(Switch::MidPatrolRefit, true);
         state.fidelity = one;
         assert!(docking::mid_patrol_refit(&state));
+    }
+
+    #[test]
+    fn the_reactive_air_cover_is_an_extra_with_its_tunables() {
+        use opensh_sim::fidelity::{Fidelity, Profile, Switch};
+        use opensh_sim::tunables::Tunable;
+        let mut state = SimState::new(1);
+        assert_eq!(air_sighting_boost(&state), None);
+        state.fidelity = Fidelity::new(Profile::OpenShPlus);
+        let b = air_sighting_boost(&state).expect("on in OpenSH+");
+        assert_eq!((b.factor, b.decay_days), (1.5, 3.0));
+        state
+            .tunables
+            .set(Tunable::AirSightingBoost, 2.0)
+            .expect("in bounds");
+        assert_eq!(air_sighting_boost(&state).map(|b| b.factor), Some(2.0));
+        let mut one = Fidelity::default();
+        one.set(Switch::ReactiveAirCover, true);
+        state.fidelity = one;
+        assert!(air_sighting_boost(&state).is_some());
+        assert!(!state.fidelity.on(Switch::ConvoyReroute));
+    }
+
+    /// A group is attacked when its count of sunk ships and hits rises; a count that fell
+    /// (its formation's hits gone out of play) counts on from there.
+    #[test]
+    fn a_rising_count_of_sinkings_and_hits_is_an_attack() {
+        let mut w = RerouteWatch::default();
+        assert!(w.is_idle());
+        let counts = |v: &[(u64, usize)]| v.iter().copied().collect::<BTreeMap<_, _>>();
+        assert_eq!(w.attacked(&counts(&[(7, 1), (9, 0)])), vec![7]);
+        assert_eq!(w.attacked(&counts(&[(7, 1)])), Vec::<u64>::new());
+        assert_eq!(w.attacked(&counts(&[(7, 3), (8, 1)])), vec![7, 8]);
+        // Out of play its hits are gone: one sinking is left; back in play a new hit counts.
+        assert!(w.attacked(&counts(&[(7, 1), (8, 1)])).is_empty());
+        assert_eq!(w.attacked(&counts(&[(7, 2), (8, 1)])), vec![7]);
+        assert!(!w.is_idle());
+        assert!(w.attacked(&BTreeMap::new()).is_empty());
+        assert!(w.is_idle());
+    }
+
+    /// The watch and the reroutes come back from a save; a save of a patrol without them (the
+    /// extra off) has no such key and loads with none.
+    #[test]
+    fn the_reroutes_round_trip_and_a_faithful_save_has_none() {
+        use opensh_campaign::{GroupKey, Layer, Reroute};
+        let vfs = opensh_vfs::Vfs::new(Vec::<std::path::PathBuf>::new()).unwrap();
+        let campaign = Campaign::from_layers(Vec::new(), Default::default());
+        let world = || WorldRun::new(&vfs, &campaign, 1, "en", Default::default());
+        let faithful = opensh_save::to_value(&world().saved());
+        assert!(faithful.as_object().unwrap().get("reroute").is_none());
+        let mut a = world();
+        a.reroute.seen.insert(5, 2);
+        a.reroute
+            .reports
+            .push((6, WorldPos::from_mission(10.0, 20.0, 0.0)));
+        a.reroute.table.insert(Reroute {
+            key: GroupKey {
+                layer: Layer::Random,
+                index: 3,
+                instance: 11,
+            },
+            waypoint: 4,
+            take: true,
+            route_len: 9,
+            at: CampaignTime(77),
+        });
+        let text = opensh_save::to_value(&a.saved()).to_string();
+        let mut b = world();
+        b.load_saved(&text.parse().unwrap()).unwrap();
+        assert_eq!(b.reroute, a.reroute);
+        b.restore_reroutes(&campaign);
+        assert_eq!(campaign.reroutes(), a.reroute.table);
+        let mut c = world();
+        c.reroute = a.reroute.clone();
+        c.load_saved(&faithful).unwrap();
+        assert!(c.reroute.is_idle());
     }
 
     #[test]

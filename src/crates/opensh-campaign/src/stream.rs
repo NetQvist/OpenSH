@@ -572,6 +572,117 @@ mod tests {
         assert_eq!(entered, entered_ref);
     }
 
+    /// The test layer with a branched route: at its first waypoint (300 km east) the convoy
+    /// sails on to a detour 300 km north-east or jumps straight to the third waypoint, at 50 %.
+    fn branched_campaign() -> Campaign {
+        let wp = |n: u32, long: f64, lat: f64, jump: &str| {
+            format!(
+                "[RndGroup 1.Waypoint {n}]\r\nSpeed=10.000000\r\nRadius=0.000000\r\n{jump}\r\n\
+                 Long={long:.6}\r\nLat={lat:.6}\r\nHeight=0.000000\r\n\r\n"
+            )
+        };
+        let start = RND.find("[RndGroup 1.Waypoint 1]").unwrap();
+        let end = RND.find("[EditorParams]").unwrap();
+        let text = format!(
+            "{}{}{}{}{}{}",
+            &RND[..start],
+            wp(1, 300_000.0, 6_000_000.0, "Loop=2\r\nLoopProbability=50"),
+            wp(2, 600_000.0, 6_300_000.0, "Loop=-1\r\nLoopProbability=100"),
+            wp(3, 900_000.0, 6_000_000.0, "Loop=-1\r\nLoopProbability=100"),
+            wp(
+                4,
+                1_200_000.0,
+                6_000_000.0,
+                "Loop=-1\r\nLoopProbability=100"
+            ),
+            &RND[end..],
+        );
+        let file = parse_layer(text.as_bytes(), Layer::Random).unwrap();
+        Campaign::from_layers(vec![(Layer::Random, file)], Roster::default())
+    }
+
+    /// Every group of the campaign at `t` (one seed).
+    fn all_groups(c: &Campaign, t: CampaignTime) -> Vec<SpawnGroup> {
+        let everywhere = Area::around(GeoPos::new(5.0, 50.0, 0.0), 5_000_000.0);
+        c.spawns_in(t, &everywhere, 1)
+    }
+
+    /// Where group `key` is at `t` (map metres north of the start line).
+    fn north_of(c: &Campaign, key: GroupKey, t: CampaignTime) -> f64 {
+        let g = all_groups(c, t).into_iter().find(|g| g.key == key);
+        g.expect("still at sea").position.north() - 6_000_000.0
+    }
+
+    /// An attacked convoy takes the way of its branch that leads away from the attack;
+    /// unattacked (and so without the extra) each takes its roll.
+    #[test]
+    fn an_attacked_convoy_takes_the_way_away_from_the_attack() {
+        let day = |d: u32| CampaignTime::from_codes(19410100 + i64::from(d), 100).unwrap();
+        let rolled = branched_campaign();
+        assert_eq!(
+            rolled.route_branches(),
+            crate::RouteBranches {
+                routes: 1,
+                branched: 1,
+                convoys: 1
+            }
+        );
+        // A day and a half after each set out it is past the branch: on the detour north or
+        // on the straight way.
+        let keys: Vec<GroupKey> = (2..12)
+            .filter_map(|d| all_groups(&rolled, day(d)).into_iter().map(|g| g.key).max())
+            .collect();
+        assert_eq!(keys.len(), 10);
+        let later = |k: &GroupKey| day(k.instance + 1).plus_minutes(36.0 * 60.0);
+        let ways: Vec<bool> = keys
+            .iter()
+            .map(|k| north_of(&rolled, *k, later(k)) > 1000.0)
+            .collect();
+        assert!(ways.contains(&true) && ways.contains(&false), "{ways:?}");
+        // Attacked an hour after setting out from near the detour: each takes the straight
+        // way; from 80 km south of it: the detour north.
+        let near_detour = WorldPos::from_mission(500_000.0, 6_200_000.0, 0.0);
+        for (side, detour) in [(None, false), (Some(-80_000.0), true)] {
+            let c = branched_campaign();
+            for k in &keys {
+                let t = day(k.instance + 1);
+                let g = all_groups(&c, t).into_iter().find(|g| g.key == *k).unwrap();
+                // The placement before the attack is kept; the reroute makes it again.
+                north_of(&c, *k, later(k));
+                let from = side.map_or(near_detour, |d| {
+                    WorldPos::from_mission(g.position.east(), g.position.north() + d, 0.0)
+                });
+                let r = c.reroute(*k, t, 1, Some(from)).expect("a branch ahead");
+                assert_eq!((r.waypoint, r.take, r.route_len), (0, !detour, 4));
+                // The route it sails in play keeps that way.
+                let g = all_groups(&c, t).into_iter().find(|g| g.key == *k).unwrap();
+                assert_eq!(g.route[0].loop_probability, if detour { 0 } else { 100 });
+                assert_eq!(north_of(&c, *k, later(k)) > 1000.0, detour, "{k:?}");
+            }
+            // Saved and loaded into a new campaign, the same placements.
+            let saved = opensh_save::to_value(&c.reroutes());
+            let loaded = branched_campaign();
+            loaded.set_reroutes(opensh_save::from_value(&saved).unwrap());
+            for k in &keys {
+                assert_eq!(north_of(&loaded, *k, later(k)), north_of(&c, *k, later(k)));
+            }
+            // The groups not rerouted keep their rolls.
+            assert_eq!(
+                all_groups(&c, day(20)).len(),
+                all_groups(&rolled, day(20)).len()
+            );
+        }
+        // Past its branch (the next waypoint beyond it) or on a route without one: no reroute.
+        let c = branched_campaign();
+        assert!(c.reroute(keys[0], later(&keys[0]), 1, None).is_none());
+        assert!(c.reroutes().is_empty());
+        let file = parse_layer(RND.as_bytes(), Layer::Random).unwrap();
+        let straight = Campaign::from_layers(vec![(Layer::Random, file)], Roster::default());
+        let k = all_groups(&straight, day(3)).first().unwrap().key;
+        assert!(straight.reroute(k, day(3), 1, None).is_none());
+        assert_eq!(straight.route_branches().branched, 0);
+    }
+
     #[test]
     fn the_straggle_rule_is_the_tunables_defaults() {
         use opensh_sim::tunables::Tunable;

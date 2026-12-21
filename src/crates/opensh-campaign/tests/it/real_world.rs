@@ -775,3 +775,49 @@ fn real_world_hq_answers_and_contact_report_form() {
         assert!(lines[2].contains('7') && lines[2].contains("245"));
     }
 }
+
+/// The extra `reactive_air_cover` on the real air bases: over a day in the Bay of Biscay
+/// in June 1943 the sessions launch as without it while the boat is not sighted, and at
+/// least as often (the same draws against a larger chance) after a sighting there.
+#[test]
+#[ignore]
+fn real_world_reactive_air_cover() {
+    use opensh_campaign::air::SightingBoost;
+    use opensh_campaign::{AirCover, AirPatrols};
+    let t0 = CampaignTime::parse("1943-06-01T00:00").unwrap();
+    let boat = WorldPos::from_geo(GeoPos::new(-8.0, 46.0, 0.0));
+    par_sets(|label, vfs| {
+        let campaign = load(vfs);
+        let cover = AirCover::load(vfs, &campaign);
+        let boost = SightingBoost {
+            factor: 1.5,
+            decay_days: 3.0,
+        };
+        let run = |seed: u64, reactive: Option<SightingBoost>, sighted: bool| {
+            let mut p = AirPatrols::new(seed);
+            p.reactive = reactive;
+            p.update(&cover, t0, boat, 2);
+            if sighted {
+                p.sighted(boat, t0);
+            }
+            (15..=24 * 60)
+                .step_by(15)
+                .flat_map(|m| p.update(&cover, t0.plus_minutes(f64::from(m)), boat, 2))
+                .map(|l| l.key)
+                .collect::<Vec<_>>()
+        };
+        let (mut plain, mut raised) = (0, 0);
+        for seed in 1..=5u64 {
+            let off = run(seed, None, true);
+            assert_eq!(run(seed, Some(boost), false), off, "{label}: unsighted");
+            let on = run(seed, Some(boost), true);
+            assert!(off.iter().all(|k| on.contains(k)), "{label}: seed {seed}");
+            plain += off.len();
+            raised += on.len();
+        }
+        println!(
+            "{label}: Biscay 1943-06-01, 5 seeds: {plain} launches, {raised} after a sighting"
+        );
+        assert!(raised >= plain);
+    });
+}

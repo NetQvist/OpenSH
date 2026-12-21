@@ -15,7 +15,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `end_page_base`, `DockKind` (`tanker`, `docks`, `refits`, `ends_patrol`), `ResupplyState` (`end_page_tanker` → `TankerOutcome`, `tanker_check`, `take_tanker`; the extra's refit: `beside`, `start_operation`, `operation_step`, `ask_beside`, `take_port`), `ResupplyRules` (`pack()`; the profile's `[RESUPPLY]` values), `TankerSupply` (`fuel_after`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
-| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick (`ai_torpedoes`, `struck_by`), `ship_sunk`, `spawn_pack`, `player_report`, `port`; the groups in play unit by unit (`world::stragglers`: `held_units`, `in_play`, `split_stragglers`, `stream_stragglers`, `carry_out`, `entering`, `carry_in`; `campaign/layers.md`, "Streaming"), its stragglers, the damage of the units out of play and the AI torpedoes running and the ships they struck saved with it; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
+| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick (`ai_torpedoes`, `struck_by`), `ship_sunk`, `spawn_pack`, `player_report`, `port`; `convoy_reroutes` after each update and `restore_reroutes` after a load (the extra `convoy_reroute`, "Reroutes after attacks"); the groups in play unit by unit (`world::stragglers`: `held_units`, `in_play`, `split_stragglers`, `stream_stragglers`, `carry_out`, `entering`, `carry_in`; `campaign/layers.md`, "Streaming"), its stragglers, the damage of the units out of play and the AI torpedoes running and the ships they struck saved with it; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
 **Air traffic.** The air sessions of "Air patrols" run in a patrol: before each update
 `WorldRun` sets the sessions' targets besides the boat (`air_targets`: the live ships and
@@ -315,6 +315,50 @@ data: "Re-supply operation on going!" (4609) would repeat a state the crew alrea
 U-tankers cannot end a patrol through the dock prompt. Run (the extra on): GWX, Cadiz bay
 1942-03-01: "Refit at Cadiz: 2 torpedoes loaded, fuel and air full, repairs done."
 (`resupply-cadiz-gwx.jpg`).
+
+**Reroutes after attacks** (OpenSH's own extra `convoy_reroute`, off in Faithful, on in
+OpenSH+; `simulation/fidelity.md`). An attacked convoy turns onto another route the data
+gives it: the next branch of its route ahead. A branch is a forward `Loop` past the next
+waypoint rolled at a chance between 0 and 100 % (`route::branch_ahead`): the data's
+alternative routes, which part at the branch waypoint and meet again at the jump's target.
+The convoy takes the way that keeps farther from the attack where the two differ: the mean
+point of the waypoints in order between them against the same point carried onto the jump's
+straight leg (`route::far_way`, *ours*); equally far, it keeps its roll.
+
+- **Attacks** (`WorldRun::convoy_reroutes`, at each streaming update after `update`): a ship
+  of the group sunk, by anyone, in play or away (`BoatAttacks::gone`); a torpedo hit on its
+  formation in play (the convoy's hit count); the player's contact report of it
+  (`player_report`). Each attack decides once, from the report's place, else from the mean
+  of its units in play, else from where the campaign has it; a later attack before the
+  branch decides again.
+- **Which groups** (`Campaign::reroute`): groups of the sea category of two or more ships
+  of the random and scripted layers, under way. A route that loops back anywhere (a patrol),
+  one with no branch ahead, and a branch passed keep their course; no waypoint is ever made.
+- **Kept** (`Reroutes`, `Campaign::reroutes` / `set_reroutes`): every placement of the group
+  follows the choice instead of the roll (`Reroutes::jump_or`), and the route it sails in
+  play has the branch settled to 100 % or 0 % (`Reroutes::settle`), so it keeps the way in
+  and out of play. A convoy already in play is settled in the simulation too
+  (`ConvoyState::settle_jump`, the waypoint counted from the route's end). The reroutes and
+  the attack counts are saved with the world's patrol state (`RerouteWatch`; only when
+  there are any, so a Faithful save is as without the extra) and handed back to the
+  campaign at a load. Each reroute is logged.
+
+Branches in the data (*data*: the random layer's sea group templates, `Campaign_RND.mis`;
+the scripted layer adds a handful, `Campaign::route_branches` prints every set's count in
+`real_convoy_reroutes_after_attacks`):
+
+| | stock | OAE | GWX |
+|-|-:|-:|-:|
+| Sea templates with a branch (no loop back) | 795 | 1236 | 1255 |
+| of two or more ships | 204 | 604 | 610 |
+
+Every set carries branches, so the extra acts in each. Tests
+`an_attacked_convoy_takes_the_way_away_from_the_attack` (the far way after an attack, the
+roll without one, saved and loaded), `a_reroute_decides_its_branch_and_settles_the_route_ahead`,
+`a_rising_count_of_sinkings_and_hits_is_an_attack`,
+`the_reroutes_round_trip_and_a_faithful_save_has_none`; real-data
+`real_convoy_reroutes_after_attacks` (the groups not attacked, and every group without
+reroutes, are placed as by the data's rolls over a day).
 
 Numbers (`tests/it/real_world.rs`, seed 1):
 

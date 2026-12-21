@@ -406,3 +406,84 @@ fn real_convoy_formation_streams_as_one_group() {
         );
     }
 }
+
+/// A hash of every group's placement in the North Atlantic every 30 minutes over a day
+/// (key, place to the metre, the remaining route's jump chances), leaving out `skip`.
+fn day_hash(c: &Campaign, day: CampaignTime, skip: &[opensh_campaign::GroupKey]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for half in 0..48 {
+        let t = day.plus_minutes(30.0 * f64::from(half));
+        for g in c.spawns_in(t, &NORTH_ATLANTIC, 1) {
+            if skip.contains(&g.key) {
+                continue;
+            }
+            g.key.hash(&mut h);
+            (
+                g.position.east().round() as i64,
+                g.position.north().round() as i64,
+            )
+                .hash(&mut h);
+            for w in &g.route {
+                w.loop_probability.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
+/// The extra `convoy_reroute` on the real layers: how many sea routes of each set have a
+/// branch to take (printed); an attacked convoy keeps the way chosen on the route it sails;
+/// the other groups and, with no reroute (the extra off), every group are placed as the data's
+/// rolls place them over a day.
+#[test]
+#[ignore]
+fn real_convoy_reroutes_after_attacks() {
+    opensh_testkit::par_sets(|label, vfs| {
+        let started = Instant::now();
+        let campaign = Campaign::load(vfs).expect("campaign");
+        let b = campaign.route_branches();
+        println!(
+            "{label}: {} sea routes, {} with a branch, {} of them of two or more ships",
+            b.routes, b.branched, b.convoys
+        );
+        assert!(b.convoys > 0, "{label}: no convoy route with a branch");
+        let day = CampaignTime::parse("1941-06-01T00:00").unwrap();
+        let reference = day_hash(&campaign, day, &[]);
+        let rerouted = Campaign::load(vfs).expect("campaign");
+        let mut done = Vec::new();
+        for g in rerouted.spawns_in(day, &NORTH_ATLANTIC, 1) {
+            if g.units.len() < 2 || g.category != GroupCategory::Sea {
+                continue;
+            }
+            if let Some(r) = rerouted.reroute(g.key, day, 1, None) {
+                done.push(r);
+            }
+        }
+        println!("{label}: {} convoys rerouted at sea on {day:?}", done.len());
+        assert!(!done.is_empty(), "{label}: no convoy with a branch ahead");
+        let keys: Vec<_> = done.iter().map(|r| r.key).collect();
+        // The groups not attacked are placed as before.
+        assert_eq!(
+            day_hash(&rerouted, day, &keys),
+            day_hash(&campaign, day, &keys),
+            "{label}"
+        );
+        // Each attacked convoy's route ahead keeps the way chosen.
+        let now = rerouted.spawns_in(day, &NORTH_ATLANTIC, 1);
+        for r in &done {
+            let g = now.iter().find(|g| g.key == r.key).expect("still at sea");
+            let i = g.route.len() + r.waypoint - r.route_len;
+            assert_eq!(
+                g.route[i].loop_probability,
+                if r.take { 100 } else { 0 },
+                "{label}: {}",
+                g.name
+            );
+        }
+        // Without reroutes every group is placed by the data's rolls.
+        rerouted.set_reroutes(Default::default());
+        assert_eq!(day_hash(&rerouted, day, &[]), reference, "{label}");
+        println!("{label}: {:.1} s", started.elapsed().as_secs_f64());
+    });
+}

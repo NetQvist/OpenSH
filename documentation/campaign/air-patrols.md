@@ -69,6 +69,37 @@ and `campaign_air_direction_finding`, on in OpenSH+, `simulation/fidelity.md`;
 | `direction_finding` | A message the player sends (`radio_message_sent_at(&cover, side, at)`, from where the boat is) also fixes its source (`AirPatrols::radio_fix`, kept whatever the option): the sessions strike at the boat there instead of where she is for `ceil(radio increase / Atenuation Factor)` sessions (*data*: stock 30 / 10 and GWX 25 / 10 three sessions, 45 min / 90 min; OAE 20 / 10 two, 5 h), then at the boat again; the enemy detecting the boat ends the fix at once (*our reading*: the fix lasts as long as the raise the message brought). The search point lies in the 10 km around the fix, so a boat that has moved on is searched for where she was. Saved (`radio_fix`, `radio_fix_sessions`; older saves load without). Test `direction_finding_is_an_option`. |
 | `report_strikes` | While a contact report's raise lasts, the ships it reported (`contact_report_sent(&cover, side, at, ships)`, `AirPatrols::friendly_target`, saved) are one more target of the other side, however far from the boat, the report's ship count its group size; their strikes carry the class's anti-ship loadout (`AirType::anti_ship_loadout`, the loadout with the most bombs; *our choice*). Test `strikes_at_reported_ships_far_from_the_boat_are_an_option`. |
 
+### Reactive air cover
+
+With OpenSH's own extra `reactive_air_cover` (off in Faithful, on in OpenSH+,
+`simulation/fidelity.md`) a sighting of the boat makes her area draw more air sessions for
+some days. The game sets `AirPatrols::reactive` (`SightingBoost`) before each update from the
+fidelity setting and the tunables `air.sighting_boost` (1.5, *guess*) and
+`air.sighting_decay_days` (3, *guess*; `opensh::campaign::world::air_sighting_boost`,
+`simulation/tuning.md`); without the extra it is `None` and nothing below happens.
+
+- **A sighting.** While an enemy has the boat detected (`opensh_sim::attention::player_detected`,
+  the same detection that raises the strike probability), each update notes the time in her
+  area (`AirPatrols::sighted`): the naval grid square of two digits (`SIGHTING_AREA_DIGITS`,
+  0.9° of latitude, about 100 km, tall; *ours*). A later sighting there starts the rise
+  again; rises never add up.
+- **The rise.** A session with the boat in an area seen before multiplies its chance by
+  `1 + (boost − 1) × (1 − age / decay)` (`SightingBoost::at`, `AirPatrols::sighting_factor`):
+  1.5 at the sighting, 1.25 a day and a half on, 1 from three days on; 1 before the sighting
+  and in every other area. It multiplies `SessionInput::scale` beside the weather term, so
+  only the chance moves: the bases, their ranges, squadrons and raid sizes stay the data's,
+  and no aircraft is added that the data lacks. With the same draws a larger chance only
+  adds launches.
+- **Saved.** `AirPatrols::sightings` (area → latest sighting) is saved with the air patrols
+  when it holds any (a patrol without the extra saves as before); sightings whose rise has
+  run out go at the next update.
+
+Tests `a_sighting_boost_decays_over_its_days`,
+`a_sighting_raises_the_chance_in_its_area_only_with_the_extra`,
+`the_sessions_after_a_sighting_launch_more_and_the_rise_runs_out`; real-data
+`real_world_reactive_air_cover` (Biscay, June 1943, every set: unsighted as without the
+extra, at least as many launches after a sighting).
+
 ### Carriers
 
 Carriers in the tactical bubble are air bases (*data*: the ships of `UnitType` 8, escort

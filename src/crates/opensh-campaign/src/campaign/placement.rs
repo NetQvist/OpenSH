@@ -125,6 +125,7 @@ pub(super) fn random_instances(
     t: CampaignTime,
     seed: u64,
     origin: CampaignTime,
+    reroutes: &Reroutes,
 ) -> Vec<Placed> {
     let g = &e.group;
     // A random group's `DelayMin` has no effect (twoteam/behaviour_spec_two_team.md 9.1
@@ -166,7 +167,8 @@ pub(super) fn random_instances(
             .max(k_first);
             for k in k_lo..=k_max.min(k_lo.saturating_add(MAX_ATTEMPTS)) {
                 if spawn_ok(k)
-                    && let Some(p) = place_random(g, index, k, first + k * interval, t, seed)
+                    && let Some(p) =
+                        place_random(g, index, k, first + k * interval, t, seed, reroutes)
                 {
                     out.push(p);
                 }
@@ -188,7 +190,7 @@ pub(super) fn random_instances(
                     continue;
                 }
                 if spawn_ok(k)
-                    && let Some(p) = place_random(g, index, k, spawned, t, seed)
+                    && let Some(p) = place_random(g, index, k, spawned, t, seed, reroutes)
                 {
                     out.push(p);
                 }
@@ -198,7 +200,8 @@ pub(super) fn random_instances(
     out
 }
 
-/// One instance spawned at `spawned` (attempt `k`) walked to `t`; `None` once removed.
+/// One instance spawned at `spawned` (attempt `k`) walked to `t`; `None` once removed. A
+/// branch the group was rerouted at takes the way chosen ([`Reroutes`]), else its roll.
 pub(super) fn place_random(
     g: &RandomGroup,
     index: u32,
@@ -206,11 +209,17 @@ pub(super) fn place_random(
     spawned: i64,
     t: CampaignTime,
     seed: u64,
+    reroutes: &Reroutes,
 ) -> Option<Placed> {
     let ids = [Layer::Random.id(), u64::from(index), k as u64];
+    let key = GroupKey {
+        layer: Layer::Random,
+        index,
+        instance: u32::try_from(k).unwrap_or(u32::MAX),
+    };
     let (se, sn) = Roll::new(seed, Purpose::Start, &ids).in_disc(g.start_radius * RADIUS_UNIT_M);
     let start = (g.long + se, g.lat + sn);
-    let points = path_points(&g.waypoints, |wp| {
+    let mut points = path_points(&g.waypoints, |wp| {
         Roll::new(
             seed,
             Purpose::Waypoint,
@@ -232,20 +241,19 @@ pub(super) fn place_random(
         end,
         (t.0 - spawned) as f64,
         |wp, visit| {
-            Roll::new(
-                seed,
-                Purpose::Jump,
-                &[ids[0], ids[1], ids[2], wp as u64, visit],
-            )
-            .chance(g.waypoints[wp].loop_probability, 0)
+            reroutes.jump_or(key, wp, || {
+                Roll::new(
+                    seed,
+                    Purpose::Jump,
+                    &[ids[0], ids[1], ids[2], wp as u64, visit],
+                )
+                .chance(g.waypoints[wp].loop_probability, 0)
+            })
         },
     );
+    reroutes.settle(key, &mut points, motion.next);
     (motion.state != MotionState::Finished).then_some(Placed {
-        key: GroupKey {
-            layer: Layer::Random,
-            index,
-            instance: u32::try_from(k).unwrap_or(u32::MAX),
-        },
+        key,
         started: CampaignTime(spawned),
         points,
         motion,
@@ -261,6 +269,7 @@ pub(super) fn scripted_placement(
     index: u32,
     t: CampaignTime,
     seed: u64,
+    reroutes: &Reroutes,
 ) -> Option<Placed> {
     let g = &e.group;
     let leader = g.leader();
@@ -273,7 +282,12 @@ pub(super) fn scripted_placement(
     let (se, sn) =
         Roll::new(seed, Purpose::Start, &ids).in_disc(leader.extras.start_radius * RADIUS_UNIT_M);
     let start = (u.long + se, u.lat + sn);
-    let points = path_points(&u.waypoints, |wp| {
+    let key = GroupKey {
+        layer,
+        index,
+        instance: 0,
+    };
+    let mut points = path_points(&u.waypoints, |wp| {
         Roll::new(seed, Purpose::Waypoint, &[ids[0], ids[1], 0, wp as u64])
     });
     let started = w.entry.plus_minutes(u.delay_min.max(0) as f64);
@@ -304,17 +318,16 @@ pub(super) fn scripted_placement(
             },
             t.minutes_since(started).max(0) as f64,
             |wp, visit| {
-                Roll::new(seed, Purpose::Jump, &[ids[0], ids[1], 0, wp as u64, visit])
-                    .chance(u.waypoints[wp].loop_probability, 0)
+                reroutes.jump_or(key, wp, || {
+                    Roll::new(seed, Purpose::Jump, &[ids[0], ids[1], 0, wp as u64, visit])
+                        .chance(u.waypoints[wp].loop_probability, 0)
+                })
             },
         )
     };
+    reroutes.settle(key, &mut points, motion.next);
     (motion.state != MotionState::Finished).then_some(Placed {
-        key: GroupKey {
-            layer,
-            index,
-            instance: 0,
-        },
+        key,
         started,
         points: if static_unit { Vec::new() } else { points },
         motion,

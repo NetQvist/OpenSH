@@ -223,6 +223,10 @@ switches! {
     MissionWeatherAsWritten = "mission_weather_as_written", Extra;
     /// Time compression may go above the data's maximum on the navigation map while nothing calls for attention.
     TransitCompression = "transit_compression", Extra;
+    /// A convoy that was attacked turns onto another route the data gives it.
+    ConvoyReroute = "convoy_reroute", Extra;
+    /// Air patrols over an area grow after the boat is sighted there.
+    ReactiveAirCover = "reactive_air_cover", Extra;
     /// Equipment repairs take the data set's longer times.
     PackRepairTime = "pack_repair_time", PackOption;
     /// The weapons officer's range for the TDC is rounded to steps that grow with the distance.
@@ -507,6 +511,8 @@ mod tests {
                 Switch::MissionWeatherAsWritten,
             ),
             ("transit_compression", Switch::TransitCompression),
+            ("convoy_reroute", Switch::ConvoyReroute),
+            ("reactive_air_cover", Switch::ReactiveAirCover),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

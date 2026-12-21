@@ -14,7 +14,7 @@ use crate::layers::{
 };
 use crate::rng::{Purpose, Roll};
 use crate::roster::Roster;
-use crate::route::{self, MotionState, PathEnd, PathPoint, RouteBound};
+use crate::route::{self, MotionState, PathEnd, PathPoint, Reroutes, RouteBound};
 use crate::spawn::{GroupKey, SpawnGroup, SpawnUnit, formation, remaining_route, rotate};
 use crate::time::CampaignTime;
 
@@ -118,6 +118,9 @@ pub struct Campaign {
     /// The patrol's start, from which the traffic's head start counts
     /// ([`Campaign::with_head_start`]).
     head_start: Option<CampaignTime>,
+    /// The groups' reroutes every placement follows ([`Campaign::reroute`]; empty without
+    /// the extra `convoy_reroute`).
+    reroutes: reroute::RerouteTable,
 }
 
 /// Campaign times whose placements [`PlacementMemo`] keeps: a streaming update asks
@@ -257,6 +260,7 @@ impl Campaign {
             roster,
             memo: PlacementMemo::default(),
             head_start: None,
+            reroutes: reroute::RerouteTable::default(),
         };
         for (layer, file) in layers {
             c.report.layers.push(layer.suffix());
@@ -363,12 +367,20 @@ impl Campaign {
             }
         };
         let slot = &mut slots[slot];
+        let reroutes = self.reroutes.get();
         for (i, e) in self.random.iter().enumerate() {
             if !area.touches(&e.bounds) {
                 continue;
             }
             let instances = slot.random[i].get_or_insert_with(|| {
-                random_instances(e, i as u32, t, seed, self.head_start.unwrap_or(t))
+                random_instances(
+                    e,
+                    i as u32,
+                    t,
+                    seed,
+                    self.head_start.unwrap_or(t),
+                    &reroutes,
+                )
             });
             for placed in instances.iter() {
                 if area.contains(placed.motion.east, placed.motion.north)
@@ -386,8 +398,9 @@ impl Campaign {
                 if !area.touches(&e.bounds) {
                     continue;
                 }
-                let placed =
-                    kept[i].get_or_insert_with(|| scripted_placement(e, layer, i as u32, t, seed));
+                let placed = kept[i].get_or_insert_with(|| {
+                    scripted_placement(e, layer, i as u32, t, seed, &reroutes)
+                });
                 if let Some(placed) = placed.as_ref()
                     && area.contains(placed.motion.east, placed.motion.north)
                     && let Some(g) = self.compose_scripted(&e.group, placed, t)
@@ -402,6 +415,9 @@ impl Campaign {
 
 mod compose;
 mod placement;
+mod reroute;
+
+pub use reroute::RouteBranches;
 
 use placement::*;
 

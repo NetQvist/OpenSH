@@ -97,6 +97,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `ai.coast_progress_time` | 1200 | 60–7200 | s | *guess* | how long an AI ship following a coast may come no nearer her waypoint before she takes the next one (`ai.md`, AI, Coast; `ai::COAST_PROGRESS_TIME` is the default) |
 | `avoid.coast_probe` | 3000 | 500–20000 | m | *guess* | how far the rays reach that choose the side an AI ship rounds the land on (`ai.md`, Collision avoidance, coast routing; `avoid::COAST_PROBE` is the default) |
 | `air.homing_check_interval` | 1 | 0.05–60 | s | *guess* | how often an aircraft's homing torpedo checks whether it reaches the boat (`aircraft.md`, Homing torpedoes; `air::homing::CHECK_INTERVAL` is the default) |
+| `air.sighting_boost` | 1.5 | 1–10 | × | *guess* | with the extra `reactive_air_cover`: the factor on the campaign air sessions' chance in an area just after the boat was sighted there (`../campaign/air-patrols.md`, "Reactive air cover") |
+| `air.sighting_decay_days` | 3 | 0.1–60 | d | *guess* | with the extra `reactive_air_cover`: the days over which that factor falls back to 1, linearly |
 | `guns.ai_ranging_start` | 10 | 1–50 | × | *guess* | with the extra `ai_gunnery_warmup`: the factor on an AI surface gun's laying errors at its first volley at a target (`guns.md`, "AI gunnery") |
 | `guns.ai_ranging_volleys` | 40 | 1–400 | volleys | *guess* | with the extra `ai_gunnery_warmup`: the volleys at one target after which those errors are settled |
 | `guns.ai_elevation_error` | 0.0015 | 0–0.05 | rad | *guess* | with the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating |

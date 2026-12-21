@@ -889,3 +889,103 @@ fn raids_appear_41_km_out_towards_their_base_and_fly_in_at_80_percent_and_100_m(
     // The base (the aircraft's home) is where it appeared.
     assert_eq!(g.units[1].long, g.units[0].long);
 }
+
+/// The reactive air cover's rise: the full factor at the sighting, linearly back to 1 over
+/// the decay, and 1 before the sighting.
+#[test]
+fn a_sighting_boost_decays_over_its_days() {
+    let b = SightingBoost {
+        factor: 1.5,
+        decay_days: 3.0,
+    };
+    assert_eq!(b.at(0.0), 1.5);
+    assert!((b.at(1.5 * 1440.0) - 1.25).abs() < 1e-12);
+    assert_eq!(b.at(3.0 * 1440.0), 1.0);
+    assert_eq!(b.at(10.0 * 1440.0), 1.0);
+    assert_eq!(b.at(-1.0), 1.0, "not yet sighted");
+    let none = SightingBoost {
+        decay_days: 0.0,
+        ..b
+    };
+    assert_eq!(none.at(0.0), 1.0);
+}
+
+/// A sighting counts for its two-digit grid square only, and only with the extra.
+#[test]
+fn a_sighting_raises_the_chance_in_its_area_only_with_the_extra() {
+    let (_, boat) = sure();
+    let mut p = AirPatrols::new(1);
+    assert!(!p.sighted(boat, day()), "off: nothing kept");
+    assert!(p.sightings.is_empty());
+    assert_eq!(p.sighting_factor(boat, day()), 1.0);
+    p.reactive = Some(SightingBoost {
+        factor: 1.5,
+        decay_days: 3.0,
+    });
+    assert!(p.sighted(boat, day()));
+    let area = crate::grid::GridSquare::name_at(boat.to_geo(), SIGHTING_AREA_DIGITS).unwrap();
+    assert_eq!(area.len(), 4, "{area}");
+    assert_eq!(p.sightings.get(&area), Some(&day()));
+    assert_eq!(p.sighting_factor(boat, day()), 1.5);
+    let day_on = day().plus_minutes(1440.0);
+    assert!((p.sighting_factor(boat, day_on) - (1.0 + 0.5 * 2.0 / 3.0)).abs() < 1e-12);
+    // Two degrees away is another area.
+    let away = WorldPos::from_geo(GeoPos::new(-9.0, 47.0, 0.0));
+    assert_eq!(p.sighting_factor(away, day()), 1.0);
+    // A later sighting there starts the rise again; it never adds up.
+    assert!(p.sighted(boat, day_on));
+    assert_eq!(p.sighting_factor(boat, day_on), 1.5);
+}
+
+/// With the extra, the sessions after a sighting launch more often in its area (the same
+/// draws against a larger chance); without a sighting, as without the extra. The rise runs
+/// out after its days, and the sightings are saved.
+#[test]
+fn the_sessions_after_a_sighting_launch_more_and_the_rise_runs_out() {
+    let (mut c, boat) = sure();
+    c.settings.default_percent = 600.0;
+    let boost = SightingBoost {
+        factor: 1.5,
+        decay_days: 3.0,
+    };
+    let run = |reactive: Option<SightingBoost>, sight: bool| {
+        let mut p = AirPatrols::new(9);
+        p.reactive = reactive;
+        p.update(&c, day(), boat, 2);
+        if sight {
+            p.sighted(boat, day());
+        }
+        let launches: Vec<AirLaunch> = (1..=24)
+            .flat_map(|h| p.update(&c, day().plus_minutes(60.0 * f64::from(h)), boat, 2))
+            .collect();
+        (launches, p)
+    };
+    let (plain, off) = run(None, true);
+    let (quiet, _) = run(Some(boost), false);
+    assert_eq!(quiet, plain, "no sighting: as without the extra");
+    assert!(off.sightings.is_empty());
+    let (raised, p) = run(Some(boost), true);
+    assert!(
+        !plain.is_empty() && raised.len() > plain.len(),
+        "{} {}",
+        plain.len(),
+        raised.len()
+    );
+    let keys = |v: &[AirLaunch]| v.iter().map(|l| l.key).collect::<Vec<_>>();
+    assert!(keys(&plain).iter().all(|k| keys(&raised).contains(k)));
+    // Saved and loaded: the sighting stands; a save without any has no such key.
+    let mut back = AirPatrols::new(0);
+    reload(&p, &mut back);
+    assert_eq!(back.sightings, p.sightings);
+    assert!(
+        opensh_save::to_value(&off)
+            .as_object()
+            .unwrap()
+            .get("sightings")
+            .is_none()
+    );
+    // Three days on the rise has run out and the sighting goes.
+    let mut p = p;
+    p.update(&c, day().plus_minutes(3.0 * 1440.0 + 1.0), boat, 2);
+    assert!(p.sightings.is_empty());
+}

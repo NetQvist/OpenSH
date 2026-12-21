@@ -20,7 +20,9 @@
 //! the session clock, the probabilities and the seed. The clock stands still while the
 //! weather level at the boat is [`AIR_WEATHER_GATE`] or worse (*reference*).
 //! [`AirSessionOptions`] holds OpenSH's opt-in switches: a softer weather term, a take-off
-//! delay, direction finding and contact-report strikes, all off by default.
+//! delay, direction finding and contact-report strikes, all off by default; with
+//! [`AirPatrols::reactive`] (the extra `reactive_air_cover`) a sighting of the boat raises
+//! the sessions' chance in its area for some days ([`SightingBoost`]).
 
 mod cover;
 pub mod large_target;
@@ -98,6 +100,35 @@ pub const AIR_RAIN_LOSS: f64 = 0.5;
 /// overcast, the low storm deck (`opensh_sim::weather::Conditions::deck` 0..2, linear
 /// between). *Guesses*: a low ceiling hampers the search more than any cloud.
 pub const AIR_DECK: [f64; 3] = [1.0, 0.85, 0.5];
+
+/// Digits of the naval grid square that is one area of [`AirPatrols::sightings`]: the
+/// two-digit square, 0.9° of latitude (about 100 km) tall (*ours*).
+pub const SIGHTING_AREA_DIGITS: usize = 2;
+
+/// OpenSH's reactive air cover (the extra `reactive_air_cover`; the game sets it from the
+/// fidelity setting and the tunables `air.sighting_boost` and `air.sighting_decay_days`): a
+/// sighting of the boat multiplies the air sessions' chance in its area by
+/// [`Self::factor`], falling linearly to 1 over [`Self::decay_days`]. Only the chance moves:
+/// the bases, their ranges and squadrons stay the data's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SightingBoost {
+    /// The factor on the chance at the sighting (`air.sighting_boost`, *guess*).
+    pub factor: f64,
+    /// Days over which it falls back to 1 (`air.sighting_decay_days`, *guess*).
+    pub decay_days: f64,
+}
+
+impl SightingBoost {
+    /// The factor on the chance `minutes` after a sighting: [`Self::factor`] at it, 1 from
+    /// [`Self::decay_days`] on, and 1 before it.
+    pub fn at(&self, minutes: f64) -> f64 {
+        let span = self.decay_days * 1440.0;
+        if minutes.is_nan() || minutes < 0.0 || span.is_nan() || span <= 0.0 || minutes >= span {
+            return 1.0;
+        }
+        1.0 + (self.factor - 1.0) * (1.0 - minutes / span)
+    }
+}
 
 /// The weather at the boat the enemy's aircraft would fly into (the game sets it before
 /// each update from the weather there; not saved). The default is calm and clear.
@@ -214,6 +245,15 @@ pub struct AirPatrols {
     /// aircraft has flown this mission: they launch no more while
     /// [`Self::cam_one_flight`] holds (saved; older saves: none).
     pub cam_spent: BTreeSet<u32>,
+    /// OpenSH's reactive air cover (the game sets it from the extra `reactive_air_cover`
+    /// and the tunables; not saved): `None`, off.
+    #[serde(skip)]
+    pub reactive: Option<SightingBoost>,
+    /// The enemy's latest sighting of the boat in each area (the naval grid square of
+    /// [`SIGHTING_AREA_DIGITS`] digits), while [`Self::reactive`] lasts for it (saved when
+    /// there are any; empty without the extra).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sightings: BTreeMap<String, CampaignTime>,
 }
 
 impl Default for AirPatrols {
@@ -244,7 +284,36 @@ impl AirPatrols {
             radio_fix_sessions: 0,
             pending: Vec::new(),
             cam_spent: BTreeSet::new(),
+            reactive: None,
+            sightings: BTreeMap::new(),
         }
+    }
+
+    /// The enemy sighted the boat at `at` (map position) at `t`: with [`Self::reactive`] the
+    /// sessions' chance in its area rises ([`Self::sightings`]); a later sighting there
+    /// starts the rise again (it never adds up). Off, nothing is kept. True when noted.
+    pub fn sighted(&mut self, at: WorldPos, t: CampaignTime) -> bool {
+        if self.reactive.is_none() {
+            return false;
+        }
+        let Some(area) = crate::grid::GridSquare::name_at(at.to_geo(), SIGHTING_AREA_DIGITS) else {
+            return false;
+        };
+        let last = self.sightings.entry(area).or_insert(t);
+        *last = (*last).max(t);
+        true
+    }
+
+    /// The factor [`Self::reactive`] puts on a session's chance at `t` with the boat at `at`:
+    /// by the latest sighting in her area before `t` ([`SightingBoost::at`]); 1 without the
+    /// extra or a sighting there.
+    pub fn sighting_factor(&self, at: WorldPos, t: CampaignTime) -> f64 {
+        let Some(boost) = self.reactive else {
+            return 1.0;
+        };
+        crate::grid::GridSquare::name_at(at.to_geo(), SIGHTING_AREA_DIGITS)
+            .and_then(|area| self.sightings.get(&area))
+            .map_or(1.0, |&seen| boost.at(t.0.saturating_sub(seen.0) as f64))
     }
 
     /// The player sent a radio message: the enemy's strike probability rises.
@@ -411,6 +480,12 @@ impl AirPatrols {
                 *v = (*v - cover.settings.attenuation).max(0.0);
             }
         }
+        // Sightings whose rise has run out go (only under the extra: off, there are none).
+        if let Some(boost) = self.reactive {
+            let span = boost.decay_days * 1440.0;
+            self.sightings
+                .retain(|_, seen| ((t.0.saturating_sub(seen.0)) as f64) < span);
+        }
         let (due, wait): (Vec<AirLaunch>, Vec<AirLaunch>) = std::mem::take(&mut self.pending)
             .into_iter()
             .partition(|l| l.at <= t);
@@ -485,7 +560,7 @@ impl AirPatrols {
             self.weather.factor()
         } else {
             1.0
-        };
+        } * self.sighting_factor(place.boat, place.t);
         if self.grounded() || scale <= 0.0 {
             return Vec::new();
         }
