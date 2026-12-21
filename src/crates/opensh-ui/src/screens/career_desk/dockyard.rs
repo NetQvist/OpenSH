@@ -192,7 +192,8 @@ impl Dockyard {
             .iter()
             .map(|r| {
                 let mark = if r.fitted && !boats { "* " } else { "" };
-                format!("{mark}{}", name_of(cx, r.name_string, &r.name))
+                let count = r.count.map_or(String::new(), |n| format!("  {n}"));
+                format!("{mark}{}{count}", name_of(cx, r.name_string, &r.name))
             })
             .collect();
         let cats: Vec<String> = self

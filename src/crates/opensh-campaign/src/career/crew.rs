@@ -39,6 +39,23 @@ impl Career {
         Ok(price)
     }
 
+    /// Whether the boat may put to sea with the men she has (*reference*): in each group no
+    /// fewer than `NrMin*` and no more than `NrMax*` of her type (*data*); the shortages are
+    /// told first, officers before petty officers before seamen.
+    pub fn crew_can_sail(&self, rules: &BarracksRules) -> Result<(), CrewRefusal> {
+        let men = |g: Group| match g {
+            Group::Officer => self.crew.officers,
+            Group::Petty => self.crew.petty,
+            Group::Sailor => self.crew.seamen,
+        };
+        let size = |g: Group| rules.size(self.boat.0, g);
+        let first = |bad: &dyn Fn(Group) -> bool| Group::ALL.into_iter().find(|&g| bad(g));
+        if let Some(g) = first(&|g| men(g) < size(g).0) {
+            return Err(CrewRefusal::TooFewToSail(g));
+        }
+        first(&|g| men(g) > size(g).1).map_or(Ok(()), |g| Err(CrewRefusal::TooManyToSail(g)))
+    }
+
     /// Dismisses a man (he stays in base, among the recruits).
     pub fn dismiss(&mut self, rules: &BarracksRules, id: u32) -> Result<(), CrewRefusal> {
         let i = self

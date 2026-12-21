@@ -63,7 +63,8 @@ text) and carries out BUY, the barracks orders and TRANSFER, writing the save. S
   flotilla's boat), the own boat chosen; the header `RdType` `Type<version>` with the small
   picture `RdPict` (`Typ<n>_2`), the data sheet in `RdScroll` (the menu string from 850
   whose second alternative is `Type <version>`). Other tabs: the categories in `List`, the
-  items in `ListWeapons`, the sheet (name, available from, days in the yard). `Renown`
+  items in `ListWeapons` (a torpedo type with the number on sale after its name,
+  `DockRow::count`), the sheet (name, available from, days in the yard). `Renown`
   (string 1911) shows the chosen item's price (0 for what is fitted, *ours*); Confirm
   (`Validate`) shows only with something to buy and buys, a refusal opens a message box
   with its text (48 Not enough renown!, 1780, 1967, ...); `Close` is hidden.

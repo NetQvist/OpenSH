@@ -41,6 +41,16 @@ pub(super) fn take_one(load: &mut Vec<(usize, u32)>, t: usize) {
     load.retain(|(_, n)| *n > 0);
 }
 
+pub(super) fn add_one(load: &mut Vec<(usize, u32)>, t: usize) {
+    match load.iter_mut().find(|(k, _)| *k == t) {
+        Some((_, n)) => *n += 1,
+        None => {
+            load.push((t, 1));
+            load.sort_unstable();
+        }
+    }
+}
+
 /// True when `item` is fitted on (or, for a torpedo type, loaded in) `career`'s boat.
 pub fn fitted(career: &Career, item: Item) -> bool {
     match item {

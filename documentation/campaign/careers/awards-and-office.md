@@ -35,11 +35,13 @@
   flotilla. `request_transfer` moves the calendar (the next departure with it) on by
   `[TIME] TransferFlotilla` days (stock 1, OAE 5, GWX 1), then `move_to` (the new
   flotilla's base for the date and its next orders with a newly drawn grid); a disbanded
-  flotilla moves the career at once to the first active one, whatever its service and
-  without the days (`disbanded_to`, string 57).
+  flotilla moves the career at once to the first active one that sails the captain's type of
+  boat, else the first active one, whatever its service and without the days (`disbanded_to`,
+  string 57), at the patrol's end and when days in the yard pass its end (`dockyard.md`, "Yard
+  days across a month").
 - **Captain's log** (`Career::log`): dated `LogEvent`s (started, patrol ended, rank,
   decorated, bought, enlisted, dismissed, qualified, promoted, medal, lost, crew earned,
-  transferred, new boat), shown on the career history page in the data's words
+  transferred, new boat (only in older saves; a boat bought is a purchase)), shown on the career history page in the data's words
   (`opensh/src/campaign/desk.rs` `log_line`: menu strings with their arguments, the
   date as `September 1, 1939` with the month strings 691..702; which string for which
   entry is *ours*, `open-values.md`).

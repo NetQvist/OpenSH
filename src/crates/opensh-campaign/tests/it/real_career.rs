@@ -5,9 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use opensh_campaign::barracks::{
-    Barracks, BarracksRules, Group, RECRUITS_PER_GROUP, Rosters, start_tier,
-};
+use opensh_campaign::barracks::{Barracks, BarracksRules, Group, Rosters, start_tier};
 use opensh_campaign::career::{CareerData, PatrolTracker};
 use opensh_campaign::flotilla::year_month;
 use opensh_campaign::grid::GridSquare;
@@ -430,8 +428,9 @@ fn real_career_start_figure_badges() {
     }
 }
 
-/// Recruits at career start: three per group; officers lieutenants jr. or sr. holding
-/// every qualification their rank allows; price = experience (stock).
+/// Recruits at career start: 4 to 7 officers, 10 to 19 petty officers and seamen; officers
+/// holding every qualification their rank gives; the price their rank's experience, nothing for
+/// the lowest rank of a group (stock).
 #[test]
 #[ignore]
 fn real_career_start_recruits() {
@@ -440,14 +439,26 @@ fn real_career_start_recruits() {
     };
     for (name, t, year, _) in observed_starts() {
         let mut b = Barracks::new_crew(&rosters, &rules, t, start_tier(year));
-        b.refresh_recruits(&rosters, t, 7);
+        b.refresh_recruits(&rosters, &rules, t, 7);
         for g in Group::ALL {
             let n = b.recruits.iter().filter(|m| m.group() == g).count();
-            assert_eq!(n, RECRUITS_PER_GROUP, "{name}: {g:?} recruits");
+            let bounds = if g == Group::Officer { 4..=7 } else { 10..=19 };
+            assert!(bounds.contains(&n), "{name}: {n} {g:?} recruits");
+        }
+        let mut names: Vec<&str> = b.recruits.iter().map(|m| m.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), b.recruits.len(), "{name}: a name twice");
+        for m in &b.recruits {
+            let lowest = m.grade == m.group().lowest_grade();
+            let price = if lowest {
+                0.0
+            } else {
+                rules.experience_of(m.grade)
+            };
+            assert_eq!(m.value(), price, "{name}: price of grade {}", m.grade);
         }
         for m in b.recruits.iter().filter(|m| m.group() == Group::Officer) {
-            assert!(m.grade >= 7, "{name}: officer recruit grade {}", m.grade);
-            assert_eq!(m.value(), rules.experience_of(m.grade), "{name}: price");
             assert_eq!(m.qualifications.len(), m.rank_qualifications(), "{name}");
             assert!(!m.qualifications.contains(&3), "{name}: radioman officer");
         }

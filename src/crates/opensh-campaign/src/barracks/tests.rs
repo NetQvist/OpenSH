@@ -383,3 +383,125 @@ fn medal_hit_points_reach_the_patrol_crew() {
     assert_eq!(m.hit_points, 20.0);
     assert_eq!(m.max_hit_points(&r.crew.rank(m.grade)), 20.0);
 }
+
+/// [`RULES`] with a Type VII's crew sizes.
+pub(crate) fn rules_with_sizes() -> BarracksRules {
+    let text = format!(
+        "{RULES}[SUBMARINE1]\nNrMinOff=3\nNrMaxOff=5\nNrMinPO=9\nNrMaxPO=16\n\
+         NrMinSeamen=20\nNrMaxSeamen=30\n"
+    );
+    BarracksRules::parse(&Ini::parse_str(&text, Comments::Inline))
+}
+
+/// Rosters of our own: for each boat type, in tiers 1 and 2, two men of each group aboard
+/// (grades 0, 1, 3, 4, 6, 7).
+pub(crate) fn rosters() -> Rosters {
+    let crew = rules_with_sizes().crew;
+    let entries: Vec<RosterEntry> = [0u8, 1, 3, 4, 6, 7]
+        .into_iter()
+        .enumerate()
+        .map(|(k, grade)| {
+            let mut member = opensh_sim::crew::CrewMember::new(
+                format!("First{k} Last{k}"),
+                Group::of_grade(grade).crew_type(),
+                grade,
+                &crew.rank(grade),
+            );
+            member.roster_slot = k as u32;
+            RosterEntry {
+                member,
+                compartment: Compartment::BowQuarters.id() as i64,
+            }
+        })
+        .collect();
+    Rosters {
+        files: ["II", "VII", "IX", "XXI"]
+            .into_iter()
+            .flat_map(|l| [1, 2].map(|tier| (l.to_string(), tier, entries.clone())))
+            .collect(),
+        rank_experience: (0..9).map(|g| crew.rank(g).experience).collect(),
+    }
+}
+
+/// The men in base: 4 to 7 officers, 10 to 19 petty officers, 10 to 19 seamen, most of them of
+/// their group's lowest rank and free, the others at their rank's experience.
+#[test]
+fn the_men_in_base_by_group_and_rank() {
+    let (rules, rosters) = (rules_with_sizes(), rosters());
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..300 {
+        // A full crew: nobody has to be added.
+        let men = (0..60).map(|i| man(i, [0, 3, 6][i as usize % 3], 0.0, 6));
+        let mut b = Barracks {
+            men: men.collect(),
+            next_id: 60,
+            ..Barracks::default()
+        };
+        b.refresh_recruits(&rosters, &rules, 1, seed);
+        let of = |g: Group| b.recruits.iter().filter(move |m| m.group() == g);
+        let n = Group::ALL.map(|g| of(g).count());
+        assert!((4..=7).contains(&n[0]), "{n:?}");
+        assert!(
+            (10..=19).contains(&n[1]) && (10..=19).contains(&n[2]),
+            "{n:?}"
+        );
+        seen.insert(n[1]);
+        let grades = |g: Group| of(g).map(|m| m.grade).collect::<Vec<_>>();
+        let officers = grades(Group::Officer);
+        assert!([7, 8].contains(&officers[0]) && officers[1..3] == [7, 7]);
+        assert_eq!(officers.last(), Some(&6));
+        assert_eq!(grades(Group::Petty)[..4], [5, 5, 4, 4]);
+        for g in Group::ALL {
+            let free = of(g).filter(|m| m.value() <= 0.0).count();
+            assert_eq!(free, of(g).filter(|m| m.grade == g.lowest_grade()).count());
+            assert!(free > 0);
+        }
+        for m in &b.recruits {
+            assert_eq!(m.experience, rules.experience_of(m.grade));
+            assert!(m.value() <= 0.0 || m.value() == m.experience);
+        }
+        let officers = of(Group::Officer);
+        assert!(
+            officers
+                .clone()
+                .all(|m| m.qualifications.len() == m.rank_qualifications())
+        );
+        let mut ids: Vec<u32> = b.recruits.iter().map(|m| m.id).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), b.recruits.len());
+    }
+    assert_eq!(seen.len(), 10, "{seen:?}");
+}
+
+/// However many men are lost, those who come for nothing can bring the crew to the least the
+/// boat sails with.
+#[test]
+fn a_lost_crew_can_be_replaced_for_nothing() {
+    let (rules, rosters) = (rules_with_sizes(), rosters());
+    for seed in 0..50 {
+        let mut b = Barracks::default();
+        assert!(!b.can_be_manned(&rules, 1));
+        b.refresh_recruits(&rosters, &rules, 1, seed);
+        assert!(b.can_be_manned(&rules, 1), "seed {seed}");
+    }
+}
+
+/// The boat leaves base only with a crew of her type's size: the shortages first, officers
+/// before petty officers before seamen (menu strings 417 to 422).
+#[test]
+fn a_boat_sails_only_with_a_crew_of_her_size() {
+    let (mut c, r) = setup();
+    let mut told = |officers: u32, petty: u32, seamen: u32| {
+        (c.crew.officers, c.crew.petty, c.crew.seamen) = (officers, petty, seamen);
+        c.crew_can_sail(&r).err().and_then(|e| e.string())
+    };
+    // Two or three officers, one or two petty officers, one to three seamen.
+    assert_eq!(told(2, 1, 1), None);
+    assert_eq!(told(3, 2, 3), None);
+    assert_eq!(told(1, 0, 0), Some(417));
+    assert_eq!(told(4, 0, 0), Some(418));
+    assert_eq!(told(4, 3, 0), Some(419));
+    assert_eq!(told(4, 3, 4), Some(420));
+    assert_eq!(told(3, 3, 4), Some(421));
+    assert_eq!(told(3, 2, 4), Some(422));
+}

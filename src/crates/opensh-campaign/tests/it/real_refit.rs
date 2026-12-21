@@ -355,3 +355,146 @@ fn real_refit_guns_by_boat_type() {
         }
     });
 }
+
+/// A captain of every starting flotilla: his start crew may sail; every boat on offer to him,
+/// bought with his last renown, has a name of her class in service on the date and can be manned
+/// for nothing; the torpedoes on sale stay within the flotilla's supply row.
+#[test]
+#[ignore]
+fn real_refit_bought_boats_are_named_and_manned() {
+    use opensh_campaign::career::class_of;
+    use opensh_campaign::flotilla::year_month_of;
+    par_sets(|label, vfs| {
+        let data = CareerData::load(vfs);
+        let (mut bought, mut stocks) = (0, 0);
+        for f in &data.flotillas.flotillas {
+            for entry in (0..f.entries.len()).filter(|&e| f.entries[e].starting) {
+                let Some(start) = data.new_career("Test", f.index, entry, Vec::new(), 11) else {
+                    continue;
+                };
+                let at = format!("{label}: F{} {entry}", f.index);
+                assert_eq!(start.crew_can_sail(&data.crew), Ok(()), "{at}");
+                let row = &f.entries[f.block_at(start.date)].torpedoes;
+                for &(t, n) in &start.stock.left {
+                    let (_, min, max) = row.iter().find(|r| r.0 == t).expect("a supply row");
+                    assert!((*min..=*max).contains(&n), "{at}: type {t}: {n}");
+                    stocks += 1;
+                }
+                let mut rich = start.clone();
+                rich.renown = 1.0e6;
+                for o in data.offers(&rich) {
+                    if let Item::Torpedo(t) = o.item {
+                        assert!(o.fitted || start.stock.of(t) > 0, "{at}: type {t}");
+                    }
+                    let (Item::Boat(b), Ok(())) = (o.item, o.status) else {
+                        continue;
+                    };
+                    let mut c = start.clone();
+                    c.renown = o.price;
+                    data.buy(&mut c, o.item).expect("the offer can be bought");
+                    assert_eq!((c.renown, c.boat), (0.0, b), "{at}");
+                    let class = class_of(&c.boat_name);
+                    let (y, m, d, ..) = c.date.ymd_hm();
+                    let day = y as u32 * 10_000 + m * 100 + d;
+                    let in_service = data
+                        .boat_classes
+                        .iter()
+                        .filter(|k| k.class_name == class)
+                        .flat_map(|k| k.hulls_on(day))
+                        .any(|h| h.name == c.hull);
+                    assert!(in_service, "{at}: {} {class} on {day}", c.hull);
+                    assert_ne!(c.hull, start.hull, "{at}");
+                    for g in Group::ALL {
+                        let free: Vec<u32> = c
+                            .barracks
+                            .recruits
+                            .iter()
+                            .filter(|m| m.group() == g && m.value() <= 0.0)
+                            .map(|m| m.id)
+                            .collect();
+                        for id in free {
+                            if c.barracks.count(g) < data.crew.size(b.0, g).0 {
+                                c.enlist(&data.crew, id).expect("a free man");
+                            }
+                        }
+                    }
+                    assert_eq!(c.crew_can_sail(&data.crew), Ok(()), "{at}: {class}");
+                    let base = data.flotillas.flotillas[c.flotilla].base_at(year_month_of(c.date));
+                    let o = c.orders.as_ref().expect("orders");
+                    assert_eq!(Some(&o.base_name), base.map(|b| &b.name), "{at}");
+                    assert_eq!((o.start, o.boat), (c.date, c.boat), "{at}");
+                    bought += 1;
+                }
+            }
+        }
+        assert!(
+            bought > 0 && stocks > 0,
+            "{label}: {bought} boats, {stocks} stocks"
+        );
+        eprintln!("{label}: {bought} boats bought, named and manned; {stocks} stock counts");
+    });
+}
+
+/// Days in the yard that end after a flotilla's base move or its end: the orders leave from the
+/// base of the new date, from another flotilla when the captain's is disbanded by then.
+#[test]
+#[ignore]
+fn real_refit_yard_days_across_a_base_move() {
+    use opensh_campaign::flotilla::year_month_of;
+    use opensh_campaign::office::active;
+    use opensh_campaign::time::CampaignTime;
+    par_sets(|label, vfs| {
+        let data = CareerData::load(vfs);
+        let (mut moved, mut ended) = (0, 0);
+        for f in &data.flotillas.flotillas {
+            let entry = f.entries.iter().position(|e| e.starting).unwrap_or(0);
+            let Some(start) = data.new_career("Test", f.index, entry, Vec::new(), 5) else {
+                continue;
+            };
+            for b in &f.bases {
+                let (y, m) = (
+                    (b.to + 1).div_euclid(12),
+                    (b.to + 1).rem_euclid(12) as u32 + 1,
+                );
+                let Some(first) = CampaignTime::from_ymd_hm(y, m, 1, 6, 0) else {
+                    continue;
+                };
+                // Ten days before the base's last month ends.
+                let date = first.plus_minutes(-10.0 * 1440.0);
+                if (y, m) >= (1945, 4) || date < start.date {
+                    continue;
+                }
+                let mut c = start.clone();
+                (c.date, c.arrived, c.planned, c.renown) = (date, date, date, 1.0e6);
+                c.orders = data.orders_for(&c, 1, date);
+                data.complete(&mut c);
+                let offers = data.offers(&c);
+                let long = offers.iter().find(|o| {
+                    o.status.is_ok() && data.catalogue.days_for(&data.rules, o.item) >= 10
+                });
+                let Some(item) = long.map(|o| o.item) else {
+                    continue;
+                };
+                data.buy(&mut c, item).expect("an offer");
+                let at = format!("{label}: F{} {} to {y}-{m:02}", f.index, b.name);
+                let ym = year_month_of(c.date);
+                let now = &data.flotillas.flotillas[c.flotilla];
+                let any = data.flotillas.flotillas.iter().any(|f| active(f, ym));
+                assert!(active(now, ym) || !any, "{at}: a disbanded flotilla");
+                let o = c.orders.as_ref().expect("orders");
+                assert_eq!(o.start, c.date, "{at}");
+                assert_eq!(o.base_name, now.base_at(ym).expect("a base").name, "{at}");
+                if c.flotilla == f.index {
+                    moved += 1;
+                } else {
+                    ended += 1;
+                }
+            }
+        }
+        assert!(
+            moved + ended > 0,
+            "{label}: no base ends while a boat is in the yard"
+        );
+        eprintln!("{label}: {moved} base moves and {ended} disbandings while in the yard");
+    });
+}

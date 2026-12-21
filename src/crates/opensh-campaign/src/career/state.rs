@@ -3,7 +3,7 @@
 use super::*;
 use crate::awards::Decoration;
 use crate::barracks::Barracks;
-use crate::refit::{BoatFit, departure_after_refits};
+use crate::refit::{BoatFit, TorpedoStock, departure_after_refits};
 use crate::time::CampaignTime;
 
 /// Why a career is over.
@@ -45,7 +45,8 @@ pub struct Career {
     pub boat: (usize, usize),
     /// The boat's version name.
     pub boat_name: String,
-    /// The boat's name (`U-2`; one of the flotilla entry's names, empty when it has none).
+    /// The boat's name (`U-2`; a new career's one of the flotilla entry's names, a bought
+    /// boat's one of her class's, `CareerData::buy`; empty when the data has none).
     #[serde(default)]
     pub hull: String,
     /// Current renown.
@@ -69,9 +70,10 @@ pub struct Career {
     /// Torpedo load for the next patrol: (type index, count).
     #[serde(default)]
     pub torpedoes: Vec<(usize, u32)>,
-    /// Torpedo supply in base: (type index, min, max).
+    /// The torpedoes the flotilla has for sale in this stay (`CareerData::restock`; older
+    /// saves: not drawn yet).
     #[serde(default)]
-    pub supply: Vec<(usize, u32, u32)>,
+    pub stock: TorpedoStock,
     /// Realism switches.
     #[serde(default)]
     pub realism: Vec<bool>,
@@ -209,7 +211,8 @@ pub enum LogEvent {
         /// Flotilla name string.
         flotilla: u32,
     },
-    /// The flotilla gave the captain a new boat.
+    /// The flotilla gave the captain a new boat (only in the log of an older save: his boat
+    /// changes only when he buys one, [`LogEvent::Bought`]).
     NewBoat {
         /// Its version name.
         name: String,

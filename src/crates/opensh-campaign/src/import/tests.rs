@@ -90,8 +90,8 @@ fn a_career_with_an_open_patrol_sails_it_again() {
     assert!(!c.fit.has(Slot::Sonar));
     // The stale aft tube place is dropped (the file's bow reserve has no third place).
     assert_eq!(c.torpedoes, vec![(0, 2), (2, 1)]);
-    // The supply of the flotilla's entry on the date (the 1941 entry has none).
-    assert!(c.supply.is_empty());
+    // The torpedoes on sale are drawn for the date (the 1941 entry has no supply).
+    assert!(c.stock.drawn.is_some() && c.stock.left.is_empty());
     assert_eq!(c.decorations.len(), 1);
     assert_eq!(c.decorations[0].index, 1);
     assert_eq!(

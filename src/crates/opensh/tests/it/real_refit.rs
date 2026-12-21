@@ -174,12 +174,15 @@ fn real_refit_two_patrols_buy_and_fit() {
     }
 }
 
-/// An approved transfer says so in every set's own words, and moves the career.
+/// The office's answers in every set: an approved transfer says so in the set's own words; a
+/// boat that has lost her officers stays in base, and the men in base who cost nothing make her
+/// fit to leave.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
-fn real_refit_an_approved_transfer_says_so() {
+fn real_refit_the_desk_answers_in_the_sets_words() {
+    use opensh_campaign::barracks::Group;
     use opensh_campaign::career::TOP_RANK;
-    use opensh_ui::screens::career_desk::CareerDesk;
+    use opensh_ui::screens::career_desk::{CareerDesk, CrewOrder};
     for (label, vfs) in opensh_testkit::data_sets() {
         let id = SetRules::detect(&vfs).profile;
         let profile = save_profile(&vfs, id);
@@ -205,8 +208,24 @@ fn real_refit_an_approved_transfer_says_so() {
             "{label}: {:?} {text}",
             said.string
         );
-        let career = read_save(&path, &profile).unwrap();
+        assert_eq!(desk.may_sail(&path), Ok(()), "{label}");
+        let mut career = read_save(&path, &profile).unwrap();
         assert_eq!(career.flotilla, to, "{label}");
+        career.barracks.men.retain(|m| m.group() != Group::Officer);
+        career.sync_crew_count();
+        write_save(&path, &career, &profile).unwrap();
+        let short = desk.may_sail(&path).unwrap_err();
+        assert_eq!(short.string, Some(417), "{label}");
+        let ashore = desk.barracks(&path).expect("the barracks").recruits;
+        for m in ashore
+            .iter()
+            .filter(|m| m.group == 2 && m.price == Some(0.0))
+        {
+            if desk.may_sail(&path).is_err() {
+                desk.crew(&path, CrewOrder::Enlist(m.id)).unwrap();
+            }
+        }
+        assert_eq!(desk.may_sail(&path), Ok(()), "{label}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

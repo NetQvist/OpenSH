@@ -51,6 +51,8 @@ pub(crate) enum Purpose {
     PackWindow = 21,
     /// Whether a pack is called off at a report (the episode and report numbers).
     PackCallOff = 22,
+    /// How many torpedoes of a type the flotilla has for sale in a stay in base.
+    TorpedoStock = 23,
 }
 
 /// A stream of draws keyed by a seed and identity words.

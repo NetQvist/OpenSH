@@ -179,6 +179,22 @@ impl Roster {
     }
 }
 
+/// The class files of one country's category (`data/Roster/<origin>/<category>`), in file
+/// order; unreadable ones are left out (logged).
+pub fn load_classes(vfs: &Vfs, origin: &str, category: &str) -> Vec<RosterClass> {
+    vfs.files_in(&format!("data/Roster/{origin}/{category}"))
+        .into_iter()
+        .filter(|e| e.extension() == "cfg")
+        .filter_map(|e| match vfs.read(&e.path) {
+            Ok(b) => parse_class(&b, origin, category),
+            Err(err) => {
+                tracing::warn!(path = %e.path, error = %err, "roster file not read");
+                None
+            }
+        })
+        .collect()
+}
+
 /// Parses a class file; `None` without a `[UnitClass]` `ClassName`.
 pub fn parse_class(bytes: &[u8], origin: &str, category: &str) -> Option<RosterClass> {
     let ini = Ini::parse(bytes, Comments::for_extension("cfg"));

@@ -356,19 +356,32 @@ fn a_moved_flotilla_sends_the_boat_to_its_new_base() {
     assert_eq!(rec.renown, 0.0);
 }
 
+/// The boat stays the captain's when his flotilla goes over to another type: the boat, her
+/// name, what he fitted and her crew come through the stay, and she still gets her orders.
 #[test]
-fn the_flotilla_re_equips_by_date() {
+fn the_boat_changes_only_when_he_buys_one() {
     let d = data();
     let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
     let o = c.orders.clone().unwrap();
+    c.hull = "U-2".into();
+    c.fit.tower = Some(4);
+    c.fit.equipment.insert(crate::refit::Slot::Hydrophone, 1271);
+    let (fit, crew) = (c.fit.clone(), c.crew);
     let t = PatrolTracker::new(o, RadioSchedule::default());
     // A return in early 1941: the 1941-03 entry (VIIC) applies after 28 days.
     let end = CampaignTime::parse("1941-02-20T12:00").unwrap();
     d.finish_patrol(&mut c, &t, end, 1.0, false);
-    assert_eq!((c.boat, c.boat_name.as_str()), ((1, 1), "VIIC"));
+    assert_eq!((c.boat, c.boat_name.as_str()), ((0, 0), "IIA"));
+    assert_eq!((c.hull.as_str(), c.crew), ("U-2", crew));
+    assert_eq!(c.fit, fit);
+    assert!(
+        !c.log
+            .iter()
+            .any(|e| matches!(e.event, LogEvent::NewBoat { .. }))
+    );
     let o = c.orders.unwrap();
     assert_eq!((o.base_name.as_str(), o.grid.as_str()), ("Away", "BE55"));
-    assert_eq!(c.crew.seamen, 30);
+    assert_eq!(o.boat, (0, 0));
 }
 
 /// A patrol that would leave on the war's last day or later is not given: the career ends

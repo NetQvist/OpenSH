@@ -145,8 +145,9 @@ no clamp to the default loads.
 | 8 | T III LuT II (G7e) | 1944-09 | 1944-09 | 450 |
 | 9 | T XI (G7es) acoustic homing | 1944-07 | 1943-11 | 1000 |
 
-Likely: "available" is the normal supply date and the prototype date the earliest purchase date
-(for more renown/limited numbers; not stated). Idx 0 and 2 cost 0. OAE adds `[TORPEDO_TYPE10]` (1944-05, prototype 1943-12,
+The regular date is the date of sale; nothing in the data ties a price or a number to the prototype
+date, so it is read as a note on the type's history. How many a flotilla has: `T<t>_<f><d>0..1` in
+`Flotilla.cfg` (rows for types 0 to 9 only). Idx 0 and 2 cost 0. OAE adds `[TORPEDO_TYPE10]` (1944-05, prototype 1943-12,
 key spelled `PrototypMonth`) and cuts all prices (e.g. 1 -> 50, 9 -> 250); GWX adds type 10 at
 cost 500 and keeps the prices.
 

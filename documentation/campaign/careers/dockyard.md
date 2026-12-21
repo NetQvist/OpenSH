@@ -64,26 +64,58 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `[SUBMARINE_AMMO<n>] Renown<y>` prices), towers (`[CONING_TYPE<i>]` dates, boats, gun
   positions and default guns, `Renown`), the mount choices of each gun position (`[M01]`,
   `[A01]`.., `[S01]`..; `DaysSpent`), guns (`[AMMO_TYPE<i>]`), torpedo types
-  (`[TORPEDO_TYPE<i>]`, prototype dates; named by the first line of their weapons card,
-  menu string `TORPEDO_CARD_STRING` 622 + type), systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
+  (`[TORPEDO_TYPE<i>]` `Year`/`Month`, `Renown`; named by the first line of their weapons card,
+  menu string `TORPEDO_CARD_STRING` 622 + type; how many are on sale: "Torpedo supply"), systems (`[EQUIP0..6]`, `[SPECIAL0..1]`:
   `NameIdx`, `Year`/`Month`, the boats `Sub<k><j>`/`Vers<k><j>`, `Renown`, `Name`,
   `SpeedBoost`, `Energy`, `DaysSpent`) and emblems (below). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
-  does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
-  boat of the flotilla, no right to the emblem yet, the war ends first 1949). The page draws the fitted tower and guns over the boat from the
+  does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, out of
+  stock, not a boat of the flotilla, no right to the emblem yet, the war ends first 1949). The page draws the fitted tower and guns over the boat from the
   tower's `conning_barracks_<tower>.cfg` (`ui/screens/career.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure
-  moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit, its
-  default load and a full crew (a new boat restarts the fits). A conning tower
+  moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit and its
+  default load (a new boat restarts the fits). A conning tower
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
-  other type (*ours*). Boats are offered only of the types the flotilla sails by the date
-  (*ours*: its dated entries).
+  other free type (*ours*). Boats are offered only of the types the flotilla sails by the date
+  (*ours*: its dated entries) and the captain's own type.
+- **The captain's boat** changes only when he buys another. When his flotilla goes over to
+  another type he keeps his boat with all he fitted (`CareerData::finish_patrol_as` leaves boat,
+  name, fit and crew; the yard only fills slots that are empty from the year's standard fit,
+  *ours*, and loads the year's default torpedoes); her patrol grids come from her own type's row
+  of the flotilla's pool, the nearest row below when it has none, and the flotilla's newer types
+  are on offer to him. A bought boat has a name of her own (`Career::hull`): one of the boats of
+  her class in service on the day she is handed over (`data/Roster/German/Submarine`, each
+  boat's `Name`, `DOC`, `DOD`, *data*; the class of a `VIIC/41` is the VIIC's,
+  `career::class_of`), drawn with the career's seed, never the last boat's; the old name stays
+  when the class has none then (*reference*). The crew goes with the captain (of another type of boat:
+  everybody in the bow quarters, new recruits); how he mans her: `barracks.md`, "Recruits" and
+  "Leaving base". Tests `the_boat_changes_only_when_he_buys_one`,
+  `a_bought_boat_has_her_own_name_and_can_be_manned`.
 - **Guns by the boat's type** (`Catalogue::gun_suits`): a gun that the standard fits
   (`[SUBMARINE_AMMO<n>]`, every year row) give to other boat types only is neither listed nor
   sold (*reference*; whose gun it is, *data*). In all three sets the 8.8 cm deck gun is so the
   Type VII's, the 10.5 cm the Type IX's, the turret the Type XXI's, and she gets no other light
   flak. A gun no standard fit names goes on every boat with the position. A gun already mounted
   (a tower's default) stays and is listed. Test `guns_are_offered_to_the_boats_whose_they_are`.
+- **Torpedo supply** (`refit::TorpedoStock`, saved as `Career::stock`): how many torpedoes of
+  each type the flotilla has for sale. The supply row of the year block (`Flotilla.cfg`
+  `T<t>_<f><d>0..1`, the least and the most; `Flotilla::block_at`) gives each type a count drawn
+  evenly with the career's seed, both ends included (*ours*). It is drawn once for a stay in
+  base, the flotilla and the month (`CareerData::restock`, *reference*): opening the page again
+  changes nothing; a transfer, or days in the yard that move the departure into another month,
+  draw it anew. A purchase takes one, the torpedo it replaces goes back. A type is on sale
+  from its regular `Year`/`Month`; the `Prototype` dates sell nothing (*reference*). Types
+  without a supply row or with a count of 0 are not listed unless aboard. The list shows the count after the
+  name (`DockRow::count`), the sheet how many are loaded; a type aboard can be bought again.
+  The default load of a stay or a new boat is always complete and takes nothing from the stock.
+  Tests `the_stock_limits_the_torpedoes_bought`, `the_torpedoes_on_sale_are_drawn_once_for_a_stay`.
+- **Yard days across a month** (`CareerData::buy`, `follow_date`): when a purchase moves the
+  departure into another month, or the new boat is of another type, the orders are made anew for the
+  new date: the base the flotilla has then, a grid of that month's pool for the boat's type. A
+  flotilla disbanded by then sends the captain to another one as after a patrol
+  (`awards-and-office.md`, string 57). Within the month grid and base stay as he read them.
+  Tests `yard_days_across_a_base_move_give_the_new_months_orders`,
+  `yard_days_past_the_flotillas_end_transfer_the_captain`.
 - **Emblems** (`emblems`, `Item::Emblem`; `[SPECIAL2]`): the
   `Specials` tab's category `[SPECIAL2]` (menu string 1302, "Side Emblem", GWX "Conning
   Tower Emblem") lists the own flotilla's badge (`Flotilla.cfg` `Emblem<F>`, when the file

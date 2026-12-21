@@ -13,6 +13,8 @@ pub struct DockRow {
     pub price: f64,
     /// Already on the boat.
     pub fitted: bool,
+    /// How many are on sale, shown after the name (torpedoes; `None`: not counted).
+    pub count: Option<u32>,
     /// Why it cannot be bought now, `None`: it can.
     pub refusal: Option<Said>,
     /// Lines of the data sheet (dates, days in the yard, ...).
@@ -351,6 +353,11 @@ pub trait CareerDesk: Send + Sync {
     fn barracks(&self, career: &Path) -> Option<BarracksView>;
     /// A barracks order; `Err`: why not.
     fn crew(&self, career: &Path, order: CrewOrder) -> Result<(), Said>;
+    /// Whether the career's boat may leave on her next patrol; `Err`: why not (her crew is too
+    /// small or too large).
+    fn may_sail(&self, _career: &Path) -> Result<(), Said> {
+        Ok(())
+    }
     /// The log pages.
     fn logs(&self, career: &Path) -> Option<LogsView>;
     /// Asks for a transfer; `Ok`/`Err`: the answer.

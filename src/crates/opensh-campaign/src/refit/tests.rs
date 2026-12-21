@@ -73,7 +73,8 @@ fn the_catalogue_reads_the_sections() {
     assert_eq!(c.mounts_of(GunPos::A01), &[6, 7, 8]);
     assert_eq!((c.days_of("Z01"), c.days_of("A02")), (21, 2));
     let t5 = c.torpedo(5).unwrap();
-    assert_eq!((ym_parts(t5.earliest()), t5.price), ((1942, 11), 500.0));
+    // On sale from its regular date, not from the prototype's.
+    assert_eq!((ym_parts(t5.from), t5.price), ((1943, 7), 500.0));
     let snorkel = c.equip(1262).unwrap();
     assert_eq!(snorkel.slots, vec![Slot::Snorkel]);
     assert_eq!(c.equip(1260).unwrap().speed_boost, Some(1.1));
@@ -153,7 +154,8 @@ fn purchases_follow_renown_date_and_boat() {
 #[test]
 fn torpedoes_replace_the_free_load() {
     let (cat, ini) = yard();
-    let (mut c, rules) = viic("1942-12-01T08:00", 1200.0);
+    let (mut c, rules) = viic("1943-07-01T08:00", 1200.0);
+    c.stock.left = vec![(5, 3)];
     let before: u32 = c.torpedoes.iter().map(|(_, n)| n).sum();
     assert!(before > 0);
     cat.buy(&mut c, &rules, Some(&ini), Item::Torpedo(5))
@@ -162,17 +164,100 @@ fn torpedoes_replace_the_free_load() {
         .unwrap();
     assert_eq!(c.renown, 200.0);
     assert!(c.torpedoes.contains(&(5, 2)));
+    // Two bought from the stock; the two they replaced went back to it.
+    assert_eq!(c.stock.left, vec![(2, 2), (5, 1)]);
     assert_eq!(c.torpedoes.iter().map(|(_, n)| n).sum::<u32>(), before);
     assert!(matches!(
         cat.check(&c, &rules, Item::Torpedo(5)),
         Err(Refusal::NotEnoughRenown { .. })
     ));
-    // Not before the prototype date.
-    let (c, rules) = viic("1942-06-01T08:00", 5000.0);
-    assert!(matches!(
+    // Not before the regular date, prototypes or not.
+    let (mut c, rules) = viic("1943-06-01T08:00", 5000.0);
+    c.stock.left = vec![(5, 3)];
+    assert_eq!(
         cat.check(&c, &rules, Item::Torpedo(5)),
-        Err(Refusal::NotYet { .. })
-    ));
+        Err(Refusal::NotYet { from: (1943, 7) })
+    );
+}
+
+/// The flotilla's stock limits what can be bought: a type it has none of is not offered, the
+/// last one sold is out of stock; the standard load is aboard whatever the stock.
+#[test]
+fn the_stock_limits_the_torpedoes_bought() {
+    let (cat, ini) = yard();
+    let (mut c, rules) = viic("1943-08-01T08:00", 5000.0);
+    let offered = |c: &Career| -> Vec<usize> {
+        cat.offers(c, &rules)
+            .iter()
+            .filter_map(|o| match o.item {
+                Item::Torpedo(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    };
+    c.stock.left = Vec::new();
+    assert_eq!(offered(&c), vec![2], "only the type aboard");
+    assert_eq!(
+        cat.check(&c, &rules, Item::Torpedo(5)),
+        Err(Refusal::OutOfStock)
+    );
+    c.stock.left = vec![(5, 1)];
+    assert_eq!(offered(&c), vec![2, 5]);
+    cat.buy(&mut c, &rules, Some(&ini), Item::Torpedo(5))
+        .unwrap();
+    assert_eq!(
+        cat.check(&c, &rules, Item::Torpedo(5)),
+        Err(Refusal::OutOfStock)
+    );
+    // The replaced torpedo is on sale again.
+    assert_eq!(c.stock.left, vec![(2, 1)]);
+}
+
+/// Guns by the boat's type: a gun the standard fits give only to other types is not offered
+/// and not sold; the gun a tower brings stays.
+#[test]
+fn guns_are_offered_to_the_boats_whose_they_are() {
+    let text = YARD.replace(
+        "[M01]\nDaysSpent=2\nNbGuns=1\nIdx0=1\n",
+        "[M01]\nDaysSpent=2\nNbGuns=2\nIdx0=0\nIdx1=1\n",
+    ) + "[SUBMARINE2]\nVersion0=0\nName0=IXB\nMonth0=1\nYear0=1939\n\
+        [SUBMARINE3]\nVersion0=0\nName0=XXI\nMonth0=1\nYear0=1944\n\
+        [SUBMARINE_AMMO3]\nType=2\nVersion=0\nNbYears=1\nYear0=1939\nM01_00=0\nA01_00=8\n\
+        [SUBMARINE_AMMO4]\nType=3\nVersion=0\nNbYears=1\nYear0=1944\nZ01_00=9\nA01_00=9\n\
+        [CONING_TYPE9]\nIdx=9\nYear=1944\nMonth=1\nSubNb=1\nSubType0=3\nSubVersion0=0\nA01=8\n\
+        [AMMO_TYPE0]\nIdx=0\nYear=1939\nMonth=1\n[AMMO_TYPE9]\nIdx=9\nYear=1943\nMonth=1\n";
+    let text = text.replace(
+        "NbGuns=3\nIdx0=6\nIdx1=7\nIdx2=8\n",
+        "NbGuns=4\nIdx0=6\nIdx1=7\nIdx2=8\nIdx3=9\n",
+    );
+    let ini = Ini::parse_str(&text, Comments::Inline);
+    let cat = Catalogue::parse(&ini);
+    let guns = |c: &Career, rules: &CareerRules, at: GunPos| -> Vec<u32> {
+        cat.offers(c, rules)
+            .iter()
+            .filter_map(|o| match o.item {
+                Item::Gun(p, g) if p == at => Some(g),
+                _ => None,
+            })
+            .collect()
+    };
+    let (mut c, _) = viic("1944-03-01T08:00", 5000.0);
+    let rules = CareerRules::parse(&ini);
+    // The Type VII: her deck gun, not the Type IX's; no turret of the Type XXI.
+    assert_eq!(guns(&c, &rules, GunPos::M01), vec![1]);
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 7, 8]);
+    for item in [Item::Gun(GunPos::M01, 0), Item::Gun(GunPos::A01, 9)] {
+        assert_eq!(cat.check(&c, &rules, item), Err(Refusal::DoesNotFit));
+    }
+    // The Type XXI: the turret; gun 6, which no standard fit names, is anyone's; gun 8 came
+    // with the tower and is shown until she has the turret.
+    c.boat = (3, 0);
+    c.fit.tower = Some(9);
+    c.fit.guns = [(GunPos::A01, 8)].into();
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 8, 9]);
+    assert_eq!(cat.check(&c, &rules, Item::Gun(GunPos::A01, 9)), Ok(()));
+    c.fit.guns = [(GunPos::A01, 9)].into();
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 9]);
 }
 
 #[test]
@@ -306,51 +391,4 @@ fn emblems_follow_the_renown() {
     cat.buy(&mut c, &rules, Some(&ini), Item::Boat((1, 1)))
         .unwrap();
     assert_eq!(c.fit.emblem.as_deref(), Some("x.tga"));
-}
-
-/// Guns by the boat's type: a gun the standard fits give only to other types is not offered
-/// and not sold; the gun a tower brings stays.
-#[test]
-fn guns_are_offered_to_the_boats_whose_they_are() {
-    let text = YARD.replace(
-        "[M01]\nDaysSpent=2\nNbGuns=1\nIdx0=1\n",
-        "[M01]\nDaysSpent=2\nNbGuns=2\nIdx0=0\nIdx1=1\n",
-    ) + "[SUBMARINE2]\nVersion0=0\nName0=IXB\nMonth0=1\nYear0=1939\n\
-        [SUBMARINE3]\nVersion0=0\nName0=XXI\nMonth0=1\nYear0=1944\n\
-        [SUBMARINE_AMMO3]\nType=2\nVersion=0\nNbYears=1\nYear0=1939\nM01_00=0\nA01_00=8\n\
-        [SUBMARINE_AMMO4]\nType=3\nVersion=0\nNbYears=1\nYear0=1944\nZ01_00=9\nA01_00=9\n\
-        [CONING_TYPE9]\nIdx=9\nYear=1944\nMonth=1\nSubNb=1\nSubType0=3\nSubVersion0=0\nA01=8\n\
-        [AMMO_TYPE0]\nIdx=0\nYear=1939\nMonth=1\n[AMMO_TYPE9]\nIdx=9\nYear=1943\nMonth=1\n";
-    let text = text.replace(
-        "NbGuns=3\nIdx0=6\nIdx1=7\nIdx2=8\n",
-        "NbGuns=4\nIdx0=6\nIdx1=7\nIdx2=8\nIdx3=9\n",
-    );
-    let ini = Ini::parse_str(&text, Comments::Inline);
-    let cat = Catalogue::parse(&ini);
-    let guns = |c: &Career, rules: &CareerRules, at: GunPos| -> Vec<u32> {
-        cat.offers(c, rules)
-            .iter()
-            .filter_map(|o| match o.item {
-                Item::Gun(p, g) if p == at => Some(g),
-                _ => None,
-            })
-            .collect()
-    };
-    let (mut c, _) = viic("1944-03-01T08:00", 5000.0);
-    let rules = CareerRules::parse(&ini);
-    // The Type VII: her deck gun, not the Type IX's; no turret of the Type XXI.
-    assert_eq!(guns(&c, &rules, GunPos::M01), vec![1]);
-    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 7, 8]);
-    for item in [Item::Gun(GunPos::M01, 0), Item::Gun(GunPos::A01, 9)] {
-        assert_eq!(cat.check(&c, &rules, item), Err(Refusal::DoesNotFit));
-    }
-    // The Type XXI: the turret; gun 6, which no standard fit names, is anyone's; gun 8 came
-    // with the tower and is shown until she has the turret.
-    c.boat = (3, 0);
-    c.fit.tower = Some(9);
-    c.fit.guns = [(GunPos::A01, 8)].into();
-    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 8, 9]);
-    assert_eq!(cat.check(&c, &rules, Item::Gun(GunPos::A01, 9)), Ok(()));
-    c.fit.guns = [(GunPos::A01, 9)].into();
-    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 9]);
 }
