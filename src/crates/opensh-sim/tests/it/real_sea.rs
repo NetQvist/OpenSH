@@ -397,10 +397,10 @@ fn real_sea_slow_heavy_motion() {
     }
 }
 
-/// The wind's cut of the order (`physics::heavy_weather`, GWX's rule, twoteam/
-/// behaviour_spec_two_team.md 1.12 (A)) on stock ships ordered flank in the game's observed
-/// sea at 10, 15 and 18 m/s, head to sea: each one's cut and the share of flank speed she
-/// makes after ten minutes.
+/// The wind's cut of the order (`physics::heavy_weather`, GWX's rule;
+/// `documentation/simulation/sea.md`) on stock ships ordered flank in the game's observed sea at
+/// 10, 15 and 18 m/s, head to sea: each one's cut and the share of flank speed she makes after ten
+/// minutes.
 #[test]
 #[ignore]
 fn real_sea_storm_slowing() {

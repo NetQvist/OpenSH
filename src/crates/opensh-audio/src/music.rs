@@ -67,24 +67,23 @@ impl Situation {
     }
 
     /// Victory and defeat cut in before the minimum play time, after [`FINAL_CUT_IN_AFTER`]
-    /// of the current track (twoteam/behaviour_spec_two_team.md 8.4 (A)); no other
+    /// of the current track (`documentation/game/sound.md`); no other
     /// situation does, high tension included.
     pub fn is_final(self) -> bool {
         matches!(self, Situation::Victory | Situation::Defeat)
     }
 }
 
-/// How long the current track must have played before victory or defeat cut in (s;
-/// twoteam/behaviour_spec_two_team.md 8.4 (A), "about 4 s").
+/// How long the current track must have played before victory or defeat cut in (s; "about 4 s").
 pub const FINAL_CUT_IN_AFTER: f32 = 4.0;
 
 /// Extra time beyond the fade a track must play before another situation takes over (s;
-/// twoteam/behaviour_spec_two_team.md 8.4 (A): the minimum play time is at least `FadeTime`
+/// the minimum play time is at least `FadeTime`
 /// + 4 s).
 pub const MIN_PLAY_BEYOND_FADE: f32 = 4.0;
 
 /// The minimum play time in force: the config's `MinDuration`, raised to at least
-/// `FadeTime` + [`MIN_PLAY_BEYOND_FADE`] (twoteam/behaviour_spec_two_team.md 8.4 (A)).
+/// `FadeTime` + [`MIN_PLAY_BEYOND_FADE`] (`documentation/audio/event-mapping.md`).
 pub fn effective_min_duration(general: &MusicGeneral) -> f32 {
     general
         .min_duration
@@ -92,7 +91,7 @@ pub fn effective_min_duration(general: &MusicGeneral) -> f32 {
 }
 
 /// How the next track of a playlist is chosen. The config does not say; the default is a
-/// plain random pick that may repeat (twoteam/behaviour_spec_two_team.md 8.4 (A)).
+/// plain random pick that may repeat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
     /// A random track each time, repeats allowed.

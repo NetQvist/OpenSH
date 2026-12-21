@@ -294,7 +294,7 @@ pub struct DamageCompartmentModel {
     pub repair_time: Option<f32>,
     /// The room's repair clock (the "clock damage till 30 %" position, which is only a
     /// name): seconds until its damage is down to its `Critic Flotation`; `None` below it
-    /// (twoteam/damage_control_spec_two_team.md 5.7 (A)).
+    /// (`documentation/ui/hud/crew-and-damage.md`).
     pub clock_time: Option<f32>,
     /// Seconds until it is full of water (the "clock floodingmax" position).
     pub flood_time: Option<f32>,

@@ -63,21 +63,21 @@ pub const BOAT_NOISE_CONSTANT_FACTOR: f64 = 1.3;
 /// `Sensitivity` × this (stock about 2.47 × the motor power, the packs about 1.85 ×).
 /// *Reference.*
 pub const BOAT_NOISE_REFERENCE_FACTOR: f64 = 0.0741;
-/// Every other ship's noise divisor (W; about 3000 hp; 2.10 (A)).
+/// Every other ship's noise divisor (W; about 3000 hp).
 pub const SHIP_NOISE_DIVISOR: f64 = 2.24e6;
 /// The engine power (W) of a ship whose `.sim` has no `eng_power`: 2000 bhp, about ×0.67
-/// of the divisor at full revolutions (twoteam/ai_escorts_spec_two_team.md 2.10 (A)).
+/// of the divisor at full revolutions (`documentation/simulation/sensors-periscopes-acoustic.md`).
 pub const DEFAULT_SHIP_POWER: f64 = 2000.0 * crate::physics::params::HORSEPOWER;
 /// The noise of a ship with no propeller entries: a vanishing constant, in practice silent
-/// (2.10 (A)).
+/// (`documentation/simulation/sensors-periscopes-acoustic.md`).
 pub const SILENT_SHIP_NOISE: f64 = 1.0e-6;
 
 /// Noise of unit `id` as the enemy hears it, the cube law: its screws' share of their rated
 /// revolutions (`snapshot::shaft_share`) cubed × the power of the engine driving them; a
 /// boat's by [`boat_noise`] with the data's hydrophone `Sensitivity`
-/// ([`AcousticConfig::boat_noise`]); another ship's ÷ 2.24 MW (twoteam/
-/// ai_escorts_spec_two_team.md 2.10 (A)). The engine is the diesels' while they run
-/// (snorkelling too), else the motors. No speed, cavitation or depth term; `keel_depth` is
+/// ([`AcousticConfig::boat_noise`]); another ship's ÷ 2.24 MW
+/// (`documentation/simulation/sensors-periscopes-acoustic.md`). The engine is the diesels' while
+/// they run (snorkelling too), else the motors. No speed, cavitation or depth term; `keel_depth` is
 /// not read (kept for the callers).
 pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
     let _ = keel_depth;
@@ -101,12 +101,11 @@ pub fn unit_noise(state: &SimState, id: UnitId, keel_depth: f64) -> f64 {
                 .boat_noise(share, engine, motor, screws, silent)
         }
         ClassParams::Ship(p) => {
-            // A class whose `.sim` lists no propeller is all but silent (answers_round4_detect.md
-            // AI 2.10 (A)).
+            // A class whose `.sim` lists no propeller is all but silent.
             if p.propellers == Some(0) {
                 return SILENT_SHIP_NOISE;
             }
-            // A ship without an `eng_power` keeps the default 2000 bhp (AI 2.10 (A)).
+            // A ship without an `eng_power` keeps the default 2000 bhp.
             let power = if p.propulsion.power > 0.0 {
                 p.propulsion.power
             } else {
@@ -130,8 +129,7 @@ pub const CALM_SEA_STATE: f64 = 2.0;
 /// betrays its sender that far (the tunable `sensors.ping_betrayal_reach`). *Guess.*
 pub const PING_HEARD_FACTOR: f64 = 1.5;
 
-/// The enemy ping the player hears (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the
-/// player hears" (A)): one ping every this many seconds ...
+/// The enemy ping the player hears: one ping every this many seconds ...
 pub const PING_INTERVAL_BASE: f64 = 1.0;
 /// ... plus this many seconds per km of range ...
 pub const PING_INTERVAL_PER_KM: f64 = 1.35;
@@ -141,7 +139,7 @@ pub const PING_UNCAUGHT_EXTRA: f64 = 2.0;
 pub const PING_LOUDNESS: f64 = 100.0;
 /// ... less this times her share of the sonar's maximum range ...
 pub const PING_LOUDNESS_FALL: f64 = 21.0;
-/// ... and without a catch this share of it, drawn per ping (2.2 (A)).
+/// ... and without a catch this share of it, drawn per ping.
 pub const PING_UNCAUGHT_LOUDNESS: (f64, f64) = (0.88, 0.94);
 /// The player hears the pings of at most this many ships at a time per boat: the one whose
 /// sonar has her first, then the higher strength, then the nearer (`ping::ping_sounds`).
@@ -152,7 +150,7 @@ pub const PINGING_SHIPS: usize = 1;
 pub const PINGING_SHIPS_EXTRA: usize = 2;
 
 /// Seconds from one heard ping to the next at `range` (m): 1 s plus 1.35 s per km, 2 s more
-/// while the sonar has not `caught` her (2.2, "The ping the player hears" (A)).
+/// while the sonar has not `caught` her.
 pub fn ping_interval(range: f64, caught: bool) -> f64 {
     PING_INTERVAL_BASE
         + PING_INTERVAL_PER_KM * range.max(0.0) / 1000.0
@@ -161,7 +159,8 @@ pub fn ping_interval(range: f64, caught: bool) -> f64 {
 
 /// A heard ping's loudness (0–100) at `range` of a sonar reaching `max_range`: 100 less 21
 /// times the share of the range; without a catch 88–94 % of that by `roll` (0..1, drawn per
-/// ping; 2.2 (A)). The hydrophone station's 3 louder is the sound's.
+/// ping; `documentation/simulation/escorts/attack-and-charges.md`). The hydrophone station's 3
+/// louder is the sound's.
 pub fn ping_loudness(range: f64, max_range: f64, caught: bool, roll: f64) -> f64 {
     let share = if max_range > 0.0 {
         (range / max_range).clamp(0.0, 1.0)
@@ -227,9 +226,8 @@ pub enum SpeedClass {
     VeryFast,
 }
 
-/// The change word of a followed contact's first report (strings 4230 to 4232;
-/// twoteam/crew_reports_spec_two_team.md 6.2, 6.5 (A)): the speed against the sound man's
-/// previous look.
+/// The change word of a followed contact's first report (strings 4230 to 4232): the speed against
+/// the sound man's previous look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SpeedChange {
     /// "Slowing down" (4230).
@@ -255,8 +253,7 @@ pub enum RangeClass {
     Long,
 }
 
-/// The aspect word of a sound report: where the contact points, not whether the range
-/// falls (twoteam/crew_reports_spec_two_team.md 5.4 (D/A)).
+/// The aspect word of a sound report: where the contact points, not whether the range falls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Aspect {
     /// The boat lies within [`ASPECT_CONE_DEG`] of the contact's bow ("Closing!", 841).
@@ -269,7 +266,7 @@ pub enum Aspect {
 }
 
 /// Half-width of the bow and stern cones of [`Aspect`] (degrees;
-/// twoteam/crew_reports_spec_two_team.md 5.4 (A)).
+/// `documentation/open-values/audio-ui-campaign/audio.md`).
 pub const ASPECT_CONE_DEG: f64 = 60.0;
 
 /// The aspect of a contact moving with `velocity` (m/s, horizontal) seen from the boat at
@@ -370,8 +367,8 @@ pub struct Fix {
 
 /// Per-unit acoustic state (part of `SensorState`).
 /// An enemy sonar's look at a player boat in its last detection round: its strength
-/// against her and its sensitivity S (twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A); a
-/// strength of 0 when no part of her hull lies in the set's height band, 2.2 (A)).
+/// against her and its sensitivity S (a
+/// strength of 0 when no part of her hull lies in the set's height band).
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SonarLook {
     pub(crate) listener: u32,
@@ -391,8 +388,8 @@ pub struct AcousticState {
     #[serde(skip)]
     sonars: Vec<Option<AcousticSet>>,
     /// Per unit its hydrophone's and its sonar's sweeping beam (`detect::Beam`; a boat set
-    /// up from a save starts its beams at the first sector, answers_round5_detect AI 2.5
-    /// (A): saved for a load in step only, `save::restore_in_step`).
+    /// up from a save starts its beams at the first sector:
+    /// saved for a load in step only, `save::restore_in_step`).
     beams: Vec<[crate::sensors::detect::Beam; 2]>,
     /// Per unit: its sonar is pinging. An enemy sonar detects at all times; this drives only
     /// the pings the player hears and the report ([`ping_sounds`] sets it every tick). The
@@ -413,7 +410,8 @@ pub struct AcousticState {
     /// ([`ping_sounds`]).
     last_ping: Vec<Option<Tick>>,
     /// Per unit: when its pinging stopped for want of any contact of the boat, its
-    /// countdown held where it stood (`last_ping` kept; [`ping_sounds`], 2.2 (A?)).
+    /// countdown held where it stood (`last_ping` kept; [`ping_sounds`];
+    /// `documentation/simulation/sensors-periscopes-acoustic.md`; A?).
     ping_paused: Vec<Option<Tick>>,
     /// The decoys in the water as targets of the enemy sonars: their tracks and the echo
     /// of each boat every sonar follows (`super::decoy::DecoyEchoes`).
@@ -492,7 +490,7 @@ impl AcousticState {
     }
 
     /// Puts every hydrophone and sonar beam back at its first sector, as on a boat set up
-    /// from a save (answers_round5_detect AI 2.5 (A); [`crate::SimState::apply_load_resets`]).
+    /// from a save (`documentation/game/tests.md`; [`crate::SimState::apply_load_resets`]).
     pub(crate) fn reset_beams(&mut self) {
         self.beams.fill(Default::default());
     }
@@ -500,8 +498,8 @@ impl AcousticState {
     /// The player at the hydrophone orders its beam onto relative bearing `bearing`
     /// (radians clockwise from the bow; the sweep stops), or hands it back to the sound
     /// man's sweep (`None`): it turns there the shorter way by the true angle, through a
-    /// dead arc, at three times the sweep's rate and rests (answers_round7_weapons_detect
-    /// r5detect AI 2.5 (A); the sound man's own orders never rest it).
+    /// dead arc, at three times the sweep's rate and rests (`documentation/simulation/sensors.md`;
+    /// the sound man's own orders never rest it).
     pub fn aim_hydrophone(&mut self, id: UnitId, bearing: Option<f64>) {
         if let Some(b) = self.beams.get_mut(id.index()) {
             b[0].aim(bearing);
@@ -888,7 +886,7 @@ mod tests {
 
     #[test]
     fn louder_targets_are_heard_faster() {
-        // twoteam/ai_escorts_spec_two_team.md 2.4, 2.5 (A): the enemy's rule, stock keys.
+        // The enemy's rule, stock keys.
         let cfg = AcousticConfig::default();
         let set = AcousticSet::ai_hydrophone();
         let slow = radiated_noise(&cfg, 6.0 * KNOT, true, 50.0, false);
@@ -915,7 +913,7 @@ mod tests {
 
     #[test]
     fn the_crews_sonar_has_no_threshold() {
-        // twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A).
+        // The player's crew.
         let cfg = AcousticConfig::default();
         let set = AcousticSet::boat_sonar();
         let heard = |distance| Heard {
@@ -935,7 +933,7 @@ mod tests {
 
     #[test]
     fn only_the_hull_inside_the_band_is_heard() {
-        // twoteam/ai_escorts_spec_two_team.md 2.2 (A): the band's heights are above the sea;
+        // The band's heights are above the sea;
         // the stock enemy sets have −300 to −10 m (`AI_Sonar`, data), the packs' general
         // `AI_Hydrophone` −300 to 0 m. A VIIC-sized hull: keel 4.8 m below her reference
         // point, her tower's top 9.5 m above the keel.
@@ -983,7 +981,6 @@ mod tests {
 
     #[test]
     fn heard_pings_follow_range_and_catch() {
-        // twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A).
         assert!((ping_interval(2000.0, true) - 3.7).abs() < 1e-9);
         assert!((ping_interval(2000.0, false) - 5.7).abs() < 1e-9);
         assert!((ping_loudness(0.0, 4000.0, true, 0.5) - 100.0).abs() < 1e-9);

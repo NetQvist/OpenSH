@@ -371,10 +371,9 @@ impl KeelState {
     /// Loads a unit's keel with a blow whose effect at each box (effect units, the data's
     /// scale) `effect(zone id, distance from model-space point to the box)` gives: every box
     /// adds effect / hit points to what it has taken, with no `Multiplier` (a collision's
-    /// figure is taken off the zone's `HitPoints` as it stands,
-    /// twoteam/behaviour_spec_two_team.md 6.18 (A), round 9). Used by a collision's small
-    /// blast (`damage::keel_collision`). Returns the most loaded box's total, `None` without
-    /// keel data.
+    /// figure is taken off the zone's `HitPoints` as it stands;
+    /// `documentation/simulation/damage-ships.md`). Used by a collision's small blast
+    /// (`damage::keel_collision`). Returns the most loaded box's total, `None` without keel data.
     pub fn load_with(
         &mut self,
         id: UnitId,
@@ -490,8 +489,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, ids: &[UnitId]) {
             .clone();
         keel.set_plan(id, plan.clone());
         state.damage.fit_flotation(id, plan.as_deref());
-        // Ships have a hull armour level as boats do (twoteam/behaviour_spec_two_team.md 6.8
-        // (A), round 5): the cargo blasts' bar ([`super::explode`]).
+        // Ships have a hull armour level as boats do: the cargo blasts' bar ([`super::explode`]).
         if let Some(level) = data.armour {
             state.damage.set_ship_armour(id, level, table.penetration);
         }

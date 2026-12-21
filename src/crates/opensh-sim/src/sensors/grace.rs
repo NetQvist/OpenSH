@@ -1,5 +1,4 @@
-//! The enemy contact's 3 s grace (twoteam/ai_escorts_spec_two_team.md 2.8, "The 3 s grace"
-//! (A); answers_round9_sensors confA1 AI 2.8 / 2.9 and sonarsurface AI 2.2 (A)): the grace
+//! The enemy contact's 3 s grace: the grace
 //! belongs to the contact, not to one sensor. Each enemy sensor keeps its own catch only
 //! [`detect::CONTACT_GRACE`] after it (the eyes, the hydrophone, the sonar and the radar
 //! alike), which serves a round in which no sensor has the boat; in a round in which any

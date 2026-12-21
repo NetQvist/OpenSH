@@ -135,8 +135,8 @@ fn real_merchants_acceleration_table() {
                 slow.push(name.clone());
                 continue;
             };
-            // Never instant: the constant-power law from rest (twoteam/
-            // behaviour_spec_two_team.md 1.13 (A); no data set holds a `max_force` cap), for
+            // Never instant: the constant-power law from rest
+            // (no data set holds a `max_force` cap), for
             // ships of 1000 t or more (small craft such as GWX's junk are quick); 10 s at
             // the boundary counts.
             if p.mass < 1_000.0e3 {
@@ -171,8 +171,8 @@ fn real_merchants_acceleration_table() {
     }
 }
 
-/// A stock C2 (`KLS`) from a stop told 7 kn, by each throttle law of
-/// twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the fit), round 9: carrying out an
+/// A stock C2 (`KLS`) from a stop told 7 kn, by each throttle law (A? for
+/// the fit): carrying out an
 /// order (the error law), sailing her waypoints (the fixed share of her mission speed) and
 /// keeping station 300 m behind a group at 7 kn (the group's law). Printed: the speed after
 /// 60 s and the run in 85 s (7 kn after 60 s and about

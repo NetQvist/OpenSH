@@ -88,8 +88,7 @@ pub const WEATHER_ACK: u32 = 4853;
 /// names weather news, [`WEATHER_ACK`]); `None` where the set lacks it (stock). The report
 /// changes nothing else.
 pub fn weather_reply(texts: &WorldTexts) -> Option<String> {
-    // A plain log entry: no sender, no radio heading (twoteam/crew_reports_spec_two_team.md
-    // 8.3 (A)).
+    // A plain log entry: no sender, no radio heading.
     texts.get(WEATHER_ACK)
 }
 
@@ -99,7 +98,7 @@ pub const STATUS_NO_TONNAGE: u32 = 4197;
 /// The status report's answer for a patrol with tonnage ("Keep up the good work!", 4198).
 pub const STATUS_WITH_TONNAGE: u32 = 4198;
 /// At most one status report is answered per this many minutes
-/// (twoteam/behaviour_spec_two_team.md 4.15 (A)).
+/// (`documentation/open-values/career.md`).
 pub const STATUS_INTERVAL_MIN: i64 = 120;
 /// The status answer is checked this often (seconds of game time, *reference*).
 pub const STATUS_REPLY_CHECK_S: f64 = 91.0;
@@ -382,17 +381,15 @@ pub fn stock_status_answer(texts: &WorldTexts, tonnage: bool) -> Option<String> 
 }
 
 /// Headquarters' reply to the player's contact report is checked this often (seconds of game
-/// time at every time compression: a raised compression brings the reply sooner in real
-/// time only; twoteam/behaviour_spec_two_team.md 4.15 (A), rounds 7 and 9).
+/// time at every time compression: a raised compression brings the reply sooner in real time only).
 pub const CONTACT_REPLY_CHECK_S: f64 = 91.0;
 /// The first check that can answer is the first at 11 whole minutes or more after the
-/// latest contact report; nothing else lets a reply through sooner (minutes; 4.15 (A),
-/// round 9).
+/// latest contact report; nothing else lets a reply through sooner (minutes).
 pub const CONTACT_REPLY_FIRST_MIN: f64 = 11.0;
-/// Each check from then on answers with this chance (4.15 (A): 3 in 100).
+/// Each check from then on answers with this chance (3 in 100).
 pub const CONTACT_REPLY_CHANCE: f64 = 0.03;
 /// From this long after the report the next check always answers, with the plain
-/// acknowledgement (minutes; 4.15 (A): six hours).
+/// acknowledgement (minutes; six hours).
 pub const CONTACT_REPLY_FORCED_MIN: f64 = 360.0;
 
 /// A seeded 64-bit draw for a radio answer to a report sent at `t`.
@@ -432,7 +429,7 @@ fn answer_after_checks(
 
 /// When headquarters answers a contact report sent at `t` (`seed` varies the draw): the
 /// minutes after the report and whether it is the forced reply of the six-hour limit, which is
-/// always the plain acknowledgement (twoteam/behaviour_spec_two_team.md 4.15 (A), round 7).
+/// always the plain acknowledgement (`documentation/campaign/living-world.md`).
 /// The checks fall every [`CONTACT_REPLY_CHECK_S`] after the report (the check's phase against
 /// the report is ours); from [`CONTACT_REPLY_FIRST_MIN`] on each answers with
 /// [`CONTACT_REPLY_CHANCE`]; the first such check at about 12 minutes, the median about 46

@@ -3,12 +3,12 @@
 //! "Escort doctrine".
 //!
 //! The data dates the equipment (sets, radar, launchers, hedgehog: `.sns`/`.eqp`) and
-//! rates the crews (`CrewRating`); the tactics follow twoteam/ai_escorts_spec_two_team.md
-//! (the same in every year). The fidelity setting's escort doctrine picks the table of
+//! rates the crews (`CrewRating`); the tactics follow
+//! `documentation/simulation/escorts/hunt-and-plans.md` (the same in every year). The fidelity setting's escort doctrine picks the table of
 //! tactics the escorts' decisions read ([`Tactics`]): Faithful, the default, or Hard.
 
 /// Escort tactics in force at a date. Escorts keep the same tactics in
-/// every year (twoteam/ai_escorts_spec_two_team.md 3.8, 4.4 (A): the limits are the same in
+/// every year (`documentation/simulation/sensors.md`; the limits are the same in
 /// every year, "without any doctrine by date"), so nothing is left here; the tactics are the
 /// fidelity setting's table ([`Tactics`]). Every escort's sonar detects at all times, on
 /// station or hunting (`sensors::acoustic`).

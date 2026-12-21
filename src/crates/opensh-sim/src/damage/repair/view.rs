@@ -102,8 +102,7 @@ fn location_view(
     let speed = env.speed(row, place, team_here);
     let structure = place_structure(row, place);
     // The info text's time: the leaks sealed and the place's own damage down to nothing,
-    // all at once at the present pace (twoteam/damage_control_spec_two_team.md 4.6, 5.7
-    // (A)); blank with too few men.
+    // all at once at the present pace; blank with too few men.
     let repair_time = if destroyed {
         None
     } else {
@@ -118,7 +117,7 @@ fn location_view(
         }
     };
     // The room's clock on the page: until its damage is down to its `Critic Flotation`
-    // (the leak stops), hidden below that; the rooms inside the hull only (spec 5.7 (A)).
+    // (the leak stops), hidden below that; the rooms inside the hull only.
     let clock = hull_index.filter(|_| !destroyed).and_then(|c| {
         let limit = row.zone(c).critic_flotation;
         (structure > limit)

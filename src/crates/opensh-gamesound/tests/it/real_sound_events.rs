@@ -40,9 +40,8 @@ fn sonar_detection_time(vfs: &Vfs) -> f64 {
 
 /// An enemy ship pinging the player's boat at 30 m 1 km ahead of it, under the set's sonar
 /// constants: once its sonar has her, the heard pings come one per ping interval at that
-/// range (1 s plus 1.35 s per km, 2 s more without a catch: twoteam/ai_escorts_spec_two_team.md
-/// 2.2, "The ping the player hears" (A)), each the table's ping and, submerged, its hull
-/// version.
+/// range (1 s plus 1.35 s per km, 2 s more without a catch), each the table's ping and, submerged,
+/// its hull version.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_sound_events_pings_one_by_one() {
@@ -92,8 +91,7 @@ fn real_sound_events_pings_one_by_one() {
             .set_sets(ship, None, Some(AcousticSet::ai_sonar()));
         state.sensors.acoustic.set_sonar_active(ship, true);
         let mut events = Vec::new();
-        // A ship pings only a boat it has a contact of (twoteam/ai_escorts_spec_two_team.md
-        // 2.2, "The chosen target" (A); answers_round9_sensors sonarsurface AI 2.2 (A)): the
+        // A ship pings only a boat it has a contact of: the
         // count starts once her sonar has the boat.
         let mut found = false;
         for _ in 0..20 * 1200 {

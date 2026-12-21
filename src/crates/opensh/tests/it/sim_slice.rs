@@ -112,7 +112,7 @@ fn sim_slice_runs_are_deterministic() {
 /// A headless run looking through the attack periscope keeps it up as the station would:
 /// raised at the start, lowered by the data set's periscope speed limit while the boat is
 /// faster, raised again once she is slow enough; a scripted periscope order takes over. The
-/// rule acts only near periscope depth (twoteam/diving_spec_two_team.md 7.2: from 9 m on the
+/// rule acts only near periscope depth (from 9 m on the
 /// gauge for a boat counted as a VII), so the boat first goes to 14 m; on the surface the
 /// rule keeps out.
 #[test]

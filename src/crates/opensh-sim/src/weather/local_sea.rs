@@ -1,7 +1,7 @@
 //! The sea by position (`documentation/simulation/sensors-light-weather.md`, "Weather").
 //!
 //! The simulation's [`crate::sea::Sea`] is one wave field, and with no fronts (the weather is
-//! uniform everywhere, twoteam/behaviour_spec_two_team.md 5.3 (A)) it is the sea everywhere:
+//! uniform everywhere) it is the sea everywhere:
 //! the height scale is 1 and the renderer's lattice block is uniform. The functions stay as
 //! the one place the sensors and the snapshot read the sea at a unit or a position.
 

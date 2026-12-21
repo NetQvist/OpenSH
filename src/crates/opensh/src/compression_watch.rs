@@ -10,8 +10,7 @@
 //! [`RADIO_REPORT_RANGE_M`] of the boat (`RadioReport`; a report that only refreshes an
 //! entry still standing, a stale one too, cuts nothing) holds nothing: it cuts the
 //! compression once, at that moment, and the player may raise it again at once
-//! (twoteam/behaviour_spec_two_team.md 1.6 (A), twoteam/crew_reports_spec_two_team.md 2.6
-//! (A); those cuts are the attention events, `CompressionLimits::limit`, and
+//! (those cuts are the attention events, `CompressionLimits::limit`, and
 //! `crate::sim_thread` for the reports). The simulation never reads the compression; this
 //! watch only reads the state (the floor through the state's `SeabedSource`, the detection
 //! through `opensh_sim::attention::player_detected`, the player's sensor tracks, damage and
@@ -52,19 +51,18 @@ pub const PRAY_STATE: u32 = 8;
 
 /// A radio contact report brings `RadioReport` only when what it names (the reported ship's
 /// own place, a group's leader's) is within this of the player's boat, metres, and only when
-/// it creates a new entry of the contact plot (twoteam/behaviour_spec_two_team.md 1.6 (A):
-/// "about 100 km", measured from the boat, twoteam/crew_reports_spec_two_team.md 2.6 (A);
+/// it creates a new entry of the contact plot (`documentation/open-values/sensors.md`;
+/// "about 100 km", measured from the boat,
 /// no data key carries it). The campaign applies it to the reports it hands out.
 pub const RADIO_REPORT_RANGE_M: f64 = 100_000.0;
 
-/// The look-ahead along the course, metres (twoteam/behaviour_spec_two_team.md 1.6 (A):
-/// "about 200 m"; no data key carries it; `documentation/open-values/sensors.md`).
+/// The look-ahead along the course, metres
+/// ("about 200 m"; no data key carries it; `documentation/open-values/sensors.md`).
 pub const LOOK_AHEAD_METRES: f64 = 200.0;
-/// The look-ahead in seconds of travel at the present speed (twoteam/behaviour_spec_two_team.md
-/// 1.6 (A): "about 200 s").
+/// The look-ahead in seconds of travel at the present speed ("about 200 s").
 pub const LOOK_AHEAD_SECONDS: f64 = 200.0;
 /// The sea floor ahead within this of the keel counts as land, metres
-/// (twoteam/behaviour_spec_two_team.md 1.6 (A): "about 5 m of keel depth").
+/// (`documentation/simulation/attention.md`; "about 5 m of keel depth").
 pub const KEEL_CLEARANCE: f64 = 5.0;
 /// Spacing of the floor samples along the look-ahead (metres; *our choice*).
 const SAMPLE_STEP: f64 = 100.0;
@@ -130,7 +128,7 @@ pub fn contact_held(state: &SimState) -> bool {
 }
 
 /// An enemy escort hunts the player's boat or depth charges are in the water near her
-/// (`PrayState`; twoteam/behaviour_spec_two_team.md 1.6 (A): "hunted or depth-charged").
+/// (`PrayState`; "hunted or depth-charged").
 pub fn prayed_on(state: &SimState) -> bool {
     let Some(player) = state.player() else {
         return false;

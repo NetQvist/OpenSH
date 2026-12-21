@@ -849,7 +849,7 @@ fn flotilla_since_of(cs: &Section, nb_flot: i64, started: CampaignTime) -> Campa
         .unwrap_or(started)
 }
 
-/// The decoration a roster's medal number names (twoteam/crew_spec_two_team.md 5.3 (A), texts
+/// The decoration a roster's medal number names (`documentation/simulation/crew.md`; texts
 /// D: menu strings 330-338): 0 Iron Cross second class, 1 first class, 2 German Cross in
 /// Gold, 3 Knight's Cross, 4 and 5 its Oak Leaves grades (no medal of ours), 6 U-Boat Front
 /// Clasp, 7 U-Boat War Badge, 8 Wound Badge.
@@ -889,8 +889,7 @@ fn crew_of(
         };
         man.head = s.int_or("HeadIdx", 0);
         for k in 0..9 {
-            // Place k holds the number k, or -1: a number in another place counts for
-            // nothing (twoteam/crew_spec_two_team.md 5.3 (A), round 5).
+            // Place k holds the number k, or -1: a number in another place counts for nothing.
             let Some(v) = s.get_i64(&format!("MedalsInx{k}")).filter(|&v| v == k) else {
                 continue;
             };

@@ -112,13 +112,11 @@ pub const ORDER_COMPLETED: u32 = 8;
 /// radio reports, game side). *Data* (Likely): `Main.cfg [TIME COMPRESSION] RadioReport=8` (OAE/GWX; stock
 /// ships no such file): a mission message is a radio message.
 pub const RADIO_REPORT: u32 = 8;
-/// Largest compression when a mission message arrives, critical or not (twoteam/
-/// behaviour_spec_two_team.md 1.6 (A): every incoming mission message drops compression to
-/// 1x).
+/// Largest compression when a mission message arrives, critical or not
+/// (every incoming mission message drops compression to 1x).
 pub const CRITICAL_MESSAGE: u32 = 1;
 
-/// Largest compression after a diesel overload failure, destroying or not
-/// (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+/// Largest compression after a diesel overload failure, destroying or not.
 pub const DIESEL_OVERLOAD: u32 = 1;
 
 /// Largest compression when the player's boat opens her oxygen bottles (the packs' air
@@ -160,8 +158,7 @@ impl AttentionReason {
             Self::TorpedoImpact { .. } => caps.torpedo_impact,
             Self::Sunk { .. } => caps.sunk,
             Self::DepthReached { .. } => caps.order_completed,
-            // Every incoming mission message drops compression to 1x
-            // (twoteam/behaviour_spec_two_team.md 1.6 (A)).
+            // Every incoming mission message drops compression to 1x.
             Self::MissionMessage { .. } => CRITICAL_MESSAGE,
             Self::DieselOverload => DIESEL_OVERLOAD,
             Self::MissionStatus { .. } => caps.radio_report,
@@ -232,7 +229,7 @@ fn raise_for(state: &SimState, player: UnitId, events: &[SimEvent], raised: &mut
     for event in events {
         let reason = match event.kind {
             // A new contact cuts the compression once, whatever its side (neutral and
-            // friendly ones too; twoteam/behaviour_spec_two_team.md 1.6 (A)).
+            // friendly ones too).
             SimEventKind::ContactGained { observer, target } if observer == player => {
                 Some(AttentionReason::EnemyContact { target })
             }

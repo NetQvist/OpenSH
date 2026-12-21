@@ -74,7 +74,7 @@ impl DynamicWeather {
     }
 
     /// The conditions at world position `x`/`z` (m): the region's everywhere (no fronts or
-    /// patches, twoteam/behaviour_spec_two_team.md 5.3 (A)).
+    /// patches; `documentation/simulation/sensors-light-weather.md`).
     pub fn conditions_at(&self, _x: f64, _z: f64) -> Conditions {
         self.now
     }

@@ -36,15 +36,13 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             burn_damage(state, id, events);
         }
     }
-    // Burning oil on the sea is a sight only: it damages no boat and burns no man on deck
-    // (twoteam/damage_control_spec_two_team.md 2.3 (A)).
+    // Burning oil on the sea is a sight only: it damages no boat and burns no man on deck.
     oil_update(state);
 }
 
 /// Every tick: a ship zone's fire takes the size its damage gives (the highest fire line
 /// reached takes over); fires under water go out. A fire in a boat's compartment (only from
-/// an older save: a boat never burns, twoteam/damage_control_spec_two_team.md 2.1 (A)) goes
-/// out at once.
+/// an older save: a boat never burns) goes out at once.
 pub(super) fn burn(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>) {
     let i = id.index();
     let body = state.bodies[i];
@@ -123,7 +121,7 @@ pub(super) fn burn_damage(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
 }
 
 /// A boat's rooms play their data's named effects (`Zones.cfg` `Effect<n>`: `#dc_bubbles`,
-/// `#Oil_trace`; twoteam/damage_control_spec_two_team.md 2.2 (D, A)) by the room's own
+/// `#Oil_trace`; `documentation/simulation/fires.md`) by the room's own
 /// structure damage (`damage::DamageState::location_damage`, which repairs bring down),
 /// dived and surfaced alike: each time the damage changes the line with the highest
 /// percent reached takes over (a `ZoneEffect`); below the lowest line the effect stops

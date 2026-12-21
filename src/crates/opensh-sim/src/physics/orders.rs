@@ -82,7 +82,7 @@ pub const EFFICIENCY_FLOOR: f64 = 0.25;
 pub const EFFICIENCY_CEIL: f64 = 1.25;
 
 /// The crew's charge order is carried out only with the battery below this share of its
-/// full charge (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
+/// full charge (`documentation/simulation/orders-and-power.md`).
 pub const CHARGE_ORDER_BELOW: f64 = 0.99;
 
 /// The station that carries out an order.
@@ -327,7 +327,7 @@ pub(super) fn carry_out_orders(state: &mut SimState, events: &mut Vec<SimEvent>)
     });
     // Flank on the player's boat with the overload rule on and her diesels running surfaced
     // (the boats the rule rolls for, `damage::overload::rolls`): the chief engineer's warning,
-    // after the order's acknowledgement (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    // after the order's acknowledgement (`documentation/simulation/orders-and-power.md`).
     if state.tuning.diesel_overload.is_some() {
         for unit in warn {
             if state.units.get(unit.index()).is_some_and(|u| u.player)
@@ -465,8 +465,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 // The emergency's fast blow at the store's full pressure: to 0.9 flooded,
                 // or to empty when she is lighter already, so a second emergency order
                 // after the first tenth blows on to empty (at exactly 0.9 it stops again at
-                // once, A?); the dive tank only lowered (twoteam/diving_spec_two_team.md
-                // 2.4, 5.2 (A), round 4).
+                // once, A?); the dive tank only lowered.
                 row.fast_blow = Some(if row.flood >= vertical::EMERGENCY_FAST_SHARE {
                     vertical::EMERGENCY_FAST_SHARE
                 } else {
@@ -491,8 +490,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
                 row.depth_pending = moves(depth);
                 row.crash = true;
                 row.crash_vents = true;
-                // The dive tank's fast mode steers the depth (twoteam/diving_spec_two_team.md
-                // 4.4 (A)).
+                // The dive tank's fast mode steers the depth.
                 row.fast_tank = true;
                 row.maintain = false;
                 row.fast_blow = None;
@@ -504,7 +502,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         // A boat whose fit has no snorkel cannot raise one (`SimState::fit`).
         Command::Snorkel(up) => row.snorkel_ordered = up && sub.is_some() && snorkel_fitted,
         // The charge order is taken below 99 % of the battery's full charge; the stop order
-        // ends a charge (twoteam/behaviour_spec_two_team.md 1.3 (A), round 4).
+        // ends a charge.
         Command::Propulsion { recharge } => {
             if !recharge {
                 row.standard_propulsion = sub.is_some();
@@ -533,10 +531,10 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
 
 /// The dive tank for a depth order to `ordered` (m) with the keel at `keel` (m): "maintain
 /// current depth" (an order to the depth she is at) orders it to half, fast when it is
-/// more than a fifth of its range away (3.6 (A?)); any other order full when deeper,
-/// empty when shallower, for the pumps (2.4 (A)). An ordinary order ends the fast mode at
+/// more than a fifth of its range away (A?); any other order full when deeper,
+/// empty when shallower, for the pumps. An ordinary order ends the fast mode at
 /// once: in stock the dive tank stays as it is (the crash dive's fault), with the packs'
-/// fix (`tank_fix`) it is set to half at once (twoteam/diving_spec_two_team.md 4.4 (A)).
+/// fix (`tank_fix`) it is set to half at once.
 fn set_dive_tank(row: &mut Row, ordered: f64, keel: f64, tank_fix: bool) {
     let trim = dive::DIVE_TANK_TRIM;
     row.maintain = (ordered - keel).abs() <= dive::MAINTAIN_MATCH;
@@ -606,7 +604,7 @@ pub fn silent_orders(state: &SimState, orders: &mut Vec<Order>) {
 /// neither refuses a dive nor is an alarm: the dive drops it. A crash dive with too little
 /// water under the keel (`Tuning::crash_dive_keel`) is refused
 /// ([`crate::crew::CrewRefusal::ShallowCrashDive`]: the player hears only "We're in
-/// shallow waters, sir!", twoteam/diving_spec_two_team.md 4.6 (A)). Then the telegraph of
+/// shallow waters, sir!"; `documentation/simulation/depth/dive-sequence.md`). Then the telegraph of
 /// a boat at deck work is held to the rule's cap ([`cap_deck_work_telegraph`]), every tick.
 pub fn refuse_dives(state: &mut SimState, orders: &mut Vec<Order>, events: &mut Vec<SimEvent>) {
     if state.tuning.dive_waits_for_transfer || state.tuning.crash_dive_keel.is_some() {
@@ -770,7 +768,7 @@ pub(super) enum CrashTarget {
 /// file) and a known floor, the dive levels off at the sea depth less that minimum (never
 /// below nothing) when that is shallower than the class's own level: 50 m of sea and a 4 m
 /// minimum give 46 m; the periscope depth enters only as the limit: a level shallower than
-/// it refuses the dive (twoteam/diving_spec_two_team.md 4.6 (A), re-checked: the file's
+/// it refuses the dive (`documentation/simulation/depth/dive-sequence.md`; re-checked: the file's
 /// own comment, which also takes off the periscope depth, is not what the pack does).
 pub(super) fn crash_target(state: &SimState, unit: UnitId) -> Option<CrashTarget> {
     let ClassParams::Submarine(p) = &state.class_of(unit).params else {

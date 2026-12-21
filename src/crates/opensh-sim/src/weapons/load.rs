@@ -533,7 +533,7 @@ fn torpedo_system(vfs: &Vfs, path: &str) -> Result<TorpedoSystem, DataError> {
 
 /// The eject time of a torpedo system's `eject_time` (s): [`super::EJECT_SECONDS`] when not
 /// set (absent, zero or not a number), never under [`super::EJECT_MIN_SECONDS`]
-/// (twoteam/behaviour_spec_two_team.md 3.4 (A)).
+/// (`documentation/simulation/weapons/firing-and-runs.md`).
 pub(super) fn eject_seconds(data: Option<f64>) -> f64 {
     data.filter(|t| t.is_finite() && *t > 0.0)
         .unwrap_or(super::EJECT_SECONDS)

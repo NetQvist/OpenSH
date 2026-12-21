@@ -167,8 +167,7 @@ fn real_debrief_battleship_win() {
         Some(format!("{objective} - Complete").as_str())
     );
     // No headline of its own for an accomplished mission ("Mission completed" labels a
-    // campaign page's button; twoteam/behaviour_spec_two_team.md 4.4 (A), round 9); the
-    // mission's title under the layout's "MISSION RESULTS".
+    // campaign page's button); the mission's title under the layout's "MISSION RESULTS".
     assert_eq!(st.text(ItemId(ids::HEADLINE)), None);
     assert_eq!(st.text(ItemId(ids::TITLE)), Some(m.title.as_str()));
     let values = st.text(ItemId(ids::VALUES)).unwrap_or_default();

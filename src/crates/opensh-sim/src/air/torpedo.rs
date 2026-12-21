@@ -1,6 +1,6 @@
 //! Aircraft torpedoes that run in the water, kept for saved games only. No new run starts:
 //! the release lets go only stores that behave as bombs and a dropped torpedo has no rule
-//! that makes it run (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read), round 4):
+//! that makes it run:
 //! GWX's `AirTorpedo` is a bomb-type store ([`super::AirLibrary::torpedo_store`]) and its
 //! racks are gun mounts (`guns::data::GunLibrary::mounts`); stock and OAE aircraft carry no
 //! aerial torpedoes. A saved homing one hunts only with the `pack_air_homing_torpedoes`

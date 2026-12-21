@@ -11,13 +11,13 @@ pub(super) struct Plant {
     pub(super) step_share: f64,
 }
 
-/// A surface ship's engines (twoteam/behaviour_spec_two_team.md 1.13 (A)): the screws'
+/// A surface ship's engines (`documentation/simulation/physics.md`): the screws'
 /// revolution share (`Row::throttle`) follows the order within about a second
 /// ([`handling::SHIP_SCREW_RATE`]), with no ramp and no wait when reversing; a speed order
 /// asks for a share by the tick's law ([`SpeedLaw`], [`ship_wanted`]): carrying out an
 /// order the share the present speed needs plus [`handling::SHIP_SPEED_GAIN`] per m/s of
 /// error, on her waypoints the fixed share of her mission speed, keeping station the
-/// group's throttle (1.13, round 9). The push is constant power: the power that holds the
+/// group's throttle. The push is constant power: the power that holds the
 /// revolutions' steady speed `v_t = r·max` (the dynamics' resistance there times `v_t`)
 /// over the speed through the water (at least [`super::step::MIN_PUSH_SPEED`]), astern
 /// [`handling::SHIP_ASTERN`] of it, held to the `.sim`'s `max_force` × the weight where that
@@ -45,12 +45,11 @@ pub(super) fn step_ship_engine(
 }
 
 /// The revolution share a ship's engines are asked for: the telegraph's step, or for a speed
-/// order by the tick's law (`Row::law`, used up here; twoteam/behaviour_spec_two_team.md
-/// 1.13 (A), round 9): carrying out an order the share of the present speed `v` plus
-/// [`handling::SHIP_SPEED_GAIN`] × the error (m/s), on her waypoints the fixed share the
-/// ordered speed needs (no error term), keeping station the group's throttle, within the
-/// telegraph's range; until the first order the spawn's throttle (her AI's first: the
-/// fixed share of her start speed, round 9 stopcreep).
+/// order by the tick's law (`Row::law`, used up here; `documentation/simulation/physics.md`):
+/// carrying out an order the share of the present speed `v` plus [`handling::SHIP_SPEED_GAIN`] ×
+/// the error (m/s), on her waypoints the fixed share the ordered speed needs (no error term),
+/// keeping station the group's throttle, within the telegraph's range; until the first order the
+/// spawn's throttle (her AI's first: the fixed share of her start speed).
 pub(super) fn ship_wanted(telegraph: &Telegraph, plant_max: f64, row: &mut Row, v: f64) -> f64 {
     let law = std::mem::take(&mut row.law);
     let lowest = telegraph.fractions.iter().copied().fold(0.0, f64::min);
@@ -224,7 +223,7 @@ pub(super) fn step_battery(p: &SubmarineParams, row: &mut Row, b: &BatteryStep) 
     if b.diesels {
         if b.charging && cap > 0.0 {
             // The charge's share `c` is of the full nominal capacity, so a damaged battery
-            // never reaches the step (1.3 (A), round 4).
+            // never reaches the step.
             let energy =
                 model::battery_energy(&p.range_submerged, p.electric.power, p.electric.max_speed)
                     * b.capacity.max(1e-3);

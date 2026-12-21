@@ -653,8 +653,7 @@ fn on_bearing(deg: f64, d: f64) -> DVec3 {
 
 #[test]
 fn an_ai_battleship_engages_a_held_hostile_ship() {
-    // twoteam/ai_escorts_spec_two_team.md 5.1 (A): AI ships' guns fire at hostile ships
-    // their eyes hold, not only at surfaced boats.
+    // AI ships' guns fire at hostile ships their eyes hold, not only at surfaced boats.
     let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
     let dd = add_ship(&mut state, 4, Side::Allies, on_bearing(0.0, 2000.0));
     // Not held: nothing.
@@ -667,7 +666,7 @@ fn an_ai_battleship_engages_a_held_hostile_ship() {
 
 #[test]
 fn ai_guns_prefer_boats_and_escorts_over_heavy_warships_among_what_they_bear_on() {
-    // 5.1 (A): a surface gun prefers submarines and escorts (4), merchants (3), heavy
+    // A surface gun prefers submarines and escorts (4), merchants (3), heavy
     // warships (1); among the contacts it bears on the preferred, then the nearest.
     let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
     let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 1000.0));
@@ -683,7 +682,7 @@ fn ai_guns_prefer_boats_and_escorts_over_heavy_warships_among_what_they_bear_on(
     let near = add_ship(&mut state, 3, Side::Allies, on_bearing(2.0, 2500.0));
     assert_eq!(ai_pick(&mut state, bb, &[escort, near]), Some(near));
     // A surfaced boat ranks with escorts; a dived one is no target unless a periscope of
-    // hers stands out of the water (5.1 (A): a raised periscope is shot at).
+    // hers stands out of the water (a raised periscope is shot at).
     let (mut state, boat, ship) = world(0.0);
     state.bodies[ship.index()].position = on_bearing(0.0, 80_000.0);
     state.bodies[boat.index()].position = on_bearing(0.0, 2000.0);
@@ -744,7 +743,7 @@ fn scope_depth(state: &mut SimState, boat: UnitId) -> f64 {
 
 #[test]
 fn ai_guns_fire_at_a_raised_periscope_and_never_hit_the_hull_under_it() {
-    // 5.1 (A): an escort that sees a dived boat's raised periscope fires at it; the rounds
+    // An escort that sees a dived boat's raised periscope fires at it; the rounds
     // fall round the periscope or strike its mast, never the hull under the water.
     let (mut state, escort, boat, plane) = escort_scene(800.0, GunParams::stand_in_ship_gun());
     state.units[plane.index()].alive = false;
@@ -788,7 +787,7 @@ fn ai_guns_fire_at_a_raised_periscope_and_never_hit_the_hull_under_it() {
 
 #[test]
 fn ai_guns_take_what_they_bear_on_else_the_least_training() {
-    // 5.1 (A): the contacts the gun bears on without training come first; bearing on
+    // The contacts the gun bears on without training come first; bearing on
     // none, the one needing the least training. The mount lies trained on the bow.
     let (mut state, bb) = fleet(GunParams::stand_in_ship_gun());
     let heavy = add_ship(&mut state, 11, Side::Allies, on_bearing(0.0, 2000.0));
@@ -806,7 +805,7 @@ fn ai_guns_take_what_they_bear_on_else_the_least_training() {
 
 #[test]
 fn ai_surface_guns_fire_at_aircraft_only_with_aa_rounds() {
-    // 5.1 (A): a surface gun without AA rounds never fires at aircraft; with them an
+    // A surface gun without AA rounds never fires at aircraft; with them an
     // aircraft (2) ranks over a heavy warship (1).
     let spawn_plane = |state: &mut SimState| {
         let p = state.add_class(UnitClass {

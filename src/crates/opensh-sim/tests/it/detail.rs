@@ -584,9 +584,8 @@ fn stress_detail_far_convoy_runs_as_a_group_and_matches_full_detail_in_sight() {
         collisions(&full),
         collisions(&lod)
     );
-    // Every tick the hulls close again lands a blow of its own (twoteam/
-    // behaviour_spec_two_team.md 6.18 (A), round 9), so a grinding contact counts its blows by
-    // the hulls' fine motion: compare the contacts (a pair's blows less than 5 s apart).
+    // Every tick the hulls close again lands a blow of its own, so a grinding contact counts its
+    // blows by the hulls' fine motion: compare the contacts (a pair's blows less than 5 s apart).
     let contacts = |k: Vec<(u64, u32, u32)>| {
         let mut out: Vec<(u64, u32, u32)> = Vec::new();
         let mut last: BTreeMap<(u32, u32), u64> = BTreeMap::new();

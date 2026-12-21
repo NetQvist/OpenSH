@@ -7,7 +7,7 @@
 //! sound man and the radioman are the radio room's two places (the data's compartment 1,
 //! "radio and sonar", two places, two radiomen in every roster of the three sets): the
 //! first man there the sound man (hydrophone and sonar), the second the radioman (radar,
-//! radar warning receiver, direction finder; twoteam/crew_spec_two_team.md 7.3 (A?), read
+//! radar warning receiver, direction finder; A?; read
 //! from the senses' type numbers; an earlier reading had them the other way round).
 //!
 //! Every order of an officer needs his post held, else it is refused with his post's line

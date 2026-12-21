@@ -38,11 +38,9 @@ pub const MUSEUM_MISSION: &str = "data/Museum/Museum.mis";
 
 /// Simulated seconds stepped at most per frame (a long frame does not stall the menu).
 const MAX_STEP_S: f64 = 0.25;
-/// Share of its top speed a ship of the museum sails at (twoteam/behaviour_spec_two_team.md
-/// 10.4 (A); no data key holds it).
+/// Share of its top speed a ship of the museum sails at (no data key holds it).
 const SHIP_SPEED_SHARE: f64 = 0.4;
-/// Height an aircraft of the museum flies at, metres (twoteam/behaviour_spec_two_team.md
-/// 10.4 (A); no data key holds it).
+/// Height an aircraft of the museum flies at, metres (no data key holds it).
 const AIR_HEIGHT_M: f64 = 130.0;
 /// How far ahead the shown unit's course runs, map metres (it keeps sailing for any time
 /// the page stays open; *ours*).
@@ -398,7 +396,7 @@ impl MuseumWorld {
     }
 
     /// Shows `view`'s unit under way in the scene: ships at 40 % of their top speed,
-    /// aircraft at their top speed 130 m up (twoteam/behaviour_spec_two_team.md 10.4 (A)),
+    /// aircraft at their top speed 130 m up,
     /// on a long straight course from the scene's origin, heading north, fitted for the
     /// version's date. Nothing for a boat (shown as before) or a class that does not load;
     /// the previous unit leaves. The same `view` again changes nothing.

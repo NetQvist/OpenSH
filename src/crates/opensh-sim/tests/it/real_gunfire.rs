@@ -585,7 +585,7 @@ fn real_gunfire_escort_searchlights() {
             state.bodies[boat.index()].speed = 0.0;
             state.sensors.sky = None;
             // Night: the sky clock's clear moonless night (0.14); at 0 the eyes see nothing
-            // by the detection rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A)) and
+            // by the detection rule and
             // the surfaced boat is not heard, so no light would ever have a contact.
             state.sensors.environment.daylight = if night { 0.14 } else { 1.0 };
             state.sensors.environment.visibility = 20_000.0;

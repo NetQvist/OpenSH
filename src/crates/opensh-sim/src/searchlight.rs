@@ -16,8 +16,7 @@
 //!   [`SWEEP_RATE_MIN_DEG_S`]-[`SWEEP_RATE_MAX_DEG_S`] (*reference*), the rate a seeded draw.
 //!   The observed ±45° then ±22°
 //!   on a surfaced boat at night fits a contact first remembered and then held by
-//!   hydrophone or radar while the eyes, their chance cut by the night, never hold it
-//!   (twoteam/behaviour_spec_two_team.md 11.1 (A));
+//!   hydrophone or radar while the eyes, their chance cut by the night, never hold it;
 //! - a shore site's light (no sensors of its own, only its sight): sweeps ±45° while the
 //!   contact is new and ±22.5° once held for [`IDENTIFY_S`] (the observation);
 //! - the beam aims at the contact's last known position (the owner's fix) and the lamp
@@ -55,7 +54,7 @@ pub fn lamps_on(state: &SimState) -> bool {
 
 /// The fixed pointing limit (m): a light turns only on contacts within it, whatever its
 /// lamp's range (the observer, 2026-12-13: "about 2 km", ships and shore batteries alike,
-/// the same in all three sets; twoteam/behaviour_spec_two_team.md 11.1 (A)); also how far a
+/// the same in all three sets; `documentation/open-values/guesses-audit.md`); also how far a
 /// lamp without a record reaches.
 pub const REACH_M: f64 = 2000.0;
 /// Half the beam's opening a lamp without a record lights within (degrees). *Guess*: every
@@ -64,27 +63,23 @@ pub const REACH_M: f64 = 2000.0;
 /// (`Tunable::SearchlightUnrecordedHalfAngle`).
 pub const UNRECORDED_HALF_ANGLE_DEG: f64 = 10.0;
 /// Half the sweep around a contact only remembered (a site's: new) (degrees, *reference*;
-/// the observer; twoteam/behaviour_spec_two_team.md 11.1 (A): 45).
+/// the observer; 45).
 pub const SWEEP_VAGUE_DEG: f64 = 45.0;
 /// Half the sweep around a contact held only by radar, hydrophone or sonar (a site's: held
-/// a while) (degrees, *reference*; the observer's "about 22",
-/// twoteam/behaviour_spec_two_team.md 11.1 (A): 22.5).
+/// a while) (degrees, *reference*; the observer's "about 22").
 pub const SWEEP_FIRM_DEG: f64 = 22.5;
-/// The slowest sweep rate of a remembered contact (degrees per second, *reference*;
-/// twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// The slowest sweep rate of a remembered contact (degrees per second, *reference*).
 pub const SWEEP_RATE_MIN_DEG_S: f64 = 1.5;
-/// The fastest sweep rate of a remembered contact (degrees per second, *reference*;
-/// twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// The fastest sweep rate of a remembered contact (degrees per second, *reference*).
 pub const SWEEP_RATE_MAX_DEG_S: f64 = 4.5;
 /// The sweep rate of a contact held by another sensor than the eyes relative to a
-/// remembered one (*reference*; twoteam/behaviour_spec_two_team.md 11.1 (A): half, so
-/// 0.75-2.25°/s).
+/// remembered one (*reference*; half, so 0.75-2.25°/s).
 pub const SWEEP_PARTIAL_RATE_FACTOR: f64 = 0.5;
-/// How fast the light trains and elevates (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// How fast the light trains and elevates (degrees per second).
 pub const TRAIN_RATE_DEG_S: f64 = 30.0;
-/// Lowest elevation of the beam (degrees; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// Lowest elevation of the beam (degrees).
 pub const ELEVATION_MIN_DEG: f64 = -10.0;
-/// Highest elevation of the beam (degrees; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// Highest elevation of the beam (degrees).
 pub const ELEVATION_MAX_DEG: f64 = 89.0;
 /// Salt of the sweep-rate draws.
 const SWEEP_SALT: u64 = 0x5EA2_C11A_0000;
@@ -326,8 +321,7 @@ pub fn update(state: &mut SimState) {
     for i in 0..state.searchlights.lights.len() {
         let l = &state.searchlights.lights[i];
         // An enemy ship's light re-picks its contact only at her detection rounds and keeps
-        // it in between while it is still one a light can turn on
-        // (twoteam/ai_escorts_spec_two_team.md 2.1 (A)); a shore light and the player's
+        // it in between while it is still one a light can turn on; a shore light and the player's
         // ships every tick.
         let repick = l.unit.is_none_or(|u| {
             state.units.get(u as usize).is_none_or(|info| info.player)
@@ -457,8 +451,8 @@ fn knowledge(state: &SimState, l: &Searchlight, t: u32) -> Option<(DVec3, Option
     remembered.map(|p| (DVec3::new(p.x, truth.y.max(0.0), p.z) + up, Some(1)))
 }
 
-/// The light's preference between kinds of contact (twoteam/ai_escorts_spec_two_team.md
-/// 11.1 (A)): aircraft; then submarines, escorts and heavy warships alike; merchants last.
+/// The light's preference between kinds of contact: aircraft; then submarines, escorts and heavy
+/// warships alike; merchants last.
 fn light_preference(state: &SimState, id: UnitId) -> u8 {
     use crate::ai::kinds::AiKind;
     match AiKind::of(state, id) {
@@ -648,7 +642,7 @@ mod tests {
 
     #[test]
     fn the_pointing_limit_is_fixed_and_the_lamp_sets_the_beams_length() {
-        // twoteam/behaviour_spec_two_team.md 11.1 (A): a 500 m lamp still lights a contact
+        // A 500 m lamp still lights a contact
         // at 1500 m (its beam drawn 500 m); a 4 km lamp does not light one at 3 km.
         let mut s = scene(0.0, 1500.0);
         s.searchlights.lights[0].reach = 500.0;
@@ -758,7 +752,7 @@ mod tests {
 
     #[test]
     fn an_aircraft_and_a_contact_in_sight_are_held_steady() {
-        // 11.1 (A): a contact the ship's own lookouts hold gets a steady beam at once, ships
+        // A contact the ship's own lookouts hold gets a steady beam at once, ships
         // and boats alike; an aircraft too.
         let mut s = scene(0.0, 1000.0);
         s.units[0].kind = UnitKind::Ship;

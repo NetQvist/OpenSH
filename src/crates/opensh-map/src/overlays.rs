@@ -25,8 +25,7 @@ use opensh_core::units::MS_TO_KNOTS;
 use opensh_sim::UnitId;
 
 /// The share of the true range a sound bearing's line is drawn at: 0.9 to 1.1, the same
-/// for a contact every time (twoteam/behaviour_spec_two_team.md 8.8: "give or take about
-/// 10 %").
+/// for a contact every time ("give or take about 10 %").
 fn sound_error(id: UnitId) -> f64 {
     let h = u64::from(id.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
     0.9 + 0.2 * (h % 1000) as f64 / 999.0
@@ -38,9 +37,9 @@ const TORPEDO_DASH: (f64, f64) = (15.0, 2.0);
 
 impl MapState {
     /// Hydrophone bearings: a line from the boat along each sound contact's bearing, as
-    /// long as the contact's true range give or take about 10 % (fixed per contact;
-    /// twoteam/behaviour_spec_two_team.md 8.8 (A)), unless the contact is also held by
-    /// sight. A contact the snapshot no longer has falls back to its range word's band.
+    /// long as the contact's true range give or take about 10 % (fixed per contact), unless the
+    /// contact is also held by sight. A contact the snapshot no longer has falls back to its range
+    /// word's band.
     pub(super) fn draw_sound_bearings(&self, c: &mut Canvas, p: &Plot, snap: &Snapshot) {
         let (Some(own), Some(player)) = (self.own, snap.player.as_ref()) else {
             return;
@@ -212,7 +211,7 @@ impl MapState {
 
     /// The radio contacts: a symbol at the reported position within the data's display
     /// range of the boat, fading evenly over the data's decay time. Shown also with "no
-    /// map contact updates" (spec 8.8).
+    /// map contact updates".
     fn draw_radio_contacts(&self, c: &mut Canvas, p: &Plot) {
         let (Some(own), settings) = (self.own, self.contacts.settings()) else {
             return;
@@ -259,9 +258,8 @@ impl MapState {
             .map(|(id, _)| id)
     }
 
-    /// The picked contact's few lines beside its symbol (twoteam/behaviour_spec_two_team.md
-    /// 8.9 (A)): what it is, its bearing and range from the boat, and its speed and course
-    /// while the fix is current.
+    /// The picked contact's few lines beside its symbol: what it is, its bearing and range from the
+    /// boat, and its speed and course while the fix is current.
     pub(super) fn draw_selected_info(&self, c: &mut Canvas, p: &Plot) {
         let Some(k) = self
             .selected

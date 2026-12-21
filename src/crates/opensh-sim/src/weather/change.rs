@@ -43,14 +43,14 @@ pub(super) fn approach_angle(from: f64, to: f64, step: f64) -> f64 {
 
 /// A random whole step of the cloud, rain or weather level from `u` in `[0, 1)`: a uniform
 /// draw from −4 to +4 cut towards zero, so none [`NO_STEP_SHARE`] of the time and each of
-/// ±1..±[`LEVEL_STEP`] an eighth (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9).
+/// ±1..±[`LEVEL_STEP`] an eighth (`documentation/simulation/sensors-light-weather.md`).
 pub(super) fn level_step(u: f64) -> i64 {
     let span = (LEVEL_STEP + 1) as f64;
     let x = (2.0 * u.clamp(0.0, 1.0) - 1.0) * span;
     (x.trunc() as i64).clamp(-LEVEL_STEP, LEVEL_STEP)
 }
 
-/// A weather change (twoteam/behaviour_spec_two_team.md 5.1, 5.2 (A), corrected in round 9):
+/// A weather change:
 /// a walk from `from`, the levels aimed at before, under `rule` at `now`; `floor` is the
 /// place's least wind ([`wind_floor`]), `r(salt)` the change's draws (one each, in the
 /// order wind, heading, cloud, rain, level). Returns the new levels and the walk's memory.
@@ -160,7 +160,8 @@ pub(super) fn walk_step(
 }
 
 /// The weather level (the mission's `Fog`) under a sky, from the walked level `level`: rain
-/// 3, overcast 1..2, clear or partly cloudy 0..1 (5.2 (A); the walk keeps 0..2).
+/// 3, overcast 1..2, clear or partly cloudy 0..1
+/// (`documentation/simulation/sensors-light-weather.md`; the walk keeps 0..2).
 pub fn weather_level_for_sky(clouds: i64, precip: i64, level: i64) -> i64 {
     if precip > 0 {
         3
@@ -173,8 +174,8 @@ pub fn weather_level_for_sky(clouds: i64, precip: i64, level: i64) -> i64 {
 
 /// The lowest wind (m/s) of a weather change at latitude `lat` (degrees; `None`: unknown,
 /// the Arctic sea type `sea_type` counts as far north): [`WIND_FLOOR`], beyond
-/// [`POLAR_LAT`] north or south `polar`; a set's `least` (GWX 3) everywhere instead (5.1
-/// (A)).
+/// [`POLAR_LAT`] north or south `polar`; a set's `least` (GWX 3) everywhere instead
+/// (`documentation/simulation/sensors-light-weather.md`).
 pub fn wind_floor(lat: Option<f64>, sea_type: Option<i64>, polar: f64, least: Option<f64>) -> f64 {
     if let Some(least) = least {
         return least.max(0.0);

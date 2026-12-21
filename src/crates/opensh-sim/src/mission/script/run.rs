@@ -200,7 +200,7 @@ pub(super) fn leave(s: &MissionScript, state: &mut SimState, events: &mut Vec<Si
 }
 
 /// Takes out the units whose exit date and time have come ([`ExitAt`]; a group whole on
-/// its command unit's, stopped or under way; twoteam/behaviour_spec_two_team.md 9.4 (A)):
+/// its command unit's, stopped or under way; `documentation/simulation/mission-script.md`):
 /// removed, not sunk (`remove_units`); `MissionUnitsLeft`. The player's boat never leaves.
 pub(super) fn exit_units(s: &MissionScript, state: &mut SimState, events: &mut Vec<SimEvent>) {
     if !s.exits.iter().any(|e| e.at <= state.tick) {

@@ -1,7 +1,6 @@
 //! Battery endurance per telegraph step, the recharge curve, charging on the snorkel, the
 //! snorkel's wind limits and diesel overload damage (the observer, 2026-12-12, for the stock
-//! Type VIIC; the packs' patch settings file (data) for the wind limits and the overload values,
-//! twoteam/behaviour_spec_two_team.md 1.14 (A) for the rule;
+//! Type VIIC; the packs' patch settings file (data) for the wind limits and the overload values;
 //! `documentation/simulation/orders-and-power.md`, "Battery").
 
 use crate::common::viic_boat;
@@ -91,7 +90,7 @@ fn endurance_at_each_telegraph_step() {
     assert!(table.windows(2).all(|w| w[0].0 > w[1].0), "{table:?}");
 }
 
-/// twoteam/behaviour_spec_two_team.md 1.1 (A, answered 2026-12-17): the top speed falls with
+/// The top speed falls with
 /// the charge, no plateau; battery damage cuts the power, not the capacity.
 #[test]
 fn top_speed_falls_with_the_charge() {
@@ -114,8 +113,7 @@ fn top_speed_falls_with_the_charge() {
     assert!((battery_speed_factor(1.0, 0.5) - 0.62).abs() < 0.01);
     assert_eq!(battery_speed_factor(1.0, 0.0), 0.0);
     // Damage takes capacity (one zone wrecked: the charge held to half) but does not drain
-    // the battery faster (twoteam/behaviour_spec_two_team.md 1.2 (A),
-    // twoteam/diving_spec_two_team.md 11.2 (A)).
+    // the battery faster.
     let used = |health: f64| {
         let (mut s, id) = boat(50.0, 4.0);
         if health < 1.0 {
@@ -197,13 +195,12 @@ fn stress_battery_recharge_curve_on_the_surface_at_any_speed() {
         let full = s.physics.battery(id);
         println!("{telegraph:?} ({speed:.1} kt): 2 h {half:.3}, 4 h {four:.3}, 5.6 h {full:.3}");
         // The observer: half in about 2 h, 80 % in about 4 h, full in about 5½ h; the charge
-        // law (twoteam/answers_round6_keeping.md B 1.3 (A)): half after 2.2 h, 80 % after
-        // 3.8 h, full after 5.5 h.
+        // law: half after 2.2 h, 80 % after 3.8 h, full after 5.5 h.
         assert!((0.45..0.5).contains(&half), "{half}");
         assert!((0.79..0.86).contains(&four), "{four}");
         assert_eq!(full, 1.0);
         // While the charge runs one diesel charges and only the other drives: flank falls
-        // to about 17 kt × ∛½ = 13.5 kt (twoteam/behaviour_spec_two_team.md 1.3 (A?); the
+        // to about 17 kt × ∛½ = 13.5 kt (A?; the
         // observer's report that charging does not slow her is kept in the notes).
         if telegraph == EngineOrder::Flank {
             assert!((speed - 13.5).abs() < 0.5, "{speed}");
@@ -258,7 +255,7 @@ fn snorkel_charges_as_on_the_surface() {
     assert!((snorkel - surfaced).abs() < 1e-3, "{snorkel} vs {surfaced}");
 }
 
-/// A data set's snorkel rule (OAE; twoteam/diving_spec_two_team.md 6.3 (A)): settled on the
+/// A data set's snorkel rule (OAE): settled on the
 /// snorkel the telegraph is held to 0.45 of flank, 0.25 above the first wind, nothing above
 /// the second (the patch settings file's 10 and 13 m/s); stock: the diesels' full power.
 #[test]

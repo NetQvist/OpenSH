@@ -86,7 +86,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     exploded.clear();
     // Every charge goes off at once on striking a hull (not its own ship's) or the sea bed,
     // a depth charge at its set depth, and none below `LOST_DEPTH`
-    // (twoteam/behaviour_spec_two_team.md 2.4, 2.17 (A)).
+    // (`documentation/open-values/weapons.md`).
     for c in &mut state.asw.charges {
         c.position.y -= c.params.fall_speed * DT;
         let depth = -c.position.y;
@@ -205,8 +205,7 @@ pub(super) fn jolt_boats(
         let roll = JOLT_ROLL * s * sign(away.dot(right));
         let pitch = -JOLT_PITCH * s * sign(away.dot(b.forward()));
         // The push changes her speed by the impulse over her mass in long tons, away from
-        // the charge (2.17 (A), round 9); only its vertical part is kept (no sway or surge
-        // state for a jolt).
+        // the charge; only its vertical part is kept (no sway or surge state for a jolt).
         let mass = match &state.class_of(unit).params {
             ClassParams::Submarine(p) if !crate::physics::SubmarineParams::surfaced(&b) => {
                 p.submerged_mass.max(p.ship.mass)

@@ -383,8 +383,7 @@ fn sinking_times_by_type_follow_history() {
         o[5]
     );
     // A battleship goes down after three or four hits on one side, in minutes: capsized,
-    // or broken where a magazine's explosion (twoteam/behaviour_spec_two_team.md 6.8: strength
-    // from the zone's box) tears the keel.
+    // or broken where a magazine's explosion (strength from the zone's box) tears the keel.
     for o in &o[6..] {
         assert!(
             matches!(o.mode, Some(Capsize | Break))

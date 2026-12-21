@@ -147,7 +147,7 @@ impl Hud {
 
     /// A click on a living man: the second within [`DOUBLE_CLICK_SECONDS`] sends him to a
     /// free slot of another room (the first one in the page's order with a free place;
-    /// twoteam/behaviour_spec_two_team.md 8.13 (A): "he goes to a free slot").
+    /// "he goes to a free slot").
     fn crew_man_click(&mut self, man: (usize, usize)) {
         let double = self
             .crew_man_click

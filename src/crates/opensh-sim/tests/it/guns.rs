@@ -221,8 +221,8 @@ fn ammunition_choice_and_count() {
         station: GunStation::Deck,
         ammo: AmmoKind::ArmourPiercing,
     }));
-    // A dozen seconds: a few hits set off her machinery spaces' fuel and she founders
-    // (twoteam/behaviour_spec_two_team.md 6.8), which ends the firing.
+    // A dozen seconds: a few hits set off her machinery spaces' fuel and she founders, which ends
+    // the firing.
     w.run_until(12.0, |_| false);
     let views = guns::station_views(&w.state, w.boat);
     let ap = views[0]

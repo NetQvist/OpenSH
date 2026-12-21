@@ -10,15 +10,15 @@ pub(super) const HULL_BAR_SALT: u64 = 0x4855_4C4C;
 /// other live hull (falloff of [`explosion_effect`]; contact within [`CONTACT_RADIUS`]; with
 /// a `range`, none beyond it: the cargo explosion's reach),
 /// applied at once with a `Damaged` event per hull. The source is struck as by any blast
-/// (twoteam/behaviour_spec_two_team.md 6.8 (A; A? for the distance)): its girder takes the
+/// (`documentation/simulation/fires.md`; A? for the distance): its girder takes the
 /// whole strength less the fall-off by the distance from the blast to the nearest part of
 /// its hull box (inside it: none), with the critical roll (magazine) but no new hole (the
 /// blast vents through the decks, and the hit that set it off has already holed the hull),
 /// stopped only by the hull's armour bar ([`cargo_blast_lands`]: a cargo blast pierces
 /// [`CARGO_BLAST_PIERCING`], so only a hull of armour 80 or more can stop it; the same for
 /// every other hull it reaches). Her own burn zones take the blast by their distance from
-/// it, so a box it brings to whole explodes in turn (`fire::hit`); they meet no bar (6.8
-/// (A), round 5: the piercing reaches their armour).
+/// it, so a box it brings to whole explodes in turn (`fire::hit`); they meet no bar
+/// (the piercing reaches their armour).
 pub(crate) fn explode(
     state: &mut SimState,
     source: UnitId,
@@ -128,11 +128,10 @@ pub(crate) fn explode(
 }
 
 /// Whether a cargo blast of `charge` (damage-model units, after its fall-off) at the hull
-/// of `id` clears the hull's armour bar (twoteam/behaviour_spec_two_team.md 6.8 (A), round
-/// 5): (her `ArmorLevel` − [`CARGO_BLAST_PIERCING`] × a factor drawn within ±
-/// `Penetration Threshold`) × `Armor Level Factor` ([`hull_bar`]), the blow on the data's
-/// scale ([`EffectScale::effect`]). Nothing for any hull below armour 80; a hull without
-/// armour data takes every blast.
+/// of `id` clears the hull's armour bar (`documentation/simulation/fires.md`): (her `ArmorLevel` −
+/// [`CARGO_BLAST_PIERCING`] × a factor drawn within ± `Penetration Threshold`) × `Armor Level
+/// Factor` ([`hull_bar`]), the blow on the data's scale ([`EffectScale::effect`]). Nothing for any
+/// hull below armour 80; a hull without armour data takes every blast.
 pub(super) fn cargo_blast_lands(state: &SimState, id: UnitId, charge: f64, salt: u64) -> bool {
     let Some(row) = state.damage.rows.get(id.index()) else {
         return true;
@@ -382,7 +381,7 @@ pub(super) fn keel_load(
     Some(true)
 }
 
-/// A collision's small blast (twoteam/behaviour_spec_two_team.md 6.18 (A)) on the keel boxes
+/// A collision's small blast (`documentation/simulation/collisions.md`) on the keel boxes
 /// of ship `unit`: `effect` (the hull's figure, effect units) × the fall-off
 /// ([`blast_fall`], [`COLLISION_BLAST_INNER`]–[`COLLISION_BLAST_OUTER`]) by the distance from
 /// `position` (mission frame) to each box, nothing where the blow is below the box's own
@@ -526,11 +525,10 @@ fn room_blow(
 /// ([`blast_fall`]) at the distance to the nearest point of its own box
 /// ([`compartment_distances`]) against its whole `HitPoints`, the same share added to its
 /// hole when the blast lies below the sea, its equipment with it; a room at its hit points
-/// is destroyed. The hull's armour is a bar (twoteam/diving_spec_two_team.md 8.2 (A), round
-/// 4): a blow below (armour level − the record's `AP` × 0.8–1.2) × 4 takes nothing from the
-/// hull. Without a record the hull takes the hit's charge and the nearest room its share.
-/// A torpedo's warhead may set off a critical zone ([`boat_critical`]). Close blasts add
-/// up: the hull is not restored at sea.
+/// is destroyed. The hull's armour is a bar (`documentation/simulation/damage.md`): a blow below
+/// (armour level − the record's `AP` × 0.8–1.2) × 4 takes nothing from the hull. Without a record
+/// the hull takes the hit's charge and the nearest room its share. A torpedo's warhead may set off
+/// a critical zone ([`boat_critical`]). Close blasts add up: the hull is not restored at sea.
 pub(super) fn boat_blast(state: &mut SimState, hit: &Hit, salt: u64, events: &mut Vec<SimEvent>) {
     let i = hit.unit.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
@@ -603,7 +601,7 @@ pub(super) fn boat_blast(state: &mut SimState, hit: &Hit, salt: u64, events: &mu
 /// A blow on a submarine that is no blast (a collision landing as [`collision_hit`], a net,
 /// a homing weapon's contact, the sea floor's side contact): `hit.charge` (hull hit points,
 /// the realism's factor on top) off the hull, and on every room a collision's small blast
-/// (twoteam/behaviour_spec_two_team.md 6.18 (A)): the charge on the data's scale (over
+/// (`documentation/simulation/collisions.md`): the charge on the data's scale (over
 /// [`HULL_POINT_HIT_POINTS`]) × the fall-off ([`blast_fall`], [`COLLISION_BLAST_INNER`]–
 /// [`COLLISION_BLAST_OUTER`]) at the distance to its box, against its whole `HitPoints`, holed
 /// as much when the blow lies within [`BREACH_MAX_HEIGHT`] of the sea. No breach of its own:

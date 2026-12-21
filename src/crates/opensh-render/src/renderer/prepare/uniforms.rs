@@ -141,7 +141,7 @@ impl Renderer {
         // The tint over the under-water picture, by the depth of a point out along the
         // lines of sight of its top and bottom edges (`UnderwaterLook::tint_along`), laid only
         // on the part of the picture whose near-plane point is below the surface above the
-        // camera (`waterline_cut`; twoteam/answers_round7_misc_water.md r6water (A)).
+        // camera (`waterline_cut`; `documentation/rendering/under-water/exposure-and-tint.md`).
         let cut = (frame_uniforms.water[1] > 0.5)
             .then(|| {
                 waterline_cut(

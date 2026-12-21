@@ -73,7 +73,7 @@ impl Campaign {
     }
 
     /// Rolls each copy of each template of the group: present or not, its class and name.
-    /// The leader always comes (twoteam/behaviour_spec_two_team.md 9.1 (A)): the command
+    /// The leader always comes: the command
     /// entry is raised to at least one unit when all its copies fail their roll, and a
     /// group whose command entry has no class free on the date has no leader, so no unit
     /// at all (the instance is not made).
@@ -220,8 +220,8 @@ impl Campaign {
     }
 
     /// Units of an active scripted or land group (the command unit's window decides: the
-    /// members are not checked one by one, twoteam/behaviour_spec_two_team.md 9.4 (A), round
-    /// 5), followers without a path keeping their start offset from the command unit.
+    /// members are not checked one by one), followers without a path keeping their start offset
+    /// from the command unit.
     pub(super) fn compose_scripted(
         &self,
         g: &ScriptedGroup,

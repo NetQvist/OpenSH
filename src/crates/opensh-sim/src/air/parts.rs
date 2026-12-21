@@ -1,4 +1,4 @@
-//! Aircraft damaged part by part (twoteam/behaviour_spec_two_team.md 11.4 (A)): the
+//! Aircraft damaged part by part: the
 //! aircraft's `.zon` damage boxes (`notes/formats/zon.md`, placed through the model's node
 //! chain as the ships' zones, `fire::data::placed_boxes`) with their `Zones.cfg` zones
 //! (`HitPoints`, `Multiplier`, `Armor Level`; the `[Global Params]` armour rule), shell
@@ -13,16 +13,16 @@ use crate::fire::data::{ZoneTable, placed_boxes};
 use crate::guns::data::AmmoDamage;
 
 /// A wing more than this share destroyed, or the tail as a whole, brings the aircraft
-/// down (twoteam/behaviour_spec_two_team.md 11.4 (A): "more than half destroyed").
+/// down (`documentation/simulation/aircraft.md`; "more than half destroyed").
 pub const WING_CRASH_SHARE: f64 = 0.5;
-/// The engines and propellers together this share destroyed bring it down (11.4 (A):
-/// "half gone").
+/// The engines and propellers together this share destroyed bring it down
+/// (`documentation/simulation/aircraft.md`; "half gone").
 pub const POWER_CRASH_SHARE: f64 = 0.5;
-/// An aircraft flying lower than this (m) and still descending strikes the sea (11.4
-/// (A): "below about 2 m").
+/// An aircraft flying lower than this (m) and still descending strikes the sea
+/// (`documentation/simulation/aircraft.md`; "below about 2 m").
 pub const CRASH_HEIGHT: f64 = 2.0;
 /// The angle a downed aircraft glides at with its engines off (rad). *Guess* (a glide of
-/// about 1 in 7 for the era's aircraft; 11.4 (A) gives the glide, not its angle).
+/// about 1 in 7 for the era's aircraft; only the glide is given, not its angle).
 pub const GLIDE_ANGLE: f64 = 0.14;
 
 /// What a damage box of an aircraft is, by its `Zones.cfg` zone name (*data*: the
@@ -119,7 +119,7 @@ pub fn zones_of(vfs: &Vfs) -> std::sync::Arc<(ZoneTable, Penetration)> {
 
 /// The share (0..1) of a burst's effect that reaches a point `d` m from it: all within
 /// the round's `MinRadius`, falling linearly to nothing at its `MaxRadius` (our reading of
-/// the radii; 11.4 (A): "damage falls off within the burst radius").
+/// the radii; "damage falls off within the burst radius").
 pub fn falloff(d: f64, damage: &AmmoDamage) -> f64 {
     let (lo, hi) = (damage.min_radius.max(0.0), damage.max_radius.max(0.0));
     if d <= lo {

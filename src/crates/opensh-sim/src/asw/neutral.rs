@@ -1,4 +1,4 @@
-//! Neutrals turn on an offender (twoteam/ai_escorts_spec_two_team.md 1.3 (A)): a neutral is
+//! Neutrals turn on an offender: a neutral is
 //! hostile to nobody until it is hit; the unit that hit it then counts as hostile to every
 //! neutral for 24 hours of game time, the clock starting again at 24 hours each time any
 //! unit detects the offender. Model in `documentation/simulation/escorts/contacts-and-crews.md`, "Neutrals".
@@ -8,12 +8,12 @@ use crate::state::{Side, SimState, UnitId};
 use crate::time::{DT, Tick};
 
 /// How long an offender stays hostile to every neutral after the hit or its last detection
-/// (s; 1.3 (A): 24 hours of game time).
+/// (s; 24 hours of game time).
 pub const OFFENDER_TIME: f64 = 24.0 * 3600.0;
 
 /// Whether units `a` and `b` are hostile to each other: their sides are
 /// (`sensors::acoustic::hostile`), or one is neutral and the other an offender whose clock
-/// still runs (1.3 (A)).
+/// still runs (`documentation/simulation/detail-levels.md`).
 pub fn hostile_units(state: &SimState, a: UnitId, b: UnitId) -> bool {
     let (Some(ua), Some(ub)) = (state.units.get(a.index()), state.units.get(b.index())) else {
         return false;

@@ -4,14 +4,15 @@
 
 use super::*;
 
-/// Fill of a room from which "heavy flooding" is called (twoteam/behaviour_spec_two_team.md
-/// 6.14 (A), corrected: from 35 %; no data key holds it).
+/// Fill of a room from which "heavy flooding" is called (`documentation/open-values/damage.md`;
+/// corrected: from 35 %; no data key holds it).
 pub(super) const FLOODING_HEAVY: f64 = 0.35;
-/// Fill of a room from which "critical flooding" is called (6.14 (A): from 60 %).
+/// Fill of a room from which "critical flooding" is called (`documentation/open-values/damage.md`;
+/// from 60 %).
 pub(super) const FLOODING_CRITICAL: f64 = 0.6;
 
 /// The flooding call of a room by its fill (0: "flooding" as soon as it holds any water,
-/// 1: heavy, 2: critical; strings 592..594, twoteam/behaviour_spec_two_team.md 6.14 (A));
+/// 1: heavy, 2: critical; strings 592..594; `documentation/game/event-log.md`);
 /// `None` while it is dry (a leak with no water in yet calls nothing).
 pub(super) fn flooding_line(fill: f64, _leaking: bool) -> Option<u8> {
     if fill <= 0.0 {
@@ -110,7 +111,7 @@ impl EventLog {
     }
 
     /// Whether a new "Ship spotted" of `target` is reported as smoke on the horizon
-    /// ([`SmokeRule`]; twoteam/crew_reports_spec_two_team.md 10.1 (A)): the packs' rule,
+    /// ([`SmokeRule`]; `documentation/game/event-log.md`): the packs' rule,
     /// by day (the packs' documents), the boat surfaced, clear weather or light fog, some
     /// group of enemy warships or merchants of at least the lowest convoy class anywhere in
     /// the contact plot (the new ship's group or another, a group known by radio too:
@@ -229,8 +230,7 @@ impl EventLog {
         // Each room's flooding call once per band (592 / 593 / 594, for every room): a band's
         // call is made on entering it unless made already; entering a band clears the calls
         // of the bands below it, and an empty room clears all three, so a level that falls
-        // back into a lower band and rises again is called again
-        // (twoteam/behaviour_spec_two_team.md 6.14 (A)).
+        // back into a lower band and rises again is called again.
         self.flooding.resize(p.compartments.len(), 0);
         for (said, c) in self.flooding.iter_mut().zip(&p.compartments) {
             match flooding_line(c.flooding, c.leaking) {

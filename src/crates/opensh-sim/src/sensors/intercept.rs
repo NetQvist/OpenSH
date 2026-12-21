@@ -110,7 +110,7 @@ fn listens(state: &SimState, i: usize) -> bool {
 
 /// Once a simulated second: every listener hears the emitting radars in range.
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
-    // Off unless a mod's tuning asks (twoteam/behaviour_spec_two_team.md 2.13 (A)).
+    // Off unless a mod's tuning asks.
     if !state.tuning.enemy_radar_intercept {
         return;
     }

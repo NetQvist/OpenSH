@@ -55,7 +55,7 @@ fn assert_pack_reload_rules(t: &Tuning, id: ProfileId) {
 fn real_profile_tuning_stock_is_unchanged() {
     if let Some(mut t) = tuning("OPENSH_DATA", ProfileId::Stock) {
         // The environment data's wind rates are read in every set, stock too: 0.01 m/s and
-        // 0.01° per game second (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9).
+        // 0.01° per game second.
         let (a, b) = t.weather.wind_rates.take().expect("wind rates");
         assert!(
             (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
@@ -93,17 +93,17 @@ fn real_profile_tuning_oae() {
         assert_eq!(t.night_visibility, 0.5);
         assert!((t.periscope_blur_speed.unwrap() - 5.0 * KNOT).abs() < 1e-9);
         assert!((t.periscope_max_speed.unwrap() - 7.5 * KNOT).abs() < 1e-9);
-        // The global tuning file's random crush depth (twoteam/diving_spec_two_team.md 8.5).
+        // The global tuning file's random crush depth.
         assert_eq!(t.crush_depth_spread, Some(0.05));
         assert!(t.crash_tank_fix);
         // the patch settings file Val20/21 (snorkel winds), Val9..16 (diesels).
         let w = t.snorkel_wind.expect("snorkel wind limits");
         assert_eq!((w.slow, w.max), (10.0, 13.0));
         // The packs ship the overload off and no data file switches it on (profile
-        // `[DAMAGE] DieselOverload`, absent; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+        // `[DAMAGE] DieselOverload`, absent).
         assert!(t.diesel_overload.is_none());
-        // The pack's weather rules (profile `[WEATHER]`; twoteam/behaviour_spec_two_team.md
-        // 5.1 (A)); the patch settings file's Val22/23 are not used.
+        // The pack's weather rules (profile `[WEATHER]`); the patch settings file's Val22/23 are
+        // not used.
         let w = t.weather;
         assert_eq!(w.fixed_interval_h, Some(18.0));
         assert!(w.random_first && w.storm_end);
@@ -112,8 +112,7 @@ fn real_profile_tuning_oae() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Redraw);
         assert_eq!(w.least_wind, None);
         assert!(!t.wind_cuts_orders);
-        // The environment data's wind rates, 0.01 m/s and 0.01° per game second (5.1 (A),
-        // round 9).
+        // The environment data's wind rates, 0.01 m/s and 0.01° per game second.
         let (a, b) = w.wind_rates.expect("wind rates");
         assert!(
             (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
@@ -191,14 +190,14 @@ fn real_profile_tuning_gwx() {
         assert_eq!(t.night_visibility, 0.5);
         // The patch settings file holds the periscope speeds (Val18/19: 4.5, 7.0), but GWX
         // ships the rule off (profile `[SENSORS] PeriscopeRule`;
-        // twoteam/diving_spec_two_team.md 7.2 (A)).
+        // `documentation/simulation/fidelity.md`).
         assert!(t.periscope_blur_speed.is_none() && t.periscope_max_speed.is_none());
         assert!(t.crash_tank_fix && t.crush_depth_spread.is_none());
         // the patch settings file Val9..16, Val22/23; its snorkel winds (Val20/21: 10, 15)
         // stay unused, GWX shipping the snorkel rule off (profile `[DIVING] SnorkelRule`).
         assert!(t.snorkel_wind.is_none());
         // The packs ship the overload off and no data file switches it on (profile
-        // `[DAMAGE] DieselOverload`, absent; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+        // `[DAMAGE] DieselOverload`, absent).
         assert!(t.diesel_overload.is_none());
         let w = t.weather;
         assert_eq!(w.fixed_interval_h, None);
@@ -207,8 +206,7 @@ fn real_profile_tuning_gwx() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Fold);
         assert_eq!(w.least_wind, Some(3.0));
         assert!(t.wind_cuts_orders);
-        // The environment data's wind rates, 0.01 m/s and 0.01° per game second (5.1 (A),
-        // round 9).
+        // The environment data's wind rates, 0.01 m/s and 0.01° per game second.
         let (a, b) = w.wind_rates.expect("wind rates");
         assert!(
             (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,

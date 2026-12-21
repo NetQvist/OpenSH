@@ -108,7 +108,7 @@ pub(super) fn scripted_entry(group: ScriptedGroup) -> ScriptedEntry {
 /// group's speed and is removed at its last waypoint with `DeleteOnLastWaypoint`.
 /// Groups whose route never ends (a back jump of 100 %, a leg without speed, or no
 /// `DeleteOnLastWaypoint`) keep every instance a successful roll made: each roll makes a
-/// new one, and none goes (twoteam/behaviour_spec_two_team.md 9.1 (A)). Of the rolls
+/// new one, and none goes (`documentation/campaign/layers.md`). Of the rolls
 /// before a patrol's start only those of the last running time of the route (one pass of
 /// it; [`HEAD_START_CAP_MIN`], three weeks, when none can be worked out) are placed; `origin` is the patrol's start (the asked time itself
 /// when the campaign has none), and every later roll up to `t` adds an instance. Routes
@@ -128,13 +128,13 @@ pub(super) fn random_instances(
     reroutes: &Reroutes,
 ) -> Vec<Placed> {
     let g = &e.group;
-    // A random group's `DelayMin` has no effect (twoteam/behaviour_spec_two_team.md 9.1
-    // (A?), corrected: the rolls count from the group's own entry date and time).
+    // A random group's `DelayMin` has no effect (`documentation/simulation/mission-script.md`; A?;
+    // corrected: the rolls count from the group's own entry date and time).
     let first = g.window.entry.0;
     let last_time = t.0.min(g.window.exit.0.saturating_sub(1));
     let interval = g.interval_min;
-    // The first roll is one interval after the start (twoteam/behaviour_spec_two_team.md
-    // 9.1a (A)); without an interval there is the one attempt at the start.
+    // The first roll is one interval after the start; without an interval there is the one attempt
+    // at the start.
     let k_first = i64::from(interval > 0);
     if last_time < first + k_first * interval {
         return Vec::new();
@@ -230,7 +230,7 @@ pub(super) fn place_random(
         PathEnd::Delete
     } else {
         // Without `DeleteOnLastWaypoint` an instance sails straight on at the last
-        // waypoint's speed (twoteam/behaviour_spec_two_team.md 9.1 (A)).
+        // waypoint's speed.
         PathEnd::Continue
     };
     let motion = route::walk(

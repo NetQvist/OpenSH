@@ -165,8 +165,7 @@ impl BoardReader {
         for (t, raw) in b.radio.iter().skip(self.radio_seen) {
             let (_, _, _, h, m) = t.ymd_hm();
             let (category, text) = radio_category(raw);
-            // Headquarters' messages: the data's layout, headed by their kind
-            // (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+            // Headquarters' messages: the data's layout, headed by their kind.
             let e = b.radio_format.entry(text);
             radio.push(opensh_ui::hud::LogLine {
                 time: (h as u8, m as u8),

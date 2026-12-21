@@ -8,7 +8,7 @@ use crate::tunables::Tunable;
 /// the conditions and what follows them (sensors' visibility, the sky's cover, the sea).
 /// Runs first in the tick (`step`). Without weather ([`SimState::weather`] `None`) it does
 /// nothing. The interval is re-read every second from the date and the latitude
-/// ([`season_place`]; twoteam/behaviour_spec_two_team.md 5.1 (A)) and counts from the last
+/// ([`season_place`]; `documentation/simulation/sensors-light-weather.md`) and counts from the last
 /// change. With `WeatherRule::change_at_start` (OAE) the first change comes at the first
 /// update, before the first interval; none while the weather is held or a forced change is
 /// due then.
@@ -186,7 +186,7 @@ fn change_now(
 
 /// The day of the year (as [`season_share`] counts it) and the latitude (degrees, + north)
 /// the weather's interval is read at: the mission's sky clock now, at the player's boat,
-/// re-read at every update (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9: in a career
+/// re-read at every update (`documentation/simulation/sensors-light-weather.md`; in a career
 /// and in single missions; computer-controlled units are never used). Without a player's
 /// boat, no latitude. Without a sky clock: the middle of the region's `month` (unknown:
 /// April), no latitude.

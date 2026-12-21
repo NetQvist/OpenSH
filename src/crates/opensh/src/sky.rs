@@ -191,7 +191,7 @@ pub fn mission_weather(
 /// fading in with the first rain. The visibility drawn is the fog's × the night's factor
 /// (`WeatherView::night`, a data set's night fog distances), as the watch's.
 ///
-/// The fog is one everywhere (twoteam/behaviour_spec_two_team.md 5.3 (A)).
+/// The fog is one everywhere (`documentation/simulation/sensor-factors.md`).
 pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
     use opensh_render::{CloudKind, PrecipitationKind};
     let c = &v.conditions;

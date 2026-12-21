@@ -3,7 +3,7 @@
 //! A route starts at the group's or unit's own position with its own speed and runs
 //! through the waypoints in order. A waypoint's `Speed` applies from that waypoint on
 //! (no `Speed` key, NaN, keeps the current speed; 0 stops the unit at that waypoint for
-//! good, twoteam/behaviour_spec_two_team.md 9.4 (A), as in the sim's mission loader). On reaching waypoint `k`
+//! good, as in the sim's mission loader). On reaching waypoint `k`
 //! with `Loop = L`, the next waypoint is `L` (a 0-based index) with `LoopProbability`
 //! percent, else `k + 1`: in the random layer most such jumps point *forward* (2229 of
 //! 3094 stock jumps skip exactly one waypoint at 50 %, i.e. alternative routes), the rest
@@ -48,8 +48,8 @@ pub(crate) enum PathEnd {
     /// The unit stops at the last waypoint.
     Stop,
     /// The unit takes the last waypoint's speed and sails straight on along its heading
-    /// (a random group's instance without `DeleteOnLastWaypoint`, twoteam/
-    /// behaviour_spec_two_team.md 9.1 (A)); with a speed of 0 it stays there.
+    /// (a random group's instance without `DeleteOnLastWaypoint`); with a speed of 0 it stays
+    /// there.
     Continue,
 }
 
@@ -239,8 +239,8 @@ pub(crate) fn walk(
 }
 
 /// The straight run through the listed waypoints at the group's speed to the first and each
-/// waypoint's speed after, in minutes; back jumps are not followed (twoteam/
-/// behaviour_spec_two_team.md 9.1 (A)). `None` when no running time can be worked out: no
+/// waypoint's speed after, in minutes; back jumps are not followed
+/// (`documentation/campaign/layers.md`). `None` when no running time can be worked out: no
 /// waypoints, a leg without speed, or a waypoint before the last at speed 0.
 pub(crate) fn running_time(
     start: (f64, f64),

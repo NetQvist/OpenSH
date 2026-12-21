@@ -6,7 +6,7 @@
 //! patch's north-west corner and its stored rotation. `Terrain.cfg` names a patch per
 //! terrain type and season (`ForestName`, [`crate::landcover::TerrainTypeDef::forest`]).
 //!
-//! Stamping (`twoteam/behaviour_spec_two_team.md` 5.16 (A); the data says only which patch a
+//! Stamping (`documentation/rendering/forests.md`; the data says only which patch a
 //! terrain type carries): the map is cut into [`TILE`] squares anchored at map 0/0; each
 //! coastal square without buildings gets ONE copy of the patch the terrain type at the
 //! square's centre carries on the day, centred within [`CENTRE_SCATTER`] of the square's centre and turned by a random
@@ -24,11 +24,11 @@ use crate::landcover::LandCover;
 /// Virtual folder of the patches.
 pub const FORESTS_DIR: &str = "data/Terrain/Forests";
 
-/// Side of a forest square (map metres; spec 5.16 (A): the 5 km terrain tile).
+/// Side of a forest square (map metres; the 5 km terrain tile).
 pub const TILE: f64 = 5_000.0;
 
-/// How far (metres) a patch's centre may lie from its square's centre, each way (spec 5.16
-/// (A): within 1 km).
+/// How far (metres) a patch's centre may lie from its square's centre, each way
+/// (within 1 km).
 pub const CENTRE_SCATTER: f64 = 1_000.0;
 
 /// Metres per scene-file unit (`opensh_formats::scene`, the shared container's frame).
@@ -157,8 +157,8 @@ impl ForestSet {
 /// Where trees may stand.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ForestRules {
-    /// Lowest ground (metres): trees on lower ground are dropped (`twoteam/
-    /// behaviour_spec_two_team.md` 5.16 (A): 6 m; no data key holds it, `Terrain.cfg`'s
+    /// Lowest ground (metres): trees on lower ground are dropped
+    /// (`documentation/rendering/forests.md`; 6 m; no data key holds it, `Terrain.cfg`'s
     /// `MaxHeightForTex01` is the beach texture's top).
     pub min_height: f32,
 }

@@ -42,7 +42,7 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     // the team (none while silent, manual, unless the boat must pump, `physics`).
     repair::upkeep(state, id, events);
     hurt_crew(state, id);
-    // Drawn once for the mission; a loaded game draws again at the save time (8.5 (A?)).
+    // Drawn once for the mission; a loaded game draws again at the save time (A?).
     if state.damage.rows[i].crush_spread.0.is_none() {
         state.damage.rows[i].crush_spread = Drawn(Some(crush_spread(state, id)));
     }
@@ -55,8 +55,8 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     };
     let body = state.bodies[i];
     let tick = state.tick;
-    // The pumps move ballast and trim water only, never flood water (twoteam/
-    // behaviour_spec_two_team.md 6.16 (A)): what `physics` counts as pumped is dropped.
+    // The pumps move ballast and trim water only, never flood water: what `physics` counts as
+    // pumped is dropped.
     let _ = state.physics.take_pumped_out(id);
     let row = &mut state.damage.rows[i];
     let Some(hull) = row.hull.filter(|h| h.submarine) else {
@@ -72,7 +72,7 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     {
         // Straight-line wear from the start to the `.zon`'s `CrashSpeed` at the effective
         // crush depth and on beyond it; the wear lowers the crush depth, so she wears
-        // faster and faster (twoteam/diving_spec_two_team.md 8.3 (A), corrected: no
+        // faster and faster (`documentation/simulation/damage.md`; corrected: no
         // further factor). `CrashSpeed` is in the `.zon` hull's own hit points.
         let start = CRUSH_START * crush;
         let share = row

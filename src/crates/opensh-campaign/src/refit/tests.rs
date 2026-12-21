@@ -227,7 +227,7 @@ fn a_new_boat_takes_its_types_days_in_the_yard() {
     assert_eq!(c.date, CampaignTime::parse("1940-06-29T08:00").unwrap());
 }
 
-/// The emblems by the earned renown (twoteam/behaviour_spec_two_team.md 4.21): none below
+/// The emblems by the earned renown (`documentation/open-values/career.md`): none below
 /// `FirstRankRenown`, the current flotilla's badge from it, the personal pictures too from
 /// `SecondRankRenown`, other flotillas' badges never; spending does not take the right
 /// away; a chosen emblem stays with a new boat.

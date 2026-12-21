@@ -371,7 +371,7 @@ fn manual_targeting_lock_gives_the_bearing_only() {
     assert_eq!((t.range, t.target_speed), (0.0, 0.0));
 }
 
-/// twoteam/behaviour_spec_two_team.md 3.7 (A): with the packs' range steps the weapons
+/// With the packs' range steps the weapons
 /// officer's range is rounded (here 100 m up to 2 km); stock keeps it exact.
 #[test]
 fn the_estimate_range_is_rounded_by_the_data_sets_steps() {
@@ -506,7 +506,7 @@ fn salvo_fires_at_the_interval_and_fans_over_the_spread() {
     assert!(fired(&again).is_empty());
 }
 
-/// twoteam/behaviour_spec_two_team.md 3.4 (A): each torpedo room fires on its own, so a stern
+/// Each torpedo room fires on its own, so a stern
 /// shot goes while a bow salvo is still running, but a second bow order is refused.
 #[test]
 fn bow_and_stern_rooms_fire_independently() {

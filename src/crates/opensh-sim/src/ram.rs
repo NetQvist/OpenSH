@@ -1,10 +1,9 @@
 //! Ramming (`documentation/simulation/ai.md`, "Ramming").
 //!
-//! No ship turns towards a boat in order to ram it; there is no ramming decision
-//! (twoteam/ai_escorts_spec_two_team.md 7.5 (A)). A ship heavier than 800 long tons simply
-//! does not steer clear of a hostile submarine (`avoid`), so a heavy hull runs over a boat
-//! in its path by keeping on; an escort on an attack run steers through the lead point at
-//! full speed (`asw`), which rams a visible boat near the surface. Merchants make no runs:
+//! No ship turns towards a boat in order to ram it; there is no ramming decision. A ship heavier
+//! than 800 long tons simply does not steer clear of a hostile submarine (`avoid`), so a heavy hull
+//! runs over a boat in its path by keeping on; an escort on an attack run steers through the lead
+//! point at full speed (`asw`), which rams a visible boat near the surface. Merchants make no runs:
 //! they keep their course and station (an attacked unarmed one runs and zig-zags, `ai`).
 //! The collision itself is `collision`'s. This module keeps the helpers others share.
 

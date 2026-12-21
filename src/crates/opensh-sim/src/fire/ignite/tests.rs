@@ -277,10 +277,9 @@ fn the_critical_chance_is_the_struck_zones_or_the_fallback_without_data() {
     );
 }
 
-/// A collision lands like a small blast at the contact point (twoteam/behaviour_spec_two_team.md
-/// 6.18 (A), round 9): whole within 1 m of a zone's box, a sixteenth at 5 m, nothing past it;
-/// a blow below the zone's own bar (its `Armor Level` less the blow's piercing, × the factor;
-/// none for an armour of -1) does nothing.
+/// A collision lands like a small blast at the contact point: whole within 1 m of a zone's box, a
+/// sixteenth at 5 m, nothing past it; a blow below the zone's own bar (its `Armor Level` less the
+/// blow's piercing, × the factor; none for an armour of -1) does nothing.
 #[test]
 fn a_collision_lands_as_a_small_blast_against_the_zones_bars() {
     // The zone's box spans 1–3 m up; points straight above it.

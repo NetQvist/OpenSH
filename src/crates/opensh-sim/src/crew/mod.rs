@@ -230,8 +230,7 @@ pub struct CrewMember {
     pub grade: u8,
     qualifications: u16,
     /// The order the qualifications were stored in (roster `Qualification0..`, then those
-    /// gained, added at the end; twoteam/crew_spec_two_team.md 3.2 (A)): ids as numbers. A
-    /// save without it lists them in id order.
+    /// gained, added at the end): ids as numbers. A save without it lists them in id order.
     qualification_order: Vec<u8>,
     /// Experience points.
     pub experience: f64,
@@ -263,14 +262,15 @@ pub struct CrewMember {
     /// in (0: none given).
     pub voice: u8,
     /// His fatigue ceiling is the rank's `FatigueMax` × (1 − this): a share (the Wound
-    /// Badge's `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax`, *data*; twoteam/
-    /// crew_spec_two_team.md 5.3 (A)).
+    /// Badge's `Basic.cfg [MEDALS_CREW] DecreaseFatigueMax`, *data*;
+    /// `documentation/simulation/crew.md`).
     pub fatigue_ceiling_cut: f64,
     /// His morale floor is the rank's `MoraleMin` × (1 + this): a share (the U-Boat War
-    /// Badge's `IncreaseMoraleMin`, *data*; 5.3 (A)); morale found below it is raised to it.
+    /// Badge's `IncreaseMoraleMin`, *data*; `documentation/simulation/crew.md`); morale found below
+    /// it is raised to it.
     pub morale_floor_raise: f64,
     /// He holds the German Cross or the Knight's Cross: fatigue 0 and morale 1.0 whatever
-    /// his rank (twoteam/crew_spec_two_team.md 5.3 (A)).
+    /// his rank (`documentation/simulation/crew.md`).
     pub fatigue_immune: bool,
 }
 
@@ -374,9 +374,8 @@ pub enum EfficiencyLevel {
 }
 
 impl EfficiencyLevel {
-    /// The level's value in play: None 0, Minimal 0.33, Normal 0.66, High 1.0
-    /// (twoteam/crew_spec_two_team.md 3.4 (A)); the torpedo rooms' reload pace (7.1) and the
-    /// radio room's single men's sensor factors (7.3).
+    /// The level's value in play: None 0, Minimal 0.33, Normal 0.66, High 1.0; the torpedo rooms'
+    /// reload pace (7.1) and the radio room's single men's sensor factors (7.3).
     pub fn value(self) -> f64 {
         match self {
             EfficiencyLevel::None => 0.0,
@@ -386,8 +385,8 @@ impl EfficiencyLevel {
         }
     }
 
-    /// OpenSH's older multiplier, kept where the specification finds no crew effect yet to
-    /// observe (diving and steering, twoteam/crew_spec_two_team.md 7.6 (A?)) and for the
+    /// OpenSH's older multiplier, kept where no crew effect is known yet to
+    /// observe (diving and steering; A?) and for the
     /// damage code's local crews: None 0, Minimal 0.5, Normal 1, High 1.25. *(guess)*
     pub fn factor(self) -> f64 {
         match self {
@@ -402,7 +401,7 @@ impl EfficiencyLevel {
 impl EfficiencyLevel {
     /// Speed of the torpedo room's reloads and transfers relative to a High crew (the work
     /// times are the fresh-crew times): the level's [`EfficiencyLevel::value`], None 0,
-    /// Minimal 1/3, Normal 2/3, High 1 (twoteam/crew_spec_two_team.md 7.1 (A); the same as
+    /// Minimal 1/3, Normal 2/3, High 1 (`documentation/simulation/crew.md`; the same as
     /// fitted to the observer's play, 2026-12-12: fresh crew 8 min, a tired room 12, a badly
     /// undermanned one 24 with realistic reload on; 120 s at the default crew with it off,
     /// a fresh crew taking 80 s).
@@ -649,7 +648,7 @@ pub struct Crew {
     /// `on_deck`; `None` while they are below.
     deck_since: Option<crate::time::Tick>,
     /// Rooms fully flooded or wrecked: zero efficiency whatever men stand in them
-    /// (twoteam/behaviour_spec_two_team.md 1.4 (A)). Set each update from the damage state
+    /// (`documentation/simulation/crew.md`). Set each update from the damage state
     /// ([`Crew::set_ruined`]); not saved.
     #[serde(skip)]
     ruined: [bool; COMPARTMENTS],
@@ -678,7 +677,7 @@ pub const WOUNDED_AT: f64 = 0.0;
 pub const DEAD_AT: f64 = -1.0;
 
 /// Effect of a wounded man relative to a healthy one: none, a wounded man stops working
-/// (twoteam/behaviour_spec_two_team.md 1.4 (A)).
+/// (`documentation/simulation/crew.md`).
 pub const WOUNDED_EFFECT: f64 = 0.0;
 
 /// Crews by unit (only the player's boat has one so far).

@@ -305,7 +305,7 @@ pub struct UnderwaterConstants {
 
 /// How fast the actual wind follows the wind aimed at, from the sky scene's `EnvSim`:
 /// `Wind.WindSpeedChangeSpeed` (m/s) and `Wind.WindHeadingChangeSpeed` (degrees), per second
-/// of game time (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9; 0.01 and 0.01 in every
+/// of game time (`documentation/simulation/sensors-light-weather.md`; 0.01 and 0.01 in every
 /// set). `None` when the scene or either value is missing (the built-in rate holds then).
 pub fn wind_change_speeds(vfs: &Vfs) -> Option<(f64, f64)> {
     let sim = find_tree(vfs, SKY_SCENE_PATH, "EnvSim").ok()?;

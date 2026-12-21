@@ -43,11 +43,9 @@ pub struct CompartmentView {
     pub crew: Vec<u16>,
     /// Efficiency state.
     pub level: EfficiencyLevel,
-    /// The level's value in play: None 0, Minimal 1/3, Normal 2/3, High 1
-    /// (twoteam/crew_spec_two_team.md 3.4 (A)).
+    /// The level's value in play: None 0, Minimal 1/3, Normal 2/3, High 1.
     pub efficiency: f64,
-    /// The green bar: effect sum / `Interval3`, 0..1, continuous; 0 in a ruined room
-    /// (`Crew::bar`, twoteam/crew_spec_two_team.md 3.4 (A)).
+    /// The green bar: effect sum / `Interval3`, 0..1, continuous; 0 in a ruined room (`Crew::bar`).
     pub bar: f64,
     /// Mean fatigue of the living men as a fraction of their maximum, 0..1.
     pub fatigue: f64,

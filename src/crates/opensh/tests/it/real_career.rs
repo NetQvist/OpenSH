@@ -125,7 +125,7 @@ fn real_career_patrol_cycle() {
 
     // Back to the base: the patrol ends when the captain opens the end page, which offers
     // "Dock at" the base within 25 km (the request it sends, as the simulation thread hands
-    // it over after a tick; twoteam/behaviour_spec_two_team.md 4.4 (A): ending is always
+    // it over after a tick; ending is always
     // the player's choice, arriving alone ends nothing), and the career is saved with the
     // next orders.
     teleport(&mut session, orders.departure_geo());

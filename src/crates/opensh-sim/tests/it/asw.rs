@@ -168,7 +168,7 @@ fn heard(knots: f64, range: f64, silent: bool) -> bool {
 
 #[test]
 fn hydrophone_range_grows_with_boat_speed() {
-    // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5, 2.10 (A)): the cube-law
+    // The enemy's rule (`documentation/simulation/sensors-periscopes-acoustic.md`): the cube-law
     // noise against the sensitivity (stock 0.03), the boat's noise from the same
     // sensitivity (`acoustic::boat_noise`), in sea state 2 (a sea figure of 0.1 m, the
     // hydrophone keeping 0.96 of its strength). Within 90 s: 2 kt to about 500 m, 5 kt to
@@ -186,7 +186,7 @@ fn hydrophone_range_grows_with_boat_speed() {
 #[test]
 fn surfaced_boat_is_not_heard_by_ai_hydrophone() {
     // The AI sets hear only a target with some part of its body inside their height band,
-    // −300 to −10 m in stock (2.2 (A)): a surfaced boat's keel is a few metres down.
+    // −300 to −10 m in stock: a surfaced boat's keel is a few metres down.
     let mut w = World::new(at(0.0, 300.0, 0.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
     asw::set_fit(&mut w.state, w.escort, hydrophone_only());
     w.run(60.0);
@@ -216,10 +216,10 @@ fn sonar_time(range: f64) -> Option<f64> {
 
 #[test]
 fn sonar_ranges_and_close_range_blind_spot() {
-    // The enemy's rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A), stock `Detection
-    // time` 20 s), the echo area the hull's width across × its height inside the band
-    // (2.2 (A)): 500 m and 1000 m about 30 s, 2000 m 48 s, 3000 m 250 s (before the band's
-    // area, 2026-12-18: 500 m about 30 s, 1000 m about 48 s, 2000 m 160 s, 3000 m 306 s).
+    // The enemy's rule (stock `Detection
+    // time` 20 s), the echo area the hull's width across × its height inside the band: 500 m and
+    // 1000 m about 30 s, 2000 m 48 s, 3000 m 250 s (before the band's area, 2026-12-18: 500 m about
+    // 30 s, 1000 m about 48 s, 2000 m 160 s, 3000 m 306 s).
     let t = sonar_time(1000.0).expect("gained at 1000 m");
     assert!((20.0..90.0).contains(&t), "{t}");
     // Under the beam: 56 m below at 200 m is 15.6° down, the beam reaches 10°.
@@ -273,7 +273,7 @@ fn escort_attack_run_drops_a_pattern_over_the_boat() {
     );
     // The racks lay a stick centred on the aim and the K-guns throw as it comes abeam, each
     // charge set to the boat's real depth ± 25 m kept within 0–100 m, plus the charge's own
-    // precision (5 m) (twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
+    // precision (5 m).
     let depths: Vec<f64> = w
         .events
         .iter()
@@ -430,8 +430,7 @@ fn no_escort_is_hurt_by_friendly_charges() {
 
 #[test]
 fn a_torpedo_hit_spreads_to_the_escorts_one_round_at_a_time() {
-    // twoteam/behaviour_spec_two_team.md 2.3 (A), twoteam/ai_escorts_spec_two_team.md 6.1,
-    // 2.11 (A): the fix lies 1.5–2.5 km from the victim, escorts go there (not to the
+    // T he fix lies 1.5–2.5 km from the victim, escorts go there (not to the
     // wreck). A merchant sailing alone has no escort to send; the contact spreads, each
     // holder passing it to one unit a detection round (about a second), the first suitable
     // in unit order: the first escort after one round, the second after two.
@@ -475,7 +474,7 @@ fn a_torpedo_hit_spreads_to_the_escorts_one_round_at_a_time() {
         + w.run_until(60.0, |w| hunting(w, second))
             .expect("the second escort hears of it");
     eprintln!("first escort after {t1:.2} s, second after {t2:.2} s");
-    // Each unit looks in its own rounds 0.7-1.3 s apart, their phases apart (2.1 (A)): the
+    // Each unit looks in its own rounds 0.7-1.3 s apart, their phases apart: the
     // first escort hears within a round of the hit, the second later, within a round of a
     // holder's next round (was: 1 s and 2 s, the rounds in step).
     assert!(t1 > 0.0 && t1 <= 1.3, "{t1:.2} s");
@@ -574,8 +573,7 @@ fn a_charge_goes_off_at_its_set_depth_after_sinking_there() {
 /// Integrity, the strongest jolt and the largest roll of a boat at 60 m after one charge
 /// of `params` (precision 0) at its keel depth, `offset` m to the side.
 /// The stock VIIC's hull record (*data*: `ArmorLevel` 25, `Hit_Points` 250; the packs' 10
-/// and 500), whose armour is the bar a charge's blow must reach
-/// (twoteam/diving_spec_two_team.md 8.2 (A)).
+/// and 500), whose armour is the bar a charge's blow must reach.
 const STOCK_HULL: (f64, f64) = (25.0, 250.0);
 const PACK_HULL: (f64, f64) = (10.0, 500.0);
 
@@ -694,11 +692,11 @@ fn damage_falls_off_with_distance_the_same_at_any_depth() {
     eprintln!("integrity after one charge at 7/9/10.5/16 m: {near:.3} {mid:.3} {far:.3} {out:.3}");
     assert!(near < mid && mid < far && far < 1.0);
     // The observer, 2026-12-12: beyond about 11 m from the hull nothing, however loud: the
-    // blow falls under the hull's armour bar (twoteam/diving_spec_two_team.md 8.2 (A)).
+    // blow falls under the hull's armour bar.
     assert_eq!(out, 1.0);
     // Only the distance matters, not the depth (the observer, 2026-12-12).
     let shallow = after_one_charge(30.0, 10.0, 32.0).0;
-    // 150 m: below the pumps' 180 m limit (twoteam/behaviour_spec_two_team.md 6.16 (A)) a
+    // 150 m: below the pumps' 180 m limit a
     // boat at 200 m sinks about 30 m while the charge falls and is out of its reach.
     let deep = after_one_charge(150.0, 10.0, 152.0).0;
     assert!((deep - shallow).abs() < 0.015, "{deep} vs {shallow}");
@@ -790,8 +788,8 @@ fn leaks_are_pumped_and_stopped() {
         0,
         &mut ev,
     );
-    // The room's men clear the water while the hole still leaks (twoteam/
-    // damage_control_spec_two_team.md 5.5): the level shows as a peak, not at the minute.
+    // The room's men clear the water while the hole still leaks: the level shows as a peak, not at
+    // the minute.
     let mut early: f64 = 0.0;
     for _ in 0..60 {
         w.run(1.0);
@@ -833,7 +831,7 @@ fn an_escort_is_not_hurt_by_her_own_pattern_at_attack_speed() {
     };
     let (length, _) = w.state.class_of(escort).length_beam();
     // Her hull's `ArmorLevel` 15 (stock escorts, *data*) × 4: the bar a charge must clear
-    // (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "Depth charges on ships").
+    // ("Depth charges on ships").
     w.state.damage.set_ship_armour(
         escort,
         15.0,
@@ -1002,7 +1000,7 @@ fn attack_runs_are_deterministic() {
     assert_eq!(a.1, b.1);
 }
 
-/// No ramming run (twoteam/ai_escorts_spec_two_team.md 4.5, 7.5 (A)): an escort that sights
+/// No ramming run: an escort that sights
 /// a surfaced boat comes on through its lead point at full speed and drops no charges on a
 /// boat in sight shallower than about 7 m.
 #[test]
@@ -1084,7 +1082,7 @@ fn silent_running_stops_the_trim_pumps_and_the_constant_noise() {
             quiet,
         )
     };
-    // The enemy hears the cube-law noise of twoteam/ai_escorts_spec_two_team.md 2.10 (A): a
+    // The enemy hears the cube-law noise: a
     // stopped boat's constant term, `BOAT_NOISE_CONSTANT_FACTOR` × the hydrophone's
     // `Sensitivity` (stock 0.039), unless she runs silent (the relative-noise model, `quiet`,
     // is printed only).
@@ -1169,7 +1167,7 @@ fn hunt_after_loss(lost_contact_min: f64, date: u32, rating: i64) -> Option<f64>
 
 #[test]
 fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
-    // twoteam/ai_escorts_spec_two_team.md 3.8, 2.9 (A): the attack on a boat that slips
+    // The attack on a boat that slips
     // away lasts until the contact goes the data's lost-contact time without a detection
     // (stock 15 min, the packs 30), in every year and for every crew (no persistence by
     // skill). Five independent hunts, one per thread: the three stock dates, then a poor
@@ -1204,11 +1202,11 @@ fn escorts_give_up_a_lost_hunt_by_data_date_and_crew() {
 }
 
 /// A pinging escort gains a boat 80 m deep at 1500 m and keeps finding it while the boat
-/// opens to 2000 m. The enemy's sonar slips (twoteam/ai_escorts_spec_two_team.md 2.6 (A):
-/// each round a held contact falls back with the chance round ÷ `Lose time`) and keeps a
-/// contact only 3 s after its last echo (2.8 (A)), so it holds the boat in spells and
+/// opens to 2000 m. The enemy's sonar slips
+/// (each round a held contact falls back with the chance round ÷ `Lose time`) and keeps a
+/// contact only 3 s after its last echo, so it holds the boat in spells and
 /// regains her, not without a break (the observed "reliably holds inside 1500–2000 m"
-/// stays in the notes; the specification is used).
+/// stays in the notes; the model is used).
 #[test]
 fn active_sonar_holds_the_boat_inside_two_kilometres() {
     // The boat lies broadside 1500 m north, 80 m deep, then runs east at 3 kt (opening to
@@ -1326,8 +1324,7 @@ fn periscope_depth_exposes_the_boat_and_fast_is_loud() {
 
 /// Going deep alone does not hide the boat: at 100 m and 5 kt the hydrophone hears it as
 /// fast as at 20 m, and the sonar gains it at 1500 m; slow and silent cuts the rate far
-/// more (the enemy's rule, twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A); a calm sea
-/// 300 m off).
+/// more (the enemy's rule, a calm sea 300 m off).
 #[test]
 fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
     use opensh_sim::sensors::acoustic::{
@@ -1381,8 +1378,7 @@ fn depth_alone_does_not_hide_the_boat_slow_and_silent_does() {
 
 /// A contact the hydrophone holds only for a moment (the boat heard as she slips past) is
 /// attacked at once, and the attack keeps the remembered contact at its last datum until it
-/// is forgotten (twoteam/ai_escorts_spec_two_team.md 3.8, 2.9 (A)): it used to be forgotten
-/// the moment it faded.
+/// is forgotten: it used to be forgotten the moment it faded.
 #[test]
 fn a_brief_hydrophone_contact_is_investigated() {
     let mut w = World::new(at(0.0, 1200.0, 60.0), 90.0, 7.0 * KNOT, 0.0, Side::Allies);
@@ -1393,8 +1389,7 @@ fn a_brief_hydrophone_contact_is_investigated() {
     w.state.bodies[boat.index()].position = at(180.0, 30_000.0, 60.0);
     w.state.bodies[boat.index()].speed = 0.0;
     let mode = |w: &World| w.state.asw.escort(escort).map(|v| v.mode);
-    // Any sensor's contact brings an attack at once (twoteam/ai_escorts_spec_two_team.md
-    // 1.2, 3.4 (A): no reaction delay) ...
+    // Any sensor's contact brings an attack at once (no reaction delay) ...
     w.run_until(2.0, |w| mode(w) == Some(asw::EscortMode::Attack))
         .expect("attacks the contact");
     // ... and the attack goes on at the remembered datum (no search plan of its own).

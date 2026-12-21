@@ -496,7 +496,7 @@ struct Sinking {
 
 /// A value drawn once when the boat is set up ([`Row::crush_spread`]). Saved, yet a loaded
 /// game draws again from its saved mission's start, taken as the save time
-/// (twoteam/answers_round6_keeping.md DIV 8.5 (A?); `SimState::apply_load_resets`); only a
+/// (`documentation/saves.md`; A?; `SimState::apply_load_resets`); only a
 /// load in step with a running game keeps it (`crate::save::restore_in_step`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Drawn(Option<f64>);
@@ -549,7 +549,7 @@ struct Row {
     /// Signed share added to the hull's own crush depth: the mission's random spread of the
     /// player boat's (`Tuning::crush_depth_spread`, [`crush_spread`]); 0 otherwise. Drawn
     /// once when the boat is set up, fixed for the mission; a loaded game draws again at the
-    /// save time (twoteam/diving_spec_two_team.md 8.5 (A; the load A?)); `None` until drawn.
+    /// save time (`documentation/simulation/damage.md`; the load A?); `None` until drawn.
     crush_spread: Drawn,
     /// Last crush-depth warning.
     crush_warned: Option<Tick>,
@@ -591,8 +591,8 @@ struct Row {
     outer_spans: [Option<[f64; 2]>; 3],
     /// Share of each location's hit points (index as [`equipment::location_index`]: the eight
     /// hull compartments, tower, deck casing, flak) its structure lost since the crew was last
-    /// told: the men there are hit for it (`crew::Crew::hit_by_damage`, twoteam/
-    /// behaviour_spec_two_team.md 1.5 (A)). Not saved.
+    /// told: the men there are hit for it (`crew::Crew::hit_by_damage`;
+    /// `documentation/simulation/damage.md`). Not saved.
     #[serde(skip)]
     crew_share: [f64; 11],
 }
@@ -629,10 +629,10 @@ pub struct DamageState {
 /// caller queued before the step), flooding and sinking.
 /// The mission's spread of `id`'s hull crush depth, a signed share: on the player's boat in a
 /// data set with `Tuning::crush_depth_spread` (OAE 0.05) a uniform draw within plus or minus
-/// that share, else 0 (twoteam/diving_spec_two_team.md 8.5 (A), round 4). The draw depends
+/// that share, else 0 (`documentation/simulation/damage.md`). The draw depends
 /// only on the hour and minute of the mission's start, which the sky takes as UT
 /// ([`clock_minute`], drawn at the boat's setup; a loaded game's at the save time, A?): two
-/// starts at the same clock time give the same crush depth (round 6).
+/// starts at the same clock time give the same crush depth.
 pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
     let Some(share) = state.tuning.crush_depth_spread else {
         return 0.0;
@@ -650,8 +650,8 @@ pub fn crush_spread(state: &SimState, id: UnitId) -> f64 {
 }
 
 /// The game clock's hour and minute now as minutes of the day: the mission's sky clock (UT,
-/// which is the mission's start time as the sky takes it; twoteam/answers_round6_keeping.md
-/// DIV 8.5 (A)), else the mission's elapsed time from midnight.
+/// which is the mission's start time as the sky takes it), else the mission's elapsed time from
+/// midnight.
 fn clock_minute(state: &SimState) -> u64 {
     let seconds = state.tick.seconds().max(0.0) as u64;
     match state.sensors.sky {
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn blast_fall_is_an_inverse_square_of_the_stretched_distance() {
-        // The stock charge (4.5 / 40 m; twoteam/behaviour_spec_two_team.md 6.5 (A), round 5).
+        // The stock charge (4.5 / 40 m).
         let record = crate::guns::data::AmmoDamage {
             min_effect: 170.0,
             max_effect: 230.0,

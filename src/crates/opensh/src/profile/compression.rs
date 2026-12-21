@@ -41,7 +41,7 @@ pub struct CompressionLimits {
     /// [`NO_DROP_KEY`]); nearby contact reports keep [`Self::radio_report`].
     pub radio_message: Option<u32>,
     /// Fatigue builds and recovers only at or below this compression: the data's
-    /// `3DRender` in every set (twoteam/crew_spec_two_team.md 4.2 (D/A)); `None` (always)
+    /// `3DRender` in every set (`documentation/simulation/crew.md`); `None` (always)
     /// only with the profile's `FatigueUpTo3DRender=false`.
     pub fatigue_max: Option<u32>,
     /// The minimum the player can switch on (the packs' Shift+N, ×128): contacts (ships and

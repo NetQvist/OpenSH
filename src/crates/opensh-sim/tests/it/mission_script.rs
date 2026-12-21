@@ -758,7 +758,7 @@ fn an_entry_time_later_on_the_start_day_holds_the_unit_until_then() {
 #[test]
 fn units_leave_on_their_exit_time_during_play() {
     // A stopped group leaves whole on its command unit's exit time (the member's own later
-    // exit does not count); a single unit on its own (twoteam/behaviour_spec_two_team.md 9.4).
+    // exit does not count); a single unit on its own.
     let mut s = load(
         "[Group 2]\r\nGroupName=Stopped\r\nCommandUnitName=Lead\r\n\
          [Group 2.Unit 1]\r\nName=Lead\r\nClass=Cargo\r\nType=102\r\nSide=1\r\nLong=0\r\nLat=12000\r\nSpeed=0\r\nGameExitDate=19410601\r\nGameExitTime=1202\r\n\
@@ -772,7 +772,7 @@ fn units_leave_on_their_exit_time_during_play() {
         id(&s.state, "Single"),
     );
     let alive = |st: &SimState, u: UnitId| st.units[u.index()].alive;
-    // The first minute later than the exit time: 12:02 stays, 12:03 goes (9.4 (A)).
+    // The first minute later than the exit time: 12:02 stays, 12:03 goes.
     run(&mut s.state, 179.0);
     assert!(alive(&s.state, lead) && alive(&s.state, member) && alive(&s.state, single));
     let mut ev = Vec::new();

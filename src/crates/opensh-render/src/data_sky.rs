@@ -461,11 +461,11 @@ fn resample(pixels: &mut [u8], at: usize, w: usize, (tw, th): (usize, usize), sr
 /// (tile 8), the waning crescent last (as the data's picture is drawn).
 pub const MOON_ATLAS_TILES: u32 = 4;
 /// The sun's elevation (degrees) at and above which the moon picture is not shown
-/// (twoteam/behaviour_spec_two_team.md 5.5 (A?): none from 10 degrees above the horizon).
+/// (`documentation/rendering/weather.md`; A?; none from 10 degrees above the horizon).
 pub const MOON_FADE_START_DEG: f32 = 10.0;
-/// The sun's elevation (degrees) at and below which the moon picture is fully opaque (5.5
-/// (A?): "full from 10 degrees below"; half at sunset). The ramp between is linear (*our
-/// choice*: the specification gives only the three points).
+/// The sun's elevation (degrees) at and below which the moon picture is fully opaque
+/// (`documentation/rendering/weather.md`; A?; "full from 10 degrees below"; half at sunset). The
+/// ramp between is linear (*our choice*: only the three points are given).
 pub const MOON_FADE_END_DEG: f32 = -10.0;
 
 /// The moon atlas tile for the moon's place `cycle` in its synodic cycle (0 and 1 = new,

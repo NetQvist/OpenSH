@@ -43,20 +43,20 @@ use crate::scratch::refill;
 use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
-/// Constants of the escort AI read from the data or ours (marked); the specification's
-/// numbers are constants in `escort` (twoteam/ai_escorts_spec_two_team.md).
+/// Constants of the escort AI read from the data or ours (marked); the
+/// other numbers are constants in `escort`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AswConfig {
     /// How long a lost contact is remembered (s). *Data*: `Sim.cfg [AI detection] Lost
-    /// contact time` (15 min stock, 30 OAE and GWX; twoteam/ai_escorts_spec_two_team.md
-    /// 2.9 (D)): a hunt ends once its contact goes this long without a detection (3.8 (A)).
+    /// contact time` (15 min stock, 30 OAE and GWX): a hunt ends once its contact goes this long
+    /// without a detection (`documentation/simulation/aircraft.md`).
     pub lost_contact_time: f64,
     /// Distance past the lead point before turning for the next run (m). *Guess* (a pure
     /// pursuit circles a point inside its turning circle).
     pub open_distance: f64,
     /// The listening speed of the hydrophone and sonar share kept (`listening_speed`);
-    /// not used by the escorts' steering any more (twoteam/ai_escorts_spec_two_team.md
-    /// 4.3 (A) gives their speeds), kept for the acoustic checks. *Guess*: 0.9.
+    /// not used by the escorts' steering any more (their own speeds,
+    /// `documentation/simulation/escorts/attack-and-charges.md`), kept for the acoustic checks. *Guess*: 0.9.
     pub listening_reach: f64,
 }
 
@@ -90,8 +90,8 @@ impl AswConfig {
 
 /// A ship drops out of the fight for good (engines stopped, no hunting, no steering) when
 /// the `Flotability` of her typed damage boxes holding any water, however little, adds up
-/// to this (twoteam/ai_escorts_spec_two_team.md 8.2 (A)): each box of the class's `.zon`
-/// whose zone type has a non-zero `Flotability` (`data/Zones.cfg`) counts once with its
+/// to this (`documentation/simulation/escorts/contacts-and-crews.md`): each box of the class's
+/// `.zon` whose zone type has a non-zero `Flotability` (`data/Zones.cfg`) counts once with its
 /// type's value, so same-type boxes count again; a ship whose boxes total under it never
 /// drops out by flooding. Our flooding compartments are lengthwise splits of the hull
 /// without a type: a box holds water when the compartment its centre lies in does
@@ -101,12 +101,11 @@ pub const DROP_OUT_FLOTATION: f64 = 80.0;
 /// the compartments holding water that stands in for the sum, *ours*.
 pub const DROP_OUT_FLOODED: f64 = 0.8;
 /// ... or when her upright axis lies more than this off the vertical, by heel, trim or both,
-/// once she counts as damaged (rad; 8.2 (A): 60°, the hull's own attitude, not its boxes).
+/// once she counts as damaged (rad; 60°, the hull's own attitude, not its boxes).
 /// Gun and rudder damage never cause a drop-out.
 pub const DROP_OUT_HEEL: f64 = 60.0 * std::f64::consts::PI / 180.0;
 
-/// A damage box of a class that carries `Flotability` (twoteam/ai_escorts_spec_two_team.md
-/// 8.2 (A)).
+/// A damage box of a class that carries `Flotability`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FloatBox {
     /// Metres forward of midships (the centre of the box; model −Z is the bow).
@@ -164,7 +163,7 @@ pub fn dropped_out(state: &SimState, id: UnitId) -> bool {
     let wet = state.damage.holds_water(id);
     // The hull's own attitude (the flooded hull's list and trim; the sea's rolling is not
     // counted): her upright axis more than 60° off the vertical by heel, trim or both, on
-    // a ship that already counts as damaged (answers_round4_detect.md AI 8.2 (A)).
+    // a ship that already counts as damaged.
     let damaged = state.damage.integrity(id) < 1.0 || wet;
     if damaged
         && state
@@ -202,7 +201,7 @@ pub fn flooded_share(fill: &[f64]) -> f64 {
     fill.iter().filter(|&&f| f > 0.0).count() as f64 / fill.len() as f64
 }
 
-/// True while a ship is busy with contacts (twoteam/ai_escorts_spec_two_team.md 6.2 (A)):
+/// True while a ship is busy with contacts (`documentation/simulation/aircraft.md`):
 /// it hunts (escort AI; an aircraft attacking), or its sensors hold a hostile ship,
 /// submarine or aircraft.
 pub fn busy_with_contacts(state: &SimState, id: UnitId) -> bool {
@@ -309,20 +308,16 @@ pub const FLARE_TIME: f64 = 32.0;
 pub const FLARE_RADIUS: f64 = 1500.0;
 /// The height a star shell is aimed at above the firing gun over its point (m, drawn evenly
 /// per round), for the light's distance to a target ([`FLARE_LIGHT`]): no data value; the
-/// round is aimed 250–350 m above the gun (twoteam/ai_escorts_spec_two_team.md 5.3 (A);
-/// answers_round9_sensors gfxflood r7 AI 2.4 (A)). It bursts there: the fuse's "a little
-/// short of and below" along the curved path and the gun's own height above the sea are not
-/// modelled (*ours*), and whether the flare sinks is open (A?).
+/// round is aimed 250–350 m above the gun (`documentation/simulation/sensors-light-weather.md`). It
+/// bursts there: the fuse's "a little short of and below" along the curved path and the gun's own
+/// height above the sea are not modelled (*ours*), and whether the flare sinks is open (A?).
 pub const FLARE_HEIGHT: (f64, f64) = (250.0, 350.0);
 /// The light it adds to a target within [`FLARE_RADIUS`] (luminance × intensity × d ÷
 /// (d + 20 m), d from where it burns ([`FLARE_HEIGHT`]) to the target's centre, none from
-/// the radius on:
-/// twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A);
-/// answers_round7_weapons_detect r5detect AI 2.4 (A); the value a *guess*).
+/// the radius on; the value a *guess*).
 pub const FLARE_LIGHT: f64 = 0.7;
 /// A charge (a depth charge or a contact bomb) that sinks below this is removed without
-/// exploding (m; twoteam/behaviour_spec_two_team.md 2.4, 2.17 (A): about 300 m), so deeper
-/// settings never go off.
+/// exploding (m; about 300 m), so deeper settings never go off.
 pub const LOST_DEPTH: f64 = 300.0;
 
 /// ASW table: one row per unit plus the charges in the water.
@@ -365,8 +360,7 @@ pub struct AswState {
     /// ([`ModelBox`]; for the seen area, `sensors::sight`; read with the boxes, not saved).
     #[serde(skip)]
     pub(crate) boxes: std::collections::HashMap<String, ModelBox>,
-    /// Units that hit a neutral, hostile to every neutral until the tick given
-    /// ([`neutral`]; twoteam/ai_escorts_spec_two_team.md 1.3 (A)).
+    /// Units that hit a neutral, hostile to every neutral until the tick given ([`neutral`]).
     pub(crate) offenders: Vec<(UnitId, Tick)>,
 }
 
@@ -407,8 +401,8 @@ struct Kick {
 pub const JOLT_ROLL: f64 = 0.07;
 /// Pitch of the lurch at full jolt (rad; about 2°). *Guess.*
 pub const JOLT_PITCH: f64 = 0.035;
-/// The speed change (m/s) a charge's first push gives a hull of `mass` kg (twoteam/
-/// behaviour_spec_two_team.md 2.17 (A), round 9: `explosion_impulse` × (1 − distance ÷
+/// The speed change (m/s) a charge's first push gives a hull of `mass` kg
+/// (`documentation/simulation/damage.md`; `explosion_impulse` × (1 − distance ÷
 /// `explosion_range`) ÷ her mass in long tons; the data value counts per long ton): stock
 /// 1000 at the hull of a dived VIIC (about 870 t) about 1.15 m/s.
 pub fn jolt_speed(impulse: f64, distance: f64, range: f64, mass: f64) -> f64 {
@@ -419,8 +413,8 @@ pub fn jolt_speed(impulse: f64, distance: f64, range: f64, mass: f64) -> f64 {
     jolt_strength(impulse, distance, range) * 1000.0 / tons
 }
 /// The pushes after the first: the span of the delay after the blast (s) and the size as a
-/// share of the first push (negative: the other way). twoteam/behaviour_spec_two_team.md
-/// 2.17 (A): a second push 1.5 times as large the other way 0.3–0.5 s after the blast, a
+/// share of the first push (negative: the other way). A
+/// second push 1.5 times as large the other way 0.3–0.5 s after the blast, a
 /// third 1.5 times back the first way 0.6–0.8 s after it; the three add up to the first.
 pub const JOLT_AFTER: [((f64, f64), f64); 2] = [((0.3, 0.5), -1.5), ((0.6, 0.8), 1.5)];
 /// Seconds over which a kick fades in [`AswState::jolt`]. *Guess.*
@@ -431,7 +425,7 @@ pub const PUSH_SPEED: f64 = 1.5;
 
 /// Strength (0..1+) of a charge's push on a boat `distance` m from the nearest point of her
 /// hull: `explosion_impulse` × (1 − distance ÷ `explosion_range`), a straight line, nothing
-/// beyond the range (twoteam/behaviour_spec_two_team.md 2.17 (A); *data* for both keys),
+/// beyond the range (`documentation/simulation/damage.md`; *data* for both keys),
 /// in units of 1000 of the impulse (stock 1, OAE 0.5, GWX 0.75–1; *ours*: the item leaves
 /// the push's effect in degrees open).
 pub fn jolt_strength(impulse: f64, distance: f64, range: f64) -> f64 {
@@ -509,7 +503,7 @@ impl AswState {
 
     /// Light from star shells at `position`: [`FLARE_LIGHT`] × its distance term
     /// (`sensors::light_by_distance`) from each burning shell nearer than [`FLARE_RADIUS`]
-    /// (each adds its own; 2.4 (A)).
+    /// (each adds its own; `documentation/simulation/sensors-light-weather.md`).
     pub fn illumination(&self, position: DVec3, tick: Tick) -> f64 {
         self.flares
             .iter()
@@ -602,10 +596,9 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
     state.asw.library = Some(lib.clone());
     state.sensors.acoustic.config = crate::sensors::acoustic::AcousticConfig::load(vfs);
     state.sensors.visual = crate::sensors::VisualConfig::load(vfs);
-    // Which fire effects carry a light (answers_round9_sensors gfxflood r7 AI 2.4 (A)).
+    // Which fire effects carry a light.
     state.sensors.fire_lights = crate::sensors::firelight::FireLights::load(vfs);
-    // The light table of the mission's `SeaType`, for the whole mission (with the sky
-    // clock; answers_round5_detect AI 2.6 (D, A)).
+    // The light table of the mission's `SeaType`, for the whole mission (with the sky clock).
     state.sensors.env_light = state.sensors.sky.and_then(|_| {
         crate::sensors::daylight::envlight::EnvLight::load(vfs, state.sensors.sea_type)
     });
@@ -623,7 +616,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState, date: u32) {
 /// the patrol's read-ahead holds): the box of the first drawn root node's own mesh (the
 /// hull, named as the model), placed through its node transform. Its child objects (masts,
 /// superstructure parts the file holds as separate nodes) and parts mounted from library
-/// files are not part of it (twoteam/behaviour_spec_two_team.md 11.5 (A?), round 4: the box
+/// files are not part of it (`documentation/game/threads.md`; A?; the box
 /// of the target's main model object alone, as the model stores it). A model without such a
 /// root takes every drawn node. `None` without a model or when the top is not above the
 /// waterline.
@@ -663,12 +656,10 @@ fn main_box(vfs: &Vfs, model: &str) -> Option<opensh_core::bounds::Aabb> {
 }
 
 /// What the enemy's eyes and radar count of a ship's or boat's model
-/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", "Which model parts" (A; A? what
-/// each model's box holds); answers_round7_weapons_detect r5detect AI 2.4 (A)): the main
+/// (A? what each model's box holds): the main
 /// model object's box (m, the origin the waterline), a ship's `.sim` surfaced `draught` (0 when
 /// unset) and, for a boat, the conning tower's own box (height, breadth). A boat takes no
-/// `draught`: her box's full height counts as hull and the tower stacks on its top
-/// (answers_round9_sensors gfxflood r7 AI 2.4 (A): "No draught").
+/// `draught`: her box's full height counts as hull and the tower stacks on its top ("No draught").
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ModelBox {
     /// Fore-and-aft length and breadth of the main box.
@@ -695,14 +686,12 @@ impl ModelBox {
     }
 }
 
-/// The conning tower's own box (height, breadth; m) of a boat's assembled model
-/// (twoteam/ai_escorts_spec_two_team.md 2.4, "A boat's tower" (A); answers_round9_sensors
-/// gfxflood r7 AI 2.4 (A)): the single model object of the tower, its own box only, not a
-/// joint box of the parts under it (periscopes, masts and guns are separate). Which object
-/// that is comes from the tower's own `.sim` (*reference*); we take the node the periscopes
-/// hang on, its own meshes (*our reading*, A?: which object in each tower model). A boat whose
-/// periscopes hang on a root of her model (the tower part of her own hull model, as the XXI's)
-/// has no tower term.
+/// The conning tower's own box (height, breadth; m) of a boat's assembled model: the single model
+/// object of the tower, its own box only, not a joint box of the parts under it (periscopes, masts
+/// and guns are separate). Which object that is comes from the tower's own `.sim` (*reference*); we
+/// take the node the periscopes hang on, its own meshes (*our reading*, A?: which object in each
+/// tower model). A boat whose periscopes hang on a root of her model (the tower part of her own
+/// hull model, as the XXI's) has no tower term.
 fn tower_box(vfs: &Vfs, model: &str) -> Option<(f64, f64)> {
     let m = crate::data::boat_model(vfs, model)?;
     let masts = opensh_assets::masts::periscope_masts(&m);

@@ -121,7 +121,7 @@ fn real_ui_modes_museum_catalogue() {
 /// The academy rules of every set (`notes/content/rules/career.md`, "[NAVAL_ACADEMY]"):
 /// five courses of four rising levels, the bonus 1000; the navigation course passes with
 /// its first leg (100), is Average from the second (200) and Excellent from the third
-/// boundary (350) (twoteam/behaviour_spec_two_team.md 10.1, 10.2).
+/// boundary (350).
 #[test]
 #[ignore]
 fn real_ui_modes_academy_rules() {

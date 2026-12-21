@@ -406,7 +406,7 @@ fn sun_shadow(world_pos: vec3<f32>, n: vec3<f32>, n_dot_l: f32) -> f32 {
 // what an eye under water sees fades in a straight line with its distance into the far
 // water (`water_fade`, `water_far`): the light scattered into a view ray (b) from the
 // downwelling light. Light may fall off with depth (Beer–Lambert with the diffuse
-// attenuation K_d; none in the game: twoteam/behaviour_spec_two_team.md 5.14 (A), the depth's
+// attenuation K_d; none in the game: the depth's
 // look is the tonemap pass's tint). Per channel R, G, B; the values come from
 // `frame.water_optics` (src/ocean/look.rs `UnderwaterLook`: clear ocean by default, the
 // data's under-water fog colour and fade in the game).
@@ -580,7 +580,7 @@ fn water_from_above(dir: vec3<f32>, dist: f32, depth: f32) -> f32 {
 // Share of a surface's own colour faded into the far water at `dist` metres from the
 // camera: a straight line from the fade's start to its end (the data's `Underwater.Fog`,
 // `frame.water_optics[1].w`, `[2].w`; stock: from 40 m behind the eye to 180 m), complete
-// beyond (twoteam/behaviour_spec_two_team.md 5.14 (A); src/ocean/look.rs
+// beyond (`documentation/rendering/under-water/water-volume.md`; src/ocean/look.rs
 // `UnderwaterLook::fade_at`).
 fn water_fade(dist: f32) -> f32 {
     let start = frame.water_optics[1].w;

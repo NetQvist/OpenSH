@@ -74,8 +74,7 @@ fn water_tables_give_the_look() {
     );
     assert!(look.underwater.albedo.min_element() > 0.0);
     // The fade from `Underwater.Fog`'s start and end in tens of metres, no light falling
-    // with depth, the tint from the set's up and down colours
-    // (twoteam/behaviour_spec_two_team.md 5.14).
+    // with depth, the tint from the set's up and down colours.
     assert_eq!(look.underwater.fade, glam::Vec2::new(-40.0, 150.0));
     assert_eq!(look.underwater.light_falloff, Vec3::ZERO);
     assert_eq!(look.underwater.tint_down.w, 1.0);

@@ -26,29 +26,31 @@ pub const CLIMB_RATE: f64 = 5.0;
 pub const DESCENT_RATE: f64 = 12.0;
 /// Largest change of the climb or sink rate (m/s²). *Guess.*
 pub const VERTICAL_ACCELERATION: f64 = 3.0;
-/// The elevator's largest deflection (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): 10°).
+/// The elevator's largest deflection (rad; 10°).
 pub const ELEVATOR_LIMIT: f64 = 10.0 * PI / 180.0;
-/// How fast the elevator moves (rad/s; 11.5 (A): 10°/s).
+/// How fast the elevator moves (rad/s; 10°/s).
 pub const ELEVATOR_RATE: f64 = 10.0 * PI / 180.0;
 /// The path-angle rate (rad/s) full deflection gives at top speed; it grows with the square
-/// of the airspeed (11.5 (A?): the original has no fixed rate, the elevator's force grows
-/// with the airspeed squared and a lift figure from the top speed; "a cap of about 10° a
-/// second of path angle at full deflection is an acceptable stand-in").
+/// of the airspeed (`documentation/open-values/escorts-aircraft.md`; A?; the original has no fixed
+/// rate, the elevator's force grows with the airspeed squared and a lift figure from the top speed;
+/// "a cap of about 10° a second of path angle at full deflection is an acceptable stand-in").
 pub const PITCH_RATE_FULL: f64 = 10.0 * PI / 180.0;
-/// The pitch command (in full deflections) per unit of the sine of the path error (11.5 (A):
-/// 20, full deflection at about 3° of error).
+/// The pitch command (in full deflections) per unit of the sine of the path error
+/// (`documentation/open-values/escorts-aircraft.md`; 20, full deflection at about 3° of error).
 pub const ELEVATOR_GAIN: f64 = 20.0;
-/// The command taken off per rad/s of pitch rate (11.5 (A): 15, cancelling full deflection
-/// at about 3.8°/s).
+/// The command taken off per rad/s of pitch rate (`documentation/open-values/escorts-aircraft.md`;
+/// 15, cancelling full deflection at about 3.8°/s).
 pub const ELEVATOR_DAMPING: f64 = 15.0;
-/// The command added per unit of the size of the rudder command, a pull in turns (11.5
-/// (A): 6). Our aircraft have no rudder: a turn share stands in, 0 on course and 1 from
-/// [`TURN_PULL_FULL`] off it ([`turn_pull`]; 11.5 (A; A? for the stand-in), round 5).
+/// The command added per unit of the size of the rudder command, a pull in turns
+/// (`documentation/simulation/aircraft.md`; 6). Our aircraft have no rudder: a turn share stands
+/// in, 0 on course and 1 from [`TURN_PULL_FULL`] off it ([`turn_pull`]; A? for the stand-in, round
+/// 5).
 pub const ELEVATOR_TURN_PULL: f64 = 6.0;
 /// Heading error (rad) from which the turn share of [`ELEVATOR_TURN_PULL`] is full: the
-/// original's rudder command is full beyond about 12° off the nose (11.5 (A), round 5).
+/// original's rudder command is full beyond about 12° off the nose
+/// (`documentation/simulation/aircraft.md`).
 pub const TURN_PULL_FULL: f64 = 12.0 * PI / 180.0;
-/// The dive looks at the aim point at most this far ahead (m; 11.5 (A?): 3 km).
+/// The dive looks at the aim point at most this far ahead (m; A?; 3 km).
 pub const DIVE_LOOK_MAX: f64 = 3000.0;
 /// Time constant of the height keeping (s). *Guess.*
 pub const HEIGHT_TAU: f64 = 8.0;
@@ -102,7 +104,7 @@ pub fn fly(body: &mut Body, goal: &Goal, min_speed: f64, max_speed: f64, dt: f64
 /// The elevator's command (in full deflections, within ±1) for a path error `error` (rad,
 /// wanted flight-path angle less the present one), a pitch rate `rate` (rad/s) and a rudder
 /// command of size `turn` (0..1): 20 × sin(error) − 15 × rate + 6 × turn
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// (`documentation/simulation/aircraft.md`).
 pub fn elevator_command(error: f64, rate: f64, turn: f64) -> f64 {
     (ELEVATOR_GAIN * error.sin() - ELEVATOR_DAMPING * rate + ELEVATOR_TURN_PULL * turn.abs())
         .clamp(-1.0, 1.0)
@@ -126,7 +128,7 @@ pub const TURN_PULL_EASE: f64 = 7.7;
 /// The stand-in for the size of the rudder command (0..1) at a heading error `error` (rad)
 /// while turning at `turn_rate` (rad/s, positive to starboard like the error): 0 on course,
 /// growing in a straight line to 1 at [`TURN_PULL_FULL`] and full beyond
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the stand-in), round 5), less
+/// (`documentation/simulation/aircraft.md`; A? for the stand-in), less
 /// [`TURN_PULL_EASE`] × the rate of a turn towards the error.
 pub fn turn_pull(error: f64, turn_rate: f64) -> f64 {
     let easing = if error * turn_rate > 0.0 {
@@ -143,8 +145,7 @@ pub fn turn_pull(error: f64, turn_rate: f64) -> f64 {
 /// aircraft steers its flight path towards `goal.height` at `look` m ahead (at most
 /// [`DIVE_LOOK_MAX`]) with the elevator (`elevator`: its present deflection, rad) by the
 /// command law of [`elevator_command`], the surface moving at [`ELEVATOR_RATE`] to at most
-/// [`ELEVATOR_LIMIT`] (twoteam/behaviour_spec_two_team.md 11.5 (A)), instead of the height
-/// keeping.
+/// [`ELEVATOR_LIMIT`] (`documentation/simulation/aircraft.md`), instead of the height keeping.
 pub fn fly_with(
     body: &mut Body,
     goal: &Goal,
@@ -255,13 +256,13 @@ mod tests {
 
     #[test]
     fn the_elevator_law_is_full_at_three_degrees_and_damped_by_the_pitch_rate() {
-        // 11.5 (A): 20 sin(error) - 15 rate + 6 |rudder|, within +-1.
+        // 20 sin(error) - 15 rate + 6 |rudder|, within +-1.
         assert!((elevator_command(3f64.to_radians(), 0.0, 0.0) - 1.0).abs() < 0.05);
         assert_eq!(elevator_command(0.5, 0.0, 0.0), 1.0);
         assert!(elevator_command(0.0, 3.8f64.to_radians(), 0.0) < -0.99);
         assert!((elevator_command(0.0, 0.0, 0.1) - 0.6).abs() < 1e-12);
         assert_eq!(elevator_command(0.0, 0.0, -1.0), 1.0);
-        // The turn share: nothing on course, full from 12 degrees off (round 5).
+        // The turn share: nothing on course, full from 12 degrees off.
         assert_eq!(turn_pull(0.0, 0.0), 0.0);
         assert!((turn_pull(-6f64.to_radians(), 0.0) - 0.5).abs() < 1e-12);
         assert_eq!(turn_pull(40f64.to_radians(), 0.0), 1.0);

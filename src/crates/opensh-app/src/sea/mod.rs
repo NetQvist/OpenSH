@@ -306,7 +306,7 @@ impl WaterTables {
     ///   around the sun's altitude, blended;
     /// - reflectance: the wind band's `ReflIntensity` scales the reflection's rise towards
     ///   grazing angles and `EnvData.ReflBias` (scaled, [`REFLECT_BIAS_SCALE`]) is added on
-    ///   top at every angle, not a floor (twoteam/behaviour_spec_two_team.md 5.12 (A));
+    ///   top at every angle, not a floor (`documentation/rendering/ocean/water-look.md`);
     ///   `EnvData.FresnelCoef` is the rise's exponent (our reading of the names; the band's
     ///   own `FresnelCoef`, about half, gave far too bright a sea at mid distance against
     ///   the observations). Without the sea constants, the renderer's default;
@@ -327,8 +327,8 @@ impl WaterTables {
             wake_under: set.wake_under,
             ..WaterLook::default()
         };
-        // Under water (twoteam/behaviour_spec_two_team.md 5.14): the set's fog colour as
-        // the far water, the fade by distance from the sky scene's `Underwater.Fog` start
+        // Under water (`documentation/rendering/under-water/water-volume.md`): the set's fog colour
+        // as the far water, the fade by distance from the sky scene's `Underwater.Fog` start
         // and end (tens of metres; A), the set's up and down colours as the tint (A?). The
         // fog's third value is a packed colour, not a density, and like `UpLight` and
         // `DownLight` only a start value the tables replace (A?): not used.
@@ -356,14 +356,14 @@ impl WaterTables {
 /// How much of `EnvData.ReflBias` is the reflectance added at every angle (our fit: 0 stock,
 /// 0.027 GWX, 0.5 OAE). Read as the reflectance itself, OAE's 0.5 turns the whole sea into a
 /// pale mirror of the sky; as a tenth of it the sea keeps its dark body colour looking down
-/// and still brightens a little (0.05 straight down, water's own is about 0.02). The spec
-/// adds `ReflBias` as it stands (twoteam/behaviour_spec_two_team.md 5.12 (A)); its scale
+/// and still brightens a little (0.05 straight down, water's own is about 0.02). OpenSH
+/// adds `ReflBias` as it stands (`documentation/rendering/ocean/water-look.md`); its scale
 /// against our reflectance is unknown, so this fit stays until an OAE sea is observed.
 pub const REFLECT_BIAS_SCALE: f32 = 0.1;
 
 /// Under-water extinction (1/m): only the shape of the glow along a ray that meets the
 /// surface (*our choice*, the value once read from `Underwater.Fog`'s third value, which is a
-/// packed colour: twoteam/behaviour_spec_two_team.md 5.14 (A?)).
+/// packed colour; A?).
 pub const UNDERWATER_EXTINCTION: f32 = 0.0121;
 
 /// The colour tables' weather type for the renderer's weather: 0 clear (none, or few

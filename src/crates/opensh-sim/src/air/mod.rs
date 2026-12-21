@@ -58,14 +58,13 @@ const G: f64 = 9.81;
 /// patrol. *Guess* (about the radar range of the early sets).
 pub const ENGAGE_RANGE: f64 = 20_000.0;
 /// Flight time out from the target at which the attack run starts (s): the reach is this
-/// times the aircraft's top speed (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// times the aircraft's top speed (`documentation/open-values/escorts-aircraft.md`).
 pub const APPROACH_TIME: f64 = 25.0;
 /// Beyond half the reach the aircraft flies at the target at the reach × tan of this angle
-/// (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): about 0.27 × the reach, tan 15°), not
-/// its cruise height.
+/// (rad; about 0.27 × the reach, tan 15°), not its cruise height.
 pub const APPROACH_HEIGHT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
 /// Within half the reach it dives at a point this angle × distance below the target's top
-/// (rad; twoteam/behaviour_spec_two_team.md 11.5 (A): 1.5°, about 2.6 % of the distance).
+/// (rad; 1.5°, about 2.6 % of the distance).
 pub const DIVE_AIM_ANGLE: f64 = 1.5 * std::f64::consts::PI / 180.0;
 /// In the dive the aircraft points ahead of a moving target by a lead time of this many
 /// seconds per metre of its height, scaled by the crew's skill plus
@@ -76,24 +75,23 @@ pub const DIVE_LEAD_PER_HEIGHT: f64 = 0.05;
 /// Added to the crew's skill for the dive lead (a crew without skill still leads a little).
 pub const DIVE_LEAD_SKILL_OFFSET: f64 = 0.2;
 /// After a pass the aircraft climbs out to this many reaches before it turns in again
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A): 1.1).
+/// (`documentation/open-values/escorts-aircraft.md`; 1.1).
 pub const BREAKAWAY_REACHES: f64 = 1.1;
-/// Climb angle of the pull-out after a pass (rad; twoteam/behaviour_spec_two_team.md 11.5 (A):
-/// about 15 degrees).
+/// Climb angle of the pull-out after a pass (rad; about 15 degrees).
 pub const PULL_OUT_ANGLE: f64 = 15.0 * std::f64::consts::PI / 180.0;
-/// Lowest height held in an attack (m; twoteam/behaviour_spec_two_team.md 11.5 (A)); the
+/// Lowest height held in an attack (m; `documentation/open-values/escorts-aircraft.md`); the
 /// data's `min_height` is kept where it is higher. It acts on the aircraft (its pull-up,
 /// `tick`), never on the dive's aim point; once the last store has gone the floor is
 /// `min_height` alone. No aircraft is a torpedo bomber.
 pub const ATTACK_HEIGHT_FLOOR: f64 = 50.0;
 /// Half-width of the release window (m) is this minus [`RELEASE_WINDOW_PER_SKILL`] times the
 /// crew's skill (`asw::Skill`: 0.2 green .. 1 elite): 410 m green to 50 m elite
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A), corrected).
+/// (`documentation/open-values/escorts-aircraft.md`; corrected).
 pub const RELEASE_WINDOW_BASE: f64 = 500.0;
 /// See [`RELEASE_WINDOW_BASE`].
 pub const RELEASE_WINDOW_PER_SKILL: f64 = 450.0;
 /// A level bomber's window grows by this per extra bomb of the stick (m;
-/// twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// `documentation/open-values/escorts-aircraft.md`).
 pub const RELEASE_WINDOW_PER_EXTRA_BOMB: f64 = 40.0;
 /// A bomb is let go only with the target at least this far below the aircraft (m; *ours*).
 pub const RELEASE_MIN_ABOVE_TARGET: f64 = 20.0;
@@ -104,16 +102,16 @@ pub const CROSS_LIMIT_BASE: f64 = 50.0;
 /// tenth).
 pub const CROSS_HEIGHT_SHARE: f64 = 0.1;
 /// Spacing of a level bomber's stick on the water (m): one store about every 40 m of travel
-/// (twoteam/behaviour_spec_two_team.md 2.10 (A); no data key holds it).
+/// (`documentation/open-values/escorts-aircraft.md`; no data key holds it).
 pub const LEVEL_STICK_SPACING: f64 = 40.0;
 /// Aircraft other than level bombers release only with the target within the larger of
 /// this much flight at their present speed (s) and [`RELEASE_GATE_MIN`]
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+/// (`documentation/open-values/escorts-aircraft.md`).
 pub const RELEASE_GATE_TIME: f64 = 3.0;
 /// See [`RELEASE_GATE_TIME`] (m).
 pub const RELEASE_GATE_MIN: f64 = 250.0;
-/// The release rate inside the window is at most this (per s; twoteam/behaviour_spec_two_team.md
-/// 11.5 (A): for the aircraft that are not level bombers; a level bomber's stick has no cap).
+/// The release rate inside the window is at most this (per s;
+/// for the aircraft that are not level bombers; a level bomber's stick has no cap).
 pub const RELEASE_RATE_MAX: f64 = 4.0;
 /// Damage share at which an aircraft breaks off and returns, only with the
 /// `aircraft_damage_abort` extra on (`fidelity`; *guess*: damaged aircraft usually broke

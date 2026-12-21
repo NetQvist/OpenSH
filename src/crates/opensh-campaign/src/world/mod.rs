@@ -196,8 +196,7 @@ pub mod text_ids {
     /// Packs: the pack is on the way, to a boat that did not report the contact itself
     /// (4879..=4880).
     pub const PACK_COMING: std::ops::RangeInclusive<u32> = 4879..=4880;
-    /// Packs: the pack is called off at a report ("low on fuel", "local fog", ...:
-    /// 4885..=4888; twoteam/behaviour_spec_two_team.md 4.14 (A)).
+    /// Packs: the pack is called off at a report ("low on fuel", "local fog", ...: 4885..=4888).
     pub const PACK_CALL_OFF: std::ops::RangeInclusive<u32> = 4885..=4888;
     /// Packs: a pack marked to fail ends with one of these when the number of reports is
     /// reached (4889..=4892).
@@ -285,8 +284,7 @@ pub fn plain(line: &str) -> &str {
     line.strip_prefix(CONTACT_MARK).unwrap_or(line)
 }
 
-/// A radio log line as the radio messages page and the message log show it
-/// (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+/// A radio log line as the radio messages page and the message log show it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct RadioEntry {
     /// The page's heading after the time (key 4194 for a radio contact report, 4190 for any
@@ -301,7 +299,7 @@ pub struct RadioEntry {
 }
 
 /// How headquarters' radio lines are laid out in a set: the data's strings 4190 to 4194 and
-/// the boat's name as the receiver (twoteam/crew_reports_spec_two_team.md 8.3 (A): every
+/// the boat's name as the receiver (every
 /// headquarters message is "from BdU", laid out by 4192; only radio contact reports are
 /// headed 4194, all others 4190 with the log line 4191). Empty (default): lines stay plain.
 #[derive(Debug, Clone, PartialEq, Default)]

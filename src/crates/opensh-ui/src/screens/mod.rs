@@ -104,7 +104,7 @@ pub struct MissionLaunch {
     /// it when the mission ends (`academy::AcademyRules::result`).
     pub exam: Option<usize>,
     /// The academy course (menu order), training or exam: the boat's guns and the date are
-    /// set as the course asks (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+    /// set as the course asks.
     pub course: Option<usize>,
 }
 
@@ -584,7 +584,7 @@ mod tests {
         s.draw(&mut ui, Viewport::new(1024, 768));
         let yes = s.dialog_button(&ui, 0).unwrap();
         // The box's fixed place (320, 300 from the bottom) and two buttons at x 63 and 129
-        // from it, their tops 33 above it (twoteam/behaviour_spec_two_team.md 4.4 (A)).
+        // from it, their tops 33 above it.
         let r = s.item_rect(yes, &ui).expect("Yes drawn");
         assert_eq!((r.x, r.y, r.w, r.h), (383.0, 435.0, 64.0, 32.0));
         let no = s.dialog_button(&ui, 1).unwrap();

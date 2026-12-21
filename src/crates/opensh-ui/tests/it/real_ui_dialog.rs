@@ -1,9 +1,8 @@
 //! The leave-mission question and the results page after it on real data, every set, at
 //! 16:9 and 4:3: the message box's parts lie inside its frame, uncut, the box at its fixed
 //! place (its group at 320, 300 of the 1024 × 768 layout counted from the bottom, whatever
-//! the layout's `Pos`: GWX's is the canvas origin; twoteam/behaviour_spec_two_team.md 4.4
-//! "The question box" (A)), and no two text lines of the results page share a place (the
-//! crew lines and the headline once did).
+//! the layout's `Pos`: GWX's is the canvas origin), and no two text lines of the results page share
+//! a place (the crew lines and the headline once did).
 
 use std::collections::HashSet;
 

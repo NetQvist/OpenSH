@@ -1,5 +1,5 @@
 //! The wind's cut of the ordered speed (`documentation/simulation/sea.md`, "Heavy weather";
-//! twoteam/behaviour_spec_two_team.md 1.12 (A; A? for sparing the player)).
+//! A? for sparing the player).
 //!
 //! Stock and OAE have no such rule: a ship or boat keeps her ordered speed in any wind; only
 //! her own motion in the waves and a screw out of the water cost way. GWX's patch cuts the

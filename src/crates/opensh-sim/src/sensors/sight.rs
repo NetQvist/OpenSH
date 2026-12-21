@@ -197,7 +197,7 @@ pub(super) struct AiEyeLimits {
 }
 
 /// The eyes of enemy unit `id` (not an aircraft): the visual record its `.sns` links on
-/// the date, or the default eyes (twoteam/ai_escorts_spec_two_team.md 2.13 (A): each
+/// the date, or the default eyes (`documentation/simulation/sensors.md`; each
 /// class's own record, the packs' wolfpack record too, which sees by its own rule where the
 /// profile gives one, `pack_eye`), `AI_Visual`'s values without a fit. Always some: a unit
 /// left without eyes gets the default ones.
@@ -389,9 +389,7 @@ impl Shape {
 }
 
 /// What a target shows the enemy's eyes and radar, part by part, before the sensor's band
-/// cuts it (twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", "Which model parts"
-/// (A); answers_round5_detect AI 2.14 (A); answers_round7_weapons_detect r5detect AI 2.4,
-/// 2.14 (A)): the hull, the superstructure or a boat's tower, and the raised masts. Each
+/// cuts it: the hull, the superstructure or a boat's tower, and the raised masts. Each
 /// part counts only the height it has inside the band, which starts at its `MinHeight`
 /// above the sea ([`SeenParts::area`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -405,8 +403,7 @@ pub(super) struct SeenParts {
     /// breadth, bottom and top above the sea (m). A ship's is her main box again from the
     /// draught line (box bottom + the `.sim` `draught`) to its top, none with `draught`
     /// unset; a boat's the tower's own box stacked on her main box's top (a boat takes no
-    /// `draught`; none for a boat without a tower term, answers_round9_sensors gfxflood r7
-    /// AI 2.4 (A)).
+    /// `draught`; none for a boat without a tower term).
     block: Option<(f64, f64, f64)>,
     /// The raised masts above the water (`periscope::masts`).
     masts: [Option<super::periscope::RaisedMast>; 2],
@@ -597,9 +594,9 @@ pub(super) struct Sighting {
 }
 
 /// A unit's speed `speed` (m/s) as the crew's speed terms count it: knots ÷ (screws × top
-/// speed in m/s) (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)). The
+/// speed in m/s). The
 /// screws are the entries of the `.sim`'s propeller list, the top speed its `max_speed`
-/// (answers_round4_detect.md AI 2.5 (A?)): a boat with none listed counts two; a ship
+/// (`documentation/simulation/sensors.md`; A?): a boat with none listed counts two; a ship
 /// without a `.sim` two (A?); a ship whose `.sim` lists no propeller has no top speed, so
 /// under way the term ends every chance (infinite share) and stopped it loses nothing.
 pub(super) fn speed_share(state: &SimState, id: UnitId, speed: f64) -> f64 {
@@ -622,8 +619,8 @@ pub(super) fn speed_share(state: &SimState, id: UnitId, speed: f64) -> f64 {
 }
 
 impl VisualConfig {
-    /// The `Sim.cfg` `[Visual]` keys of the enemy's rule (twoteam/ai_escorts_spec_two_team.md
-    /// 2.4 (D, A)).
+    /// The `Sim.cfg` `[Visual]` keys of the enemy's rule
+    /// (`documentation/simulation/sensor-factors.md`).
     pub fn ai_keys(&self) -> detect::AiKeys {
         detect::AiKeys {
             detection_time: self.detection_time,
@@ -639,7 +636,7 @@ impl VisualConfig {
     }
 
     /// The `Sensors.cfg` `Visual` keys of the crew's rule with the base rate of the set's
-    /// record `set` (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (D, A)).
+    /// record `set`.
     pub fn crew_keys(&self, set: &detect::CrewRecord) -> detect::CrewKeys {
         detect::CrewKeys {
             base_rate: set.base_rate(),
@@ -658,8 +655,7 @@ impl VisualConfig {
         }
     }
 
-    /// The enemy eye's rate per second on a sighting (2.3–2.5 (A)): 0 at or below the
-    /// sensitivity.
+    /// The enemy eye's rate per second on a sighting: 0 at or below the sensitivity.
     pub(super) fn ai_rate(&self, s: &Sighting, own_sensitivity: f64) -> f64 {
         let k = self.ai_keys();
         let sens = k.sensitivity_for(own_sensitivity);
@@ -678,7 +674,7 @@ impl VisualConfig {
         detect::ai_rate(detect::ai_strength(&k, sens, &look), sens, k.detection_time)
     }
 
-    /// The player's watch's rate per second on a sighting (2.5, the player's crew (A)),
+    /// The player's watch's rate per second on a sighting,
     /// before the crew factor and the sweep's window: the record `set`'s base rate (`held`:
     /// the held value, `detect::crew_held`) times the terms; with `realistic` off only fog
     /// and light. The fog band runs from 0 m to the visibility (A?: the weather carries
@@ -720,7 +716,7 @@ mod tests {
     use super::*;
     use crate::sensors::periscope::RaisedMast;
 
-    /// The seen area by parts (2.4 "The seen area" (A)): side and end weights by the angle
+    /// The seen area by parts: side and end weights by the angle
     /// off the bow, the deck with both, a mast only above the band's edge and the tower.
     #[test]
     fn the_seen_area_counts_each_part_in_the_band() {
@@ -764,7 +760,7 @@ mod tests {
         assert!((hull.area(&b, oblique, 0.0) - expect).abs() < 1e-6);
         // Nothing of the hull in a band starting above it.
         assert_eq!(hull.area(&b, beam, 3.0), 0.0);
-        // A tower block 3.5 m broad from 1 m to 6 m (r5detect AI 2.4 (A)): beam-on twice its
+        // A tower block 3.5 m broad from 1 m to 6 m: beam-on twice its
         // breadth, bow-on once, above the band's edge; the masts count above its top.
         let towered = SeenParts {
             block: Some((3.5, 1.0, 6.0)),

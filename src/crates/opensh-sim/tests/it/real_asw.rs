@@ -78,7 +78,7 @@ fn real_asw_library() {
             assert_eq!(lib.sets["ai_sonar"].max_range, 4000.0);
             assert_eq!(lib.sets["type128a"].max_range, 1500.0);
             assert_eq!(lib.sets["ghg"].max_range, 20000.0);
-            // twoteam/ai_escorts_spec_two_team.md 2.2 (A, values as read): every stock enemy
+            // As read from the data: every stock enemy
             // hydrophone and sonar hears and pings only hull more than 10 m down.
             for s in lib.sets.values().filter(|s| s.name.starts_with("AI_")) {
                 assert_eq!(s.target_heights, (-300.0, -10.0), "{}", s.name);
@@ -172,8 +172,8 @@ fn real_asw_night_surfaced_boat() {
     };
     const DATE: u32 = 19410115;
     // The observed night: clear, no moon. The light on the boat from the stock light table
-    // (`sensors::daylight::envlight`; twoteam/ai_escorts_spec_two_team.md 2.4 (A)): the clear
-    // sky's lowest key of the Atlantic table (`SeaType` 0), the sun's term by its
+    // (`sensors::daylight::envlight`; `documentation/simulation/sensors-light-weather.md`): the
+    // clear sky's lowest key of the Atlantic table (`SeaType` 0), the sun's term by its
     // half-cosine weight looking towards the sun and with the sun behind the escort
     // (`envlight::sun_weight`). The first runs print a scan over daylight.
     use opensh_sim::sensors::daylight::envlight::{EnvLight, sun_weight};
@@ -355,8 +355,7 @@ fn real_asw_night_surfaced_boat() {
     }
     // The original's sequence (observed): a star shell at 64 s, "under attack" at 70–76 s,
     // hits from about 80 s, the boat lost after 190–240 s. The enemy's detection follows
-    // the specification (twoteam/ai_escorts_spec_two_team.md 2.3–2.6 (A)), which wins over
-    // these timings: printed for comparison, not asserted.
+    // the model, which wins over these timings: printed for comparison, not asserted.
     for (light, seen, star, fired, hit, lost) in tries {
         println!(
             "night try at light {light:.3}: seen {seen:?} s, star shell {star:?} s, gunfire \
@@ -366,9 +365,7 @@ fn real_asw_night_surfaced_boat() {
     }
 }
 
-/// A destroyer holds a sonar contact on a dived VIIC 1.2 km ahead; the boat surfaces
-/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A), "The height band" and "The ping the player
-/// hears"; twoteam/answers_relayed_2026-12-18_sonar_surface.md):
+/// A destroyer holds a sonar contact on a dived VIIC 1.2 km ahead; the boat surfaces:
 /// her hull leaves the sonar's band (`MinHeight`..`MaxHeight` of the set, read from each
 /// data set), so within a few seconds the destroyer has no sonar contact and the boat hears
 /// no more pings, while its eyes or radar keep or make the contact. The data set's general
@@ -480,8 +477,8 @@ fn real_asw_surfaced_boat_is_not_pinged() {
             &mut events,
         );
         // Dived at 30 m (keel), beam-on: the sonar, switched on as a screen's, finds her. (A
-        // ship's sensors find a quiet boat by her noise and her echo by the hull she shows,
-        // twoteam/ai_escorts_spec_two_team.md 2.3, 2.4 (A): end-on at 6 kn the destroyer's
+        // ship's sensors find a quiet boat by her noise and her echo by the hull she shows:
+        // end-on at 6 kn the destroyer's
         // hydrophone does not hear her and its sonar's strength stays below S at 1.2 km.)
         state.sensors.acoustic.set_sonar_active(dd, true);
         let mut held_at = None;

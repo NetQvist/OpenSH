@@ -292,7 +292,7 @@ fn real_refit_emblems_are_offered() {
         let offers = data.offers(&c);
         let emblem = |i: &Item| matches!(i, Item::Emblem(_));
         let rows: Vec<_> = offers.iter().filter(|o| emblem(&o.item)).collect();
-        // The renown gates (twoteam/behaviour_spec_two_team.md 4.21): a new career's
+        // The renown gates (`documentation/open-values/career.md`): a new career's
         // earned renown against the set's `FirstRankRenown` and `SecondRankRenown`.
         let rules = &data.rules;
         let own_badge = cat

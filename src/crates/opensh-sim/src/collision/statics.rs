@@ -14,7 +14,7 @@
 //! its deepest corner; the box's contact is its shallowest such wall (the face it least
 //! needs to leave), the hull's the deepest box's. The hull is set back out along the wall's
 //! normal by that depth and takes the rule of a hull striking land, harbour works included
-//! (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9, "The sea bed, land and harbour
+//! (`documentation/simulation/collisions.md`; "The sea bed, land and harbour
 //! works"): the bounce with a fixed restitution of 0.4 ([`WALL_RESTITUTION`], not her
 //! `Rebound`), the friction along the face, both at the contact point (so a glancing blow
 //! turns her), and at every tick she closes on it the energy of motion she loses × the set's
@@ -96,10 +96,10 @@ impl StaticSource for WallList {
 }
 
 /// Restitution of a hull against land and harbour works: fixed, not either `Rebound`
-/// (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9).
+/// (`documentation/simulation/collisions.md`).
 pub const WALL_RESTITUTION: f64 = 0.4;
 /// A ship grinding against a structure is held fast after taking blows for longer than this
-/// (s; 6.18 (A), round 9, "Held fast")...
+/// (s; "Held fast")...
 pub const GRIND_HOLD: f64 = 30.0;
 /// ... with no pause between blows longer than this many ticks ("about three updates").
 pub const GRIND_PAUSE: u64 = 3;
@@ -521,8 +521,7 @@ fn grind(log: &mut WallContacts, id: UnitId, tick: u64) {
     }
 }
 
-/// The hull leaves the wall and takes the rule of a hull striking land
-/// (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9). True when she took a blow.
+/// The hull leaves the wall and takes the rule of a hull striking land. True when she took a blow.
 fn resolve(
     state: &mut SimState,
     s: &Shape,
@@ -564,7 +563,7 @@ fn resolve(
     // The energy of motion she loses, per kg (the structure's mass is unbounded).
     let lost = (before - kinetic(state, s)) / s.mass;
     // Her figure: the energy lost × the set's factor ÷ her own mass; every tick she closes
-    // is a new blow (6.18 (A), round 9), the ground contact reported once per contact.
+    // is a new blow, the ground contact reported once per contact.
     let figure = lost.max(0.0) * state.collisions.factor;
     let damaged = figure > super::DAMAGE_FLOOR;
     if new {
@@ -581,7 +580,7 @@ fn resolve(
         return false;
     }
     let zones: Vec<StruckZone> = super::struck_zones(s, &h.struck, h.point);
-    // Land's blow pierces the hull's armour + 1, drawn (6.18 (A), round 9).
+    // Land's blow pierces the hull's armour + 1, drawn.
     let blow = damage::CollisionBlow {
         effect: figure,
         scale: 1.0,

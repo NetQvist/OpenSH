@@ -157,7 +157,7 @@ fn shallow_torpedoes_fail_in_a_seaway() {
         .find(|&e| e > 0.0)
         .unwrap();
     assert_eq!(extra, 23.0);
-    // Not tied to the realism switch (twoteam/behaviour_spec_two_team.md 2.6 (A)).
+    // Not tied to the realism switch.
     realism.dud_torpedoes = false;
     state.set_realism(realism);
     assert!(fails(&state, 2.0) >= 185, "{}", fails(&state, 2.0));

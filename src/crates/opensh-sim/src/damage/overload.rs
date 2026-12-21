@@ -1,10 +1,9 @@
 //! Diesels damaged by running hard (`Tuning::diesel_overload`; the packs' patch settings file (data)
 //! gives the values; both packs ship the rule off, so the profile switches it on; stock has none;
-//! twoteam/behaviour_spec_two_team.md 1.14 (A)). Once per whole game second the player's boat
+//! `documentation/simulation/orders-and-power.md`). Once per whole game second the player's boat
 //! runs ahead on her diesels surfaced ([`rolls`]: not on the snorkel, never astern), one of them
-//! fails with the chance of [`crate::tuning::DieselOverload::chance`] at the ordered engine
-//! setting and the number of diesels hurt but not destroyed. AI boats never damage their own
-//! engines.
+//! fails with the chance of [`crate::tuning::DieselOverload::chance`] at the ordered engine setting
+//! and the number of diesels hurt but not destroyed. AI boats never damage their own engines.
 
 use super::repair::SystemStatus;
 use super::{BoatSystem, ZONE_HP_SCALE, report_item};
@@ -14,7 +13,7 @@ use crate::state::{ClassParams, SimState, UnitId};
 use crate::time::TICKS_PER_SECOND;
 
 /// Share of a diesel's capacity a failure adds while no diesel is damaged yet: drawn evenly
-/// from this range (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+/// from this range.
 pub const HARM_FIRST: (f64, f64) = (0.01, 0.59);
 /// The same once any diesel is damaged.
 pub const HARM_LATER: (f64, f64) = (0.30, 1.00);
@@ -129,8 +128,7 @@ fn fail_one(
         row.item_destroyed[k] = true;
     }
     report_item(row, id, k, tick, events);
-    // Every failure drops the time compression to 1 (twoteam/behaviour_spec_two_team.md
-    // 1.14 (A)), destroying or not.
+    // Every failure drops the time compression to 1, destroying or not.
     events.push(SimEvent {
         tick,
         kind: SimEventKind::DieselOverloadFailure { unit: id },

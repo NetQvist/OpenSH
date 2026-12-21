@@ -72,7 +72,7 @@ struct RandomEntry {
     lifetime: Option<f64>,
     /// How far before a patrol's start the rolls are placed (minutes): for an endless route
     /// the route's running time ([`route::running_time`]), [`HEAD_START_CAP_MIN`] when none
-    /// can be worked out (twoteam/behaviour_spec_two_team.md 9.1 (A)); for chance back jumps
+    /// can be worked out (`documentation/campaign/layers.md`); for chance back jumps
     /// [`HEAD_START_CAP_MIN`], never less than one pass; for a finite route its lifetime.
     head_min: f64,
 }
@@ -288,7 +288,7 @@ impl Campaign {
 
     /// The campaign for a patrol starting at `start`: a random group whose route never ends
     /// has the instances of one route pass of rolls before `start` and every roll after it
-    /// (twoteam/behaviour_spec_two_team.md 9.1 (A)); one whose route ends only after chance
+    /// (`documentation/campaign/layers.md`); one whose route ends only after chance
     /// back jumps those of the [`HEAD_START_CAP_MIN`] before `start` and every roll after
     /// it, each until it ends. Without it the head start counts back from the time asked.
     pub fn with_head_start(mut self, start: CampaignTime) -> Self {

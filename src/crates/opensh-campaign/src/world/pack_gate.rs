@@ -1,7 +1,6 @@
 //! When a wolfpack may form on a convoy report (OAE and GWX): the packs' own documents give
 //! the rules but no numbers (`notes/content/mods/`), the data carries none, so the numbers
-//! are the two-team specification's (twoteam/behaviour_spec_two_team.md 4.14 (A), never
-//! observed; `documentation/open-values/`):
+//! are OpenSH's own (never observed; `documentation/open-values/`):
 //! - never before 20 August 1940 or from 30 September 1943, and only half as likely before
 //!   14 July 1942 and from 30 April 1943 (steps, not a fade);
 //! - never when the convoy speed the player estimated and reported is above 13 kt (the
@@ -13,8 +12,8 @@
 //!
 //! The chance by sea area, in steps: 80 % in about 42 to 67 degrees north and 12 to 50 degrees
 //! west, 40 % in about 27 to 42 degrees north at the same longitudes, none elsewhere, so a
-//! report from the Mediterranean or the Baltic never brings a pack (twoteam/
-//! behaviour_spec_two_team.md 4.14 (A); the position is the player boat's, A?); it multiplies
+//! report from the Mediterranean or the Baltic never brings a pack
+//! (the position is the player boat's, A?); it multiplies
 //! the window's chance ([`zone_chance`]). The open-sea rule of [`super::OpenSea`] (the packs'
 //! documents) stays besides it (`documentation/open-values/`).
 //!
@@ -27,42 +26,35 @@ use crate::air::is_night;
 use crate::rng::{Purpose, Roll};
 use crate::time::CampaignTime;
 
-/// The first day a pack may form (twoteam/behaviour_spec_two_team.md 4.14 (A): 20 August
-/// 1940; the packs count 30-day months).
+/// The first day a pack may form (20 August 1940; the packs count 30-day months).
 pub const WINDOW_START: (i32, u32, u32) = (1940, 8, 20);
-/// The first day no pack forms any more (twoteam/behaviour_spec_two_team.md 4.14 (A):
-/// from 30 September 1943).
+/// The first day no pack forms any more (from 30 September 1943).
 pub const WINDOW_END: (i32, u32, u32) = (1943, 9, 30);
-/// The first day of the full chance (twoteam/behaviour_spec_two_team.md 4.14 (A): the
-/// chance is halved up to 14 July 1942).
+/// The first day of the full chance (the chance is halved up to 14 July 1942).
 pub const FULL_FROM: (i32, u32, u32) = (1942, 7, 14);
 /// The last day of the full chance (the chance is halved again from 30 April 1943).
 pub const FULL_UNTIL: (i32, u32, u32) = (1943, 4, 30);
-/// The chance factor in the halved parts of the window (twoteam/behaviour_spec_two_team.md
-/// 4.14 (A)).
+/// The chance factor in the halved parts of the window.
 pub const HALVED: f64 = 0.5;
-/// No pack when the convoy speed the player estimated is faster (knots; twoteam/
-/// behaviour_spec_two_team.md 4.14 (A): above 13 kt, the whole number the report carries).
+/// No pack when the convoy speed the player estimated is faster (knots;
+/// above 13 kt, the whole number the report carries).
 pub const MAX_SPEED_KN: f64 = 13.0;
-/// Minutes after a pack formed before the next may (spec: three days).
+/// Minutes after a pack formed before the next may (three days).
 pub const COOLDOWN_MIN: f64 = 3.0 * 24.0 * 60.0;
-/// Most boats in a pack (twoteam/behaviour_spec_two_team.md 4.14 (A): four, not five).
+/// Most boats in a pack (four, not five).
 pub const MAX_BOATS: usize = 4;
-/// A pack's boats appear this far from the player's boat (map metres; twoteam/
-/// behaviour_spec_two_team.md 4.14 (A): 25 km).
+/// A pack's boats appear this far from the player's boat (map metres; 25 km).
 pub const APPEAR_M: f64 = 25_000.0;
 /// The bearings of the four places from the player's boat, in degrees from the convoy
-/// course the player entered (twoteam/behaviour_spec_two_team.md 4.14 (A): plus and minus 12
+/// course the player entered (plus and minus 12
 /// and plus and minus 37; all four are tried, fewer boats appear only when fewer wait).
 pub const PLACE_OFFSETS_DEG: [f64; 4] = [12.0, -12.0, 37.0, -37.0];
-/// The longitudes of both chance zones, west to east (degrees; twoteam/
-/// behaviour_spec_two_team.md 4.14 (A): the open Atlantic, 12 to 50 degrees west).
+/// The longitudes of both chance zones, west to east (degrees;
+/// the open Atlantic, 12 to 50 degrees west).
 pub const ZONE_LON: (f64, f64) = (-50.0, -12.0);
-/// The northern zone's latitudes (degrees) and its chance: about 42 to 67 north, 80 %
-/// (twoteam/behaviour_spec_two_team.md 4.14 (A)).
+/// The northern zone's latitudes (degrees) and its chance: about 42 to 67 north, 80 %.
 pub const ZONE_NORTH: ((f64, f64), f64) = ((42.0, 67.0), 0.8);
-/// The southern zone's latitudes and chance: about 27 to 42 north, 40 % (twoteam/
-/// behaviour_spec_two_team.md 4.14 (A)).
+/// The southern zone's latitudes and chance: about 27 to 42 north, 40 %.
 pub const ZONE_SOUTH: ((f64, f64), f64) = ((27.0, 42.0), 0.4);
 
 /// The weather level from which a pack is not placed: the heaviest fog
@@ -137,7 +129,7 @@ pub fn window_chance(t: CampaignTime) -> f64 {
 
 /// Whether one of the never-rules refuses a pack at the report at `t`: the convoy speed the
 /// player estimated and reported above [`MAX_SPEED_KN`], or the last episode ended less than
-/// [`COOLDOWN_MIN`] ago (`last_end`; twoteam/behaviour_spec_two_team.md 4.14 (A)). Such a
+/// [`COOLDOWN_MIN`] ago (`last_end`). Such a
 /// report starts nothing, and does not start the wait. The wind refuses nothing.
 pub fn refused(t: CampaignTime, last_end: Option<CampaignTime>, estimated_kn: f64) -> bool {
     estimated_kn.trunc() > MAX_SPEED_KN
@@ -179,8 +171,7 @@ pub fn draw_reports((lo, hi): (u32, u32), draw: u64) -> u32 {
 pub const NEW_EPISODE_AFTER_MIN: f64 = 24.0 * 60.0;
 
 /// The chance (0..=1) that a pack will fail to gather at the end, by the date: 5 % before 15
-/// January 1943, 40 % to 15 June 1943, 80 % after (the packs count 30-day months; twoteam/
-/// behaviour_spec_two_team.md 4.14 (A)).
+/// January 1943, 40 % to 15 June 1943, 80 % after (the packs count 30-day months).
 pub fn will_fail_chance(t: CampaignTime) -> f64 {
     let day = |m: u32, d: u32| CampaignTime::from_ymd_hm(1943, m, d, 0, 0);
     match (day(1, 15), day(6, 15)) {
@@ -192,9 +183,10 @@ pub fn will_fail_chance(t: CampaignTime) -> f64 {
 
 /// The chance (0..=1) that the pack is called off at a report: 2 % plus 1 point for each of
 /// the wind values above 9, 12 and 14 (m/s), plus 20 points for each gap since the previous
-/// report of the episode longer than 3, 5, 8 and 12 hours (twoteam/behaviour_spec_two_team.md
-/// 4.14 (A)). `gap_min` is `None` for an episode's opening report: it has no previous report
-/// in the episode and takes no gap points, however long ago the last episode's was.
+/// report of the episode longer than 3, 5, 8 and 12 hours
+/// (`documentation/campaign/living-world.md`). `gap_min` is `None` for an episode's opening report:
+/// it has no previous report in the episode and takes no gap points, however long ago the last
+/// episode's was.
 pub fn call_off_chance(wind: f64, gap_min: Option<f64>) -> f64 {
     let wind_points = [9.0, 12.0, 14.0].iter().filter(|&&w| wind > w).count() as f64;
     let gap_points = gap_min.map_or(0, |gap| {

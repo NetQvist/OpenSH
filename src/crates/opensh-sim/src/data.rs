@@ -341,8 +341,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
             if let Some(m) = boat_model(vfs, &model) {
                 params.masts = Box::new(crate::sensors::periscope::masts_of(&m));
                 // The gauge's datum stays the data's surfaced draught; the model's own
-                // lowest point is kept for drawing (twoteam/diving_spec_two_team.md 4.1 (A),
-                // round 6).
+                // lowest point is kept for drawing.
                 params.model_keel = model_keel(&m, params.ship.hull.length);
                 let [bow, stern, rudder] = plane_places(&m, tree.as_ref(), params.forward_share());
                 params.plane_places = [bow, stern];
@@ -356,8 +355,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                         });
                 params.tower_top = model_tower_top(&m, params.ship.hull.length);
                 // The snorkel's mast entry: in the boat's own model, or on the equipment
-                // her `.eqp` mounts on the `SNK` point (twoteam/answers_round9_boat.md confB
-                // DIV 6.1 (A)); its kind and time, and the raised head.
+                // her `.eqp` mounts on the `SNK` point; its kind and time, and the raised head.
                 let snorkel = opensh_assets::masts::snorkel_mast(&m);
                 params.snorkel_mast = snorkel
                     .as_ref()
@@ -374,8 +372,7 @@ pub fn load_entry(vfs: &Vfs, entry: &UnitEntry) -> Result<UnitClass, DataError> 
                 shift_model_points(&mut params, &m);
             }
             // The hull's own crush depth and wear rate (`.zon` `ColisionableObject`
-            // `CrashDepth`, `CrashSpeed`, `Hit_Points`; twoteam/diving_spec_two_team.md 8.2,
-            // 8.3 (A)).
+            // `CrashDepth`, `CrashSpeed`, `Hit_Points`; `documentation/simulation/damage.md`).
             params.hull_crush = crate::damage::equipment::colisionable_object(vfs, &model)
                 .and_then(|t| {
                     let depth = t.number("CrashDepth").filter(|d| *d > 0.0)?;
@@ -613,15 +610,14 @@ fn model_tower_top(m: &opensh_assets::Model, length: f64) -> Option<f64> {
 }
 
 /// The surfaced displacement (long tons) of a `.sim` that carries none, which a `.sim`
-/// `mass` of 0 then means too (twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)).
+/// `mass` of 0 then means too (`documentation/simulation/unit-data.md`).
 pub const DEFAULT_DISPLACEMENT: f64 = 1000.0;
 
 /// Height of the raised snorkel's head above the surfaced waterline (m): the head of the
 /// model's snorkel mast fully raised (`opensh_assets::masts::SnorkelGeometry::head_at`): a
 /// vertical one's top plus its travel (the XXI's), a hinged one's foot plus its reach
-/// standing upright (the VII's and IX's, mounted on the `SNK` point; twoteam/
-/// diving_spec_two_team.md 6.1 (A); twoteam/answers_round9_boat.md confB DIV 6.1 (A; A? for
-/// each boat's figure)). Stock VIIC 7.79 m, IXC 9.87 m before the model's shift. `None`
+/// standing upright (the VII's and IX's, mounted on the `SNK` point;
+/// A? for each boat's figure). Stock VIIC 7.79 m, IXC 9.87 m before the model's shift. `None`
 /// when implausible against `length` ([`MODEL_TOWER_SHARE`]'s upper bound).
 fn snorkel_head(s: &opensh_assets::masts::SnorkelGeometry, length: f64) -> Option<f64> {
     let head = f64::from(s.head_at(1.0).y);
@@ -644,13 +640,11 @@ fn ship_params(unit: &Section, sim: Option<UnitTree<'_>>) -> ShipParams {
         .or_else(|| f("obj_Hydro.Surfaced.draught"))
         .unwrap_or(length * 0.06);
     // Mass (kg): the `.sim`'s `obj_Hydro.mass`, else (also where it is 0) its surfaced
-    // `displacement`, both long tons for every floating unit, ship or submarine
-    // (twoteam/answers_round7_dive.md r6dive DIV 9.5 the ships' masses (A)); a `.sim` without
+    // `displacement`, both long tons for every floating unit, ship or submarine; a `.sim` without
     // a surfaced displacement takes the default [`DEFAULT_DISPLACEMENT`]. The cfg's
     // `Displacement` is never the mass (it counts tonnage only;
-    // twoteam/answers_round9_boat.md r7dive DIV 9.5 (A)). A record with both 0 leaves the
-    // original's hull without mass (a broken unit); *ours*: the default too, as for a unit
-    // without a `.sim`.
+    // `documentation/simulation/unit-data.md`). A record with both 0 leaves the original's hull
+    // without mass (a broken unit); *ours*: the default too, as for a unit without a `.sim`.
     let mass = f("obj_Hydro.mass")
         .or_else(|| f("obj_Hydro.Surfaced.displacement"))
         .unwrap_or(DEFAULT_DISPLACEMENT)
@@ -767,8 +761,8 @@ fn submarine_params(
         range: sub(&format!("Ranges.{state}.miles")).unwrap_or(0.0) * NAUTICAL_MILE,
         speed: sub(&format!("Ranges.{state}.knots")).unwrap_or(0.0) * KNOT,
     };
-    // The `.sim`'s tonnes are long tons (twoteam/diving_spec_two_team.md 3.1, 9.5 (A), round
-    // 6): its `mass`, else the surfaced displacement, is the boat's weight.
+    // The `.sim`'s tonnes are long tons: its `mass`, else the surfaced displacement, is the boat's
+    // weight.
     let surfaced_tonnes = ship_f("obj_Hydro.Surfaced.displacement");
     if let Some(t) = ship_f("obj_Hydro.mass").or(surfaced_tonnes) {
         ship.mass = t * LONG_TON;
@@ -864,12 +858,11 @@ fn submarine_params(
     params
 }
 
-/// Places the boat's model on her body (twoteam/diving_spec_two_team.md 4.1 (A), round 7;
-/// twoteam/answers_round7_dive.md r6dive DIV 4.1 the model against the datum (A; A? which
-/// box)): the hull part's lowest point at the gauge's datum and its centre of gravity (at
-/// `fr_ratio` of the hull part's box from its aft end) on the reference point's line;
-/// [`SubmarineParams::model_shift`] and every model point stored in the parameters moved by
-/// it. Nothing moves without a believable hull ([`model_keel`]).
+/// Places the boat's model on her body (A? which box):
+/// the hull part's lowest point at the gauge's datum and its centre of gravity (at `fr_ratio` of
+/// the hull part's box from its aft end) on the reference point's line;
+/// [`SubmarineParams::model_shift`] and every model point stored in the parameters moved by it.
+/// Nothing moves without a believable hull ([`model_keel`]).
 fn shift_model_points(params: &mut SubmarineParams, m: &opensh_assets::Model) {
     let Some(keel) = params.model_keel else {
         return;
@@ -925,7 +918,7 @@ fn hull_part(m: &opensh_assets::Model) -> Option<&opensh_assets::model::Part> {
 
 /// The hull part's own bounding box in its node's frame (the longest part, as
 /// [`model_keel`]; not grown by its children): the box the centre of gravity is placed in
-/// (twoteam/diving_spec_two_team.md 3.1 (A), round 7; A? which box).
+/// (`documentation/simulation/unit-data.md`; A? which box).
 fn hull_box(m: &opensh_assets::Model) -> Option<opensh_core::bounds::Aabb> {
     hull_part(m).map(|p| p.mesh.bounds)
 }
@@ -935,12 +928,11 @@ fn hull_box(m: &opensh_assets::Model) -> Option<opensh_core::bounds::Aabb> {
 /// names in `Front_diveplane.Objects` / `Rear_diveplane.Objects` (the `<marker>` entry left
 /// out) within the node it hangs under, less the centre of gravity's place, which lies at
 /// `forward` (`fr_ratio`) of the hull part's own box from its aft end
-/// (twoteam/diving_spec_two_team.md 3.1 (A), rounds 6 and 7; twoteam/answers_round7_dive.md
-/// r6dive DIV 3.1 the planes' place along the hull (A); a node nested under another than the
+/// (a node nested under another than the
 /// hull counts its offset there only, A?); the height is the node's model-space height.
 /// `None` when the `.sim` names none the model has (the model's bow is −Z). The third is the
 /// rudder's, from `Rudders.Objects` (a submarine's under `unit_Ship`) the same way
-/// (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A)).
+/// (`documentation/simulation/unit-data.md`).
 fn plane_places(
     m: &opensh_assets::Model,
     tree: Option<&PropertyTree>,

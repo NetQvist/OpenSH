@@ -106,8 +106,8 @@ fn damage_radius(state: &SimState) -> f64 {
     state.hazards.config.mine_damage.max_radius
 }
 
-/// The most a blast moves a hull it touches (m). *Guess*: the specification says only
-/// that the blast shoves ships (twoteam/behaviour_spec_two_team.md 11.2 (A)); it falls off to
+/// The most a blast moves a hull it touches (m). *Guess*: all that is known is
+/// that the blast shoves ships (`documentation/simulation/hazards.md`); it falls off to
 /// nothing at the outer radius.
 pub const SHOVE_MAX_M: f64 = 3.0;
 
@@ -141,7 +141,7 @@ fn shove(state: &mut SimState, at: DVec3, radius: f64) {
 }
 
 /// Blasts of this tick (a depth charge, a torpedo's warhead, a shell) set off the mines
-/// within their reach (twoteam/behaviour_spec_two_team.md 11.2 (A)): `events[first..]` are
+/// within their reach (`documentation/simulation/hazards.md`): `events[first..]` are
 /// the tick's events; a mine's own explosion sets off no other.
 pub fn blast_triggers(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
     if state.hazards.fields.is_empty() {

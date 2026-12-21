@@ -5,9 +5,9 @@
 //! Every live ship, submarine and aircraft observes the units in its eye's band. The
 //! detection follows one of two rules (`detect`; `documentation/simulation/sensors.md`,
 //! "Detection rule"): the enemy's eyes look once per detection round with a chance from
-//! the `Sim.cfg` strength (twoteam/ai_escorts_spec_two_team.md 2.1, 2.3–2.5 (A)), the
+//! the `Sim.cfg` strength, the
 //! player's watch each tick with a chance from the `Sensors.cfg` straight-line rate (2.5,
-//! the player's crew (A)). A held contact is kept while it is renewed and lost after the
+//! the player's crew). A held contact is kept while it is renewed and lost after the
 //! precise-contact decay time (`Contacts.cfg`) without a renewal. Hydrophone and active
 //! sonar: [`acoustic`]; radar: [`radar`].
 //!
@@ -94,8 +94,8 @@ pub const AIRCRAFT_VISUAL_RANGE: f64 = 8000.0;
 pub const HELD_RECHECK_TICKS: u64 = 5;
 
 /// The light a hull above the water is seen by at night, at least, by the shore defences'
-/// eyes (`land`; the sensors' own detection rule has no such floor since it follows
-/// twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)). *Fit* to the observation (by an
+/// eyes (`land`; the sensors' own detection rule has no such floor).
+/// *Fit* to the observation (by an
 /// agent playing the original stock game, 2026-12-12; `documentation/simulation/escorts/measurements.md`,
 /// "Escorts at night"): on a clear, calm, moonless night destroyers sighted a surfaced
 /// Type VIIC coming at 9–10 kn at about 2.3 km within a minute (and the boat's watch
@@ -189,20 +189,19 @@ pub struct VisualConfig {
     /// (`MaxRange`, which every aircraft's `.sns` links; stock 8000).
     pub aircraft_range: f64,
     /// Longest range every AI lookout sees (m): the `AI_Visual` set's `MaxRange` (stock
-    /// 8000, OAE 9000, GWX 17000); twoteam/behaviour_spec_two_team.md 2.1 (A).
+    /// 8000, OAE 9000, GWX 17000).
     pub ai_range: f64,
     /// Longest range the player's bridge watch sees (m): the `Visual` set of `Sensors.dat`
-    /// (`MaxRange`; stock 8000, OAE and GWX 16000); twoteam/behaviour_spec_two_team.md
-    /// 3.1 (A). Infinite when the set is missing.
+    /// (`MaxRange`; stock 8000, OAE and GWX 16000).
+    /// Infinite when the set is missing.
     pub watch_range: f64,
     /// The `AI_Visual` set's `MinRange` (m; the enemy eye's band starts there).
     pub ai_min_range: f64,
-    /// The `AI_Visual` set's own `Sensitivity` (0 in every set: `Sim.cfg`'s applies;
-    /// twoteam/ai_escorts_spec_two_team.md 2.3 (A)).
+    /// The `AI_Visual` set's own `Sensitivity` (0 in every set: `Sim.cfg`'s applies).
     pub ai_sensitivity: f64,
-    /// The player's watch's record (`Sensors.dat` `Visual`; twoteam/ai_escorts_spec_two_team.md
-    /// 2.5, the player's crew (A): its base rate, sweep, ranges and `Surface`; read as one
-    /// all-round sector, as the spec reads stock's watch).
+    /// The player's watch's record (`Sensors.dat` `Visual`;
+    /// the player's crew: its base rate, sweep, ranges and `Surface`; read as one
+    /// all-round sector, as stock's watch is read).
     pub watch: detect::CrewRecord,
     /// ... and through a periscope (`Sensors.dat` `Periscope`).
     pub periscope: detect::CrewRecord,
@@ -283,7 +282,7 @@ pub struct SensorState {
     pub env_light: Option<std::sync::Arc<daylight::envlight::EnvLight>>,
     /// The mission file's `SeaType` (0 Atlantic, 80 Mediterranean, 150 Arctic; campaign
     /// patrols and built-in scenarios 0): which light table [`Self::env_light`] is
-    /// (answers_round5_detect AI 2.6 (D, A)). Set by the mission loader, not saved.
+    /// (`documentation/simulation/sensors-light-weather.md`). Set by the mission loader, not saved.
     pub sea_type: i64,
     tracks: TrackTable,
     positions: Vec<DVec3>,
@@ -304,11 +303,10 @@ pub struct SensorState {
     pub electronics: Option<std::sync::Arc<library::ElectronicsLibrary>>,
     /// The equipment tables that turn a boat fit into set names (`library::equip`).
     pub equipment: Option<std::sync::Arc<library::EquipmentTable>>,
-    /// The enemy's detection rounds (`detect::Rounds`; twoteam/ai_escorts_spec_two_team.md
-    /// 2.1 (A)).
+    /// The enemy's detection rounds (`detect::Rounds`; `documentation/simulation/sensors.md`).
     pub rounds: detect::Rounds,
     /// Per unit its watch's sweeping beam (`detect::Beam`, the player's boats; a boat set up
-    /// from a save starts it at the bow, answers_round5_detect AI 2.5 (A): saved for a load
+    /// from a save starts it at the bow: saved for a load
     /// in step only, `save::restore_in_step`).
     watch_beams: Vec<detect::Beam>,
     /// The ships and boats whose gun last fired a round with a firing effect, and when (the
@@ -321,13 +319,12 @@ pub struct SensorState {
 
 /// A gun flash's light on its own ship or boat: 1 as the round leaves, falling by this
 /// much a second, added whole (no weight by direction or distance;
-/// twoteam/ai_escorts_spec_two_team.md 2.4 "The gun flash", "Which guns" (A);
-/// answers_round7_weapons_detect r5detect AI 2.4 (A)).
+/// `documentation/simulation/sensors-light-weather.md`).
 pub const GUN_FLASH_FADE: f64 = 0.1;
 
 /// A light's distance term: luminance × intensity × d ÷ (d + this) for a target d m from
-/// the light, nothing from its range on (2.4 "The light on the target", Distance (A);
-/// r5detect AI 2.4 (A)).
+/// the light, nothing from its range on
+/// (`documentation/simulation/sensors-light-weather.md`).
 pub const LIGHT_NEAR: f64 = 20.0;
 
 /// The distance term of a light `d` m from the target ([`LIGHT_NEAR`]).
@@ -341,7 +338,7 @@ impl SensorState {
     /// boat's gun firing a round whose gun links a firing effect (`GunParams::muzzle_effect`),
     /// of any kind (deck guns, flak and machine guns alike), any round; an escort's star
     /// shell flashes her too when one of her guns that carries star shells links one
-    /// (answers_round9_sensors gfxflood r7 AI 2.4 (A): star shells included). Depth-charge
+    /// (`documentation/simulation/guns.md`; star shells included). Depth-charge
     /// throwers and other launchers are no guns and give none; shore batteries (`land`) never
     /// flash.
     pub(crate) fn note_flashes(state: &mut SimState, events: &[SimEvent], tick: Tick) {
@@ -403,7 +400,7 @@ impl SensorState {
 
 impl SensorState {
     /// Puts the watches' and the acoustic sets' sweeping beams back at their start, as on a
-    /// boat set up from a save (answers_round5_detect AI 2.5 (A);
+    /// boat set up from a save (`documentation/simulation/sensors-radar.md`;
     /// [`crate::SimState::apply_load_resets`]), and marks the radar table loaded (with the
     /// packs' type depths the player's radar is off from the next tick, `radar::update`;
     /// not on a load in step, which must leave both machines equal).
@@ -587,7 +584,7 @@ struct Shown {
 /// light plus the sun's light weighted by the line of sight, then the data set's moonlight
 /// factor (not for the enemy's eyes where the set's night light factor carries the moon),
 /// plus the light of a fire, star shell or searchlight on it
-/// (twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A): each other light
+/// (`documentation/simulation/sensors-light-weather.md`; each other light
 /// adds its own luminance × intensity).
 #[derive(Debug, Clone, Copy)]
 struct TargetLight {
@@ -613,8 +610,8 @@ struct TargetLight {
 
 /// The half-cosine weight of another light: the angle between the light object's own axis
 /// and the line of sight, the light's place playing no part; an upright axis and a level
-/// line give ½ (2.4 "The light on the target", Direction (A; A? for any model that turns its
-/// light; *ours*: no light model's axis is read, all taken upright)).
+/// line give ½ (A? for any model that turns its
+/// light; *ours*: no light model's axis is read, all taken upright).
 const LAMP_WEIGHT: f64 = 0.5;
 
 impl TargetLight {
@@ -714,7 +711,7 @@ mod tests {
 
     #[test]
     fn eyes_are_capped_by_their_sets() {
-        // twoteam/behaviour_spec_two_team.md 2.1, 3.1 (A): synthetic set ranges.
+        // Synthetic set ranges.
         let cfg = VisualConfig {
             ai_range: 9000.0,
             watch_range: 16_000.0,
@@ -730,7 +727,7 @@ mod tests {
 
     #[test]
     fn night_and_fog_lower_the_enemy_eyes_rate() {
-        // twoteam/ai_escorts_spec_two_team.md 2.4 (A): stock keys, a 626 m² target at 2 km.
+        // Stock keys, a 626 m² target at 2 km.
         let cfg = VisualConfig::default();
         let sight = |daylight, visibility| Sighting {
             distance: 2000.0,

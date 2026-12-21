@@ -142,8 +142,7 @@ fn sighted_seeded(
 /// Eight seeds.
 const SEEDS: [u64; 8] = [7919, 15838, 23757, 31676, 39595, 47514, 55433, 63352];
 
-// The enemy's detection rule of twoteam/ai_escorts_spec_two_team.md 2.3-2.5 and the
-// periscope's area of 2.14 (A for the rules, A? for the figures; the specification wins
+// The enemy's detection rule and the periscope's area (A? for the figures; these win
 // over the observer's rule of thumb here, the observer's decision of 2026-12-17): only the
 // masts above the water count, √(area ÷ `Enemy surface factor`). The synthetic boat has no
 // model: its head is 0.3 m wide (`HEAD_WIDTH`), 1 m out, 0.3 m², an area term of 0.027 with
@@ -178,7 +177,7 @@ fn a_periscope_is_hard_to_see_at_1200_m() {
 
 #[test]
 fn short_looks_count_only_by_their_exposure() {
-    // No rule punishes a short look as such (2.14 (A)): at 300 m the 20 s looks are seen
+    // No rule punishes a short look as such: at 300 m the 20 s looks are seen
     // for some seeds; at 1200 m, under the sensitivity, never.
     let looks = |range: f64, seed: u64| {
         let (mut state, boat, escort) = scenario(range, 2.0);
@@ -237,7 +236,7 @@ fn night_and_a_heavy_sea_shrink_the_range() {
 
 #[test]
 fn merchant_lookouts_see_by_their_own_eye() {
-    // The enemy rule has no lookout factor by ship type (2.14 (A)): a merchant sees with
+    // The enemy rule has no lookout factor by ship type: a merchant sees with
     // its own visual record, here the same stand-in as the escort's (the observer's rule of
     // thumb: much worse than escorts), so it sees the scope as the escort does; past the
     // eye's falloff not.
@@ -290,11 +289,11 @@ fn lowered_or_distant_still_periscope_is_not_seen() {
     let p = Snapshot::capture(&state).player.expect("player");
     assert!(!p.periscopes[0].sees && p.periscopes[0].extension == 0.0);
     // Raised, stopped, 4 km off: the head alone is not seen (at 2 km it is, by the
-    // specification's rule; the observer's rule of thumb: not).
+    // model's rule; the observer's rule of thumb: not).
     let (state, boat, escort) = scenario(4000.0, 0.0);
     assert_eq!(sighted(state, boat, escort, 300.0), None, "still at 4 km");
     // Raised barely clear of the water (85 % of the 5 m fallback travel: the head 0.25 m up)
-    // at 2500 m (at 2000 m the specification's rule sees even that).
+    // at 2500 m (at 2000 m the model's rule sees even that).
     let (mut state, boat, escort) = scenario(2500.0, 2.0);
     let mut events = Vec::new();
     step(

@@ -256,7 +256,7 @@ fn news_of_a_group_held_in_the_last_90_seconds_is_ignored() {
 }
 
 /// A ship's sensor mark follows the sensors; a group's stays from the sighting that made
-/// its entry until the entry decays (twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+/// its entry until the entry decays.
 #[test]
 fn a_groups_mark_is_not_renewed_by_later_sightings() {
     let mut held = HeldGroups::default();

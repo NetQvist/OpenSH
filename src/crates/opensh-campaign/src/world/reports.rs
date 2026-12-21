@@ -16,11 +16,10 @@
 //! [`ContactSizes`]), within the data's display range of radio contacts from the boat
 //! ([`RadioContacts`], `Contacts.cfg` `[ContactSettings]`): a report of warships (a single
 //! warship, a task force) within the important contacts' range, any other (ordinary ships,
-//! convoys) within the opportunity contacts' range (twoteam/behaviour_spec_two_team.md 4.6
-//! (D/A)); a boat's own report is heard within the opportunity range, a sighting beyond
-//! that comes relayed by headquarters. Sunk ships are not reported: a group's size and kind
-//! count its living ships only, and a group with every ship sunk is not reported again
-//! ([`ContactReports::scan`], [`living`]).
+//! convoys) within the opportunity contacts' range (`documentation/campaign/living-world.md`); a
+//! boat's own report is heard within the opportunity range, a sighting beyond that comes relayed by
+//! headquarters. Sunk ships are not reported: a group's size and kind count its living ships only,
+//! and a group with every ship sunk is not reported again ([`ContactReports::scan`], [`living`]).
 //!
 //! **Who reports** (ours, the observer's "other U-boats sail the same ocean"): a U-boat of
 //! the player's side sailing in the reported group itself (the packs put German Type VIIC/41
@@ -221,7 +220,7 @@ impl RadioContacts {
 
     /// The range a report is heard in (map metres): warships and task forces use the
     /// important contacts' range, ordinary ships and convoys the opportunity contacts'
-    /// (twoteam/behaviour_spec_two_team.md 4.6 (D/A)).
+    /// (`documentation/game/script.md`).
     pub fn range_m(&self, warship: bool) -> f64 {
         if warship {
             self.important_range_m
@@ -337,8 +336,8 @@ impl ContactReport {
             return String::new();
         }
         match &self.reporter {
-            // Every contact report is a message from headquarters (twoteam/
-            // crew_reports_spec_two_team.md 8.3 (A)); the boat that made it is named in it.
+            // Every contact report is a message from headquarters; the boat that made it is named
+            // in it.
             Reporter::Headquarters => texts.hq_contact_line(&line),
             Reporter::Boat(name) => texts.hq_contact_line(&format!("{name}: {line}")),
         }
@@ -367,8 +366,7 @@ impl ContactReport {
                 self.kind_word(texts),
                 fill(&texts.text(text_ids::OWN_SHIPS), &[self.ships.to_string()]),
                 self.grid_words(texts),
-                // Course and speed are cut off to whole numbers, not rounded
-                // (twoteam/crew_reports_spec_two_team.md 9.1 (A)).
+                // Course and speed are cut off to whole numbers, not rounded.
                 format!("{:03.0}", self.course_deg.rem_euclid(360.0).trunc()),
                 format!("{:.0}", self.speed_kn.trunc()),
             ],
@@ -446,7 +444,7 @@ pub fn player_report_entry(
 
 /// The nearest radio contact still standing at `t` among the reports `heard`: stock's
 /// "Report contacts" (menu string 2905) reads the same plot entries with the same decay as
-/// the map ([`radio_plot`]; twoteam/crew_reports_spec_two_team.md 2.2 (A)). Returns the true
+/// the map ([`radio_plot`]; `documentation/game/maps.md`). Returns the true
 /// bearing from `boat` (degrees, 0 north, clockwise) and the range (km) to the reported
 /// position (*ours*: the position as reported, not moved on by its course and speed).
 pub fn nearest_radio_contact(
@@ -468,8 +466,7 @@ pub fn nearest_radio_contact(
 
 /// Whether the radio contact plot holds an entry of `group` at `t` among the reports
 /// `heard` ([`radio_plot`]). A report of such a group only renews its entry; a report of a
-/// group the plot does not hold creates one (twoteam/crew_reports_spec_two_team.md 2.2, 2.6
-/// (A)).
+/// group the plot does not hold creates one (`documentation/game/maps.md`).
 pub fn plot_holds(
     heard: &[ContactReport],
     group: u64,
@@ -483,8 +480,7 @@ pub fn plot_holds(
 
 /// How long a radio entry stands after its latest update (minutes): by the contact's kind,
 /// chosen anew at each update and never by the sender: the important contacts' decay for a
-/// warship or warship group, the opportunity contacts' for every other kind (twoteam/
-/// crew_reports_spec_two_team.md 2.2 (A)).
+/// warship or warship group, the opportunity contacts' for every other kind.
 pub fn radio_decay_min(warship: bool, contacts: &RadioContacts) -> f64 {
     if warship {
         contacts.important_decay_min
@@ -496,11 +492,11 @@ pub fn radio_decay_min(warship: bool, contacts: &RadioContacts) -> f64 {
 /// The radio contact plot at `t` from the reports `heard` (oldest first): one entry per ship
 /// or group, renewed in place: a later report moves the one entry to the newly reported
 /// position and restarts its full decay ([`radio_decay_min`] of that report's kind); the
-/// entry is gone once that decay has run out (twoteam/crew_reports_spec_two_team.md 2.2,
-/// 2.6 (A)). Everything that reads the plot (the map, the smoke report, the contact report,
-/// the radioman's nearest contact) sees these entries. A report from beyond the display range
-/// of its kind was never entered ([`ContactReports::scan`]), and an entry once made stays
-/// without a range test. In the order the entries were first heard.
+/// entry is gone once that decay has run out (`documentation/game/maps.md`). Everything that reads
+/// the plot (the map, the smoke report, the contact report, the radioman's nearest contact) sees
+/// these entries. A report from beyond the display range of its kind was never entered
+/// ([`ContactReports::scan`]), and an entry once made stays without a range test. In the order the
+/// entries were first heard.
 pub fn radio_plot<'a>(
     heard: &'a [ContactReport],
     t: CampaignTime,
@@ -773,8 +769,7 @@ impl ContactReports {
 }
 
 /// How long radio news of a contact the boat's own sensors held is ignored, in seconds of
-/// game time, counted from the entry's sensor mark (twoteam/crew_reports_spec_two_team.md
-/// 2.4 (A)).
+/// game time, counted from the entry's sensor mark.
 pub const HELD_NEWS_IGNORED_S: f64 = 90.0;
 
 /// One entry of the boat's contact plot made by its own sensors.
@@ -796,8 +791,7 @@ struct HeldEntry {
 /// the lookouts or the sound man already reported). Each ship and each group has its own
 /// entry, judged alone: a ship's mark is renewed whenever a sensor holds it; a group's is
 /// set when a sensor sighting of one of its ships creates the entry and not renewed by later
-/// sightings (twoteam/crew_reports_spec_two_team.md 2.4 (A, the group's later sightings
-/// A?)). An entry nobody holds decays and is made anew by the next sighting.
+/// sightings (A? for the group's later sightings). An entry nobody holds decays and is made anew by the next sighting.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HeldGroups {
     entries: BTreeMap<u64, HeldEntry>,

@@ -108,8 +108,8 @@ impl Flotilla {
 
     /// The year block of `t`: the calendar year counted from the flotilla's first year (the
     /// third digit of the pool keys, `Sept0010` = flotilla 0, block 0, row 1, grid 0), as an
-    /// index into [`Self::entries`], at most the last one (twoteam/
-    /// behaviour_spec_two_team.md 4.13 (A)).
+    /// index into [`Self::entries`], at most the last one
+    /// (`documentation/campaign/careers/flotilla-and-grids.md`).
     pub fn block_at(&self, t: CampaignTime) -> usize {
         let first = self.entries.first().map_or(0, |e| e.from.div_euclid(12));
         let (year, ..) = t.ymd_hm();
@@ -145,8 +145,8 @@ impl Flotilla {
     /// family `family` (0 Type II, 1 VII, 2 IX, 3 XXI: the index of `Basic.cfg`'s
     /// `[SUBMARINE<n>]`): a seeded, even pick among the grids [`GridSquare::parse`] can place
     /// in the row of that family of the pool of the year block, for every patrol, the
-    /// career's start and each transfer (twoteam/behaviour_spec_two_team.md 4.13 (A): one of
-    /// the five grids the file lists for the flotilla, month, year block and the boat's
+    /// career's start and each transfer (`documentation/campaign/careers/flotilla-and-grids.md`;
+    /// one of the five grids the file lists for the flotilla, month, year block and the boat's
     /// row; observed: two new 1939 careers of the 1st Flotilla's Type IIA got `AN47` and
     /// `AN16`, the first and the last value of the September pool's row 0). When that row
     /// has no grid that can be placed, the nearest row below it stands in, then the others

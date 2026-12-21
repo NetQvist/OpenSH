@@ -12,7 +12,7 @@ use crate::flotilla::{Flotilla, year_month_of};
 use crate::refit::{Item, Offer, Refusal};
 use crate::time::{CampaignTime, MINUTES_PER_DAY};
 
-/// Why a transfer request is refused (twoteam/behaviour_spec_two_team.md 4.11 (A): never for
+/// Why a transfer request is refused (never for
 /// renown, never for the boat type; only the war-end cut, the first patrol and the waiting
 /// period, and the list of flotillas active four weeks ahead is the only filter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,9 +24,8 @@ pub enum TransferRefusal {
     /// No such flotilla or the same one, or one not active four weeks ahead (not founded yet
     /// or disbanded by then). Such a flotilla has no row on the transfer page, so the page
     /// never asks for it; a request for one anyway is answered `Request denied` (92, *ours*):
-    /// the original uses `Transfer not possible!` (721) nowhere (twoteam/answers_round9_misc.md
-    /// confC C 4.11 (A)). A flotilla without the captain's boat type is on the list and is
-    /// refused only by the waiting rules.
+    /// the original uses `Transfer not possible!` (721) nowhere. A flotilla without the captain's
+    /// boat type is on the list and is refused only by the waiting rules.
     NotPossible,
     /// No patrol finished yet (`You must complete a patrol`, 1776).
     NoPatrol,
@@ -54,11 +53,12 @@ impl TransferRefusal {
 }
 
 /// A transfer is refused once the date this many days ahead lies after
-/// [`TRANSFER_WAR_END`] (twoteam/behaviour_spec_two_team.md 4.11 (A); the data has no key).
+/// [`TRANSFER_WAR_END`] (the data has no key).
 pub const TRANSFER_WAR_END_LEAD_DAYS: i64 = 21;
-/// The date the transfer's war-end cut counts to: 9 May 1945 (4.11 (A)).
+/// The date the transfer's war-end cut counts to: 9 May 1945.
 pub const TRANSFER_WAR_END: (i32, u32, u32) = (1945, 5, 9);
-/// Only flotillas active this many days ahead are offered (4.11 (A): four weeks).
+/// Only flotillas active this many days ahead are offered
+/// (`documentation/campaign/careers/awards-and-office.md`; four weeks).
 pub const TRANSFER_LIST_AHEAD_DAYS: i64 = 28;
 
 /// Days counted as one month of `NbMonthsInFlotilla` (the observer, 2026-12-14, estimate:
@@ -157,7 +157,7 @@ impl CareerData {
     }
 
     /// The flotillas the captain may ask to join: every other flotilla active four weeks
-    /// ahead ([`TRANSFER_LIST_AHEAD_DAYS`]; twoteam/behaviour_spec_two_team.md 4.11 (A)).
+    /// ahead ([`TRANSFER_LIST_AHEAD_DAYS`]; `documentation/campaign/careers/awards-and-office.md`).
     /// Empty when none is (a flotilla file whose last period ends before the date): the
     /// transfer page then lists the current flotilla alone and the career stays in it.
     pub fn transfer_targets(&self, career: &Career) -> Vec<usize> {
@@ -208,12 +208,12 @@ impl CareerData {
             || months >= i64::from(self.rules.months_in_flotilla) * DAYS_PER_SERVICE_MONTH
     }
 
-    /// Whether a transfer to flotilla `to` would be approved now (twoteam/
-    /// behaviour_spec_two_team.md 4.11 (A)), in the spec's order: the war-end cut first; the
-    /// flotilla must be on the list (active four weeks ahead); a captain with the top rank
-    /// (saved, imported or reached by renown) or the Swords passes the rest; else a patrol
-    /// must be finished, and he must have served his time ([`CareerData::served`]). No
-    /// renown test, no boat test.
+    /// Whether a transfer to flotilla `to` would be approved now
+    /// (`documentation/campaign/careers/awards-and-office.md`), in this order: the war-end
+    /// cut first; the flotilla must be on the list (active four weeks ahead); a captain with the
+    /// top rank (saved, imported or reached by renown) or the Swords passes the rest; else a patrol
+    /// must be finished, and he must have served his time ([`CareerData::served`]). No renown test,
+    /// no boat test.
     pub fn check_transfer(&self, career: &Career, to: usize) -> Result<(), TransferRefusal> {
         if career.ended.is_some() || career.orders.is_none() {
             return Err(TransferRefusal::NoCareer);
@@ -245,8 +245,8 @@ impl CareerData {
 
     /// Asks for a transfer to flotilla `to`; approved, the calendar moves on by `[TIME]
     /// TransferFlotilla` days (the next departure with it) and the career moves there: its
-    /// base, supply and the next orders from the new flotilla (twoteam/
-    /// behaviour_spec_two_team.md 4.11 (A)).
+    /// base, supply and the next orders from the new flotilla
+    /// (`documentation/campaign/careers/awards-and-office.md`).
     pub fn request_transfer(&self, career: &mut Career, to: usize) -> Result<(), TransferRefusal> {
         self.check_transfer(career, to)?;
         let shift = self.rules.transfer_flotilla.max(0.0) * MINUTES_PER_DAY as f64;

@@ -88,8 +88,8 @@ fn real_submarine_dive_angles() {
                     }
                     // On 60 m: within a metre and still for 10 s, or 300 s after the order. A
                     // boat whose main ballast and dive tank leave her a little light or heavy
-                    // holds a standing offset on her bow planes (twoteam/diving_spec_two_team.md
-                    // 9.5 (A), round 7; GWX IIA about 0.9 m short, OAE XXI 0.3 m).
+                    // holds a standing offset on her bow planes
+                    // (GWX IIA about 0.9 m short, OAE XXI 0.3 m).
                     1 if held > 10.0 || t > 300.0 => {
                         phase = 2;
                         t = 0.0;
@@ -133,8 +133,8 @@ fn real_submarine_dive_angles() {
             );
             // The ordered angle is the planes' aim, not a stop: nothing holds a dive at 14°,
             // and a steady bow-down moment settles beyond it, up to about 18° before the
-            // stern planes are at full (twoteam/answers_round7_dive.md r6dive DIV 3.3 / 9.5
-            // (A): a 16.1° peak is within diving_spec 3.3 / 5.1).
+            // stern planes are at full (a 16.1° peak lies
+            // within it).
             let cap = vertical::ORDERED_PITCH.to_degrees() + 4.0;
             let mut check = |ok: bool, what: String| {
                 if !ok {
@@ -152,9 +152,9 @@ fn real_submarine_dive_angles() {
             );
             // The planes take the 60 m order 7.2 s after it is given at 40 m in the crash dive
             // (observed, `orders::PLANES_DELAY`), then swing from full dive at 3° a second
-            // (twoteam/diving_spec_two_team.md 3.1 (A)): a boat going down at 2-2.5 m/s runs
-            // on 10-17 m (OAE VIIC 76.4 m, the XXI 74 m). The depth keeping is the spec's
-            // (3.2, 3.3, 3.5 (A), no limit on the vertical speed, 3.1): the overshoot is
+            // (`documentation/simulation/depth/planes-and-hull-motion.md`): a boat going down at
+            // 2-2.5 m/s runs on 10-17 m (OAE VIIC 76.4 m, the XXI 74 m). The depth keeping is the
+            // model's (no limit on the vertical speed): the overshoot is
             // printed above; the bound only catches a boat that does not hold the order.
             check(
                 deepest < 80.0,
@@ -165,11 +165,11 @@ fn real_submarine_dive_angles() {
                 format!("back at periscope depth after {back:.0} s"),
             );
             // Rising at a VIIC's pace (up to about 2 m/s) she comes to periscope depth within
-            // a metre (observed about a metre in an ordinary dive, 3.5 (A?)). Faster, the
-            // spec's own rule runs her on: the bow planes stand at full rise until she rises
-            // at a sixteenth of the error a second (3.2), then take 20 s to swing to full
-            // dive at the fixed 3° a second (3.1 (A): one rate for every boat and speed),
-            // and nothing caps the path or the vertical speed (3.1, 9.4 (A)). The XXI at
+            // a metre (observed about a metre in an ordinary dive; A?). Faster, the
+            // model's own rule runs her on: the bow planes stand at full rise until she rises
+            // at a sixteenth of the error a second, then take 20 s to swing to full
+            // dive at the fixed 3° a second (one rate for every boat and speed),
+            // and nothing caps the path or the vertical speed. The XXI at
             // 17 kt rises at 2.4-2.8 m/s and runs 5-7 m past the order (OAE's to her
             // surfaced draught); open
             // (`documentation/simulation/physics-validation.md`): printed, not failed.
@@ -344,8 +344,7 @@ fn real_periscope_head_at_periscope_depth() {
             );
             if label == "stock" && entry.class_name == "SSTypeVIIC" {
                 viic = true;
-                // The gauge's datum is the `.sim`'s surfaced draught, 4.8 m on the stock VIIC
-                // (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+                // The gauge's datum is the `.sim`'s surfaced draught, 4.8 m on the stock VIIC.
                 assert!((d.keel - 4.8).abs() < 0.01, "keel {:.2}", d.keel);
                 assert!((4.5..5.5).contains(&housed), "housed head {housed:.2}");
                 assert!((2.5..3.2).contains(&raised), "raised head {raised:.2}");
@@ -412,11 +411,10 @@ fn real_periscopes_rise_on_every_boat() {
             let c = s.add_class(class);
             let d = &p.depths;
             // A boat whose submerged draught lies deeper than her periscope depth (OAE's
-            // Class600: 14 m against the default 12) drops the order at once
-            // (twoteam/diving_spec_two_team.md 1.5 (A); twoteam/answers_round6_hull.md
-            // r4test2): from the surface she floods the main ballast to the order's share and
-            // rests shallower than the order, the scopes clear of the water. Spawned at the
-            // order her depth order would be "maintain" and keep the tanks full.
+            // Class600: 14 m against the default 12) drops the order at once: from the surface she
+            // floods the main ballast to the order's share and rests shallower than the order, the
+            // scopes clear of the water. Spawned at the order her depth order would be "maintain"
+            // and keep the tanks full.
             let dropped = p.submerged_depth() > d.periscope;
             let mut body = Body::default();
             if !dropped {

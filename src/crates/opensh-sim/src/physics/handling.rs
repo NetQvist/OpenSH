@@ -15,15 +15,14 @@ use super::{model, vertical};
 
 /// How fast a surface ship's screws follow the order (revolution share per second): the
 /// whole range in about a second, with no slow raising of steam or power and no rule per
-/// machinery or for merchants (twoteam/behaviour_spec_two_team.md 1.13 (A; A? for the
-/// second)).
+/// machinery or for merchants (`documentation/simulation/physics.md`; A? for the second).
 pub const SHIP_SCREW_RATE: f64 = 1.0;
 /// A surface ship's screws push astern with this share of the push ahead at the same
-/// revolutions (twoteam/behaviour_spec_two_team.md 1.13 (A)).
+/// revolutions (`documentation/simulation/physics.md`).
 pub const SHIP_ASTERN: f64 = 0.9;
 /// A computer-controlled ship's throttle per m/s of error between the wanted and the
-/// actual speed, on top of the share the present speed needs (twoteam/
-/// behaviour_spec_two_team.md 1.13 (A): about one unit per m/s).
+/// actual speed, on top of the share the present speed needs
+/// (`documentation/simulation/physics.md`; about one unit per m/s).
 pub const SHIP_SPEED_GAIN: f64 = 1.0;
 
 /// A submarine's steady astern speed as a share of the data's speed at the telegraph
@@ -51,7 +50,7 @@ pub mod anchor {
     /// Length (m; cfg 67.4).
     pub const LENGTH: f64 = 67.4;
     /// Seconds to flood the main tanks per second of `reserve / ManBT_flood_speed`: 1, the
-    /// `.sim`'s rate read as litres a second (twoteam/diving_spec_two_team.md 2.2 (A): a
+    /// `.sim`'s rate read as litres a second (a
     /// VIIC's 104 long tons at 10 000 l/s, about 10.6 s at the full rate). The museum's "Dive time"
     /// is description text the game does not use.
     pub const FLOOD_RATIO: f64 = 1.0;
@@ -107,7 +106,7 @@ pub struct SubmarineHandling {
     pub yaw_inertia: f64,
     /// Main-tank flood time (s): (submerged − surfaced displacement) / `ManBT_flood_speed`
     /// × [`anchor::FLOOD_RATIO`] (the VIIC's 105 670 kg / 10 000 = 10.6 s;
-    /// twoteam/diving_spec_two_team.md 2.2 (A)), within 2-60 s.
+    /// `documentation/simulation/depth/dive-sequence.md`), within 2-60 s.
     pub flood_time: f64,
 }
 
@@ -405,10 +404,9 @@ impl HullSteer {
     /// A boat's terms: her `Rudders` and `LR` lines (the VIIC's where her data has none,
     /// [`RUDDER_DRAG_FALLBACK`], [`LR_FALLBACK`]), the hull part's length
     /// (`SubmarineParams::section_length`) and the rudder's place: its first named part's
-    /// in the model (`SubmarineParams::rudder_place`; twoteam/answers_round9_boat.md r7dive
-    /// DIV 9.4 (A)), else the stern planes' (*ours*: they
-    /// hang beside each other in every stock boat), else [`RUDDER_PLACE_SHARE`] of the
-    /// length aft (*ours*).
+    /// in the model (`SubmarineParams::rudder_place`; `documentation/simulation/unit-data.md`),
+    /// else the stern planes' (*ours*: they hang beside each other in every stock boat), else
+    /// [`RUDDER_PLACE_SHARE`] of the length aft (*ours*).
     pub fn of_boat(p: &SubmarineParams) -> Self {
         let line = |v: f64, fallback: f64| if v > 0.0 { v } else { fallback };
         let ship = &p.ship;

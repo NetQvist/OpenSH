@@ -88,8 +88,7 @@ impl Spawner {
                     .push(script::LeaveAtEnd { unit: id, last });
             }
         }
-        // A group leaves whole on its command unit's exit date and time
-        // (twoteam/behaviour_spec_two_team.md 9.4 (A)).
+        // A group leaves whole on its command unit's exit date and time.
         if self.hold_delayed
             && let Some(minutes) = leader.and_then(|l| self.exit_wait(l))
         {
@@ -112,9 +111,9 @@ impl Spawner {
     /// Minutes after the start at which `unit` leaves the mission by its `GameExitDate`
     /// and `GameExitTime`, when that falls during play: at the first minute later than the
     /// exit date and time; with no exit time (0) midnight is the time, so the unit is gone
-    /// from 00:01 of its exit date, at the start of it (twoteam/behaviour_spec_two_team.md
-    /// 9.4 (A)). `None` without an exit date or when it lies at or before the start (such
-    /// a unit is not loaded, [`Self::admit`]).
+    /// from 00:01 of its exit date, at the start of it
+    /// (`documentation/simulation/mission-script.md`). `None` without an exit date or when it lies
+    /// at or before the start (such a unit is not loaded, [`Self::admit`]).
     pub(super) fn exit_wait(&self, unit: &MisUnit) -> Option<i64> {
         if unit.exit_date <= 0 {
             return None;
@@ -527,8 +526,8 @@ pub(crate) fn remove_units_unless(
 }
 
 /// An AI route from mission waypoints. A waypoint `Speed` of 0 stops the unit there
-/// (twoteam/behaviour_spec_two_team.md 9.4a (A)); a missing one keeps the speed; `Loop` (a 0-based waypoint index) becomes a
-/// jump; the route holds course after the last waypoint.
+/// (`documentation/campaign/layers.md`); a missing one keeps the speed; `Loop` (a 0-based waypoint
+/// index) becomes a jump; the route holds course after the last waypoint.
 pub(super) fn route_from(
     waypoints: &[mis::MisWaypoint],
     origin: WorldPos,

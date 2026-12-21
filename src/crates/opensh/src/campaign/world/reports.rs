@@ -41,13 +41,13 @@ impl WorldRun {
     /// one line per contact), then "Report sent!" (4811); it always arrives. Headquarters'
     /// order and pack follow for the nearest contact as for any report
     /// ([`WorldOrders::on_player_report`]). Headquarters answers the reports sent since its
-    /// last answer once, counted from the latest (`hq::contact_reply_delay`,
-    /// twoteam/behaviour_spec_two_team.md 4.15 (A), round 7: from 10 minutes on, by six
-    /// hours): in the packs with the pack's line chosen when the latest report was sent (4.14
-    /// (A)), else, and always at the six-hour limit, with its acknowledgement (4196). As a
-    /// radio message it raises the enemy's air strike probability, as a contact report the
-    /// friendly side's, whose aircraft then search at the nearest reported ships (*data*:
-    /// `AirStrike.cfg`; the observer, 2026-12-14).
+    /// last answer once, counted from the latest (`hq::contact_reply_delay`:
+    /// from 10 minutes on, by six
+    /// hours): in the packs with the pack's line chosen when the latest report was sent
+    /// (`documentation/campaign/living-world.md`), else, and always at the six-hour limit, with its
+    /// acknowledgement (4196). As a radio message it raises the enemy's air strike probability, as
+    /// a contact report the friendly side's, whose aircraft then search at the nearest reported
+    /// ships (*data*: `AirStrike.cfg`; the observer, 2026-12-14).
     pub fn player_report(
         &mut self,
         t: CampaignTime,

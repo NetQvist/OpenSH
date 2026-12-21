@@ -557,7 +557,7 @@ fn real_combat_slice_man_the_deck_gun() {
 /// stock and OAE carry none). A link that is a gun mount (GWX's `AiR_torp_rack` and
 /// `_FIDO`, whose library file beside the `.sim` holds their `wpn_Cannon`) is a gun; any
 /// other (`AirTorpedo`) is a bomb-type store with the torpedo's record, the release dropping
-/// only bomb-type stores (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read)). Then each
+/// only bomb-type stores (`documentation/simulation/aircraft.md`). Then each
 /// torpedo bomber of the data against a stopped merchant: no torpedo runs; the stores are
 /// let go as bombs and the racks are mounted as guns.
 #[test]

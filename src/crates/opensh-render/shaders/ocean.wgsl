@@ -703,7 +703,7 @@ fn fresnel_water(cos_theta: f32) -> f32 {
 
 // View elevation over the facet (degrees) at which the sea is half sky reflection: the sea
 // is mostly the reflected sky from about 10 degrees above the horizon down, fully at the
-// horizon (twoteam/behaviour_spec_two_team.md 5.12 (A); no data key holds it).
+// horizon (no data key holds it).
 const REFLECTION_MOSTLY_DEG: f32 = 10.0;
 // How fast the low angles' reflection falls with the elevation `e` over the facet:
 // 1 / (1 + (e / REFLECTION_MOSTLY_DEG)^REFLECTION_TAIL). At 2.5 it is water's own
@@ -717,18 +717,17 @@ const REFLECTION_TAIL: f32 = 2.5;
 
 // Mean reflectance of the sky in the water by the water look: the look's bias (the data's
 // `ReflBias`, added at every angle, not a floor) plus its intensity (the wind band's
-// `ReflIntensity`) times a rise from straight down to grazing (twoteam/
-// behaviour_spec_two_team.md 5.12 (A)). The rise is the larger of the look's exponent
-// (Schlick's form with the data's `FresnelCoef`; the defaults are water's) and the low
-// angles' curve: full at grazing, half at REFLECTION_MOSTLY_DEG over the facet, then
-// falling without an end as water's own reflectance does (REFLECTION_TAIL). Averaged
-// over the slopes the pixel does not resolve (variance `var_v` along the view): the
-// exponent of the fit of Bruneton, Neyret and Holzschuch 2010 (eq. 15, the look's
-// exponent for their 5) widens the rise towards grazing on rough water, and their damping
-// 1 / (1 + 22.7 sigma^1.5) lowers it where the pixel holds many unresolved slopes (facets
-// turned away from the eye or hidden behind crests): the far sea reflects about 0.6 of the
-// sky, the near, resolved water keeps the look's full rise. Without it the far sea was the
-// horizon's colour and the horizon vanished (the sea stays dark teal up to a
+// `ReflIntensity`) times a rise from straight down to grazing
+// (`documentation/rendering/ocean/water-look.md`). The rise is the larger of the look's exponent
+// (Schlick's form with the data's `FresnelCoef`; the defaults are water's) and the low angles'
+// curve: full at grazing, half at REFLECTION_MOSTLY_DEG over the facet, then falling without an end
+// as water's own reflectance does (REFLECTION_TAIL). Averaged over the slopes the pixel does not
+// resolve (variance `var_v` along the view): the exponent of the fit of Bruneton, Neyret and
+// Holzschuch 2010 (eq. 15, the look's exponent for their 5) widens the rise towards grazing on
+// rough water, and their damping 1 / (1 + 22.7 sigma^1.5) lowers it where the pixel holds many
+// unresolved slopes (facets turned away from the eye or hidden behind crests): the far sea reflects
+// about 0.6 of the sky, the near, resolved water keeps the look's full rise. Without it the far sea
+// was the horizon's colour and the horizon vanished (the sea stays dark teal up to a
 // crisp horizon line).
 fn fresnel_look(cos_theta: f32, var_v: f32) -> f32 {
     let f = ocean.look[2];

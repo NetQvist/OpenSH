@@ -17,7 +17,7 @@ pub(super) fn class_hull(class: &UnitClass) -> Option<Hull> {
 /// as a LuT's ([`LUT_STRAIGHT_RUN`]).
 pub const DEFAULT_STRAIGHT_RUN: f64 = 2500.0;
 /// A LuT's straight run when none is set and its data leave `straight_run` unset (m;
-/// twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+/// `documentation/simulation/weapons/firing-and-runs.md`; A?).
 pub const LUT_STRAIGHT_RUN: f64 = 2500.0;
 /// GUESS: LuT leg length in metres when none is set (the data has none for LuT; the FaT
 /// data's short leg).
@@ -125,7 +125,7 @@ pub fn program(
                 starboard: nearer(base, angle),
             }
         }
-        // Homing after the larger of the data's straight run and 400 m (2.19 (A)).
+        // Homing after the larger of the data's straight run and 400 m.
         Guidance::Acoustic { straight_run } => Program::Homing {
             straight_run: straight_run.max(pattern::HOMING_START),
         },
@@ -293,7 +293,7 @@ pub fn fire(
     };
     let class = launcher.kinds[kind].clone();
     // The date the torpedo entered its tube sets its failures, arming distance and gyro
-    // limit (B 2.6 (A)); a tube not yet stamped takes the running date.
+    // limit; a tube not yet stamped takes the running date.
     let entered = if t.loaded_on != 0 { t.loaded_on } else { today };
     let ClassParams::Torpedo(params) = &class.params else {
         return None;

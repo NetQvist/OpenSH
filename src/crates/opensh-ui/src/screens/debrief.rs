@@ -18,15 +18,14 @@
 //! Continue (hidden once the mission has ended: the boat lost) resumes the game; Exit
 //! ends the mission ([`Action::EndMission`]) and returns to the main menu with no mission
 //! running. The page's headline (the top line, item `0x20000005`, "MISSION RESULTS" 544
-//! until set) is chosen by how the patrol ended (twoteam/behaviour_spec_two_team.md 4.4 "The
-//! end page's layout" (A), round 9): the game opens the page when the boat is lost, the
-//! headline naming the loss ([`LostCause`]: "U-Boat destroyed." or "U-Boat destroyed by
-//! collision.", strings 560 / 561, as observed); leaving at sea through the pause menu's Exit
-//! Patrol ends on it too ([`Debrief::left`]), under "U-Boat lost." (569) outside a career and
-//! in a career the abandoning (546) or, while the enemy has the boat detected, the surrender
-//! headline (568; which career mark picks which is A?); the career's normal end (the dock
-//! prompt below) reads "U-Boat returning to base." (547). The main menu's EXIT GAME opens it
-//! over a running mission (`FrontEndData::mission_summary`) with no headline set. "Mission
+//! until set) is chosen by how the patrol ended (`documentation/ui/screens/career.md`): the game
+//! opens the page when the boat is lost, the headline naming the loss ([`LostCause`]: "U-Boat
+//! destroyed." or "U-Boat destroyed by collision.", strings 560 / 561, as observed); leaving at sea
+//! through the pause menu's Exit Patrol ends on it too ([`Debrief::left`]), under "U-Boat lost."
+//! (569) outside a career and in a career the abandoning (546) or, while the enemy has the boat
+//! detected, the surrender headline (568; which career mark picks which is A?); the career's normal
+//! end (the dock prompt below) reads "U-Boat returning to base." (547). The main menu's EXIT GAME
+//! opens it over a running mission (`FrontEndData::mission_summary`) with no headline set. "Mission
 //! completed" (33) is not on this page (it labels a button of the campaign page). The line
 //! under the headline (`0x20000008`, `Text=0`) carries the mission's title (*ours*).
 //!
@@ -35,7 +34,7 @@
 //! "Dock at: `<port>`" (string 151) and ends the patrol there ([`Action::EndPatrolAtPort`]),
 //! "Continue mission" resumes. In the career's question form the objective lists and their
 //! headings are hidden, and the crew lines and "Mission Summary" stand 200 units higher
-//! ([`CAREER_FORM_LIFT`]; 4.4 (A), round 9).
+//! ([`CAREER_FORM_LIFT`]; `documentation/ui/screens/career.md`).
 
 use opensh_formats::menu::{ItemId, ItemKind};
 
@@ -53,8 +52,7 @@ pub const PAGE: &str = "Page final";
 pub const OBJECTIVE_INSET: (f32, f32) = (6.0, 4.0);
 
 /// How far the crew lines and "Mission Summary" stand higher in the career's question form
-/// (canvas units; twoteam/behaviour_spec_two_team.md 4.4 "The end page's layout" (A): the
-/// crew lines to `275,435`, the heading to `50,570`).
+/// (canvas units; the crew lines to `275,435`, the heading to `50,570`).
 pub const CAREER_FORM_LIFT: f32 = 200.0;
 
 /// Menu strings of the page.
@@ -146,7 +144,7 @@ impl Leaving {
     }
 
     /// The debriefing's headline: in a `career` 546 or 568, outside one "U-Boat lost."
-    /// (569) whatever the way out (twoteam/behaviour_spec_two_team.md 4.4 (A), round 9).
+    /// (569) whatever the way out.
     pub fn headline(self, career: bool) -> u32 {
         match self {
             _ if !career => strings::LOST,
@@ -179,8 +177,7 @@ pub mod ids {
     pub const PRIMARY: u32 = 0x27D5_0001;
     /// The secondary objectives (scroll text).
     pub const SECONDARY: u32 = 0x27D5_0002;
-    /// The crew at the start and the end: the two crew lines of string 513 (twoteam/
-    /// behaviour_spec_two_team.md 4.4 "The end page's layout" (A), round 9).
+    /// The crew at the start and the end: the two crew lines of string 513.
     pub const CREW: u32 = 0x2000_0020;
 }
 

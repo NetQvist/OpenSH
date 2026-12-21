@@ -64,7 +64,7 @@ fn mission_levels_map_to_weather() {
         month: Some(1),
         ..Default::default()
     };
-    // No snow in any set: arctic seas get the same rain (twoteam 5.6 (A)).
+    // No snow in any set: arctic seas get the same rain.
     assert_eq!(
         Weather::from_mission(&arctic).precipitation,
         PrecipitationKind::Rain

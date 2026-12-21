@@ -83,7 +83,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     tuning_torpedoes(&mut t, &mut off, settings, patch.as_ref());
     tuning_patch_limits(&mut t, &mut off, settings, patch.as_ref());
     // The patch's snorkel rule as the set ships it: GWX's file holds the winds but the rule
-    // is off (twoteam/diving_spec_two_team.md 6.3 (A)); the winds stay for the option.
+    // is off; the winds stay for the option.
     if let Some(r) = settings.get_bool("DIVING", "SnorkelRule") {
         log_value("SnorkelRule", &r);
         if !r.value {
@@ -113,7 +113,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     }
     load_random_options(&mut t, settings);
     // How fast the actual wind follows a weather change: the environment data's rates
-    // (twoteam/behaviour_spec_two_team.md 5.1 (A), round 9; every set 0.01, D).
+    // (every set 0.01, D).
     t.weather.wind_rates = opensh_world::environment::wind_change_speeds(vfs);
     if t.weather.wind_rates.is_none() {
         tracing::info!("no wind change rates in the environment data: the built-in rates");
@@ -306,8 +306,8 @@ fn tuning_sensors(
         log_value("PeriscopeBlurSpeed", &r);
         t.periscope_blur_speed = Some(r.value * KNOT);
     }
-    // GWX ships the patch's periscope rule off although its file holds the speeds
-    // (twoteam/diving_spec_two_team.md 7.2 (A)); the speeds stay for the option.
+    // GWX ships the patch's periscope rule off although its file holds the speeds; the speeds stay
+    // for the option.
     if let Some(r) = settings.get_bool("SENSORS", "PeriscopeRule") {
         log_value("PeriscopeRule", &r);
         if !r.value {
@@ -449,8 +449,7 @@ fn tuning_torpedoes(
 
 /// The patch settings file's snorkel and diesel limits. Its `Val22` / `Val23` (fog and
 /// storm intervals) are read but not used: no rule of the original reads them
-/// (twoteam/behaviour_spec_two_team.md 5.1 (A?)); the packs' weather rules are the
-/// profile's `[WEATHER]` ([`load_random_options`]).
+/// (A?); the packs' weather rules are the profile's `[WEATHER]` ([`load_random_options`]).
 fn tuning_patch_limits(
     t: &mut Tuning,
     off: &mut BTreeSet<Switch>,
@@ -459,8 +458,8 @@ fn tuning_patch_limits(
 ) {
     // Snorkel wind limits and diesel overload: the packs' patch settings file (data) only;
     // stock has none of them. The packs ship the overload off and no data file carries the
-    // switch, so it is shipped on only where the profile's `[DAMAGE] DieselOverload` is on
-    // (twoteam/behaviour_spec_two_team.md 1.14 (A)); the values stay for the option.
+    // switch, so it is shipped on only where the profile's `[DAMAGE] DieselOverload` is on; the
+    // values stay for the option.
     let overload_on = settings
         .get_bool("DAMAGE", "DieselOverload")
         .is_some_and(|r| {
@@ -494,7 +493,7 @@ pub(super) const DATA_CRASH_DIVE_KEEL: &str = "Minimum depth under keel crash di
 /// Its on/off switch in the same file.
 pub(super) const DATA_CRASH_DIVE_SWITCH: &str = "Switch crash depth correction on or off";
 /// The share of the crush depth spread at random once per mission, in the data's global
-/// tuning file (OAE: 0.05; twoteam/diving_spec_two_team.md 8.5 (A)).
+/// tuning file (OAE: 0.05).
 pub(super) const DATA_CRUSH_RANDOM_SHARE: &str =
     "Percentage of the crush depth that is randomized at start of mission";
 /// Its on/off switch in the same file.
@@ -585,7 +584,7 @@ pub(super) fn load_combat_rules(
         t.crash_tank_fix = r.value;
     }
     // OAE's random crush depth: the player boat's crush depth spread once per mission
-    // (twoteam/diving_spec_two_team.md 8.5 (A); the data's global tuning file).
+    // (the data's global tuning file).
     if let Some(g) = global
         && g.get_switch(DATA_CRUSH_RANDOM_SWITCH)
             .is_some_and(|r| r.value)
@@ -691,10 +690,10 @@ fn load_weather_rule(t: &mut Tuning, settings: &ProfileSettings) {
 /// The pack launcher's random options (OAE, mod-pack documentation; the forms are *our
 /// choice*): a patrol's random starting weather (`[WEATHER] RandomStart`), the weather's
 /// rules (`[WEATHER] PolarWindFloor`, `FixedIntervalHours`, `RandomFirstChange`,
-/// `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`: the packs' patch, twoteam/behaviour_spec_two_team.md
-/// 5.1 (A)), the enemy's
-/// sonar and hydrophone ranges × 1 ± `[SENSORS] RandomSonar` and the thermal layer's depth
-/// × 1 ± `RandomThermocline` per patrol. Stock and GWX: none.
+/// `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`: the packs' patch;
+/// `documentation/game/data-profile.md`), the enemy's sonar and hydrophone ranges × 1 ± `[SENSORS]
+/// RandomSonar` and the thermal layer's depth × 1 ± `RandomThermocline` per patrol. Stock and GWX:
+/// none.
 pub(super) fn load_random_options(t: &mut Tuning, settings: &ProfileSettings) {
     if let Some(r) = settings.get_bool("WEATHER", "RandomStart") {
         log_value("RandomStart", &r);

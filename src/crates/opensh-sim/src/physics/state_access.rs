@@ -16,7 +16,7 @@ impl PhysicsState {
     }
 
     /// Adds `dv` (m/s, + starboard) to a submarine's sideways speed through the water: a
-    /// collision's push across her heading (twoteam/behaviour_spec_two_team.md 6.18 (A): the
+    /// collision's push across her heading (the
     /// sideways part is kept). Only a submarine keeps a collision's sway (a ship's is not
     /// built); false for any other unit.
     pub(crate) fn add_sway(&mut self, id: UnitId, dv: f64, submarine: bool) -> bool {

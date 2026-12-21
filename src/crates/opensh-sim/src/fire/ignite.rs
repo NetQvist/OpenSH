@@ -2,10 +2,10 @@
 
 use super::*;
 
-/// Lowest and highest share of the strength the spread draws (6.8 (A): 60-140 %).
+/// Lowest and highest share of the strength the spread draws (60-140 %).
 const SPREAD_MIN: f64 = 0.6;
 const SPREAD_MAX: f64 = 1.4;
-/// The effect of a zone whose data has no explosion line (6.8 (A)).
+/// The effect of a zone whose data has no explosion line.
 const FALLBACK_EFFECT: &str = "#Splinter_explosion";
 
 /// A ship's keel broke at model-space `at` (`damage::keel`): the burn zones within
@@ -22,7 +22,7 @@ pub(crate) fn break_fires(state: &mut SimState, id: UnitId, at: DVec3) {
     };
     let cargo = state.units[i].cargo;
     // A zone burns at the break only by its own fire lines or by what it holds: a `Custom`
-    // hold without mission cargo has neither (6.8 (A), round 5).
+    // hold without mission cargo has neither.
     let zones: Vec<(usize, Holds, bool)> = state
         .fire
         .zones(id)
@@ -96,12 +96,11 @@ pub(crate) fn hit(state: &mut SimState, unit: UnitId, position: DVec3, charge: f
     }
 }
 
-/// A zone's armour bar against a blow of armour piercing `piercing` (twoteam/
-/// behaviour_spec_two_team.md 6.18 (A), round 9, "The armour against a collision's blow"; 6.5
-/// (A), "The bar for zones"): its zone type's `Armor Level` less the piercing, × the `Armor
-/// Level Factor` `factor`; none for an armour of 0 or less (rooms and magazines carry -1) or
-/// once the piercing reaches it. (The `.zon` boxes' own armour, which 6.5 puts first, is not
-/// read.)
+/// A zone's armour bar against a blow of armour piercing `piercing`
+/// (`documentation/simulation/collisions.md`; "The armour against a collision's blow"): its zone
+/// type's `Armor Level` less the piercing, × the `Armor Level Factor` `factor`; none for an armour
+/// of 0 or less (rooms and magazines carry -1) or once the piercing reaches it. (The `.zon` boxes'
+/// own armour, which 6.5 puts first, is not read.)
 pub(crate) fn zone_bar(
     table: Option<&ZoneTable>,
     zone: Option<u32>,
@@ -112,17 +111,17 @@ pub(crate) fn zone_bar(
     damage::armour_bar(level, piercing, factor)
 }
 
-/// A collision's blow on `unit`'s burn zones (twoteam/behaviour_spec_two_team.md 6.18 (A)):
+/// A collision's blow on `unit`'s burn zones (`documentation/simulation/collisions.md`):
 /// like a small blast at `position` (mission frame): `effect` (the hull's figure, effect
 /// units) × the fall-off ([`damage::blast_fall`], radii [`damage::COLLISION_BLAST_INNER`] 1 m
-/// and [`damage::COLLISION_BLAST_OUTER`] 5 m, 6.18 (A), round 9) by the distance to each
+/// and [`damage::COLLISION_BLAST_OUTER`] 5 m) by the distance to each
 /// zone's box, as a part of the zone's `HitPoints` (no `Multiplier`); nothing where the blow is
 /// below the zone's own bar
 /// ([`zone_bar`], against the blow's armour `piercing`: 0 between hulls). The ignition checks
-/// are queued as for any hit: a zone's effects and fire follow its damage (6.6 (A)) and a
-/// cargo box brought to whole explodes (6.8 (A); a stock `[AmmoBunker]`, 50 hit points and
-/// no armour, goes whole from a figure of 97 within about 1.5 m of the contact, 6.18 (A),
-/// round 9, "The rammer's magazines").
+/// are queued as for any hit: a zone's effects and fire follow its damage and a
+/// cargo box brought to whole explodes (a stock `[AmmoBunker]`, 50 hit points and
+/// no armour, goes whole from a figure of 97 within about 1.5 m of the contact,
+/// "The rammer's magazines").
 pub(crate) fn collision_hit(
     state: &mut SimState,
     unit: UnitId,
@@ -154,9 +153,9 @@ pub(crate) fn collision_hit(
         if blow <= 0.0 || blow < zone_bar(table.as_deref(), z.zone, factor, piercing) {
             continue;
         }
-        // A part of the zone's `HitPoints` as it stands: no `Multiplier` (6.18 (A), round 9:
-        // the stock `[AmmoBunker]`, `Multiplier` 5, goes whole from 97 only within about
-        // 1.5 m, so the blow is not multiplied).
+        // A part of the zone's `HitPoints` as it stands: no `Multiplier`
+        // (`documentation/simulation/fires.md`; the stock `[AmmoBunker]`, `Multiplier` 5, goes
+        // whole from 97 only within about 1.5 m, so the blow is not multiplied).
         r.damage[k] += blow;
         r.pending.push(Pending {
             zone: k,
@@ -171,9 +170,9 @@ pub(super) fn holds(z: &BurnZone, cargo: Option<i64>) -> Holds {
         ZoneCargo::None => Holds::Nothing,
         ZoneCargo::Ammo => Holds::Ammo,
         ZoneCargo::Fuel => Holds::Bunker,
-        // The unit's mission cargo (twoteam/behaviour_spec_two_team.md 6.8 (A)): 1
+        // The unit's mission cargo: 1
         // ammunition, 2 fuel, 3 custom; 0, -1 or none: no cargo, so no blast and nothing
-        // to burn (6.8 (A), round 5: a tanker's `Custom` tanks without mission cargo
+        // to burn (a tanker's `Custom` tanks without mission cargo
         // neither explode nor burn; fire comes only from a zone's own effect lines).
         ZoneCargo::Custom => match cargo {
             Some(1) => Holds::Ammo,
@@ -186,9 +185,8 @@ pub(super) fn holds(z: &BurnZone, cargo: Option<i64>) -> Holds {
 
 /// Ignition check of one zone after a hit (`hit`): a ship zone's fire starts when its damage
 /// share reaches its first fire line (no roll). Explodes ammunition and fuel zones a hit takes
-/// past their hit points. A boat's compartments never burn (twoteam/
-/// damage_control_spec_two_team.md 2.1 (A)); their named effects follow the room's own damage
-/// ([`boat_effects`]).
+/// past their hit points. A boat's compartments never burn (`documentation/simulation/fires.md`);
+/// their named effects follow the room's own damage ([`boat_effects`]).
 pub(super) fn check(
     state: &mut SimState,
     table: &ZoneTable,
@@ -305,9 +303,8 @@ impl IgnitionZone<'_> {
         table: &ZoneTable,
         events: &mut Vec<SimEvent>,
     ) -> Option<(FireKind, f64)> {
-        // A box explodes once, when its own damage reaches whole, and only with cargo
-        // (twoteam/behaviour_spec_two_team.md 6.8 (A)); only a box of the ship's own `.zon`:
-        // a stand-in hull's fallback zones have nothing to explode (6.8 (A), round 4).
+        // A box explodes once, when its own damage reaches whole, and only with cargo; only a box
+        // of the ship's own `.zon`: a stand-in hull's fallback zones have nothing to explode.
         if self.z.zone.is_some()
             && matches!(
                 self.what,
@@ -323,7 +320,7 @@ impl IgnitionZone<'_> {
         Some((kind, BURN_TIME[kind.index()]))
     }
 
-    /// The zone's cargo explodes (twoteam/behaviour_spec_two_team.md 6.8 (A), corrected):
+    /// The zone's cargo explodes (`documentation/simulation/fires.md`; corrected):
     /// strength = half the volume (m3) of one data box ([`BurnZone::blast_volume`]) × the
     /// set's cargo multiplier (`AmmoForceMultiplyer` for ammunition, `FuelForceMultiplyer`
     /// for fuel and other cargo, [`ZoneTable::ammo_force`], [`ZoneTable::fuel_force`]) × a

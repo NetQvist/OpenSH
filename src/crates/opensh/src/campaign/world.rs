@@ -87,7 +87,7 @@ const STRIKE_RADIUS_M: f64 = 120.0;
 pub(crate) const LEFT_START_M: f64 = 5000.0;
 
 /// How far a friendly naval base offers "Dock at" and the patrol's end, with no approach and
-/// no speed limit (map metres; twoteam/behaviour_spec_two_team.md 4.4 (A): about 25 km).
+/// no speed limit (map metres; about 25 km).
 pub const END_REACH_M: f64 = 25_000.0;
 
 /// The mission fog level (0 none, 1 light, 2 medium, 3 heavy, the heaviest fog a U-tanker
@@ -373,7 +373,7 @@ pub struct WorldRun {
     /// Counts changes of `heard` (the radio contact plot is posted when it moves).
     heard_revision: u64,
     /// The groups the boat's own sensors held lately: radio news of them is ignored
-    /// ([`world::HeldGroups`], twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+    /// ([`world::HeldGroups`]; `documentation/campaign/living-world.md`).
     held: world::HeldGroups,
     /// A radio contact report about something within
     /// [`crate::compression_watch::RADIO_REPORT_RANGE_M`] of the boat came in since the
@@ -408,11 +408,11 @@ pub struct WorldRun {
     /// When the player's last contact report went out.
     last_player_report: Option<CampaignTime>,
     /// When headquarters answers the player's contact reports sent since its last answer
-    /// (counted from the latest; twoteam/behaviour_spec_two_team.md 4.15 (A)).
+    /// (counted from the latest).
     report_reply: Option<CampaignTime>,
     /// The line of that answer when no pack line is held: the acknowledgement (4196).
     reply_id: u32,
-    /// The packs' line chosen when the latest report was sent (4.14 (A)), held until the
+    /// The packs' line chosen when the latest report was sent, held until the
     /// answer; `None`: the acknowledgement.
     reply_text: Option<String>,
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
@@ -615,12 +615,10 @@ impl WorldRun {
 
     /// A radio contact report heard with the boat at `boat`: one about something within
     /// [`crate::compression_watch::RADIO_REPORT_RANGE_M`] of the boat cuts the time
-    /// compression once (twoteam/behaviour_spec_two_team.md 1.6 (A), measured from the
-    /// boat: twoteam/crew_reports_spec_two_team.md 2.6 (A)).
+    /// compression once (`documentation/open-values/sensors.md`; measured from the boat).
     fn note_radio_report(&mut self, report: &world::ContactReport, boat: WorldPos) {
         // Only a report that creates a new entry of the contact plot cuts it; one that
-        // refreshes an entry still standing, a stale one too, changes nothing
-        // (twoteam/crew_reports_spec_two_team.md 2.6 (A)).
+        // refreshes an entry still standing, a stale one too, changes nothing.
         let fresh =
             !world::plot_holds(&self.heard, report.group, report.at, &self.reports.contacts);
         if fresh
@@ -859,8 +857,7 @@ impl WorldRun {
             let c = self.reports.contacts;
             let before = self.heard.len();
             // A heard report stands for its own kind's decay (never the sender's): the
-            // plot's entries are gone once it has run out (twoteam/
-            // crew_reports_spec_two_team.md 2.2 (A)).
+            // plot's entries are gone once it has run out.
             self.heard
                 .retain(|r| ((t.0 - r.at.0) as f64) <= world::radio_decay_min(r.warship, &c));
             if self.heard.len() != before || !scan.reports.is_empty() {

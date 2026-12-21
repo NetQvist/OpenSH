@@ -19,12 +19,13 @@ pub struct Burst {
     pub by: Option<UnitId>,
 }
 
-/// Damage to aircraft `id` from a round's burst ([`Burst`]; twoteam/behaviour_spec_two_team.md
-/// 11.4 (A)): a class with crash parts takes it part by part ([`parts::burst_damage`]) and
-/// comes down by the crash rules ([`parts::crashes`]); one without takes it in its pool of
-/// hit points by the burst's fall-off at its presented radius (all of it on a contact) and
-/// comes down when the pool is spent. A damaged aircraft goes on with its attack: only the
-/// crash rules end a sortie, unless the `aircraft_damage_abort` extra is on ([`breaks_off`]).
+/// Damage to aircraft `id` from a round's burst ([`Burst`];
+/// `documentation/simulation/aircraft.md`): a class with crash parts takes it part by part
+/// ([`parts::burst_damage`]) and comes down by the crash rules ([`parts::crashes`]); one without
+/// takes it in its pool of hit points by the burst's fall-off at its presented radius (all of it on
+/// a contact) and comes down when the pool is spent. A damaged aircraft goes on with its attack:
+/// only the crash rules end a sortie, unless the `aircraft_damage_abort` extra is on
+/// ([`breaks_off`]).
 pub(crate) fn shell_burst(state: &mut SimState, id: UnitId, b: Burst, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let i = id.index();

@@ -11,8 +11,7 @@
 //!
 //! Left out: the constants (`config`: from the data), the sets (`hydrophones`,
 //! `sonars`: made at spawn and fitted again by the scenario's equipping) and their sweeping
-//! beams (`beams`: a boat set up from a save starts them at the first sector,
-//! answers_round5_detect AI 2.5 (A)).
+//! beams (`beams`: a boat set up from a save starts them at the first sector).
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

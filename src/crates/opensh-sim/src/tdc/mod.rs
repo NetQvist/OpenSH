@@ -46,10 +46,10 @@ pub const MAX_DEPTH: f64 = weapons::MAX_RUNNING_DEPTH;
 pub const DEFAULT_DEPTH: f64 = 4.0;
 /// Widest spread angle (the TDC's spread dial reads 0–20 degrees).
 pub const MAX_SPREAD: f64 = 20.0 * PI / 180.0;
-/// Seconds between the torpedoes of a salvo from one torpedo room: 3 s (twoteam/behaviour_spec_two_team.md
-/// 3.4 (A); the data and the manual give none; no observation of the interval yet; replaces
-/// the historical 2.5 s of `notes/history/torpedoes.md` \[R\]). The bow and the stern room
-/// fire independently of each other.
+/// Seconds between the torpedoes of a salvo from one torpedo room: 3 s
+/// (`documentation/open-values/weapons.md`; the data and the manual give none; no observation of
+/// the interval yet; replaces the historical 2.5 s of `notes/history/torpedoes.md` \[R\]). The bow
+/// and the stern room fire independently of each other.
 pub const SALVO_INTERVAL: f64 = 3.0;
 
 /// Salvo presets the TDC shows: the salvo knob's eight positions (`Dials.cfg`
@@ -99,7 +99,7 @@ pub enum TdcCommand {
     Estimate(UnitId),
     /// Expert targeting (true: the player measures range, AOB and speed; the crew's
     /// estimate is refused) or casual targeting (false), the notepad page's button
-    /// (twoteam/behaviour_spec_two_team.md 3.6 (A)): it switches the patrol's copy of the
+    /// (`documentation/simulation/tdc.md`): it switches the patrol's copy of the
     /// realism option `ManualTargetingSystem` (`TdcConfig::manual_targeting`); the stored
     /// setting, the realism percentage and the renown scaling stay as they were, and each
     /// mission load sets the copy back from the setting (`SimState::set_realism`).

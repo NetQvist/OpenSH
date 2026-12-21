@@ -38,13 +38,13 @@ pub const COURSES: [&str; 5] = [
 /// The flak course's index (it counts aircraft, the others ships).
 pub const FLAK_COURSE: usize = 2;
 
-/// What the boat of a course carries, in training and in the exam alike (twoteam/
-/// behaviour_spec_two_team.md 10.3 (A)): only the six gun slots change (the deck gun `M01`,
-/// the flak `A01`, `A02`, `S01` to `S03`); radar, hydrophone, sonar, periscopes, sights and
-/// the torpedoes stay as they are, and no ammunition is set. Navigation and Torpedoes empty
-/// all six, Naval Artillery keeps the deck gun only, Flak Artillery the first flak slot
-/// only, Convoy Attack leaves them. The game applies it after the mission has loaded
-/// (`menu::load_launch`, `opensh_sim::mission::retain_player_guns`).
+/// What the boat of a course carries, in training and in the exam alike
+/// (`documentation/game/front-end.md`): only the six gun slots change (the deck gun `M01`, the flak
+/// `A01`, `A02`, `S01` to `S03`); radar, hydrophone, sonar, periscopes, sights and the torpedoes
+/// stay as they are, and no ammunition is set. Navigation and Torpedoes empty all six, Naval
+/// Artillery keeps the deck gun only, Flak Artillery the first flak slot only, Convoy Attack leaves
+/// them. The game applies it after the mission has loaded (`menu::load_launch`,
+/// `opensh_sim::mission::retain_player_guns`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AcademyFit {
     /// No deck gun and no flak.
@@ -288,7 +288,7 @@ impl AcademyRules {
 
     /// An exam's score: the completed objectives' renown plus the `RenownAwarded` of each
     /// destroyed unit the course counts: the flak course counts aircraft, the other courses
-    /// ships and submarines (twoteam/behaviour_spec_two_team.md 10.2 (A)); no side factor.
+    /// ships and submarines; no side factor.
     pub fn score(&self, course: usize, outcome: &ExamOutcome) -> f64 {
         let counted = if course == FLAK_COURSE {
             KillKind::Aircraft
@@ -304,7 +304,7 @@ impl AcademyRules {
 
     /// The grade of `score` in course `course`: only the first three `Nivel` values are
     /// boundaries; below the first is Not satisfactory, then Satisfactory, Average, and from
-    /// the third Excellent (twoteam/behaviour_spec_two_team.md 10.1 (D, A); the fourth value
+    /// the third Excellent (the fourth value
     /// is unused: stock Navigation 100/200/350/500, so 350 is Excellent).
     pub fn grade(&self, course: usize, score: f64) -> Grade {
         let Some(levels) = self.levels.get(course) else {
@@ -350,7 +350,7 @@ impl Certificate {
 
     /// At least one course was run as an exam and has a stored result, whatever its grade
     /// (Not satisfactory included; training runs store nothing): what pays the career bonus
-    /// (twoteam/behaviour_spec_two_team.md 4.17 (A?)).
+    /// (`documentation/campaign/careers/flotilla-and-grids.md`; A?).
     pub fn sat_an_exam(&self) -> bool {
         self.0.iter().any(Option::is_some)
     }
@@ -408,9 +408,9 @@ impl AcademyRecords {
 
 /// The renown a new career of the current profile starts with on top of the flotilla's:
 /// `AcademyBonus` when the profile has a stored result of at least one exam (any grade; one
-/// course gives the full amount, five give no more), else 0 (twoteam/
-/// behaviour_spec_two_team.md 4.17 (A?)). It goes to the spendable balance only, not to the
-/// earned renown.
+/// course gives the full amount, five give no more), else 0
+/// (`documentation/campaign/careers/flotilla-and-grids.md`; A?). It goes to the spendable balance
+/// only, not to the earned renown.
 pub fn career_bonus(cx: &ScreenCtx<'_>) -> f64 {
     let s = &cx.data.settings;
     if s.academy.of(&s.profile.name).sat_an_exam() {

@@ -28,7 +28,7 @@ pub const MEDAL_COUNT: usize = 7;
 
 /// Index of the Knight's Cross with Oak Leaves and Swords among the decorations (menu
 /// string 1742; `MedalScore4`), the one that lets a captain transfer whatever his waiting
-/// period (twoteam/behaviour_spec_two_team.md 4.11 (A)).
+/// period (`documentation/campaign/careers/awards-and-office.md`).
 pub const SWORDS: u8 = 4;
 
 /// Index of the U-boat badge among the decorations: the first of the three further awards
@@ -46,18 +46,17 @@ pub const DECORATION_STRINGS: [u32; 10] =
 
 /// The further awards' rules: completed patrols for the badge, and the logged tonnage of
 /// one patrol of the career (completed or not; merchants and warships, never submarines)
-/// (twoteam/behaviour_spec_two_team.md 4.10 (A); the data has no key).
+/// (the data has no key).
 pub const BADGE_PATROLS: usize = 3;
 /// See [`BADGE_PATROLS`]: the tonnage of one patrol for the badge.
 pub const BADGE_TONNAGE: f64 = 10_000.0;
-/// Completed patrols with the hull at 100 % and, apart, with no man killed, for the front
-/// clasp (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+/// Completed patrols with the hull at 100 % and, apart, with no man killed, for the front clasp.
 pub const CLASP_PATROLS: usize = 2;
-/// The same counts for the German Cross (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+/// The same counts for the German Cross.
 pub const CROSS_PATROLS: usize = 4;
 
-/// How many boats the aces list shows before the captain's own line (twoteam/
-/// behaviour_spec_two_team.md 4.16 (A); the data has no key).
+/// How many boats the aces list shows before the captain's own line
+/// (`documentation/campaign/careers/awards-and-office.md`; the data has no key).
 pub const ACES_SHOWN: usize = 15;
 
 /// A decoration the captain holds.
@@ -114,7 +113,7 @@ impl Career {
     }
 
     /// Awards the three further awards the career's patrols have earned (each once) at `at`
-    /// and returns the new ones (twoteam/behaviour_spec_two_team.md 4.10 (A)). The counts
+    /// and returns the new ones (`documentation/campaign/careers/awards-and-office.md`). The counts
     /// run over the whole career, not in a row: the badge needs [`BADGE_PATROLS`] completed
     /// patrols and one patrol of the career (completed or not) with [`BADGE_TONNAGE`]
     /// logged; the clasp [`CLASP_PATROLS`] completed patrols with the hull at 100 % and
@@ -164,8 +163,8 @@ pub struct Ace {
 }
 
 impl Ace {
-    /// Tonnage of the entries dated before `date` (a `YYYYMMDD` code; twoteam/
-    /// behaviour_spec_two_team.md 4.16 (A)).
+    /// Tonnage of the entries dated before `date` (a `YYYYMMDD` code;
+    /// `documentation/simulation/weapons/pistols-and-sightings.md`).
     pub fn tonnage_at(&self, date: u32) -> f64 {
         self.entries
             .iter()
@@ -237,7 +236,7 @@ impl Aces {
     /// The standings at `t`: the [`ACES_SHOWN`] historical aces with the most tonnage first
     /// (those with none yet are left out, so the list can be shorter), then the captain's
     /// own line (`player`, his career's `tonnage`, 0 without any) last, never ranked among
-    /// them (twoteam/behaviour_spec_two_team.md 4.16 (A)).
+    /// them (`documentation/campaign/careers/awards-and-office.md`).
     pub fn standings(&self, t: CampaignTime, player: &str, tonnage: f64) -> Vec<AceLine> {
         let date = t.date_code();
         let mut lines: Vec<AceLine> = self

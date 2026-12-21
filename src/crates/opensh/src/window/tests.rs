@@ -274,8 +274,8 @@ pub(in crate::window) mod mission_reset_tests {
                 aimed: None,
             },
         };
-        // Battle music while the boat's own torpedo runs, judged at the music's 10 s checks
-        // (twoteam/behaviour_spec_two_team.md 8.4 (A)): wait for the check that finds it.
+        // Battle music while the boat's own torpedo runs, judged at the music's 10 s checks: wait
+        // for the check that finds it.
         let end = Instant::now() + Duration::from_secs(15);
         let mut first = true;
         while Instant::now() < end

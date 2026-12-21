@@ -9,12 +9,12 @@ use super::*;
 pub const VOLLEY_MAX: u32 = 10;
 
 /// A mount at or below this health is out of action: it fires what is in its ready-use
-/// load and falls silent, reloading no more (the observer, 2026-12-13). The threshold, about
-/// 60 % damage, is twoteam/behaviour_spec_two_team.md 6.10 (A) (no data key holds it).
+/// load and falls silent, reloading no more (the observer, 2026-12-13). The threshold is about
+/// 60 % damage (no data key holds it).
 pub const MOUNT_DISABLED: f64 = 0.4;
 
 /// Whether a ship's gun mounts are under water, so out of action
-/// (twoteam/behaviour_spec_two_team.md 6.10 (A)): she has settled until a mount's height
+/// (`documentation/simulation/guns.md`): she has settled until a mount's height
 /// above her waterline ([`MUZZLE_HEIGHT`]; ships carry no mount positions) is below the sea,
 /// or she has rolled past her beam ends.
 pub fn mounts_awash(body: &crate::state::Body) -> bool {
@@ -186,7 +186,7 @@ pub fn aim_height(aim: AimPoint, hull_height: f64) -> f64 {
 }
 
 /// A round's muzzle speed varies by an even draw of up to this either way along the barrel
-/// (m/s; *reference*; twoteam/behaviour_spec_two_team.md 6.10 (A), round 5). Applied to the
+/// (m/s; *reference*; `documentation/simulation/guns.md`). Applied to the
 /// rounds flown as real shells ([`super::flak::launch`]: every round at an aircraft and an AI
 /// ship's rounds at ships and boats); the player's rounds at a surface target keep the range
 /// table's dispersion.

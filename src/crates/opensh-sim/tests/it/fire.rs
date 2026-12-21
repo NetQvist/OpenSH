@@ -120,8 +120,7 @@ fn a_tanker_without_fire_lines_does_not_catch_fire_by_chance() {
     }
 }
 
-/// The player's boat never burns (twoteam/damage_control_spec_two_team.md 2.1 (A)): her
-/// compartments take no fire, from a script or from a hit.
+/// The player's boat never burns: her compartments take no fire, from a script or from a hit.
 #[test]
 fn a_boat_never_burns() {
     let (mut state, _) = scenario(5, tanker());
@@ -141,7 +140,7 @@ fn a_boat_never_burns() {
 
 /// A stand-in hull (no `.zon` boxes of her own: the fallback zones) has nothing to explode:
 /// her magazine zone taken to its whole hit points sets off no blast
-/// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4). The data's own boxes explode:
+/// (`documentation/simulation/damage-ships.md`). The data's own boxes explode:
 /// `real_damage`, `real_breakup`.
 #[test]
 fn a_stand_in_hull_has_nothing_to_explode() {
@@ -176,7 +175,7 @@ fn deterministic() {
 
 #[test]
 fn a_surfaced_boat_in_burning_oil_takes_no_harm() {
-    // Burning oil is a sight only (twoteam/damage_control_spec_two_team.md 2.3 (A)).
+    // Burning oil is a sight only.
     let run_with = |oil: bool| {
         let (mut state, target) = scenario(3, tanker());
         let boat = state.player().unwrap();
@@ -215,9 +214,8 @@ fn burning_oil_lasts_the_handed_over_life() {
 #[test]
 fn a_burning_ship_is_seen_farther_at_night_where_her_fire_carries_a_light() {
     // Farthest range (km) at which the surfaced boat gains the ship in 3 min at night. A fire
-    // lights only where its effect carries a light in the data (answers_round9_sensors
-    // gfxflood r7 AI 2.4 (A): OAE's big fire, 2.7 m above the effect; stock's and GWX's
-    // fires none).
+    // lights only where its effect carries a light in the data
+    // (OAE's big fire, 2.7 m above the effect; stock's and GWX's fires none).
     let oae = opensh_sim::sensors::firelight::FireLights {
         big: Some(opensh_sim::sensors::firelight::FireLight {
             height: 2.7,

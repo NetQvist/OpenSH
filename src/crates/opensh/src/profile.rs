@@ -266,8 +266,7 @@ pub fn report_rules(
         .filter(|r| r.value > 0.0);
     if let Some(r) = interval {
         log_value("SmokeInterval", &r);
-        // A group of at least `Small Contact Min Size` ships (stock 3, the packs 4;
-        // twoteam/crew_reports_spec_two_team.md 10.1, 9.1 (A)): the data's.
+        // A group of at least `Small Contact Min Size` ships (stock 3, the packs 4): the data's.
         let group = opensh_campaign::world::RadioContacts::load(vfs)
             .sizes
             .small

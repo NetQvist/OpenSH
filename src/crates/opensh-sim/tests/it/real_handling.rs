@@ -262,8 +262,7 @@ fn real_handling_table() {
                     // their smaller ballast over its flood rate; was a 1.5 s margin from the
                     // museum's shared 35 s, which the game does not use). Asserted on the
                     // stock boats; the packs flood their IXs faster (8 000-9 000 l/s against
-                    // stock's 7 000), which the specification's tanks
-                    // (twoteam/diving_spec_two_team.md 2.2, 4.1 (A)) turn into a quicker
+                    // stock's 7 000), which the model's tanks turn into a quicker
                     // crash dive than their IIA's: printed.
                     if a.4 >= b.4 {
                         let what = format!("{label} {small} not under before {big}");
@@ -506,8 +505,7 @@ fn real_handling_type_xxi_bow_planes_rig_out_dived() {
             command: Command::Depth(0.0),
         };
         // The ordinary blow and then the diesels' exhaust empty the main ballast in about
-        // ten minutes (twoteam/diving_spec_two_team.md 5.1 (A), round 4: the exhaust follows
-        // the screws' ordered revolutions; the XXI's 198 t).
+        // ten minutes (the exhaust follows the screws' ordered revolutions; the XXI's 198 t).
         run(&mut s, &[surface], 800.0);
         let b = s.bodies[id.index()];
         assert!(SubmarineParams::surfaced(&b), "{label}: surfaced");

@@ -568,9 +568,8 @@ fn roll_percent(seed: u64, tick: Tick, unit: UnitId, waypoint: usize) -> u8 {
 
 /// How a unit's lookouts dodge the nearest torpedo they see heading for the hull
 /// (`weapons::wake`), if any: the rudder hard over away from it (the side, ±1) and full
-/// speed, ahead or astern as the ship was going (twoteam/ai_escorts_spec_two_team.md 6.3
-/// (A)). Full is the class telegraph's Ahead Full (*data*); a ship without one keeps its
-/// speed.
+/// speed, ahead or astern as the ship was going (`documentation/simulation/performance.md`). Full
+/// is the class telegraph's Ahead Full (*data*); a ship without one keeps its speed.
 /// `running`: the running torpedoes lookouts can see (`weapons::wake::fill_running`).
 fn start_dodge(state: &SimState, id: UnitId, running: &[UnitId]) -> Option<Dodge> {
     let body = state.bodies.get(id.index())?;
@@ -673,8 +672,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
     // Every value below is the "nothing" for a unit not alive, and a unit alive is never
     // removed: only the live rows are worked out.
     let n = state.ai.rows.len();
-    // Ships out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)) stop and steer
-    // no more.
+    // Ships out of the fight stop and steer no more.
     fill_live(
         dropped,
         n,
@@ -833,7 +831,7 @@ pub fn update(state: &mut SimState, orders: &mut Vec<Order>, _events: &mut Vec<S
         // Sailing her waypoints at the route's speed she holds a fixed throttle for it; a
         // dodge, a flight, an alerted merchant's flank speed and collision avoidance's stop
         // or backing off (`avoid::AvoidState::braking`: she must take the way off in time)
-        // are orders she carries out (twoteam/behaviour_spec_two_team.md 1.13 (A)).
+        // are orders she carries out (`documentation/simulation/physics.md`).
         if evade.is_none() && flank.is_none() && run.is_none() && !avoid.braking(id) {
             fixed.push(id);
         }

@@ -5,7 +5,7 @@
 //!
 //! Every unit carries the mounts its data fits ([`equip`]): boats and ships from their
 //! `.eqp` links into the gun library, aircraft from their own `.sim`. AI units fire at
-//! will at hostile ships, surfaced boats and aircraft their own eyes hold, by the spec's
+//! will at hostile ships, surfaced boats and aircraft their own eyes hold, by a
 //! preference per gun (`targeting::ai_target`); the player's boat holds fire until ordered
 //! ([`GunCommand`]). A boat's guns work
 //! only surfaced, manned (crew compartments deck gun / flak) and below the rough-sea limit;

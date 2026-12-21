@@ -112,14 +112,14 @@ pub struct Heard {
 /// "Realistic sensors").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {
-    /// The enemy's (twoteam/ai_escorts_spec_two_team.md 2.3–2.5 (A)).
+    /// The enemy's.
     Ai,
-    /// The player's crew's (2.5, the player's crew (A)); `realistic`: all terms count.
+    /// The player's crew's; `realistic`: all terms count.
     Crew { realistic: bool },
 }
 
 impl AcousticFamily {
-    /// The `Sim.cfg` keys of the enemy's rule for this family (2.4 (D, A)): waves, own
+    /// The `Sim.cfg` keys of the enemy's rule for this family: waves, own
     /// speed, the hydrophone's noise and the sonar's echo area.
     pub fn ai_keys(&self, kind: AcousticKind) -> crate::sensors::detect::AiKeys {
         crate::sensors::detect::AiKeys {
@@ -160,12 +160,11 @@ impl AcousticFamily {
     }
 
     /// The `Sensors.cfg` keys of the crew's rule for this family with the base rate of
-    /// `set`'s record (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A):
+    /// `set`'s record (`documentation/simulation/sensors.md`; the player's crew:
     /// `detect::crew_base_rate` over the set's bearing sectors, both sides of the bow; no
     /// `Detection time` fallback; stock hydrophone 340° ÷ 16° × 0.95 ÷ 30 s ≈ 0.67/s, the
     /// rate inside the sweep's window, [`in_sweep_window`]: on average one pass every
-    /// `SweepPeriod` worth about `ProbInsideArc` times the other terms, about 0.03/s;
-    /// answers_round4_detect.md AI 2.5 (A)).
+    /// `SweepPeriod` worth about `ProbInsideArc` times the other terms, about 0.03/s).
     pub fn crew_keys(&self, set: &AcousticSet) -> crate::sensors::detect::CrewKeys {
         let sweeping = set.beam > 0.0;
         let sectors = (2.0 * (set.bearings.1 - set.bearings.0)).clamp(0.0, std::f64::consts::TAU);
@@ -228,7 +227,7 @@ pub fn acoustic_rate(f: &AcousticFamily, set: &AcousticSet, rule: Rule, h: &Hear
 }
 
 /// The enemy's strength of `set` (a family `f` of kind `set.kind`) against a target and the
-/// set's sensitivity S (twoteam/ai_escorts_spec_two_team.md 2.3, 2.4 (A)): the strength is
+/// set's sensitivity S (`documentation/simulation/sensors-periscopes-acoustic.md`): the strength is
 /// 0 outside the set's range band, and with no hull inside its height band (`h.area` 0,
 /// [`band_part`]). Above S it gives a chance ([`acoustic_rate`]).
 pub fn ai_acoustic_strength(f: &AcousticFamily, set: &AcousticSet, h: &Heard) -> (f64, f64) {
@@ -262,8 +261,8 @@ pub fn ai_acoustic_strength(f: &AcousticFamily, set: &AcousticSet, h: &Heard) ->
 /// Whether `set` may detect a target at relative bearing `rel` (radians clockwise from the
 /// bow) with its beam `beam` under `rule`: a sweeping crew set (a `SweepArc`) with
 /// "realistic sensors" on looks only inside the window its sweep covers then, the
-/// hydrophone and the sonar as the watch (twoteam/ai_escorts_spec_two_team.md 2.5, the
-/// player's crew (A); answers_round5_detect AI 2.5 (A)); the beam runs over its sectors
+/// hydrophone and the sonar as the watch (`documentation/simulation/sensors.md`);
+/// the beam runs over its sectors
 /// ([`sweep_sectors`]) clockwise from the bow. Every other set and rule: always.
 pub fn in_sweep_window(
     set: &AcousticSet,
@@ -296,8 +295,7 @@ pub fn sweep_sectors(set: &AcousticSet) -> [(f64, f64); 2] {
 
 /// Hull area a target presents to a sonar on bearing `los_bearing` (m²): its width across
 /// the line of sight (length side on, beam end on) × the height of its body inside the
-/// set's height band (`part`, [`band_part`]; twoteam/ai_escorts_spec_two_team.md 2.2 (A):
-/// the part inside the band sets the area).
+/// set's height band (`part`, [`band_part`]; the part inside the band sets the area).
 pub fn echo_area(dims: &HullProfile, heading: f64, los_bearing: f64, part: f64) -> f64 {
     let a = (los_bearing - heading).sin().abs();
     (dims.length * a + dims.beam * (1.0 - a)) * part.max(0.0)
@@ -306,7 +304,7 @@ pub fn echo_area(dims: &HullProfile, heading: f64, los_bearing: f64, part: f64) 
 /// The height (m) of a target's body inside `set`'s height band: its body runs from the
 /// keel (`keel_depth` m below the sea) to `top` (m above the sea, negative below it), the
 /// band from `MinHeight` to `MaxHeight`, heights above the sea surface
-/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A); answers_round4_detect.md AI 2.6 (A)).
+/// (`documentation/simulation/sensors-periscopes-acoustic.md`).
 /// 0 when no part lies inside: the set has no chance at all.
 pub fn band_part(set: &AcousticSet, keel_depth: f64, top: f64) -> f64 {
     let (lo, hi) = set.target_heights;

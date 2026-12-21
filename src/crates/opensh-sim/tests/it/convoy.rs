@@ -192,7 +192,7 @@ fn stress_convoy_keeps_formation_through_a_turn() {
     // merchants' 1.5 kt extra takes about 35 minutes) and turns on, as slowly, towards the
     // leg's end, a little south of east: the axis lies between east and that bearing. (The
     // guide at the route's own speed, as the leader's fixed throttle sails it,
-    // twoteam/behaviour_spec_two_team.md 1.13 (A), round 9, is a few hundred metres further
+    // is a few hundred metres further
     // on than one held back by the station law's standing offset, and its axis then about 2°
     // further round.)
     let to = lp + DVec3::new(60_000.0, 0.0, -20_000.0) - v.position;
@@ -586,7 +586,7 @@ fn stress_convoy_escort_hunts_a_contact_then_rejoins_its_station() {
     let lead = c.escorts[0];
     let lp = c.state.bodies[lead.index()].position;
     // At 7 kn, loud enough for the screen's hydrophones (the enemy hears a boat by her noise,
-    // which falls with her speed: twoteam/ai_escorts_spec_two_team.md 2.3 (A); at 3 kn they
+    // which falls with her speed; at 3 kn they
     // never hear her).
     let boat = add_boat(
         &mut c.state,
@@ -634,7 +634,7 @@ fn stress_convoy_escort_hunts_a_contact_then_rejoins_its_station() {
 
 /// Tops `id`'s flooding up to about `share` of its reserve buoyancy, spread over the after
 /// half of its compartments (a leak its pumps just hold). Water in most of her compartments
-/// would put her out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A):
+/// would put her out of the fight (`documentation/open-values/damage.md`;
 /// `asw::DROP_OUT_FLOTATION`).
 fn flood(state: &mut SimState, id: UnitId, share: f64) {
     let n = state.damage.compartments(id).len();
@@ -657,8 +657,8 @@ fn stress_convoy_escort_regains_its_station_from_the_rejoin_boundary() {
     let cfg = convoy::ConvoyConfig::default();
     let rejoin = cfg.rejoin_distance;
     let mut worst = 0.0f64;
-    // A ship's throttle is 1 − 2 × her flooded share (twoteam/behaviour_spec_two_team.md
-    // 1.13 (A), round 9): 0.2 and 0.25 leave 0.6 and 0.5 of her flank speed.
+    // A ship's throttle is 1 − 2 × her flooded share: 0.2 and 0.25 leave 0.6 and 0.5 of her flank
+    // speed.
     for flooding in [0.0, 0.2, 0.25] {
         for (along, label) in [
             (-(rejoin + 50.0), "behind, outside"),
@@ -722,14 +722,13 @@ fn stress_convoy_escort_regains_its_station_from_the_rejoin_boundary() {
 
 #[test]
 fn a_convoy_escort_calls_a_partner() {
-    // twoteam/ai_escorts_spec_two_team.md 3.3, 3.4 (A): an escort that starts an attack
+    // An escort that starts an attack
     // brings free escorts of its group: four free escorts, the finder included, so 3
     // attack (any year); the helpers call nobody.
     let mut c = convoy(2, 2, 4, 7.0, 19_400_901, 22);
     let lead = c.escorts[0];
     let lp = c.state.bodies[lead.index()].position;
-    // 7 kt, 800 m off: heard by the enemy's rule (a boat creeping at 2 kt is not,
-    // twoteam/ai_escorts_spec_two_team.md 2.4, 2.10 (A)).
+    // 7 kt, 800 m off: heard by the enemy's rule (a boat creeping at 2 kt is not).
     let _boat = add_boat(
         &mut c.state,
         lp + DVec3::new(200.0, -50.0, -800.0),
@@ -978,7 +977,7 @@ fn star_shells_light_the_datum_at_night() {
     asw::update(&mut state, &mut events);
     // 80 s while it hunts: the first shell goes up at once (over the datum it runs to), the
     // next at a random time, on average ten minutes later (`asw::escort::STAR_INTERVAL`;
-    // twoteam/ai_escorts_spec_two_team.md 3.5, 3.7 (A); this seed draws 76 s).
+    // this seed draws 76 s).
     // The shell burns for `asw::FLARE_TIME` (32 s): it lights the datum while it burns.
     let mut lit = 0.0;
     for _ in 0..(80 * 20) {

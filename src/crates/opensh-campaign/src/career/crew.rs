@@ -94,7 +94,7 @@ impl Career {
             .ok_or(CrewRefusal::NoMan)?;
         let q_id = q as u8;
         // An officer who already holds three is refused before anything else is asked
-        // (twoteam/crew_spec_two_team.md 3.2 (A), round 7: three for every officer rank).
+        // (three for every officer rank).
         if m.group() == Group::Officer && m.qualifications.len() >= m.max_qualifications() {
             return Err(CrewRefusal::MaxQualifications);
         }
@@ -157,8 +157,7 @@ impl Career {
             .find(|m| m.id == id)
             .ok_or(CrewRefusal::NoMan)?;
         m.grade += 1;
-        // Promotion changes only the rank: the list of qualifications is kept as it was
-        // (twoteam/crew_spec_two_team.md 3.2 (A), round 5).
+        // Promotion changes only the rank: the list of qualifications is kept as it was.
         let (name, grade) = (m.name.clone(), m.grade);
         self.sync_crew_count();
         self.log(LogEvent::Promoted { name, grade });

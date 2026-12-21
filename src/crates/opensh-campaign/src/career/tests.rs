@@ -293,7 +293,7 @@ fn the_renown_account() {
     );
 }
 
-/// Renown is paid in proportion to the realism (twoteam/behaviour_spec_two_team.md 4.1 (A)):
+/// Renown is paid in proportion to the realism:
 /// a quarter at 0 %, all at 100 %, the stock weights of "normal" (29 %) about half.
 #[test]
 fn renown_is_scaled_by_realism() {
@@ -467,7 +467,7 @@ fn ammo_limits_layered() {
 
 /// A merchant's logged tonnage is the displacement plus 0 to just under 5 % in whole tons,
 /// fixed by its name: the sum of its characters' codes and 71 % of the range, modulo the
-/// range; a warship is logged exactly (twoteam/behaviour_spec_two_team.md 4.8 (A)).
+/// range; a warship is logged exactly.
 #[test]
 fn logged_tonnage_adds_up_to_five_percent_per_merchant() {
     let mut seen = std::collections::BTreeSet::new();

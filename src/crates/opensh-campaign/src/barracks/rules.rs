@@ -154,9 +154,9 @@ impl BarracksRules {
 
     /// Medals earned by a patrol of `renown` and `tonnage`: the patrol's renown divided by
     /// `RenownStep` for the badge, its tonnage divided by each tonnage medal's threshold,
-    /// rounded down, so several of one medal in a patrol is normal (twoteam/
-    /// behaviour_spec_two_team.md 4.9 (A)). Each count is at most the men aboard `men` who
-    /// do not hold that medal yet, and for a graded medal who hold the grade below
+    /// rounded down, so several of one medal in a patrol is normal
+    /// (`documentation/open-values/career.md`). Each count is at most the men aboard `men` who do
+    /// not hold that medal yet, and for a graded medal who hold the grade below
     /// ([`Medal::eligible`]).
     pub fn medals_for(&self, renown: f64, tonnage: f64, men: &[Crewman]) -> Vec<(Medal, u32)> {
         let m = &self.medals;
@@ -182,16 +182,16 @@ impl BarracksRules {
     }
 }
 
-/// Experience points per man for a completed patrol (twoteam/behaviour_spec_two_team.md
-/// 4.9 (A); the data has no key for these).
+/// Experience points per man for a completed patrol (the data has no key for these).
 pub const EXPERIENCE_PER_PATROL: f64 = 1.0;
-/// Experience per ship sunk (4.9 (A)).
+/// Experience per ship sunk.
 pub const EXPERIENCE_PER_SHIP: f64 = 1.0;
 /// Aircraft shot down that give one point of experience: the count divided by this and
-/// rounded down, so one or two give nothing (4.9 (A), whole points only).
+/// rounded down, so one or two give nothing (`documentation/open-values/career.md`; whole points
+/// only).
 pub const AIRCRAFT_PER_EXPERIENCE: u32 = 3;
 /// Tonnage that gives one point of experience: the tonnage divided by this and rounded down,
-/// counted only above this much (4.9 (A), whole points only).
+/// counted only above this much (whole points only).
 pub const EXPERIENCE_TONS: f64 = 10_000.0;
 
 /// What a completed patrol brought, for the crew's experience, promotions and medals.
@@ -206,14 +206,14 @@ pub struct PatrolTally {
     /// Aircraft shot down.
     pub aircraft: u32,
     /// The patrol ended docked at a friendly base: only then the crew's one point for the
-    /// patrol is paid (4.9 (A)); its ships, aircraft and tonnage count either way.
+    /// patrol is paid; its ships, aircraft and tonnage count either way.
     pub completed: bool,
 }
 
-/// Experience every man aboard gains on a patrol, in whole points (twoteam/
-/// behaviour_spec_two_team.md 4.9 (A)): one, plus one per ship sunk, plus the aircraft
-/// divided by three rounded down, plus the tonnage divided by 10 000 rounded down, counted
-/// only above 10 000 t (exactly 10 000 t gives nothing). No remainder is carried over.
+/// Experience every man aboard gains on a patrol, in whole points
+/// (`documentation/campaign/careers/barracks.md`): one, plus one per ship sunk, plus the aircraft
+/// divided by three rounded down, plus the tonnage divided by 10 000 rounded down, counted only
+/// above 10 000 t (exactly 10 000 t gives nothing). No remainder is carried over.
 pub fn patrol_experience(t: &PatrolTally) -> f64 {
     let tons = if t.tonnage > EXPERIENCE_TONS {
         (t.tonnage / EXPERIENCE_TONS).floor()

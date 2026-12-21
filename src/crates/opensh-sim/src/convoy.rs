@@ -904,7 +904,7 @@ fn place(body: &mut crate::state::Body, at: DVec3, course: f64, speed: f64) {
 mod tests {
     use super::*;
 
-    /// The station-keeping throttle (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9):
+    /// The station-keeping throttle:
     /// the speed difference plus 0.01 per metre behind her station, held within 0..1.
     #[test]
     fn station_throttle_follows_the_speed_and_place_errors() {

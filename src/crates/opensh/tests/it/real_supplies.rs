@@ -2,7 +2,7 @@
 //! `opensh_sim::supplies`; `documentation/simulation/supplies.md`, "Breathing air"):
 //! stock's fixed 36 hours for the Type VII, the OAE and GWX oxygen timelines (renewable air
 //! to 17.5 %, then the bottles, by the healthy men aboard over the type's reference crew) for the
-//! data's Type VIIC with its roster crew (twoteam/crew_spec_two_team.md 7.7 (A)). `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
+//! data's Type VIIC with its roster crew. `#[ignore]`; `OPENSH_DATA`, `OPENSH_DATA_OAE`,
 //! `OPENSH_DATA_GWX` (relative roots against `src/`). Run with
 //! `cargo test -p opensh --release --test real_supplies -- --ignored --nocapture`.
 

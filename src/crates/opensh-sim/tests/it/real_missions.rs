@@ -1093,8 +1093,7 @@ fn real_missions_random_radii_follow_the_seed() {
 }
 
 /// A unit whose exit date and time fall during play leaves then: in stock's battleship
-/// mission (start 27 May 1941 09:00) the battleship's exit is 23:00 the same day, 14 h in
-/// (twoteam/behaviour_spec_two_team.md 9.4 (A)).
+/// mission (start 27 May 1941 09:00) the battleship's exit is 23:00 the same day, 14 h in.
 #[test]
 #[ignore]
 fn real_missions_exit_time_during_play() {

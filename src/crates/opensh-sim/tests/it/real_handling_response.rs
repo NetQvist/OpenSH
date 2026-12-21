@@ -88,8 +88,7 @@ impl Run {
                 ..Body::default()
             },
         );
-        // A boat started under way coasts at Stop until her first order
-        // (twoteam/answers_round9_boat.md stopcreep DIV 4.1): the steady run is ordered.
+        // A boat started under way coasts at Stop until her first order: the steady run is ordered.
         if kt != 0.0 {
             s.physics.set_crew_orders(false);
             step(
@@ -520,7 +519,7 @@ fn real_handling_response_depth() {
     let mut t = Table::default();
     let dive = Command::Depth(p.depths.max);
     // Points marked `spec` follow the depth keeping, plane power and resistance of
-    // twoteam/diving_spec_two_team.md 3.1, 3.3, 3.5, 4.1 (A) over the recorded runs
+    // OpenSH's model over the recorded runs
     // (instructions/sources.md): printed against the observation, not asserted.
 
     // D from periscope depth at flank: barely a change for 10-15 s, then 0.9-1.2 m/s, on
@@ -570,9 +569,9 @@ fn real_handling_response_depth() {
         );
         r.order(Command::Depth(pressed));
         let h = watch(&mut r, pressed);
-        // Round 6's hull (the whole mass and pitch inertia, twoteam/answers_round6_hull.md
-        // (A)) carries her about 21 m past at 23 and 42 m, deepest after about 30 s: the
-        // specification decides there (asked, r6dive); at 10 m still asserted.
+        // The hull (the whole mass and pitch inertia) carries her about 21 m past at 23 and
+        // 42 m, deepest after about 30 s: the model decides there; at 10 m
+        // still asserted.
         if at < p.depths.periscope {
             t.add(
                 format!("A at {at} m: overshoot (m)"),
@@ -765,8 +764,8 @@ fn real_handling_response_crash_dive() {
         (51.0, 36.0, 6.0),
     ] {
         r.to(at.max(DT));
-        // The crash dive's course follows twoteam/diving_spec_two_team.md 1.2, 3.1, 4.1, 4.4
-        // (A) (flank rung with the order, plane power, resistance) over the recorded run
+        // The crash dive's course follows the model
+        // (flank rung with the order, plane power, resistance) over the recorded run
         // (instructions/sources.md): printed against it, not asserted.
         t.spec(
             format!("VIIC crash from flank: keel at {at} s (m)"),
@@ -1070,16 +1069,13 @@ fn real_handling_response_dive_sequence() {
                 "{label} {name}: overshoot {:.2}",
                 tl.overshoot
             );
-            // Within the depth keeping's dead band, about 0.6 m at 10 m or shallower
-            // (twoteam/answers_round6_keeping.md DIV 2.4 (A)); the II boats stop 0.5-0.9 m
-            // short at Standard: the stern planes hold the hull against the resistance
-            // ahead's bow-up moment and the bow planes' proportional angle against them
-            // leaves the error, the dive tank's signal inside the band at speed (round 6;
-            // asked, r6dive).
+            // Within the depth keeping's dead band, about 0.6 m at 10 m or shallower; the II boats
+            // stop 0.5-0.9 m short at Standard: the stern planes hold the hull against the
+            // resistance ahead's bow-up moment and the bow planes' proportional angle against them
+            // leaves the error, the dive tank's signal inside the band at speed.
             assert!((tl.end_keel - depth).abs() < 1.0, "{label} {name}: {tl}");
-            // The motors 13 s after the keel passes the engines' line (the changeover clock,
-            // twoteam/diving_spec_two_team.md 4.1 (A)). The observer's estimate counted the
-            // 13 s from `SurfaceDepth`: printed against it.
+            // The motors 13 s after the keel passes the engines' line (the changeover clock). The
+            // observer's estimate counted the 13 s from `SurfaceDepth`: printed against it.
             println!(
                 "{label} {name}: motors after SurfaceDepth: observed (estimate) {:.1} s, model \
                  {:.1} s",
@@ -1108,15 +1104,14 @@ fn real_handling_response_dive_sequence() {
             );
             assert!(tl.planes.1 > 0.4 && tl.planes.1 < 0.6 && tl.planes.2 == 1.0);
             // The account's dive tank full early: the order's full lasts one step and the
-            // ordinary depth keeping sets the fill from then on (twoteam/diving_spec_two_team.md
-            // 2.4, 3.5 (A), round 4): printed.
+            // ordinary depth keeping sets the fill from then on: printed.
             println!(
                 "{label} {name}: dive tank at 10 s: observed full, model {:.2}",
                 tl.dive_tank.0
             );
             assert!((tl.dive_tank.1 - dive::DIVE_TANK_TRIM).abs() < 0.05);
             // Eased; the II boats hold 4-7° of bow plane at the end against the stern planes
-            // (the standing error above; round 6; asked, r6dive).
+            // (the standing error above).
             assert!(
                 tl.planes_end < 8f64.to_radians(),
                 "{label} {name}: planes eased ({:.1}°)",
@@ -1124,9 +1119,9 @@ fn real_handling_response_dive_sequence() {
             );
             reach.push(tl.reached);
             if name == "SSTypeVIIC" {
-                // The account's 40-60 s is the stock boat's; the pace follows the spec's
-                // depth keeping and tanks (twoteam/diving_spec_two_team.md 2.4, 3.5 (A),
-                // round 4): printed, bounded only against a boat that does not get there.
+                // The account's 40-60 s is the stock boat's; the pace follows the model's
+                // depth keeping and tanks: printed, bounded only against a boat that does not get
+                // there.
                 println!(
                     "{label} VIIC at Standard: periscope depth after: observed 40-60 s, model \
                      {:.1} s",
@@ -1138,7 +1133,7 @@ fn real_handling_response_dive_sequence() {
                     tl.reached
                 );
                 // The account's 20-30 s is the stock boat's (an estimate); the packs' VIIC is
-                // printed (OAE: a smaller flood rate and a slower Standard). Round 6's band
+                // printed (OAE: a smaller flood rate and a slower Standard). The band
                 // from the data's surfaced draught puts the deck under at about 19 s.
                 assert!(
                     label != "stock" || (15.0..=30.0).contains(&tl.deck_under),
@@ -1151,8 +1146,8 @@ fn real_handling_response_dive_sequence() {
                 println!("{label} VIIC P from the surface stopped: {stop}");
                 // Faster at flank (the observer's account).
                 assert!(flank.reached < tl.reached && flank.overshoot <= 1.5);
-                // Stopped, the ordinary depth keeping's dead band (twoteam/diving_spec_two_team.md
-                // 2.4, 3.5 (A), round 4: a signal under 0.05 of 12 m counts as nothing) may
+                // Stopped, the ordinary depth keeping's dead band
+                // (a signal under 0.05 of 12 m counts as nothing) may
                 // leave her up to 0.6 m short of the order, short of "reached" (0.5 m).
                 let band = dive::KEEPING_DEAD_BAND * dive::ORDINARY_ERROR + 0.05;
                 assert!(
@@ -1191,8 +1186,7 @@ fn real_handling_response_dive_sequence() {
         } else {
             reach.windows(2).all(|w| w[0] < w[1])
         };
-        // The spec's tanks and depth keeping (twoteam/diving_spec_two_team.md 2.4, 3.5 (A),
-        // round 4) set the pace over the observed order: printed.
+        // The model's tanks and depth keeping set the pace over the observed order: printed.
         println!(
             "{label}: IID / IIA / VIIC / IXC reach periscope depth after {reach:.1?} s; the \
              observed order holds: {ordered}"
@@ -1250,7 +1244,7 @@ fn real_handling_response_dive_attitude() {
                         steepest.to_degrees()
                     );
                     // 14° is ordered, not a cap; the bow planes' moment at their node carries
-                    // a crash dive past it (3.3 (A), round 6: stock VIIC from flank 16.1°).
+                    // a crash dive past it (stock VIIC from flank 16.1°).
                     assert!(
                         steepest <= 17f64.to_radians(),
                         "{label} {name} {what} from {speed}: {:.1}° bow down",
@@ -1357,9 +1351,9 @@ fn real_handling_response_crash_and_blow_angles() {
         bow_at[1],
         2.5,
     );
-    // Round 6: the bow planes already rise at 60 m (sinking faster than a sixteenth of the
-    // 10 m left a second, 3.2 (A)), and their moment at their node carries the hull past
-    // the ordered 14° (3.3 (A), twoteam/answers_round6_hull.md; asked, r6dive).
+    // The bow planes already rise at 60 m (sinking faster than a sixteenth of the
+    // 10 m left a second), and their moment at their node carries the hull past
+    // the ordered 14°.
     t.spec("crash dive: bow planes at 60 m (° dive)", 0.0, bow_at[2]);
     t.spec(
         "crash dive from flank: steepest bow down (°)",
@@ -1367,8 +1361,7 @@ fn real_handling_response_crash_and_blow_angles() {
         down.to_degrees(),
     );
     // The hull's angle is the stern planes' ordered 14° at most, settled short of it, and
-    // the planes go level at the submerged draught (twoteam/diving_spec_two_team.md 3.3,
-    // 1.5 (A)).
+    // the planes go level at the submerged draught.
     t.spec("blow from 60 m: steepest bow up (°)", 15.0, up.to_degrees());
     t.spec(
         "blow from 60 m: the bow breaks first (pitch at 9 m, °)",
@@ -1454,7 +1447,7 @@ fn real_handling_response_crash_then_periscope() {
                         steepest.to_degrees()
                     );
                     let what = format!("{label}, {at}, {order:?}, P after {wait} s");
-                    // 14° is ordered, not a cap (3.3 (A), round 6: up to about 16°).
+                    // 14° is ordered, not a cap (up to about 16°).
                     assert!(
                         steepest <= 17f64.to_radians(),
                         "{what}: {:.1}° bow down",
@@ -1530,8 +1523,8 @@ fn real_handling_response_sea_floor() {
         .into_iter()
         .zip(keels)
     {
-        // Past the first half minute the ordinary depth keeping of
-        // twoteam/diving_spec_two_team.md 3.5 (A) sets the pace: printed, not asserted.
+        // Past the first half minute the ordinary depth keeping
+        // sets the pace: printed, not asserted.
         if at < 60.0 {
             t.add(
                 format!("slow dive: keel at {at} s (m)"),
@@ -1556,7 +1549,7 @@ fn real_handling_response_sea_floor() {
     r.to(25.0);
     r.order(Command::CrashDive);
     r.to(120.0);
-    // The speed onto the floor follows the spec's crash dive (see the crash dive test).
+    // The speed onto the floor follows the model's crash dive (see the crash dive test).
     t.spec(
         "crash dive onto 39 m from flank: integrity (%)",
         93.0,
@@ -1584,7 +1577,7 @@ fn real_handling_response_sea_floor() {
             }
         }
     }
-    // The push onto the beach follows the spec's resistance (diving 4.1, 6.2 (A)).
+    // The push onto the beach follows the model's resistance.
     t.spec(
         "aground at 10 kn: lost after the impact (s)",
         135.0,

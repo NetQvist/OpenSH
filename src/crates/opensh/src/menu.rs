@@ -48,11 +48,11 @@ pub fn realism_model(vfs: &Vfs) -> RealismModel {
 }
 
 /// An academy course's date (year, month, day), every course, training or exam
-/// (twoteam/behaviour_spec_two_team.md 10.3 (A)): it sets the clock and the boat's dated fit
-/// (the Type VII family's 1939 fit; which variant of the family is A?).
+/// (`documentation/open-values/audio-ui-campaign/ui-screens.md`): it sets the clock and the boat's
+/// dated fit (the Type VII family's 1939 fit; which variant of the family is A?).
 pub const ACADEMY_DATE: (i32, u32, u32) = (1939, 9, 1);
 /// The boat family every academy course sets (a Type VII class name for the layout) and the
-/// roster tier it loads, `crew_config_VII_1.cfg` (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+/// roster tier it loads, `crew_config_VII_1.cfg` (`documentation/game/front-end.md`).
 const ACADEMY_CREW_FAMILY: &str = "Type VII";
 /// The academy crew's roster tier.
 const ACADEMY_CREW_TIER: u8 = 1;
@@ -74,13 +74,13 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         .state
         .set_realism(Realism::from_flags(launch.realism));
     // An academy course, training or exam: the course's guns and the date, 1 September
-    // 1939 at a random hour and minute (twoteam/behaviour_spec_two_team.md 10.3 (A)).
+    // 1939 at a random hour and minute.
     if let Some(course) = launch.course {
         // Every course sets the boat family to the Type VII and loads the crew from the first
         // tier's Type VII roster, `data/Cfg/crew_config_VII_1.cfg`, named directly: not the
-        // course year's roster, not the mission's boat (twoteam/behaviour_spec_two_team.md
-        // 10.3 (A)); the crew is exactly that file's entries. Loaded before the fit, which
-        // places the men at its guns.
+        // course year's roster, not the mission's boat (`documentation/game/front-end.md`); the
+        // crew is exactly that file's entries. Loaded before the fit, which places the men at its
+        // guns.
         if let Err(e) = opensh_sim::crew::load_player_crew_roster(
             vfs,
             &mut scenario.state,
@@ -91,8 +91,7 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         }
         // The boat first gets its type's standard fit for 1939 (tower, the six gun slots and
         // the dated equipment), replacing the mission's; only then the course empties
-        // slots, so "the first flak slot" is the A01 of that fit (twoteam/
-        // behaviour_spec_two_team.md 10.3 (A)).
+        // slots, so "the first flak slot" is the A01 of that fit.
         if let Ok(bytes) = vfs.read(opensh_sim::weapons::load::BASIC_CFG) {
             let basic =
                 opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline);
@@ -236,8 +235,7 @@ pub fn new_career(
     c.renown = c.renown.max(start.renown);
     // Ironman is chosen at the start only (`documentation/game/saving.md`).
     c.ironman = start.ironman;
-    // The career-start rank test comes after the academy bonus (twoteam/
-    // behaviour_spec_two_team.md 4.5).
+    // The career-start rank test comes after the academy bonus.
     c.test_rank(&data.rules);
     Ok(c)
 }

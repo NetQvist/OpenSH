@@ -6,7 +6,7 @@ use super::*;
 /// not a hull compartment): damaged to [`WRECKED_ROOM`] or destroyed ("Compartment
 /// destroyed!" 416, the quarters' 415) or flooded to [`INACCESSIBLE_FLOODING`]
 /// ("Compartment flooded!" 381, the quarters' 380). Shared by the damage-control team's
-/// orders and the crew's moves (twoteam/damage_control_spec_two_team.md 4.1 (A); the
+/// orders and the crew's moves (`documentation/simulation/damage.md`; the
 /// quarters' own lines are *our reading*).
 pub fn blocked(
     state: &SimState,
@@ -98,7 +98,7 @@ pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut V
     let tick = state.tick;
     let row = &mut state.damage.rows[id.index()];
     // Where the team goes: the player's order while work waits there; without one it stays
-    // idle (twoteam/damage_control_spec_two_team.md 4.3 (A?): nothing places it), or with
+    // idle (A?; nothing places it), or with
     // the extra `auto_repair_team` goes to the most urgent place it can reach.
     let places = locations(row);
     if let Some(o) = row.repair.order
@@ -147,11 +147,10 @@ pub(in crate::damage) fn upkeep(state: &mut SimState, id: UnitId, events: &mut V
 }
 
 /// The repair work at `place` this tick (the team there when `at` is `place`): every job
-/// at once, each at the place's full speed (twoteam/damage_control_spec_two_team.md 4.6
-/// (A)): leaks sealed, the water standing in the room cleared while any hole still lets
-/// water in (spec 5.5), the structure and its hole mended together (5.4), every damaged item
-/// repaired, `dt` seconds' worth (0: no step this tick). Returns whether the team works
-/// (a step of [`upkeep`]).
+/// at once, each at the place's full speed: leaks sealed, the water standing in the room cleared
+/// while any hole still lets water in, the structure and its hole mended together,
+/// every damaged item repaired, `dt` seconds' worth (0: no step this tick). Returns whether the
+/// team works (a step of [`upkeep`]).
 #[allow(clippy::too_many_arguments)]
 fn work_at(
     env: &Env,
@@ -195,7 +194,7 @@ fn work_at(
     // The water standing in the room: cleared at the repair pace (a whole room in
     // [`FLOOD_CLEAR_PACE`] at speed 1; the realism switch slows it as every repair), even
     // while the sea still comes in (the level falls only when the clearing beats the
-    // inflow, spec 5.5).
+    // inflow).
     if let Some(c) = hull
         && row.flooded[c] > 0.0
     {
@@ -210,7 +209,7 @@ fn work_at(
                 let step = speed * dt / env.pace(false) * cap;
                 let flooding = row.hole_inflow(c) > 0.0;
                 row.zone_damage[c] = (row.zone_damage[c] - step).max(0.0);
-                // The hole shrinks with the damage at the same pace (spec 5.4); below
+                // The hole shrinks with the damage at the same pace; below
                 // `Critic Flotation` the water stops (`LeakStopped`).
                 row.hole[c] = (row.hole[c] - step).clamp(0.0, row.zone_damage[c]);
                 if flooding && row.hole_inflow(c) <= 0.0 {

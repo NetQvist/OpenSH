@@ -132,10 +132,10 @@ fn torpedo(boat: UnitId) -> Order {
 /// (observed by an agent playing the original stock game, 2026-12-12: "Enemy ship engaging
 /// us" at the mission start before any shot, fire within seconds, 7 kn 60 s after a
 /// torpedo shot, and a stern-on merchant from 900 m to 1099 m in about 85 s). The ship's way
-/// follows twoteam/behaviour_spec_two_team.md 1.13 (A; no ramp, constant power, no data set
-/// holds a `max_force` cap; no added mass, the alerted ship's flight an order's law,
-/// twoteam/answers_round9_boat.md confB B 1.13 (A)): stock 13.2 kn and about 466 m; the
-/// observed speed and run are printed, not checked (they disagree with the spec).
+/// follows the throttle law (no ramp, constant power, no data set
+/// holds a `max_force` cap; no added mass, the alerted ship's flight an order's law): stock 13.2 kn
+/// and about 466 m; the observed speed and run are printed, not checked (they disagree with the
+/// model).
 #[test]
 #[ignore]
 fn real_shelling_merchant_gets_under_way() {
@@ -381,7 +381,7 @@ fn shelled(
 /// `damage::SHELL_WATERLINE_BAND` fitted here: 1–4 hits in 92–97 rounds, the first at
 /// 55–220 s, 0–7 % of the hull lost, lighter than the observed run). The packs (5-inch 38, 3-inch 50, 20 mm): the observer, 2026-12-12, from
 /// play, is a ceiling — hits within a minute or two, men down (held on at least one seed:
-/// the casualties are drawn, 1.5 (A, D)), badly hurt in 3–5 minutes, in mortal danger by 10. OAE's
+/// the casualties are drawn), badly hurt in 3–5 minutes, in mortal danger by 10. OAE's
 /// shell wear has no cap (its merchant guns may sink the boat sooner than the floor); GWX,
 /// whose 20 mm and most 5-inch rounds stay below the armour, comes out lighter.
 #[test]
@@ -439,10 +439,9 @@ fn real_shelling_slow_ten_minutes_at_900_m() {
                 let (integrity_5, _, men_5) = t.at[1];
                 let (integrity_10, _, _) = t.at[2];
                 // Men down: each man where a zone is hit falls with the chance of the share
-                // it lost × his place's exposure (twoteam/behaviour_spec_two_team.md 1.5 (A,
-                // D)), so on a given seed the first may come after five minutes; the
-                // observer's play (men down within five minutes) is held on the set, not on
-                // every seed.
+                // it lost × his place's exposure, so on a given seed the first may come after five
+                // minutes; the observer's play (men down within five minutes) is held on the set,
+                // not on every seed.
                 men_by_5 += usize::from(men_5 > 0);
                 // The ceiling: not lost before five minutes. OAE: open until a timed run in
                 // the original (`documentation/open-values.md`, OAE shelling losses; the observer,

@@ -126,8 +126,7 @@ pub enum ChargeMode {
     },
 }
 
-/// How a computer-controlled ship's throttle answers her speed this tick
-/// (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9; set each tick by her AI,
+/// How a computer-controlled ship's throttle answers her speed this tick (set each tick by her AI,
 /// [`PhysicsState::set_speed_law`], and used up by that tick's step).
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum SpeedLaw {
@@ -155,22 +154,21 @@ struct Row {
     /// Engine output as a signed fraction of flank (follows the telegraph).
     throttle: f64,
     /// The power the screws turn at (W, signed; submarines): a second behind the wanted
-    /// revolutions' (`step::surge`; twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+    /// revolutions' (`step::surge`; `documentation/simulation/physics.md`).
     screw_watts: f64,
     /// [`Row::screw_watts`] is set (a boat spawned or loaded under way starts at her wanted
     /// power).
     screws_ready: bool,
     /// Both screws' push this step (N, signed; submarines): the stern planes' wash uses the
-    /// step before's (diving_spec 3.1 (A), round 6).
+    /// step before's.
     push: f64,
     /// The hull's sideways speed through the water (m/s, + starboard; submarines): her
-    /// momentum does not turn with her (`step::surge`; twoteam/answers_round7_dive.md r6dive
-    /// DIV 9.4 (A)).
+    /// momentum does not turn with her (`step::surge`; `documentation/simulation/physics.md`).
     sway: f64,
     /// A crash dive is in progress.
     crash: bool,
     /// The vents a crash dive opened (kept in saves; one flood rate for every dive and the
-    /// main ballast's share from the order, twoteam/diving_spec_two_team.md 2.2, 2.3 (A)).
+    /// main ballast's share from the order).
     crash_vents: bool,
     /// Battery charge 0..1 (submarines).
     battery: f64,
@@ -182,8 +180,7 @@ struct Row {
     /// The hull's roll rate (rad/s, + = starboard going down; ships' buoyant body).
     roll_rate: f64,
     /// A charge runs with both diesels whole: one screw is declutched and its diesel runs at
-    /// full revolutions charging only (twoteam/behaviour_spec_two_team.md 1.3 (A); its
-    /// exhaust counts as full, diving_spec 5.1 (A)).
+    /// full revolutions charging only (its exhaust counts as full).
     declutched: bool,
     /// A charge runs with one diesel damaged (a boat with motors): the charging diesel also
     /// drives, its screw at this share of its full revolutions ([`ChargeMode::Shared`]).
@@ -281,13 +278,14 @@ struct Row {
     tank_wanted: f64,
     /// The dive tank is in its fast mode (a crash dive, or the reset of "maintain"): it
     /// floods through its vent and is blown with compressed air until it is back at half
-    /// (twoteam/diving_spec_two_team.md 2.4, 4.4 (A)).
+    /// (`documentation/simulation/depth/dive-sequence.md`).
     fast_tank: bool,
     /// The last depth order was "maintain current depth" (an order to the depth she was at,
-    /// [`dive::MAINTAIN_MATCH`]; twoteam/diving_spec_two_team.md 2.3, 3.6 (A?)).
+    /// [`dive::MAINTAIN_MATCH`]; `documentation/simulation/depth/dive-sequence.md`; A?).
     maintain: bool,
     /// An emergency blow's fast blow at the store's full pressure runs while the main
-    /// ballast is fuller than this (twoteam/diving_spec_two_team.md 5.2 (A)); `None`: none.
+    /// ballast is fuller than this (`documentation/simulation/depth/dive-sequence.md`); `None`:
+    /// none.
     fast_blow: Option<f64>,
 }
 
@@ -523,15 +521,15 @@ struct Hurt {
     /// The crew trims against flood water (`vertical::crew_trim`; `None` in Faithful).
     crew_trim: Option<vertical::CrewTrim>,
     /// The sea's significant height (m; the screws' cover near the surface) and peak
-    /// wavenumber (1/m, unused since the suction went, spec 10.3).
+    /// wavenumber (1/m, unused since the suction went).
     sea: (f64, f64),
     /// The fitted systems' factors (`fit::Boost`; the player's boat only).
     boost: crate::fit::Boost,
     /// Both diesels are whole: a charge running then takes one of them off the screws
-    /// (twoteam/behaviour_spec_two_team.md 1.3 (A?); diving_spec 6.2 (A?)).
+    /// (A?).
     diesels_whole: bool,
     /// A diesel is still fit to charge the battery (one at half damage or more never
-    /// charges; twoteam/behaviour_spec_two_team.md 1.3 (A)).
+    /// charges; `documentation/simulation/orders-and-power.md`).
     diesels_charge: bool,
     /// The player's own boat (her start: the telegraph at Stop, [`step::step_submarine`]).
     player: bool,

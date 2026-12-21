@@ -36,8 +36,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let attacking = state.air.rows[i].mode == AirMode::Attack;
         let breaking_away = attacking && state.air.rows[i].phase == AttackPhase::Breakaway;
         // An attack dive (not a level bomber) may sink as fast as it flies: the line to the
-        // aim point below the target is steep at first (twoteam/behaviour_spec_two_team.md
-        // 11.5 (A)).
+        // aim point below the target is steep at first.
         let diving = attacking && !breaking_away && !p.level_bomber;
         // Measured to where the aircraft takes the target to be (a dived boat's reckoned
         // datum), the point the goal steers at, so the dive starts as far out of that point
@@ -47,9 +46,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             .target
             .map(|_| horizontal(tp - state.bodies[i].position));
         let dive_start = think::dive_start_on(state, id, &p, tp, tv);
-        // The floor acts on the aircraft, never on the aim point (twoteam/behaviour_spec_two_team.md
-        // 11.5 (A), round 4): while it attacks the larger of 50 m and `min_height`, once it has
-        // left the attack (its last store gone) `min_height` alone.
+        // The floor acts on the aircraft, never on the aim point
+        // (`documentation/rendering/forests.md`): while it attacks the larger of 50 m and
+        // `min_height`, once it has left the attack (its last store gone) `min_height` alone.
         let floor = if attacking {
             p.min_height.max(super::ATTACK_HEIGHT_FLOOR)
         } else {
@@ -63,7 +62,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
             flight::CLIMB_RATE
         };
         // Within half the reach the dive steers with the elevator, looking at the target
-        // (at most 3 km ahead; 11.5 (A)); an aircraft still in a steep dive (its last store
+        // (at most 3 km ahead); an aircraft still in a steep dive (its last store
         // gone) keeps steering with it until it has pulled out.
         let in_dive = body.vertical_speed < -flight::DESCENT_RATE;
         let sink = if diving || in_dive {
@@ -74,7 +73,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         let steering = (diving && target_at.is_some_and(|d| d <= dive_start)) || in_dive;
         let mut look = target_at.unwrap_or(flight::DIVE_LOOK_MAX);
         let mut goal = goal;
-        // The pull-up (11.5 (A)): when its height less twice its sink rate falls below
+        // The pull-up: when its height less twice its sink rate falls below
         // 1.1 x the floor it climbs to the floor, unless the aim lies higher; below 0.9 x
         // the floor its look-ahead is capped, 100 m there growing to 1 km at sea level.
         let ahead = body.position.y - 2.0 * (-body.vertical_speed).max(0.0);
@@ -86,7 +85,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 look = look.min(LOOK_CAP_SEA - (LOOK_CAP_SEA - LOOK_CAP_LOW) * share);
             }
             // Climbs are weakened when slow: scaled down below 75 % of top speed, none at
-            // 45 % or less (11.5 (A)).
+            // 45 % or less.
             climb *= climb_share(body.speed, p.max_speed);
         }
         let elevator = &mut state.air.rows[i].elevator;
@@ -110,7 +109,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         if r.mode == AirMode::Attack && r.phase == AttackPhase::Run {
             release(state, id, events);
         }
-        // Flown into the sea (twoteam/behaviour_spec_two_team.md 11.4 (A)).
+        // Flown into the sea.
         let body = &state.bodies[i];
         if body.position.y < parts::CRASH_HEIGHT
             && body.vertical_speed < 0.0
@@ -129,21 +128,24 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 }
 
 /// The pull-up starts when the height two seconds ahead at the present sink rate falls below
-/// this share of the floor (twoteam/behaviour_spec_two_team.md 11.5 (A): 1.1).
+/// this share of the floor (`documentation/open-values/escorts-aircraft.md`; 1.1).
 pub const PULL_UP_SHARE: f64 = 1.1;
-/// Below this share of the floor the look-ahead is capped (11.5 (A): 0.9).
+/// Below this share of the floor the look-ahead is capped (`documentation/simulation/aircraft.md`;
+/// 0.9).
 pub const LOOK_CAP_SHARE: f64 = 0.9;
-/// The capped look-ahead just below [`LOOK_CAP_SHARE`] of the floor (m; 11.5 (A): 100 m) ...
+/// The capped look-ahead just below [`LOOK_CAP_SHARE`] of the floor (m; 100 m) ...
 pub const LOOK_CAP_LOW: f64 = 100.0;
-/// ... growing in a straight line to this at sea level (m; 11.5 (A): 1 km).
+/// ... growing in a straight line to this at sea level (m; 1 km).
 pub const LOOK_CAP_SEA: f64 = 1000.0;
-/// A climb is scaled down below this share of the top speed (11.5 (A): 75 %) ...
+/// A climb is scaled down below this share of the top speed
+/// (`documentation/open-values/escorts-aircraft.md`; 75 %) ...
 pub const CLIMB_FULL_SPEED: f64 = 0.75;
-/// ... and none is made at this share or less (11.5 (A): 45 %).
+/// ... and none is made at this share or less (`documentation/open-values/escorts-aircraft.md`; 45
+/// %).
 pub const CLIMB_NONE_SPEED: f64 = 0.45;
 
 /// The share (0..1) of its climb an aircraft at `speed` with top speed `max_speed` makes
-/// (11.5 (A); the straight line between the two shares is *ours*).
+/// (`documentation/simulation/aircraft.md`; the straight line between the two shares is *ours*).
 pub fn climb_share(speed: f64, max_speed: f64) -> f64 {
     let v = speed / max_speed.max(1.0);
     ((v - CLIMB_NONE_SPEED) / (CLIMB_FULL_SPEED - CLIMB_NONE_SPEED)).clamp(0.0, 1.0)

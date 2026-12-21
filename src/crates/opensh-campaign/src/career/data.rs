@@ -330,8 +330,9 @@ impl CareerData {
     }
 
     /// [`Self::finish_patrol`] with the patrol's "completed" mark given: it ended normally
-    /// with the boat afloat and a friendly base within about 25 km (twoteam/
-    /// behaviour_spec_two_team.md 4.10 (A)); a lost boat's patrol never is.
+    /// with the boat afloat and a friendly base within about 25 km
+    /// (`documentation/campaign/careers/getting-home-and-renown.md`); a lost boat's patrol never
+    /// is.
     pub fn finish_patrol_as(
         &self,
         career: &mut Career,

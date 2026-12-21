@@ -91,7 +91,7 @@ pub fn equip_units(vfs: &Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
         // The loadout's aerial torpedoes on the fit's date (`T` pylons): a rack the gun
         // library mounts (GWX's `AiR_torp_rack`) is a gun the aircraft's gunnery fires
         // (`guns`), not a store; any other (GWX's `AirTorpedo`) is a bomb-type store, let go
-        // and falling as a bomb (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read)).
+        // and falling as a bomb (`documentation/simulation/aircraft.md`).
         if let (Some(l), Some(lib)) = (p.loadout_for(wanted), lib.as_deref())
             && !l.torpedoes.is_empty()
         {

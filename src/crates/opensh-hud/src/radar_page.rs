@@ -7,12 +7,11 @@
 //! at a quarter of the range, the beam, and the echoes as squares: at most the ten nearest
 //! held contacts per update (`RadarView::scope_echoes`, *reference*; the radar holds every
 //! contact, the scope leaves the farther ones out). The range scales are
-//! the short and the long range, 4.5 and 15 km (twoteam/behaviour_spec_two_team.md 8.6
-//! (A); no data key holds them, `documentation/open-values/`), labelled in hectometres
-//! (8.6 (A)). The range label lower left is the nearest echo under the beam at that moment,
-//! in metres on four drums ([`range_drums`]; twoteam/behaviour_spec_two_team.md 8.6 (A)).
-//! The weather's clutter at the set (`opensh_sim::sensors::clutter`) shows as speckle:
-//! the sea's thick round the centre and thinning out to its reach, the rain's over the
+//! the short and the long range, 4.5 and 15 km
+//! (no data key holds them, `documentation/open-values/`), labelled in hectometres. The range label
+//! lower left is the nearest echo under the beam at that moment, in metres on four drums
+//! ([`range_drums`]). The weather's clutter at the set (`opensh_sim::sensors::clutter`) shows as
+//! speckle: the sea's thick round the centre and thinning out to its reach, the rain's over the
 //! whole scope; it changes once a second of game time (*our choice*).
 
 use glam::DVec2;
@@ -22,8 +21,7 @@ use opensh_player::text_ids as tx;
 use opensh_render::RgbaImage;
 use opensh_sim::Snapshot;
 
-/// The range scales (m): short and long (twoteam/behaviour_spec_two_team.md 8.6 (A); no
-/// data key holds them). The switch steps through them.
+/// The range scales (m): short and long (no data key holds them). The switch steps through them.
 pub const SCALES: [f64; 2] = [4500.0, 15_000.0];
 
 const BACKGROUND: Rgba = [4, 22, 8, 235];
@@ -160,9 +158,8 @@ pub fn draw(
 /// stands now, widened ahead of the newer position by the set's sweep arc, the beam width;
 /// `None` with none. The widening is always clockwise (ahead is the
 /// normal sense of turn), so the arc is one-sided at rest as well: there is no centred
-/// window, and arcs of successive frames join without gaps (twoteam/
-/// behaviour_spec_two_team.md 8.6 (A), "The step and its clock", "No centred window").
-/// `heading` is the boat's compass heading.
+/// window, and arcs of successive frames join without gaps
+/// (`documentation/game/controls-stations.md`). `heading` is the boat's compass heading.
 fn under_beam(
     radar: &opensh_sim::sensors::radar::RadarView,
     shown: &[opensh_sim::sensors::radar::RadarContactView],
@@ -191,7 +188,7 @@ fn under_beam(
 }
 
 /// The range label's four digit drums: metres, the thousands drum stopping at 9 (12 345 m
-/// reads `9345`), `0000` with no echo (twoteam/behaviour_spec_two_team.md 8.6 (A)).
+/// reads `9345`), `0000` with no echo.
 pub fn range_drums(range: Option<f64>) -> String {
     let Some(r) = range else {
         return "0000".to_string();

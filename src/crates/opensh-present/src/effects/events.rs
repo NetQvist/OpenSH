@@ -46,7 +46,7 @@ impl EffectsTracker {
                 self.start_zone_effect(*unit, *zone, *position, name, t);
             }
             // A boat room repaired below its lowest effect line: the effect is released and
-            // dies away (twoteam/damage_control_spec_two_team.md 2.2 (A)).
+            // dies away.
             if let SimEventKind::ZoneEffectStopped { unit, zone } = e.kind {
                 for fx in &mut self.zone_fx {
                     if fx.unit == unit && fx.zone == zone && fx.end > t {
@@ -197,7 +197,7 @@ impl EffectsTracker {
     }
 
     /// A ship's cargo explosion plays the cargo's own effect (`Zones.cfg` `AmmoExplosion` /
-    /// `FuelExplosion`, `twoteam/behaviour_spec_two_team.md` 6.8 (A)) at the zone, once at its
+    /// `FuelExplosion`; `documentation/simulation/fires.md`) at the zone, once at its
     /// library size, unscaled (the zone's size sets the blast's strength and reach in the
     /// simulation, not the picture). A name the library lacks is logged once.
     fn start_cargo_explosion(&mut self, position: DVec3, name: &str, t: f64) {
@@ -216,9 +216,8 @@ impl EffectsTracker {
     }
 
     /// A damage zone's named effect starts: the data's effect of that name, at the zone on
-    /// the ship. The zone's earlier effect ends (a higher line takes over, no dice;
-    /// `twoteam/behaviour_spec_two_team.md` 6.6 (A)); a name the particle library lacks is
-    /// logged once.
+    /// the ship. The zone's earlier effect ends (a higher line takes over, no dice); a name the
+    /// particle library lacks is logged once.
     fn start_zone_effect(&mut self, unit: UnitId, zone: u16, position: DVec3, name: &str, t: f64) {
         let Some(effect) = self
             .zone_names

@@ -216,7 +216,7 @@ fn a_boat_coming_into_play_inside_a_field_passes_it_until_clear() {
 
 #[test]
 fn out_of_depth_mines_do_nothing_and_own_side_mines_hurt() {
-    // Only the dates matter, not the side (twoteam/behaviour_spec_two_team.md 11.2 (A)).
+    // Only the dates matter, not the side.
     let mut own = World::new();
     own.boat(0.0, 3.0, 20.0);
     own.state
@@ -236,7 +236,7 @@ fn out_of_depth_mines_do_nothing_and_own_side_mines_hurt() {
 
 #[test]
 fn a_blast_sets_off_the_mines_near_it_and_shoves_ships() {
-    // twoteam/behaviour_spec_two_team.md 11.2 (A): charges, torpedoes and shells trigger mines too.
+    // Charges, torpedoes and shells trigger mines too.
     let mut w = World::new();
     // A stopped boat far from the field, so no hull touches a mine.
     let id = w.boat(-2000.0, 0.0, 20.0);

@@ -104,8 +104,8 @@ fn flank_reaches_data_speed_surfaced_and_submerged() {
         v / KNOT
     );
 
-    // Submerged flank falls with the charge from full (no plateau, the answer to
-    // twoteam/behaviour_spec_two_team.md B 1.1 (A)): the data's 7.6 kt times the battery's
+    // Submerged flank falls with the charge from full (no plateau):
+    // the data's 7.6 kt times the battery's
     // factor at the charge left.
     run(&mut s, &[order(id, Command::Depth(50.0))], 1200.0);
     let b = s.bodies[id.index()];
@@ -117,8 +117,8 @@ fn flank_reaches_data_speed_surfaced_and_submerged() {
         v / KNOT,
         rated / KNOT
     );
-    // Held within the depth keeping's dead band (twoteam/diving_spec_two_team.md 2.4 (A)):
-    // the resistance ahead's moment (round 6) keeps her a little light of the order.
+    // Held within the depth keeping's dead band:
+    // the resistance ahead's moment keeps her a little light of the order.
     let keel = viic_at(5.8, 4.8).keel_depth(&b);
     assert!((keel - 50.0).abs() < 0.5, "{keel}");
 }
@@ -222,21 +222,19 @@ fn submerged_depth_rate_from_the_planes() {
         println!("planes from {kt:.2} kt: {w:.3} m/s down, pitch {pitch:.1}°, diving at {v:.2} kt");
     }
     let (w4, p4, v4) = rate(4.0);
-    // The planes' drag is part of their force (twoteam/diving_spec_two_team.md 9.3 (A)):
-    // put over they take a little way off.
-    // Round 6: about 3.3 kt (the screws' push holds the ordered speed's resistance,
-    // twoteam/answers_round6_hull.md).
+    // The planes' drag is part of their force: put over they take a little way off.
+    // About 3.3 kt (the screws' push holds the ordered speed's resistance).
     assert!((3.1..4.1).contains(&v4), "{v4}");
     // The hull settles short of the stern planes' ordered 14°, the more the slower she
-    // goes (twoteam/diving_spec_two_team.md 3.3 (A); history's 12-15° at 4 kt yields).
+    // goes (history's 12-15° at 4 kt yields).
     assert!(
         (0.30..0.55).contains(&w4) && (-14.0..-6.0).contains(&p4),
         "{w4} {p4}"
     );
     assert!(rate(2.0).0 < 0.15);
     let stopped = rate(0.0);
-    // Stopped she sinks on the dive tank's depth keeping alone (twoteam/diving_spec_two_team.md
-    // 3.5 (A); about 0.2 m/s from 60 m towards 250 m, was under 0.12 m/s).
+    // Stopped she sinks on the dive tank's depth keeping alone
+    // (about 0.2 m/s from 60 m towards 250 m, was under 0.12 m/s).
     assert!(
         (0.0..0.25).contains(&stopped.0) && stopped.1.abs() < 0.5,
         "{stopped:?}"
@@ -352,7 +350,7 @@ fn turning_circle_of_a_viic_at_flank() {
 }
 
 /// [`viic_at`] with the stock VIIC `.sim`'s rudder (`Rudders.drag` and `prop_fact` 0.05),
-/// whose drag takes way off in a turn (twoteam/answers_round7_dive.md r6dive DIV 9.4 (A)).
+/// whose drag takes way off in a turn.
 fn viic_with_rudder() -> opensh_sim::physics::SubmarineParams {
     let mut p = viic_at(5.8, 4.8);
     p.ship.rudder_drag = 0.05;
@@ -400,9 +398,9 @@ fn hard_over_trial(telegraph: EngineOrder) -> (f64, f64, f64) {
 /// History (`notes/history/uboat-performance.md`, trim A, 32°): circle 270 m at full (AK)
 /// and 230 m at slow (KF); reciprocal heading after 1 min 10 s (AK) and 2 min 23 s (KF).
 /// The turn comes from the rudder's force against the sections' sideways resistance and the
-/// yaw inertia alone (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A; A? for the figures)),
+/// yaw inertia alone (A? for the figures),
 /// nothing fitted: with the stock rudder's drag 285 m, 73 s, × 0.71 of the speed from flank;
-/// 276 m, 184 s, × 0.67 from slow (the specification outranks the trials).
+/// 276 m, 184 s, × 0.67 from slow (the model outranks the trials).
 #[test]
 fn turning_matches_the_viic_trials() {
     let (t_flank, d_flank, loss_flank) = hard_over_trial(EngineOrder::Flank);
@@ -664,11 +662,10 @@ fn spawn_state_is_kept() {
 }
 
 /// A boat spawned dived at 1 kt (the GWX academy's torpedo course, `Speed=1`) shows Stop
-/// with her screws stopped (twoteam/answers_round9_boat.md stopcreep DIV 4.1 / B 1.13 (A)):
+/// with her screws stopped:
 /// she keeps the start's way as momentum and coasts to rest
-/// against the resistance ahead alone, `m·du/dt = −k·u·(1 + u)` (twoteam/diving_spec_two_team.md
-/// 4.1, 9.4 (A), round 6), so from `u₀` to `u₁` she takes `(m/k)·ln[(u₀/(1+u₀))/(u₁/(1+u₁))]`.
-/// A boat at rest at Stop stays at rest and reads 0 kt.
+/// against the resistance ahead alone, `m·du/dt = −k·u·(1 + u)`, so from `u₀` to `u₁` she takes
+/// `(m/k)·ln[(u₀/(1+u₀))/(u₁/(1+u₁))]`. A boat at rest at Stop stays at rest and reads 0 kt.
 #[test]
 fn stop_at_spawn_coasts_to_rest() {
     let p = viic_at(5.8, 4.8);
@@ -708,15 +705,14 @@ fn battery_drains_submerged() {
         3600.0,
     );
     let charge = s.physics.battery(id);
-    // 80 nm at 4 kt = 20 h; at flank the drain is r³(1 + r) = 2 against 0.269 at 4 kt
-    // (twoteam/behaviour_spec_two_team.md 1.2 (A)): ~2.7 h.
+    // 80 nm at 4 kt = 20 h; at flank the drain is r³(1 + r) = 2 against 0.269 at 4 kt: ~2.7 h.
     println!("battery after 1 h submerged at flank: {charge:.2}");
     assert!((0.55..0.75).contains(&charge), "{charge}");
 }
 
-/// The drain law (twoteam/behaviour_spec_two_team.md 1.2 (A; A? for the figures)): the
+/// The drain law (`documentation/simulation/orders-and-power.md`; A? for the figures): the
 /// data's 80 nm at 4 kt (20 h) exactly, about 2.7 h at flank, about 310 h at 1½ kt in stock
-/// and about 112 h there with the packs' 22 kW floor (the spec's A? figures, about 480 h and
+/// and about 112 h there with the packs' 22 kW floor (other A? figures, about 480 h and
 /// 100 h, take the revolutions in proportion to the speed; ours hold the speed against the
 /// submerged hull's `k·u·(1 + u)`, as `battery_energy` does), nothing with the motors stopped;
 /// recharge from empty: half in 2 h, 80 % in about 4 h, full in about 5½ h (the charge law
@@ -755,9 +751,8 @@ fn battery_endurance_and_recharge() {
         (hours_with(4.0, 22_000.0) - 20.0).abs() < 0.01,
         "the floor does not bite at 4 kt"
     );
-    // The charge law at r₀ = ∛(P_d / P_e) over the battery's energy (twoteam/
-    // behaviour_spec_two_team.md 1.3 (A), round 6: about 24½ % in the first hour, half after
-    // 2.2 h, 80 % after 3.8 h, full after 5.5 h).
+    // The charge law at r₀ = ∛(P_d / P_e) over the battery's energy
+    // (about 24½ % in the first hour, half after 2.2 h, 80 % after 3.8 h, full after 5.5 h).
     let energy = model::battery_energy(&p.range_submerged, p.electric.power, p.electric.max_speed);
     let r0 = (p.ship.propulsion.power / p.electric.power).cbrt();
     let mut soc: f64 = 0.0;
@@ -837,8 +832,7 @@ fn crash_stop_by_machinery() {
         results.push(reach / length);
     }
     // Both stop within a plausible 3-12 ship lengths (the destroyer 3.0 L, the cargo 5.6 L
-    // under the ships' resistance from their power with no added mass, twoteam/
-    // answers_round9_boat.md confB B 1.13 (A)).
+    // under the ships' resistance from their power with no added mass).
     assert!(
         results.iter().all(|l| (2.5..15.0).contains(l)),
         "{results:?}"
@@ -955,15 +949,15 @@ fn snorkel_needs_depth_and_charges() {
             .as_ref()
             .is_some_and(|p| p.snorkelling && p.snorkel_ordered)
     );
-    // Too deep (13 m, the head under the calm sea): no. Fast (7.5 kt): yes, stock has no snorkel speed limit
-    // (twoteam/diving_spec_two_team.md 6.2 (A)).
+    // Too deep (13 m, the head under the calm sea): no. Fast (7.5 kt): yes, stock has no snorkel
+    // speed limit.
     assert_eq!(snorkel_run(13.0, 4.0, 30.0, None).2, 0.0);
     assert!(snorkel_run(10.0, 7.5, 5.0, None).2 > 0.99);
 }
 
 /// Stock: flank on the snorkel is the diesels' full power through the submerged hull
-/// (twoteam/diving_spec_two_team.md 6.2, 9.4 (A); `physics::snorkel_top_speed`: the
-/// diesels' 3200 hp against the submerged resistance `k·u·(1 + u)` the motors' 750 hp at
+/// (`documentation/simulation/depth/trim-snorkel-and-crash-dive.md`; `physics::snorkel_top_speed`:
+/// the diesels' 3200 hp against the submerged resistance `k·u·(1 + u)` the motors' 750 hp at
 /// 7.6 kn imply, 12.7 kn on the VIIC).
 #[test]
 fn snorkel_flank_is_the_diesels_full_power() {
@@ -985,8 +979,7 @@ fn snorkel_flank_is_the_diesels_full_power() {
     assert!((kt / top - 1.0).abs() < 0.03, "{kt}");
 }
 
-/// No head valve: the waves at the head play no part, the diesels run on in a high sea
-/// (twoteam/diving_spec_two_team.md 6.1 (A?)).
+/// No head valve: the waves at the head play no part, the diesels run on in a high sea (A?).
 #[test]
 fn snorkel_runs_on_in_a_high_sea() {
     let share = snorkel_run(10.0, 4.0, 120.0, Some(16.0)).2;
@@ -1086,16 +1079,15 @@ fn crash_dive_and_periscope_return_angles() {
     assert!((16.0..24.0).contains(&periscope), "{periscope}");
     // The planes take the 60 m order 6.5 s after the crew's answer (observed, `orders::PLANES_DELAY`);
     // the crash dive's full dive tank and the planes' forces carry her about 4½ m past
-    // (twoteam/diving_spec_two_team.md 3.1, 3.2 (A), round 4; was under 2 m with the path
+    // (`documentation/simulation/depth/planes-and-hull-motion.md`; was under 2 m with the path
     // caps).
-    // Round 6 (nothing halved in the pitch inertia, the planes at their model places): about
+    // With nothing halved in the pitch inertia, the planes at their model places: about
     // 7 m past.
     assert!(deepest < 68.0, "caught at {deepest:.2} m");
     assert!((-20.5..-10.0).contains(&deepest_dive), "{deepest_dive}");
     // Observed (2026-12-12): bow up 11-13° coming up (history 5-10°), easing off near the
     // depth; no broach.
-    // Round 6: the resistance ahead's moment helps the stern planes in a rise
-    // (twoteam/diving_spec_two_team.md 3.3 (A)); about 14½°.
+    // The resistance ahead's moment helps the stern planes in a rise; about 14½°.
     assert!((10.0..15.5).contains(&steepest_rise), "{steepest_rise}");
     assert!(at_depth < 200.0, "{at_depth}");
     assert!(highest > p.depths.periscope - 1.0, "{highest}");
@@ -1145,8 +1137,7 @@ fn crash_dive_levels_off_at_crash_depth() {
     );
     assert_eq!(vertical::crash_level(&p.depths), p.depths.crash);
     // At 60 m, sinking faster than a sixteenth of the 10 m left a second, the bow planes
-    // already rise (twoteam/diving_spec_two_team.md 3.2 (A); observed level, kept in the
-    // note).
+    // already rise (observed level, kept in the note).
     assert!(
         bow_at[0] > 25.0 && bow_at[1] < 15.0 && bow_at[2] < 3.0,
         "{bow_at:?}"
@@ -1176,8 +1167,8 @@ fn normal_dive_angles() {
     let deepest = samples.iter().map(|x| x.3).fold(0.0, f64::min);
     println!("normal dive from 17 kt: afloat {afloat:.1}°, under {deepest:.1}°");
     assert!(afloat >= -10.0 - 1e-6, "{afloat}");
-    // 14° is ordered, not a cap (3.3 (A)); the bow planes' moment at their own place
-    // (round 6) carries her a little past it.
+    // 14° is ordered, not a cap; the bow planes' moment at their own place
+    //  carries her a little past it.
     assert!(deepest >= -17.0, "{deepest}");
 }
 
@@ -1379,10 +1370,9 @@ fn check_series(name: &str, times: &[f64], observed: &[f64], model: &[f64], tol:
 /// telegraph answered by 3.2 s, 3 kt at 4.3 s, then about a knot a second to 10 kt, 13 kt at
 /// 16.5 s, and 14-16 kt (mean 15.1) from 47 s on, the depth gauge swinging 4-6 m. The same
 /// boat in a calm sea is 1-2 kt faster from 6 s on and makes the data's 17 kt
-/// ([`observed_flank_from_rest_calm`]). No rule takes way in waves
-/// (twoteam/behaviour_spec_two_team.md 1.12 (A)): the hull's own forces do, each section's
-/// resistance by its own keel below the local wave surface and the screws out of the water
-/// (1.12, round 9), so the model in the head sea ([`SEAWAY_WIND`]) holds 14.9-16.1 kt (16.8
+/// ([`observed_flank_from_rest_calm`]). No rule takes way in waves: the hull's own forces do, each
+/// section's resistance by its own keel below the local wave surface and the screws out of the
+/// water, so the model in the head sea ([`SEAWAY_WIND`]) holds 14.9-16.1 kt (16.8
 /// kt before the sections met the waves); the series is printed and checked one way: never
 /// more than a knot slower than observed.
 #[test]
@@ -1602,7 +1592,7 @@ fn surfacing_back_at_trim_within_forty_seconds() {
         if telegraph == EngineOrder::Full {
             // From 40 s the gauge within a metre of the 6 m read; before, while she is still
             // coming up, within the 3 m of `observed_crash_dive_and_periscope_depth` (ours
-            // is up a few seconds early on the specification's planes).
+            // is up a few seconds early on the model's planes).
             for (i, o) in observed.iter().enumerate().skip(1) {
                 let keel = run[2 * i - 1].1;
                 let tol = if i >= 4 { 1.0 } else { 3.0 };
@@ -1652,7 +1642,7 @@ fn observed_crash_dive_and_periscope_depth() {
         &times,
         keel,
     );
-    // 3 m: with the specification's planes (twoteam/diving_spec_two_team.md 3.2, 1.5)
+    // 3 m: with the model's planes
     // she reaches the surfaced draught about 2.8 m ahead of the record at 20 s (was 2.5).
     check_series(
         "surface and ahead full from 12 m, m",
@@ -1695,13 +1685,12 @@ fn observed_crash_dive_and_periscope_depth() {
     let last = *speeds.last().unwrap();
     assert!(speeds[0] >= 9.5 && (7.0..8.2).contains(&last), "{last}");
     // The recording bleeds way from 15 s (9, 7, 6, 6 kn at 15-31 s); with the engines' line
-    // at the submerged draught + 1.5 m (twoteam/diving_spec_two_team.md 4.1 (A), which
+    // at the submerged draught + 1.5 m (which
     // wins over the observation) the diesels drive about 5 s longer and the way goes
     // later: not asserted, printed above (open). Once
     // on the motors she makes the recording's speed again.
-    // The planes' drag is part of their force (twoteam/diving_spec_two_team.md 9.3 (A),
-    // round 4): full over in the crash dive they take about 2 kn more way off than the
-    // recording shows at 31-36 s (kept in the note and asked).
+    // The planes' drag is part of their force: full over in the crash dive they take about 2 kn
+    // more way off than the recording shows at 31-36 s (kept in the note and asked).
     for (o, m) in obs_speed[6..8].iter().zip(&speeds[6..8]) {
         assert!((m - o).abs() <= 2.0, "observed {o} kn, model {m:.2} kn");
     }
@@ -1917,7 +1906,7 @@ fn kicking_the_screws_swings_her() {
 }
 
 /// Astern the rudder turns her the other way: the rudder's law takes the speed ahead, negative
-/// astern (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A); astern A?). The screws' race
+/// astern (astern A?). The screws' race
 /// passes the rudder only ahead, so backing while she still runs ahead turns her less than
 /// the screws ahead at that speed (the lift alone at her falling speed, no wash).
 #[test]
@@ -1987,10 +1976,10 @@ fn stern_planes_answer_the_screws() {
          ({v_turning:.1} kt), stopped {stopped:.2}° ({v_stopped:.1} kt)"
     );
     // The screws' wash on the stern planes is thrust × `prop_fact` (0.05 on the VIIC) ×
-    // sin δ (twoteam/diving_spec_two_team.md 3.1 (A), round 4): at 1 kt it pitches her
+    // sin δ: at 1 kt it pitches her
     // several times as fast as the bare planes, about ½° in 5 s (more than 3° with the
-    // wash fitted before). Round 6's pitch inertia (the whole mass, nothing halved,
-    // twoteam/answers_round6_hull.md) halves it: about ¼°.
+    // wash fitted before). The pitch inertia (the whole mass, nothing halved) halves it:
+    // about ¼°.
     assert!(
         turning > 0.15 && turning > 3.0 * stopped,
         "{turning} {stopped}"
@@ -2018,8 +2007,8 @@ fn plant(s: &SimState, id: UnitId) -> Plant {
 }
 
 /// Runs `s` until her keel passes the engines' line (down when `down`;
-/// `SubmarineParams::engines_line`, twoteam/diving_spec_two_team.md 4.1 (A)), then samples
-/// the plant at `times` after the crossing.
+/// `SubmarineParams::engines_line`; `documentation/simulation/depth/dive-sequence.md`), then
+/// samples the plant at `times` after the crossing.
 fn changeover_series(s: &mut SimState, id: UnitId, down: bool, times: &[f64]) -> Vec<Plant> {
     let mut events = Vec::new();
     let below = |s: &SimState| {
@@ -2165,7 +2154,7 @@ fn screws_out_of_the_water_give_no_push() {
 /// playing the original stock game, 2026-12-13): a VIIC at 17 kn, rudder 40° hard over,
 /// reads 14 kn after 10 s and 12 kn from 20 s on. The way is lost to the rudder's drag, the
 /// sideways flow and the side-by-side sections ([`viic_with_rudder`]), the turn itself driven by
-/// the rudder's force (twoteam/answers_round9_boat.md r7dive DIV 9.4 (A)): 13.0 / 12.1 / 12.0 kn.
+/// the rudder's force: 13.0 / 12.1 / 12.0 kn.
 #[test]
 fn hard_turn_at_flank_loses_speed() {
     let (mut s, id) = world(
@@ -2230,8 +2219,7 @@ fn periscope_run(wind: f64, telegraph: EngineOrder, seconds: f64) -> Vec<(f64, f
 }
 
 /// A boat ordered to periscope depth holds it level, in a calm sea and in a seaway: no
-/// suction of the waves pulls her up and nobody trims for one (twoteam/diving_spec_two_team.md
-/// 10.3 (A?)).
+/// suction of the waves pulls her up and nobody trims for one (A?).
 #[test]
 fn periscope_depth_is_held_level_in_a_seaway() {
     let depth = viic_at(5.8, 4.8).depths.periscope;
@@ -2250,9 +2238,8 @@ fn periscope_depth_is_held_level_in_a_seaway() {
                 .collect();
             println!("{wind} m/s {t:?}: {}", line.join(" | "));
             let deepest = r.iter().map(|x| x.1).fold(0.0, f64::max);
-            // The bow planes ease her in with no fixed end distance
-            // (twoteam/diving_spec_two_team.md 3.2 (A)): 1.3 m past at Standard, 2.0 m at
-            // Flank from the surface (was under 1 m with the helmsman's braking).
+            // The bow planes ease her in with no fixed end distance: 1.3 m past at Standard, 2.0 m
+            // at Flank from the surface (was under 1 m with the helmsman's braking).
             assert!(
                 deepest < depth + 2.5,
                 "{wind} {t:?}: down to {deepest:.1} m"
@@ -2263,8 +2250,7 @@ fn periscope_depth_is_held_level_in_a_seaway() {
             if t == EngineOrder::Stop && wind > 10.0 {
                 continue;
             }
-            // Stopped, the dive tank's dead band leaves her up to about 0.7 m off the depth
-            // (twoteam/diving_spec_two_team.md 3.5 (A), round 4).
+            // Stopped, the dive tank's dead band leaves her up to about 0.7 m off the depth.
             let near = if t == EngineOrder::Stop { 0.8 } else { 0.3 };
             let arrived = r
                 .iter()
@@ -2272,8 +2258,7 @@ fn periscope_depth_is_held_level_in_a_seaway() {
                 .unwrap_or_else(|| panic!("{wind} {t:?}: never at {depth} m"))
                 .0;
             assert!(arrived <= 240.0, "{wind} {t:?}: at depth after {arrived} s");
-            // Stopped she holds it on the dive tank's slow pumps alone and swings about it
-            // (twoteam/diving_spec_two_team.md 3.5 (A)).
+            // Stopped she holds it on the dive tank's slow pumps alone and swings about it.
             let band = if t == EngineOrder::Stop { 0.8 } else { 0.3 };
             for x in r.iter().filter(|x| x.0 >= arrived + 60.0) {
                 assert!((x.1 - depth).abs() < band, "{wind} {t:?}: {x:?}");

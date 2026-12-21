@@ -1,5 +1,5 @@
-//! The sensor shapes round a clicked ship on the navigation map (twoteam/
-//! behaviour_spec_two_team.md 8.9 (A): "her sensor ranges as faint grey circles or arcs").
+//! The sensor shapes round a clicked ship on the navigation map
+//! ("her sensor ranges as faint grey circles or arcs").
 //!
 //! One shape per sensor she carries (`opensh_sim::sensors::sensor_ranges`: the eye's band
 //! end, the hydrophone's, the active sonar's and the radar's `MaxRange`; a ship without
@@ -10,9 +10,9 @@
 //! (grey 0.2) at about 30 % opacity ([`SENSOR_RING`]). Only the eyes' shape unless the map's
 //! identification of the contact is her true class (A?: the attack notepad's identified
 //! class of the TDC's locked target, [`MapState::set_identification`]); none while the crew
-//! has not made her out, and none with "no map contact update" (8.9 (A?): only a contact
-//! drawn as a ship symbol; a sound bearing has none to pick). The radar's records' bearing
-//! limits are not read: its shape is a full circle.
+//! has not made her out, and none with "no map contact update" (`documentation/game/maps.md`; A?;
+//! only a contact drawn as a ship symbol; a sound bearing has none to pick). The radar's records'
+//! bearing limits are not read: its shape is a full circle.
 
 use glam::DVec2;
 
@@ -21,7 +21,7 @@ use crate::draw::Canvas;
 use crate::palette::SENSOR_RING;
 use crate::render::Plot;
 
-/// The arcs' step (radians; 8.9 (A): 5°).
+/// The arcs' step (radians; 5°).
 const ARC_STEP: f64 = 5.0 * std::f64::consts::PI / 180.0;
 
 /// One sensor of a clicked ship.
@@ -79,7 +79,7 @@ impl MapState {
     }
 
     /// Notes the map's identification of contact `id`: `true_class` when the class the
-    /// player identified her as is her own (8.9 (A?)). The last word holds.
+    /// player identified her as is her own (`documentation/game/maps.md`; A?). The last word holds.
     pub fn set_identification(&mut self, id: opensh_sim::UnitId, true_class: bool) {
         self.identified.insert(id, true_class);
     }

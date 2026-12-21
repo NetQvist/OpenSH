@@ -389,7 +389,7 @@ fn a_wrecked_guns_intact_model_vanishes_at_once() {
 
 #[test]
 fn a_gun_without_a_wreck_drops_through_the_deck_and_is_removed() {
-    // Falling from rest, at most 6 m/s (7.4 (A)).
+    // Falling from rest, at most 6 m/s.
     assert_eq!(fallen(0.0), 0.0);
     assert!((fallen(0.5) - 0.5 * 9.81 * 0.25).abs() < 1e-5);
     let (t1, t2) = (fallen(2.0), fallen(3.0));

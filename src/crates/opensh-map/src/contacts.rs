@@ -13,9 +13,9 @@
 //!   (`Contacts.cfg` `Decay Time For Precise Sensor Contacts` after a current fix, `Decay
 //!   Time For Imprecise Sensor Contacts` for a contact only ever estimated; stock, OAE
 //!   and GWX: 60 s and 600 s; which sensor is "precise" is our reading). A dropped contact
-//!   fades evenly to nothing over that time ([`KnownContact::alpha`]; twoteam/
-//!   behaviour_spec_two_team.md 8.8 (D/A): no step and no age label). A contact never
-//!   fixed currently has an unknown side: grey (*our reading* of the spec's grey
+//!   fades evenly to nothing over that time ([`KnownContact::alpha`];
+//!   no step and no age label). A contact never
+//!   fixed currently has an unknown side: grey (*our reading*: grey for
 //!   "unknown").
 //! - Realism "No map contact update" (string 2348: it disables the navigation map's "god's
 //!   eye mode") hides them all: the player plots contacts with the tools (*Likely*).
@@ -70,7 +70,7 @@ pub struct KnownContact {
     /// the sensors drop it, else the imprecise one.
     pub precise: bool,
     /// The ranges of its sensors from the data, as of the last current fix (the circles
-    /// round a clicked ship, spec 8.9).
+    /// round a clicked ship).
     pub ranges: SensorRanges,
 }
 
@@ -214,7 +214,7 @@ impl ContactBook {
 /// A contact reported by radio (headquarters or another boat): the reported position and
 /// when it was heard. The navigation map shows it fading over the data's decay time of its
 /// kind and within the data's display range ([`RadioContacts`]), also with the realism
-/// option "no map contact updates" (twoteam/behaviour_spec_two_team.md 8.8 (A)).
+/// option "no map contact updates" (`documentation/campaign/living-world.md`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadioContact {
     /// Reported plane position.

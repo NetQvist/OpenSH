@@ -75,8 +75,8 @@ pub struct FailurePeriod {
     pub magnetic_failure: f64,
 }
 
-/// The packs' torpedo failure at firing (twoteam/behaviour_spec_two_team.md 2.6 (D values,
-/// A rule): OAE only, GWX ships it switched off). It is added to the dated failures
+/// The packs' torpedo failure at firing (OAE only, GWX ships it switched off).
+/// It is added to the dated failures
 /// (`weapons::reliability`), replaces nothing and does not depend on `DudTorpedoes`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TorpedoTuning {
@@ -211,7 +211,7 @@ pub enum SnorkelLimit {
 
 /// A data set's snorkel rule with its wind limits (the packs' patch settings file (data),
 /// `Val20`/`Val21`: OAE above 10 m/s "slow", above 13 m/s "impossible"; GWX's file holds 10
-/// and 15 but GWX ships with the rule off, twoteam/diving_spec_two_team.md 6.3 (A): the
+/// and 15 but GWX ships with the rule off: the
 /// profile's `[DIVING] SnorkelRule`). Stock has none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnorkelWind {
@@ -235,7 +235,7 @@ impl SnorkelWind {
 }
 
 /// Diesel damage from running hard (the packs' patch settings file (data), `Val9`..`Val16`, the
-/// same in OAE and GWX; twoteam/behaviour_spec_two_team.md 1.14 (A)): each game second the
+/// same in OAE and GWX): each game second the
 /// diesels run, one of them is damaged with the chance `base × factor[n] × t^exponent[n]`,
 /// `n` the diesels hurt but not destroyed (0, 1, 2 or more) and `t` the ordered engine
 /// setting as a share of full (the telegraph step's fraction, or an ordered speed's share of
@@ -264,7 +264,7 @@ impl DieselOverload {
 }
 
 /// What a weather change's wind walk does past [`crate::weather::MAX_WIND`]
-/// (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+/// (`documentation/simulation/sensors-light-weather.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WindPastMax {
     /// Held at the most (stock).
@@ -278,8 +278,8 @@ pub enum WindPastMax {
     Fold,
 }
 
-/// A data set's weather rules beyond stock's (twoteam/behaviour_spec_two_team.md 5.1 (A);
-/// fixed in the packs' patch, no data key: the profile's `[WEATHER]`). `Default` is stock.
+/// A data set's weather rules beyond stock's
+/// (fixed in the packs' patch, no data key: the profile's `[WEATHER]`). `Default` is stock.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WeatherRule {
     /// A change comes once the game clock is more than this many whole hours past the last
@@ -304,8 +304,7 @@ pub struct WeatherRule {
     /// How fast the actual wind follows the wind aimed at: m/s and degrees per second of
     /// game time, the environment data's `EnvSim` `Wind.WindSpeedChangeSpeed` and
     /// `Wind.WindHeadingChangeSpeed` (0.01 and 0.01 in every set, D); `None`: the built-in
-    /// `weather::WIND_RATE` / `HEADING_RATE` (twoteam/behaviour_spec_two_team.md 5.1 (A),
-    /// round 9).
+    /// `weather::WIND_RATE` / `HEADING_RATE` (`documentation/simulation/sensors-light-weather.md`).
     pub wind_rates: Option<(f64, f64)>,
 }
 
@@ -393,7 +392,7 @@ pub struct Tuning {
     /// (`sensors::observer`); never the enemy's eyes. Off, it changes nothing.
     pub night_visibility: f64,
     /// The least drain on the battery while the electric screws turn (kW, the first screw;
-    /// 0 = none, stock; the packs 22: twoteam/behaviour_spec_two_team.md 1.2 (A), from the
+    /// 0 = none, stock; the packs 22, from the
     /// packs' patch, no data key). Nothing while the screws stand or the diesels drive.
     pub electric_floor_kw: f64,
     /// A data set's snorkel rule: the telegraph capped on the snorkel, lower in wind
@@ -418,7 +417,7 @@ pub struct Tuning {
     /// Least water under the keel a crash dive leaves (m; OAE's tuning file, `Minimum
     /// depth under keel crash dive`): in shallow water the crash dive levels off at the
     /// sea depth − this, and is refused when that is shallower than periscope depth
-    /// (`physics`, twoteam/diving_spec_two_team.md 4.6 (A); `None`: stock, no correction).
+    /// (`physics`, `None`: stock, no correction).
     pub crash_dive_keel: Option<f64>,
     /// Rigged for silent running with the keel below [`Tuning::silent_creep_depth`], the
     /// ordered depth itself grows slowly by the speed band the boat makes
@@ -430,12 +429,12 @@ pub struct Tuning {
     pub silent_creep_depth: f64,
     /// The packs' fix of the crash dive's dive tank: when its fast mode ends (an order given
     /// during a crash dive) the dive tank is set to half at once; stock false leaves it
-    /// flooded for the pumps (`physics`, twoteam/diving_spec_two_team.md 4.4 (A)).
+    /// flooded for the pumps (`physics`; `documentation/simulation/depth/dive-sequence.md`).
     pub crash_tank_fix: bool,
     /// The player boat's hull crush depth is spread at random once per mission by up to
     /// this share either way (OAE's tuning file, `Percentage of the crush depth that is
     /// randomized at start of mission` with its switch on; `None`: stock, GWX;
-    /// twoteam/diving_spec_two_team.md 8.5 (A)).
+    /// `documentation/simulation/damage.md`).
     pub crush_depth_spread: Option<f64>,
     /// A near depth charge pushes the boat this many metres off her depth at full jolt
     /// (`asw::jolt_boats`; GWX; 0: stock, the lurch only).
@@ -451,12 +450,11 @@ pub struct Tuning {
     /// A campaign patrol starts in a random weather of its region instead of the campaign
     /// layer's (OAE; `weather::start`; stock false).
     pub random_start_weather: bool,
-    /// Lowest wind (m/s) of a weather change beyond 60° north or south (twoteam/
-    /// behaviour_spec_two_team.md 5.1 (A): 7.5 stock and GWX, 5 OAE; `weather::wind_floor`).
+    /// Lowest wind (m/s) of a weather change beyond 60° north or south
+    /// (`documentation/simulation/fidelity.md`; 7.5 stock and GWX, 5 OAE; `weather::wind_floor`).
     pub polar_wind_floor: f64,
     /// The wind cuts the ordered speed of computer-controlled ships and boats (GWX's patch,
-    /// the profile's `[WEATHER] WindCutsOrders`; twoteam/behaviour_spec_two_team.md 1.12
-    /// (A); stock and OAE: never, `physics::heavy_weather`).
+    /// the profile's `[WEATHER] WindCutsOrders`; stock and OAE: never, `physics::heavy_weather`).
     pub wind_cuts_orders: bool,
     /// A radar switched off by high waves comes back on when they pass (the packs; stock:
     /// it stays off until ordered on again, `sensors::radar`).
@@ -473,16 +471,16 @@ pub struct Tuning {
     /// ordinary eye).
     pub pack_eye: Option<crate::sensors::pack_eye::PackEye>,
     /// The enemy notices a boat's radar and takes a fix on it (`sensors::intercept`; our own
-    /// rule, off: twoteam/behaviour_spec_two_team.md 2.13 (A), nothing in the original
+    /// rule, off: otherwise nothing
     /// detects the boat's radar or radio).
     pub enemy_radar_intercept: bool,
     /// Sea and rain clutter on radar (`sensors::clutter`; our own model, off:
-    /// twoteam/behaviour_spec_two_team.md 2.15 (A), the only wave term is Sim.cfg `[Radar]`
+    /// the only wave term then is Sim.cfg `[Radar]`
     /// `Waves factor`).
     pub radar_clutter: bool,
     /// The range the weapons officer passes to the TDC with the attack card's tick is
     /// rounded to these steps (the packs, the profile's `[REPORTS]` `RangeSteps`, as the
-    /// officers' reports; twoteam/behaviour_spec_two_team.md 3.7 (A); stock: exact).
+    /// officers' reports; stock: exact).
     pub estimate_range: RangeRounding,
     /// The data profile's pack options ([`PackOptions`]; stock: none).
     pub pack: PackOptions,

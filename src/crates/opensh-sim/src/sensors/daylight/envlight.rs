@@ -1,7 +1,6 @@
 //! The light on a target for the detection rules, from the environment's colour tables
 //! (`documentation/simulation/sensors-light-weather.md`, "Daylight", Light on a target;
-//! twoteam/ai_escorts_spec_two_team.md 2.4 "The light on the target" (A; A? the ambient
-//! light's own intensity, taken as 1), answers_round5_detect AI 2.6 (A)).
+//! A? the ambient light's own intensity, taken as 1).
 //!
 //! The light is the scene's ambient light plus the sun's light, each the luminance
 //! `0.3 r + 0.59 g + 0.11 b` (0..1) of its `EnvColors` colour (`AmbientLightColor`,
@@ -25,8 +24,7 @@ pub struct EnvLight {
     weathers: Vec<Vec<(f64, f64, f64)>>,
 }
 
-/// The luminance of an sRGB colour (0..1 components): `0.3 r + 0.59 g + 0.11 b`
-/// (twoteam/ai_escorts_spec_two_team.md 2.6 (A)).
+/// The luminance of an sRGB colour (0..1 components): `0.3 r + 0.59 g + 0.11 b`.
 pub fn luminance(c: glam::Vec3) -> f64 {
     0.3 * f64::from(c.x) + 0.59 * f64::from(c.y) + 0.11 * f64::from(c.z)
 }
@@ -101,14 +99,14 @@ impl EnvLight {
 }
 
 /// The lowest the sun is taken for the direction of its light (degrees): the environment's
-/// lowest sun elevation (twoteam/ai_escorts_spec_two_team.md 2.4 (A?: a scene setting, 15°
-/// below the horizon unless the scene sets another)).
+/// lowest sun elevation (A?: a scene setting, 15°
+/// below the horizon unless the scene sets another).
 pub const SUN_FLOOR_DEG: f64 = -15.0;
 
 /// The weight 0..1 of the sun's light on a target seen along compass bearing `bearing_deg`
 /// with the sun at azimuth `sun_azimuth_deg` and altitude `sun_altitude_deg`:
 /// `½ (1 − cos(altitude) · cos(azimuth − bearing))`, the altitude no lower than
-/// [`SUN_FLOOR_DEG`] (answers_round5_detect AI 2.6 (A)). About 0.98 with the sun low behind
+/// [`SUN_FLOOR_DEG`] (`documentation/world.md`). About 0.98 with the sun low behind
 /// the observer, ½ abeam or overhead, about 0.02 looking towards it.
 pub fn sun_weight(bearing_deg: f64, sun_azimuth_deg: f64, sun_altitude_deg: f64) -> f64 {
     half_cosine(
@@ -120,7 +118,7 @@ pub fn sun_weight(bearing_deg: f64, sun_azimuth_deg: f64, sun_altitude_deg: f64)
 
 /// The half-cosine weight of a light standing at compass bearing `azimuth_deg` and
 /// elevation `elevation_deg` from the target, the target seen along `bearing_deg`
-/// (2.4 (A): the sun's and every other light's).
+/// (the sun's and every other light's).
 pub fn half_cosine(bearing_deg: f64, azimuth_deg: f64, elevation_deg: f64) -> f64 {
     let c = elevation_deg.to_radians().cos() * (azimuth_deg - bearing_deg).to_radians().cos();
     (0.5 * (1.0 - c)).clamp(0.0, 1.0)

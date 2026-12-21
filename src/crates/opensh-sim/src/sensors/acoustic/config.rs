@@ -38,11 +38,10 @@ pub struct AcousticSet {
     pub elevations: (f64, f64),
     /// Width of a manual ping's beam (boat sets: `SweepArc`); 0 = the whole arc.
     pub beam: f64,
-    /// The set's own `Sensitivity` (AI sets; 0: none): replaces `Sim.cfg`'s when not zero
-    /// (twoteam/ai_escorts_spec_two_team.md 2.3, 2.5 (A)).
+    /// The set's own `Sensitivity` (AI sets; 0: none): replaces `Sim.cfg`'s when not zero.
     pub raw_sensitivity: f64,
     /// `SweepPeriod` (s; boat sets, 0 = none): with `SweepArc` and `ProbInsideArc` the crew
-    /// rule's base rate (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+    /// rule's base rate (`documentation/simulation/sensors.md`).
     pub sweep_period: f64,
     /// `ProbInsideArc` (boat sets).
     pub prob_in_beam: f64,
@@ -51,7 +50,7 @@ pub struct AcousticSet {
     /// `Surface` (m²; boat sets): the crew's aspect term's needed area at `MaxRange`.
     pub surface: f64,
     /// `RPMDetLevel` (boat sets): a target below this share of its full revolutions is
-    /// not heard (twoteam/behaviour_spec_two_team.md 3.2 (A); 0 = no gate).
+    /// not heard (`documentation/simulation/sensors-periscopes-acoustic.md`; 0 = no gate).
     pub rpm_level: f64,
 }
 
@@ -208,8 +207,9 @@ pub struct AcousticConfig {
     pub warship_speeds: [f64; 4],
 }
 
-/// A first report's "Short range" below this, metres (twoteam/crew_reports_spec_two_team.md
-/// 3.3 (A): fixed, not `Contacts.cfg [ContactRange]`).
+/// A first report's "Short range" below this, metres
+/// (`documentation/open-values/audio-ui-campaign/audio.md`; fixed, not `Contacts.cfg
+/// [ContactRange]`).
 pub const FIRST_REPORT_SHORT_M: f64 = 1000.0;
 /// A first report's "Medium range" below this, metres (same citation).
 pub const FIRST_REPORT_MEDIUM_M: f64 = 3000.0;
@@ -403,7 +403,7 @@ impl AcousticConfig {
 
     /// The range class of `range` metres in a first report: fixed limits, not
     /// `Contacts.cfg [ContactRange]` (that serves the sound man's reports on request;
-    /// twoteam/crew_reports_spec_two_team.md 3.3 (A), 6.7 (A)).
+    /// `documentation/campaign/living-world.md`).
     pub fn range_class(&self, range: f64) -> RangeClass {
         first_report_class(range)
     }

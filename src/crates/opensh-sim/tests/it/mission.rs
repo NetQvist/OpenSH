@@ -273,7 +273,7 @@ fn builds_scenario_with_player_origin_and_skips() {
     assert!((body.speed - 8.0 * KNOT).abs() < 1e-12);
     let h = st.ai.helmsman(opensh_sim::UnitId(lead as u32)).unwrap();
     assert_eq!(h.route.waypoints.len(), 2);
-    // A waypoint speed of 0 stops the ship (twoteam/behaviour_spec_two_team.md 9.4a (A)).
+    // A waypoint speed of 0 stops the ship.
     assert_eq!(h.route.waypoints[1].speed, Some(0.0), "speed 0 stops");
     assert_eq!(
         h.route.waypoints[1].jump.map(|j| (j.to, j.probability)),
@@ -551,8 +551,8 @@ fn heavy_fog_limits_sighting_to_the_fog_range() {
         }
         s.bodies[ship.index()].position = glam::DVec3::new(0.0, 0.0, -range);
         s.bodies[ship.index()].speed = 0.0;
-        // Ten minutes: the watch's rate (twoteam/ai_escorts_spec_two_team.md 2.5, the
-        // player's crew (A): the record's 1 / `SweepPeriod`, the fog term's straight line
+        // Ten minutes: the watch's rate (the
+        // player's crew: the record's 1 / `SweepPeriod`, the fog term's straight line
         // to the fog's end, the overcast's light) is slow at half the fog's range.
         for k in 0..20 * 600 {
             opensh_sim::step(&mut s, &[], &mut Vec::new());

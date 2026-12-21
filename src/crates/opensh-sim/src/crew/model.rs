@@ -29,11 +29,11 @@ const MAX_SEATS: usize = {
 pub const FATIGUE_RATE_SECONDS: f64 = 600.0;
 
 /// Hit points a wounded man regains per 10 minutes in a quarters with a medic
-/// (twoteam/crew_spec_two_team.md 8.2 (A)).
+/// (`documentation/simulation/crew.md`).
 pub const WOUND_RECOVERY_HP: f64 = 1.0;
 
 /// Hit points a healthy man regains per 10 minutes in a quarters with a medic, up to his
-/// rank's `Hp` (twoteam/crew_spec_two_team.md 8.2 (A)).
+/// rank's `Hp` (`documentation/simulation/crew.md`).
 pub const HEALTHY_RECOVERY_HP: f64 = 2.0;
 
 /// Douglas (WMO) sea state from which the sea counts as rough for the guns
@@ -42,7 +42,7 @@ pub const HEALTHY_RECOVERY_HP: f64 = 2.0;
 pub const ROUGH_SEA_STATE: f64 = 4.0;
 
 /// Wind (m/s) above which a surfaced boat's stations take the `BadWeather` fatigue
-/// (twoteam/crew_spec_two_team.md 4.3 (A): the wind speed in m/s, strictly above 6; 6 itself
+/// (`documentation/simulation/crew.md`; the wind speed in m/s, strictly above 6; 6 itself
 /// is calm). Submerged the term always applies (*reference*).
 pub const BAD_WEATHER_WIND: f64 = 6.0;
 
@@ -174,7 +174,7 @@ impl Crew {
             }
         }
         // The bridge's leader seat counts for the deck gun and the flak too: its holder's
-        // worth is added there in full (twoteam/crew_spec_two_team.md 2.2 (A); it is the
+        // worth is added there in full (it is the
         // observed bars' 0.84 of a stock watch officer at morale 0.8).
         let bridge = &seats[Compartment::Bridge.id()][..seated[Compartment::Bridge.id()]];
         for c in [Compartment::DeckGun, Compartment::Flak] {
@@ -186,7 +186,7 @@ impl Crew {
             }
         }
         // A qualified officer in a leader seat multiplies the room's sum by his `QualEffect`;
-        // one multiplier only, the best above 1 (3.3 (A)).
+        // one multiplier only, the best above 1.
         for c in Compartment::ALL {
             let at = if c.is_gun() { Compartment::Bridge } else { c };
             let mut held = seats[at.id()];
@@ -195,9 +195,9 @@ impl Crew {
         for c in Compartment::ALL {
             let living = living[c.id()];
             let s = &mut status[c.id()];
-            // A fully flooded or wrecked room has zero efficiency (twoteam/
-            // behaviour_spec_two_team.md 1.4 (A)): its level reads None whatever men stand
-            // in it. The effect sum stays (nobody works in such a room:
+            // A fully flooded or wrecked room has zero efficiency
+            // (`documentation/simulation/damage.md`): its level reads None whatever men stand in
+            // it. The effect sum stays (nobody works in such a room:
             // `damage::repair::WRECKED_ROOM`, `INACCESSIBLE_FLOODING`).
             if self.ruined[c.id()] {
                 s.level = EfficiencyLevel::None;
@@ -216,8 +216,8 @@ impl Crew {
 
     /// The men in a compartment's leader seats (indices into the members): its first
     /// living officers in roster order, as many as it has seats ([`super::data::SEATS`]);
-    /// the deck gun's and the flak's are the bridge's (twoteam/crew_spec_two_team.md 2.2, 3.3
-    /// (A); only officers take the seats, one man to a seat: any further officer stands in
+    /// the deck gun's and the flak's are the bridge's (`documentation/simulation/crew.md`;
+    /// only officers take the seats, one man to a seat: any further officer stands in
     /// a place at his plain worth).
     pub fn seat_holders(&self, c: Compartment) -> Vec<usize> {
         let at = if c.is_gun() { Compartment::Bridge } else { c };
@@ -237,7 +237,7 @@ impl Crew {
     /// `QualEffect` is above 1 decides (the bridge seat: watchman, gunner or flak gunner;
     /// the deck gun: gunner; the flak: flak gunner), else 1. Only officers hold seats
     /// ([`Self::seat_holders`]); a petty officer or seaman is never in one
-    /// (twoteam/crew_spec_two_team.md 2.3, 3.3 (A)).
+    /// (`documentation/simulation/crew.md`).
     pub fn seat_multiplier(&self, c: Compartment) -> f64 {
         let mut holders = self.seat_holders(c);
         self.multiplier_of(c, &mut holders)
@@ -271,13 +271,13 @@ impl Crew {
     }
 
     /// The places of flak mount `k` (0-based, in fitted order): one each for the first two,
-    /// two for each further one (twoteam/crew_spec_two_team.md 2.4 (A): the flak's places
+    /// two for each further one (`documentation/simulation/crew.md`; the flak's places
     /// "1, +1, +2 each further").
     pub fn flak_mount_places(k: usize) -> u32 {
         if k < 2 { 1 } else { 2 }
     }
 
-    /// The level of each of `mounts` flak mounts (twoteam/crew_spec_two_team.md 3.5 (A)):
+    /// The level of each of `mounts` flak mounts (`documentation/simulation/crew.md`):
     /// from its own men only, without the bridge officer, against the row of its places
     /// ([`Crew::flak_mount_places`]); the men at the flak fill the mounts in roster order.
     /// A mount without a man is at None, whatever the station's bar (which counts every
@@ -820,28 +820,27 @@ impl Crew {
     }
 
     /// Fatigue, rest and healing per man (rates per 10 minutes, [`FATIGUE_RATE_SECONDS`];
-    /// `k` = 0 surfaced, 1 submerged; twoteam/crew_spec_two_team.md 4.3, 4.4, 5.2, 8.2 (A)):
+    /// `k` = 0 surfaced, 1 submerged; `documentation/simulation/crew.md`):
     /// - in every station but the quarters he tires by `SpecificFactor<c><k>`, whether the
     ///   station works or not, plus `BadWeather<c>` submerged, or surfaced with the wind
     ///   above [`BAD_WEATHER_WIND`] (*reference*); `RegularFactor` is not added per tick
     ///   (a man moved in gains it once, [`Crew::put`]); no gain while the station's damage
     ///   share plus `RegularFactor<c><k>` is above [`FATIGUE_DAMAGE_LIMIT`] (*reference*);
     ///   capped at his ceiling ([`fatigue_ceiling`]) and floored at `FatigueMin`;
-    /// - only the quarters rest, in every data set (an idle engine room does not, 4.4 (A)):
-    ///   there he recovers `FatigueStep`, and a healthy man regains `MoraleStep` of morale
-    ///   up to `MoraleMax`;
+    /// - only the quarters rest, in every data set (an idle engine room does not;
+    ///   `documentation/simulation/crew.md`): there he recovers `FatigueStep`, and a healthy man
+    ///   regains `MoraleStep` of morale up to `MoraleMax`;
     /// - the ceiling of the hit points is the man's own
     ///   ([`super::CrewMember::max_hit_points`]: the rank's `Hp` plus his decorations'
     ///   `HpStep`): in a quarters with a healthy medic (a petty officer or officer holding
     ///   the medic qualification) a wounded man regains [`WOUND_RECOVERY_HP`] and is
     ///   healthy again at that value; a healthy man in a quarters below it gains
-    ///   [`HEALTHY_RECOVERY_HP`] up to it, medic or not (8.2 (A));
-    /// - a holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0
-    ///   (5.3 (A)).
+    ///   [`HEALTHY_RECOVERY_HP`] up to it, medic or not (`documentation/simulation/crew.md`);
+    /// - a holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0.
     ///
     /// Held fatigue (`Env::fatigue_held`, the compression above `3DRender`) stops the
     /// fatigue only; morale and wounds go on (whether compression stops the morale is not
-    /// known, 5.2 (A?)).
+    /// known; `documentation/save-contents.md`; A?).
     fn fatigue(&mut self, env: &Env) {
         let units = DT / FATIGUE_RATE_SECONDS;
         let k = usize::from(!env.surfaced);
@@ -884,7 +883,7 @@ impl Crew {
                 continue;
             }
             // The War Badge's floor: a share above the rank's, found below it, morale is
-            // raised to it (5.3 (A)).
+            // raised to it.
             if m.morale_floor_raise > 0.0 {
                 m.morale = m.morale.max(rank.morale_min * (1.0 + m.morale_floor_raise));
             }
@@ -892,8 +891,8 @@ impl Crew {
                 continue;
             }
             let rate = if c.is_quarters() {
-                // Resting recovers one `FatigueStep` per unit (4.4 (A); the observer,
-                // 2026-12-12: seaman ~30 min, petty officer ~50 min, officer ~2 h).
+                // Resting recovers one `FatigueStep` per unit (`documentation/simulation/crew.md`;
+                // the observer, 2026-12-12: seaman ~30 min, petty officer ~50 min, officer ~2 h).
                 -rank.fatigue_step.max(0.0)
             } else {
                 let rates = rules.fatigue[c.id()];

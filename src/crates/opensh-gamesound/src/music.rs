@@ -6,14 +6,14 @@
 //! it is. The mission's first track is the player's own (`BEGIN`, played to its end,
 //! [`MusicDirector::take_start`]); the director never asks for Begin.
 //!
-//! The rules (twoteam/behaviour_spec_two_team.md 8.4 (A); each situation's recognition):
+//! The rules (`documentation/game/sound.md`; each situation's recognition):
 //! the situation is re-judged about every [`CHECK_INTERVAL`] seconds and keeps its set
 //! between two checks; Defeat and Victory (the mission's goals met) cut in at once. At a
 //! check: Joy when the number of sinking enemies the boat's own senses hold has changed since
-//! the last check and is above 0, whatever sank them (twoteam/behaviour_spec_two_team.md 8.4
-//! (A); before every other test); Battle while a torpedo of the player's runs (attacking), at the check that finds
-//! the run over without a sinking (the failed attack, "Torpedo missed") and at one more check;
-//! under attack, an opposed enemy having fired at the boat in the interval (a shell, an
+//! the last check and is above 0, whatever sank them
+//! (before every other test); Battle while a torpedo of the player's runs (attacking), at the check
+//! that finds the run over without a sinking (the failed attack, "Torpedo missed") and at one more
+//! check; under attack, an opposed enemy having fired at the boat in the interval (a shell, an
 //! aircraft's bomb or torpedo, depth charges or a torpedo in the water near it) while an
 //! enemy holds the boat, the boat on the surface (*ours*: `PlayerView::surfaced` stands for
 //! the highest point more than about 1 m above the sea, A?) gives Battle, submerged the
@@ -38,8 +38,7 @@ pub const CHARGE_RANGE: f64 = 2000.0;
 /// Kept for callers that build a director with the music's minimum play time; the checks
 /// themselves come every [`CHECK_INTERVAL`] (s).
 pub const DEFAULT_VICTORY_HOLD: f64 = 20.0;
-/// How often the situation is judged (s; twoteam/behaviour_spec_two_team.md 8.4 (A): about
-/// every 10 s).
+/// How often the situation is judged (s; about every 10 s).
 pub const CHECK_INTERVAL: f64 = 10.0;
 
 /// The music situation from the state of the game.
@@ -99,8 +98,8 @@ impl MusicDirector {
     }
 
     /// The mission was left from the menu: Victory when its goals are met at that moment or
-    /// for a career patrol (which ends the normal way), else Defeat (twoteam/
-    /// behaviour_spec_two_team.md 8.4 (A?)).
+    /// for a career patrol (which ends the normal way), else Defeat (`documentation/game/sound.md`;
+    /// A?).
     pub fn left_from_menu(&mut self, goals_met: bool, career_patrol: bool) {
         if goals_met || career_patrol {
             self.victory = true;
@@ -193,7 +192,7 @@ impl MusicDirector {
         };
         // A successful attack, before every other test: the count of sinking enemies the
         // boat's own senses hold changed since the last check and is above 0, whatever sank
-        // them (twoteam/behaviour_spec_two_team.md 8.4 (A)). The contacts are the boat's own
+        // them. The contacts are the boat's own
         // (lookouts, radar, hydrophone, sonar); radio-only and warning-receiver entries are
         // not among them.
         let sinking = match player {

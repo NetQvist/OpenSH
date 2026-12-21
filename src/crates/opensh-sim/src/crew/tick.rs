@@ -20,7 +20,7 @@ pub fn load_player_crew(
 
 /// [`load_player_crew`] with the roster tier of the scenario's year (`date` `YYYYMMDD`,
 /// [`tier_for_year`]): the original picks the starting crew by the year, not by the
-/// mission's `CrewRating` (twoteam/crew_spec_two_team.md 1.4, 9.1 (A)).
+/// mission's `CrewRating` (`documentation/simulation/crew.md`).
 pub fn load_player_crew_for_date(
     vfs: &Vfs,
     state: &mut SimState,
@@ -35,8 +35,8 @@ pub fn load_player_crew_for_date(
 /// The player boats' crew from one named roster file: the boat family `family_class` (a class
 /// name of the family, "Type VII": its layout) and the roster tier `tier`, whatever the
 /// boat the scenario names and whatever its year. The naval academy's crew: every course
-/// loads `data/Cfg/crew_config_VII_1.cfg` directly (twoteam/behaviour_spec_two_team.md 10.3
-/// (A)), exactly that file's entries.
+/// loads `data/Cfg/crew_config_VII_1.cfg` directly (`documentation/game/front-end.md`), exactly
+/// that file's entries.
 pub fn load_player_crew_roster(
     vfs: &Vfs,
     state: &mut SimState,
@@ -94,8 +94,7 @@ fn load_boat_crew_with(
 }
 
 /// Efficiency of the unit's crew for a system; 1.0 for a unit without a crew (or a boat
-/// without the system's compartment), 0 = the system does not work. By system
-/// (twoteam/crew_spec_two_team.md 7 (A)):
+/// without the system's compartment), 0 = the system does not work. By system:
 /// - propulsion (the diesel room surfaced, the electric room submerged) and each engine
 ///   room: on or off, 0 at level None, else 1 (7.2);
 /// - the torpedo rooms: the level's value (7.1; the reload pace is [`reload_speed`]);
@@ -109,7 +108,7 @@ fn load_boat_crew_with(
 /// - the deck gun and the flak: the station's bar, at least [`SENSOR_FLOOR`] (7.4); 0
 ///   without a man at its own places (observed);
 /// - diving and steering (command room): 1, the command room's crew does not scale them
-///   (7.6 (A?) finds no command-room effect); with the extra
+///   (no command-room effect is known, A?); with the extra
 ///   `crew_efficiency_diving_steering` the older [`EfficiencyLevel::factor`] (*guess*);
 /// - the damage-control team: the older [`EfficiencyLevel::factor`] (*guess*).
 pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
@@ -167,24 +166,22 @@ pub fn efficiency(state: &SimState, unit: UnitId, system: System) -> f64 {
     }
 }
 
-/// The least positive crew factor of a sensor or a gun (twoteam/crew_spec_two_team.md 7.3,
-/// 7.4 (A)).
+/// The least positive crew factor of a sensor or a gun (`documentation/open-values/sensors.md`).
 pub const SENSOR_FLOOR: f64 = 0.5;
 
-/// The command room's share of the lookouts' factor: its bar × 0.5 (twoteam/
-/// crew_spec_two_team.md 7.3 (A)).
+/// The command room's share of the lookouts' factor: its bar × 0.5.
 pub const COMMAND_LOOKOUT_SHARE: f64 = 0.5;
 
 /// The crew factor of a radio set (the radar, the warning receiver) whose own
 /// `uses crew efficiency` switch is `uses_crew`: the radio room's second man's factor where
-/// the switch is true; where it is false 1, but 0 still turns the set off (twoteam/
-/// crew_spec_two_team.md 7.3 (A)).
+/// the switch is true; where it is false 1, but 0 still turns the set off
+/// (`documentation/simulation/crew.md`).
 pub fn radio_set_factor(state: &SimState, unit: UnitId, uses_crew: bool) -> f64 {
     switched(efficiency(state, unit, System::Radio), uses_crew)
 }
 
 /// A crew factor where the data switches the sense's crew efficiency off: 1, unless the
-/// factor is 0 (no crew: the sense finds nothing; twoteam/crew_spec_two_team.md 7.3 (A)).
+/// factor is 0 (no crew: the sense finds nothing).
 fn switched(factor: f64, uses_crew: bool) -> f64 {
     if uses_crew || factor <= 0.0 {
         factor
@@ -196,7 +193,7 @@ fn switched(factor: f64, uses_crew: bool) -> f64 {
 /// Speed of a torpedo-room system (reload) of the unit's crew: see
 /// [`EfficiencyLevel::reload_speed`]: 0 below the row's `Interval1` (level None: the room
 /// reloads nothing until men are added or a qualified officer takes the seat, no reduced
-/// pace; twoteam/crew_spec_two_team.md 7.1 (A)); 1.0 for a unit without a crew.
+/// pace; `documentation/simulation/weapons/torpedo-room.md`); 1.0 for a unit without a crew.
 pub fn reload_speed(state: &SimState, unit: UnitId, system: System) -> f64 {
     let Some(crew) = state.crew.get(unit) else {
         return 1.0;
@@ -249,8 +246,7 @@ pub fn apply_command(
     };
     let blocked = into.and_then(|c| crate::damage::repair::blocked(state, unit, c));
     // Filling a room from its own box on the crew page has no flooding test: only a room 99 %
-    // damaged is refused (416); a room that is only flooded is not (twoteam/
-    // damage_control_spec_two_team.md 4.1 (A)).
+    // damaged is refused (416); a room that is only flooded is not.
     let blocked = blocked.filter(|r| {
         !(matches!(command, CrewCommand::Man(_) | CrewCommand::Station(_))
             && matches!(
@@ -300,8 +296,7 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
         let mut short = Vec::new();
         if let Some(crew) = state.crew.get_mut(unit) {
             // A room reaching 99 % damage or flooding takes every man in it, and the repair
-            // team's men when the team works there (twoteam/crew_spec_two_team.md 3.5 (A),
-            // twoteam/damage_control_spec_two_team.md 4.1 (A)).
+            // team's men when the team works there.
             let newly: Vec<Compartment> = ruined
                 .iter()
                 .copied()
@@ -326,10 +321,9 @@ pub fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEvent>) {
             }
             crew.tick(&env, unit, events.get(first..).unwrap_or(&[]));
             crew.follow_deck(deck, men);
-            // "Not enough crew in %s compartment, sir!" (716; twoteam/crew_spec_two_team.md
-            // 3.6 (A)): the diesel room at level None while the diesels drive the boat, the
-            // electric room at None while it runs on the motors; once, and again only after
-            // the level has recovered.
+            // "Not enough crew in %s compartment, sir!" (716): the diesel room at level None while
+            // the diesels drive the boat, the electric room at None while it runs on the motors;
+            // once, and again only after the level has recovered.
             let drives = [
                 (Compartment::DieselEngines, driving && env.surfaced),
                 (Compartment::ElectricEngines, driving && !env.surfaced),

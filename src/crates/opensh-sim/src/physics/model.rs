@@ -112,11 +112,11 @@ pub const INWARD_HEEL: f64 = 0.2;
 
 /// The battery's usable power as a share of the motors' rating at charge `c` (0..1) and
 /// battery health `health` (0..1): `health · (2 − c) · c`, full at a full undamaged battery.
-/// twoteam/behaviour_spec_two_team.md 1.1 (A): the usable power is about `2·(2 − c)·c` and
+/// The usable power is about `2·(2 − c)·c` and
 /// each of the two battery zones' damage comes off the factor 2, so the battery's health
 /// (`DamageState::system_health`, the zones' mean) scales it. `c` is the charge as a share
 /// of what the damaged battery holds ([`battery_cap`]): damage cuts the power and the
-/// capacity (1.2 (A)).
+/// capacity (`documentation/simulation/orders-and-power.md`).
 pub fn battery_power_share(c: f64, health: f64) -> f64 {
     let c = c.clamp(0.0, 1.0);
     health.clamp(0.0, 1.0) * (2.0 - c) * c
@@ -124,7 +124,7 @@ pub fn battery_power_share(c: f64, health: f64) -> f64 {
 
 /// Share of the rated submerged propeller speed by the battery's usable power share
 /// ([`battery_power_share`]; power share, speed share), interpolated linearly between the
-/// points. twoteam/behaviour_spec_two_team.md 1.1 (A), no plateau: charge 90 % about 0.99,
+/// points. No plateau: charge 90 % about 0.99,
 /// 75 % 0.96, 60 % 0.89, 50 % about 4/5, 30 % about 0.63, 20 % about 1/2, 10 % under 1/3
 /// (0.30, *guess* within "under"), 5 % about 1/6; each point placed at its charge's power
 /// share, so a damaged battery reads the same curve (one zone wrecked, power share 0.5:
@@ -157,7 +157,7 @@ pub fn battery_speed_factor(soc: f64, health: f64) -> f64 {
 
 /// The most charge (share of the undamaged battery's capacity) a battery at `health` (0..1,
 /// the two battery zones' mean) holds: each zone's damage takes up to half of the capacity
-/// (twoteam/behaviour_spec_two_team.md 1.2 (A), twoteam/diving_spec_two_team.md 11.2 (A)).
+/// (`documentation/simulation/orders-and-power.md`).
 pub fn battery_cap(health: f64) -> f64 {
     health.clamp(0.0, 1.0)
 }
@@ -171,9 +171,9 @@ pub const CHARGE_RATE: f64 = 0.5 / (2.0 * 3600.0);
 /// its range speed (`Ranges.Submerged`), the motors' rated power `power` (W) times r³·(1 +
 /// r) for the revolutions r that hold that speed against the submerged hull's `k·u·(1 + u)`
 /// (`r³ = v²(1 + v) / (V²(1 + V))`, `V` the motors' top speed `top`, m/s), times the hours
-/// it takes (twoteam/behaviour_spec_two_team.md 1.2, 1.3 (A), round 6: a stock-valued VIIC
-/// about 1.08 × 10¹⁰ J; the drain's own law at the range speed, twoteam/answers_round7_dive.md
-/// r6dive B 1.3 the battery's energy (A); the packs' floor plays no part); 0 without the data.
+/// it takes (`documentation/simulation/orders-and-power.md`; a stock-valued VIIC
+/// about 1.08 × 10¹⁰ J; the drain's own law at the range speed;
+/// the packs' floor plays no part); 0 without the data.
 pub fn battery_energy(e: &super::params::Endurance, power: f64, top: f64) -> f64 {
     if e.range <= 0.0 || e.speed <= 0.0 || power <= 0.0 || top <= 0.0 {
         return 0.0;
@@ -186,7 +186,7 @@ pub fn battery_energy(e: &super::params::Endurance, power: f64, top: f64) -> f64
 
 /// The charge's power (W): half the motors' rated power `power` (W) times r times (r less
 /// the square of the charge `c`, its share of the full nominal capacity), none below 0
-/// (twoteam/behaviour_spec_two_team.md 1.3 (A), round 6). r is the charging diesel's
+/// (`documentation/simulation/orders-and-power.md`). r is the charging diesel's
 /// revolutions over the motors' rated ones: ∛(P_d/P_e) for a diesel at full revolutions.
 pub fn charge_power(power: f64, r: f64, c: f64) -> f64 {
     let c = c.clamp(0.0, 1.0);
@@ -209,11 +209,11 @@ pub fn motor_revolutions(u: f64, top: f64) -> f64 {
 /// times (1 + r), so with two screws at full revolutions twice the rated power; with a data
 /// set's electric floor `floor_watts` the first screw draws at least that while the screws
 /// turn (r > 0), the others their own need. Over the battery's energy
-/// ([`battery_energy`], the data's submerged range at its speed). twoteam/
-/// behaviour_spec_two_team.md 1.2 (A; A? for the figures): a stock-valued VIIC (750 hp,
+/// ([`battery_energy`], the data's submerged range at its speed). A
+/// ? for the figures: a stock-valued VIIC (750 hp,
 /// 7.6 kt, 80 nm at 4 kt) lasts about 2.7 h at flank, 20 h at 4 kt and about 310 h at 1½ kt
-/// in stock, about 112 h there with the packs' 22 kW (the spec's figures, about 480 h and
-/// 100 h, take the revolutions in proportion to the speed). `screws` 0 (no list in the `.sim`)
+/// in stock, about 112 h there with the packs' 22 kW (figures of about 480 h and
+/// 100 h take the revolutions in proportion to the speed). `screws` 0 (no list in the `.sim`)
 /// counts as two (the original assumes two). Without power data the range alone sets the
 /// drain (no floor); without range data, nothing.
 pub fn battery_drain(
@@ -277,8 +277,7 @@ impl SpeedDynamics {
     /// From the plant and the mass (kg). With power data the hull's resistance
     /// `k·u·(1 + u)` with `k = P / ((V + 1)·V²)`, per unit of the hull's own mass (no added
     /// mass, no efficiency): the engines' power at flank speed balances it
-    /// (twoteam/diving_spec_two_team.md 4.1, 9.4, 9.5 (A), for every floating unit;
-    /// twoteam/behaviour_spec_two_team.md 1.13 (A), round 9: no added mass). Without, κ
+    /// (for every floating unit; no added mass). Without, κ
     /// gives [`DEFAULT_T90`] with the low-speed term [`LOW_SPEED_DRAG`].
     pub fn new(plant: &Propulsion, mass: f64) -> Self {
         let v = plant.max_speed.max(0.0);

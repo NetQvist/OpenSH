@@ -45,11 +45,10 @@ fn block_distance(key: BlockKey, x: f64, z: f64) -> f64 {
 }
 
 /// Samples per side of a forest square when looking for its coast: every [`COAST_STEP`]
-/// over the square, both edges included (26 × 26 points; twoteam/behaviour_spec_two_team.md
-/// 5.16 (A)).
+/// over the square, both edges included (26 × 26 points).
 const COAST_SAMPLES: usize = 26;
 
-/// Distance between the coast samples (metres; twoteam/behaviour_spec_two_team.md 5.16 (A)).
+/// Distance between the coast samples (metres).
 const COAST_STEP: f64 = 200.0;
 
 /// The world as the forest squares see it: the terrain, the land cover's types and the

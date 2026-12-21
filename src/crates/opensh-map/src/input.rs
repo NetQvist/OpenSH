@@ -118,7 +118,7 @@ impl MapState {
                 self.zoom_step(shift);
                 Some(MapOutput::default())
             }
-            // The map scrolls with the arrow keys (twoteam/behaviour_spec_two_team.md 8.10).
+            // The map scrolls with the arrow keys.
             KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::ArrowUp | KeyCode::ArrowDown => {
                 let step = KEY_SCROLL_SHARE * self.size.x.min(self.size.y);
                 let (dx, dy) = match code {
@@ -150,9 +150,9 @@ impl MapState {
         }
     }
 
-    /// Scrolls the open map while the pointer rests at the screen's edge ([`EDGE_PX`] wide;
-    /// twoteam/behaviour_spec_two_team.md 8.10): the view moves that way at
-    /// [`EDGE_SCROLL_PX_S`]. Called for every redraw; true when the view moved.
+    /// Scrolls the open map while the pointer rests at the screen's edge ([`EDGE_PX`] wide): the
+    /// view moves that way at [`EDGE_SCROLL_PX_S`]. Called for every redraw; true when the view
+    /// moved.
     pub(super) fn edge_scroll(&mut self) -> bool {
         let now = Instant::now();
         let dt = self
@@ -438,7 +438,7 @@ impl MapState {
             }
         }
         let p = cam.to_plane(pos, self.size);
-        // No tool in hand: a click on a contact picks it (its info shows, spec 8.9), a click
+        // No tool in hand: a click on a contact picks it (its info shows), a click
         // on a land site designates it for the deck gun, a click elsewhere puts the pick
         // down.
         if self.tools.tool == Tool::Pan && screen == MapScreen::Navigation {

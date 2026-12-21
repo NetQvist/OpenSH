@@ -1,9 +1,9 @@
 //! How a contact reaches the escorts (part of [`super`]): torpedo attacks and the side's
 //! ordinary detections are offered to the group's leader, which plans a hunt, and spread
-//! one unit a detection round over the side (twoteam/ai_escorts_spec_two_team.md 2.11, 3.2,
-//! 3.4, 6.1, 6.3 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)); a listener's fixes reach
-//! the attackers of its group ([`listener_fix`]); with the extra `escort_group_sharing` a
-//! held contact reaches the other escort groups nearby, which send help ([`group_share`]).
+//! one unit a detection round over the side (`documentation/simulation/escorts/hunt-and-plans.md`);
+//! a listener's fixes reach the attackers of its group ([`listener_fix`]); with the extra
+//! `escort_group_sharing` a held contact reaches the other escort groups nearby, which send help
+//! ([`group_share`]).
 
 use super::*;
 
@@ -21,10 +21,10 @@ pub(crate) struct Attacked {
     found: bool,
 }
 
-/// The torpedoes ships see for the first time this tick (`weapons::wake`, 6.2 (A)), each
+/// The torpedoes ships see for the first time this tick (`weapons::wake`), each
 /// with the remembered contact it gives a ship that holds no contacts: back along the
 /// torpedo's track [`FIX_DISTANCE`] from where it was seen
-/// (twoteam/ai_escorts_spec_two_team.md 6.3 (A)).
+/// (`documentation/open-values/escorts-aircraft.md`).
 fn sightings(
     state: &SimState,
     out: &mut Vec<Attacked>,
@@ -68,11 +68,10 @@ fn sightings(
     }
 }
 
-/// Torpedo attacks reach the escorts (twoteam/ai_escorts_spec_two_team.md 6.1, 6.3, 2.11,
-/// 3.4 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)): a hit (a dud's strike too, *our
-/// choice*) on a ship that does not hold its attacker, or a torpedo a ship sees for the
-/// first time while it holds no contacts, gives a remembered contact at the rough fix. The
-/// victim offers it to its group's leader at once: the group's nearest free escort
+/// Torpedo attacks reach the escorts (`documentation/simulation/escorts/contacts-and-crews.md`): a
+/// hit (a dud's strike too, *our choice*) on a ship that does not hold its attacker, or a torpedo a
+/// ship sees for the first time while it holds no contacts, gives a remembered contact at the rough
+/// fix. The victim offers it to its group's leader at once: the group's nearest free escort
 /// searches it in the same tick (an escort alone searches itself). The contact then
 /// spreads ([`spread`]): every holder passes it to one more unit at each of its detection
 /// rounds (`sensors::detect::Rounds`); another group's leader that takes it plans a search at once, its
@@ -142,7 +141,7 @@ pub(crate) fn alarms(
             plans.push((tick, own, p));
         }
         // The spread: other groups' leaders that take the contact plan a hunt, at once,
-        // the sweep's 5 km measured from the ship that passed it (3.6 (A), round 9).
+        // the sweep's 5 km measured from the ship that passed it.
         let passed = spread(state, a.victim, a.found);
         // Another unit takes the report: it was passed on, or the victim's group sends
         // someone other than herself.
@@ -200,7 +199,7 @@ pub(crate) fn alarms(
                 }
             }
         }
-        // 6.1 (A): at night the hit ship fires an illumination round over the fix when no
+        // At night the hit ship fires an illumination round over the fix when no
         // other unit takes the report.
         if a.hit
             && !taken
@@ -470,10 +469,10 @@ fn leader_of(state: &SimState, g: Group) -> Option<UnitId> {
     }
 }
 
-/// What a group's leader sends at contact `a`'s fix, a remembered contact for it (3.4, 3.5,
-/// 3.6 (A); [`remembered_plan`]): the group's nearest free escort to the victim to search
+/// What a group's leader sends at contact `a`'s fix, a remembered contact for it
+/// ([`remembered_plan`]): the group's nearest free escort to the victim to search
 /// it, or at night the sweep; none when one of the group already hunts the attacker (that
-/// hunt is only refreshed, 3.2 (A)). `holder` is the ship whose contact it is for the group
+/// hunt is only refreshed). `holder` is the ship whose contact it is for the group
 /// (the sweep's 5 km); `salt` keys the plan's draw.
 fn group_plan(
     state: &SimState,
@@ -534,7 +533,8 @@ fn searching(mode: EscortMode) -> bool {
 }
 
 /// The free escorts of group `g` (an escort alone: itself, if free). A damaged ship
-/// (8.2 (A), `DamageState::ship_damaged`) is never free: no plan sends her.
+/// (`documentation/simulation/escorts/contacts-and-crews.md`; `DamageState::ship_damaged`) is never
+/// free: no plan sends her.
 pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
     let mut free = match g {
         Group::Convoy(c) => free_escorts(state, c, None),
@@ -552,11 +552,11 @@ pub(super) fn free_of(state: &SimState, g: Group) -> Vec<UnitId> {
     free
 }
 
-/// The side's ordinary detections (2.11, 3.2 (A)): a live AI unit whose own sensors now
-/// hold a hostile boat (a fix within [`FRESH`]) and held none at the last tick offers it to
-/// its group's leader and passes it on ([`spread`]) like an alarm, the boat's position as
-/// its fix. Merchants and aircraft pass it like any unit. Held firm or heard, it brings a
-/// group's attack ([`held_plan`]: up to three escorts at full speed), not a search; an
+/// The side's ordinary detections (`documentation/simulation/escorts/hunt-and-plans.md`): a live AI
+/// unit whose own sensors now hold a hostile boat (a fix within [`FRESH`]) and held none at the
+/// last tick offers it to its group's leader and passes it on ([`spread`]) like an alarm, the
+/// boat's position as its fix. Merchants and aircraft pass it like any unit. Held firm or heard, it
+/// brings a group's attack ([`held_plan`]: up to three escorts at full speed), not a search; an
 /// armed aircraft on patrol that takes it attacks it.
 fn detections(state: &mut SimState, out: &mut Vec<Attacked>, boats: &mut Vec<UnitId>) {
     let tick = state.tick;
@@ -607,8 +607,8 @@ fn detections(state: &mut SimState, out: &mut Vec<Attacked>, boats: &mut Vec<Uni
 }
 
 /// How a contact first held by `first` spreads over its side
-/// (twoteam/ai_escorts_spec_two_team.md 2.11 (A)): at each of its detection rounds after it
-/// took the contact (2.1 (A): 0.7–1.3 s apart, 7–13 s in slow rounds; `sensors::detect::
+/// (`documentation/open-values/escorts-aircraft.md`): at each of its detection rounds after it
+/// took the contact (0.7–1.3 s apart, 7–13 s in slow rounds; `sensors::detect::
 /// Rounds::ahead`, each holder in the rounds it runs now) every holder passes it to **one**
 /// unit of its side that holds none, the first suitable one in unit order (not the
 /// nearest), of any kind: a unit of the holder's own group at any distance; for a unit of

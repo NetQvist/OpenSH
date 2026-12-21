@@ -165,7 +165,7 @@ fn the_player_lays_and_fires_the_deck_gun_at_a_ship() {
     let (fired, hits) = (w.fired(), w.hits(ship));
     eprintln!("laid on the ship at 1.5 km: {fired} rounds, {hits} hits");
     assert_eq!(fired, 12, "one round a pull");
-    // Four hits set off her machinery spaces' fuel (twoteam/behaviour_spec_two_team.md 6.8)
+    // Four hits set off her machinery spaces' fuel
     // and she founders within half a minute: judge the rounds fired before she went (a
     // shell takes about 2 s to arrive).
     let lost = w

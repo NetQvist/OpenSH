@@ -171,8 +171,7 @@ impl ShipVisual<'_> {
             if age <= 0.0 {
                 continue;
             }
-            // twoteam/behaviour_spec_two_team.md 7.1 (A): at the crossing point, a random spot
-            // across the beam, at the hull box's mid-height.
+            // At the crossing point, a random spot across the beam, at the hull box's mid-height.
             let x = self.hull.centre.x + (r(3) - 0.5) * self.hull.beam;
             let mid = 0.5 * (self.hull.freeboard - self.hull.draught);
             // Where it left the ship (the ship's pose then); the ship has moved on since.

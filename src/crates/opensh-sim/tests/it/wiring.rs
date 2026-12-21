@@ -22,14 +22,12 @@ use opensh_sim::{
 
 /// One rank (effect 1, no fatigue or morale effects) and thresholds 0.5 (n + 1) / 0.7 (n + 1) /
 /// 1.3 (n + 1) for the row of n men's places: a station's row is chosen by its places without
-/// its leader seat (twoteam/crew_spec_two_team.md 3.4), so a compartment with all its slots
-/// filled (n + 1 men) is Normal (factor 1).
+/// its leader seat, so a compartment with all its slots filled (n + 1 men) is Normal (factor 1).
 fn rules() -> CrewRules {
     let rank = RankParams {
         qual_effect: 1.0,
         fatigue_max: 1.0,
-        // No fatigue or morale effect: each keeps the full worth
-        // (twoteam/crew_spec_two_team.md 3.1).
+        // No fatigue or morale effect: each keeps the full worth.
         coef_fatigue: 1.0,
         coef_morale: 1.0,
         morale_min: 0.5,
@@ -149,7 +147,7 @@ fn boat_class() -> UnitClass {
     sub.depths.max = 220.0;
     sub.depths.crash = 70.0;
     // The planes push at their model nodes' places (none: at the centre of gravity, no
-    // moment; twoteam/answers_round6_hull.md): the stock VIIC's.
+    // moment): the stock VIIC's.
     sub.plane_places = [Some([24.5, -2.52]), Some([-28.9, -2.23])];
     // Historical Type VIIC: 80 nm at 4 kt submerged.
     sub.range_submerged.range = 80.0 * 1852.0;
@@ -336,8 +334,7 @@ fn diving_rate_follows_the_control_room_and_the_planes() {
     );
     // From rest the planes bite as the speed builds (∝ u²); a boat without planes or without
     // a planesman goes down only slowly on the dive tank the pumps fill for the ordered
-    // depth (twoteam/diving_spec_two_team.md 3.5 (A); was: she stayed at 10 m): about 5.6 m
-    // in the minute against 37.7 m on the planes.
+    // depth (was: she stayed at 10 m): about 5.6 m in the minute against 37.7 m on the planes.
     assert!(normal > 14.0, "{normal}");
     assert!(unmanned - 10.0 < 0.25 * (normal - 10.0), "{unmanned}");
     assert!(no_planes - 10.0 < 0.25 * (normal - 10.0), "{no_planes}");
@@ -474,7 +471,7 @@ fn lookouts_need_a_watch() {
     eprintln!("merchant at 4 km: watch on the bridge {seen:?} s, bridge empty {unmanned:?}");
     assert!(seen.is_some());
     // The command room's bar over two still gives a half-strength lookout with the bridge
-    // empty (twoteam/crew_spec_two_team.md 7.3): later than with the watch, not never.
+    // empty: later than with the watch, not never.
     assert!(unmanned.is_some_and(|t| t > seen.unwrap()));
     // Without the command room too, nobody sees anything.
     let mut w = World::new(true, 0.0, 4000.0);
@@ -535,9 +532,8 @@ fn stress_wiring_leaks_are_stopped_faster_by_a_manned_team_and_not_while_silent(
     eprintln!(
         "leak of 0.1 m³/s stopped: team {team:.0} s, local crew {local:.0} s, silent {silent:?}"
     );
-    // ln(0.1 / 1e-5) × the repair pace's leak time (150 s, leaks shrink at the repair pace,
-    // twoteam/behaviour_spec_two_team.md 6.15 (A)) ≈ 1382 s with the team; twice that by the
-    // local crew.
+    // ln(0.1 / 1e-5) × the repair pace's leak time (150 s, leaks shrink at the repair pace) ≈ 1382
+    // s with the team; twice that by the local crew.
     let expected =
         (0.1 / opensh_sim::damage::LEAK_STOPPED).ln() * opensh_sim::damage::LEAK_REPAIR_TIME;
     assert!((team - expected).abs() < 5.0, "{team} vs {expected:.0}");
@@ -578,8 +574,8 @@ fn flooding_makes_the_boat_heavy() {
         "{dry} {dry_deepest}"
     );
     assert!((fast - 40.0).abs() < 3.0, "{fast}");
-    // Slower, the planes carry less (their force grows with the flow times one plus it,
-    // twoteam/diving_spec_two_team.md 3.1 (A), round 4: about 3.7 m deeper at Slow; was 5 m
+    // Slower, the planes carry less (their force grows with the flow times one plus it:
+    // about 3.7 m deeper at Slow; was 5 m
     // and more with the planes' squared flow).
     assert!(
         slow_deepest > fast_deepest + 2.5,
@@ -596,8 +592,7 @@ fn flooding_makes_the_boat_heavy() {
         let mut w = World::new(false, 40.0 - 4.7, 30_000.0);
         let reserve = w.state.damage.reserve_buoyancy(w.boat);
         w.state.damage.add_water(w.boat, 4, water * reserve);
-        // The emergency blow: an ordinary surfacing order blows nothing deeper than about
-        // 20 m (twoteam/diving_spec_two_team.md 5.1, 5.2 (A)).
+        // The emergency blow: an ordinary surfacing order blows nothing deeper than about 20 m.
         w.order(Command::Depth(0.0));
         w.order(Command::BlowBallast);
         for t in 0..20 * 600 {

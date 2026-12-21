@@ -454,11 +454,10 @@ fn real_career_start_recruits() {
     }
 }
 
-/// Transfers on the data, by the conformance rules (twoteam/behaviour_spec_two_team.md 4.11
-/// (A), round 8): every flotilla on the page (active four weeks ahead) refuses a new captain
-/// with `1776=You must complete a patrol`; after one finished patrol, the waiting period
-/// waived, every one takes him, with no renown test and no boat test (`721` and `48` are
-/// never transfer answers). `real_career_transfer_waiting` covers the waiting period.
+/// Transfers on the data, by the conformance rules: every flotilla on the page (active four weeks
+/// ahead) refuses a new captain with `1776=You must complete a patrol`; after one finished patrol,
+/// the waiting period waived, every one takes him, with no renown test and no boat test (`721` and
+/// `48` are never transfer answers). `real_career_transfer_waiting` covers the waiting period.
 #[test]
 #[ignore]
 fn real_career_transfers() {
@@ -517,7 +516,7 @@ fn real_career_transfers() {
     }
 }
 
-/// The waiting period (twoteam/behaviour_spec_two_team.md 4.11 (A), round 8), each set with
+/// The waiting period (`documentation/campaign/careers/awards-and-office.md`), each set with
 /// its own `Basic.cfg [TIME] NbPatrolsInFlotilla` / `NbMonthsInFlotilla`: no transfer before
 /// the first finished patrol (1776); then `92=Request denied` until that many patrols in
 /// the present flotilla or that many 31-day months from the day the first of them set out,
@@ -532,7 +531,7 @@ fn real_career_transfer_waiting() {
     use opensh_campaign::office::{DAYS_PER_SERVICE_MONTH, Service, TransferRefusal};
     use opensh_campaign::time::CampaignTime;
     const DAY: f64 = 1440.0;
-    // A waiting period not served is answered on the flotilla's row (4.11 (A), round 8).
+    // A waiting period not served is answered on the flotilla's row.
     assert_eq!(
         TransferRefusal::TooSoon {
             patrols: 3,

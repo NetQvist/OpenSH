@@ -83,27 +83,24 @@ pub struct GunRig {
     wreck_instances: Vec<usize>,
     /// Scene instances of the whole gun and its height (m), for a gun without a wreck
     /// model: once its mount is destroyed it drops through the deck by half its height
-    /// ([`fallen`]; `twoteam/behaviour_spec_two_team.md` 7.4 (A)). Empty without a wreck
-    /// model (a gun with one keeps `intact_instances`).
+    /// ([`fallen`]). Empty without a wreck model (a gun with one keeps `intact_instances`).
     drop_instances: Vec<usize>,
     drop_depth: f32,
 }
 
 /// A rig's gone share (0 whole, 1 gone): the intact gun vanishes at once when its mount is
-/// `wrecked` (`twoteam/behaviour_spec_two_team.md` 7.4 (A)), and is whole again when it is
-/// not (repaired).
+/// `wrecked`, and is whole again when it is not (repaired).
 fn sunk_share(wrecked: bool) -> f32 {
     if wrecked { 1.0 } else { 0.0 }
 }
 
 /// Gravity of the dropping gun (m/s²).
 const DROP_GRAVITY: f32 = 9.81;
-/// The fastest a gun falls through the deck (m/s; twoteam/behaviour_spec_two_team.md 7.4
-/// (A): "up to about 6 m/s").
+/// The fastest a gun falls through the deck (m/s; "up to about 6 m/s").
 const DROP_SPEED: f32 = 6.0;
 
 /// How far (m) a gun without a wreck model has fallen `t` seconds after its mount was
-/// destroyed: falling from rest with gravity, at most [`DROP_SPEED`] (7.4 (A)).
+/// destroyed: falling from rest with gravity, at most [`DROP_SPEED`].
 fn fallen(t: f32) -> f32 {
     let t = t.max(0.0);
     let t_max = DROP_SPEED / DROP_GRAVITY;
@@ -605,7 +602,7 @@ type MountAim<'a> = (
 /// simulation's `mounts` (in mount order: the n-th rig of a gun name is the n-th mount of
 /// that name); the rig carrying `player`'s eye follows the view instead. A wrecked mount
 /// (the third of its tuple) keeps the lay it had (the wreck copies it once, at the
-/// destruction; `twoteam/behaviour_spec_two_team.md` 7.4 (A)) and its rig's `sunk` share
+/// destruction; `documentation/rendering/moving-parts.md`) and its rig's `sunk` share
 /// goes to 1 at once (a gun without a wreck model drops by `fall` seconds instead). A whole
 /// mount's barrel recoils from its last round ([`recoil_at`]) and `reloads` keeps its gun's
 /// reload clip.
@@ -903,10 +900,9 @@ pub(crate) fn pose_instances(
 /// Swaps wrecked guns for their wreck models in a unit's drawn instances (from `first`; `rest`
 /// are the model's instances at rest): a wreck is shrunk out of sight while its mount is
 /// whole; once wrecked the wreck shows, turned as the gun was when it was destroyed (its
-/// training, once; the wreck is a still model afterwards: twoteam/
-/// behaviour_spec_two_team.md 7.4 (A)), and the intact gun is gone at once. `laid` is the
-/// rigs' lays and their `sunk` shares (`None`: at rest, whole). `sink` false (a ship broken
-/// in two) keeps the intact guns up.
+/// training, once; the wreck is a still model afterwards), and the intact gun is gone at once.
+/// `laid` is the rigs' lays and their `sunk` shares (`None`: at rest, whole). `sink` false (a ship
+/// broken in two) keeps the intact guns up.
 pub(crate) fn pose_wrecks(
     out: &mut [DrawInstance],
     first: usize,

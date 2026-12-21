@@ -134,9 +134,8 @@ pub(super) fn run_events(
                         },
                     );
                 }
-                // One event doing both: complete wins (twoteam/behaviour_spec_two_team.md
-                // 9.2d (A)); a settled objective ignores the second, and an objective
-                // already complete or failed ignores both (`settle`).
+                // One event doing both: complete wins; a settled objective ignores the second, and
+                // an objective already complete or failed ignores both (`settle`).
                 if command & CMD_COMPLETE != 0 {
                     settle(s, i, ObjectiveStatus::Complete, state.tick, events);
                 }
@@ -193,7 +192,7 @@ pub(super) fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<
         if !listen {
             // Repeated messages wait until received; a non-repeating one that cannot be
             // received at that moment counts as delivered (its event is done) but never
-            // reaches the player (twoteam/behaviour_spec_two_team.md 9.5 (A)).
+            // reaches the player.
             if *repeated {
                 waiting.push(e);
             } else {

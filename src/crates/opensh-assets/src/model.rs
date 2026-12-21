@@ -297,7 +297,7 @@ pub struct Model {
     pub ext_managers: Vec<anim::ExtAnimManager>,
     /// The node of the model piece that carries the unit's sinking-effects entry (the
     /// `.zon`'s `SinkingEffects` controller; the hull piece): its bounding box sets the
-    /// debris spacing and start (`twoteam/behaviour_spec_two_team.md` 7.1 (A)). `None`:
+    /// debris spacing and start (`documentation/rendering/sinking.md`). `None`:
     /// no entry, or its target is not in the model.
     pub sinking_piece: Option<usize>,
 }

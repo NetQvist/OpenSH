@@ -65,7 +65,7 @@ pub struct RadarFamily {
     /// on the family's waves weight, as for the visual and acoustic sets.
     pub sim_waves: f64,
     /// `Sim.cfg [Radar] Detection time` (s; 1 in every set): the enemy's radar rule
-    /// (`asw::radar`; twoteam/ai_escorts_spec_two_team.md 2.5 (A)); the boats' own radar
+    /// (`asw::radar`; `documentation/simulation/sensors.md`); the boats' own radar
     /// sees by its per-sweep chance (`prob_in_beam`).
     pub detection_time: f64,
     /// `Sim.cfg [Radar] Sensitivity` (0.01 in every set): the enemy's radar rule.
@@ -207,8 +207,8 @@ pub struct RadarView {
     /// The beam's relative bearing (radians, clockwise from the bow).
     pub beam: f64,
     /// Where the beam stood one tick before (radians, relative): the beam of a frame is the
-    /// arc from here to [`Self::beam`] widened ahead by [`Self::beam_width`] (twoteam/
-    /// behaviour_spec_two_team.md 8.6 (A)).
+    /// arc from here to [`Self::beam`] widened ahead by [`Self::beam_width`]
+    /// (`documentation/game/controls-stations.md`).
     pub previous_beam: f64,
     /// Beam width (radians): the set's `SweepArc`.
     pub beam_width: f64,
@@ -493,7 +493,7 @@ fn aerial_height(state: &SimState, id: UnitId) -> Option<f64> {
 /// The beam's relative bearing at sweep phase `phase` (0..1): the beam turns clockwise through
 /// the set's own covered arcs at their total width per period, jumping over each dead arc
 /// from one arc's end to the next arc's start and from the last arc's end back to the first
-/// arc's start; an all-round set just turns round (twoteam/answers_round5_misc.md B 8.6 (A)).
+/// arc's start; an all-round set just turns round (`documentation/simulation/sensors-radar.md`).
 pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
     use std::f64::consts::TAU;
     let phase = phase.rem_euclid(1.0);
@@ -513,8 +513,7 @@ pub fn beam_at(set: &ElectronicSet, phase: f64) -> f64 {
 }
 
 /// How fast the beam turns (radians a second): the covered arcs' total width (the whole
-/// circle for an all-round set) per sweep period; the holding mode turns at the same rate
-/// (twoteam/answers_round5_misc.md B 8.6 (A)).
+/// circle for an all-round set) per sweep period; the holding mode turns at the same rate.
 fn turn_rate(set: &ElectronicSet) -> f64 {
     let period = if set.sweep_period > 0.0 {
         set.sweep_period
@@ -543,8 +542,7 @@ fn step_start(previous: f64, beam: f64, step: f64) -> f64 {
 
 /// Whether relative bearing `rel` lies in the beam's arc of one step from `a` to `b`: from the
 /// lower end clockwise to the upper end, widened ahead (clockwise) by `width`, the set's
-/// `SweepArc`; never behind (twoteam/answers_round5_misc.md B 8.6 (A): one-sided, no centred
-/// window).
+/// `SweepArc`; never behind (one-sided, no centred window).
 fn swept(a: f64, b: f64, rel: f64, width: f64) -> bool {
     let d = angle_diff(b, a);
     let (from, len) = if d >= 0.0 { (a, d) } else { (b, -d) };
@@ -552,12 +550,12 @@ fn swept(a: f64, b: f64, rel: f64, width: f64) -> bool {
 }
 
 /// Whether relative bearing `rel` lies in the holding mode's arc: always clockwise from `from`,
-/// where the beam stood before its last move, to `width` (the set's `SweepArc`) beyond `now`
-/// (twoteam/answers_round7_misc_water.md r5misc B 8.6 (A)). After a clockwise move that is the
-/// move widened ahead; after a counter-clockwise step smaller than `width` the arc is `width`
-/// less the step, clockwise of the old place (the bearings just passed over are not covered);
-/// after a larger one it runs almost the whole way round, leaving a gap of the step less
-/// `width` just counter-clockwise of the old place. At rest the last move's arc stays.
+/// where the beam stood before its last move, to `width` (the set's `SweepArc`) beyond `now`. After
+/// a clockwise move that is the move widened ahead; after a counter-clockwise step smaller than
+/// `width` the arc is `width` less the step, clockwise of the old place (the bearings just passed
+/// over are not covered); after a larger one it runs almost the whole way round, leaving a gap of
+/// the step less `width` just counter-clockwise of the old place. At rest the last move's arc
+/// stays.
 fn held(from: f64, now: f64, rel: f64, width: f64) -> bool {
     use std::f64::consts::TAU;
     (rel - from).rem_euclid(TAU) <= (now + width - from).rem_euclid(TAU)
@@ -698,11 +696,10 @@ fn pack_switches_off(state: &SimState, id: UnitId, loaded: bool) -> bool {
 type FrontBeam = (Arc<ElectronicSet>, f64, f64);
 
 /// [`update`], a working radar: moves its beam (sweeping, or turning to and resting on its
-/// focus bearing, the holding mode, which looks every tick like the sweep: twoteam/
-/// answers_round7_misc_water.md r5misc B 8.6 (A)) and a fixed forward set's beside it; the
-/// arc's start (the step's start sweeping, where the beam stood before its last move holding)
-/// and the beam now, whether it is in the holding mode, and the forward set with its beam
-/// before and now.
+/// focus bearing, the holding mode, which looks every tick like the sweep) and a fixed forward
+/// set's beside it; the arc's start (the step's start sweeping, where the beam stood before its
+/// last move holding) and the beam now, whether it is in the holding mode, and the forward set with
+/// its beam before and now.
 fn move_beams(row: &mut Row, set: &ElectronicSet) -> (f64, f64, bool, Option<FrontBeam>) {
     // Move the beam.
     let period = if set.sweep_period > 0.0 {
@@ -931,12 +928,12 @@ pub struct EnemyRadarLook {
     pub clutter: f64,
 }
 
-/// The enemy radar's rate (per second) on one target (twoteam/ai_escorts_spec_two_team.md
-/// 2.2–2.5 (A)): within the set's `MaxRange`, no radar horizon, with only the area beyond its
-/// `MinSurface` counting (none at or below it); the strength by the enemy's detection rule
-/// (`super::detect::ai_strength`: the distance fall-off over the set's range, the `Sim.cfg
-/// [Radar]` `Waves factor` and `Enemy surface factor` terms) times the clutter's range factor,
-/// rescaled by the `[Radar]` `Sensitivity` over its `Detection time`
+/// The enemy radar's rate (per second) on one target
+/// (`documentation/simulation/sensor-factors.md`): within the set's `MaxRange`, no radar horizon,
+/// with only the area beyond its `MinSurface` counting (none at or below it); the strength by the
+/// enemy's detection rule (`super::detect::ai_strength`: the distance fall-off over the set's
+/// range, the `Sim.cfg [Radar]` `Waves factor` and `Enemy surface factor` terms) times the
+/// clutter's range factor, rescaled by the `[Radar]` `Sensitivity` over its `Detection time`
 /// (`super::detect::ai_rate`). A round's chance and the ×200 for a held contact are
 /// `super::detect::look_chance`'s.
 pub fn enemy_rate(family: &RadarFamily, set: &crate::air::RadarSet, look: &EnemyRadarLook) -> f64 {
@@ -973,7 +970,7 @@ pub fn enemy_rate(family: &RadarFamily, set: &crate::air::RadarSet, look: &Enemy
 }
 
 /// The seen area (m²) unit `t` shows an enemy radar at `from` whose band starts `low` m above
-/// the sea, if any (twoteam/ai_escorts_spec_two_team.md 2.4, 2.14 (A)): a ship always, a boat
+/// the sea, if any (`documentation/simulation/sensors.md`): a ship always, a boat
 /// surfaced or at periscope depth with a raised mast above the water; the area is the eyes'
 /// (`super::seen_area`: hull side, end and deck by the angle off her bow, the tower, the raised
 /// masts, each inside the band). Other units show none.

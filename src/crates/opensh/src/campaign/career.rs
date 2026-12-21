@@ -570,7 +570,7 @@ impl CareerRun {
     }
 
     /// [`Self::end_as`] with the patrol's "completed" mark given: only a patrol that ended
-    /// docked at a friendly base is (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+    /// docked at a friendly base is.
     pub fn end_with(
         &mut self,
         t: CampaignTime,

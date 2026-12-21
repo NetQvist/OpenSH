@@ -28,17 +28,16 @@ pub(super) struct ThinkCtx {
 /// Decisions collected over all escorts and carried out after the loop.
 #[derive(Default)]
 pub(super) struct Pending {
-    /// Escorts starting an attack, whose group's plan brings more (3.4 (A)).
+    /// Escorts starting an attack, whose group's plan brings more.
     calls: Vec<UnitId>,
-    /// Escorts on patrol that found a boat: their group's leader plans (3.4 (A),
-    /// [`plan_attacks`]).
+    /// Escorts on patrol that found a boat: their group's leader plans ([`plan_attacks`]).
     plans: Vec<UnitId>,
     /// Escorts released from a hunt whose helpers are let go.
     released: Vec<UnitId>,
     /// Star shells to fire: by whom, where.
     flares: Vec<(UnitId, DVec3)>,
     /// Escorts whose plan ended while they still remember the boat: their group plans
-    /// afresh (3.8 (A), [`replan`]).
+    /// afresh ([`replan`]).
     replans: Vec<UnitId>,
 }
 
@@ -57,10 +56,9 @@ pub(super) struct Situation {
     best_from: DVec3,
     /// Rolls of this approach (offset chance, angle, side), keyed by the runs made.
     pub(super) rolls: (f64, f64, f64),
-    /// Skill of the group's leader (the escort's own when alone): it decides the offset
-    /// approach (4.2 (A)).
+    /// Skill of the group's leader (the escort's own when alone): it decides the offset approach.
     pub(super) leader_skill: f64,
-    /// Another escort holds the lead of an attack on the same target (4.4 (A)).
+    /// Another escort holds the lead of an attack on the same target.
     pub(super) other_lead: bool,
     /// While another leads: how far this escort keeps from the aim, clear of the leader's
     /// pattern ([`lead_keep_off`]; 0 otherwise).
@@ -72,11 +70,12 @@ pub(super) struct Situation {
     /// Water depth under the escort (none without a sea floor).
     pub(super) water: Option<f64>,
     stars: u32,
-    /// Its own eyes or sonar hold the target now: the contact is firm (2.8 (A)).
+    /// Its own eyes or sonar hold the target now: the contact is firm.
     firm: bool,
-    /// A sweeping escort's group centre (the sweep's illumination point, 3.6 (A)).
+    /// A sweeping escort's group centre (the sweep's illumination point).
     centre: Option<DVec3>,
-    /// Its hedgehog salvo is still leaving the launcher ([`hedgehog_release`], 4.5 (A)).
+    /// Its hedgehog salvo is still leaving the launcher ([`hedgehog_release`];
+    /// `documentation/simulation/escorts/attack-and-charges.md`).
     pub(super) salvo_out: bool,
     /// The speed at which its sonar keeps most of its range
     /// ([`crate::asw::sonar_listening_speed`]; m/s).
@@ -146,7 +145,7 @@ pub(crate) fn think(state: &mut SimState, orders: &mut Vec<Order>, events: &mut 
         // Out of play (`detail`) an escort keeps its route or station; an alarm brings
         // it into play at the next check.
         if !ctx.escorts[i] || !state.detail.full(UnitId(i as u32)) {
-            // An escort out of the fight (8.2 (A)) drops its hunt.
+            // An escort out of the fight drops its hunt.
             if state.asw.rows[i].mode != EscortMode::Patrol && !ctx.escorts[i] {
                 state.asw.rows[i].set_mode(EscortMode::Patrol, tick);
             }
@@ -208,15 +207,14 @@ pub(super) fn think_one(
     let held = state.asw.rows[i]
         .target
         .and_then(|t| state.sensors.acoustic.sonar_fix(id, t));
-    // 8.2 (A): a damaged ship (water in her hull, or any damage to her rudder, a screw or
+    // A damaged ship (water in her hull, or any damage to her rudder, a screw or
     // its engine room: `DamageState::ship_damaged`) leaves her hunt and takes no other
     // while she is damaged ([`leave_hunt`]).
     let hurt = state.damage.ship_damaged(id);
     let row = &mut state.asw.rows[i];
     row.damaged |= hurt;
     let (fresh_quality, fix_age) = take_fix(row, &s, held, (tick, &ctx.tactics));
-    // The remembered depth: the boat's depth at the last detection (charges are set to
-    // it, twoteam/ai_escorts_spec_two_team.md 4.6 (A)).
+    // The remembered depth: the boat's depth at the last detection (charges are set to it).
     if fix_age <= FRESH
         && let Some(d) = s.boat_depth
     {
@@ -238,7 +236,7 @@ pub(super) fn think_one(
         );
     }
 
-    // Illumination at night (3.5, 3.7 (A)), at most the guns' reach away (*data*:
+    // Illumination at night, at most the guns' reach away (*data*:
     // `Sim.cfg [AI Cannons] Max fire range`); a round due while one burns near its aim is
     // held back (`fire_unless_held_back`), the clock drawn anew.
     let star_range = state.guns.ai.cannons.max_fire_range;
@@ -270,8 +268,8 @@ pub(super) fn think_one(
         state.ai.resume(id);
         return;
     }
-    // No ramming run (twoteam/ai_escorts_spec_two_team.md 7.5 (A)): a boat in sight near the
-    // surface gets no charges and the escort comes on through the lead point (4.5 (A)).
+    // No ramming run: a boat in sight near the
+    // surface gets no charges and the escort comes on through the lead point.
     let (helm, speed) = steer(row, &s, ctx, (fresh_quality, fix_age));
     let row = &mut state.asw.rows[i];
     match helm {
@@ -314,10 +312,10 @@ pub(super) fn think_one(
 }
 
 /// Where the next star shell goes and how long until the one after (s): searching for a
-/// datum, over the datum (3.5 (A)); hunting, towards the contact [`STAR_DISTANCE`] out from
-/// the escort (3.7 (A)); the interval on average [`STAR_INTERVAL`] at random
-/// (exponential) in every hunting mode; under Hard escorts, while attacking, the tunable
-/// attack interval ([`STAR_INTERVAL_ENGAGED`]). `r` two draws.
+/// datum, over the datum (`documentation/simulation/escorts/contacts-and-crews.md`); hunting,
+/// towards the contact [`STAR_DISTANCE`] out from the escort; the interval on average
+/// [`STAR_INTERVAL`] at random (exponential) in every hunting mode; under Hard escorts, while
+/// attacking, the tunable attack interval ([`STAR_INTERVAL_ENGAGED`]). `r` two draws.
 fn star_shell(
     row: &Escort,
     body: &crate::state::Body,
@@ -531,8 +529,8 @@ pub(super) fn take_fix(
             // Hard escorts ([`Tactics::bearing_tracks`]): attacking a boat whose track she
             // has (a course and speed from an earlier sonar, eye or radar fix), a hydrophone
             // bearing keeps the track: the boat is put on the bearing at the range the track
-            // reckons, her course and speed kept (*ours*: the spec takes the hydrophone's
-            // rough range and a stop, 2.9 (A), which threw away the track a run in is aimed
+            // reckons, her course and speed kept (*ours*: taking the hydrophone's
+            // rough range and a stop threw away the track a run in is aimed
             // by). Faithful: the rough range and no motion.
             let track = tactics.bearing_tracks
                 && q == 0
@@ -568,7 +566,7 @@ pub(super) fn take_fix(
                 }
                 // Hard escorts: a first hydrophone bearing on a boat she was told of or held
                 // before gives her course and speed from the run between the two points
-                // (*ours*: the spec's stop, 2.9 (A), lost a boat running on from a datum).
+                // (*ours*: a stop lost a boat running on from a datum).
                 let gap = row.fix_at.map_or(0.0, |at| age(f.at, at));
                 let earlier = tactics.bearing_tracks
                     && row.mode != EscortMode::Patrol
@@ -604,15 +602,14 @@ pub(super) fn take_fix(
     (fresh_quality, fix_age)
 }
 
-/// The escort's mode changes on the fix (`fix`: fresh quality and age;
-/// twoteam/ai_escorts_spec_two_team.md 3.3, 3.4, 3.5, 3.6, 3.8 (A)): an escort on patrol
+/// The escort's mode changes on the fix (`fix`: fresh quality and age): an escort on patrol
 /// that finds a boat has its group's leader plan ([`plan_attacks`]: an attack, or at night
-/// the sweep), with or without charges left (no ammunition check, 3.3 (A)); one called to an
+/// the sweep), with or without charges left (no ammunition check); one called to an
 /// attack joins it; a remembered datum (an alarm) brings a search. A search ends at once on
 /// a firm or heard contact and a sweep on a firm one, an attack being planned instead. The
 /// hunt ends after an hour's attack, a 20-minute search, a sweep done or at daybreak, once
 /// the contact goes the data's lost-contact time without a detection, or when the boat is
-/// gone. Crew skill changes none of these (3.8 (A)).
+/// gone. Crew skill changes none of these.
 pub(super) fn change_mode(
     row: &mut Escort,
     units: &[crate::state::UnitInfo],
@@ -625,8 +622,7 @@ pub(super) fn change_mode(
     let (tick, cfg) = (ctx.tick, &ctx.cfg);
     let id = s.id;
     let (fresh_quality, fix_age) = fix;
-    // The contact is forgotten after the data's lost-contact time without a detection
-    // (2.9, 3.8 (A)).
+    // The contact is forgotten after the data's lost-contact time without a detection.
     let forgotten = fix_age > cfg.lost_contact_time;
     let mut give_up = false;
     match row.mode {
@@ -649,7 +645,7 @@ pub(super) fn change_mode(
         }
         EscortMode::Investigate | EscortMode::Search => {
             if fresh_quality.is_some() {
-                // The search ends at once: the contact is firm or heard (3.5 (A)).
+                // The search ends at once: the contact is firm or heard.
                 start_attack(row, id, tick, pending);
             } else if row.mode == EscortMode::Investigate
                 && horizontal_hypot(row.reckoned(tick, &ctx.tactics).0 - s.body.position)
@@ -662,16 +658,15 @@ pub(super) fn change_mode(
         }
         EscortMode::Sweep => {
             if s.firm {
-                // The sweep ends early on a firm contact (3.6 (A)).
+                // The sweep ends early on a firm contact.
                 start_attack(row, id, tick, pending);
             } else if !ctx.night || age(tick, row.plan_since) > SEARCH_LIMIT {
-                // Day breaks (3.6 (A)); a sweep that cannot finish (*ours*).
+                // Day breaks; a sweep that cannot finish (*ours*).
                 give_up = true;
             } else if let Some(p) = &mut row.sweep {
                 if !p.turned && horizontal_hypot(p.run - s.body.position) <= SWEEP_REACHED {
                     p.turned = true;
-                    // The illumination round 1 km out from the group's centre through the
-                    // escort (3.6 (A), round 9).
+                    // The illumination round 1 km out from the group's centre through the escort.
                     if s.stars > 0 {
                         let at = sweep_flare(s.body.position, s.centre, s.body.forward());
                         p.flare = at;
@@ -679,7 +674,7 @@ pub(super) fn change_mode(
                         pending.flares.push((id, at));
                     }
                 } else if p.turned && horizontal_hypot(p.out - s.body.position) <= SWEEP_REACHED {
-                    // Out to its side: it rejoins (3.6 (A)).
+                    // Out to its side: it rejoins.
                     give_up = true;
                 }
             } else {
@@ -687,8 +682,8 @@ pub(super) fn change_mode(
             }
         }
         EscortMode::Attack => {
-            // At most an hour; sooner once the contact is forgotten (3.8 (A)). A contact
-            // only remembered stays this attack's (its lead point dead-reckoned, 2.9 (A)).
+            // At most an hour; sooner once the contact is forgotten. A contact
+            // only remembered stays this attack's (its lead point dead-reckoned).
             if age(tick, row.since) > ATTACK_LIMIT || forgotten {
                 give_up = true;
             }
@@ -706,8 +701,8 @@ pub(super) fn change_mode(
         give_up = true;
     }
     if give_up {
-        // A plan that ends while the boat is still remembered is followed by a new one
-        // (3.8 (A), round 9); a forgotten or sunk boat ends the hunt.
+        // A plan that ends while the boat is still remembered is followed by a new one; a forgotten
+        // or sunk boat ends the hunt.
         let sunk = row
             .target
             .is_some_and(|t| !units.get(t.index()).is_some_and(|u| u.alive));
@@ -725,12 +720,12 @@ pub(super) fn change_mode(
     row.alarm = None;
 }
 
-/// A damaged escort (8.2 (A), `DamageState::ship_damaged`) leaves her hunt cleanly and
-/// starts none: a hunt she is on ends at once (her run, her partner and her helpers let go,
-/// `EscortGaveUp`; no new plan follows), an alarm waiting for her is dropped, and back on
-/// patrol her own route or station takes her helm again (`think_one`), so she never sits on
-/// a hunt's path her machinery cannot follow. A contact she holds still reaches her group's
-/// leader by the side's detections (`share::alarms`).
+/// A damaged escort (`documentation/simulation/escorts/hunt-and-plans.md`;
+/// `DamageState::ship_damaged`) leaves her hunt cleanly and starts none: a hunt she is on ends at
+/// once (her run, her partner and her helpers let go, `EscortGaveUp`; no new plan follows), an
+/// alarm waiting for her is dropped, and back on patrol her own route or station takes her helm
+/// again (`think_one`), so she never sits on a hunt's path her machinery cannot follow. A contact
+/// she holds still reaches her group's leader by the side's detections (`share::alarms`).
 fn leave_hunt(
     row: &mut Escort,
     id: UnitId,
@@ -752,7 +747,7 @@ fn leave_hunt(
     });
 }
 
-/// A search or sweep turns into an attack planned on the contact (3.5, 3.6 (A)): the escort
+/// A search or sweep turns into an attack planned on the contact: the escort
 /// brings the nearest free escorts unless it was itself called.
 fn start_attack(row: &mut Escort, id: UnitId, tick: Tick, pending: &mut Pending) {
     row.set_mode(EscortMode::Attack, tick);
@@ -769,7 +764,7 @@ pub(super) enum Helm {
     Course(f64),
     /// Hold the rudder at this angle (radians, + starboard).
     Rudder(f64),
-    /// Leave the rudder as it is: amidships on the course held (4.5 (A): while rolling).
+    /// Leave the rudder as it is: amidships on the course held (while rolling).
     Hold,
 }
 
@@ -783,7 +778,7 @@ pub(super) fn steer(
     let tick = ctx.tick;
     let body = s.body;
     let driven = ctx.tactics.pace == Pace::Driven;
-    // Faithful: 15 kt (3.5 (A)); Hard: no faster than the sonar's listening speed.
+    // Faithful: 15 kt; Hard: no faster than the sonar's listening speed.
     let search = if driven {
         SEARCH_SPEED.min(s.listen_speed).min(s.max_speed)
     } else {
@@ -792,11 +787,11 @@ pub(super) fn steer(
     match row.mode {
         EscortMode::Patrol => unreachable!("patrolling escorts are not steered here"),
         EscortMode::Investigate => {
-            // Run to the datum (3.5 (A)) at 15 kt. Hard: at flank speed, slowing to the
-            // sonar's listening speed (no faster than the spec's 15 kt) for the last
-            // [`SEARCH_SLOW`] before the search (*ours*: the user's rule that destroyers are
-            // aggressive; the listening speed because at 15 kt a weak early sonar loses most
-            // of its range).
+            // Run to the datum (`documentation/simulation/escorts/attack-and-charges.md`) at 15 kt.
+            // Hard: at flank speed, slowing to the sonar's listening speed (no faster than
+            // 15 kt) for the last [`SEARCH_SLOW`] before the search (*ours*: the user's rule
+            // that destroyers are aggressive; the listening speed because at 15 kt a weak early
+            // sonar loses most of its range).
             let (at, _) = row.reckoned(tick, &ctx.tactics);
             let far = horizontal_hypot(at - body.position) > SEARCH_START + SEARCH_SLOW;
             let speed = if far && driven { s.max_speed } else { search };
@@ -804,13 +799,13 @@ pub(super) fn steer(
         }
         EscortMode::Search => {
             // A slowly opening spiral: full rudder easing off evenly over
-            // [`SPIRAL_EASE`], to the side drawn when the search began (3.5 (A)), at 15 kt
-            // with no listening stops. Hard: at the sonar's listening speed, stopping to
-            // listen for the first [`LISTEN_STOP`] of every [`LISTEN_CYCLE`] (*ours*: the
-            // user's rule that a destroyer slows so that her hydrophone and sonar work).
-            // A datum with a known course moves on along it (Hard: [`TRACK_RECKON`]): the
-            // spiral follows it, the escort closing it again once it lies farther than twice
-            // [`SEARCH_START`] (*ours*).
+            // [`SPIRAL_EASE`], to the side drawn when the search began
+            // (`documentation/simulation/escorts/attack-and-charges.md`), at 15 kt with no
+            // listening stops. Hard: at the sonar's listening speed, stopping to listen for the
+            // first [`LISTEN_STOP`] of every [`LISTEN_CYCLE`] (*ours*: the user's rule that a
+            // destroyer slows so that her hydrophone and sonar work). A datum with a known course
+            // moves on along it (Hard: [`TRACK_RECKON`]): the spiral follows it, the escort closing
+            // it again once it lies farther than twice [`SEARCH_START`] (*ours*).
             let (at, _) = row.reckoned(tick, &ctx.tactics);
             if horizontal_hypot(row.velocity) > 1e-6
                 && horizontal_hypot(at - body.position) > 2.0 * SEARCH_START
@@ -831,8 +826,7 @@ pub(super) fn steer(
             )
         }
         EscortMode::Sweep => match row.sweep {
-            // Ahead at up to 30 kt to the point abreast the contact, then out to its side at
-            // 9 kt (3.6 (A)).
+            // Ahead at up to 30 kt to the point abreast the contact, then out to its side at 9 kt.
             Some(p) if !p.turned => (
                 Helm::Course(bearing_of(p.run - body.position)),
                 SWEEP_SPEED.min(s.max_speed),

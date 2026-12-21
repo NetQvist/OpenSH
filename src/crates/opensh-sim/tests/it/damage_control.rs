@@ -38,8 +38,7 @@ fn rules() -> CrewRules {
     let rank = RankParams {
         qual_effect: 1.0,
         fatigue_max: 1.0,
-        // No fatigue or morale effect: each keeps the full worth
-        // (twoteam/crew_spec_two_team.md 3.1).
+        // No fatigue or morale effect: each keeps the full worth.
         coef_fatigue: 1.0,
         coef_morale: 1.0,
         morale_min: 0.5,
@@ -134,8 +133,7 @@ impl World {
         );
         state.crew.assign(boat, crew());
         // The stock VIIC's hull record (*data*: armour 25, 250 hit points): the bar a blow
-        // must reach, for the hull and, the compartments' own `Armor Level` being -1, for
-        // them too (twoteam/behaviour_spec_two_team.md 6.5 (A), round 5).
+        // must reach, for the hull and, the compartments' own `Armor Level` being -1, for them too.
         state.damage.set_hull_armour(
             boat,
             opensh_sim::damage::equipment::HullArmour {
@@ -247,7 +245,7 @@ fn seal_after_near_miss(team: bool) -> (Option<f64>, World) {
     // Abreast the control room, about 8 m from the hull: close enough to hole the
     // compartments nearest it (a hole floods once it passes the zone's Critic Flotation, the
     // observer, 2026-12-13), short of serious damage (each room takes its whole share of the
-    // blow, twoteam/behaviour_spec_two_team.md 6.5 (A), round 9, so 6 m holes three rooms
+    // blow, so 6 m holes three rooms
     // past what this boat at 60 m can carry). Off the stern quarters, which this crew leaves
     // empty, so the local crews have men where the holes are.
     w.near_miss_at(DVec3::new(11.0, 0.0, -8.0));
@@ -306,13 +304,12 @@ fn a_near_miss_opens_leaks_that_the_team_seals_first() {
 /// second; (alive ten minutes later, integrity after the last, leak events).
 fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     // At 30 m: a hull left at about 0.15 by one close charge has an effective crush depth
-    // of about 60 m and wears from about 42 m (twoteam/diving_spec_two_team.md 8.2, 8.3
-    // (A)), so at the observer's 60 m she would be lost where the observer's boat was not
-    // (open).
+    // of about 60 m and wears from about 42 m, so at the observer's 60 m she would be lost where
+    // the observer's boat was not (open).
     let mut w = World::new(30.0);
     w.run(5.0);
     // The stock VIIC's hull record (*data*: armour 25, 250 hit points): its armour is the
-    // bar a blow must reach (twoteam/diving_spec_two_team.md 8.2 (A)).
+    // bar a blow must reach.
     let hull = opensh_sim::damage::equipment::HullArmour {
         level: 25.0,
         factor: 4.0,
@@ -321,7 +318,7 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     w.state.damage.set_hull_armour(w.boat, hull);
     let beam = 6.2;
     // Abeam the middle of the fourth compartment: each compartment takes the blow at the
-    // nearest point of its own box (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7), so
+    // nearest point of its own box, so
     // a charge abeam a bulkhead strikes both rooms as hard (the observer: one landing between
     // two compartments can lose her).
     let seg = 67.1 / 8.0;
@@ -336,7 +333,7 @@ fn charges_at(distance: f64, n: usize) -> (bool, f64, usize) {
     // The captain gets way on and surfaces: a badly damaged hull no longer holds the depth
     // it was hit at (`DamageState::crush_depth`). Heavy with the leaks and slow on a half
     // battery, she needs the emergency blow: an ordinary surfacing order blows nothing
-    // deeper than about 20 m (twoteam/diving_spec_two_team.md 5.1, 5.2 (A)), and on the
+    // deeper than about 20 m (`documentation/simulation/damage.md`), and on the
     // planes alone she sinks about 0.4 m/s past her crush depth.
     w.order(Command::Telegraph(EngineOrder::Standard));
     w.order(Command::Depth(0.0));
@@ -431,8 +428,7 @@ fn breach_at(depth: f64, rate: f64, seconds: f64) -> (f64, bool, bool) {
 #[test]
 fn a_breach_is_held_by_the_crew_up_to_its_clearing_pace() {
     // The crew clears a room at its repair pace (a whole room in 150 s), at any depth: a
-    // small breach is held (twoteam/behaviour_spec_two_team.md 6.15 (A)), a huge one is
-    // reported out of control and the water wins.
+    // small breach is held, a huge one is reported out of control and the water wins.
     let (small, small_lost, alive) = breach_at(120.0, 0.03, 600.0);
     assert!(alive);
     let (big, big_lost, _) = breach_at(120.0, 5.0, 600.0);
@@ -442,7 +438,7 @@ fn a_breach_is_held_by_the_crew_up_to_its_clearing_pace() {
 }
 
 /// The crew clears flood water at the repair pace, whatever the pumps do: a tenth-flooded
-/// room in about 15 s, even on a flat battery (twoteam/behaviour_spec_two_team.md 6.15 (A)).
+/// room in about 15 s, even on a flat battery.
 #[test]
 fn the_crew_clears_the_water_not_the_pumps() {
     let mut w = World::new(30.0);
@@ -566,8 +562,7 @@ fn close(a: f64, b: f64, tolerance: f64) -> bool {
 /// The observer's table (2026-12-12): equipment repaired by a full fresh compartment crew,
 /// stock, realistic repair off: ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %, ~2½ min at
 /// 95 %; realistic repair on: twice that. The page's estimate and the run agree (the run
-/// within one whole-second work step). The pace is linear (twoteam/
-/// damage_control_spec_two_team.md 5.1 (A)): 142.5 s at 95 %.
+/// within one whole-second work step). The pace is linear: 142.5 s at 95 %.
 #[test]
 fn equipment_repairs_follow_the_owners_table() {
     for (damage, off) in [(0.1, 15.0), (0.3, 45.0), (0.7, 105.0), (0.95, 142.5)] {
@@ -617,7 +612,7 @@ fn the_pack_factor_stretches_equipment_repairs_only() {
 }
 
 /// The compartment's crew sets the pace in proportion: two of three men ×1.5; one man alone
-/// is fewer than the two a place needs (twoteam/damage_control_spec_two_team.md 4.2 (A)):
+/// is fewer than the two a place needs:
 /// no repair, as none; the team sent there speeds it up on top.
 #[test]
 fn crew_strength_and_the_team_set_the_pace() {
@@ -821,7 +816,7 @@ fn repair_refusals_follow_the_data_lines() {
 
 /// One stock charge 5.5 m abeam the middle of the diesel room of a boat at 30 m (the mean
 /// charge, 200: 0.85 of the room there; at 4.5 m it would make the room whole, as about half
-/// the stock charges at 4–5 m do, twoteam/behaviour_spec_two_team.md 6.5 (A), round 9),
+/// the stock charges at 4–5 m do),
 /// answered at once with a blow, flank speed and the planes up (one room badly holed at
 /// 4–5 m):
 /// the diesel room is badly holed and part-floods before the team stops it, the far ends stay
@@ -853,7 +848,7 @@ fn one_close_charge_answered_at_once_surfaces_heavy() {
     let mut deepest = start;
     let mut surfaced = None;
     // The water's peaks: the room's men clear it while the hole still leaks, so it never
-    // stands high (twoteam/damage_control_spec_two_team.md 5.5).
+    // stands high.
     let (mut peak_main, mut peak_heavy) = (0.0f64, 0.0f64);
     for s in 1..=900 {
         w.run(1.0);

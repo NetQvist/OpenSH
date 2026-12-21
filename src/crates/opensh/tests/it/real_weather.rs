@@ -2,7 +2,7 @@
 //! `OPENSH_DATA_GWX` set together): a campaign patrol's weather changes at the set's
 //! intervals (stock and GWX seasonal, OAE every 19 h after a first change at the start) and
 //! keeps the set's rules (wind at most 15 m/s, never under the place's least wind, GWX
-//! never under 3 m/s; twoteam/behaviour_spec_two_team.md 5.1 (A)). Run
+//! never under 3 m/s; `documentation/game/running.md`). Run
 //! with `python tools/test.py area weather -p opensh`.
 
 use opensh::campaign::{PatrolStart, patrol_scenario};

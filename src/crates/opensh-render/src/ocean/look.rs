@@ -57,8 +57,7 @@ pub struct WaterLook {
 /// (`light_falloff`), the straight-line fade with distance towards that glow (`fade`) and
 /// the see-through tint over the picture (`tint_up`, `tint_down`). The default is clear
 /// open-ocean water (history-grade constants, no tint); the game sets it from the data
-/// (twoteam/behaviour_spec_two_team.md 5.14 (A): no light falls off with depth, the fade
-/// by distance alone, the tint the only effect of depth).
+/// (no light falls off with depth, the fade by distance alone, the tint the only effect of depth).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UnderwaterLook {
     /// Beam attenuation `c = a + b` (1/m): only the shape of the glow along a ray that
@@ -83,12 +82,11 @@ pub struct UnderwaterLook {
 /// The renderer's default fade with distance (metres, start and end): the stock and OAE
 /// `Underwater.Fog` (−4 and 18 in the scene's unit of ten metres), for a frame with no data.
 pub const UNDERWATER_FADE: glam::Vec2 = glam::Vec2::new(-40.0, 180.0);
-/// The scene's distance unit in metres: `Underwater.Fog`'s start and end count in it
-/// (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+/// The scene's distance unit in metres: `Underwater.Fog`'s start and end count in it.
 pub const UNDERWATER_FOG_UNIT_M: f32 = 10.0;
 /// How far out along the line of sight of the screen's top and bottom edges the tint's
 /// depth is taken, and the depth at which it is the down colour in full (metres;
-/// twoteam/behaviour_spec_two_team.md 5.14 (A; A? which edge takes which point)).
+/// A? which edge takes which point).
 pub const UNDERWATER_TINT_REACH: f32 = 100.0;
 
 /// Scale from the luminance of the data's under-water fog colour (linear light) to the
@@ -198,8 +196,8 @@ impl UnderwaterLook {
     /// glow of a ray that meets the surface. The albedo is the fog colour's luminance in
     /// linear light times [`UNDERWATER_FOG_GAIN`], in the hue of its display values raised
     /// to [`UNDERWATER_HUE_GAMMA`]. No light falls off with depth (`light_falloff` 0:
-    /// hulls are lit alike at any depth and the far water is the same colour at any depth,
-    /// twoteam/behaviour_spec_two_team.md 5.14 (A)); the fade and the tint are the
+    /// hulls are lit alike at any depth and the far water is the same colour at any depth;
+    /// `documentation/rendering/under-water/water-volume.md`); the fade and the tint are the
     /// renderer's defaults until [`Self::with_fade`] and [`Self::with_tint`] set the data's.
     pub fn from_fog(fog: glam::Vec3, extinction: f32) -> Self {
         let lin = srgb_to_linear_rgb;
@@ -257,7 +255,7 @@ impl UnderwaterLook {
     /// angle above level) from an eye `depth` metres under the surface: the depth of the
     /// point [`UNDERWATER_TINT_REACH`] out along it, the up colour at or above the surface,
     /// the down colour that deep or deeper, a straight blend between
-    /// (twoteam/behaviour_spec_two_team.md 5.14 (A)).
+    /// (`documentation/rendering/under-water/exposure-and-tint.md`).
     pub fn tint_along(&self, depth: f32, dir_y: f32) -> glam::Vec4 {
         let l = self.sanitized();
         let point = depth - UNDERWATER_TINT_REACH * dir_y;

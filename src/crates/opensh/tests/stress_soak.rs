@@ -637,8 +637,7 @@ impl Pilot {
 
         // The watches: a working room whose men tire to a low level is relieved by rested
         // men from the quarters, whatever she is doing (an engine room at None stops its
-        // drive, twoteam/crew_spec_two_team.md 7.2 (A); OAE's diesel watch gets there in
-        // about a day on the surface).
+        // drive, OAE's diesel watch gets there in about a day on the surface).
         self.relieve(&mut orders, &snap, now);
         // Water coming in (a hole from a collision or a hit): the damage-control team to
         // help the rooms' own men clear it (the extra `auto_repair_team`, on in the soak,

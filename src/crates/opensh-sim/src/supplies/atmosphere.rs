@@ -1,5 +1,4 @@
-//! The air the crew breathes submerged (`documentation/simulation/supplies.md`, "Breathing
-//! air"; twoteam/crew_spec_two_team.md 7.7, 7.8 (A)).
+//! The air the crew breathes submerged (`documentation/simulation/supplies.md`, "Breathing air").
 //!
 //! The air is used in steps of [`AIR_STEP`] (10 minutes of game time) while the boat does not
 //! count as surfaced (snorkelling counts as surfaced) and the realism option `LimitedO2` is
@@ -15,10 +14,9 @@
 //!   only the renewable part, the bottles used stay used.
 //!
 //! When the air reaches its end (stock: the type's hours; the packs: the bottles' end) every
-//! man aboard is lost at once (7.8 (A)); nothing harms the men before that moment. The air
+//! man aboard is lost at once; nothing harms the men before that moment. The air
 //! rule ends nothing else: the value is held at its end, "Can't breathe!" comes again at
-//! every step while submerged, and the boat stays with every station empty (7.8 (A), round
-//! 9).
+//! every step while submerged, and the boat stays with every station empty.
 
 /// Normal oxygen content of the air (percent).
 pub const O2_NORMAL: f64 = 21.0;
@@ -27,33 +25,33 @@ pub const O2_NORMAL: f64 = 21.0;
 /// hours ([`PACK_RENEWABLE_HOURS`]) run from 21 % down to it.
 pub const O2_BOTTLED: f64 = 17.5;
 
-/// The air is used (or reset) once per this many seconds of game time (twoteam/
-/// crew_spec_two_team.md 7.7 (A)).
+/// The air is used (or reset) once per this many seconds of game time.
 pub const AIR_STEP: f64 = 600.0;
 
 /// Stock: hours of air from the last surfacing, by boat type (II, VII, IX, XXI; the crew
-/// layout's type). twoteam/crew_spec_two_team.md 7.7 (A). The row is the boat's family,
+/// layout's type). The row is the boat's family,
 /// `Basic.cfg` `[SUBMARINE0..3]` (`crew::data::BoatLayout::for_class`): II = IIA, IID; VII =
-/// VIIB, VIIC, VIIC/41, VIIC/42; IX = IXB, IXC, IXC/40, IXD2; XXI (7.7 (A), round 9).
+/// VIIB, VIIC, VIIC/41, VIIC/42; IX = IXB, IXC, IXC/40, IXD2; XXI
+/// (`documentation/open-values/supplies.md`).
 pub const STOCK_AIR_HOURS: [f64; 4] = [30.0, 36.0, 40.0, 46.0];
 /// The packs: hours of renewable air at the reference crew and a factor of 1, by boat type
 /// (II, VII, IX, XXI); the set's `RenewableFactor` stretches them (OAE 3.5: about 19 / 22 /
-/// 24½ / 27 h; GWX 2: about 11 / 12½ / 14 / 15½ h). twoteam/crew_spec_two_team.md 7.7 (A;
-/// values fixed in the packs' patch, no data key; the rows by family as [`STOCK_AIR_HOURS`]).
+/// 24½ / 27 h; GWX 2: about 11 / 12½ / 14 / 15½ h). The values are fixed in the packs'
+/// patch, no data key; the rows by family as [`STOCK_AIR_HOURS`].
 pub const PACK_RENEWABLE_HOURS: [f64; 4] = [5.5, 6.25, 7.0, 7.75];
 /// The packs: hours of bottles at the reference crew and a factor of 1, by boat type; the
 /// set's `BottledFactor` stretches them (OAE 1: about 35 / 44 / 49 / 98 h; GWX 2.5: about
-/// 89 / 110 / 122 / 245 h; 7.7 (A), as [`PACK_RENEWABLE_HOURS`]).
+/// 89 / 110 / 122 / 245 h; as [`PACK_RENEWABLE_HOURS`]).
 pub const PACK_BOTTLED_HOURS: [f64; 4] = [35.5, 44.0, 49.0, 98.0];
 /// The packs: the reference crew of each boat type (men aboard) the hours above hold at;
-/// more men shorten both in proportion (7.7 (A), as [`PACK_RENEWABLE_HOURS`]).
+/// more men shorten both in proportion (as [`PACK_RENEWABLE_HOURS`]).
 pub const PACK_REFERENCE_CREW: [f64; 4] = [25.0, 37.0, 44.0, 50.0];
-/// The packs' load factor while repairs are under way (7.7 (A)).
+/// The packs' load factor while repairs are under way.
 pub const REPAIR_LOAD: f64 = 1.5;
-/// ... while torpedoes are reloaded inside the boat (7.7 (A)).
+/// ... while torpedoes are reloaded inside the boat.
 pub const RELOAD_LOAD: f64 = 1.3;
-/// ... rigged for silent running with nothing heavier going on (7.7 (A; A? that it needs
-/// silent running and nothing else)).
+/// ... rigged for silent running with nothing heavier going on (A? that it needs
+/// silent running and nothing else).
 pub const SILENT_LOAD: f64 = 0.7;
 
 /// Which air model the data set expects.
@@ -155,8 +153,7 @@ impl Atmosphere {
     /// Runs the step clock for `dt` seconds; at each full [`AIR_STEP`] the air is used one
     /// step (`using`: submerged with `LimitedO2` on) or reset. Returns true when a step in
     /// this call ended with the air at its end: the step that spends it and every step
-    /// after it while submerged ("Can't breathe!" every 10 minutes; twoteam/
-    /// crew_spec_two_team.md 7.8 (A), round 9).
+    /// after it while submerged ("Can't breathe!" every 10 minutes).
     pub fn tick(&mut self, model: AirModel, b: &Breathing, using: bool, dt: f64) -> bool {
         self.clock += dt.max(0.0);
         let mut spent = false;
@@ -269,8 +266,7 @@ pub struct Work {
 
 /// The packs' load factor: the highest that applies of repairs [`REPAIR_LOAD`], an inside
 /// reload [`RELOAD_LOAD`] and normal 1; [`SILENT_LOAD`] rigged for silent running with
-/// neither (twoteam/crew_spec_two_team.md 7.7 (A; A? that ×0.7 needs silent running and
-/// nothing else)). Stock has no load factor.
+/// neither (A? that ×0.7 needs silent running and nothing else). Stock has no load factor.
 pub fn load(w: &Work) -> f64 {
     if w.repairing {
         REPAIR_LOAD
@@ -333,8 +329,7 @@ mod tests {
 
     #[test]
     fn spent_air_is_called_again_every_step_while_submerged() {
-        // "Can't breathe!" every 10 minutes submerged once the air is spent, never on the
-        // surface (twoteam/crew_spec_two_team.md 7.8 (A), round 9).
+        // "Can't breathe!" every 10 minutes submerged once the air is spent, never on the surface.
         let m = AirModel::Stock;
         let mut a = Atmosphere {
             used: 1.0,

@@ -320,7 +320,7 @@ fn gyro_turn_to_course() {
     assert!((b.heading - PI / 2.0).abs() < 1e-9, "{}", b.heading);
     // 10 m straight, a quarter circle of the gyro turn radius, then straight east; the turn's
     // rate is fixed by the set speed, so the path is a little tighter while the torpedo
-    // gathers speed (twoteam/behaviour_spec_two_team.md 2.8 (A), round 7).
+    // gathers speed.
     let r = opensh_sim::weapons::TURN_RADIUS;
     let wide = -33.5 - HALF_TORPEDO - opensh_sim::weapons::GYRO_TURN_AFTER - r;
     assert!(
@@ -329,7 +329,7 @@ fn gyro_turn_to_course() {
         b.position
     );
     assert!(b.position.x > r);
-    // Held by the pitch toward the set depth (2.20 (A)), not exactly on it.
+    // Held by the pitch toward the set depth, not exactly on it.
     assert!((b.depth() - 4.0).abs() < 0.3, "{}", b.depth());
 }
 
@@ -747,8 +747,7 @@ fn heading_deg(b: &Body) -> f64 {
 #[test]
 fn fat_ladder_follows_its_dials() {
     use opensh_sim::TdcCommand::{PatternLeg, PatternStarboard, StraightRun};
-    // The pattern's turns on their own 105 m circle, the first leg half the set leg
-    // (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+    // The pattern's turns on their own 105 m circle, the first leg half the set leg.
     let radius = opensh_sim::weapons::PATTERN_TURN_RADIUS;
     let turn = PI * radius; // a 180° turn on the pattern's circle
     for starboard in [true, false] {
@@ -1153,8 +1152,8 @@ fn stress_weapons_dated_failures_follow_the_period_and_the_switch() {
     let c = failure_counts(19391015, Pistol::Impact, 4.0, 200, true);
     assert!(c[1] <= 10 && c[2] == 0 && c[0] >= 185, "{c:?}");
     // Magnetic pistol under the keel in a calm sea: no premature (the hazard is the sea state
-    // × the rating × speed ÷ range, none in a calm: twoteam/behaviour_spec_two_team.md 2.6
-    // (A); the scenario's sea is otherwise state 2, which gives about 12 % here; the rates
+    // × the rating × speed ÷ range, none in a calm;
+    // the scenario's sea is otherwise state 2, which gives about 12 % here; the rates
     // themselves are checked in `weapons::reliability`).
     let c = failure_counts_in(19391015, Pistol::Magnetic, 8.5, 200, true, 0.0);
     assert!(c[2] == 0, "{c:?}");
@@ -1172,7 +1171,7 @@ fn electric_torpedoes_run_at_their_set_depth_at_any_date() {
     if let ClassParams::Torpedo(p) = &mut electric.params {
         p.propulsion = opensh_sim::weapons::Propulsion::Electric;
     }
-    // No depth error (twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+    // No depth error (A?).
     for (date, want) in [(19410601, 4.0), (19420601, 4.0)] {
         let (mut state, boat, _) = scenario_with(fit_of(electric.clone()), None);
         state.realism.dud_torpedoes = true;
@@ -1186,9 +1185,8 @@ fn electric_torpedoes_run_at_their_set_depth_at_any_date() {
 #[test]
 fn torpedoes_are_seen_only_close_steam_and_electric_alike() {
     use opensh_sim::weapons::{Propulsion, wake};
-    // twoteam/ai_escorts_spec_two_team.md 6.2 (A): never beyond the visibility, counted
-    // as at most 600 m; no shortest distance; the drive makes no difference
-    // (twoteam/behaviour_spec_two_team.md 2.9 (A)).
+    // Never beyond the visibility, counted
+    // as at most 600 m; no shortest distance; the drive makes no difference.
     for propulsion in [Propulsion::Steam, Propulsion::Electric] {
         for range in [170.0, 1200.0] {
             let mut class = torpedo_class();
@@ -1226,8 +1224,7 @@ fn ships_turn_hard_away_from_a_torpedo_they_see() {
     if let ClassParams::Torpedo(p) = &mut class.params {
         p.propulsion = Propulsion::Steam;
     }
-    // The first seed whose lookouts see the torpedo (6.2 (A): one draw per ship and
-    // torpedo).
+    // The first seed whose lookouts see the torpedo (one draw per ship and torpedo).
     for seed in 0..40 {
         let (mut state, boat, ship) = scenario_with(
             fit_of(class.clone()),
@@ -1249,8 +1246,7 @@ fn ships_turn_hard_away_from_a_torpedo_they_see() {
             body.heading,
             opensh_core::angle::bearing_of(w.position - body.position),
         );
-        // A helmsman holding its course puts the rudder hard over away from it
-        // (twoteam/ai_escorts_spec_two_team.md 6.3 (A)).
+        // A helmsman holding its course puts the rudder hard over away from it.
         state
             .ai
             .set_route(ship, opensh_sim::ai::Route::new(Vec::new(), 0.0));

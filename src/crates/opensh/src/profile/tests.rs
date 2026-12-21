@@ -53,10 +53,10 @@ fn tuning_from_the_built_in_profiles() {
     assert!(!gwx.torpedo.wave_depth_failure);
     assert!(gwx.dive_waits_for_transfer);
     assert!(!gwx.silent_depth_creep && !stock.silent_depth_creep);
-    // GWX ships the patch's periscope rule off (twoteam/diving_spec_two_team.md 7.2 (A)).
+    // GWX ships the patch's periscope rule off.
     assert_eq!(gwx.periscope_max_speed, None);
     assert_eq!(gwx.periscope_blur_speed, None);
-    // The packs' crash-dive tank fix (4.4 (A)).
+    // The packs' crash-dive tank fix.
     assert!(gwx.crash_tank_fix && oae.crash_tank_fix && !stock.crash_tank_fix);
     // The night-vision factor is kept; it acts only with its pack option.
     assert_eq!(gwx.night_visibility, 0.5);
@@ -83,8 +83,7 @@ fn tuning_from_the_built_in_profiles() {
     // The living world: stock has no orders, packs, kill reports, fog grounding or
     // pack U-tanker rules (the observer, 2026-12-14); the packs as their documents say.
     let world = |id| world_rules(&ProfileSettings::built_in(id));
-    // Stock: 12 hours between the player's contact reports
-    // (twoteam/crew_reports_spec_two_team.md 9.2 (A)).
+    // Stock: 12 hours between the player's contact reports.
     assert_eq!(
         world(ProfileId::Stock),
         opensh_campaign::world::WorldRules {

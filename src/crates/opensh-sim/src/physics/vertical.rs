@@ -10,8 +10,8 @@
 //! in the boat's rooms (the damage's load points) and the trim tanks ([`trim_tanks`]) weigh
 //! at their own places, so they trim her too ([`weight_moment`]). The planes' forces
 //! ([`plane_force`]), the out-of-trim weight and the hull's own resistance move her; no
-//! limit on the path angle or the vertical speed (twoteam/diving_spec_two_team.md 3.1, 3.3,
-//! 4.1, 9.4, 9.5 (A), rounds 4 and 6).
+//! limit on the path angle or the vertical speed
+//! (`documentation/simulation/depth/datum-and-buoyancy.md`).
 
 use std::f64::consts::PI;
 
@@ -32,30 +32,33 @@ pub const AWASH_DEPTH: f64 = 1.3;
 pub const RESERVE_SHARE: f64 = 0.135;
 /// The steepest hull angle the stern planes order, bow down or up, in any depth change
 /// (crash dives and blows included): 14° at 20 m or more from the ordered depth, in
-/// proportion to the depth error below that ([`ordered_pitch`]; twoteam/diving_spec_two_team.md
-/// 3.3 (A)). The hull settles short of it, where the planes' force meets her righting
-/// ([`stern_plane_share`], [`righting_moment`]).
+/// proportion to the depth error below that ([`ordered_pitch`];
+/// `documentation/simulation/depth/planes-and-hull-motion.md`). The hull settles short of it, where
+/// the planes' force meets her righting ([`stern_plane_share`], [`righting_moment`]).
 pub const ORDERED_PITCH: f64 = 14.0 * DEG;
 /// Depth error (m) at which the stern planes order the full [`ORDERED_PITCH`]
-/// (twoteam/diving_spec_two_team.md 3.3 (A)).
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`).
 pub const ORDERED_PITCH_ERROR: f64 = 20.0;
 /// The stern planes' order per unit of the angle gap's sine: about 13⅓, so full plane at
-/// about 4.3° of gap with the hull still (twoteam/diving_spec_two_team.md 3.3 (A), round 4) ...
+/// about 4.3° of gap with the hull still
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`) ...
 pub const STERN_GAP_GAIN: f64 = 40.0 / 3.0;
 /// ... eased by the pitch rate (rad/s) times this: a pitch rate counts as about 7½ s of
-/// gap (3.3 (A)).
+/// gap (`documentation/simulation/depth/planes-and-hull-motion.md`).
 pub const STERN_RATE_GAIN: f64 = 100.0;
 /// The bow planes are full over at this depth error (m) with the boat not moving
-/// vertically (twoteam/diving_spec_two_team.md 3.2 (A)) ...
+/// vertically (`documentation/simulation/depth/planes-and-hull-motion.md`) ...
 pub const BOW_FULL_ERROR: f64 = 4.0;
 /// ... and back to level when she sinks or rises at the remaining error over this many
-/// seconds (3.2 (A): about a sixteenth of the error per second).
+/// seconds (`documentation/simulation/depth/planes-and-hull-motion.md`; about a sixteenth of the
+/// error per second).
 pub const BOW_LEVEL_TIME: f64 = 16.0;
 
 /// The hull angle the stern planes order (rad, + = bow up) for a depth error `error` (m;
 /// positive with the ordered depth deeper): [`ORDERED_PITCH`] in proportion to the error, full at
-/// [`ORDERED_PITCH_ERROR`] (twoteam/diving_spec_two_team.md 3.3 (A)). The hull settles short
-/// of it where the stern planes' moment meets the hull's righting ([`righting_moment`]).
+/// [`ORDERED_PITCH_ERROR`] (`documentation/simulation/depth/planes-and-hull-motion.md`). The hull
+/// settles short of it where the stern planes' moment meets the hull's righting
+/// ([`righting_moment`]).
 pub fn ordered_pitch(error: f64) -> f64 {
     -ORDERED_PITCH * (error / ORDERED_PITCH_ERROR).clamp(-1.0, 1.0)
 }
@@ -63,7 +66,7 @@ pub fn ordered_pitch(error: f64) -> f64 {
 /// The bow planes' share of full over (−1..1, + = rise) for a depth error `error` (m, + =
 /// the ordered depth deeper) at vertical speed `w` (m/s, + = up): full at
 /// [`BOW_FULL_ERROR`] with no vertical speed, level when she closes at the error over
-/// [`BOW_LEVEL_TIME`] (twoteam/diving_spec_two_team.md 3.2 (A)).
+/// [`BOW_LEVEL_TIME`] (`documentation/simulation/depth/planes-and-hull-motion.md`).
 pub fn bow_plane_share(error: f64, w: f64) -> f64 {
     -((error + BOW_LEVEL_TIME * w) / BOW_FULL_ERROR).clamp(-1.0, 1.0)
 }
@@ -71,67 +74,68 @@ pub fn bow_plane_share(error: f64, w: f64) -> f64 {
 /// The stern planes' share of full over (−1..1, + = rise) holding the hull at `wanted`
 /// pitch (rad) at pitch `pitch` turning at `rate` (rad/s, + = bow up): the gap's sine times
 /// [`STERN_GAP_GAIN`] less the pitch rate times [`STERN_RATE_GAIN`], within full plane
-/// (twoteam/diving_spec_two_team.md 3.3 (A), round 4: the easing is part of the rule). A
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`; the easing is part of the rule). A
 /// rise (+) pitches the bow up.
 pub fn stern_plane_share(wanted: f64, pitch: f64, rate: f64) -> f64 {
     (STERN_GAP_GAIN * (wanted - pitch).sin() - STERN_RATE_GAIN * rate).clamp(-1.0, 1.0)
 }
 
 /// A plane or a hull section out of the water keeps this share of its force or resistance
-/// (twoteam/diving_spec_two_team.md 3.1, 9.4 (A): "a small share", about an eight-hundredth).
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`; "a small share", about an
+/// eight-hundredth).
 pub const OUT_OF_WATER_SHARE: f64 = 1.0 / 800.0;
-/// The hull is taken as six sections (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
+/// The hull is taken as six sections.
 pub const HULL_SECTIONS: usize = 6;
 /// The dive (negative) tank's volume as a share of the reserve buoyancy: one tenth, so
 /// half full (her trim) she is neutral and full or empty heavy or light by a twentieth of
-/// the reserve (stock VIIC about 5.2 t; twoteam/diving_spec_two_team.md 2.1 (A)).
+/// the reserve (stock VIIC about 5.2 t; `documentation/simulation/depth/dive-sequence.md`).
 pub const DIVE_TANK_SHARE: f64 = 0.1;
 /// The dive tank's vent floods up to this (kg/s, a litre a kilogram) times the sea
 /// pressure's share ([`super::dive::flood_share`]) in a fast order: a VIIC's tank from
-/// half to full in about 15 s near the surface (twoteam/diving_spec_two_team.md 2.4 (A)).
+/// half to full in about 15 s near the surface (`documentation/simulation/depth/dive-sequence.md`).
 pub const DIVE_VENT_RATE: f64 = 1000.0;
 /// The pumps move this much (kg/s) near the surface, falling in a straight line with the
 /// depth to nothing at [`PUMP_DEPTH`], times the pumps' health; they fill and empty the
-/// dive tank in an ordinary order (twoteam/diving_spec_two_team.md 2.4, 2.6 (A)).
+/// dive tank in an ordinary order (`documentation/simulation/depth/dive-sequence.md`).
 pub const DIVE_PUMP_RATE: f64 = 25.0;
 /// Seconds to flood the main tanks at the full rate where the data gives no ballast
-/// rate: the stock VIIC's 104 long tons at 10 000 l/s (twoteam/diving_spec_two_team.md 2.2
-/// (A); the boat's own `ManBT_flood_speed` otherwise,
+/// rate: the stock VIIC's 104 long tons at 10 000 l/s (`documentation/open-values/motion.md`;
+/// the boat's own `ManBT_flood_speed` otherwise,
 /// [`SubmarineHandling::flood_time`](super::handling::SubmarineHandling::flood_time)).
 pub const FLOOD_TIME: f64 = 104.0 * super::params::LONG_TON / 10_000.0;
-/// The compressed-air store's full pressure (atm; twoteam/diving_spec_two_team.md 5.3 (A)).
+/// The compressed-air store's full pressure (atm;
+/// `documentation/simulation/depth/dive-sequence.md`).
 pub const AIR_STORE_PRESSURE: f64 = 205.0;
 /// The ordinary blow's supply pressure (atm): the store's, but no more than this
-/// (twoteam/diving_spec_two_team.md 5.1 (A)).
+/// (`documentation/simulation/depth/dive-sequence.md`).
 pub const ORDINARY_BLOW_PRESSURE: f64 = 12.0;
 /// Air blows this many litres a second for each atmosphere by which the supply exceeds the
-/// sea pressure, divided by the sea pressure (twoteam/diving_spec_two_team.md 5.1, 5.2 (A):
-/// 700 l/s near the surface, 500 at 10 m and 300 at 20 m on the ordinary 12 atm; from a
+/// sea pressure, divided by the sea pressure
+/// (700 l/s near the surface, 500 at 10 m and 300 at 20 m on the ordinary 12 atm; from a
 /// full store about 2 900 l/s at 60 m).
 pub const BLOW_RATE_PER_ATM: f64 = 100.0;
 /// The ordinary blow uses compressed air only with the keel shallower than this many
-/// times the submerged draught (twoteam/diving_spec_two_team.md 5.1 (A?): about 20-25 m for
-/// a VIIC-sized hull).
+/// times the submerged draught (`documentation/simulation/depth/dive-sequence.md`; A?; about 20-25
+/// m for a VIIC-sized hull).
 pub const AIR_BLOW_LINE: f64 = 2.5;
 /// The diesels' exhaust blows the main ballast with the keel shallower than this (m, two
-/// atmospheres; twoteam/diving_spec_two_team.md 5.1 (A), round 4) ...
+/// atmospheres; `documentation/simulation/depth/dive-sequence.md`) ...
 pub const EXHAUST_DEPTH: f64 = 10.3;
 /// ... at this (l/s, kg/s) for each diesel-driven screw at full ordered revolutions, over
-/// the sea pressure in atmospheres (5.1 (A): about 1 200 l/s for both near the surface, 600
-/// at 10 m) ...
+/// the sea pressure in atmospheres (`documentation/simulation/depth/dive-sequence.md`; about 1 200
+/// l/s for both near the surface, 600 at 10 m) ...
 pub const EXHAUST_PER_SCREW: f64 = 600.0;
-/// ... and while it gives more than this (kg/s) the compressed air stops
-/// (twoteam/diving_spec_two_team.md 5.1 (A)).
+/// ... and while it gives more than this (kg/s) the compressed air stops.
 pub const EXHAUST_AIR_STOP: f64 = 300.0;
 /// An emergency blow's fast blow at the store's full pressure stops once the main ballast
-/// passes this share on its way down (twoteam/diving_spec_two_team.md 5.2 (A)).
+/// passes this share on its way down (`documentation/simulation/depth/dive-sequence.md`).
 pub const EMERGENCY_FAST_SHARE: f64 = 0.9;
 /// The store is sized so that the whole main ballast blown at this keel depth (m) takes it
-/// from [`AIR_STORE_PRESSURE`] down to the sea pressure there (twoteam/diving_spec_two_team.md
-/// 5.3 (A), round 4: fixed for every boat, not data).
+/// from [`AIR_STORE_PRESSURE`] down to the sea pressure there
+/// (`documentation/simulation/depth/dive-sequence.md`; fixed for every boat, not data).
 pub const AIR_COST_DEPTH: f64 = 80.0;
 /// Keel depth (m) of one more atmosphere of sea pressure: 10.3 m, about 0.097 atm a metre
-/// (twoteam/diving_spec_two_team.md 5.1, 5.3 (A); the vents' [`super::dive::FLOOD_SHARE_DEPTH`]).
+/// (the vents' [`super::dive::FLOOD_SHARE_DEPTH`]).
 pub const SEA_ATM_DEPTH: f64 = 10.3;
 
 /// The sea pressure (atm, absolute) at keel depth `keel` (m): 1 + d / [`SEA_ATM_DEPTH`].
@@ -140,7 +144,7 @@ pub fn sea_pressure(keel: f64) -> f64 {
 }
 
 /// Atmospheres of the store the whole main ballast costs per atmosphere of sea pressure:
-/// (205 − p(80 m)) / p(80 m), about 22.4 (twoteam/diving_spec_two_team.md 5.3 (A): "about
+/// (205 − p(80 m)) / p(80 m), about 22.4 (`documentation/simulation/depth/dive-sequence.md`; "about
 /// 22.5"; whole main ballast about 22 atm at the surface, 44 at 10 m, 196 at 80 m).
 pub fn air_cost_factor() -> f64 {
     let p = sea_pressure(AIR_COST_DEPTH);
@@ -149,7 +153,8 @@ pub fn air_cost_factor() -> f64 {
 
 /// The diesels' exhaust (kg/s) at keel depth `keel` with the diesel-driven screws at
 /// `screws` (the sum of their ordered revolution shares, 0..2): [`EXHAUST_PER_SCREW`] each
-/// over the sea pressure; none deeper than [`EXHAUST_DEPTH`] (5.1 (A)).
+/// over the sea pressure; none deeper than [`EXHAUST_DEPTH`]
+/// (`documentation/simulation/depth/dive-sequence.md`).
 pub fn exhaust_rate(screws: f64, keel: f64) -> f64 {
     if keel >= EXHAUST_DEPTH {
         return 0.0;
@@ -167,14 +172,14 @@ pub fn air_blow_rate(supply: f64, keel: f64) -> f64 {
 /// The share of the store (0..1) that blowing `kg` of water costs at keel depth `keel` for
 /// a boat of reserve `reserve` (kg): its share of the main ballast times
 /// [`air_cost_factor`] times the sea pressure, in atmospheres of the store's 205
-/// (twoteam/diving_spec_two_team.md 5.3 (A), round 4).
+/// (`documentation/simulation/depth/dive-sequence.md`).
 pub fn air_cost(kg: f64, keel: f64, reserve: f64) -> f64 {
     kg / reserve.max(1.0) * air_cost_factor() * sea_pressure(keel) / AIR_STORE_PRESSURE
 }
 
 /// Time to recharge the HP air from empty to full (s) for [`AIR_RECHARGE_RESERVE`] of
 /// reserve: about 8 h for a stock VIIC; a boat's time is in proportion to her reserve
-/// (twoteam/diving_spec_two_team.md 5.4 (A; A? for the 8 h, from the reserve as read)).
+/// (A? for the 8 h, from the reserve as read).
 pub const AIR_RECHARGE_TIME: f64 = 8.0 * 3600.0;
 /// The reserve (kg) [`AIR_RECHARGE_TIME`] is for: the stock VIIC's 865 − 761 long tons.
 pub const AIR_RECHARGE_RESERVE: f64 = 104.0 * super::params::LONG_TON;
@@ -189,8 +194,8 @@ pub fn air_recharge(reserve: f64) -> f64 {
 /// trim pump 18-21.5 m³/h (`documentation/simulation/physics-review-submarine.md` item 2);
 /// about 55 m³/h.
 pub const PUMP_RATE: f64 = 15.0;
-/// Depth (m) at which the pumps no longer work against the sea pressure (about 180 m,
-/// twoteam/behaviour_spec_two_team.md 6.16 (A)).
+/// Depth (m) at which the pumps no longer work against the sea pressure (about 180 m;
+/// `documentation/simulation/damage-control.md`).
 pub const PUMP_DEPTH: f64 = 180.0;
 /// Water the crew's trim and compensating tanks can take in against flood water, as a share
 /// of the submerged mass (only with the extra `crew_trim_compensation`; tunable
@@ -292,8 +297,9 @@ pub fn crew_trim(state: &crate::state::SimState) -> Option<CrewTrim> {
 /// Below this speed (m/s) the planes do nothing.
 pub const PLANE_MIN_SPEED: f64 = 0.1;
 
-/// A data set's snorkel rule (`Tuning::snorkel_wind`; OAE, twoteam/diving_spec_two_team.md
-/// 6.3 (A)): it takes hold after this long on the snorkel's diesels (s) ...
+/// A data set's snorkel rule (`Tuning::snorkel_wind`; OAE;
+/// `documentation/simulation/depth/trim-snorkel-and-crash-dive.md`): it takes hold after this long
+/// on the snorkel's diesels (s) ...
 pub const SNORKEL_RULE_DELAY: f64 = 20.0;
 /// ... with the gauge (keel) deeper than this (m) ...
 pub const SNORKEL_RULE_DEPTH: f64 = 10.0;
@@ -305,8 +311,8 @@ pub const SNORKEL_WIND_SHARE: f64 = 0.25;
 pub const SNORKEL_CLOSED_SHARE: f64 = 0.0;
 
 /// The telegraph cap (share of the snorkel's flank) a data set's snorkel rule sets in
-/// `limit`; `None` with no rule (stock, GWX as shipped: the diesels' full power,
-/// twoteam/diving_spec_two_team.md 6.2 (A)).
+/// `limit`; `None` with no rule (stock, GWX as shipped: the diesels' full power;
+/// `documentation/simulation/depth/trim-snorkel-and-crash-dive.md`).
 pub fn snorkel_cap(limit: crate::tuning::SnorkelLimit) -> Option<f64> {
     use crate::tuning::SnorkelLimit as L;
     match limit {
@@ -319,14 +325,13 @@ pub fn snorkel_cap(limit: crate::tuning::SnorkelLimit) -> Option<f64> {
 
 /// A margin below the class's periscope or snorkel depth (m) within which the radio still
 /// works (`Depths::radio_depth`), and the snorkel works on a boat whose snorkel head we do
-/// not find (`SubmarineParams::snorkel_line`). *Ours* (review item 4; not the rule,
-/// twoteam/answers_round9_boat.md confB DIV 6.1 (A)).
+/// not find (`SubmarineParams::snorkel_line`). *Ours* (review item 4; not the rule;
+/// `documentation/ui/officer-orders.md`).
 pub const SNORKEL_DEPTH_MARGIN: f64 = 1.5;
 
 /// Whether a crash dive may be ordered at keel depth `keel`: not from the data's
 /// `CrashDepth`, the crash dive's target, or deeper (the observer, 2026-12-13: "the game
-/// won't start a crash dive if she's already deeper"; twoteam/diving_spec_two_team.md 1.2
-/// (A): ignored at or below it).
+/// won't start a crash dive if she's already deeper"; ignored at or below it).
 pub fn crash_allowed(depths: &super::params::Depths, keel: f64) -> bool {
     keel < depths.crash
 }
@@ -417,13 +422,13 @@ impl Vertical {
 /// Where a level boat whose `.sim` mass is her surfaced displacement floats with the main
 /// tanks `flood` full (m below her surfaced trim, the gauge's datum the surfaced draught):
 /// the band's buoyancy carries the ballast's share, `flood · (T_sub − T_surf)`
-/// (twoteam/diving_spec_two_team.md 1.5, 4.1 (A), round 6).
+/// (`documentation/simulation/depth/datum-and-buoyancy.md`).
 pub fn float_depth(flood: f64, surfaced: f64, submerged: f64) -> f64 {
     flood.clamp(0.0, 1.0) * (submerged - surfaced).max(0.0)
 }
 
 /// The pumps' rate on the dive tank at keel depth `keel` (kg/s): [`DIVE_PUMP_RATE`]`·max(0,
-/// 1 − d/d_pump)` (twoteam/diving_spec_two_team.md 2.6 (A)).
+/// 1 − d/d_pump)` (`documentation/simulation/depth/dive-sequence.md`).
 pub fn dive_pump_rate(keel: f64) -> f64 {
     DIVE_PUMP_RATE * (1.0 - keel.max(0.0) / PUMP_DEPTH).max(0.0)
 }
@@ -440,7 +445,7 @@ pub fn pump_rate(depth: f64) -> f64 {
 pub const SCREW_COVER: f64 = 1.0;
 /// The force across one pair of planes (N, along the plane's normal, + = up on a level
 /// plane): the cross-flow `cross` (m/s) times one plus it, times the `.sim`'s plane `drag`
-/// times the boat's mass `mass` (kg; twoteam/diving_spec_two_team.md 3.1 (A), round 4).
+/// times the boat's mass `mass` (kg).
 pub fn plane_force(cross: f64, drag: f64, mass: f64) -> f64 {
     cross * (1.0 + cross.abs()) * drag * mass
 }
@@ -455,7 +460,7 @@ pub fn cross_flow(u: f64, normal: f64, angle: f64) -> f64 {
 
 /// The hull's resistance at one section to its normal speed `v` (m/s) with the coefficient
 /// `coeff` (the `.sim`'s `drag` `UD` line, blended by the section's depth) over a section
-/// of `mass` (kg): `−c·m·v·(1 + |v|)` (N; twoteam/diving_spec_two_team.md 9.4 (A)).
+/// of `mass` (kg): `−c·m·v·(1 + |v|)` (N).
 pub fn section_resistance(v: f64, coeff: f64, mass: f64) -> f64 {
     -coeff * mass * v * (1.0 + v.abs())
 }
@@ -464,7 +469,7 @@ pub fn section_resistance(v: f64, coeff: f64, mass: f64) -> f64 {
 /// depth `d` (m) between the surfaced draught `surfaced` and the submerged `submerged`:
 /// `(wet, under)`: `wet` rises from [`OUT_OF_WATER_SHARE`] out of the water to 1 at the
 /// surfaced draught, `under` from 0 there to 1 at the submerged draught
-/// (twoteam/diving_spec_two_team.md 4.1, 9.4 (A), round 4).
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`).
 pub fn section_band(d: f64, surfaced: f64, submerged: f64) -> (f64, f64) {
     let wet = if surfaced > 0.0 {
         (d / surfaced).clamp(OUT_OF_WATER_SHARE, 1.0)
@@ -499,7 +504,7 @@ pub struct HullSection {
 /// scaled by twice the after share and the after ones by twice the forward share, so the
 /// shares balance about the centre of gravity, which lies at `forward` of the length from
 /// its aft end: the sections sit a quarter and three quarters of the way from it to each
-/// end (twoteam/diving_spec_two_team.md 4.1 (A), rounds 6 and 7; `length` the hull part's
+/// end (`documentation/simulation/depth/datum-and-buoyancy.md`; `length` the hull part's
 /// box, [`SubmarineParams::section_length`]). The two side by side count alike here (the
 /// hull does not roll in this model).
 pub fn hull_sections(length: f64, forward: f64) -> [HullSection; HULL_SECTIONS] {
@@ -527,8 +532,7 @@ pub fn hull_sections(length: f64, forward: f64) -> [HullSection; HULL_SECTIONS] 
 /// The whole hull's buoyancy (kg) at a keel depth `d` (m) by the band: from nothing out of
 /// the water in a straight line to the surfaced displacement `surfaced_disp` at the surfaced
 /// draught `surfaced`, then to the submerged displacement `submerged_disp` at the submerged
-/// draught `submerged`, and that deeper (twoteam/diving_spec_two_team.md 4.1 (A), round 6).
-/// A section carries its share of it at its own keel depth.
+/// draught `submerged`, and that deeper. A section carries its share of it at its own keel depth.
 pub fn band_buoyancy(
     d: f64,
     surfaced: f64,
@@ -558,8 +562,7 @@ pub struct SectionAt {
     pub wet: f64,
     pub under: f64,
     /// Height above the centre of gravity (m, + = up) where its buoyancy and resistance act:
-    /// the middle of its immersed part, at most half the submerged draught above the keel
-    /// (twoteam/diving_spec_two_team.md 3.3, 4.1, 9.4 (A), round 6).
+    /// the middle of its immersed part, at most half the submerged draught above the keel.
     pub height: f64,
     /// Its buoyancy (kg-equivalent, up).
     pub buoyancy: f64,
@@ -578,7 +581,7 @@ pub fn gc_height(p: &SubmarineParams) -> f64 {
 /// The six sections of boat `p` with her reference point at depth `depth` (m) and pitched
 /// `pitch` (rad, + = bow up): each section's keel depth is the centre of gravity's depth
 /// (the gauge less `gc_height`) plus `gc_height`·cos θ less its place times sin θ
-/// (twoteam/diving_spec_two_team.md 4.1 (A), round 6: one datum for the gauge and the band,
+/// (one datum for the gauge and the band,
 /// the surfaced draught, which the data sets as [`Depths::keel`](super::Depths::keel) too;
 /// the sea's own motion is not counted, A?).
 pub fn sections_at(p: &SubmarineParams, depth: f64, pitch: f64) -> [SectionAt; HULL_SECTIONS] {
@@ -604,7 +607,7 @@ pub fn sections_at(p: &SubmarineParams, depth: f64, pitch: f64) -> [SectionAt; H
 
 /// The hull's share of the submerged resistance ahead (0..1) with her reference point at
 /// `depth` (m) and pitched `pitch` (rad): the sections' `under` by their shares
-/// (twoteam/diving_spec_two_team.md 4.1 (A)).
+/// (`documentation/rendering/effects/wake-physics.md`).
 pub fn submerged_share(p: &SubmarineParams, depth: f64, pitch: f64) -> f64 {
     sections_at(p, depth, pitch)
         .iter()
@@ -615,7 +618,7 @@ pub fn submerged_share(p: &SubmarineParams, depth: f64, pitch: f64) -> f64 {
 /// The coefficients `k` of the resistance ahead `k·u·(1 + u)` (N per (m/s)²), surfaced and
 /// submerged: the plant's power over `(V + 1)·V²` (the diesels', the motors'), or where an
 /// engine's power or top speed is 0 the `.sim`'s `FR` line times the boat's mass
-/// (twoteam/diving_spec_two_team.md 4.1, 9.4 (A), round 6). With neither (hand-built test
+/// (`documentation/simulation/depth/dive-sequence.md`). With neither (hand-built test
 /// boats; no set's boat lacks both), the hull that reaches its top speed in about
 /// [`model::DEFAULT_T90`] as a ship without power data does (*ours*).
 pub fn ahead_coefficients(p: &SubmarineParams) -> [f64; 2] {
@@ -658,22 +661,21 @@ pub fn section_ahead(s: &SectionAt, k: [f64; 2]) -> f64 {
 
 /// A section's resistance (N, against `v`) cut so that within one step `dt` it at most stops
 /// the section's own motion `v` (m/s) for its mass `mass` (kg): `min(|f|, m·|v|/dt)`
-/// (twoteam/diving_spec_two_team.md 9.4 (A), round 6: no step overshoots).
+/// (`documentation/simulation/depth/planes-and-hull-motion.md`; no step overshoots).
 pub fn no_overshoot(f: f64, v: f64, mass: f64, dt: f64) -> f64 {
     let most = mass * v.abs() / dt;
     f.clamp(-most, most)
 }
 
 /// The hull's moving mass (kg): the `.sim`'s mass and all the water in her tanks and flooded
-/// compartments, `water` (kg), no added mass of the sea (twoteam/diving_spec_two_team.md 9.5
-/// (A), round 6).
+/// compartments, `water` (kg), no added mass of the sea
+/// (`documentation/simulation/depth/datum-and-buoyancy.md`).
 pub fn moving_mass(p: &SubmarineParams, water: f64) -> f64 {
     (p.ship.mass + water).max(1.0)
 }
 
 /// The pitch inertia (kg·m²) of a hull of `mass` (kg), `length` and submerged draught
-/// `draught` (m): `m·(L² + T²) / 12`, a solid block (twoteam/diving_spec_two_team.md 9.5
-/// (A), round 6).
+/// `draught` (m): `m·(L² + T²) / 12`, a solid block.
 pub fn pitch_inertia(mass: f64, length: f64, draught: f64) -> f64 {
     mass * (length * length + draught * draught) / 12.0
 }
@@ -765,13 +767,13 @@ mod tests {
     #[test]
     fn plane_laws() {
         // The bow planes: full dive at 4 m to go with no vertical speed, level sinking at a
-        // sixteenth of the error a second, rise when sinking faster (spec 3.2).
+        // sixteenth of the error a second, rise when sinking faster.
         assert_eq!(bow_plane_share(4.0, 0.0), -1.0);
         assert!(bow_plane_share(20.0, -1.25).abs() < 1e-12);
         assert!(bow_plane_share(20.0, -1.5) > 0.0);
         assert_eq!(bow_plane_share(-30.0, 0.0), 1.0);
         // The stern planes: 14° ordered at 20 m or more, in proportion below; full at
-        // about 4.3° off with the hull still, eased by the pitch rate (3.3, round 4).
+        // about 4.3° off with the hull still, eased by the pitch rate.
         assert_eq!(ordered_pitch(40.0), -ORDERED_PITCH);
         assert!((ordered_pitch(-10.0) - 0.5 * ORDERED_PITCH).abs() < 1e-12);
         assert_eq!(stern_plane_share(-ORDERED_PITCH, 0.0, 0.0), -1.0);
@@ -814,8 +816,7 @@ mod tests {
         let deep = air_blow_rate(AIR_STORE_PRESSURE, 60.0);
         assert!((2800.0..3000.0).contains(&deep), "{deep}");
         assert_eq!(air_blow_rate(5.0, 60.0), 0.0);
-        // The whole main ballast: about 196 atm at 80 m, 22 at the surface, 44 at 10 m
-        // (5.3, round 4).
+        // The whole main ballast: about 196 atm at 80 m, 22 at the surface, 44 at 10 m.
         let r = 104.0e3;
         let atm = |keel: f64| air_cost(r, keel, r) * AIR_STORE_PRESSURE;
         assert!((atm(80.0) - 196.0).abs() < 1.0, "{}", atm(80.0));

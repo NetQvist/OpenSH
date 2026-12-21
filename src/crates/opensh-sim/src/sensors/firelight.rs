@@ -1,8 +1,6 @@
-//! The light a fire casts on the targets of the enemy's eyes (twoteam/ai_escorts_spec_two_team.md
-//! 2.4, "The light on the target", "Which effects carry a light" (A); answers_round9_sensors
-//! gfxflood r7 AI 2.4 (A)): a fire lights only where its effect in the data set's particle
-//! library (`data/Library/particles.dat`) carries a light object, and the light stands where
-//! the fire burns, its own height above the effect. As read, stock's and
+//! The light a fire casts on the targets of the enemy's eyes: a fire lights only where its effect
+//! in the data set's particle library (`data/Library/particles.dat`) carries a light object, and
+//! the light stands where the fire burns, its own height above the effect. As read, stock's and
 //! GWX's fire effects carry none (a burning ship there lights nothing) and OAE's carry some;
 //! this module reads that from the data. Part of [`super`].
 
@@ -151,7 +149,8 @@ pub(super) fn points(state: &SimState) -> Vec<LightPoint> {
 /// The fire light on unit `t` at `at` (luminance × intensity, before the night factor):
 /// [`crate::fire::FIRE_NIGHT_LIGHT`] × each fire's intensity × the distance term
 /// ([`super::light_by_distance`]) from where its light stands to the target, a ship's own
-/// fires always, any other fire light only within its range (2.4 (A)).
+/// fires always, any other fire light only within its range
+/// (`documentation/simulation/sensors-light-weather.md`).
 pub(super) fn lamp(points: &[LightPoint], t: UnitId, at: DVec3) -> f64 {
     points
         .iter()

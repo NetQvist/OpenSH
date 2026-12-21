@@ -43,13 +43,13 @@ pub const SOUND_SPEED_M_S: f32 = 343.0;
 pub const LIGHTNING_COVER: (f32, f32) = (0.7, 0.85);
 
 /// First and last month (1..12) of the lightning season, and the last day of the last
-/// month: about April to early October (twoteam/behaviour_spec_two_team.md 5.7 (A); "early
+/// month: about April to early October (`documentation/rendering/storm.md`; "early
 /// October" read as up to the 10th, *our reading*).
 pub const LIGHTNING_MONTHS: (u8, u8, u8) = (4, 10, 10);
 
 /// Whether a date (`month` 1..12, `day` 1..31) at `latitude_deg` lies in the lightning
 /// season: about April to early October, northern hemisphere only
-/// (twoteam/behaviour_spec_two_team.md 5.7 (A)).
+/// (`documentation/rendering/storm.md`).
 pub fn lightning_season(month: u8, day: u8, latitude_deg: f64) -> bool {
     let (first, last, last_day) = LIGHTNING_MONTHS;
     latitude_deg > 0.0 && ((first..last).contains(&month) || (month == last && day <= last_day))
@@ -57,8 +57,8 @@ pub fn lightning_season(month: u8, day: u8, latitude_deg: f64) -> bool {
 
 /// The storm's strength for the lightning (0 … 1): under a full overcast (an overcast or
 /// storm deck, [`LIGHTNING_COVER`]), with or without rain, in the lightning season
-/// (`season`, [`lightning_season`]); none otherwise (twoteam/behaviour_spec_two_team.md 5.7
-/// (A); the data ties lightning to no weather value, its `Flash` gives the schedule; the
+/// (`season`, [`lightning_season`]); none otherwise (`documentation/rendering/storm.md`;
+/// the data ties lightning to no weather value, its `Flash` gives the schedule; the
 /// observer saw none in the winter storm shots taken).
 pub fn storm_strength(w: &Weather, season: bool) -> f32 {
     if !season {

@@ -85,15 +85,13 @@ pub fn step_changeover(clock: &mut f64, motors: &mut bool, wait: &mut f64, below
 
 /// The dive tank's trim level: half full the boat is neutral; full she is heavy by the
 /// tank's swing ([`super::vertical::Vertical::negative_weight`]), empty light by as much
-/// (twoteam/diving_spec_two_team.md 2.1 (A)).
+/// (`documentation/simulation/depth/dive-sequence.md`).
 pub const DIVE_TANK_TRIM: f64 = 0.5;
 /// The crash dive's fast depth keeping is full at this depth error (m) ...
-/// (twoteam/diving_spec_two_team.md 4.4 (A))
 pub const KEEPING_FULL_ERROR: f64 = 20.0;
 /// ... and against this vertical speed (m/s).
 pub const KEEPING_FULL_RATE: f64 = 1.0;
-/// The ordinary depth keeping's signal: the depth error over this (m) ...
-/// (twoteam/diving_spec_two_team.md 3.5 (A), round 4: not the crash dive's)
+/// The ordinary depth keeping's signal: the depth error over this (m) ... (not the crash dive's)
 pub const ORDINARY_ERROR: f64 = 12.0;
 /// ... plus the vertical speed (+ = up) at this much per knot of it (about 5.1 m/s for
 /// full) ...
@@ -101,37 +99,35 @@ pub const ORDINARY_RATE_PER_KNOT: f64 = 0.1;
 /// ... times 10 m over the keel depth deeper than this (m).
 pub const ORDINARY_DEPTH: f64 = 10.0;
 /// In ordinary depth keeping a result within this counts as nothing: the wanted fill is
-/// exactly half (twoteam/diving_spec_two_team.md 2.4, 3.5 (A), round 4) ...
+/// exactly half (`documentation/simulation/depth/dive-sequence.md`) ...
 pub const KEEPING_DEAD_BAND: f64 = 0.05;
-/// ... in the fast mode within this (a tenth; 4.4 (A)).
+/// ... in the fast mode within this (a tenth).
 pub const FAST_DEAD_BAND: f64 = 0.1;
 /// "Maintain current depth" brings the dive tank back to half fast when it is more than
-/// this share of its range away (twoteam/diving_spec_two_team.md 3.6 (A?)).
+/// this share of its range away (`documentation/simulation/depth/dive-sequence.md`; A?).
 pub const MAINTAIN_FAST_SHARE: f64 = 0.2;
 /// "Maintain current depth" is an order to the depth she is at, within this (m): the
-/// specification's comparison is exact, the keel depth as read when the order is given;
+/// rule's comparison is exact, the keel depth as read when the order is given;
 /// a fraction of a metre is its "fair stand-in" for a boat holding depth, never wider
-/// (twoteam/diving_spec_two_team.md 3.6 (A; A? whether the hull moves meanwhile)).
+/// (`documentation/simulation/depth/dive-sequence.md`; A? whether the hull moves meanwhile).
 pub const MAINTAIN_MATCH: f64 = 0.25;
 
 /// The crash dive's depth keeping signal (−1..1, + = heavier) for a depth error `error`
 /// (m, + = the ordered depth deeper) at vertical speed `w` (m/s, + = up): `error / 20 m + w /
-/// 1 m/s` ([`KEEPING_FULL_ERROR`], [`KEEPING_FULL_RATE`]; twoteam/diving_spec_two_team.md
-/// 4.4 (A)).
+/// 1 m/s` ([`KEEPING_FULL_ERROR`], [`KEEPING_FULL_RATE`]).
 pub fn keeping_signal(error: f64, w: f64) -> f64 {
     (error / KEEPING_FULL_ERROR + w / KEEPING_FULL_RATE).clamp(-1.0, 1.0)
 }
 
 /// The ordinary depth keeping's divisor by speed `speed` (m/s, the hull's own speed along
 /// her axis, ahead or astern; through the water, A?): `1 + 2·kt`, a fifth at 2 kt, a
-/// ninth at 4 kt, a fifteenth at 7 kt of the stopped value (twoteam/diving_spec_two_team.md
-/// 3.5 (A)).
+/// ninth at 4 kt, a fifteenth at 7 kt of the stopped value.
 pub fn keeping_speed_factor(speed: f64) -> f64 {
     1.0 / (1.0 + 2.0 * speed.abs() / KNOT)
 }
 
 /// The ordinary depth keeping's weight by keel depth `keel` (m): full to 10 m, then 10 m
-/// over the depth (twoteam/diving_spec_two_team.md 3.5 (A)).
+/// over the depth.
 pub fn keeping_depth_factor(keel: f64) -> f64 {
     if keel > ORDINARY_DEPTH {
         ORDINARY_DEPTH / keel
@@ -141,7 +137,7 @@ pub fn keeping_depth_factor(keel: f64) -> f64 {
 }
 
 /// The dive tank's wanted fill (0..1) in ordinary depth keeping, set afresh every step
-/// (twoteam/diving_spec_two_team.md 2.4, 3.5 (A), round 4): the depth error over 12 m plus
+/// (`documentation/simulation/depth/dive-sequence.md`): the depth error over 12 m plus
 /// the vertical speed at 0.1 a knot ([`ORDINARY_ERROR`], [`ORDINARY_RATE_PER_KNOT`]), times
 /// [`keeping_depth_factor`], kept within ±1, then times [`keeping_speed_factor`]; within
 /// [`KEEPING_DEAD_BAND`] nothing; half ([`DIVE_TANK_TRIM`]) plus half the result. A 1 m
@@ -158,7 +154,7 @@ pub fn ordinary_tank_wanted(error: f64, w: f64, speed: f64, keel: f64) -> f64 {
 
 /// The fast mode's flow (−1..1 of the vent's or the air's full rate, + = flood) for a
 /// depth error `error` and vertical speed `w`: [`keeping_signal`], none within
-/// [`FAST_DEAD_BAND`] (twoteam/diving_spec_two_team.md 4.4 (A)).
+/// [`FAST_DEAD_BAND`] (`documentation/simulation/depth/dive-sequence.md`).
 pub fn fast_tank_flow(error: f64, w: f64) -> f64 {
     let c = keeping_signal(error, w);
     if c.abs() <= FAST_DEAD_BAND { 0.0 } else { c }
@@ -199,16 +195,15 @@ pub fn slew(angle: f64, target: f64, rate: f64, dt: f64) -> f64 {
 }
 
 /// The bow planes' share of their force at rigging `bow_out` (0 folded .. 1 out): none
-/// until fully out (twoteam/diving_spec_two_team.md 3.7 (A): partly folded planes give no
-/// force; from folded about 8 s).
+/// until fully out (partly folded planes give no force; from folded about 8 s).
 pub fn bow_force(bow_out: f64) -> f64 {
     if bow_out >= 1.0 { 1.0 } else { 0.0 }
 }
 
 /// The bow planes' rigging after `dt`: towards out (1) when `wanted` or the main ballast
 /// holds any water (`flood` > 0), else towards folded (0) once the planes are level
-/// ([`BOW_FOLD_ANGLE`]), at 1 / [`BOW_UNFOLD_TIME`] per second (twoteam/diving_spec_two_team.md
-/// 3.7 (A): 81° at 10°/s, about 8 s).
+/// ([`BOW_FOLD_ANGLE`]), at 1 / [`BOW_UNFOLD_TIME`] per second
+/// (`documentation/simulation/depth/dive-sequence.md`; 81° at 10°/s, about 8 s).
 pub fn rig_bow_planes(out: f64, wanted: bool, bow_angle: f64, flood: f64, dt: f64) -> f64 {
     let step = dt / BOW_UNFOLD_TIME;
     if wanted || flood > 0.0 {
@@ -313,7 +308,7 @@ mod tests {
             out = rig_bow_planes(out, true, 0.0, 0.0, dt);
         }
         assert_eq!(out, 1.0);
-        // Not folded while still set, not even a little (3.7 (A): exactly level) ...
+        // Not folded while still set, not even a little (exactly level) ...
         assert_eq!(rig_bow_planes(out, false, 10.0 * DEG, 0.0, dt), 1.0);
         assert_eq!(rig_bow_planes(out, false, 0.5 * DEG, 0.0, dt), 1.0);
         // ... nor with any water left in the main ballast; level and dry they fold.

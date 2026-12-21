@@ -22,7 +22,7 @@ pub struct RankParams {
     /// `MoraleMax`: highest morale (a fresh crew starts here).
     pub morale_max: f64,
     /// `MoraleStep`: morale a healthy man regains per 10 min in the quarters, up to
-    /// `MoraleMax` (twoteam/crew_spec_two_team.md 5.2 (A)).
+    /// `MoraleMax` (`documentation/simulation/crew.md`).
     pub morale_step: f64,
     /// `FatigueMin`: lowest fatigue.
     pub fatigue_min: f64,
@@ -31,13 +31,14 @@ pub struct RankParams {
     /// `FatigueStep`: fatigue a man recovers per 10 min resting in the quarters (the observer, 2026-12-12).
     pub fatigue_step: f64,
     /// `CoefMorale`: the share of his worth a man keeps at no morale (the worth's morale
-    /// factor is `(1 − CoefMorale)·morale + CoefMorale`; twoteam/crew_spec_two_team.md 3.1 (A)).
+    /// factor is `(1 − CoefMorale)·morale + CoefMorale`;
+    /// `documentation/simulation/damage-control.md`).
     pub coef_morale: f64,
     /// `CoefFatigue`: the share of his worth a man keeps at full fatigue (the fatigue factor
-    /// is `1 − (1 − CoefFatigue)·fatigue`; twoteam/crew_spec_two_team.md 3.1 (A)).
+    /// is `1 − (1 − CoefFatigue)·fatigue`).
     pub coef_fatigue: f64,
     /// `QualEffect`: a qualified petty officer's own worth multiplier, a qualified officer's
-    /// in a leader seat the whole room's (twoteam/crew_spec_two_team.md 3.2, 3.3 (A)).
+    /// in a leader seat the whole room's.
     pub qual_effect: f64,
     /// `Hp`: hit points when healthy.
     pub hit_points: f64,
@@ -127,7 +128,7 @@ pub struct CrewRules {
 }
 
 /// `[DAMAGE]` of `Basic.cfg`: the share of a compartment's structural damage that hits the
-/// men in it, by how open the place is (twoteam/behaviour_spec_two_team.md 1.5 (D)).
+/// men in it, by how open the place is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Exposure {
     /// `OpenComp`: the deck gun and flak crews.
@@ -139,8 +140,7 @@ pub struct Exposure {
 }
 
 impl Default for Exposure {
-    /// The values of every set's `Basic.cfg` (twoteam/behaviour_spec_two_team.md 1.5 (D)),
-    /// for rules built without the file.
+    /// The values of every set's `Basic.cfg`, for rules built without the file.
     fn default() -> Self {
         Self {
             open: 1.0,
@@ -242,8 +242,7 @@ impl CrewRules {
 
     /// The efficiency row of a station with `places` men's places (its leader seats not
     /// counted, [`BoatLayout::places`]): the first row whose `NumberOfCrew` equals it, else
-    /// the table's last row (twoteam/crew_spec_two_team.md 3.4 (D/A); `None` if the table is
-    /// empty).
+    /// the table's last row (`documentation/simulation/crew.md`; `None` if the table is empty).
     pub fn row(&self, places: u32) -> Option<EfficiencyRow> {
         self.efficiency
             .iter()
@@ -252,8 +251,8 @@ impl CrewRules {
             .copied()
     }
 
-    /// The row of the quarters' bar (they have no level, twoteam/crew_spec_two_team.md 3.5
-    /// (A); the bar is *ours*): the row with `capacity` slots, else the next larger one, else
+    /// The row of the quarters' bar (they have no level,
+    /// the bar is *ours*): the row with `capacity` slots, else the next larger one, else
     /// the largest.
     pub fn quarters_row(&self, capacity: u32) -> Option<EfficiencyRow> {
         let exact = self.efficiency.iter().find(|r| r.crew == capacity);
@@ -571,11 +570,10 @@ pub fn tier_for_crew_rating(rating: i64) -> u8 {
     }
 }
 
-/// The roster tier 1..3 of a boat type's starting crew by the year (twoteam/
-/// crew_spec_two_team.md 1.4 (A)): 1939-1940 tier 1, 1941-1942 tier 2, 1943 on tier 3; the
-/// Type XXI (roster label `XXI`) 1943 and before tier 1, 1944 tier 2, 1945 on tier 3. A
-/// single mission uses its own year (the mission's `CrewRating` has no effect on the
-/// player's crew, 9.1 (A)).
+/// The roster tier 1..3 of a boat type's starting crew by the year
+/// (`documentation/simulation/crew.md`): 1939-1940 tier 1, 1941-1942 tier 2, 1943 on tier 3; the
+/// Type XXI (roster label `XXI`) 1943 and before tier 1, 1944 tier 2, 1945 on tier 3. A single
+/// mission uses its own year (the mission's `CrewRating` has no effect on the player's crew).
 pub fn tier_for_year(label: &str, year: i32) -> u8 {
     if label.eq_ignore_ascii_case("XXI") {
         return match year {
@@ -594,7 +592,7 @@ pub fn tier_for_year(label: &str, year: i32) -> u8 {
 /// `Sensors.cfg` `[SensorParameters]` `<sense> uses crew efficiency` of the senses whose
 /// crew factor the crew gives ([`crate::crew::efficiency`]; the radar's and the warning
 /// receiver's own switches are read by `sensors`). Where a switch is false the crew factor
-/// counts only when it is 0 (twoteam/crew_spec_two_team.md 7.3 (D/A)).
+/// counts only when it is 0 (`documentation/simulation/sensors-periscopes-acoustic.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CrewSensorSwitches {
     /// `Visual uses crew efficiency` (stock false, the packs true).
@@ -724,7 +722,7 @@ mod tests {
         assert!(!l.has(Compartment::SternTorpedo));
         let l = BoatLayout::for_class(&basic, "Strange");
         assert_eq!(l.type_index, 1);
-        // The family rows (twoteam/crew_spec_two_team.md 7.7 (A), round 9): the VIIC/41
+        // The family rows: the VIIC/41
         // takes the VII's, the IXD2 the IX's; the XXIII, in no family, the VII's.
         let basic = ini("[SUBMARINE1]\nName0=VIIB\nName1=VIIC\nName2=VIIC/41\n\
              [SUBMARINE2]\nName0=IXB\nName1=IXC\nName2=IXC/40\nName3=IXD2\n\

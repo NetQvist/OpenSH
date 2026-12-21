@@ -20,14 +20,12 @@
 //!
 //! A new contact (after being clear of the floor by [`CLEAR_MARGIN`]) sends
 //! `SeabedContact` and, when its damage figure (the energy it loses × the collision factor ÷
-//! its mass, twoteam/behaviour_spec_two_team.md 6.18 (A); [`impact_figure`]) exceeds
-//! `collision::DAMAGE_FLOOR`, damages: a boat's hull and
+//! its mass, [`impact_figure`]) exceeds `collision::DAMAGE_FLOOR`, damages: a boat's hull and
 //! the compartments that touch, each holed as much as it is damaged (a small blast at the
-//! contact point below the waterline: it leaks by the ordinary rule and the crew mends it,
-//! twoteam/damage_control_spec_two_team.md 3.1a (A)), then (harder) the planes, rudder and
-//! screws at the touching end (`damage::seabed_hit`); a ship takes a contact hit at the keel
-//! (`damage::collision_hit`: hull hit points and a hole). The thresholds are guesses
-//! (`documentation/open-values.md`).
+//! contact point below the waterline: it leaks by the ordinary rule and the crew mends it), then
+//! (harder) the planes, rudder and screws at the touching end (`damage::seabed_hit`); a ship takes
+//! a contact hit at the keel (`damage::collision_hit`: hull hit points and a hole). The thresholds
+//! are guesses (`documentation/open-values.md`).
 //!
 //! A unit whose keel is already below the floor when it is first sampled (a ship in a
 //! harbour the 1 km relief makes too shallow, a unit placed on a source set late, or one
@@ -81,7 +79,7 @@ impl SeabedSource for SlopedSeabed {
 
 /// The damage figure of a hull striking the sea bed at `impact` m/s (stopped along the
 /// floor's normal): the energy it loses (½·m·v²) × the set's collision factor ÷ its own
-/// mass (twoteam/behaviour_spec_two_team.md 6.18 (A): the sea bed and land), so ½·v² ×
+/// mass (`documentation/simulation/sea-floor.md`; the sea bed and land), so ½·v² ×
 /// factor whatever the hull; it damages above `collision::DAMAGE_FLOOR` only.
 pub fn impact_figure(impact: f64, factor: f64) -> f64 {
     0.5 * impact * impact * factor.max(0.0)

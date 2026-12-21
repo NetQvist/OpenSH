@@ -47,8 +47,7 @@ fn every_mission_changes_at_seasonal_intervals() {
     assert!(r.changes() && r.drift == Drift::Mission);
     assert!(!WeatherRules::default().changes());
     assert!(WeatherRules::patrol().changes());
-    // 96 h on 1 January, about 48 h in early April and October, 9 h in midsummer
-    // (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+    // 96 h on 1 January, about 48 h in early April and October, 9 h in midsummer.
     let north = Some(50.0);
     assert_eq!(interval_hours(season_day(1, 1, 0.0), north), 96.0);
     assert_eq!(interval_hours(season_day(4, 1, 0.0), north), 48.0);
@@ -85,8 +84,7 @@ fn conditions_move_at_bounded_rates() {
     assert_eq!(c.wind_speed, 15.0);
     assert_eq!(c.cloud_cover, storm.cloud_cover);
     assert!((c.fog_visibility_m - visibility::fog_level_visibility(3)).abs() < 1e-6);
-    // The wind follows at 1 m/s a second (0 to 15 in about 15 s), the sea within minutes
-    // (5.1 (A)).
+    // The wind follows at 1 m/s a second (0 to 15 in about 15 s), the sea within minutes.
     let mut c = calm;
     for _ in 0..13 {
         c.advance(&storm, 1.0);
@@ -247,8 +245,7 @@ fn the_packs_change_on_their_own_rules() {
     for d in changes.windows(2) {
         assert!((d[1] - d[0] - 19.0).abs() < 0.2, "{changes:?}");
     }
-    // GWX: no wind under 3 m/s but what a fold leaves (the floor comes first, 5.1 (A),
-    // round 9).
+    // GWX: no wind under 3 m/s but what a fold leaves (the floor comes first).
     let gwx = WeatherRule {
         random_first: true,
         past_max: WindPastMax::Fold,
@@ -292,7 +289,6 @@ fn the_packs_change_on_their_own_rules() {
 
 #[test]
 fn round_9_storms_and_the_floor() {
-    // twoteam/behaviour_spec_two_team.md 5.1 (A), round 9.
     let oae = WeatherRule {
         storm_end: true,
         past_max: WindPastMax::Redraw,
@@ -366,8 +362,7 @@ fn round_9_storms_and_the_floor() {
 
 #[test]
 fn the_data_rates_slow_the_wind() {
-    // 0.01 m/s and 0.01 degrees per game second (every set's data, 5.1 (A), round 9): 0 to
-    // 15 m/s in 1500 s.
+    // 0.01 m/s and 0.01 degrees per game second (every set's data): 0 to 15 m/s in 1500 s.
     let calm = Conditions::settled(&levels(0, 0, 0, 0.0));
     let storm = Conditions::settled(&levels(0, 0, 0, 15.0));
     let mut c = calm;

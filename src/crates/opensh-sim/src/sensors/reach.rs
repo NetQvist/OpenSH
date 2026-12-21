@@ -37,12 +37,12 @@ pub(crate) struct Reach {
     /// The longest range of its hydrophone, active sonar (as heard: a ping betrays the
     /// pinger farther than it reaches), radar and radar warning receiver (m).
     sets: f64,
-    /// An enemy unit: its eyes have no horizon (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+    /// An enemy unit: its eyes have no horizon.
     ai: bool,
 }
 
 /// The ranges of a unit's sensors from the data (m; 0 where it has none): for the
-/// navigation map's sensor circles (twoteam/behaviour_spec_two_team.md 8.9 (A)).
+/// navigation map's sensor circles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SensorRanges {
     /// The end of the eye's band: an AI lookout's `AI_Visual` set, an aircraft's, the
@@ -60,7 +60,7 @@ pub struct SensorRanges {
     /// the eyes, the hydrophone and the sonar; (0, π) all round. The radar
     /// is drawn all round (its records' limits are not read: every radar record of the three
     /// sets' `AI_Sensors.dat` has 0–180°, and the packs' one arc, `FuMO71`, is linked by no
-    /// `.sns`; answers_round5_detect B 8.9 (A)).
+    /// `.sns`; `documentation/open-values/sensors.md`).
     pub visual_arc: (f64, f64),
     pub hydrophone_arc: (f64, f64),
     pub sonar_arc: (f64, f64),

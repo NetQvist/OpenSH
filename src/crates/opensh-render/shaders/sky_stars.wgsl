@@ -93,8 +93,7 @@ fn sky_star_tint(bv: f32, mag: f32) -> vec3<f32> {
 // magnitude (SKY_STAR_GAMMA of 2.512 x per magnitude) up to a soft cap, the brighter ones
 // wider instead (with a faint glow round the brightest); stars fainter than the sky's limiting magnitude (moonlight, twilight) fade out. Every frame
 // each star has a one in five chance of being drawn smaller, at a random 60-100 % of its
-// size, so the sky shimmers at the frame rate (twoteam/behaviour_spec_two_team.md 5.4 (A));
-// the frame is the animation clock's bits.
+// size, so the sky shimmers at the frame rate; the frame is the animation clock's bits.
 fn sky_star_field(c: vec3<f32>, pixel: f32) -> vec3<f32> {
     let w = frame.weather;
     let unit = luminance(SKY_AIRGLOW) * w.stars_x.w;

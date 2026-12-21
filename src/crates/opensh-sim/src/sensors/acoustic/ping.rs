@@ -1,6 +1,6 @@
 //! The enemy pings the player's boat hears ([`ping_sounds`]): tied to the enemy sonar's own
-//! result, not to the ship's hunt (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the
-//! player hears" (A); part of [`super`]). An enemy sonar detects at all times; only its
+//! result, not to the ship's hunt (`documentation/simulation/sensors-periscopes-acoustic.md`;
+//! part of [`super`]). An enemy sonar detects at all times; only its
 //! audible ping, the ship's pinging state (`AcousticState::sonar_active`), follows this rule.
 
 use super::*;
@@ -18,10 +18,7 @@ struct Candidate {
     max_range: f64,
 }
 
-/// The pings the player boats hear this tick, after every sensor has looked
-/// (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A); "The chosen
-/// target", "A surfaced boat" and "When the pinging starts" (A), answers_round9_sensors
-/// sonarsurface AI 2.2 (A)):
+/// The pings the player boats hear this tick, after every sensor has looked:
 /// - a ship's ping is heard only while its chosen target is the boat, she lies within its
 ///   sonar's maximum range, and its sonar either has her or gave her a strength above S in
 ///   its last round. The chosen target is always one of the ship's contacts (3.2): a ship
@@ -44,7 +41,7 @@ struct Candidate {
 ///   and goes on from there once she has one again (A?);
 /// - each ping heard is a `PingHeard` with its loudness ([`ping_loudness`]), and "Enemy is
 ///   pinging us" (`Pinged`) comes with a heard ping at most every [`PING_REPORT_INTERVAL`]
-///   (when the report is given is not settled by the specification; ours);
+///   (when the report is given is *ours*);
 /// - every enemy ship's pinging state (`AcousticState::sonar_active`) is set to whether she is
 ///   one of the ships heard: it drives only the sound and the report, never her detection.
 pub fn ping_sounds(state: &mut SimState, events: &mut Vec<SimEvent>) {
@@ -182,8 +179,8 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     let body = state.bodies[o];
     let keel = keel_depth(&body, state.damage.hull(ship).as_ref());
     let set = detection::active_sonar(a, o, keel, true)?;
-    // The ship's chosen target: one of its contacts, the hunt's own first (2.2, "The chosen
-    // target" (A)). A ship hunting another boat does not ping this one; a ship with no
+    // The ship's chosen target: one of its contacts, the hunt's own first.
+    // A ship hunting another boat does not ping this one; a ship with no
     // contact of her never pings her.
     if let Some(v) = state.asw.escort(ship)
         && v.mode != crate::asw::EscortMode::Patrol
@@ -200,7 +197,7 @@ fn candidate(state: &SimState, look: &SonarLook) -> Option<Candidate> {
     }
     let above = look.strength > look.s;
     let held = a.sonar.get(o, p).is_some_and(|t| t.held);
-    // "Any other sensor": eyes, radar or hydrophone (2.2 (A), round 9: the enemy has no
+    // "Any other sensor": eyes, radar or hydrophone (the enemy has no
     // sensor that hears the boat's radar).
     let others = state.sensors.holds(ship, boat)
         || crate::asw::radar::fix(state, ship, boat).is_some()

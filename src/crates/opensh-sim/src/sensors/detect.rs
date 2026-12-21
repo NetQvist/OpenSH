@@ -1,6 +1,6 @@
 //! The detection rules every sensor uses (`documentation/simulation/sensors.md`,
-//! "Detection rule"): the enemy's (twoteam/ai_escorts_spec_two_team.md 2.3–2.6 (A)) and the
-//! player's crew's (2.5, the player's crew (A)), and the enemy's detection rounds (2.1 (A)).
+//! "Detection rule"): the enemy's and the
+//! player's crew's, and the enemy's detection rounds.
 //!
 //! - **Enemy:** a strength from the distance (`1 / (1 + (1/S − 1)·r²)`) times the `Sim.cfg`
 //!   modifiers of the sensor's kind ([`AiKeys`]; a key of 0 switches its modifier off),
@@ -8,7 +8,8 @@
 //!   counts as 0, over the `Detection time` a rate per second; the chance in a round of
 //!   length `L` is `1 − e^(−rate·L)`. A contact the sensor itself holds works
 //!   [`HELD_SPEEDUP`] times faster, at least [`HELD_MIN_RATE`] per second; one another
-//!   sensor of the ship holds, plainly [`HELD_SPEEDUP`] times faster (2.6 (A)).
+//!   sensor of the ship holds, plainly [`HELD_SPEEDUP`] times faster
+//!   (`documentation/simulation/sensors.md`).
 //! - **The player's crew:** a base rate from the sensor's own record ([`crew_base_rate`],
 //!   inside the sweep's window, [`in_sweep_window`]) times the `Sensors.cfg` terms in order
 //!   ([`CrewKeys`], [`CrewLook`]; a larger factor is a stronger effect, except the light
@@ -24,24 +25,23 @@ use crate::rng::{Stream, unit_random};
 use crate::state::UnitId;
 use crate::time::{DT, Tick};
 
-/// A held contact's rate is this many times the normal one (2.6 (A)).
+/// A held contact's rate is this many times the normal one (`documentation/simulation/sensors.md`).
 pub const HELD_SPEEDUP: f64 = 200.0;
 /// ... and at least this (per second) for the sensor that itself held the contact in its
-/// last round (2.6 (A); not for the help from another sensor).
+/// last round (`documentation/simulation/sensors.md`; not for the help from another sensor).
 pub const HELD_MIN_RATE: f64 = 50.0;
-/// The modifiers' area term is at most this (2.4 (A)).
+/// The modifiers' area term is at most this (`documentation/open-values/sensors.md`).
 pub const AREA_MAX: f64 = 5.0;
-/// The lowest and highest round length while a hostile unit is in a sensor's band (s;
-/// 2.1 (A)).
+/// The lowest and highest round length while a hostile unit is in a sensor's band (s).
 pub const FAST_ROUND: (f64, f64) = (0.7, 1.3);
-/// ... and while none is (s; 2.1 (A)).
+/// ... and while none is (s).
 pub const SLOW_ROUND: (f64, f64) = (7.0, 13.0);
-/// The crew's wave height (m) is at least this (2.5, the player's crew (A)).
+/// The crew's wave height (m) is at least this.
 pub const MIN_WAVE_HEIGHT: f64 = 0.0001;
 /// A boat's raised mast or periscope counts this share of its height in the aspect term's
 /// seen area when the hull's top reaches the set's band (2.5, the player's crew (A?)).
 pub const MAST_AREA_SHARE: f64 = 0.2;
-/// The width (m) of a mast seen alone, the hull below the band (2.5 (A?)).
+/// The width (m) of a mast seen alone, the hull below the band (A?).
 pub const MAST_WIDTH: f64 = 0.1;
 
 /// The sea figure (m): the drawn sea's mean rise or fall, `H_s / 4 × √(2/π)` for a sea of
@@ -70,7 +70,7 @@ pub fn significant_height_of(sea_state: f64) -> f64 {
     BOUNDS[i] + (BOUNDS[i + 1] - BOUNDS[i]) * (s - i as f64)
 }
 
-/// One kind of sensor's `Sim.cfg` keys for the enemy's rule (2.4, 2.5 (D, A)). A modifier
+/// One kind of sensor's `Sim.cfg` keys for the enemy's rule. A modifier
 /// key of 0 (or missing) switches it off; speeds in m/s.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct AiKeys {
@@ -96,7 +96,7 @@ pub struct AiKeys {
 
 impl AiKeys {
     /// The sensitivity of a sensor whose own record holds `own` (0: none): the record's
-    /// when it is not zero, otherwise this kind's `Sim.cfg` value (2.3, 2.5 (A)).
+    /// when it is not zero, otherwise this kind's `Sim.cfg` value.
     pub fn sensitivity_for(&self, own: f64) -> f64 {
         if own > 0.0 { own } else { self.sensitivity }
     }
@@ -118,7 +118,7 @@ pub struct AiLook {
     /// Area of the target seen (m²), where the kind has the area term.
     pub area: f64,
     /// The sensor record's `MinSurface` (m²): only the area beyond it counts, and a target
-    /// not exceeding it gives no chance (2.4 (A), answers_round5_detect AI 2.14 (A)).
+    /// not exceeding it gives no chance.
     pub min_surface: f64,
     /// The target's speed (m/s).
     pub target_speed: f64,
@@ -141,7 +141,7 @@ pub fn falloff(distance: f64, band: (f64, f64), s: f64) -> f64 {
 
 /// The enemy sensor's strength (2.3, 2.4): the fall-off times every modifier switched on,
 /// capped at 1. `s` is the sensitivity ([`AiKeys::sensitivity_for`]). The fog term counts
-/// the plain distance from the ship, from 0 m (2.4 (A)).
+/// the plain distance from the ship, from 0 m (`documentation/simulation/sensor-factors.md`).
 pub fn ai_strength(k: &AiKeys, s: f64, look: &AiLook) -> f64 {
     let mut x = falloff(look.distance, look.band, s);
     let range = look.band.1;
@@ -187,7 +187,7 @@ pub fn ai_rate(strength: f64, s: f64, detection_time: f64) -> f64 {
     ((strength.min(1.0) - s) / (1.0 - s)) / detection_time
 }
 
-/// How an enemy sensor already knows a target (2.6 (A)).
+/// How an enemy sensor already knows a target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Known {
     /// Not held by this ship.
@@ -199,7 +199,7 @@ pub enum Known {
     Helped,
 }
 
-/// An enemy sensor's rate on a target it knows as `known` (2.6 (A)); none while the
+/// An enemy sensor's rate on a target it knows as `known`; none while the
 /// strength gives no rate (the sensor still needs its own strength above S).
 pub fn ai_known_rate(rate: f64, known: Known) -> f64 {
     if rate <= 0.0 {
@@ -226,7 +226,7 @@ pub fn frame_chance(rate: f64, dt: f64) -> f64 {
     (rate * dt).clamp(0.0, 1.0)
 }
 
-/// The crew's base rate per second of a set's record (2.5, the player's crew (A)): without
+/// The crew's base rate per second of a set's record: without
 /// a sweep arc 1 ÷ `SweepPeriod`; with one (the total width of its bearing sectors ÷
 /// `SweepArc`) × `ProbInsideArc` ÷ `SweepPeriod`, which counts only inside the sweep's
 /// window ([`in_sweep_window`]) with "realistic sensors" on. Angles in any one unit.
@@ -241,16 +241,15 @@ pub fn crew_base_rate(sweep_period: f64, sweep_arc: f64, prob_inside: f64, secto
 }
 
 /// How much faster than its sweep a beam the player turns by hand moves
-/// (answers_round7_weapons_detect r5detect AI 2.5 (A)).
+/// (`documentation/simulation/sensors.md`).
 pub const HAND_TURN: f64 = 3.0;
 
-/// A sweeping crew set's beam (2.5, the player's crew (A); answers_round5_detect AI 2.5
-/// (A)): its place along the set's bearing sectors laid end to end, from the first
-/// sector's lower limit (stock's hydrophones: the bow), how far it moved this tick, the
-/// bearing the player at the set orders and, while he has it, the true bearing it points
-/// at. Saved, yet a boat set up (the mission's start, a loaded save) has its beams at the
-/// start (`SimState::apply_load_resets`); only a load that goes on in step with a running
-/// game (`save::restore_in_step`, a multiplayer resync) keeps them.
+/// A sweeping crew set's beam (`documentation/saves.md`): its place
+/// along the set's bearing sectors laid end to end, from the first sector's lower limit (stock's
+/// hydrophones: the bow), how far it moved this tick, the bearing the player at the set orders and,
+/// while he has it, the true bearing it points at. Saved, yet a boat set up (the mission's start, a
+/// loaded save) has its beams at the start (`SimState::apply_load_resets`); only a load that goes
+/// on in step with a running game (`save::restore_in_step`, a multiplayer resync) keeps them.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Beam {
@@ -265,7 +264,7 @@ pub struct Beam {
 impl Beam {
     /// The player at the set orders the beam onto relative bearing `bearing` (radians
     /// clockwise from the bow; the sweep stops), or hands it back to the sound man's sweep
-    /// (`None`; answers_round7_weapons_detect r5detect AI 2.5 (A)).
+    /// (`None`).
     pub fn aim(&mut self, bearing: Option<f64>) {
         self.aim = bearing.filter(|b| b.is_finite());
     }
@@ -291,7 +290,7 @@ impl Beam {
     /// radians) at the total width ÷ `period` per second. Under the sound man it turns
     /// clockwise only and jumps a dead arc (one round of the sectors takes `period`); no
     /// order rests it. With the player at the set and a bearing ordered
-    /// (answers_round7_weapons_detect r5detect AI 2.5 (A)) it turns there the shorter way
+    /// (`documentation/simulation/sensors.md`) it turns there the shorter way
     /// by the true angle, straight through a dead arc, at [`HAND_TURN`] times that rate,
     /// and rests, a bearing inside a dead arc kept; handed back it sweeps on from the
     /// nearest sector place. It stands still while not `turning` (the station unmanned or
@@ -392,8 +391,8 @@ fn nearest_along(sectors: &[(f64, f64)], bearing: f64) -> f64 {
 
 /// Whether relative bearing `bearing` lies in the window of a sweeping set whose beam is
 /// `beam` ([`Beam`]): inside its bearing sectors (`(start, width)`, clockwise from the bow,
-/// radians) and within `arc` ahead of where the beam was a tick ago (2.5, the player's crew
-/// (A)). A set without sectors covers nothing; one without an arc or period, everything in
+/// radians) and within `arc` ahead of where the beam was a tick ago.
+/// A set without sectors covers nothing; one without an arc or period, everything in
 /// its sectors.
 pub fn in_sweep_window(
     beam: &Beam,
@@ -418,8 +417,8 @@ pub fn in_sweep_window(
     }
 }
 
-/// The values of a crew set's own record the crew's rule reads (2.5, the player's crew
-/// (A)); angles in radians.
+/// The values of a crew set's own record the crew's rule reads;
+/// angles in radians.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CrewRecord {
     /// `SweepPeriod` (s).
@@ -454,8 +453,7 @@ impl CrewRecord {
     }
 }
 
-/// One sensor family's `Sensors.cfg` keys for the crew's rule, with the set's base rate
-/// (2.5, the player's crew (D, A)). A term counts only while its key is not 0.
+/// One sensor family's `Sensors.cfg` keys for the crew's rule, with the set's base rate. A term counts only while its key is not 0.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CrewKeys {
     /// Base rate per second of the set's record ([`crew_base_rate`]).
@@ -487,8 +485,8 @@ pub struct CrewKeys {
     pub decay: f64,
 }
 
-/// What the crew's set has of one target: the inputs of the terms (2.5, the player's crew
-/// (A)). Speeds as shares: speed in knots ÷ (screws × top speed in m/s).
+/// What the crew's set has of one target: the inputs of the terms.
+/// Speeds as shares: speed in knots ÷ (screws × top speed in m/s).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CrewLook {
     /// Distance (m).
@@ -520,7 +518,7 @@ pub struct CrewLook {
     pub sensor_height: f64,
 }
 
-/// The crew's terms in order (2.5, the player's crew (A)): fog and light always, the rest
+/// The crew's terms in order: fog and light always, the rest
 /// with `realistic` on; a term whose key is 0 is skipped; `None` when a term brings the
 /// rate to 0 or below. The product, without the base rate.
 pub fn crew_terms(k: &CrewKeys, look: &CrewLook, realistic: bool) -> Option<f64> {
@@ -583,13 +581,13 @@ pub fn crew_terms(k: &CrewKeys, look: &CrewLook, realistic: bool) -> Option<f64>
 
 /// The held value of a crew contact last reported `since` seconds ago (whole seconds
 /// count): `already tracking modifier` × (1 − time ÷ `decay time`) while under the decay
-/// time, else `None` (2.5, the player's crew (A)).
+/// time, else `None`.
 pub fn crew_held(k: &CrewKeys, since: f64) -> Option<f64> {
     let t = since.max(0.0).floor();
     (k.decay > 0.0 && t < k.decay).then(|| k.tracking * (1.0 - t / k.decay))
 }
 
-/// The crew's rate per second before the crew factor (2.5, the player's crew (A)): the
+/// The crew's rate per second before the crew factor: the
 /// base rate, a held contact's value applied by the set's kind ([`crew_held`]: × the base
 /// rate for a sweeping set, the larger of it and 1 per second in place of the base rate
 /// otherwise), times the terms ([`crew_terms`]).
@@ -633,15 +631,15 @@ pub const HYDROPHONE: u64 = 2;
 pub const SONAR: u64 = 3;
 /// See [`VISUAL`].
 pub const RADAR: u64 = 4;
-/// See [`VISUAL`]: the enemy sonar's slip (2.6 (A)).
+/// See [`VISUAL`]: the enemy sonar's slip.
 pub const SLIP: u64 = 5;
 
-/// An enemy contact whose sensors all drop keeps its grade this long (s;
-/// twoteam/ai_escorts_spec_two_team.md 2.8, "The 3 s grace" (A); answers_round9_sensors
-/// confA1 AI 2.8 / 2.9 (A)): every enemy sensor that had the boat in the last round any did
+/// An enemy contact whose sensors all drop keeps its grade this long (s):
+/// every enemy sensor that had the boat in the last round any did
 /// still counts as having her this long after that detection, in a round in which none has
 /// her (`sensors::grace`). No enemy sensor holds longer: `Contacts.cfg`'s decay times are the
-/// player's map contacts', and the sonar's `Lose time` is its slip's (2.6 (A)).
+/// player's map contacts', and the sonar's `Lose time` is its slip's
+/// (`documentation/simulation/sensors.md`).
 pub const CONTACT_GRACE: f64 = 3.0;
 
 /// The even draw (0..1) of `observer`'s sensor `kind` on `target` at `tick`: one per
@@ -661,7 +659,7 @@ fn round_ticks(length: f64) -> u64 {
     ((length / DT).round() as u64).max(1)
 }
 
-/// The enemy's detection rounds (2.1 (A)): per unit the tick of its next round and the
+/// The enemy's detection rounds: per unit the tick of its next round and the
 /// length of the round that ends there, and its round of this tick. A unit not yet
 /// scheduled (a new unit, a save without rounds) has a fast round at once.
 #[derive(Clone, Default)]
@@ -737,7 +735,7 @@ impl Rounds {
     }
 
     /// Whether `unit` does what follows a round (its torpedo check, its guns' and lights'
-    /// choice of target; 2.1 (A)) at `tick`: at its rounds, and every tick while its clock
+    /// choice of target) at `tick`: at its rounds, and every tick while its clock
     /// has not started (no round pass has seen it, as in a test that drives one system
     /// alone).
     pub fn acts(&self, unit: UnitId, tick: Tick) -> bool {
@@ -879,7 +877,7 @@ mod tests {
     fn the_sweep_window_runs_over_the_sectors() {
         let deg = f64::to_radians;
         // One 360° sector, a 5° arc, 0.95, 15 s: 4.56 per second. Stock's `Visual` record has
-        // no arc (`SweepArc` 0): 1/15 s (twoteam/answers_round4_detect.md AI 2.5 (A)); the
+        // no arc (`SweepArc` 0): 1/15 s (`documentation/simulation/sensors.md`); the
         // packs' watch (15° arc, `ProbInsideArc` 10 taken as the number): 16 per second.
         assert!((crew_base_rate(15.0, 5.0, 0.95, 360.0) - 4.56).abs() < 1e-9);
         assert!((crew_base_rate(15.0, 0.0, 0.95, 360.0) - 1.0 / 15.0).abs() < 1e-12);
@@ -906,9 +904,8 @@ mod tests {
         h.turn(30.0, &hydro, 15.0 + 1e-9, true);
         assert!((h.bearing(&hydro).unwrap() - deg(190.0)).abs() < 1e-6);
         assert!(!in_sweep_window(&h, 30.0, deg(16.0), &hydro, deg(180.0)));
-        // The player at the set orders 100° from 190° (answers_round7_weapons_detect
-        // r5detect AI 2.5 (A)): it turns back the shorter way at three times the sweep's
-        // 340°/30 s, 34° a second, and rests there.
+        // The player at the set orders 100° from 190°: it turns back the shorter way at three times
+        // the sweep's 340°/30 s, 34° a second, and rests there.
         h.aim(Some(deg(100.0)));
         h.turn(30.0, &hydro, 1.0, true);
         assert!((h.bearing(&hydro).unwrap() - deg(156.0)).abs() < 1e-6);

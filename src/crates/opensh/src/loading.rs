@@ -197,10 +197,10 @@ fn detect_pass(rgba: &[u8], width: u32, height: u32, bridge: bool) -> Option<Bar
 /// mission folder's file has an active one).
 const MUSEUM_CFG: &str = "data/Museum/Media.cfg";
 
-/// The route a `Media.cfg` `[Loading]` section describes (twoteam/behaviour_spec_two_team.md
-/// 10.5 (A)): the points of `Path` (pairs "x,y" on the 1024×768 canvas, x from the left, y
-/// down from the top edge), the tint of `Color` (`r,g,b,a`, white when missing) and the end
-/// marker's spot of `EndZone` (`x,y`; none when empty or missing).
+/// The route a `Media.cfg` `[Loading]` section describes (`documentation/game/front-end.md`): the
+/// points of `Path` (pairs "x,y" on the 1024×768 canvas, x from the left, y down from the top
+/// edge), the tint of `Color` (`r,g,b,a`, white when missing) and the end marker's spot of
+/// `EndZone` (`x,y`; none when empty or missing).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteSpec {
     /// The listed points.
@@ -224,10 +224,10 @@ fn path_points(value: &str) -> Option<Vec<(f32, f32)>> {
 }
 
 /// The route the original draws when a `Media.cfg` has no active `Path` (the built-in
-/// default; no data file carries it, twoteam/behaviour_spec_two_team.md 10.5 (A)): stock's
-/// and OAE's lies 690 down from the screen's top; GWX changes it to y 999 (as read; the
+/// default; no data file carries it; `documentation/open-values/audio-ui-campaign/ui-screens.md`):
+/// stock's and OAE's lies 690 down from the screen's top; GWX changes it to y 999 (as read; the
 /// pack's own change of stock's 690, its museum `Media.cfg` comment naming 690 repeats stock's
-/// wording: twoteam/answers_round9_misc.md loadbar B 10.5 (D as read)), which only a screen
+/// wording, *data*), which only a screen
 /// over about 1000 lines shows, there inside GWX's frame (A?).
 pub fn default_path(profile: opensh_app::profile::ProfileId) -> &'static str {
     match profile {
@@ -261,7 +261,7 @@ pub fn route_spec(bytes: &[u8]) -> Option<RouteSpec> {
 }
 
 /// The smooth curve through the route's points as one position per screen unit of length,
-/// from the first point on (twoteam/behaviour_spec_two_team.md 10.5 (A): one leg per pair of
+/// from the first point on (`documentation/game/front-end.md`; one leg per pair of
 /// neighbours, the bends taken from the neighbouring points; here a Catmull-Rom spline, the
 /// shape of the bends being ours). The positions are on the canvas, y from the top, as listed.
 pub fn curve_dots(points: &[(f32, f32)]) -> Vec<(f32, f32)> {
@@ -362,8 +362,8 @@ pub fn screen_lines(ui: &Ui) -> f32 {
 /// A route point `(x, y)` (screen pixels from the screen's top-left corner) on the picture:
 /// the picture's screen part (`picture_h` lines) is drawn at its own size with its bottom-left
 /// corner in the bottom-left corner of a screen `screen_h` lines high, so the point lies
-/// `y − (screen_h − picture_h)` lines down the picture and `x` across it (twoteam/
-/// answers_round7_misc_water.md r5misc B 10.5 (A)).
+/// `y − (screen_h − picture_h)` lines down the picture and `x` across it
+/// (`documentation/game/front-end.md`).
 pub fn route_on_picture((x, y): (f32, f32), screen_h: f32, picture_h: f32) -> (f32, f32) {
     (x, y - (screen_h - picture_h))
 }
@@ -375,7 +375,7 @@ const FRAME_SLACK: f32 = 2.0;
 /// The route's dots on a loading picture `picture_w` pixels wide, for the data's screen
 /// `screen_h` lines high, each dot `dot` texels: the curve through `points` laid by
 /// [`route_on_picture`] on the picture reduced to the 1024 × 768 canvas (a 1440 picture is
-/// reduced to 1024 when loaded, twoteam/answers_round9_misc.md loadbar B 10.5 (A?)), scaled
+/// reduced to 1024 when loaded; `documentation/game/front-end.md`; A?), scaled
 /// with the picture (so the data's first x, 59 or GWX's museum 211, is its frame's left edge
 /// in every set); then fitted to the picture's frame `frame` (its inside on the 1024 × 768
 /// canvas, [`detect_frame`]) by [`frame_offset`], a move no set's route needs. One dot per
@@ -730,15 +730,13 @@ mod tests {
     fn the_route_lies_on_the_picture_by_the_screen_height() {
         // Stock's 768-line screen: the default line on stock's frame (690).
         assert_eq!(route_on_picture((59.0, 690.0), 768.0, 768.0), (59.0, 690.0));
-        // OAE's 1080-line screen, a 1024-wide picture: 378 down, inside OAE's frame
-        // (376-416; twoteam/answers_round7_misc_water.md r5misc B 10.5).
+        // OAE's 1080-line screen, a 1024-wide picture: 378 down, inside OAE's frame (376-416).
         assert_eq!(
             route_on_picture((59.0, 690.0), 1080.0, 768.0),
             (59.0, 378.0)
         );
         // GWX's 1440-wide picture reduced to 1024 on a 1080-line screen: its default (999)
-        // 687 down the reduced picture, about 966 of the 1440 one, inside its frame (964-993;
-        // twoteam/answers_round9_misc.md loadbar B 10.5 (A?)).
+        // 687 down the reduced picture, about 966 of the 1440 one, inside its frame (964-993; A?).
         let (_, y) = route_on_picture((59.0, 999.0), 1080.0, 768.0);
         assert!((y * 1440.0 / 1024.0 - 966.1).abs() < 0.1);
     }

@@ -554,8 +554,7 @@ pub enum Report {
     /// "Not enough crew in %s compartment, sir!" (716) for the diesel or electric room: the
     /// message log only, no speaker and no voice line.
     CrewShort(Compartment),
-    /// The breathing air is spent and the crew lost (1950): the message log only, no speaker
-    /// (twoteam/crew_spec_two_team.md 7.8 (A)).
+    /// The breathing air is spent and the crew lost (1950): the message log only, no speaker.
     AirSpent,
     /// The minutes to wait before a dive (strings 4823, with the alarm 4822; the packs): a
     /// dive refused while torpedoes come in from the deck containers ([`dive_wait_minutes`]).
@@ -755,7 +754,7 @@ pub enum Report {
     /// Below crush depth.
     TooDeep,
     /// Flank ordered with the diesels running under the packs' overload rule: the chief
-    /// engineer's warning (text only; twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    /// engineer's warning (text only).
     OverloadWarning,
     /// The battery charge fell to a step (percent).
     BatteryLow(u32),

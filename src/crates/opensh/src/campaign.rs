@@ -623,7 +623,7 @@ impl PatrolStreamer {
         // while (`WorldRun::note_held`).
         if let Some(player) = state.player() {
             // Lookouts, radar, hydrophone and sonar count; the radar warning receiver and
-            // earlier radio news do not (twoteam/crew_reports_spec_two_team.md 2.4 (A)).
+            // earlier radio news do not.
             let held: Vec<(u64, bool, bool)> = self
                 .groups
                 .iter()

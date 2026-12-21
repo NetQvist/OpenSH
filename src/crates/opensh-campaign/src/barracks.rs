@@ -148,7 +148,7 @@ impl Medal {
     /// The medal a man must hold first (`Need to award %s medal first!`, string 1765): the
     /// Iron Cross second class, first class, German Cross and Knight's Cross are a ladder
     /// (each needs the one below, so all lower ones); the clasp, the badge and the wound badge
-    /// can each be given once, in any order (twoteam/crew_spec_two_team.md 5.3 (A), round 5).
+    /// can each be given once, in any order.
     pub fn requires(self) -> Option<Medal> {
         match self {
             Medal::IronCross1 => Some(Medal::IronCross2),
@@ -160,7 +160,7 @@ impl Medal {
 
     /// The men who could still receive this medal from a patrol's count: those who do not
     /// hold it yet, for a graded medal only those who hold the grade below ([`Self::requires`]),
-    /// for the wound badge only the wounded (twoteam/behaviour_spec_two_team.md 4.9 (A)).
+    /// for the wound badge only the wounded.
     pub fn eligible(self, men: &[Crewman]) -> u32 {
         men.iter()
             .filter(|m| !m.medals.contains(&self))
@@ -225,7 +225,7 @@ impl Crewman {
     /// (`HpStep`, the first-class and higher `HpStep1stClass`); the U-boat war badge sets
     /// the morale floor's share (`IncreaseMoraleMin`) and the wound badge the fatigue
     /// ceiling's (`DecreaseFatigueMax`), once each: they do not add up per decoration
-    /// (twoteam/crew_spec_two_team.md 5.3 (A), which decoration each is: A?).
+    /// (`documentation/campaign/career-import.md`; which decoration each is: A?).
     pub fn add_medal_bonuses(&mut self, medal: Medal, rules: &MedalRules) {
         self.hp_bonus += if medal.first_class() {
             rules.hp_step_first
@@ -245,7 +245,7 @@ impl Crewman {
     }
 
     /// The most qualifications he can be given: officers three in all, petty officers one,
-    /// seamen none (twoteam/crew_spec_two_team.md 3.2 (A), round 5).
+    /// seamen none (`documentation/campaign/careers/barracks.md`).
     pub fn max_qualifications(&self) -> usize {
         match self.group() {
             Group::Officer => 3,
@@ -484,7 +484,7 @@ pub const RECRUIT_TIER: u8 = 2;
 pub const RECRUIT_TIER3_ONE_IN: u64 = 12;
 
 /// The roster tier of a new career's crew by its start year: 1939-1940 tier 1, 1941-1942
-/// tier 2, 1943 on tier 3 (twoteam/crew_spec_two_team.md 1.4 (A); the observed career starts
+/// tier 2, 1943 on tier 3 (`documentation/campaign/careers/barracks.md`; the observed career starts
 /// agree: the 1939 crews are the tier-1 rosters', the 1943 Type IXC's the tier-3 roster's).
 /// A Type XXI's: [`start_tier_of`].
 pub fn start_tier(year: i32) -> u8 {
@@ -492,7 +492,7 @@ pub fn start_tier(year: i32) -> u8 {
 }
 
 /// [`start_tier`] of a boat type (`[SUBMARINEn]` index; 3 = the Type XXI: 1943 and before
-/// tier 1, 1944 tier 2, 1945 tier 3, twoteam/crew_spec_two_team.md 1.4 (A)).
+/// tier 1, 1944 tier 2, 1945 tier 3; `documentation/campaign/careers/barracks.md`).
 pub fn start_tier_of(boat_type: usize, year: i32) -> u8 {
     let label = if boat_type == 3 { "XXI" } else { "VII" };
     opensh_sim::crew::tier_for_year(label, year)

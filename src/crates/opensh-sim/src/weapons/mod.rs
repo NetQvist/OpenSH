@@ -60,8 +60,8 @@ pub use launch::*;
 pub use transfer::*;
 
 /// Shallowest running depth in metres: any setting from 1 m is run, one under 1 m runs at 1 m
-/// (twoteam/behaviour_spec_two_team.md 2.20 (A); the manual's "minimum running depth is 3 m"
-/// is not the run's; A? whether the fire control refuses shallow settings).
+/// (`documentation/simulation/weapons/firing-and-runs.md`; the manual's "minimum running depth is 3
+/// m" is not the run's; A? whether the fire control refuses shallow settings).
 pub const MIN_RUNNING_DEPTH: f64 = 1.0;
 /// Deepest depth setting in metres (manual: the TDC depth dial reads 0-25 m; *data*
 /// `Menu/cfg/Dials.cfg` `Torp_Depth` `RealVal=0,25` in every set).
@@ -87,14 +87,14 @@ pub const DOOR_SECONDS: f64 = 5.0;
 /// The eject time when the data sets none (s): the torpedo slides out of the tube over the
 /// boat's `eject_time` (`wpn_SubTorpedoSys`; 1.2 s in stock, 1.2 or 1.271 in the mods,
 /// `notes/formats/sim/README.md`), starts its run at the end of it, and the outer door then
-/// closes (twoteam/behaviour_spec_two_team.md 3.4 (A): 1.2 s when not set).
+/// closes (`documentation/open-values/constants.md`; 1.2 s when not set).
 pub const EJECT_SECONDS: f64 = 1.2;
 /// A torpedo's length (m) when its class has no model to measure ([`TorpedoParams::length`]):
 /// the 7.2 m of the drawn placeholder (`opensh_present::shape::TORPEDO_HALF`), *our choice*.
 /// A torpedo starts inside its tube with its nose at the muzzle and slides out over the eject
 /// time by its own length ([`launch::fire`]).
 pub const TORPEDO_LENGTH: f64 = 7.2;
-/// The shortest eject time (s; twoteam/behaviour_spec_two_team.md 3.4 (A)).
+/// The shortest eject time (s; `documentation/open-values/weapons.md`).
 pub const EJECT_MIN_SECONDS: f64 = 0.5;
 
 /// Motion sub-steps per tick for running torpedoes (a fixed count).
@@ -177,7 +177,8 @@ pub struct TorpedoParams {
     pub max_gyro_angle: f64,
     /// `Detonating.impulse`: warhead strength in data units (passed on in `Explosion`).
     pub impulse: f64,
-    /// Turn radius in metres ([`TURN_RADIUS`], B 2.8 (A)).
+    /// Turn radius in metres ([`TURN_RADIUS`];
+    /// `documentation/simulation/escorts/attack-and-charges.md`).
     pub turn_radius: f64,
     /// Arming distance in metres ([`ARMING_DISTANCE`], historical).
     pub arming_distance: f64,
@@ -240,11 +241,12 @@ impl TorpedoParams {
     }
 
     /// The arming distance (m) of this torpedo loaded into its tube on `date` (`YYYYMMDD`,
-    /// 0 = no date), by its data `type` (twoteam/behaviour_spec_two_team.md 2.5 (A), fixed in
-    /// the original, no data key): the `T_I` family 250 m before 1 July 1943 and 150 m from
-    /// then ([`reliability::IMPROVED_FROM`], the date of its rating), `T_II` 250, the `T_III`
-    /// family, `T_XI` and `T_VII` 150, `T_IV` 400, `T_V` 300. A type no set uses, and the
-    /// `T_I` family without a date, keep [`Self::arming_distance`].
+    /// 0 = no date), by its data `type`
+    /// (`documentation/simulation/weapons/pistols-and-sightings.md`; fixed in the original, no data
+    /// key): the `T_I` family 250 m before 1 July 1943 and 150 m from then
+    /// ([`reliability::IMPROVED_FROM`], the date of its rating), `T_II` 250, the `T_III` family,
+    /// `T_XI` and `T_VII` 150, `T_IV` 400, `T_V` 300. A type no set uses, and the `T_I` family
+    /// without a date, keep [`Self::arming_distance`].
     pub fn arming_on(&self, date: u32) -> f64 {
         match self.type_index {
             0 | 1 | 7 if date == 0 => self.arming_distance,
@@ -261,7 +263,7 @@ impl TorpedoParams {
     /// The largest gyro angle (rad) of this torpedo loaded on `date` (`YYYYMMDD`, 0 = no
     /// date): the limit of the date, [`GYRO_LIMIT_EARLY`] before [`GYRO_LIMIT_FROM`] and
     /// [`GYRO_LIMIT_LATE`] from then, for every type in every set. It replaces the
-    /// torpedo's own `max_turn_angle` (twoteam/behaviour_spec_two_team.md 2.8 (A), round 5:
+    /// torpedo's own `max_turn_angle` (`documentation/simulation/weapons/pistols-and-sightings.md`;
     /// GWX's 90° has no effect on the run; A? whether any dial reads the key). Without a
     /// date the later limit (*ours*: no date to go by).
     pub fn gyro_limit_on(&self, date: u32) -> f64 {
@@ -275,11 +277,11 @@ impl TorpedoParams {
 }
 
 /// The gyro limit moves from [`GYRO_LIMIT_EARLY`] to [`GYRO_LIMIT_LATE`] on this date
-/// (twoteam/behaviour_spec_two_team.md 2.8 (A): about May 1941; 2.6 (A), round 4: 1 May 1941).
+/// (about May 1941; 1 May 1941).
 pub const GYRO_LIMIT_FROM: u32 = 19410501;
-/// The gyro limit before [`GYRO_LIMIT_FROM`] (degrees; 2.8 (A): about 95°).
+/// The gyro limit before [`GYRO_LIMIT_FROM`] (degrees; about 95°).
 pub const GYRO_LIMIT_EARLY: f64 = 95.0;
-/// The gyro limit from [`GYRO_LIMIT_FROM`] on (degrees; 2.8 (A): 135°).
+/// The gyro limit from [`GYRO_LIMIT_FROM`] on (degrees; 135°).
 pub const GYRO_LIMIT_LATE: f64 = 135.0;
 
 /// One tube as the player's instruments show it.

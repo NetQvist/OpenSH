@@ -1,11 +1,11 @@
-//! Pressure damage (twoteam/diving_spec_two_team.md 8.2, 8.3 (A)): the effective crush depth
+//! Pressure damage: the effective crush depth
 //! is 10 m plus the rest of the hull's own crush depth (the `.zon`'s, here the stand-in
 //! class's `MaxDepth` 300 m) times the hull's remaining strength; the hull wears from seven
 //! tenths of it at the centre of gravity (the keel datum less `gc_height`, the stand-in's
 //! half its 4.8 m draught), in a straight line to the `CrashSpeed` share at the
 //! crush depth with no further factor (`documentation/simulation/damage.md`, "Crush depth";
 //! the stand-in is lost in about 41 s at 300 m and 30 s at 350 m, the stock VIIC with its
-//! 346 m about 59 s and 39 s, the spec's 57 and 39). The observed figures (stock VIIC: safe
+//! 346 m about 59 s and 39 s, against 57 and 39 expected). The observed figures (stock VIIC: safe
 //! to about 240 m, 3½–4 min at 300 m, about 2 min at 350 m) disagree; they are printed
 //! beside ours, not asserted (open).
 
@@ -123,7 +123,7 @@ fn wear_grows_as_the_hull_weakens() {
 #[test]
 fn a_damaged_hull_is_hurt_shallower() {
     let crush = |hull: f64| CRUSH_FLOOR_DEPTH + (300.0 - CRUSH_FLOOR_DEPTH) * hull;
-    // Half strength: about half the depth (spec 8.2).
+    // Half strength: about half the depth.
     assert!((crush(0.5) - 155.0).abs() < 1e-9);
     let (mut s, id) = boat();
     hold(&mut s, id, 300.0, 20.0);
@@ -140,9 +140,9 @@ fn a_damaged_hull_is_hurt_shallower() {
 }
 
 /// OAE spreads the player boat's own crush depth once per mission by up to
-/// `Tuning::crush_depth_spread` either way (twoteam/diving_spec_two_team.md 8.5 (A), round
-/// 4): drawn once from the clock's hour and minute when the boat is set up, so it stays the
-/// same all mission, depends on nothing else (not the seed) and stays within the share.
+/// `Tuning::crush_depth_spread` either way (`documentation/simulation/damage.md`): drawn once from
+/// the clock's hour and minute when the boat is set up, so it stays the same all mission, depends
+/// on nothing else (not the seed) and stays within the share.
 #[test]
 fn crush_depth_spread_is_fixed_per_mission_and_within_its_share() {
     let spread = |minute: u64, seed: u64| {

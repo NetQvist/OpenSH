@@ -224,7 +224,7 @@ impl Crew {
     }
 
     /// The thresholds of a compartment: the row of its men's places without the leader
-    /// seats ([`BoatLayout::places`], twoteam/crew_spec_two_team.md 3.4 (D/A)); a box with no
+    /// seats ([`BoatLayout::places`]; `documentation/simulation/crew.md`); a box with no
     /// more slots than seats (synthetic layouts) by its slots; the quarters, which have no
     /// level, by their slots for the bar only ([`CrewRules::quarters_row`], *ours*).
     pub fn row(&self, c: Compartment) -> Option<EfficiencyRow> {
@@ -236,11 +236,11 @@ impl Crew {
         self.rules.row(if places > 0 { places } else { capacity })
     }
 
-    /// One man's worth (twoteam/crew_spec_two_team.md 3.1 (A)):
+    /// One man's worth (`documentation/simulation/crew.md`):
     /// `(1 − (1 − CoefFatigue)·fatigue) · ((1 − CoefMorale)·morale + CoefMorale)`; fatigue
     /// and morale scale it down by factors (a stock seaman rested at full morale 0.6 is worth
     /// 0.76, at his ceilings about 0.35). A wounded man counts for nothing
-    /// ([`WOUNDED_EFFECT`]), like a dead one (8.1 (A)).
+    /// ([`WOUNDED_EFFECT`]), like a dead one.
     pub fn worth(&self, m: &CrewMember) -> f64 {
         let rank = self.rules.rank(m.grade);
         let health = match m.health {
@@ -255,10 +255,10 @@ impl Crew {
 
     /// A man's share of a compartment's sum: his [`Crew::worth`], times his rank's
     /// `QualEffect` when he is a petty officer holding the compartment's qualification
-    /// (twoteam/crew_spec_two_team.md 3.2 (A)); a sailor's `QualEffect` is 1, and an officer
+    /// (`documentation/simulation/crew.md`); a sailor's `QualEffect` is 1, and an officer
     /// counts his plain worth: a qualified officer in a leader seat multiplies the whole
     /// room instead ([`Crew::seat_multiplier`], 3.3). A petty officer's multiplier looks at
-    /// the first qualification of his own list as stored, not the lowest id (3.2 (A): a petty
+    /// the first qualification of his own list as stored, not the lowest id (a petty
     /// officer with two counts double only in the station of his first).
     pub fn effect(&self, m: &CrewMember, c: Compartment) -> f64 {
         let worth = self.worth(m);
@@ -272,8 +272,7 @@ impl Crew {
     }
 
     /// The bar of a compartment on the crew page and the strength the repairs follow: its
-    /// effect sum over the row's `Interval3`, capped at 1; 0 for a room fully flooded or
-    /// wrecked (twoteam/crew_spec_two_team.md 3.4 (A), 3.5 (A)).
+    /// effect sum over the row's `Interval3`, capped at 1; 0 for a room fully flooded or wrecked.
     pub fn bar(&self, c: Compartment) -> f64 {
         if self.is_ruined(c) {
             return 0.0;
@@ -286,9 +285,8 @@ impl Crew {
         }
     }
 
-    /// The level of a radio-room post's man rated alone against the one-place row
-    /// (twoteam/crew_spec_two_team.md 3.5 (A)): his effect in the radio room; None with
-    /// nobody there or the room ruined.
+    /// The level of a radio-room post's man rated alone against the one-place row: his effect in
+    /// the radio room; None with nobody there or the room ruined.
     pub fn single_level(&self, post: Post) -> EfficiencyLevel {
         let c = post.compartment();
         if self.is_ruined(c) {
@@ -349,8 +347,7 @@ impl Crew {
     }
 
     /// Every man aboard is lost at once, the healthy and the wounded alike: each is taken off
-    /// the crew as dead and his place is freed (the air spent, twoteam/crew_spec_two_team.md
-    /// 7.8 (A)). Returns the men lost.
+    /// the crew as dead and his place is freed (the air spent). Returns the men lost.
     pub fn lose_all(&mut self) -> u32 {
         let mut lost = 0;
         for k in 0..self.members.len() {
@@ -551,7 +548,7 @@ mod tests {
     }
 
     /// A petty officer's `QualEffect` counts at the station of the first entry of his own
-    /// list as stored, not of the lowest id (twoteam/crew_spec_two_team.md 3.2 (A)).
+    /// list as stored, not of the lowest id.
     #[test]
     fn the_first_stored_qualification_counts() {
         let petty = RankParams {

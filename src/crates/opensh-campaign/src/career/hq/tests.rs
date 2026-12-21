@@ -253,7 +253,7 @@ fn the_trouble_limits_come_from_the_run_the_profile_or_the_registry() {
 #[test]
 fn weather_reply_only_where_the_set_has_the_line() {
     let t = texts(b"4853=Weather noted.\r\n");
-    // A plain log entry, no sender (twoteam/crew_reports_spec_two_team.md 8.3 (A)).
+    // A plain log entry, no sender.
     assert_eq!(weather_reply(&t).as_deref(), Some("Weather noted."));
     assert!(weather_reply(&WorldTexts::default()).is_none());
 }

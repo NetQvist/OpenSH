@@ -14,7 +14,7 @@
 //! needs [`MIN_MEN`] living men ([`MIN_MEN_DIESEL`] in the diesel room).
 //! Destroyed equipment, items at whole damage, rooms 99 % damaged or flooded, destroyed
 //! compartments and the hull's integrity are not repaired at sea (they wait for port);
-//! nothing is repaired or cleared while rigged for silent running (spec 4.5 (A)), nor outside
+//! nothing is repaired or cleared while rigged for silent running, nor outside
 //! the pressure hull while submerged. Repairs run on game time (the tick), so time
 //! compression speeds them up in real time. The crew clears flood water from its room at the
 //! repair pace ([`FLOOD_CLEAR_PACE`]); the pumps move ballast and trim water only.
@@ -47,7 +47,7 @@ pub const BASE_PACE: f64 = 150.0;
 /// flooded room about 15 s); the clock follows the men in the room.
 pub const FLOOD_CLEAR_PACE: f64 = BASE_PACE;
 /// The work is done in steps of one second's worth, taken once a whole second of game time
-/// has gathered, the rest dropped (twoteam/damage_control_spec_two_team.md 5.1 (A)): every
+/// has gathered, the rest dropped (`documentation/simulation/damage-control.md`): every
 /// this many ticks. Our tick divides the second, so nothing is dropped.
 pub const WORK_STEP_TICKS: u64 = crate::time::TICKS_PER_SECOND as u64;
 
@@ -57,10 +57,10 @@ pub const WORK_STEP_TICKS: u64 = crate::time::TICKS_PER_SECOND as u64;
 pub const REALISTIC_REPAIR: f64 = 2.0;
 
 /// Fewest men not dead at a place (its own and the team's where the team works) for any
-/// repair or bailing there: twoteam/damage_control_spec_two_team.md 4.2 (A). Wounded men count
-/// toward it (spec 4.2, A?) though they add nothing to the crew bar.
+/// repair or bailing there. Wounded men count
+/// toward it (A?) though they add nothing to the crew bar.
 pub const MIN_MEN: u32 = 2;
-/// [`MIN_MEN`] in the diesel room (spec 4.2 (A)).
+/// [`MIN_MEN`] in the diesel room.
 pub const MIN_MEN_DIESEL: u32 = 4;
 
 /// The fewest men a place needs to work ([`MIN_MEN`], [`MIN_MEN_DIESEL`]).
@@ -74,7 +74,7 @@ pub fn min_men(at: Compartment) -> u32 {
 
 /// Seconds a full bar needs to repair damage share `d` (0..1) to nothing at the basic
 /// pace, without the modifiers: [`BASE_PACE`] × `d` (a whole in 2½ minutes, a tenth in 15 s;
-/// no slower last stretch, twoteam/damage_control_spec_two_team.md 5.1 (A)).
+/// no slower last stretch; `documentation/simulation/damage-control.md`).
 pub fn base_time(d: f64) -> f64 {
     BASE_PACE * d.clamp(0.0, 1.0)
 }
@@ -86,8 +86,7 @@ pub fn base_share(b: f64) -> f64 {
 
 /// Speed of the work at a location: the place's bar plus the team's bar where it works,
 /// each capped at full, so a place works at most twice the full pace
-/// (twoteam/damage_control_spec_two_team.md 4.3 (A), twoteam/behaviour_spec_two_team.md 6.3
-/// (A)); 1 = a full bar, 0 = nobody works.
+/// (`documentation/simulation/damage-control.md`); 1 = a full bar, 0 = nobody works.
 pub fn work_speed(crew: f64, team: Option<f64>) -> f64 {
     crew.clamp(0.0, 1.0) + team.map_or(0.0, |t| t.clamp(0.0, 1.0))
 }
@@ -103,24 +102,24 @@ pub fn shown_estimate(seconds: f64, step: Option<f64>) -> f64 {
 
 /// The "Light" level's top and the share beyond which the team goes to a place first
 /// (*guess*; the layout's name "clock damage till 30 %" is only a name: the room clock ends at
-/// the room's `Critic Flotation`, twoteam/damage_control_spec_two_team.md 5.7 (A)).
+/// the room's `Critic Flotation`).
 pub const LOCAL_LIMIT: f64 = 0.3;
 /// Health at or below which an item does not work (status "Not Working"). *Guess.*
 pub const NOT_WORKING: f64 = 0.3;
 /// Flooding share from which a compartment cannot be worked in and its water is never
-/// cleared at sea: 99 % (twoteam/damage_control_spec_two_team.md 4.1, 5.5 (A)).
+/// cleared at sea: 99 %.
 pub const INACCESSIBLE_FLOODING: f64 = 0.99;
 /// Structure damage share from which a compartment's men work at nothing and it is not
-/// repaired at sea: 99 % (twoteam/damage_control_spec_two_team.md 4.1, 5.4 (A)).
+/// repaired at sea: 99 % (`documentation/simulation/damage.md`).
 pub const WRECKED_ROOM: f64 = 0.99;
-/// Keel depth below which the ballast pumps put nothing overboard (m): about 180 m,
-/// twoteam/behaviour_spec_two_team.md 6.16 (A). No value is in any set's data (`Basic.cfg`
+/// Keel depth below which the ballast pumps put nothing overboard (m): about 180 m.
+/// No value is in any set's data (`Basic.cfg`
 /// names the pump slot only). The pumps move ballast and trim water only, never flood water.
 pub const PUMP_LIMIT_DEPTH: f64 = 180.0;
 
 /// Ballast pump output at a keel depth for pumps at `health` (m³/s; shown on the damage
 /// page): [`PUMP_RATE`] near the surface, falling in a straight line to nothing at
-/// [`PUMP_LIMIT_DEPTH`], times the pumps' health (twoteam/diving_spec_two_team.md 2.6 (A)).
+/// [`PUMP_LIMIT_DEPTH`], times the pumps' health (`documentation/simulation/damage-control.md`).
 pub fn pump_capacity(keel: f64, health: f64) -> f64 {
     PUMP_RATE * health.clamp(0.0, 1.0) * (1.0 - keel.max(0.0) / PUMP_LIMIT_DEPTH).max(0.0)
 }
@@ -308,7 +307,7 @@ pub struct LocationView {
     pub accessible: bool,
     /// Seconds until its leaks are sealed and its own damage (`structure`) is down to
     /// nothing at the current work rate (the compartment's info text; `None`: nothing to do
-    /// there, or no progress; twoteam/damage_control_spec_two_team.md 5.7 (A)).
+    /// there, or no progress; `documentation/simulation/damage-control.md`).
     pub repair_time: Option<f64>,
     /// `repair_time` as the page shows it: rounded up to whole
     /// `tuning::Tuning::repair_estimate_step`s (the packs: hours), else the same.
@@ -316,7 +315,7 @@ pub struct LocationView {
     /// The room's repair clock on the page: seconds until its damage is down to the room's
     /// `Critic Flotation` (its leak stops) at the current work rate; `None` below that,
     /// outside the pressure hull, destroyed or without progress (the layout's "clock damage
-    /// till 30 %" is only a name; spec 5.7 (A)).
+    /// till 30 %" is only a name).
     pub clock: Option<f64>,
     /// Seconds until it is full of water at the current inflow (`None`: not flooding).
     pub flood_time: Option<f64>,
@@ -431,7 +430,7 @@ mod tests {
 
     /// The observer's table (2026-12-12): ~15 s at 10 %, ~45 s at 30 %, ~1¾ min at 70 %
     /// at a full crew bar, stock, realistic repair off; the same pace to the end
-    /// (twoteam/damage_control_spec_two_team.md 5.1 (A): a whole in 2½ min).
+    /// (a whole in 2½ min).
     #[test]
     fn the_basic_pace_hits_the_owners_table() {
         for (d, t) in [(0.1, 15.0), (0.3, 45.0), (0.7, 105.0), (0.95, 142.5)] {
@@ -472,8 +471,7 @@ mod tests {
         assert_eq!(work_speed(1.6, Some(1.4)), 2.0);
     }
 
-    /// Two men at a place, four in the diesel room (twoteam/damage_control_spec_two_team.md
-    /// 4.2 (A)).
+    /// Two men at a place, four in the diesel room.
     #[test]
     fn a_place_needs_its_least_men() {
         assert_eq!(min_men(Compartment::CommandRoom), 2);

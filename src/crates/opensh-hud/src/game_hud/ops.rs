@@ -9,9 +9,8 @@ pub enum PatrolRequest {
     AbandonShip,
     /// "Return to base" at the dock prompt: end the patrol at the port docked at.
     EndAtPort,
-    /// Leave the patrol at sea (the pause menu's Exit Patrol; twoteam/
-    /// behaviour_spec_two_team.md 4.4 (A)): below 100 % realism the boat returns home (the
-    /// patrol is not completed), at 100 % realism the career ends.
+    /// Leave the patrol at sea (the pause menu's Exit Patrol): below 100 % realism the boat returns
+    /// home (the patrol is not completed), at 100 % realism the career ends.
     LeaveAtSea,
     /// Report the convoy in sight to headquarters (a pack may gather on it).
     ContactReport,

@@ -434,14 +434,13 @@ fn failures(
     failed
 }
 
-/// The dated failure model (`weapons::reliability`; twoteam/behaviour_spec_two_team.md 2.6,
-/// 2.7 (A)): the impact pistol fails 1/100 within 40° of square to the face it strikes,
-/// 1/3 (the early group: the T I family before 1 July 1943, the T II always) or 1/20 (the
-/// T I family from then on) between 40° and 69°, always beyond; the angle is taken to the
-/// face of the target's collision shape it strikes (2.20 (A); here the stand-in's hull box,
-/// its side). Cases: (date, degrees off square, `DudTorpedoes`, lowest and highest share
-/// failing over 200 shots for the G7a (T I) and for the G7e (T II), binomial spread
-/// included).
+/// The dated failure model (`weapons::reliability`): the impact pistol fails 1/100 within 40° of
+/// square to the face it strikes, 1/3 (the early group: the T I family before 1 July 1943, the T II
+/// always) or 1/20 (the T I family from then on) between 40° and 69°, always beyond; the angle is
+/// taken to the face of the target's collision shape it strikes
+/// (`documentation/open-values/weapons.md`; here the stand-in's hull box, its side). Cases: (date,
+/// degrees off square, `DudTorpedoes`, lowest and highest share failing over 200 shots for the G7a
+/// (T I) and for the G7e (T II), binomial spread included).
 #[allow(clippy::type_complexity)]
 const CASES: [(u32, f64, bool, [(f64, f64); 2]); 7] = [
     (19410615, 0.0, true, [(0.0, 0.06); 2]),

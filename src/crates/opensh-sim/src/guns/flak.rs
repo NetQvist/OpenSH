@@ -1,8 +1,7 @@
-//! Rounds at aircraft fly as real shells (part of [`super`]; twoteam/behaviour_spec_two_team.md
-//! 11.4 (A)): drag and gravity (the gun's range-table drag, [`ballistics`]), integrated tick
-//! by tick; a round bursts on a contact with an aircraft, on its time fuse, at the end of its
-//! range (the shell's `Detonation.range`) or on the water. Numbers and sources:
-//! `documentation/simulation/guns.md`, "Air fire".
+//! Rounds at aircraft fly as real shells (part of [`super`]): drag and gravity (the gun's
+//! range-table drag, [`ballistics`]), integrated tick by tick; a round bursts on a contact with an
+//! aircraft, on its time fuse, at the end of its range (the shell's `Detonation.range`) or on the
+//! water. Numbers and sources: `documentation/simulation/guns.md`, "Air fire".
 
 use super::*;
 
@@ -18,10 +17,10 @@ pub const NO_FUSE: f64 = 1.0e9;
 /// late).
 pub const FUSE_ERROR: f64 = 0.05;
 /// An AI gun's fuse is set to the predicted distance, at least this (m;
-/// twoteam/ai_escorts_spec_two_team.md 5.1 (A)).
+/// `documentation/simulation/guns.md`).
 pub const AI_FUSE_MIN: f64 = 200.0;
-/// ... spread evenly by up to ± this share × (1 − skill) (5.1 (A): ±30 %; green ±24 %,
-/// veteran ±6 %, elite none).
+/// ... spread evenly by up to ± this share × (1 − skill) (`documentation/simulation/guns.md`; ±30
+/// %; green ±24 %, veteran ±6 %, elite none).
 pub const AI_FUSE_SPREAD: f64 = 0.3;
 
 /// A round in flight at aircraft.
@@ -193,9 +192,8 @@ pub(super) fn fly(state: &mut SimState) {
 
 /// A round's launch velocity at an aircraft: along `dir` (unit) at the gun's muzzle speed
 /// plus an even draw of up to [`MUZZLE_SPEED_SPREAD`] either way (`speed_draw` in 0..1;
-/// twoteam/behaviour_spec_two_team.md 6.10 (A), round 5), plus the shooter's own velocity,
-/// and the round's flight from `origin`; with a time fuse (`fuse` s, else [`NO_FUSE`]) and
-/// the shell's range (`reach` m).
+/// `documentation/simulation/guns.md`), plus the shooter's own velocity, and the round's flight
+/// from `origin`; with a time fuse (`fuse` s, else [`NO_FUSE`]) and the shell's range (`reach` m).
 pub(super) fn launch(
     gun: &GunParams,
     origin: DVec3,

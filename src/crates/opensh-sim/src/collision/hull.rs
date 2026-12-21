@@ -151,7 +151,7 @@ pub fn equip(vfs: &Vfs, state: &mut SimState) {
 }
 
 /// `Zones.cfg` `[Global Params]` `Collision Factor`, else [`super::COLLISION_FACTOR`] (no set
-/// has the line; twoteam/behaviour_spec_two_team.md 6.18 (D)).
+/// has the line; `documentation/simulation/collisions.md`).
 pub fn collision_factor(vfs: &Vfs) -> f64 {
     let bytes = vfs.read(crate::fire::data::ZONES_CFG).unwrap_or_default();
     opensh_formats::ini::Ini::parse(&bytes, opensh_formats::ini::Comments::Inline)

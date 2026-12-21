@@ -85,10 +85,10 @@ impl Shell {
 
     /// A career patrol left through the pause page's Exit Patrol while it is still going:
     /// the patrol ends at sea, below 100 % realism the boat returning home with the patrol
-    /// not completed, at 100 % realism the career abandoned (twoteam/
-    /// behaviour_spec_two_team.md 4.4 (A); `CareerRun::request`). The request is carried out
-    /// on the simulation thread after its next tick, so the sim runs a moment first. False
-    /// when the patrol did not end (submerged: the button cannot be pressed).
+    /// not completed, at 100 % realism the career abandoned
+    /// (`documentation/campaign/careers/requests-at-sea.md`; `CareerRun::request`). The request is
+    /// carried out on the simulation thread after its next tick, so the sim runs a moment first.
+    /// False when the patrol did not end (submerged: the button cannot be pressed).
     pub(in crate::window) fn leave_patrol_at_sea(&mut self) -> bool {
         let Some(g) = self.game.as_ref() else {
             return true;

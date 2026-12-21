@@ -1,5 +1,5 @@
-//! Hulls block the enemy's eyes (twoteam/ai_escorts_spec_two_team.md 2.7 (A; its A? settled
-//! by answers_round9_sensors confA1 AI 2.7 (A))): another hull standing between an enemy eye and the boat blanks that eye's look
+//! Hulls block the enemy's eyes: another hull standing between an enemy eye and the boat
+//! blanks that eye's look
 //! for the round when it screens the whole sight corridor across the line of sight and its
 //! top stands above the line from just over the observer's top to the boat's top. Radar,
 //! hydrophone and sonar are not blocked. Part of [`super`]; model in
@@ -8,12 +8,12 @@
 use super::*;
 
 /// The corridor is this much wider than the observer's own seen length at its end (m;
-/// 2.7 (A)): the default of the tunable `sensors.corridor_margin`
+/// `documentation/simulation/tuning.md`): the default of the tunable `sensors.corridor_margin`
 /// ([`crate::tunables::Tunable::CorridorMargin`]), which the running simulation reads.
 pub const CORRIDOR_MARGIN: f64 = 50.0;
-/// The line of sight starts this far above the observer's top (m; 2.7 (A): "about 2 m").
+/// The line of sight starts this far above the observer's top (m; "about 2 m").
 pub const SIGHT_ABOVE_TOP: f64 = 2.0;
-/// A hull nearer the observer than this along the line does not count (m; 2.7 (A): "more
+/// A hull nearer the observer than this along the line does not count (m; "more
 /// than about 1 m out").
 pub const BLOCK_NEAR: f64 = 1.0;
 
@@ -32,22 +32,22 @@ pub struct BlockHull {
 impl BlockHull {
     /// The hull's length seen across a line of sight on compass bearing `los`: length ×
     /// |sine of the angle between its heading and the line|, at least its breadth, plus
-    /// `extra` before the breadth floor (2.7 (A), settled: the observer's end adds
-    /// [`CORRIDOR_MARGIN`] there).
+    /// `extra` before the breadth floor (`documentation/simulation/tuning.md`; settled: the
+    /// observer's end adds [`CORRIDOR_MARGIN`] there).
     pub fn seen_length(&self, los: f64, extra: f64) -> f64 {
         (self.length * (self.heading - los).sin().abs() + extra).max(self.beam)
     }
 }
 
-/// Whether `blocker` blanks the look from `observer` to `target` (2.7 (A)): it lies along
-/// the line more than [`BLOCK_NEAR`] out from the observer and short of the target; across
-/// the line it covers the whole sight corridor where it stands, the corridor running from
-/// the observer's seen length plus `margin` ([`CORRIDOR_MARGIN`] by default) at its end evenly to the target's
-/// seen length at the target's end, and the blocker's whole seen width covers it: half its
-/// seen length less its centre's offset from the line at least the corridor's half-width
-/// (2.7 (A), settled; an overlap of the line is not enough), distances from the hulls'
-/// centres; and its top stands above the straight line from [`SIGHT_ABOVE_TOP`] over
-/// the observer's top to the target's top at its distance.
+/// Whether `blocker` blanks the look from `observer` to `target`
+/// (`documentation/simulation/tuning.md`): it lies along the line more than [`BLOCK_NEAR`] out from
+/// the observer and short of the target; across the line it covers the whole sight corridor where
+/// it stands, the corridor running from the observer's seen length plus `margin`
+/// ([`CORRIDOR_MARGIN`] by default) at its end evenly to the target's seen length at the target's
+/// end, and the blocker's whole seen width covers it: half its seen length less its centre's offset
+/// from the line at least the corridor's half-width (settled; an overlap of the line is not
+/// enough), distances from the hulls' centres; and its top stands above the straight line from
+/// [`SIGHT_ABOVE_TOP`] over the observer's top to the target's top at its distance.
 pub fn blocks(observer: &BlockHull, target: &BlockHull, blocker: &BlockHull, margin: f64) -> bool {
     let (dx, dz) = (target.x - observer.x, target.z - observer.z);
     let distance = dx.hypot(dz);
@@ -88,8 +88,8 @@ pub(super) fn hull_of(state: &SimState, id: UnitId) -> Option<BlockHull> {
 }
 
 /// Whether any other shown hull blocks enemy eye `observer`'s look at boat `target` whose
-/// top shows `target_top` m above the sea (2.7 (A)): the hulls near the line from the
-/// broad phase's index.
+/// top shows `target_top` m above the sea (`documentation/simulation/guns-limits.md`): the hulls
+/// near the line from the broad phase's index.
 pub(super) fn blocked(
     state: &SimState,
     index: &SweepIndex,

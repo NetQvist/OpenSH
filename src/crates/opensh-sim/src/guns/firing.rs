@@ -58,7 +58,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
         flak_mount_crews(state, id, &mut flak);
         for mi in 0..state.guns.rows[i].mounts.len() {
             let station = state.guns.rows[i].mounts[mi].station;
-            // A boat's flak mount works by its own men (twoteam/crew_spec_two_team.md 3.5).
+            // A boat's flak mount works by its own men.
             let mount_crew = flak.get(mi).copied().flatten();
             if !usable(state, id, station) || mount_crew == Some(0.0) {
                 state.guns.rows[i].mounts[mi].target = None;
@@ -139,8 +139,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
                 m.ranged = 0;
             }
             // Train and elevate towards the solution at the data's speeds; the gun fires
-            // only within its firing tolerance of it (twoteam/behaviour_spec_two_team.md
-            // 6.10 (A); `Fire.trav_tolerance` / `elev_tolerance`).
+            // only within its firing tolerance of it (`documentation/open-values/weapons.md`;
+            // `Fire.trav_tolerance` / `elev_tolerance`).
             // Training across a bearing only the data's windows close, it fires once it
             // stands on an open one.
             let on = lay_mount(m, relative, solution)
@@ -258,7 +258,7 @@ pub fn in_sector(lo: f64, hi: f64, relative: f64) -> bool {
 }
 
 /// Whether `id`'s guns choose their targets this tick: an enemy ship's or AI boat's only
-/// at its detection rounds (twoteam/ai_escorts_spec_two_team.md 2.1 (A):
+/// at its detection rounds (`documentation/simulation/sensors.md`;
 /// `sensors::detect::Rounds`), everyone else's (the player's boats and ships, aircraft)
 /// every tick.
 fn picks_now(state: &SimState, id: UnitId) -> bool {
@@ -565,13 +565,12 @@ pub(super) fn burst_draws(seed: u64, id: UnitId, mi: usize, volley: u32) -> [f64
 /// which add at most a few thousand to its salt.
 const BURST_SALT: u64 = 0xB0_0000;
 
-/// A round at an aircraft, flown as a real shell (`flak`; twoteam/behaviour_spec_two_team.md
-/// 11.4 (A)): laid on the aircraft's position after the time of flight, raised by the
-/// round's drop, with the crew's angular error and lead error (the old hit chance's σ:
-/// [`ballistics::AIR_ANGULAR_SIGMA`], the sea's share, [`ballistics::AIR_LEAD_ERROR`] of the
-/// crossing travel, ÷ the crew factor) drawn across the line of fire; a time-fused round
-/// (AA) set to burst at that time of flight ([`FUSE_ERROR`]). An AI ship's gun instead
-/// (twoteam/ai_escorts_spec_two_team.md 5.1, 5.2 (A)) lays with an error up to ± `Max error
+/// A round at an aircraft, flown as a real shell (`flak`): laid on the aircraft's position after
+/// the time of flight, raised by the round's drop, with the crew's angular error and lead error
+/// (the old hit chance's σ: [`ballistics::AIR_ANGULAR_SIGMA`], the sea's share,
+/// [`ballistics::AIR_LEAD_ERROR`] of the crossing travel, ÷ the crew factor) drawn across the line
+/// of fire; a time-fused round (AA) set to burst at that time of flight ([`FUSE_ERROR`]). An AI
+/// ship's gun instead (`documentation/simulation/guns.md`) lays with an error up to ± `Max error
 /// angle` × (1 − skill) in training and in elevation (uniform, held for the whole volley,
 /// [`burst_draws`]), the sea's share drawn for each round on top, and
 /// sets the fuse to the predicted distance, at least [`AI_FUSE_MIN`], spread evenly by up to

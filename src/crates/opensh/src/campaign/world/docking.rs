@@ -18,7 +18,7 @@ impl WorldRun {
     ) {
         self.dock_supply(state, campaign, vfs, t, centre);
         // The end page's "Dock at": the first naval base of the world's list within 25 km,
-        // the home base too, whatever the speed (twoteam/behaviour_spec_two_team.md 4.4 (A)).
+        // the home base too, whatever the speed.
         let Some(player) = state.player() else {
             return;
         };
@@ -121,13 +121,13 @@ impl WorldRun {
         }
     }
 
-    /// The naval base the end page offers "Dock at" (twoteam/behaviour_spec_two_team.md 4.4
-    /// "Which base" (A), round 9): the first of the world's list within [`END_REACH_M`] of
-    /// the surfaced boat, not the nearest (`world::end_page_base`): a land base of the
-    /// player's side, the home base included, or in the packs a scripted U-tanker or supply
-    /// ship of class `NavalBase`, or a U-tanker submarine, at any speed. Returned: a U-tanker
-    /// supplies the boat ([`Self::continue_mission`]). The career's `LeaveAtSea` ("Dock at")
-    /// keeps the first base in reach that is no U-tanker: a patrol never ends at one (*ours*).
+    /// The naval base the end page offers "Dock at" (`documentation/campaign/living-world.md`): the
+    /// first of the world's list within [`END_REACH_M`] of the surfaced boat, not the nearest
+    /// (`world::end_page_base`): a land base of the player's side, the home base included, or in
+    /// the packs a scripted U-tanker or supply ship of class `NavalBase`, or a U-tanker submarine,
+    /// at any speed. Returned: a U-tanker supplies the boat ([`Self::continue_mission`]). The
+    /// career's `LeaveAtSea` ("Dock at") keeps the first base in reach that is no U-tanker: a
+    /// patrol never ends at one (*ours*).
     fn offer_end(
         &mut self,
         points: &[SupplyPoint],

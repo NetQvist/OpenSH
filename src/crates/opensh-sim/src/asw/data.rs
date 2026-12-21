@@ -33,7 +33,7 @@ use crate::state::{ClassParams, UnitClass};
 /// AI sensor library (`obj_Sensor` bodies).
 pub const AI_SENSORS_DAT: &str = "data/Library/AI_Sensors.dat";
 /// The AI sensor libraries a unit's `.sns` may link a visual record from (the packs add
-/// two to the stock one; twoteam/ai_escorts_spec_two_team.md 2.13 (A)). The packs' wolfpack
+/// two to the stock one). The packs' wolfpack
 /// library holds the wolfpack visual record ([`AiEye::is_pack_record`]).
 pub const AI_SENSOR_LIBRARIES: [&str; 3] = [
     AI_SENSORS_DAT,
@@ -42,7 +42,7 @@ pub const AI_SENSOR_LIBRARIES: [&str; 3] = [
 ];
 
 /// An AI visual record (`obj_Sensor` `Type` 0): a class's own eyes when its `.sns` links
-/// it (twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+/// it (`documentation/simulation/sensor-factors.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiEye {
     /// Record name.
@@ -50,15 +50,15 @@ pub struct AiEye {
     /// `MinRange` and `MaxRange` (m): the eye's band.
     pub band: (f64, f64),
     /// `MinHeight` (m): the lowest target top it sees, and the lower edge of the band
-    /// whose parts count (2.4 "The seen area" (A)).
+    /// whose parts count.
     pub min_height: f64,
     /// `MinSurface` (m²): only the seen area beyond it counts (0 in every visual record
-    /// of the three sets, as read; answers_round5_detect AI 2.14 (A)).
+    /// of the three sets, as read).
     pub min_surface: f64,
     /// `Sensitivity` (0: `Sim.cfg`'s applies).
     pub sensitivity: f64,
     /// `MinBearing` and `MaxBearing` (radians off the bow, the same on both sides, read by
-    /// [`bow_arc`]; the navigation map's shapes, twoteam/behaviour_spec_two_team.md 8.9 (A)).
+    /// [`bow_arc`]; the navigation map's shapes; `documentation/open-values/sensors.md`).
     pub bearings: (f64, f64),
 }
 
@@ -70,9 +70,9 @@ impl AiEye {
         crate::sensors::pack_eye::is_pack_record(self.band.1)
     }
 
-    /// The default eyes of a unit left without a visual record (twoteam/
-    /// ai_escorts_spec_two_team.md 2.13 (A)): range 0–10 000 m, height band from the
-    /// surface, full arcs, no minimum area, the `Sim.cfg` visual sensitivity.
+    /// The default eyes of a unit left without a visual record
+    /// (`documentation/simulation/sensors.md`): range 0–10 000 m, height band from the surface,
+    /// full arcs, no minimum area, the `Sim.cfg` visual sensitivity.
     pub fn default_eyes() -> Self {
         Self {
             name: "default".into(),
@@ -85,10 +85,10 @@ impl AiEye {
     }
 }
 
-/// The default eyes' range (m; 2.13 (A)).
+/// The default eyes' range (m).
 pub const DEFAULT_EYE_RANGE: f64 = 10_000.0;
 
-/// Which eyes a unit has (twoteam/ai_escorts_spec_two_team.md 2.13 (A)).
+/// Which eyes a unit has.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum EyeFit {
     /// No data read: the `AI_Visual` values of the visual configuration.
@@ -302,8 +302,7 @@ pub struct AswLibrary {
     /// Radars (`obj_Sensor` `Type` 1) by lower-case node name.
     pub radars: BTreeMap<String, RadarSet>,
     /// The radars' `MinHeight` (m, at least 0): the lower edge of the band their seen area
-    /// counts in (answers_round7_weapons_detect r5detect AI 2.14 (A)), by lower-case node
-    /// name.
+    /// counts in, by lower-case node name.
     pub radar_low: BTreeMap<String, f64>,
     /// Visual records (`obj_Sensor` `Type` 0) of every AI sensor library by lower-case
     /// node name ([`AI_SENSOR_LIBRARIES`]; the first library holding a name wins).
@@ -616,9 +615,9 @@ impl AswLibrary {
             // The eyes: the last visual record linked on the date, in the `.sns` order (each
             // takes its kind's one place as it is set up, so the last wins; A? the order);
             // a class none of whose links finds a record (none linked, or a name no library
-            // holds, as OAE's `M_Visual`) gets the default eyes (2.13 (A; A? for links that
-            // find nothing); answers_round4_detect.md AI 2.13). Ships and AI boats only;
-            // aircraft keep theirs.
+            // holds, as OAE's `M_Visual`) gets the default eyes
+            // (`documentation/simulation/sensors.md`; A? for links that find nothing). Ships and AI
+            // boats only; aircraft keep theirs.
             if matches!(
                 class.params,
                 ClassParams::Ship(_) | ClassParams::Submarine(_)

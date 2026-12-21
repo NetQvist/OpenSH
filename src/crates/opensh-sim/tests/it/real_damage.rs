@@ -13,7 +13,7 @@ use opensh_sim::{Body, Side, SimEvent, SimEventKind, SimState, UnitClass, UnitKi
 use opensh_testkit::{data_sets, par_map, par_sets};
 
 /// Loss time (s after the first hit), mode, when the mast went under, and the strengths of
-/// her own cargo or bunker blasts (`fire`, twoteam/behaviour_spec_two_team.md 6.8 (A)).
+/// her own cargo or bunker blasts (`fire`).
 #[derive(Debug, Clone, Default)]
 struct Outcome {
     lost: Option<f64>,
@@ -135,8 +135,8 @@ fn real_damage_stock_sinking_times() {
     // Dense cargo under within 3 min; general cargo survives at least 10 min; the tanker
     // floats for hours; the liner lasts hours on one hit and goes by the bow on two; small
     // escorts break and are gone within 5 min; the battleship capsizes in minutes.
-    // A hit that sets off her own bunker or tanks breaks a merchant: the blast (6.8 (A):
-    // half the volume of one data box, about one torpedo's effect for a merchant's bunker)
+    // A hit that sets off her own bunker or tanks breaks a merchant: the blast
+    // (half the volume of one data box, about one torpedo's effect for a merchant's bunker)
     // falls whole on her hull, which one torpedo has already taken to two thirds. Then she
     // is lost by the break within minutes (open, B 6.8).
     let afloat = |o: &Outcome, t: f64, what: &str| {

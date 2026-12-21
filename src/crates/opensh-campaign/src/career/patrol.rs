@@ -135,8 +135,7 @@ pub struct Kill {
 pub const WARSHIP_TYPE_ROWS: [i32; 14] = [11, 10, 9, 8, 7, 6, 13, 4, 3, 2, 12, 5, 1, 0];
 
 /// An aircraft the player's boat shot down: it is paid like a ship, its own `RenownAwarded`
-/// times its side's `[RENOWN]` factor (twoteam/behaviour_spec_two_team.md 4.22 (A for the rule,
-/// D for the values)); it adds no tonnage and is not listed among the ships.
+/// times its side's `[RENOWN]` factor; it adds no tonnage and is not listed among the ships.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AircraftKill {
@@ -158,16 +157,17 @@ impl AircraftKill {
     }
 }
 
-/// Share of the displacement that bounds a merchant's extra logged tonnage (twoteam/
-/// behaviour_spec_two_team.md 4.8 (A)).
+/// Share of the displacement that bounds a merchant's extra logged tonnage
+/// (`documentation/open-values/career.md`).
 pub const LOGGED_TONNAGE_RANGE: f64 = 0.05;
-/// Share of the range added to the name's character sum before it is folded (4.8 (A)).
+/// Share of the range added to the name's character sum before it is folded
+/// (`documentation/open-values/career.md`).
 pub const LOGGED_TONNAGE_OFFSET: f64 = 0.71;
 
 /// The tonnage the log books for the sinking of the ship `ship` (its mission name) of
 /// `displacement` tons: a warship exactly its displacement; a merchant (`UnitType` 100 to
 /// 104) the displacement in whole tons plus a share worked out from its name, the same
-/// name always giving the same tonnage (twoteam/behaviour_spec_two_team.md 4.8 (A)): the
+/// name always giving the same tonnage (`documentation/open-values/career.md`): the
 /// range is 5 % of the displacement rounded down to whole tons (a 5 000 t class has 250 steps,
 /// 0 to 249 t; under 20 t there is no share); every character of the name counts by its
 /// character code (digits, spaces and punctuation too, case matters; a character of the
@@ -198,8 +198,7 @@ pub fn logged_tonnage(ship: &str, displacement: f64, merchant: bool) -> f64 {
 
 impl Kill {
     /// Renown for the kill: `RenownAwarded` × the side multiplier (the own side's is
-    /// negative). `WrongShipSunk` has no effect (twoteam/behaviour_spec_two_team.md 4.2
-    /// (D/A)).
+    /// negative). `WrongShipSunk` has no effect (`documentation/open-values/career.md`).
     pub fn renown(&self, rules: &CareerRules) -> f64 {
         let i = match self.side {
             KillSide::Neutral => 0,
@@ -289,8 +288,8 @@ pub struct PatrolTracker {
     /// The patrol ends by itself when the boat comes surfaced within [`BASE_RADIUS_M`] of
     /// its base's departure point after being twice as far away (*ours*). Off by default:
     /// ending is the player's choice on the return-to-base page, offered with any friendly
-    /// base within 25 km (twoteam/behaviour_spec_two_team.md 4.4 (A); the game's docking
-    /// prompt, `PatrolRequest::EndAtPort`).
+    /// base within 25 km (`documentation/campaign/careers/getting-home-and-renown.md`; the game's
+    /// docking prompt, `PatrolRequest::EndAtPort`).
     pub arrival_ends: bool,
     /// The orders' base before the flotilla moved (its departure point): coming home there
     /// ends the patrol too (the observer, 2026-12-14: the player may return to the old or
@@ -480,8 +479,7 @@ pub struct PatrolRecord {
     pub deaths: u32,
     /// The patrol counted as completed: ended normally, the boat afloat, with a friendly
     /// base within about 25 km (the end page offers "Dock at"); tonnage, hull and losses
-    /// play no part, and a patrol that loses the boat or ends the career is never completed
-    /// (twoteam/behaviour_spec_two_team.md 4.10 (A)).
+    /// play no part, and a patrol that loses the boat or ends the career is never completed.
     pub completed: bool,
 }
 
@@ -507,13 +505,13 @@ pub struct RenownAccount {
     /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
     pub orders: f64,
     /// `CompletedPatrol`: only for a boat docked at the end with at least one merchant,
-    /// warship or aircraft sunk (twoteam/behaviour_spec_two_team.md 4.3 (D/A)); a submarine
+    /// warship or aircraft sunk (`documentation/open-values/career.md`); a submarine
     /// or another kill alone does not qualify.
     pub completed: f64,
     /// The sum.
     pub total: f64,
     /// The sum of the positive items only (a kill of an own-side ship, a negative item,
-    /// does not lower it): the captain's decorations count it (4.10 (A)).
+    /// does not lower it): the captain's decorations count it.
     pub positive: f64,
 }
 
@@ -581,9 +579,10 @@ impl RenownAccount {
         a
     }
 
-    /// The account with the aircraft shot down paid in (twoteam/behaviour_spec_two_team.md
-    /// 4.22): each its `RenownAwarded` times the side's factor; a positive payment counts
-    /// towards the positive items (the decorations' score, 4.10) like a ship's.
+    /// The account with the aircraft shot down paid in
+    /// (`documentation/campaign/careers/getting-home-and-renown.md`): each its `RenownAwarded`
+    /// times the side's factor; a positive payment counts towards the positive items (the
+    /// decorations' score, 4.10) like a ship's.
     pub fn with_aircraft(mut self, rules: &CareerRules, aircraft: &[AircraftKill]) -> Self {
         for k in aircraft {
             let r = k.renown(rules);

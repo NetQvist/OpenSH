@@ -160,7 +160,7 @@ impl EventLog {
                 }
             }
             SimEventKind::Pinged { target, .. } if player(*target) => one(Report::Pinging),
-            // Ships and aircraft only (twoteam/crew_reports_spec_two_team.md 4.1 (A)).
+            // Ships and aircraft only.
             SimEventKind::RadarContact { observer, contact } if player(*observer) => {
                 if matches!(contact.kind, UnitKind::Ship | UnitKind::Aircraft) {
                     one(Report::RadarContact {
@@ -190,7 +190,7 @@ impl EventLog {
             } if player(*observer) => one(Report::SonarEcho {
                 bearing: whole_degrees(*bearing),
                 // Not rounded: only the watch officer's nearest contact and the weapons
-                // officer's range are (twoteam/behaviour_spec_two_team.md 3.7 (A)).
+                // officer's range are.
                 range: range.max(0.0).round() as u32,
             }),
             SimEventKind::SurvivorsLaunched { seen: true, .. } if snapshot.player.is_some() => {
@@ -233,7 +233,7 @@ impl EventLog {
                 one(Report::AircraftAttacking)
             }
             // The packs warn of an aircraft's homing torpedo only; a ship's torpedo gives no
-            // warning (twoteam/crew_reports_spec_two_team.md 10.2 (A)).
+            // warning.
             SimEventKind::HomingTorpedoDropped { target, .. } if player(*target) => {
                 one(if self.rules.incoming_torpedo {
                     Report::IncomingTorpedo

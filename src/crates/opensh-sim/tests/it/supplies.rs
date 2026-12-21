@@ -184,21 +184,21 @@ fn blowing_uses_air_only_when_limited() {
     let (keel, air) = blow(1.0, true, 400.0);
     println!("limited: keel {keel:.1} m, air {air:.3}");
     assert!(keel < 10.0, "{keel}");
-    // The blow from about 20 m keel up only, at most 12 atmospheres (twoteam/
-    // diving_spec_two_team.md 5.1, 5.3 (A)): about a tenth of the store (was more).
+    // The blow from about 20 m keel up only, at most 12 atmospheres: about a tenth of the store
+    // (was more).
     assert!(air < 0.95, "{air}");
     let (keel, air) = blow(1.0, false, 400.0);
     assert!(keel < 10.0, "{keel}");
     assert_eq!(air, 1.0);
     // Out of air the main ballast cannot be blown: stopped, she rises on the dive tank
-    // alone (the pumps need no air, twoteam/diving_spec_two_team.md 5.1, 11.1 (A)) and stays
+    // alone (the pumps need no air) and stays
     // awash with her main ballast full, about at the band's end (the submerged draught,
-    // 6.4 m keel, 4.1 (A), round 6) against 5.0 m blown.
+    // 6.4 m keel) against 5.0 m blown.
     let (keel, air) = blow(0.0, true, 400.0);
     println!("no air: keel {keel:.1} m");
     assert!(keel > 6.0, "{keel}");
     // Nothing blown; with the keel above the engines' line she counts as surfaced and the
-    // compressor starts to refill (5.4 (A)).
+    // compressor starts to refill.
     assert!(air < 0.01, "{air}");
     // Without the switch an empty bank is no limit.
     let (keel, _) = blow(0.0, false, 400.0);
@@ -278,7 +278,7 @@ fn dived(model: AirModel, limited: bool, start: Atmosphere, hours: f64) -> Atmos
 
 #[test]
 fn stock_air_is_used_by_the_type_and_reset_on_the_surface() {
-    // The Type VII's 36 hours (twoteam/crew_spec_two_team.md 7.7 (A)): six steps in an hour.
+    // The Type VII's 36 hours: six steps in an hour.
     let a = dived(AirModel::default(), true, Atmosphere::default(), 1.0);
     assert!(
         (a.used - 1.0 / AirModel::stock_hours(1)).abs() < 1e-9,
@@ -306,8 +306,7 @@ fn stock_air_is_used_by_the_type_and_reset_on_the_surface() {
 
 #[test]
 fn pack_oxygen_timelines() {
-    // The Type VII's 6¼ h renewable and 44 h of bottles times the packs' factors
-    // (twoteam/crew_spec_two_team.md 7.7 (A)).
+    // The Type VII's 6¼ h renewable and 44 h of bottles times the packs' factors.
     let packs = [
         ("oae", AirModel::oxygen(3.5, 1.0), 21.875, 44.0),
         ("gwx", AirModel::oxygen(2.0, 2.5), 12.5, 110.0),
@@ -387,8 +386,7 @@ fn alive_after(used: f64, seconds: f64) -> usize {
 
 #[test]
 fn spent_air_costs_the_whole_crew_at_once() {
-    // Nothing harms the men before the end; at the end every man aboard is lost
-    // (twoteam/crew_spec_two_team.md 7.8 (A)).
+    // Nothing harms the men before the end; at the end every man aboard is lost.
     let runs = opensh_testkit::par_map(&[(0.5, 3600.0), (0.999, 700.0)], |&(u, t)| {
         alive_after(u, t)
     });

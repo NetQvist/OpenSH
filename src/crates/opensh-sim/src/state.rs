@@ -517,9 +517,9 @@ impl SimState {
     /// The one "as if loaded" step: re-makes the state a loaded game starts afresh on purpose,
     /// so a run that goes on from the save moment and one resumed from the save meet the
     /// same values. The sweeping beams of the watches, hydrophones and sonars go back to
-    /// their first sector (answers_round5_detect AI 2.5 (A)) and the player boat's
+    /// their first sector and the player boat's
     /// crush-depth spread is drawn again at the next tick, from the save time
-    /// (answers_round6_keeping.md DIV 8.5 (A?)). [`crate::save::restore`] calls it last;
+    /// (A?). [`crate::save::restore`] calls it last;
     /// the save and replay determinism checks apply it to the reference run at the save
     /// moment (`documentation/saves.md`, "Re-made at load"). Everything else a load does
     /// not restore exactly is a save bug.

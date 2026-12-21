@@ -9,7 +9,7 @@ impl DamageState {
     }
 
     /// Forgets each boat's crush-depth spread, which a loaded game draws again at the save
-    /// time (twoteam/answers_round6_keeping.md DIV 8.5 (A?); [`crate::SimState::apply_load_resets`]).
+    /// time (`documentation/game/tests.md`; A?; [`crate::SimState::apply_load_resets`]).
     pub(crate) fn apply_load_resets(&mut self) {
         for row in &mut self.rows {
             row.crush_spread = Drawn(None);
@@ -107,7 +107,7 @@ impl DamageState {
     /// Repairs a share (0..1) of a unit's hull damage, flooding, leaks and equipment damage
     /// (a supply boat's quick repair, a port's full one; `opensh_campaign::world`), the
     /// compartments' holes with their damage. A share of 1 also restores destroyed equipment
-    /// and compartments (twoteam/damage_control_spec_two_team.md 8: everything in port).
+    /// and compartments (everything in port).
     pub fn repair_hull(&mut self, id: UnitId, share: f64) {
         let Some(row) = self.rows.get_mut(id.index()) else {
             return;
@@ -376,7 +376,7 @@ impl DamageState {
 
     /// Sets a ship's hull armour level from her data (`ArmorLevel` of her `.zon`'s hull
     /// record) with the set's armour rule: the bar a cargo blast, a depth charge and a shell
-    /// meet on her hull (twoteam/behaviour_spec_two_team.md 6.8 (A), round 5; [`explode`]).
+    /// meet on her hull ([`explode`]).
     /// Her hit points come from the same record at spawn. Boats keep
     /// [`Self::set_hull_armour`].
     pub fn set_ship_armour(&mut self, id: UnitId, level: f64, rule: equipment::Penetration) {
@@ -438,7 +438,7 @@ impl DamageState {
     }
 
     /// Mass of the water in `id`'s hull (kg: its flooded volume × the sea's density), added
-    /// to the hull's mass in a collision (twoteam/behaviour_spec_two_team.md 6.18 (A), round 9,
+    /// to the hull's mass in a collision (`documentation/simulation/collisions.md`;
     /// "The figure's unit").
     pub fn flood_mass(&self, id: UnitId) -> f64 {
         self.rows.get(id.index()).map_or(0.0, |r| {
@@ -747,9 +747,9 @@ impl DamageState {
     /// The effective crush depth (m, at the centre of gravity's depth: a boat's keel datum
     /// less her `gc_height`, a ship's keel less her `KG`; [`crush_limit`]): a boat's from
     /// her hull's own crush depth (`.zon` `CrashDepth`, else the class's `MaxDepth`;
-    /// twoteam/diving_spec_two_team.md 8.2 (A)) with the hull's own spread once per mission
-    /// on the player's boat in a data set that does so ([`crush_spread`], 8.5 (A)); a ship's
-    /// from her `.zon` hull record ([`ship_crush`]). `None` for a ship without a record.
+    /// `documentation/simulation/damage.md`) with the hull's own spread once per mission on the
+    /// player's boat in a data set that does so ([`crush_spread`]); a ship's from her `.zon` hull
+    /// record ([`ship_crush`]). `None` for a ship without a record.
     pub fn crush_depth(&self, id: UnitId) -> Option<f64> {
         let row = self.rows.get(id.index())?;
         let h = row.hull?;
@@ -871,8 +871,7 @@ pub fn revolution_cut(engine_damage: f64, flood: f64) -> f64 {
     engine_damage.clamp(0.0, 1.0).max(water)
 }
 
-/// A ship's throttle loss per share of her reserve flooded (twoteam/behaviour_spec_two_team.md
-/// 1.13 (A), round 9; *reference*).
+/// A ship's throttle loss per share of her reserve flooded (*reference*).
 pub const SHIP_FLOOD_THROTTLE_LOSS: f64 = 2.0;
 
 /// The share of her throttle a ship keeps at flooding `x` ([`DamageState::ship_flooding`]):

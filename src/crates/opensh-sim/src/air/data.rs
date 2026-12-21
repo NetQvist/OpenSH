@@ -390,7 +390,7 @@ pub fn load(vfs: &Vfs, ini: &Ini, unit: &Section, stem: &str) -> AircraftParams 
         hit_points: d.hit_points,
         parts: Vec::new(),
         penetration: Penetration::default(),
-        // 50 m when the `.sim` gives none (twoteam/behaviour_spec_two_team.md 11.5 (A)).
+        // 50 m when the `.sim` gives none.
         min_height: super::ATTACK_HEIGHT_FLOOR,
         level_bomber: false,
         loadouts: Vec::new(),

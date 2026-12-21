@@ -1,47 +1,50 @@
-//! The group leader's plan for a contact (twoteam/ai_escorts_spec_two_team.md 3.4, 3.5, 3.6
-//! (A); part of [`super`]): each plan that applies draws its weight × an even random number
+//! The group leader's plan for a contact
+//! (part of [`super`]): each plan that applies draws its weight × an even random number
 //! and the highest wins. An attack (weight 1) for a firm or heard contact, the nearest free
 //! escorts by [`attackers_for`]; a search (weight 1) for a remembered one, the nearest free
 //! escort alone; and at night, for a contact that is not firm, within [`SWEEP_RANGE`] of
 //! the ship whose contact it is and more than [`SWEEP_AHEAD`] ahead of the group's centre,
 //! the night sweep (weight [`SWEEP_WEIGHT`]) by every free escort within
 //! [`SWEEP_ON_STATION`] of its station whose station is not astern of the convoy's rearmost
-//! ship (twoteam/ai_escorts_spec_two_team.md 3.4, 3.6 (A); answers_round9_tactics confA1 AI
-//! 3.6 (A)). An attack plan of two or more escorts may name one of them its listener
-//! ([`pick_listener`]), under both escort doctrines.
+//! ship (`documentation/simulation/escorts/hunt-and-plans.md`). An attack plan of two or more
+//! escorts may name one of them its listener ([`pick_listener`]), under both escort doctrines.
 
 use super::*;
 
-/// The weight of the attack and the search plans (3.4 (A)).
+/// The weight of the attack and the search plans
+/// (`documentation/simulation/escorts/hunt-and-plans.md`).
 pub const PLAN_WEIGHT: f64 = 1.0;
-/// The night sweep's weight (3.4 (A)): against an attack or a search alone it wins two
-/// times in three.
+/// The night sweep's weight (`documentation/simulation/escorts/hunt-and-plans.md`): against an
+/// attack or a search alone it wins two times in three.
 pub const SWEEP_WEIGHT: f64 = 1.5;
-/// The sweep applies to a contact within this of the ship whose contact it is (m; 3.4 (A),
-/// corrected in round 9: the reporting member, the passing ship of a shared contact, not
+/// The sweep applies to a contact within this of the ship whose contact it is (m:
+/// the reporting member, the passing ship of a shared contact, not
 /// the leader) ...
 pub const SWEEP_RANGE: f64 = 5000.0;
-/// ... and more than this ahead of the group's centre (m; 3.4 (A)).
+/// ... and more than this ahead of the group's centre (m;
+/// `documentation/simulation/escorts/hunt-and-plans.md`).
 pub const SWEEP_AHEAD: f64 = 2000.0;
-/// A free escort sweeps when within this of its station (m; 3.4 (A), round 9), measured while
-/// it keeps station with no orders.
+/// A free escort sweeps when within this of its station (m;
+/// `documentation/simulation/escorts/hunt-and-plans.md`), measured while it keeps station with no
+/// orders.
 pub const SWEEP_ON_STATION: f64 = 500.0;
-/// A sweeping escort runs ahead at up to this (m/s; 3.6 (A): 30 kt, or its top speed if
-/// lower) ...
+/// A sweeping escort runs ahead at up to this (m/s; 30 kt, or its top speed if lower) ...
 pub const SWEEP_SPEED: f64 = 30.0 * KNOT;
 /// ... straight ahead along the leader's course from its own place to this short of abreast
-/// of the contact (its own place when the contact is less than this ahead of it; m; 3.6 (A))
-/// ...
+/// of the contact (its own place when the contact is less than this ahead of it; m;
+/// `documentation/simulation/escorts/hunt-and-plans.md`)...
 pub const SWEEP_SHORT: f64 = 1000.0;
 /// ... fires an illumination round there this far from itself, outwards on the line from the
-/// group's centre through it (a lone escort dead ahead; m; 3.6 (A), round 9) ...
+/// group's centre through it (a lone escort dead ahead; m;
+/// `documentation/simulation/escorts/hunt-and-plans.md`) ...
 pub const SWEEP_FLARE_OUT: f64 = 1000.0;
 /// ... then makes for a point this far square to the leader's course from the run point, on
-/// its station's side (m; 3.6 (A)) ...
+/// its station's side (m; `documentation/simulation/escorts/hunt-and-plans.md`) ...
 pub const SWEEP_OUT: f64 = 500.0;
-/// ... at this speed (m/s; 3.6 (A): 9 kt), and rejoins.
+/// ... at this speed (m/s; 9 kt), and rejoins.
 pub const SWEEP_OUT_SPEED: f64 = 9.0 * KNOT;
-/// A sweep point counts as reached within this (m; 3.6 (A), round 9).
+/// A sweep point counts as reached within this (m;
+/// `documentation/simulation/escorts/hunt-and-plans.md`).
 pub const SWEEP_REACHED: f64 = 300.0;
 /// The listener tactic: an attack plan of two or more escorts makes its last escort the
 /// listener with this chance, drawn once per plan, else every escort attacks (*reference*:
@@ -55,9 +58,9 @@ pub const LISTENER_HOLD: f64 = 600.0;
 /// `Tunable::AswListenerStandoff`, *ours*: escorts never hurt one another).
 pub const LISTENER_STANDOFF: f64 = 300.0;
 
-/// One escort's night sweep (3.6 (A)): the point it runs to, the point out to its side, and
-/// whether it has turned out. (`flare` is kept for old saves; the round's point is taken when
-/// the run is done, [`sweep_flare`].)
+/// One escort's night sweep (`documentation/simulation/escorts/hunt-and-plans.md`): the point it
+/// runs to, the point out to its side, and whether it has turned out. (`flare` is kept for old
+/// saves; the round's point is taken when the run is done, [`sweep_flare`].)
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SweepPlan {
     pub(crate) run: DVec3,
@@ -67,8 +70,9 @@ pub(crate) struct SweepPlan {
 }
 
 /// Where a sweeping escort at `at` aims its illumination round when its run is done
-/// (3.6 (A), round 9): [`SWEEP_FLARE_OUT`] from itself, outwards on the line from its
-/// group's `centre` through it; a lone escort (no centre, or on it) dead ahead (`forward`).
+/// (`documentation/simulation/escorts/hunt-and-plans.md`): [`SWEEP_FLARE_OUT`] from itself,
+/// outwards on the line from its group's `centre` through it; a lone escort (no centre, or on it)
+/// dead ahead (`forward`).
 pub(crate) fn sweep_flare(at: DVec3, centre: Option<DVec3>, forward: DVec3) -> DVec3 {
     let out = centre
         .map(|c| flat(at - c))
@@ -130,16 +134,17 @@ pub fn listener_released(attackers_left: bool) -> bool {
 /// What a group's leader sends at a contact.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GroupPlan {
-    /// The nearest free escort searches the datum (3.5 (A)).
+    /// The nearest free escort searches the datum.
     Search(UnitId),
-    /// These escorts sweep ahead (3.6 (A)).
+    /// These escorts sweep ahead.
     Sweep(Vec<UnitId>),
     /// These escorts attack a contact another unit holds firm or heard.
     Attack(Vec<UnitId>),
 }
 
 /// Whether `id`'s own eyes or sonar hold `t` now (a fix within [`FRESH`]): the contact is
-/// firm (2.8 (A)); radar or hydrophone alone make it heard.
+/// firm (`documentation/simulation/escorts/hunt-and-plans.md`); radar or hydrophone alone make it
+/// heard.
 pub(crate) fn firm(state: &SimState, id: UnitId, t: UnitId) -> bool {
     let a = &state.sensors.acoustic;
     [a.sonar_fix(id, t), state.sensors.visual_fix(id, t)]
@@ -149,9 +154,9 @@ pub(crate) fn firm(state: &SimState, id: UnitId, t: UnitId) -> bool {
 }
 
 /// The escorts of `convoy` that would sweep for a contact at `contact` that is not firm,
-/// held by a ship at `holder` (3.4, 3.6 (A), round 9): none by day or unless the contact
-/// lies within [`SWEEP_RANGE`] of `holder` and more than [`SWEEP_AHEAD`] ahead of the
-/// group's centre along the leader's course; else every free escort within
+/// held by a ship at `holder` (`documentation/simulation/escorts/hunt-and-plans.md`): none by day
+/// or unless the contact lies within [`SWEEP_RANGE`] of `holder` and more than [`SWEEP_AHEAD`]
+/// ahead of the group's centre along the leader's course; else every free escort within
 /// [`SWEEP_ON_STATION`] of its station whose station is not astern of the rearmost
 /// non-escort ship's station (or the leader's when none is astern): only stern escorts are
 /// left out.
@@ -202,7 +207,7 @@ pub(crate) fn sweepers(
 }
 
 /// Whether the night sweep (weight [`SWEEP_WEIGHT`]) beats the other plan (weight
-/// [`PLAN_WEIGHT`]) on two draws for `unit` (3.4 (A)).
+/// [`PLAN_WEIGHT`]) on two draws for `unit` (`documentation/simulation/escorts/hunt-and-plans.md`).
 pub(crate) fn sweep_wins(state: &SimState, unit: UnitId, salt: u64) -> bool {
     let other = PLAN_WEIGHT * roll(state, state.tick, unit, 0x91_0000 + 2 * salt);
     let sweep = SWEEP_WEIGHT * roll(state, state.tick, unit, 0x91_0001 + 2 * salt);
@@ -210,10 +215,10 @@ pub(crate) fn sweep_wins(state: &SimState, unit: UnitId, salt: u64) -> bool {
 }
 
 /// Starts the night sweep of `escorts` of `convoy` on a contact at `contact` (boat `target`
-/// if known; 3.6 (A), round 9): each runs from its own place straight ahead along the
-/// leader's course to [`SWEEP_SHORT`] short of abreast of the contact (its own place when the
-/// contact is less than that ahead of it), then to a point [`SWEEP_OUT`] square to the course
-/// from there on its station's side. Both points are fixed now.
+/// if known; `documentation/simulation/escorts/hunt-and-plans.md`): each runs from its own place
+/// straight ahead along the leader's course to [`SWEEP_SHORT`] short of abreast of the contact (its
+/// own place when the contact is less than that ahead of it), then to a point [`SWEEP_OUT`] square
+/// to the course from there on its station's side. Both points are fixed now.
 pub(crate) fn start_sweep(
     state: &mut SimState,
     convoy: crate::convoy::ConvoyId,
@@ -260,11 +265,11 @@ pub(crate) fn start_sweep(
     }
 }
 
-/// The plans of the escorts that found a contact this tick while on patrol (3.2, 3.4 (A)):
-/// a group already attacking the boat (or sweeping for it, the contact not firm) only keeps
-/// its hunt; at night a contact that is not firm and lies ahead may bring the sweep
-/// ([`sweepers`], [`sweep_wins`]); otherwise the attack, the finder bringing the nearest
-/// free escorts ([`call_help`]).
+/// The plans of the escorts that found a contact this tick while on patrol
+/// (`documentation/simulation/escorts/hunt-and-plans.md`): a group already attacking the boat (or
+/// sweeping for it, the contact not firm) only keeps its hunt; at night a contact that is not firm
+/// and lies ahead may bring the sweep ([`sweepers`], [`sweep_wins`]); otherwise the attack, the
+/// finder bringing the nearest free escorts ([`call_help`]).
 pub(crate) fn plan_attacks(state: &mut SimState, finders: &[UnitId], events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     for &id in finders {
@@ -301,7 +306,7 @@ pub(crate) fn plan_attacks(state: &mut SimState, finders: &[UnitId], events: &mu
 }
 
 /// The plan of group `g`'s leader for a remembered contact at `fix` held by a ship at
-/// `holder` (3.4, 3.5, 3.6 (A)): the search by the group's nearest free escort to `at`, or
+/// `holder`: the search by the group's nearest free escort to `at`, or
 /// at night, when it applies and wins the draw, the sweep; `None` when no escort is free.
 pub(crate) fn remembered_plan(
     state: &SimState,
@@ -401,13 +406,11 @@ pub(crate) fn start_held_attack(
     }
 }
 
-/// A new plan after one ended while escort `id` still remembers its boat
-/// (twoteam/ai_escorts_spec_two_team.md 3.8, "A new plan follows at once" (A);
-/// answers_round9_tactics confA1 AI 3.8 (A)): the hour and the 20 minutes cap one plan, not
-/// the hunt. A boat one of its sensors still holds (firm or heard) gets an attack from its
-/// patrol's own detection (`think`); a remembered one gets the group leader's remembered
-/// plan ([`remembered_plan`]): a search by the nearest free escort, or at night possibly the
-/// sweep. The contact keeps its clock (passing it on restarts nothing), so the hunt ends
+/// A new plan after one ended while escort `id` still remembers its boat: the hour and the 20
+/// minutes cap one plan, not the hunt. A boat one of its sensors still holds (firm or heard) gets
+/// an attack from its patrol's own detection (`think`); a remembered one gets the group leader's
+/// remembered plan ([`remembered_plan`]): a search by the nearest free escort, or at night possibly
+/// the sweep. The contact keeps its clock (passing it on restarts nothing), so the hunt ends
 /// `Lost contact time` after its last detection. Planned at once (*ours*: the leader's next
 /// round is about a second later).
 pub(crate) fn replan(state: &mut SimState, id: UnitId) {

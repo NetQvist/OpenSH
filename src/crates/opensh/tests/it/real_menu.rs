@@ -275,7 +275,7 @@ fn real_menu_museum_scene_preloads() {
 
 /// An academy course's crew is one fixed set-up, the boat type's roster of the course's
 /// year (1939), whatever year the course mission carries: OAE's Torpedoes course is dated
-/// 1942, a later roster than 1939's (twoteam/behaviour_spec_two_team.md 10.3 (A?)).
+/// 1942, a later roster than 1939's (A?).
 #[test]
 #[ignore = "needs OPENSH_DATA_OAE"]
 fn real_academy_crew_follows_the_course_date() {

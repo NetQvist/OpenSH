@@ -198,8 +198,7 @@ pub(super) fn collect_hits(state: &SimState, events: &[SimEvent], scratch: &mut 
                     boat_depth_charge_damage(effect, &record, distance)
                 }
                 Some((effect, record, _)) if charge_blast => {
-                    // A ship as any hull, the dropper included, against her hull's armour
-                    // bar (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7).
+                    // A ship as any hull, the dropper included, against her hull's armour bar.
                     let row = &state.damage.rows[id.index()];
                     let u = unit_random(
                         state.seed,
@@ -313,7 +312,7 @@ pub(super) fn shock_record(
 /// hull, metres forward of midships, [`Row::compartment_at`]; infinite for one the boat
 /// lacks): to the nearest point of the compartment's box, its span along the hull with the
 /// beam and height of the box of [`hull_relation`]; nil inside it
-/// (twoteam/behaviour_spec_two_team.md 6.5 (A), round 7, "The distance for a zone"). A charge
+/// (`documentation/simulation/damage.md`; "The distance for a zone"). A charge
 /// abeam a bulkhead is at the same distance from both compartments.
 pub(super) fn compartment_distances(
     body: &Body,
@@ -385,7 +384,7 @@ pub(crate) struct SeabedBlow<'a> {
 /// compartment's structure takes the damage and, the contact lying below the waterline, the
 /// same as hole, so it leaks by the ordinary rule once the hole passes its `Critic
 /// Flotation` and the crew mends it as any other; no separate grounding leaks; the hull's
-/// hit points take it too (twoteam/damage_control_spec_two_team.md 3.1a (A)). Its outside
+/// hit points take it too (`documentation/simulation/damage.md`). Its outside
 /// gear is hit as well (`SeabedBlow`). A hull past its hit points breaks. Emits
 /// `CompartmentDamaged`, `CompartmentDestroyed`, `SystemDamaged`, `EquipmentDamaged` and
 /// `Leak` as other hits do; the caller sends the one `Damaged`. Live submarines only.
@@ -577,28 +576,25 @@ fn struck_target(
     }
 }
 
-/// The blow a collision lands on a hull (`collision`, twoteam/behaviour_spec_two_team.md 6.18
-/// (A)): the hull's figure, taken off its hit points against its armour bar, and the same
-/// figure as a small blast at the contact point on its zones.
+/// The blow a collision lands on a hull (`collision`): the hull's figure, taken off its hit points
+/// against its armour bar, and the same figure as a small blast at the contact point on its zones.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CollisionBlow {
     /// The hull's figure: energy lost × `Collision Factor` ÷ its own mass (J/kg × 10), its
     /// damage on the data's scale (a hull's `Hit_Points`, a zone's `HitPoints`), whole
-    /// within [`COLLISION_BLAST_INNER`] of the contact point (6.18 (A), round 9: "the figure's
-    /// unit").
+    /// within [`COLLISION_BLAST_INNER`] of the contact point
+    /// (`documentation/simulation/collisions.md`; "the figure's unit").
     pub effect: f64,
     /// The scale on top of the figure (the packs' scale of the player's boat's collision
     /// damage, `Tuning::boat_collision_factor`; 1 otherwise).
     pub scale: f64,
     /// True for land, the sea bed and harbour works: the blow's armour piercing is the hull's
-    /// own `ArmorLevel` + 1, drawn as any weapon's (6.18 (A), round 9). Between hulls the blow
-    /// has no armour piercing.
+    /// own `ArmorLevel` + 1, drawn as any weapon's. Between hulls the blow has no armour piercing.
     pub pierces: bool,
 }
 
-/// The armour piercing a collision's blow on `row`'s hull carries (twoteam/
-/// behaviour_spec_two_team.md 6.18 (A), round 9): none between hulls; land's is the hull's
-/// `ArmorLevel` + 1 × a factor drawn within ± the `Penetration Threshold` (`u`: 0..1).
+/// The armour piercing a collision's blow on `row`'s hull carries: none between hulls; land's is
+/// the hull's `ArmorLevel` + 1 × a factor drawn within ± the `Penetration Threshold` (`u`: 0..1).
 pub(super) fn collision_piercing(row: &Row, pierces: bool, u: f64) -> f64 {
     if !pierces {
         return 0.0;
@@ -609,8 +605,7 @@ pub(super) fn collision_piercing(row: &Row, pierces: bool, u: f64) -> f64 {
 
 /// The bar (data's scale) a blow of armour piercing `piercing` meets at an armour level
 /// `level` with the armour factor `factor`: (level − piercing) × factor, none for an armour of
-/// 0 or less or once the piercing reaches it (twoteam/behaviour_spec_two_team.md 6.5 (A),
-/// "The bar for zones"; 6.18 (A), round 9).
+/// 0 or less or once the piercing reaches it.
 pub(crate) fn armour_bar(level: Option<f64>, piercing: f64, factor: f64) -> f64 {
     match level {
         Some(l) if l > 0.0 => ((l - piercing.max(0.0)) * factor).max(0.0),
@@ -618,8 +613,7 @@ pub(crate) fn armour_bar(level: Option<f64>, piercing: f64, factor: f64) -> f64 
     }
 }
 
-/// Damage from a collision (`collision`, twoteam/behaviour_spec_two_team.md 6.18 (A), round 9)
-/// at `position` (the contact point on this hull):
+/// Damage from a collision (`collision`) at `position` (the contact point on this hull):
 /// - The hull: the figure meets the hull's own armour bar ([`collision_piercing`],
 ///   [`armour_bar`]: between hulls `ArmorLevel` × 4 in full); a figure below it leaves the
 ///   hit points untouched, one at or above it is taken whole, × [`HULL_POINT_HIT_POINTS`]
@@ -629,14 +623,15 @@ pub(crate) fn armour_bar(level: Option<f64>, piercing: f64, factor: f64) -> f64 
 ///   fall-off ([`blast_fall`], [`COLLISION_BLAST_INNER`] 1 m, [`COLLISION_BLAST_OUTER`] 5 m)
 ///   by the distance to the nearest point of each zone's box, against each zone's own bar
 ///   (`fire::zone_bar`); the burn zones start their effects and fires by their damage and a
-///   cargo box brought to whole explodes (`fire::collision_hit`; 6.6, 6.8 (A)); the keel
-///   boxes it reaches load the keel ([`keel_collision`]).
+///   cargo box brought to whole explodes (`fire::collision_hit`;
+///   `documentation/simulation/collisions.md`); the keel boxes it reaches load the keel
+///   ([`keel_collision`]).
 /// - A boat's rooms take it the same way: each compartment by the distance to the nearest
 ///   point of its own box ([`compartment_distances`]), against its whole `HitPoints` (rooms
-///   have `Armor Level` -1, no bar; 6.5 (A), round 9), holed as much when the contact lies
-///   below the sea ([`BREACH_MAX_HEIGHT`]); the rooms' equipment with them. The zones outside
-///   the pressure hull (tower, casing, flak) and the gear on them take it by the distance to
-///   their own struck box (`struck`), against their own bars.
+///   have `Armor Level` -1, no bar; `documentation/simulation/damage.md`), holed as much when the
+///   contact lies below the sea ([`BREACH_MAX_HEIGHT`]); the rooms' equipment with them. The zones
+///   outside the pressure hull (tower, casing, flak) and the gear on them take it by the distance
+///   to their own struck box (`struck`), against their own bars.
 ///
 /// A hull already lost, and a boat without compartment spans, take [`collision_hit`].
 #[allow(clippy::too_many_arguments)]

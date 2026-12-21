@@ -148,7 +148,7 @@ pub struct SupplyPoint {
 }
 
 /// A unit's place in the world's list, the order the end page searches for the base it
-/// names (twoteam/behaviour_spec_two_team.md 4.4 "Which base" (A)): the stand-alone units
+/// names (`documentation/campaign/careers/getting-home-and-renown.md`): the stand-alone units
 /// (`[Unit n]`) of every layer before the units inside groups; then the layer, random,
 /// scripted, land; then the record order within the layer's file; then the unit's place in
 /// its group (and a random group's instance). The patrol's own file, last in the
@@ -170,8 +170,7 @@ pub fn world_order(g: &SpawnGroup, unit: usize) -> WorldOrder {
 /// bases of the player's side within `reach` metres: the land layer's bases (the player's
 /// country's and the foreign supply ports), the scripted layer's `NavalBase` units (the
 /// packs' U-tankers and supply ships, named before any land base in reach) and the U-tanker
-/// submarines (the simulation's units, last). twoteam/behaviour_spec_two_team.md 4.4
-/// "Which base" (A); `points` come from units alive on the date
+/// submarines (the simulation's units, last). `points` come from units alive on the date
 /// ([`crate::Campaign::spawns_in`]). A base that is a U-tanker ([`DockKind::tanker`])
 /// supplies the boat ([`ResupplyState::end_page_tanker`]).
 pub fn end_page_base(points: &[SupplyPoint], boat: WorldPos, reach: f64) -> Option<&SupplyPoint> {

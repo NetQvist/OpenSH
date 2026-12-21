@@ -5,12 +5,12 @@
 //! - **Levels** ([`Levels`], the mission file's own items: `Fog` 0..3 (the weather level,
 //!   3 the rain level), `Clouds` 0..2, `Precip` 0..2, wind speed and heading). The weather
 //!   changes in every mission and patrol whatever the mission file says
-//!   (twoteam/behaviour_spec_two_team.md 5.1 (A)), at intervals by the season and the
+//!   (`documentation/simulation/fidelity.md`), at intervals by the season and the
 //!   latitude ([`interval_hours`]; OAE every 19 hours, `Tuning::weather`), re-read all the
 //!   time. With the extra `mission_weather_as_written` a single mission follows its own
 //!   interval and drift limits instead ([`Variation`]). Each change walks from the levels before: the wind by up to 15 m/s either way, the
 //!   heading by up to 180°, the cloud and weather levels by whole steps; rain only under
-//!   overcast, which also adds wind; the packs' own storm rules (5.1, 5.2 (A)).
+//!   overcast, which also adds wind; the packs' own storm rules.
 //! - **Conditions** ([`Conditions`]: fog visibility, cloud cover, deck, rain, wind, and the
 //!   sea's own wind) follow the target at bounded rates, so nothing jumps: the sensors'
 //!   visibility, the sky's cloud cover, the sea (rebuilt in small steps of the wind it follows;
@@ -18,7 +18,7 @@
 //!   through the snapshot ([`WeatherView`]), the picture and the sound.
 //!
 //! - **Position**: none. The weather is uniform everywhere, with no fronts or patches
-//!   (twoteam/behaviour_spec_two_team.md 5.3 (A)); [`DynamicWeather::here`] and
+//!   (`documentation/simulation/sensors-light-weather.md`); [`DynamicWeather::here`] and
 //!   [`DynamicWeather::conditions_at`] are the region's conditions at any place. Saves from
 //!   before this keep loading: their old front keys are ignored.
 //!
@@ -45,61 +45,60 @@ pub use held::HeldWeather;
 /// wind at 15 m/s.
 pub const MAX_WIND: f64 = 15.0;
 /// The longest weather interval (hours), on 1 January in the north: the interval is this
-/// times one less the season's share (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+/// times one less the season's share.
 pub const INTERVAL_MAX_H: f64 = 96.0;
-/// The interval is never less than this share of [`INTERVAL_MAX_H`] (cut to whole hours:
-/// 9 h; 5.1 (A)).
+/// The interval is never less than this share of [`INTERVAL_MAX_H`] (cut to whole hours: 9 h).
 pub const INTERVAL_FLOOR_SHARE: f64 = 0.1;
-/// The season's share reaches 1 on this day of a year of twelve 30½-day months (about
-/// 2 July; 5.1 (A)).
+/// The season's share reaches 1 on this day of a year of twelve 30½-day months (about 2 July).
 pub const SEASON_PEAK_DAY: f64 = 183.0;
-/// Within this many degrees of the equator the season's share is pulled towards 1 (5.1 (A)).
+/// Within this many degrees of the equator the season's share is pulled towards 1.
 pub const TROPICS_LAT: f64 = 20.0;
-/// Beyond this many degrees north or south the polar wind floor holds (5.1 (A)).
+/// Beyond this many degrees north or south the polar wind floor holds.
 pub const POLAR_LAT: f64 = 60.0;
-/// Lowest wind of a weather change (m/s; 5.1 (A)).
+/// Lowest wind of a weather change (m/s; `documentation/simulation/sensors-light-weather.md`).
 pub const WIND_FLOOR: f64 = 0.45;
-/// Lowest wind of a change beyond [`POLAR_LAT`] (m/s): 7.5 in stock and GWX (5.1 (A));
-/// `Tuning::polar_wind_floor` carries the set's value (OAE 5).
+/// Lowest wind of a change beyond [`POLAR_LAT`] (m/s): 7.5 in stock and GWX
+/// (`documentation/simulation/sensors-light-weather.md`); `Tuning::polar_wind_floor` carries the
+/// set's value (OAE 5).
 pub const POLAR_WIND_FLOOR: f64 = 7.5;
-/// A change walks the wind aimed at by up to this either way (m/s; 5.1 (A)).
+/// A change walks the wind aimed at by up to this either way (m/s).
 pub const WIND_WALK: f64 = 15.0;
-/// After this many rises in a row the next rise is turned into a fall (5.1 (A)).
+/// After this many rises in a row the next rise is turned into a fall.
 pub const RISES_IN_A_ROW: u32 = 2;
-/// A change walks the wind's heading by up to this either way (degrees; 5.1 (A)).
+/// A change walks the wind's heading by up to this either way (degrees).
 pub const HEADING_WALK: f64 = 180.0;
 /// Every change that ends overcast adds this to the wind aimed at, up to [`MAX_WIND`] (m/s;
-/// 5.1 (A)).
+/// `documentation/simulation/sensors-light-weather.md`).
 pub const OVERCAST_WIND: f64 = 7.5;
-/// The share of changes whose cloud or weather level does not step (5.1 (A)).
+/// The share of changes whose cloud or weather level does not step.
 pub const NO_STEP_SHARE: f64 = 0.25;
-/// The largest whole step of the cloud and weather levels either way (5.1 (A)).
+/// The largest whole step of the cloud and weather levels either way
+/// (`documentation/game/sea-floor-and-hazards.md`).
 pub const LEVEL_STEP: i64 = 3;
 /// GWX: a wind walk past [`MAX_WIND`] within this many hours of a storm's start keeps the
-/// excess (5.1 (A)) ...
+/// excess (`documentation/simulation/sensors-light-weather.md`) ...
 pub const STORM_WINDOW_H: f64 = 72.0;
-/// ... the first this many times (5.1 (A)) ...
+/// ... the first this many times ...
 pub const STORM_FOLDS: u32 = 2;
-/// ... otherwise the wind falls to this (m/s), and a storm turns to the lightest
-/// bad-weather level (5.1 (A)).
+/// ... otherwise the wind falls to this (m/s), and a storm turns to the lightest bad-weather level.
 pub const STORM_CALM_WIND: f64 = 3.0;
 /// OAE: from this many changes at the rain level on (counting such changes from 1) a
-/// change starts from a low wind and weather level (5.1 (A), round 9) ...
+/// change starts from a low wind and weather level ...
 pub const STORM_END_CHANGE: u32 = 2;
 /// ... the count starting again at 0 when it reaches this (so the 2nd to 5th counted rain
-/// changes end the storm, the 6th not, the 7th again; 5.1 (A), round 9) ...
+/// changes end the storm, the 6th not, the 7th again) ...
 pub const STORM_COUNT_CYCLE: u32 = 5;
-/// ... and the low start's wind is a whole number from 0 to this (m/s; 5.1 (A)).
+/// ... and the low start's wind is a whole number from 0 to this (m/s).
 pub const STORM_END_WIND: f64 = 3.0;
 
 /// How fast the wind follows its target (m/s per second of game time) when the data has no
-/// `EnvSim` `Wind.WindSpeedChangeSpeed`: the built-in value (twoteam/behaviour_spec_two_team.md
-/// 5.1 (A), round 9). Every set's `data/scene.dat` carries 0.01 (D), read into
-/// `WeatherRule::wind_rates`: 0 to 15 m/s in about 25 game minutes.
+/// `EnvSim` `Wind.WindSpeedChangeSpeed`: the built-in value
+/// (`documentation/simulation/sensors-light-weather.md`). Every set's `data/scene.dat` carries 0.01
+/// (*data*), read into `WeatherRule::wind_rates`: 0 to 15 m/s in about 25 game minutes.
 pub const WIND_RATE: f64 = 1.0;
 /// How fast the wind veers or backs (degrees per second of game time) without the data's
-/// `Wind.WindHeadingChangeSpeed` (5.1 (A), as [`WIND_RATE`]; the sets' 0.01 turns 180° in
-/// about 5 game hours).
+/// `Wind.WindHeadingChangeSpeed` (`documentation/simulation/sensors-light-weather.md`; as
+/// [`WIND_RATE`]; the sets' 0.01 turns 180° in about 5 game hours).
 pub const HEADING_RATE: f64 = 1.0;
 /// How fast fog forms or lifts: ln of the visibility per second (a factor of 40 in 30
 /// minutes; the levels' whole range, 20 km to 2.1 km, in about 18). *Guess.*
@@ -112,8 +111,9 @@ pub const DECK_RATE: f64 = 1.0 / 3600.0;
 /// *Guess.*
 pub const PRECIP_RATE: f64 = 1.0 / 1200.0;
 /// Time constant (s) of the sea following the actual wind: a minute. The sea follows the
-/// wind as it changes, nothing holds it back for hours (twoteam/behaviour_spec_two_team.md
-/// 5.1 (A; A?: within seconds to minutes)); the minute is *ours* within that.
+/// wind as it changes, nothing holds it back for hours
+/// (`documentation/simulation/sensors-light-weather.md`; A?: within seconds to minutes); the minute
+/// is *ours* within that.
 pub const SEA_FOLLOW_S: f64 = 60.0;
 /// The simulation's sea is rebuilt when its wind has moved this far from the built one
 /// (m/s) ...
@@ -174,8 +174,8 @@ pub struct Variation {
 
 impl WeatherRules {
     /// The rules of a mission: it changes at the seasonal intervals whatever its header says
-    /// (twoteam/behaviour_spec_two_team.md 5.1 (A)); the header's `WeatherRndInterval`, the
-    /// `*Rand` keys and the start levels are kept for the extra `mission_weather_as_written`
+    /// (`documentation/simulation/sensors-light-weather.md`); the header's `WeatherRndInterval`,
+    /// the `*Rand` keys and the start levels are kept for the extra `mission_weather_as_written`
     /// ([`Variation`]).
     pub fn from_header(h: &MisHeader) -> Self {
         Self {
@@ -212,7 +212,6 @@ impl WeatherRules {
 /// 1 January rising in a straight line to 1 at [`SEASON_PEAK_DAY`] and back to 0 at the
 /// year's end; mirrored south of the equator; within [`TROPICS_LAT`] of the equator pulled
 /// towards 1 in proportion to the distance from it (1 on the equator).
-/// twoteam/behaviour_spec_two_team.md 5.1 (A).
 pub fn season_share(day: f64, lat: Option<f64>) -> f64 {
     let year = 12.0 * 30.5;
     let d = day.rem_euclid(year);
@@ -230,8 +229,8 @@ pub fn season_share(day: f64, lat: Option<f64>) -> f64 {
 /// Hours between weather changes on day `day` (as [`season_share`]) at latitude `lat`:
 /// [`INTERVAL_MAX_H`] × (1 − the season's share), never under [`INTERVAL_FLOOR_SHARE`] of
 /// it, cut to whole hours: 96 h on 1 January, about 48 h in early April and October, 9 h
-/// from mid-June to late July and all year on the equator (twoteam/
-/// behaviour_spec_two_team.md 5.1 (A)).
+/// from mid-June to late July and all year on the equator
+/// (`documentation/simulation/sensors-light-weather.md`).
 pub fn interval_hours(day: f64, lat: Option<f64>) -> f64 {
     let h = INTERVAL_MAX_H * (1.0 - season_share(day, lat));
     // Whole hours (a hair over, so an exact 48 is not cut to 47 by rounding).
@@ -375,7 +374,7 @@ pub fn severity(l: &Levels) -> f64 {
 }
 
 /// True if levels are at the rain level (the weather level 3: any rain), what the packs'
-/// storm rules count as a storm (5.1 (A)).
+/// storm rules count as a storm (`documentation/simulation/sensors-light-weather.md`).
 pub fn is_storm(l: &Levels) -> bool {
     l.precip > 0
 }
@@ -478,7 +477,7 @@ pub struct DynamicWeather {
     held: Option<HeldWeather>,
 }
 
-/// What a weather change's walk remembers (twoteam/behaviour_spec_two_team.md 5.1 (A)).
+/// What a weather change's walk remembers.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Walk {
@@ -492,7 +491,7 @@ pub struct Walk {
     /// GWX: walks past the most folded in this storm ([`STORM_FOLDS`]).
     pub folds: u32,
     /// GWX: the levels held before the last change were at the rain level (the stamp's
-    /// test, 5.1 (A), round 9).
+    /// test; `documentation/simulation/sensors-light-weather.md`).
     pub rain_before: bool,
     /// Ticks the first interval is cut short by: its clock starts at a random point of it
     /// (`WeatherRule::random_first`); 0 from the first scheduled change on.

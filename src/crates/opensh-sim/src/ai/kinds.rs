@@ -1,6 +1,5 @@
 //! The enemy AI's kinds of unit and the main-target preference between them
-//! (twoteam/ai_escorts_spec_two_team.md 1.1 (D for the keys, A for the rule), 3.2 (A);
-//! `documentation/simulation/ai.md`, "Kinds of unit").
+//! (`documentation/simulation/ai.md`, "Kinds of unit").
 //!
 //! Every unit is sorted by `UnitType` in its own `.cfg` (*data*): 0–4 escorts, 5–13 heavy
 //! warships (the packs' docks and special ships of 5 and 12 included), 100–104 merchants,
@@ -76,7 +75,7 @@ impl AiKind {
 }
 
 /// How much a unit of kind `own` prefers a contact of kind `other` as its main target,
-/// higher wins (twoteam/ai_escorts_spec_two_team.md 3.2 (A), the same in all sets): for an
+/// higher wins (`documentation/simulation/ai.md`; the same in all sets): for an
 /// escort a submarine, then an escort, then a merchant or an aircraft alike, then a heavy
 /// warship. Shore units and units of no kind choose none (0).
 pub fn target_preference(own: AiKind, other: AiKind) -> u8 {
@@ -105,14 +104,14 @@ mod tests {
 
     #[test]
     fn unit_types_sort_into_kinds_and_escorts_prefer_submarines() {
-        // 1.1 (A): 5 and 12 heavy warships; 14, 15, 16 and 105 none; 203 a submarine.
+        // 5 and 12 heavy warships; 14, 15, 16 and 105 none; 203 a submarine.
         assert_eq!(AiKind::of_type(5), AiKind::HeavyWarship);
         assert_eq!(AiKind::of_type(12), AiKind::HeavyWarship);
         for t in [14, 15, 16, 105] {
             assert_eq!(AiKind::of_type(t), AiKind::None);
         }
         assert_eq!(AiKind::of_type(203), AiKind::Submarine);
-        // 3.2 (A): an escort prefers a submarine, then an escort, then a merchant or an
+        // An escort prefers a submarine, then an escort, then a merchant or an
         // aircraft alike, then a heavy warship.
         let e = |k| target_preference(AiKind::Escort, k);
         assert!(e(AiKind::Submarine) > e(AiKind::Escort));

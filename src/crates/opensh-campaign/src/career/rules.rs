@@ -96,8 +96,9 @@ pub struct CareerRules {
     pub completed_patrol: f64,
     /// Kill multipliers by side: neutral, allied (the enemy), axis (own side).
     pub side_multiplier: [f64; 3],
-    /// `[RENOWN] WrongShipSunk`: read, but it has no effect (twoteam/behaviour_spec_two_team.md
-    /// 4.2 (D/A)): an own-side ship pays its renown times the `AXIS` multiplier instead.
+    /// `[RENOWN] WrongShipSunk`: read, but it has no effect
+    /// (`documentation/open-values/career.md`): an own-side ship pays its renown times the `AXIS`
+    /// multiplier instead.
     pub wrong_ship: f64,
     /// `[RENOWN] EndCampaign`: the career ends when one patrol scores below this renown.
     pub end_campaign: f64,
@@ -107,7 +108,7 @@ pub struct CareerRules {
     /// `[RENOWN] SecondRankRenown` (likewise).
     pub second_rank_renown: f64,
     /// `[TIME] TransferFlotilla`: the days a transfer adds to the calendar
-    /// (twoteam/behaviour_spec_two_team.md 4.11 (A)).
+    /// (`documentation/campaign/careers/awards-and-office.md`).
     pub transfer_flotilla: f64,
     /// `[TIME] NbDaysInBase`: the stay in base between patrols before repairs and refits
     /// (the stock patch readme: at least 28 days, stock's value; the packs changed this
@@ -134,8 +135,8 @@ pub struct CareerRules {
     pub realism_weights: [u32; 17],
 }
 
-/// Renown paid at 0 % realism, as a share of the full value (twoteam/behaviour_spec_two_team.md
-/// 4.1 (A): a quarter at 0 %; the full value at 100 %; the straight line between is *ours*).
+/// Renown paid at 0 % realism, as a share of the full value (`documentation/open-values/career.md`;
+/// a quarter at 0 %; the full value at 100 %; the straight line between is *ours*).
 pub const RENOWN_SCALE_AT_ZERO_REALISM: f64 = 0.25;
 
 impl Default for CareerRules {
@@ -165,7 +166,7 @@ impl Default for CareerRules {
 
 impl CareerRules {
     /// The share of its value a patrol's renown is paid at, from the career's realism
-    /// switches (twoteam/behaviour_spec_two_team.md 4.1 (A)): the realism percentage is the
+    /// switches (`documentation/open-values/career.md`): the realism percentage is the
     /// sum of the weights of the switches on; 0 % pays [`RENOWN_SCALE_AT_ZERO_REALISM`], 100 %
     /// pays all, a straight line between (the preset "normal", 29 %, pays about 0.47).
     pub fn realism_scale(&self, realism: &[bool]) -> f64 {

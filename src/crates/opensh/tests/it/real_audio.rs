@@ -132,8 +132,7 @@ fn real_audio_slice_render() {
 /// boat runs surfaced at standard for a minute (the escort 2.1 km off sights her) and then
 /// crash dives: an escort that sights a boat left on the surface rams it
 /// (`documentation/simulation/ai.md`, "Ramming") instead of laying charges. Dived at once,
-/// she is neither seen nor heard by the detection rule (twoteam/ai_escorts_spec_two_team.md
-/// 2.3-2.5 (A)) and no charge falls.
+/// she is neither seen nor heard by the detection rule and no charge falls.
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_audio_escort_depth_charges() {

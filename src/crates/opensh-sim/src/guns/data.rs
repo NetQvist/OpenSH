@@ -473,8 +473,7 @@ pub struct GunLibrary {
     /// (GWX's aircraft torpedo racks `AiR_torp_rack`, `AiR_torp_rack_FIDO`: a library `.dat`
     /// beside a `.sim` holding the `wpn_Cannon` controllers itself), each with every gun of
     /// its subtree in file order. An `.eqp` link naming such a root mounts them all
-    /// ([`Self::unit_guns`]; twoteam/behaviour_spec_two_team.md 11.5 (A?, as read): the rack
-    /// is a gun mount the aircraft's gunnery fires, not a store).
+    /// ([`Self::unit_guns`]; the rack is a gun mount the aircraft's gunnery fires, not a store).
     pub mounts: BTreeMap<String, Vec<Arc<GunParams>>>,
 }
 

@@ -285,8 +285,8 @@ mod tests {
         assert!(status_reports(&p, StatusReport::Damage).contains(&Report::CompartmentDamaged(9)));
     }
 
-    /// A room's flooding call by its fill: 592 with any water, 593 from 35 %, 594 from 60 %
-    /// (twoteam/behaviour_spec_two_team.md 6.14 (A)); nothing while dry.
+    /// A room's flooding call by its fill: 592 with any water, 593 from 35 %, 594 from 60 %;
+    /// nothing while dry.
     #[test]
     fn flooding_calls_follow_a_rooms_fill() {
         use super::super::observe::flooding_line;

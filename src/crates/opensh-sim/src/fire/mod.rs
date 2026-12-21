@@ -9,18 +9,16 @@
 //! (`Effect<n>=#Fire_small, 40`) starts its fire when its damage share reaches the first
 //! line; the fire's size follows how far the damage is past the line it has reached (the
 //! highest line reached takes over); there is no dice roll, no growth on a clock, no
-//! spread to neighbours and no burn-out (twoteam/behaviour_spec_two_team.md 6.6, 6.7
-//! (A)). A box that carries cargo explodes once, when its own damage reaches whole: `Ammo`
-//! and `Fuel` boxes always, `Custom` ones only with the unit's mission cargo (`CargoInt`
-//! 1–3); strength half its own volume × the cargo factor (the data's `AmmoForceMultiplyer`
-//! for ammunition, `FuelForceMultiplyer` for fuel and other cargo) × a seeded 60–140 %
-//! spread, reach `CargoExplosionRange` × the factor × √(strength ÷ 100) (`ignite`); the
-//! blast strikes its own ship and her other boxes too, so blasts chain; the
-//! cargo's own explosion effect is raised as an event (6.8 (A)). A boat never burns (twoteam/damage_control_spec_two_team.md 2.1
-//! (A)): her compartments only play their data effects (bubbles, an oil trace) by the
-//! room's damage. Fires damage the hull girder. Burning oil zones hit below the waterline,
-//! or going under, spill burning oil on the sea; it is a sight only, harming no boat and no
-//! man on deck (twoteam/damage_control_spec_two_team.md 2.3 (A)).
+//! spread to neighbours and no burn-out (`documentation/simulation/fires.md`). A box that carries
+//! cargo explodes once, when its own damage reaches whole: `Ammo` and `Fuel` boxes always, `Custom`
+//! ones only with the unit's mission cargo (`CargoInt` 1–3); strength half its own volume × the
+//! cargo factor (the data's `AmmoForceMultiplyer` for ammunition, `FuelForceMultiplyer` for fuel
+//! and other cargo) × a seeded 60–140 % spread, reach `CargoExplosionRange` × the factor ×
+//! √(strength ÷ 100) (`ignite`); the blast strikes its own ship and her other boxes too, so blasts
+//! chain; the cargo's own explosion effect is raised as an event. A boat never burns: her
+//! compartments only play their data effects (bubbles, an oil trace) by the room's damage. Fires
+//! damage the hull girder. Burning oil zones hit below the waterline, or going under, spill burning
+//! oil on the sea; it is a sight only, harming no boat and no man on deck.
 
 pub mod data;
 mod ignite;
@@ -53,7 +51,7 @@ pub const START_INTENSITY: [f64; 3] = [0.15, 0.3, 0.5];
 pub const BURN_TIME: [f64; 3] = [1200.0, 2400.0, 3600.0];
 /// Least width (share of the zone's hit points) over which a ship zone's fire grows from
 /// its least to its full size, whatever the zone's start share (a line at 100 % has none
-/// left). *Guess* (twoteam/behaviour_spec_two_team.md 6.7 (A) gives the rule, no number).
+/// left). *Guess* (only the rule is known, no number).
 pub const FIRE_SPAN_MIN: f64 = 0.2;
 /// A zone whose top is this far under the sea (m, negative) cannot burn.
 pub const DROWNED: f64 = -0.5;
@@ -87,8 +85,8 @@ pub const OIL_FADE: f64 = 30.0;
 pub const OIL_BURN: f64 = OIL_LIFE - OIL_FADE;
 /// How much a burning ship lights itself at night: this × the fire's glow
 /// ([`FireState::glow`]) is added to the light on her (luminance × intensity, weighted as a
-/// light on the target, `sensors::LAMP_WEIGHT`; twoteam/ai_escorts_spec_two_team.md 2.4
-/// (A) for the rule). *Guess* for the value (burning ships were seen from many miles at night).
+/// light on the target, `sensors::LAMP_WEIGHT`).
+/// *Guess* for the value (burning ships were seen from many miles at night).
 pub const FIRE_NIGHT_LIGHT: f64 = 0.9;
 /// Most burning-oil patches kept at once (oldest dropped first).
 pub const MAX_OIL: usize = 64;
@@ -114,13 +112,12 @@ impl FireKind {
 }
 
 /// Horizontal half size (m) of every fire's burning area: the zone's own fire is sized by its
-/// damage level only, not by the zone's box (twoteam/behaviour_spec_two_team.md 6.8 (A)); the
+/// damage level only, not by the zone's box (`documentation/simulation/fires.md`); the
 /// intensity carries the damage level. *Guess* (about a cargo hold's half footprint).
 pub const SPOT_SIZE: f64 = 4.0;
 
 /// Where zone `k` of unit `id` shows its fire and smoke: a fixed random spot on the top of
-/// its box (the box's size only sets how far the spot can wander; twoteam/
-/// behaviour_spec_two_team.md 6.8 (A)).
+/// its box (the box's size only sets how far the spot can wander).
 fn top_spot(id: UnitId, k: usize, z: &BurnZone) -> DVec3 {
     use opensh_core::rng::{splitmix64, unit_f64};
     let h = splitmix64((u64::from(id.0) << 20) ^ k as u64 ^ 0x6669_7265);
@@ -381,8 +378,7 @@ impl FireState {
     }
 
     /// Starts a fire in zone `zone` of a unit (scenario scripts, tests); `false` if there
-    /// is no such zone, it burns already or it is a boat's compartment (a boat never burns,
-    /// twoteam/damage_control_spec_two_team.md 2.1 (A)).
+    /// is no such zone, it burns already or it is a boat's compartment (a boat never burns).
     pub fn ignite(&mut self, id: UnitId, zone: usize, kind: FireKind) -> bool {
         let Some(r) = self.rows.get_mut(id.index()) else {
             return false;
@@ -550,10 +546,9 @@ pub fn model_position(body: &Body, world: DVec3) -> DVec3 {
 }
 
 /// What a zone holds on this unit: `Custom` from the mission's `CargoInt` (1 ammunition, 2
-/// fuel, 3 custom cargo; twoteam/behaviour_spec_two_team.md 6.8 (A)); a unit with
+/// fuel, 3 custom cargo); a unit with
 /// `CargoInt` 0, −1 or none carries no cargo: its `Custom` zones hold nothing, never
-/// explode and burn only by their own fire lines, which the data's `Custom` holds lack (6.8
-/// (A), round 5).
+/// explode and burn only by their own fire lines, which the data's `Custom` holds lack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holds {
     Nothing,

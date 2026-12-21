@@ -17,8 +17,8 @@ pub(super) fn manned(state: &SimState, id: UnitId, station: GunStation) -> bool 
     }
 }
 
-/// The crew factor of each of a crewed boat's flak mounts (twoteam/crew_spec_two_team.md
-/// 3.5 (A): each flak gun works by its own mount's level, from its own men only, without
+/// The crew factor of each of a crewed boat's flak mounts (`documentation/open-values/sensors.md`;
+/// each flak gun works by its own mount's level, from its own men only, without
 /// the bridge officer; A?: an unmanned mount, at None, does not fire): 0 at None, else the
 /// level's value, at least `crew::SENSOR_FLOOR` (7.4). `None` for other mounts and for
 /// units without a crew model. Fills `out` with one entry per mount of `id` (the levels
@@ -103,8 +103,7 @@ pub(crate) fn surfaced_boat(state: &SimState, t: UnitId) -> bool {
 }
 
 /// A dived boat that shows only a raised mast above the water (her tower under): the
-/// enemy's guns shoot at the periscope they see (twoteam/ai_escorts_spec_two_team.md 5.1
-/// (A)).
+/// enemy's guns shoot at the periscope they see (`documentation/simulation/guns.md`).
 pub(crate) fn mast_boat(state: &SimState, t: UnitId) -> bool {
     state.units[t.index()].kind == UnitKind::Submarine
         && !SubmarineParams::surfaced(&state.bodies[t.index()])
@@ -151,8 +150,8 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         return None;
     }
     // A merchant holds fire until it is attacked (`ai::alarm`); a neutral one fires at once
-    // on an offender it holds (twoteam/ai_escorts_spec_two_team.md 1.3 (A);
-    // answers_round9_tactics confA1 AI 1.3 (A): while the offender's clock runs every neutral
+    // on an offender it holds (`documentation/simulation/ai.md`;
+    // while the offender's clock runs every neutral
     // treats it as an enemy in every respect, whether or not it was attacked itself).
     if !player_side
         && kind == UnitKind::Ship
@@ -205,11 +204,11 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
 }
 
 /// How much an AI gun prefers a target of kind `k`, higher wins, 0 never
-/// (twoteam/ai_escorts_spec_two_team.md 5.1 (A)): an AA gun aircraft 4, submarines and
+/// (`documentation/simulation/guns.md`): an AA gun aircraft 4, submarines and
 /// escorts 3, merchants 2, heavy warships 1; a surface gun with AA rounds (`aa_rounds`)
 /// submarines and escorts 4, merchants 3, aircraft 2, heavy warships 1; without them the
 /// same but never aircraft. Shore units and units of no kind are no gun target
-/// (*our reading*: the spec lists none).
+/// (*our reading*: none is listed).
 pub(super) fn gun_preference(role: GunRole, aa_rounds: bool, k: AiKind) -> u8 {
     match (role, k) {
         (_, AiKind::Shore | AiKind::None) => 0,
@@ -239,17 +238,16 @@ fn has_aa_rounds(m: &Mount) -> bool {
         .any(|(a, &n)| a.kind == AmmoKind::AntiAircraft && a.shell.is_some() && n > 0)
 }
 
-/// [`choose_target`] for an AI unit's mount firing at will (twoteam/ai_escorts_spec_two_team.md
-/// 5.1 (A)): among the hostile contacts its own ship's eyes hold (`SensorState::held_by`, the
-/// visual tracks only) within the open-fire distance and the mount's training arc, those it
-/// bears on now (within its data training tolerance of its present training) by
-/// [`gun_preference`], then the nearest; if it bears on none, the one needing the least
-/// training (*our reading*: the shorter way round, as if the arc had no dead zone).
-/// Open-fire distances: surface guns `Sim.cfg [AI Cannons] Max fire range` (aircraft too,
-/// with AA rounds), AI ships' AA guns `[AI AA guns] Max fire range` for every target; an
-/// AI boat's flak only at aircraft within the crew's `AAGuns Selection Range`. A boat is a
-/// target surfaced, or dived with a periscope or mast its eyes see above the water
-/// ([`mast_boat`]; 5.1 (A): a raised periscope is shot at).
+/// [`choose_target`] for an AI unit's mount firing at will (`documentation/simulation/guns.md`):
+/// among the hostile contacts its own ship's eyes hold (`SensorState::held_by`, the visual tracks
+/// only) within the open-fire distance and the mount's training arc, those it bears on now (within
+/// its data training tolerance of its present training) by [`gun_preference`], then the nearest; if
+/// it bears on none, the one needing the least training (*our reading*: the shorter way round, as
+/// if the arc had no dead zone). Open-fire distances: surface guns `Sim.cfg [AI Cannons] Max fire
+/// range` (aircraft too, with AA rounds), AI ships' AA guns `[AI AA guns] Max fire range` for every
+/// target; an AI boat's flak only at aircraft within the crew's `AAGuns Selection Range`. A boat is
+/// a target surfaced, or dived with a periscope or mast its eyes see above the water
+/// ([`mast_boat`]; a raised periscope is shot at).
 fn ai_target(state: &SimState, id: UnitId, m: &Mount, me: DVec3, kind: UnitKind) -> Option<UnitId> {
     let row = &state.guns.rows[id.index()];
     let s = m.station.index();

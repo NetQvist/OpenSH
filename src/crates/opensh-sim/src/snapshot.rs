@@ -898,10 +898,10 @@ fn unit_view(state: &SimState, cache: &mut SnapshotCache, id: UnitId) -> UnitVie
     let (length, beam) = class.length_beam();
     let meta = cache.meta(id.index(), &info.name, &class.name, &class.model);
     // A boat's model is drawn off her reference point by its own offset
-    // (`SubmarineParams::model_shift`; twoteam/diving_spec_two_team.md 4.1 (A), round 7) and
+    // (`SubmarineParams::model_shift`) and
     // turned about her centre of gravity, which lies on the reference point's line below it
-    // by the surfaced draught less `gc_height` (twoteam/answers_round9_boat.md r7dive DIV
-    // 4.1 (A): a VIIC's model about ½ m further along at 14° than turned about its origin).
+    // by the surfaced draught less `gc_height` (`documentation/open-values/rendering-world.md`;
+    // a VIIC's model about ½ m further along at 14° than turned about its origin).
     let model_offset = match &class.params {
         ClassParams::Submarine(p) => {
             let turn = crate::pose::pose_rotation(
@@ -1303,7 +1303,7 @@ mod tests {
             "all stop"
         );
         // Spinning up with the engines, not at once: a ship's screws follow the order
-        // within about a second (twoteam/behaviour_spec_two_team.md 1.13 (A); Slow's 0.4
+        // within about a second (Slow's 0.4
         // share in 0.4 s), so a fifth of a second in they are still on the way.
         let early = rpm_after(&mut st, id, EngineOrder::Slow, 0.2);
         let slow = rpm_after(&mut st, id, EngineOrder::Slow, 60.0);

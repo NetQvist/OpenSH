@@ -1,7 +1,8 @@
-//! The attack run (twoteam/ai_escorts_spec_two_team.md 4 (A); part of [`super`]), as the
+//! The attack run (part of [`super`]), as the
 //! doctrine's table says ([`Tactics`]), and the listener's hold ([`listener_order`]). There
-//! is no ramming run (7.5 (A)): over a boat in sight near the surface the escort keeps
-//! steering through the lead point at full speed and drops nothing (4.5 (A)).
+//! is no ramming run (`documentation/simulation/escorts/hunt-and-plans.md`): over a boat in sight
+//! near the surface the escort keeps steering through the lead point at full speed and drops
+//! nothing.
 //!
 //! Faithful ([`Lead::Skill`], [`Pace::Measured`]): the aim is the remembered contact led by
 //! the crew's skill ([`skill_lead`]), re-aimed every tick; the speeds are
@@ -21,8 +22,8 @@
 
 use super::*;
 
-/// The lead point of a Hard escort's attack ([`Lead::Intercept`], *ours*, in place of 4.1
-/// (A)'s depth × skill × speed ÷ 3, [`skill_lead`]): where the contact's track
+/// The lead point of a Hard escort's attack ([`Lead::Intercept`], *ours*, in place of the
+/// depth × skill × speed ÷ 3, [`skill_lead`]): where the contact's track
 /// ([`Escort::reckoned_after`]) puts the boat
 /// when charges dropped on arrival reach her remembered depth: the run's time from `from`
 /// at `speed` plus the charges' sink time (depth ÷ their `fall_speed`, *data*), found by a
@@ -47,15 +48,15 @@ pub(super) fn lead_point(
     (at, boat_speed)
 }
 
-/// Helm and speed of an attacking escort (4.1–4.5 (A), with the departures of this module).
-/// The plan's listener holds near the contact instead ([`listener_order`]). Faithful: she
-/// steers for [`skill_lead`]'s aim at [`measured_speed`], stopping while another holds the
-/// lead. Hard: with a held contact (any fresh fix) she runs in at flank speed (her data top
-/// speed) and stays committed to the run, deaf or not, until she has passed the aim; without
-/// one and not committed she comes towards the reckoned boat at her sonar's listening speed
-/// to regain her (full speed while the point lies beyond [`FULL_SPEED_BEYOND`]). She steers
-/// for the lead point, on an offset while 500 m to 3 km off when the leader's skill gives
-/// one, or on the tangent that brings it abeam at her throw ([`Situation::throw_offset`]);
+/// Helm and speed of an attacking escort (`documentation/simulation/escorts/attack-and-charges.md`;
+/// with the departures of this module). The plan's listener holds near the contact instead
+/// ([`listener_order`]). Faithful: she steers for [`skill_lead`]'s aim at [`measured_speed`],
+/// stopping while another holds the lead. Hard: with a held contact (any fresh fix) she runs in at
+/// flank speed (her data top speed) and stays committed to the run, deaf or not, until she has
+/// passed the aim; without one and not committed she comes towards the reckoned boat at her sonar's
+/// listening speed to regain her (full speed while the point lies beyond [`FULL_SPEED_BEYOND`]).
+/// She steers for the lead point, on an offset while 500 m to 3 km off when the leader's skill
+/// gives one, or on the tangent that brings it abeam at her throw ([`Situation::throw_offset`]);
 /// the first escort to have the point [`LEAD_AHEAD`] ahead within [`LEAD_RANGE`] takes the
 /// lead; over the boat ([`OVER_BOX`]) the run starts ([`run_patterns`] rolls the charges)
 /// and the helm is held inside [`HOLD_INSIDE`]; a passed point is opened out from before the
@@ -169,7 +170,7 @@ pub(super) fn attack_steer(
     let d = to.length();
     let (ahead, side) = (to.dot(fwd), to.dot(right));
 
-    // 4.4 (A): one escort runs in, the others wait.
+    // One escort runs in, the others wait.
     let window = d <= LEAD_RANGE && (LEAD_AHEAD.0..=LEAD_AHEAD.1).contains(&ahead);
     if row.lead && (ahead <= -LEAD_PASSED || d > LEAD_RANGE) {
         row.lead = false;
@@ -178,7 +179,7 @@ pub(super) fn attack_steer(
     }
     let wait = window && !row.lead && s.other_lead;
     // Waiting while another runs in: faithful, she stops (below); Hard (*ours*, in place of
-    // 4.4 (A)'s stop), she circles the boat in the band, her sonar on her, ready to run in
+    // the stop), she circles the boat in the band, her sonar on her, ready to run in
     // next.
     if wait
         && !measured
@@ -187,10 +188,10 @@ pub(super) fn attack_steer(
         return steer;
     }
 
-    // Over the boat (4.5 (A)).
+    // Over the boat.
     let over = ahead.abs() <= OVER_BOX && side.abs() <= OVER_BOX && !wait;
     // A boat in sight near the surface is not depth-charged: the escort comes on at full
-    // speed through the lead point (4.5, 7.5 (A): no ramming run, no stop).
+    // speed through the lead point (no ramming run, no stop).
     let spare = s.in_sight && s.boat_depth.is_some_and(|d| d < NO_CHARGE_DEPTH);
     let deep_water = s.water.is_none_or(|w| w > SHALLOW_WATER);
     // Faithful: charges fall on any remembered aim. Hard: no charges on a stale or rough
@@ -212,9 +213,9 @@ pub(super) fn attack_steer(
         run.aim = aim;
     }
 
-    // The hedgehog (4.5 (A)): the point within its window ahead. While its salvo leaves the
-    // launcher, and only inside the shot's window, the escort holds its course and brakes
-    // ([`hedgehog_brake`]).
+    // The hedgehog (`documentation/simulation/escorts/attack-and-charges.md`): the point within its
+    // window ahead. While its salvo leaves the launcher, and only inside the shot's window, the
+    // escort holds its course and brakes ([`hedgehog_brake`]).
     let slowed = s.salvo_out && !spare && side.abs() <= HEDGEHOG_WINDOW;
     if let Some(h) = row.hedgehog().cloned() {
         let throw = h.throw_range();
@@ -242,7 +243,7 @@ pub(super) fn attack_steer(
         }
     }
 
-    // Speed (4.3 (A); Hard, *ours*: flank on a held or committed run, else listening; under
+    // Speed (Hard, *ours*: flank on a held or committed run, else listening; under
     // both an aim inside her turning circle at flank speed is come round to at the slower
     // speed, where she turns tighter, so a run does not circle the boat).
     let rel = angle_diff(bearing_of(to), body.heading);
@@ -259,7 +260,7 @@ pub(super) fn attack_steer(
         0.0
     } else if slowed {
         // Asked 0.5 m/s less the present speed, as a telegraph setting: full astern from any
-        // fair speed (4.5 (A)).
+        // fair speed.
         hedgehog_brake(body.speed, s.max_speed) * s.max_speed
     } else if measured {
         if inside_turn {
@@ -295,8 +296,8 @@ pub(super) fn attack_steer(
         row.lead = false;
     }
 
-    // Helm: held amidships close over the boat (4.5 (A)), on the throw's tangent, an offset
-    // approach (4.2 (A)), or straight at the point.
+    // Helm: held amidships close over the boat, on the throw's tangent, an offset
+    // approach, or straight at the point.
     if (over && ahead.abs() <= HOLD_INSIDE) || slowed {
         return (Helm::Hold, speed);
     }

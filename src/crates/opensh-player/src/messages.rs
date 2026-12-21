@@ -90,7 +90,7 @@ pub mod id {
     /// The sound room's range phrases, short, medium, long (+0 … +2).
     pub const SONAR_RANGES: u32 = 4916;
     /// Tracking a sound contact (type, bearing, change word, aspect; the third word is one
-    /// of the change words, not a speed word: twoteam/crew_reports_spec_two_team.md 6.2).
+    /// of the change words, not a speed word).
     pub const FOLLOWING_CONTACT: u32 = 4919;
     /// Change words: slowing down, constant speed, increasing speed (+0 … +2).
     pub const CHANGE_WORDS: u32 = 4230;
@@ -499,13 +499,13 @@ impl Messages {
     }
 
     /// The range class of a first report (a sighting, a radar contact): fixed limits, not
-    /// `[ContactRange]` (twoteam/crew_reports_spec_two_team.md 3.3 (A)).
+    /// `[ContactRange]` (`documentation/campaign/living-world.md`).
     pub fn first_range_class(&self, metres: f64) -> RangeClass {
         opensh_sim::sensors::acoustic::first_report_class(metres)
     }
 
     /// The range class of a range in metres by `Contacts.cfg [ContactRange]`: the sound
-    /// man's reports on request (twoteam/crew_reports_spec_two_team.md 6.7 (D/A)).
+    /// man's reports on request (`documentation/campaign/living-world.md`).
     pub fn range_class(&self, metres: f64) -> RangeClass {
         if metres < self.ranges[0] {
             RangeClass::Short
@@ -649,8 +649,7 @@ impl Messages {
             CrewRefusal::DeadToRepairTeam => id::DEAD_TO_REPAIR_TEAM,
             CrewRefusal::WoundedToRepairTeam => id::DEAD_TO_REPAIR_TEAM + 1,
             // A crash dive refused in shallow water: the watch officer's "We're in shallow
-            // waters, sir!" (twoteam/diving_spec_two_team.md 4.6 (A); was the depth under the
-            // keel, 4705).
+            // waters, sir!" (was the depth under the keel, 4705).
             CrewRefusal::ShallowCrashDive { .. } => id::SHALLOW_WATERS,
             // The gun rooms' reports (the observer, 2026-12-13, screenshot).
             CrewRefusal::DeckGunNotCrewed => {

@@ -261,8 +261,7 @@ fn waves_amplitude_scales_the_hull_motion() {
 
 #[test]
 fn no_rule_slows_a_ship_in_waves() {
-    // Stock: no speed loss in waves at any heading (twoteam/behaviour_spec_two_team.md 1.12
-    // (A)); only the hull's own motion could cost way.
+    // Stock: no speed loss in waves at any heading; only the hull's own motion could cost way.
     let steady = |towards: f64| {
         let mut state = sea_state(15.0, towards, 2);
         let c = state.add_class(class("test", ClassParams::Ship(c2())));
@@ -627,8 +626,7 @@ fn eased_c2(wind: f64, gwx: bool) -> (f64, Option<f64>, SimState, UnitId) {
 
 #[test]
 fn only_gwx_cuts_a_ships_order_in_the_wind() {
-    // Stock and OAE: no rule slows her in a gale (twoteam/behaviour_spec_two_team.md 1.12
-    // (A)).
+    // Stock and OAE: no rule slows her in a gale.
     let (calm, cap, ..) = eased_c2(7.0, false);
     assert_eq!(cap, None);
     let (gale, cap, ..) = eased_c2(17.0, false);

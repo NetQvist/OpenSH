@@ -144,7 +144,7 @@ pub fn apply_load(fit: &mut SubmarineFit, classes: &[UnitClass], load: &[(usize,
 /// every man rested (fatigue at his rank's floor; the observer, 2026-12-13: fatigue resets in
 /// port), the wounded back at work; every holder of the German Cross or the Knight's Cross
 /// has fatigue 0 and morale 1.0 whatever his rank (the original's own rule in every data
-/// set; twoteam/crew_spec_two_team.md 5.3 (A)).
+/// set; `documentation/game/patrols.md`).
 pub fn career_crew(basic: &opensh_formats::ini::Ini, class: &str, men: &[Crewman]) -> Crew {
     let rules = CrewRules::from_ini(basic);
     let layout = BoatLayout::for_class(basic, class);

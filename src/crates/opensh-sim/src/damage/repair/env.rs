@@ -4,8 +4,7 @@ use super::*;
 
 impl Env {
     pub(super) fn of(state: &SimState, id: UnitId) -> Self {
-        // Silent running stops every repair, all bailing and leak sealing, with no exception
-        // (twoteam/damage_control_spec_two_team.md 4.5 (A)).
+        // Silent running stops every repair, all bailing and leak sealing, with no exception.
         let silent = state.sensors.acoustic.silent_running(id);
         let body = state.bodies[id.index()];
         let row = &state.damage.rows[id.index()];
@@ -26,8 +25,7 @@ impl Env {
             for k in Compartment::ALL {
                 local[k.id()] = c.factor(k);
                 if c.layout.has(k) {
-                    // The place's bar, the crew page's (twoteam/
-                    // damage_control_spec_two_team.md 4.3 (A)): its men's worth (morale and
+                    // The place's bar, the crew page's: its men's worth (morale and
                     // fatigue, `QualEffect`) over its `[COMPARTMENT]` row's `Interval3`,
                     // capped at 1; which row a place reads is `Crew::row` (*ours*). Only
                     // men at the place repair it ("crew present at a location repair any
@@ -62,7 +60,7 @@ impl Env {
 
     /// Men can work at a location: not while silent, not outside the hull while submerged,
     /// not in a destroyed compartment nor in one 99 % flooded ([`INACCESSIBLE_FLOODING`]) or
-    /// 99 % damaged ([`WRECKED_ROOM`]) (twoteam/damage_control_spec_two_team.md 4.1 (A)).
+    /// 99 % damaged ([`WRECKED_ROOM`]) (`documentation/simulation/damage.md`).
     pub(super) fn accessible(&self, row: &Row, at: Compartment) -> bool {
         if self.silent || (at.is_outside() && self.submerged) {
             return false;
@@ -91,7 +89,7 @@ impl Env {
     /// Work speed at a location, every job there at once at this speed ([`work_speed`]; 0
     /// where nobody can work): the place's crew plus the team where it works, none with
     /// fewer than [`min_men`] men not dead there (the team's men counted where it is;
-    /// twoteam/damage_control_spec_two_team.md 4.2 (A)).
+    /// `documentation/simulation/damage-control.md`).
     pub(super) fn speed(&self, row: &Row, at: Compartment, team_here: bool) -> f64 {
         if !self.accessible(row, at) {
             return 0.0;
@@ -135,8 +133,7 @@ pub(super) fn item_share(row: &Row, k: usize) -> f64 {
 }
 
 /// Whether an item can be repaired at sea: not destroyed and short of whole damage (an item
-/// at whole damage stays broken until port whatever its `Destructible`,
-/// twoteam/damage_control_spec_two_team.md 5.6 (A)).
+/// at whole damage stays broken until port whatever its `Destructible`).
 pub(super) fn item_repairable(row: &Row, k: usize) -> bool {
     !row.item_destroyed[k] && item_share(row, k) < 1.0
 }

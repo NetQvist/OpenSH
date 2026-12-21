@@ -67,8 +67,7 @@ pub enum SimEventKind {
         target: UnitId,
     },
     /// A torpedo's gyro failed and it runs in circles. Never sent now: torpedoes have no
-    /// circular runs (twoteam/behaviour_spec_two_team.md 2.20 (A?)); kept for the report's
-    /// line and older saves.
+    /// circular runs (A?); kept for the report's line and older saves.
     TorpedoCircling {
         /// The torpedo.
         torpedo: UnitId,
@@ -156,7 +155,7 @@ pub enum SimEventKind {
     },
     /// The diesel or the electric room is below its row's `Interval1` while its drive is in
     /// use: "Not enough crew in %s compartment, sir!" (716), once until the level has
-    /// recovered (`crew::update`; twoteam/crew_spec_two_team.md 3.6 (A)).
+    /// recovered (`crew::update`; `documentation/simulation/fittings.md`).
     CrewShort {
         /// The boat.
         unit: UnitId,
@@ -164,9 +163,9 @@ pub enum SimEventKind {
         compartment: crate::crew::Compartment,
     },
     /// The breathing air is spent and every man aboard is lost at once ("Can't breathe!",
-    /// `Menu/en_menu.txt` 1950, into the message log; `supplies`, twoteam/crew_spec_two_team.md
-    /// 7.8 (A)). It comes again every 10 minutes while the boat stays submerged (the men
-    /// already lost: `men` 0); nothing ends the patrol for it (7.8 (A), round 9).
+    /// `Menu/en_menu.txt` 1950, into the message log; `supplies`). It comes again every 10 minutes
+    /// while the boat stays submerged (the men already lost: `men` 0); nothing ends the patrol for
+    /// it.
     AirSpent {
         /// The boat.
         unit: UnitId,
@@ -397,13 +396,13 @@ pub enum SimEventKind {
     },
     /// A diesel failed from running hard (`damage::overload`, only with the rule on; whether
     /// or not the failure destroyed it): the time compression drops to 1
-    /// (twoteam/behaviour_spec_two_team.md 1.14 (A)).
+    /// (`documentation/simulation/orders-and-power.md`).
     DieselOverloadFailure {
         /// The boat.
         unit: UnitId,
     },
     /// Flank was ordered with the diesels running and the overload rule on: the chief
-    /// engineer's warning (twoteam/behaviour_spec_two_team.md 1.14 (A)); follows the order's
+    /// engineer's warning (`documentation/simulation/orders-and-power.md`); follows the order's
     /// [`SimEventKind::OrderAcknowledged`].
     DieselOverloadWarning {
         /// The boat.
@@ -607,8 +606,7 @@ pub enum SimEventKind {
         name: String,
     },
     /// A boat room's named effect stopped: repairs brought the room's damage below its
-    /// lowest effect line; the effect is released and dies away
-    /// (twoteam/damage_control_spec_two_team.md 2.2 (A)).
+    /// lowest effect line; the effect is released and dies away.
     ZoneEffectStopped {
         /// The unit.
         unit: UnitId,

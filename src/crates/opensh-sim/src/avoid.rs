@@ -9,7 +9,7 @@
 //! again; then it gives the wanted course and speed back. A simple velocity-obstacle rule:
 //! enough for convoy station keeping, escorts weaving through a convoy, and ships keeping
 //! clear of a surfaced boat. A ship whose hull mass is above [`RAM_MASS`] does not steer
-//! clear of a hostile submarine (twoteam/ai_escorts_spec_two_team.md 7.5 (A); no ramming
+//! clear of a hostile submarine (no ramming
 //! run): lighter ships avoid it like any other hull, and a heavy ship still avoids friendly
 //! and neutral boats.
 //!
@@ -62,10 +62,9 @@ pub const CLEARANCE: f64 = 100.0;
 pub const TURN_LAG: f64 = 20.0;
 /// Units are re-evaluated every this many ticks (staggered by id).
 pub const INTERVAL: u64 = 20;
-/// A ship heavier than this (kg; 800 long tons, twoteam/ai_escorts_spec_two_team.md 7.5
-/// (A)) does not avoid hostile submarines. The mass is the hull's `.sim` `obj_Hydro.mass`
-/// (its surfaced `displacement` when that is missing), not the cfg `Displacement`
-/// (`ShipParams::mass`, *data*).
+/// A ship heavier than this (kg; 800 long tons) does not avoid hostile submarines. The mass is the
+/// hull's `.sim` `obj_Hydro.mass` (its surfaced `displacement` when that is missing), not the cfg
+/// `Displacement` (`ShipParams::mass`, *data*).
 pub const RAM_MASS: f64 = 800.0 * 1016.047;
 /// Submarines with the keel deeper than this (m) are not obstacles to ships.
 pub const SUBMERGED_KEEL: f64 = 15.0;
@@ -365,7 +364,7 @@ fn barriers(
         if !f.active_at(now) {
             continue;
         }
-        // A minefield hurts everyone (twoteam/behaviour_spec_two_team.md 11.2 (A)).
+        // A minefield hurts everyone.
         let threatened = if f.kind == crate::hazards::FieldKind::Mines {
             true
         } else if ship {

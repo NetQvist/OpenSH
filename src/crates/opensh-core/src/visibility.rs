@@ -44,7 +44,7 @@ pub const SPRAY_WIND: (f64, f64) = (11.0, 25.0);
 /// Visibility in full spray (m). *Guess.*
 pub const SPRAY_VISIBILITY_M: f64 = 2500.0;
 /// Sea type of the Arctic colour table (`notes/formats/env.md`): its own colours and wind;
-/// the same rain as elsewhere (no snow in any set: twoteam/behaviour_spec_two_team.md 5.6 (A)).
+/// the same rain as elsewhere (no snow in any set).
 pub const ARCTIC_SEA_TYPE: i64 = 150;
 
 /// What falls.
@@ -61,7 +61,7 @@ pub enum Precipitation {
 
 impl Precipitation {
     /// What falls for a mission's `Precip` level: rain in every sea and month (no snow in
-    /// any set, the Arctic included: twoteam/behaviour_spec_two_team.md 5.6 (A); the data
+    /// any set, the Arctic included; the data
     /// has no snow texture or effect).
     pub fn of_level(precip: i64) -> Self {
         if precip <= 0 { Self::None } else { Self::Rain }

@@ -239,7 +239,7 @@ pub(super) fn init_row(
     }
     // A boat spawned surfaced is on the surface order (her main ballast empty); one spawned
     // under water holds her keel depth. Her keel datum can lie below the hull's draught, and
-    // an order between the draughts would flood part of the main ballast (1.5 (A), round 4).
+    // an order between the draughts would flood part of the main ballast.
     let surfaced = body.depth() <= model::SURFACED_TOLERANCE;
     if !row.depth_ordered {
         row.helm.ordered_depth = if surfaced { 0.0 } else { keel };
@@ -255,8 +255,8 @@ pub(super) fn init_row(
 /// health for both diesels).
 const DIESELS_WHOLE: f64 = 0.999;
 /// Above this health of the two diesels together one of them is still fit to charge: a
-/// diesel at half damage or more never charges (twoteam/behaviour_spec_two_team.md 1.3
-/// (A); *ours*: with one health for both, at a quarter both may be half gone).
+/// diesel at half damage or more never charges
+/// (*ours*: with one health for both, at a quarter both may be half gone).
 const DIESELS_CHARGE: f64 = 0.25;
 
 /// The engine plant a boat's screws run on now: the diesels on the snorkel or surfaced

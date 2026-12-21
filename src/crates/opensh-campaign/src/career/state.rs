@@ -18,8 +18,8 @@ pub enum CareerEnd {
     BoatLost,
     /// The crew of the abandoned boat was taken prisoner (`requests`).
     Captured,
-    /// The player left a patrol at sea at 100 % realism: the career is abandoned (twoteam/
-    /// behaviour_spec_two_team.md 4.4 (A): the end page's button reads "Abandon Career").
+    /// The player left a patrol at sea at 100 % realism: the career is abandoned
+    /// (the end page's button reads "Abandon Career").
     Abandoned,
     /// The crew of the abandoned boat was picked up by a U-boat: this career ends and a new
     /// one starts from that date (the packs, `requests`).
@@ -261,9 +261,9 @@ impl Career {
         before
     }
 
-    /// Whether the captain may transfer whatever his waiting period (twoteam/
-    /// behaviour_spec_two_team.md 4.11 (A)): he holds [`TOP_RANK`] or the Knight's Cross with
-    /// Oak Leaves and Swords (or a grade above it).
+    /// Whether the captain may transfer whatever his waiting period
+    /// (`documentation/campaign/careers/awards-and-office.md`): he holds [`TOP_RANK`] or the
+    /// Knight's Cross with Oak Leaves and Swords (or a grade above it).
     pub fn may_always_transfer(&self) -> bool {
         self.rank >= TOP_RANK
             || self.decorations.iter().any(|d| {

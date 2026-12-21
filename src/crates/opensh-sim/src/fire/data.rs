@@ -334,9 +334,8 @@ pub struct BurnZone {
     pub critical_chance: f64,
     /// Volume (m³) of the box a cargo explosion of this zone sets off: its own `.zon` box
     /// (cargo boxes are never merged: each box of the data is a zone of its own,
-    /// twoteam/answers_round3_detect.md AI 8.2 (A); the blast is sized by its own box,
-    /// behaviour_spec_two_team.md 6.8 (A)); 0 for a fallback zone, which never explodes
-    /// ([`fallback_zones`]).
+    /// the blast is sized by its own box; `documentation/simulation/fires.md`); 0 for a fallback
+    /// zone, which never explodes ([`fallback_zones`]).
     pub blast_volume: f64,
 }
 
@@ -348,7 +347,7 @@ impl BurnZone {
     }
 
     /// Size of the box (m): the cube root of its volume. The size of a cargo explosion
-    /// (twoteam/behaviour_spec_two_team.md 6.8 (A): set by the zone's box size).
+    /// (set by the zone's box size).
     pub fn box_size(&self) -> f64 {
         (8.0 * self.half.x * self.half.y * self.half.z)
             .max(0.0)
@@ -522,8 +521,7 @@ fn box_volume(lo: DVec3, hi: DVec3) -> f64 {
 
 /// Merges boxes of one zone type that touch (within [`MERGE_GAP`]); order is kept by the
 /// first box of each group (deterministic). Boxes that carry cargo are never merged: each
-/// takes its own damage and explodes on its own, sized by itself
-/// (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4: no merged hold).
+/// takes its own damage and explodes on its own, sized by itself (no merged hold).
 fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
     let mut out: Vec<BurnZone> = Vec::new();
     for z in zones.drain(..) {
@@ -551,7 +549,7 @@ fn merge(mut zones: Vec<BurnZone>) -> Vec<BurnZone> {
 /// A boat's compartment zones: one per compartment she has (`spans`: metres forward of
 /// midships, `damage::BOAT_COMPARTMENTS` order, [`crate::damage::equipment::compartment_spans`]),
 /// low in the hull, with the compartment's stock hit points; empty for classes that are not
-/// submarines. They never burn (twoteam/damage_control_spec_two_team.md 2.1 (A)): only their
+/// submarines. They never burn (`documentation/simulation/damage.md`): only their
 /// named effects play (set by `fire::set_boat_compartments`).
 pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone> {
     let ClassParams::Submarine(p) = &class.params else {
@@ -589,7 +587,7 @@ pub fn boat_zones(class: &UnitClass, spans: &[Option<[f64; 2]>]) -> Vec<BurnZone
 /// machinery space, warships ammunition bunkers of 50 hit points fore and aft).
 /// Submarines get their eight compartments (no fire, see `fire`); aircraft and torpedoes
 /// nothing. A fallback zone never explodes: a ship without boxes of her own (a stand-in
-/// hull) has nothing to explode (twoteam/behaviour_spec_two_team.md 6.8 (A), round 4); its
+/// hull) has nothing to explode (`documentation/simulation/fires.md`); its
 /// cargo kind only says what burns and spills at a break (`ignite::break_fires`).
 pub fn fallback_zones(class: &UnitClass) -> Vec<BurnZone> {
     let (p, submarine) = match &class.params {

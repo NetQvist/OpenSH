@@ -244,7 +244,7 @@ fn slow_settle_does_little_damage() {
         s.damage.integrity(id)
     );
     assert_eq!(c.len(), 1, "{c:?}");
-    // twoteam/behaviour_spec_two_team.md 6.18 (A): the figure ½·v² × 10 passes 0.1 from
+    // The figure ½·v² × 10 passes 0.1 from
     // about 0.14 m/s, so even a slow settle marks the hull, but only by a few charge units.
     assert!(c[0].0 < 0.5, "{c:?}");
     assert_eq!(c[0].1, c[0].0 > 0.15, "{c:?}");
@@ -266,7 +266,7 @@ fn fast_dive_into_the_floor_damages() {
         &mut events,
     );
     // The planes' lowest health on the way: the men mend them while she lies there (every
-    // job at once at full pace, twoteam/damage_control_spec_two_team.md 4.6).
+    // job at once at full pace).
     let mut planes = 1.0f64;
     for _ in 0..116 {
         run(&mut s, &[], 1.0, &mut events);
@@ -479,14 +479,13 @@ fn an_ai_ship_keeps_off_a_bank_on_her_route() {
 /// A boat heavy with damage water in her bow compartment, stopped and out of battery,
 /// sinks onto the floor: resting there she is in contact (held up, no vertical speed); an
 /// emergency blow lifts her off and she comes up. The blow at depth gives about a tenth of
-/// her reserve (twoteam/diving_spec_two_team.md 5.2 (A): the fast blow stops at nine tenths
+/// her reserve (the fast blow stops at nine tenths
 /// full, the ordinary blow does nothing deeper than its line), so she carries less damage
 /// water than the 0.77 of the reserve she had when the blow emptied the tanks at any depth.
 #[test]
 fn a_flooded_boat_rests_on_the_floor_and_blows_off_it() {
     // The floor 6 m below: the damage control clears the water before she sinks much
-    // further against her up-and-down resistance (twoteam/diving_spec_two_team.md 9.4 (A),
-    // round 4; was 7.5 m).
+    // further against her up-and-down resistance (was 7.5 m).
     let (mut s, id) = boat(40.0, 0.0, FlatSeabed(46.0));
     let reserve = s.damage.reserve_buoyancy(id);
     let last = s.damage.compartments(id).len() - 1;

@@ -319,7 +319,7 @@ fn real_collision_bow_and_stern_rams_strike_different_zones() {
 }
 
 /// A glancing blow does a fraction of a beam-on one's damage: the blow's damage is the
-/// energy both hulls lose in the bounce (twoteam/behaviour_spec_two_team.md 6.18 (A)), so
+/// energy both hulls lose in the bounce, so
 /// it goes with the closing speed squared. Measured as the boat's integrity lost in the
 /// tick of the first contact: what she loses later is flooding through the struck
 /// compartments, which runs on with time at each set's own flooding rates (OAE's beam-on
@@ -406,8 +406,7 @@ fn real_collision_dived_boat_struck_by_a_keel() {
         assert!(scope.state.damage.integrity(scope.boat) < 1.0);
         assert!(!scope.damaged().is_empty() || scope.items_damaged() > 0);
         // The merchant moved her: down when her keel came over the boat, aside when her
-        // side met the boat's (the push along the contact's normal, its sideways part kept,
-        // twoteam/behaviour_spec_two_team.md 6.18 (A)).
+        // side met the boat's (the push along the contact's normal, its sideways part kept).
         let at = scope.state.bodies[scope.boat.index()].position;
         let depth = scope.state.bodies[scope.boat.index()].depth();
         let aside = DVec3::new(at.x - start.x, 0.0, at.z - start.z).length();
@@ -690,7 +689,7 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                         let case = format!("{label} {ship} {at} {how} {kt} kt");
                         // The rammer's zones take each blow at its own contact point, against
                         // their own bars: a cargo zone brought to whole explodes, any zone's
-                        // damage may start its fire (6.18 (A), round 9, "The rammer's
+                        // damage may start its fire ("The rammer's
                         // magazines"; 6.6, 6.8). So a blast needs a cargo zone gone whole.
                         let whole_cargo = r
                             .zones
@@ -700,7 +699,7 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                             bad.push(format!("{case}: a blast with no cargo zone gone whole"));
                         }
                         // Both hulls share one energy: each figure is it × 10 ÷ the hull's own
-                        // mass, the lighter taking the larger (6.18 (A)). Only where neither
+                        // mass, the lighter taking the larger. Only where neither
                         // hull was used up: a hull brought to nothing shows only a floor.
                         if r.closing.is_some()
                             && r.first.0 > 0.0
@@ -718,7 +717,7 @@ fn real_collision_destroyer_rams_a_type_xxi() {
                             }
                         }
                         // A beam-on ram at 15 kt: the figure of the bounce's energy with the
-                        // hulls' `Rebound` 0.45 (6.18 (A), round 9: stock `DDJClass` 97, the
+                        // hulls' `Rebound` 0.45 (stock `DDJClass` 97, the
                         // XXI 140); it costs the boat; the destroyer's hull takes it only at
                         // or above her bar (`ArmorLevel` × 4: stock 120, so none), neither
                         // breaks.

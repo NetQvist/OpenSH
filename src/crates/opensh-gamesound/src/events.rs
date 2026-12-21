@@ -62,7 +62,7 @@ pub struct ReportRules {
     /// (`None`: never, stock).
     pub smoke: Option<SmokeRule>,
     /// The packs' incoming-torpedo warning: an aircraft's homing torpedo dropped at the
-    /// boat is "Incoming torpedo" (twoteam/crew_reports_spec_two_team.md 10.2 (A));
+    /// boat is "Incoming torpedo" (`documentation/game/event-log.md`);
     /// `false` (stock): the drop's own line. Ship-launched torpedoes give no warning.
     pub incoming_torpedo: bool,
     /// The packs' visibility report in the noise meter's place: hidden while the keel is
@@ -73,17 +73,17 @@ pub struct ReportRules {
     pub visibility_clear_below: Option<f64>,
 }
 
-/// The packs' "smoke on the horizon" report (twoteam/crew_reports_spec_two_team.md 10.1
-/// (A)): a new contact that would be "Ship spotted" is reported as smoke instead, by day,
-/// with the boat surfaced, in clear weather or light fog, when the ship sails in a group of
-/// at least [`SmokeRule::group`] enemy ships within `CONVOY_RADIUS` of her, and not within
-/// [`SmokeRule::interval`] of the last smoke report. No range limit.
+/// The packs' "smoke on the horizon" report
+/// (`documentation/open-values/audio-ui-campaign/audio.md`): a new contact that would be "Ship
+/// spotted" is reported as smoke instead, by day, with the boat surfaced, in clear weather or light
+/// fog, when the ship sails in a group of at least [`SmokeRule::group`] enemy ships within
+/// `CONVOY_RADIUS` of her, and not within [`SmokeRule::interval`] of the last smoke report. No
+/// range limit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SmokeRule {
     /// Ships that make a group (the packs' documents: two or more).
     pub group: usize,
-    /// Least game seconds between two smoke reports (the profile's `SmokeInterval` hours;
-    /// twoteam/crew_reports_spec_two_team.md 10.1 (A): 12 h).
+    /// Least game seconds between two smoke reports (the profile's `SmokeInterval` hours; 12 h).
     pub interval: f64,
 }
 
@@ -175,7 +175,7 @@ pub struct EventLog {
     smoke_last: Option<f64>,
     /// The units the boat's senses (lookouts, radar, hydrophone) held at the last
     /// [`observe`](EventLog::observe) and at the one before: a contact is reported only
-    /// when it is new to all of them (twoteam/crew_reports_spec_two_team.md 2.1 (A)).
+    /// when it is new to all of them.
     held: std::collections::HashSet<UnitId>,
     held_before: std::collections::HashSet<UnitId>,
     /// Night (the sun below the game's night elevation): no smoke is seen.
@@ -204,8 +204,7 @@ fn unit(snapshot: &Snapshot, id: UnitId) -> Option<&UnitView> {
 }
 
 /// A player's sense gaining a contact: the target and the sense's rank in the order the
-/// first report is taken (lookouts 0, radar 1, hydrophone 3;
-/// twoteam/crew_reports_spec_two_team.md 2.3 (A)).
+/// first report is taken (lookouts 0, radar 1, hydrophone 3).
 fn contact_gain(event: &SimEvent, snapshot: &Snapshot) -> Option<(UnitId, u8)> {
     match &event.kind {
         SimEventKind::ContactGained { observer, target } if is_player(snapshot, *observer) => {
@@ -250,7 +249,7 @@ const STAR_SHELL_SEEN: f64 = 12_000.0;
 const HEDGEHOG_HEARD: f64 = 3_000.0;
 
 /// The highest mission fog level (0 none, 1 light) in which smoke on the horizon is seen
-/// (twoteam/crew_reports_spec_two_team.md 10.1 (A): "the two lowest steps").
+/// ("the two lowest steps").
 const SMOKE_FOG_LEVEL: i64 = 1;
 /// Without a weather model: the visibility (m) from which smoke is seen (*our choice*).
 const SMOKE_VISIBILITY: f64 = 10_000.0;
@@ -363,7 +362,7 @@ impl EventLog {
 
     /// The sizes (ships) of the enemy warship and merchant groups the radio reports hold
     /// in the contact plot: for the smoke report a group known by radio counts as a sighted
-    /// one (twoteam/crew_reports_spec_two_team.md 10.1 (A)).
+    /// one (`documentation/game/event-log.md`).
     pub fn set_radio_groups(&mut self, sizes: Vec<usize>) {
         self.radio_groups = sizes;
     }
@@ -494,8 +493,7 @@ impl EventLog {
                 }
                 _ => {}
             }
-            // One report per new contact, by the first sense that holds it
-            // (twoteam/crew_reports_spec_two_team.md 2.1, 2.3 (A)).
+            // One report per new contact, by the first sense that holds it.
             if let Some((target, rank)) = contact_gain(e, snapshot)
                 && (self.held_before.contains(&target)
                     || first

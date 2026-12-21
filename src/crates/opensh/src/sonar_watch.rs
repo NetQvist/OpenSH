@@ -3,7 +3,7 @@
 //! follow contacts, back to the normal sweep, repeat the last report.
 //!
 //! The sound man's lines are the data's (strings 4900, 4912–4923, `HydrophoneReport`).
-//! Following (twoteam/crew_reports_spec_two_team.md 6.1–6.4 (A)): he looks every
+//! Following (`documentation/open-values/audio-ui-campaign/audio.md`): he looks every
 //! [`LOOK_SECONDS`] of game time. With no contact followed he takes the nearest one within
 //! [`FOLLOW_RANGE`] heard within the last [`RENEWED_SECONDS`] ("Following contact", 4919),
 //! or says "No sound contact!" and stops following. While the followed contact is heard
@@ -23,16 +23,16 @@ use opensh_sim::sensors::acoustic::{SoundContactView, SpeedChange};
 use opensh_sim::snapshot::Snapshot;
 
 /// Game seconds between two looks of the following sound man
-/// (twoteam/crew_reports_spec_two_team.md 6.1 (A)).
+/// (`documentation/open-values/audio-ui-campaign/audio.md`).
 pub const LOOK_SECONDS: f64 = 10.0;
-/// The farthest contact he starts to follow (m; twoteam/crew_reports_spec_two_team.md 6.2
-/// (A)).
+/// The farthest contact he starts to follow (m;
+/// `documentation/open-values/audio-ui-campaign/audio.md`).
 pub const FOLLOW_RANGE: f64 = 25_000.0;
 /// A contact not heard for this long is not taken, and a followed one is lost (game
-/// seconds; twoteam/crew_reports_spec_two_team.md 6.2, 6.4 (A)).
+/// seconds; `documentation/open-values/audio-ui-campaign/audio.md`).
 pub const RENEWED_SECONDS: f64 = 30.0;
 /// A speed change from one look to the next larger than this is reported (knots;
-/// twoteam/crew_reports_spec_two_team.md 6.3 (A)).
+/// `documentation/open-values/audio-ui-campaign/audio.md`).
 pub const SPEED_CHANGE_KN: f64 = 1.0;
 /// m/s to knots.
 const KNOTS_PER_MS: f64 = 1.943_844;
@@ -62,8 +62,8 @@ pub struct SonarWatch {
     heard: HashMap<UnitId, f64>,
     last: Option<HydrophoneReport>,
     /// The speed (knots) of whatever he looked at last, any contact: the change word of a
-    /// newly followed contact compares with it (twoteam/crew_reports_spec_two_team.md 6.5
-    /// (A): right after a switch it compares two different ships).
+    /// newly followed contact compares with it
+    /// (right after a switch it compares two different ships).
     look_speed: Option<f64>,
 }
 
@@ -72,7 +72,7 @@ fn blocked(snap: &Snapshot) -> bool {
     snap.player.as_ref().is_some_and(|p| p.hydrophone_blocked)
 }
 
-/// A bearing in whole degrees, cut off (twoteam/crew_reports_spec_two_team.md 3.2 (A)).
+/// A bearing in whole degrees, cut off.
 fn whole(bearing: f64) -> i64 {
     opensh_core::angle::compass_degrees(bearing).floor() as i64
 }

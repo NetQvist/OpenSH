@@ -1,8 +1,8 @@
 //! Escort surface-search radar (owner: asw): ships with a dated `.sns` radar (`Type271`,
 //! `Type286`, `TypeSG`...; `AI_Sensors.dat` `MaxRange`, `MinSurface`) look for a surfaced
 //! boat, or a raised periscope head, at their detection rounds with the enemy's rule
-//! (`sensors::detect`; `Sim.cfg [Radar]`; twoteam/ai_escorts_spec_two_team.md 2.1–2.6 (A))
-//! within the set's range and its smallest echo (no radar horizon: 2.2 (A)). Model in
+//! (`sensors::detect`; `Sim.cfg [Radar]`)
+//! within the set's range and its smallest echo (no radar horizon). Model in
 //! `documentation/simulation/escorts/contacts-and-crews.md`, "Escorts and depth charges".
 
 use glam::DVec3;
@@ -33,8 +33,7 @@ pub(crate) struct RadarTrack {
 /// `low` m above the sea, if any: surfaced or dived, the seen area of the eyes' rule
 /// (`sensors::seen_area`: hull side, end and deck by the angle off her bow, the tower
 /// stacked on her main box's top, the raised masts, each inside the band;
-/// twoteam/ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A);
-/// answers_round7_weapons_detect r5detect AI 2.14 (A): bow-on she shows her breadth only).
+/// bow-on she shows her breadth only).
 fn echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
     let ClassParams::Submarine(p) = &state.class_of(t).params else {
         return None;
@@ -50,8 +49,7 @@ fn echo(state: &SimState, t: UnitId, from: DVec3, low: f64) -> Option<f64> {
     (area > 0.0).then_some(area)
 }
 
-/// Radar range of `set` against an echo of `area` m²: no radar horizon limits it
-/// (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+/// Radar range of `set` against an echo of `area` m²: no radar horizon limits it.
 pub fn ship_radar_range(set: &RadarSet, area: f64) -> f64 {
     radar_range(set, area)
 }
@@ -93,7 +91,7 @@ pub(crate) fn sweep(state: &mut SimState) {
         // The sea figure (m; `sensors::detect::wave_figure`).
         let waves = crate::sensors::detect::wave_figure_of(sea_state);
         let band = crate::sensors::warning::Band::of_enemy_set(&set);
-        // The set's own band's lower edge (`MinHeight`; r5detect AI 2.14 (A)).
+        // The set's own band's lower edge (`MinHeight`).
         let low = state
             .asw
             .library
@@ -114,8 +112,8 @@ pub(crate) fn sweep(state: &mut SimState) {
             let d = b.position - from;
             let range = d.x.hypot(d.z);
             let area = clutter.through(band, area, range, aerial);
-            // The limits (2.2 (A)): the set's range, no horizon; only the area beyond its
-            // smallest echo counts, and one not exceeding it gives no chance (2.4 (A)).
+            // The limits: the set's range, no horizon; only the area beyond its
+            // smallest echo counts, and one not exceeding it gives no chance.
             if range > set.max_range || area <= set.min_surface {
                 continue;
             }
@@ -137,8 +135,7 @@ pub(crate) fn sweep(state: &mut SimState) {
                 s,
                 keys.detection_time,
             );
-            // A boat the set does not hold is found faster near where the hunt reckons it
-            // is (2.6 (A), "Regaining near the old spot").
+            // A boat the set does not hold is found faster near where the hunt reckons it is.
             let held = state.asw.rows[i]
                 .radar_tracks
                 .iter()
@@ -148,7 +145,7 @@ pub(crate) fn sweep(state: &mut SimState) {
             } else {
                 rate * super::escort::regain_factor(state, me, t)
             };
-            // Another sensor of the ship holding the boat helps (2.6 (A)).
+            // Another sensor of the ship holding the boat helps.
             let a = &state.sensors.acoustic;
             let helped = a.hears(me, t) || a.sonar_fix(me, t).is_some();
             seen.push((t, rate, helped, b.position, b.forward() * b.speed));
@@ -186,8 +183,8 @@ pub(crate) fn sweep(state: &mut SimState) {
                 }),
             }
         }
-        // A contact the set no longer renews is kept only the 3 s grace of 2.8 (A;
-        // answers_round9_sensors confA1 AI 2.8 / 2.9 (A): `Contacts.cfg`'s decay times are
+        // A contact the set no longer renews is kept only the 3 s grace
+        // (`Contacts.cfg`'s decay times are
         // the player's map contacts'; `sensors::grace` drops it sooner once another sensor
         // has the boat in a later round).
         row.radar_tracks.retain(|k| {
@@ -222,7 +219,7 @@ mod tests {
             min_surface: 0.3,
         };
         // A surfaced boat (67 m × 2.5 m): the full range, whatever the aerial's height
-        // (2.2 (A): no horizon).
+        // (no horizon).
         let surfaced = ship_radar_range(&set, 167.0);
         assert!((surfaced - 10_000.0).abs() < 1.0, "{surfaced}");
         // A periscope head is below this set's smallest echo.

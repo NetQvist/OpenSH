@@ -63,7 +63,7 @@ impl Weather {
     /// `documentation/rendering/weather.md`, "Weather and night"). Out-of-range levels are clamped.
     /// Precipitation always comes from a deck: with `Precip` > 0 the cover is at least 0.85,
     /// overcast for medium and a storm deck for heavy. Rain in every sea and month, the Arctic
-    /// included (no snow in any set: twoteam/behaviour_spec_two_team.md 5.6 (A)).
+    /// included (no snow in any set).
     pub fn from_mission(m: &MissionWeather) -> Self {
         let level = |v: i64, n: usize| v.clamp(0, n as i64 - 1) as usize;
         let fog = level(m.fog, FOG_LEVEL_VISIBILITY_M.len());

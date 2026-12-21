@@ -94,7 +94,7 @@ impl AirLibrary {
     }
 
     /// The store of an aerial torpedo's link (a `T` pylon that is not a gun mount): a
-    /// bomb-type store (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read): GWX's
+    /// bomb-type store (`documentation/simulation/aircraft.md`; GWX's
     /// `AirTorpedo` sits among the bombs; the release lets go only stores that behave as
     /// bombs, and a dropped torpedo does not run): released in the bomb window, falling with
     /// the aircraft's velocity and striking on contact, with the torpedo's own damage record

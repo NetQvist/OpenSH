@@ -69,12 +69,11 @@ impl CareerRun {
                 }
             }
             PatrolRequest::LeaveAtSea => {
-                // Leaving a patrol with no base to dock at (twoteam/behaviour_spec_two_team.md
-                // 4.4 (A)): below 100 % realism the boat simply returns home, the patrol not
-                // completed (4.10); at 100 % realism the career is abandoned.
-                // Only while surfaced (4.4: refused while submerged). The page offers "Dock at"
-                // the first base within 25 km (the patrol is completed); else Return to base
-                // below 100 % realism, "Abandon Career" at 100 %. The patrol is booked in full
+                // Leaving a patrol with no base to dock at: below 100 % realism the boat simply
+                // returns home, the patrol not completed (4.10); at 100 % realism the career is
+                // abandoned. Only while surfaced (4.4: refused while submerged). The page offers
+                // "Dock at" the first base within 25 km (the patrol is completed); else Return to
+                // base below 100 % realism, "Abandon Career" at 100 %. The patrol is booked in full
                 // either way; only the completed-patrol items need the dock.
                 let afloat = player.is_some_and(|p| {
                     opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])

@@ -19,8 +19,8 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
 }
 
 /// Stamps every loaded tube not yet stamped with the game's date (the tubes loaded at the
-/// start, on a save load and by a finished reload or a move: twoteam/behaviour_spec_two_team.md
-/// B 2.6 (A): the torpedo's pistol, dud chances, arming distance and gyro limit are those of
+/// start, on a save load and by a finished reload or a move:
+/// the torpedo's pistol, dud chances, arming distance and gyro limit are those of
 /// the date it entered its tube): the running date of the mission's clock ([`running_date`]);
 /// without a mission date ([`WeaponsConfig::date`]) nothing is stamped.
 fn stamp_tubes(state: &mut SimState) {
@@ -37,11 +37,11 @@ fn stamp_tubes(state: &mut SimState) {
 }
 
 /// The running date (`YYYYMMDD`) of the mission's clock now: the date moves on with game
-/// time, across midnight and month ends (twoteam/behaviour_spec_two_team.md 2.6 (A), round 4:
-/// the date a torpedo enters its tube, not the start date; only its year and month count in
-/// the dated rules). The sky clock's date where the mission has one, else the mission's
-/// date ([`WeaponsConfig::date`]) moved on by the whole days run; `None` without a mission
-/// date.
+/// time, across midnight and month ends
+/// (`documentation/simulation/weapons/pistols-and-sightings.md`; the date a torpedo enters its
+/// tube, not the start date; only its year and month count in the dated rules). The sky clock's
+/// date where the mission has one, else the mission's date ([`WeaponsConfig::date`]) moved on by
+/// the whole days run; `None` without a mission date.
 pub fn running_date(state: &SimState) -> Option<u32> {
     running_date_at(state, state.tick)
 }
@@ -182,7 +182,7 @@ fn advance_torpedo(
     let mut run_dt = DT;
     if torpedo.ejecting > 0.0 {
         // Still sliding out of the tube: it moves with the boat and starts its run at the
-        // end of the eject time (twoteam/behaviour_spec_two_team.md 3.4 (A)).
+        // end of the eject time.
         let boat = state.bodies[torpedo.shooter.index()];
         // Move exactly one length relative to the boat, even when the tail clears
         // between ticks. Keep the velocity along the tube for the start of the run.
@@ -370,7 +370,7 @@ fn resolve(
             } else {
                 state.weapons.config.date
             };
-            // The angle is taken to the face of the box struck (2.20 (A)).
+            // The angle is taken to the face of the box struck.
             let face = run::face_outward(position, &part_body, &part_hull);
             let dated = match date {
                 Some(date) => {
@@ -382,8 +382,9 @@ fn resolve(
             let failed = impact_roll < dated
                 || roll(state.seed, tick.0, id) < state.weapons.config.dud_chance;
             // A soft graze that does not fire, of a pistol that fails or is not yet armed, runs
-            // on (B 2.7 (A)): it bounces off the hull relative to the ship (`run::graze`), free
-            // to strike and fire again (once armed); a harder dud ends the run.
+            // on (`documentation/open-values/weapons.md`): it bounces off the hull relative to the
+            // ship (`run::graze`), free to strike and fire again (once armed); a harder dud ends
+            // the run.
             if (failed || !armed)
                 && face != DVec3::ZERO
                 && run::closing_speed(
@@ -463,7 +464,7 @@ fn bottom_off_square(state: &SimState, body: &crate::state::Body) -> f64 {
 /// Live ships and submarines with a hull, in id order, except the torpedo itself, into
 /// `out` (cleared first). A unit whose class has a collision shape (`collision::hull`, its
 /// `.zon` boxes) and lies within [`PART_REACH`] of its hull box from the torpedo is listed
-/// once per box (twoteam/behaviour_spec_two_team.md 2.20 (A)); others once with the hull box.
+/// once per box (`documentation/open-values/weapons.md`); others once with the hull box.
 fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
     out.clear();
     let at = state.bodies[torpedo.index()].position;
@@ -519,8 +520,8 @@ fn fill_targets(state: &SimState, torpedo: UnitId, out: &mut Vec<run::Target>) {
 /// length from her centre (m; *ours*: a torpedo runs well under this in a tick).
 pub const PART_REACH: f64 = 100.0;
 
-/// How loud a unit is to an acoustic seeker (`pattern::loudness`, twoteam/
-/// behaviour_spec_two_team.md 2.19 (A), round 9): ships and boats by their speed.
+/// How loud a unit is to an acoustic seeker (`pattern::loudness`;
+/// `documentation/simulation/weapons/firing-and-runs.md`): ships and boats by their speed.
 fn loudness(state: &SimState, unit: UnitId, body: &crate::state::Body) -> f64 {
     match &state.class_of(unit).params {
         ClassParams::Ship(_) | ClassParams::Submarine(_) => super::pattern::loudness(body.speed),

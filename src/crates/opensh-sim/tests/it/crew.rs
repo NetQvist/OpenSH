@@ -182,7 +182,7 @@ fn placement_from_roster() {
 fn efficiency_states() {
     let r = rules();
     // Radio room: 2 slots, one a leader seat, so the row of 1 place: thresholds 0.5 / 0.7 /
-    // 1.3 (twoteam/crew_spec_two_team.md 3.4: the men's places without the seats).
+    // 1.3 (the men's places without the seats).
     let radio = |men: Vec<RosterEntry>| {
         Crew::new(r.clone(), BoatLayout::full(1), men).status(Compartment::RadioRoom)
     };
@@ -214,7 +214,7 @@ fn efficiency_states() {
 }
 
 /// A holder of the German Cross or the Knight's Cross has fatigue 0 and morale 1.0 whatever
-/// his rank; the others tire (twoteam/crew_spec_two_team.md 5.3 (A)).
+/// his rank; the others tire.
 #[test]
 fn a_decorated_man_keeps_fatigue_zero_and_full_morale() {
     let mut w = world();
@@ -261,7 +261,7 @@ fn fatigue_rates_and_recovery() {
     let crew = c(&w);
     let at = |cmp: Compartment| crew.members[usize::from(crew.members_in(cmp)[0])].fatigue;
     // Every station but the quarters tires by its specific rate (0.2 per 10 min) whether it
-    // works or not; the regular rate is not added (twoteam/crew_spec_two_team.md 4.3).
+    // works or not; the regular rate is not added.
     assert!((at(Compartment::CommandRoom) - 0.02).abs() < 1e-9);
     assert!((at(Compartment::BowTorpedo) - 0.02).abs() < 1e-9);
     assert!((at(Compartment::DieselEngines) - 0.02).abs() < 1e-9);
@@ -544,7 +544,7 @@ fn wounds_deaths_and_burial() {
     assert_eq!(crew.members[0].morale, morale);
     assert_eq!(crew.wound(m, 6.0), Some(Health::Wounded));
     assert!((crew.members[0].morale - (morale - 0.1)).abs() < 1e-12);
-    // A wounded man counts for nothing (twoteam/behaviour_spec_two_team.md 1.4 (A)).
+    // A wounded man counts for nothing.
     assert_eq!(crew.status(Compartment::RadioRoom).effect, 1.0);
     assert_eq!(crew.kill(m), Some(Health::Dead));
     // The dead keep their slot until buried.
@@ -553,7 +553,7 @@ fn wounds_deaths_and_burial() {
     crew::apply_command(&mut w.state, w.boat, CrewCommand::BuryDead).unwrap();
     assert_eq!(c(&w).status(Compartment::RadioRoom).men, 1);
     // A wounded man heals in a quarters with a medic (a petty officer holding the
-    // qualification): 1 hit point per 10 minutes (twoteam/crew_spec_two_team.md 8.2).
+    // qualification): 1 hit point per 10 minutes.
     let crew = w.state.crew.get_mut(w.boat).unwrap();
     let quarters = crew.members_in(Compartment::BowQuarters);
     let (q, medic) = (quarters[0], quarters[1]);
@@ -861,7 +861,7 @@ fn orders_need_their_officer_at_his_post() {
 fn the_radio_room_holds_the_radioman_and_the_sound_man() {
     use opensh_sim::crew::Post;
     // The data's radio room (compartment 1, two places, two radiomen in every roster):
-    // its first man the sound man, the second the radioman (7.3 (A?)); each post empty
+    // its first man the sound man, the second the radioman (A?); each post empty
     // without its man or with him dead, and his orders refused with his own line.
     let r = rules();
     let roster = (0..2)

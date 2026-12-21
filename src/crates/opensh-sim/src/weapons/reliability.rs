@@ -4,15 +4,16 @@
 //!
 //! The data has the realism switch `DudTorpedoes` but no rates. The torpedo types fall
 //! into three groups by the data's `type` ([`TorpedoFamily`], [`TypeGroup`]); the only date
-//! is 1 July 1943, for the `T_I` family (twoteam/behaviour_spec_two_team.md 2.6 (A)). A
-//! magnetic pistol fires early at a hazard per second of the sea figure (the sea's mean rise
-//! or fall, m; `sensors::detect::wave_figure`) × the group's rating × speed (kn) ÷ range (m), so a constant hazard per metre of run past arming
-//! ([`Reliability::premature_hazard`]); none in a calm. The impact pistol duds by the angle
-//! off square and the group (2.7 (A), [`impact_dud_chance`]). With `DudTorpedoes` off the
-//! chances are a quarter ([`OPTION_OFF_SCALE`]); a graze beyond 90 degrees always fails.
-//! A working magnetic pistol never fails to sense a hull in its reach, and no torpedo runs
-//! in circles or deeper than set (2.18 (A), 2.20 (A?)): the packs' failure at firing
-//! (`tuning::TorpedoTuning`) is the only other failure.
+//! is 1 July 1943, for the `T_I` family
+//! (`documentation/simulation/weapons/pistols-and-sightings.md`). A magnetic pistol fires early at
+//! a hazard per second of the sea figure (the sea's mean rise or fall, m;
+//! `sensors::detect::wave_figure`) × the group's rating × speed (kn) ÷ range (m), so a constant
+//! hazard per metre of run past arming ([`Reliability::premature_hazard`]); none in a calm. The
+//! impact pistol duds by the angle off square and the group ([`impact_dud_chance`]). With
+//! `DudTorpedoes` off the chances are a quarter ([`OPTION_OFF_SCALE`]); a graze beyond 90 degrees
+//! always fails. A working magnetic pistol never fails to sense a hull in its reach, and no torpedo
+//! runs in circles or deeper than set (A?): the packs' failure at firing (`tuning::TorpedoTuning`)
+//! is the only other failure.
 
 use std::f64::consts::PI;
 
@@ -94,13 +95,14 @@ impl TorpedoFamily {
     }
 
     /// Lookouts can see this torpedo at all: only the `T_I` family
-    /// (twoteam/ai_escorts_spec_two_team.md 6.2 (A); behaviour_spec 2.9 (A)).
+    /// (`documentation/simulation/weapons/pistols-and-sightings.md`).
     pub fn visible_track(self) -> bool {
         self == TorpedoFamily::TI
     }
 
     /// The failure group on `date` (`YYYYMMDD`): the `T_I` family moves from the early to
-    /// the middle group on [`IMPROVED_FROM`] (twoteam/behaviour_spec_two_team.md 2.6 (A)).
+    /// the middle group on [`IMPROVED_FROM`]
+    /// (`documentation/simulation/weapons/pistols-and-sightings.md`).
     pub fn group(self, date: u32) -> TypeGroup {
         match self {
             TorpedoFamily::TI if date < IMPROVED_FROM => TypeGroup::Early,
@@ -111,7 +113,7 @@ impl TorpedoFamily {
     }
 }
 
-/// The failure groups of twoteam/behaviour_spec_two_team.md 2.6 and 2.7 (A).
+/// The torpedo types' failure groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TypeGroup {
     /// The `T_I` family before 1 July 1943, `T_II`.
@@ -123,7 +125,7 @@ pub enum TypeGroup {
 }
 
 impl TypeGroup {
-    /// The magnetic pistol's premature rating (2.6 (A): 0.5 / 0.15 / 0.05).
+    /// The magnetic pistol's premature rating (0.5 / 0.15 / 0.05).
     pub fn rating(self) -> f64 {
         match self {
             TypeGroup::Early => 0.5,
@@ -160,8 +162,8 @@ impl Reliability {
     /// The magnetic pistol's premature hazard per metre of run past arming, in a sea of
     /// figure `sea` (the sea's mean rise or fall, m; `sensors::detect::wave_figure`) for a
     /// speed setting of `range` metres: sea figure × rating × speed (kn) ÷ range per second
-    /// (twoteam/behaviour_spec_two_team.md 2.6 (A), the sea figure in metres in place of
-    /// the sea state), so sea figure × rating ÷ (range × [`KNOT`] m/s per kn) per metre at
+    /// (`documentation/simulation/weapons/pistols-and-sightings.md`; the sea figure in metres in
+    /// place of the sea state), so sea figure × rating ÷ (range × [`KNOT`] m/s per kn) per metre at
     /// any speed. 0 in a calm.
     pub fn premature_hazard(&self, sea: f64, range: f64) -> f64 {
         if range <= 0.0 {
@@ -183,13 +185,12 @@ impl Reliability {
 }
 
 /// Share of the failure rates that remain with `DudTorpedoes` off
-/// (twoteam/behaviour_spec_two_team.md 2.6, 2.7 (A): a quarter).
+/// (`documentation/simulation/weapons/pistols-and-sightings.md`; a quarter).
 pub const OPTION_OFF_SCALE: f64 = 0.25;
-/// Date from which the `T_I` family moves to the middle group (twoteam/behaviour_spec_two_team.md
-/// 2.6 (A): 1 July 1943).
+/// Date from which the `T_I` family moves to the middle group (1 July 1943).
 pub const IMPROVED_FROM: u32 = 19430701;
 /// The contact pistol's dud chance by the angle off square (degrees, upper bound of each
-/// band) and the group (early, middle, late): twoteam/behaviour_spec_two_team.md 2.7 (A).
+/// band) and the group (early, middle, late).
 /// Beyond the last band (past 90 degrees, running along or away from the surface) it
 /// always fails.
 pub const IMPACT_BANDS: [(f64, [f64; 3]); 4] = [
@@ -200,8 +201,8 @@ pub const IMPACT_BANDS: [(f64, [f64; 3]); 4] = [
 ];
 
 /// The magnetic pistol feels any surface within this distance (m) of the torpedo's centre,
-/// all round, for every type, set and date (twoteam/behaviour_spec_two_team.md 2.18 (A); no
-/// data key).
+/// all round, for every type, set and date
+/// (`documentation/simulation/weapons/pistols-and-sightings.md`; no data key).
 pub const MAGNETIC_REACH: f64 = 2.0;
 /// A surface counts as above or below the torpedo when the vertical part of the unit
 /// direction to it exceeds this (within about 45.6 degrees of straight up or down); beside it
@@ -212,7 +213,7 @@ pub const MAGNETIC_STEEP: f64 = 0.7;
 pub const MAGNETIC_FALL: f64 = 0.05;
 /// The reliability of a torpedo of `family` fired on `date` (`YYYYMMDD`), the
 /// `DudTorpedoes` switch on. The drive plays no part in it (no depth error and no circular
-/// runs, twoteam/behaviour_spec_two_team.md 2.20 (A?)).
+/// runs; `documentation/simulation/weapons/pistols-and-sightings.md`; A?).
 pub fn reliability(date: u32, family: TorpedoFamily, _propulsion: Propulsion) -> Reliability {
     Reliability {
         group: family.group(date),

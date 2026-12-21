@@ -52,8 +52,7 @@ pub enum FieldKind {
 }
 
 /// Whose a field is: a net acts on the boats of the other sides (a minefield hurts everyone,
-/// only its dates matter: twoteam/behaviour_spec_two_team.md 11.2 (A)). `Unknown` (and `Neutral`)
-/// fields act on every boat.
+/// only its dates matter). `Unknown` (and `Neutral`) fields act on every boat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum FieldOwner {
     /// Side not known.

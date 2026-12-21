@@ -33,7 +33,7 @@ pub(super) fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: Obj
 /// Adds the wreck model of the library gun `node` of `path` just mounted on `mount`, if it
 /// has a gun mount and a wreck: the library root the gun's `ObjectRemains` controller names,
 /// looked up among all library files (the stock guns' `…01` / `…01_DM` copies, GWX's ships'
-/// `…_destroyed`; `twoteam/behaviour_spec_two_team.md` 7.4 (A)). A gun without the controller,
+/// `…_destroyed`; `documentation/rendering/moving-parts.md`). A gun without the controller,
 /// or whose name no library root carries, keeps its intact model.
 pub(super) fn add_library_wreck(
     b: &mut ModelBuilder<'_>,

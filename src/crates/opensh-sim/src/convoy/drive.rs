@@ -166,8 +166,8 @@ pub(super) fn follow_route(c: &mut Convoy, seed: u64, tick: Tick) {
 }
 
 /// The share of the convoy's speed of advance its ships keep in the wind: the smallest of
-/// their wind cuts (`physics::heavy_weather`, GWX only; twoteam/behaviour_spec_two_team.md
-/// 1.12 (A)), 1 without one. No sea slows a convoy otherwise (1.12).
+/// their wind cuts (`physics::heavy_weather`, GWX only; `documentation/simulation/convoys.md`), 1
+/// without one. No sea slows a convoy otherwise (1.12).
 pub(super) fn storm_limit(state: &SimState, live: &[(usize, UnitId, bool)]) -> f64 {
     live.iter()
         .filter_map(|&(_, u, _)| state.physics.storm_cap(u))
@@ -236,8 +236,7 @@ pub(super) fn advance_guide(
         };
         let p = flat(bodies[m.unit.index()].position);
         // A member keeping station by the group's throttle law rides behind her station by
-        // the throttle the speed needs ÷ the law's gain per metre (twoteam/
-        // behaviour_spec_two_team.md 1.13 (A), round 9): that is no lag (*ours*).
+        // the throttle the speed needs ÷ the law's gain per metre: that is no lag (*ours*).
         let rides = (soa * per).min(1.0) / STATION_PLACE_GAIN;
         lag += ((c.station_point(m.station) - p).dot(fwd) - rides).max(0.0);
         n += 1.0;
@@ -315,7 +314,7 @@ pub(super) fn steer_members(
             m.hunted = true;
             continue;
         }
-        // Out of the fight (twoteam/ai_escorts_spec_two_team.md 8.2 (A)): it leaves its
+        // Out of the fight: it leaves its
         // station and stops (`ai::update` stops a ship that dropped out).
         if dropped {
             straggle.push(k);
@@ -392,8 +391,7 @@ pub(super) fn steer_members(
             });
         }
         // A merchant near her station keeps it by the group's throttle law; an escort
-        // and a ship far off running for her station carry out an order
-        // (twoteam/behaviour_spec_two_team.md 1.13 (A), round 9).
+        // and a ship far off running for her station carry out an order.
         if !escort && err.length() <= cfg.rejoin_distance {
             let law = station_throttle(f.velocity, err, body.speed);
             state
@@ -404,20 +402,18 @@ pub(super) fn steer_members(
     straggle
 }
 
-/// Throttle (0..1) per m/s of speed below the group's (twoteam/behaviour_spec_two_team.md
-/// 1.13 (A), round 9).
+/// Throttle (0..1) per m/s of speed below the group's.
 pub const STATION_SPEED_GAIN: f64 = 1.0;
-/// Throttle per metre her station lies ahead of her (1.13 (A), round 9).
+/// Throttle per metre her station lies ahead of her.
 pub const STATION_PLACE_GAIN: f64 = 0.01;
 
-/// A group member's throttle keeping station (twoteam/behaviour_spec_two_team.md 1.13 (A),
-/// round 9): [`STATION_SPEED_GAIN`] per m/s of her speed `speed` below the group's
-/// (`velocity`, the formation's: our groups have no leading ship), plus
-/// [`STATION_PLACE_GAIN`] per metre her station lies ahead of her along the group's path
-/// (`err`, from her to her station), held between 0 and full, with no share for her own
-/// speed. (A?: the spec's station is looked ahead along the leader's path by 200 s of his
-/// speed, at most 300 m; *our reading* takes that look-ahead as her steering's, the place
-/// error as her station's own.)
+/// A group member's throttle keeping station (`documentation/simulation/physics.md`):
+/// [`STATION_SPEED_GAIN`] per m/s of her speed `speed` below the group's (`velocity`, the
+/// formation's: our groups have no leading ship), plus [`STATION_PLACE_GAIN`] per metre her station
+/// lies ahead of her along the group's path (`err`, from her to her station), held between 0 and
+/// full, with no share for her own speed. (A?: the station is looked ahead along the
+/// leader's path by 200 s of his speed, at most 300 m; *our reading* takes that look-ahead as her
+/// steering's, the place error as her station's own.)
 pub fn station_throttle(velocity: DVec3, err: DVec3, speed: f64) -> f64 {
     let lead = velocity.length();
     let ahead = if lead > 1e-6 {

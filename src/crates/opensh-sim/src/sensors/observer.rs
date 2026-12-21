@@ -127,7 +127,7 @@ impl<'a> Observer<'a> {
         let ai_observer = !info.player;
         let through_periscope =
             info.kind == UnitKind::Submarine && body.depth() > SURFACED_MAX_DEPTH;
-        // An enemy ship or boat sees with the visual record its `.sns` links (2.13 (A)).
+        // An enemy ship or boat sees with the visual record its `.sns` links.
         let own_eye = (ai_observer && !aircraft_observer).then(|| ai_eye(state, observer));
         let eye = match state.damage.hull(observer) {
             // A unit out of play looks at nothing: its contacts fade as out of sight
@@ -260,7 +260,7 @@ fn visit_targets(look: &Look, ob: &Observer, busy: &IdSet, visit: &mut IdSet) {
         return;
     }
     if let Some(eye) = ob.eye_terms {
-        // The enemy's eyes have no horizon (twoteam/ai_escorts_spec_two_team.md 2.2 (A)).
+        // The enemy's eyes have no horizon.
         let reach = if ob.ai_observer {
             ob.cap
         } else {
@@ -284,8 +284,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     let d = tb.position - ob.body.position;
     let d2 = d.x * d.x + d.z * d.z;
     // The enemy's eyes have no horizon: the band, the arcs, the height band and the
-    // strength are their only limits (twoteam/ai_escorts_spec_two_team.md 2.2 (A)); the
-    // player's watch keeps the earth's curvature.
+    // strength are their only limits; the player's watch keeps the earth's curvature.
     let reach = if ob.ai_observer {
         ob.cap
     } else {
@@ -299,8 +298,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     if distance < band.0 {
         return None;
     }
-    // Another hull standing between blanks an enemy eye's look at a boat for this round
-    // (twoteam/ai_escorts_spec_two_team.md 2.7 (A)).
+    // Another hull standing between blanks an enemy eye's look at a boat for this round.
     if ob.ai_observer
         && look.state.units[t].kind == UnitKind::Submarine
         && super::blocking::blocked(look.state, look.index, ob.observer, UnitId(t as u32), s.top)
@@ -360,9 +358,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
     let rate = if ob.ai_observer {
         cfg.ai_rate(&sight, ob.sensitivity)
     } else {
-        // A sweeping set sees only inside its sweep's window with realistic sensors on
-        // (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)); its sectors
-        // are read as all round.
+        // A sweeping set sees only inside its sweep's window with realistic sensors on; its sectors are read as all round.
         let bearing = d.x.atan2(-d.z) - ob.body.heading;
         let all_round = [(0.0, ob.set.sectors)];
         let beam = look
@@ -392,7 +388,7 @@ fn sighting(look: &Look, ob: &Observer, t: usize, tb: &Body, eye: EyeTerms) -> O
 
 /// The track `track` of observer `ob` on `target` after this tick's look (`in_sight`: the
 /// rate at which it is seen, if within the eye's limits): the draw, the contact gained,
-/// renewed or lost (twoteam/ai_escorts_spec_two_team.md 2.5, 2.6 (A)).
+/// renewed or lost.
 fn follow(
     look: &Look,
     ob: &Observer,
@@ -419,8 +415,7 @@ fn follow(
         let a = &state.sensors.acoustic;
         a.hears(observer, target) || a.sonar_fix(observer, target).is_some()
     };
-    // The enemy: a contact the eye holds, or one another sensor of the ship holds
-    // (plainly ×200, twoteam/ai_escorts_spec_two_team.md 2.6 (A)).
+    // The enemy: a contact the eye holds, or one another sensor of the ship holds (plainly ×200).
     let known = if track.held {
         detect::Known::Own
     } else if round.is_some() && hears {
@@ -428,8 +423,8 @@ fn follow(
     } else {
         detect::Known::No
     };
-    // The crew: a contact any of its sets reported within the decay time (2.5, the
-    // player's crew (A)): the held value × a sweeping set's rate, or in place of a
+    // The crew: a contact any of its sets reported within the decay time:
+    // the held value × a sweeping set's rate, or in place of a
     // non-sweeping set's base rate (at least 1 per second).
     let crew = cfg.crew_keys(&ob.set);
     let since = if hears {
@@ -439,7 +434,7 @@ fn follow(
     };
     let held = since.and_then(|t| detect::crew_held(&crew, t));
     // The enemy: a lost boat near where the ship reckons it is found faster
-    // (2.6 (A), "Regaining near the old spot"; `asw::escort::regain_factor`).
+    // (`documentation/simulation/escorts/contacts-and-crews.md`; `asw::escort::regain_factor`).
     let regain = if round.is_some() && known != detect::Known::Own {
         crate::asw::escort::regain_factor(state, observer, target)
     } else {
@@ -477,7 +472,7 @@ fn follow(
     }
     let unseen = (tick.0.saturating_sub(track.last_seen.0)) as f64 * DT;
     let gone = eye.is_none() && !state.units[o].alive;
-    // The enemy's eyes keep a contact only the 3 s grace of 2.8 (A) after their last
+    // The enemy's eyes keep a contact only the 3 s grace after their last
     // sighting (`grace`); the player's watch keeps the data's decay time.
     let decay = if ob.ai_observer {
         detect::CONTACT_GRACE

@@ -58,9 +58,8 @@ impl PatrolStreamer {
         let mut reports = player_reports(near.into_iter().map(|(_, c)| c));
         // With the packs' wolfpacks, a merchant group's report carries the target course and
         // speed the player entered in the targeting data, rounded to whole numbers (no crew
-        // or range error); the true values play no part (twoteam/behaviour_spec_two_team.md
-        // 4.14 (A)). Only the nearest merchant group; a warship group's lines and the sets
-        // without packs keep the group's own.
+        // or range error); the true values play no part. Only the nearest merchant group; a warship
+        // group's lines and the sets without packs keep the group's own.
         if self.world.orders.packs
             && let (Some(r), Some(tdc)) = (
                 reports.iter_mut().find(|r| !r.warship),

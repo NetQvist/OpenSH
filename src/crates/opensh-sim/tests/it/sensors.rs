@@ -85,7 +85,7 @@ fn ship_at_4_km_seen_in_clear_day() {
     run(&mut state, 60.0, &mut events);
     let t = first(&events, true, boat, merchant).expect("detected");
     eprintln!("small merchant at 4 km, clear day: detected after {t:.2} s");
-    // The crew's rule (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)):
+    // The crew's rule:
     // the stand-in bridge record's base rate 1 / 15 s × the terms (light 1 / 0.8): about
     // 12 s on average, one draw.
     assert!((0.0..=60.0).contains(&t), "detected after {t} s");
@@ -171,7 +171,7 @@ fn periscope_rule() {
     run(&mut state, 120.0, &mut events);
     assert!(state.sensors.holds(boat, merchant), "periscope sees");
     // The ship's eyes on the still periscope 3 km off are just above S at sea state 2
-    // (twoteam/ai_escorts_spec_two_team.md 2.4 (A): the wave figure about 0.2 barely
+    // (the wave figure about 0.2 barely
     // weakens them), so it may or may not be seen in two minutes: not asserted.
     // Deep, the boat sees nothing.
     let (mut state, boat, merchant) = scenario(3000.0, 30.0);
@@ -354,7 +354,7 @@ fn sim_cfg_keys_are_read_through_the_packs_file_name() {
     }
 }
 
-/// The enemy's fog term (twoteam/ai_escorts_spec_two_team.md 2.4 (A)): any non-zero
+/// The enemy's fog term: any non-zero
 /// `Fog factor` switches it on, whatever its size; clear air and a factor of 0 leave the
 /// strength as it is.
 #[test]
@@ -388,7 +388,7 @@ fn any_fog_factor_switches_the_fog_term_on() {
         strength(1.0, 800.0),
         strength(1.25, 800.0),
     );
-    // twoteam/ai_escorts_spec_two_team.md 2.4 (A): the size does not matter.
+    // The size does not matter.
     assert_eq!(oae, stock);
     assert_eq!(gwx, stock);
     assert!(stock < clear);

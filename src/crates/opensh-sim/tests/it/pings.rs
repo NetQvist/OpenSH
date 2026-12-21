@@ -1,6 +1,6 @@
 //! An enemy active sonar's pings, one by one (`PingHeard`), and the rate-limited
 //! "Enemy is pinging us" report (`Pinged`) that comes with a heard ping: tied to the sonar's
-//! own result (twoteam/ai_escorts_spec_two_team.md 2.2, "The ping the player hears" (A);
+//! own result (`documentation/simulation/sensors-periscopes-acoustic.md`;
 //! synthetic, no data: the stock `AI_Sonar`, `AcousticSet::ai_sonar`); the sonar detects
 //! whether or not it pings. Decoys as sonar targets of their own. The boat's own manual
 //! ping and echo sounding: their range error and that no enemy hears them (the extra
@@ -83,7 +83,7 @@ fn run_surfaced(state: &mut SimState, boat: UnitId, seconds: f64) -> Vec<SimEven
 }
 
 /// Runs until `ship`'s sonar holds `boat` (at most 180 s), then `then` seconds more: a ship
-/// pings only a boat she has a contact of (2.2, "The chosen target" (A)).
+/// pings only a boat she has a contact of.
 fn run_until_caught(state: &mut SimState, ship: UnitId, boat: UnitId, then: f64) -> Vec<SimEvent> {
     let mut events = Vec::new();
     for _ in 0..180 {
@@ -146,7 +146,7 @@ fn each_ping_is_heard_and_the_report_comes_with_the_first() {
 
 #[test]
 fn a_boat_out_of_the_sonars_band_is_not_pinged() {
-    // twoteam/ai_escorts_spec_two_team.md 2.2 (A): the stock sets' band is −300 to −10 m;
+    // The stock sets' band is −300 to −10 m;
     // a surfaced boat (keel 4.8 m down) has no hull in it: no ping, however long.
     let (mut state, boat, ship) = world_at(Side::Allies, true, 0.0);
     let events = run(&mut state, 45.0);
@@ -198,7 +198,7 @@ fn no_pings_from_a_ship_without_a_sonar_or_a_friend() {
 
 #[test]
 fn pinging_started_again_waits_one_interval() {
-    // 2.2, "A surfaced boat", "When the pinging starts" (A): a boat back in the band is
+    // A boat back in the band is
     // pinged again one interval after the pinging starts, not at once (the hunting ship
     // keeps her sonar on, so the stop here is the boat's surfacing).
     let (mut state, boat, ship) = world(Side::Allies, true);
@@ -319,8 +319,7 @@ fn a_ship_left_out_starts_her_pings_one_interval_after_she_is_heard() {
 
 #[test]
 fn a_ship_with_no_contact_of_the_boat_never_pings() {
-    // 2.2, "The chosen target" (A), answers_round9_sensors sonarsurface AI 2.2: the chosen
-    // target is one of the ship's contacts; a ship whose sonar gives the boat a strength
+    // The chosen target is one of the ship's contacts; a ship whose sonar gives the boat a strength
     // above S before any of her sensors has caught her does not ping. Every ping heard
     // comes after the sonar first holds the boat.
     let (mut state, boat, ship) = world(Side::Allies, true);

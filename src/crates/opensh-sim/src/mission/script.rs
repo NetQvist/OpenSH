@@ -175,8 +175,7 @@ pub struct Objective {
 
 impl Objective {
     /// Counts for the mission's status and is listed as a primary: type 0, or a hidden
-    /// type-2 objective once an event has shown it (twoteam/behaviour_spec_two_team.md 9.2a
-    /// (A)); hidden, it counts nothing.
+    /// type-2 objective once an event has shown it; hidden, it counts nothing.
     pub fn counts_as_primary(&self) -> bool {
         match self.importance {
             Importance::Primary => true,
@@ -339,7 +338,7 @@ pub struct LeaveAtEnd {
 
 /// Units that leave the mission when their exit date and time come during play
 /// (`GameExitDate`, `GameExitTime`): a group on its command unit's, whatever it is doing,
-/// stopped or not (twoteam/behaviour_spec_two_team.md 9.4 (A)).
+/// stopped or not (`documentation/simulation/mission-script.md`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExitAt {
     /// The units (a group's units or one unit).

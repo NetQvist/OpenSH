@@ -23,8 +23,7 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     radar::update(state, events);
     warning::update(state, events);
     intercept::update(state, events);
-    // The enemy contact's 3 s grace: a round's catch drops the other sensors' older ones
-    // (2.8 (A)).
+    // The enemy contact's 3 s grace: a round's catch drops the other sensors' older ones.
     grace::update(state, events);
     // Terrain hides the player boats' contacts of every sensor (the enemy's: never).
     terrain_mask::update(state, events, &terrain, first_event);
@@ -43,10 +42,9 @@ struct VisualTerms {
     night_fog: f64,
 }
 
-/// Starts the enemy units' detection rounds due this tick (twoteam/ai_escorts_spec_two_team.md
-/// 2.1 (A)), before anything that acts "after a round" (the sensors, the contact sharing,
-/// the torpedo checks, the guns' and lights' targets): a unit with no hostile unit within
-/// the band of any of its sensors goes on in slow rounds.
+/// Starts the enemy units' detection rounds due this tick, before anything that acts "after a
+/// round" (the sensors, the contact sharing, the torpedo checks, the guns' and lights' targets): a
+/// unit with no hostile unit within the band of any of its sensors goes on in slow rounds.
 pub fn begin_rounds(state: &mut SimState) {
     let tick = state.tick;
     let n = state.units.len();
@@ -70,7 +68,7 @@ pub fn begin_rounds(state: &mut SimState) {
 }
 
 /// Whether a live hostile unit lies within the widest band of `id`'s sensors: its eyes,
-/// hydrophone, sonar and radar (2.1 (A)).
+/// hydrophone, sonar and radar.
 fn hostile_in_band(state: &SimState, id: UnitId) -> bool {
     let i = id.index();
     let me = &state.units[i];
@@ -139,8 +137,8 @@ fn visual_terms(
             crate::crew::efficiency(state, id, crate::crew::System::Lookouts)
         }
     });
-    // The player's watches turn their sweeping beams while manned (answers_round5_detect
-    // AI 2.5 (A; A? the crew)): all round, clockwise from the bow, once per `SweepPeriod`.
+    // The player's watches turn their sweeping beams while manned
+    // (A? the crew): all round, clockwise from the bow, once per `SweepPeriod`.
     let watch = state.sensors.visual.watch;
     if watch.sweeping() {
         let all_round = [(0.0, watch.sectors)];
@@ -155,7 +153,7 @@ fn visual_terms(
             }
         }
     }
-    // This tick's gun flashes (2.4 "The gun flash" (A)).
+    // This tick's gun flashes.
     super::SensorState::note_flashes(state, events, tick);
     // The fire lights on each unit (`firelight`: only fires whose effect carries a light in
     // the data, where they burn, each within its range).
@@ -494,10 +492,10 @@ pub(super) fn shown_target(
     }
     // The light where the target is: with the mission clock and the mission's light table
     // the table's ambient and sun light at the sun's altitude there (`daylight::envlight`;
-    // twoteam/ai_escorts_spec_two_team.md 2.6 (A)), with the clock alone the sky's light
+    // `documentation/simulation/sensors-light-weather.md`), with the clock alone the sky's light
     // (`daylight::place`), otherwise the environment's.
     let place = daylight::place::sky_at(state, tb.position);
-    // Each fire light or star shell adds its own light by its distance (2.4 (A); the fires'
+    // Each fire light or star shell adds its own light by its distance (the fires'
     // already weighted, `firelight::lamp`); each searchlight by its distance and the line of
     // sight (`beamlight`).
     let lamp = lit_by.max(0.0) + flared.max(0.0);

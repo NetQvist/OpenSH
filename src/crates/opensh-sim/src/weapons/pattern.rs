@@ -15,7 +15,7 @@
 //! - [`Program::Homing`] (acoustic, `amun_AcousticTorpedo`): after the straight run (at
 //!   least [`HOMING_START`]) it listens every [`LISTEN_INTERVAL`] for the loudest ship
 //!   ([`listen`]) and turns at its full rate towards that ship's side until the next listen
-//!   (twoteam/behaviour_spec_two_team.md 2.19 (A)).
+//!   (`documentation/simulation/weapons/firing-and-runs.md`).
 
 use std::f64::consts::PI;
 
@@ -26,22 +26,21 @@ use crate::state::{Body, UnitId};
 use opensh_core::angle::wrap_pi;
 
 /// Homing starts after the larger of the torpedo's `straight_run` and this run distance (m;
-/// twoteam/behaviour_spec_two_team.md 2.19 (A); the data hold 300 m in every set, so this
-/// applies, A? as read).
+/// the data hold 300 m in every set, so this applies, A? as read).
 pub const HOMING_START: f64 = 400.0;
-/// The seeker listens this often (s; 2.19 (A)).
+/// The seeker listens this often (s; `documentation/simulation/weapons/firing-and-runs.md`).
 pub const LISTEN_INTERVAL: f64 = 2.0;
-/// The distance at which a ship's loudness has fallen to half (m; 2.19 (A): the loudness ÷
+/// The distance at which a ship's loudness has fallen to half (m; the loudness ÷
 /// (1 + (distance ÷ about 233 m)²)).
 pub const HEARING_HALF: f64 = 233.0;
 /// The distance is taken to a point this share of the ship's length aft of her centre
-/// (2.19 (A?): about a fifth).
+/// (A?; about a fifth).
 pub const SCREW_AFT: f64 = 0.2;
-/// The aspect weight when the torpedo is right ahead of the ship (1 right astern; 2.19 (A)).
+/// The aspect weight when the torpedo is right ahead of the ship (1 right astern).
 pub const AHEAD_OF_SHIP_WEIGHT: f64 = 0.2;
-/// The bearing weight of a ship right astern of the torpedo (1 dead ahead; 2.19 (A)).
+/// The bearing weight of a ship right astern of the torpedo (1 dead ahead).
 pub const ASTERN_OF_TORPEDO_WEIGHT: f64 = 0.1;
-/// A ship is chosen only when its score exceeds this (2.19 (A)).
+/// A ship is chosen only when its score exceeds this.
 pub const LISTEN_THRESHOLD: f64 = 0.1;
 /// A chosen ship within this angle of dead ahead leaves the heading as it is (rad; *ours*:
 /// the item's "dead ahead" taken as a tenth of a degree).
@@ -155,8 +154,7 @@ impl Program {
     }
 
     /// Leg length after programmed turn number `turns` (counted from 1): the first leg after
-    /// the straight run is half the set leg, the later ones whole
-    /// (twoteam/behaviour_spec_two_team.md 2.20 (A)).
+    /// the straight run is half the set leg, the later ones whole.
     fn leg(&self, turns: u32) -> f64 {
         match *self {
             Program::Ladder { leg, .. } | Program::Zigzag { leg, .. } if turns <= 1 => leg / 2.0,
@@ -255,12 +253,11 @@ pub fn steer(
 
 /// The loudness scale: a ship's steady loudness is v²(1 + v) ÷ this (v in m/s).
 pub const LOUDNESS_SCALE: f64 = 67.4;
-/// A ship or boat below this loudness is not heard at all (2.19 (A), round 9).
+/// A ship or boat below this loudness is not heard at all.
 pub const LOUDNESS_FLOOR: f64 = 0.1;
 
-/// The loudness of a ship or boat at `speed` m/s through the water
-/// (twoteam/behaviour_spec_two_team.md 2.19 (A), round 9): her screws' present push against
-/// her main engine's rating ÷ about 67, which at a steady speed is v²(1 + v) ÷ 67 (A? for
+/// The loudness of a ship or boat at `speed` m/s through the water: her screws' present push
+/// against her main engine's rating ÷ about 67, which at a steady speed is v²(1 + v) ÷ 67 (A? for
 /// that steady figure; OpenSH takes it at every speed, so a ship gathering way is no louder
 /// than one holding it): 0.1 at 3 kt, 1 a little over 7 kt, 7.7 at 15 kt; below
 /// [`LOUDNESS_FLOOR`] silent. A boat counts the same, dived or surfaced. No noise key.
@@ -276,12 +273,12 @@ fn screw_point(body: &Body, hull: &super::run::Hull) -> DVec3 {
     body.position - body.forward() * (SCREW_AFT * hull.length)
 }
 
-/// The ship an acoustic seeker on `body` picks at a listen (twoteam/behaviour_spec_two_team.md
-/// 2.19 (A)): the best score of loudness ÷ (1 + (distance ÷ [`HEARING_HALF`])²) × a weight from
-/// 1 with the torpedo right astern of the ship to [`AHEAD_OF_SHIP_WEIGHT`] right ahead of her ×
-/// a weight from 1 for a ship dead ahead of the torpedo to [`ASTERN_OF_TORPEDO_WEIGHT`] right
-/// astern of it (both smooth half-cosines), if it exceeds [`LISTEN_THRESHOLD`]. No cone and no
-/// fixed range; a stopped ship is silent. The shooter counts once the torpedo is armed.
+/// The ship an acoustic seeker on `body` picks at a listen: the best score of loudness ÷ (1 +
+/// (distance ÷ [`HEARING_HALF`])²) × a weight from 1 with the torpedo right astern of the ship to
+/// [`AHEAD_OF_SHIP_WEIGHT`] right ahead of her × a weight from 1 for a ship dead ahead of the
+/// torpedo to [`ASTERN_OF_TORPEDO_WEIGHT`] right astern of it (both smooth half-cosines), if it
+/// exceeds [`LISTEN_THRESHOLD`]. No cone and no fixed range; a stopped ship is silent. The shooter
+/// counts once the torpedo is armed.
 pub fn listen(body: &Body, shooter: UnitId, armed: bool, targets: &[Target]) -> Option<UnitId> {
     let mut best: Option<(f64, UnitId)> = None;
     for t in targets {

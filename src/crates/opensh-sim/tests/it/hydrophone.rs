@@ -13,7 +13,7 @@ use opensh_sim::{Body, Side, SimState, UnitClass, UnitId, UnitKind, step};
 
 /// The rate (per second) at which the stopped boat's hydrophone hears a surface ship at
 /// `knots` `distance` m off, in sea state `sea`, the boat moving at `own` kn: the crew's
-/// rule (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+/// rule.
 fn rate(knots: f64, warship: bool, sea: f64, own: f64, distance: f64) -> f64 {
     let cfg = AcousticConfig::default();
     // The crew's noise term reads the target's revolutions against the set's
@@ -58,7 +58,7 @@ fn a_fast_destroyer_is_heard_faster_than_a_creeping_one() {
     eprintln!("destroyer 17 kn {fast:.3}/s, 10 kn {creeping:.3}/s, 5 kn {crawling:.3}/s");
     assert!(fast > creeping && creeping > 0.0);
     // Under a quarter of its revolutions (`RPMDetLevel` 0.25) it is not heard at all
-    // (twoteam/ai_escorts_spec_two_team.md 2.5, the player's crew (A)).
+    // (`documentation/simulation/sensors-periscopes-acoustic.md`).
     assert_eq!(crawling, 0.0);
 }
 
@@ -77,7 +77,7 @@ fn own_speed_dulls_the_set_in_a_straight_line() {
     let at = |kn: f64| rate(8.0, false, 1.0, kn, 10_000.0) / still;
     eprintln!("own speed: 8 kn {:.2}, 15 kn {:.2}", at(8.0), at(15.0));
     // Stock speed factor 0.5: 1 − 0.5 × knots ÷ (screws × top speed in m/s), the stand-in
-    // boat 2 screws and 8.9 m/s (twoteam/ai_escorts_spec_two_team.md 2.5 (A)).
+    // boat 2 screws and 8.9 m/s.
     let line = |kn: f64| 1.0 - 0.5 * kn / (2.0 * 8.9);
     assert!((at(15.0) - line(15.0)).abs() < 1e-9, "{}", at(15.0));
     for kn in 0..25 {

@@ -57,7 +57,7 @@ pub(super) struct Hearing<'a> {
     /// Each unit's enemy detection round this tick (`detect::Rounds::round`).
     rounds: &'a [Option<f64>],
     /// Each hunting unit's memory of its boat (`asw::escort::memory`), for regaining it
-    /// near the old spot (twoteam/ai_escorts_spec_two_team.md 2.6 (A)).
+    /// near the old spot.
     memory: &'a [Option<crate::asw::escort::Memory>],
 }
 
@@ -348,8 +348,7 @@ impl Listener {
     }
 }
 
-/// A sweeping set's beam turns only while its part's health is above this (damaged less
-/// than 60 %: twoteam/ai_escorts_spec_two_team.md 2.5 (A)).
+/// A sweeping set's beam turns only while its part's health is above this (damaged less than 60 %).
 const BEAM_HEALTH_MIN: f64 = 0.4;
 
 /// Runs hydrophone and sonar detection (after visual detection).
@@ -436,7 +435,7 @@ fn listen(
     let alive = state.units[o].alive
         && !matches!(state.units[o].kind, UnitKind::Torpedo | UnitKind::Aircraft);
     let Some((ob, _, okeel, _)) = listener else {
-        // The enemy's sets keep a contact the 3 s grace of 2.8 (A); the crew's the data's.
+        // The enemy's sets keep a contact the 3 s grace; the crew's the data's.
         let (hd, sd) = if h.ai[o] {
             let g = crate::sensors::detect::CONTACT_GRACE;
             (g, g)
@@ -464,8 +463,7 @@ fn listen(
             ob.speed,
         )
     };
-    // The beams turn while the station is manned and its part damaged less than 60 %
-    // (answers_round5_detect AI 2.5 (A; A? the crew)).
+    // The beams turn while the station is manned and its part damaged less than 60 % (A? the crew).
     let turning = |system| {
         h.operators[o] > 0.0 && state.damage.system_health(observer, system) > BEAM_HEALTH_MIN
     };
@@ -599,8 +597,7 @@ pub(super) fn hydrophone_pass(
     let (tick, n, seed) = (h.tick, h.n, h.seed);
     let player = h.players.contains(&l.observer);
     let (o, observer, ob, okeel) = (l.o, l.observer, l.ob, l.okeel);
-    // The enemy listens only at its detection rounds (twoteam/ai_escorts_spec_two_team.md
-    // 2.1 (A)).
+    // The enemy listens only at its detection rounds.
     let Some(rule) = rule_of(h, l) else {
         return;
     };
@@ -694,7 +691,7 @@ pub(super) fn hydrophone_pass(
             kind: crate::sensors::detect::HYDROPHONE,
             round: h.rounds[o],
             crew: &crew,
-            // The enemy's hydrophone keeps a contact only the 3 s grace of 2.8 (A) after
+            // The enemy's hydrophone keeps a contact only the 3 s grace after
             // its last catch (`sensors::grace`); the crew's set keeps the data's decay.
             decay: if h.ai[o] {
                 crate::sensors::detect::CONTACT_GRACE
@@ -703,7 +700,7 @@ pub(super) fn hydrophone_pass(
             },
             regain: regain(h, o, t),
             slip: None,
-            // Another sensor of the ship holds the target: ×200 (2.6 (A)).
+            // Another sensor of the ship holds the target: ×200.
             helped: h.ai[o] && ears.helped(acoustic.sonar.get(o, t), t),
             slip_key: 0,
         };
@@ -854,8 +851,8 @@ pub(super) fn sonar_pass(
             kind: crate::sensors::detect::SONAR,
             round: h.rounds[o],
             crew: &crew,
-            // The enemy's `Lose time` is the slip's, not a decay (2.6 (A)): its sonar keeps
-            // a contact the 3 s grace of 2.8 (A) after its last echo; the crew's set keeps
+            // The enemy's `Lose time` is the slip's, not a decay: its sonar keeps
+            // a contact the 3 s grace after its last echo; the crew's set keeps
             // the decay it had.
             decay: if h.ai[o] {
                 crate::sensors::detect::CONTACT_GRACE
@@ -864,7 +861,7 @@ pub(super) fn sonar_pass(
             },
             regain: regain(h, o, t),
             slip: h.ai[o].then_some(lose),
-            // Another sensor of the ship holds the target: ×200 (2.6 (A)).
+            // Another sensor of the ship holds the target: ×200.
             helped: h.ai[o] && ears.helped(acoustic.hydro.get(o, t), t),
             slip_key: 0,
         };
@@ -985,8 +982,8 @@ fn decoy_pass(
     }
 }
 
-/// The factor on listener `o`'s rate for target `t` from its hunt's memory (2.6 (A),
-/// "Regaining near the old spot"): only for a boat, only for the enemy.
+/// The factor on listener `o`'s rate for target `t` from its hunt's memory: only for a boat, only
+/// for the enemy.
 fn regain(h: &Hearing, o: usize, t: usize) -> f64 {
     match (h.memory[o], h.targets[t]) {
         (Some(m), Some((tb, ..))) if h.ai[o] && h.boats[t] => {
@@ -1024,15 +1021,14 @@ pub(super) struct StepLook<'a> {
     pub(super) round: Option<f64>,
     pub(super) crew: &'a crate::sensors::detect::CrewKeys,
     pub(super) decay: f64,
-    /// The factor on the enemy's rate for a boat it is regaining near the old spot
-    /// (2.6 (A); 1 otherwise).
+    /// The factor on the enemy's rate for a boat it is regaining near the old spot (1 otherwise).
     pub(super) regain: f64,
     /// The enemy sonar's `Lose time` (s; `Sim.cfg [Sonar]`): a held contact slips back to
-    /// the normal rate for a round with the chance round length ÷ it (2.6 (A)).
+    /// the normal rate for a round with the chance round length ÷ it.
     pub(super) slip: Option<f64>,
     /// Another sensor of the enemy's ship holds the target (its eyes, radar or other
-    /// acoustic set): a contact this set does not hold itself works plainly ×200 (2.6 (A),
-    /// `detect::Known::Helped`).
+    /// acoustic set): a contact this set does not hold itself works plainly ×200
+    /// (`documentation/simulation/sensors-periscopes-acoustic.md`; `detect::Known::Helped`).
     pub(super) helped: bool,
     /// Keys the slip draw apart from the observer's track of the target itself: 0 for a
     /// look at a unit, the look's [`kind`](Self::kind) for a look at a decoy's echo (so an
@@ -1060,11 +1056,11 @@ pub(super) fn track_step(
         return true;
     }
     let unseen = tick.0.saturating_sub(track.last_seen.0) as f64 * DT;
-    // The enemy: a contact the set holds itself works ×200, at least 50/s (2.6 (A)). The
-    // crew: a contact within the decay time (2.5, the player's crew (A)): the held value
+    // The enemy: a contact the set holds itself works ×200, at least 50/s. The
+    // crew: a contact within the decay time: the held value
     // × a sweeping set's rate, else in place of the base rate (at least 1 per second).
     // The enemy's sonar can slip: in each round a held contact falls back to its normal
-    // rate with the chance round length ÷ `Lose time` (2.6 (A)).
+    // rate with the chance round length ÷ `Lose time`.
     let slipped = match (look.slip, look.round) {
         (Some(lose), Some(length)) if track.held && lose > 0.0 => {
             let key = detect::SLIP ^ look.slip_key;
@@ -1178,7 +1174,7 @@ mod tests {
     }
 
     /// A hydrophone gains a target at 200 times its rate while another sensor of the ship
-    /// (here its eyes) holds it (2.6 (A), the cross-sensor help).
+    /// (here its eyes) holds it (the cross-sensor help).
     #[test]
     fn another_sensor_holding_the_target_speeds_the_hydrophone_200_times() {
         let (rate, n) = (0.001, 100_000);

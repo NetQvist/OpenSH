@@ -179,8 +179,7 @@ fn compute(state: &SimState, clock: &SkyClock, bucket: u64, cell: [i64; 2]) -> P
         geo.lon,
         clock.cloud_cover,
     );
-    // No glitter path without the set's own moonlight (stock, GWX:
-    // twoteam/behaviour_spec_two_team.md 5.5 (A)).
+    // No glitter path without the set's own moonlight (stock, GWX).
     if state.tuning.sensor_factors.moonlight.is_none() {
         sky.moon_zenith_lux = 0.0;
     }

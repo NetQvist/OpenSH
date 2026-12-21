@@ -66,13 +66,14 @@ pub struct TorpedoRun {
     /// Failures decided at launch (`reliability`); [`Faults::NONE`] for a sound torpedo.
     pub faults: Faults,
     /// Seconds the torpedo still slides out of its tube (the boat's eject time at launch):
-    /// until then it moves with the boat and does not run (twoteam/behaviour_spec_two_team.md
-    /// 3.4 (A)).
+    /// until then it moves with the boat and does not run.
     pub ejecting: f64,
     /// The game date (`YYYYMMDD`) its tube was loaded on, which sets its pistol, dud
-    /// chances and arming (twoteam/behaviour_spec_two_team.md B 2.6 (A)); 0: the mission's.
+    /// chances and arming (`documentation/simulation/weapons/pistols-and-sightings.md`); 0: the
+    /// mission's.
     pub dated: u32,
-    /// The highest reading the magnetic pistol has had on this run (0..1; 2.18 (A)).
+    /// The highest reading the magnetic pistol has had on this run (0..1;
+    /// `documentation/simulation/weapons/pistols-and-sightings.md`).
     pub magnetic_peak: f64,
     /// The hull (or `None`: the sea bed) the magnetic pistol last felt within its reach.
     pub magnetic_on: Option<UnitId>,
@@ -88,12 +89,11 @@ pub struct Target {
     /// Its hull box.
     pub hull: Hull,
     /// How hard her screws drive her against her engines' rating (0 stopped .. 1 full), what
-    /// an acoustic seeker hears (`pattern::listen`; twoteam/behaviour_spec_two_team.md 2.19
-    /// (A?) for the measure: her speed over her top speed).
+    /// an acoustic seeker hears (`pattern::listen`; A? for
+    /// the measure: her speed over her top speed).
     pub loudness: f64,
     /// One box of her collision shape (its own pose and box), what a torpedo strikes and its
-    /// pistol feels; `None`: the hull box `body`, `hull` itself
-    /// (twoteam/behaviour_spec_two_team.md 2.20 (A): the strike is tested against the
+    /// pistol feels; `None`: the hull box `body`, `hull` itself (the strike is tested against the
     /// target's own collision shape, its `.zon`; a unit is listed once per box).
     pub part: Option<(Body, Hull)>,
 }
@@ -148,33 +148,33 @@ pub enum Outcome {
 
 use opensh_core::angle::wrap_pi;
 
-/// The circle of a pattern's turns between legs (m; twoteam/behaviour_spec_two_team.md 2.20
-/// (A): about 105 m, not the gyro's 95 m), for every type, with no data key.
+/// The circle of a pattern's turns between legs (m;
+/// about 105 m, not the gyro's 95 m), for every type, with no data key.
 pub const PATTERN_TURN_RADIUS: f64 = 105.0;
 /// Rate at which the torpedo approaches its setting after clearing the tube (m/s²).
 pub const ACCELERATION: f64 = 5.15;
-/// The depth error (m) from which the nose takes its full `max_dive_angle` (2.20 (A): 10 m;
-/// less error, a proportional share).
+/// The depth error (m) from which the nose takes its full `max_dive_angle`
+/// (`documentation/simulation/weapons/firing-and-runs.md`; 10 m; less error, a proportional share).
 pub const DEPTH_FULL_ANGLE: f64 = 10.0;
-/// The fastest the pitch changes while holding depth (rad/s; 2.20 (A): 5 degrees a second).
+/// The fastest the pitch changes while holding depth (rad/s; 5 degrees a second).
 pub const PITCH_RATE: f64 = 5.0 * PI / 180.0;
-/// The run (m) before the gyro turn starts (twoteam/behaviour_spec_two_team.md 2.8 (A), round
-/// 7, "How the turn runs": about 10 m from where the torpedo leaves the tube).
+/// The run (m) before the gyro turn starts (`documentation/simulation/weapons/firing-and-runs.md`;
+/// "How the turn runs": about 10 m from where the torpedo leaves the tube).
 pub const GYRO_TURN_AFTER: f64 = 10.0;
 
 /// Advances a torpedo by `dt` seconds in `substeps` equal steps
-/// (twoteam/behaviour_spec_two_team.md 2.20 (A)): it gains speed at [`ACCELERATION`] up to
-/// its setting, turns as its programme steers (toward the gyro course and homing at most at
+/// (`documentation/simulation/weapons/firing-and-runs.md`): it gains speed at [`ACCELERATION`] up
+/// to its setting, turns as its programme steers (toward the gyro course and homing at most at
 /// the set speed ÷ `turn_radius`, a pattern's turns at the set speed ÷
 /// [`PATTERN_TURN_RADIUS`]; [`pattern::steer`]; a rate fixed by the setting, so the path is
-/// tighter while the torpedo still gathers speed, 2.8 (A), round 7; no turn before
+/// tighter while the torpedo still gathers speed, no turn before
 /// [`GYRO_TURN_AFTER`]), aims its nose up or down at `max_dive_angle` × the depth error ÷
 /// [`DEPTH_FULL_ANGLE`] (the full angle beyond), allowing room to level at [`PITCH_RATE`],
 /// moves along its pitched heading and tests the swept segment against every
 /// target box (the earliest contact wins; the shooter is ignored until the torpedo is
 /// armed). An armed magnetic pistol fires as its reading of the nearest surface in reach
-/// falls ([`magnetic_reading`], 2.18 (A)), under a hull or, `floor` being the sea bed's depth
-/// under it, at the bottom (2.18 (A?)); a premature fires at [`Faults::premature_at`]. A
+/// falls ([`magnetic_reading`]), under a hull or, `floor` being the sea bed's depth
+/// under it, at the bottom (A?); a premature fires at [`Faults::premature_at`]. A
 /// torpedo that comes down to `floor` (or meets the shore, a negative `floor`) has
 /// [`Outcome::Grounded`]. The last step is shortened so the run ends exactly at the range.
 pub fn advance(
@@ -301,12 +301,12 @@ pub fn advance(
     }
 }
 
-/// What the magnetic pistol at `p` reads (twoteam/behaviour_spec_two_team.md 2.18 (A)): the
-/// nearest surface within [`MAGNETIC_REACH`] of it, among the targets' hull boxes and, at
-/// `floor` m deep, the sea bed (2.18 (A?)); when the vertical part of the direction to that
-/// surface exceeds [`MAGNETIC_STEEP`], how steep its direction is (1 straight overhead), else 0.
-/// With the reading the surface felt: `Some(Some(unit))` a hull, `Some(None)` the sea bed,
-/// `None` nothing in reach.
+/// What the magnetic pistol at `p` reads
+/// (`documentation/simulation/weapons/pistols-and-sightings.md`): the nearest surface within
+/// [`MAGNETIC_REACH`] of it, among the targets' hull boxes and, at `floor` m deep, the sea bed
+/// (A?); when the vertical part of the direction to that surface exceeds [`MAGNETIC_STEEP`], how
+/// steep its direction is (1 straight overhead), else 0. With the reading the surface felt:
+/// `Some(Some(unit))` a hull, `Some(None)` the sea bed, `None` nothing in reach.
 pub fn magnetic_reading(
     p: DVec3,
     targets: &[Target],
@@ -375,12 +375,11 @@ pub fn face_outward(p: DVec3, body: &Body, hull: &Hull) -> DVec3 {
     DVec3::new(outward.x, 0.0, outward.z).normalize_or_zero()
 }
 
-/// A dud that runs on (twoteam/behaviour_spec_two_team.md B 2.7 (A; A? for the exact
-/// speed)): the torpedo's speed into the hull face, relative to the target, is below this
-/// (m/s).
+/// A dud that runs on (`documentation/open-values/weapons.md`; A? for the exact speed): the
+/// torpedo's speed into the hull face, relative to the target, is below this (m/s).
 pub const SOFT_GRAZE_SPEED: f64 = 0.4;
 /// Share of the speed into the struck face (relative to the ship) a soft graze keeps, moving
-/// off the face (twoteam/behaviour_spec_two_team.md 2.7 (A), round 4: 0.3).
+/// off the face (`documentation/open-values/weapons.md`; 0.3).
 pub const GRAZE_BOUNCE: f64 = 0.3;
 
 /// The speed (m/s) at which a torpedo on `heading` at `speed` closes on the hull face with
@@ -393,7 +392,7 @@ pub fn closing_speed(heading: f64, speed: f64, target: &Body, outward: DVec3) ->
 }
 
 /// A soft graze off the face of normal `outward` of `target` (hull box `hull`)
-/// (twoteam/behaviour_spec_two_team.md 2.7 (A), round 4): measured relative to the ship, the
+/// (`documentation/open-values/weapons.md`): measured relative to the ship, the
 /// torpedo's motion into the face is reversed at [`GRAZE_BOUNCE`] of its size and its motion
 /// along the face kept; it is set back exactly onto the face by the depth its nose had gone
 /// in, square to the face (no clearance). The torpedo keeps its own running speed: its

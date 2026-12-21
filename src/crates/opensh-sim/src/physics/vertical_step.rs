@@ -11,7 +11,7 @@ use super::*;
 /// and buoyancy and her own resistance ([`motion`]).
 ///
 /// `thrust`: both screws' push of the step before (N, signed) for the stern planes' wash
-/// (twoteam/diving_spec_two_team.md 3.1 (A), round 6, `prop_fact`).
+/// (`prop_fact`).
 pub(super) fn step_vertical(
     p: &SubmarineParams,
     row: &mut Row,
@@ -39,13 +39,13 @@ struct Phase<'a> {
     to: f64,
     target: f64,
     /// The order is dropped: at or shallower than the submerged draught with the keel's
-    /// highest point that shallow (1.5 (A), round 4): planes level, the dive tank to half,
+    /// highest point that shallow: planes level, the dive tank to half,
     /// no depth keeping; the main ballast keeps the order's share.
     dropped: bool,
-    /// The order means the surface (shallower than the surfaced draught, 5.1 (A): the main
+    /// The order means the surface (shallower than the surfaced draught: the main
     /// ballast is blown) or is dropped: the boat makes for the surface.
     surfacing: bool,
-    /// The share of full the main ballast is ordered to (2.3 (A)).
+    /// The share of full the main ballast is ordered to.
     main: f64,
     diving: f64,
     keel: f64,
@@ -105,8 +105,7 @@ fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) ->
     };
     // "Maintain current depth" keeps the main ballast as it is shallower than the
     // submerged draught and fills it below; any other order sets its share, an order to
-    // the surface empties it (twoteam/diving_spec_two_team.md 2.3, 5.1 (A)); a dropped
-    // order between the draughts keeps its share (1.5 (A), round 4).
+    // the surface empties it; a dropped order between the draughts keeps its share.
     let main = if row.maintain {
         if keel < p.submerged_depth() {
             row.flood
@@ -120,8 +119,7 @@ fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) ->
     };
     let diving = hurt.diving.max(0.0);
     // The bow planes rig out for any dive and stay out submerged or while the main
-    // ballast holds water; surfaced with the surface ordered they fold once level and dry
-    // (twoteam/diving_spec_two_team.md 3.7 (A)).
+    // ballast holds water; surfaced with the surface ordered they fold once level and dry.
     row.bow_out = dive::rig_bow_planes(
         row.bow_out,
         row.crash || !surfacing || !SubmarineParams::surfaced(body),
@@ -149,11 +147,11 @@ fn setup<'a>(p: &'a SubmarineParams, row: &mut Row, body: &Body, hurt: &Hurt) ->
 /// A tank counts as exactly at its share within this (the blow lands on it).
 const TANK_AT_HALF: f64 = 1.0e-9;
 
-/// No order is shallower than this (m; twoteam/diving_spec_two_team.md 1.2 (A)).
+/// No order is shallower than this (m).
 pub(super) const MIN_ORDER: f64 = 0.1;
 
 /// The compressed air's pressure now (atm): the store's share of its full pressure, or
-/// always full without the realism option (twoteam/diving_spec_two_team.md 5.3, 5.5 (A)).
+/// always full without the realism option.
 fn store_pressure(row: &Row, hurt: &Hurt) -> f64 {
     if hurt.air_limited {
         vertical::AIR_STORE_PRESSURE * row.air
@@ -183,8 +181,7 @@ fn pay_air(row: &mut Row, hurt: &Hurt, kg: f64, keel: f64, reserve: f64) -> f64 
 /// revolutions the telegraph's share of the diesels' top speed needs against the hull's
 /// `k·u·(1 + u)` (`r³ = s²(1 + s·V)/(1 + V)`; an ordered speed as its share of the diesels'
 /// flank; astern counts nothing, A?), a declutched charging diesel's at full
-/// (twoteam/diving_spec_two_team.md 5.1, 16.2 (A), rounds 4 and 8; twoteam/
-/// answers_round8_dive.md r6dive DIV 5.1 (A): stock `AheadStandard` 0.80 gives 0.81 of the
+/// (`documentation/simulation/depth/dive-sequence.md`; stock `AheadStandard` 0.80 gives 0.81 of the
 /// revolutions, `AheadSlow` 0.40 gives 0.42).
 fn exhaust_screws(p: &SubmarineParams, row: &Row) -> f64 {
     let max = p.ship.max_speed();
@@ -217,12 +214,12 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
     let reserve = vert.reserve.max(1.0);
     if row.flood < main {
         // The vents let water in at `ManBT_flood_speed` times the sea pressure's share, a
-        // crash dive and an ordinary dive alike (twoteam/diving_spec_two_team.md 2.2 (A)).
+        // crash dive and an ordinary dive alike.
         row.flood =
             (row.flood + diving * DT * dive::flood_share(keel) / p.handling.flood_time).min(main);
     } else if row.flood > main && row.blow_wait <= 0.0 {
         // An emergency blow first blows at the store's full pressure at any depth, until
-        // the main ballast passes its line (twoteam/diving_spec_two_team.md 5.2 (A)).
+        // the main ballast passes its line.
         let fast = row.fast_blow.filter(|&to| row.flood > to);
         if fast.is_none() {
             row.fast_blow = None;
@@ -232,7 +229,7 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
             let want = (rate * DT).min((row.flood - to.max(main)) * reserve);
             pay_air(row, hurt, want * diving.min(1.0), keel, reserve)
         } else {
-            // The ordinary blow (5.1 (A)): the diesels' exhaust once the screws are on the
+            // The ordinary blow: the diesels' exhaust once the screws are on the
             // diesels (fully surfaced, or on the snorkel) with the keel above 10.3 m, by
             // each diesel screw's ordered revolutions over the sea pressure; compressed air
             // at no more than 12 atm only within 2.5 × the submerged draught (the keel
@@ -270,7 +267,7 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
     dive_tank(s, row, hurt);
     // The compressor runs whenever she counts as surfaced (the keel above the engines'
     // line, or on the snorkel), whether the diesels drive or not, a damaged one at its
-    // health's share (twoteam/diving_spec_two_team.md 5.4 (A)).
+    // health's share.
     if keel <= p.engines_line() || row.snorkelling {
         row.air = (row.air + DT * v::air_recharge(p.reserve()) * hurt.compressor).min(1.0);
     }
@@ -278,7 +275,7 @@ fn ballast(s: &Phase, row: &mut Row, hurt: &Hurt) {
 
 /// The dive (negative) tank this tick (a step of [`ballast`]): in its fast mode through
 /// the vent and with compressed air, otherwise by the pumps towards the depth keeping's
-/// wanted fill (twoteam/diving_spec_two_team.md 2.4, 3.5, 4.4 (A)).
+/// wanted fill (`documentation/simulation/depth/dive-sequence.md`).
 fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
     use vertical as v;
     let Phase { vert, to, keel, .. } = *s;
@@ -307,7 +304,7 @@ fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
             let kg = pay_air(row, hurt, want, keel, vert.reserve);
             row.negative = (row.negative - kg / volume).max(trim);
         }
-        // Back at exactly half the boat returns to ordinary depth keeping (4.4 (A)).
+        // Back at exactly half the boat returns to ordinary depth keeping.
         if (row.negative - trim).abs() < TANK_AT_HALF && (flow < 0.0 || !row.crash) {
             row.fast_tank = false;
             row.tank_wanted = trim;
@@ -315,11 +312,10 @@ fn dive_tank(s: &Phase, row: &mut Row, hurt: &Hurt) {
         return;
     }
     if s.dropped {
-        // A dropped order sets the dive tank back to half (1.5 (A)).
+        // A dropped order sets the dive tank back to half.
         row.tank_wanted = dive::DIVE_TANK_TRIM;
     } else {
-        // Set afresh every step from the signal (2.4, 3.5 (A), round 4): the order's full
-        // or empty lasts one step.
+        // Set afresh every step from the signal: the order's full or empty lasts one step.
         row.tank_wanted = dive::ordinary_tank_wanted(to - keel, w, s.speed, keel);
     }
     // The pumps fill and empty it, slowly; too deep for them it floods through its vent.
@@ -354,9 +350,9 @@ fn aim(s: &Phase, row: &Row) -> f64 {
 /// and so do the trim tanks, which stay half full ([`vertical::trim_tank_moment`]).
 fn trim(s: &Phase, row: &mut Row, hurt: &Hurt) -> f64 {
     // No suction of the waves pulls her up near the surface and nobody trims for one
-    // (twoteam/diving_spec_two_team.md 10.3 (A?)). The trim tanks never move: the crew does
-    // not trim against flood water, and silent running does not stop the pumps (they serve
-    // the dive tank only, [`dive_tank`]; twoteam/diving_spec_two_team.md 2.5, 2.6, 11.4 (A)).
+    // (`documentation/simulation/depth/dive-sequence.md`; A?). The trim tanks never move: the crew
+    // does not trim against flood water, and silent running does not stop the pumps (they serve
+    // the dive tank only, [`dive_tank`]).
     match hurt.crew_trim {
         Some(t) => crew_trim(s, row, hurt, t),
         None => {
@@ -428,8 +424,7 @@ fn crash_levelling(s: &Phase, row: &Row) -> bool {
 }
 
 /// The planesmen: the bow planes steer the depth, the stern planes the hull's angle eased
-/// by the pitch rate (twoteam/diving_spec_two_team.md 3.2, 3.3, 3.4 (A)); both pairs turn at
-/// their one fixed rate (3.1 (A)).
+/// by the pitch rate; both pairs turn at their one fixed rate.
 fn planes(s: &Phase, row: &mut Row, body: &Body) {
     use vertical as v;
     let Phase {
@@ -448,7 +443,7 @@ fn planes(s: &Phase, row: &mut Row, body: &Body) {
     let levelling = crash_levelling(s, row);
     let held = holding && !levelling;
     let error = aim(s, row) - depth;
-    // A dropped order (at the surface, 1.5 (A)): the planes are ordered level.
+    // A dropped order (at the surface): the planes are ordered level.
     let (mut bow, mut stern) = if dropped {
         (0.0, 0.0)
     } else {
@@ -457,7 +452,7 @@ fn planes(s: &Phase, row: &mut Row, body: &Body) {
             v::stern_plane_share(v::ordered_pitch(error), body.pitch, row.pitch_rate),
         )
     };
-    // Going astern the pairs swap tasks, the senses reversed (3.4 (A)).
+    // Going astern the pairs swap tasks, the senses reversed.
     if body.speed < 0.0 {
         (bow, stern) = (-stern, -bow);
     }
@@ -495,7 +490,7 @@ const PLANE_DRAG_FALLBACK: f64 = 0.025;
 /// six sections' buoyancy by the band; each section's up-and-down resistance across her axis
 /// and the moment of its resistance ahead at its buoyancy's height; the planes at their
 /// places; then the position, and the end of a blow or a crash dive
-/// (twoteam/diving_spec_two_team.md 3.1, 3.3, 4.1, 9.3, 9.4, 9.5 (A), rounds 4 and 6). All
+/// (`documentation/simulation/depth/datum-and-buoyancy.md`). All
 /// the water moves with her. No cap on the path angle, the vertical speed or the pitch: she
 /// settles where the forces meet.
 fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thrust: f64) {
@@ -503,8 +498,7 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     let Phase { p, vert, depth, .. } = *s;
     let length = vert.length;
     // The lines and the planes are scaled by the `.sim`'s mass (the surfaced displacement
-    // where it gives none; 9.4 (A)); she moves with that and all the water she carries
-    // (9.5 (A), round 6).
+    // where it gives none); she moves with that and all the water she carries.
     let m_lines = p.ship.mass.max(1.0);
     let loads = hurt.loads;
     let mass = v::moving_mass(p, vert.reserve * row.flood + trim + loads.mass());
@@ -523,7 +517,7 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     let k = v::ahead_coefficients(p);
     // Each section: its buoyancy straight up at the middle of its immersed part, its
     // up-and-down resistance across the axis and its resistance ahead's moment there, each
-    // cut so a step at most stops its own motion (4.1, 9.4 (A), round 6).
+    // cut so a step at most stops its own motion.
     let (mut normal, mut moment, mut buoyancy) = (0.0, 0.0, 0.0);
     for sec in v::sections_at(p, depth, theta) {
         let lift = sec.buoyancy * model::G;
@@ -549,7 +543,7 @@ fn motion(s: &Phase, trim: f64, row: &mut Row, body: &mut Body, hurt: &Hurt, thr
     }
     // The planes: each pair along its own normal, the cross-flow at its place; the stern
     // planes add both screws' push × `prop_fact` × sin δ; × their health; the lift a small
-    // share out of the water, the wash not (3.1 (A), round 6). They push at the centre of
+    // share out of the water, the wash not. They push at the centre of
     // gravity's height (no moment of their height); the part along her axis is their drag
     // (9.3).
     let mut axial = 0.0;

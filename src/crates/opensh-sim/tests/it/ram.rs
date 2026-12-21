@@ -1,4 +1,4 @@
-//! Ramming (twoteam/ai_escorts_spec_two_team.md 7.5 (A)): no ship turns in to ram. A heavy
+//! Ramming: no ship turns in to ram. A heavy
 //! merchant keeps her course and does not swerve from a hostile boat in her path; an
 //! unarmed merchant, once attacked, runs and zig-zags (the observer, 2026-12-12, from play);
 //! a neutral merchant keeps clear; an escort on its run steers through the lead point.
@@ -202,8 +202,7 @@ fn attacked_merchant_runs_and_zigzags() {
     assert!(hi - lo > 35.0, "zig-zag: {lo}..{hi}");
 }
 
-/// An escort on its run comes at a surfaced boat close abeam through the lead point at
-/// full speed (twoteam/ai_escorts_spec_two_team.md 4.5, 7.5 (A)).
+/// An escort on its run comes at a surfaced boat close abeam through the lead point at full speed.
 #[test]
 fn escort_runs_down_a_boat_close_abeam() {
     let mut state = SimState::new(11);

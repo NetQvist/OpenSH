@@ -169,11 +169,11 @@ pub(super) fn run_in(p: &AircraftParams) -> f64 {
 /// The height (m) an attacking aircraft (not a level bomber) is sent to at horizontal
 /// distance `dist` from a target whose top is at `top`, with a reach of `reach`, its dive
 /// starting `start` m out ([`dive_start`]) and a floor of `floor`
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A)): farther out the approach height, the reach
+/// (`documentation/simulation/aircraft.md`): farther out the approach height, the reach
 /// × tan [`APPROACH_HEIGHT_ANGLE`] (never below the floor); nearer a straight dive from the
 /// present height at a point [`DIVE_AIM_ANGLE`] × distance below the top (the aim point
 /// itself, never floored: the elevator steers at it, `flight::fly_with`; the floor acts on
-/// the aircraft, its pull-up in `tick`, 11.5 (A)).
+/// the aircraft, its pull-up in `tick`).
 pub fn attack_height(dist: f64, top: f64, reach: f64, start: f64, floor: f64) -> f64 {
     if dist > start {
         (reach * APPROACH_HEIGHT_ANGLE.tan()).max(floor)
@@ -371,9 +371,8 @@ pub(super) fn goal(state: &mut SimState, id: UnitId, events: &mut Vec<SimEvent>)
 }
 
 /// Height of a target's top above its reference point (m): the top of the box of its main
-/// model object alone (twoteam/behaviour_spec_two_team.md 11.5 (A; A? for the masts: parts
-/// the model holds as separate objects below it are not included)), read with the class's
-/// other data
+/// model object alone (`documentation/simulation/guns-limits.md`; A? for the masts: parts the model
+/// holds as separate objects below it are not included), read with the class's other data
 /// (`asw::AswState::tops`); without a model a boat's surfaced silhouette height
 /// (`sensors::radar::BOAT_ECHO_HEIGHT`), a ship's [`SHIP_TOP`] (*guesses*).
 fn target_top(state: &SimState, t: Option<UnitId>) -> f64 {

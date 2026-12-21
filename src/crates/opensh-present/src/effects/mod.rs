@@ -308,7 +308,7 @@ pub struct EffectsTracker {
 
 /// A damage zone's named effect playing on a ship (`SimEventKind::ZoneEffect`): placed at
 /// the zone and carried with the hull. A later line of the same zone takes over from it
-/// (`twoteam/behaviour_spec_two_team.md` 6.6 (A)): `end` is when that happened.
+/// (`documentation/simulation/fires.md`): `end` is when that happened.
 #[derive(Debug, Clone, PartialEq)]
 struct ZoneFx {
     unit: UnitId,

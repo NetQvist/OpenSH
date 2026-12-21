@@ -227,9 +227,8 @@ fn radar_reports_the_contact_once_and_the_view_shows_it() {
     let view = opensh_sim::sensors::radar::view(&w.state, boat).unwrap();
     assert!(view.on && view.working && view.contacts.len() == 1);
     // Focus: the beam turns the shorter way to the bearing ordered (clamped into the
-    // window) at the sweep rate, 40° in the GEMA's 5 s period, and rests there
-    // (twoteam/answers_round7_misc_water.md r5misc B 8.6 (A)): never more than the whole
-    // window's 5 s away.
+    // window) at the sweep rate, 40° in the GEMA's 5 s period, and rests there: never more than the
+    // whole window's 5 s away.
     w.order(Command::Radar(RadarCommand::Focus {
         bearing: 90f64.to_radians(),
     }));

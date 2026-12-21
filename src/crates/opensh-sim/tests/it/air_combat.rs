@@ -556,7 +556,7 @@ fn deterministic() {
 
 /// GWX's aerial torpedo store as the air library makes it from its record (`AirTorpedo`:
 /// `MinEF` 100, `MaxEF` 200, `AP` 15, radii 0.5 and 20): a bomb-type store
-/// (twoteam/behaviour_spec_two_team.md 11.5 (A?, as read)); `loadout` may name a homing one.
+/// (`documentation/simulation/aircraft.md`); `loadout` may name a homing one.
 fn air_torpedo(loadout: &str) -> StoreParams {
     let damage = opensh_sim::guns::AmmoDamage {
         min_effect: 100.0,
@@ -609,8 +609,8 @@ fn torpedo_run(seed: u64) -> (World, UnitId, UnitId) {
     (w, ship, plane)
 }
 
-/// An aerial torpedo is let go and falls as a bomb (twoteam/behaviour_spec_two_team.md 11.5
-/// (A?, as read), round 4: the release drops only bomb-type stores, a dropped torpedo does
+/// An aerial torpedo is let go and falls as a bomb
+/// (the release drops only bomb-type stores, a dropped torpedo does
 /// not run): in the bomb window, from the dive, the aircraft above its floor's pull-up.
 #[test]
 fn an_aerial_torpedo_is_released_and_falls_as_a_bomb() {
@@ -696,7 +696,7 @@ fn an_aerial_torpedo_is_deterministic_and_saved_falling() {
 }
 
 /// A homing name (GWX's `FIDO` loadout) changes nothing: the store is a contact bomb with
-/// the torpedo's own record, usable against ships (11.5 (A?, as read)).
+/// the torpedo's own record, usable against ships (A?, as read).
 #[test]
 fn a_homing_named_aerial_torpedo_is_a_bomb_too() {
     let s = air_torpedo("FIDO");

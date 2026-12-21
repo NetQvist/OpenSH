@@ -281,9 +281,8 @@ fn real_academy_escorts_depth_charge_a_held_boat() {
         .count() as u32;
     let pass = dropped + launched_at_start;
     println!("announced {count}; the first pass dropped {pass}");
-    // The size of one pass is random (twoteam/ai_escorts_spec_two_team.md 4.5 (A), "The size
-    // of one pass"): a fixed 200 m stretch, each rack on its own random clock, the first
-    // charge included; about 4.5 a rack on average for a fresh contact at 12 m/s, 4 or fewer
+    // The size of one pass is random: a fixed 200 m stretch, each rack on its own random clock, the
+    // first charge included; about 4.5 a rack on average for a fresh contact at 12 m/s, 4 or fewer
     // about half the time and 6 or more about three times in ten. So a spread, not a fixed
     // count: at least one charge, and no more than the racks and throwers could put in.
     assert!(count >= 1, "a pattern announced: {count}");

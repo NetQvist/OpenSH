@@ -140,8 +140,7 @@ fn material_slot(scene: &Scene, model: &Model, id: ObjectId) -> usize {
 
 /// Whether a unit's class has a sinking-effects entry: its `.zon` (next to the model)
 /// holds a `SinkingEffects` body (`notes/formats/zon.md`; stock 49 bodies). Only such ships
-/// shed debris as they go down (twoteam/behaviour_spec_two_team.md 7.1 (A)); false without
-/// a `.zon`.
+/// shed debris as they go down (`documentation/rendering/sinking.md`); false without a `.zon`.
 pub fn has_sinking_effects(vfs: &Vfs, model: &str) -> bool {
     let Some(zon) = opensh_vfs::sibling_of(model, "dat", "zon") else {
         return false;

@@ -21,8 +21,8 @@
 //! of it (run-up on the tube and spray), washes the optic, which then streams for
 //! [`WASH_CLEAR_TIME`] after the water falls away. The enemy
 //! sees only the raised masts above the water, each its whole model box over the height its
-//! tip stands out ([`masts`]; twoteam/ai_escorts_spec_two_team.md 2.4, 2.14 (A)); the visual
-//! sensor accumulates detection
+//! tip stands out ([`masts`]; `documentation/simulation/sensors-periscopes-acoustic.md`); the
+//! visual sensor accumulates detection
 //! over the exposure time (`sensors::update`). A boat that dives with a periscope raised lowers it once the head is
 //! [`AUTO_LOWER_SUBMERGENCE`] under and she is still going down ([`AUTO_LOWER_SINK_RATE`]);
 //! held at a depth, a periscope can be raised with its head under the water (it shows the
@@ -233,8 +233,7 @@ pub const RAISED: f64 = 0.5;
 /// The data set's periscope speed rule (`Tuning::periscope_max_speed`,
 /// `Tuning::periscope_blur_speed`) acts only near periscope depth: with the depth gauge (keel
 /// depth) no shallower than this, by boat type (II, VII, IX, XXI; the crew layout's type, a
-/// boat without one as the VII). twoteam/diving_spec_two_team.md 7.2 (D for the values, A for
-/// the rule; A? which type is which, read as the II, VII, IX and XXI).
+/// boat without one as the VII).
 pub const SPEED_RULE_DEPTH: [f64; 4] = [8.0, 9.0, 9.6, 12.0];
 
 /// Whether the periscope speed rule applies to `id` at `body` ([`SPEED_RULE_DEPTH`]).
@@ -621,9 +620,8 @@ pub struct RaisedMast {
 
 /// A boat's raised masts whose tips stand above the local water, attack periscope first
 /// (`None` for a unit without periscopes). Each counts its whole model box (the tube node's
-/// subtree, no separate head) over the height its tip stands out (twoteam/
-/// ai_escorts_spec_two_team.md 2.4 "The seen area", 2.14 (A); answers_round5_detect AI
-/// 2.14 (A)); no wake or spray round it adds to it.
+/// subtree, no separate head) over the height its tip stands out; no wake or spray round it adds to
+/// it.
 pub fn masts(state: &SimState, id: UnitId) -> Option<[Option<RaisedMast>; 2]> {
     let p = &state.sensors.periscopes;
     let body = &state.bodies[id.index()];

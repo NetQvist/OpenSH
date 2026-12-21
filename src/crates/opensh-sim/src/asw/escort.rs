@@ -1,4 +1,4 @@
-//! The escort AI (owner: asw), after twoteam/ai_escorts_spec_two_team.md: patrol (the
+//! The escort AI (owner: asw; `documentation/simulation/escorts/hunt-and-plans.md`): patrol (the
 //! helmsman's route or the convoy's station); an attack on a contact held by any sensor
 //! (steering for the lead point, an offset approach, one escort running in while the
 //! others wait, depth charges, K-guns and the hedgehog over the boat); a search of a
@@ -36,7 +36,7 @@ pub(crate) use share::*;
 /// Course changes below this are not re-ordered (radians, 0.5°).
 const COURSE_EPSILON: f64 = 0.5 * std::f64::consts::PI / 180.0;
 /// A fix counts as current for this long after the last detection (s); about one
-/// detection round (twoteam/ai_escorts_spec_two_team.md 2.1 (A): rounds 0.7–1.3 s apart)
+/// detection round (`documentation/simulation/escorts/hunt-and-plans.md`; rounds 0.7–1.3 s apart)
 /// with room for the sensors' own update steps.
 const FRESH: f64 = 5.0;
 /// Hydrophone range estimate: the true range × (0.6 .. 1.4), redrawn every 30 s. *Guess.*
@@ -44,8 +44,8 @@ const HYDRO_RANGE_SPREAD: (f64, f64) = (0.6, 0.8);
 /// Hydrophone range estimates are redrawn this often (ticks).
 const HYDRO_ESTIMATE_TICKS: u64 = 600;
 /// The telegraph setting (−1 full astern .. 1 full ahead) for an `asked` speed at `present`
-/// speed of a ship whose top speed is `top` (m/s; twoteam/ai_escorts_spec_two_team.md 4.5
-/// (A), "The sign": present ÷ top + (asked − present) ÷ [`HUNT_SPEED_STEP`], held between
+/// speed of a ship whose top speed is `top` (m/s;
+/// present ÷ top + (asked − present) ÷ [`HUNT_SPEED_STEP`], held between
 /// full astern and full ahead).
 pub fn hunt_setting(asked: f64, present: f64, top: f64) -> f64 {
     if top <= 0.0 {
@@ -55,18 +55,20 @@ pub fn hunt_setting(asked: f64, present: f64, top: f64) -> f64 {
 }
 
 /// The telegraph setting of a hedgehog escort's brake at `present` speed (`top` its top
-/// speed): asked [`HEDGEHOG_BRAKE`] − present (4.5 (A)): full astern from any fair speed,
+/// speed): asked [`HEDGEHOG_BRAKE`] − present
+/// (`documentation/simulation/escorts/attack-and-charges.md`): full astern from any fair speed,
 /// easing below about 0.8 m/s.
 pub fn hedgehog_brake(present: f64, top: f64) -> f64 {
     hunt_setting(HEDGEHOG_BRAKE - present, present, top)
 }
 
-/// How long a hedgehog salvo takes to leave the launcher (s; 4.5 (A), "How long"): its
-/// [`HEDGEHOG_PAIRS`] pairs spread evenly over the difference in flight time between a round
-/// thrown to `max_range` and one thrown to `max_range` less `diameter` (the weapon's data).
-/// The flight: a round in vacuum at the one launch speed that reaches `max_range` at 45°, the
-/// shorter throw on the flatter path (*ours*, A?: no flight law is given; about 2.3 s for a
-/// 250 m throw and a 40 m pattern, the item's "about 2 s").
+/// How long a hedgehog salvo takes to leave the launcher (s;
+/// `documentation/simulation/escorts/attack-and-charges.md`): its [`HEDGEHOG_PAIRS`] pairs spread
+/// evenly over the difference in flight time between a round thrown to `max_range` and one thrown
+/// to `max_range` less `diameter` (the weapon's data). The flight: a round in vacuum at the one
+/// launch speed that reaches `max_range` at 45°, the shorter throw on the flatter path (*ours*, A?:
+/// no flight law is given; about 2.3 s for a 250 m throw and a 40 m pattern, the item's "about 2
+/// s").
 pub fn hedgehog_release(max_range: f64, diameter: f64) -> f64 {
     const G: f64 = 9.81;
     if max_range <= 0.0 {
@@ -83,54 +85,55 @@ pub fn hedgehog_release(max_range: f64, diameter: f64) -> f64 {
 
 /// A remembered contact's speed bleeds off this fast (m/s per s): the enemy's dead
 /// reckoning brings the lost boat to a stop close to where it was lost
-/// (twoteam/ai_escorts_spec_two_team.md 2.9 (A): "about 0.3 kt every second").
+/// (`documentation/simulation/escorts/contacts-and-crews.md`; "about 0.3 kt every second").
 pub const SPEED_BLEED: f64 = 0.3 * KNOT;
-/// The offset approach: chance skill − this (4.2 (A): green 10 %, elite 90 %) ...
+/// The offset approach: chance skill − this (green 10 %, elite 90 %) ...
 pub const OFFSET_CHANCE_LESS: f64 = 0.1;
-/// ... the target kept this far off the bow (degrees, drawn evenly; 4.2 (A)) ...
+/// ... the target kept this far off the bow (degrees, drawn evenly) ...
 pub const OFFSET_DEG: (f64, f64) = (9.0, 30.0);
-/// ... only this far from the lead point (m; 4.2 (A)).
+/// ... only this far from the lead point (m).
 pub const OFFSET_BAND: (f64, f64) = (500.0, 3000.0);
-/// Full speed while the remembered contact is farther than this (m; 4.3 (A), *reference*:
+/// Full speed while the remembered contact is farther than this (m; *reference*:
 /// the distance to the contact, not to the lead point). Hard escorts measure it to the lead
 /// point.
 pub const FULL_SPEED_BEYOND: f64 = 2000.0;
-/// The least speed of an attack run (m/s; 4.3 (A): "never below 12 kt").
+/// The least speed of an attack run (m/s; "never below 12 kt").
 pub const LISTEN_MIN: f64 = 12.0 * KNOT;
 /// Within [`FULL_SPEED_BEYOND`] on hydrophone or sonar alone a faithful escort closes at the
-/// contact's remembered speed plus this, at least [`LISTEN_MIN`] (m/s; 4.3 (A), *reference*:
+/// contact's remembered speed plus this, at least [`LISTEN_MIN`] (m/s; *reference*:
 /// 5 kt; [`measured_speed`]).
 pub const CLOSE_OVER: f64 = 5.0 * KNOT;
 /// The faithful lead: the remembered course × depth × skill × speed ÷ this (s per m of
-/// depth: about a charge's sink rate in m/s, so an elite crew leads by the sink time; 4.1
-/// (A), *reference*; [`skill_lead`]).
+/// depth: about a charge's sink rate in m/s, so an elite crew leads by the sink time;
+/// *reference*; [`skill_lead`]).
 pub const LEAD_DIVISOR: f64 = 3.0;
 /// The lead of an attack: the first escort within this of the lead point (m) ...
 pub const LEAD_RANGE: f64 = 600.0;
-/// ... with the point this far ahead of it (m; 4.4 (A): 50–500 m) takes the lead; the
+/// ... with the point this far ahead of it (m; 50–500 m) takes the lead; the
 /// others with the point so placed stop while it holds it.
 pub const LEAD_AHEAD: (f64, f64) = (50.0, 500.0);
-/// The lead is given up once the leader has passed the point by this much (m; 4.4 (A)).
+/// The lead is given up once the leader has passed the point by this much (m).
 pub const LEAD_PASSED: f64 = 50.0;
 /// "Over the boat": the lead point within this to either side and ahead or behind (m;
-/// 4.5 (A)); full speed for the run across.
+/// `documentation/simulation/escorts/attack-and-charges.md`); full speed for the run across.
 pub const OVER_BOX: f64 = 200.0;
-/// A boat in sight and shallower than this is not depth-charged (m; 4.5 (A): "about 7 m");
-/// the escort keeps steering through the lead point at full speed (no ramming run, 7.5
-/// (A)).
+/// A boat in sight and shallower than this is not depth-charged (m; "about 7 m");
+/// the escort keeps steering through the lead point at full speed (no ramming run;
+/// `documentation/simulation/escorts/attack-and-charges.md`).
 pub const NO_CHARGE_DEPTH: f64 = 7.0;
 /// A point of the racks' stick the stern passed more than this ago is skipped (m; the half
-/// of 4.5 (A)'s 200 m window, "The size of one pass") ...
+/// of the 200 m window, "The size of one pass") ...
 pub const RACK_REACH: f64 = 100.0;
-/// ... the escort makes more than this (m/s; 4.5 (A): "more than 6 kt") ...
+/// ... the escort makes more than this (m/s; "more than 6 kt") ...
 pub const RACK_MIN_SPEED: f64 = 6.0 * KNOT;
-/// No charges are dropped in water shallower than this (m; 4.5 (A): "deeper than 15 m";
-/// twoteam/behaviour_spec_two_team.md 2.4 (A)).
+/// No charges are dropped in water shallower than this (m; "deeper than 15 m";
+/// `documentation/open-values/weapons.md`).
 pub const SHALLOW_WATER: f64 = 15.0;
 /// Each rack's mean interval: max([`RACK_SPAN`] / (n × speed) − [`RACK_LESS`],
 /// [`RACK_MIN_INTERVAL`]) s, n [`RACK_N_FRESH`] when a sensor of the ship itself detected
-/// the boat within [`RACK_FRESH`], else [`RACK_N_OLD`] (4.5 (A); 15 kt: about 6 s fresh,
-/// 12 s old): they give the charges of a rack's stick ([`rack_pass_mean`]).
+/// the boat within [`RACK_FRESH`], else [`RACK_N_OLD`]
+/// (`documentation/simulation/escorts/attack-and-charges.md`; 15 kt: about 6 s fresh, 12 s old):
+/// they give the charges of a rack's stick ([`rack_pass_mean`]).
 pub const RACK_SPAN: f64 = 200.0;
 /// See [`RACK_SPAN`].
 pub const RACK_LESS: f64 = 0.5;
@@ -143,31 +146,33 @@ pub const RACK_N_OLD: f64 = 2.0;
 /// See [`RACK_SPAN`] (s).
 pub const RACK_FRESH: f64 = 60.0;
 /// A thrower fires while the aim is within this ahead or behind (Hard escorts: behind its
-/// slot, [`KGUN_SPACING`]; m; 4.5 (A), *reference*) ...
+/// slot, [`KGUN_SPACING`]; m; *reference*) ...
 pub const KGUN_ALONG: f64 = 50.0;
-/// ... and within this to the side (Hard escorts: its longest throw plus this; m; 4.5 (A),
+/// ... and within this to the side (Hard escorts: its longest throw plus this; m;
 /// *reference*); it then reloads (its data `reload_time`).
 pub const KGUN_SIDE: f64 = 150.0;
 /// Each loaded thrower in its window fires on a random clock of this rate per m/s of own
-/// speed (per s; 4.5 (A), *reference*: 0.04) ...
+/// speed (per s; *reference*: 0.04) ...
 pub const KGUN_RATE: f64 = 0.04;
-/// ... at most this often (per s; 4.5 (A), *reference*).
+/// ... at most this often (per s; *reference*).
 pub const KGUN_RATE_MAX: f64 = 2.0;
 /// The hedgehog fires with the lead point within this to the side, and its distance ahead
-/// within this of the weapon's throw distance (m; 4.5 (A)).
+/// within this of the weapon's throw distance (m;
+/// `documentation/simulation/escorts/attack-and-charges.md`).
 pub const HEDGEHOG_WINDOW: f64 = 30.0;
 /// While its hedgehog salvo leaves the launcher an escort holds its course and asks for this
-/// minus its present speed, astern from any fair speed (m/s; twoteam/ai_escorts_spec_two_team.md
-/// 4.5 (A), "The sign"; answers_round9_tactics confA1 AI 4.5 (A)), turned into a telegraph
-/// setting by [`hunt_setting`] ([`hedgehog_brake`]).
+/// minus its present speed, astern from any fair speed (m/s;
+/// `documentation/simulation/escorts/attack-and-charges.md`), turned into a telegraph setting by
+/// [`hunt_setting`] ([`hedgehog_brake`]).
 pub const HEDGEHOG_BRAKE: f64 = 0.5;
 /// The speed step of an escort's hunting telegraph: setting = present ÷ top + (asked −
-/// present) ÷ this (m/s; 4.5 (A): "about 1.03 m/s (2 kt)").
+/// present) ÷ this (m/s; "about 1.03 m/s (2 kt)").
 pub const HUNT_SPEED_STEP: f64 = 1.03;
-/// The pairs a hedgehog salvo leaves the launcher in (4.5 (A): twelve pairs).
+/// The pairs a hedgehog salvo leaves the launcher in
+/// (`documentation/simulation/escorts/attack-and-charges.md`; twelve pairs).
 pub const HEDGEHOG_PAIRS: u32 = 12;
 /// Each charge is set to the contact's depth plus or minus up to this (m;
-/// twoteam/ai_escorts_spec_two_team.md 4.6 (A)), kept within [`DEPTH_SETTING`]; its own
+/// `documentation/open-values/weapons.md`), kept within [`DEPTH_SETTING`]; its own
 /// `depth_precision` comes on top ([`super::launch`]).
 pub const DEPTH_SPREAD: f64 = 25.0;
 /// Racks and K-guns set no charge shallower than the first (the surface: a boat at
@@ -177,27 +182,27 @@ pub const DEPTH_SPREAD: f64 = 25.0;
 /// [`charge_depth_limit`]).
 pub const DEPTH_SETTING: (f64, f64) = (0.0, 100.0);
 /// The deepest setting of a ship set up in play from [`DEEP_SETTING_FROM_YEAR`] on (m;
-/// twoteam/ai_escorts_spec_two_team.md 4.6 (A), settled); charges below [`super::LOST_DEPTH`]
+/// settled); charges below [`super::LOST_DEPTH`]
 /// never go off, so in practice they reach a boat to about 300 m.
 pub const DEEP_SETTING: f64 = 500.0;
-/// The year from which a ship set up in play takes [`DEEP_SETTING`] (4.6 (A)).
+/// The year from which a ship set up in play takes [`DEEP_SETTING`]
+/// (`documentation/open-values/weapons.md`).
 pub const DEEP_SETTING_FROM_YEAR: u32 = 1942;
-/// An attack lasts at most this long (s; twoteam/ai_escorts_spec_two_team.md 3.8 (A):
+/// An attack lasts at most this long (s;
 /// one hour, one plan's cap, not the hunt's: a new plan follows while the boat is still
 /// remembered, `replan`); the hunt ends the data's `Lost contact time` after the last
 /// detection.
 pub const ATTACK_LIMIT: f64 = 3600.0;
-/// A search lasts this long (s; 3.5, 3.8 (A): 20 minutes), counted from the plan, the run to
-/// the datum included (answers_round9_tactics confA1 AI 3.5 (A)); the spiral alone would last
-/// 40 minutes, so this always ends it. A new plan follows while the boat is remembered
-/// (3.8 (A), `replan`).
+/// A search lasts this long (s; 20 minutes), counted from the plan, the run to
+/// the datum included (`documentation/simulation/escorts/hunt-and-plans.md`); the spiral alone
+/// would last 40 minutes, so this always ends it. A new plan follows while the boat is remembered
+/// (`replan`).
 pub const SEARCH_LIMIT: f64 = 20.0 * 60.0;
-/// The search: the escort runs to the datum at this speed (m/s; 3.5 (A): 15 kt) and
-/// spirals at it ...
+/// The search: the escort runs to the datum at this speed (m/s; 15 kt) and spirals at it ...
 pub const SEARCH_SPEED: f64 = 15.0 * KNOT;
-/// ... once within this of the datum (m; 3.5 (A)) ...
+/// ... once within this of the datum (m) ...
 pub const SEARCH_START: f64 = 300.0;
-/// ... from full rudder, easing off evenly over this (s; 3.5 (A): 40 minutes).
+/// ... from full rudder, easing off evenly over this (s; 40 minutes).
 pub const SPIRAL_EASE: f64 = 40.0 * 60.0;
 /// Searching under Hard escorts ([`Pace::Driven`]), the escort stops to listen for
 /// [`LISTEN_STOP`] of every this many seconds and spirals on at her sonar's listening speed
@@ -212,24 +217,24 @@ pub const LISTEN_STOP: f64 = 30.0;
 /// [`SEARCH_START`] from it, then at her sonar's listening speed (m). *Ours* (the user's
 /// rule that destroyers are aggressive).
 pub const SEARCH_SLOW: f64 = 1000.0;
-/// The escort commander's rough fix on the attacker lies this far from the victim (m;
-/// twoteam/ai_escorts_spec_two_team.md 6.1, 6.3 (A): 1.5–2.5 km).
+/// The escort commander's rough fix on the attacker lies this far from the victim (m; 1.5–2.5 km).
 pub const FIX_DISTANCE: (f64, f64) = (1500.0, 2500.0);
-/// Another group hears of a contact through its leader within this (m; 2.11 (A): 20 km).
+/// Another group hears of a contact through its leader within this (m; 20 km).
 pub const SHARE_RANGE: f64 = 20_000.0;
-/// Bombs in a hedgehog salvo: [`HEDGEHOG_PAIRS`] pairs (4.5 (A); *historical* 24 as well,
-/// \[HH\], `notes/history/asw.md`).
+/// Bombs in a hedgehog salvo: [`HEDGEHOG_PAIRS`] pairs
+/// (`documentation/simulation/escorts/attack-and-charges.md`; *historical* 24 as well, \[HH\],
+/// `notes/history/asw.md`).
 pub const HEDGEHOG_BOMBS: u32 = 2 * HEDGEHOG_PAIRS;
 /// An approach that has not come over the boat after this long runs out and tries again
 /// (s). *Guess* (no escort circles a datum it cannot reach).
 const APPROACH_LIMIT: f64 = 600.0;
 /// Hard escorts ([`Tactics::track_reckon`]): while hunting (any mode but patrol), a contact
 /// no sensor holds is dead-reckoned along its last course at its last speed for this long
-/// (s), then by the spec's bleeding speed ([`reckon`]): an escort running in at flank speed is deaf, and her sonar loses a close
+/// (s), then by the bleeding speed ([`reckon`]): an escort running in at flank speed is deaf, and her sonar loses a close
 /// boat in its blind spot, so the run is aimed by the track taken before it, and a datum
 /// with a known course is run to and searched where the boat has gone. *Ours* (the user's
 /// rule that a boat does not escape a destroyer that knows where she is just by running
-/// ahead; departs from twoteam/ai_escorts_spec_two_team.md 2.9 (A), whose 0.3 kt a second
+/// ahead; elsewhere the 0.3 kt a second
 /// bleed applies to every remembered contact). As long as stock's lost-contact time, so a boat
 /// lost between runs is looked for where her track puts her for the whole of it.
 pub const TRACK_RECKON: f64 = 900.0;
@@ -239,17 +244,17 @@ pub const TRACK_RECKON: f64 = 900.0;
 pub const SELF_MARGIN: f64 = 5.0;
 /// The thrower pattern of Hard escorts ([`Releases::Stick`]): the loaded throwers of a run
 /// fire one after another as the aim comes abeam, this far apart along the track and centred on the aim (m). *Ours* (departs
-/// from 4.5 (A)'s random clock over a 100 m window: the user's rule that destroyers are
+/// from the random clock over a 100 m window: the user's rule that destroyers are
 /// deadly).
 pub const KGUN_SPACING: f64 = 15.0;
 /// The racks' stick of Hard escorts ([`Releases::Stick`]): its points lie at least this far
 /// apart along the track (m), centred
-/// on the aim. *Ours* (departs from 4.5 (A)'s random clocks over a 200 m window: the user's
+/// on the aim. *Ours* (departs from the random clocks over a 200 m window: the user's
 /// rule that destroyers are deadly).
 pub const RACK_SPACING: f64 = 12.0;
 /// Over the boat the escort keeps steering for her aim until the point is this close ahead
-/// (m), then holds her helm. *Ours* (4.5 (A) holds the helm over the whole box; a flank run
-/// that held from 200 m out would pass wide of a moving boat).
+/// (m), then holds her helm. *Ours* (holding the helm over the whole box, a flank run
+/// held from 200 m out would pass wide of a moving boat).
 pub const HOLD_INSIDE: f64 = 100.0;
 /// A hydrophone bearing at least this long after an earlier datum on the boat (told or
 /// held, no course known) gives her course and speed from the run between them (s) ...
@@ -278,8 +283,8 @@ pub const REGAIN_ANGLES: (f64, f64) = (
     120.0 * std::f64::consts::PI / 180.0,
 );
 /// Night for the escorts' plans and star shells: the sky's own sunlight
-/// (`sensors::daylight::night_light`) below this (0..1; twoteam/ai_escorts_spec_two_team.md
-/// 3.4, 3.6 (A) "night", taken at the level 6.2 (A) names for the searchlights, about 0.21).
+/// (`sensors::daylight::night_light`) below this (0..1; the searchlights' night
+/// level, about 0.21).
 /// An overcast day stays day.
 pub const NIGHT: f64 = 0.21;
 
@@ -288,16 +293,15 @@ pub fn is_night(state: &SimState) -> bool {
     crate::sensors::daylight::night_light(state) < NIGHT
 }
 /// One illumination round per hunting escort on average this often, at random (s;
-/// twoteam/ai_escorts_spec_two_team.md 3.7 (A): "on average every 10 minutes", in every
-/// hunting mode), ...
+/// "on average every 10 minutes", in every hunting mode), ...
 pub const STAR_INTERVAL: f64 = 600.0;
-/// ... towards the hunted contact, this far from the escort (m; 3.7 (A): 1–2.5 km).
+/// ... towards the hunted contact, this far from the escort (m; 1–2.5 km).
 pub const STAR_DISTANCE: (f64, f64) = (1000.0, 2500.0);
 /// Under Hard escorts an attacking escort fires one this often instead (s; the default of
 /// `Tunable::AswAttackStarInterval`, *guess*: two shells within about 70 s).
 pub const STAR_INTERVAL_ENGAGED: f64 = 60.0;
-/// No escort fires a new star shell while one burns within this of its aim point (m; 5.3
-/// (A), *reference*), whatever the rule that fires it ([`flare_holds_back`]).
+/// No escort fires a new star shell while one burns within this of its aim point (m;
+/// *reference*), whatever the rule that fires it ([`flare_holds_back`]).
 pub const STAR_HOLD_BACK: f64 = 1000.0;
 
 /// What an escort is doing.
@@ -306,13 +310,13 @@ pub enum EscortMode {
     /// Following its route or convoy station (the helmsman or the convoy steers).
     Patrol,
     /// Running to a remembered datum (a torpedoed ship's fix, a sighted torpedo, a lost
-    /// contact, another unit's report) to search it (3.5 (A)); sonar pinging.
+    /// contact, another unit's report) to search it; sonar pinging.
     Investigate,
-    /// Attack runs on a contact held by any sensor (4 (A)); sonar pinging.
+    /// Attack runs on a contact held by any sensor; sonar pinging.
     Attack,
-    /// The search's spiral at the datum (3.5 (A)); sonar pinging.
+    /// The search's spiral at the datum; sonar pinging.
     Search,
-    /// The night sweep ahead of the convoy (3.6 (A)); sonar pinging.
+    /// The night sweep ahead of the convoy; sonar pinging.
     Sweep,
 }
 
@@ -335,7 +339,7 @@ pub struct EscortView {
     pub laying: bool,
     /// The escort that called it to the attack, or the first it called.
     pub partner: Option<UnitId>,
-    /// It holds the lead of the attack (4.4 (A)).
+    /// It holds the lead of the attack.
     pub lead: bool,
     /// The contact's remembered velocity (m/s, horizontal) and when it was last fixed.
     pub velocity: DVec3,
@@ -408,7 +412,7 @@ pub(crate) struct Escort {
     #[serde(skip)]
     last_rudder: Option<f64>,
     partner: Option<UnitId>,
-    /// It holds the lead of the attack on its target (4.4 (A)).
+    /// It holds the lead of the attack on its target.
     lead: bool,
     approach_since: Tick,
     hedgehog_ready: Tick,
@@ -417,19 +421,19 @@ pub(crate) struct Escort {
     next_star: Tick,
     pending_salvo: Option<(DVec3, Launcher)>,
     /// When each launcher (by index) is loaded again: a K-gun reloads after each throw
-    /// (its data `reload_time`, 4.5 (A)); empty or short: all loaded.
+    /// (its data `reload_time`; `documentation/simulation/guns.md`); empty or short: all loaded.
     reloads: Vec<Tick>,
-    /// The ship has been damaged (8.2 (A)): it left its hunt once, when first damaged.
+    /// The ship has been damaged: it left its hunt once, when first damaged.
     damaged: bool,
-    /// When the hunt's plan began (the search's 20 minutes run from it, 3.5 (A)).
+    /// When the hunt's plan began (the search's 20 minutes run from it).
     plan_since: Tick,
     /// When its last hedgehog salvo started to leave the launcher (the brake lasts the
     /// salvo's release, [`hedgehog_release`]).
     salvo_at: Option<Tick>,
-    /// The night sweep's points (3.6 (A)).
+    /// The night sweep's points.
     sweep: Option<SweepPlan>,
     /// The hostile boat the unit's own sensors held at the last tick (a new one is offered
-    /// to its group's leader and shared, 2.11, 3.2 (A)).
+    /// to its group's leader and shared).
     holding: Option<UnitId>,
     /// The run in (Hard escorts): started at flank speed on a held contact, it goes on to
     /// the aim on the track dead-reckoned before it however deaf the ship is, until it has
@@ -575,9 +579,9 @@ impl Escort {
         }
     }
 
-    /// The contact's position now by the enemy's dead reckoning (2.9 (A)): from the last
-    /// fix along its course, the remembered speed bleeding off at [`SPEED_BLEED`]; with
-    /// the speed left (m/s).
+    /// The contact's position now by the enemy's dead reckoning
+    /// (`documentation/simulation/escorts/contacts-and-crews.md`): from the last fix along its
+    /// course, the remembered speed bleeding off at [`SPEED_BLEED`]; with the speed left (m/s).
     /// Hunting under Hard escorts, the contact runs on along its track first
     /// ([`reckon_track`], [`Tactics::track_reckon`]).
     fn reckoned(&self, tick: Tick, tactics: &Tactics) -> (DVec3, f64) {
@@ -623,8 +627,8 @@ pub fn blast_reach(charge: &super::DepthChargeParams) -> f64 {
 /// when it goes off, the ship running straight on at `speed` m/s: the setting less the
 /// charge's `depth_precision` (its shallowest burst, never above 2 m) sinks at its
 /// `fall_speed` while she runs on, and the burst must lie farther than [`blast_reach`] from
-/// her hull box (all *data* but the margin). *Ours* (the user's rule; the spec's 0 m floor,
-/// 4.6 (A), let a ship sink herself).
+/// her hull box (all *data* but the margin). *Ours* (the user's rule; a 0 m floor
+/// let a ship sink herself).
 pub fn self_safe_setting(
     charge: &super::DepthChargeParams,
     speed: f64,
@@ -687,8 +691,8 @@ pub fn strike_clear(
 /// The throw (m) of thrower `l` for a charge wanted `want` m to the side: of its data
 /// `ranges`, those whose charge lands clear of the ship's own hull (beam `beam`) by
 /// [`blast_reach`] whatever its depth, the one nearest `want`; with none clear, its
-/// longest (its settings are then kept deep, [`self_safe_setting`]). *Ours* (4.5 (A) throws
-/// to the point's side distance, any distance, so a point dead ahead put the charge under
+/// longest (its settings are then kept deep, [`self_safe_setting`]). *Ours* (throwing
+/// to the point's side distance, any distance, a point dead ahead put the charge under
 /// the ship's own keel).
 pub fn kgun_throw(l: &Launcher, want: f64, beam: f64) -> f64 {
     let reach = blast_reach(&l.charge);
@@ -703,7 +707,8 @@ pub fn kgun_throw(l: &Launcher, want: f64, beam: f64) -> f64 {
 
 /// Dead reckoning of a remembered contact `t` seconds after its fix at `datum` with
 /// velocity `velocity`: its speed bleeds off at [`SPEED_BLEED`] to a stop
-/// (twoteam/ai_escorts_spec_two_team.md 2.9 (A)). Returns the position and the speed left.
+/// (`documentation/simulation/escorts/contacts-and-crews.md`). Returns the position and the speed
+/// left.
 pub(crate) fn reckon(datum: DVec3, velocity: DVec3, t: f64) -> (DVec3, f64) {
     let v0 = horizontal_hypot(velocity);
     if v0 <= 1e-9 || t <= 0.0 {
@@ -728,7 +733,7 @@ fn age(tick: Tick, at: Tick) -> f64 {
 }
 
 /// True for units the escort AI runs: live AI ships of an escort type (`UnitType` 0–4,
-/// *data*; twoteam/ai_escorts_spec_two_team.md 1.1 (A): only escorts hunt; a class without
+/// *data*; only escorts hunt; a class without
 /// a type, the test stand-ins, by its fit) with launchers or a sonar, still in the fight
 /// ([`super::dropped_out`]).
 fn is_escort(state: &SimState, i: usize) -> bool {
@@ -754,13 +759,13 @@ fn better(a: (UnitId, Fix, u8), b: Option<(UnitId, Fix, u8)>) -> bool {
 }
 
 /// A later contact replaces the main target only when it is at least this much nearer (m;
-/// twoteam/ai_escorts_spec_two_team.md 3.2 (A)).
+/// `documentation/simulation/escorts/hunt-and-plans.md`).
 pub const TARGET_NEARER: f64 = 100.0;
 
 /// The escort's own knowledge of its main target among the hostile submarines it holds:
 /// (target, fix, quality 2 sonar, 1 visual or radar, 0 hydrophone with an estimated range
 /// or the boat's radar heard). Per boat the best fix (higher quality, then newer); among
-/// the boats (twoteam/ai_escorts_spec_two_team.md 3.2 (A); only submarines are hunted, so
+/// the boats (`documentation/simulation/sensors-radar.md`; only submarines are hunted, so
 /// the kinds' preference, [`crate::ai::target_preference`], ties): the one the fewest
 /// other escorts already hunt, then the nearest, the present target kept unless another
 /// is [`TARGET_NEARER`] nearer.
@@ -869,9 +874,9 @@ fn star_stock(state: &SimState, id: UnitId) -> u32 {
 }
 
 /// The free escorts of `convoy` (on patrol, no alarm waiting, not damaged:
-/// `DamageState::ship_damaged`, 8.2 (A)), but `except`. Ammunition is not considered: an
+/// `DamageState::ship_damaged`), but `except`. Ammunition is not considered: an
 /// escort with no charges left is still free and still sent
-/// (twoteam/ai_escorts_spec_two_team.md 3.3 (A)).
+/// (`documentation/simulation/escorts/contacts-and-crews.md`).
 fn free_escorts(
     state: &SimState,
     convoy: crate::convoy::ConvoyId,
@@ -914,7 +919,7 @@ pub(super) fn attack_free(
 
 /// How many escorts an attack plan takes for `free` free escorts, the finder included:
 /// 1 when one is free, 2 when two or three are, 3 when four or more are
-/// (twoteam/ai_escorts_spec_two_team.md 3.4 (A)).
+/// (`documentation/simulation/escorts/hunt-and-plans.md`).
 pub fn attackers_for(free: usize) -> usize {
     match free {
         0 | 1 => 1,
@@ -923,14 +928,14 @@ pub fn attackers_for(free: usize) -> usize {
     }
 }
 
-/// The attack plan of the caller's group (twoteam/ai_escorts_spec_two_team.md 3.1, 3.3,
-/// 3.4 (A)): a convoy escort that starts an attack brings the nearest free escorts of its
-/// convoy, so that [`attackers_for`] of them attack; each shares the caller's best fix
-/// (voice radio). An escort alone plans for itself. Any year. The helpers join the attack at
-/// once on the caller's knowledge of the boat, and escorts only searching a datum count as
-/// free ([`attack_free`]; *ours*: the spec sends them to search the caller's datum, which
-/// left them creeping about at the search speed while the caller ran in). With two or more
-/// attackers the plan may make its last helper the listener ([`pick_listener`]).
+/// The attack plan of the caller's group (`documentation/simulation/escorts/hunt-and-plans.md`): a
+/// convoy escort that starts an attack brings the nearest free escorts of its convoy, so that
+/// [`attackers_for`] of them attack; each shares the caller's best fix (voice radio). An escort
+/// alone plans for itself. Any year. The helpers join the attack at once on the caller's knowledge
+/// of the boat, and escorts only searching a datum count as free ([`attack_free`]; *ours*: sending
+/// them to search the caller's datum left them creeping about at the search speed
+/// while the caller ran in). With two or more attackers the plan may make its last helper the
+/// listener ([`pick_listener`]).
 fn call_help(state: &mut SimState, caller: UnitId, events: &mut Vec<SimEvent>) {
     let Some(convoy) = state.convoy.convoy_of(caller) else {
         return;
@@ -1031,8 +1036,8 @@ pub fn tell_datum(state: &mut SimState, id: UnitId, datum: DVec3) -> Result<(), 
 }
 
 /// Drops the depth charges and fires the K-guns of the runs over the boat
-/// (twoteam/ai_escorts_spec_two_team.md 4.5 (A)), and the hedgehog salvos decided this tick,
-/// as the doctrine's table releases them ([`Tactics::releases`]). Faithful
+/// (`documentation/simulation/escorts/attack-and-charges.md`), and the hedgehog salvos decided this
+/// tick, as the doctrine's table releases them ([`Tactics::releases`]). Faithful
 /// ([`Releases::Clocks`]): above [`RACK_MIN_SPEED`] each rack fires on its own random clock
 /// ([`rack_fires`]) while the aim lies within [`RACK_REACH`] of the stern along the hull and
 /// [`OVER_BOX`] to the side; each loaded K-gun on its own clock ([`kgun_fires`]) while the aim
@@ -1042,7 +1047,7 @@ pub fn tell_datum(state: &mut SimState, id: UnitId, datum: DVec3) -> Result<(), 
 /// aim comes abeam ([`KGUN_SPACING`]). K-guns then reload (their data `reload_time`). None in
 /// water shallower than [`SHALLOW_WATER`]. Each charge is set to the contact's depth (the
 /// boat's real depth at the last detection, else the remembered one; without one, the
-/// charge's default depth) ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`] (4.6 (A)) and
+/// charge's default depth) ± [`DEPTH_SPREAD`], kept within [`DEPTH_SETTING`] and
 /// no shallower than the ship's own safe setting ([`self_safe_setting`]); its own precision
 /// comes in [`super::launch`]. No charge goes in the water while a ship of her own side could
 /// be within its reach when it goes off ([`friend_in_reach`]). With the data set's
@@ -1094,7 +1099,7 @@ pub(crate) fn run_patterns(
         let (ahead, side) = (to.dot(fwd), to.dot(right));
         let speed = body.speed.abs();
         let stern = flat(body.position - fwd * (length / 2.0));
-        // "Old" is no detection of the boat by any sensor of this ship for 60 s (4.5 (A)):
+        // "Old" is no detection of the boat by any sensor of this ship for 60 s:
         // a partner's fix does not count.
         let target = state.asw.rows[i].target;
         let fresh = target
@@ -1208,7 +1213,7 @@ pub(crate) fn run_patterns(
                 }
             }
             Releases::Stick => {
-                // The racks (*ours*, in place of 4.5 (A)'s random clocks over the 200 m window):
+                // The racks (*ours*, in place of the random clocks over the 200 m window):
                 // the planned charges fall as a stick centred on the aim, the racks taking turns,
                 // the points [`RACK_SPACING`] apart or as far as each rack's
                 // [`RACK_MIN_INTERVAL`] at this speed allows.
@@ -1354,8 +1359,9 @@ fn fire_calls(state: &mut SimState, calls: &mut [(usize, bool)], events: &mut Ve
 /// The depth a rack or K-gun sets a charge to (m) for the contact's depth `depth` and a draw
 /// `r` in `[0, 1)`: ± [`DEPTH_SPREAD`], no shallower than [`DEPTH_SETTING`]'s floor and the
 /// ship's own safe setting `floor` ([`self_safe_setting`], *ours*) and no deeper than the
-/// ship's `limit` ([`charge_depth_limit`]; twoteam/ai_escorts_spec_two_team.md 4.6 (A)). A
-/// floor deeper than the limit wins: a ship never sets a charge that can reach her.
+/// ship's `limit` ([`charge_depth_limit`];
+/// `documentation/simulation/escorts/attack-and-charges.md`). A floor deeper than the limit wins: a
+/// ship never sets a charge that can reach her.
 pub fn depth_setting(depth: f64, r: f64, floor: f64, limit: f64) -> f64 {
     let floor = floor.max(DEPTH_SETTING.0);
     (depth + DEPTH_SPREAD * (2.0 * r - 1.0)).clamp(floor, limit.max(floor))
@@ -1363,8 +1369,8 @@ pub fn depth_setting(depth: f64, r: f64, floor: f64, limit: f64) -> f64 {
 
 /// The deepest setting of a ship's charges (m), fixed when she was set up in play: [`DEPTH_SETTING`]'s
 /// 100 m when the game's running date then lay in 1941 or earlier, [`DEEP_SETTING`] in 1942 or
-/// later; only the year counts (twoteam/ai_escorts_spec_two_team.md 4.6 (A),
-/// twoteam/behaviour_spec_two_team.md 2.4 (A), settled; no data key, the same in every set).
+/// later; only the year counts (`documentation/open-values/weapons.md`;
+/// settled; no data key, the same in every set).
 /// Without a mission date the scenario's date ([`super::AswState::date`]) stands in.
 pub fn charge_depth_limit(state: &SimState, id: UnitId) -> f64 {
     let spawned = state.units[id.index()].spawned;
@@ -1373,7 +1379,8 @@ pub fn charge_depth_limit(state: &SimState, id: UnitId) -> f64 {
 }
 
 /// The deepest setting (m) of a ship set up in play in `year`: [`DEPTH_SETTING`]'s 100 m in
-/// 1941 or earlier, [`DEEP_SETTING`] from [`DEEP_SETTING_FROM_YEAR`] (4.6 (A)).
+/// 1941 or earlier, [`DEEP_SETTING`] from [`DEEP_SETTING_FROM_YEAR`]
+/// (`documentation/open-values/weapons.md`).
 pub fn depth_limit_for_year(year: u32) -> f64 {
     if year >= DEEP_SETTING_FROM_YEAR {
         DEEP_SETTING
@@ -1383,7 +1390,7 @@ pub fn depth_limit_for_year(year: u32) -> f64 {
 }
 
 /// Each rack's mean interval (s) at own `speed` (m/s), the boat detected by the ship's own
-/// sensors within [`RACK_FRESH`] or not (twoteam/ai_escorts_spec_two_team.md 4.5 (A)).
+/// sensors within [`RACK_FRESH`] or not (`documentation/simulation/escorts/attack-and-charges.md`).
 pub fn rack_interval(speed: f64, fresh: bool) -> f64 {
     let n = if fresh { RACK_N_FRESH } else { RACK_N_OLD };
     (RACK_SPAN / (n * speed.max(0.1)) - RACK_LESS).max(RACK_MIN_INTERVAL)
@@ -1392,13 +1399,14 @@ pub fn rack_interval(speed: f64, fresh: bool) -> f64 {
 /// Whether a rack whose clock runs fires in this tick, for a draw `r` in `[0, 1)`: its
 /// random clock (exponential, mean gap [`rack_interval`] at own `speed`, `fresh` or not)
 /// gives a release within one tick with the chance 1 − e^(−[`DT`] ÷ mean)
-/// (twoteam/ai_escorts_spec_two_team.md 4.5 (A), *reference*).
+/// (`documentation/simulation/escorts/attack-and-charges.md`; *reference*).
 pub fn rack_fires(speed: f64, fresh: bool, r: f64) -> bool {
     r < 1.0 - (-DT / rack_interval(speed, fresh)).exp()
 }
 
 /// A loaded K-gun's rate of release in its window (per s): [`KGUN_RATE`] × own `speed`
-/// (m/s), at most [`KGUN_RATE_MAX`] (4.5 (A), *reference*).
+/// (m/s), at most [`KGUN_RATE_MAX`] (`documentation/simulation/escorts/attack-and-charges.md`;
+/// *reference*).
 pub fn kgun_rate(speed: f64) -> f64 {
     (KGUN_RATE * speed.max(0.0)).min(KGUN_RATE_MAX)
 }
@@ -1410,7 +1418,7 @@ pub fn kgun_fires(speed: f64, r: f64) -> bool {
     r < 1.0 - (-kgun_rate(speed) * DT).exp()
 }
 
-/// The faithful aim ([`Lead::Skill`]; 4.1 (A), *reference*): the remembered `contact` plus
+/// The faithful aim ([`Lead::Skill`]; *reference*): the remembered `contact` plus
 /// its remembered course (the direction of `velocity`) × `skill` × its remembered `speed`
 /// (m/s) × its remembered `depth` (m, none above the surface) ÷ [`LEAD_DIVISOR`]: an elite
 /// crew leads by about the charges' sink time, a green one aims almost at the boat, a
@@ -1420,7 +1428,7 @@ pub fn skill_lead(contact: DVec3, velocity: DVec3, speed: f64, depth: f64, skill
     flat(contact) + dir * (skill.max(0.0) * speed.max(0.0) * depth.max(0.0) / LEAD_DIVISOR)
 }
 
-/// The faithful attack speed ([`Pace::Measured`]; 4.3 (A), *reference*) of a ship whose top
+/// The faithful attack speed ([`Pace::Measured`]; *reference*) of a ship whose top
 /// speed is `top` (m/s): full while eyes or radar hold the contact, while it lies farther
 /// than [`FULL_SPEED_BEYOND`] (`distance`: to the remembered contact) or while the aim is
 /// over the boat (`over`); else the contact's remembered `boat_speed` + [`CLOSE_OVER`], at
@@ -1441,7 +1449,8 @@ pub fn measured_speed(
 
 /// Whether a star shell aimed at `at` is held back at `tick`: a shell burning
 /// (`flares`), or one fired this tick (`pending`), lies within [`STAR_HOLD_BACK`] of it
-/// (5.3 (A), *reference*; the same for every rule that fires one).
+/// (`documentation/simulation/escorts/contacts-and-crews.md`; *reference*; the same for every rule
+/// that fires one).
 pub fn flare_holds_back(
     flares: &[super::Flare],
     pending: impl IntoIterator<Item = DVec3>,
@@ -1458,7 +1467,7 @@ pub fn flare_holds_back(
 
 /// The mean number of charges one rack rolls over a pass straight across at `speed` (m/s):
 /// the window's 2 × [`RACK_REACH`] over the mean gap in metres, `speed` × [`rack_interval`]
-/// (twoteam/ai_escorts_spec_two_team.md 4.5 (A), "The size of one pass": about 4.5 for a
+/// (`documentation/simulation/escorts/attack-and-charges.md`; about 4.5 for a
 /// fresh contact and 2.1 for an older one at 12 m/s). The count of one pass is random about
 /// it (a Poisson clock).
 pub fn rack_pass_mean(speed: f64, fresh: bool) -> f64 {
@@ -1467,7 +1476,7 @@ pub fn rack_pass_mean(speed: f64, fresh: bool) -> f64 {
 
 /// The escort commander's rough fix after `torpedo` struck `victim` ([`alarm_fix`]): from
 /// the victim's own heading towards the shooter (without a shooter, back along the
-/// torpedo's track); no convoy term (twoteam/behaviour_spec_two_team.md 2.3 (A), with the
+/// torpedo's track); no convoy term (`documentation/open-values/escorts-aircraft.md`; with the
 /// bearing *reference*).
 fn hit_fix(state: &SimState, torpedo: UnitId, victim: UnitId) -> DVec3 {
     let tick = state.tick;
@@ -1774,7 +1783,7 @@ mod tests {
 
     #[test]
     fn faithful_releases_follow_the_clocks_rates_and_vary_from_pass_to_pass() {
-        // 4.5 (A): at 12 m/s about 4.5 charges a rack on a fresh contact, 2.1 on an old
+        // At 12 m/s about 4.5 charges a rack on a fresh contact, 2.1 on an old
         // one, the count random about it; K-guns 0.04 × speed per second (at most 2).
         let speed = 12.0;
         let seeds = 400u64;
@@ -1815,7 +1824,7 @@ mod tests {
 
     #[test]
     fn the_faithful_lead_scales_with_skill_and_none_for_a_surfaced_boat() {
-        // 4.1 (A): course × depth × skill × speed ÷ 3: a boat 90 m down at 3 m/s heading east.
+        // Course × depth × skill × speed ÷ 3: a boat 90 m down at 3 m/s heading east.
         let v = DVec3::new(3.0, 0.0, 0.0);
         let at = DVec3::new(100.0, -90.0, 50.0);
         let lead = |skill: f64| skill_lead(at, v, 3.0, 90.0, skill).x - 100.0;
@@ -1931,8 +1940,7 @@ mod tests {
 
     #[test]
     fn the_racks_roll_by_speed_and_contact_age() {
-        // twoteam/ai_escorts_spec_two_team.md 4.5 (A): at 15 kt about 6 s on a fresh
-        // contact, 12 s on an old one; never under 2 s.
+        // At 15 kt about 6 s on a fresh contact, 12 s on an old one; never under 2 s.
         let v = 15.0 * KNOT;
         assert!((rack_interval(v, true) - 6.0).abs() < 0.1);
         assert!((rack_interval(v, false) - 12.5).abs() < 0.5);
@@ -1941,7 +1949,7 @@ mod tests {
 
     #[test]
     fn the_hedgehog_brakes_full_astern_for_the_salvo_release_only() {
-        // 4.5 (A): asked 0.5 − v, full astern from any fair speed, easing below ~0.8 m/s.
+        // Asked 0.5 − v, full astern from any fair speed, easing below ~0.8 m/s.
         let top = 18.0;
         assert_eq!(hedgehog_brake(8.0, top), -1.0);
         assert_eq!(hedgehog_brake(1.0, top), -1.0);
@@ -1954,10 +1962,10 @@ mod tests {
 
     #[test]
     fn the_plan_takes_one_two_or_three_and_reckoning_bleeds_to_a_stop() {
-        // 3.4 (A): 1 free → 1, 2–3 → 2, 4+ → 3.
+        // 1 free → 1, 2–3 → 2, 4+ → 3.
         let n: Vec<usize> = (1..=6).map(attackers_for).collect();
         assert_eq!(n, [1, 2, 2, 3, 3, 3]);
-        // 2.9 (A): a boat lost at 6 kt stops after 20 s, 61.7 m on.
+        // A boat lost at 6 kt stops after 20 s, 61.7 m on.
         let v = DVec3::new(6.0 * KNOT, 0.0, 0.0);
         let (p, s) = reckon(DVec3::ZERO, v, 10.0);
         assert!((s - 3.0 * KNOT).abs() < 1e-9 && p.x > 0.0);

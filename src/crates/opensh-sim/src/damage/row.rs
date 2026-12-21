@@ -107,7 +107,7 @@ impl Row {
     /// (the player hears 634 "%s destroyed, sir!"; the men in it are lost, `crew::update`);
     /// at whole damage it counts as fully holed (`destroyed`, its open hull floods it in
     /// `FloodingTime`). A ship's compartment reports at whole damage
-    /// (twoteam/damage_control_spec_two_team.md 3.1, 4.1, 5.4 (A)).
+    /// (`documentation/simulation/damage.md`).
     pub(super) fn wreck(
         &mut self,
         unit: UnitId,
@@ -329,8 +329,7 @@ impl Row {
     }
 
     /// Remaining health of item `k` by its hit points alone: 0 only when destroyed, not
-    /// cut off at the "not working" threshold (a fuel tank keeps that share of its fuel;
-    /// twoteam/behaviour_spec_two_team.md 1.8 (A)).
+    /// cut off at the "not working" threshold (a fuel tank keeps that share of its fuel).
     pub(super) fn item_condition(&self, k: usize) -> f64 {
         if self.item_destroyed[k] {
             return 0.0;

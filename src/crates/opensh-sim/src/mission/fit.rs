@@ -91,7 +91,7 @@ pub fn fit_class_boat(state: &mut SimState, basic: &opensh_formats::ini::Ini, ye
 }
 
 /// Takes the guns not allowed off every player boat (a naval academy course's boat, in
-/// training and exam alike, twoteam/behaviour_spec_two_team.md 10.3 (A); the course's
+/// training and exam alike, the course's
 /// `AcademyFit` says which stay): `deck` keeps the deck gun, `flak` the first that many
 /// flak mounts. Call it after the mission has loaded.
 pub fn retain_player_guns(state: &mut SimState, deck: bool, flak: usize) {
@@ -103,9 +103,9 @@ pub fn retain_player_guns(state: &mut SimState, deck: bool, flak: usize) {
 
 /// Sets a scenario's start to the local clock time `local` (year, month, day, hour, minute)
 /// of its origin's time zone and restarts the daylight clock on it (a naval academy
-/// course starts on 1 September 1939 at a random hour and minute, twoteam/
-/// behaviour_spec_two_team.md 10.3 (A)). The equipment dated by the mission's own date
-/// stays as loaded.
+/// course starts on 1 September 1939 at a random hour and minute;
+/// `documentation/game/front-end.md`). The equipment dated by the mission's own date stays as
+/// loaded.
 pub fn set_start_clock(scenario: &mut Scenario, local: (i32, u32, u32, u32, u32)) {
     let t = (local.0, local.1, local.2, local.3, local.4, 0);
     scenario.start_utc = super::load::shift_hours(t, -scenario.clock_offset_h);

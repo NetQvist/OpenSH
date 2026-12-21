@@ -319,7 +319,7 @@ fn check_common(h: &Hunt, r: &Read) {
 
 /// Faithful escorts (the default): a convoy escort detached by a torpedo hit runs to the
 /// alarm's datum at 15 kn (or her top speed, if slower) and spirals there at it with the
-/// sonar looking and no stops to listen (twoteam/ai_escorts_spec_two_team.md 3.5 (A)), keeps
+/// sonar looking and no stops to listen, keeps
 /// hunting while it runs (no leash, no clock on the way), gives up within the search's
 /// 20 minutes counted from the alarm, and goes back to its station at speed.
 #[test]
@@ -442,8 +442,7 @@ fn real_academy_hunt_hard_runs_at_flank_and_listens() {
 /// A surfaced boat sighted 4 km off dives when the destroyer turns on it: the destroyer
 /// comes in at full speed while the point is beyond 2 km and, inside it without a run
 /// committed, slows to her sonar's listening speed (flank again on a committed run or over
-/// the boat; twoteam/ai_escorts_spec_two_team.md 4.3 (A), *ours*: the user's rule of flank
-/// runs).
+/// the boat; *ours*: the user's rule of flank runs).
 #[test]
 #[ignore]
 fn real_academy_hunt_attack_run() {
@@ -478,7 +477,7 @@ fn real_academy_hunt_attack_run() {
             "listens inside 2 km at the sonar's listening speed"
         );
     } else {
-        // By the detection rule (twoteam/ai_escorts_spec_two_team.md 2.3-2.5 (A)) the
+        // By the detection rule the
         // dived boat creeping away is neither heard nor pinged from 2 km, so the attack
         // ends there and the escort investigates the datum at 15 kn instead (was: it held
         // the boat on the hydrophone and listened its way in).

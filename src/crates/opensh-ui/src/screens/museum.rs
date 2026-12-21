@@ -196,12 +196,10 @@ pub fn years_of(appearance: u32, disappearance: u32) -> Vec<i32> {
     (first.max(YEARS.0)..=last.min(YEARS.1)).collect()
 }
 
-/// Month and day of a version's equipment date (1 June, twoteam/behaviour_spec_two_team.md
-/// 10.4 (A); no data key holds it).
+/// Month and day of a version's equipment date (1 June, no data key holds it).
 const VERSION_MONTH_DAY: u32 = 601;
 
-/// The equipment date of a version: 1 June of `year`, kept inside the
-/// class's dates (twoteam/behaviour_spec_two_team.md 10.4 (A)).
+/// The equipment date of a version: 1 June of `year`, kept inside the class's dates.
 pub fn version_date(year: i32, dates: (u32, u32)) -> u32 {
     let mid = u32::try_from(year).unwrap_or(1939) * 10_000 + VERSION_MONTH_DAY;
     let hi = if dates.1 == 0 { u32::MAX } else { dates.1 };

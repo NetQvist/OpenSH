@@ -826,8 +826,7 @@ mod tests {
             help: Default::default(),
         };
         let vp = Viewport::new(1024, 768);
-        // In a career the headline is the way out's, outside one "U-Boat lost." (twoteam/
-        // behaviour_spec_two_team.md 4.4 (A), round 9).
+        // In a career the headline is the way out's, outside one "U-Boat lost.".
         for (career, detected, warning, headline) in [
             (true, false, "Leaving now.", "Boat left the mission."),
             (true, true, "Giving up the boat.", "Boat given up."),

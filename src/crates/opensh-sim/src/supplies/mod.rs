@@ -51,7 +51,7 @@ pub const TORPEDO_AIR: f64 = 0.01;
 pub const DIESEL_START_AIR: f64 = 0.005;
 /// Share per second of the fuel above what a damaged tank holds (its health: share of the
 /// tanks) that leaks out: most of it is gone within half a minute
-/// (twoteam/behaviour_spec_two_team.md 1.8 (A), corrected; no data key holds it).
+/// (`documentation/simulation/supplies.md`; corrected; no data key holds it).
 pub const FUEL_LEAK_RATE: f64 = 0.1;
 /// HP air a wrecked compressor loses per hour with the extra `air_costs` (share of the
 /// capacity; its air lines), scaled by its damage (tunable `supplies.compressor_leak`).
@@ -268,8 +268,8 @@ pub fn item_health(state: &SimState, id: UnitId, item: SupplyItem) -> f64 {
 }
 
 /// The share of the tanks the fuel tank still holds: its remaining health (0.3 keeps 30 %),
-/// not cut off where the tank stops working; 0 only for a destroyed tank (twoteam/
-/// behaviour_spec_two_team.md 1.8 (A)); 1 for a boat without the slot.
+/// not cut off where the tank stops working; 0 only for a destroyed tank; 1 for a boat without the
+/// slot.
 fn tank_holds(state: &SimState, id: UnitId) -> f64 {
     let equipment = state.damage.equipment(id);
     let items = state
@@ -523,10 +523,9 @@ struct Breath {
     opened: bool,
 }
 
-/// The air: used one step every 10 minutes submerged with `LimitedO2` on, else reset
-/// (twoteam/crew_spec_two_team.md 7.7 (A)). Spent when a step this tick ended with the air
-/// at its end (the step that spends it, and each one after it while submerged: 7.8 (A),
-/// round 9); opened when the packs' bottles came into use in this tick. Only the healthy
+/// The air: used one step every 10 minutes submerged with `LimitedO2` on, else reset. Spent when a
+/// step this tick ended with the air at its end (the step that spends it, and each one after it
+/// while submerged); opened when the packs' bottles came into use in this tick. Only the healthy
 /// men aboard breathe towards the packs' use (the wounded and the dead do not).
 fn breathe(state: &mut SimState, id: UnitId) -> Breath {
     let model = state.tuning.air;

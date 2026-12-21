@@ -1,7 +1,7 @@
 //! The collision spheres of `.zon` files (`#[ignore]`; group `real_gun_zones`;
 //! `notes/formats/zon.md`, "Gun collision spheres"): the parser finds spheres in the
 //! unit files that have them, and no library gun file of any set carries one, so a destroyed
-//! gun is never a loose piece (`twoteam/behaviour_spec_two_team.md` 7.4).
+//! gun is never a loose piece.
 //!
 //! Run: `cargo test -p opensh-assets --release --test it real_gun_zones -- --ignored
 //! --nocapture` with `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set.

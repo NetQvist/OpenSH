@@ -1,4 +1,4 @@
-//! The wolfpack episode (OAE and GWX; twoteam/behaviour_spec_two_team.md 4.14 (A)): the
+//! The wolfpack episode (OAE and GWX): the
 //! player's contact reports of one convoy are a shadowing episode that either forms a pack
 //! whole or fails whole. There is no roll per boat and no boat lost on the way.
 //!
@@ -25,7 +25,7 @@
 //! The waiting boats are the reserve list ([`WorldOrders::reserve`]: the data's units parked
 //! at one spot off the map, listed when the world is built); each pack takes up to four, the
 //! last listed first, and distance to the contact plays no part. With none left the opening
-//! roll answers "attack alone" (twoteam/answers_round5_misc.md B 4.14 (A); that a new
+//! roll answers "attack alone" (`documentation/campaign/living-world.md`; that a new
 //! patrol's list is made again on loading is A?).
 
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -55,9 +55,8 @@ impl WorldOrders {
     /// The player's contact report `r` in the pack episode: opens one, or counts one more and
     /// may call off or place the pack. The decision is taken now (the boats are placed at
     /// once); headquarters' answer is handed back ([`OrderEvent::Reply`]) for the game to hold
-    /// until headquarters replies to the report (twoteam/behaviour_spec_two_team.md 4.14,
-    /// 4.15 (A), round 7); empty when the report starts nothing (the game then acknowledges
-    /// it, 4196).
+    /// until headquarters replies to the report (`documentation/campaign/living-world.md`); empty
+    /// when the report starts nothing (the game then acknowledges it, 4196).
     pub(super) fn pack_report(
         &mut self,
         r: &ContactReport,

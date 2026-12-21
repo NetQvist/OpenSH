@@ -6,8 +6,8 @@
 //! - The pictures: every `.tga` directly in `data/Emblems/SubEmblems` (the personal
 //!   emblems; no file of any set names them, `notes/content/units/library.md`) and the
 //!   flotillas' badges (`Flotilla.cfg` `Emblem<F>`, those that exist).
-//! - Who may carry which (twoteam/behaviour_spec_two_team.md 4.21 (D for the values, A for
-//!   the rule); `[RENOWN] FirstRankRenown` and `SecondRankRenown`, *data*; the renown is the
+//! - Who may carry which (`documentation/campaign/careers/dockyard.md`;
+//!   `[RENOWN] FirstRankRenown` and `SecondRankRenown`, *data*; the renown is the
 //!   career's earned renown, the running total of the positive items, which spending does
 //!   not lower): below `FirstRankRenown` none is offered; from it the badge of the flotilla
 //!   the boat now serves in; from `SecondRankRenown` also the personal pictures; the other
@@ -102,7 +102,7 @@ fn stem(path: &str) -> String {
 /// ([`Career::renown_earned`], never lowered by spending), below `FirstRankRenown` none,
 /// from it the badge of the flotilla the boat now serves in, from `SecondRankRenown` all
 /// offered: that badge and the personal pictures. The other flotillas' badges are never
-/// offered (twoteam/behaviour_spec_two_team.md 4.21 (A)).
+/// offered (`documentation/campaign/careers/dockyard.md`).
 pub fn may_carry(career: &Career, rules: &CareerRules, emblem: &EmblemOffer) -> bool {
     let earned = career.renown_earned;
     match emblem.flotilla {

@@ -23,7 +23,7 @@ pub struct Lamp {
     /// How far the beam reaches (m): `Range` x [`RANGE_UNIT_M`].
     pub reach_m: f64,
     /// Half the cone's opening (degrees): the record's `Angle`, read as degrees off the axis
-    /// (twoteam/behaviour_spec_two_team.md 11.1 (A): "about 10 degrees off the axis").
+    /// ("about 10 degrees off the axis").
     pub half_angle_deg: f64,
     /// Beam colour, `0..1` per channel (`Color`).
     pub color: [f32; 3],
