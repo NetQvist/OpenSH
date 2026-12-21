@@ -1,10 +1,10 @@
-//! Choosing the place, the target group, the escorts, the air cover and the seats.
+//! The pieces both compositions use: draws, the sides, the target group, the escorts, the
+//! air cover and a seat.
 
 use opensh_core::rng::splitmix64;
 
 use crate::air::{AirBase, AirCover};
 use crate::campaign::Campaign;
-use crate::layers::{GroupCategory, RandomGroup};
 use crate::roster::{Roster, RosterClass};
 use crate::spawn::{formation, rotate};
 use crate::time::CampaignTime;
@@ -26,40 +26,22 @@ pub(super) const AIR_TYPES: [i64; 3] = [304, 301, 303];
 /// `Type` code of a submarine seat.
 pub(super) const SUBMARINE_TYPE: i64 = 200;
 /// Side value of the Allies in the mission files.
-const ALLIED: i64 = 1;
+pub(super) const ALLIED: i64 = 1;
 /// Stock multiplayer seats are on side 2 (the Axis).
 pub(super) const SEAT_SIDE: i64 = 2;
 
-/// Merchants in a convoy by `target_size` (*our choice*; the menu has four sizes).
-pub(super) const CONVOY_SIZES: [usize; 4] = [4, 8, 14, 22];
-/// Heavy ships in a task force by `target_size` (*our choice*).
-pub(super) const TASK_FORCE_SIZES: [usize; 4] = [2, 4, 6, 9];
-/// Escorts by `escort_size` (*our choice*; the menu has five values, the first "none").
-pub(super) const ESCORT_COUNTS: [usize; 5] = [0, 2, 4, 7, 10];
-/// `CrewRating` of escorts and aircraft by `escort_experience` (*our choice*: novice,
-/// the loader's default of veteran, elite on the 0..4 scale of the data).
-pub(super) const EXPERIENCE_RATINGS: [i64; 3] = [1, 3, 4];
-/// Aircraft in the cover flight by `target_size` (*our choice*).
-pub(super) const AIR_COUNTS: [usize; 4] = [1, 2, 2, 3];
-/// Distance from the target group's centre to the seats' centre, metres, by `range`
-/// (*our choice*; the data's four multiplayer files start 10 to 16 km apart).
-pub(super) const RANGES_M: [f64; 3] = [8_000.0, 15_000.0, 25_000.0];
-/// Metres between neighbouring seats in the line abreast.
-const SEAT_SPACING_M: f64 = 2_500.0;
-/// Metres from a seat to its first waypoint.
-const SEAT_LEG_M: f64 = 3_000.0;
-/// Speed of the seats, knots (the data's multiplayer seats: 5).
-const SEAT_SPEED_KN: f64 = 5.0;
-/// Depth of the seats (the mission files' `Height` of a boat at periscope depth).
-const SEAT_HEIGHT_M: f64 = -12.0;
-/// Shortest leg of a route that can hold the engagement, metres.
-const MIN_LEG_M: f64 = 40_000.0;
+/// Metres from a seat to its first waypoint (*our choice*).
+pub(super) const SEAT_LEG_M: f64 = 3_000.0;
+/// Speed of the seats, knots (*data*: the multiplayer missions' seats, 5).
+pub(super) const SEAT_SPEED_KN: f64 = 5.0;
+/// Depth of the seats (*data*: the mission files' `Height` of a boat at periscope depth).
+pub(super) const SEAT_HEIGHT_M: f64 = -12.0;
 /// Speed a group without a speed in its template steams at, knots (*our choice*).
-const DEFAULT_SPEED_KN: f64 = 9.0;
-/// Smallest spacing between ships, metres.
-const MIN_SPACING_M: f64 = 400.0;
-/// Largest number of formation columns.
-const MAX_COLUMNS: u32 = 6;
+pub(super) const DEFAULT_SPEED_KN: f64 = 9.0;
+/// Smallest spacing between ships, metres (*our choice*).
+pub(super) const MIN_SPACING_M: f64 = 400.0;
+/// Largest number of formation columns (*our choice*).
+pub(super) const MAX_COLUMNS: u32 = 6;
 /// Largest distance of the air base from the target as a share of the aircraft's radius of
 /// action (*our choice*): the sim counts the flight to the target against the fuel (`2 x`
 /// the radius at take-off) and sends the aircraft home with a reserve, so a base at the
@@ -69,13 +51,6 @@ const BASE_REACH_SHARE: f64 = 0.5;
 const AIR_START_M: f64 = 30_000.0;
 /// Offset between the aircraft of a flight, metres.
 const AIR_SPACING_M: f64 = 300.0;
-
-/// Fallback places when the data has no usable template: legs in the North Atlantic
-/// (*our choice*, near where the data's multiplayer storm mission starts).
-const FALLBACK_LEGS: [((f64, f64), (f64, f64)); 2] = [
-    ((-1_260_000.0, 5_690_000.0), (-1_100_000.0, 5_640_000.0)),
-    ((-1_150_000.0, 5_650_000.0), (-1_300_000.0, 5_720_000.0)),
-];
 
 /// A deterministic stream of draws.
 pub(super) struct Draw(u64);
@@ -113,7 +88,8 @@ pub(super) enum Kind {
 }
 
 impl Kind {
-    fn main_types(self) -> std::ops::RangeInclusive<i64> {
+    /// Type codes of the group's main ships.
+    pub(super) fn main_types(self) -> std::ops::RangeInclusive<i64> {
         match self {
             Kind::Convoy => MERCHANT_TYPES,
             Kind::TaskForce => CAPITAL_TYPES,
@@ -121,14 +97,14 @@ impl Kind {
     }
 }
 
-/// One entry of a template's mix: what a unit of the target may be.
+/// One entry of a group's mix: what a unit of the target may be.
 #[derive(Debug, Clone)]
-struct Mix {
-    type_code: i64,
-    origin: String,
-    crew_rating: i64,
-    cargo_ext: i64,
-    cargo_int: i64,
+pub(super) struct Mix {
+    pub type_code: i64,
+    pub origin: String,
+    pub crew_rating: i64,
+    pub cargo_ext: i64,
+    pub cargo_int: i64,
 }
 
 /// Where the battle is and what the template says about the group.
@@ -143,11 +119,15 @@ pub(super) struct Place {
     pub speed_kn: f64,
     /// The route after the centre: points and speeds.
     pub route: Vec<(f64, f64, f64)>,
-    columns: u32,
-    spacing_m: f64,
-    main: Vec<Mix>,
-    escorts: Vec<Mix>,
-    /// Name of the template (the area), empty for the fallback.
+    /// Formation columns.
+    pub columns: u32,
+    /// Metres between ships.
+    pub spacing_m: f64,
+    /// The mix of the main ships.
+    pub main: Vec<Mix>,
+    /// The mix of the escorts.
+    pub escorts: Vec<Mix>,
+    /// Name of the group (the area), empty for the fallback.
     pub area: String,
 }
 
@@ -156,7 +136,9 @@ pub(super) fn bearing(a: (f64, f64), b: (f64, f64)) -> f64 {
     (b.0 - a.0).atan2(b.1 - a.1).to_degrees().rem_euclid(360.0)
 }
 
-fn is_allied(campaign: &Campaign, origin: &str, file_side: i64, date: u32) -> bool {
+/// Whether a unit of `origin` (written with `file_side`) is Allied at `date`: the side of
+/// `DefSide.cfg`, else the file's.
+pub(super) fn is_allied(campaign: &Campaign, origin: &str, file_side: i64, date: u32) -> bool {
     campaign.roster().side_of(origin, date).unwrap_or(file_side) == ALLIED
 }
 
@@ -205,127 +187,13 @@ fn allied_origins(campaign: &Campaign, date: u32) -> Vec<String> {
     v
 }
 
-fn qualifies(campaign: &Campaign, g: &RandomGroup, kind: Kind, date: u32) -> bool {
-    g.category == GroupCategory::Sea
-        && !g.waypoints.is_empty()
-        && g.units.iter().any(|u| {
-            !u.escort
-                && kind.main_types().contains(&u.type_code)
-                && is_allied(campaign, &u.origin, u.side, date)
-        })
-}
-
-fn mix_of(u: &crate::layers::RandomUnit) -> Mix {
+pub(super) fn mix_of(u: &crate::layers::RandomUnit) -> Mix {
     Mix {
         type_code: u.type_code,
         origin: u.origin.clone(),
         crew_rating: u.crew_rating,
         cargo_ext: u.cargo_ext,
         cargo_int: u.cargo_int,
-    }
-}
-
-/// Picks the template and the leg of its route the engagement happens on.
-pub(super) fn choose_place(
-    campaign: &Campaign,
-    kind: Kind,
-    date: u32,
-    sides: u32,
-    d: &mut Draw,
-) -> Option<Place> {
-    let at = CampaignTime::from_codes(i64::from(date), 0);
-    let all: Vec<&RandomGroup> = campaign
-        .random_groups()
-        .filter(|g| qualifies(campaign, g, kind, sides))
-        .collect();
-    let live: Vec<&RandomGroup> = all
-        .iter()
-        .copied()
-        .filter(|g| at.is_some_and(|t| g.window.contains(t)))
-        .collect();
-    let pool = if live.is_empty() { all } else { live };
-    if pool.is_empty() {
-        return None;
-    }
-    let g = pool[d.below(pool.len())];
-    let mut pts: Vec<(f64, f64, f64)> = vec![(g.long, g.lat, g.speed_kn)];
-    pts.extend(g.waypoints.iter().map(|w| (w.long, w.lat, w.speed_kn)));
-    let len = |k: usize| (pts[k + 1].0 - pts[k].0).hypot(pts[k + 1].1 - pts[k].1);
-    let legs: Vec<usize> = (0..pts.len() - 1)
-        .filter(|&k| len(k) >= MIN_LEG_M)
-        .collect();
-    let k = if legs.is_empty() {
-        (0..pts.len() - 1).max_by(|&a, &b| len(a).total_cmp(&len(b)))?
-    } else {
-        legs[d.below(legs.len())]
-    };
-    let (a, b) = (pts[k], pts[k + 1]);
-    let leg = len(k).max(1.0);
-    let dir = ((b.0 - a.0) / leg, (b.1 - a.1) / leg);
-    // Somewhere in the first third of the leg, so the seats ahead stay on it.
-    let along = d.unit() * leg * 0.3;
-    let centre = (a.0 + dir.0 * along, a.1 + dir.1 * along);
-    let speed = [g.speed_kn, b.2, a.2]
-        .into_iter()
-        .find(|&s| s > 0.0)
-        .unwrap_or(DEFAULT_SPEED_KN);
-    let mut main = Vec::new();
-    let mut escorts = Vec::new();
-    for u in &g.units {
-        for _ in 0..u.count.clamp(1, 12) {
-            if u.escort {
-                escorts.push(mix_of(u));
-            } else if kind.main_types().contains(&u.type_code) {
-                main.push(mix_of(u));
-            }
-        }
-    }
-    Some(Place {
-        centre,
-        course_deg: bearing((a.0, a.1), (b.0, b.1)),
-        dir,
-        speed_kn: speed,
-        route: pts[k + 1..]
-            .iter()
-            .map(|p| (p.0, p.1, if p.2 > 0.0 { p.2 } else { speed }))
-            .collect(),
-        columns: g.columns.clamp(1, MAX_COLUMNS),
-        spacing_m: g.spacing_m.max(MIN_SPACING_M),
-        main,
-        escorts,
-        area: g.name.clone(),
-    })
-}
-
-/// The fallback place when no template fits (*our choice*), with the mix of `kind` left to
-/// the roster.
-pub(super) fn fallback_place(kind: Kind, d: &mut Draw, origin: &str) -> Place {
-    let (a, b) = FALLBACK_LEGS[d.below(FALLBACK_LEGS.len())];
-    let leg = (b.0 - a.0).hypot(b.1 - a.1);
-    let dir = ((b.0 - a.0) / leg, (b.1 - a.1) / leg);
-    let along = d.unit() * leg * 0.3;
-    let types: &[i64] = match kind {
-        Kind::Convoy => &[101, 102, 102, 102],
-        Kind::TaskForce => &[6, 7, 9],
-    };
-    let mix = |t: i64| Mix {
-        type_code: t,
-        origin: origin.to_string(),
-        crew_rating: 3,
-        cargo_ext: -1,
-        cargo_int: -1,
-    };
-    Place {
-        centre: (a.0 + dir.0 * along, a.1 + dir.1 * along),
-        course_deg: bearing(a, b),
-        dir,
-        speed_kn: DEFAULT_SPEED_KN,
-        route: vec![(b.0, b.1, DEFAULT_SPEED_KN)],
-        columns: 3,
-        spacing_m: 500.0,
-        main: types.iter().map(|&t| mix(t)).collect(),
-        escorts: ESCORT_FALLBACK.iter().map(|&t| mix(t)).collect(),
-        area: String::new(),
     }
 }
 
@@ -504,26 +372,33 @@ fn noon(date: u32) -> CampaignTime {
     CampaignTime::from_codes(i64::from(date), 1200).unwrap_or(CampaignTime(0))
 }
 
-/// The nearest Allied air base of the campaign layers alive on `wish.date` whose squadrons
-/// on that date hold an anti-submarine aircraft of `AIR_TYPES` whose radius of action (the
-/// data's `MaxRadius`) is at least twice the distance to the target ([`BASE_REACH_SHARE`]),
-/// with the aircraft class:
-/// the first of `AIR_TYPES` the base has, a class drawn among that type's squadrons.
-fn pick_home<'a>(
+/// The aircraft an air base can send to a target: the base, the aircraft type and that
+/// type's squadrons with their classes.
+type Homes<'a> = (
+    &'a AirBase,
+    i64,
+    Vec<(&'a crate::air::Squadron, &'a RosterClass)>,
+);
+
+/// The nearest Allied air base of the campaign layers alive on `date` whose squadrons on
+/// that date hold an anti-submarine aircraft of `AIR_TYPES` whose radius of action (the
+/// data's `MaxRadius`) is at least twice the distance to `centre` ([`BASE_REACH_SHARE`]),
+/// with the first of `AIR_TYPES` the base has and that type's squadrons.
+fn homes<'a>(
     cover: &'a AirCover,
     roster: &'a Roster,
-    place: &Place,
-    wish: &TargetWish,
-    d: &mut Draw,
-) -> Option<Home<'a>> {
-    let t = noon(wish.date);
+    centre: (f64, f64),
+    date: u32,
+    sides: u32,
+) -> Option<Homes<'a>> {
+    let t = noon(date);
     let mut bases: Vec<(f64, &AirBase)> = cover
         .bases
         .iter()
-        .filter(|b| b.window.contains(t) && cover.side_of(b, wish.sides) == ALLIED)
+        .filter(|b| b.window.contains(t) && cover.side_of(b, sides) == ALLIED)
         .map(|b| {
             let [x, y, _] = b.position.to_mission();
-            ((x - place.centre.0).hypot(y - place.centre.1), b)
+            ((x - centre.0).hypot(y - centre.1), b)
         })
         .collect();
     bases.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -535,7 +410,7 @@ fn pick_home<'a>(
                 .filter(|ty| ty.anti_submarine && ty.radius_m * BASE_REACH_SHARE >= dist)
                 .map(|ty| i64::from(ty.unit_type))
         };
-        let squadrons = base.squadrons_on(wish.date);
+        let squadrons = base.squadrons_on(date);
         for &want in &AIR_TYPES {
             let of_type: Vec<(&crate::air::Squadron, &RosterClass)> = squadrons
                 .iter()
@@ -543,22 +418,47 @@ fn pick_home<'a>(
                 .filter_map(|s| {
                     roster
                         .class(&base.origin, &s.class)
-                        .filter(|c| c.available(wish.date))
+                        .filter(|c| c.available(date))
                         .map(|c| (s, c))
                 })
                 .collect();
             if !of_type.is_empty() {
-                let (s, c) = of_type[d.below(of_type.len())];
-                return Some(Home {
-                    base,
-                    class: c,
-                    unit_type: want,
-                    squadron: s.count,
-                });
+                return Some((base, want, of_type));
             }
         }
     }
     None
+}
+
+/// Whether an Allied air base of the campaign layers can send aircraft to `centre` on
+/// `date` ([`homes`]): the air cover's reach.
+pub(super) fn has_home(
+    cover: &AirCover,
+    roster: &Roster,
+    centre: (f64, f64),
+    date: u32,
+    sides: u32,
+) -> bool {
+    homes(cover, roster, centre, date, sides).is_some()
+}
+
+/// The air base of [`homes`] for the target of `wish`, with the aircraft class drawn among
+/// that type's squadrons.
+fn pick_home<'a>(
+    cover: &'a AirCover,
+    roster: &'a Roster,
+    place: &Place,
+    wish: &TargetWish,
+    d: &mut Draw,
+) -> Option<Home<'a>> {
+    let (base, unit_type, of_type) = homes(cover, roster, place.centre, wish.date, wish.sides)?;
+    let (s, c) = of_type[d.below(of_type.len())];
+    Some(Home {
+        base,
+        class: c,
+        unit_type,
+        squadron: s.count,
+    })
 }
 
 /// The air cover: a flight of up to `count` aircraft starting `AIR_START_M` from the target
@@ -668,61 +568,76 @@ pub(super) fn build_air(
     Air { units: out, base }
 }
 
-/// The seats: a line abreast `range_m` ahead of the target on its course, facing it, each
-/// with a first waypoint towards it.
-pub(super) fn build_seats(
-    roster: &Roster,
-    place: &Place,
-    range_m: f64,
-    seats: usize,
-    boat: &RosterClass,
-    date: u32,
-    sides: u32,
-) -> Vec<UnitOut> {
-    let ahead = (
-        place.centre.0 + place.dir.0 * range_m,
-        place.centre.1 + place.dir.1 * range_m,
-    );
-    let perp = (-place.dir.1, place.dir.0);
-    let facing = (-place.dir.0, -place.dir.1);
-    let label = if boat.display_name.is_empty() {
-        boat.class_name.as_str()
-    } else {
-        boat.display_name.as_str()
-    };
-    (0..seats)
-        .map(|i| {
-            let off = (i as f64 - (seats as f64 - 1.0) * 0.5) * SEAT_SPACING_M;
-            let p = (ahead.0 + perp.0 * off, ahead.1 + perp.1 * off);
-            UnitOut {
-                name: format!("{label}#{}", i + 1),
-                class: boat.class_name.clone(),
-                type_code: if boat.type_code >= 0 {
-                    boat.type_code
-                } else {
-                    SUBMARINE_TYPE
-                },
-                origin: boat.origin.clone(),
-                side: roster.side_of(&boat.origin, sides).unwrap_or(SEAT_SIDE),
-                commander: true,
-                cargo_ext: -1,
-                cargo_int: -1,
-                cfg_date: date,
-                long: p.0,
-                lat: p.1,
-                height: SEAT_HEIGHT_M,
-                heading_deg: bearing(p, place.centre),
+/// What every seat shares: the boat class and the dates.
+pub(super) struct SeatKind<'a> {
+    pub roster: &'a Roster,
+    pub boat: &'a RosterClass,
+    /// The battle's date.
+    pub date: u32,
+    /// The date the sides are read at ([`side_date`]).
+    pub sides: u32,
+}
+
+impl SeatKind<'_> {
+    /// Seat `i`: `[Unit i+1]`, the commander, at `at`, heading for the target's `centre`,
+    /// with one first waypoint `to`.
+    pub(super) fn unit(
+        &self,
+        i: usize,
+        at: (f64, f64),
+        centre: (f64, f64),
+        to: (f64, f64),
+    ) -> UnitOut {
+        let boat = self.boat;
+        let label = if boat.display_name.is_empty() {
+            boat.class_name.as_str()
+        } else {
+            boat.display_name.as_str()
+        };
+        UnitOut {
+            name: format!("{label}#{}", i + 1),
+            class: boat.class_name.clone(),
+            type_code: if boat.type_code >= 0 {
+                boat.type_code
+            } else {
+                SUBMARINE_TYPE
+            },
+            origin: boat.origin.clone(),
+            side: self
+                .roster
+                .side_of(&boat.origin, self.sides)
+                .unwrap_or(SEAT_SIDE),
+            commander: true,
+            cargo_ext: -1,
+            cargo_int: -1,
+            cfg_date: self.date,
+            long: at.0,
+            lat: at.1,
+            height: SEAT_HEIGHT_M,
+            heading_deg: bearing(at, centre),
+            speed_kn: SEAT_SPEED_KN,
+            crew_rating: 3,
+            waypoints: vec![Wp {
                 speed_kn: SEAT_SPEED_KN,
-                crew_rating: 3,
-                waypoints: vec![Wp {
-                    speed_kn: SEAT_SPEED_KN,
-                    long: p.0 + facing.0 * SEAT_LEG_M,
-                    lat: p.1 + facing.1 * SEAT_LEG_M,
-                    height: SEAT_HEIGHT_M,
-                }],
-            }
-        })
-        .collect()
+                long: to.0,
+                lat: to.1,
+                height: SEAT_HEIGHT_M,
+            }],
+        }
+    }
+}
+
+/// The country a fallback group is taken from: the first allied one of the data's random
+/// groups at `date`.
+pub(super) fn fallback_origin(campaign: &Campaign, date: u32) -> String {
+    campaign
+        .random_groups()
+        .flat_map(|g| g.units.iter())
+        .map(|u| u.origin.as_str())
+        .filter(|o| campaign.roster().side_of(o, date) == Some(ALLIED))
+        .min()
+        .unwrap_or_default()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -750,33 +665,5 @@ mod tests {
         assert!((bearing((0.0, 0.0), (0.0, 10.0))).abs() < 1e-9);
         assert!((bearing((0.0, 0.0), (10.0, 0.0)) - 90.0).abs() < 1e-9);
         assert!((bearing((0.0, 0.0), (-10.0, 0.0)) - 270.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn seats_face_the_target_in_a_line() {
-        let place = fallback_place(Kind::Convoy, &mut Draw::new(3), "British");
-        let mut roster = Roster::default();
-        roster.add(RosterClass {
-            class_name: "SSTest".into(),
-            origin: "German".into(),
-            category: "Submarine".into(),
-            type_code: 200,
-            appearance: 0,
-            disappearance: 99_999_999,
-            display_name: "Type Test".into(),
-            hulls: Vec::new(),
-        });
-        let boat = roster.class("German", "SSTest").unwrap().clone();
-        let seats = build_seats(&roster, &place, 15_000.0, 4, &boat, 19_420_101, 19_420_101);
-        assert_eq!(seats.len(), 4);
-        assert!(seats.iter().all(|s| s.commander && s.class == "SSTest"));
-        assert_eq!(seats[0].name, "Type Test#1");
-        for s in &seats {
-            let dist = (s.long - place.centre.0).hypot(s.lat - place.centre.1);
-            assert!((14_000.0..25_000.0).contains(&dist), "{dist}");
-            assert_eq!(s.waypoints.len(), 1);
-        }
-        let gap = (seats[1].long - seats[0].long).hypot(seats[1].lat - seats[0].lat);
-        assert!((gap - SEAT_SPACING_M).abs() < 1e-6);
     }
 }

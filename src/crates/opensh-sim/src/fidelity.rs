@@ -211,6 +211,8 @@ switches! {
     CrewLife = "crew_life", Extra;
     /// The player hears the pings of two enemy ships at a time, not one.
     TwoPingersHeard = "two_pingers_heard", Extra;
+    /// Generated battles take OpenSH's own composition: a template's leg in six months, the seats in a line at the chosen range.
+    GeneratedMissionPreset = "generated_mission_preset", Extra;
 }
 
 impl Switch {
@@ -419,6 +421,7 @@ mod tests {
             ("mid_patrol_refit", Switch::MidPatrolRefit),
             ("crew_life", Switch::CrewLife),
             ("two_pingers_heard", Switch::TwoPingersHeard),
+            ("generated_mission_preset", Switch::GeneratedMissionPreset),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

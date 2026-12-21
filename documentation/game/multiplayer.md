@@ -85,7 +85,9 @@ the built battle at a later frame, sends the start and loads it; a client's rebu
 host's start runs on a worker too, the room showing "Changing Files"):
 
 1. The mission text: the chosen mission, or the generated battle for the number of players
-   (its first player's class, else the first class of the boat list the generator takes).
+   (its first player's class, else the first class of the boat list the generator takes),
+   composed as the session's game rules say (`generated::Composition::of`: the search, or the
+   preset under the extra `generated_mission_preset`; `../campaign/generated.md`).
 2. The seats: player *n* (lobby order, host first) takes seat *n* with their class
    (`seats::apply_seats`).
 3. The scenario loaded seated with the session's seed: every commander submarine a crewed

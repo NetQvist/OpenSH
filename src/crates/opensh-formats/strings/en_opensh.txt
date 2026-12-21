@@ -248,6 +248,7 @@
 90559=Refit during a patrol
 90560=Crew life
 90561=Two pingers heard
+90562=Generated battles preset
 90570=The realistic vulnerability and sinking switches also scale the damage taken and the sinking time
 90571=Every depth-charge burst deafens the sonars and hydrophones near it for a while
 90572=The command room's crew efficiency scales diving and steering
@@ -270,6 +271,7 @@
 90589=Ports, foreign ports and supply ships alongside refit the boat in full (torpedoes, fuel, repairs, guns) and the patrol goes on
 90590=Men walk to and from their seats, tired men move slower and faces show the crew's morale and fatigue
 90591=The player hears the pings of two enemy ships at a time, not one
+90592=Generated battles take OpenSH's own composition: a template's leg in six months, the seats in a line at the chosen range
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

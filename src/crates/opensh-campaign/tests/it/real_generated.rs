@@ -3,7 +3,9 @@
 //! `cargo test --release -p opensh-campaign real_generated -- --ignored --nocapture`.
 
 use opensh_campaign::Campaign;
-use opensh_campaign::generated::{BattleChoices, GeneratedBattle, generate_with, option_counts};
+use opensh_campaign::generated::{
+    BattleChoices, Composition, GeneratedBattle, generate_by, generate_with, option_counts,
+};
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::mission::{self, mis};
 use opensh_testkit::{par_map, par_sets};
@@ -38,12 +40,65 @@ struct AirCounts {
     with_base: usize,
 }
 
-/// Checks one choice combination with `seats` seats; returns its counts and its printed lines.
+/// `YYYYMMDD` of `days` after the 1st of `year_month` (`YYYYMM`).
+fn days_after(year_month: u32, days: i64) -> u32 {
+    opensh_campaign::CampaignTime::from_codes(i64::from(year_month) * 100 + 1, 1200)
+        .unwrap()
+        .plus_minutes((days * 1440) as f64)
+        .date_code()
+}
+
+/// The search's bounds: the date within 186 days of the start, at least 100 km of the
+/// group's route ahead, the seats 2 to 6 km from the target within 45 degrees of its course.
+fn check_search(label: &str, c: &BattleChoices, b: &GeneratedBattle, file: &mis::MisFile) {
+    let start = days_after(c.year_month, 0);
+    assert!(
+        (start..days_after(c.year_month, 186)).contains(&b.date),
+        "{label} {c:?}: {}",
+        b.date
+    );
+    let lead = &file.groups[0].units[0];
+    let mut at = (lead.long, lead.lat);
+    let mut ahead = 0.0;
+    for w in &lead.waypoints {
+        ahead += (w.long - at.0).hypot(w.lat - at.1);
+        at = (w.long, w.lat);
+    }
+    assert!(ahead >= 99_000.0, "{label} {c:?}: {ahead} m of route ahead");
+    // The group's centre: about the mean of its main ships (the first units; the merchant
+    // columns are centred on it, a part-filled last row aside).
+    let ships = &file.groups[0].units[..b.target_units - b.escort_units];
+    let n = ships.len() as f64;
+    let centre = (
+        ships.iter().map(|u| u.long).sum::<f64>() / n,
+        ships.iter().map(|u| u.lat).sum::<f64>() / n,
+    );
+    let course = lead.heading_deg;
+    for s in file.units.iter().filter(|u| u.commander) {
+        let off = (s.long - centre.0, s.lat - centre.1);
+        let dist = off.0.hypot(off.1);
+        let bearing = off.0.atan2(off.1).to_degrees();
+        let diff = (bearing - course + 540.0).rem_euclid(360.0) - 180.0;
+        // The columns' mean may sit up to about half a spacing off the drawn centre.
+        assert!(
+            (1_000.0..7_000.0).contains(&dist),
+            "{label} {c:?}: seat {dist} m"
+        );
+        assert!(
+            diff.abs() < 70.0,
+            "{label} {c:?}: seat {diff} deg off the course"
+        );
+    }
+}
+
+/// Checks one choice combination with `seats` seats by `composition`; returns its counts and
+/// its printed lines.
 fn check(
     label: &str,
     vfs: &Vfs,
     campaign: &Campaign,
     catalog: &UnitCatalog,
+    composition: Composition,
     seats: usize,
     c: BattleChoices,
 ) -> (AirCounts, String) {
@@ -51,11 +106,14 @@ fn check(
     let mut counts = AirCounts::default();
     let mut log = String::new();
     {
-        let b: GeneratedBattle = generate_with(vfs, campaign, &c, seats, "SSTypeVIIC")
-            .unwrap_or_else(|e| panic!("{label} {c:?}: {e}"));
-        let again = generate_with(vfs, campaign, &c, seats, "SSTypeVIIC").unwrap();
+        let b: GeneratedBattle = generate_by(vfs, campaign, composition, &c, seats, "SSTypeVIIC")
+            .unwrap_or_else(|e| panic!("{label} {composition:?} {c:?}: {e}"));
+        let again = generate_by(vfs, campaign, composition, &c, seats, "SSTypeVIIC").unwrap();
         assert_eq!(b, again, "{label}: not deterministic");
         let file = mis::parse(b.mis_text.as_bytes()).unwrap();
+        if composition == Composition::Search {
+            check_search(label, &c, &b, &file);
+        }
         assert!(
             file.dropped_units.is_empty(),
             "{label} {:?}",
@@ -115,7 +173,7 @@ fn check(
         }
         writeln!(
             log,
-            "{label}: {} on {} {:02}:{:02}: {} ships ({} escorts), {} aircraft, {} seats",
+            "{label} {composition:?}: {} on {} {:02}:{:02}: {} ships ({} escorts), {} aircraft, {} seats",
             b.title,
             b.date,
             b.time.0,
@@ -139,13 +197,19 @@ fn real_generated_battles_load_with_seats_and_target() {
     let outs = par_sets(|label, vfs| {
         let campaign = Campaign::load(vfs).unwrap();
         let catalog = UnitCatalog::build(vfs);
-        // Every (seats, combination) is independent: all at once, merged in order.
-        let jobs: Vec<(usize, BattleChoices)> = [1, 4, 8]
-            .into_iter()
-            .flat_map(|seats| combos().into_iter().map(move |c| (seats, c)))
-            .collect();
-        let results = par_map(&jobs, |(seats, c)| {
-            check(label, vfs, &campaign, &catalog, *seats, *c)
+        // Every (composition, seats, combination) is independent: all at once, merged in
+        // order.
+        let jobs: Vec<(Composition, usize, BattleChoices)> =
+            [Composition::Search, Composition::Preset]
+                .into_iter()
+                .flat_map(|k| {
+                    [1, 4, 8]
+                        .into_iter()
+                        .flat_map(move |seats| combos().into_iter().map(move |c| (k, seats, c)))
+                })
+                .collect();
+        let results = par_map(&jobs, |(k, seats, c)| {
+            check(label, vfs, &campaign, &catalog, *k, *seats, *c)
         });
         let mut counts = AirCounts::default();
         let mut out = String::new();

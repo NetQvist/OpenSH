@@ -202,8 +202,12 @@ pub fn seat_choices(players: &[Player]) -> Vec<SeatChoice> {
 }
 
 /// The mission text of the session's mode for `players` seats, before the seats are
-/// applied, and its title.
-fn mission_text(vfs: &Vfs, spec: &BattleSpec) -> Result<(String, String)> {
+/// applied, and its title; a generated battle by `composition`.
+fn mission_text(
+    vfs: &Vfs,
+    spec: &BattleSpec,
+    composition: generated::Composition,
+) -> Result<(String, String)> {
     match &spec.mode {
         GameMode::Mission(name) => {
             let m = list_missions(vfs, &spec.lang)
@@ -229,8 +233,8 @@ fn mission_text(vfs: &Vfs, spec: &BattleSpec) -> Result<(String, String)> {
                 .chain(super::lobby::boat_classes(vfs).into_iter().map(|b| b.class));
             let mut last = None;
             for class in classes {
-                match generated::generate_with(vfs, &campaign, &choices, spec.players.len(), &class)
-                {
+                let seats = spec.players.len();
+                match generated::generate_by(vfs, &campaign, composition, &choices, seats, &class) {
                     Ok(b) => return Ok((b.mis_text, b.title)),
                     Err(e) => last = Some(e),
                 }
@@ -276,7 +280,8 @@ pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> 
     }
     let (fidelity, tunables) =
         super::lobby::outcome_of(&spec.rules).context("the session's game rules")?;
-    let (text, title) = mission_text(vfs, spec)?;
+    let composition = generated::Composition::of(&fidelity);
+    let (text, title) = mission_text(vfs, spec, composition)?;
     let choices = seat_choices(&spec.players);
     let seated = seats::apply_seats(&text, &choices).context("the battle's seats")?;
     let mut scenario = scenario_of(vfs, &seated, spec.seed)?;
