@@ -424,6 +424,8 @@ struct Runner {
     limits: crate::profile::CompressionLimits,
     /// The game-side ceilings: land near, the boat hunted, contacts, damage, the crew.
     watch: crate::compression_watch::CompressionWatch,
+    /// The player's supplies running out (`crate::supply_cut`).
+    supplies: crate::supply_cut::SupplyCut,
     /// The ceiling the watch holds now, the transit rule's included (`None`: none; the
     /// data's `Maximum` unless the transit levels are free,
     /// `CompressionWatch::held`): a compression asked above it is held at it.
@@ -484,6 +486,7 @@ impl Runner {
             patrol: None,
             limits,
             watch,
+            supplies: Default::default(),
             ceiling,
             behind: false,
             record: None,
@@ -750,6 +753,11 @@ impl Runner {
         // A campaign news message drops compression where the data set says so (stock ×1,
         // the packs not at all).
         let radio_cap = radio.then(|| self.limits.news_cap()).flatten();
+        // The battery, the fuel or an air running out drops it once.
+        let supply_cap = self
+            .supplies
+            .passed(&self.state)
+            .then_some(crate::supply_cut::SUPPLY_CUT);
         // The situations that hold a ceiling while they last: land close by, an enemy
         // hunting the boat, damage, a worn-out crew; above the data's maximum also a contact
         // held (reads the state only).
@@ -763,6 +771,7 @@ impl Runner {
             .into_iter()
             .chain(radio_cap)
             .chain(radio_report)
+            .chain(supply_cap)
             .chain(self.ceiling)
             .min()
             .filter(|&m| m < self.compression)

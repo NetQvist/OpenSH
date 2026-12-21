@@ -30,7 +30,8 @@ on aground pounds and reports new damage every few seconds; stopped, she lies qu
 the boat the hull creaks (creak level 2 for a gentle touch, 4 for a damaging one;
 `audio.rs`). The navigator reports "Depth under keel is N meters" (`Report::DepthUnderKeel`,
 string 4705, voice `Depth_under_keel_is`; the navigator has no digit lines, so the number is
-text only) when asked (a navigator officer order with "keel" in its name) and once when
+text only), from 1000 m on that it is deeper than 1000 meters (4706; the sounder finds no bottom,
+*reference*), when asked with the echo sounder's ping (`game/sound.md`, "Interface sounds"; a navigator officer order with "keel" in its name) and once when
 less than 20 m of water is under a submerged boat's keel (*our threshold*; again after more
 than 30 m).
 

@@ -72,6 +72,7 @@ pub mod cli;
 pub use opensh_present::combat;
 pub mod compression_watch;
 pub mod config;
+mod supply_cut;
 pub use opensh_player::controls;
 pub mod crash;
 pub mod debug_weather;

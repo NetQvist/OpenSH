@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Water under the keel (metres) from which the echo sounder finds no bottom: the data's own
+/// line says it is deeper than this (*reference*).
+const SOUNDING_LIMIT: u32 = 1000;
+
 impl Report {
     /// The log line: the line's text with the officer's code; empty if the set has no
     /// such line (nothing is shown or said then).
@@ -148,6 +152,9 @@ impl Report {
             Self::Survivors => m.text(own::SURVIVORS).into(),
             Self::StarShell => m.text(own::STAR_SHELL).into(),
             Self::ShallowWaters => m.text(id::SHALLOW_WATERS).into(),
+            Self::DepthUnderKeel(d) if d >= SOUNDING_LIMIT => {
+                m.line(id::DEPTH_UNDER_KEEL + 1, &[&SOUNDING_LIMIT.to_string()])
+            }
             Self::DepthUnderKeel(d) => m.line(id::DEPTH_UNDER_KEEL, &[&d.to_string()]),
             Self::Hedgehog => m.text(own::HEDGEHOG).into(),
             Self::NearestVisual(Some((b, range))) => m.line(
@@ -272,6 +279,7 @@ impl Report {
         match *self {
             Self::BatteryLow(p) => percent(text::BATTERY_DOWN, p),
             Self::BatteryEmpty => m.text(text::BATTERY_DOWN + 1).into(),
+            Self::BatteryRecharged(p) => percent(text::BATTERY_RECHARGED, p),
             Self::Fuel {
                 percent: p,
                 range_nm,

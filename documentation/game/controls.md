@@ -219,7 +219,7 @@ the menus' "Weather"): the navigator's weather summary (string 4128, text only),
 graphs' `Report_weather` order to the simulation (OAE's aerial goes up,
 `simulation/fittings.md`). OAE's `Report_nearest_visual_contact` (Ctrl+Q; the watch
 officer's "Nearest visual contact"): "Nearest visual contact at bearing NNN, range N
-meters!" (string 4616: the nearest ship or boat held in sight, true bearing, the range
+meters!" (string 4616: the nearest ship or boat held in sight, bearing off the bow, the range
 rounded as the set's officers round it) or "No visual contact!" (4617; also while dived:
 the report is for the surface); no voice line in the data. OAE's
 `Radar_rotate` (the wheel, key code `0x05`, "M.wheel"; `KeyMap::wheel_bound`): on the radar

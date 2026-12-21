@@ -15,6 +15,15 @@ impl CareerRun {
         f
     }
 
+    /// The display name of a class in the messages' language.
+    fn class_name(&mut self, vfs: &Vfs, class: &str) -> String {
+        let lang = &self.lang;
+        self.class_names
+            .get_or_insert_with(|| ClassNames::load(vfs, lang))
+            .name(class)
+            .to_string()
+    }
+
     /// Ships and boats the player sank since the last call: a death is the player's when
     /// the player's torpedo, shell or hull hit it (`opensh_sim::credit`); groundings,
     /// mines, collisions among others and other boats' torpedoes are not.
@@ -25,6 +34,7 @@ impl CareerRun {
         catalog: &UnitCatalog,
         t: CampaignTime,
     ) {
+        let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
         for (i, u) in state.units.iter().enumerate() {
             let id = UnitId(i as u32);
             if u.alive
@@ -39,6 +49,7 @@ impl CareerRun {
                 continue;
             }
             self.counted.insert(id);
+            let place = origin.offset(state.bodies[i].position).wrapped().to_geo();
             // An aircraft the player shot down counts for `CompletedPatrol` and crew experience,
             // and pays its own `RenownAwarded` times its side's factor like a ship, but adds no
             // tonnage and is not listed (`documentation/open-values/career.md`).
@@ -54,6 +65,10 @@ impl CareerRun {
                         },
                         renown_awarded: fig.renown,
                     });
+                    let name = self.class_name(vfs, &class.name);
+                    let words = |id: u32| self.texts.text(id);
+                    let text = sea_log::aircraft_down(&words, place, &name);
+                    self.log_entry(SeaEntry::dated(t, text));
                 }
                 continue;
             }
@@ -113,14 +128,20 @@ impl CareerRun {
             for l in lines {
                 self.radio(t, l);
             }
+            if kill.kind != KillKind::Other {
+                let name = self.class_name(vfs, &kill.class);
+                let words = |id: u32| self.texts.text(id);
+                let text = sea_log::ship_sunk(&words, place, &name, kill.tonnage);
+                self.log_entry(SeaEntry::dated(t, text));
+            }
             self.tracker.add_kill(kill);
         }
     }
 
     /// Headquarters' one answer to a status report, when due (`hq::StatusReplies`): in the
     /// packs the line their table chooses by the patrol's tonnage, the hull and the fuel now
-    /// (`hq::status_answer`); in stock "Keep up the good work!" for a patrol with enemy
-    /// tonnage sunk, "Be more aggressive!" without. The tonnage is the counted kills'
+    /// (`hq::status_answer`); in stock the line fixed as the report was sent
+    /// (`hq::StockAnswer`). The tonnage is the counted kills'
     /// ([`Kill::counted`]: a submarine sunk counts in neither).
     fn status_reply_due(&mut self, t: CampaignTime, state: &SimState) {
         use opensh_campaign::career::hq;
@@ -146,7 +167,7 @@ impl CareerRun {
                 n,
             )
         } else {
-            hq::stock_status_answer(&self.texts, enemy_tonnage_sunk(&self.tracker.kills))
+            hq::stock_status_answer(&self.texts, self.status_replies.stock)
         };
         if let Some(line) = line {
             self.radio(t, line);
@@ -240,7 +261,7 @@ fn standing_tonnage(kills: &[Kill]) -> f64 {
 
 /// Whether the patrol sank enemy tonnage, for stock's status answer: a counted kill
 /// ([`Kill::counted`]) of the enemy with tonnage.
-fn enemy_tonnage_sunk(kills: &[Kill]) -> bool {
+pub(super) fn enemy_tonnage_sunk(kills: &[Kill]) -> bool {
     kills
         .iter()
         .any(|k| k.counted() && k.side == KillSide::Allied && k.tonnage > 0.0)
@@ -346,6 +367,7 @@ mod tests {
 
     #[test]
     fn a_submarine_sunk_alone_is_no_tonnage_for_the_status_answer() {
+        use opensh_campaign::career::hq;
         let only = [submarine(750.0)];
         assert_eq!(standing_tonnage(&only), 0.0);
         assert!(!enemy_tonnage_sunk(&only));
@@ -353,8 +375,11 @@ mod tests {
             b"[STRINGS]\r\n4193=BdU\r\n4197=More.\r\n4198=Good.\r\n",
         ));
         assert_eq!(
-            opensh_campaign::career::hq::stock_status_answer(&texts, enemy_tonnage_sunk(&only))
-                .as_deref(),
+            hq::stock_status_answer(
+                &texts,
+                hq::StockAnswer::by_tonnage(enemy_tonnage_sunk(&only))
+            )
+            .as_deref(),
             Some("BdU: More.")
         );
         let both = [submarine(750.0), sunk(4_000.0)];

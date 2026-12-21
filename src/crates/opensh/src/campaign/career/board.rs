@@ -9,6 +9,8 @@ pub struct BoardSync {
     /// the data's own log line for it, if it has one (a headquarters message that is not a
     /// contact report, "Radio Message Received").
     pub new_radio: Vec<(String, Option<String>)>,
+    /// Entries of the captain's log new since the last sync, as its page shows them.
+    pub new_log: Vec<String>,
     /// The patrol ended (reported once).
     pub ended: Option<PatrolEnd>,
 }
@@ -19,6 +21,7 @@ pub struct BoardReader {
     pub(super) board: SharedBoard,
     pub(super) revision: u64,
     pub(super) radio_seen: usize,
+    pub(super) log_seen: usize,
     pub(super) end_seen: bool,
     /// The port the dock prompt was last shown for.
     pub(super) port_seen: Option<String>,
@@ -35,6 +38,7 @@ impl BoardReader {
             board,
             revision: u64::MAX,
             radio_seen: 0,
+            log_seen: 0,
             end_seen: false,
             port_seen: None,
             radio_plot_seen: u64::MAX,
@@ -51,11 +55,21 @@ impl BoardReader {
         orders_of(&b)
     }
 
-    /// Counts the board's radio messages as shown already (a loaded save restored the
-    /// radio page and the message log with them).
-    pub fn mark_radio_seen(&mut self) {
+    /// Counts the board's radio messages and log entries as shown already (a loaded save
+    /// restored the radio page, the message log and the captain's log with them).
+    pub fn mark_seen(&mut self) {
         if let Ok(b) = self.board.lock() {
             self.radio_seen = b.radio.len();
+            self.log_seen = b.sea_log.len();
+        }
+    }
+
+    /// The captain writes `text` into his log at `t`: the next sync shows it (paused or
+    /// not), and it is kept with the patrol's own entries.
+    pub fn note(&self, t: CampaignTime, text: String) {
+        if let Ok(mut b) = self.board.lock() {
+            b.sea_log.push(SeaEntry::dated(t, text));
+            b.revision += 1;
         }
     }
 
@@ -146,9 +160,11 @@ impl BoardReader {
         self.board.lock().ok().and_then(|b| b.goal.clone())
     }
 
-    /// Updates `orders` and appends new radio messages to `radio` when the board changed.
+    /// Updates `orders` and appends new radio messages to `radio` when the board changed;
+    /// `words` are the set's texts (the dates over the log's entries).
     pub fn sync(
         &mut self,
+        words: sea_log::Words<'_>,
         orders: &mut Option<opensh_ui::hud::OrdersModel>,
         radio: &mut opensh_ui::hud::SharedList<opensh_ui::hud::LogLine>,
     ) -> BoardSync {
@@ -177,6 +193,9 @@ impl BoardReader {
                 .push((opensh_campaign::world::plain(text).to_string(), e.log_line));
         }
         self.radio_seen = b.radio.len();
+        let new = b.sea_log.iter().skip(self.log_seen);
+        out.new_log.extend(new.map(|e| e.page(words)));
+        self.log_seen = b.sea_log.len();
         if !self.end_seen && b.ended.is_some() {
             self.end_seen = true;
             out.ended = b.ended.clone();
@@ -243,7 +262,7 @@ mod tests {
         let mut reader = BoardReader::new(board);
         let mut orders = None;
         let mut radio = opensh_ui::hud::SharedList::default();
-        let s = reader.sync(&mut orders, &mut radio);
+        let s = reader.sync(&|_| String::new(), &mut orders, &mut radio);
         let got: Vec<(RadioCategory, &str)> = radio
             .iter()
             .map(|l| (l.category, l.text.as_str()))
@@ -262,5 +281,29 @@ mod tests {
             radio_category("Report sent."),
             (RadioCategory::Received, "Report sent.")
         );
+    }
+
+    /// The patrol's own entries and the captain's come once each, in order; a loaded save
+    /// brings none of them again.
+    #[test]
+    fn the_captains_log_shows_each_entry_once() {
+        let words = |id: u32| if id == 691 { "January" } else { "" }.to_string();
+        let start = SeaEntry::plain(CampaignTime(0), "Patrol 1".to_string());
+        let board = Arc::new(Mutex::new(PatrolBoard {
+            sea_log: vec![start],
+            ..PatrolBoard::default()
+        }));
+        let mut reader = BoardReader::new(Arc::clone(&board));
+        let mut orders = None;
+        let mut radio = opensh_ui::hud::SharedList::default();
+        let mut sync = |r: &mut BoardReader| r.sync(&words, &mut orders, &mut radio).new_log;
+        assert_eq!(sync(&mut reader), ["Patrol 1"]);
+        let t = CampaignTime::from_ymd_hm(1940, 1, 2, 3, 4).unwrap();
+        reader.note(t, "Fog.".to_string());
+        assert_eq!(sync(&mut reader), ["January 2, 1940, 03:04|Fog."]);
+        assert!(sync(&mut reader).is_empty());
+        let mut loaded = BoardReader::new(board);
+        loaded.mark_seen();
+        assert!(sync(&mut loaded).is_empty());
     }
 }

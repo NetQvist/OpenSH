@@ -21,13 +21,18 @@ use opensh_sim::{
 };
 
 use crate::messages::{Messages, id};
-use crate::speech::{Allegiance, DeckWork, Report, Sighting, depth_order, whole_degrees};
+use crate::speech::{
+    Allegiance, DeckWork, Report, Sighting, depth_order, heard_off_bow, off_bow, whole_degrees,
+};
 
 mod observe;
 mod reports;
 mod status;
+mod steps;
 
 pub use status::{StatusReport, status_reports};
+pub use steps::runs_out;
+use steps::{Step, StepWatch};
 
 /// Lines kept.
 const CAPACITY: usize = 64;
@@ -39,15 +44,6 @@ const DEPTH_TOLERANCE: f64 = 1.5;
 const ORDER_EPSILON: f64 = 0.5;
 /// Share of the crush depth at which the chief engineer warns (our guess).
 const CRITICAL_DEPTH_SHARE: f64 = 0.9;
-/// Battery charge shares (percent) the chief engineer reports when passed downwards (our
-/// choice; the data has the "Battery down to %d%%" string but no thresholds).
-const BATTERY_STEPS: [u32; 3] = [30, 20, 10];
-/// Fuel, compressed-air and breathing-air shares (percent) the chief engineer reports when
-/// passed downwards (our choice; the data has the "... down to %d%%" strings but no
-/// thresholds; mod-pack documentation, clean-room rewrite, `oae/oae-edition-manual`: the
-/// engineer reports half fuel and critical fuel).
-const SUPPLY_STEPS: [u32; 3] = [50, 25, 10];
-
 /// The officers' report rules a data set brings (the profile's `[REPORTS]`,
 /// given to [`EventLog::new`]); `Default` is stock: ranges as measured, no smoke report.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -152,12 +148,11 @@ pub struct EventLog {
     /// Per equipment slot of the boat, the worst state reported (1 damaged, 2 destroyed;
     /// the simulation reports every further loss of health).
     equipment: std::collections::HashMap<u16, u8>,
-    /// Lowest battery step reported (percent; reset when charged above it again).
-    battery_warned: Option<u32>,
-    /// Lowest fuel, HP-air and breathing-air steps reported ([`SUPPLY_STEPS`]).
-    fuel_warned: Option<u32>,
-    air_warned: Option<u32>,
-    oxygen_warned: Option<u32>,
+    /// The steps of the battery, the fuel, the HP air and the breathing air reported.
+    battery: StepWatch,
+    fuel: StepWatch,
+    air: StepWatch,
+    breathing: StepWatch,
     /// The packs' oxygen model: the oxygen content (whole percent) last reported or seen
     /// ([`Report::OxygenPercent`]); `None` before the first look.
     oxygen_percent: Option<u32>,
@@ -307,26 +302,6 @@ fn in_sight(snapshot: &Snapshot, position: glam::DVec3, range: f64) -> bool {
     };
     let looking = p.surfaced || p.keel_depth <= opensh_sim::orders::periscope_depth(p) + 1.0;
     looking && near(snapshot, position, range)
-}
-
-/// The step of `steps` (percent, falling) that `share` has newly passed downwards, with
-/// the share in percent; step 0 is empty. `warned` keeps the lowest step reported; a step
-/// is armed again 5 points above it.
-fn passed_step(warned: &mut Option<u32>, share: f64, steps: &[u32]) -> Option<(u32, u32)> {
-    let percent = (share.clamp(0.0, 1.0) * 100.0).round() as u32;
-    if let Some(w) = *warned
-        && percent >= w + 5
-    {
-        *warned = steps.iter().copied().find(|s| percent < s + 5);
-    }
-    let reached = if percent == 0 {
-        Some(0)
-    } else {
-        steps.iter().copied().rev().find(|s| percent <= *s)
-    };
-    let step = reached.filter(|step| warned.is_none_or(|w| *step < w))?;
-    *warned = Some(step);
-    Some((step, percent))
 }
 
 impl EventLog {

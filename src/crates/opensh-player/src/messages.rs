@@ -148,7 +148,7 @@ pub mod id {
     pub const NAMED_READY: u32 = 708;
     /// An item back in service whose voice line says "intact".
     pub const NAMED_INTACT: u32 = 709;
-    /// Water under the keel in metres (the navigator).
+    /// Water under the keel in metres (the navigator; +1: deeper than the sounder reaches).
     pub const DEPTH_UNDER_KEEL: u32 = 4705;
     /// Shallow water warning (the navigator's line and voice clip). The data has no line for
     /// touching the bottom; this is the nearest.

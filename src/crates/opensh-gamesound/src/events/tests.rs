@@ -7,7 +7,7 @@ fn test_log() -> EventLog {
     const TABLE: &[u8] = b"[STRINGS]\n801=near\n802=mid\n803=far\n580=done\n596=seen\n\
         650=tube %d away\n706=running\n1014=full ahead\n1029=at %s m\n1032=scope depth\n\
         1035=dive dive\n2719=goals\n4191=radio\n4215=all done\n4400=rudder %s left\n\
-        4420=battery %d%%\n4421=battery flat\n4426=speed %s\n4427=to %s m\n\
+        4420=battery %d%%\n4421=battery flat\n4429=recharged %d%%\n4426=speed %s\n4427=to %s m\n\
         4428=heading %s\n810=ship %s, %s\n";
     EventLog::new(
         Messages::from_table(StringTable::parse(TABLE)),
@@ -491,6 +491,49 @@ fn sighting_uses_bearing_and_range_class() {
     assert_eq!(log.recent(1).next().unwrap().1, "WE: seen");
 }
 
+/// Every bearing the crew reports is off the bow, as the optics and the hydrophone turn.
+#[test]
+fn contacts_are_reported_off_the_bow() {
+    let at = |deg: f64| deg.to_radians();
+    let c = ContactView {
+        target: UnitId(1),
+        bearing: at(100.0),
+        range: 2500.0,
+    };
+    let mut s = snap(0, player(EngineOrder::Stop, None, 0.0), 0.0, vec![c]);
+    s.units[0].heading = at(130.0);
+    let observer = UnitId(0);
+    let mut log = test_log();
+    let target = UnitId(1);
+    let seen = event(0, SimEventKind::ContactGained { observer, target });
+    log.extend(&[seen], Some(&s));
+    let heard = opensh_sim::sensors::acoustic::SoundContactView {
+        target,
+        bearing: at(130.0),
+        class: opensh_sim::sensors::acoustic::ContactClass::Merchant,
+        speed: opensh_sim::sensors::acoustic::SpeedClass::Slow,
+        closing: true,
+        aspect: opensh_sim::sensors::acoustic::Aspect::Closing,
+        range: opensh_sim::sensors::acoustic::RangeClass::Medium,
+    };
+    let heard = event(
+        1,
+        SimEventKind::SoundContact {
+            observer,
+            contact: heard,
+        },
+    );
+    let mut own = test_log();
+    own.extend(&[heard], Some(&s));
+    let bearing = |log: &mut EventLog| match log.take_spoken()[0].1 {
+        Report::Spotted { bearing, .. } => bearing,
+        Report::SoundContact(c) => crate::speech::whole_degrees(c.bearing),
+        ref r => panic!("{r:?}"),
+    };
+    assert_eq!(bearing(&mut log), 330);
+    assert_eq!(bearing(&mut own), 0, "dead ahead");
+}
+
 #[test]
 fn torpedo_fired_then_running_and_battery_steps() {
     let mut log = test_log();
@@ -507,7 +550,8 @@ fn torpedo_fired_then_running_and_battery_steps() {
     log.extend(&[fired], Some(&s));
     assert_eq!(texts(&log, 2), ["WE: tube 2 away", "WE: running"]);
     let mut log = test_log();
-    for (i, charge) in [0.5, 0.31, 0.29, 0.25, 0.19, 0.4, 0.28, 0.0]
+    // The first look only starts the log, the second tells where the battery stands.
+    for (i, charge) in [0.6, 0.6, 0.5, 0.25, 0.4, 0.1, 0.05, 0.0, 0.5, 0.99]
         .iter()
         .enumerate()
     {
@@ -518,10 +562,12 @@ fn torpedo_fired_then_running_and_battery_steps() {
     assert_eq!(
         texts(&log, 9),
         [
-            "CE: battery 29%",
-            "CE: battery 19%",
-            "CE: battery 28%",
-            "CE: battery flat"
+            "CE: battery 50%",
+            "CE: battery 25%",
+            "CE: battery 10%",
+            "CE: battery flat",
+            "CE: recharged 50%",
+            "CE: recharged 100%"
         ]
     );
     assert!(
@@ -960,4 +1006,16 @@ fn the_report_after_a_substituted_one_is_said_normally() {
     ] {
         assert_eq!(r.utterance().unwrap().first_phrase(), Some(phrase));
     }
+}
+
+/// From 1000 m under the keel the navigator says that it is deeper, whatever the depth.
+#[test]
+fn the_sounder_finds_no_bottom_from_a_thousand_metres() {
+    let m = Messages::from_table(StringTable::parse(
+        b"[STRINGS]\n4705=%d under her\n4706=over %d\n",
+    ));
+    let said = |d: u32| Report::DepthUnderKeel(d).text(&m);
+    assert!(said(999).ends_with("999 under her"), "{}", said(999));
+    assert!(said(1000).ends_with("over 1000"), "{}", said(1000));
+    assert!(said(4200).ends_with("over 1000"), "{}", said(4200));
 }

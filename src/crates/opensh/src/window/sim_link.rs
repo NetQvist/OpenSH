@@ -418,7 +418,8 @@ impl Game {
                 .observe(&p.combat, p.snapshot.tick.seconds());
             self.scene.combat.on_events(&p.events, &p.snapshot);
             self.scene.combat_view = p.combat.clone();
-            if p.mission.is_some() {
+            if let Some(m) = &p.mission {
+                self.log_kills(m, &p.snapshot);
                 self.mission = p.mission.clone();
             }
             self.detected = p.player_detected;
@@ -486,7 +487,12 @@ impl Game {
         }
         self.leave_flooded_station();
         if let Some(b) = self.board.as_mut() {
-            let s = b.sync(&mut self.hud.orders, &mut self.hud.radio);
+            let messages = self.log.messages();
+            let words = |id: u32| messages.text(id).to_string();
+            let s = b.sync(&words, &mut self.hud.orders, &mut self.hud.radio);
+            for entry in s.new_log {
+                self.hud.captains_log.push(entry);
+            }
             self.hud.dirty |= s.changed;
             if let Some(snap) = self.link.interp.latest() {
                 let tick = snap.tick;

@@ -608,14 +608,9 @@ struct Launcher {
 /// Places of the bow room's internal store a U-tanker loads ([`WeaponsState::restock_tanker`]).
 pub const TANKER_PLACES: usize = 4;
 
-/// The torpedo kind most common aboard a launcher (tubes and stores; ties to the first),
-/// `None` without kinds.
-fn common_kind(l: &Launcher) -> Option<usize> {
-    if l.kinds.is_empty() {
-        return None;
-    }
-    let mut count = vec![0usize; l.kinds.len()];
-    let aboard = l.tubes.iter().filter_map(|t| t.loaded).chain(
+/// The kinds of the torpedoes aboard a launcher: tubes, reserves and the stores outside.
+fn aboard(l: &Launcher) -> impl Iterator<Item = usize> + '_ {
+    l.tubes.iter().filter_map(|t| t.loaded).chain(
         l.fore_reserve
             .iter()
             .chain(&l.aft_reserve)
@@ -623,8 +618,17 @@ fn common_kind(l: &Launcher) -> Option<usize> {
             .chain(&l.aft_external)
             .flatten()
             .copied(),
-    );
-    for k in aboard {
+    )
+}
+
+/// The torpedo kind most common aboard a launcher (tubes and stores; ties to the first),
+/// `None` without kinds.
+fn common_kind(l: &Launcher) -> Option<usize> {
+    if l.kinds.is_empty() {
+        return None;
+    }
+    let mut count = vec![0usize; l.kinds.len()];
+    for k in aboard(l) {
         if let Some(c) = count.get_mut(k) {
             *c += 1;
         }
@@ -970,6 +974,14 @@ impl WeaponsState {
         put
     }
 
+    /// Torpedoes aboard a unit: in the tubes, the internal reserves and the stores outside.
+    pub fn torpedoes_aboard(&self, id: UnitId) -> usize {
+        match self.launchers.get(id.index()) {
+            Some(Some(l)) => aboard(l).count(),
+            _ => 0,
+        }
+    }
+
     /// Torpedoes left in the internal reserves of a unit (bow room, stern room).
     pub fn reserves(&self, id: UnitId) -> (usize, usize) {
         match self.launchers.get(id.index()) {
@@ -1062,6 +1074,8 @@ mod tests {
         w.on_spawn(UnitId(0), &boat);
         w.on_spawn(UnitId(1), &torpedo("A"));
         assert_eq!(w.reserves(UnitId(0)), (2, 0));
+        assert_eq!(w.torpedoes_aboard(UnitId(0)), 4, "tubes and stores");
+        assert_eq!(w.torpedoes_aboard(UnitId(1)), 0);
         // Bow room first, then the stern room; the kind most common aboard (B: 3 of 4).
         assert_eq!(w.restock(UnitId(0), 3), 3);
         assert_eq!(w.reserves(UnitId(0)), (4, 1));

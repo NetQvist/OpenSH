@@ -206,6 +206,12 @@ pub enum LogEvent {
         /// Medals.
         medals: u32,
     },
+    /// An entry of the captain's log at sea (`super::sea_log`), kept with the career when
+    /// the patrol ends.
+    AtSea {
+        /// The words (`|` breaks a line).
+        text: String,
+    },
     /// The captain moved to another flotilla (its menu string).
     Transferred {
         /// Flotilla name string.
@@ -220,6 +226,15 @@ pub enum LogEvent {
 }
 
 impl Career {
+    /// The boat's name: her hull's (`U 48`), without one her version's.
+    pub fn boat(&self) -> &str {
+        if self.hull.is_empty() {
+            &self.boat_name
+        } else {
+            &self.hull
+        }
+    }
+
     /// Adds a log entry at the career's date.
     pub fn log(&mut self, event: LogEvent) {
         let at = self.date;

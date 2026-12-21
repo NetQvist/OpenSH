@@ -20,6 +20,7 @@ pub mod hq;
 mod patrol;
 pub mod requests;
 mod rules;
+pub mod sea_log;
 mod state;
 #[cfg(test)]
 pub(crate) mod tests;

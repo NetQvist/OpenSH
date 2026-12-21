@@ -291,48 +291,37 @@ impl EventLog {
         }
     }
 
-    /// Battery steps passed downwards (and empty).
+    /// Battery steps passed: falling, out, recharged.
     fn observe_battery(&mut self, charge: f64, reports: &mut Vec<Report>) {
-        if let Some((step, percent)) = passed_step(&mut self.battery_warned, charge, &BATTERY_STEPS)
-        {
-            reports.push(if step == 0 {
-                Report::BatteryEmpty
-            } else {
-                Report::BatteryLow(percent)
-            });
-        }
+        reports.extend(self.battery.look(charge).map(|s| match s {
+            Step::Down(percent) => Report::BatteryLow(percent),
+            Step::Out => Report::BatteryEmpty,
+            Step::Up(percent) => Report::BatteryRecharged(percent),
+        }));
     }
 
-    /// Fuel, HP-air and breathing-air steps passed downwards (and empty).
+    /// Fuel, HP-air and breathing-air steps passed: falling, out, and the airs restored (no
+    /// set has a line for fuel taken aboard).
     fn observe_supplies(&mut self, s: &SuppliesView, reports: &mut Vec<Report>) {
-        if let Some((step, percent)) = passed_step(&mut self.fuel_warned, s.fuel, &SUPPLY_STEPS) {
-            reports.push(if step == 0 {
-                Report::FuelEmpty
-            } else {
-                Report::Fuel {
-                    percent,
-                    range_nm: None,
-                }
-            });
-        }
-        if let Some((step, percent)) =
-            passed_step(&mut self.air_warned, s.compressed_air, &SUPPLY_STEPS)
-        {
-            reports.push(if step == 0 {
-                Report::AirEmpty
-            } else {
-                Report::AirLow(percent)
-            });
-        }
-        if let Some((step, percent)) =
-            passed_step(&mut self.oxygen_warned, s.oxygen_reserve, &SUPPLY_STEPS)
-        {
-            reports.push(if step == 0 {
-                Report::OxygenOut
-            } else {
-                Report::OxygenLow(percent)
-            });
-        }
+        reports.extend(self.fuel.look(s.fuel).and_then(|step| match step {
+            Step::Down(percent) => Some(Report::Fuel {
+                percent,
+                range_nm: None,
+            }),
+            Step::Out => Some(Report::FuelEmpty),
+            Step::Up(_) => None,
+        }));
+        reports.extend(self.air.look(s.compressed_air).map(|step| match step {
+            Step::Down(percent) => Report::AirLow(percent),
+            Step::Out => Report::AirEmpty,
+            Step::Up(percent) => Report::AirReserve(percent),
+        }));
+        let breathing = self.breathing.look(s.oxygen_reserve);
+        reports.extend(breathing.map(|step| match step {
+            Step::Down(percent) => Report::OxygenLow(percent),
+            Step::Out => Report::OxygenOut,
+            Step::Up(percent) => Report::OxygenReserve(percent),
+        }));
         if let AirModel::Oxygen { .. } = s.model {
             self.observe_oxygen(s.atmosphere.oxygen, reports);
         }

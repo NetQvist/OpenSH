@@ -515,7 +515,7 @@ pub fn radio_plot<'a>(
 }
 
 /// The radio man's answer to the report-contacts order: the nearest radio contact's
-/// bearing and range in km (4809) or no radio traffic (4810), stock's lines;
+/// bearing off the bow (degrees) and range in km (4809) or no radio traffic (4810), stock's lines;
 /// `None` where the set has no such line (the packs reuse 4809 for abandoning ship).
 pub fn nearest_contact_line(texts: &WorldTexts, nearest: Option<(f64, f64)>) -> Option<String> {
     let format = texts

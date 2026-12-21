@@ -7,8 +7,8 @@
 //! [`LOOK_SECONDS`] of game time. With no contact followed he takes the nearest one within
 //! [`FOLLOW_RANGE`] heard within the last [`RENEWED_SECONDS`] ("Following contact", 4919),
 //! or says "No sound contact!" and stops following. While the followed contact is heard
-//! he reports it again ("now on bearing", 4920) only when its bearing in whole degrees
-//! changed or its speed changed by more than [`SPEED_CHANGE_KN`] since the look before;
+//! he reports it again ("now on bearing", 4920) only when its bearing in whole degrees off
+//! the bow changed or its speed changed by more than [`SPEED_CHANGE_KN`] since the look before;
 //! not heard for [`RENEWED_SECONDS`] or gone, it is lost (4921) and the next look takes a
 //! new one. A blocked hydrophone (`PlayerView::hydrophone_blocked`, the packs' block)
 //! ends the following at once without a line, and a follow order given while it is blocked
@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use opensh_gamesound::speech::{HydrophoneReport, Report};
+use opensh_gamesound::speech::{HydrophoneReport, Report, heard_off_bow, whole_degrees};
 use opensh_sim::UnitId;
 use opensh_sim::sensors::acoustic::{SoundContactView, SpeedChange};
 use opensh_sim::snapshot::Snapshot;
@@ -44,8 +44,8 @@ pub use opensh_player::reports::SonarOrder;
 struct Followed {
     /// As last reported.
     last: SoundContactView,
-    /// The bearing last said (whole degrees, cut off).
-    said: i64,
+    /// The bearing last said (whole degrees off the bow).
+    said: u32,
     /// Its speed at the last look (knots), if known.
     speed_kn: Option<f64>,
 }
@@ -70,11 +70,6 @@ pub struct SonarWatch {
 /// The player's hydrophone is blocked (`PlayerView::hydrophone_blocked`).
 fn blocked(snap: &Snapshot) -> bool {
     snap.player.as_ref().is_some_and(|p| p.hydrophone_blocked)
-}
-
-/// A bearing in whole degrees, cut off.
-fn whole(bearing: f64) -> i64 {
-    opensh_core::angle::compass_degrees(bearing).floor() as i64
 }
 
 /// A unit's speed (knots), if the snapshot has it.
@@ -149,7 +144,7 @@ impl SonarWatch {
                 self.look_speed = speed;
                 self.follow = Some(Followed {
                     last: c,
-                    said: whole(c.bearing),
+                    said: whole_degrees(c.bearing),
                     speed_kn: speed,
                 });
                 HydrophoneReport::Following(c, change)
@@ -183,7 +178,8 @@ impl SonarWatch {
                     .player
                     .as_ref()
                     .and_then(|p| p.sound_contacts.iter().find(|c| c.target == f.last.target))
-                    .filter(|c| self.renewed(c.target));
+                    .filter(|c| self.renewed(c.target))
+                    .map(|c| heard_off_bow(snap, *c));
                 match held {
                     None => {
                         self.follow = None;
@@ -199,17 +195,17 @@ impl SonarWatch {
                             (Some(a), Some(b)) => (a - b).abs() > SPEED_CHANGE_KN,
                             _ => false,
                         };
-                        let said = whole(c.bearing);
+                        let said = whole_degrees(c.bearing);
                         let changed = said != f.said || sped;
                         self.follow = Some(Followed {
-                            last: if changed { *c } else { f.last },
+                            last: if changed { c } else { f.last },
                             said: if changed { said } else { f.said },
                             speed_kn: speed,
                         });
                         if !changed {
                             return None;
                         }
-                        HydrophoneReport::NowOn(*c)
+                        HydrophoneReport::NowOn(c)
                     }
                 }
             }
@@ -226,6 +222,7 @@ impl SonarWatch {
 
 /// The nearest held sound contact that `take` accepts (warships only if `warship`), within
 /// [`FOLLOW_RANGE`] where the snapshot places it: the distance first, then the range word.
+/// As he reports it, its bearing off the bow.
 fn nearest(
     snap: &Snapshot,
     warship: bool,
@@ -246,7 +243,7 @@ fn nearest(
         .filter(|c| take(c))
         .filter(|c| dist(c).is_none_or(|d| d <= FOLLOW_RANGE))
         .min_by(|a, b| key(a).total_cmp(&key(b)).then(a.range.cmp(&b.range)))
-        .copied()
+        .map(|c| heard_off_bow(snap, *c))
 }
 
 #[cfg(test)]
@@ -313,7 +310,7 @@ mod tests {
         assert_eq!(s.following(), Some(UnitId(2)));
         // Within the look's 10 s: nothing; the same whole degree: nothing; a new
         // degree at the next look: reported.
-        let w3 = contact(2, ContactClass::Warship, 200.5, RangeClass::Long);
+        let w3 = contact(2, ContactClass::Warship, 200.4, RangeClass::Long);
         assert_eq!(s.observe(&snap(5, vec![w3])), None);
         assert_eq!(s.observe(&snap(10, vec![w3])), None);
         let w1 = contact(2, ContactClass::Warship, 201.2, RangeClass::Long);

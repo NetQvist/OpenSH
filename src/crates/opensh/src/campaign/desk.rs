@@ -516,6 +516,11 @@ pub fn log_line(
         ],
         LogEvent::Transferred { flotilla } => vec![s(1606), s(*flotilla)],
         LogEvent::NewBoat { name } => vec![s(1605), t(name)],
+        // One line an entry on the history page.
+        LogEvent::AtSea { text } => {
+            let parts = text.split('|').map(str::trim).filter(|p| !p.is_empty());
+            vec![t(&parts.collect::<Vec<_>>().join(", "))]
+        }
     };
     let (y, m, d, ..) = at.ymd_hm();
     LogLine {

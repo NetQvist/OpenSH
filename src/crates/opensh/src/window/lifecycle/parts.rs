@@ -58,10 +58,12 @@ impl Game {
                 &mut self.hud.captains_log,
                 s,
             ) {
-                // The career board's radio lines are in the restored log already.
+                // The career board's radio lines and log entries, and the kills so far, are
+                // in the restored lists already.
                 Ok(()) => {
+                    self.mission_log.kills = None;
                     if let Some(b) = self.board.as_mut() {
-                        b.mark_radio_seen();
+                        b.mark_seen();
                     }
                 }
                 Err(e) => tracing::warn!("message log of the save not restored: {e}"),

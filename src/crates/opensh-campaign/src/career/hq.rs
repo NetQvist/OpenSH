@@ -97,6 +97,9 @@ pub fn weather_reply(texts: &WorldTexts) -> Option<String> {
 pub const STATUS_NO_TONNAGE: u32 = 4197;
 /// The status report's answer for a patrol with tonnage ("Keep up the good work!", 4198).
 pub const STATUS_WITH_TONNAGE: u32 = 4198;
+/// The status report's answer for a boat without torpedoes ("Return to base!", 4199),
+/// whatever she has sunk.
+pub const STATUS_NO_TORPEDOES: u32 = 4199;
 /// At most one status report is answered per this many minutes
 /// (`documentation/open-values/career.md`).
 pub const STATUS_INTERVAL_MIN: i64 = 120;
@@ -365,17 +368,50 @@ pub fn status_answer(
         });
     match line {
         Some(l) => Some(texts.hq_line(&l)),
-        None => stock_status_answer(texts, standing.tonnage > 0.0),
+        None => stock_status_answer(texts, StockAnswer::by_tonnage(standing.tonnage > 0.0)),
     }
 }
 
-/// Stock's status answer: "Keep up the good work!" (4198) for a patrol with enemy tonnage
-/// sunk, else "Be more aggressive!" (4197); `None` where the set lacks the line.
-pub fn stock_status_answer(texts: &WorldTexts, tonnage: bool) -> Option<String> {
-    let id = if tonnage {
-        STATUS_WITH_TONNAGE
-    } else {
-        STATUS_NO_TONNAGE
+/// What stock's headquarters answer a status report with: fixed by how the patrol stands
+/// when the report is sent, said when the answer comes (*reference*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StockAnswer {
+    /// Nothing sunk: [`STATUS_NO_TONNAGE`].
+    #[default]
+    NoTonnage,
+    /// Enemy tonnage sunk: [`STATUS_WITH_TONNAGE`].
+    Tonnage,
+    /// No torpedo left aboard, whatever was sunk: [`STATUS_NO_TORPEDOES`].
+    NoTorpedoes,
+}
+
+impl StockAnswer {
+    /// The answer for a patrol with `torpedoes` aboard, enemy tonnage sunk or not.
+    pub fn of(torpedoes: usize, tonnage: bool) -> Self {
+        if torpedoes == 0 {
+            Self::NoTorpedoes
+        } else {
+            Self::by_tonnage(tonnage)
+        }
+    }
+
+    /// The answer by the tonnage alone.
+    pub fn by_tonnage(tonnage: bool) -> Self {
+        if tonnage {
+            Self::Tonnage
+        } else {
+            Self::NoTonnage
+        }
+    }
+}
+
+/// Stock's status answer in the set's words; `None` where the set lacks the line.
+pub fn stock_status_answer(texts: &WorldTexts, answer: StockAnswer) -> Option<String> {
+    let id = match answer {
+        StockAnswer::NoTonnage => STATUS_NO_TONNAGE,
+        StockAnswer::Tonnage => STATUS_WITH_TONNAGE,
+        StockAnswer::NoTorpedoes => STATUS_NO_TORPEDOES,
     };
     texts.get(id).map(|l| texts.hq_line(&l))
 }
@@ -469,22 +505,25 @@ pub struct StatusReplies {
     pub last: Option<CampaignTime>,
     /// When the answer to it is due.
     pub due: Option<CampaignTime>,
+    /// Stock's answer to it, chosen as it was sent.
+    pub stock: StockAnswer,
     /// The packs' answer rules (not saved: set by the game from the data profile).
     #[serde(skip)]
     pub rules: HqReplyRules,
 }
 
 impl StatusReplies {
-    /// A status report is sent at `t` (`seed` varies the delay): schedules its answer unless
-    /// one is waiting or the last answered report is less than two hours old. Returns
+    /// A status report is sent at `t` (`seed` varies the delay; `stock` stock's answer to
+    /// it): schedules its answer unless one is waiting or the last answered report is less than two hours old. Returns
     /// whether an answer will follow.
-    pub fn sent(&mut self, t: CampaignTime, seed: u64) -> bool {
+    pub fn sent(&mut self, t: CampaignTime, seed: u64, stock: StockAnswer) -> bool {
         if self.due.is_some() || self.last.is_some_and(|l| t.0 - l.0 < STATUS_INTERVAL_MIN) {
             return false;
         }
         let (delay, _) = status_reply_delay(seed, t);
         self.last = Some(t);
         self.due = Some(t.plus_minutes(delay));
+        self.stock = stock;
         true
     }
 

@@ -27,6 +27,7 @@ use opensh_campaign::career::patrol_ids;
 use opensh_campaign::career::requests::{
     Abandon, AbandonFate, AbandonRules, CareerSwitches, GridChange, GridRules,
 };
+use opensh_campaign::career::sea_log::{self, SeaEntry};
 use opensh_campaign::career::{
     AircraftKill, Career, CareerData, CareerEnd, Kill, KillKind, KillSide, PatrolEvent,
     PatrolPhase, PatrolRecord, PatrolTracker,
@@ -43,6 +44,7 @@ use opensh_sim::credit::PlayerCredit;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::state::{ClassParams, ShipCategory, Side, UnitKind};
 use opensh_sim::{SimEvent, SimState, UnitId};
+use opensh_ui::recognition::ClassNames;
 use opensh_vfs::Vfs;
 
 mod board;
@@ -128,6 +130,9 @@ pub struct PatrolBoard {
     /// Radio messages received (time, text), oldest first. Shared: rebuilt only when a
     /// message arrives, so readers may clone it out of the lock.
     pub radio: Arc<[(CampaignTime, String)]>,
+    /// The captain's log of this patrol: its own entries and, from the window
+    /// ([`BoardReader::note`]), the captain's. It goes into the career when the patrol ends.
+    pub sea_log: Vec<SeaEntry>,
     /// The patrol grid (the goal on the map).
     pub goal: Option<GridSquare>,
     /// Phase of the patrol.
@@ -228,6 +233,8 @@ pub struct CareerRun {
     /// deaths are the player's kills.
     credit: PlayerCredit,
     figures: HashMap<String, ClassFigures>,
+    /// The classes' display names, read at the first kill.
+    class_names: Option<ClassNames>,
     /// The player's boat was seen (its loss ends the career).
     had_player: bool,
     /// The men's health at the last check (career id, health), for the end of the patrol.
@@ -282,6 +289,7 @@ pub struct SavedRun {
     grid_change: GridChange,
     abandon: Abandon,
     status_replies: opensh_campaign::career::hq::StatusReplies,
+    sea_log: Vec<SeaEntry>,
     tracker: opensh_campaign::career::SavedPatrol,
     /// The career (`opensh_campaign::save`).
     pub career: opensh_save::Value,
@@ -310,6 +318,19 @@ impl CareerRun {
         let tracker = PatrolTracker::new(orders, radio).with_bases(bases);
         let texts = WorldTexts::load(vfs, lang);
         let switches = CareerSwitches::from_texts(&texts);
+        let start = {
+            let o = &tracker.orders;
+            let words = |id: u32| texts.text(id);
+            let names = [
+                career.boat(),
+                &words(career.flotilla_string),
+                &words(o.base_string),
+            ];
+            SeaEntry::plain(
+                o.start,
+                sea_log::patrol_started(&words, o.number, names, o.start, &o.grid),
+            )
+        };
         let board = Arc::new(Mutex::new(PatrolBoard {
             objectives: tracker.objectives(&texts).to_vec(),
             words: [
@@ -318,16 +339,10 @@ impl CareerRun {
                 patrol_ids::INCOMPLETE,
             ]
             .map(|id| texts.text(id)),
-            radio_format: opensh_campaign::world::RadioFormat::new(
-                &texts,
-                if career.hull.is_empty() {
-                    &career.boat_name
-                } else {
-                    &career.hull
-                },
-            ),
+            radio_format: opensh_campaign::world::RadioFormat::new(&texts, career.boat()),
             goal: tracker.square.clone(),
             switches,
+            sea_log: vec![start],
             ..PatrolBoard::default()
         }));
         Some(CareerRun {
@@ -341,6 +356,7 @@ impl CareerRun {
             counted: BTreeSet::new(),
             credit: PlayerCredit::default(),
             figures: HashMap::new(),
+            class_names: None,
             had_player: false,
             crew_health: Vec::new(),
             damaged: Vec::new(),
@@ -401,6 +417,44 @@ impl CareerRun {
         self.tracker.radio_log.push((t, line));
     }
 
+    /// Writes an entry of the captain's log (an empty one, where the set lacks the line, is
+    /// left out); [`Self::post`] shows it.
+    fn log_entry(&self, entry: SeaEntry) {
+        if !entry.text.trim().is_empty()
+            && let Ok(mut b) = self.board.lock()
+        {
+            b.sea_log.push(entry);
+            b.revision += 1;
+        }
+    }
+
+    /// The captain's log of the patrol closed at `t` goes into the career, the patrol's
+    /// results its last entry (none for a lost boat).
+    fn close_log(&mut self, t: CampaignTime, lost: bool) {
+        use opensh_sim::crew::Health;
+        if !lost {
+            let men = |h: Health| self.crew_health.iter().filter(|m| m.1 == h).count();
+            let words = |id: u32| self.texts.text(id);
+            let text = sea_log::results(
+                &words,
+                (men(Health::Wounded), men(Health::Dead)),
+                &self.tracker.kills,
+                self.tracker.aircraft_kills,
+            );
+            self.log_entry(SeaEntry::plain(t, text));
+        }
+        let entries = self
+            .board
+            .lock()
+            .map(|b| b.sea_log.clone())
+            .unwrap_or_default();
+        for e in entries {
+            let text = e.text;
+            self.career
+                .log_at(e.at, opensh_campaign::career::LogEvent::AtSea { text });
+        }
+    }
+
     /// The crew of the abandoned boat is home: this career ends (`CareerEnd::Rescued`) and
     /// a new one starts from the loss date (the packs' rule; `CareerData::new_career_from`),
     /// written as a new save next to this one.
@@ -451,6 +505,11 @@ impl CareerRun {
             grid_change: self.grid_change.clone(),
             abandon: self.abandon.clone(),
             status_replies: self.status_replies,
+            sea_log: self
+                .board
+                .lock()
+                .map(|b| b.sea_log.clone())
+                .unwrap_or_default(),
             tracker: self.tracker.saved(),
             career: opensh_save::to_value(&self.career),
         }
@@ -473,6 +532,9 @@ impl CareerRun {
         self.grid_change = s.grid_change;
         self.abandon = s.abandon;
         self.status_replies = s.status_replies;
+        if let Ok(mut b) = self.board.lock() {
+            b.sea_log = s.sea_log;
+        }
         self.tracker.load_saved(s.tracker);
         // The tracker is made anew with the first grid: a granted one goes back on it before
         // any check, so the first check after the load tests the granted square.
@@ -586,6 +648,7 @@ impl CareerRun {
             self.tracker.ended = Some(t);
         }
         self.tracker.phase = PatrolPhase::InBase;
+        self.close_log(t, lost);
         if !lost && !self.crew_health.is_empty() {
             self.career.crew_returned(&self.crew_health);
         }

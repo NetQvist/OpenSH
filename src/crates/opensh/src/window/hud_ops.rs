@@ -115,6 +115,9 @@ impl Game {
         {
             let r = opensh_gamesound::speech::Report::DepthUnderKeel(d.max(0.0).round() as u32);
             self.log.report(snap.tick, r);
+            self.hud
+                .sounds
+                .push(opensh_gamesound::interface::ECHO_SOUNDER);
             self.hud.dirty = true;
         }
     }
@@ -406,13 +409,14 @@ fn weather_summary(snap: &Snapshot) -> Option<opensh_gamesound::speech::Report> 
 }
 
 /// The watch officer's nearest visual contact (the data's `Report_nearest_visual_contact`):
-/// the nearest ship or boat the boat holds in sight, its true bearing and range (rounded as
-/// the set's officers round them, `ReportRules::round_range`); none while dived (the watch
+/// the nearest ship or boat the boat holds in sight, its bearing off the bow and range (rounded
+/// as the set's officers round them, `ReportRules::round_range`); none while dived (the watch
 /// is below; the packs' documents: on the surface) or with nothing in sight.
 pub(super) fn nearest_visual(
     snap: &Snapshot,
     rules: &opensh_gamesound::events::ReportRules,
 ) -> opensh_gamesound::speech::Report {
+    use opensh_gamesound::speech::{off_bow, whole_degrees};
     let surfaced = snap.player.as_ref().is_some_and(|p| p.surfaced);
     let seen = snap
         .contacts
@@ -425,7 +429,7 @@ pub(super) fn nearest_visual(
         .filter(|_| surfaced);
     opensh_gamesound::speech::Report::NearestVisual(seen.map(|c| {
         (
-            opensh_gamesound::speech::whole_degrees(c.bearing),
+            whole_degrees(off_bow(snap, c.bearing)),
             rules.round_range(c.range),
         )
     }))
@@ -487,6 +491,13 @@ mod tests {
         if let Some(p) = snap.player.as_mut() {
             p.surfaced = false;
         }
+        // Off the bow of a boat on another course.
+        snap.units[0].heading = std::f64::consts::PI;
+        assert_eq!(
+            nearest_visual(&snap, &ReportRules::default()),
+            Report::NearestVisual(Some((270, 2_345)))
+        );
+        snap.player.as_mut().unwrap().surfaced = false;
         assert_eq!(nearest_visual(&snap, &rules), Report::NearestVisual(None));
     }
 }

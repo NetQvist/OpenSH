@@ -111,7 +111,11 @@ impl Game {
             .ghud
             .as_mut()
             .map_or_else(Vec::new, |g| g.hud.take_sounds());
+        let own_sounds = std::mem::take(&mut self.hud.sounds);
         if let Some(sound) = sound {
+            for name in own_sounds {
+                sound.ui_sound(name);
+            }
             for s in &ui_sounds {
                 play_ui_sound(sound, s);
             }

@@ -33,6 +33,7 @@ impl Report {
             | Self::OverloadWarning
             | Self::BatteryLow(_)
             | Self::BatteryEmpty
+            | Self::BatteryRecharged(_)
             | Self::Fuel { .. }
             | Self::FuelEmpty
             | Self::OxygenLow(_)
@@ -292,6 +293,7 @@ impl Report {
             | Self::BoatDestroyed => Damage,
             Self::BatteryLow(..)
             | Self::BatteryEmpty
+            | Self::BatteryRecharged(_)
             | Self::Fuel { .. }
             | Self::FuelEmpty
             | Self::OxygenLow(..)

@@ -132,10 +132,13 @@ VIIC's roster crew: stock 42 men, spent after 36.0 h; OAE 34 men, 17.5 % after 2
 bottles 47.9 h; GWX 42 men, 11.0 h and 96.9 h).
 
 **Engineer's reports** (`opensh-gamesound`: `events.rs`, `speech.rs`; text only, the data has no
-voice lines for them). Unasked, the chief reports fuel, HP air and the air reserve passing
-50, 25 and 10 % downwards and empty (*our choice*), with the data's strings 4418–4425 ("Diesel fuel reserve down to %d%%", "Oxygen down
+voice lines for them). Unasked, the chief reports the battery, the fuel, the HP air and the air
+reserve falling to 50, 25 and 10 %, gone at 5 %, and the battery and both airs restored to 50,
+75 and 100 % (said one percent early; *reference*; `events::steps`), a step again only once the
+supply was 5 % on its other side (*ours*), with the data's strings 4418–4425 and 4429–4431 ("Diesel fuel reserve down to %d%%", "Oxygen down
 to %d%%", OAE "Resource balance of breathing cartridges %d%%", "Compressed air down to
-%d%%" and the "out of" lines). Asked (`EventLog::engineer_report` with `SupplyReport`, the
+%d%%", the "out of" lines, "Battery recharged: %d%%"). A game started or loaded with a low supply is
+not told of it. At 10 % and at 5 % the compression drops to ×1 once (`attention.md`). Asked (`EventLog::engineer_report` with `SupplyReport`, the
 chief's "Fuel Level", "CO2 Level" and "Compressed Air Level" menu entries 2819, 2821,
 2822): fuel with "Range:" (string 113) in nautical miles at the current speed, "Oxygen
 reserve %d%%" (4430) and "Compressed air reserve %d%%" (4431). Under the packs' oxygen

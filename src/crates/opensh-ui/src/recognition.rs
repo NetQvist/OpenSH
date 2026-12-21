@@ -38,6 +38,33 @@ fn names_file(lang: &str) -> &'static str {
     }
 }
 
+/// The display names of every ship, boat and aircraft class in a text language (the names
+/// files of `data/Sea`, `data/Submarine` and `data/Air`; a class the language lacks takes its
+/// English name).
+#[derive(Debug, Clone, Default)]
+pub struct ClassNames(std::collections::BTreeMap<String, String>);
+
+impl ClassNames {
+    /// The names in `lang`.
+    pub fn load(vfs: &Vfs, lang: &str) -> Self {
+        use crate::screens::museum::{ROOTS, names_file, read_names};
+        let mut names = std::collections::BTreeMap::new();
+        for lang in ["en", lang] {
+            for root in ROOTS {
+                names.extend(read_names(vfs, &names_file(root, lang)));
+            }
+        }
+        Self(names)
+    }
+
+    /// The display name of `class`; the class itself where no file names it.
+    pub fn name<'a>(&'a self, class: &'a str) -> &'a str {
+        self.0
+            .get(&class.trim().to_ascii_lowercase())
+            .map_or(class, String::as_str)
+    }
+}
+
 /// The recognition manual of a data set: sea units with a silhouette, sorted.
 pub fn load_book(vfs: &Vfs, lang: &str) -> Vec<BookPage> {
     let names = |file: &str| {
