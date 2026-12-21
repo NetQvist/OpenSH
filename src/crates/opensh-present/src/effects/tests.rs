@@ -1325,3 +1325,39 @@ fn a_cargo_explosion_plays_its_effect_unscaled() {
     );
     assert!((b.strength - 1.0).abs() < 1e-6);
 }
+
+#[test]
+fn an_explosive_object_plays_its_effect_where_it_stood() {
+    let mut tracker = EffectsTracker::default();
+    tracker.set_library_effects(vec![(200, opensh_render::DataEffectId(4))]);
+    let at = DVec3::new(5.0, -2.0, 7.0);
+    let kind = |effect: Option<u64>| SimEventKind::ExplosiveDetonated {
+        key: 9,
+        position: at,
+        in_water: true,
+        effect,
+    };
+    tracker.on_events(&[
+        SimEvent {
+            tick: Tick(10),
+            kind: kind(Some(200)),
+        },
+        // An effect not registered, or none at all, plays nothing.
+        SimEvent {
+            tick: Tick(10),
+            kind: kind(Some(201)),
+        },
+        SimEvent {
+            tick: Tick(10),
+            kind: kind(None),
+        },
+    ]);
+    assert_eq!(tracker.bursts.len(), 1);
+    let b = &tracker.bursts[0];
+    assert_eq!(
+        b.kind,
+        PointEffectKind::Data(opensh_render::DataEffectId(4))
+    );
+    assert_eq!(b.position, at);
+    assert!(!b.on_surface);
+}

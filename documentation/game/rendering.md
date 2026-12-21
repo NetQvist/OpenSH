@@ -301,5 +301,9 @@
     (`scene::set_view_filters`, `Renderer::set_screen_fade`): the main view's 3D picture
     is darkened toward black before the interface and overlay are laid over it, so the
     interface stays readable (*ours*).
+  - mission start (`view::frame::start_fade`, `View::mark_shown`): the picture fades in from
+    black over 3 s of shown game time from the first frame the window draws (*reference*;
+    from black, *ours*; `rendering/frame.md`); headless stills show none. `View::screen_fade` gives
+    the renderer the deeper of it and the near blasts' fade.
 
 Effects, sinking ships, gunfire and air combat, star shells and hedgehogs: `rendering-effects.md`.

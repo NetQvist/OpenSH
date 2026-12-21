@@ -135,3 +135,10 @@ Cargo that goes up blasts with the set's own multipliers (`Zones.cfg` `[Global P
 lines uses 2 and 1 (*guess*). The multiplier scales both the blast's strength and its reach
 (`fires.md`, "Fires", row Cargo explosions).
 
+**Carried over a despawn.** `DamageState::hull_damage(id)` gives what a damaged ship afloat
+keeps while out of play (`HullDamage`: her structural damage as a share of her hit points,
+the water in each compartment, her flooding state with holes, posture and flotation zones;
+`None` for a unit that is no ship, one going down or an undamaged ship);
+`carry_hull_damage(id, &d)` gives it back to her when spawned again (never her whole hit
+points; the water and flooding only where her compartments and zones match). Used by the
+campaign's streaming (`campaign/layers.md`, "Streaming"); a boat's hull is not carried.

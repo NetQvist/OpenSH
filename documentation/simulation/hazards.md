@@ -248,7 +248,12 @@ record goes off once when it is struck, damages the ships and boats in its radiu
   by the record's fall-off (whole within `MinRadius`, 1 / s² out to `MaxRadius`) against the
   hull's armour bar, a ship by the explosion fall-off out to `MaxRadius`; nothing past
   `MaxRadius`. `explosive_blasts()` lists the objects set off this tick with the effect to play:
-  `Water_Effect` for an object at or below the sea's surface, `Explosion_Effect` above it.
+  `Water_Effect` for an object at or below the sea's surface, `Explosion_Effect` above it; the
+  same goes out as an `ExplosiveDetonated` event beside the `Explosion` (the key, the place, in
+  the water or not, the effect's object id in the particle library). The presentation plays
+  that effect where the object stood (`opensh_present::effects`, found among the registered
+  particle-library effects by its id, `DataEffectSet::library_ids`; one not registered is
+  logged and not shown); the object throws no debris of its own (*ours*).
 - *No chains* (*ours*): an explosion never sets off another explosive. The strikes are read
   before any object of the pass goes off, and a mine's or a ship's cargo's blast is never one; the mines' pass runs
   first, so an object's blast sets off no mine either. An object inside another's blast, its
@@ -258,7 +263,8 @@ record goes off once when it is struck, damages the ships and boats in its radiu
   stays gone. A save without the keys loads with every object standing.
 
 Tests (`hazards/tests.rs`): one shell burst beside an object 10 m off a boat's bow gives one
-`Explosion` and one blast (effect 200-320, the water effect under water), damages that boat,
+`Explosion`, one `ExplosiveDetonated` and one blast (effect 200-320, the water effect under
+water), damages that boat,
 leaves a boat whose stern is `MaxRadius` + 1 m off untouched and removes the object; the same
 shell again does nothing; the same scenario draws the same blast; of two objects 3 m apart
 (the second's 4 m body holding the first's centre) the one struck goes off (the air effect

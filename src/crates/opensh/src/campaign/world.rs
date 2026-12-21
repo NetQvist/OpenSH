@@ -55,7 +55,10 @@ mod persist;
 mod reports;
 mod stragglers;
 
-pub use stragglers::{GroupsInPlay, Straggler, held_units, in_play, straggle_rule};
+pub use stragglers::{
+    GroupsInPlay, Straggler, group_of, groups_with_units, held_units, in_play, report_units,
+    straggle_rule,
+};
 
 /// Game seconds between two report scans (ours; the report slots are hours to days long).
 pub const REPORT_INTERVAL: f64 = 600.0;

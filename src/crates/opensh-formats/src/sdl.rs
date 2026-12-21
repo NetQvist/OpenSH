@@ -93,7 +93,7 @@ impl Default for SoundRecord {
             min_radius: 10.0,
             max_radius: 100.0,
             category: 4,
-            priority: 128,
+            priority: 1,
             delay: 0.0,
             extra: Vec::new(),
         }
@@ -487,6 +487,33 @@ mod tests {
         // Empty input is an empty table; a lone byte is an error.
         assert!(SoundTable::parse(&[]).unwrap().is_empty());
         assert!(SoundTable::parse(&[1]).is_err());
+    }
+
+    #[test]
+    fn a_record_with_only_its_names_takes_the_defaults() {
+        let mut body = b"SoundInfo\0".to_vec();
+        for (key, value) in [("Name", "A"), ("WaveName", "a.wav")] {
+            let n = key.len() + 1 + value.len() + 1;
+            body.extend_from_slice(&(n as u32).to_le_bytes());
+            body.extend_from_slice(key.as_bytes());
+            body.push(0);
+            body.extend_from_slice(value.as_bytes());
+            body.push(0);
+        }
+        let len = body.len() + 4;
+        let mut bytes = (len as u16).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&((len - 4) as u16).to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.extend_from_slice(&body);
+        let t = SoundTable::parse(&bytes).unwrap();
+        let r = &t.records[0];
+        assert_eq!((r.name.as_str(), r.wave_name.as_str()), ("A", "a.wav"));
+        assert_eq!(r.volume, 100.0);
+        assert_eq!(r.pitch, 1.0);
+        assert_eq!((r.min_radius, r.max_radius), (10.0, 100.0));
+        assert_eq!(r.category, 4);
+        assert_eq!(r.priority, 1);
+        assert!(!r.looping && !r.is_3d && !r.is_folder);
     }
 
     fn find(hay: &[u8], needle: &[u8]) -> usize {

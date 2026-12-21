@@ -26,6 +26,47 @@ pub struct Straggler {
     pub unit: UnitId,
 }
 
+/// The units a contact report of group `key` counts: those in play with the group, then its
+/// stragglers still in the scene (a ship split off her convoy is still one of its ships;
+/// the report keeps only the living ones).
+pub fn report_units(
+    state: &SimState,
+    groups: &GroupsInPlay,
+    stragglers: &[Straggler],
+    key: GroupKey,
+) -> Vec<UnitId> {
+    let mut ids = groups
+        .get(&key)
+        .map(|(_, ids)| ids.clone())
+        .unwrap_or_default();
+    ids.extend(
+        stragglers
+            .iter()
+            .filter(|s| s.group == key && !state.units[s.unit.index()].removed)
+            .map(|s| s.unit),
+    );
+    ids
+}
+
+/// The groups with a unit in play: those in play and those only a straggler of is left in
+/// the scene, in key order.
+pub fn groups_with_units(groups: &GroupsInPlay, stragglers: &[Straggler]) -> BTreeSet<GroupKey> {
+    groups
+        .keys()
+        .copied()
+        .chain(stragglers.iter().map(|s| s.group))
+        .collect()
+}
+
+/// The group unit `id` is one of: its group in play, or the group it straggled from.
+pub fn group_of(groups: &GroupsInPlay, stragglers: &[Straggler], id: UnitId) -> Option<GroupKey> {
+    groups
+        .iter()
+        .find(|(_, (_, ids))| ids.contains(&id))
+        .map(|(k, _)| *k)
+        .or_else(|| stragglers.iter().find(|s| s.unit == id).map(|s| s.group))
+}
+
 /// The living units the player holds now: a contact of the boat's lookouts, radar,
 /// hydrophone or sonar, or a unit within the reach of her eyes, radar, hydrophone or sonar
 /// ([`opensh_sim::sensors::sensor_ranges`], horizontal distance). None without a living
@@ -358,6 +399,21 @@ mod tests {
         world.split_stragglers(&state, data, t, &mut groups);
         assert_eq!(groups[&key].1, ships[..2]);
         assert_eq!(world.stragglers().len(), 1);
+        // Her convoy's reports still count her, and a boat shadowing her names her convoy.
+        let counted = report_units(&state, &groups, world.stragglers(), key);
+        assert_eq!(counted, ships);
+        let report = crate::campaign::group_report(
+            &state,
+            key,
+            &counted,
+            t,
+            opensh_campaign::world::Reporter::Boat("U".into()),
+            &Default::default(),
+        )
+        .expect("a report");
+        assert_eq!(report.ships, 3);
+        assert_eq!(group_of(&groups, world.stragglers(), ships[2]), Some(key));
+        assert_eq!(groups_with_units(&groups, world.stragglers()), [key].into());
         assert_eq!(
             (
                 world.stragglers()[0].unit,

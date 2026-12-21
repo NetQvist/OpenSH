@@ -225,8 +225,9 @@ during the mission) belong to the simulation; the renderer only draws the curren
   Snow: soft flakes with a little sway. At least 1.2 px
   wide with coverage alpha, occluded by the depth buffer, not under water. Rain drops
   (`Weather::rain_drops_drawn`): the sky scene's `Rain` `DropsNumber` (*data*, 2000 in every
-  set; `Weather::rain_drops`, set by `opensh::sky::MissionSky` from
-  `opensh_world::storm::RainData`) × the drawn rain strength × `precipitation_density`, at
+  set; `Weather::rain_drops`, set by `opensh::sky::MissionSky` and by the viewer with data
+  roots from `opensh_world::storm::RainData`; a controller without the key reads as absent)
+  × the drawn rain strength × `precipitation_density`, at
   most `MAX_RAIN_DROPS` 8000 (a performance cap, *ours*; also the full-strength count
   without the data): a count as large as the data may hold only meets the cap. Snow:
   16 000 flakes × intensity × `precipitation_density`. Rain on the sea: animated ring

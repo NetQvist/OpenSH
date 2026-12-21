@@ -3,7 +3,7 @@
 ## Tests
 
 - Unit (default): mixer maths (pass-through, centre level, gain sums, mono down-mix),
-  looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing the quietest voice, buses and ramps, the table's channel levels, pan, attenuation curve,
+  looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing the quietest voice (a bed never taken), buses and ramps, the table's channel levels, pan, attenuation curve,
   low-pass, Doppler (the factor scales the speed), the roll-off (air and water, no taper), the cut beyond `MaxRadius` (a one-shot never heard, a loop heard again in range), per-play radii, the `PitchVar` draw,
   the decibel law (`volume_levels_are_heard_in_decibels`, `every_play_is_heard_at_the_tables_level`),
   determinism; WAV round trip/chunks/8-bit; bank resolution, variants,

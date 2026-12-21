@@ -106,7 +106,15 @@ pub fn apply(
 ) -> Result<()> {
     let night = clock_sky.map(|c| c.1);
     let sun_elevation = clock_sky.map_or(args.sun_elevation, |c| c.0.1);
-    let weather = weather(args);
+    let vfs = opensh_app::data::try_open_vfs(&args.data)?;
+    let mut weather = weather(args);
+    // With the data, the rain's drop count is the data's (as in the game).
+    if let (Some(w), Some(vfs)) = (weather.as_mut(), vfs.as_ref()) {
+        w.rain_drops = opensh_world::storm::RainData::load(vfs)
+            .inspect_err(|e| tracing::warn!("rain from the data: {e:#}"))
+            .ok()
+            .and_then(|r| r.drops);
+    }
     renderer.set_weather(weather.as_ref());
     if let Some(clouds) = args.clouds {
         renderer.set_weather_settings(opensh_render::WeatherSettings {
@@ -131,7 +139,7 @@ pub fn apply(
             w.wind.length(),
         );
     }
-    if let Some(vfs) = opensh_app::data::try_open_vfs(&args.data)? {
+    if let Some(vfs) = vfs {
         opensh_app::clouds::apply(&vfs, renderer)?;
         opensh_app::sky_banks::apply(&vfs, renderer);
         if let Some(picture) = opensh_app::caustics::load(&vfs) {

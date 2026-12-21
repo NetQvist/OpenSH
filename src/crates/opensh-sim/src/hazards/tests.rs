@@ -820,6 +820,23 @@ fn one_shell_on_an_explosive_gives_one_blast_damage_in_its_radius_and_the_object
         Some(WATER_FX),
         "under water: the water effect"
     );
+    let shown: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e.kind {
+            SimEventKind::ExplosiveDetonated {
+                key,
+                position,
+                in_water,
+                effect,
+            } => Some((key, position, in_water, effect)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec![(7, at, true, Some(WATER_FX))],
+        "one effect for the presentation"
+    );
     assert!(w.state.damage.integrity(near) < 1.0, "10 m off: damaged");
     assert_eq!(
         w.state.damage.integrity(far),

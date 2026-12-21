@@ -147,11 +147,14 @@ pub enum Row {
     HullMaps,
     /// Help the external camera see in unusually dark water.
     UnderwaterVisibility,
+    /// The crew's eyes and turns follow the view (`VideoSettings::crew_look`; presentation
+    /// only).
+    CrewLook,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 26] = [
+    pub const ALL: [Row; 27] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -168,6 +171,7 @@ impl Row {
         Row::LingeringFoam,
         Row::HullMaps,
         Row::FloodWater,
+        Row::CrewLook,
         Row::Bloom,
         Row::FieldOfView,
         Row::Sharpen,
@@ -215,6 +219,7 @@ impl Row {
             | Row::LingeringFoam
             | Row::UnderwaterVisibility
             | Row::FloodWater
+            | Row::CrewLook
             | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             _ => own::GRAPHICS_STEP,
         }
@@ -343,6 +348,7 @@ fn value_text(
         Row::UnderwaterVisibility => on(g.underwater_visibility),
         Row::FloodWater => on(g.flood_water),
         Row::HullMaps => g.hull_maps.to_string(),
+        Row::CrewLook => on(v.crew_look),
         Row::Upscaling => match g.upscaling {
             Upscaling::Off => line(own::OFF),
             u => format!(
@@ -499,6 +505,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
             let list: Vec<u32> = (lo..=hi).step_by(20).collect();
             g.paper_white = step(&list, g.paper_white, dir, f64::from);
         }
+        Row::CrewLook => v.crew_look = dir > 0,
         // Not a video setting ([`step_replays`]).
         Row::RecordReplays => {}
     }
@@ -600,6 +607,7 @@ impl Screen for Graphics {
                 self.edit.full_screen = false;
                 self.edit.vsync = false;
                 self.edit.resolution = None;
+                self.edit.crew_look = VideoSettings::default().crew_look;
                 self.replays = ReplayOptions::default();
                 self.refresh(cx);
                 Self::status(cx, own::GRAPHICS_DEFAULTS);
@@ -709,6 +717,13 @@ mod tests {
         // Flood water: on by default, Previous turns it off.
         assert!(!prev(&v, Row::FloodWater).graphics.flood_water);
         assert!(next(&v, Row::FloodWater).graphics.flood_water);
+        // The crew looking at the view: on by default, Previous turns it off; its line is
+        // the seventh past the graphics block.
+        assert!(v.crew_look);
+        assert!(!prev(&v, Row::CrewLook).crew_look);
+        assert!(next(&prev(&v, Row::CrewLook), Row::CrewLook).crew_look);
+        assert_eq!(Row::CrewLook.label(), own::OPTION_ROWS + 6);
+        assert_eq!(Row::CrewLook.note(), own::OPTION_NOTES + 6);
         // Hull maps: 4 by default, one at a time, 1 to 8.
         assert_eq!(prev(&v, Row::HullMaps).graphics.hull_maps, 3);
         assert_eq!(next(&v, Row::HullMaps).graphics.hull_maps, 5);

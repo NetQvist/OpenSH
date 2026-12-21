@@ -163,7 +163,7 @@ Mods: OAE 24 models (adds IIB, VIIC 5-9, VIIF, IX generic, a US-style tower `Tur
 - **Flotilla badges are referenced by path**: `Cfg/Flotilla.cfg` `Emblem0..7=data/Emblems/SubEmblems/Flotillas/<n>th flotilla.tga` and the eight `Mat k=` lines of the flotilla menu fragment (`Menu/menu_1024_768.ini`; the same 8 paths in all three sets). Stock: 8/8 exist. GWX: 8/8 exist (3 additional badge files). **OAE: 2 of the 8 referenced files are missing** (the 29th and 33rd flotilla badges: OAE ships 7 badge files).
 - The other emblems (stock 42 + 3) are **not referenced by path or name in any cfg/ini/txt/log/mis file** of any set. They are file-name titles in German (e.g. animals, crests, symbols), so presumably the game lists the folder to let the player choose a boat emblem (Likely, not verified; `Cfg/Basic.cfg` has an upgrade category "emblems" `[SPECIAL2]` with no entries). The OAE/GWX mod folders replace most stock emblem files (45 of the 53 stock files are absent in each) with their own sets.
 - The conning-barracks menu fragments hold `PozEmblem=x,y` positions: the emblem is drawn over the tower picture of the U-boat page (`Page Uboat` item `EMblema`, 20×20, no material; `notes/content/presentation/menu-assets.md`).
-- Every conning tower model has a texture-less emblem material `cfg#E01` on its side quads (`notes/formats/dat/unit-assembly.md`, "Emblem slots"; read from the bytes, 2026-12-15).
+- Every conning tower model has a texture-less emblem material `cfg#E01` on its side quads (`notes/formats/dat/emblems.md`, "Emblem slots"; read from the bytes, 2026-12-15).
 
 ## Stock vs OAE vs GWX
 - `Library`: 131 / 324 / 279 files, 780 / 2010 / 1673 root nodes; the mods multiply gun, crew, harbour and effect libraries and drop 9 / 3 stock files.

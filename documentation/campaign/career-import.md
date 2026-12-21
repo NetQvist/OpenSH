@@ -45,7 +45,11 @@ career). The save is written with the running data profile.
 
 Ships sunk: the files keep only counts and tonnage, so each finished patrol gets one entry per
 ship (merchants, warships, the rest), unnamed, the kind's tonnage shared equally (*ours*):
-the career totals, the patrol lines and the aces' standings agree with the imported files.
+the career totals, the patrol lines and the aces' standings agree with the files' merchant
+and warship counts and tonnage. The rest of `ShipsSunkNb` and `TonnageSunk` is booked as
+other kills, which (as at a patrol's end, `Kill::counted`) stay out of the ship counts,
+tonnage, awards and the aces' standings, so a file whose totals hold other ships imports
+with smaller totals than it shows.
 
 Torpedo places: older career files store the aft tubes' torpedoes in bow reserve places
 (`ForeResIntern<i>`: a VII's third place, a IX's third and fourth, *reference*) and leave

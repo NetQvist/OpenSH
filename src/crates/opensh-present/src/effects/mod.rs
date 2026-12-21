@@ -291,6 +291,9 @@ pub struct EffectsTracker {
     cuts: CutLock,
     /// The damage zones' named effects of the data ([`EffectsTracker::set_zone_effects`]).
     zone_names: Vec<(String, opensh_render::DataEffectId)>,
+    /// The particle library's registered effects by object id
+    /// ([`EffectsTracker::set_library_effects`]): an explosive object's effect.
+    library_ids: Vec<(u64, opensh_render::DataEffectId)>,
     /// Zone effects playing on ships ([`ZoneFx`]).
     zone_fx: Vec<ZoneFx>,
     /// The data effects' root choices ([`EffectsTracker::set_root_choices`]): the effects
@@ -609,6 +612,12 @@ impl EffectsTracker {
         self.zone_names = names;
     }
 
+    /// Takes the particle library's registered effects by object id
+    /// (`DataEffectSet::library_ids`, sorted by id).
+    pub fn set_library_effects(&mut self, ids: Vec<(u64, opensh_render::DataEffectId)>) {
+        self.library_ids = ids;
+    }
+
     /// The data effects' root choices (the set the renderer was given).
     pub fn set_root_choices(&mut self, choices: opensh_render::RootChoices) {
         self.root_choices = choices;
@@ -717,6 +726,7 @@ pub fn use_data_effects(
 ) {
     effects.set_charge_effects(set.roles.charges);
     effects.set_zone_effects(set.zone_effects.clone());
+    effects.set_library_effects(set.library_ids.clone());
     effects.set_root_choices(opensh_render::RootChoices::of(
         set.effects.iter().map(|(_, e)| e),
     ));

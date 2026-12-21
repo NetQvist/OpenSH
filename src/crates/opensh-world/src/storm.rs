@@ -47,8 +47,8 @@ const PROXIMITY_LIBRARIES: [&str; 2] = [
 /// The sky scene's `Rain` controller.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RainData {
-    /// `DropsNumber`: drops drawn at full strength.
-    pub drops: u32,
+    /// `DropsNumber`: drops drawn at full strength (`None` when the controller lacks it).
+    pub drops: Option<u32>,
     /// `FallSpeed` (unit Unknown; stock 0.7, OAE 0.6).
     pub fall_speed: f32,
     /// `RainIntensityChangeSpeed`: how fast the drawn strength follows the weather's, per
@@ -76,8 +76,7 @@ impl RainData {
             drops: t
                 .get("DropsNumber")
                 .and_then(Value::as_number)
-                .unwrap_or(0.0)
-                .max(0.0) as u32,
+                .map(|n| n.max(0.0) as u32),
             fall_speed: f("FallSpeed"),
             intensity_change_speed: f("RainIntensityChangeSpeed"),
             size: (f("MinSize"), f("MaxSize")),

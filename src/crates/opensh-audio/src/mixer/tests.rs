@@ -237,6 +237,57 @@ fn the_quietest_voice_is_stolen() {
     assert_eq!(m.active_voices(), 4);
 }
 
+#[test]
+fn a_bed_started_silent_gets_a_place_and_keeps_it() {
+    let (mut m, mut link) = Mixer::new(settings());
+    let b = buffer(8000, 1, vec![10000; 4000]);
+    // Full of voices, two of them loops held silent beyond their range.
+    for id in 1..=4 {
+        let mut s = start(id, b.clone());
+        s.looping = true;
+        if id <= 2 {
+            s.spatial = Some(Spatial {
+                position: Vec3::new(0.0, 0.0, -5000.0),
+                velocity: Vec3::ZERO,
+                min_radius: 10.0,
+                max_radius: 1000.0,
+                doppler: 0.0,
+            });
+        }
+        link.commands.push(Command::Play(s)).unwrap();
+    }
+    let mut out = vec![0.0; 400];
+    m.render(&mut out, 1);
+    assert_eq!(m.active_voices(), 4);
+    // A bed starts at volume 0 and is raised by its switch: it takes a silent voice's place.
+    let mut bed = start(10, b.clone());
+    bed.bus = Bus::Ambience;
+    bed.category = Category::Ambience;
+    bed.looping = true;
+    bed.gain = 0.0;
+    link.commands.push(Command::Play(bed)).unwrap();
+    m.render(&mut out, 1);
+    assert_eq!(finished(&mut link), vec![1]);
+    // Still silent, it is the quietest voice, but a louder newcomer takes another place.
+    let mut loud = start(11, b);
+    loud.looping = true;
+    loud.gain = 0.5;
+    link.commands.push(Command::Play(loud)).unwrap();
+    m.render(&mut out, 1);
+    assert_eq!(finished(&mut link), vec![2]);
+    assert_eq!(m.active_voices(), 4);
+    link.commands
+        .push(Command::SetGain {
+            id: VoiceId(10),
+            gain: 1.0,
+            ramp: 0.0,
+        })
+        .unwrap();
+    m.render(&mut out, 1);
+    assert!(out.iter().any(|s| *s != 0.0));
+    assert!(finished(&mut link).is_empty());
+}
+
 /// A source at `x` m on the right, 10..100 m radii.
 fn placed(id: u64, x: f32, looping: bool) -> VoiceStart {
     let mut s = start(id, buffer(8000, 1, vec![16384; 4000]));

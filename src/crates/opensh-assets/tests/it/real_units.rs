@@ -376,7 +376,7 @@ fn real_units_materials_resolve() {
             if let Some((&i, _)) = triangles.iter().max_by_key(|&(&i, &n)| (n, usize::MAX - i)) {
                 let m = &model.materials[i];
                 match &m.base_texture {
-                    // Faces past a multi-material node's list: their slot is unknown (`notes/formats/dat/README.md`).
+                    // Nodes with no materials: drawn in the neutral fallback.
                     None if m.name == "fallback" => {
                         unknown_slot.push(format!("{path}: hull faces with no material slot"));
                     }

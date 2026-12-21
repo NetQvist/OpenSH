@@ -26,6 +26,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `interiors.md` | Interiors: rooms, dials, interior camera and frame; the flood water in the rooms (ours, `pass/room_water.rs`); the props that move by their own state graphs. | changing interior rendering. |
 | `animation.md` | Keyframe clips from controller tracks, poses, binding to model nodes, viewer playback, vertex morphs. | touching model animation. |
 | `animation-crew.md` | Crew figures: rosters, sockets, idle clips, reactions, faces, movement. | touching the crew in the 3D rooms. |
+| `crew-life.md` | Crew life (walking, tired pace, the faces' mood) and the viewer attention (eyes and turns following the view). | touching the crew extra or the crew's gaze. |
 | `state-materials.md` | State-driven materials: indicator bulbs (`SelfColor`), cracked gauge glass (`TextureChanger`), lit windows at night (`CityLights`); switched instances and the shader's window glow. | touching interior bulbs or glass, lit windows, or the material uniforms. |
 | `texture-animation.md` | Animated textures: the data's `AnimatedTexture` flip-book, the sheet check, the material clock and UV transforms. | animating a material's texture or touching the material uniforms. |
 | `sinking.md` | Sinking ships. | changing how ships go down visually. |

@@ -1,5 +1,5 @@
-//! Drawing the open map: the layers in order, the title, the tool cursor, the scale bar,
-//! the tool helper, OpenSH's tool strip and info panel, the compass rose.
+//! Drawing the open map: the layers in order, the title, the scale bar, the tool helper,
+//! OpenSH's tool strip and info panel, the compass rose (the tool cursor is the window's).
 
 use crate::text_ids as tx;
 use std::time::Duration;

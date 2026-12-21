@@ -133,6 +133,9 @@ pub struct DataEffectSet {
     /// The particle library's burning oil ([`crate::sinking::BURNING_OIL`]), registered only
     /// when it launches follow-on effects: the oil patches on the sea start its launchers.
     pub burning_oil: Option<DataEffectId>,
+    /// Every registered effect of the particle library by its object id there (sorted by
+    /// id): the effects a record links by id (an explosive object's) are found here.
+    pub library_ids: Vec<(u64, DataEffectId)>,
 }
 
 /// The damage zones' effect file (`Effect<n>=#<name>, <percent>` lines).
@@ -480,6 +483,14 @@ impl DataEffectSet {
                 e.choices = c;
             }
         }
+        let mut ids: Vec<(u64, DataEffectId)> = b
+            .by_node
+            .iter()
+            .filter(|(node, _)| library.name(**node).is_some())
+            .filter_map(|(node, id)| Some((node.0, (*id)?)))
+            .collect();
+        ids.sort_unstable();
+        b.set.library_ids = ids;
         b.set
     }
 

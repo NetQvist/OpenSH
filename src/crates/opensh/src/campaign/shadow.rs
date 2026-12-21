@@ -15,7 +15,8 @@ impl PatrolStreamer {
 
     /// The player's contact report: every enemy group in play of the small size or more
     /// whose plot entry the boat's own sensors fixed in the last five minutes
-    /// (`world::player_reports`), nearest first.
+    /// (`world::player_reports`), nearest first. A group's ships are those in play with it
+    /// and its stragglers (`world::report_units`).
     pub(super) fn contact_report(&mut self, state: &SimState) {
         use opensh_campaign::world::{Reporter, pack_key, player_reports};
         let Some(player) = state.player() else {
@@ -28,10 +29,11 @@ impl PatrolStreamer {
         let now = state.tick.seconds();
         let side = state.units[player.index()].side;
         let sizes = self.world.orders.contacts.sizes;
-        let mut near: Vec<_> = self
-            .groups
-            .iter()
-            .filter_map(|(key, (_, ids))| {
+        let keys = world::groups_with_units(&self.groups, self.world.stragglers());
+        let mut near: Vec<_> = keys
+            .into_iter()
+            .filter_map(|key| {
+                let ids = &world::report_units(state, &self.groups, self.world.stragglers(), key);
                 let mean = group_mean(state, ids)?;
                 let d = (mean - me).x.hypot((mean - me).z);
                 let hostile = ids.iter().any(|id| {
@@ -42,13 +44,13 @@ impl PatrolStreamer {
                 });
                 let report = group_report(
                     state,
-                    *key,
+                    key,
                     ids,
                     t,
                     Reporter::Boat("own boat".into()),
                     &sizes,
                 )?;
-                let since = self.world.plot_since_fix(pack_key(*key), now);
+                let since = self.world.plot_since_fix(pack_key(key), now);
                 Some((d, (report, hostile, since)))
             })
             .collect();
@@ -74,21 +76,18 @@ impl PatrolStreamer {
     }
 
     /// The AI boats' shadowing reports (`opensh_sim::ai::boats`): each names the group of
-    /// the ship it holds, reported by the boat (as the other boats' radio reports).
+    /// the ship it holds (a straggler's too, `world::group_of`), reported by the boat (as
+    /// the other boats' radio reports).
     pub(super) fn shadow_reports(&mut self, state: &mut SimState, t: CampaignTime, centre: GeoPos) {
         use opensh_campaign::world::Reporter;
         for r in state.ai.boats.take_reports() {
-            let Some((key, ids)) = self
-                .groups
-                .iter()
-                .find(|(_, (_, ids))| ids.contains(&r.target))
-                .map(|(k, (_, ids))| (*k, ids))
-            else {
+            let Some(key) = world::group_of(&self.groups, self.world.stragglers(), r.target) else {
                 continue;
             };
+            let ids = world::report_units(state, &self.groups, self.world.stragglers(), key);
             let boat = state.units[r.boat.index()].name.clone();
             let sizes = self.world.orders.contacts.sizes;
-            if let Some(report) = group_report(state, key, ids, t, Reporter::Boat(boat), &sizes) {
+            if let Some(report) = group_report(state, key, &ids, t, Reporter::Boat(boat), &sizes) {
                 self.world.boat_report(t, centre, &report);
             }
         }

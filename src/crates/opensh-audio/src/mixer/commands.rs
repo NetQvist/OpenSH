@@ -129,14 +129,19 @@ impl Mixer {
             // Full: the quietest voice gives way (*ours*; the table's priority is no
             // importance), unless the new one would be quieter still or is silent itself
             // (a silent voice never pushes out another silent one, held loops included).
+            // A bed (a background loop on the ambience bus, not placed in the scene) is
+            // never taken and always gets a place: it starts silent and is raised by its
+            // switch steps, so its first level says nothing of how loud it is.
+            let bed = voice.is_bed();
             let quietest = self
                 .voices
                 .iter()
                 .enumerate()
+                .filter(|(_, v)| !v.is_bed())
                 .min_by(|a, b| a.1.heard.total_cmp(&b.1.heard))
                 .map(|(i, v)| (i, v.heard));
             match quietest {
-                Some((i, heard)) if voice.heard > 0.0 && heard <= voice.heard => {
+                Some((i, heard)) if bed || (voice.heard > 0.0 && heard <= voice.heard) => {
                     let old = self.voices.swap_remove(i);
                     self.retire(old.id, old.buffer);
                 }

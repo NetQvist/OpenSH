@@ -68,3 +68,10 @@ position, strength }` (an `Explosion` follows). State: `state.fire.spots(id)`, `
 OAE and GWX only; stock has no lifeboat models).
 
 Gaps: fires use no oxygen; a burning ship does not light up other ships near it; deck cargo (`CargoExt`) does not change the zones.
+
+**Carried over a despawn.** `FireState::zone_fires(id)` gives a unit's burn zones to keep while
+it is out of play (`ZoneFires`: each zone's damage, the fires burning with kind, intensity and
+fuel, the zones cooked off and the effects played; `None` when no zone holds damage and
+nothing burns); `carry_zone_fires(id, &f)` gives them back when it is spawned again with the
+same zones. Used with the hull's damage (`damage-ships.md`) by the campaign's streaming
+(`campaign/layers.md`, "Streaming").

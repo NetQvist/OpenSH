@@ -220,6 +220,12 @@ impl GameAudio {
                 ));
             }
         }
+        // A voice the mixer's limit took (a contact off the dial's cone is held silent, and
+        // a silent voice goes first) starts again below.
+        let audio = &self.audio;
+        self.headphones
+            .voices
+            .retain(|_, v| audio.is_playing(v.voice));
         // Voices no longer wanted, or whose unit's sound changed, stop.
         let gone: Vec<UnitId> = self
             .headphones

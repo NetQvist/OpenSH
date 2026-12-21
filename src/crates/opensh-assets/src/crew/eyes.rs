@@ -1,5 +1,5 @@
 //! Eyes: the heads' `EyeBall` controllers (`notes/formats/controllers/dat-cameras.md`,
-//! "EyeBall") and the viewer attention that aims them (`documentation/rendering/animation-crew.md`,
+//! "EyeBall") and the viewer attention that aims them (`documentation/rendering/crew-life.md`,
 //! "Viewer attention").
 //!
 //! Every head of the three sets has two eye nodes (`<…_Eye01_L>`, `<…_Eye01_R>`) with

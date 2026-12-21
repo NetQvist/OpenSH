@@ -108,8 +108,9 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
 - Light maps need the mesh's light-map UVs (the renderer otherwise samples them with uv0,
   which smears the atlas over the part). `ModelBuilder` gives a mesh without the map's UV
   channel a variant of each light-mapped material: no light map, the base colour scaled by
-  the map's mean level where the file's other meshes place it (regression test
-  `real_interior_light_map_uvs`).
+  the map's mean level where the file's other meshes place it (their faces drawn with the
+  material, a face index past a node's list counted by the slot it wraps to; regression
+  test `real_interior_light_map_uvs`).
   `PreparedInterior::exposure_compensation_ev` (−1 EV) is the auto-exposure compensation
   used indoors only when `InteriorLook::exposure` is `None`.
 - Night: the stock night colour is red; the whole room turns red and darker (the red

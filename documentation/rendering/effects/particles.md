@@ -359,4 +359,13 @@ zone, each at a random spot on the top of the zone's box and sized by the damage
 (the box's size scales neither the fire nor its smoke), so a repeated `FireStarted` with a new kind replaces the zone's fire without a second
 one.
 
+### Explosive objects
+
+On an `ExplosiveDetonated` event (`simulation/hazards.md`, "Explosive objects") the tracker
+plays the object's effect, named by its object id in the particle library, as a point effect
+(`PointEffectKind::Data`) where the object stood, once, unscaled. The id is looked up among
+the particle library's effects the set registered (`DataEffectSet::library_ids`, given to
+the tracker by `use_data_effects`); one not registered is logged and not shown. Test
+`an_explosive_object_plays_its_effect_where_it_stood`.
+
 Follow-on effects (`EffectLauncher` records that start a linked effect after a delay): `follow-on-effects.md`.

@@ -72,6 +72,12 @@ impl Ambience {
         }
     }
 
+    /// The voice of the bed `name`, while it plays. Tests.
+    #[cfg(test)]
+    pub(super) fn bed_voice(&self, name: &str) -> Option<VoiceId> {
+        self.beds.iter().find(|b| b.name == name).map(|b| b.voice)
+    }
+
     /// A new mission: the gusts start afresh from the run's seed and `mission_seed` (the
     /// mission's own seed, so each mission draws its own gusts; the voices are stopped by
     /// the caller).
@@ -170,6 +176,8 @@ impl GameAudio {
     pub(super) fn update_beds(&mut self, listening: Listening, dt: f32) {
         let want = self.wanted_beds(listening);
         let mut beds = std::mem::take(&mut self.ambience.beds);
+        // A bed whose voice has ended (the device lost, the mixer's limit) starts again.
+        beds.retain(|b| self.audio.is_playing(b.voice));
         for (name, ..) in &want {
             if !beds.iter().any(|b| b.name == *name) {
                 let params = PlayParams {
@@ -261,6 +269,15 @@ impl GameAudio {
             .map_or((1.0, 1.0), |d| (d.level, d.pitch));
         if started && let Some(w) = self.ambience.wind.take() {
             self.audio.stop(w.voice, amb::SWITCH_STEP_S);
+        }
+        // A wind voice that has ended mid-gust starts again.
+        if self
+            .ambience
+            .wind
+            .as_ref()
+            .is_some_and(|w| !self.audio.is_playing(w.voice))
+        {
+            self.ambience.wind = None;
         }
         let gain = opensh_audio::level_gain(table_level * level * place);
         match self.ambience.wind.as_mut() {

@@ -81,6 +81,12 @@ provided what is shown is rebuilt from the game's state when it is seen.
   drawn only now show the same. Nothing that advances them takes a camera, eye, zoom or
   view mode; the camera only chooses which are drawn. No cue from the camera (a man
   reacting to or looking at the eye); a room tilts about a fixed point of it, not the eye.
+  One exception, presentation only: the viewer attention (the men's eyes on the view and
+  the crew graphs' `Camera` condition, the setting `[Video] CrewLook`;
+  `documentation/rendering/crew-life.md`). It is set per drawn frame, never recorded in
+  `CrewTimeline`, and never reaches the simulation, saves or replays
+  (`attention_is_not_recorded_and_the_setting_turns_it_off`); the camera-independence test
+  runs with it off.
   Where catching up would cost too much (a long absence), rebuild from the game's state
   and the game clock (a clip's phase from the game time) and document the difference.
 - Test it: the same game time from different cameras / render origins / snapshot rates

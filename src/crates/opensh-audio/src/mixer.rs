@@ -329,6 +329,14 @@ struct Voice {
     heard: f32,
 }
 
+impl Voice {
+    /// A bed: a loop on the ambience bus that is not placed in the scene (the sea, the
+    /// interior, the wind, the hydrophone's background). The voice limit never takes one.
+    fn is_bed(&self) -> bool {
+        self.bus == Bus::Ambience as usize && self.spatial.is_none() && self.looping
+    }
+}
+
 /// A voice fed from a decoder ring instead of a buffer: linear resampling from the ring's
 /// rate, gain and fade ramps, bus; no 3D, no filter.
 #[derive(Debug)]

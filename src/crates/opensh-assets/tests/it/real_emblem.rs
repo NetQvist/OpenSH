@@ -1,4 +1,4 @@
-//! Tower emblems (`#[ignore]`; `notes/formats/dat/unit-assembly.md`, "Emblem slots"): the
+//! Tower emblems (`#[ignore]`; `notes/formats/dat/emblems.md`, "Emblem slots"): the
 //! playable boats of every set, assembled with an emblem, draw the emblem picture on their
 //! tower's emblem slot (`cfg#E01`; stock's Type XXI, its tower part of the hull model, has
 //! none), and without one leave those faces out (the packs' pictured `cfg#E02` stay).

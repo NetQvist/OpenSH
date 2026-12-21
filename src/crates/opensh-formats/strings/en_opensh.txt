@@ -191,12 +191,14 @@
 90463=Flood water
 90464=Bow waves
 90465=Underwater visibility
+90466=Crew look at you
 90470=Records every game into the replays folder (the newest 20 are kept), from the next game on
 90471=The weather's clouds. Flat: a painted layer. Volumetric: clouds with depth and light
 90472=Foam stays on the water after crests, wakes, splashes and sinkings, fading and drifting (not in the original)
 90473=Water in the rooms as the damage screen reports it, lamps flickering as it reaches them (not in the original)
 90474=How many of the ships nearest the camera raise their own bow and stern waves; 1: only the nearest (more: not in the original)
 90475=Brighten dark water in the external camera only.
+90476=The crew's eyes follow the view, and a man looked at may turn to it (the game itself does not change)
 ; Credits page (90480-90499): OpenSH's own credits, rolled in the page's scroll
 90480=OPENSH||An open-source engine for the original game's data||Engine, tools and documentation|The OpenSH contributors||Written in Rust|Drawn with wgpu, windows by winit|and the crates named in the source||The original game and its data|belong to their makers||Thank you for playing
 ; Multiplayer pages (90500-90519): the join page (OpenSH joins by address), the mission list

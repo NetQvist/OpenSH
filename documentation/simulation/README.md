@@ -57,5 +57,5 @@ that names a data key are data.
 | `convoys.md` | Convoys. | changing convoy formation or behaviour. |
 | `sea-floor.md` | Sea floor: the seabed source, depth under the boat, contact with the bottom. | touching the seabed in the sim. |
 | `collisions.md` | Collisions between units, and of hulls with quays and piers. | changing collision handling. |
-| `hazards.md` | Hazards and aftermath: minefields and nets (boats and ships, dated fields), survivors. | touching hazards or what follows a sinking. |
+| `hazards.md` | Hazards and aftermath: minefields and nets (boats and ships, dated fields), explosive objects, survivors. | touching hazards or what follows a sinking. |
 | `crew.md` | Crew: where efficiency applies, crew state per tick. | changing crew simulation. |

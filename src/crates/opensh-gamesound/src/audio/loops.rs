@@ -305,6 +305,11 @@ impl GameAudio {
             standby,
             lod_distance,
         } = *c;
+        // A voice the mixer's limit took (a silent or distant one goes first) starts again
+        // once the loop is in range: the loop comes back as it would on re-entering.
+        if l.voice.is_some_and(|v| !self.audio.is_playing(v)) {
+            l.voice = None;
+        }
         // Volume level factors (on the table's level) and pitch factors.
         let (vol, pitch) = if !u.alive {
             (0.0, 1.0)
@@ -461,7 +466,8 @@ impl GameAudio {
             .collect();
         let mut voices = std::mem::take(&mut self.loops.lifeboats);
         voices.retain(|(key, v)| {
-            let keep = near.iter().any(|(k, _)| k == key);
+            // A voice the mixer's limit took starts again below.
+            let keep = near.iter().any(|(k, _)| k == key) && self.audio.is_playing(*v);
             if !keep {
                 self.audio.stop(*v, 1.0);
             }
@@ -704,10 +710,17 @@ mod tests {
                 is_3d: false,
                 ..rec(sound_map::SINKING_HULL_SOUND)
             },
+            SoundRecord {
+                is_3d: false,
+                ..rec(CALM_SEA_BED)
+            },
         ];
         std::fs::write(dir.join("t.sdl"), sdl(&records)).unwrap();
         root
     }
+
+    /// The calm sea's bed (above the water, under 7 m/s of wind).
+    const CALM_SEA_BED: &str = "Ambient.OceanSkylineLight";
 
     fn update(audio: &mut GameAudio, snap: &Snapshot, time: f64) {
         let frame = AudioFrame {
@@ -807,6 +820,69 @@ mod tests {
         step(&mut audio, &snap);
         assert!(audio.sinking_sounding().is_empty());
         assert!(audio.loops.sinking.is_empty());
+        drop(audio);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_loop_or_bed_the_voice_limit_took_starts_again() {
+        let root = data_root("taken-loop");
+        let output = Output::Offline {
+            path: None,
+            sample_rate: 8000,
+        };
+        let options = AudioOptions {
+            music: 0.0,
+            ..AudioOptions::default()
+        };
+        let mut audio = GameAudio::open(std::slice::from_ref(&root), &output, options, 1)
+            .expect("opens")
+            .expect("a table");
+        let mut snap = Snapshot::capture(&opensh_sim::SimState::new(1));
+        let ship = UnitId(7);
+        snap.units.push(opensh_sim::snapshot::UnitView {
+            id: ship,
+            kind: UnitKind::Ship,
+            position: DVec3::new(0.0, 0.0, -300.0),
+            alive: true,
+            length: 30.0,
+            shaft_rpm: 100.0,
+            shaft_share: 0.5,
+            ..Default::default()
+        });
+        let mut t = 0.0;
+        let mut step = |audio: &mut GameAudio| {
+            t += 0.05;
+            update(audio, &snap, t);
+        };
+        step(&mut audio);
+        let engine = |a: &GameAudio| {
+            a.loops.units[&ship]
+                .loops
+                .iter()
+                .find(|l| l.name == "Ship.NF_boat.Engine")
+                .and_then(|l| l.voice)
+        };
+        let taken = engine(&audio).expect("her engine sounds");
+        let bed = audio
+            .ambience
+            .bed_voice(CALM_SEA_BED)
+            .expect("the sea's bed");
+        // The mixer's voice limit takes both (as a stop does): they start again in range.
+        audio.audio.stop(taken, 0.0);
+        audio.audio.stop(bed, 0.0);
+        for _ in 0..3 {
+            step(&mut audio);
+        }
+        let again = engine(&audio).expect("her engine sounds again");
+        assert_ne!(again, taken);
+        assert!(audio.audio.is_playing(again));
+        let bed_again = audio
+            .ambience
+            .bed_voice(CALM_SEA_BED)
+            .expect("the sea again");
+        assert_ne!(bed_again, bed);
+        assert!(audio.audio.is_playing(bed_again));
         drop(audio);
         let _ = std::fs::remove_dir_all(&root);
     }

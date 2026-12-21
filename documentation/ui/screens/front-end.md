@@ -104,6 +104,8 @@ lines' option block 90460–90479, past the graphics rows' full block; the cloud
 `[Video] HullMaps`, 1–8 and 4 by default, and the "Flood water" row have theirs there too).
 "Underwater visibility" follows sea reflections. It starts off and applies to the
 submerged external orbit camera (`[Video] UnderwaterVisibility`, lines 90465 and 90475).
+"Crew look at you" follows flood water (`Row::CrewLook`, `[Video] CrewLook`, on by default,
+lines 90466 and 90476; Defaults turns it on again).
 "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR output; the HDR

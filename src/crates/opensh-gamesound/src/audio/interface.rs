@@ -75,6 +75,8 @@ impl GameAudio {
 
     /// Keeps a looping table sound playing while `want`; returns the voice now held.
     fn hold_loop(&mut self, held: Option<VoiceId>, want: bool, name: &str) -> Option<VoiceId> {
+        // A voice that ended (the mixer's limit took it) starts again.
+        let held = held.filter(|v| self.audio.is_playing(*v));
         match (held, want) {
             (None, true) => {
                 let params = PlayParams {

@@ -151,10 +151,10 @@ Gibraltar, Biscay, off Batum).
 
 | Start | stock | OAE | GWX |
 |-|-:|-:|-:|
-| 1939-10-01 12:00 | 996 (892); 45 | 1721 (1394); 197 | 1618 (1318); 275 |
-| 1941-06-01 12:00 | 753 (668); 35 | 1695 (1370); 214 | 1618 (1299); 328 |
-| 1942-09-15 12:00 | 669 (598); 53 | 1689 (1352); 223 | 1744 (1411); 364 |
-| 1943-06-01 12:00 | 710 (660); 59 | 1844 (1496); 240 | 1836 (1486); 387 |
+| 1939-10-01 12:00 | 990 (892); 42 | 1748 (1423); 201 | 1663 (1367); 284 |
+| 1941-06-01 12:00 | 753 (672); 36 | 1728 (1392); 216 | 1652 (1323); 339 |
+| 1942-09-15 12:00 | 665 (601); 53 | 1701 (1373); 227 | 1763 (1431); 369 |
+| 1943-06-01 12:00 | 721 (658); 58 | 1852 (1506); 245 | 1861 (1499); 396 |
 
 About a fifth (stock a tenth) set out within the last day, two fifths 1–7 days before, a
 quarter to a third 1–3 weeks before, and 14–21 % (long voyages and endless patrols) earlier.
@@ -200,7 +200,11 @@ holds it (`Streamer::split_stays`); once it has left, it comes back only with it
 group, and that group enters without the units still in play as stragglers. So a crippled
 ship stopped beside the boat stays while her convoy streams out, and a straggler sunk later
 is her group's ship sunk. Splitting changes only how the units stream: the sim steers a
-straggler as before.
+straggler as before, a contact report of her group still counts her among its living ships
+(the player's and the AI boats' shadowing reports, `world::report_units`; the mean position
+too), and a boat shadowing a straggler reports her group (`world::group_of`), even when
+only she is left in play. A wreck on a shelf kept so near the boat stays a steady contact
+in the hydrophone (`game/sound.md`, "Hydrophone station") until she leaves play.
 
 **Damage carried over a despawn.** A damaged unit afloat that leaves play (its group, or
 itself as a straggler) keeps its damage with its campaign group (`world::CarriedDamage`, by

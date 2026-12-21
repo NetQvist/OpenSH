@@ -80,6 +80,20 @@ pub enum SimEventKind {
         /// Charge equivalent (data units, e.g. the torpedo's impulse).
         strength: f64,
     },
+    /// An explosive object of the scene went off (`hazards::explosives`; sent with its
+    /// `Explosion` at the same point, which carries the concussion and the crew's cues): the
+    /// presentation plays its effect.
+    ExplosiveDetonated {
+        /// The object's key.
+        key: u64,
+        /// Where (mission frame).
+        position: DVec3,
+        /// It went off at or below the sea's surface.
+        in_water: bool,
+        /// The particle library's effect to play (object id: `Water_Effect` in the water,
+        /// else `Explosion_Effect`; `None`: the record has none).
+        effect: Option<u64>,
+    },
     /// A unit was damaged.
     Damaged {
         /// The unit.

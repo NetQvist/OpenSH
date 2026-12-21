@@ -385,11 +385,12 @@ fn lose_a_ship(r: &mut Run) -> opensh_sim::UnitId {
         alive: true,
         ..Default::default()
     });
-    // Two kilometres dead ahead (north), lost and settling.
+    // Two kilometres dead ahead (north), lost and settling, past the 5 m at which her
+    // sinking sounds start.
     r.snap.units.push(UnitView {
         id: ship,
         kind: UnitKind::Ship,
-        position: DVec3::new(0.0, -5.0, -2000.0),
+        position: DVec3::new(0.0, -6.0, -2000.0),
         alive: false,
         ..Default::default()
     });
@@ -432,13 +433,13 @@ fn real_sound_sinking_hull_fades_in_the_headphones() {
         1.0 + 20.0 * gains[0].1.log10() / opensh_audio::bank::LEVEL_SPAN_DB
     };
     let (shallow, full, mid, deep, deeper) = (
-        heard(&mut r, 5.0),
+        heard(&mut r, 6.0),
         heard(&mut r, 20.0),
         heard(&mut r, 110.0),
         heard(&mut r, 200.0),
         heard(&mut r, 400.0),
     );
-    println!("levels: 5 m {shallow:.4}, 20 m {full:.4}, 110 m {mid:.4}, 200 m {deep:.4}");
+    println!("levels: 6 m {shallow:.4}, 20 m {full:.4}, 110 m {mid:.4}, 200 m {deep:.4}");
     // (The few metres further off as she sinks barely count at 2 km.)
     assert!((shallow - full).abs() < 1e-3);
     assert!((mid / full - 0.8).abs() < 2e-3, "{mid}");
@@ -453,8 +454,8 @@ fn real_sound_sinking_hull_fades_in_the_headphones() {
 }
 
 /// A ship that takes minutes to go down is still heard going down: two minutes after the
-/// loss both her sinking noise and her hull in the headphones play on, until her wreck
-/// comes to rest.
+/// loss both her sinking noise and her hull in the headphones play on, and they go on with
+/// her wreck at rest; only her leaving the scene ends them.
 #[test]
 #[ignore]
 fn real_sound_a_slow_sinking_is_heard_to_the_end() {
@@ -474,8 +475,15 @@ fn real_sound_a_slow_sinking_is_heard_to_the_end() {
     assert_eq!(gains.len(), 1, "{gains:?}");
     assert_eq!(gains[0].0, ship);
     assert!(gains[0].1 > 0.0);
-    // Resting on the bottom there: quiet within the window, both sounds.
+    // Resting on the bottom there: both sounds play on.
     r.run(Listening::Interior, 10.5);
+    assert_eq!(r.audio.sinking_sounding(), [ship]);
+    let gains = r.audio.headphone_gains();
+    assert_eq!(gains.len(), 1, "{gains:?}");
+    assert!(gains[0].1 > 0.0);
+    // Gone from the scene: both end.
+    r.snap.units.retain(|u| u.id != ship);
+    r.run(Listening::Interior, 1.0);
     assert!(r.audio.sinking_sounding().is_empty());
     assert!(r.audio.headphone_gains().is_empty());
 }

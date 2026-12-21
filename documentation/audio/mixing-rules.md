@@ -19,7 +19,8 @@
   before the decibel conversion (`Command::SetCategoryLevel`, `SetMasterLevel`;
   `Audio::set_category_level`, `set_master_level`; `bank::level_factor_gain`: the gain
   stands for the level `bank::gain_level`, so a record at 90 on a channel at 0.5 is heard
-  at 45). All channels are at 1 unless set. Voices without a record (voice lines, streams)
+  at 45). All channels are at 1 unless set, and the game sets none yet: the option dials act
+  as linear bus gains (below), not through the channels. Voices without a record (voice lines, streams)
   take the channel of their bus (`Category::of_bus`).
 - **Gain** = the level's gain (above) × channel and master levels (above) × bus × master
   × distance × occlusion (−6 dB at full) × environment gain (exterior voices).
@@ -55,14 +56,23 @@
 - **Voice limit** (`MixerSettings::max_voices`, default 96): when full, the quietest voice
   (the gain it was heard at in the last block, its fade included; a source beyond its range
   is silent and goes first) gives way to a new voice at least as loud as it starts; a
-  quieter or silent new voice is dropped (*ours*; test `the_quietest_voice_is_stolen`). The table's
+  quieter or silent new voice is dropped (*ours*; test `the_quietest_voice_is_stolen`). A bed (a
+  loop on the Ambience bus with no place in the scene: the sea, interior, hydrophone and
+  radio-room beds, the wind, the rain) is never taken and always gets a place, taking the
+  quietest other voice's: it starts silent and is raised by its switch steps, so its first
+  level says nothing of its loudness (*ours*; test `a_bed_started_silent_gets_a_place_and_keeps_it`).
+  The game starts again any voice it keeps that has ended without being stopped (a unit
+  loop once in range, a bed, the wind, a sinking ship's sound, a headphone contact, a
+  lifeboat, the interface's held loops; `GameAudio`'s `is_playing`
+  checks, test `a_loop_or_bed_the_voice_limit_took_starts_again`). The table's
   `Priority` plays no part: it is no importance. Its one meaning (*reference*: a still
   source without Doppler refreshed only every 2^`Priority` frames) is a saving of work
   OpenSH does not need, refreshing every source every frame (`SoundDef::priority`, read and
   not used).
 - **Record defaults** (*reference*): a field the table leaves out reads as `Volume` 100,
-  `Pitch` 1, `MinRadius` 10, `MaxRadius` 100, `Category` 4 (`SoundRecord::default`; test
-  `categories_are_the_tables_channels`). `PitchVar` is drawn uniformly in [−`PitchVar`,
+  `Pitch` 1, `MinRadius` 10, `MaxRadius` 100, `Category` 4, `Priority` 1
+  (`SoundRecord::default`; tests `categories_are_the_tables_channels`,
+  `a_record_with_only_its_names_takes_the_defaults`). `PitchVar` is drawn uniformly in [−`PitchVar`,
   +`PitchVar`) per play (`the_pitch_varies_uniformly_by_the_tables_variation`).
 
 ## Buses

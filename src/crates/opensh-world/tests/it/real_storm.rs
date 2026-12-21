@@ -38,7 +38,7 @@ fn real_storm_data() {
             "[{label}] {speed} {heading}"
         );
         let rain = RainData::load(&vfs).expect("rain");
-        assert_eq!(rain.drops, 2000, "[{label}] {rain:?}");
+        assert_eq!(rain.drops, Some(2000), "[{label}] {rain:?}");
         assert!(
             rain.size.0 > 0.0 && rain.size.1 >= rain.size.0,
             "[{label}] {rain:?}"

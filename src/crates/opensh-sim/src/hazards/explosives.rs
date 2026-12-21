@@ -271,7 +271,8 @@ pub(super) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEve
 }
 
 /// Sets off the standing object `key`: it leaves the scene, its blast is drawn and handed to
-/// the damage model, and an `Explosion` is raised. Nothing for a key not standing.
+/// the damage model, and an `Explosion` and an `ExplosiveDetonated` (its effect) are raised.
+/// Nothing for a key not standing.
 fn set_off(state: &mut SimState, key: u64, events: &mut Vec<SimEvent>) {
     let h = &mut state.hazards;
     let Ok(at) = h.explosives.binary_search_by_key(&key, |e| e.key) else {
@@ -295,18 +296,28 @@ fn set_off(state: &mut SimState, key: u64, events: &mut Vec<SimEvent>) {
         effect,
         damage,
     });
+    let visual = e.record.effect_for(in_water);
     h.explosive_blasts.push(ExplosiveBlast {
         key,
         position: e.position,
         effect,
         in_water,
-        visual: e.record.effect_for(in_water),
+        visual,
     });
     events.push(SimEvent {
         tick: state.tick,
         kind: SimEventKind::Explosion {
             position: e.position,
             strength: state.damage.scale.charge(effect),
+        },
+    });
+    events.push(SimEvent {
+        tick: state.tick,
+        kind: SimEventKind::ExplosiveDetonated {
+            key,
+            position: e.position,
+            in_water,
+            effect: visual,
         },
     });
     tracing::debug!(key, name = %e.name, "explosive object set off");

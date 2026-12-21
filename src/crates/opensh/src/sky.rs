@@ -523,7 +523,7 @@ impl MissionSky {
         self.rain_drops = opensh_world::storm::RainData::load(vfs)
             .inspect_err(|e| tracing::warn!("rain from the data: {e:#}"))
             .ok()
-            .map(|r| r.drops);
+            .and_then(|r| r.drops);
         self.caustics = opensh_app::caustics::load(vfs);
         self
     }

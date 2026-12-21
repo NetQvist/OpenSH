@@ -31,6 +31,23 @@ has the history. With no open entries, the section just says _None._
 - Prevention / migrated to: after merging parallel changes, run `tools/doc_check.py` and
   search each touched doc table for repeated row heads; a change that leaves a call for
   another file to make lists it in its report, and the merge makes it.
+- It happened again a round later: an auto-resolved merge doubled the Listener / Unit loops
+  rows of `game/sound.md` and two rows of `audio/event-mapping.md` (the stale copies naming
+  removed code), and three docs went over the caps. The prevention stands; make it a step of
+  every merge, not of the review after it.
+
+### 2026-12-21 — a new voice-limit rule took the beds the game starts silent
+- What happened: stealing by loudness dropped or first took the ambience beds and the wind,
+  which start at volume 0 and are raised by their switch steps; their owners kept the dead
+  voice, so a bed stayed silent until the listening place changed, a unit loop until it left
+  range and came back.
+- Cause: the rule judged a voice by its first level, and only the sinking sound's owner
+  checked whether its voice still played; the change was tested in the mixer alone.
+- Fix: beds (non-positional ambience loops) are never taken and always get a place; the
+  beds, the wind and the unit loops start again when their voice ended
+  (`Audio::is_playing`); tests in the mixer and in `audio/loops.rs`.
+- Prevention / migrated to: every owner that keeps a `VoiceId` checks `is_playing` before
+  reusing it; a change to the voice limit runs the game-sound tests, not only the mixer's.
 
 ### 2026-12-21 — OAE's night light factor took the moon the wrong way
 - What happened: the enemy's eyes saw least under a clear full moon and the same in every

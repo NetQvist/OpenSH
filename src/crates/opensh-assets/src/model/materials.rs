@@ -270,7 +270,7 @@ impl ModelBuilder<'_> {
 
 /// True for a tower's emblem slot: a texture-less material `cfg#E<nn>` (every tower of
 /// every set has `cfg#E01` on two quads, one each side, their UVs spanning 0..1; the
-/// packs' textured `cfg#E02` are fixed pictures; `notes/formats/dat/unit-assembly.md`,
+/// packs' textured `cfg#E02` are fixed pictures; `notes/formats/dat/emblems.md`,
 /// "Emblem slots").
 pub fn is_emblem_slot(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
@@ -327,9 +327,9 @@ pub(super) fn placed_light_level(
     let mut sum = Vec3::ZERO;
     let mut n = 0u32;
     for node in &scene.nodes {
-        let Some(slot) = node.materials.iter().position(|&m| m == material) else {
+        if !node.materials.contains(&material) {
             continue;
-        };
+        }
         let Some(mesh) = scene.mesh(node.mesh) else {
             continue;
         };
@@ -341,7 +341,10 @@ pub(super) fn placed_light_level(
             continue;
         };
         for (face, corners) in mesh.faces.iter().zip(&uv.faces) {
-            if face.material as usize != slot {
+            // A face's index past the node's list takes the listed material at the index
+            // modulo the list's length, as it is drawn (`subtree::wrap_slots`).
+            let slot = face.material as usize % node.materials.len();
+            if node.materials[slot] != material {
                 continue;
             }
             for &t in corners {

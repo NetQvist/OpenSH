@@ -156,6 +156,25 @@ impl EffectsTracker {
                     let up = position + DVec3::Y * SITE_FIRE_HEIGHT;
                     self.burst(PointEffectKind::Explosion, up, false, t, BOMB_STRENGTH);
                 }
+                // An explosive object went off: its record's effect from the particle
+                // library, where it stood (the data's; no debris of its own, *ours*).
+                SimEventKind::ExplosiveDetonated {
+                    position,
+                    effect: Some(object),
+                    ..
+                } => {
+                    match self
+                        .library_ids
+                        .binary_search_by_key(&object, |(i, _)| *i)
+                        .ok()
+                        .map(|i| self.library_ids[i].1)
+                    {
+                        Some(id) => self.burst(PointEffectKind::Data(id), position, false, t, 1.0),
+                        None => tracing::warn!(
+                            "explosive effect {object}: not a registered effect; not shown"
+                        ),
+                    }
+                }
                 SimEventKind::DepthChargeLaunched { position, .. } => {
                     match self.charges {
                         // The data's splash, and its bubbles a little under the entry (*our
