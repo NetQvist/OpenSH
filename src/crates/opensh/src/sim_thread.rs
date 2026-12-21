@@ -120,6 +120,11 @@ pub enum SimControl {
     /// (the debug overlays and the map reveal, `documentation/game/debug.md`). Read only:
     /// no order, never recorded or saved.
     DebugView(bool),
+    /// The debug mode's hot reload (`crate::hot_reload`): read the simulation's tables
+    /// the changed files touch again (off this thread) and apply them at the next tick
+    /// (`opensh_sim::debug::DebugCommand::DataChanged`). Refused while a replay is
+    /// recorded or played back and in multiplayer.
+    DataChanged(Box<crate::hot_reload::SimReload>),
     /// Stop the thread.
     Quit,
 }
@@ -529,6 +534,7 @@ impl Runner {
                 self.ceiling = self.watch.held(&self.limits);
             }
             SimControl::Capture { reply } => self.capture(&reply),
+            SimControl::DataChanged(reload) => self.data_changed(*reload),
             SimControl::ReplayCopy { reply } => {
                 let copy = match (&self.recorder, &self.playback) {
                     (Some(r), _) => Some(r.so_far(&self.state, self.patrol.as_ref())),
@@ -560,6 +566,44 @@ impl Runner {
         let now = Instant::now();
         self.pacer = Pacer::new(now, self.state.tick.0, self.compression);
         self.rate_window = (now, self.state.tick.0);
+    }
+
+    /// [`SimControl::DataChanged`]: the simulation's tables read again from the changed
+    /// files on a helper thread (this thread reads no data, `threads.md`), reported, and
+    /// staged for their order at the next tick; refused while a replay is recorded or
+    /// played back and in multiplayer.
+    fn data_changed(&mut self, reload: crate::hot_reload::SimReload) {
+        let replay = self.recorder.is_some() || self.record.is_some() || self.playback.is_some();
+        if let Some(why) = crate::hot_reload::refusal(true, replay, self.net.is_some()) {
+            crate::hot_reload::report(&format!("refused, {}", why.text()));
+            return;
+        }
+        let state = &self.state;
+        let read = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .name("hot reload read".into())
+                .spawn_scoped(s, || {
+                    opensh_sim::data::DataReload::read(&reload.vfs, state, &reload.changed)
+                })
+                .ok()
+                .and_then(|h| h.join().ok())
+        });
+        let Some(mut data) = read else {
+            crate::hot_reload::report("reading the changed tables failed; nothing applied");
+            return;
+        };
+        data.tuning = reload.tuning;
+        for line in data.report(&self.state) {
+            crate::hot_reload::report(&line);
+        }
+        if data.is_empty() {
+            return;
+        }
+        let ticket = opensh_sim::debug::stage(data);
+        self.orders.push(Order {
+            unit: self.state.player().unwrap_or(opensh_sim::UnitId(0)),
+            command: Command::Debug(opensh_sim::debug::DebugCommand::DataChanged(ticket)),
+        });
     }
 
     /// [`SimControl::Capture`]: pending orders first, everything published, then the

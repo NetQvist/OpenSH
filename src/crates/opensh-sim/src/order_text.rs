@@ -387,6 +387,7 @@ words!(
     enum DebugCommand {
         HoldWeather(w),
         ShiftClock(s),
+        DataChanged(t),
     }
 );
 

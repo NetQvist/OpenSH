@@ -223,6 +223,42 @@ impl DamageState {
         }
     }
 
+    /// Gives a boat the zone and equipment definitions of changed data (the debug mode's hot
+    /// reload, `crate::data::DataReload`): the compartments' and outer zones' values, the
+    /// equipment items and the armour rule are replaced; her damage, water and equipment
+    /// states stay, and so do which zones she has. Refused, nothing changed, when a list's
+    /// length differs from hers: `Err((what, hers, the data's))`. `Ok(false)` for ships
+    /// and released units (nothing to give).
+    pub(crate) fn reload_equipment(
+        &mut self,
+        id: UnitId,
+        equipment: &BoatEquipment,
+    ) -> Result<bool, (&'static str, usize, usize)> {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return Ok(false);
+        };
+        if row.hull.is_none_or(|h| !h.submarine) || row.zones.is_empty() {
+            return Ok(false);
+        }
+        if row.equipment.len() != equipment.items.len() {
+            let lens = (row.equipment.len(), equipment.items.len());
+            return Err(("equipment items", lens.0, lens.1));
+        }
+        if row.zones.len() != equipment.compartments.len() {
+            let lens = (row.zones.len(), equipment.compartments.len());
+            return Err(("compartments", lens.0, lens.1));
+        }
+        row.equipment.clone_from(&equipment.items);
+        row.set_zones(&equipment.compartments);
+        row.penetration = equipment.penetration;
+        for (zone, new) in row.outer.iter_mut().zip(equipment.outer) {
+            if zone.is_some() {
+                *zone = Some(new);
+            }
+        }
+        Ok(true)
+    }
+
     /// Sets where a boat's zones outside the pressure hull lie along her hull
     /// ([`equipment::outer_spans`]: their `.zon` boxes; `None` without one). Ships ignore it.
     pub fn set_outer_spans(&mut self, id: UnitId, spans: [Option<[f64; 2]>; 3]) {

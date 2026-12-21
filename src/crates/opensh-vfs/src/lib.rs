@@ -52,6 +52,9 @@ pub struct Entry {
     pub root: usize,
     /// File size in bytes.
     pub size: u64,
+    /// When the file was last written, as the file system reports it (`None` where it
+    /// reports none). [`Vfs::rescan`] compares it with the size to find changed files.
+    pub modified: Option<std::time::SystemTime>,
 }
 
 impl Entry {
@@ -167,7 +170,7 @@ impl Vfs {
 
     /// Like [`Self::new`], but shares the index of a `Vfs` of the same roots that is still
     /// alive instead of walking the folders again (the data is read-only, so the index
-    /// cannot go stale): the game's workers, loaders and subsystems each open the data
+    /// goes stale only when files are edited under it: [`Vfs::rescan`]): the game's workers, loaders and subsystems each open the data
     /// set, which walked it 5–12 times per mission load before.
     pub fn shared<I, P>(roots: I) -> Result<Self, VfsError>
     where
@@ -214,7 +217,7 @@ impl Vfs {
             shadowed,
             companions,
         } = Arc::make_mut(&mut self.index);
-        for (path, real, size) in found {
+        for (path, real, size, modified) in found {
             let key = normalise(&path);
             let named = companions.entry(companion_index_key(&key)).or_default();
             if !named.contains(&key) {
@@ -225,6 +228,7 @@ impl Vfs {
                 real,
                 root: index,
                 size,
+                modified,
             };
             if let Some(old) = entries.insert(key.clone(), entry)
                 && old.root != index
@@ -235,6 +239,48 @@ impl Vfs {
         tracing::debug!("indexed {count} files in data root {}", root.display());
         self.roots.push(root);
         Ok(())
+    }
+
+    /// Walks the data roots again and builds the index anew from what is on disk now (the
+    /// debug mode's hot reload of the data, `documentation/game/debug.md`): returns the
+    /// virtual paths whose visible file changed, sorted by normalised path: added, removed,
+    /// now supplied by another layer, or of another size or write time. Each path is
+    /// spelled as the layer that supplies it now spells it (a removed one as it was). Other
+    /// `Vfs`es of the same roots keep their index; [`Vfs::shared`] hands out this one from
+    /// now on, and a preread view forgets the changed files. Nothing changed: the index
+    /// is kept as it was.
+    pub fn rescan(&mut self) -> Result<Vec<String>, VfsError> {
+        let fresh = Vfs::new(self.roots.iter().cloned())?;
+        let (old, new) = (&self.index.entries, &fresh.index.entries);
+        let mut changed: Vec<(&String, &str)> = new
+            .iter()
+            .filter(|(key, e)| {
+                old.get(*key).is_none_or(|o| {
+                    o.root != e.root || o.size != e.size || o.modified != e.modified
+                })
+            })
+            .map(|(key, e)| (key, e.path.as_str()))
+            .chain(
+                old.iter()
+                    .filter(|(key, _)| !new.contains_key(*key))
+                    .map(|(key, e)| (key, e.path.as_str())),
+            )
+            .collect();
+        changed.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let changed: Vec<String> = changed.into_iter().map(|(_, p)| p.to_string()).collect();
+        if changed.is_empty() {
+            return Ok(changed);
+        }
+        if let Some(p) = &self.preread {
+            for path in &changed {
+                p.forget(path);
+            }
+        }
+        self.index = fresh.index;
+        let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        shared.retain(|(r, w)| w.strong_count() > 0 && *r != self.roots);
+        shared.push((self.roots.clone(), Arc::downgrade(&self.index)));
+        Ok(changed)
     }
 
     /// This view, answering the reads of the files `preread` holds from memory (not
@@ -637,7 +683,10 @@ pub mod stats {
     }
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, u64)>) -> Result<(), VfsError> {
+/// A file found by [`walk`]: virtual path, real path, size, write time.
+type Found = (String, PathBuf, u64, Option<std::time::SystemTime>);
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<Found>) -> Result<(), VfsError> {
     let io_err = |source| VfsError::Io {
         path: dir.to_path_buf(),
         source,
@@ -649,7 +698,8 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, u64)>) -> Resul
         if kind.is_dir() {
             walk(root, &real, out)?;
         } else if kind.is_file() {
-            let size = item.metadata().map_err(io_err)?.len();
+            let meta = item.metadata().map_err(io_err)?;
+            let (size, modified) = (meta.len(), meta.modified().ok());
             let rel = real
                 .strip_prefix(root)
                 .unwrap_or(&real)
@@ -657,7 +707,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf, u64)>) -> Resul
                 .map(|c| c.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            out.push((rel, real, size));
+            out.push((rel, real, size, modified));
         }
         // Symlinks and other special files are ignored.
     }
@@ -891,6 +941,60 @@ mod tests {
         assert_eq!(Vfs::shared([&root]).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(over).unwrap();
+    }
+
+    #[test]
+    fn rescan_finds_changed_added_removed_and_uncovered_files() {
+        let (base, top) = (temp_root("rescan-base"), temp_root("rescan-top"));
+        put(&base, "data/Cfg/Sensors.cfg", "range=1");
+        put(&base, "data/Cfg/Same.cfg", "same");
+        put(&base, "data/Sea/Ship/Ship.sim", "sim");
+        put(&top, "data/cfg/same.cfg", "top");
+        let mut vfs = Vfs::new([base.clone(), top.clone()]).unwrap();
+        let other = Vfs::shared([base.clone(), top.clone()]).unwrap();
+        assert!(vfs.rescan().unwrap().is_empty(), "nothing changed");
+        // Another size; a new file; a removed one; a layer's copy removed (the base's
+        // uncovered).
+        put(&base, "data/Cfg/Sensors.cfg", "range=12");
+        put(&top, "data/Sea/New/New.cfg", "new");
+        fs::remove_file(base.join("data/Sea/Ship/Ship.sim")).unwrap();
+        fs::remove_file(top.join("data/cfg/same.cfg")).unwrap();
+        let changed = vfs.rescan().unwrap();
+        assert_eq!(
+            changed,
+            [
+                "data/Cfg/Same.cfg",
+                "data/Cfg/Sensors.cfg",
+                "data/Sea/New/New.cfg",
+                "data/Sea/Ship/Ship.sim",
+            ]
+        );
+        assert_eq!(vfs.read("data/cfg/sensors.cfg").unwrap(), b"range=12");
+        assert_eq!(vfs.read("data/cfg/same.cfg").unwrap(), b"same");
+        assert!(!vfs.exists("data/sea/ship/ship.sim"));
+        // A view opened before keeps its index; a new shared open gets the rescanned one.
+        assert!(other.exists("data/sea/ship/ship.sim"));
+        let after = Vfs::shared([base.clone(), top.clone()]).unwrap();
+        assert!(Arc::ptr_eq(&after.index, &vfs.index));
+        assert!(vfs.rescan().unwrap().is_empty());
+        let _ = (fs::remove_dir_all(base), fs::remove_dir_all(top));
+    }
+
+    #[test]
+    fn rescan_finds_an_edit_that_keeps_the_size_by_its_write_time() {
+        let root = temp_root("rescan-time");
+        put(&root, "data/Cfg/Sim.cfg", "a=1");
+        let mut vfs = Vfs::new([root.clone()]).unwrap();
+        let file = fs::File::options()
+            .write(true)
+            .open(root.join("data/Cfg/Sim.cfg"))
+            .unwrap();
+        let later = vfs.entry("data/cfg/sim.cfg").unwrap().modified.unwrap()
+            + std::time::Duration::from_secs(5);
+        file.set_modified(later).unwrap();
+        drop(file);
+        assert_eq!(vfs.rescan().unwrap(), ["data/Cfg/Sim.cfg"]);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

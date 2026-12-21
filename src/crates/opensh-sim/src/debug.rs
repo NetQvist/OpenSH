@@ -1,10 +1,15 @@
 //! Debug commands: testing aids from the game's debug panel
-//! (`documentation/game/debug-panel.md`). They go through the simulation like every other
+//! (`documentation/game/debug-panel.md`) and the debug mode's hot reload of the data
+//! (`documentation/game/debug.md`). They go through the simulation like every other
 //! order (applied with the tick's orders, effective from the next tick's weather and
 //! daylight steps), so the snapshot, the sensors, the sound, the renderer and saves all
 //! follow and a run stays deterministic.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
 use crate::command::{Command, Order};
+use crate::data::DataReload;
 use crate::state::SimState;
 use crate::weather::HeldWeather;
 
@@ -17,6 +22,54 @@ pub enum DebugCommand {
     /// Move the clock (sun, moon, light, date) by this many seconds. Nothing without a
     /// sky clock.
     ShiftClock(i64),
+    /// Apply the tables read again from changed data files (the debug mode's hot reload,
+    /// `crate::data::DataReload`), staged with [`stage`] under this ticket. A ticket
+    /// whose reload is not staged (already applied) does nothing.
+    DataChanged(ReloadTicket),
+}
+
+/// The ticket of a staged hot reload ([`stage`], [`DebugCommand::DataChanged`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ReloadTicket(pub u32);
+
+impl crate::order_text::Text for ReloadTicket {
+    fn put(&self, out: &mut String) {
+        self.0.put(out);
+    }
+    fn take(w: &mut crate::order_text::Words<'_>) -> Result<Self, String> {
+        u32::take(w).map(ReloadTicket)
+    }
+}
+
+/// Most reloads staged and not yet applied; past it the oldest is dropped (*ours*: a
+/// reload is applied at the next tick, so more than one waits only while the game is
+/// paused and the data changes again).
+pub const STAGED_MAX: usize = 4;
+
+/// Reloads staged for their order, by ticket.
+static STAGED: Mutex<Vec<(u32, Arc<DataReload>)>> = Mutex::new(Vec::new());
+/// The next ticket.
+static NEXT_TICKET: AtomicU32 = AtomicU32::new(1);
+
+/// Stages a hot reload for its order ([`DebugCommand::DataChanged`] with the ticket
+/// returned): an order carries no tables, so the tables wait here until the order is
+/// applied at a tick boundary.
+pub fn stage(reload: DataReload) -> ReloadTicket {
+    let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
+    let mut staged = STAGED.lock().unwrap_or_else(|e| e.into_inner());
+    if staged.len() >= STAGED_MAX {
+        let (old, _) = staged.remove(0);
+        tracing::warn!("hot reload {old} dropped: never applied");
+    }
+    staged.push((ticket, Arc::new(reload)));
+    ReloadTicket(ticket)
+}
+
+/// Takes the reload staged under `ticket` (`None`: none, or already taken).
+fn take_staged(ticket: ReloadTicket) -> Option<Arc<DataReload>> {
+    let mut staged = STAGED.lock().unwrap_or_else(|e| e.into_inner());
+    let at = staged.iter().position(|(t, _)| *t == ticket.0)?;
+    Some(staged.remove(at).1)
 }
 
 /// Applies a debug order of the tick.
@@ -31,6 +84,12 @@ pub fn apply_order(state: &mut SimState, order: Order) {
             }
         }
         DebugCommand::ShiftClock(seconds) => shift_clock(state, seconds),
+        DebugCommand::DataChanged(ticket) => match take_staged(ticket) {
+            Some(reload) => {
+                reload.apply(state);
+            }
+            None => tracing::warn!("hot reload {}: nothing staged", ticket.0),
+        },
     }
 }
 
@@ -116,6 +175,93 @@ mod tests {
         for _ in 1..ticks {
             step(st, &[], &mut events);
         }
+    }
+
+    /// Two escorts 100 km apart (out of each other's sensors), each with the escorts'
+    /// generic hydrophone.
+    fn two_escorts() -> SimState {
+        let mut st = SimState::new(11);
+        let class = UnitClass {
+            name: "TestEscort".into(),
+            model: String::new(),
+            params: ClassParams::Ship(ShipParams {
+                unit_type: 2,
+                ..ShipParams::default()
+            }),
+        };
+        let (hydrophone, sonar) = crate::sensors::acoustic::default_sets(&class);
+        let c = st.add_class(class);
+        for (name, x) in [("A", 0.0), ("B", 100_000.0)] {
+            let id = st.spawn(
+                name,
+                UnitKind::Ship,
+                Side::Allies,
+                c,
+                false,
+                Body {
+                    position: DVec3::new(x, 0.0, 0.0),
+                    ..Body::default()
+                },
+            );
+            st.sensors
+                .acoustic
+                .set_sets(id, hydrophone.clone(), sonar.clone());
+        }
+        st
+    }
+
+    fn save_text(st: &SimState) -> String {
+        let mut doc = SaveDoc::new();
+        crate::save::save(st, &mut doc);
+        doc.to_text()
+    }
+
+    #[test]
+    fn a_data_change_reaches_one_units_sensor_range_at_the_next_tick_and_nothing_else() {
+        let (mut a, mut b) = (two_escorts(), two_escorts());
+        let (one, two) = (UnitId(0), UnitId(1));
+        let before = a.sensors.acoustic.hydrophone(one).cloned().unwrap();
+        let sonar = a.sensors.acoustic.sonar_set(one).cloned();
+        let longer = crate::sensors::acoustic::AcousticSet {
+            max_range: before.max_range + 1500.0,
+            ..before.clone()
+        };
+        let fit = crate::asw::AswFit {
+            hydrophone: Some(longer.clone()),
+            sonar: sonar.clone(),
+            launchers: Vec::new(),
+            radar: a.asw.rows[0].radar.clone(),
+            eye: a.asw.rows[0].eye.clone(),
+        };
+        let ticket = stage(DataReload {
+            fits: vec![(one, fit)],
+            ..DataReload::default()
+        });
+        // Staged, not applied: the state is as it was until the order's tick.
+        assert_eq!(a.sensors.acoustic.hydrophone(one), Some(&before));
+        run(&mut a, &[DebugCommand::DataChanged(ticket)], 1);
+        run(&mut b, &[], 1);
+        let range = |st: &SimState, id| st.sensors.acoustic.hydrophone(id).unwrap().max_range;
+        assert_eq!(range(&a, one), longer.max_range);
+        assert_eq!(range(&a, two), before.max_range);
+        // Nothing else: with the old set back, the two states are the same.
+        let before_range = before.max_range;
+        a.sensors.acoustic.set_sets(one, Some(before), sonar);
+        assert_eq!(save_text(&a), save_text(&b));
+        assert_eq!(
+            format!("{:?}", Snapshot::capture(&a)),
+            format!("{:?}", Snapshot::capture(&b))
+        );
+        // The ticket was taken: given again it changes nothing.
+        run(&mut a, &[DebugCommand::DataChanged(ticket)], 1);
+        assert_eq!(range(&a, one), before_range);
+        // The order reads and writes as order text (a ticket number).
+        let order = Order {
+            unit: one,
+            command: Command::Debug(DebugCommand::DataChanged(ticket)),
+        };
+        let text = crate::order_text::write(&order);
+        assert_eq!(crate::order_text::read(&text).unwrap(), order);
     }
 
     #[test]

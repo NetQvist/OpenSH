@@ -118,6 +118,7 @@ impl Shell {
         }
         self.refresh_cursors(event_loop);
         self.net_poll();
+        self.hot_reload_frame();
         match self.mode {
             Mode::Menu => {
                 if let Some(s) = self.sound.as_mut() {

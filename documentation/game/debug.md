@@ -16,6 +16,7 @@ the settings file (`settings.md`), so normal players cannot switch them on by ac
 | Debug marker poles | Shift+F12, `--markers` | poles over torpedoes and dived boats (`controls-stations.md`) |
 | Performance overlay | Ctrl+Shift+F12, `--perf-overlay` | frame cost (`performance-overlay.md`) |
 | Sensor rings | a click on a ship on the navigation map | the crew's contacts' sensor ranges (`maps.md`) |
+| Hot reload of the data | the game paused, or `R` in the weather panel | edited data files applied to the running game (below) |
 
 The keys: Ctrl and Shift with F9 and F10 are bound in none of the three sets' command tables
 (they bind F9, F10 and F11 without modifiers only); Ctrl+F9 alone is the weather panel's.
@@ -87,6 +88,59 @@ its units. These groups are not in the simulation until they come within the str
 
 A red banner at the top left says it is a debug view and not the crew's knowledge. The reveal
 changes nothing the crew, the plots, the scores or the career know.
+
+## Hot reload of the data
+
+With the debug switch on (`--debug`), edited data files reach the running game without a
+restart, for trying values out. Refused while a replay is recorded or played back and in
+multiplayer, where the data's fingerprint must stay the recording's and the session's; the
+refusal is reported when `R` asks for it.
+
+**Watching.** While the game is paused, a worker thread walks the data roots every 2 s
+(*ours*) and compares every file's size and write time with the last walk
+(`opensh_vfs::Vfs::rescan`, which builds the index anew; a later `Vfs::shared` of the same
+roots gets the new one). `R` in the weather panel (`debug-panel.md`) walks at once, paused
+or not, and reports "no data file changed" when nothing did.
+
+**Tables.** The changed files are grouped by table (`opensh::hot_reload::table_of`,
+`opensh_sim::data::sim_table`):
+
+| Table | Files | Applied to |
+|-------|-------|------------|
+| Unit classes | a unit folder's `.cfg` and `.sim` (`data/Sea`, `data/Submarine`, `data/Air`) | the class's parameters, read again as at the mission's load; every unit of the class follows |
+| Damage zones | `Zones.cfg`, a unit folder's `.zon` | the class's hull record; the player's boat's compartments, outer zones, equipment items, armour rule and hull armour (the boats whose zones come from the data) |
+| Sensors | a unit folder's `.sns`, the library's sensor files, `Sensors.cfg`, `Sim.cfg`, `Contacts.cfg` | the AI units' hydrophone, sonar, radar and eyes of their fit; the visual, acoustic, radar and warning constants and the escorts' constants |
+| Tuning | whatever the profile reads | the simulation's tuning, read again (`opensh::session::data_tuning`) and applied when it differs |
+| Interface layouts | `data/Menu/*.ini`, `*.txt` | the menus, built again at their next opening; the HUD pages from the next mission |
+| Effects | the particle and material libraries | the renderer's effect definitions, when the effects are the same list in the same order as at the start (the running game holds their ids); otherwise needs a restart |
+| Anything else | models, textures, missions, campaign layers | not applied: reported as needing a restart |
+
+**Applying.** The window takes the rescanned data from then on (later loads read the changed
+files, and a save made after a reload records the new fingerprints of the data roots,
+`saving.md`, so it loads on the changed data only; an edit that keeps a file's size does not
+change a fingerprint). The simulation thread reads its tables again on a helper thread (it
+reads no data itself, `threads.md`) into an `opensh_sim::data::DataReload`, stages it
+(`opensh_sim::debug::stage`) and gives the order `DebugCommand::DataChanged` with its ticket,
+which applies the tables with the next tick's orders. A ticket applies once. The order's
+text holds only the ticket; as reloads are refused while a replay is recorded, no recording
+holds one.
+
+Units keep their state: positions, orders, damage, water, ammunition, contacts, the depth
+charges left in their racks (a sensor fit's launchers are not taken). Not followed: a ship's
+hit points and armour bar, set when she enters play (ships entering later take the new hull
+record); the player's boat's sensors, which come from her own fit; the fire and keel tables
+of `Zones.cfg`; the compartments' places along the hull.
+
+**Per-unit lists.** A unit whose data-sized list would change length keeps the table as it
+was, with a line naming the unit, the list and both lengths: the damage table's lists are
+compared as a save loaded on changed data compares them (`opensh_sim::save::unit_list_mismatches`),
+a class's torpedo tube mouths by their count; a class that becomes another kind of unit is
+refused for all its units.
+
+**Report.** Every applied change is printed to the console and written to the log
+(a line per table: `hot reload:`, the table, the files, then the units it reaches by number
+and name, at most eight named, *ours*), and so is every refusal and every file that needs a
+restart.
 
 ## Settings and command line
 

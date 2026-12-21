@@ -64,6 +64,20 @@ pub fn open_data(args: &crate::cli::Args) -> Result<(Vfs, crate::profile::GamePr
     Ok((vfs, profile))
 }
 
+/// The simulation's tuning the profile `profile` derives from `vfs` as the game reads it
+/// at the start (`crate::profile::load_tuning`): for the debug mode's hot reload, which
+/// compares it with the running game's (`crate::hot_reload`). `settings_file` is the
+/// settings file the profile's user overrides sit beside.
+pub fn data_tuning(
+    vfs: &Vfs,
+    profile: opensh_app::profile::ProfileId,
+    settings_file: Option<&std::path::Path>,
+) -> opensh_sim::tuning::Tuning {
+    let profile = crate::profile::GameProfile::choose(vfs, Some(profile.as_str()), settings_file);
+    let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
+    crate::profile::load_tuning(vfs, &profile.settings, &limits)
+}
+
 /// Built-in scenarios (`--scenario`).
 pub const SCENARIOS: [&str; 3] = ["slice", "escort", "air"];
 

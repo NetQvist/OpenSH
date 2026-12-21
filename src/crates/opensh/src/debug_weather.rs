@@ -99,6 +99,9 @@ pub struct DebugPanel {
     entry: Option<String>,
     /// The mission start before any debug shift.
     base_start: UtcDateTime,
+    /// `R` asked for the changed data to be reloaded now (`crate::hot_reload`; taken by
+    /// [`Self::take_reload_request`]).
+    reload_asked: bool,
     /// The clock shift the game's mission clock follows now.
     applied_shift: i64,
 }
@@ -112,6 +115,7 @@ impl DebugPanel {
             entry: None,
             base_start: info.start,
             applied_shift: 0,
+            reload_asked: false,
         }
     }
 
@@ -174,8 +178,18 @@ impl DebugPanel {
                 self.entry = Some(String::new());
                 KeyResult::Taken
             }
+            KeyCode::KeyR => {
+                self.reload_asked = true;
+                KeyResult::Taken
+            }
             _ => KeyResult::Pass,
         }
+    }
+
+    /// Whether `R` asked for the changed data to be reloaded now since the last call (the
+    /// window's hot reload takes it, `crate::hot_reload`).
+    pub fn take_reload_request(&mut self) -> bool {
+        std::mem::take(&mut self.reload_asked)
     }
 
     /// A key while typing a time: digits, Backspace, Enter (apply), Escape (cancel).
@@ -269,6 +283,7 @@ impl DebugPanel {
         }
         out.push("Shift steps back. T hour  M 10 min  D day  O month".into());
         out.push("1 dawn  2 noon  3 dusk  4 midnight  G type HH:MM".into());
+        out.push("R reload the changed data now".into());
         out
     }
 

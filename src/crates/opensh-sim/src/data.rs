@@ -7,6 +7,8 @@
 //! cfg's `[Unit] ClassName`, not the folder name (`notes/content/units/README.md`); a few mod
 //! roster files use an alias stem whose `[UnitClass] ClassName` gives the id
 //! (`notes/content/units/roster.md`). [`UnitCatalog`] maps all three spellings to folders.
+//! [`DataReload`] reads a game's changed unit, zone and sensor files again for the debug
+//! mode's hot reload (`documentation/game/debug.md`).
 
 use opensh_formats::controllers::{self, PropertyTree};
 use opensh_formats::ini::{Comments, Ini, Section};
@@ -23,6 +25,8 @@ use crate::state::{ClassParams, UnitClass, UnitKind};
 
 mod caches;
 use caches::{FitCache, SetTables};
+mod reload;
+pub use reload::{DataReload, Refused, SimTable, TableChange, sim_table};
 
 /// Errors while loading unit classes.
 #[derive(Debug, thiserror::Error)]

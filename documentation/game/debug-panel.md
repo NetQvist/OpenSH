@@ -35,6 +35,7 @@ Shift steps backwards.
 | `O` | date ± 1 month (the day kept within the month) |
 | `1` / `2` / `3` / `4` | sunrise / local mean noon / sunset / local mean midnight of the local day at the boat (`opensh_core::astro::sun_events`; with no sunrise or sunset, noon ∓ 6 h) |
 | `G` | type a time: digits `HHMM` (also `H`, `HH`, `HMM`), Backspace, Enter sets it on the same date, Esc cancels |
+| `R` | reload the changed data files now (`debug.md`, "Hot reload of the data") |
 
 The first weather key starts from the weather now (its nearest levels) and holds it with
 the change; later keys step the held values.

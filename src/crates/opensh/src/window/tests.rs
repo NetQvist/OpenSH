@@ -144,6 +144,7 @@ pub(in crate::window) mod mission_reset_tests {
             bench: None,
             replay: None,
             net: None,
+            hot_reload: Default::default(),
         })
     }
 

@@ -48,6 +48,7 @@
 //! | [`seabed`] | The world relief as the simulation's sea floor; the officers' line for a contact |
 //! | [`sky`] | Sun and sky from the mission date, time and place |
 //! | [`debug_weather`] | The debug panel for weather and time (Ctrl+F9 with `--debug`) |
+//! | [`hot_reload`] | The debug mode's hot reload of the data while paused: the watcher, the tables, the refusals |
 //! | [`map`] | `opensh_map` re-exported: navigation map (F5) and attack map (F6); [`map::course`] the navigator, [`map::tools`] the plotting tools, [`map::view`] map geometry, [`map::terrain`] the chart, [`map::grid`] the naval grid and graticule, [`map::contacts`] the crew's contacts, [`map::style`] `Maps.cfg` and the map art, [`map::font`] the bitmap fonts, [`map::draw`] the 2D raster |
 //! | [`campaign`] | Campaign patrol: the boat among the campaign's traffic at a place and date |
 //! | [`saves`] | Patrol saves of the running game: save, load, the later saves a load discards |
@@ -80,6 +81,7 @@ pub mod graphics;
 pub mod gun_hand;
 pub mod hazards;
 pub mod headless;
+pub mod hot_reload;
 pub use opensh_present::hull_marks;
 pub mod hydrophone;
 pub mod interior;

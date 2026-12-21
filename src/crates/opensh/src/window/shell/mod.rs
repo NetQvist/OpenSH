@@ -131,6 +131,8 @@ pub(in crate::window) struct Shell {
     pub(in crate::window) replay: Option<Box<crate::replay::Playback>>,
     /// The multiplayer session (`crate::net_game`, `net.rs`), made at its first page.
     pub(in crate::window) net: Option<Box<crate::net_game::NetGame>>,
+    /// The debug mode's hot reload of the data (`crate::hot_reload`; [`Shell::hot_reload_frame`]).
+    pub(in crate::window) hot_reload: crate::hot_reload::Watcher,
 }
 
 impl Shell {
@@ -256,6 +258,107 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// The debug mode's hot reload of the data, once a frame (`crate::hot_reload`): the
+    /// paused game's data roots are walked every `POLL_INTERVAL`, the debug panel's `R`
+    /// walks them at once; changed files are applied (the simulation's tables at its next
+    /// tick, the effects and the menus here) and reported. Refused while a replay is
+    /// recorded or played back and in multiplayer.
+    pub(in crate::window) fn hot_reload_frame(&mut self) {
+        if self.hot_reload.menus_stale && self.mode != Mode::Menu {
+            self.front = None;
+            self.hot_reload.menus_stale = false;
+        }
+        let Some(game) = self.game.as_mut() else {
+            self.hot_reload.stop();
+            return;
+        };
+        let asked = game.debug.take_reload_request();
+        let replay = game.link.sim.keeps_replay();
+        if let Some(why) =
+            crate::hot_reload::refusal(game.debug.enabled, replay, game.link.sim.is_net())
+        {
+            if asked {
+                crate::hot_reload::report(&format!("refused, {}", why.text()));
+            }
+            return;
+        }
+        let watching = game.link.paused;
+        let config = self.config.clone();
+        let Some(walk) = self.hot_reload.poll(
+            &self.vfs,
+            Instant::now(),
+            watching,
+            asked,
+            self.rules.profile,
+            config.as_deref(),
+        ) else {
+            return;
+        };
+        self.apply_hot_reload(walk);
+    }
+
+    /// Applies one walk's changed files (`hot_reload_frame`): the data the game reads from
+    /// now on (saves record its fingerprints), the simulation's tables and tuning (sent to
+    /// its thread), the effects, the menus; the game's report.
+    fn apply_hot_reload(&mut self, walk: crate::hot_reload::Rescanned) {
+        use crate::hot_reload::{EffectsReload, Table, report};
+        if walk.changed.is_empty() {
+            if walk.asked {
+                report("no data file changed");
+            }
+            return;
+        }
+        let groups = crate::hot_reload::group(&walk.changed);
+        self.vfs = walk.vfs.clone();
+        let tuning = walk.tuning.filter(|t| *t != self.tuning);
+        if let Some(t) = &tuning {
+            self.tuning = t.clone();
+        }
+        let tuned = tuning.is_some();
+        let sim_files = groups.iter().any(|(t, _)| matches!(t, Table::Sim(_)));
+        if let Some(game) = self.game.as_ref()
+            && (sim_files || tuned)
+        {
+            game.link
+                .sim
+                .send(crate::sim_thread::SimControl::DataChanged(Box::new(
+                    crate::hot_reload::SimReload {
+                        vfs: walk.vfs,
+                        changed: walk.changed.clone(),
+                        tuning,
+                    },
+                )));
+        }
+        let effects = match walk.effects {
+            Some(EffectsReload::Ready(set)) => {
+                set.apply(&mut self.renderer);
+                "applied"
+            }
+            Some(EffectsReload::Moved) => {
+                "not applied: the list of effects changed (needs a restart)"
+            }
+            None => "",
+        };
+        let ui = if groups.iter().any(|(t, _)| *t == Table::UiLayouts) {
+            // The menus are built again at their next opening; the running mission's HUD
+            // keeps its pages, the next mission's reads the changed ones.
+            self.spare_hud = None;
+            if self.mode == Mode::Menu {
+                self.hot_reload.menus_stale = true;
+            } else {
+                self.front = None;
+            }
+            "menus built again at their next opening; HUD pages from the next mission"
+        } else {
+            ""
+        };
+        for line in crate::hot_reload::game_report(&groups, ui, effects, tuned) {
+            report(&line);
+        }
+    }
+}
+
 /// The menu key of a winit key event: the editing and navigation keys
 /// (`super::input::ui_key`; the system's key repeat repeats them), else the typed text.
 fn menu_key(event: &KeyEvent) -> Option<Input> {
@@ -371,6 +474,7 @@ pub fn run(args: &Args) -> Result<()> {
         bench,
         replay: None,
         net: None,
+        hot_reload: crate::hot_reload::Watcher::default(),
     };
     if let Some((loaded, playback)) = ready {
         shell.replay = playback;
