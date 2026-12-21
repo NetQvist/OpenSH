@@ -12,11 +12,45 @@
 | Draw | `draw` | `Ui::draw(pages, viewport, state, overrides) -> DrawList` (quads, fills, placed rects) |
 | Raster | `raster` | CPU backend: `rasterize(list, textures, w, h, background) -> RgbaImage` |
 | GPU | `gpu` | GPU backend glue: `GpuUi::set(renderer, list, textures, w, h)` → `Renderer::set_ui`; `gpu::render_image` (headless) |
-| State | `state` | `UiState`: hover, pressed, selected, disabled, hidden, values, texts, list rows, sliders, angles, scroll; hit-testing, `UiEvent`s |
+| State | `state` | `UiState`: hover, pressed, keyboard focus, selected, disabled, hidden, values, texts, list rows, sliders, angles, scroll; hit-testing, keys, `UiEvent`s |
 | Widgets | `widgets` | `Display` modes (centred, three-/nine-slice, rotation), check box, list and slider geometry |
 | Text | `format` | printf subset for the strings' `%d`/`%s`/`%.0f` placeholders (`format(template, &[Arg])`) |
 | Dials | `dials` | `cfg/Dials.cfg`: needle items, value ↔ angle |
 | Front end | `screens`, `missions`, `settings` | screen stack, the menu flow, single-mission list, settings model |
+
+## Keyboard focus
+
+Each `UiState` has one keyboard focus (`state/focus.rs`, *ours*): the control the pointer
+last came onto or clicked, or that a key moved to. Focusable are the visible, enabled,
+interactive controls of the last draw (`DrawList::placed`), except a backdrop (a control
+more than twice another's size covering its centre: a page's click-capture layer). The
+arrow keys move it by geometry, as the layouts carry no links between controls: from the
+focused control's centre, only controls whose centre lies at least half a pixel further in
+the key's direction count, scored by the distance along the direction plus twice the
+distance across it; the lowest score wins (ties: draw order), nothing that way keeps the
+focus, and a control covering the focused one never takes it. Tab goes to the next control
+in reading order (top to bottom, left to right) and wraps; with nothing focused, Down, Right
+and Tab take the first control in reading order, Up and Left the last. Screen rectangles are
+used throughout, so it works at every screen size and canvas, with no assumed layout height.
+
+The focused control's keys come first: a list takes Up/Down (a row, scrolled into view;
+Up past the first row, Down past the last or on an empty list move the focus on, so a list
+never traps the arrow keys), Page Up/Down (a page), Home/End (first and last row),
+Left/Right (`Stepped`) and Enter (`Activated`, the selected row); a selector Left/Right
+(its value, stopping at the ends unless `set_wrap`) and Enter (`Activated`); a slider
+Left/Right (Up/Down when vertical) one of its `SliderNumSteps`; any other control Enter as
+a click. An edit box taking typed text keeps Backspace, Enter and Escape; Up, Down and Tab
+leave it. A control moved to by a key draws in its hover look (`Interaction::Highlighted`, the button's hover slot) until the
+pointer comes onto another control, and the control under the pointer loses its hover look
+meanwhile (one hover look at a time); a screen's help texts follow it (`Screen::hover`).
+`UiState::holds_keyboard` is true while an edit box takes text or a list or selector has
+the focus. The menus take every key; in game the window hands keys to the HUD only while
+its console or a dial's typed value is open (`game/controls.md`, "Keys in the menus"), as
+the HUD's own lists and buttons never take the keyboard focus.
+
+A list arrow held by the pointer ends when the button's release goes elsewhere: the screen
+stack ends it when a message box or the help page comes over the screen, or a release lands
+on another screen, and a held step that opens one stops the steps after it.
 
 Typical use: `Ui::load(vfs, "en", CanvasPolicy::Auto)`, `ui.tree.find_page("main")`,
 `ui.draw(&[background, main], Viewport::new(w, h), &state, &overrides)`, then either

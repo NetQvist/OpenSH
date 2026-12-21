@@ -114,14 +114,16 @@ fn lists_select_scroll_and_step() {
         click(&mut s, &t, &p, 10.0, 168.0 + 30.0),
         Some(UiEvent::Selected { item: list, row: 1 })
     );
-    // Down arrow at the bottom right scrolls.
+    // The down arrow at the bottom right scrolls as it is pressed (the release adds
+    // nothing).
     assert_eq!(
-        click(&mut s, &t, &p, 290.0, 265.0),
+        s.pointer_pressed(&t, &p, 290.0, 265.0),
         Some(UiEvent::Scrolled {
             item: list,
             first: 1
         })
     );
+    assert_eq!(s.pointer_released(&t, &p, 290.0, 265.0), None);
     assert_eq!(
         s.wheel(&t, &p, 10.0, 200.0, 10),
         Some(UiEvent::Scrolled {
@@ -134,14 +136,16 @@ fn lists_select_scroll_and_step() {
     let sel = ItemId(0x0A00_0008);
     s.set_rows(sel, vec!["English".into(), "German".into()]);
     assert_eq!(
-        click(&mut s, &t, &p, 590.0, 180.0),
+        s.pointer_pressed(&t, &p, 590.0, 180.0),
         Some(UiEvent::Selected { item: sel, row: 1 })
     );
+    s.pointer_released(&t, &p, 590.0, 180.0);
     assert_eq!(
-        click(&mut s, &t, &p, 590.0, 180.0),
+        s.pointer_pressed(&t, &p, 590.0, 180.0),
         Some(UiEvent::Selected { item: sel, row: 1 }),
         "clamped at the end"
     );
+    s.pointer_released(&t, &p, 590.0, 180.0);
 }
 
 #[test]
@@ -168,4 +172,300 @@ fn sliders_drag_in_steps_and_edit_boxes_type() {
     s.key(Key::Backspace);
     assert_eq!(s.text(edit), Some("Ha"));
     assert_eq!(s.key(Key::Enter), Some(UiEvent::TextSubmitted(edit)));
+}
+
+/// A page of five buttons in a cross, a button off the diagonal and a full-screen
+/// click-capture image under them (top-down canvas: centre button at 400-500 x 300-350).
+const CROSS: &str = "[G0B I1]\r\nType=1027\r\nItemID=0xB000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+    [G0B I2]\r\nType=1031\r\nItemID=0xB000009\r\nParentID=0xB000000\r\nPos=0,768,1024,768\r\nNeedFocus=true\r\nMat 0=a.tga\r\n\
+    [G0B I3]\r\nType=1032\r\nItemID=0xB000001\r\nParentID=0xB000000\r\nPos=400,468,100,50\r\n\
+    [G0B I4]\r\nType=1032\r\nItemID=0xB000002\r\nParentID=0xB000000\r\nPos=400,668,100,50\r\n\
+    [G0B I5]\r\nType=1032\r\nItemID=0xB000003\r\nParentID=0xB000000\r\nPos=400,268,100,50\r\n\
+    [G0B I6]\r\nType=1032\r\nItemID=0xB000004\r\nParentID=0xB000000\r\nPos=100,468,100,50\r\n\
+    [G0B I7]\r\nType=1032\r\nItemID=0xB000005\r\nParentID=0xB000000\r\nPos=700,468,100,50\r\n\
+    [G0B I8]\r\nType=1032\r\nItemID=0xB000006\r\nParentID=0xB000000\r\nPos=650,648,100,50\r\n\
+    [G0B I9]\r\nType=1032\r\nItemID=0xB000007\r\nParentID=0xB000000\r\nPos=900,100,100,50\r\n";
+
+/// The page placed at `k` times its canvas size from `(ox, oy)` (another screen size).
+fn placed_at(t: &UiTree, k: f32, ox: f32, oy: f32) -> Vec<Placed> {
+    (1..t.nodes.len())
+        .map(|n| {
+            let r = t.nodes[n].rect.unwrap();
+            Placed {
+                node: n,
+                rect: Rect::new(ox + r.x * k, oy + r.y * k, r.w * k, r.h * k),
+                scale: k,
+            }
+        })
+        .collect()
+}
+
+/// The arrow keys move the focus to the nearest control in their direction, at every
+/// screen size: along the direction plus twice across it (the button off the diagonal
+/// loses to the one straight right), never onto a control that covers the focused one;
+/// nothing that way keeps the focus. Enter clicks the focused button, which draws hovered.
+#[test]
+fn arrow_keys_move_the_focus_by_geometry() {
+    let t = UiTree::new(MenuLayout::parse(CROSS.as_bytes()), CanvasPolicy::Auto);
+    let id = |n: u32| ItemId(0x0B00_0000 + n);
+    for (k, ox, oy) in [(1.0, 0.0, 0.0), (1.40625, 240.0, 0.0), (0.75, 10.0, 96.0)] {
+        let p = placed_at(&t, k, ox, oy);
+        let mut s = UiState::default();
+        // Nothing focused: Down takes the first control in reading order (never the
+        // capture layer behind them all).
+        assert_eq!(s.nav_key(&t, &p, Key::Down), None);
+        assert_eq!(s.key_focus(), Some(id(2)));
+        s.set_key_focus(Some(id(1)));
+        for (key, want) in [
+            (Key::Up, 2),
+            (Key::Down, 1),
+            (Key::Down, 3),
+            (Key::Up, 1),
+            (Key::Left, 4),
+            (Key::Right, 1),
+            (Key::Right, 5),
+            (Key::Right, 7),
+            (Key::Right, 7),
+        ] {
+            s.nav_key(&t, &p, key);
+            assert_eq!(s.key_focus(), Some(id(want)), "{key:?} at scale {k}");
+        }
+        // Across counts twice: left of the bottom-right button the low one wins.
+        assert_eq!(s.move_focus(&t, &p, Direction::Left), Some(id(3)));
+        s.set_key_focus(Some(id(5)));
+        assert_eq!(s.move_focus(&t, &p, Direction::Up), Some(id(6)));
+        assert!(s.key_focus_shown());
+        assert_eq!(s.button_look(id(6)), ButtonLook::Hovered);
+        assert_eq!(s.interaction(id(6)), Interaction::Highlighted);
+        assert_eq!(s.nav_key(&t, &p, Key::Enter), Some(UiEvent::Clicked(id(6))));
+        // The pointer onto another control takes the focus and the key's look goes.
+        let r = p
+            .iter()
+            .find(|q| t.layout.items[q.node].id == id(2))
+            .unwrap()
+            .rect;
+        s.pointer_moved(&t, &p, r.x + 1.0, r.y + 1.0);
+        assert_eq!(s.key_focus(), Some(id(2)));
+        assert!(!s.key_focus_shown());
+        assert_eq!(s.button_look(id(6)), ButtonLook::Normal);
+        // A key moving on from under the pointer: one hover look, the key's.
+        s.nav_key(&t, &p, Key::Down);
+        assert_eq!(s.key_focus(), Some(id(1)));
+        assert_eq!(s.button_look(id(1)), ButtonLook::Hovered);
+        assert_eq!(s.button_look(id(2)), ButtonLook::Normal);
+        assert_eq!(s.interaction(id(2)), Interaction::Normal);
+        // Tab goes on in reading order and wraps.
+        s.set_key_focus(Some(id(7)));
+        s.nav_key(&t, &p, Key::Tab);
+        assert_eq!(s.key_focus(), Some(id(2)), "wraps to the top row");
+        // A disabled or hidden control never takes it.
+        s.set_key_focus(Some(id(1)));
+        s.set_enabled(id(5), false);
+        s.nav_key(&t, &p, Key::Right);
+        assert_eq!(s.key_focus(), Some(id(6)), "the next one right instead");
+    }
+}
+
+/// A focused list: Up/Down a row scrolled into view, Page Up/Down a page, Home/End the
+/// ends, Left/Right previous and next, Enter activates the selected row.
+#[test]
+fn list_keys_select_and_scroll() {
+    let (t, p) = setup();
+    let list = ItemId(0x0A00_0007);
+    let mut s = UiState::default();
+    s.set_rows(list, (0..10).map(|i| format!("row {i}")).collect());
+    s.set_key_focus(Some(list));
+    assert!(s.holds_keyboard(&t));
+    let sel = |row| Some(UiEvent::Selected { item: list, row });
+    assert_eq!(s.nav_key(&t, &p, Key::Down), sel(0), "first shown row");
+    assert_eq!(s.nav_key(&t, &p, Key::Down), sel(1));
+    assert_eq!(s.nav_key(&t, &p, Key::Up), sel(0));
+    assert_eq!(s.nav_key(&t, &p, Key::Up), None, "at the top");
+    assert_ne!(
+        s.key_focus(),
+        Some(list),
+        "Up past the first row leaves the list"
+    );
+    s.set_key_focus(Some(list));
+    assert_eq!(s.nav_key(&t, &p, Key::PageDown), sel(4));
+    assert_eq!(s.list(list).unwrap().first, 1, "scrolled to show it");
+    assert_eq!(s.nav_key(&t, &p, Key::End), sel(9));
+    assert_eq!(s.list(list).unwrap().first, 6);
+    assert_eq!(s.nav_key(&t, &p, Key::PageDown), None);
+    assert_eq!(s.nav_key(&t, &p, Key::PageUp), sel(5));
+    assert_eq!(s.nav_key(&t, &p, Key::Home), sel(0));
+    assert_eq!(s.list(list).unwrap().first, 0);
+    assert_eq!(
+        s.nav_key(&t, &p, Key::Right),
+        Some(UiEvent::Stepped {
+            item: list,
+            forward: true
+        })
+    );
+    assert_eq!(
+        s.nav_key(&t, &p, Key::Left),
+        Some(UiEvent::Stepped {
+            item: list,
+            forward: false
+        })
+    );
+    assert_eq!(
+        s.nav_key(&t, &p, Key::Enter),
+        Some(UiEvent::Activated { item: list, row: 0 })
+    );
+    assert_eq!(s.key_focus(), Some(list), "the list keeps the focus");
+    // Down past the last row goes on to the slider below; an empty list never keeps the
+    // arrow keys either.
+    s.nav_key(&t, &p, Key::End);
+    assert_eq!(s.nav_key(&t, &p, Key::Down), None);
+    assert_eq!(s.key_focus(), Some(ItemId(0x0A00_0009)));
+    s.set_rows(list, Vec::new());
+    s.set_key_focus(Some(list));
+    s.nav_key(&t, &p, Key::Down);
+    assert_eq!(s.key_focus(), Some(ItemId(0x0A00_0009)), "empty list");
+}
+
+/// A focused selector: Left/Right step its value, stopping at the ends unless it wraps;
+/// Enter chooses (activates) the value; Up/Down move the focus away.
+#[test]
+fn selector_keys_step_and_wrap() {
+    let (t, p) = setup();
+    let sel = ItemId(0x0A00_0008);
+    let mut s = UiState::default();
+    s.set_rows(sel, vec!["a".into(), "b".into(), "c".into()]);
+    s.select_row(sel, Some(0), 1);
+    s.set_key_focus(Some(sel));
+    let at = |row| Some(UiEvent::Selected { item: sel, row });
+    assert_eq!(s.nav_key(&t, &p, Key::Left), None, "stops at the first");
+    assert_eq!(s.nav_key(&t, &p, Key::Right), at(1));
+    assert_eq!(s.nav_key(&t, &p, Key::Right), at(2));
+    assert_eq!(s.nav_key(&t, &p, Key::Right), None, "stops at the last");
+    s.set_wrap(sel, true);
+    assert_eq!(s.nav_key(&t, &p, Key::Right), at(0), "wraps");
+    assert_eq!(s.nav_key(&t, &p, Key::Left), at(2), "wraps back");
+    assert_eq!(
+        s.nav_key(&t, &p, Key::Enter),
+        Some(UiEvent::Activated { item: sel, row: 2 })
+    );
+    // The arrows wrap too.
+    assert_eq!(s.pointer_pressed(&t, &p, 590.0, 180.0), at(0));
+    s.pointer_released(&t, &p, 590.0, 180.0);
+    s.nav_key(&t, &p, Key::Down);
+    assert_ne!(s.key_focus(), Some(sel), "Down leaves the selector");
+}
+
+/// A held list arrow steps as it is pressed and again every 0.1 s of interface time
+/// while the pointer stays on it; off the arrow it waits, the release ends it.
+#[test]
+fn held_list_arrow_repeats_every_tenth_of_a_second() {
+    let (t, p) = setup();
+    let list = ItemId(0x0A00_0007);
+    let mut s = UiState::default();
+    s.set_rows(list, (0..20).map(|i| format!("row {i}")).collect());
+    let first = |s: &UiState| s.list(list).unwrap().first;
+    s.pointer_moved(&t, &p, 290.0, 265.0);
+    assert!(s.pointer_pressed(&t, &p, 290.0, 265.0).is_some());
+    assert_eq!(first(&s), 1);
+    s.tick(0.05);
+    assert!(s.take_repeats().is_empty(), "not yet");
+    s.tick(0.05);
+    assert_eq!(
+        s.take_repeats(),
+        vec![UiEvent::Scrolled {
+            item: list,
+            first: 2
+        }]
+    );
+    // A slow frame: two steps.
+    s.tick(0.25);
+    assert_eq!(s.take_repeats().len(), 2);
+    assert_eq!(first(&s), 4);
+    // Off the arrow: no steps; back on it, the count starts again.
+    s.pointer_moved(&t, &p, 10.0, 200.0);
+    s.tick(0.3);
+    assert!(s.take_repeats().is_empty());
+    s.pointer_moved(&t, &p, 290.0, 265.0);
+    s.tick(0.1);
+    assert_eq!(s.take_repeats().len(), 1);
+    assert_eq!(s.pointer_released(&t, &p, 290.0, 265.0), None);
+    s.tick(1.0);
+    assert!(s.take_repeats().is_empty(), "released");
+    assert_eq!(first(&s), 5);
+    // Thirty ticks of a frame each at 60 Hz: five steps in half a second.
+    s.pointer_pressed(&t, &p, 290.0, 265.0);
+    let mut steps = 0;
+    for _ in 0..30 {
+        s.tick(1.0 / 60.0);
+        steps += s.take_repeats().len();
+    }
+    assert_eq!(steps, 5);
+    s.pointer_released(&t, &p, 290.0, 265.0);
+}
+
+/// Two clicks on one row within half a second of interface time activate it; slower, or
+/// on another row, they select.
+#[test]
+fn a_double_click_on_a_row_activates_it() {
+    let (t, p) = setup();
+    let list = ItemId(0x0A00_0007);
+    let mut s = UiState::default();
+    s.set_rows(list, (0..10).map(|i| format!("row {i}")).collect());
+    let (x, y) = (10.0, 168.0 + 30.0);
+    assert_eq!(
+        click(&mut s, &t, &p, x, y),
+        Some(UiEvent::Selected { item: list, row: 1 })
+    );
+    s.tick(0.3);
+    assert_eq!(
+        click(&mut s, &t, &p, x, y),
+        Some(UiEvent::Activated { item: list, row: 1 })
+    );
+    // A third click starts again.
+    assert_eq!(
+        click(&mut s, &t, &p, x, y),
+        Some(UiEvent::Selected { item: list, row: 1 })
+    );
+    s.tick(0.6);
+    assert_eq!(
+        click(&mut s, &t, &p, x, y),
+        Some(UiEvent::Selected { item: list, row: 1 }),
+        "too slow"
+    );
+    assert_eq!(
+        click(&mut s, &t, &p, x, y + 25.0),
+        Some(UiEvent::Selected { item: list, row: 2 }),
+        "another row"
+    );
+}
+
+/// An edit box taking text keeps its editing keys; Up and Tab leave it for the next
+/// control; Enter on a focused edit box starts typing again. Sliders step by key.
+#[test]
+fn edit_boxes_and_sliders_under_the_keys() {
+    let (t, p) = setup();
+    let mut s = UiState::default();
+    let edit = ItemId(0x0A00_000A);
+    click(&mut s, &t, &p, 10.0, 470.0);
+    assert_eq!(s.focus, Some(edit));
+    assert!(s.holds_keyboard(&t));
+    s.text_input(&t, "Ab");
+    assert_eq!(s.nav_key(&t, &p, Key::Left), None, "no caret");
+    assert_eq!(
+        s.nav_key(&t, &p, Key::Backspace),
+        Some(UiEvent::TextEdited(edit))
+    );
+    assert_eq!(s.text(edit), Some("A"));
+    s.nav_key(&t, &p, Key::Up);
+    assert_eq!(s.focus, None, "left the box");
+    let slider = ItemId(0x0A00_0009);
+    assert_eq!(s.key_focus(), Some(slider), "the slider above it");
+    assert!(!s.holds_keyboard(&t));
+    assert!(matches!(
+        s.nav_key(&t, &p, Key::Right),
+        Some(UiEvent::SliderChanged { item, fraction }) if item == slider && (fraction - 0.1).abs() < 1e-6
+    ));
+    s.nav_key(&t, &p, Key::Down);
+    assert_eq!(s.key_focus(), Some(edit));
+    assert_eq!(s.nav_key(&t, &p, Key::Enter), Some(UiEvent::Clicked(edit)));
+    assert_eq!(s.focus, Some(edit), "typing again");
 }

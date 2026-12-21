@@ -32,6 +32,9 @@ pub struct ScreenStack {
     pub data: FrontEndData,
     /// Interface sounds asked for since the last [`ScreenStack::take_sounds`].
     sounds: Vec<crate::sound::UiSound>,
+    /// The screen took the last key as a chord ([`Screen::chord`]): the same key press's
+    /// [`Input::Key`] that follows it does nothing more.
+    chord_taken: bool,
 }
 
 impl ScreenStack {
@@ -47,6 +50,7 @@ impl ScreenStack {
             tip: Default::default(),
             data,
             sounds: Vec::new(),
+            chord_taken: false,
         };
         let mut actions = Vec::new();
         s.push(ui, root, &mut actions);
@@ -299,11 +303,46 @@ impl ScreenStack {
     /// Feeds one input; returns the actions for the game.
     pub fn handle(&mut self, ui: &mut Ui, input: Input) -> Vec<Action> {
         let mut actions = Vec::new();
+        // The message box or the help page over the screen takes the pointer: a list arrow
+        // the screen held ends.
+        let covered = self.help.is_some() || self.dialog.is_some();
         if let Input::Tick(dt) = input {
+            let mut repeats = Vec::new();
             if let Some(e) = self.stack.last_mut() {
+                if covered {
+                    e.state.end_arrow_hold();
+                }
                 e.state.tick(dt);
+                repeats = e.state.take_repeats();
+            }
+            if let Some(h) = self.help.as_mut() {
+                // Its lists scroll by themselves; the steps need no screen.
+                h.state.tick(dt);
+                h.state.take_repeats();
             }
             self.tip.tick(dt);
+            // A list arrow held down steps on (`UiState::tick`), until a step opens a
+            // message box or another screen.
+            let depth = self.stack.len();
+            for ev in repeats {
+                if self.dialog.is_some() || self.help.is_some() || self.stack.len() != depth {
+                    break;
+                }
+                self.dispatch(ui, ev, &mut actions);
+            }
+            return actions;
+        }
+        if let Input::PointerUp { .. } = input {
+            // A release on another screen, the message box or the help page ends a list
+            // arrow held on a screen below them.
+            let top = self.stack.len().saturating_sub(1);
+            for (i, e) in self.stack.iter_mut().enumerate() {
+                if covered || i < top {
+                    e.state.end_arrow_hold();
+                }
+            }
+        }
+        if std::mem::take(&mut self.chord_taken) && matches!(input, Input::Key(_)) {
             return actions;
         }
         if self.help.is_some() {
@@ -327,6 +366,7 @@ impl ScreenStack {
                 .with_top(ui, &mut actions, |s, cx| s.chord(cx, name))
                 .flatten()
             {
+                self.chord_taken = true;
                 self.apply(ui, nav, &mut actions);
             } else if self.is_help_key(name) {
                 // A key no screen used: the table's `Help` opens the help page.
@@ -390,35 +430,47 @@ impl ScreenStack {
                     self.apply(ui, nav, &mut actions);
                     return actions;
                 }
-                Input::Key(k) => st.key(*k),
+                Input::Key(k) => st.nav_key(tree, &placed, *k),
                 Input::Tick(_) | Input::Chord(_) | Input::SecondaryDown { .. } => None,
             }
         };
         self.placed = placed;
-        let hovered = self.stack.last().and_then(|e| e.state.hovered);
+        // The control the help texts follow: the one a key moved to, else the pointer's.
+        let hovered = self.stack.last().and_then(|e| {
+            if e.state.key_focus_shown() {
+                e.state.key_focus()
+            } else {
+                e.state.hovered
+            }
+        });
         if hovered != self.hovered {
             self.hovered = hovered;
             self.with_top(ui, &mut actions, |s, cx| s.hover(cx, hovered));
         }
         if let Some(ev) = event {
-            match &ev {
-                UiEvent::Clicked(_) => self.sounds.push(crate::sound::UiSound::Click),
-                UiEvent::Toggled(_, on) => self.sounds.push(crate::sound::UiSound::Check(*on)),
-                _ => {}
-            }
-            let is_back = matches!(ev, UiEvent::Clicked(id) if is_back_button(ui, id));
-            let nav = self
-                .with_top(ui, &mut actions, |s, cx| {
-                    if is_back {
-                        s.back(cx)
-                    } else {
-                        s.event(cx, &ev)
-                    }
-                })
-                .unwrap_or(Nav::Stay);
-            self.apply(ui, nav, &mut actions);
+            self.dispatch(ui, ev, &mut actions);
         }
         actions
+    }
+
+    /// Hands an item event to the top screen (a back button goes back) with its sound.
+    fn dispatch(&mut self, ui: &mut Ui, ev: UiEvent, actions: &mut Vec<Action>) {
+        match &ev {
+            UiEvent::Clicked(_) => self.sounds.push(crate::sound::UiSound::Click),
+            UiEvent::Toggled(_, on) => self.sounds.push(crate::sound::UiSound::Check(*on)),
+            _ => {}
+        }
+        let is_back = matches!(ev, UiEvent::Clicked(id) if is_back_button(ui, id));
+        let nav = self
+            .with_top(ui, actions, |s, cx| {
+                if is_back {
+                    s.back(cx)
+                } else {
+                    s.event(cx, &ev)
+                }
+            })
+            .unwrap_or(Nav::Stay);
+        self.apply(ui, nav, actions);
     }
 
     pub(super) fn handle_dialog(&mut self, ui: &mut Ui, input: Input, actions: &mut Vec<Action>) {
@@ -462,6 +514,14 @@ impl ScreenStack {
             },
             // Escape answers with the last button ("No").
             Input::Key(Key::Escape) => d.buttons.len().checked_sub(1),
+            // The arrow keys move between the answers, Enter gives the focused one.
+            Input::Key(k) => match st.nav_key(tree, &placed, k) {
+                Some(UiEvent::Clicked(id)) => message::BUTTONS
+                    .iter()
+                    .position(|&b| b == id.0)
+                    .and_then(|i| slots.iter().position(|&s| s == i)),
+                _ => None,
+            },
             _ => None,
         };
         let Some(answer) = answer else {

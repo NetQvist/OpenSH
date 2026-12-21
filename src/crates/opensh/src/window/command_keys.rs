@@ -172,8 +172,6 @@ impl Game {
         event: &WindowEvent,
         sound: Option<&mut GameAudio>,
     ) -> Option<GameSignal> {
-        use opensh_ui::screens::Input;
-        use opensh_ui::state::Key as UiKey;
         let WindowEvent::KeyboardInput { event: key, .. } = event else {
             return None;
         };
@@ -207,16 +205,8 @@ impl Game {
             self.hud.dirty = true;
             return Some(GameSignal::None);
         }
-        let input = match &key.logical_key {
-            WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
-            WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
-            WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
-            _ => key
-                .text
-                .as_ref()
-                .filter(|t| !t.chars().any(char::is_control))
-                .map(|t| Input::Text(t.to_string())),
-        };
+        // The open console holds the keyboard: every key goes to its edit box.
+        let input = super::input::key_to_interface(true, &key.logical_key, key.text.as_deref());
         if let Some(input) = input {
             self.hud_input(input);
         }

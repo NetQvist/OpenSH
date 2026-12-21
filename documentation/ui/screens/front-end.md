@@ -5,11 +5,18 @@
 `set_selected` (check boxes, radio groups via `IdGroup`), `set_value` (bitmap-array frame),
 `set_text` (replaces an item's string; use `format::format` for templates), `set_rows` /
 `select_row` (lists and selectors), `set_slider` (0..1), `set_angle` (degrees clockwise,
-`Display=5` items), `set_scroll`, `tick(dt)` (ticker). Input:
-`pointer_moved/pressed/released`, `wheel`, `text_input`, `key` with `DrawList::placed`;
-they return `UiEvent`s (`Clicked`, `Toggled`, `Selected{item,row}`, `Scrolled`,
-`DialTurned{item,degrees}`, `SliderChanged{item,fraction}`, `TextEdited`,
-`TextSubmitted`). `state::modal_groups` lists a page's pop-up groups (hidden by
+`Display=5` items), `set_scroll`, `set_wrap` (a selector's value wraps at its ends),
+`tick(dt)` (ticker, and the held list arrow's repeat). Input:
+`pointer_moved/pressed/released`, `wheel`, `text_input`, `key` (an edit box's Backspace,
+Enter, Escape) and `nav_key` (every interface key, with the keyboard focus; `ui/pipeline.md`,
+"Keyboard focus") with `DrawList::placed`; they return `UiEvent`s (`Clicked`, `Toggled`,
+`Selected{item,row}`, `Scrolled`, `DialTurned{item,degrees}`,
+`SliderChanged{item,fraction}`, `TextEdited`, `TextSubmitted`, `Activated{item,row}` (a
+double click on a list row, Enter on a focused list or selector), `Stepped{item,forward}`
+(Left/Right on a focused list)). A list's arrow steps when it is pressed and every 0.1 s
+(*reference*, `state::ARROW_REPEAT_SECONDS`) of interface time while the pointer holds it
+there (`tick` keeps the steps for `take_repeats`); two clicks on one row within 0.5 s
+(*guess*, `state::ROW_DOUBLE_CLICK_SECONDS`, the HUD's double-click window) activate it. `state::modal_groups` lists a page's pop-up groups (hidden by
 `hide_modal_groups`). Needles: `dials::load(vfs)` gives each dial's needle item and
 `DialDef::angle(value)`. A turned item becomes one `DrawCmd::Rotated` (the crop mapped
 onto the item's rectangle, cut like the unturned image, turned clockwise about
@@ -38,7 +45,14 @@ origin), every part keeping its layout offset from it (stock's paper x 300-596, 
 −1, 64, 128, 193 (`DIALOG_BUTTON_X`), on the first buttons the layout places (the packs
 place two); the title and the text follow the text layout of every box
 (`ui/pipeline.md`, "Text": an overfull title shows its first line)), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
-`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. A screen that drags
+`Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. Keys go to the top
+screen's `UiState::nav_key` (the focus, lists, selectors, Enter as a click), the held list
+arrow's steps of a `Tick` to the screen as events; a key a screen took as a chord
+(`Screen::chord`, the controls page waiting for a key) does nothing more as a key. In the
+message box the arrow keys move between the answers and Enter gives the focused one.
+Activated rows take the screen's default action: a single mission starts
+(`SingleMissions`), a patrol save loads (`LoadSaves`, the load question first when later
+saves of its run go), a saved career loads (`LoadCareerPage`, as Load). A screen that drags
 things gets each pointer event first (`Screen::pointer` with a `PointerEvent`: phase, the
 point and every item drawn under it with its scale; `Some(nav)` takes it from the items):
 `stack.handle(&mut ui, input) -> Vec<Action>`, `stack.draw(&mut ui, viewport) -> DrawList`.

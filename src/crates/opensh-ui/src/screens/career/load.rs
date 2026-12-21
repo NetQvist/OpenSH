@@ -211,6 +211,15 @@ impl Screen for LoadCareerPage {
                 self.show(cx);
                 Nav::Stay
             }
+            // A double click on a career (or Enter on the list) loads it, as Load does.
+            UiEvent::Activated { item, row } if cx.is_named(item, "ListCareer") => {
+                self.selected = row.min(self.saves.len().saturating_sub(1));
+                self.show(cx);
+                match self.saves.get(self.selected) {
+                    Some(c) => Nav::Push(Box::new(CareerOffice::new(c.clone(), false))),
+                    None => Nav::Stay,
+                }
+            }
             UiEvent::Clicked(id) if id.0 == IMPORT_BUTTON => {
                 self.found = career_desk(cx.data)
                     .map(|d| d.original_careers())

@@ -228,4 +228,24 @@ framed three-quarter view of the model, the turntable turning again (*ours*, the
 reading of "camera"; the drag turns and the wheel zooms the view as before). Nothing
 elsewhere.
 
+**Keys in the menus** (`window/input.rs` `ui_key`, the one map for every interface input path:
+the menus, the console, a TDC dial's typed value): Escape, Enter, Backspace, the arrows,
+Page Up / Page Down, Home / End and Tab, the system's key repeat repeating them. In the
+menus the arrow keys move the keyboard focus between a page's controls by their places on
+screen and Enter clicks the focused one (`ui/pipeline.md`, "Keyboard focus"); a focused list
+takes Up / Down, Page Up / Page Down, Home / End, Left / Right and Enter (its row's default
+action: a single mission starts, a save or career loads; a double click on the row does the
+same), a focused selector Left / Right and Enter; the message box's answers take the arrows
+and Enter; Escape goes back. In game (*ours*) a key goes to the HUD only while
+one of its edit boxes holds the keyboard (the console, a dial's typed value; `input.rs`
+`key_to_interface`), and the menus over the paused game take every key; a click on a HUD
+button, dial or station control never takes the keyboard (the HUD's controls take no
+keyboard focus), so the arrow keys stay with the rudder, the optics' turning and the
+periscope. Each page keeps its own focus, so a page closed takes its focus along. **Key
+edges:** every key press is handled as its event comes, and an order goes to the
+simulation's queue at once, so a key pressed and let go inside one frame, or inside one
+simulation step at a high time compression, still gives its order exactly once; the keys read once a frame while held (the free cameras, an
+optic's turning, a gun's trigger) keep a key let go in the frame it went down until that
+frame has read it (`Input::frame_read`).
+
 The console, the gun stations and the deck stations: `controls-stations.md`.

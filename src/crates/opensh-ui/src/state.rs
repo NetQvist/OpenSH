@@ -5,6 +5,8 @@
 //! The four tint states follow `CmdStatesColors`/`StatesColors` in the layout file: not
 //! selectable, selectable, selected, highlighted (`notes/formats/menu-ini/README.md`, order Likely).
 //! Widget readings (check box slots, list arrows, slider thumbs) are in [`crate::widgets`].
+//! Keyboard focus, the arrow keys' moves between controls, the list and selector keys, the
+//! held list arrow's repeat and the row double click are in `state/focus.rs`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +15,10 @@ use opensh_formats::menu::{ItemId, ItemKind};
 use crate::tree::{NodeIndex, Rect, UiTree};
 use crate::widgets;
 
+mod focus;
 mod pointer;
+
+pub use focus::{ARROW_REPEAT_SECONDS, Direction, ROW_DOUBLE_CLICK_SECONDS};
 
 /// The tint state of an item (index into `StatesColors`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -145,6 +150,22 @@ pub enum UiEvent {
     TextEdited(ItemId),
     /// Enter was pressed in an edit box.
     TextSubmitted(ItemId),
+    /// A list row or selector value was activated: a double click on a row, or Enter on a
+    /// focused list or selector. Screens map it to their default action (start, load).
+    Activated {
+        /// The list.
+        item: ItemId,
+        /// The row.
+        row: usize,
+    },
+    /// Left or Right on a focused vertical list: the previous (`forward` false) or next
+    /// entry of what the list shows (screens that page through something use it).
+    Stepped {
+        /// The list.
+        item: ItemId,
+        /// Next (true) or previous.
+        forward: bool,
+    },
 }
 
 impl UiEvent {
@@ -158,20 +179,41 @@ impl UiEvent {
             UiEvent::Selected { item, .. }
             | UiEvent::Scrolled { item, .. }
             | UiEvent::DialTurned { item, .. }
-            | UiEvent::SliderChanged { item, .. } => item,
+            | UiEvent::SliderChanged { item, .. }
+            | UiEvent::Activated { item, .. }
+            | UiEvent::Stepped { item, .. } => item,
         }
     }
 }
 
-/// Editing keys for [`UiState::key`].
+/// The interface's keys: editing keys for an edit box ([`UiState::key`]) and the
+/// navigation keys of the keyboard focus ([`UiState::nav_key`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     /// Delete the last character.
     Backspace,
-    /// Confirm.
+    /// Confirm; activates the focused control.
     Enter,
     /// Leave the field.
     Escape,
+    /// Arrow up.
+    Up,
+    /// Arrow down.
+    Down,
+    /// Arrow left.
+    Left,
+    /// Arrow right.
+    Right,
+    /// Page up.
+    PageUp,
+    /// Page down.
+    PageDown,
+    /// Home.
+    Home,
+    /// End.
+    End,
+    /// Tab: the next control in reading order.
+    Tab,
 }
 
 /// Mutable UI state of the pages on screen.
@@ -181,8 +223,11 @@ pub struct UiState {
     pub hovered: Option<ItemId>,
     /// Item the pointer went down on.
     pub pressed: Option<ItemId>,
-    /// Edit box with the keyboard focus.
+    /// Edit box taking typed text (its keyboard focus).
     pub focus: Option<ItemId>,
+    /// The keyboard focus of the controls, a held list arrow and the last row click
+    /// (`state/focus.rs`).
+    keyboard: focus::Keyboard,
     selected: HashSet<ItemId>,
     disabled: HashSet<ItemId>,
     /// Items shown highlighted without the pointer on them ([`UiState::set_lit`]).
@@ -219,7 +264,11 @@ impl UiState {
     pub fn interaction(&self, id: ItemId) -> Interaction {
         if self.disabled.contains(&id) {
             Interaction::Disabled
-        } else if self.hovered == Some(id) || self.pressed == Some(id) || self.lit.contains(&id) {
+        } else if self.pointer_lit(id)
+            || self.pressed == Some(id)
+            || self.lit.contains(&id)
+            || self.focus_lit(id)
+        {
             Interaction::Highlighted
         } else if self.selected.contains(&id) {
             Interaction::Selected
@@ -235,7 +284,7 @@ impl UiState {
             ButtonLook::Disabled
         } else if self.lit.contains(&id) || (self.pressed == Some(id) && self.hovered == Some(id)) {
             ButtonLook::Down
-        } else if self.hovered == Some(id) && self.pressed.is_none() {
+        } else if (self.pointer_lit(id) || self.focus_lit(id)) && self.pressed.is_none() {
             ButtonLook::Hovered
         } else if self.selected.contains(&id) {
             ButtonLook::Selected
@@ -611,9 +660,11 @@ impl UiState {
         self.tabs.get(&id).copied()
     }
 
-    /// Advances animations (the main-menu ticker) by `dt` seconds.
+    /// Advances animations (the main-menu ticker) and a list arrow held by the pointer
+    /// (its repeated steps wait in [`UiState::take_repeats`]) by `dt` seconds.
     pub fn tick(&mut self, dt: f32) {
         self.ticker += dt.max(0.0);
+        self.repeat_arrow(dt.max(0.0));
     }
 
     /// Seconds of animation time so far (ticker position).

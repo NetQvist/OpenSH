@@ -517,17 +517,9 @@ impl Game {
                 .is_some_and(|g| g.hud.dial_entry_open())
         {
             if key.state == ElementState::Pressed {
-                use opensh_ui::state::Key as UiKey;
-                let input = match &key.logical_key {
-                    WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
-                    WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
-                    WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
-                    _ => key
-                        .text
-                        .as_ref()
-                        .filter(|t| !t.chars().any(char::is_control))
-                        .map(|t| Input::Text(t.to_string())),
-                };
+                // The typed value holds the keyboard: every key goes to it.
+                let input =
+                    super::input::key_to_interface(true, &key.logical_key, key.text.as_deref());
                 if let Some(input) = input {
                     self.hud_input(input);
                 }

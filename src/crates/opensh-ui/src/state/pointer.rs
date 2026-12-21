@@ -22,7 +22,8 @@ impl UiState {
             .find(|p| !self.disabled.contains(&tree.layout.items[p.node].id))
     }
 
-    /// Pointer moved: updates the hovered item; while a slider is dragged, moves it.
+    /// Pointer moved: updates the hovered item (the keyboard focus follows it onto a new
+    /// control); while a slider is dragged, moves it.
     pub fn pointer_moved(
         &mut self,
         tree: &UiTree,
@@ -30,7 +31,9 @@ impl UiState {
         x: f32,
         y: f32,
     ) -> Option<UiEvent> {
+        let before = self.hovered;
         self.hovered = self.hit_test(tree, placed, x, y);
+        self.pointer_over(before, x, y);
         let id = self.dragging?;
         let p = placed.iter().find(|p| tree.layout.items[p.node].id == id)?;
         Some(self.drag(tree, p, x, y))
@@ -63,7 +66,8 @@ impl UiState {
     }
 
     /// Primary button pressed. Sliders and dials (`Display=5` items the pointer can
-    /// focus) start a drag and jump to the pointer.
+    /// focus) start a drag and jump to the pointer; a list's arrow steps at once and repeats
+    /// while held ([`UiState::tick`]).
     pub fn pointer_pressed(
         &mut self,
         tree: &UiTree,
@@ -75,6 +79,9 @@ impl UiState {
         self.hovered = hit.map(|p| tree.layout.items[p.node].id);
         self.pressed = self.hovered;
         let p = hit?;
+        if let Some(step) = self.arrow_press(tree, &p, x, y) {
+            return step;
+        }
         let item = &tree.layout.items[p.node];
         if item.kind == ItemKind::Slider || item.display == Some(5) {
             self.dragging = Some(item.id);
@@ -86,8 +93,10 @@ impl UiState {
     /// Primary button released: the event of a click (pressed and released on the same
     /// item). Clicking selects: check boxes toggle; items with `IdGroup` != 0 (radio
     /// groups, tab rows) select exclusively among their siblings with the same group id;
-    /// list rows select, list arrows scroll (vertical) or step the value (horizontal);
-    /// edit boxes take the keyboard focus.
+    /// list rows select (a second click on the row within [`ROW_DOUBLE_CLICK_SECONDS`]
+    /// activates it), list arrows scroll (vertical) or step the value (horizontal) when
+    /// pressed; edit boxes take the typed text. The clicked control takes the keyboard
+    /// focus.
     pub fn pointer_released(
         &mut self,
         tree: &UiTree,
@@ -98,12 +107,27 @@ impl UiState {
         let hit = self.hit(tree, placed, x, y).copied();
         let pressed = self.pressed.take();
         let was_dragging = self.dragging.take();
+        let held_arrow = self.keyboard.hold.take();
         self.hovered = hit.map(|p| tree.layout.items[p.node].id);
-        if was_dragging.is_some() {
+        if was_dragging.is_some() || held_arrow.is_some() {
             return None;
         }
         let p = hit.filter(|p| Some(tree.layout.items[p.node].id) == pressed)?;
-        let node = p.node;
+        let item = &tree.layout.items[p.node];
+        self.take_key_focus(item.id);
+        match item.kind {
+            ItemKind::ListBox | ItemKind::HorizListBox => {
+                self.focus = None;
+                self.list_click(tree, &p, x, y)
+            }
+            _ => self.activate_node(tree, p.node),
+        }
+    }
+
+    /// What a click on a control does (also Enter on the focused one): check boxes toggle,
+    /// `IdGroup` siblings select exclusively, radios select, edit boxes take the typed
+    /// text; every other control is clicked.
+    pub(super) fn activate_node(&mut self, tree: &UiTree, node: NodeIndex) -> Option<UiEvent> {
         let item = &tree.layout.items[node];
         let id = item.id;
         if item.kind != ItemKind::EditBox {
@@ -115,7 +139,6 @@ impl UiState {
                 self.set_selected(id, on);
                 Some(UiEvent::Toggled(id, on))
             }
-            (ItemKind::ListBox | ItemKind::HorizListBox, _) => self.list_click(tree, &p, x, y),
             (ItemKind::EditBox, _) => {
                 self.focus = Some(id);
                 Some(UiEvent::Clicked(id))
@@ -163,29 +186,18 @@ impl UiState {
             None
         };
         if let Some(d) = dir {
-            if n == 0 {
-                return None;
-            }
-            if horizontal {
-                let cur = l.selected.unwrap_or(0) as isize;
-                let row = (cur + d).clamp(0, n as isize - 1) as usize;
-                l.selected = Some(row);
-                return Some(UiEvent::Selected { item: id, row });
-            }
-            let max_first = n.saturating_sub(visible);
-            let first = (l.first as isize + d).clamp(0, max_first as isize) as usize;
-            l.first = first;
-            return Some(UiEvent::Scrolled { item: id, first });
+            return self.arrow_step(id, d, horizontal, visible, true);
         }
         if horizontal {
             return Some(UiEvent::Clicked(id));
         }
         let i = layout.rows.iter().position(|r| r.contains(x, y))?;
         let row = l.first + i;
-        (row < n).then(|| {
-            l.selected = Some(row);
-            UiEvent::Selected { item: id, row }
-        })
+        if row >= n {
+            return None;
+        }
+        l.selected = Some(row);
+        Some(self.row_clicked(id, row))
     }
 
     /// Mouse wheel over a list or scroll text: scrolls by `lines` (positive = down). A
@@ -249,7 +261,8 @@ impl UiState {
         changed.then_some(UiEvent::TextEdited(id))
     }
 
-    /// An editing key for the focused edit box.
+    /// An editing key for the edit box taking typed text (the navigation keys do nothing
+    /// here: [`UiState::nav_key`]).
     pub fn key(&mut self, key: Key) -> Option<UiEvent> {
         let id = self.focus?;
         match key {
@@ -262,6 +275,15 @@ impl UiState {
                 self.focus = None;
                 None
             }
+            Key::Up
+            | Key::Down
+            | Key::Left
+            | Key::Right
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End
+            | Key::Tab => None,
         }
     }
 }

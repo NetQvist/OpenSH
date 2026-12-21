@@ -254,21 +254,13 @@ impl Shell {
     }
 }
 
-/// The menu key of a winit key event.
+/// The menu key of a winit key event: the editing and navigation keys
+/// (`super::input::ui_key`; the system's key repeat repeats them), else the typed text.
 fn menu_key(event: &KeyEvent) -> Option<Input> {
     if event.state != ElementState::Pressed {
         return None;
     }
-    match &event.logical_key {
-        WKey::Named(NamedKey::Escape) => Some(Input::Key(UiKey::Escape)),
-        WKey::Named(NamedKey::Enter) => Some(Input::Key(UiKey::Enter)),
-        WKey::Named(NamedKey::Backspace) => Some(Input::Key(UiKey::Backspace)),
-        _ => event
-            .text
-            .as_ref()
-            .filter(|t| !t.chars().any(char::is_control))
-            .map(|t| Input::Text(t.to_string())),
-    }
+    super::input::ui_input(&event.logical_key, event.text.as_deref())
 }
 
 /// The hover cursor over a clickable object of the game's view, else the normal one

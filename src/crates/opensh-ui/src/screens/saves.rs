@@ -393,6 +393,28 @@ impl LoadSaves {
         }
     }
 
+    /// Loads the selected save (Load Save, or a save row activated); the later saves of
+    /// its run ask first.
+    fn load(&mut self, cx: &mut ScreenCtx<'_>) -> Nav {
+        let Some(s) = self.saves.get(self.selected) else {
+            return Nav::Stay;
+        };
+        self.later = self.find_later(cx);
+        if self.later.is_empty() {
+            cx.emit(Action::LoadGame {
+                path: s.path.clone(),
+                discard: Vec::new(),
+            });
+            return Nav::Stay;
+        }
+        Nav::Ask(Dialog {
+            tag: "load",
+            title: String::new(),
+            text: cx.string(strings::LOAD_DELETES_LATER),
+            buttons: vec![cx.string(front::YES), cx.string(front::NO)],
+        })
+    }
+
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
         self.saves = cx
             .data
@@ -439,26 +461,13 @@ impl Screen for LoadSaves {
                 self.selected = row.min(self.saves.len().saturating_sub(1));
                 Nav::Stay
             }
+            // A double click on a save (or Enter on the list) loads it.
+            UiEvent::Activated { row, .. } => {
+                self.selected = row.min(self.saves.len().saturating_sub(1));
+                self.load(cx)
+            }
             UiEvent::Clicked(id) => match text_of(cx, id) {
-                Some(strings::LOAD_SAVE) => {
-                    let Some(s) = self.saves.get(self.selected) else {
-                        return Nav::Stay;
-                    };
-                    self.later = self.find_later(cx);
-                    if self.later.is_empty() {
-                        cx.emit(Action::LoadGame {
-                            path: s.path.clone(),
-                            discard: Vec::new(),
-                        });
-                        return Nav::Stay;
-                    }
-                    Nav::Ask(Dialog {
-                        tag: "load",
-                        title: String::new(),
-                        text: cx.string(strings::LOAD_DELETES_LATER),
-                        buttons: vec![cx.string(front::YES), cx.string(front::NO)],
-                    })
-                }
+                Some(strings::LOAD_SAVE) => self.load(cx),
                 Some(strings::DELETE) if !self.saves.is_empty() => {
                     self.later = self.find_later(cx);
                     let text = if self.later.is_empty() {

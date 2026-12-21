@@ -211,6 +211,7 @@ impl Game {
         let dt = self.last_frame.map(|t| (now - t).as_secs_f32().min(0.25));
         self.last_frame = Some(now);
         self.move_cameras(dt);
+        self.input.frame_read();
         // Behind the boat-lost results page the camera circles the wreck.
         if self.behind_page {
             self.view.ship_yaw += crate::loss::WRECK_ORBIT_RATE * dt.unwrap_or(0.0);

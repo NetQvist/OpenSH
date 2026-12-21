@@ -1,7 +1,102 @@
 //! Keys and pointer ([`Input`]): window events of the game, the key chord through the data
 //! set's key table, mouse clicks, drags and the wheel. The keys' orders: `keys.rs`.
+//!
+//! Every key press is an event, handled as it comes: an order of the key table goes to the
+//! simulation's queue at once, so a key pressed and let go inside one frame, or inside one
+//! simulation step at a high time compression, still gives its order exactly once. The
+//! keys that work while held (the free cameras, an optic's turning, a gun's trigger) are
+//! read once a frame from [`Input::held`]; a key let go in the frame it went down stays in
+//! it until that frame has read it ([`Input::frame_read`]), so a tap is seen once there too.
 
 use super::*;
+
+/// The interface key of a window key (the menus, the console, a typed dial value and every
+/// other interface input path), `None` for keys the interface has no use for.
+pub(super) fn ui_key(key: &WKey) -> Option<UiKey> {
+    Some(match key {
+        WKey::Named(NamedKey::Escape) => UiKey::Escape,
+        WKey::Named(NamedKey::Enter) => UiKey::Enter,
+        WKey::Named(NamedKey::Backspace) => UiKey::Backspace,
+        WKey::Named(NamedKey::ArrowUp) => UiKey::Up,
+        WKey::Named(NamedKey::ArrowDown) => UiKey::Down,
+        WKey::Named(NamedKey::ArrowLeft) => UiKey::Left,
+        WKey::Named(NamedKey::ArrowRight) => UiKey::Right,
+        WKey::Named(NamedKey::PageUp) => UiKey::PageUp,
+        WKey::Named(NamedKey::PageDown) => UiKey::PageDown,
+        WKey::Named(NamedKey::Home) => UiKey::Home,
+        WKey::Named(NamedKey::End) => UiKey::End,
+        WKey::Named(NamedKey::Tab) => UiKey::Tab,
+        _ => return None,
+    })
+}
+
+/// The interface input of a key press: its interface key ([`ui_key`]), else the text it
+/// types (no control characters).
+pub(super) fn ui_input(key: &WKey, text: Option<&str>) -> Option<opensh_ui::screens::Input> {
+    use opensh_ui::screens::Input;
+    match ui_key(key) {
+        Some(k) => Some(Input::Key(k)),
+        None => text
+            .filter(|t| !t.chars().any(char::is_control))
+            .map(|t| Input::Text(t.to_string())),
+    }
+}
+
+/// A key press in game goes to the interface only while one of its controls holds the
+/// keyboard (`held`: a typed dial value, the console; `opensh_ui::state::UiState::
+/// holds_keyboard`); otherwise (`None`) the data set's key table gets it, so a click on a
+/// HUD button, dial or station control never takes the arrow keys from the game's
+/// commands.
+pub(super) fn key_to_interface(
+    held: bool,
+    key: &WKey,
+    text: Option<&str>,
+) -> Option<opensh_ui::screens::Input> {
+    held.then(|| ui_input(key, text)).flatten()
+}
+
+/// The key presses of the frame not read yet: the keys pressed since the last
+/// [`Input::frame_read`], and those of them already let go (they leave [`Input::held`] only
+/// once the frame has read them).
+#[derive(Debug, Default)]
+pub(super) struct KeyEdges {
+    fresh: std::collections::HashSet<KeyCode>,
+    let_go: std::collections::HashSet<KeyCode>,
+}
+
+impl KeyEdges {
+    /// A key went down (`pressed`) or up; `held` the keys held. True for a fresh press (not
+    /// a release or the system's repeat).
+    pub(super) fn note(
+        &mut self,
+        held: &mut std::collections::HashSet<KeyCode>,
+        code: KeyCode,
+        pressed: bool,
+        repeat: bool,
+    ) -> bool {
+        if pressed {
+            held.insert(code);
+            if !repeat {
+                self.fresh.insert(code);
+                self.let_go.remove(&code);
+            }
+        } else if self.fresh.contains(&code) {
+            // Down and up inside one frame: the frame still reads it once.
+            self.let_go.insert(code);
+        } else {
+            held.remove(&code);
+        }
+        pressed && !repeat
+    }
+
+    /// The frame has read the held keys: the keys let go meanwhile leave them.
+    pub(super) fn frame_read(&mut self, held: &mut std::collections::HashSet<KeyCode>) {
+        for code in self.let_go.drain() {
+            held.remove(&code);
+        }
+        self.fresh.clear();
+    }
+}
 
 /// The keyboard and pointer state of the game.
 pub(super) struct Input {
@@ -15,8 +110,10 @@ pub(super) struct Input {
     pub(super) ctrl: bool,
     /// The data set's key bindings (and the user's overrides): `crate::keymap`.
     pub(super) keymap: crate::keymap::KeyMap,
-    /// Keys held down (the free camera moves while they are).
+    /// Keys held down (the free camera moves while they are), read once a frame.
     pub(super) held: std::collections::HashSet<KeyCode>,
+    /// The frame's key presses not read yet ([`KeyEdges`]).
+    edges: KeyEdges,
     /// A screenshot is wanted after this frame (the Print Screen key).
     pub(super) screenshot: bool,
     /// The interface is hidden (NumPad Del, the help page's "Hide/show interface").
@@ -49,6 +146,7 @@ impl Input {
             ctrl: false,
             keymap,
             held: std::collections::HashSet::new(),
+            edges: KeyEdges::default(),
             screenshot: false,
             hide_interface: false,
             press_at: None,
@@ -65,19 +163,22 @@ impl Input {
         self.shift = false;
         self.ctrl = false;
         self.held.clear();
+        self.edges = KeyEdges::default();
     }
 
     /// Notes a key going down or up; true for a fresh press (not a release or a repeat).
     fn track(&mut self, code: KeyCode, event: &KeyEvent) -> bool {
+        let pressed = event.state == ElementState::Pressed;
         if matches!(code, KeyCode::ShiftLeft | KeyCode::ShiftRight) {
-            self.shift = event.state == ElementState::Pressed;
+            self.shift = pressed;
         }
-        if event.state == ElementState::Pressed {
-            self.held.insert(code);
-        } else {
-            self.held.remove(&code);
-        }
-        event.state == ElementState::Pressed && !event.repeat
+        self.edges.note(&mut self.held, code, pressed, event.repeat)
+    }
+
+    /// The frame has read the held keys (after the cameras moved): a key tapped inside
+    /// the frame leaves them now.
+    pub(super) fn frame_read(&mut self) {
+        self.edges.frame_read(&mut self.held);
     }
 
     /// The view's drag stops (focus lost, Escape, the cursor left, a menu opened): the
@@ -810,5 +911,99 @@ impl Game {
             _ => {}
         }
         GameSignal::None
+    }
+}
+
+#[cfg(test)]
+mod key_edge_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    /// A key pressed and let go inside one frame is a fresh press once, and the frame's
+    /// read of the held keys still sees it, once.
+    #[test]
+    fn a_tap_inside_one_frame_is_seen_once() {
+        let (mut held, mut e) = (HashSet::new(), KeyEdges::default());
+        assert!(e.note(&mut held, KeyCode::ArrowLeft, true, false));
+        assert!(!e.note(&mut held, KeyCode::ArrowLeft, false, false));
+        // The frame reads it ...
+        assert!(held.contains(&KeyCode::ArrowLeft));
+        e.frame_read(&mut held);
+        // ... and the next frame no more.
+        assert!(!held.contains(&KeyCode::ArrowLeft));
+        e.frame_read(&mut held);
+        assert!(held.is_empty());
+    }
+
+    /// A key held over frames stays until it is let go; the system's repeats are no fresh
+    /// presses; a press, release and press inside one frame stays held.
+    #[test]
+    fn held_keys_and_repeats() {
+        let (mut held, mut e) = (HashSet::new(), KeyEdges::default());
+        assert!(e.note(&mut held, KeyCode::KeyW, true, false));
+        e.frame_read(&mut held);
+        assert!(!e.note(&mut held, KeyCode::KeyW, true, true), "repeat");
+        e.frame_read(&mut held);
+        assert!(held.contains(&KeyCode::KeyW));
+        e.note(&mut held, KeyCode::KeyW, false, false);
+        assert!(
+            !held.contains(&KeyCode::KeyW),
+            "let go after a read: at once"
+        );
+        e.note(&mut held, KeyCode::KeyS, true, false);
+        e.note(&mut held, KeyCode::KeyS, false, false);
+        assert!(e.note(&mut held, KeyCode::KeyS, true, false));
+        e.frame_read(&mut held);
+        assert!(held.contains(&KeyCode::KeyS), "pressed again: still held");
+    }
+
+    /// The interface's keys from the window's, and where a key goes in game: an arrow key
+    /// reaches the key table (the rudder, the optic's turning) unless an interface control
+    /// holds the keyboard; a click on a HUD button never makes one hold it
+    /// (`opensh_ui::state::UiState::holds_keyboard`).
+    #[test]
+    fn arrow_keys_reach_the_game_unless_a_control_holds_the_keyboard() {
+        use opensh_ui::screens::Input;
+        let up = WKey::Named(NamedKey::ArrowUp);
+        assert_eq!(ui_key(&up), Some(UiKey::Up));
+        assert_eq!(ui_key(&WKey::Named(NamedKey::Tab)), Some(UiKey::Tab));
+        assert_eq!(ui_key(&WKey::Named(NamedKey::F1)), None);
+        assert_eq!(key_to_interface(false, &up, None), None);
+        assert_eq!(
+            key_to_interface(true, &up, None),
+            Some(Input::Key(UiKey::Up))
+        );
+        let a = WKey::Character("a".into());
+        assert_eq!(
+            key_to_interface(true, &a, Some("a")),
+            Some(Input::Text("a".into()))
+        );
+        assert_eq!(key_to_interface(true, &a, Some("\u{8}")), None);
+        // A HUD-like page: a button and a list; clicking the button holds nothing.
+        use opensh_formats::menu::{ItemId, MenuLayout};
+        use opensh_ui::state::{Placed, UiState};
+        use opensh_ui::tree::{CanvasPolicy, UiTree};
+        let layout = "[G0A I1]\r\nType=1027\r\nItemID=0xA000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+            [G0A I2]\r\nType=1032\r\nItemID=0xA000001\r\nParentID=0xA000000\r\nPos=0,768,100,50\r\n\
+            [G0A I3]\r\nType=1037\r\nItemID=0xA000002\r\nParentID=0xA000000\r\nPos=0,600,300,100\r\nVisibleItems=4\r\n";
+        let tree = UiTree::new(MenuLayout::parse(layout.as_bytes()), CanvasPolicy::Auto);
+        let placed: Vec<Placed> = (1..tree.nodes.len())
+            .map(|n| Placed {
+                node: n,
+                rect: tree.nodes[n].rect.unwrap(),
+                scale: 1.0,
+            })
+            .collect();
+        let mut s = UiState::default();
+        s.pointer_pressed(&tree, &placed, 10.0, 10.0);
+        s.pointer_released(&tree, &placed, 10.0, 10.0);
+        assert_eq!(s.key_focus(), Some(ItemId(0x0A00_0001)));
+        let held = s.holds_keyboard(&tree);
+        assert!(!held, "a button never holds the keyboard");
+        assert_eq!(key_to_interface(held, &up, None), None);
+        s.set_rows(ItemId(0x0A00_0002), vec!["a".into(), "b".into()]);
+        s.pointer_pressed(&tree, &placed, 10.0, 180.0);
+        s.pointer_released(&tree, &placed, 10.0, 180.0);
+        assert!(s.holds_keyboard(&tree), "a focused list does");
     }
 }
