@@ -572,6 +572,8 @@ pub struct Settings {
     pub fidelity: FidelityOptions,
     /// OpenSH's interface scale and text size (`[Interface]`, the graphics page).
     pub interface: InterfaceOptions,
+    /// OpenSH's autosaves (`[Saves]`, the graphics page).
+    pub saves: SaveOptions,
 }
 
 /// The fidelity profile the player chooses (the simulation's `fidelity::Profile`).
@@ -678,6 +680,46 @@ pub struct ReplayOptions {
     /// Record every game the window plays as a replay (`Record`, off by default;
     /// `documentation/game/replays.md`).
     pub record: bool,
+}
+
+/// The hours between two timed autosaves the graphics page offers (`[Saves] AutosaveHours`;
+/// a value from the file between them is kept and stepped from).
+pub const AUTOSAVE_HOURS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 24];
+/// The fewest and most autosaves kept per career or game (`[Saves] AutosaveSlots`).
+pub const AUTOSAVE_SLOTS: (u32, u32) = (1, 10);
+
+/// OpenSH's own autosaves (`[Saves]` of the settings file; the graphics page's three save
+/// rows; `documentation/game/saving.md`, "Autosaves"). On by default: an autosave changes
+/// no outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveOptions {
+    /// Write rotating autosaves on leaving port, every [`Self::hours`] at sea and before
+    /// docking (`Autosave`).
+    pub autosave: bool,
+    /// Game hours between two timed autosaves at sea (`AutosaveHours`, 1..=24; *ours*).
+    pub hours: u32,
+    /// Autosaves kept per career or game, the oldest replaced (`AutosaveSlots`,
+    /// [`AUTOSAVE_SLOTS`]; *ours*).
+    pub slots: u32,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        SaveOptions {
+            autosave: true,
+            hours: 6,
+            slots: 3,
+        }
+    }
+}
+
+impl SaveOptions {
+    /// The options in range: the hours 1..=24, the slots within [`AUTOSAVE_SLOTS`].
+    pub fn sanitized(mut self) -> Self {
+        self.hours = self.hours.clamp(1, 24);
+        self.slots = self.slots.clamp(AUTOSAVE_SLOTS.0, AUTOSAVE_SLOTS.1);
+        self
+    }
 }
 
 /// OpenSH's own teaching overlays (`[Academy] Teaching` of the settings file; the academy

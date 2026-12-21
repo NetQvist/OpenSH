@@ -15,8 +15,11 @@
 //! OpenSH's own commands (no set has a key for them): the chief engineer's supply reports
 //! `Report_fuel_level` (Ctrl+Shift+F), `Report_co2_level` (Ctrl+Shift+O) and
 //! `Report_compressed_air_level` (Ctrl+Shift+A), the questions of his report dials
-//! (`OWN_COMMANDS`); their default chords are free in all three sets' files; and
-//! `Toggle_minimum_compression`, the packs' time compression minimum.
+//! (`OWN_COMMANDS`); their default chords are free in all three sets' files;
+//! `Toggle_minimum_compression`, the packs' time compression minimum; and `Quick_save` /
+//! `Quick_load` ([`KeyOp::QuickSave`], [`KeyOp::QuickLoad`]), which have no key until the
+//! player binds one on the controls page or in `keys.ini` (`UNBOUND_COMMANDS`: no set has a
+//! save key).
 //!
 //! The packs' fixed keys (keys a pack's patched game handles outside its keyboard file):
 //! the data profile's `[KEYS] Fixed=Command:Key, ...` puts them in the table as the
@@ -67,7 +70,7 @@ pub use commands::{UNHANDLED, command_resolved, implemented};
 pub use movement::{OPTIC_FAST, OPTIC_SLOW, OPTIC_TURN_RATE, free_camera_move, is_free_camera_key};
 pub use ops::{GunKey, HydrophoneTurn, KeyOp};
 
-use commands::OWN_COMMANDS;
+use commands::{OWN_COMMANDS, UNBOUND_COMMANDS};
 use movement::{Axis, default_optic, free_axis, optic_axis};
 
 /// What a chord does after the table.
@@ -491,15 +494,20 @@ fn add_pack_keys(table: &mut Vec<Command>, pack: &PackKeys) {
     }
 }
 
-/// OpenSH's own commands on their default chords unless a file binds them.
+/// OpenSH's own commands on their default chords unless a file binds them; the unbound
+/// ones listed without a key (the controls page offers them, `keys.ini` binds them).
 fn add_own_commands(table: &mut Vec<Command>) {
-    for (name, _, key) in OWN_COMMANDS {
+    let keyed = OWN_COMMANDS
+        .iter()
+        .map(|&(name, _, key)| (name, vec![Binding::always(chord(key, true, true))]));
+    let unbound = UNBOUND_COMMANDS.iter().map(|&(name, _)| (name, Vec::new()));
+    for (name, keys) in keyed.chain(unbound) {
         if !table.iter().any(|c| c.name == name) {
             table.push(Command {
                 name: name.to_string(),
                 display: own_display(name),
                 text: None,
-                keys: vec![Binding::always(chord(key, true, true))],
+                keys,
             });
         }
     }

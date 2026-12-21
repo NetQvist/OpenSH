@@ -186,20 +186,22 @@ impl CareerData {
     /// abandoned boat picked up by a U-boat starts a new career from the loss date;
     /// `requests`): the same flotilla, realism and captain, the flotilla's dated entry in
     /// effect at `at` (its boat and starting renown), the first patrol leaving the next day
-    /// (*ours*).
+    /// (*ours*). An ironman career's successor is one too.
     pub fn new_career_from(&self, old: &Career, at: CampaignTime) -> Option<Career> {
         let seed = old.seed ^ (at.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let e = self.flotilla(old.flotilla)?.entry_at(year_month_of(at))?;
         let day = CampaignTime(at.0.div_euclid(MINUTES_PER_DAY) * MINUTES_PER_DAY);
         let start = CampaignTime(day.0 + MINUTES_PER_DAY + departure_minute(seed, 1));
-        self.career_at(
+        let mut c = self.career_at(
             &old.captain,
             old.flotilla,
             e,
             start,
             old.realism.clone(),
             seed,
-        )
+        )?;
+        c.ironman = old.ironman;
+        Some(c)
     }
 
     /// A career of flotilla `f` from its dated entry `e`, leaving at `start`.
@@ -251,6 +253,7 @@ impl CareerData {
             decorations: Vec::new(),
             log: Vec::new(),
             last_tanker: None,
+            ironman: false,
             patrol_deaths: 0,
         };
         // The career-start rank test on the flotilla's starting renown.

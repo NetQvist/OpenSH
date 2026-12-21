@@ -40,7 +40,7 @@ profile>; <chosen>; <order>` a named mod set (names unique in any case, lists `|
 keys and profiles in any case; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
 (OpenSH's own: `Record` 0/1, default 0: record every window game as a replay, `game/replays.md`;
 written only when set; the Graphics page's "Record replays" row edits it), `[Interface]`
-(OpenSH's own, below, "Interface"), `[Debug]` (OpenSH's
+(OpenSH's own, below, "Interface"), `[Saves]` (OpenSH's own, below, "Saves"), `[Debug]` (OpenSH's
 own, the units' debug views, `game/debug.md`: `Enabled` 0/1, default 0: their keys work
 without `--debug`; `UnitLabels` `Off`/`Compact`/`Detailed`, `UnitList` 0/1, `MapReveal` 0/1:
 on at the start (only while the keys work); `UnitRange` 1–500 km, default 20: the labels' and
@@ -156,3 +156,18 @@ are clamped and rounded to the nearest step of 5 (`InterfaceOptions::sanitized`)
 | `LogTextSize` | `Small`, `Normal`, `Large` (`Normal`) | the message log's text at 85, 100 or 125 % of the layout font; wrapping and paging follow |
 
 Test: `config/tests.rs` `interface_options_round_trip_and_default_to_the_data_look`.
+
+## Saves
+
+OpenSH's autosaves (`game/saving.md`, "Autosaves"), in `[Saves]`, written only when one
+differs from the default; the Graphics page's three save rows (Autosave, Autosave every,
+Autosaves kept, under the game options) edit it. Missing or malformed values keep the
+defaults; out-of-range values are clamped (`SaveOptions::sanitized`).
+
+| Key | Values (default) | Effect |
+|-----|------------------|--------|
+| `Autosave` | 0/1 (1) | autosaves at leaving port, at sea and before docking |
+| `AutosaveHours` | 1–24 game hours (6, *ours*); the page steps 1, 2, 3, 4, 6, 8, 12, 24 | the time at sea between two autosaves |
+| `AutosaveSlots` | 1–10 (3, *ours*) | autosaves kept per career or game |
+
+Test: `config/tests.rs` `save_options_round_trip_and_default_to_autosave_on`.

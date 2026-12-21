@@ -13,6 +13,10 @@
 //! saves are the `*.patrol` files of [`super::FrontEndData::saves_dir`]. Loading never
 //! removes a save here: the load question's later saves travel with the load, and the game
 //! discards them only once the loaded game runs (a refused load keeps every save).
+//!
+//! An ironman career's saves that may no longer load are not listed ([`shown_saves`]):
+//! one whose career has gone on past it, or that has a newer save of the career in the
+//! folder (`documentation/game/saving.md`, "Ironman careers").
 
 use std::path::{Path, PathBuf};
 
@@ -94,15 +98,22 @@ pub fn list_files(dir: &Path, extension: &str) -> Vec<SavedPatrol> {
     found.into_iter().map(|(_, s)| s).collect()
 }
 
-/// What the host reads from a save for the load and delete questions
+/// What the host reads from a save for the load and delete questions and the list
 /// ([`super::FrontEndData::save_run`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SaveMark {
     /// The run the save belongs to: saves of one run share it.
     pub run: String,
     /// When the save was written, seconds since 1970-01-01 UTC, as the save itself says
     /// (`None`: it does not say; the file date stands in).
     pub saved_at: Option<i64>,
+    /// The career file a career patrol's save belongs to (`None`: no career).
+    pub career: Option<String>,
+    /// The save belongs to an ironman career: only its newest save of the career loads.
+    pub ironman: bool,
+    /// An ironman save the career has gone on past (a patrol ended since, or the career
+    /// did): it never loads.
+    pub stale: bool,
 }
 
 /// When a save was made: the time stored in it and the file date, compared as
@@ -156,6 +167,43 @@ pub fn later_in_run(
                 .is_some_and(|m| m.run == mark.run && SaveTime::of(&s.path, &m).after(&at))
         })
         .map(|(_, s)| s.path.clone())
+        .collect()
+}
+
+/// The saves the list shows: every save but the older ones of an ironman career (one the
+/// career has gone on past, [`SaveMark::stale`], or one another save of the same ironman
+/// career was made after, [`SaveTime::after`]); they would not load. List order is kept.
+pub fn shown_saves(
+    saves: Vec<SavedPatrol>,
+    mark_of: &dyn Fn(&Path) -> Option<SaveMark>,
+) -> Vec<SavedPatrol> {
+    let marks: Vec<Option<SaveMark>> = saves.iter().map(|s| mark_of(&s.path)).collect();
+    let times: Vec<Option<SaveTime>> = saves
+        .iter()
+        .zip(&marks)
+        .map(|(s, m)| m.as_ref().map(|m| SaveTime::of(&s.path, m)))
+        .collect();
+    let older = |i: usize| {
+        let (Some(m), Some(at)) = (&marks[i], &times[i]) else {
+            return false;
+        };
+        if !m.ironman {
+            return false;
+        }
+        m.stale
+            || marks.iter().zip(&times).enumerate().any(|(j, (o, t))| {
+                j != i
+                    && o.as_ref()
+                        .is_some_and(|o| o.ironman && o.career.is_some() && o.career == m.career)
+                    && t.as_ref().is_some_and(|t| t.after(at))
+            })
+    };
+    let hidden: Vec<bool> = (0..saves.len()).map(older).collect();
+    saves
+        .into_iter()
+        .zip(hidden)
+        .filter(|(_, h)| !h)
+        .map(|(s, _)| s)
         .collect()
 }
 
@@ -416,12 +464,17 @@ impl LoadSaves {
     }
 
     fn list(&mut self, cx: &mut ScreenCtx<'_>) {
-        self.saves = cx
+        let saves = cx
             .data
             .saves_dir
             .as_deref()
             .map(list_saves)
             .unwrap_or_default();
+        // An ironman career's older saves are not offered (they would not load).
+        self.saves = match cx.data.save_run {
+            Some(run_of) => shown_saves(saves, &run_of),
+            None => saves,
+        };
         self.selected = self.selected.min(self.saves.len().saturating_sub(1));
         let rows = if self.saves.is_empty() {
             vec![cx.string(strings::NOTHING)]
@@ -537,6 +590,7 @@ mod tests {
                     "c" => 30,
                     _ => 40,
                 }),
+                ..Default::default()
             })
         };
         assert_eq!(
@@ -574,6 +628,7 @@ mod tests {
                     "mid" => 200,
                     _ => 300,
                 }),
+                ..Default::default()
             })
         };
         assert_eq!(
@@ -591,6 +646,7 @@ mod tests {
             Some(SaveMark {
                 run: "one".into(),
                 saved_at: None,
+                ..Default::default()
             })
         };
         assert!(later_in_run(&saves, 0, &unmarked).is_empty());
@@ -644,6 +700,7 @@ mod tests {
                 Some(SaveMark {
                     run: "run".to_string(),
                     saved_at: None,
+                    ..Default::default()
                 })
             }),
             ..Default::default()
@@ -800,5 +857,46 @@ mod tests {
             let out = s.click_item(&mut ui, ItemId(0x2000_0004)).expect("Exit");
             assert!(out.contains(&Action::EndMission));
         }
+    }
+
+    /// The list hides an ironman career's older saves (a newer one of the career, or the
+    /// career gone on past it) and keeps everything else, in list order.
+    #[test]
+    fn the_list_hides_an_ironman_careers_older_saves() {
+        let s = |n: &str| SavedPatrol {
+            path: PathBuf::from(n),
+            name: n.into(),
+        };
+        let saves = vec![
+            s("iron new"),
+            s("free"),
+            s("iron old"),
+            s("gone"),
+            s("other"),
+        ];
+        let mark_of = |p: &Path| {
+            let name = p.to_str()?;
+            let (career, ironman, at, stale) = match name {
+                "iron new" => ("a.career", true, 200, false),
+                "iron old" => ("a.career", true, 100, false),
+                "gone" => ("b.career", true, 300, true),
+                "other" => ("c.career", true, 50, false),
+                _ => ("a.career", false, 10, false),
+            };
+            Some(SaveMark {
+                run: name.into(),
+                saved_at: Some(at),
+                career: Some(career.into()),
+                ironman,
+                stale,
+            })
+        };
+        let names: Vec<String> = shown_saves(saves.clone(), &mark_of)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names, ["iron new", "free", "other"]);
+        // Without a host that reads saves nothing is hidden.
+        assert_eq!(shown_saves(saves.clone(), &|_| None), saves);
     }
 }

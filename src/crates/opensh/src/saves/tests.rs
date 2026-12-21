@@ -575,3 +575,252 @@ fn a_save_names_the_data_roots_changed_since_it_was_made() {
     let e = parse(&text, &renamed).unwrap_err().to_string();
     assert!(e.contains("made with"), "{e}");
 }
+
+/// A save written at `written` (`YYYY-MM-DDTHH:MM:SSZ`) as `name` in `dir`: a career
+/// patrol's of `career` (ironman or not, `patrols` finished in the saved career) or, with
+/// `career` `None`, a built-in scenario's with `seed`.
+fn written_save(
+    dir: &Path,
+    name: &str,
+    written: &str,
+    career: Option<(&str, bool, usize)>,
+    seed: u64,
+) -> PathBuf {
+    let source = match career {
+        Some(_) => Source::Career,
+        None => Source::Builtin("slice".into()),
+    };
+    let mut doc = SaveDoc::new();
+    doc.put(
+        PATROL_SECTION,
+        &SavedHead {
+            source: source.saved(),
+            seed,
+            title: String::new(),
+        },
+    );
+    if let Some((file, ironman, patrols)) = career {
+        let career = opensh_save::json!({
+            "ironman": ironman,
+            "patrols": vec![opensh_save::json!({}); patrols],
+        });
+        doc.put_value(
+            CAREER_SECTION,
+            opensh_save::json!({ "file": file, "career": career }),
+        );
+    }
+    let header = opensh_save::Header {
+        format: SCHEMA.current,
+        kind: SCHEMA.kind,
+        profile: SaveProfile::new("stock"),
+        build: opensh_save::BUILD.to_string(),
+        written: written.to_string(),
+    };
+    let path = save_path(dir, name);
+    write(&path, &opensh_save::compose_with(&header, &doc)).unwrap();
+    path
+}
+
+/// Five autosaves of one game in three slots: the three newest stay, by the stored time,
+/// under `Autosave 1..3`; another game's autosave keeps its number and is never written
+/// over.
+#[test]
+fn autosaves_rotate_and_keep_the_newest() {
+    let dir = temp_dir("autosave_rotation");
+    written_save(&dir, "Autosave 1", "2026-01-01T00:00:00Z", None, 99);
+    let owner = SaveOwner::of(&Source::Builtin("slice".into()), &empty_body());
+    let mut written = Vec::new();
+    for (i, t) in ["10", "11", "12", "13", "14"].iter().enumerate() {
+        let placed = SaveTarget::Auto { slots: 3 }.place(&dir, &owner).unwrap();
+        assert!(!placed.ironman);
+        let name = placed
+            .path
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        written.push(name.clone());
+        // The empty simulation's seed is 1.
+        let at = format!("2026-01-01T{t}:00:00Z");
+        written_save(&dir, &name, &at, None, 1);
+        assert!(i < 3 || written[i] == written[i - 3], "the oldest replaced");
+    }
+    assert_eq!(written[..3], ["Autosave 2", "Autosave 3", "Autosave 4"]);
+    let mine: Vec<(u32, Option<i64>)> = autosave_files(&dir)
+        .into_iter()
+        .filter(|f| f.key.as_deref() == Some(owner.key.as_str()))
+        .map(|f| (f.number, f.saved_at))
+        .collect();
+    let hours: std::collections::BTreeSet<i64> = mine
+        .iter()
+        .map(|(_, t)| t.unwrap() % 86_400 / 3600)
+        .collect();
+    assert_eq!(mine.len(), 3);
+    assert_eq!(hours.into_iter().collect::<Vec<_>>(), [12, 13, 14]);
+    // The other game's autosave is untouched.
+    let other = run_of(&save_path(&dir, "Autosave 1")).unwrap();
+    assert_eq!(other.saved_at.map(|t| t % 86_400), Some(0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn autosave_names_and_slots() {
+    assert_eq!(autosave_number("Autosave 3"), Some(3));
+    assert_eq!(autosave_number("autosave 12"), Some(12));
+    assert_eq!(autosave_number("Autosave 0"), None);
+    assert_eq!(autosave_number("Patrol 1"), None);
+    let f = |number, key: &str, saved_at| AutosaveFile {
+        number,
+        key: Some(key.into()),
+        saved_at,
+    };
+    let files = [f(1, "a", Some(5)), f(2, "b", Some(1)), f(3, "a", None)];
+    // Room left: the lowest free number.
+    assert_eq!(autosave_name(&files, "a", 3), "Autosave 4");
+    assert_eq!(autosave_name(&files, "c", 1), "Autosave 4");
+    // Full: the oldest of its own (one that does not say counts as the oldest).
+    assert_eq!(autosave_name(&files, "a", 2), "Autosave 3");
+    assert_eq!(autosave_name(&files, "b", 1), "Autosave 2");
+    // Fewer slots than autosaves kept: still the oldest of its own, none removed.
+    assert_eq!(autosave_name(&files, "a", 1), "Autosave 3");
+}
+
+/// The key a save body rotates under is the one its written save reads back with, for a
+/// game and for a career patrol.
+#[test]
+fn a_saves_owner_matches_its_written_mark() {
+    let profile = SaveProfile::new("stock");
+    let start = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "VIIC", 40.0).unwrap();
+    for source in [Source::Builtin("slice".into()), Source::Campaign(start)] {
+        let body = empty_body();
+        let owner = SaveOwner::of(&source, &body);
+        let mark = run_of_text(&compose(&source, "Title", &body, &profile)).unwrap();
+        assert_eq!(owner.key, owner_key(&mark), "{source:?}");
+        assert_eq!(owner.ironman, None);
+    }
+    let mut body = empty_body();
+    body.put_value(
+        CAREER_SECTION,
+        opensh_save::json!({ "file": "Otto_1939.career", "career": { "ironman": true } }),
+    );
+    let owner = SaveOwner::of(&Source::Career, &body);
+    let mark = run_of_text(&compose(&Source::Career, "", &body, &profile)).unwrap();
+    assert_eq!(owner.key, owner_key(&mark));
+    assert_eq!(owner.key, "career=Otto_1939.career");
+    assert_eq!(owner.ironman.as_deref(), Some("Ironman Otto_1939"));
+    assert!(mark.ironman && mark.career.as_deref() == Some("Otto_1939.career"));
+}
+
+/// An ironman career's saves all go to its one save, whatever was asked for; another
+/// game's only where asked.
+#[test]
+fn an_ironman_career_saves_only_to_its_one_save() {
+    let dir = Path::new("saves");
+    let iron = SaveOwner {
+        key: "career=a.career".into(),
+        ironman: Some(ironman_name("a.career")),
+    };
+    for target in [
+        SaveTarget::Named("Patrol 4".into()),
+        SaveTarget::Quick,
+        SaveTarget::Auto { slots: 3 },
+        SaveTarget::IronmanOnly,
+    ] {
+        let placed = target.place(dir, &iron).unwrap();
+        assert_eq!(placed.path, dir.join("Ironman a.patrol"), "{target:?}");
+        assert!(placed.ironman);
+    }
+    let free = SaveOwner {
+        key: "run".into(),
+        ironman: None,
+    };
+    assert_eq!(SaveTarget::IronmanOnly.place(dir, &free), None);
+    assert_eq!(
+        SaveTarget::Quick.place(dir, &free).unwrap().path,
+        dir.join("quicksave.patrol")
+    );
+    assert_eq!(
+        SaveTarget::Named("Patrol 4".into())
+            .place(dir, &free)
+            .unwrap()
+            .path,
+        dir.join("Patrol 4.patrol")
+    );
+}
+
+/// An older save of an ironman career is refused (a newer one of the career is in the
+/// folder, or the career file has gone on past it); the newest loads, as does any save of
+/// a career that is not an ironman one.
+#[test]
+fn ironman_refuses_an_older_save() {
+    let root = temp_dir("ironman_older");
+    let dir = root.join(SAVES_FOLDER);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = written_save(
+        &dir,
+        "Ironman a",
+        "2026-01-01T10:00:00Z",
+        Some(("a.career", true, 0)),
+        1,
+    );
+    let copy = written_save(
+        &dir,
+        "Ironman a copy",
+        "2026-01-01T09:00:00Z",
+        Some(("a.career", true, 0)),
+        1,
+    );
+    let free = written_save(
+        &dir,
+        "Patrol 1",
+        "2026-01-01T08:00:00Z",
+        Some(("b.career", false, 0)),
+        1,
+    );
+    let free_new = written_save(
+        &dir,
+        "Patrol 2",
+        "2026-01-01T11:00:00Z",
+        Some(("b.career", false, 0)),
+        1,
+    );
+    assert!(
+        ironman_superseded(&copy),
+        "a newer save of the career exists"
+    );
+    assert!(!ironman_superseded(&old), "the newest");
+    assert!(!ironman_superseded(&free) && !ironman_superseded(&free_new));
+    // The career file beside the saves folder has a patrol more: its save is stale.
+    let careers = root.join(crate::campaign::career::CAREERS_FOLDER);
+    std::fs::create_dir_all(&careers).unwrap();
+    let mut career = SaveDoc::new();
+    career.put_value(
+        opensh_campaign::save::CAREER_SECTION,
+        opensh_save::json!({ "ironman": true, "patrols": [{}] }),
+    );
+    let header = opensh_save::Header {
+        format: 1,
+        kind: opensh_save::Kind::Career,
+        profile: SaveProfile::new("stock"),
+        build: opensh_save::BUILD.to_string(),
+        written: "2026-01-01T12:00:00Z".into(),
+    };
+    write(
+        &careers.join("a.career"),
+        &opensh_save::compose_with(&header, &career),
+    )
+    .unwrap();
+    assert!(run_of(&old).unwrap().stale);
+    assert!(ironman_superseded(&old), "the career went on");
+    // The save list hides both; the free career's saves stay.
+    let shown: Vec<String> = opensh_ui::screens::saves::shown_saves(
+        opensh_ui::screens::saves::list_saves(&dir),
+        &run_of,
+    )
+    .into_iter()
+    .map(|s| s.name)
+    .collect();
+    assert_eq!(shown.len(), 2);
+    assert!(shown.iter().all(|n| n.starts_with("Patrol")));
+    let _ = std::fs::remove_dir_all(&root);
+}

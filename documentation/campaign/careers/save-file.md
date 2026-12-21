@@ -20,7 +20,8 @@ older saves: none)), `fit` (tower, gun positions, slots, emblem picture), `barra
 `recruits`, each with name, grade, experience, patrols, qualifications, medals,
 compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations`, `log` and
 `last_tanker` (the boat's last U-tanker supply, `null` without one; missing in older saves:
-none).
+none) and `ironman` (an ironman career, `game/saving.md`, "Ironman careers"; missing: not
+one).
 A newer format, a damaged or cut-off file and a save of other data are refused. A save
 without fit, crew or recruits
 (older development files) gets the year's standard fit, a crew and recruits on load

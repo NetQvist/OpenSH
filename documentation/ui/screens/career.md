@@ -12,7 +12,9 @@ removes the file; Import (OpenSH's own, in the hidden View Captain's Log's place
 and imports the chosen one through the desk, selects it and shows what was not carried
 over: `campaign/career-import.md`)). NEW CAREER → `NewCareer` (`Page career main`: year and flotilla
 selectors from `data/Cfg/Flotilla.cfg`, their history texts (strings 260+ and 270+); the
-name box and difficulty hidden; the chart's markers below); Start draws the first grid
+name box hidden; the difficulty selector carries OpenSH's "Saves" row, "Free saving" or
+"Ironman: one save, no going back" (lines 91667–91669, `CareerStart::ironman`,
+`game/saving.md`, "Ironman careers"); the chart's markers below); Start draws the first grid
 (`CareerStart::draw_grid`, from the first row of the month's pool) and replaces the page
 with the office of the unsaved new career (`SavedCareer::new_career`, captain = the
 profile's name). `CareerOffice` (`career menu`: calendar date and weekday, the captain's

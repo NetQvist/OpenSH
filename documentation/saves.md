@@ -392,8 +392,24 @@ Saving is never refused: at any moment of a mission or patrol the player can sav
 middle of an engagement or in a mission's opening too. Only a game with no boat to save, or a patrol that is over, has nothing to save
 (`saves::capture`). A crash, a freeze and a lost graphics device save the running patrol to
 `emergency.patrol` before the program ends (`game/diagnostics.md`, "Emergency save").
-There is no quick-save key; the in-game menu's Save is the way to save.
-Loading is always allowed.
+The in-game menu's Save, the quick-save key and the autosave points save
+(`game/saving.md`, "Autosaves", "Quick save and quick load"); an autosave is never written in
+a replay played back, a multiplayer battle, a game with no source or no saves folder, or
+with the boat lost. Loading is always allowed, except an ironman career's save that is no
+longer its newest (`game/saving.md`, "Ironman careers").
+
+### Where a save goes
+
+`saves::SaveTarget::place` (`saves/slots.rs`): a named save to `<name>.patrol`, the quick
+save to `quicksave.patrol`, an autosave to the next `Autosave <n>.patrol` of its career
+(`career=<file>`) or run (`saves::owner_key`, the key `SaveOwner::of` gives the save body
+before it is written): the lowest free number while the career or run has fewer than
+`[Saves] AutosaveSlots`, else its oldest by the header's `written` (a save without it
+counts as the oldest; then the lowest number). Every save of an ironman career (the
+`career.career.ironman` flag) goes to `Ironman <career file stem>.patrol`.
+`saves::run_of` also reads a save's career file and ironman flag; an ironman save is stale
+when the career file of the same name in the `careers` folder beside the saves folder holds
+more patrols than the saved career or has ended since.
 
 ### Size and speed
 

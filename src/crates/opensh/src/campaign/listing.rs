@@ -61,6 +61,7 @@ pub fn starts(table: &FlotillaTable, rules: &CareerRules) -> Vec<CareerStart> {
                 grid: pool.first().cloned(),
                 pool,
                 renown: e.renown,
+                ironman: false,
             });
         }
     }
@@ -91,6 +92,7 @@ pub fn saved_career(path: &Path, c: &Career) -> SavedCareer {
             grid: Some(o.grid.clone()),
             pool: Vec::new(),
             renown: c.renown,
+            ironman: c.ironman,
         }
     });
     let patrols = c

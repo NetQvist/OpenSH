@@ -5,7 +5,8 @@
 //! sharpening, the interface's filter, crisp text, surface detail, upscaling, motion blur,
 //! HDR output and its paper white), and OpenSH's own options past the graphics rows (the
 //! interface's HUD scale, menu scale and message text size, `[Interface]`; recording
-//! replays, `[Replays] Record`). Built on the
+//! replays, `[Replays] Record`; the autosaves, the hours between two and how many are kept,
+//! `[Saves]`). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels and
@@ -22,10 +23,10 @@ use super::own;
 use super::{Action, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::settings::{
-    AntiAliasing, CloudQuality, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    HUD_SCALE_RANGE, InterfaceOptions, MENU_SCALE_RANGE, PAPER_WHITE_RANGE, RENDER_SCALE_RANGE,
-    Reflections, ReplayOptions, SCALE_STEP, SHARPEN_MAX, ShadowQuality, TextSize, UPSCALING,
-    UiFilter, Upscaling, VideoSettings,
+    AUTOSAVE_HOURS, AUTOSAVE_SLOTS, AntiAliasing, CloudQuality, FOV_MAX, FOV_MIN, FullScreenMode,
+    GAMMA_RANGE, GraphicsOptions, HUD_SCALE_RANGE, InterfaceOptions, MENU_SCALE_RANGE,
+    PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, ReplayOptions, SCALE_STEP, SHARPEN_MAX,
+    SaveOptions, ShadowQuality, TextSize, UPSCALING, UiFilter, Upscaling, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -159,11 +160,18 @@ pub enum Row {
     MenuScale,
     /// The message log's text size (`[Interface] LogTextSize`).
     LogTextSize,
+    /// Rotating autosaves on or off (`[Saves] Autosave`; not a video setting: the page
+    /// keeps it in its own [`SaveOptions`], as the two rows below).
+    Autosave,
+    /// Game hours at sea between two autosaves (`[Saves] AutosaveHours`).
+    AutosaveHours,
+    /// Autosaves kept per career or game (`[Saves] AutosaveSlots`).
+    AutosaveSlots,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 30] = [
+    pub const ALL: [Row; 33] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -194,6 +202,9 @@ impl Row {
         Row::MenuScale,
         Row::LogTextSize,
         Row::RecordReplays,
+        Row::Autosave,
+        Row::AutosaveHours,
+        Row::AutosaveSlots,
     ];
 
     /// The rows whose labels and notes are in the graphics block of OpenSH's lines (the
@@ -204,6 +215,7 @@ impl Row {
     fn label(self) -> u32 {
         match self as u32 {
             _ if self.interface() => own::INTERFACE_ROWS + self as u32 - Row::HudScale as u32,
+            _ if self.saves() => own::SAVE_ROWS + self as u32 - Row::Autosave as u32,
             i if i < Self::GRAPHICS_BLOCK => own::GRAPHICS_ROWS + i,
             i => own::OPTION_ROWS + i - Self::GRAPHICS_BLOCK,
         }
@@ -213,6 +225,15 @@ impl Row {
     /// lines, [`own::INTERFACE_ROWS`]).
     fn interface(self) -> bool {
         matches!(self, Row::HudScale | Row::MenuScale | Row::LogTextSize)
+    }
+
+    /// One of the save rows (their lines are in the save block of OpenSH's lines,
+    /// [`own::SAVE_ROWS`]).
+    fn saves(self) -> bool {
+        matches!(
+            self,
+            Row::Autosave | Row::AutosaveHours | Row::AutosaveSlots
+        )
     }
 
     /// A note on the status line when the row is selected (OpenSH's own line).
@@ -242,6 +263,9 @@ impl Row {
             | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
             Row::HudScale | Row::MenuScale | Row::LogTextSize => {
                 own::INTERFACE_NOTES + self as u32 - Row::HudScale as u32
+            }
+            Row::Autosave | Row::AutosaveHours | Row::AutosaveSlots => {
+                own::SAVE_NOTES + self as u32 - Row::Autosave as u32
             }
             _ => own::GRAPHICS_STEP,
         }
@@ -306,7 +330,7 @@ fn vsync(v: &VideoSettings) -> u8 {
 fn value_text(
     row: Row,
     v: &VideoSettings,
-    (replays, interface): (ReplayOptions, InterfaceOptions),
+    (replays, interface, saves): (ReplayOptions, InterfaceOptions, SaveOptions),
     line: &dyn Fn(u32) -> String,
 ) -> String {
     let g = &v.graphics;
@@ -394,7 +418,26 @@ fn value_text(
             TextSize::Normal => own::TEXT_NORMAL,
             TextSize::Large => own::TEXT_LARGE,
         }),
+        Row::Autosave => on(saves.autosave),
+        Row::AutosaveHours => n(own::HOURS, &saves.hours),
+        Row::AutosaveSlots => saves.slots.to_string(),
     }
+}
+
+/// `o` with a save row stepped by `dir`: autosave Next on, Previous off; the hours through
+/// [`AUTOSAVE_HOURS`]; the autosaves kept by one within [`AUTOSAVE_SLOTS`]; other rows leave
+/// it.
+pub fn step_saves(row: Row, mut o: SaveOptions, dir: i32) -> SaveOptions {
+    match row {
+        Row::Autosave => o.autosave = dir > 0,
+        Row::AutosaveHours => o.hours = step(&AUTOSAVE_HOURS, o.hours, dir, f64::from),
+        Row::AutosaveSlots => {
+            let list: Vec<u32> = (AUTOSAVE_SLOTS.0..=AUTOSAVE_SLOTS.1).collect();
+            o.slots = step(&list, o.slots, dir, f64::from);
+        }
+        _ => {}
+    }
+    o.sanitized()
 }
 
 /// `o` with the replay row stepped by `dir`: Next on, Previous off.
@@ -555,7 +598,13 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
         }
         Row::CrewLook => v.crew_look = dir > 0,
         // Not video settings ([`step_replays`], [`step_interface`]).
-        Row::RecordReplays | Row::HudScale | Row::MenuScale | Row::LogTextSize => {}
+        Row::RecordReplays
+        | Row::HudScale
+        | Row::MenuScale
+        | Row::LogTextSize
+        | Row::Autosave
+        | Row::AutosaveHours
+        | Row::AutosaveSlots => {}
     }
     v.graphics = v.graphics.clone().sanitized();
     v
@@ -567,6 +616,7 @@ pub struct Graphics {
     edit: VideoSettings,
     replays: ReplayOptions,
     interface: InterfaceOptions,
+    saves: SaveOptions,
     selected: Option<usize>,
 }
 
@@ -575,7 +625,7 @@ impl Graphics {
         let rows = Row::ALL
             .iter()
             .map(|&r| {
-                let own = (self.replays, self.interface);
+                let own = (self.replays, self.interface, self.saves);
                 let value = value_text(r, &self.edit, own, &|id| cx.string(id));
                 format!("{}:  {value}", cx.string(r.label()))
             })
@@ -599,6 +649,7 @@ impl Graphics {
         match row {
             Row::RecordReplays => self.replays = step_replays(self.replays, dir),
             r if r.interface() => self.interface = step_interface(*r, self.interface, dir),
+            r if r.saves() => self.saves = step_saves(*r, self.saves, dir),
             _ => self.edit = step_row(*row, &self.edit, dir, &cx.data.display),
         }
         self.refresh(cx);
@@ -640,6 +691,7 @@ impl Screen for Graphics {
         self.edit = cx.data.settings.video.clone();
         self.replays = cx.data.settings.replays;
         self.interface = cx.data.settings.interface;
+        self.saves = cx.data.settings.saves;
         self.refresh(cx);
         Self::status(cx, own::SELECT_SETTING);
     }
@@ -662,6 +714,7 @@ impl Screen for Graphics {
                 self.edit.crew_look = VideoSettings::default().crew_look;
                 self.replays = ReplayOptions::default();
                 self.interface = InterfaceOptions::default();
+                self.saves = SaveOptions::default();
                 self.refresh(cx);
                 Self::status(cx, own::GRAPHICS_DEFAULTS);
             }
@@ -671,6 +724,7 @@ impl Screen for Graphics {
                 cx.data.settings.video = self.edit.clone();
                 cx.data.settings.replays = self.replays;
                 cx.data.settings.interface = self.interface;
+                cx.data.settings.saves = self.saves;
                 cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
                 Self::status(
                     cx,
@@ -825,18 +879,18 @@ mod tests {
         );
         // Its label and note are in the block past the graphics rows; the value reads On
         // / Off.
-        assert_eq!(Row::ALL.last(), Some(&Row::RecordReplays));
+        assert_eq!(Row::ALL[Row::ALL.len() - 4], Row::RecordReplays);
         assert_eq!(Row::RecordReplays.label(), own::OPTION_ROWS);
         assert_eq!(Row::RecordReplays.note(), own::OPTION_NOTES);
         assert_eq!(Row::PaperWhite.label(), own::GRAPHICS_ROWS + 19);
         let line = |id: u32| id.to_string();
-        let i = InterfaceOptions::default();
+        let (i, k) = (InterfaceOptions::default(), SaveOptions::default());
         assert_eq!(
-            value_text(Row::RecordReplays, &v, (on, i), &line),
+            value_text(Row::RecordReplays, &v, (on, i, k), &line),
             own::ON.to_string()
         );
         assert_eq!(
-            value_text(Row::RecordReplays, &v, (off, i), &line),
+            value_text(Row::RecordReplays, &v, (off, i, k), &line),
             own::OFF.to_string()
         );
     }
@@ -878,11 +932,48 @@ mod tests {
         assert_eq!(Row::MenuScale.note(), own::INTERFACE_NOTES + 1);
         assert_eq!(Row::RecordReplays.label(), own::OPTION_ROWS);
         let line = |id: u32| id.to_string();
-        let own_rows = (ReplayOptions::default(), large);
+        let own_rows = (ReplayOptions::default(), large, SaveOptions::default());
         assert_eq!(value_text(Row::HudScale, &v, own_rows, &line), "100 %");
         assert_eq!(
             value_text(Row::LogTextSize, &v, own_rows, &line),
             own::TEXT_LARGE.to_string()
         );
+    }
+
+    #[test]
+    fn the_save_rows_step_the_autosave_options() {
+        // On by default, every 6 game hours, 3 kept.
+        let d = SaveOptions::default();
+        assert_eq!((d.autosave, d.hours, d.slots), (true, 6, 3));
+        assert!(!step_saves(Row::Autosave, d, -1).autosave);
+        assert!(step_saves(Row::Autosave, d, 1).autosave);
+        // The hours through the offered list, staying at its ends.
+        assert_eq!(step_saves(Row::AutosaveHours, d, 1).hours, 8);
+        assert_eq!(step_saves(Row::AutosaveHours, d, -1).hours, 4);
+        let top = SaveOptions { hours: 24, ..d };
+        assert_eq!(step_saves(Row::AutosaveHours, top, 1).hours, 24);
+        // A value from the file between the steps steps from where it lies.
+        let odd = SaveOptions { hours: 5, ..d };
+        assert_eq!(step_saves(Row::AutosaveHours, odd, 1).hours, 6);
+        // The slots by one within 1..=10.
+        assert_eq!(step_saves(Row::AutosaveSlots, d, 1).slots, 4);
+        let one = SaveOptions { slots: 1, ..d };
+        assert_eq!(step_saves(Row::AutosaveSlots, one, -1).slots, 1);
+        // Other rows leave them; the save rows leave the video settings.
+        assert_eq!(step_saves(Row::Bloom, d, 1), d);
+        let v = VideoSettings::default();
+        assert_eq!(step_row(Row::Autosave, &v, 1, &DisplayCaps::default()), v);
+        // The last rows of the page, their lines in the save block.
+        assert_eq!(Row::ALL.last(), Some(&Row::AutosaveSlots));
+        assert_eq!(Row::Autosave.label(), own::SAVE_ROWS);
+        assert_eq!(Row::AutosaveSlots.label(), own::SAVE_ROWS + 2);
+        assert_eq!(Row::AutosaveHours.note(), own::SAVE_NOTES + 1);
+        let line = |id: u32| id.to_string();
+        let rows = (ReplayOptions::default(), InterfaceOptions::default(), d);
+        assert_eq!(
+            value_text(Row::Autosave, &v, rows, &line),
+            own::ON.to_string()
+        );
+        assert_eq!(value_text(Row::AutosaveSlots, &v, rows, &line), "3");
     }
 }

@@ -234,6 +234,8 @@ pub fn new_career(
     }
     // The renown the set-up page offered (the entry's, plus the academy bonus).
     c.renown = c.renown.max(start.renown);
+    // Ironman is chosen at the start only (`documentation/game/saving.md`).
+    c.ironman = start.ironman;
     // The career-start rank test comes after the academy bonus (twoteam/
     // behaviour_spec_two_team.md 4.5).
     c.test_rank(&data.rules);

@@ -37,6 +37,8 @@ impl Game {
         sound: Option<&mut GameAudio>,
     ) {
         use crate::saves;
+        // Made from a save: past any port the patrol left from (`autosave.rs`).
+        self.autosave.loaded();
         if let Some(s) = doc.get(saves::MAP_SECTION)
             && let Err(e) = saves::load_map(&mut self.map, s)
         {

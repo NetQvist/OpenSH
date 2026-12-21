@@ -17,8 +17,8 @@ use opensh_ui::hud::{SpottedKind, SpottingChoice};
 use opensh_ui::screens::fidelity::{FidelityData, FidelitySwitch};
 use opensh_ui::settings::{
     AntiAliasing, DebugLabels, DebugOptions, EscortChoice, FidelityOptions, FidelityProfile,
-    FullScreenMode, GraphicsOptions, InterfaceOptions, ModSelection, RealismModel, Settings,
-    ShadowQuality, TextSize,
+    FullScreenMode, GraphicsOptions, InterfaceOptions, ModSelection, RealismModel, SaveOptions,
+    Settings, ShadowQuality, TextSize,
 };
 
 /// File name inside the configuration folder.
@@ -199,6 +199,8 @@ pub fn to_text(s: &Settings) -> String {
     }
     // OpenSH's interface scale and text size, written only when set.
     out += &interface_text(&s.interface);
+    // OpenSH's autosaves, written only when set apart from the defaults.
+    out += &saves_text(&s.saves);
     // OpenSH's debug views, written only when set.
     out += &debug_text(&s.debug);
     // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`, the layer
@@ -628,6 +630,38 @@ fn read_interface(ini: &Ini, o: &mut InterfaceOptions) {
     *o = o.sanitized();
 }
 
+/// The `[Saves]` section of `o` (empty when every entry is at its default: autosave on,
+/// every 6 game hours, 3 kept).
+fn saves_text(o: &SaveOptions) -> String {
+    if *o == SaveOptions::default() {
+        return String::new();
+    }
+    format!(
+        "\n[Saves]\nAutosave={}\nAutosaveHours={}\nAutosaveSlots={}\n",
+        flag(o.autosave),
+        o.hours,
+        o.slots
+    )
+}
+
+/// Reads `[Saves]` into `o` (what is missing or malformed keeps its value; the hours and
+/// slots out of range are clamped).
+fn read_saves(ini: &Ini, o: &mut SaveOptions) {
+    let Some(sec) = ini.section("Saves") else {
+        return;
+    };
+    if let Some(v) = sec.get_bool("Autosave") {
+        o.autosave = v;
+    }
+    if let Some(v) = sec.get_i64("AutosaveHours") {
+        o.hours = v.clamp(0, 1000) as u32;
+    }
+    if let Some(v) = sec.get_i64("AutosaveSlots") {
+        o.slots = v.clamp(0, 1000) as u32;
+    }
+    *o = o.sanitized();
+}
+
 /// The `[Debug]` section of `d` (empty when every entry is at its default).
 fn debug_text(d: &DebugOptions) -> String {
     if *d == DebugOptions::default() {
@@ -743,6 +777,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     boolean("Maps", "AttackAids", &mut s.maps.attack_aids);
     boolean("Replays", "Record", &mut s.replays.record);
     read_interface(&ini, &mut s.interface);
+    read_saves(&ini, &mut s.saves);
     read_debug(&ini, &mut s.debug);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);

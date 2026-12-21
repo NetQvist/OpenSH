@@ -609,6 +609,22 @@
 91606=Klein
 91607=Normal
 91608=Groß
+; Saves (91660-91679): the graphics page's save rows 91660-91662, their notes 91663-91665, the hours 91666, the new-career page's save choice 91667-91669, the message log's save lines 91670-91671, refused loads 91672-91673, a refused quick save 91674
+91660=Automatisch speichern
+91661=Automatisch speichern alle
+91662=Automatische Spielstände
+91663=Speichert das Spiel von selbst beim Auslaufen, auf See alle paar Spielstunden und vor dem Anlegen, der älteste automatische Spielstand wird ersetzt
+91664=Spielstunden auf See zwischen zwei automatischen Spielständen
+91665=Wie viele automatische Spielstände jede Karriere und jedes Spiel behält, bevor der älteste ersetzt wird
+91666=%d Std.
+91667=Freies Speichern
+91668=Eiserner Modus: ein Spielstand, kein Zurück
+91669=Spielstände
+91670=Automatisch gespeichert: %s
+91671=Karriere im eisernen Modus: gespeichert als %s
+91672=Diese Karriere im eisernen Modus ist seit diesem Spielstand weitergegangen
+91673=Kein Schnellspielstand zum Laden
+91674=Dieses Spiel kann jetzt nicht gespeichert werden
 ; Mod-Optionen: Reihenfolge, Konflikte, Mod-Sätze (91720-91749)
 91720=Konflikte
 91721=Mod-Sätze

@@ -615,6 +615,22 @@
 91606=Small
 91607=Normal
 91608=Large
+; Saves (91660-91679): the graphics page's save rows 91660-91662, their notes 91663-91665, the hours 91666, the new-career page's save choice 91667-91669, the message log's save lines 91670-91671, refused loads 91672-91673, a refused quick save 91674
+91660=Autosave
+91661=Autosave every
+91662=Autosaves kept
+91663=Saves the game by itself on leaving port, at sea every few game hours and before docking, the oldest autosave replaced
+91664=Game hours at sea between two autosaves
+91665=How many autosaves each career or game keeps before the oldest is replaced
+91666=%d h
+91667=Free saving
+91668=Ironman: one save, no going back
+91669=Saves
+91670=Autosaved: %s
+91671=Ironman career: saved as %s
+91672=This ironman career has gone on since this save was made
+91673=No quick save to load
+91674=This game cannot be saved now
 ; Mod options page: layer order, conflicts, mod sets (91720-91749)
 91720=Conflicts
 91721=Mod sets

@@ -142,6 +142,11 @@ pub enum KeyOp {
     /// A room's free camera (the data's `Radio_room_free_camera`,
     /// `Conning_tower_free_camera`; no key in any set; Shift+F2's for the command room).
     RoomFreeCamera(opensh_assets::interior::Room),
+    /// Save the running game to the quick save (OpenSH's `Quick_save`; no key until the
+    /// player binds one: no set has a save key).
+    QuickSave,
+    /// Load the quick save (OpenSH's `Quick_load`; no key until the player binds one).
+    QuickLoad,
 }
 
 impl KeyOp {

@@ -343,6 +343,7 @@ fn career_start(data: &CareerData, year: i32) -> Option<CareerStart> {
         grid: None,
         pool: Vec::new(),
         renown: e.renown,
+        ironman: false,
     })
 }
 

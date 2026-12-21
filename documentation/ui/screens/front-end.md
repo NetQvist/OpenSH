@@ -134,6 +134,9 @@ lines' option block 90460–90479, past the graphics rows' full block; the cloud
 submerged external orbit camera (`[Video] UnderwaterVisibility`, lines 90465 and 90475).
 "Crew look at you" follows flood water (`Row::CrewLook`, `[Video] CrewLook`, on by default,
 lines 90466 and 90476; Defaults turns it on again).
+The last three rows are OpenSH's autosave options (`Row::Autosave`, `Row::AutosaveHours`,
+`Row::AutosaveSlots`, `[Saves]`, kept in the page's own `SaveOptions`; lines 91660–91666;
+`game/saving.md`, "Autosaves").
 "Previous" and "Next" step the selected row
 within what the display and GPU offer (`DisplayCaps` in `FrontEndData::display`, filled by
 the window: the monitor's resolutions, the MSAA counts, adaptive vsync, HDR output; the HDR

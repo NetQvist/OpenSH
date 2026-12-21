@@ -109,6 +109,11 @@ pub struct Career {
     /// supplies, `crate::world::ResupplyState::carry_last_tanker`; older saves: none).
     #[serde(default)]
     pub last_tanker: Option<CampaignTime>,
+    /// An ironman career: chosen at its start and never switched off, it keeps one patrol
+    /// save, and only that save, at its newest, loads (`documentation/game/saving.md`,
+    /// "Ironman careers"; older saves: off).
+    #[serde(default)]
+    pub ironman: bool,
     /// Men killed on the patrol that is being closed ([`Career::crew_returned`]); the patrol's
     /// record takes it ([`PatrolRecord::deaths`]).
     #[serde(skip)]

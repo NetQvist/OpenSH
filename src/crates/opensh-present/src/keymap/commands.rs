@@ -57,6 +57,13 @@ pub(super) const OWN_COMMANDS: [(&str, SupplyReport, K); 3] = [
     ),
 ];
 
+/// OpenSH's own commands with no key until the player binds one (the controls page,
+/// `keys.ini`): name and what they do. No set has a key, or a command, for saving.
+pub(super) const UNBOUND_COMMANDS: [(&str, KeyOp); 2] = [
+    ("quick_save", KeyOp::QuickSave),
+    ("quick_load", KeyOp::QuickLoad),
+];
+
 /// The game operation of a command.
 fn op(name: &str) -> Option<KeyOp> {
     use crate::station_eye::FlakSeat;
@@ -65,6 +72,9 @@ fn op(name: &str) -> Option<KeyOp> {
     use opensh_ui::hud::Officer;
     if let Some((_, r, _)) = OWN_COMMANDS.iter().find(|(n, _, _)| *n == name) {
         return Some(KeyOp::Report(*r));
+    }
+    if let Some((_, o)) = UNBOUND_COMMANDS.iter().find(|(n, _)| *n == name) {
+        return Some(*o);
     }
     Some(match name {
         // The observation periscope's own keys (stock Insert / Delete, flag `R`: held).

@@ -171,6 +171,9 @@ pub struct CareerStart {
     pub pool: Vec<String>,
     /// Starting renown.
     pub renown: f64,
+    /// An ironman career (chosen on the new-career page, never switched off later): it
+    /// keeps one patrol save (`documentation/game/saving.md`, "Ironman careers").
+    pub ironman: bool,
 }
 
 impl CareerStart {

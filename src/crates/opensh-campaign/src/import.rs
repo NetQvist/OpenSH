@@ -624,6 +624,7 @@ pub fn import(
         log: Vec::new(),
         // No career-wide state is seeded from the files (a pack's crew record 1 included).
         last_tanker: None,
+        ironman: false,
         patrol_deaths: 0,
     };
     log_patrols(&mut c, started);

@@ -6,40 +6,22 @@ use super::*;
 const SAVE_ANSWER: Duration = Duration::from_secs(5);
 
 impl Shell {
-    /// Saves the running game as `name` in the saves folder (`crate::saves`); the result
-    /// goes to the game's message log (the data's saved / save-failed
-    /// failed!") and the log file. Never refused for danger.
+    /// Saves the running game as `name` in the saves folder (`crate::saves`; an ironman
+    /// career's save goes to its one save); the result goes to the game's message log and
+    /// the log file (`Shell::save_to`). Never refused for danger.
     pub(in crate::window) fn save_game(
         &mut self,
         name: &str,
     ) -> Result<std::path::PathBuf, String> {
-        /// Saved, save failed (menu strings).
-        const SAVED: u32 = 3022;
-        const FAILED: u32 = 3023;
-        let result = self.write_save(name);
-        let text = match &result {
-            Ok(path) => {
-                tracing::info!("game saved: {}", path.display());
-                self.menu_string(SAVED)
-            }
-            Err(e) => {
-                tracing::warn!("save: {e}");
-                format!("{} {e}", self.menu_string(FAILED))
-            }
-        };
-        if let Some(g) = self.game.as_mut()
-            && let Some(tick) = g.link.latest().map(|s| s.tick)
-        {
-            g.log.push(tick, text);
-            g.hud.dirty = true;
-        }
-        result
+        self.save_to(&crate::saves::SaveTarget::Named(name.to_string()))
     }
 
+    /// Captures the running game and writes it where `target` says
+    /// (`crate::saves::SaveTarget::place`; `Ok(None)`: nothing to write).
     pub(in crate::window) fn write_save(
         &mut self,
-        name: &str,
-    ) -> Result<std::path::PathBuf, String> {
+        target: &crate::saves::SaveTarget,
+    ) -> Result<Option<crate::saves::Placement>, String> {
         let source = self
             .source
             .clone()
@@ -78,17 +60,25 @@ impl Shell {
         let mut body = captured.release();
         game.save_parts(&mut body, self.sound.as_ref());
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
+        let owner = crate::saves::SaveOwner::of(&source, &body);
+        // A named save during a playback is named with the game time.
+        let commanded;
+        let target = match target {
+            crate::saves::SaveTarget::Named(n) if playing => {
+                commanded =
+                    crate::saves::SaveTarget::Named(crate::replay::command_name(n, captured_tick));
+                &commanded
+            }
+            t => t,
+        };
+        let Some(placed) = target.place(&dir, &owner) else {
+            return Ok(None);
+        };
         let text = crate::saves::compose(&source, "", &body, &profile);
         crate::bench::time("save compose", t.elapsed());
-        let name = if playing {
-            crate::replay::command_name(name, captured_tick)
-        } else {
-            name.to_string()
-        };
-        let path = crate::saves::save_path(&dir, &name);
-        crate::bench::timed("save write", || crate::saves::write(&path, &text))
+        crate::bench::timed("save write", || crate::saves::write(&placed.path, &text))
             .map_err(|e| format!("{e:#}"))?;
-        Ok(path)
+        Ok(Some(placed))
     }
 
     /// Keeps the running game's replay as `name` in the replays folder (`crate::replay`):
@@ -199,6 +189,14 @@ impl Shell {
         discard: Vec<std::path::PathBuf>,
     ) -> Result<(), String> {
         self.save_load = None;
+        // A running ironman career is saved first, so its one save is its newest state.
+        self.ironman_exit_save();
+        // An ironman career's older save never loads (it stays on disk).
+        if crate::saves::ironman_superseded(path) {
+            let reason = self.menu_string(opensh_ui::screens::own::IRONMAN_OLDER);
+            tracing::warn!("{}: {reason}", path.display());
+            return Err(reason);
+        }
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let file =
             match crate::bench::timed("save file read", || crate::saves::read(path, &profile)) {

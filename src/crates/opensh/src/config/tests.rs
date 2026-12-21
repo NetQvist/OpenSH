@@ -547,3 +547,43 @@ fn interface_options_round_trip_and_default_to_the_data_look() {
     assert_eq!(partly.interface.menu_scale, 100);
     assert_eq!(partly.interface.log_text, TextSize::Normal);
 }
+
+#[test]
+fn save_options_round_trip_and_default_to_autosave_on() {
+    // Defaults: autosave on, every 6 game hours, 3 kept; no section written.
+    let s = Settings::default();
+    assert_eq!(s.saves, SaveOptions::default());
+    assert!(s.saves.autosave && s.saves.hours == 6 && s.saves.slots == 3);
+    assert!(!to_text(&s).contains("[Saves]"));
+    // Set values come back.
+    let set = Settings {
+        saves: SaveOptions {
+            autosave: false,
+            hours: 12,
+            slots: 5,
+        },
+        ..Settings::default()
+    };
+    let text = to_text(&set);
+    assert!(
+        text.contains("[Saves]\nAutosave=0\nAutosaveHours=12\nAutosaveSlots=5\n"),
+        "{text}"
+    );
+    assert_eq!(
+        from_text(text.as_bytes(), Settings::default()).saves,
+        set.saves
+    );
+    // Out of range: clamped; missing or malformed: kept.
+    let odd = from_text(
+        b"[Saves]\nAutosaveHours=0\nAutosaveSlots=99\nAutosave=maybe\n",
+        Settings::default(),
+    );
+    assert_eq!(
+        odd.saves,
+        SaveOptions {
+            autosave: true,
+            hours: 1,
+            slots: 10,
+        }
+    );
+}

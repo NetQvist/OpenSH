@@ -89,6 +89,8 @@ impl ApplicationHandler for Shell {
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // An ironman career's one save is written on leaving (`lifecycle/autosave.rs`).
+        self.ironman_exit_save();
         self.leave_game();
     }
 }
@@ -187,6 +189,8 @@ impl Shell {
             }
             GameSignal::NetFinal => self.net_final_key(),
             GameSignal::NetSpectator => self.net_spectator_key(),
+            GameSignal::QuickSave => self.quick_save(),
+            GameSignal::QuickLoad => self.quick_load(),
             GameSignal::None => {}
         }
     }

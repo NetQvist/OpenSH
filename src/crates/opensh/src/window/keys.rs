@@ -220,7 +220,8 @@ impl Game {
             .then_some(GameSignal::None)
     }
 
-    /// Debug markers (Shift+F12). There is no quick-save key.
+    /// Debug markers (Shift+F12). The quick-save and quick-load keys are OpenSH's own
+    /// commands (`Quick_save`, `Quick_load`; no key until bound, `lifecycle/autosave.rs`).
     fn shell_key(&mut self, code: KeyCode, _: &mut Option<&mut GameAudio>) -> Option<GameSignal> {
         if code == KeyCode::F12 && self.input.shift {
             self.scene.markers = !self.scene.markers;

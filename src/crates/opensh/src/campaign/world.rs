@@ -79,7 +79,7 @@ const STRIKE_RADIUS_M: f64 = 120.0;
 
 /// The boat must have been this far from where the patrol started before a home port
 /// offers to dock (map metres; *ours*: no dock prompt at the start in port).
-const LEFT_START_M: f64 = 5000.0;
+pub(crate) const LEFT_START_M: f64 = 5000.0;
 
 /// How far a friendly naval base offers "Dock at" and the patrol's end, with no approach and
 /// no speed limit (map metres; twoteam/behaviour_spec_two_team.md 4.4 (A): about 25 km).

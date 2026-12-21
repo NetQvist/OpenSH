@@ -126,7 +126,12 @@ impl Shell {
             }
             Step::Save(name) => {
                 let t = Instant::now();
-                let path = self.write_save(&name).map_err(anyhow::Error::msg)?;
+                let target = crate::saves::SaveTarget::Named(name);
+                let path = self
+                    .write_save(&target)
+                    .map_err(anyhow::Error::msg)?
+                    .map(|p| p.path)
+                    .unwrap_or_default();
                 let ms = t.elapsed().as_secs_f64() * 1e3;
                 let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
                 println!("bench-save ms={ms:.1} bytes={bytes}");

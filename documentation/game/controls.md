@@ -196,6 +196,9 @@ the chief engineer's supply reports, the questions of his report dials (`SupplyR
 `GameOp::EngineerReport`): `Report_fuel_level` Ctrl+Shift+F, `Report_co2_level`
 Ctrl+Shift+O, `Report_compressed_air_level` Ctrl+Shift+A (chords no set binds;
 `keys.ini` moves them like any command; a set's own command on the same chord wins).
+`Quick_save` and `Quick_load` (no key until bound: the controls page lists them, `keys.ini`
+binds them, e.g. `Quick_save=F5`): the running game to the quick save and back
+(`game/saving.md`, "Quick save and quick load"; `keymap::commands::UNBOUND_COMMANDS`).
 **Unkeyed camera commands** (no key in any set; the controls page binds them,
 `game/event-camera.md`): `Activate_event_cam` (the event camera on the newest running
 torpedo, again the next older one), `Deactivate_event_cam` / `Try_deactivate_event_cam`

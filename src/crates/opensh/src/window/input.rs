@@ -595,6 +595,8 @@ impl Game {
             Resolved::Op(crate::keymap::KeyOp::FinalPage) => GameSignal::Debrief,
             Resolved::Op(crate::keymap::KeyOp::NetFinalPage) => GameSignal::NetFinal,
             Resolved::Op(crate::keymap::KeyOp::NetSpectatorPage) => GameSignal::NetSpectator,
+            Resolved::Op(crate::keymap::KeyOp::QuickSave) => GameSignal::QuickSave,
+            Resolved::Op(crate::keymap::KeyOp::QuickLoad) => GameSignal::QuickLoad,
             Resolved::Op(op) => {
                 self.key_op(op);
                 GameSignal::None
@@ -749,7 +751,9 @@ impl Game {
             KeyOp::FinalPage
             | KeyOp::NetFinalPage
             | KeyOp::NetSpectatorPage
-            | KeyOp::MuseumCamera => {}
+            | KeyOp::MuseumCamera
+            | KeyOp::QuickSave
+            | KeyOp::QuickLoad => {}
             KeyOp::RoomFreeCamera(room) => self.room_free_camera(room),
             KeyOp::Officer(officer, order) => {
                 self.apply_hud(vec![opensh_ui::hud::HudCommand::OfficerOrder {

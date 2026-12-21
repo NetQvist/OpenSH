@@ -12,6 +12,11 @@ impl Shell {
         ready: Option<Loaded>,
     ) -> Result<()> {
         crate::bench::load_started();
+        // An ironman career left for another game keeps its state (a save loading wrote
+        // it already, `load_saved`).
+        if !matches!(launch, Some(crate::menu::Launch::Saved(..))) {
+            self.ironman_exit_save();
+        }
         self.leave_game();
         // The library tables and large scenes the load's workers share stay until it ends.
         self.load_hold = Some(opensh_assets::shared::hold());

@@ -4,7 +4,10 @@
 use super::scene::SceneStart;
 use super::*;
 
+mod autosave;
 mod parts;
+
+pub(super) use autosave::AutosaveWatch;
 
 /// Where a mission starts with the original's HUD and no `--station` or `--view`: the
 /// command room (as the original's missions do; the observer, 2026-12-13).
@@ -414,6 +417,8 @@ impl Game {
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
         let attack_messages = log.messages().clone();
+        // A career patrol starts in port; other games at sea.
+        let autosave = AutosaveWatch::new(board.is_some());
         Game {
             info,
             size,
@@ -453,6 +458,7 @@ impl Game {
             ),
             unit_labels: None,
             gramophone: (0, None),
+            autosave,
         }
     }
 

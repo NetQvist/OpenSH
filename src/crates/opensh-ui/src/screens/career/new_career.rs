@@ -2,7 +2,9 @@ use super::*;
 
 /// NEW CAREER: starting year and flotilla with their texts, Start; the chart marks the
 /// year's flotillas at their bases (observed: base circles with names, each flotilla's
-/// short name and a boat; the chosen flotilla's base in orange).
+/// short name and a boat; the chosen flotilla's base in orange). OpenSH adds the career's
+/// saves on the page's unused selector: free saving or ironman (one save, chosen here
+/// only; `documentation/game/saving.md`, "Ironman careers").
 #[derive(Debug, Default)]
 pub struct NewCareer {
     pub(super) starts: Vec<CareerStart>,
@@ -14,6 +16,8 @@ pub struct NewCareer {
     /// The chart's projection (the desk's; `None`: no markers).
     pub(super) chart: Option<ChartProjection>,
     pub(super) markers: ChartMarkers,
+    /// The career is an ironman career (the save selector's second row).
+    pub(super) ironman: bool,
 }
 
 impl NewCareer {
@@ -284,15 +288,22 @@ impl Screen for NewCareer {
         let line = profile_text(cx).unwrap_or_default();
         let profile = cx.item(ids::PROFILE);
         cx.set_text(profile, line);
-        // The captain's name box and the difficulty selector belong to other variants of
-        // the page (the observed set-up shows year and flotilla only).
-        for id in [ids::NAME_BOX, ids::DIFFICULTY] {
-            let i = cx.item(id);
-            cx.show(i, false);
-        }
-        for t in [strings::CAPTAIN, strings::DIFFICULTY] {
-            let i = cx.item_by_text(t, Some(ItemKind::Button));
-            cx.show(i, false);
+        // The captain's name box belongs to another variant of the page (the observed
+        // set-up shows year and flotilla only).
+        let name_box = cx.item(ids::NAME_BOX);
+        cx.show(name_box, false);
+        let captain = cx.item_by_text(strings::CAPTAIN, Some(ItemKind::Button));
+        cx.show(captain, false);
+        // The unused difficulty selector and its label offer OpenSH's career saves: free
+        // saving, or ironman.
+        let label = cx.item_by_text(strings::DIFFICULTY, Some(ItemKind::Button));
+        let text = cx.string(own::CAREER_SAVES_LABEL);
+        cx.set_text(label, text);
+        if let Some(choice) = cx.item(ids::DIFFICULTY) {
+            let rows = (0..2).map(|i| cx.string(own::CAREER_SAVES + i)).collect();
+            cx.state.set_rows(choice, rows);
+            cx.state
+                .select_row(choice, Some(usize::from(self.ironman)), 1);
         }
         // The chart's markers are placed at run time from the bases' positions
         // ([`Self::show_markers`]).
@@ -331,6 +342,10 @@ impl Screen for NewCareer {
                 self.show_flotilla(cx);
                 Nav::Stay
             }
+            UiEvent::Selected { item, row } if Some(item) == cx.item(ids::DIFFICULTY) => {
+                self.ironman = row == 1;
+                Nav::Stay
+            }
             UiEvent::Clicked(id) if text_of(cx, id) == Some(strings::START) => {
                 match self.chosen() {
                     // The office of the new career (observed after Start); its wall map
@@ -339,6 +354,7 @@ impl Screen for NewCareer {
                     // it before the first patrol (observed).
                     Some(s) => {
                         let mut start = s.clone();
+                        start.ironman = self.ironman;
                         let seed = fresh_seed();
                         start.draw_grid(seed);
                         start.renown += super::super::academy::career_bonus(cx);

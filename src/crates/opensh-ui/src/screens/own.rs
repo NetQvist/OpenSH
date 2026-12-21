@@ -1,6 +1,6 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499, 90520–90599, 91500–91599 and 91600–91619): the text of the pages only OpenSH has (graphics, controls,
-//! mod options, career import, advanced realism) and of what no set's string table words. [`crate::Ui::menu_string`]
+//! 90300–90499, 90520–90599, 91500–91599, 91600–91619 and 91660–91679): the text of the pages only OpenSH has (graphics,
+//! controls, mod options, career import, advanced realism, game rules) and of what no set's string table words. [`crate::Ui::menu_string`]
 //! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
 //! line's text comes from").
 
@@ -227,6 +227,28 @@ pub const TEXT_SMALL: u32 = 91606;
 pub const TEXT_NORMAL: u32 = 91607;
 /// A text size: large.
 pub const TEXT_LARGE: u32 = 91608;
+/// The graphics page's save rows (autosave, the hours between two, the autosaves kept;
+/// +0 … +2).
+pub const SAVE_ROWS: u32 = 91660;
+/// Their notes, same order (+0 … +2).
+pub const SAVE_NOTES: u32 = 91663;
+/// Game hours (the number; the autosave hours row).
+pub const HOURS: u32 = 91666;
+/// The new-career page's save choice: free saving (row 0) and ironman (row 1).
+pub const CAREER_SAVES: u32 = 91667;
+/// The new-career page's label over the save choice.
+pub const CAREER_SAVES_LABEL: u32 = 91669;
+/// The message log's line after an autosave (the save's name).
+pub const AUTOSAVED: u32 = 91670;
+/// The message log's line after a save of an ironman career (its one save's name).
+pub const IRONMAN_SAVED: u32 = 91671;
+/// A refused load: the ironman career has gone on past this save, or a newer save of it
+/// exists.
+pub const IRONMAN_OLDER: u32 = 91672;
+/// The quick-load key with no quick save in the saves folder.
+pub const NO_QUICK_SAVE: u32 = 91673;
+/// The quick-save key while the running game cannot be saved (after "Save failed!").
+pub const CANNOT_SAVE_NOW: u32 = 91674;
 /// The game rules page's title ([`super::fidelity`]).
 pub const RULES_TITLE: u32 = 90520;
 /// The options page's button to the game rules page.

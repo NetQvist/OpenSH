@@ -370,3 +370,41 @@ fn watch_view_shows_the_conning_deck_page_and_go_back_comes_from_the_data() {
     );
     assert_eq!(m.go_back("nothing"), None);
 }
+
+#[test]
+fn quick_save_and_quick_load_have_no_key_until_bound() {
+    // Listed on the controls page without a key; no chord reaches them.
+    let m = KeyMap::build(SET, None);
+    for name in ["Quick_save", "Quick_load"] {
+        let row = m.rows().into_iter().find(|r| r.command == name);
+        let row = row.unwrap_or_else(|| panic!("{name} listed"));
+        assert!(row.keys.is_empty() && row.defaults.is_empty(), "{name}");
+        assert!(m.key_names(name).is_empty());
+    }
+    for (code, shift, ctrl) in [
+        (K::F5, false, false),
+        (K::F9, false, false),
+        (K::KeyS, false, true),
+    ] {
+        let r = m.resolve(code, shift, ctrl, false);
+        assert!(
+            !matches!(r, Resolved::Op(KeyOp::QuickSave | KeyOp::QuickLoad)),
+            "{code:?}"
+        );
+    }
+    // keys.ini binds them like any other command.
+    let o = KeyMap::build(SET, Some("Quick_save=F5\nQuick_load=Shift+F9\n"));
+    assert_eq!(
+        o.resolve(K::F5, false, false, false),
+        Resolved::Op(KeyOp::QuickSave)
+    );
+    assert_eq!(
+        o.resolve(K::F9, true, false, false),
+        Resolved::Op(KeyOp::QuickLoad)
+    );
+    assert_eq!(o.key_names("quick_save"), vec!["F5".to_string()]);
+    assert_eq!(
+        command_resolved("Quick_load"),
+        Some(Resolved::Op(KeyOp::QuickLoad))
+    );
+}

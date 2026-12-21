@@ -151,6 +151,11 @@ impl Shell {
                     self.open_debrief(model)?;
                     return Ok(());
                 }
+                // Leaving port, at sea and before docking: the autosaves.
+                self.autosave_frame();
+                let (Some(game), Some(run)) = (self.game.as_mut(), self.running.as_ref()) else {
+                    return Ok(());
+                };
                 // Docked at a port where a career patrol may end: the dock prompt.
                 if let Some(port) = game.board.as_mut().and_then(|b| b.take_dock_prompt()) {
                     let model = game.mission_summary().unwrap_or_default();

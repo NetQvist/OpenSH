@@ -25,7 +25,8 @@
 //!
 //! Files live in the `saves` folder next to the settings file (`<name>.patrol`). The later
 //! saves a load discards ([`PendingLoad`]) move into its `discarded` folder only once the
-//! loaded game runs.
+//! loaded game runs. Where the autosaves, the quick save and an ironman career's one save
+//! go, and which saves of an ironman career load: `slots`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -43,6 +44,13 @@ use opensh_vfs::Vfs;
 
 use crate::campaign::{PatrolStart, PatrolStreamer};
 use crate::session::Loaded;
+
+mod slots;
+
+pub use slots::{
+    AUTOSAVE, AutosaveFile, IRONMAN, Placement, SaveOwner, SaveTarget, autosave_files,
+    autosave_name, autosave_number, ironman_name, ironman_superseded, owner_key,
+};
 
 /// The patrol save format this build writes and reads (the base version).
 pub const PATROL_FORMAT: u32 = 1;
@@ -62,7 +70,7 @@ pub const CHECK_MEMBER: &str = "check";
 
 /// File extension of patrol saves.
 pub const EXTENSION: &str = "patrol";
-/// File stem of a save given an empty name.
+/// File stem of a save given an empty name, and of the quick save (the `Quick_save` key).
 pub const QUICK_SAVE: &str = "quicksave";
 /// Folder of patrol saves, next to the settings file.
 pub const SAVES_FOLDER: &str = "saves";
@@ -276,31 +284,50 @@ pub fn saves_dir(config: Option<&Path>) -> Option<PathBuf> {
 /// that take the later saves of the same run along (menu strings 94 and 1778). The run is
 /// the scenario the save is rebuilt from (the `[patrol]` source and seed, not its title)
 /// and a career patrol's career file: saves of one game, made one after another, share it.
-/// The time is the header's `written` (UTC, to the second). `None` for a file that is not
-/// a save.
+/// The time is the header's `written` (UTC, to the second). A career patrol's save also
+/// names its career file and whether the career is an ironman one; an ironman save is
+/// stale when the career file in the careers folder beside the saves folder has gone on
+/// past it (`slots`). `None` for a file that is not a save.
 pub fn run_of(path: &Path) -> Option<SaveMark> {
     let text = opensh_save::read_text(path).ok()?;
-    run_of_text(&text)
+    let doc = SaveDoc::parse(&text).ok()?;
+    let mut mark = mark_of(&doc)?;
+    if mark.ironman
+        && let (Some(dir), Some(file), Some(saved)) = (
+            slots::careers_beside(path),
+            mark.career.as_deref(),
+            doc.get(CAREER_SECTION).and_then(|c| c.get("career")),
+        )
+    {
+        mark.stale = slots::career_moved_on(&dir.join(file), saved);
+    }
+    Some(mark)
 }
 
-/// [`run_of`] on the text of a save.
+/// [`run_of`] on the text of a save (no career file is read: never stale).
 pub fn run_of_text(text: &str) -> Option<SaveMark> {
-    let doc = SaveDoc::parse(text).ok()?;
-    let mut patrol = doc.get(PATROL_SECTION)?.as_object()?.clone();
-    patrol.remove("title");
-    let mut run = Value::Object(patrol).to_string();
-    if let Some(file) = doc
-        .get(CAREER_SECTION)
+    mark_of(&SaveDoc::parse(text).ok()?)
+}
+
+fn mark_of(doc: &SaveDoc) -> Option<SaveMark> {
+    let patrol = doc.get(PATROL_SECTION)?.as_object()?.clone();
+    let career = doc.get(CAREER_SECTION);
+    let file = career
         .and_then(|c| c.get("file"))
         .and_then(Value::as_str)
-    {
-        run.push_str(&format!(";career={file}"));
-    }
+        .map(str::to_string);
+    let run = slots::run_string(patrol, file.as_deref());
     let saved_at = doc
         .get("written")
         .and_then(Value::as_str)
         .and_then(written_seconds);
-    Some(SaveMark { run, saved_at })
+    Some(SaveMark {
+        run,
+        saved_at,
+        career: slots::career_file(career),
+        ironman: slots::is_ironman(career),
+        stale: false,
+    })
 }
 
 /// Seconds since 1970-01-01 of a header time `YYYY-MM-DDTHH:MM:SSZ` (`None`: another

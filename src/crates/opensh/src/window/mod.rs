@@ -126,6 +126,10 @@ enum GameSignal {
     NetFinal,
     /// A multiplayer battle's spectator page (`Net_Spectator_page`, `shell/net.rs`).
     NetSpectator,
+    /// Save to the quick save (the `Quick_save` key; `lifecycle/autosave.rs`).
+    QuickSave,
+    /// Load the quick save (the `Quick_load` key).
+    QuickLoad,
 }
 
 /// One mission being played: the simulation thread, its view and the 3D world.
@@ -193,6 +197,8 @@ struct Game {
     /// The last gramophone order with its number, handed to the sound every frame
     /// (`opensh_gamesound::gramophone`).
     gramophone: (u32, Option<opensh_gamesound::gramophone::GramophoneOrder>),
+    /// When the game writes its autosaves (`lifecycle/autosave.rs`).
+    autosave: lifecycle::AutosaveWatch,
 }
 
 /// Game frame times for the exit report: the latest [`FrameStats::WINDOW`] frames.
