@@ -1,17 +1,20 @@
-//! Per-type handling: machinery response and turning (`documentation/simulation/physics-review-ships.md`,
-//! "Surge" and "Yaw"; `documentation/simulation/physics.md`, "Physics").
+//! Per-hull handling: machinery response and turning (`documentation/simulation/physics.md`,
+//! "Steering"; `documentation/simulation/physics-review-ships.md`, "Yaw").
 //!
-//! The data has no manoeuvring values (`Rudders.drag` and `drag.LR` are the same for every
-//! stock ship), so the machinery and the turning come from history by type (cfg
-//! `UnitType`). Submarines keep the Type VIIC calibration (surfaced trials) and get their
-//! own submerged gain law.
+//! Every hull turns by the same forces: the rudder's force law and the six sections'
+//! sideways resistance from her `.sim` ([`HullSteer`]; `step::surge` for boats,
+//! `step::ship_turn` for ships). [`Handling`] is what the course helmsman expects of the
+//! turn: a surface ship's own response from those forces, a submarine's the Type VIIC
+//! calibration (surfaced trials) with her own submerged gain law, scaled by her data
+//! ([`SubmarineHandling`]).
 
 use std::f64::consts::PI;
 
-use super::model;
 use super::params::{ShipParams, SubmarineParams};
+use super::{model, vertical};
 
-/// The kind of main machinery (not in the data; from the class's type).
+/// The kind of main machinery (not in the data). No rule reads it: a ship's way and turn
+/// follow her power, mass and steering forces alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Machinery {
     /// Triple-expansion steam (tramps, Liberty ships, corvettes, frigates).
@@ -275,32 +278,33 @@ impl SubmarineHandling {
     }
 }
 
-/// Turning and machinery of one hull.
+/// Turning of one hull: the helmsman's expectation of the turn and the rudder's limits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Handling {
-    /// Main machinery.
-    pub machinery: Machinery,
-    /// Nomoto gain K′ at Froude number 0.
+    /// Nomoto gain K′ at Froude number 0 (submarines; 0 for a hull turned by
+    /// [`forces`](Self::forces)).
     pub nomoto_k: f64,
-    /// Growth of the turning diameter with the Froude number (β; 0 for ships, whose
-    /// [`Handling::rate_cap`] does that job).
+    /// Growth of the turning diameter with the Froude number (β; submarines).
     pub froude_slope: f64,
-    /// Largest turn rate at hard over (rad/s), if the type has one.
-    pub rate_cap: Option<f64>,
-    /// Nomoto time constant T′ (T = T′·L/u).
+    /// Nomoto time constant T′ (T = T′·L/u; submarines).
     pub nomoto_t: f64,
     /// Hard-over rudder (rad).
     pub max_rudder: f64,
     /// Rudder slew rate (rad/s).
     pub rudder_rate: f64,
-    /// Speed loss in a turn: the turn drag `κ·c·(r·L)²`.
+    /// Turn drag coefficient c of a separate turning term `κ·c·(r·L)²`: 0 for every hull
+    /// (no such term: the way a turn costs comes from the hull's forces, `step::surge`,
+    /// `step::ship_turn`); the far step (`kinematic`) still passes it on.
     pub turn_drag: f64,
     /// Submerged gain law `K′ = k₀/(1 + β·u_kt)` (submarines): (k₀, β per knot).
     pub submerged: Option<(f64, f64)>,
     /// The rudder's `(drive, response)` flow speeds (m/s) when they differ from the speed
     /// through the water (submarines: hull flow plus the screws' wash,
-    /// [`SubmarineHandling::rudder_flow`]); `None` = the speed (ships).
+    /// [`SubmarineHandling::rudder_flow`]); `None` = the speed.
     pub flow: Option<(f64, f64)>,
+    /// The hull's own steering forces (surface ships, [`HullSteer`]): the steady rate, the
+    /// time constant and the helmsman's rudder come from them instead of the Nomoto terms.
+    pub forces: Option<HullSteer>,
 }
 
 /// Submerged Nomoto gain at rest (*historical calibration*: Type VIIC submerged circles at
@@ -313,85 +317,362 @@ pub const SUBMERGED_GAIN_SLOPE: f64 = 0.098;
 
 const DEG: f64 = PI / 180.0;
 
-/// One row of the per-type turning table (`documentation/simulation/physics-review-ships.md`, "Yaw").
-struct TypeRow {
-    machinery: Machinery,
-    /// Hard-over steady diameter at low speed in lengths.
-    d_min: f64,
-    /// Turn-rate cap at hard over (°/s).
-    rate_cap: Option<f64>,
-    /// Hard-over rudder (°).
-    rudder: f64,
-    /// Rudder rate (°/s).
-    rudder_rate: f64,
-    /// T′.
-    nomoto_t: f64,
+/// A surface ship's hard-over rudder: the ordered angle is held to ±40° (*reference*).
+pub const SHIP_MAX_RUDDER: f64 = 40.0 * DEG;
+/// A surface ship's rudder moves at 10°/s (*reference*).
+pub const SHIP_RUDDER_RATE: f64 = 10.0 * DEG;
+/// The rudder's drag is this share of itself while the rudder's point is out of the water
+/// (*reference*).
+pub const RUDDER_OUT_OF_WATER: f64 = 0.00123;
+/// A ship's rudder point lies this share of her draught below her waterline, for the
+/// out-of-the-water test (*ours*: no set's data places it in height).
+pub const RUDDER_DEPTH_SHARE: f64 = 0.5;
+
+/// A ship's `Rudders.drag` where her data gives none (0 or no `.sim`): the stock ships'
+/// 0.03 (*ours*: without it the rudder would not turn her; props carry none and never move).
+const SHIP_RUDDER_DRAG_FALLBACK: f64 = 0.03;
+/// A ship's `LR` line where her data gives none: the stock ships' 0.5 (*ours*: without it
+/// nothing would resist her drift or her turn).
+const SHIP_LR_FALLBACK: f64 = 0.5;
+/// The forward sections' share of a ship's hull (*ours*: her parameters carry no
+/// `fr_ratio`; every set's boats hold a half).
+const SHIP_FORWARD_SHARE: f64 = 0.5;
+
+/// A boat's `Rudders.drag` where her data gives none: the stock VIIC's 0.05 (*ours*, for
+/// hand-built boats: without it the rudder would not turn her; every set's boat has one).
+const RUDDER_DRAG_FALLBACK: f64 = 0.05;
+/// A boat's `LR` lines (surfaced, submerged) where her data gives none: the stock VIIC's
+/// 0.3 and 0.2 (*ours*, for hand-built boats: without them nothing would resist her drift
+/// or her turn).
+const LR_FALLBACK: [f64; 2] = [0.3, 0.2];
+/// The rudder's place along the hull (share of the length aft of the centre of gravity)
+/// where the data places no rudder (a ship: her parameters carry no rudder part; a boat
+/// with neither a rudder nor stern planes in her model): near the stern. *Ours* (the
+/// rudders hang beside the stern planes in every stock boat).
+pub const RUDDER_PLACE_SHARE: f64 = 0.43;
+
+/// Newton steps of the steady turn ([`HullSteer::steady_turn`]) at most (*ours*; it
+/// settles in under 15 from straight running on every set's hulls).
+const STEADY_STEPS: usize = 30;
+/// Steps of the search for the rudder of a wanted rate ([`HullSteer::rudder_for_rate`]) at
+/// most (*ours*).
+const RUDDER_SEARCH_STEPS: usize = 40;
+/// The search for the rudder of a wanted rate stops within this share of the rate, or of
+/// hard over (*ours*: the helmsman's damping takes up the rest).
+const RUDDER_SEARCH_TOLERANCE: f64 = 1.0e-4;
+/// The steady turn's Newton steps stop once a step moves the drift, or the hull's end by the
+/// turn, by less than this (m/s; *ours*).
+const STEADY_TOLERANCE: f64 = 1.0e-9;
+/// The longest yaw time constant the helmsman reckons with (s; *ours*: a guard for a hull
+/// whose straight running would not settle by itself).
+const LONGEST_YAW_TIME: f64 = 60.0;
+
+/// A hull's steering terms from her data, for the rudder's force law and the sections'
+/// sideways resistance (`step::rudder_force`, `step::side_forces`): one law for ships and
+/// boats. The rudder's force along its normal is the cross-flow `c` at its place times
+/// `1 + |c|` times [`rudder_drag`](Self::rudder_drag) times the mass, plus the screws' push
+/// times [`prop_fact`](Self::prop_fact) times sin δ; it acts at
+/// [`place`](Self::place) against the six sections' sideways resistance
+/// `LR·m·share·w(1 + |w|)` and the yaw inertia `m(L² + B²)/12`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HullSteer {
+    /// The `.sim`'s mass (kg): the rudder's and the sections' coefficients are per it.
+    pub mass: f64,
+    /// `Rudders.drag` (*data*; the fallback where the data has none).
+    pub rudder_drag: f64,
+    /// `Rudders.prop_fact` (*data*): the screws' push on the rudder; none below 0 (*ours*:
+    /// one GWX battleship holds −10, which would throw her the wrong way when her screws
+    /// kick from rest).
+    pub prop_fact: f64,
+    /// The rudder's place (m forward of the centre of gravity, − aft).
+    pub place: f64,
+    /// The `.sim`'s `LR` lines, surfaced and submerged (*data*; the fallback where the data
+    /// has none).
+    pub lr: [f64; 2],
+    /// The length the sections spread over and the yaw inertia's (m).
+    pub length: f64,
+    /// Beam (m).
+    pub beam: f64,
+    /// The forward sections' share of the hull.
+    pub forward: f64,
 }
 
-/// The type table: *history* where `documentation/simulation/physics-review-ships.md` cites it (merchants 3–4 L,
-/// destroyers 3.3 L at 15 kt and about 7.6 L at 30 kt, battleships 2.6–2.8 L), else
-/// *guess*; turn drag c = 5 for every ship (*guess*).
-fn type_row(p: &ShipParams) -> TypeRow {
-    use Machinery::*;
-    let row = |machinery, d_min, rate_cap, rudder_rate, nomoto_t| TypeRow {
-        machinery,
-        d_min,
-        rate_cap,
-        rudder: 35.0,
-        rudder_rate,
-        nomoto_t,
-    };
-    match p.unit_type {
-        // Patrol craft (small diesel craft).
-        0 => row(Diesel, 3.0, Some(5.0), 3.0, 1.5),
-        // Corvette, frigate, minesweeper, minelayer / minor warship.
-        1 | 2 | 5 | 12 => row(TripleExpansion, 3.0, Some(5.0), 3.0, 1.5),
-        // Destroyer escort, destroyer.
-        3 | 4 => row(Turbine, 3.3, Some(1.9), 3.0, 1.5),
-        // Light and heavy cruisers.
-        6 | 7 => row(Turbine, 3.5, Some(1.5), 3.0, 1.7),
-        // Carriers, battlecruiser, battleship.
-        8..=11 => row(Turbine, 2.7, Some(2.2), 2.5, 2.0),
-        // Auxiliary cruiser (converted liner), troop transport (liner).
-        13 | 103 => row(Turbine, 4.0, None, 2.5, 2.0),
-        // Tanker (T2: turbo-electric).
-        101 => row(TurboElectric, 3.4, None, 2.3, 3.0),
-        // Cargo, replenishment, coastal, environmental, unknown: slow merchant.
-        _ => row(TripleExpansion, 3.5, None, 2.3, 2.0),
+impl HullSteer {
+    /// A surface ship's terms from her `.sim` and cfg (`Rudders.drag`, `Rudders.prop_fact`,
+    /// the surfaced `LR`, length and beam); the rudder at [`RUDDER_PLACE_SHARE`] of the
+    /// length aft (her parameters carry no rudder part).
+    pub fn of_ship(p: &ShipParams) -> Self {
+        let line = |v: f64, fallback: f64| if v > 0.0 { v } else { fallback };
+        let lr = line(p.drag_surfaced.lr, SHIP_LR_FALLBACK);
+        let length = p.hull.length.max(1.0);
+        Self {
+            mass: p.mass.max(1.0),
+            rudder_drag: line(p.rudder_drag, SHIP_RUDDER_DRAG_FALLBACK),
+            prop_fact: p.rudder_prop_fact.max(0.0),
+            place: -RUDDER_PLACE_SHARE * length,
+            lr: [lr, line(p.drag_submerged.lr, lr)],
+            length,
+            beam: p.hull.beam.max(0.0),
+            forward: SHIP_FORWARD_SHARE,
+        }
+    }
+
+    /// A boat's terms: her `Rudders` and `LR` lines (the VIIC's where her data has none,
+    /// [`RUDDER_DRAG_FALLBACK`], [`LR_FALLBACK`]), the hull part's length
+    /// (`SubmarineParams::section_length`) and the rudder's place: its first named part's
+    /// in the model (`SubmarineParams::rudder_place`; twoteam/answers_round9_boat.md r7dive
+    /// DIV 9.4 (A)), else the stern planes' (*ours*: they
+    /// hang beside each other in every stock boat), else [`RUDDER_PLACE_SHARE`] of the
+    /// length aft (*ours*).
+    pub fn of_boat(p: &SubmarineParams) -> Self {
+        let line = |v: f64, fallback: f64| if v > 0.0 { v } else { fallback };
+        let ship = &p.ship;
+        Self {
+            mass: ship.mass.max(1.0),
+            rudder_drag: line(ship.rudder_drag, RUDDER_DRAG_FALLBACK),
+            prop_fact: ship.rudder_prop_fact.max(0.0),
+            place: p
+                .rudder_place
+                .or(p.plane_places[1])
+                .map(|[x, _]| x)
+                .filter(|x| *x < 0.0)
+                .unwrap_or(-RUDDER_PLACE_SHARE * ship.hull.length),
+            lr: [
+                line(ship.drag_surfaced.lr, LR_FALLBACK[0]),
+                line(ship.drag_submerged.lr, LR_FALLBACK[1]),
+            ],
+            length: p.section_length(),
+            beam: ship.hull.beam,
+            forward: p.forward_share(),
+        }
+    }
+
+    /// The six sections of a hull on the surface (all wet, none under; their keel depth and
+    /// buoyancy unused here).
+    pub fn sections(&self) -> [vertical::SectionAt; vertical::HULL_SECTIONS] {
+        vertical::hull_sections(self.length, self.forward).map(|s| vertical::SectionAt {
+            place: s.place,
+            share: s.share,
+            keel: 0.0,
+            wet: 1.0,
+            under: 0.0,
+            height: 0.0,
+            buoyancy: 0.0,
+        })
+    }
+
+    /// The sideways and the turning acceleration (m/s², rad/s²) of the hull on the surface
+    /// at speed `u` with the drift `sway` and the turn `rate` and the rudder at `delta`: the
+    /// rudder's force (in the water, whole, the screws' small push left out) and the
+    /// sections' resistance less the momentum's `u·r` ([`super::step::turn_motion`]'s law).
+    fn accelerations(
+        &self,
+        sections: &[vertical::SectionAt; vertical::HULL_SECTIONS],
+        u: f64,
+        sway: f64,
+        rate: f64,
+        delta: f64,
+    ) -> [f64; 2] {
+        let normal = super::step::rudder_force(self, u, sway, rate, delta, 0.0, 1.0, 1.0);
+        let (force, moment) =
+            super::step::side_forces(self, rate, sections, sway, normal * delta.cos(), self.mass);
+        [
+            force / self.mass - u * rate,
+            moment / super::step::yaw_inertia(self.mass, self.length, self.beam),
+        ]
+    }
+
+    /// The steady drift and turn rate `(sway, rate)` (m/s, rad/s) with the rudder held at
+    /// `delta` (rad) at speed `u` (m/s, held): where the sideways and turning accelerations
+    /// ([`accelerations`](Self::accelerations)) vanish, by damped Newton steps from `start`.
+    pub fn steady_turn(&self, u: f64, delta: f64, start: (f64, f64)) -> (f64, f64) {
+        if delta == 0.0 {
+            return (0.0, 0.0);
+        }
+        let sections = self.sections();
+        let f = |v: f64, r: f64| self.accelerations(&sections, u, v, r, delta);
+        // The turning acceleration counted as the sideways one at the hull's end.
+        let size = |a: [f64; 2]| a[0].abs() + a[1].abs() * self.length;
+        let (mut v, mut r) = start;
+        let mut at = f(v, r);
+        for _ in 0..STEADY_STEPS {
+            let (hv, hr) = (1.0e-6, 1.0e-6 / self.length);
+            let (a, b) = (f(v + hv, r), f(v, r + hr));
+            let j = [
+                [(a[0] - at[0]) / hv, (b[0] - at[0]) / hr],
+                [(a[1] - at[1]) / hv, (b[1] - at[1]) / hr],
+            ];
+            let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+            if !det.is_finite() || det.abs() < f64::MIN_POSITIVE {
+                break;
+            }
+            let dv = (j[1][1] * at[0] - j[0][1] * at[1]) / det;
+            let dr = (j[0][0] * at[1] - j[1][0] * at[0]) / det;
+            // Damped: halve the step until it lowers the accelerations.
+            let mut share = 1.0;
+            let mut next = f(v - dv, r - dr);
+            while size(next) > size(at) && share > 1.0e-3 {
+                share *= 0.5;
+                next = f(v - share * dv, r - share * dr);
+            }
+            v -= share * dv;
+            r -= share * dr;
+            at = next;
+            if (share * dv).abs() < STEADY_TOLERANCE
+                && (share * dr).abs() * self.length < STEADY_TOLERANCE
+            {
+                break;
+            }
+        }
+        (v, r)
+    }
+
+    /// The steady turn rate (rad/s, + to starboard) with the rudder held at `delta` (rad) at
+    /// speed `u` (m/s): [`steady_turn`](Self::steady_turn) from straight running.
+    pub fn steady_rate(&self, delta: f64, u: f64) -> f64 {
+        self.steady_turn(u, delta, (0.0, 0.0)).1
+    }
+
+    /// The hull's own yaw time constant (s) at speed `u`: the slower of the two modes of the
+    /// sideways and turning motion about straight running with the rudder amidships, at
+    /// most [`LONGEST_YAW_TIME`].
+    pub fn yaw_time(&self, u: f64) -> f64 {
+        let sections = self.sections();
+        let f = |v: f64, r: f64| self.accelerations(&sections, u, v, r, 0.0);
+        let (hv, hr) = (1.0e-6, 1.0e-6 / self.length);
+        let (a, b) = (f(hv, 0.0), f(0.0, hr));
+        let (j00, j01, j10, j11) = (a[0] / hv, b[0] / hr, a[1] / hv, b[1] / hr);
+        let trace = j00 + j11;
+        let det = j00 * j11 - j01 * j10;
+        let disc = 0.25 * trace * trace - det;
+        let slow = if disc >= 0.0 {
+            0.5 * trace + disc.sqrt()
+        } else {
+            0.5 * trace
+        };
+        if slow < -1.0 / LONGEST_YAW_TIME {
+            -1.0 / slow
+        } else {
+            LONGEST_YAW_TIME
+        }
+    }
+
+    /// The rudder (rad, within ±`max`) whose steady turn at speed `u` is `rate` (rad/s):
+    /// hard over for a rate beyond hard over's; running astern the rudder goes the other
+    /// way. A regula falsi (Illinois) search on the steady rate, which grows with the
+    /// rudder's angle.
+    pub fn rudder_for_rate(&self, rate: f64, u: f64, max: f64) -> f64 {
+        self.rudder_search(rate, u, max, self.steady_turn(u, max, (0.0, 0.0)))
+    }
+
+    /// [`rudder_for_rate`](Self::rudder_for_rate) with hard over's steady turn `hard`
+    /// already solved.
+    fn rudder_search(&self, rate: f64, u: f64, max: f64, hard: (f64, f64)) -> f64 {
+        if rate == 0.0 || max <= 0.0 {
+            return 0.0;
+        }
+        let side = rate.signum() * if u < 0.0 { -1.0 } else { 1.0 };
+        let want = rate.abs();
+        let mut warm = hard;
+        let top = warm.1.abs();
+        if want >= top {
+            return side * max;
+        }
+        let (mut lo, mut hi) = (0.0, max);
+        let (mut g_lo, mut g_hi) = (-want, top - want);
+        let mut delta = max * want / top;
+        for i in 0..RUDDER_SEARCH_STEPS {
+            delta = if i == 0 {
+                delta
+            } else {
+                (lo * g_hi - hi * g_lo) / (g_hi - g_lo)
+            };
+            warm = self.steady_turn(u, delta, warm);
+            let g = warm.1.abs() - want;
+            if g.abs() < RUDDER_SEARCH_TOLERANCE * want || hi - lo < RUDDER_SEARCH_TOLERANCE * max {
+                break;
+            }
+            if g < 0.0 {
+                lo = delta;
+                g_lo = g;
+                g_hi *= 0.5;
+            } else {
+                hi = delta;
+                g_hi = g;
+                g_lo *= 0.5;
+            }
+        }
+        side * delta.clamp(0.0, max)
     }
 }
 
+/// A ship's rudder efficiency (0..1): 1 less her rudder's damage, the mean wreck of the
+/// boxes of her `Zones.cfg` `Rudders` zone in her zone plan (`damage::flotation`; each of
+/// two rudders alike); 1 without a plan or a rudder zone.
+pub fn ship_rudder_efficiency(
+    plan: Option<&crate::damage::flotation::FloatPlan>,
+    zones: &[crate::damage::flotation::ZoneWater],
+) -> f64 {
+    let Some(plan) = plan else {
+        return 1.0;
+    };
+    let (sum, n) = (0..plan.boxes.len().min(zones.len()))
+        .filter(|&i| {
+            plan.zone(i)
+                .is_some_and(|z| z.name.trim().eq_ignore_ascii_case("Rudders"))
+        })
+        .fold((0.0, 0usize), |(s, n), i| {
+            (s + zones[i].wreck.clamp(0.0, 1.0), n + 1)
+        });
+    if n == 0 { 1.0 } else { 1.0 - sum / n as f64 }
+}
+
+/// Ship `id`'s rudder efficiency from her zones' damage ([`ship_rudder_efficiency`]).
+pub fn ship_rudder_health(state: &crate::state::SimState, id: crate::state::UnitId) -> f64 {
+    let plan = state.damage.keel.plan(id);
+    ship_rudder_efficiency(plan.as_deref(), state.damage.flotation_zones(id))
+}
+
+/// The helmsman's wanted turn rate (rad/s, towards the course) for a heading error `error`
+/// with the hard-over rate `max_rate` and the lag `lag` (s; [`model::helm_rudder`]'s
+/// braking profile).
+fn wanted_rate(error: f64, max_rate: f64, lag: f64) -> f64 {
+    let alpha = max_rate / (model::HELM_LEAD * lag);
+    let size = error.abs();
+    error.signum()
+        * max_rate
+            .min((2.0 * alpha * size).sqrt())
+            .min(size / (model::HELM_TAIL * lag))
+}
+
 impl Handling {
-    /// The Type VIIC calibration used for every submarine (surfaced trials and submerged
-    /// gain law, *historical*; rudder 40° at 10°/s, observed 2026-12-12).
+    /// The Type VIIC calibration used for every submarine's helmsman (surfaced trials and
+    /// submerged gain law, *historical*; rudder 40° at 10°/s, observed 2026-12-12).
     pub const SUBMARINE: Handling = Handling {
-        machinery: Machinery::Submarine,
         nomoto_k: model::NOMOTO_K,
         froude_slope: model::TURN_FROUDE_SLOPE,
-        rate_cap: None,
         nomoto_t: model::NOMOTO_T,
         max_rudder: model::MAX_RUDDER,
         rudder_rate: model::RUDDER_RATE,
-        turn_drag: model::TURN_SPEED_LOSS,
+        turn_drag: 0.0,
         submerged: Some((SUBMERGED_NOMOTO_K, SUBMERGED_GAIN_SLOPE)),
         flow: None,
+        forces: None,
     };
 
-    /// A surface ship's handling from its type (`K′₀ = 2/((D_min/L)·δ_max)`).
+    /// A surface ship's handling: the rudder ±[`SHIP_MAX_RUDDER`] at [`SHIP_RUDDER_RATE`]
+    /// and her own steering forces ([`HullSteer::of_ship`]), the same for every type.
     pub fn for_ship(p: &ShipParams) -> Handling {
-        let r = type_row(p);
-        let max_rudder = r.rudder * DEG;
         Handling {
-            machinery: r.machinery,
-            nomoto_k: 2.0 / (r.d_min * max_rudder),
+            nomoto_k: 0.0,
             froude_slope: 0.0,
-            rate_cap: r.rate_cap.map(|c| c * DEG),
-            nomoto_t: r.nomoto_t,
-            max_rudder,
-            rudder_rate: r.rudder_rate * DEG,
-            turn_drag: 5.0,
+            nomoto_t: 0.0,
+            max_rudder: SHIP_MAX_RUDDER,
+            rudder_rate: SHIP_RUDDER_RATE,
+            turn_drag: 0.0,
             submerged: None,
             flow: None,
+            forces: Some(HullSteer::of_ship(p)),
         }
     }
 
@@ -413,44 +694,31 @@ impl Handling {
         self.flow.map_or(speed.abs(), |f| f.1)
     }
 
-    /// Steady turn rate for rudder `rudder` (rad/s): `K′·u_r/L·δ` with `u_r` the rudder's
-    /// drive ([`drive`](Self::drive); the speed for ships), capped at `rate_cap·δ/δ_max`.
+    /// Steady turn rate for rudder `rudder` (rad/s): from the hull's own forces
+    /// ([`HullSteer::steady_rate`]) where she has them, else `K′·u_r/L·δ` with `u_r` the
+    /// rudder's drive ([`drive`](Self::drive)).
     pub fn steady_rate(&self, rudder: f64, speed: f64, length: f64, submerged: bool) -> f64 {
-        let k = self.nomoto(speed, length, submerged);
-        let r = k * self.drive(speed) / length.max(1.0) * rudder;
-        match self.rate_cap {
-            Some(cap) => {
-                let limit = cap * (rudder / self.max_rudder).abs();
-                r.clamp(-limit, limit)
-            }
-            None => r,
+        if let Some(f) = &self.forces {
+            return f.steady_rate(rudder, speed);
         }
+        let k = self.nomoto(speed, length, submerged);
+        k * self.drive(speed) / length.max(1.0) * rudder
     }
 
-    /// Nomoto time constant `T′·L/u` (s).
+    /// The yaw time constant (s): the hull's own ([`HullSteer::yaw_time`]) where she has
+    /// steering forces, else `T′·L/u`.
     pub fn yaw_time(&self, speed: f64, length: f64) -> f64 {
+        if let Some(f) = &self.forces {
+            return f.yaw_time(speed);
+        }
         self.nomoto_t * length.max(1.0) / self.response_speed(speed).max(model::MIN_STEER_SPEED)
     }
 
-    /// Turn rate after one step: `T·ṙ + r = r_s(δ)`.
-    pub fn yaw_step(
-        &self,
-        rate: f64,
-        rudder: f64,
-        speed: f64,
-        length: f64,
-        submerged: bool,
-        dt: f64,
-    ) -> f64 {
-        model::lag(
-            rate,
-            self.steady_rate(rudder, speed, length, submerged),
-            self.yaw_time(speed, length),
-            dt,
-        )
-    }
-
-    /// The course helmsman ([`model::helm_rudder`]) with this handling.
+    /// The course helmsman ([`model::helm_rudder`]) with this handling: he wants the
+    /// braking profile's rate towards the course plus a damping term on the rate's error,
+    /// within hard over's rate, and orders the rudder whose steady turn gives it: by the
+    /// hull's own response where she has steering forces
+    /// ([`HullSteer::rudder_for_rate`]), else by the Nomoto gain.
     pub fn helm_rudder(
         &self,
         error: f64,
@@ -462,24 +730,30 @@ impl Handling {
         if error.abs() < model::COURSE_DEADBAND && rate.abs() < 1.0e-5 {
             return 0.0;
         }
-        let max_rate = self
-            .steady_rate(self.max_rudder, speed, length, submerged)
-            .abs();
+        // A hull with steering forces: hard over's steady turn, solved once.
+        let hard = self
+            .forces
+            .map(|f| f.steady_turn(speed, self.max_rudder, (0.0, 0.0)));
+        let max_rate = match hard {
+            Some((_, r)) => r.abs(),
+            None => self
+                .steady_rate(self.max_rudder, speed, length, submerged)
+                .abs(),
+        };
         if max_rate < 1.0e-6 {
             return self.max_rudder * error.signum();
         }
-        // Rate per radian of rudder, linear below the cap.
-        let gain = max_rate / self.max_rudder;
         let lag = self.yaw_time(speed, length) + self.max_rudder / self.rudder_rate;
-        let alpha = max_rate / (model::HELM_LEAD * lag);
-        let size = error.abs();
-        let wanted = error.signum()
-            * max_rate
-                .min((2.0 * alpha * size).sqrt())
-                .min(size / (model::HELM_TAIL * lag));
+        let wanted = wanted_rate(error, max_rate, lag);
+        let target = wanted + model::HELM_DAMPING * (wanted - rate);
+        if let (Some(f), Some(hard)) = (&self.forces, hard) {
+            let target = target.clamp(-max_rate, max_rate);
+            return f.rudder_search(target, speed, self.max_rudder, hard);
+        }
+        // Rate per radian of rudder, linear.
+        let gain = max_rate / self.max_rudder;
         let sign = self.drive(speed).signum();
-        (sign * (wanted + model::HELM_DAMPING * (wanted - rate)) / gain)
-            .clamp(-self.max_rudder, self.max_rudder)
+        (sign * target / gain).clamp(-self.max_rudder, self.max_rudder)
     }
 }
 

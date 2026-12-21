@@ -72,8 +72,7 @@ ahead, when their race passes the rudder. Without data (hand-built boats) `drag`
 12.0 kn at 10 / 20 / 60 s (target 14 / 12 / 12), a 285 m circle and the reciprocal in 73 s
 from flank, 276 m and 184 s from slow (the trials 270 m, 70 s, 230 m, 143 s; test
 `turning_matches_the_viic_trials`); the stock VIIC from the data 281 m surfaced and 250 m at
-30 m (`real_handling_table`). Surface ships keep the Nomoto law and the turning term
-`TURN_SPEED_LOSS` × the resistance coefficient × (turn rate × length)², *ours*.
+30 m (`real_handling_table`). Surface ships turn by the same law ("Steering", below).
 Surface ships (`engine::step_ship_engine`; the times a *guess*): the screws' revolution share follows the order within about a second
 (`SHIP_SCREW_RATE`), with no slow raising of steam or power, no rate per machinery, no wait
 when reversing and no separate rule for merchants. The push is constant power: the power
@@ -105,13 +104,12 @@ Submarines use the diesels on the surface and the motors below; their mass is th
 plus the water they carry (no free-flooding or added mass); a flat battery gives no push.
 A flooding ship's throttle is cut by (1 − 2 × the flooded share of its reserve), none from
 half (`damage::speed_factor`); a flooding
-submarine's top speed falls by 0.7 × the share (*ours*). A ship's turn adds a drag
-`κ·c·(r·L)²` (r turn rate, L length, c = 5 *(guess)*): a steady turn at drift ratio L/R
-runs at `1/√(1 + c·(L/R)²)` of the straight speed.
+submarine's top speed falls by 0.7 × the share (*ours*). A turn costs way only through the
+hull's forces ("Steering"); there is no turning term.
 
-**Machinery** (`physics/handling.rs`; type from the cfg `UnitType`, no data value). The
-type (triple-expansion steam, geared turbines, turbo-electric, diesel, submarine) now sets
-only the turning (below); surface ships' engines follow the one law above. A submarine's
+**Machinery** (`physics/handling.rs`; no data value). No rule reads a machinery type:
+surface ships' engines follow the one law above and every hull turns by her forces
+("Steering"). A submarine's
 throttle follows the telegraph at 2.0 of flank a second, reversing through stop at once; astern by speed: 0.82 of the data's speed at the
 fraction (`SUBMARINE_ASTERN_SPEED`, `SpeedDynamics::astern_speed`; *tuning* to the reference
 Back slow about 4 kn, Back standard 6, Back full 7, Back emergency 9 and the reversals from
@@ -123,14 +121,15 @@ so a stopped boat shows no screw wash. Crash stop from flank to dead in the wate
 106 m destroyer from 36 kt 33 s, 314 m (3.0 L); 140 m cargo ship from 16 kt 177 s,
 779 m (5.6 L).
 
-**Steering.** Ships turn by the Nomoto first order, `T·ṙ + r = r_s(δ)`, `T = T′·L/max(|u|,
-0.5)`, with the steady rate `r_s = min(K′·u/L·δ, r_cap·δ/δ_max)`. Submarines turn by the
-rudder's force (above); their Nomoto values below serve only their helmsman's anticipation
-when steering to an ordered course (`Handling::helm_rudder`).
+**Steering.** Every hull turns by the rudder's force against her sections' sideways
+resistance (above; `handling::HullSteer`, `step::{rudder_force, side_forces, turn_motion}`),
+with no turn-rate law and no turning term. What differs is the helmsman's anticipation when
+steering to an ordered course (`Handling::helm_rudder`): a surface ship's comes from her own
+forces, a submarine's from the Nomoto values below.
 - *Submarines*: rudder hard over 40° at 9.7°/s both ways *(target:
   about 10°/s, hard over about 8 s after the key, surfaced and submerged)*. Surfaced `K′(Fn) =
-  K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17·32/40 = 0.936, β = 1.15, T′ = 0.5, turn
-  drag c = 3.0: one *historical calibration* to the 1940 VIIC trials (trim A, 32° then
+  K′₀/(1 + β·Fn)` (`Fn = u/√(gL)`), K′₀ = 1.17·32/40 = 0.936, β = 1.15, T′ = 0.5: one
+  *historical calibration* to the 1940 VIIC trials (trim A, 32° then
   their hard over; the gain is rescaled so the 40° hard over turns the same
   circles): circle 270 m entering at full and 230 m at slow, reciprocal heading after 70 s
   and 143 s; the model gives 274 m / 66 s and 232 m / 142 s (test
@@ -170,8 +169,8 @@ when steering to an ordered course (`Handling::helm_rudder`).
   (`tests/it/physics.rs`): `kicking_the_screws_swings_her` (kicked turn > 4 × the drifting
   one), `astern_rudder_is_weak`,
   `stern_planes_answer_the_screws`; `handling.rs` `rudder_flow_follows_the_screws`,
-  `planes_flow_by_position`. Ships keep no wash term: their `prop_fact` (0.05 on most
-  stock ships, 0, 0.02, 0.9 and -10 in some mod bodies) is read but unused.
+  `planes_flow_by_position`. Ships take the screws' push × their `prop_fact` in the
+  rudder's force (*Ships*, below).
 - *Going down from the surface* (all boats): the diesels fade out as the keel passes the
   boat's `SurfaceDepth`, nothing drives her for a few seconds, then the motors take over
   (`simulation/depth/dive-sequence.md`, "Diesels and motors"); off the diesels with the deck still out the
@@ -179,19 +178,38 @@ when steering to an ordered course (`Handling::helm_rudder`).
   (`k·u(1 + u)` with the diesels' `k`; VIIC about 10.5 kt, IXC 11.2 kt, IIA 10.4 kt).
   Target: crash-diving from flank, a IXC slows from 18 to
   10 kt and a IIA from 13 to 8 kt before the deck goes under.
-- *Ships*: per type `K′₀ = 2/((D_min/L)·δ_max)`, β = 0, δ_max 35°:
+- *Ships* (`step::ship_turn`; one law for every type, no type table): the rudder's force
+  and the sections' resistance as for the boats, with the screws' push of the step
+  (`step::ship_push`, the engines' law) and the way the turn costs taken from the speed the
+  engines give: the rudder's force × sin δ, the side-by-side sections' forward flows
+  differing by the turn rate × a quarter of the beam (her own resistance law ahead) and the
+  drift turning into her heading (`v·r`).
 
-| Type | D_min/L | r_cap °/s | Rudder °/s | T′ | Basis |
-|---|---:|---:|---:|---:|---|
-| Cargo, replenishment, coastal, other | 3.5 | none | 2.3 | 2.0 | history 3–4 L |
-| Tanker | 3.4 | none | 2.3 | 3.0 | guess (full form) |
-| Liner, troopship, auxiliary cruiser | 4.0 | none | 2.5 | 2.0 | guess |
-| Patrol craft, corvette, frigate, minesweeper, minelayer | 3.0 | 5 | 3.0 | 1.5 | guess (out-turns a VIIC) |
-| Destroyer, destroyer escort | 3.3 | 1.9 | 3.0 | 1.5 | history (122 m: 3.3 L slow, 3.8 L at 15 kt, 7.6 L at 30 kt) |
-| Cruisers | 3.5 | 1.5 | 3.0 | 1.7 | history |
-| Carriers, battlecruiser, battleship | 2.7 | 2.2 | 2.5 | 2.0 | history (2.6–2.8 L) |
+| Term | Value | Basis |
+|---|---|---|
+| Rudder limit and rate | ±40°, 10°/s (`SHIP_MAX_RUDDER`, `SHIP_RUDDER_RATE`) | *reference* |
+| Rudder drag | `Rudders.drag` (stock ships 0.03; OAE 0.02-0.04; one GWX battleship 0.135); none in the data: 0.03 | *data*; fallback *ours* |
+| Screws' push on the rudder | `Rudders.prop_fact` (0.05 on most ships; 0 on some mod bodies); below 0 (one GWX battleship's −10) read as 0 | *data*; the floor *ours* |
+| Sideways resistance | the surfaced `LR` line (stock ships 0.5; mod bodies 0.1-0.8); none in the data: 0.5 | *data*; fallback *ours* |
+| Rudder's place | 0.43 of the length aft of the centre of gravity (`RUDDER_PLACE_SHARE`): a ship's parameters carry no rudder part | *ours* |
+| Sections | six, the forward three a half (`hull_sections` at ½) | *ours* (no `fr_ratio` read for ships) |
+| Rudder out of the water | its point (half the draught under her waterline at its place, *ours*) above the sea's surface there: drag × 0.00123 | *reference* |
+| Rudder efficiency | the steering share the tick passes (`Hurt::steering`) scales the force, not the rudder's rate; a ship's own is 1 − the mean wreck of her `Zones.cfg` `Rudders` boxes (`handling::ship_rudder_health`), which the tick does not pass yet, so a ship's rudder keeps its whole force | *reference* |
+
+  A C2-like hull (140.5 × 19.5 m, 14 225 t, 10 000 hp, 16.5 kt, stock lines) hard over from
+  flank: tactical diameter 853 m (6.1 L), 180° in 326 s, 0.47 of her speed after 120 s; a
+  destroyer-like hull (115 × 14 m, 2 325 t, 60 000 hp, 36 kt): 639 m (5.6 L), 77 s, 0.71
+  (test `ship_hulls_turn_by_their_forces_and_lose_way`; residuals in
+  `open-values/motion.md`).
 
 The course helmsman wants the rate `min(r_max, √(2α|e|), |e|/(0.8·t))` (t = T + rudder
-travel time, α = r_max/(2t)) and orders the rudder for it plus damping on the rate error
-*(guess: 2, 0.8, 2)*: no overshoot (tests: VIIC and a 140 m cargo ship, 2°–135° course
-changes, < 0.5°).
+travel time, α = r_max/(2t)) plus damping on the rate error *(guess: 2, 0.8, 2)*, within
+hard over's rate, and orders the rudder whose steady turn gives it. A ship's `r_max` is her
+steady turn hard over at her present speed and `T` the slower mode of her sideways and
+turning motion about straight running, both solved from her own forces
+(`HullSteer::steady_turn`, `yaw_time`), and her rudder is found on her own steady-turn curve
+(`HullSteer::rudder_for_rate`); a submarine's come from the Nomoto values, her rudder by
+the linear gain. No overshoot and no endless swing (tests: VIIC and a 140 m cargo ship,
+2°–135° course changes, < 0.5°; `ship_helm_settles_without_endless_swing`, a C2-like and a
+destroyer-like hull, 2°–170°, none past the course). Out of play (`kinematic`) a ship turns
+at her steady hard-over rate at her speed, without the turn's loss of way.

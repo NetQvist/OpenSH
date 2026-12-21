@@ -54,30 +54,20 @@ pub const RUDDER_RATE: f64 = 9.7 * PI / 180.0;
 /// r = K′(Fn)·(u/L)·δ with `K′(Fn) = NOMOTO_K / (1 + TURN_FROUDE_SLOPE·Fn)`, so the steady
 /// turning diameter `2L·(1 + β·Fn)/(K′₀·δ)` grows with the Froude number `Fn = u/√(g·L)`.
 /// *Historical calibration* (`notes/history/uboat-performance.md`, with
-/// [`TURN_FROUDE_SLOPE`], [`TURN_SPEED_LOSS`] and [`NOMOTO_T`]): the stock Type VIIC (67.4 m)
-/// at hard over turns a 270 m circle entering at flank and 230 m entering at slow, as in
-/// the 1940 trials (AK / KF). The calibration (1.17 at the trials' 32°) is rescaled to the
-/// observed hard over ([`MAX_RUDDER`]) so that hard over still turns the trials' circles.
+/// [`TURN_FROUDE_SLOPE`] and [`NOMOTO_T`]): the stock Type VIIC (67.4 m) at hard over turns
+/// a 270 m circle entering at flank and 230 m entering at slow, as in the 1940 trials
+/// (AK / KF). The calibration (1.17 at the trials' 32°) is rescaled to the observed hard
+/// over ([`MAX_RUDDER`]) so that hard over still turns the trials' circles. Only a
+/// submarine's helmsman reads it (`handling::Handling::SUBMARINE`); every hull turns by
+/// its steering forces (`handling::HullSteer`).
 pub const NOMOTO_K: f64 = 1.17 * TRIAL_RUDDER / MAX_RUDDER;
 /// Growth of the turning diameter with the Froude number (β above). *Historical
 /// calibration* (the VIIC's 270 m at full vs 230 m at slow).
 pub const TURN_FROUDE_SLOPE: f64 = 1.15;
-/// Speed loss in a turn: an added drag `κ·c·(r·L)²` (κ the plant's quadratic drag
-/// coefficient), so a steady turn at drift ratio `L/R` runs at `1/√(1 + c·(L/R)²)` of the
-/// straight speed. *Historical calibration*: the VIIC's 1 min 10 s from flank and 2 min 23 s
-/// from slow to the reciprocal heading, hard over (with [`NOMOTO_K`]; the source gives no
-/// speed in the turn, only that the rpm drops). Was 3.0, then 4.0 with an observed
-/// surfaced thrust law (2026-12-12). Now 8.0, *fit* to the
-/// observed hard turn (`OpenSHData` wake/turn_flank, an agent playing the original stock
-/// game, 2026-12-13: a VIIC at 17 kn, 40° hard over, 14 kn after 10 s, 12 kn from 20 s on;
-/// model 14.9 / 12.4 / 12.1 kn at 10 / 20 / 60 s). Surface ships only: submarines have no
-/// turning term and lose way to the rudder's drag, the sideways flow and the side-by-side
-/// sections (`step::surge`; twoteam/answers_round7_dive.md r6dive DIV 9.4 (A); the stock
-/// VIIC 12.8 / 12.1 / 12.1 kn, test `hard_turn_at_flank_loses_speed`).
-pub const TURN_SPEED_LOSS: f64 = 8.0;
-/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Fit* (2026-12-13) with
-/// [`TURN_SPEED_LOSS`] to the observed speed loss in the first 10 s of a hard turn; was
-/// 1.0 (*historical calibration*, time to the reciprocal heading).
+/// Nomoto time constant T′ (non-dimensional): T = T′·L/u. *Fit* (2026-12-13) to the
+/// observed speed loss in the first 10 s of a hard turn; was 1.0 (*historical
+/// calibration*, time to the reciprocal heading). A submarine's helmsman's expectation
+/// only.
 pub const NOMOTO_T: f64 = 0.5;
 /// Speed floor (m/s) for the turn time constant, so it stays finite at rest.
 pub const MIN_STEER_SPEED: f64 = 0.5;
@@ -269,7 +259,8 @@ pub struct SpeedDynamics {
     /// (the astern thrust follows [`astern`](Self::astern)). Submarines:
     /// [`SUBMARINE_ASTERN_SPEED`](super::handling::SUBMARINE_ASTERN_SPEED).
     pub astern_speed: f64,
-    /// Turn drag coefficient c ([`TURN_SPEED_LOSS`] by default; per type).
+    /// Turn drag coefficient c of a separate turning term `κ·c·(r·L)²`: 0 (no hull has
+    /// one; the way a turn costs comes from her steering forces, `step::ship_turn`).
     pub turn_drag: f64,
     /// Constant-power thrust below the ordered speed, capped at this speed (m/s; the
     /// bollard pull); 0 = thrust ∝ rpm² (ships).
@@ -308,7 +299,7 @@ impl SpeedDynamics {
             max_speed: v,
             astern: 1.0,
             astern_speed: 0.0,
-            turn_drag: TURN_SPEED_LOSS,
+            turn_drag: 0.0,
             bollard: 0.0,
             bollard_follows_order: false,
             thrust_exponent: 1.0,
@@ -391,7 +382,8 @@ impl SpeedDynamics {
     }
 
     /// Like [`step`](Self::step) while turning at `rate` (rad/s) with hull length `length`:
-    /// adds the turn drag `κ·c·(r·L)²` against the motion ([`TURN_SPEED_LOSS`]).
+    /// adds the turn drag `κ·c·(r·L)²` against the motion (none while
+    /// [`turn_drag`](Self::turn_drag) is 0).
     #[expect(
         clippy::float_cmp,
         reason = "an astern factor of exactly 1 is the neutral one"
@@ -514,9 +506,9 @@ pub fn helm_rudder(error: f64, rate: f64, speed: f64, length: f64, max_rudder: f
     ((wanted + HELM_DAMPING * (wanted - rate)) / gain).clamp(-max_rudder, max_rudder)
 }
 
-/// Steady turning-circle diameter (m) at the turning speed `speed` and rudder `δ`:
-/// `2u/r = 2L/(K′(Fn)·δ)`. The speed is the one in the turn (lower than the approach speed,
-/// see [`TURN_SPEED_LOSS`]).
+/// Steady turning-circle diameter (m) of the submarine calibration at the turning speed
+/// `speed` and rudder `δ`: `2u/r = 2L/(K′(Fn)·δ)`. The speed is the one in the turn (lower
+/// than the approach speed).
 pub fn turning_diameter_at(length: f64, rudder: f64, speed: f64) -> f64 {
     2.0 * length / (nomoto_k(speed, length) * rudder.abs())
 }
@@ -525,10 +517,4 @@ pub fn turning_diameter_at(length: f64, rudder: f64, speed: f64) -> f64 {
 /// [`turning_diameter_at`].
 pub fn turning_diameter(length: f64, rudder: f64) -> f64 {
     turning_diameter_at(length, rudder, 0.0)
-}
-
-/// Steady speed ratio in a turn at drift ratio `L/R` (turn rate × length / speed):
-/// `1/√(1 + c·(L/R)²)` (quadratic drag only).
-pub fn turn_speed_ratio(length_over_radius: f64) -> f64 {
-    1.0 / (1.0 + TURN_SPEED_LOSS * length_over_radius * length_over_radius).sqrt()
 }

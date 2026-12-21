@@ -28,10 +28,11 @@ loader, read only): length, beam, draught, mass (`obj_Hydro.mass`, t), flank spe
 | `CLFiji` | 169 × 18.9 × 5.0 | 10 450 | 31.5 | 72 500 | 5.0 | 0.40 |
 | `BBKingGeorgeV` | 244 × 36 × 8.5 | 35 900 | 28.5 | 125 000 | 7.5 | 0.30 |
 
-- The data has **no manoeuvring values**: `Rudders.drag` is 0.03 and `drag.LR` 0.5 for every
-  stock ship, `UD` 0.3 or 1.0. Turning, rudder rate, astern power and machinery type must
-  come from history.
-- Machinery type is not in the data either; it follows from the class (history).
+- The data's **manoeuvring values** are the same on every stock ship: `Rudders.drag` 0.03,
+  `Rudders.prop_fact` 0.05, `drag.LR` 0.5, `UD` 0.3 or 1.0 (the packs vary them). With the
+  rudder's force law they set the turn (`simulation/physics.md`, "Steering"); the rudder's
+  limit and rate are the reference's ±40° and 10°/s. Astern power and machinery type are not
+  in the data.
 - The cfg `Displacement` and the `.sim` mass differ for some merchants (`KLS` 6200 vs
   14 225 t, `LL` 7170 vs 11 000 t; the cfg value matches the gross tonnage of the type). The
   loader rightly prefers the `.sim` mass.
@@ -62,14 +63,17 @@ rudder 4.4°/s to 32°) for the classes above, starting at flank, hard over:
 ## What is right
 
 - **The structure**: per-mass surge with thrust that balances the drag at the ordered
-  speed (so steady speeds are exact and the telegraph is a speed fraction), Nomoto first-order
-  yaw, rudder rate limit, turn drag, a hull response to the sea with per-class periods, and
-  damage that poses the flooding hull. All of it is cheap and deterministic and can stay.
+  speed (so steady speeds are exact and the telegraph is a speed fraction), the turn from the
+  rudder's force against the sections' sideways resistance (the boats' law), a rate-limited
+  rudder, a hull response to the sea with per-class periods, and damage that poses the
+  flooding hull. All of it is cheap and deterministic.
 - **Power-based inertia**: κ = η·P/(m'·v³) ties acceleration to the data's power and mass;
   η = 0.6 and 5–10 % added mass are textbook values.
-- **Speed loss in a turn** as a drag ∝ (r·L)² and **wave speed loss** ∝ H_s²/L with a
-  heading weight have the right shape (history: the loss grows with wave height squared and
-  falls with length, largest head to sea; the Townsin–Kwon coefficients could not be checked).
+- **Speed loss in a turn** from the rudder's force, the drift and the side-by-side sections
+  (no turning term) and **wave speed loss** ∝ H_s²/L with a heading weight have the right
+  shape (history: a merchant's hard-over turn costs a third to a half of her speed; the wave
+  loss grows with wave height squared and falls with length, largest head to sea; the
+  Townsin–Kwon coefficients could not be checked).
 - **Escort attack speed** 15 kn (history: about the sonar limit) and the zig-zag offsets
   of ±30° (a plausible plan; it costs 13 % of the speed of advance).
 - **Heave and pitch periods** (C2 7.3 / 7.2 s) agree with the 2.4·√T rule (6.7 s).
@@ -103,13 +107,15 @@ Ranked by how much it changes what the player sees and does.
    reach half astern from 14 kn). Causes: item 2, astern thrust equal to ahead thrust at the
    same rpm fraction, no reversing delay, and one throttle rate (0.2 of flank per second)
    for every machinery.
-4. **One turning calibration for every hull** (physics). The VIIC's K′₀ = 1.17, β = 1.15 and
-   32° at 4.4°/s give every ship a tactical diameter of 3.7–5.0 L. History: Iowa-type
-   battleship 2.6–2.8 L nearly independent of speed (model KGV 4.1 L); Fletcher about 7.6 L at
-   30 kn (model 5.0 L), a destroyer about 3.3 L at 15 kn and 6.1 L at 30 kn; merchants 3–4 L at
-   35°. Merchant rudders turn at about 2.3°/s (post-war rule; steam steering gear 10–20 s to
-   hard over), not 4.4°/s. Speed in a merchant's hard-over turn falls by a third to a half,
-   in the model by 13–23 %.
+4. **Turning diameters against history** (physics). Every ship turns by the one force law
+   with the data's lines (the same on every stock ship), so a hull's diameter in lengths
+   follows her form and speed, not her type: a C2-like hull 6.1 L from flank, a destroyer-like
+   hull 5.6 L at 36 kt (synthetic values, the rudder at the fallback place). History:
+   Iowa-type battleship 2.6–2.8 L nearly independent of speed; Fletcher about 7.6 L at 30 kn,
+   a destroyer about 3.3 L at 15 kn and 6.1 L at 30 kn; merchants 3–4 L at 35°, merchant
+   rudders at about 2.3°/s (post-war rule). The rule's own figures for a stock C2, Flower and
+   destroyer are not measured yet (`open-values/motion.md`). Speed in a merchant's hard-over
+   turn falls by a third to a half (the C2-like hull: 0.47 of flank after 120 s).
 5. **GM and roll from the data's `gc_height`** (sea). Read as KG with overall length and
    beam, it gives Fletcher GM 3.8 m (roll 5.8 s), KGV 8.8 m (9.7 s), River 2.2 m (6.1 s), but
    T2 0.38 m (24.6 s). History: destroyers about 0.6–1.2 m (roll about 8–10 s), battleships
@@ -136,9 +142,7 @@ Ranked by how much it changes what the player sees and does.
 
 ## Proposed model
 
-All state stays per unit in the existing tables; the new per-class numbers live in
-`ShipParams` (a `Handling` block filled from a type table keyed on `UnitType` and class,
-overridable per class). Order of the steps per tick is unchanged.
+All state stays per unit in the existing tables. Order of the steps per tick is unchanged.
 
 ### Surge (physics)
 
@@ -166,27 +170,23 @@ the data's fraction like the other steps.
 
 ### Yaw (physics)
 
-Keep Nomoto: `T·ṙ + r = r_s(δ)`, `T = T′·L/u`, with the steady rate
+Ships turn by the boats' law (`simulation/physics.md`, "Steering"): the rudder's force at
+its place, `c(1 + |c|)·Rudders.drag·m` plus the screws' push × `prop_fact` × sin δ, ×
+the rudder's efficiency (1 − the rudder zone's damage, `handling::ship_rudder_health`; not
+yet passed to the step, so 1), against the six sections' sideways resistance by the `LR`
+line and the yaw inertia `m(L² + B²)/12`; the rudder ±40° at 10°/s for every type. No type
+table: the history below is a set of targets, not inputs.
 
-`r_s = min(K′(Fn)·u/L·δ, r_cap·δ/δ_max)`, `K′₀ = 2/((D_min/L)·δ_max)`.
+| Type | Hard-over diameter (history) | Rudder (history) |
+|---|---|---|
+| Slow merchant, cargo liner | 3–4 L | 35°, about 2.3°/s (rule: 28 s hard over to hard over) |
+| Destroyer, DE | about 3.3 L at 15 kn, 7.6 L at 30 kn | |
+| Cruiser | 2.7–6.7 L (fast cruisers wide) | |
+| Battleship, carrier | 2.6–2.8 L (Iowa), little change with speed | |
+| Corvette, frigate, trawler | under a VIIC's 270 m | |
 
-Two numbers per type set the turning: `D_min/L` (hard-over steady diameter at low speed)
-and `r_cap` (largest turn rate at hard over: the circle grows ∝ speed above `D_min·r_cap/2`).
-`β` stays 1.15 for submarines (VIIC calibration) and 0 for ships (the cap does that job).
-Rudder `δ_max`, rudder rate and turn-drag `c` per type:
-
-| Type | D_min/L | r_cap °/s | δ_max | rudder °/s | c | T′ | basis |
-|---|---:|---:|---:|---:|---:|---:|---|
-| Slow merchant, cargo liner | 3.5 | none | 35° | 2.3 | 5 | 2.0 | history 3–4 L, rule 28 s; c guess |
-| Tanker | 3.4 | none | 35° | 2.3 | 5 | 3.0 | NA (full form, sluggish) |
-| Liner, troopship | 4.0 | none | 35° | 2.5 | 5 | 2.0 | guess |
-| Corvette, frigate, trawler | 3.0 | 5 | 35° | 3.0 | 5 | 1.5 | guess (must out-turn a VIIC's 4.0 L) |
-| Destroyer, DE | 3.3 | 1.9 | 35° | 3.0 | 5 | 1.5 | history (3.3 L at 15 kn, about 7.6 L at 30 kn) |
-| Cruiser | 3.5 | 1.5 | 35° | 3.0 | 5 | 1.7 | history (2.7–6.7 L, fast cruisers wide) |
-| Battleship, carrier | 2.7 | 2.2 | 35° | 2.5 | 5 | 2.0 | history (Iowa 2.6–2.8 L) |
-
-Twin screws (later): the AI may turn on its screws below 3 kn (one ahead, one astern)
-with a turn rate of about `0.3·r_cap` *(guess)*; one shaft lost = 7–10° of weather helm.
+Twin screws (later): the AI may turn on its screws below 3 kn (one ahead, one astern); one
+shaft lost = 7–10° of weather helm.
 
 ### Heel, roll and loading (sea, physics)
 
@@ -254,8 +254,11 @@ tanks 0.95 with an effective density `ρ_sw − ρ_oil` = 0.15 ρ_sw, *history: 
 
 ## Validation numbers the sim should reproduce
 
-The proposed surge and yaw were run in the same scratch reproduction (same tick, same
-data), starting at flank, hard over:
+The proposed surge and a per-type turning table were run in the same scratch reproduction
+(same tick, same data), starting at flank, hard over; OpenSH turns by the force law instead
+(the C2-like hull 6.1 L, 180° in 326 s, 0.47 of her speed after 120 s; the destroyer-like
+hull at 36 kn 5.6 L, 77 s, 0.71; `handling` test
+`ship_hulls_turn_by_their_forces_and_lose_way`), so the turning columns are targets only:
 
 | Class | 0→90 % | crash stop | coast to 1 kn | tactical dia. | 180° | speed in turn | target |
 |---|---:|---:|---:|---:|---:|---:|---|
@@ -286,6 +289,6 @@ destroyer, roll periods, and time to sink by type.
 
 - The Admiralty handling book's Tables 1–5 (turning, gaining and losing way, for capital
   ships, destroyers and sloops) are only readable as page images: reading them would replace
-  most *guess* marks in the machinery and turning tables.
+  most *guess* marks in the machinery table and give turning targets per type.
 - No WWII merchant turning or stopping trial was found; no corvette tactical diameter.
 - The Townsin–Kwon coefficients were not verified (wave speed loss stays a guess).
