@@ -286,11 +286,40 @@ pub(super) fn crew_file(i: u16, mm: &opensh_sim::crew::CrewMemberView) -> ManVie
     }
 }
 
+/// The HUD clock (seconds since midnight) `seconds` into the mission for a boat at
+/// longitude `lon_deg`: the time of day moved by one hour per 15° of longitude east of
+/// Greenwich (*reference*; 1 800 000 map metres), wrapped to the day. The offset is whole
+/// hours, the longitude's nautical time zone rounded to the nearest hour (*ours*: the same zone a
+/// mission file's clock is read in, `opensh_sim::mission::clock_zone_hours`, so at the
+/// mission's origin the HUD shows the briefed time). It counts from UTC: a mission file's
+/// clock, already on its origin's zone ([`MissionInfo::clock_offset_h`]), is not moved
+/// twice. Only the HUD clock: the log, the chronometer and every rule keep the game clock.
+pub fn hud_clock(info: &MissionInfo, seconds: f64, lon_deg: f64) -> f64 {
+    let now = info.time_at(seconds);
+    let of_day = f64::from(now.hour) * 3600.0 + f64::from(now.minute) * 60.0 + now.second;
+    let zone = opensh_sim::mission::clock_zone_hours(lon_deg) - info.clock_offset_h;
+    (of_day + f64::from(zone) * 3600.0).rem_euclid(86_400.0)
+}
+
+/// The player's boat's longitude (degrees east), else the mission frame origin's.
+fn boat_longitude(snap: &Snapshot, info: &MissionInfo) -> f64 {
+    use opensh_core::coords::{GeoPos, WorldPos};
+    let (lat, lon) = info.origin_lat_lon;
+    let at = snap
+        .player
+        .as_ref()
+        .and_then(|p| snap.unit(p.id))
+        .map_or(glam::DVec3::ZERO, |u| u.position);
+    WorldPos::from_geo(GeoPos::new(lon, lat, 0.0))
+        .offset(at)
+        .to_geo()
+        .lon
+}
+
 /// The HUD's instruments from the snapshot.
 pub fn model(c: &HudContext<'_>) -> HudModel {
     let snap = c.snapshot;
-    let now = c.info.time_at(snap.tick.seconds());
-    let clock = f64::from(now.hour) * 3600.0 + f64::from(now.minute) * 60.0 + now.second;
+    let clock = hud_clock(c.info, snap.tick.seconds(), boat_longitude(snap, c.info));
     let mut m = HudModel {
         station: c.station,
         clock,
@@ -430,6 +459,10 @@ fn model_dials(
     }
     m.crush_depth = p.crush_depth.map(|d| d as f32);
     m.battery = (p.max_speed_submerged > 0.0).then_some(p.battery as f32);
+    // The simulation keeps one battery: the fore and aft needles both show its charge.
+    m.battery_banks = m.battery.map(|b| [b, b]);
+    // One plant per unit: both shafts turn at the unit's revolutions.
+    m.shaft_rpm = boat.map(|b| [b.shaft_rpm as f32; 2]);
     if let Some(s) = &p.supplies {
         m.fuel = Some(s.fuel as f32);
         m.compressed_air = Some(s.compressed_air as f32);
@@ -486,6 +519,7 @@ fn model_tubes(m: &mut HudModel, c: &HudContext<'_>, p: &opensh_sim::snapshot::P
                 .and_then(|k| u8::try_from(k).ok()),
         })
         .collect();
+    m.tube_doors = p.tubes.iter().map(|t| t.door as f32).collect();
     m.selected_tube = usize::from(p.tdc.map_or(c.fire.tube, |t| t.tdc.tube));
     m.attack_scale = c.attack_scale.map(|(px, m)| (px as f32, m as f32));
     m.attack_target = c
@@ -821,6 +855,53 @@ pub fn damage_model(
 
 #[cfg(test)]
 mod weapons_tests;
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use opensh_core::astro::UtcDateTime;
+
+    fn info(h: u8, m: u8, s: f64, offset: i32) -> MissionInfo {
+        MissionInfo {
+            start: UtcDateTime::new(1941, 6, 1, h, m, s).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: offset,
+        }
+    }
+
+    const HOUR: f64 = 3600.0;
+
+    #[test]
+    fn the_hud_clock_runs_an_hour_ahead_per_15_degrees_east() {
+        let i = info(13, 30, 15.0, 0);
+        let game = 13.0 * HOUR + 30.0 * 60.0 + 15.0;
+        assert_eq!(hud_clock(&i, 0.0, 0.0), game);
+        assert_eq!(hud_clock(&i, 0.0, 30.0), game + 2.0 * HOUR);
+        assert_eq!(hud_clock(&i, 0.0, -45.0), game - 3.0 * HOUR);
+        // Minutes and seconds stay the game's: the offset is whole hours.
+        assert_eq!(hud_clock(&i, 0.0, 37.0), game + 2.0 * HOUR);
+        assert_eq!(hud_clock(&i, 90.0, 30.0), game + 2.0 * HOUR + 90.0);
+    }
+
+    #[test]
+    fn the_hud_clock_wraps_at_midnight() {
+        let i = info(23, 30, 0.0, 0);
+        assert_eq!(hud_clock(&i, 0.0, 30.0), 1.5 * HOUR);
+        let i = info(0, 30, 0.0, 0);
+        assert_eq!(hud_clock(&i, 0.0, -30.0), 22.5 * HOUR);
+        // Across the date line the zone stays within a day.
+        assert_eq!(hud_clock(&i, 0.0, 179.0), 12.5 * HOUR);
+    }
+
+    #[test]
+    fn a_zone_clock_is_not_moved_twice() {
+        // A mission file read on its origin's zone (UTC-1 at 20 W): at the origin the HUD
+        // shows the mission clock; 30 degrees further east, two hours more.
+        let i = info(6, 0, 0.0, -1);
+        assert_eq!(hud_clock(&i, 0.0, -20.0), 6.0 * HOUR);
+        assert_eq!(hud_clock(&i, 0.0, 10.0), 8.0 * HOUR);
+    }
+}
 
 #[cfg(test)]
 mod crew_tests {

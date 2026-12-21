@@ -1,6 +1,35 @@
 # HUD: dials and the TDC page
 
 ## Dials and the TDC page
+Each `cfg/Dials.cfg` record is bound by its `Type` alone, never by its name
+(`hud::dials::DialKind::of`), and its value laid over its face by `DialVal`/`RealVal`:
+
+| Type | Kind | Value (model field) |
+|------|------|---------------------|
+| 0 | `Depth` | keel depth, the ordered depth on the second needle |
+| 1 | `Speed` | speed in m/s (face in knots), the ordered speed |
+| 2, 3 | `ShaftRpmPort`, `ShaftRpmStarboard` | shaft revolutions per minute, signed, negative astern (`shaft_rpm`; GWX; one plant per unit, so both show it, noted in the log when the dials bind) |
+| 4 | `Throttle` | answered telegraph step, the order on the second needle |
+| 5 | `Rudder` | rudder, port positive, the ordered rudder |
+| 8 | `ClockHour` | HUD clock hours + minutes / 60 (`clock`; OAE, GWX) |
+| 9 | `ClockMinute` | HUD clock minutes + seconds / 60; the seconds hand is a type-9 record whose `DialVal=0,21600` turns it once a minute (OAE, GWX) |
+| 12 | `Compass` | heading (the card), the ordered course |
+| 13, 14 | `ChronoSec`, `ChronoMin` | the chronometer |
+| 15–19 | salvo switch, torpedo depth, speed scale, speed setting, pistol | the TDC |
+| 20–23 | straight run, second gyro, leg, pattern angle | the FaT/LuT pattern |
+| 24–33 | bearing (and units), range, AOB, target speed, gyro (and units), tube, salvo preset, spread | the TDC |
+| 34, 35, 36 | `Fuel`, `Air`, `Battery` | the supplies |
+| 37, 38 | `BatteryFore`, `BatteryAft` | the fore and aft battery's charge (`battery_banks`; GWX; the simulation keeps one battery, so both show it, noted in the log when the dials bind) |
+| 39 | `Co2` | the air dial |
+| 40, 41 | `RunSec`, `RunMin` | the estimated torpedo run |
+| 42 | `NotepadAob` | the notepad's AOB |
+| 48–53 | `TubeDoor(n)`, n = type − 48 | tube n's outer door, 0 shut ..= 1 open (`tube_doors`, tube order; GWX); a tube the boat lacks hides its indicator |
+| 56 | `InputSwitch` | the TDC's input switch |
+
+Every type the three sets use is driven except type 43 (`DialKind::DROPPED`): OAE's
+`TDC_autoupdate` knob, marked unused in its own file, whose work its type-56 switch does.
+Any other type is `DialKind::Other` and has no needle value.
+
 Dials (`cfg/Dials.cfg`, bound by `Type`, so the mods' extra dials bind too):
 throttle (type 4) values 0..10 over 45°..345° clockwise, one 30° segment per telegraph
 step (the four astern steps on the four red segments on the right, emergency astern the
@@ -54,8 +83,14 @@ sign for the angle on bow), Escape or a press elsewhere cancels. Units are the d
 degrees, metres, knots. While it is open the window gives the keys to the HUD
 (`hud_pointer`), not the key table.
 
-Tests: unit `hud::dial_entry` (double-click timing, typed range set and clamped, Escape;
-the units' parsing); `tests/it/real_ui_hud.rs` `real_ui_hud_tdc_pattern_dials`
+Tests: unit `hud::dials` (the clock hands at 13:30:15: hours 13.504, minutes 30.25, the
+seconds hand a quarter turn on; the shaft, battery and tube-door values, tube 3 open, absent
+tubes hidden; every used type driven but 43); unit `hud::dial_entry` (double-click timing,
+typed range set and clamped, Escape; the units' parsing);
+`tests/it/real_ui_hud.rs` `real_ui_hud_every_dial_type_is_driven` (every type in each
+set's dial file maps to a driven kind, 43 dropped; unbound records printed);
+`opensh/tests/it/real_hud.rs` `real_hud_oae_clock_hands_turn` (OAE's three clock hands
+stand at the HUD clock and turn as the game runs); `tests/it/real_ui_hud.rs` `real_ui_hud_tdc_pattern_dials`
 (FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets);
 `real_ui_hud_tdc_salvo_switch` (switch press → salvo, the salvo knob replaces the single
 knob, knob → preset, press → single; all sets).

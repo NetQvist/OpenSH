@@ -997,6 +997,37 @@ fn real_ui_hud_dial_closeups() {
     });
 }
 
+/// Every dial `Type` a set's `cfg/Dials.cfg` uses maps to a kind the HUD model drives;
+/// only the dropped types ([`DialKind::DROPPED`]: OAE's unused type-43 knob) stay
+/// undriven. Each record left unbound is printed.
+#[test]
+#[ignore]
+fn real_ui_hud_every_dial_type_is_driven() {
+    data::par_data_sets(|label, vfs| {
+        let defs = opensh_ui::dials::load(&vfs);
+        assert!(!defs.is_empty(), "{label}: no dial definitions");
+        let mut types: Vec<i64> = defs.iter().map(|d| d.kind).collect();
+        types.sort_unstable();
+        types.dedup();
+        for d in defs
+            .iter()
+            .filter(|d| DialKind::of(d.kind) == DialKind::Other)
+        {
+            println!("[{label}] unbound dial {:?} type {}", d.name, d.kind);
+        }
+        let undriven: Vec<i64> = types
+            .iter()
+            .copied()
+            .filter(|&t| DialKind::of(t) == DialKind::Other && !DialKind::DROPPED.contains(&t))
+            .collect();
+        println!("[{label}] dial types {types:?}");
+        assert!(
+            undriven.is_empty(),
+            "{label}: undriven dial types {undriven:?}"
+        );
+    });
+}
+
 fn crop(
     img: &opensh_render::RgbaImage,
     x: u32,

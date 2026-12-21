@@ -231,3 +231,65 @@ fn real_hud_slice_telegraph_and_depth() {
     );
     println!("HUD session done in {:.2?}", t.elapsed());
 }
+
+/// OAE's HUD clock (dial types 8 and 9: hours, minutes and the seconds hand) shows the
+/// HUD clock and turns as the game runs. `#[ignore]`, needs `OPENSH_DATA_OAE`.
+#[test]
+#[ignore]
+fn real_hud_oae_clock_hands_turn() {
+    let Some(root) = opensh_testkit::data_root("OPENSH_DATA_OAE") else {
+        eprintln!("OPENSH_DATA_OAE not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let hands: Vec<_> = opensh_ui::dials::load(&vfs)
+        .into_iter()
+        .filter(|d| {
+            matches!(
+                DialKind::of(d.kind),
+                DialKind::ClockHour | DialKind::ClockMinute
+            )
+        })
+        .collect();
+    assert_eq!(hands.len(), 3, "OAE's clock has three hands: {hands:?}");
+    let session = Session::new(load_scenario(&vfs, None, "slice", 1).unwrap()).unwrap();
+    let ghud = GameHud::load(vfs.roots(), "en").unwrap();
+    let mut run = Run {
+        session,
+        ghud,
+        view: View::default(),
+        station: Station::CommandRoom,
+    };
+    let angles = |run: &Run| -> Vec<f32> {
+        hands
+            .iter()
+            .map(|d| run.ghud.hud.state().angle(d.needle))
+            .collect()
+    };
+    run.frame();
+    let before = angles(&run);
+    // Each hand stands at the HUD clock's value on its own face.
+    let clock = run.ghud.hud.model().clock;
+    for (d, &a) in hands.iter().zip(&before) {
+        let v = match DialKind::of(d.kind) {
+            DialKind::ClockHour => clock.rem_euclid(86_400.0) / 3600.0,
+            _ => clock.rem_euclid(3600.0) / 60.0,
+        };
+        assert!(
+            (a - d.angle(v as f32)).abs() < 0.01,
+            "{}: {a} at clock {clock}",
+            d.name
+        );
+    }
+    run.give_and_run(&[], 90);
+    run.frame();
+    let after = angles(&run);
+    println!("clock hands {before:?} -> {after:?}");
+    for ((d, a0), a1) in hands.iter().zip(&before).zip(&after) {
+        assert!(
+            (a1 - a0).abs() > 0.1,
+            "{} does not turn: {a0} -> {a1}",
+            d.name
+        );
+    }
+}

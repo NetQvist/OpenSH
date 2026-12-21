@@ -59,15 +59,26 @@ box opened ticked),
 ### The station HUD (`opensh_hud::game_hud`)
 The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side lives there too (`opensh_hud::game_hud::{GameHud, Under, EventCamHud}`, file `opensh-hud/src/game_hud/gpu.rs`: texture upload and preload, the image under the pages, the optic mask, the event camera on screen; the renderer is passed in as a parameter). The game crate keeps the per-frame wiring. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.
 - **Model.** Each frame `game_hud::model` fills the `HudModel` from the newest snapshot:
-  clock (the mission clock, like the log: a mission file's zone time, `MissionInfo::time_at`; the sun and moon use UTC, `julian_at`), compression
+  clock (the HUD clock, local by longitude: `game_hud::hud_clock`, the time of day moved by
+  one hour per 15° of the boat's longitude east, *reference*, in whole hours of the
+  longitude's nautical time zone, rounded to the nearest hour, *ours*, counted from UTC so a
+  mission file's zone clock is not moved twice, wrapped to the day; at 30° E it runs two
+  hours ahead of UTC, and at a mission's origin it shows the briefed time. Only the strip's
+  hour and minute readouts and the packs' clock hands follow it: the log, the chronometer
+  and every rule keep the mission clock, `MissionInfo::time_at`; the sun and moon use UTC,
+  `julian_at`; `display-time.md`), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
   ordered course, speed and ordered speed in knots, telegraph (the order handle at once,
   the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and
   the ordered rudder (`PlayerView.ordered_rudder`, the rudder dial's second needle), keel and ordered
-  depth, periscope depth, crush depth (readout red at 90 %), battery (submarines), silent
+  depth, periscope depth, crush depth (readout red at 90 %), battery (submarines; the fore
+  and aft battery needles, `HudModel.battery_banks`, both show the one battery the
+  simulation keeps), both shafts' revolutions (`HudModel.shaft_rpm` from
+  `UnitView.shaft_rpm`, one plant per unit, so port and starboard alike), silent
   running, the noise meter (`PlayerView.noise`; hidden, also in the text overlay, under
   the realism switch `NoNoiseMeter`, string 2355: `HudModel::noise_meter_hidden`), contacts, tubes (lamp: reloading → loading,
-  loaded → ready, else empty; the torpedo name), the selected tube, own torpedoes running,
+  loaded → ready, else empty; the torpedo name), each tube's outer door (`HudModel.tube_doors`
+  from `TubeView.door`, 0 shut ..= 1 open), the selected tube, own torpedoes running,
   the TDC (bearing relative to the bow, range, AOB, target speed, gyro and run time of the
   solution, depth, speed setting and speed, pistol, salvo, spread, auto-update, lock, the
   identified class from the recognition manual; the FaT/LuT pattern dials and buttons:

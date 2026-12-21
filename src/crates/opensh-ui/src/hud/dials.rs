@@ -87,7 +87,28 @@ pub enum DialKind {
     /// 56 the TDC's input switch (the packs' `Toggle_TDC_autoupdate` dial on the TDC,
     /// periscope and UZO pages; `RealVal=0,1`, OAE's comment "0-auto or 1-manuel").
     InputSwitch,
-    /// Unknown types: not driven.
+    /// 2 port shaft revolutions per minute, signed (negative astern; GWX's
+    /// `PORTENGINERPM`, `RealVal=600,-600`).
+    ShaftRpmPort,
+    /// 3 starboard shaft revolutions per minute, signed (GWX's `STARBENGINERPM`,
+    /// `RealVal=-600,600`).
+    ShaftRpmStarboard,
+    /// 8 `DIAL_CLOCK_HOUR`: the HUD clock's hour, hours + minutes / 60 (OAE's and GWX's
+    /// clock, `RealVal=0,24` over two turns).
+    ClockHour,
+    /// 9 `DIAL_CLOCK_MINUTE`: the HUD clock's minute, minutes + seconds / 60. The seconds
+    /// hand is a type-9 record too: its `DialVal=0,21600` over the same `RealVal=0,60`
+    /// turns it once a minute.
+    ClockMinute,
+    /// 37 `FORE_BATTERIES`: the fore battery's charge 0..1 (GWX).
+    BatteryFore,
+    /// 38 `AFT_BATTERIES`: the aft battery's charge 0..1 (GWX).
+    BatteryAft,
+    /// 48–53 the outer door of tube `n` (type 48 + n, tube order as
+    /// [`HudModel::tubes`]): 0 shut ..= 1 open (GWX's `Tube I..VI door Indicator`).
+    TubeDoor(u8),
+    /// A type no data set's dials use, and type 43: OAE's `TDC_autoupdate` knob, marked
+    /// unused in its own file (its type-56 switch does the work). Not driven.
     Other,
 }
 
@@ -102,13 +123,21 @@ impl DialKind {
         )
     }
 
-    /// The kind of a dial `Type`.
+    /// The dial types bound to [`DialKind::Other`] on purpose although a data set uses
+    /// them: 43, OAE's unused TDC knob.
+    pub const DROPPED: &'static [i64] = &[43];
+
+    /// The kind of a dial `Type` (by the type alone, never the record's name).
     pub fn of(kind: i64) -> DialKind {
         match kind {
             0 => DialKind::Depth,
             1 => DialKind::Speed,
+            2 => DialKind::ShaftRpmPort,
+            3 => DialKind::ShaftRpmStarboard,
             4 => DialKind::Throttle,
             5 => DialKind::Rudder,
+            8 => DialKind::ClockHour,
+            9 => DialKind::ClockMinute,
             12 => DialKind::Compass,
             13 => DialKind::ChronoSec,
             14 => DialKind::ChronoMin,
@@ -134,10 +163,13 @@ impl DialKind {
             34 => DialKind::Fuel,
             35 => DialKind::Air,
             36 => DialKind::Battery,
+            37 => DialKind::BatteryFore,
+            38 => DialKind::BatteryAft,
             39 => DialKind::Co2,
             40 => DialKind::RunSec,
             41 => DialKind::RunMin,
             42 => DialKind::NotepadAob,
+            48..=53 => DialKind::TubeDoor((kind - 48) as u8),
             56 => DialKind::InputSwitch,
             _ => DialKind::Other,
         }
@@ -221,7 +253,7 @@ pub(super) struct Drag {
 /// The dials of `cfg/Dials.cfg` whose needles the layout has.
 pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
     let tree = &ui.tree;
-    crate::dials::load(&ui.vfs)
+    let dials: Vec<BoundDial> = crate::dials::load(&ui.vfs)
         .into_iter()
         .filter_map(|def| {
             let needle = tree.node(def.needle)?;
@@ -242,7 +274,15 @@ pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
                 def,
             })
         })
-        .collect()
+        .collect();
+    let has = |k: &[DialKind]| dials.iter().any(|d| k.contains(&d.kind));
+    if has(&[DialKind::BatteryFore, DialKind::BatteryAft]) {
+        tracing::info!("hud: the fore and aft battery dials both show the boat's one battery");
+    }
+    if has(&[DialKind::ShaftRpmPort, DialKind::ShaftRpmStarboard]) {
+        tracing::info!("hud: the port and starboard shaft dials both show the boat's one plant");
+    }
+    dials
 }
 
 impl Hud {
@@ -442,6 +482,17 @@ pub(super) fn angle_diff(a: f32, b: f32) -> f32 {
     (a - b + 180.0).rem_euclid(360.0) - 180.0
 }
 
+/// The clock hour hand's value: hours + minutes / 60 (+ seconds / 3600) of the HUD clock
+/// (`clock`, seconds since midnight), 0..24.
+fn clock_hours(clock: f64) -> f32 {
+    (clock.rem_euclid(86_400.0) / 3600.0) as f32
+}
+
+/// The clock minute (and seconds) hands' value: minutes + seconds / 60, 0..60.
+fn clock_minutes(clock: f64) -> f32 {
+    (clock.rem_euclid(3600.0) / 60.0) as f32
+}
+
 /// (current, ordered) values of a dial from the model; `None` hides the needle.
 fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     let tdc = m.tdc.as_ref();
@@ -466,6 +517,14 @@ fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
         // The dial's values are port-positive (`notes/formats/menu-ini/README.md`, Rudder).
         DialKind::Rudder => (Some(-m.rudder), m.ordered_rudder.map(|r| -r)),
         DialKind::Compass => (Some(m.heading), m.ordered_course),
+        DialKind::ClockHour => (Some(clock_hours(m.clock)), None),
+        DialKind::ClockMinute => (Some(clock_minutes(m.clock)), None),
+        DialKind::ShaftRpmPort => (m.shaft_rpm.map(|s| s[0]), None),
+        DialKind::ShaftRpmStarboard => (m.shaft_rpm.map(|s| s[1]), None),
+        DialKind::BatteryFore => (m.battery_banks.map(|b| b[0]), None),
+        DialKind::BatteryAft => (m.battery_banks.map(|b| b[1]), None),
+        // A tube the boat does not have hides its indicator.
+        DialKind::TubeDoor(n) => (m.tube_doors.get(usize::from(n)).copied(), None),
         DialKind::ChronoSec => (Some(m.chronometer.rem_euclid(60.0)), None),
         DialKind::ChronoMin => (Some((m.chronometer / 60.0).rem_euclid(60.0)), None),
         DialKind::RunSec => (
@@ -646,6 +705,96 @@ mod tests {
         assert_eq!(DialKind::of(23), DialKind::PatternAngle);
         assert_eq!(DialKind::of(31), DialKind::Tube);
         assert_eq!(DialKind::of(32), DialKind::SalvoTube);
+    }
+
+    /// A bare dial of `kind` over `values` (no layout).
+    fn bare(kind: i64, values: (f32, f32), angles: (f32, f32)) -> BoundDial {
+        BoundDial::bare(crate::dials::DialDef {
+            name: String::new(),
+            kind,
+            command: String::new(),
+            dial: ItemId(1),
+            needle: ItemId(2),
+            new_needle: None,
+            angles,
+            values,
+            drag: false,
+            relative: false,
+            circular: true,
+            logarithmic: None,
+            sound: Default::default(),
+        })
+    }
+
+    #[test]
+    fn clock_hands_follow_the_hud_clock() {
+        let m = HudModel {
+            clock: 13.0 * 3600.0 + 30.0 * 60.0 + 15.0,
+            ..HudModel::default()
+        };
+        let hours = bare(8, (0.0, 24.0), (0.0, 720.0));
+        let minutes = bare(9, (0.0, 60.0), (0.0, 360.0));
+        let seconds = bare(9, (0.0, 60.0), (0.0, 21_600.0));
+        assert_eq!(hours.kind, DialKind::ClockHour);
+        assert_eq!(seconds.kind, DialKind::ClockMinute);
+        let h = dial_values(&hours, &m).0.unwrap();
+        let min = dial_values(&minutes, &m).0.unwrap();
+        assert!((h - 13.504).abs() < 1e-3, "{h}");
+        assert!((min - 30.25).abs() < 1e-4, "{min}");
+        // The seconds hand: 15 s past the minute is a quarter turn past whole turns.
+        let a = seconds.def.angle(dial_values(&seconds, &m).0.unwrap());
+        assert!((a.rem_euclid(360.0) - 90.0).abs() < 0.05, "{a}");
+        // The hour hand turns twice a day: 13:30:15 stands just past the half hour.
+        let a = hours.def.angle(h);
+        assert!((a.rem_euclid(360.0) - 45.125).abs() < 0.05, "{a}");
+    }
+
+    #[test]
+    fn shaft_battery_and_door_dials_take_their_own_values() {
+        let m = HudModel {
+            shaft_rpm: Some([95.5, -40.0]),
+            battery_banks: Some([0.8, 0.3]),
+            tube_doors: vec![0.0, 0.0, 1.0, 0.25],
+            ..HudModel::default()
+        };
+        let value = |kind: i64| dial_values(&bare(kind, (0.0, 1.0), (0.0, 90.0)), &m).0;
+        assert_eq!(DialKind::of(2), DialKind::ShaftRpmPort);
+        assert_eq!(value(2), Some(95.5));
+        assert_eq!(value(3), Some(-40.0));
+        assert_eq!(value(37), Some(0.8));
+        assert_eq!(value(38), Some(0.3));
+        // Tube 3 (type 50) open, tube 4 a quarter open, tubes 5 and 6 absent: hidden.
+        assert_eq!(DialKind::of(50), DialKind::TubeDoor(2));
+        assert_eq!(value(48), Some(0.0));
+        assert_eq!(value(50), Some(1.0));
+        assert_eq!(value(51), Some(0.25));
+        assert_eq!(value(52), None);
+        assert_eq!(value(53), None);
+        // Without the instruments' values the needles hide.
+        let none = HudModel::default();
+        assert_eq!(
+            dial_values(&bare(2, (0.0, 1.0), (0.0, 90.0)), &none).0,
+            None
+        );
+        assert_eq!(
+            dial_values(&bare(37, (0.0, 1.0), (0.0, 90.0)), &none).0,
+            None
+        );
+    }
+
+    #[test]
+    fn every_type_the_sets_use_is_driven_but_the_dropped_knob() {
+        // The types of the three sets' dial files.
+        let used = (0..=5)
+            .chain(8..=9)
+            .chain(12..=43)
+            .chain(48..=53)
+            .chain([56]);
+        for t in used {
+            let driven = DialKind::of(t) != DialKind::Other;
+            assert_eq!(driven, !DialKind::DROPPED.contains(&t), "type {t}");
+        }
+        assert_eq!(DialKind::of(6), DialKind::Other);
     }
 
     #[test]

@@ -20,7 +20,10 @@ pub use station::*;
 pub struct HudModel {
     /// The current station (selects the pages under the HUD).
     pub station: Station,
-    /// Game clock, seconds since midnight (local time of the mission).
+    /// The HUD clock, seconds since midnight: the time of day at the boat's longitude (the
+    /// game fills it, `opensh_hud::game_hud::hud_clock`). The strip's hour and minute
+    /// readouts and the packs' clock hands (dial types 8 and 9) show it; the log, the
+    /// chronometer and every rule keep the game's own clock.
     pub clock: f64,
     /// Time compression factor.
     pub compression: u32,
@@ -62,6 +65,12 @@ pub struct HudModel {
     pub crush_depth: Option<f32>,
     /// Battery charge 0..1.
     pub battery: Option<f32>,
+    /// The fore and aft batteries' charge 0..1 (dial types 37 and 38); `None` hides
+    /// their needles.
+    pub battery_banks: Option<[f32; 2]>,
+    /// Port and starboard shaft revolutions per minute, signed (negative astern; dial
+    /// types 2 and 3); `None` hides their needles.
+    pub shaft_rpm: Option<[f32; 2]>,
     /// Fuel 0..1.
     pub fuel: Option<f32>,
     /// Compressed air, share of the capacity 0..1 (the dial shows it on its own kg/cm²
@@ -90,6 +99,9 @@ pub struct HudModel {
     pub contacts: usize,
     /// Torpedo tubes, bow tubes first.
     pub tubes: Vec<TubeModel>,
+    /// How far each tube's outer door is open, 0 shut ..= 1 open, in the order of `tubes`
+    /// (dial types 48–53); a tube without an entry hides its indicator.
+    pub tube_doors: Vec<f32>,
     /// Selected tube (index into `tubes`).
     pub selected_tube: usize,
     /// Torpedoes running (the launched-torpedo icons).
@@ -191,6 +203,8 @@ impl Default for HudModel {
             periscope_depth: 11.0,
             crush_depth: None,
             battery: None,
+            battery_banks: None,
+            shaft_rpm: None,
             fuel: None,
             compressed_air: None,
             co2: None,
@@ -203,6 +217,7 @@ impl Default for HudModel {
             visibility_hidden: false,
             contacts: 0,
             tubes: Vec::new(),
+            tube_doors: Vec::new(),
             selected_tube: 0,
             torpedoes_running: 0,
             torpedo_selected: None,
