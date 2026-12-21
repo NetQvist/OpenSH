@@ -756,4 +756,46 @@ mod tests {
         let night = cfg.crew_rate(&sight(0.14, 20_000.0), &cfg.watch, true, None);
         assert!(watch > 0.0 && night < watch, "{watch} {night}");
     }
+
+    /// The crew's haze dims a target by its distance over the visibility at every distance
+    /// and in every visibility: no step where the visibility passes the set's range.
+    #[test]
+    fn the_crews_haze_has_no_step_at_the_sets_range() {
+        let cfg = VisualConfig::default();
+        let rate = |distance: f64, visibility: f64| {
+            let sight = Sighting {
+                distance,
+                band: (0.0, 8000.0),
+                env: SensorEnvironment {
+                    daylight: 1.0,
+                    visibility,
+                    sea_state: 2.0,
+                },
+                area: 6000.0,
+                seen: 6000.0,
+                min_surface: 0.0,
+                target_speed: 0.0,
+                own_speed: 0.0,
+                target_share: 0.0,
+                own_share: 0.0,
+                eye: 10.0,
+                top: 12.0,
+                waves: 0.2,
+                wave_height: 0.1,
+            };
+            cfg.crew_rate(&sight, &cfg.watch, true, None)
+        };
+        let clear = rate(6000.0, 1.0e12);
+        assert!(clear > 0.0);
+        let (under, over) = (rate(6000.0, 7999.0), rate(6000.0, 8001.0));
+        assert!((over / under - 1.0).abs() < 0.01, "{under} {over}");
+        for visibility in [8001.0, 12_000.0, 20_000.0] {
+            let share = rate(6000.0, visibility) / clear;
+            let haze = 1.0 - 6000.0 / visibility * cfg.family_fog;
+            assert!(
+                (share - haze).abs() < 1e-6,
+                "{visibility} m: {share} {haze}"
+            );
+        }
+    }
 }

@@ -469,10 +469,21 @@ fn lookouts_need_a_watch() {
     w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
     let unmanned = detected_after(&mut w, 300.0);
     eprintln!("merchant at 4 km: watch on the bridge {seen:?} s, bridge empty {unmanned:?}");
-    assert!(seen.is_some());
     // The command room's bar over two still gives a half-strength lookout with the bridge
-    // empty: later than with the watch, not never.
-    assert!(unmanned.is_some_and(|t| t > seen.unwrap()));
+    // empty: later than with the watch, not never. (Both runs draw the same numbers, so one
+    // draw may serve both; the mean time tells them apart.)
+    assert!(seen.is_some_and(|s| unmanned.is_some_and(|t| t >= s)));
+    let mean = |empty: bool| {
+        let mut w = World::new(true, 0.0, 4000.0);
+        if empty {
+            w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));
+        }
+        w.run(5.0);
+        let t = w.state.sensors.time_to_detect(w.boat, w.ship);
+        t.expect("in reach")
+    };
+    let (manned, empty) = (mean(false), mean(true));
+    assert!(manned > 0.0 && empty > 1.5 * manned, "{manned} {empty}");
     // Without the command room too, nobody sees anything.
     let mut w = World::new(true, 0.0, 4000.0);
     w.crew_order(CrewCommand::ToQuarters(Compartment::Bridge));

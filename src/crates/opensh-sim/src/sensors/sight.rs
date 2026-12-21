@@ -699,7 +699,9 @@ impl VisualConfig {
             distance: s.distance,
             precise_range: set.precise_range.min(hi),
             max_range: hi,
-            fog: (v < hi).then_some((0.0, v.max(0.0))),
+            // The crew's haze counts at every distance, whatever the set's range (only the
+            // enemy's rule asks whether the visibility falls short of it).
+            fog: Some((0.0, v.max(0.0))),
             light: s.env.daylight,
             wave_height: s.wave_height,
             target_height: s.top,
