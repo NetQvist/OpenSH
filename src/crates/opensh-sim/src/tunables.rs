@@ -111,6 +111,12 @@ tunables! {
     /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
     PingBetrayalReach = "sensors.ping_betrayal_reach",
         crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;
+    /// Spacing of the terrain samples along a player sensor's line of sight (the floor source gives no cell size).
+    TerrainSampleStep = "sensors.terrain_sample_step",
+        crate::sensors::terrain_mask::SAMPLE_STEP, 10.0, 1000.0, "m", Ours;
+    /// Share of a target's height above the sea at which a player sensor's line of sight over the terrain ends.
+    TerrainTargetShare = "sensors.terrain_target_share",
+        crate::sensors::terrain_mask::TARGET_SHARE, 0.0, 1.0, "x", Reference;
     /// Half the opening a searchlight without a lamp record (a shore site's) lights within.
     SearchlightUnrecordedHalfAngle = "sensors.searchlight_unrecorded_half_angle",
         crate::searchlight::UNRECORDED_HALF_ANGLE_DEG, 0.5, 45.0, "deg", Guess;

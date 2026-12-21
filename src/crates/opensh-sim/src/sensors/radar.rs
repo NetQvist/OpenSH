@@ -367,6 +367,11 @@ impl RadarState {
         self.rows.get(id.index()).map_or(&[], |r| &r.tracks)
     }
 
+    /// Held contacts of a unit's radar for writing (`super::terrain_mask`).
+    pub(super) fn tracks_mut(&mut self, id: UnitId) -> Option<&mut Vec<RadarTrack>> {
+        self.rows.get_mut(id.index()).map(|r| &mut r.tracks)
+    }
+
     /// Whether `observer`'s radar holds `target`.
     pub fn holds(&self, observer: UnitId, target: UnitId) -> bool {
         self.tracks(observer).iter().any(|t| t.target == target)

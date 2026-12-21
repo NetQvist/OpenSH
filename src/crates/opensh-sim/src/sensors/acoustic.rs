@@ -650,6 +650,16 @@ impl AcousticState {
         }
     }
 
+    /// The hydrophone's and the sonar's track tables (`super::terrain_mask`).
+    pub(super) fn tables(&self) -> [&TrackTable; 2] {
+        [&self.hydro, &self.sonar]
+    }
+
+    /// [`AcousticState::tables`] for writing.
+    pub(super) fn tables_mut(&mut self) -> [&mut TrackTable; 2] {
+        [&mut self.hydro, &mut self.sonar]
+    }
+
     /// True if `observer` hears `target` on its hydrophone (contact held).
     pub fn hears(&self, observer: UnitId, target: UnitId) -> bool {
         self.hydrophone_fix(observer, target).is_some()

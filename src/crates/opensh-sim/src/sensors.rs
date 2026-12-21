@@ -39,6 +39,7 @@ mod rows;
 mod save;
 mod sight;
 mod table;
+pub mod terrain_mask;
 pub mod warning;
 
 use observer::*;
@@ -561,6 +562,8 @@ pub(crate) struct VisualScratch {
     visit: IdSet,
     /// Per block of the passes: its visit buffer and events.
     lanes: Vec<(IdSet, Vec<SimEvent>)>,
+    /// The player boats' tracks before this tick's passes (`terrain_mask`).
+    terrain: terrain_mask::Before,
 }
 
 /// What a target shows this tick, whoever looks (computed once per target and tick).

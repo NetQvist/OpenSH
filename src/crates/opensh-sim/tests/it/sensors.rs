@@ -724,3 +724,124 @@ fn the_wolfpack_rule_leaves_ordinary_eyes_alone() {
         );
     }
 }
+
+/// Open sea 100 m deep with a block of land `height` m high over x in `x` and z in `z`.
+#[derive(Debug)]
+struct Island {
+    x: (f64, f64),
+    z: (f64, f64),
+    height: f64,
+}
+
+impl opensh_sim::seabed::SeabedSource for Island {
+    fn depth_at(&self, x: f64, z: f64) -> Option<f64> {
+        let inside = (self.x.0..=self.x.1).contains(&x) && (self.z.0..=self.z.1).contains(&z);
+        Some(if inside { -self.height } else { 100.0 })
+    }
+}
+
+fn set_island(state: &mut SimState, island: Island) {
+    state.set_seabed(Some(std::sync::Arc::new(island)));
+}
+
+/// The boat's watch loses a merchant crossing behind a 50 m island at once and finds her
+/// again past it; nothing is reported of her while she is hidden.
+#[test]
+fn a_ship_behind_an_island_is_lost_and_found_again() {
+    let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+    // 2 km north, 1 km wide: the line to the merchant 4 km north crosses it while she is
+    // within about 1050 m of the boat's meridian.
+    set_island(
+        &mut state,
+        Island {
+            x: (-500.0, 500.0),
+            z: (-2100.0, -1900.0),
+            height: 50.0,
+        },
+    );
+    let mut events = Vec::new();
+    let mut held = Vec::new();
+    // She runs east at 10 m/s from 3 km west of the meridian (moved by hand each tick).
+    for k in 0..(600.0 * 20.0) as u64 {
+        let t = k as f64 / 20.0;
+        state.bodies[merchant.index()].position.x = -3000.0 + 10.0 * t;
+        step(&mut state, &[], &mut events);
+        held.push((t, state.sensors.holds(boat, merchant)));
+    }
+    let gained = first(&events, true, boat, merchant).expect("seen before the island");
+    let lost = first(&events, false, boat, merchant).expect("lost behind it");
+    assert!(gained < 190.0, "gained at {gained}");
+    assert!((190.0..=200.0).contains(&lost), "lost at {lost} s");
+    // Not held, and not gained again, while hidden.
+    assert!(
+        held.iter()
+            .all(|&(t, h)| !(200.0..=400.0).contains(&t) || !h)
+    );
+    let regained = events
+        .iter()
+        .filter(|e| {
+            matches!(e.kind, SimEventKind::ContactGained { observer, target }
+                if observer == boat && target == merchant)
+        })
+        .map(|e| e.tick.seconds())
+        .find(|&t| t > lost)
+        .expect("found again past the island");
+    assert!(
+        (400.0..=520.0).contains(&regained),
+        "regained at {regained} s"
+    );
+    assert!(state.sensors.holds(boat, merchant));
+}
+
+/// The line of sight ends at 30 % of the target's height: a ship with 60 m masts behind a
+/// 15 m ridge is not seen though her masts stand clear of it; without the ridge she is.
+#[test]
+fn a_tall_ship_whose_low_point_is_hidden_is_not_seen() {
+    let tall = |ridge: bool| {
+        let (mut state, boat, merchant) = scenario(4000.0, 0.0);
+        let mut dims = state.damage.hull(merchant).expect("a hull");
+        dims.height = 60.0;
+        state.damage.set_hull(merchant, dims);
+        if ridge {
+            set_island(
+                &mut state,
+                Island {
+                    x: (-1000.0, 1000.0),
+                    z: (-2050.0, -1950.0),
+                    height: 15.0,
+                },
+            );
+        }
+        let mut events = Vec::new();
+        run(&mut state, 300.0, &mut events);
+        first(&events, true, boat, merchant)
+    };
+    assert!(tall(false).is_some(), "seen without the ridge");
+    assert_eq!(tall(true), None, "hidden by the ridge");
+}
+
+/// The enemy's eyes have no terrain test: an escort sees the surfaced boat across the
+/// island that hides the escort from the boat's watch.
+#[test]
+fn terrain_never_hides_the_boat_from_the_enemy() {
+    let (mut state, boat, escort) = scenario(3000.0, 0.0);
+    set_island(
+        &mut state,
+        Island {
+            x: (-500.0, 500.0),
+            z: (-1600.0, -1400.0),
+            height: 50.0,
+        },
+    );
+    let mut events = Vec::new();
+    run(&mut state, 300.0, &mut events);
+    assert!(
+        first(&events, true, escort, boat).is_some(),
+        "the escort sees her"
+    );
+    assert_eq!(
+        first(&events, true, boat, escort),
+        None,
+        "the boat's watch does not"
+    );
+}

@@ -6,14 +6,19 @@ use super::*;
 pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     let tick = state.tick;
     let n = state.units.len();
+    let first_event = events.len();
     let mut scratch = std::mem::take(&mut state.scratch.visual);
     let brute = state.scratch.brute_force;
     let terms = visual_terms(state, events, &mut scratch, tick, n);
+    // The player boats' tracks as they stand before the passes, for the terrain filter.
+    let mut terrain = std::mem::take(&mut scratch.terrain);
+    terrain.note_eyes(state);
     visual_passes(state, events, &mut scratch, tick, n, brute, terms);
     state.scratch.visual = scratch;
     // Decoys move before the acoustic sets listen and ping (they may take them for the
     // boat); radars sweep before the receivers listen for them.
     decoy::update(state, events);
+    terrain.note_ears(state);
     acoustic::update(state, events);
     radar::update(state, events);
     warning::update(state, events);
@@ -21,6 +26,9 @@ pub fn update(state: &mut SimState, events: &mut Vec<SimEvent>) {
     // The enemy contact's 3 s grace: a round's catch drops the other sensors' older ones
     // (2.8 (A)).
     grace::update(state, events);
+    // Terrain hides the player boats' contacts of every sensor (the enemy's: never).
+    terrain_mask::update(state, events, &terrain, first_event);
+    state.scratch.visual.terrain = terrain;
     // The pings the player hears follow every sensor's look this tick (whether another
     // sensor has her decides how long a lost sonar contact still pings).
     acoustic::ping_sounds(state, events);
