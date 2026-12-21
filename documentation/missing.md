@@ -77,7 +77,6 @@ Constants that a playtest could confirm, by priority: `open-values.md`.
 Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S each.
 - The units the player hit saved with a career patrol, so a ship that sinks after a load is
   still credited (`opensh` career run, `saves.md`).
-- A settings line of any length read whole (`opensh-formats` INI dialect).
 - Career and crew lists of any length: more flotillas, aces, ships sunk or longer names than
   any set ships (`opensh-campaign`).
 
@@ -116,6 +115,18 @@ Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S
 - **Sound** (`audio/open-items.md` "Open items", `game/sound.md`): how the game picks music
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
   levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Open.
+- **Teaching overlays** (`game/teaching.md`): no lessons for the museum; the gun lessons
+  check reaching the station, not the station page's own steps; the course page's check
+  box sits at a place of our own, not yet seen in the OAE and GWX layouts. S;
+  `opensh-hud`, `opensh-ui`. Open.
+- **Interface scale** (`game/accessibility.md`): only the message log takes the text size
+  (no captions yet); pieces that hold pop-ups outside their box (the orders menu, GWX's
+  officers group) barely grow. S; `opensh-ui`.
+- **Data checker** (`game/data-checker.md`): map symbol and menu item references are not
+  checked, nor crew animations against the figure models. S–M; `opensh-inspect`.
+- **Mod options page** (`game/front-end.md`, "Mod options"): each inspection reads the base
+  data roots again (0.1–0.2 s on stock in a debug build); a base VFS kept while the page is
+  open would make it instant. S; `opensh`, `opensh-app`.
 - **Watch view**: `Watch_view` shows the bridge (its page id is the conning deck's); the
   WATCH title (3725) and camera dummy are not read. S; `opensh-present`, `opensh`. Open.
 

@@ -123,6 +123,12 @@ rule!(
     Warning,
     "a unit CrewRating outside 0..4"
 );
+rule!(
+    EMPTY_ARC,
+    "range-empty-arc",
+    Warning,
+    "a sensor bearing window with equal ends (covers nothing)"
+);
 
 /// The group's rules.
 pub static RULES: &[&Rule] = &[
@@ -142,6 +148,7 @@ pub static RULES: &[&Rule] = &[
     &MAX_PARTICLES,
     &SIDE,
     &CREW_RATING,
+    &EMPTY_ARC,
 ];
 
 /// The entry that gives `key`'s value (the last one, as [`Section::get`]).

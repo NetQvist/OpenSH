@@ -94,6 +94,7 @@ library index (`opensh-assets`), the air groups (`opensh-campaign`).
 | `range-max-particles` | warning | A particle stream (`ParticleGenerator`, `FastParticleGenerator`) with `MaxParticles` 0 or less. |
 | `range-side` | warning | A unit `Side` other than 0, 1 or 2. |
 | `range-crew-rating` | warning | A unit `CrewRating` outside 0..4. |
+| `range-empty-arc` | warning | A sensor bearing window with equal ends (`BearingMin` equal to `BearingMax`), which OpenSH reads as covering nothing (`simulation/sensors-radar.md`). |
 
 ### Portability
 
@@ -172,7 +173,7 @@ longer (every replaced settings file is compared record by record).
 ## Tests
 
 - Unit tests, one or more per rule: `opensh-inspect` `check::tests` (`cargo test -p opensh-inspect --bins`).
-- The synthetic data set (data-robustness test 13): `check::tests::synthetic_data_reports_every_rule_in_its_file`
+- The synthetic data set: `check::tests::synthetic_data_reports_every_rule_in_its_file`
   writes a base layer and a mod layer to a temporary folder, one faulty file per rule, and checks that
   every rule is reported in its file and that valid names stay quiet.
 - Real data: `it::real_check` (above), and `real_check_strict_turns_the_warnings_into_errors`.

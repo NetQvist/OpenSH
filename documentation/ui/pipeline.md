@@ -177,8 +177,8 @@ HUD page's canvas (`documentation/game/event-camera.md`, "Event camera").
 **Drags.** Every press in the interface (the weapons page's torpedoes, the crew page's and
 the barracks' men, the packs' chart sheets and protractor disc, the maps) becomes a drag by
 one rule, `placement::drag_started`: the
-pointer's travel from the press point, converted to layout pixels with the page's
-placement scale (the UI scale included; the maps use the chart's layout scale), is more
+pointer's travel from the press point, converted to layout pixels with the scale its
+piece is drawn at (`Placed::scale`, the HUD scale included; the maps use the chart's layout scale), is more
 than 4 across or more than 3 down or up (*reference*; per axis). A press that stays inside
 is a click; a drag stays one until released. While a picture is dragged (`Hud::dragging`,
 `ScreenStack::dragging`) the window shows the data's `Drag` cursor

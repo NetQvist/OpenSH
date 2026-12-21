@@ -34,11 +34,10 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
   required; `prints` is written when the game knows the data (a save without it loads as
   before); `build` and `written` are informational.
 - **Layer fingerprints** (`replay::layer_fingerprints`, via `career::save_profile`): per
-  root, 64-bit FNV-1a over the lower-case paths and sizes of the files it supplies
-  (`Vfs::files_from_layer`), in path order, as the replay's whole-data fingerprint. A file
-  added, removed or resized changes it; a same-size edit does not. Every save kind writes
-  them; the patrol loader compares them ("Restoring"). Replays keep `replay.data`, the
-  multiplayer hello is unchanged.
+  root, 64-bit FNV-1a over the lower-case paths and sizes of the files it supplies, in path
+  order, as the replay's whole-data fingerprint: a file added, removed or resized changes
+  it, a same-size edit does not. Every save kind writes them; the patrol loader compares
+  them ("Restoring"). Replays keep `replay.data`; the multiplayer hello is unchanged.
 - **Body**: the kind's own members beside the header, read and written through `SaveDoc`
   (`put`, `read`, `read_into`). Unknown keys are ignored; a missing key takes its default;
   a value of the wrong type is an error naming its member and path

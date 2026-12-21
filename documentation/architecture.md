@@ -25,10 +25,12 @@ above the highest layer it depends on):
               (core, formats, (core, formats, (core, formats,  (core,        (core)        (core)       (vfs; dev-
                memtrack, vfs)  memtrack, vfs)  memtrack, vfs)   formats)                                 dependency only)
  layer 0   opensh-core   opensh-vfs   opensh-formats   opensh-memtrack   opensh-net
- tool      opensh-inspect (bin; formats, vfs)
+ tool      opensh-inspect (bin; assets, campaign, formats, sim, vfs)
 ```
 
-A crate depends only on crates in lower layers. `opensh-inspect` needs only layer 0.
+A crate depends only on crates in lower layers. `opensh-inspect`, a tool beside the layers,
+reads the data through the game's own readers (assets, simulation, campaign) for its `check`
+subcommand, so the checker and the game never disagree on a file.
 The window event loop and the headless scripted runner live in `opensh` (`window/`,
 `headless.rs`), not in a shared crate: `opensh-app` is the shell the game and the viewer
 share (logging, data roots, profiles, sea, terrain and harbour setup), not a loop.
@@ -62,7 +64,7 @@ without the sound engine, so the maps and the presentation do not pull audio in.
 | `opensh-app` | lib, layer 3 | shared application shell: logging setup, data roots and mod layers (`--data` / `OPENSH_DATA`, `--mod` / `OPENSH_MODS`), data profiles (`profile`: stock/OAE/GWX detection, per-profile settings from `profiles/<id>.ini` plus the user's override), key bindings (`keys`: the data's keyboard command files, the pack keys, the `keys.ini` overrides read and written; what a command does is `opensh_present::keymap`), screenshot writing (PNG/JPG), unit-to-scene import, renderer options from flags, F1 controls panel and overlay colours, the sea (wave grids on a worker thread or synchronous), the land in a frame (`coast`: ground textures, `TerrainStream` with an upload cap), harbours (`harbour`: `HarbourKit`, `TerrainGround`) and the data's cloud textures (`clouds`); reads the unit and effect data through `opensh-fxdata`; used by the viewer and the game |
 | `opensh-fxdata` | lib, layer 3 | unit and effect data as renderer inputs, read at load from a unit's `.dat`/`.val` and the particle library: `wake_strip`, `ship_spray`, `hull_bubbles`, `prop_wash`, `torpedo_bubbles`, `funnel_smoke`, `data_effects` (weapons' effects), `charge_bursts`, `air_effects`, `sinking` (hull halves, debris, particle sprites), `combat_sprites`, `visual_damage`, `hull` (extent, funnel outlets), `textures` (a TGA as a renderer texture); depends on assets, render, formats, core and vfs; used by `opensh-app`, `opensh-present` and `opensh-viewer`; the game reads it through them |
 | `opensh-viewer` | bin | orbit and first-person cameras, F1 controls list, model search and swap; demo or data scene, headless `--screenshot` (PNG/JPG) or a winit window with orbit camera; plays model animation clips (`P`, `,`/`.`, `--anim`, `--anim-time`); the model at sea with wake, funnel smoke, fire and torpedo hits (`--ocean`, `--wake`, `--smoke`, `--fire`, `--hit`) |
-| `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `morphs` (every morph track with its target, keys and frame size), `tga` (`--png` writes the decoded image) subcommands over the VFS; `crop` enlarges part of a screenshot (no data root) |
+| `opensh-inspect` | bin | `files`, `ini`, `records`, `scene`, `morphs` (every morph track with its target, keys and frame size), `tga` (`--png` writes the decoded image), `check` (the data checker, `game/data-checker.md`) subcommands over the VFS; `crop` enlarges part of a screenshot (no data root) |
 | `opensh-net` | lib, layer 0 | multiplayer networking: the message set (session settings, lobby, start, tick-stamped orders as text, hashes, results), length-prefixed binary frames over TCP (never panics on bad bytes), the host's session (accept, hello checks, lobby, kick, lock, broadcast, keep-alive, slowest acknowledged tick) and the client's connection, on `std` threads with channels; knows no simulation |
 | `opensh-memtrack` | lib, layer 0 | memory accounting (`game/memory.md`): an optional counting global allocator that charges live heap bytes to subsystem tags, its report, the process's private bytes; the one crate with `unsafe` (`#![deny]` plus a reasoned `allow` on the allocator and the OS calls) |
 | `opensh-audio` | lib, layer 1 | Sound engine (`audio/README.md`): sound bank from the data's sound table (lazy decode, LRU byte budget), own real-time mixer in the device callback (voices, buses, 3D pan and attenuation from the table's radii, Doppler, environment/occlusion low-pass), device / null / offline backends, voice-line index; `play` example |

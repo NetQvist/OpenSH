@@ -190,7 +190,8 @@ pub fn repeated_sections(path: &str, ini: &Ini) -> Vec<Finding> {
 }
 
 /// `port-arc-north`: a sensor set's (`SensorData`) bearing windows written across north
-/// (`BearingMin` above `BearingMax`).
+/// (`BearingMin` above `BearingMax`); and `range-empty-arc`, a window with equal ends, which
+/// covers nothing (`documentation/simulation/sensors-radar.md`).
 pub fn sensor_arcs(path: &str, set: &str, tree: &PropertyTree) -> Vec<Finding> {
     let Some(windows) = tree.get("Bearing").and_then(Value::as_array) else {
         return Vec::new();
@@ -200,6 +201,17 @@ pub fn sensor_arcs(path: &str, set: &str, tree: &PropertyTree) -> Vec<Finding> {
         .filter_map(|w| {
             let min = w.get("BearingMin").and_then(Value::as_number)?;
             let max = w.get("BearingMax").and_then(Value::as_number)?;
+            // Equal ends, as the simulation reads them (`360..0` too).
+            if opensh_sim::sensors::library::empty_windows(&[(min, max)]) == 1 {
+                return Some(Finding::new(
+                    &super::ranges::EMPTY_ARC,
+                    path,
+                    format!(
+                        "sensor `{set}`: arc {min}..{max} degrees has equal ends; OpenSH \
+                         reads it as covering nothing"
+                    ),
+                ));
+            }
             (min > max).then(|| {
                 Finding::new(
                     &ARC_NORTH,

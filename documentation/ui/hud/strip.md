@@ -72,7 +72,9 @@
   falls more than a tenth short of it (`opensh_hud::game_hud::compression_shown`; never a
   rate it does not reach). The green item while the factor can still go up, the red
   one (orange) at the highest allowed (`HudModel::compression_at_max`, set by
-  the window from the data set's `Maximum`; the transit levels above it show red too). Paused shows 0 in green (0 is never the top factor); unpausing returns to 1x, not the earlier factor
+  the window from the highest level offered, `CompressionLimits::top`: the data set's
+  `Maximum`, or the top transit level when the transit levels are on). Paused shows 0 in
+  green (0 is never the top factor); unpausing returns to 1x, not the earlier factor
   (`SimLink::toggle_pause`). The P button (`Pause`, `MnID` 0x3F010009) is bound to `TogglePause`,
   the Backspace order. `compression_limited` (the achieved rate shown) is carried but picks
   no colour.

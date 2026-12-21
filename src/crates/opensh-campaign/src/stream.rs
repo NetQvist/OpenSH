@@ -176,7 +176,9 @@ impl Streamer {
     }
 
     /// Marks a group as no longer active without a `left` report (e.g. the game removed it
-    /// after it was sunk); it can enter again only under a new key.
+    /// after it was sunk). The next update offers it again under the same key while it is
+    /// still inside the radius, so the caller filters what it removed for good (the game
+    /// uses [`Self::update_with`] and leaves sunk ships out itself).
     pub fn forget(&mut self, key: &GroupKey) {
         self.active.remove(key);
     }

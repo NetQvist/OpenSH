@@ -21,7 +21,7 @@
   the achieved rate (simulated seconds per wall second, measured over half a second) when
   it falls more than a tenth short of the level asked, never a rate the simulation does not
   reach (`opensh_hud::game_hud::compression_shown`; the text overlay's clock line names both,
-"running x…"). Between batches it sleeps on the order channel until the next
+  "running x…"). Between batches it sleeps on the order channel until the next
   tick is due (at least 4 ms, which keeps batches and publishes few at high compression), so
   an order applies at the next tick. A batch that ended behind its pacing (the next tick
   already due, or a backlog dropped) does not sleep: the next batch starts at once, the
@@ -156,9 +156,6 @@ which the thread gives as `Command::HoldFatigue`, recorded with the other orders
 something needs attention the compression drops, which changes only the pacing.
 
 How it is tested (`sim_thread/tests.rs`): the same game runs through the thread's own
-batches on a fake clock at ×1, ×8, ×128 and ×1024, with the frame taking the mailbox at 60,
-144, 30 and 60 frames a second and the thread waking up to 2 ms late after its waits, so the
-batches run 1, 1, about 10 to 16 and about 80 to 125 ticks each. The full state hash (every field
 batches on a fake clock at ×1, ×8, ×128, ×1024 and the transit level ×4096, with the frame
 taking the mailbox at 60, 144, 30, 60 and 60 frames a second and the thread waking up to
 2 ms late after its waits, so the batches run 1, 1, about 10, about 80 to 120 and some 330

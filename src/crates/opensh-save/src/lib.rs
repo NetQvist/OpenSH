@@ -9,13 +9,15 @@
 //!   "format": 1,
 //!   "kind": "career",
 //!   "layers": [],
+//!   "prints": ["1f0c...", ...],
 //!   "profile": "stock",
 //!   "written": "2026-12-12T10:30:00Z"
 //! }
 //! ```
 //!
-//! - the [`Header`] members: the format, the [`Kind`], the data profile and mod layers
-//!   ([`SaveProfile`]), the build that wrote it, the write time;
+//! - the [`Header`] members: the format, the [`Kind`], the data profile, its mod layers and
+//!   every data root's fingerprint ([`SaveProfile`]), the build that wrote it, the write
+//!   time;
 //! - the kind's sections (every other member), read and written by the kind's own code
 //!   through [`SaveDoc`]; state types derive `serde::Serialize`/`Deserialize` and are turned
 //!   into values and loaded back in place by [`json`].

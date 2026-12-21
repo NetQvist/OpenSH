@@ -178,6 +178,10 @@ fn sensor_sweep_and_arcs() {
             ("BearingMin", Value::Float(0.0)),
             ("BearingMax", Value::Float(90.0)),
         ]),
+        props(vec![
+            ("BearingMin", Value::Float(45.0)),
+            ("BearingMax", Value::Float(45.0)),
+        ]),
     ]);
     let set = tree(
         "SensorData",
@@ -193,7 +197,7 @@ fn sensor_sweep_and_arcs() {
     );
     assert_eq!(
         ids(&portability::sensor_arcs("s.dat", "Set", &set)),
-        ["port-arc-north"]
+        ["port-arc-north", "range-empty-arc"]
     );
     let still = tree(
         "SensorData",
@@ -798,13 +802,23 @@ fn library_file() -> Vec<u8> {
     let mut f = File::new();
     f.material(0x20, "Paint", "gone.tga");
     f.node(1, 0, "Radar", &[0x20]);
-    let arc = item(
-        &[
-            prop("BearingMin", &f32b(340.0)),
-            prop("BearingMax", &f32b(20.0)),
-        ]
-        .concat(),
-    );
+    let arc = [
+        item(
+            &[
+                prop("BearingMin", &f32b(340.0)),
+                prop("BearingMax", &f32b(20.0)),
+            ]
+            .concat(),
+        ),
+        item(
+            &[
+                prop("BearingMin", &f32b(45.0)),
+                prop("BearingMax", &f32b(45.0)),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
     f.controller(
         10,
         1,
@@ -972,6 +986,7 @@ fn synthetic_data_reports_every_rule_in_its_file() {
         ("range-side", "data/SingleMissions/M1/M1.mis"),
         ("range-side", "data/Campaigns/Campaign/Campaign_RND.mis"),
         ("range-crew-rating", "data/SingleMissions/M1/M1.mis"),
+        ("range-empty-arc", "data/Library/Things.dat"),
         ("port-padded-flag", "data/Cfg/Flags.cfg"),
         ("port-long-line", "data/Cfg/Long.cfg"),
         ("port-comment-first", "data/Sea/NArmed/NArmed.eqp"),
