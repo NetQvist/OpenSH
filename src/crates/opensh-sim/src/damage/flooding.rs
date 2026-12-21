@@ -45,6 +45,12 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
         state.damage.rows[i].crush_spread = Drawn(Some(crush_spread(state, id)));
     }
     let crush = state.damage.crush_depth(id);
+    // The centre of gravity's height above the keel datum: the `.sim`'s `gc_height`
+    // (*data*), else half the surfaced draught (`physics::vertical::gc_height`).
+    let gc = match &state.class_of(id).params {
+        ClassParams::Submarine(p) => crate::physics::vertical::gc_height(p),
+        _ => 0.0,
+    };
     let body = state.bodies[i];
     let tick = state.tick;
     // The pumps move ballast and trim water only, never flood water (twoteam/
@@ -77,8 +83,9 @@ pub(super) fn boat_upkeep(state: &mut SimState, id: UnitId, events: &mut Vec<Sim
     }
     row.pumping = false;
     let keel = keel_of(row, &body);
-    // The centre of mass: half the surfaced draught above the keel (*our reading*, A?).
-    let centre = keel - 0.5 * row.depths.map_or(0.0, |d| d.keel);
+    // The hull wears by the depth of her centre of gravity: the keel datum less `gc_height`,
+    // the depth the physics carries her weight at (`physics::vertical::sections_at`).
+    let centre = keel - gc;
     if let Some(crush) = crush
         && centre > CRUSH_START * crush
     {
@@ -324,5 +331,80 @@ fn mark_dry(row: &mut Row, hull: &Hull, body: &Body) {
             let low = |along: f64| body.position.y + along * sin - hull.dims.draft * cos;
             low(lo).min(low(hi)) >= 0.0
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::physics::{HullDims, ShipParams, SubmarineParams};
+    use crate::state::{Body, ClassParams, Side, SimState, UnitClass, UnitId, UnitKind};
+    use glam::DVec3;
+
+    /// A VIIC-sized boat (300 m crush depth from her `MaxDepth`, gauge datum 4.8 m) whose
+    /// centre of gravity lies `gc` above her keel.
+    fn boat(gc: f64) -> (SimState, UnitId) {
+        let mut state = SimState::new(5);
+        let mut p = SubmarineParams {
+            ship: ShipParams {
+                hull: HullDims {
+                    length: 67.1,
+                    beam: 6.2,
+                    draught: 4.8,
+                },
+                mass: 761.0e3,
+                gc_height: gc,
+                ..ShipParams::default()
+            },
+            submerged_mass: 865.0e3,
+            sim_surfaced_draught: 4.8,
+            submerged_draught: 6.4,
+            ..SubmarineParams::default()
+        };
+        p.depths.keel = p.surfaced_draught();
+        let class = state.add_class(UnitClass {
+            name: "boat".into(),
+            model: String::new(),
+            params: ClassParams::Submarine(p),
+        });
+        let id = state.spawn(
+            "boat",
+            UnitKind::Submarine,
+            Side::Axis,
+            class,
+            false,
+            Body::default(),
+        );
+        (state, id)
+    }
+
+    /// The hull's integrity after `seconds` with the boat's keel held at `keel` m.
+    fn held(gc: f64, keel: f64, seconds: f64) -> f64 {
+        let (mut state, id) = boat(gc);
+        let mut events = Vec::new();
+        for _ in 0..(seconds * crate::time::TICKS_PER_SECOND as f64) as usize {
+            // Pinned, at rest (the physics would not take her there).
+            state.bodies[id.index()] = Body {
+                position: DVec3::new(0.0, -(keel - 4.8), 0.0),
+                ..Body::default()
+            };
+            crate::step(&mut state, &[], &mut events);
+        }
+        state.damage.integrity(id)
+    }
+
+    /// The crush wear starts where the centre of gravity (the keel datum less `gc_height`)
+    /// reaches seven tenths of the crush depth, not at half the surfaced draught.
+    #[test]
+    fn crush_wear_starts_at_the_centre_of_gravity_depth() {
+        let (state, id) = boat(1.0);
+        let start = super::CRUSH_START * state.damage.crush_depth(id).unwrap();
+        // The centre of gravity half a metre short of the start: whole.
+        assert_eq!(held(1.0, start + 1.0 - 0.5, 10.0), 1.0);
+        // Half a metre past it: worn, though half the draught above the keel (2.4 m) would
+        // still lie short of the start.
+        assert!(held(1.0, start + 1.0 + 0.5, 10.0) < 1.0);
+        // A higher centre of gravity lies shallower: the same keel wears it less.
+        let keel = start + 3.0;
+        assert!(held(2.4, keel, 10.0) > held(1.0, keel, 10.0));
     }
 }

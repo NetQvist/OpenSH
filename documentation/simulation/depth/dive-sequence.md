@@ -50,7 +50,12 @@
     draught) / (1.2 × submerged draught − surfaced draught), between empty and full
     (`SubmarineParams::ballast_share`; Class600's 12 m order gives about 0.58): deep orders
     fill it, an order not much deeper than the hull leaves it part full and she rides low,
-    one shallower than the surfaced draught empties it. "Maintain" keeps it as it
+    one shallower than the surfaced draught empties it. A periscope-depth order fills it in
+    every stock boat (stock VIIC: (12 − 4.8) / (7.68 − 4.8), well past full) and the packs'
+    own; boats whose `.sim` submerged draught lies at or below periscope depth keep it part
+    full there (the packs' Class600, S, T, Shch and Gato 0.47-0.62, XXIII 0.33, GWX's VIIC/41
+    0.74 and Undine 0.77). The packs' VIIF, whose `.sim` surfaced draught is 12 m, takes its
+    12 m periscope order as an order to the surface. "Maintain" keeps it as it
     is shallower than the submerged draught and fills it below. The vents let water in at
     the `.sim`'s `ManBT_flood_speed` read as litres a second (the full rate: a VIIC's
     104 long tons in 10.6 s, `SubmarineHandling::flood_time`) times the sea pressure's share at the

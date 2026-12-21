@@ -5,7 +5,9 @@
 //! at ±0.4 L and 0) give three excitations: the mean height (heave), the bow-minus-stern
 //! slope (pitch) and the mean slope across (roll). Each drives a second-order hull response
 //! (natural period from the class's mass, dimensions and centre of gravity; damping ratio
-//! per motion): the hull follows the drawn sea in full. A floating hull follows the surface
+//! per motion): the hull meets the drawn sea's heights and slopes times the data's
+//! `Waves amplitude` ([`Ride::amplitude`]), faded with depth ([`depth_fade`]); the drawn sea
+//! and the water the sensors read stay whole. A floating hull follows the surface
 //! through its waterplane; a boat going under loses that grip with the share of its
 //! waterplane still out of the water (`Ride`, [`waterplane_share`]) and a dived boat does
 //! not move with the waves at all (the observer: submerged, the boat is not affected by the
@@ -71,6 +73,20 @@ pub const WARM_ITERATIONS: usize = 1;
 pub const MIN_MOTION: f64 = 0.01;
 /// Bow and stern stations at ± this share of the length from midship.
 pub const STATION: f64 = 0.4;
+/// The depth fade's factor: the waves a hull meets at depth `d` are the surface's ×
+/// `1 / (1 + 1.85·(a·d)²)`, `a` the data's `Waves attenuation` ([`depth_fade`]).
+/// *Reference.*
+pub const DEPTH_FADE: f64 = 1.85;
+
+/// Share of the surface's waves a hull whose reference point lies `depth` m down meets,
+/// with the data's `Waves attenuation` `attenuation` (`Sim.cfg [Mech]`; stock and GWX
+/// 0.03, OAE 0.06): `1 / (1 + DEPTH_FADE·(attenuation·depth)²)`, 1 at the surface and
+/// above (*reference*). It falls off more gently than an exponential near the surface.
+pub fn depth_fade(attenuation: f64, depth: f64) -> f64 {
+    let x = attenuation.max(0.0) * depth.max(0.0);
+    1.0 / (1.0 + DEPTH_FADE * x * x)
+}
+
 /// Sea water density (kg/m³).
 pub const RHO: f64 = 1025.0;
 /// Added mass in heave as a share of the mass. *Guess* (strip theory gives 0.5–1.2 for
@@ -245,9 +261,15 @@ pub struct WaveView {
     pub active: bool,
     /// The wave offset on the calm-water pose.
     pub pose: WavePose,
-    /// Surface height above mean sea level at midship (m; 0 when not sampled).
+    /// The drawn surface's height above mean sea level at midship (m; 0 when not sampled):
+    /// the water the periscopes, snorkel and tower meet.
     pub surface: f64,
-    /// Bow-up slope angle of the surface along the hull (rad; 0 when not sampled).
+    /// The water the hull meets at midship (m; 0 when not sampled): the drawn height ×
+    /// `Waves amplitude` ([`Ride::amplitude`]). Her sections and screws are judged against
+    /// it.
+    pub hull_surface: f64,
+    /// Bow-up slope angle of the water the hull meets along her (rad; 0 when not sampled):
+    /// the drawn slope × `Waves amplitude`.
     pub slope: f64,
 }
 
@@ -255,11 +277,13 @@ pub struct WaveView {
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Excitation {
-    /// At the surface: mean height (m), bow-up slope angle and starboard-down slope angle
-    /// (rad).
+    /// The water the hull meets (the drawn sea × `Waves amplitude`): mean height (m),
+    /// bow-up slope angle and starboard-down slope angle (rad).
     surface_motion: [f64; 3],
-    /// Midship surface height (m).
+    /// Midship height of the drawn surface (m).
     surface: f64,
+    /// Midship height of the water the hull meets (m).
+    hull_surface: f64,
 }
 
 impl Excitation {
@@ -269,6 +293,7 @@ impl Excitation {
         Self {
             surface_motion: g(self.surface_motion, other.surface_motion),
             surface: f(self.surface, other.surface),
+            hull_surface: f(self.hull_surface, other.hull_surface),
         }
     }
 }
@@ -290,19 +315,26 @@ pub(crate) struct Ride {
     /// The field's height scale where the hull is (`weather::local_sea`; 1: the field as
     /// it is): heights and slopes are scaled by it, as the renderer draws them.
     pub scale: f64,
+    /// The data's `Waves amplitude` (`Sim.cfg [Mech]`; stock and GWX 0.5, OAE 0.7; *data*):
+    /// the share of the drawn sea's heights and slopes the hull meets, her motion, her
+    /// sections and her screws alike. The drawn sea and the water over her masts stay
+    /// whole.
+    pub amplitude: f64,
     /// The sample rate: the place in [`RATES`] (0 for a `fine` ride).
     pub rate: usize,
 }
 
 impl Ride {
-    /// A floating hull: the surface excitation with `gain`.
-    pub fn surface(gain: f64) -> Self {
+    /// A floating hull: the surface excitation with `gain`, meeting `amplitude` of the
+    /// drawn sea ([`Ride::amplitude`]).
+    pub fn surface(gain: f64, amplitude: f64) -> Self {
         Self {
             gain,
             waterplane: 1.0,
             sense: false,
             fine: false,
             scale: 1.0,
+            amplitude,
             rate: 0,
         }
     }
@@ -347,8 +379,11 @@ pub(crate) struct WaveRow {
     next: Excitation,
     /// Response states (value, rate): heave, pitch, roll.
     motion: [(f64, f64); 3],
+    /// The drawn midship surface (m), as [`WaveView::surface`].
     surface: f64,
-    /// Bow-up slope of the surface along the hull (rad), as [`WaveView::slope`].
+    /// The water the hull meets at midship (m), as [`WaveView::hull_surface`].
+    hull_surface: f64,
+    /// Bow-up slope of the water the hull meets (rad), as [`WaveView::slope`].
     slope: f64,
     /// The displacement of the detailed sea found at the three stations by the last
     /// sample, when it was one of the detailed sea: the next sample's warm start.
@@ -397,6 +432,7 @@ impl WaveRow {
                 roll: r.0.clamp(-MAX_ANGLE[1], MAX_ANGLE[1]),
             },
             surface: self.surface,
+            hull_surface: self.hull_surface,
             slope: self.slope,
         }
     }
@@ -451,6 +487,7 @@ impl WaveRow {
             body,
             ride.every() as f64 * DT,
             ride.scale,
+            ride.amplitude,
         ))
     }
 
@@ -489,6 +526,7 @@ impl WaveRow {
             Excitation::default()
         };
         self.surface = input.surface;
+        self.hull_surface = input.hull_surface;
         self.slope = input.surface_motion[1];
         let u = input.surface_motion.map(|x| x * ride.gain);
         let mut still = true;
@@ -562,10 +600,12 @@ pub(crate) struct Stations {
     levels: [(f64, f64); 2],
     /// The level these stations sample (0, or 1 for [`Stations::second`]).
     level: usize,
+    /// The share of the drawn heights and slopes the hull meets ([`Ride::amplitude`]).
+    amplitude: f64,
 }
 
 impl Stations {
-    fn of(hull: &HullResponse, body: &Body, ahead: f64, scale: f64) -> Self {
+    fn of(hull: &HullResponse, body: &Body, ahead: f64, scale: f64, amplitude: f64) -> Self {
         let heading = body.heading + body.turn_rate * ahead;
         let centre = body.position + body.forward() * (body.speed * ahead);
         let fwd = DVec2::new(heading.sin(), -heading.cos());
@@ -578,6 +618,7 @@ impl Stations {
             half_station,
             levels: opensh_core::sea_scale::length_levels(scale),
             level: 0,
+            amplitude,
         }
     }
 
@@ -595,6 +636,8 @@ impl Stations {
 
     /// The excitation from the surface's height and slope at the three stations: the
     /// samples of the first level and, in a cross-fade, of the second ([`Stations::second`]).
+    /// The hull's motion is driven by the drawn heights and slopes × [`Ride::amplitude`];
+    /// the drawn midship height is kept whole for the sensors.
     pub(crate) fn excitation(
         &self,
         samples: [(f32, Vec2); 3],
@@ -614,14 +657,17 @@ impl Stations {
                 s.1 += t.1;
             }
         }
-        let [aft, mid, fore] = sum.map(|(height, slope)| (height, -slope.dot(self.stbd)));
+        let drawn = sum[1].0;
+        let a = self.amplitude;
+        let [aft, mid, fore] = sum.map(|(height, slope)| (a * height, -a * slope.dot(self.stbd)));
         Excitation {
             surface_motion: [
                 (aft.0 + 2.0 * mid.0 + fore.0) / 4.0,
                 ((fore.0 - aft.0) / (2.0 * self.half_station)).atan(),
                 ((aft.1 + mid.1 + fore.1) / 3.0).atan(),
             ],
-            surface: mid.0,
+            surface: drawn,
+            hull_surface: mid.0,
         }
     }
 }
@@ -711,6 +757,7 @@ mod level_tests {
             half_station: 40.0,
             levels: opensh_core::sea_scale::length_levels(scale),
             level: 0,
+            amplitude: 1.0,
         }
     }
 
@@ -732,5 +779,100 @@ mod level_tests {
         assert!((e.surface - (a0 + a1)).abs() < 1e-12);
         let roll = (-(0.5 * (a0 / l0 + a1 / l1))).atan();
         assert!((e.surface_motion[2] - roll).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod amplitude_tests {
+    use super::*;
+
+    /// Three stations 40 m apart along a hull heading along +x, starboard +z, meeting
+    /// `amplitude` of the drawn sea.
+    fn stations(amplitude: f64) -> Stations {
+        Stations {
+            points: [DVec2::new(-40.0, 0.0), DVec2::ZERO, DVec2::new(40.0, 0.0)],
+            stbd: DVec2::Y,
+            half_station: 40.0,
+            levels: opensh_core::sea_scale::length_levels(1.0),
+            level: 0,
+            amplitude,
+        }
+    }
+
+    /// A regular sea along the hull at time `t` (s): 1.5 m high, 110 m long, 8 s period;
+    /// the height and its slope at each station.
+    fn sea(st: &Stations, t: f64) -> [(f32, Vec2); 3] {
+        let (h, k, w) = (1.5, TAU / 110.0, TAU / 8.0);
+        st.points.map(|p| {
+            let phase = k * p.x - w * t;
+            (
+                (h * phase.cos()) as f32,
+                Vec2::new((-h * k * phase.sin()) as f32, 0.0),
+            )
+        })
+    }
+
+    /// Heave and pitch RMS of a hull riding `sea` with `amplitude` for 120 s after 60 s,
+    /// and her last view.
+    fn ride(amplitude: f64) -> ([f64; 2], WaveView) {
+        let hull = HullResponse {
+            length: 100.0,
+            beam: 6.2,
+            periods: [5.2, 5.7, 4.4],
+            gm: 0.9,
+            kg: 2.4,
+        };
+        let mut row = WaveRow::of(Some(hull));
+        let st = stations(amplitude);
+        let mode = Mode::Ride(Ride::surface(1.0, amplitude));
+        let (warm, n) = (1200, 2400);
+        let mut sum = [0.0; 2];
+        for k in 0..warm + n {
+            let tick = Tick(k);
+            let sample = row
+                .sample_due(0, tick, mode)
+                .map(|_| st.excitation(sea(&st, (k + 1 + SAMPLE_TICKS) as f64 * DT), None));
+            row.step(tick, mode, sample);
+            if k >= warm {
+                let p = row.view().pose;
+                sum[0] += p.heave * p.heave;
+                sum[1] += p.pitch * p.pitch;
+            }
+        }
+        (sum.map(|s| (s / n as f64).sqrt()), row.view())
+    }
+
+    #[test]
+    fn a_hull_in_a_sea_of_half_amplitude_heaves_half_as_much() {
+        let (full, whole) = ride(1.0);
+        let (half, halved) = ride(0.5);
+        assert!(full[0] > 0.2, "{full:?}");
+        // Heave is linear in the water's height: exactly half.
+        assert!((half[0] / full[0] - 0.5).abs() < 1e-9, "{half:?} {full:?}");
+        // Pitch through the slope's angle: very nearly half.
+        assert!((half[1] / full[1] - 0.5).abs() < 0.01, "{half:?} {full:?}");
+        // The drawn sea stays whole for the sensors; the hull's water is halved.
+        assert_eq!(halved.surface, whole.surface);
+        assert!((halved.hull_surface - 0.5 * whole.hull_surface).abs() < 1e-12);
+        assert!((whole.hull_surface - whole.surface).abs() < 1e-12);
+        assert!((halved.slope.tan() - 0.5 * whole.slope.tan()).abs() < 1e-3);
+        // No amplitude, no motion.
+        assert_eq!(ride(0.0).0, [0.0; 2]);
+    }
+
+    #[test]
+    fn the_waves_fade_with_depth_more_gently_than_an_exponential() {
+        assert_eq!(depth_fade(0.03, 0.0), 1.0);
+        assert_eq!(depth_fade(0.03, -4.0), 1.0);
+        assert_eq!(depth_fade(0.0, 50.0), 1.0);
+        let at = |a: f64, d: f64| 1.0 / (1.0 + 1.85 * (a * d) * (a * d));
+        for (a, d) in [(0.03, 5.0), (0.03, 12.0), (0.06, 12.0), (0.03, 100.0)] {
+            assert!((depth_fade(a, d) - at(a, d)).abs() < 1e-15, "{a} {d}");
+            assert!(depth_fade(a, d) > (-a * d).exp(), "{a} {d}");
+        }
+        // Stock's attenuation at 12 m keeps about four fifths, OAE's about a half.
+        assert!((depth_fade(0.03, 12.0) - 0.8066).abs() < 1e-3);
+        assert!((depth_fade(0.06, 12.0) - 0.5105).abs() < 1e-3);
+        assert!(depth_fade(0.06, 12.0) < depth_fade(0.03, 12.0));
     }
 }

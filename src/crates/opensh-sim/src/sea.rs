@@ -48,16 +48,14 @@ pub const DETAIL_SAMPLER_BUDGET: SamplerBudget = SamplerBudget {
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct WaveConfig {
-    /// `Waves amplitude` (\[0,1\]; stock 0.5, OAE 0.7, GWX 0.5): loaded but not applied. Its
-    /// meaning is not known; read as a gain on the hull's response it halved the motion, so
-    /// that the hulls no longer rode the waves that are drawn. The hull follows the drawn
-    /// sea in full (`documentation/simulation/sea.md`, "Sea").
+    /// `Waves amplitude` (\[0,1\]; stock 0.5, OAE 0.7, GWX 0.5): the share of the drawn
+    /// sea's heights and slopes the hulls meet (their heave, pitch and roll, the sections'
+    /// and the screws' water; `physics::waves::Ride::amplitude`). The drawn sea and the
+    /// water over the masts stay whole (`documentation/simulation/sea.md`, "Sea").
     pub amplitude: f64,
-    /// `Waves attenuation` (>= 0; stock 0.03, OAE 0.06, GWX 0.03): read as an exponential
-    /// decay of the wave motion with depth, per metre of the hull's reference-point depth
-    /// (`exp(−a·d)`). Assumption: the file gives no unit; 0.03 /m is the wavenumber of a
-    /// 210 m wave, the longest waves of the strongest mission wind (15 m/s), whose orbital
-    /// motion decays exactly so (`documentation/simulation/sea.md`, "Sea").
+    /// `Waves attenuation` (>= 0; stock 0.03, OAE 0.06, GWX 0.03): the fade of the waves a
+    /// hull meets with her reference point's depth, `1 / (1 + 1.85·(a·d)²)`
+    /// ([`WaveConfig::depth_factor`], `physics::waves::depth_fade`).
     pub attenuation: f64,
 }
 
@@ -96,19 +94,10 @@ impl WaveConfig {
         c
     }
 
-    /// Share of the surface motion that reaches a hull whose reference point is `depth`
-    /// metres down (1 at the surface).
+    /// Share of the surface's waves a hull whose reference point is `depth` metres down
+    /// meets (1 at the surface; `physics::waves::depth_fade`).
     pub fn depth_factor(&self, depth: f64) -> f64 {
-        (-self.attenuation * depth.max(0.0)).exp()
-    }
-
-    /// [`depth_factor`](Self::depth_factor) in a sea with peak period `peak_period`: each
-    /// sea decays at least with its own peak wavenumber `k_p = (2π/T_p)²/g`, so moderate
-    /// seas (short waves) lose their motion faster at depth; storms keep the data's value
-    /// (`documentation/simulation/physics-review-submarine.md` item 7).
-    pub fn depth_factor_in(&self, depth: f64, peak_period: Option<f64>) -> f64 {
-        let a = self.attenuation.max(peak_wavenumber(peak_period));
-        (-a * depth.max(0.0)).exp()
+        crate::physics::waves::depth_fade(self.attenuation, depth)
     }
 }
 
@@ -365,6 +354,6 @@ mod tests {
     fn attenuation_per_metre() {
         let c = WaveConfig::default();
         assert_eq!(c.depth_factor(-3.0), 1.0);
-        assert!((c.depth_factor(100.0) - (-3.0f64).exp()).abs() < 1e-12);
+        assert!((c.depth_factor(100.0) - 1.0 / (1.0 + 1.85 * 9.0)).abs() < 1e-12);
     }
 }

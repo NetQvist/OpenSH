@@ -1139,6 +1139,84 @@ mod tests {
         assert_eq!(model_tower_top(&m, 400.0), None, "implausible");
     }
 
+    /// The planes' and the rudder's arms are measured from the centre of gravity, which
+    /// lies at `fr_ratio` of the hull part's own box from its aft (+Z) end, not from the
+    /// model's origin: a hull box reaching 33 m forward and 37 m aft of the origin puts the
+    /// centre of gravity 2 m aft of it at ½.
+    #[test]
+    fn plane_arms_from_the_centre_of_gravity() {
+        use glam::{Mat4, Vec3};
+        use opensh_assets::model::{MeshAsset, ModelNode, Part};
+        use opensh_formats::controllers::{Property, Value};
+        use std::sync::Arc;
+        let node = |name: &str, parent, at: Vec3| ModelNode {
+            name: name.into(),
+            parent,
+            local: Mat4::from_translation(at),
+        };
+        let mut m = opensh_assets::Model {
+            nodes: vec![
+                node("hull", None, Vec3::new(0.0, 1.0, 0.0)),
+                node("plane_F", Some(0), Vec3::new(0.0, -3.0, -22.5)),
+                node("plane_B", Some(0), Vec3::new(0.0, -2.5, 30.0)),
+                node("rudder", Some(0), Vec3::new(0.0, -2.0, 31.0)),
+            ],
+            ..opensh_assets::Model::default()
+        };
+        m.parts.push(Part {
+            name: String::new(),
+            node: 0,
+            transform: Mat4::IDENTITY,
+            mesh: Arc::new(MeshAsset {
+                bounds: opensh_core::bounds::Aabb::new(
+                    Vec3::new(-3.0, -4.5, -33.0),
+                    Vec3::new(3.0, 2.0, 37.0),
+                ),
+                ..MeshAsset::default()
+            }),
+        });
+        let objects = |names: &[&str]| Property {
+            name: "Objects".into(),
+            value: Value::Array(names.iter().map(|s| Value::Str((*s).into())).collect()),
+        };
+        let part = |name: &str, names: &[&str]| Property {
+            name: name.into(),
+            value: Value::Struct(vec![objects(names)]),
+        };
+        let tree = PropertyTree {
+            class: String::new(),
+            properties: vec![
+                part("Front_diveplane", &["<marker>", "Plane F"]),
+                part("Rear_diveplane", &["plane_B"]),
+                Property {
+                    name: "unit_Ship".into(),
+                    value: Value::Struct(vec![part("Rudders", &["rudder"])]),
+                },
+            ],
+            diagnostics: Vec::new(),
+        };
+        let near = |got: Option<[f64; 2]>, want: [f64; 2]| {
+            let g = got.expect("a place");
+            assert!(
+                (g[0] - want[0]).abs() < 1e-9 && (g[1] - want[1]).abs() < 1e-9,
+                "{g:?} {want:?}"
+            );
+        };
+        let [bow, stern, rudder] = plane_places(&m, Some(&tree), 0.5);
+        // 24.5 m forward and 28 m aft of the centre of gravity (22.5 and 30 from the origin);
+        // the height is the node's model-space height.
+        near(bow, [24.5, -2.0]);
+        near(stern, [-28.0, -1.5]);
+        near(rudder, [-29.0, -1.0]);
+        // A centre of gravity farther aft (`fr_ratio` 0.4: 9 m aft of the origin) lengthens
+        // the bow arm and shortens the stern one.
+        let [bow, stern, _] = plane_places(&m, Some(&tree), 0.4);
+        near(bow, [31.5, -2.0]);
+        near(stern, [-21.0, -1.5]);
+        // No `.sim` record: no place, so no moment.
+        assert_eq!(plane_places(&m, None, 0.5), [None; 3]);
+    }
+
     #[test]
     fn museum_dive_time_field() {
         let text = "Displacement (surfaced): 761 tons||Diving depth: 150 m|Dive time: 27 sec|";

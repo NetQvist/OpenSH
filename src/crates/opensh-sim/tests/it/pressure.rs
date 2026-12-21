@@ -1,7 +1,8 @@
 //! Pressure damage (twoteam/diving_spec_two_team.md 8.2, 8.3 (A)): the effective crush depth
 //! is 10 m plus the rest of the hull's own crush depth (the `.zon`'s, here the stand-in
 //! class's `MaxDepth` 300 m) times the hull's remaining strength; the hull wears from seven
-//! tenths of it at the centre of mass, in a straight line to the `CrashSpeed` share at the
+//! tenths of it at the centre of gravity (the keel datum less `gc_height`, the stand-in's
+//! half its 4.8 m draught), in a straight line to the `CrashSpeed` share at the
 //! crush depth with no further factor (`documentation/simulation/damage.md`, "Crush depth";
 //! the stand-in is lost in about 41 s at 300 m and 30 s at 350 m, the stock VIIC with its
 //! 346 m about 59 s and 39 s, the spec's 57 and 39). The observed figures (stock VIIC: safe
@@ -11,12 +12,15 @@
 use crate::common::boat_class;
 use glam::DVec3;
 use opensh_sim::damage::{CRUSH_FLOOR_DEPTH, CRUSH_START};
+use opensh_sim::physics::vertical::gc_height;
+use opensh_sim::state::ClassParams;
 use opensh_sim::{
     Body, Side, SimEvent, SimEventKind, SimState, TICKS_PER_SECOND, UnitId, UnitKind, step,
 };
 
-/// Keel below the reference point of the default depths (stock VIIC `SurfaceDepth`).
-const SURFACE: f64 = 5.8;
+/// The stand-in's gauge datum: her keel below the reference point (the default depths'
+/// `keel`).
+const DATUM: f64 = 4.5;
 
 fn boat() -> (SimState, UnitId) {
     let mut s = SimState::new(3);
@@ -42,7 +46,7 @@ fn hold(s: &mut SimState, id: UnitId, keel: f64, limit: f64) -> (Option<f64>, Ve
     let mut events = Vec::new();
     let ticks = (limit * TICKS_PER_SECOND as f64) as usize;
     for k in 0..ticks {
-        s.bodies[id.index()].position.y = -(keel - SURFACE);
+        s.bodies[id.index()].position.y = -(keel - DATUM);
         step(s, &[], &mut events);
         if s.damage.integrity(id) <= 0.0 || !s.units[id.index()].alive {
             return (Some(k as f64 / TICKS_PER_SECOND as f64), events);
@@ -51,10 +55,13 @@ fn hold(s: &mut SimState, id: UnitId, keel: f64, limit: f64) -> (Option<f64>, Ve
     (None, events)
 }
 
-/// Keel depth whose centre of mass (half the stand-in's 4.5 m surfaced draught above
-/// the keel) is at `centre`.
-fn keel_for(centre: f64) -> f64 {
-    centre + 0.5 * 4.5
+/// Keel depth whose centre of gravity (the boat's `gc_height` above the keel datum) is at
+/// `centre`.
+fn keel_for(s: &SimState, id: UnitId, centre: f64) -> f64 {
+    match &s.class_of(id).params {
+        ClassParams::Submarine(p) => centre + gc_height(p),
+        _ => unreachable!("a boat"),
+    }
 }
 
 #[test]
@@ -63,7 +70,8 @@ fn healthy_hull_wears_from_seven_tenths_of_its_crush_depth() {
     let crush = s.damage.crush_depth(id).unwrap();
     assert!((crush - 300.0).abs() < 1e-9, "{crush}");
     let start = CRUSH_START * crush;
-    let (lost, events) = hold(&mut s, id, keel_for(start - 2.0), 300.0);
+    let keel = keel_for(&s, id, start - 2.0);
+    let (lost, events) = hold(&mut s, id, keel, 300.0);
     assert!(lost.is_none());
     assert!(s.damage.integrity(id) > 0.999, "{}", s.damage.integrity(id));
     assert!(
@@ -72,7 +80,8 @@ fn healthy_hull_wears_from_seven_tenths_of_its_crush_depth() {
             .any(|e| matches!(e.kind, SimEventKind::CrushDepth { .. }))
     );
     let (mut s, id) = boat();
-    hold(&mut s, id, keel_for(start + 10.0), 60.0);
+    let keel = keel_for(&s, id, start + 10.0);
+    hold(&mut s, id, keel, 60.0);
     assert!(s.damage.integrity(id) < 1.0);
 }
 
@@ -125,7 +134,8 @@ fn a_damaged_hull_is_hurt_shallower() {
     assert!((now - crush(hull)).abs() < 0.5, "{now} vs {}", crush(hull));
     // Above the start of the wear it stops.
     let before = s.damage.integrity(id);
-    hold(&mut s, id, keel_for(CRUSH_START * now - 2.0), 60.0);
+    let keel = keel_for(&s, id, CRUSH_START * now - 2.0);
+    hold(&mut s, id, keel, 60.0);
     assert!(s.damage.integrity(id) >= before - 1e-9);
 }
 

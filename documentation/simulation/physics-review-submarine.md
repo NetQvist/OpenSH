@@ -184,7 +184,9 @@ rest then about 79 s instead of 64 s.
   value (0.03 ≈ k_p at 15 m/s, as `simulation/sea.md` notes); moderate seas lose their motion
   at depth as physics says. This changes the reading of the data key (an assumption, not a
   fact), so it must be checked in play (boat motion at periscope depth and at
-  50 m in 5 and 10 m/s wind, already on the list in `simulation/sea.md`).
+  50 m in 5 and 10 m/s wind, already on the list in `simulation/sea.md`). Not in the
+  model: the waves a hull meets fade by `1 / (1 + 1.85·(a·d)²)` with the data's
+  `Waves attenuation` `a` and no peak-wavenumber floor (`simulation/sea.md`, "Sea").
 - Submerged response: heave without stiffness (follow the attenuated excitation through a
   first-order lag of about 2 s), roll and pitch with `BG = 0.6·GM_surf` (*historical*
   stability ratio 3 : 5) and the same gyradii. VIIC: roll about 5.7 s, pitch long (the

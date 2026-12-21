@@ -24,10 +24,14 @@
   lies at `fr_ratio` of the hull part's own box from its aft end; at the centre of
   gravity's height, so the planes' height makes no moment (*guess* which box,
   and for a part nested under another node; `SubmarineParams::plane_places`,
-  `data::plane_places`: stock VIIC 24.5 m forward and 28.9 m aft, IXC 28.2 / 28.9, XXI
+  `data::plane_places`, test `plane_arms_from_the_centre_of_gravity`: stock VIIC 24.5 m forward and 28.9 m aft, IXC 28.2 / 28.9, XXI
   26.3 / 33.7, IIA 12.4 / 16.9 and IID 12.4 / 16.9 (from the origin 14.0 / 15.4: their hull
-  boxes lie 1.2-1.5 m forward of it); with no node found the pair pushes at the centre of
-  gravity, no moment: OAE's Class600 and XXIII). Their part along her axis is their drag: it takes way off,
+  boxes lie 1.2-1.5 m forward of it); with no node found, or no plane record, the pair pushes
+  at the centre of gravity, no moment: in OAE and GWX the `.sim` of the VIIC/41, IIB, XIV,
+  XXIII, Class600, the resupply boat and the S, T, Shch and Gato boats (and GWX's Undine)
+  holds no submarine part at all, no plane, ballast or motor records, so their planes make no
+  moment and take the fallback drag; GWX's VIIF names plane and rudder nodes its model does
+  not have). Their part along her axis is their drag: it takes way off,
   `−f·sin δ` over her mass.
   **The hull** heaves and pitches as a body: its mass is the weight
   above (the `.sim`'s mass and all the water; no added mass; a full VIIC about 879 000 kg),

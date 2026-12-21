@@ -238,7 +238,7 @@ fn motion_grows_with_wind_and_long_ships_pitch_less() {
 }
 
 #[test]
-fn waves_amplitude_does_not_damp_the_hull() {
+fn waves_amplitude_scales_the_hull_motion() {
     let rms = |amplitude: f64| {
         let mut state = sea_state(10.0, 180.0, 5);
         state.sea.set_config(WaveConfig {
@@ -253,9 +253,10 @@ fn waves_amplitude_does_not_damp_the_hull() {
         );
         run(&mut state, &[id], 30.0, 120.0)[0].rms
     };
-    // The hull follows the drawn sea in full whatever the data's key says.
-    assert_eq!(rms(0.5), rms(1.0));
-    assert!(rms(0.5)[0] > 0.1);
+    // The hull meets the drawn sea × the data's key: half the heave at a half.
+    let (half, full) = (rms(0.5), rms(1.0));
+    assert!((half[0] / full[0] - 0.5).abs() < 1e-3, "{half:?} {full:?}");
+    assert!(half[0] > 0.05, "{half:?}");
 }
 
 #[test]

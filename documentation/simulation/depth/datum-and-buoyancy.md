@@ -64,7 +64,8 @@ well as the crest.
   the cfg's `Length` without a model), so for another `fr_ratio` the forward places scale by
   2(1 − fr) and the aft ones by 2·fr and the hull still floats level (every
   set's boats have ½). Each section's keel depth is the centre of gravity's depth (the gauge
-  less `gc_height`) plus `gc_height`·cos θ less its place × sin θ; its buoyancy (in mass)
+  less `gc_height`, the `.sim`'s, else half the surfaced draught, `vertical::gc_height`; the
+  hull's crush wear is judged at the same depth, `simulation/damage.md` "Crush depth") plus `gc_height`·cos θ less its place × sin θ; its buoyancy (in mass)
   is its share of the **band**: from nothing at no draught to the surfaced displacement at
   the surfaced draught, then on to the submerged displacement at the submerged draught
   (`.sim` `Surfaced`/`Submerged.displacement`, long tons; 1.14 × the surfaced where the data

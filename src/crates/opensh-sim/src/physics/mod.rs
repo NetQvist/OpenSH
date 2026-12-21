@@ -401,7 +401,6 @@ struct WaveSea {
     /// Waves to ride.
     waves: bool,
     hs: f64,
-    peak_period: Option<f64>,
     config: crate::sea::WaveConfig,
     /// Each player boat's position (a detail range centre; several in multiplayer)
     /// with its sight: hulls farther than that from every boat are out of sight (m),

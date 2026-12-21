@@ -36,8 +36,8 @@ different seed, wind direction mapping or cascade set makes the hulls ride invis
 
 | Key | Stock / OAE / GWX | Reading in OpenSH |
 |-----|-------------------|-------------------|
-| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | Loaded, not applied (*our choice*). Read as a gain on the hull response it halved heave, pitch and roll, so the hulls no longer rode the drawn waves. Its meaning is Unknown; it may belong to the drawn sea only. It plays no part in the sensors, the lookouts' torpedo sighting or the prematures: they take the sea figure in metres (*rule*; "Sensors" below). |
-| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The smallest decay rate with depth (1/m): a hull's motion × `exp(−max(a, k_p)·d)` of the reference-point depth (≈ 1 afloat; an awash boat a little less). *Assumption:* the file gives no unit and the note leaves depth or speed open; 0.03 /m is the wavenumber `k = 2π/λ` of a 210 m wave, the longest waves of the strongest mission wind, whose orbital motion decays exactly as `exp(−k·d)`; a speed reading has no physical counterpart. |
+| `Waves amplitude` | 0.5 / 0.7 / 0.5, [0,1] | The share of the drawn sea's heights and slopes the hulls meet (*data*; `waves::Ride::amplitude`): their heave, pitch and roll, and the water their sections and screws are judged against (`WaveView::hull_surface`, `WaveView::slope`). The drawn sea is not scaled, nor the water the periscopes, snorkel and tower meet (`WaveView::surface`), so a hull heaves less than the water drawn round her. The waves' vertical speed in the flow is not part of the model. It plays no part in the sensors, the lookouts' torpedo sighting or the prematures: they take the sea figure in metres (*rule*; "Sensors" below). |
+| `Waves attenuation` | 0.03 / 0.06 / 0.03, >= 0 | The fade of the waves a hull meets with her reference point's depth `d` (m): × `1 / (1 + 1.85·(a·d)²)` (`waves::depth_fade`, `WaveConfig::depth_factor`; the 1.85 *reference*), gentler than an exponential near the surface: 1 afloat; with the deck under at 5 m 0.96 in stock and GWX, 0.86 in OAE. |
 
 **Hull response** (`HullResponse::for_ship`, per class at spawn). From the data: cfg
 `Length`, `Width`, `Draft`, the mass (`obj_Hydro.mass` / surfaced displacement) and
@@ -77,9 +77,12 @@ two cold ones (a station at 10 m/s in a 15 m/s wind: 0.8 against 1.2 mm RMS,
 `warm_one_step_beats_cold_two_steps_along_a_track`). The other hulls sample the cheap
 query at the reference points themselves. Excitations: heave = `(h_a + 2h_m + h_f)/4`; pitch =
 `atan((h_f − h_a)/0.8L)`; roll = `atan` of the mean downward slope to starboard at the three
-stations. Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain
-`g = exp(−max(attenuation, k_p)·depth)` afloat, about 1: the hull follows the drawn sea in
-full (semi-implicit Euler at the 1/20 s tick; a boat going under: below). The stations are
+stations, each from the drawn heights and slopes × `Waves amplitude` (`A`, *data*; stock and
+GWX ½, OAE 0.7). Each drives `ẍ + 2ζωẋ + ω²x = ω²·g·e(t)` with the gain `g` = the depth fade
+of `Waves attenuation`, 1 afloat: the hull meets `A` of the drawn sea, her heave exactly `A`
+times the full sea's and her pitch very nearly (semi-implicit Euler at the 1/20 s tick; a
+boat going under: below; tests `a_hull_in_a_sea_of_half_amplitude_heaves_half_as_much`,
+`waves_amplitude_scales_the_hull_motion`). The stations are
 sampled
 at 4 Hz (`SAMPLE_TICKS` = 5, phase spread by unit id) at the position and time of the next
 sample (dead reckoning 0.25 s ahead; farther hulls less often, below) and interpolated
@@ -102,8 +105,8 @@ bobbing of the hull, the periscope head or the depth gauge.
   (0.5 m), linearly to 0.1 when the deck is under (reference depth 1.3 m, `DECK_HEIGHT`,
   *historical* VIIC), then to 0 when the tower top goes under (the model's tower top, stock
   VIIC 5.72 m). `TOWER_WATERPLANE` 0.1 is a *guess* (tower about 3 × 8 m).
-- *Excitation* `e = w·g_s·e_surface`: a boat diving or surfacing rides the waves less and
-  less as she goes under.
+- *Excitation* `e = w·g·e_surface` (`e_surface` from `A` × the drawn sea): a boat diving or
+  surfacing rides the waves less and less as she goes under.
 - *Damping* `ζ = w·ζ_surface + (1 − w)·(0.7, 0.7, 0.5)` (`SUBMERGED_DAMPING`, *guess*): the
   motion left from the surface dies out without overshoot as she goes under.
 - *The water over a dived boat* is still sampled while her masts can meet it: down to the
@@ -124,8 +127,10 @@ offset to `UnitView` `position.y`, `pitch` and `roll`. `PlayerView::keel_depth` 
 calm depth. No offset while damage owns the pose (a sinking unit, a flooding ship).
 
 Numbers, stock classes from the data, stopped, head sea, bow-quartering sea (45° off the
-bow) and beam sea, seed 11, 240 s after 60 s, the mission sea (`real_sea_slow_heavy_motion`;
-RMS / peak; heave m, pitch and roll °):
+bow) and beam sea, seed 11, 240 s after 60 s, the mission sea, the hull meeting the drawn sea
+whole (`Waves amplitude` 1; `real_sea_slow_heavy_motion`; RMS / peak; heave m, pitch and
+roll °). At a set's amplitude the heave is that share of these, the pitch very nearly, the
+roll a little more than that share (its damping grows with the roll):
 
 | Wind (`H_s`, `T_p`) | Unit | Heave | Pitch | Roll |
 |---|---|---|---|---|
@@ -146,13 +151,14 @@ At periscope depth (11, 12, 13 m) and deeper up to 15 m/s: no wave motion (exact
 20 m/s a VIIC at Ahead Slow comes up awash (below) and moves a little (0.1 m heave RMS).
 
 Against the drawn sea (the full field, nearly every component, at the displaced points),
-15 m/s, VIIC: the water at midship the simulation uses is off by 0.17 m RMS (0.10 m at
-10 m/s); the drawn wave RMS at the hull is 1.0–1.3 m. The heave of the hull is about 0.8 of
-the wave's head to sea, its pitch 3.1° RMS (peaks 9–10°), its roll 7.7° RMS beam on (peaks
+15 m/s, VIIC: the drawn water at midship the simulation uses is off by 0.17 m RMS (0.10 m at
+10 m/s); the drawn wave RMS at the hull is 1.0–1.3 m. At `Waves amplitude` 1 the heave of
+the hull is about 0.8 of the wave's head to sea, its pitch 3.1° RMS (peaks 9–10°), its roll 7.7° RMS beam on (peaks
 about 26°). The mission sea's waves (65–95 m at 10–15 m/s) are about the VIIC's length, so
 she pitches and rolls more than in a fully developed sea of the same wind (200 m waves at
-15 m/s) and the sea comes over her deck more often. Green water: the drawn water stands over
-the fore deck (1.3 m above the waterline at 0.45 L) 30 % of the time head to sea at 15 m/s,
+15 m/s) and the sea comes over her deck more often. Green water (at `Waves amplitude` 1;
+at a set's smaller amplitude the hull heaves less against the whole drawn water, so more
+often): the drawn water stands over the fore deck (1.3 m above the waterline at 0.45 L) 30 % of the time head to sea at 15 m/s,
 19 % at 10 m/s; over the C2's and the battleship's fore deck
 mark 28–34 % (their decks stand higher than this mark; the figure only compares the hulls).
 At 10 m/s the waves' period (6.5 s) is near the VIIC's heave and pitch periods (5.2, 5.7 s):
@@ -161,13 +167,13 @@ sea (`motion_grows_with_wind_and_long_ships_pitch_less`) show the same trends.
 
 **No speed loss in waves**: no rule slows a ship or a boat in waves; only the hull's own forces and a screw out of the water
 cost way. A submarine's six sections each meet the resistance ahead by their own keel depth
-under the local wave surface (the drawn sea at the section's place along the hull, against
-the hull's heave and pitch there; the size a *guess*,
+under the local water the hull meets (`A` × the drawn sea at the section's place along the
+hull, against the hull's heave and pitch there; the size a *guess*,
 `step::sections_in_waves`), so a section buried in a crest meets up to the submerged
-value and a pitching hull meets more on average. Not built (*ours*, open): the wave's vertical
-speed in the flow, and `Waves amplitude` (the height stays the drawn sea's). A VIIC at flank
-in the 11.2 m/s head sea holds 14.9-16.1 kn (16.8 kn before; target 14-16, mean 15.1;
-test `observed_flank_acceleration_surfaced`). A stock C2 at flank in 15 m/s makes her full
+value and a pitching hull meets more on average; her screws are judged against the same
+water (`step::screw_immersion`). The waves' vertical speed in the flow is not part of the
+model. A VIIC at flank in the 11.2 m/s head sea (stock's `A` ½) holds 15.8-16.4 kn, mean
+16.1 (target 14-16, mean 15.1; test `observed_flank_acceleration_surfaced`). A stock C2 at flank in 15 m/s makes her full
 flank at any heading to the sea (test `no_rule_slows_a_ship_in_waves`).
 
 **Sea by position** (`weather::local_sea`, `opensh_core::sea_scale`): the weather has no
@@ -263,7 +269,7 @@ depends on the state only:
 - Not sampled: ships out of play (`simulation/detail-levels.md`, "Detail levels": they run
   kinematically or ride a convoy's group, with no wave motion at all); dived boats below
   `sensing_depth` (their hulls do not move with the waves and their masts cannot reach
-  them), hulls whose gain × `H_s` < 1 cm, calm or unmodelled seas, torpedoes. A dived boat above `sensing_depth` costs the same station query (only
+  them), hulls whose gain × `A` × `H_s` < 1 cm, calm or unmodelled seas, torpedoes. A dived boat above `sensing_depth` costs the same station query (only
   the midship water is used).
 - At ×1024 (20 480 ticks/s) the player alone costs about 0.2 s of CPU per wall second. 50
   units within 15 km cost about 2–5 s/s on top of the rest of the tick, 50 within 3 km
@@ -271,13 +277,14 @@ depends on the state only:
   compression to ×8 anyway (Attention).
 
 **To check:** roll and pitch of the boat and of a large
-merchant at wind 5, 10 and 15 m/s, head and beam seas (amplitude and period); whether
-`Waves amplitude` changes them; boat motion at periscope depth and at 50 m (decay with
-depth); periscope dipping and tower broaching at periscope depth in a storm; speed made
+merchant at wind 5, 10 and 15 m/s, head and beam seas (amplitude and period); boat motion
+at periscope depth and at 50 m (decay with depth); periscope dipping and tower broaching at periscope depth in a storm; speed made
 good head to sea in a storm; whether sea state shortens sighting ranges of a surfaced boat.
 
 **Open:** the cheap sampler's pruning keeps the strongest components, not the ones a hull
 responds to (a response-weighted selection belongs in `opensh-ocean`); swell and the wind's
 from/to; deck wetness as a game effect (the drawn water over the fore deck is there, nothing
 reads it); hydrophone and radar waves factors; the depth gauge reads the calm keel depth, so
-it does not swing in a seaway (target swings 4–6 m surfaced); the meaning of `Waves amplitude`.
+it does not swing in a seaway (target swings 4–6 m surfaced); the drawn hull heaves `A` of
+the drawn water near her (the renderer draws the sea whole), so crests rise over her deck
+and troughs bare more of her than the water she meets.

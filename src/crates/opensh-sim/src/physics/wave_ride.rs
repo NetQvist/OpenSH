@@ -141,19 +141,19 @@ impl WaveSea {
         Self {
             waves: state.sea.has_waves(),
             hs: state.sea.significant_height(),
-            peak_period: state.sea.peak_period(),
             config,
             viewers,
         }
     }
 
-    /// How the floating hull at `body` rides: it follows the drawn sea in full (the
-    /// reference point's depth factor is about 1 afloat).
+    /// How the floating hull at `body` rides: she meets the drawn sea × `Waves amplitude`
+    /// ([`waves::Ride::amplitude`]), faded by her reference point's depth
+    /// ([`waves::depth_fade`]: 1 afloat).
     pub(super) fn mode(&self, body: &Body, player: bool, scale: f64) -> waves::Mode {
-        let gain = self.config.depth_factor_in(body.depth(), self.peak_period);
+        let gain = waves::depth_fade(self.config.attenuation, body.depth());
         let ride = waves::Ride {
             scale,
-            ..waves::Ride::surface(gain)
+            ..waves::Ride::surface(gain, self.config.amplitude)
         };
         self.sampled(body, player, ride)
     }
@@ -175,19 +175,21 @@ impl WaveSea {
         if waterplane >= 1.0 {
             return self.mode(body, player, scale);
         }
-        let gain = self.config.depth_factor_in(depth, self.peak_period) * waterplane;
+        let gain = waves::depth_fade(self.config.attenuation, depth) * waterplane;
         let ride = waves::Ride {
             gain,
             waterplane,
             sense: depth <= waves::sensing_depth(p, self.hs * scale),
             fine: false,
             scale,
+            amplitude: self.config.amplitude,
             rate: 0,
         };
         self.sampled(body, player, ride)
     }
 
-    /// `ride` when in a player boat's sight and the motion (gain × `H_s`) is visible or
+    /// `ride` when in a player boat's sight and the motion (gain × amplitude × `H_s`) is
+    /// visible or
     /// the hull senses the water, sampled less often the farther it is from the nearest
     /// player boat ([`waves::RATES`]); otherwise idle (not sampled).
     pub(super) fn sampled(&self, body: &Body, player: bool, ride: waves::Ride) -> waves::Mode {
@@ -211,7 +213,7 @@ impl WaveSea {
         };
         let ride = if !self.waves || !near {
             ride.idle()
-        } else if ride.gain * ride.scale * self.hs < waves::MIN_MOTION {
+        } else if ride.gain * ride.amplitude * ride.scale * self.hs < waves::MIN_MOTION {
             waves::Ride { gain: 0.0, ..ride }
         } else {
             ride

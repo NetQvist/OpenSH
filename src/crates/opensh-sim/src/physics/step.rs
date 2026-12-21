@@ -390,8 +390,9 @@ fn starboard(heading: f64) -> glam::DVec3 {
 /// The hull's six sections for her resistance, each by its own keel depth below the wave
 /// surface at its place (twoteam/behaviour_spec_two_team.md 1.12 (A; A? for the size),
 /// round 9: a section buried in a crest meets up to the submerged resistance, one lifted in a
-/// trough less): the calm keel ([`vertical::sections_at`]) plus the local surface (the
-/// midship surface and its slope, `waves::WaveView`) less the hull's own wave motion there
+/// trough less): the calm keel ([`vertical::sections_at`]) plus the local water the hull
+/// meets (the drawn sea × `Waves amplitude` at midship and its slope,
+/// `waves::WaveView::hull_surface`) less the hull's own wave motion there
 /// (its heave and pitch on the calm pose). As [`vertical::sections_at`] in a calm sea or
 /// with no sea sampled. The wave's vertical speed in the flow is not counted (our wave view
 /// carries none; the answer's smaller term).
@@ -408,7 +409,7 @@ fn sections_in_waves(
     let (surfaced, submerged) = (p.surfaced_draught(), p.submerged_depth());
     let (tan, sin) = (view.slope.tan(), view.pose.pitch.sin());
     for sec in &mut sections {
-        let water = view.surface + sec.place * tan;
+        let water = view.hull_surface + sec.place * tan;
         let hull = view.pose.heave + sec.place * sin;
         sec.keel += water - hull;
         (sec.wet, sec.under) = vertical::section_band(sec.keel, surfaced, submerged);
@@ -748,7 +749,8 @@ pub(super) fn drive_mode(
 }
 
 /// Share of the screws' disc under water (0..1): the hub's height against the water at the
-/// stern (the midship surface and its slope, `waves::WaveView`), over the blade's reach
+/// stern (the water the hull meets at midship and its slope,
+/// `waves::WaveView::hull_surface`), over the blade's reach
 /// (`SubmarineParams::screw_radius`, else [`vertical::SCREW_COVER`]). A screw out of the
 /// water gives no push (the observer, 2026-12-14: the stern lifting in a heavy sea). 1
 /// without the screws' place in the model.
@@ -760,7 +762,7 @@ pub(super) fn screw_immersion(p: &SubmarineParams, row: &Row, body: &Body) -> f6
     let pitch = body.pitch + view.pose.pitch;
     let hub = body.position.y + view.pose.heave + height * pitch.cos() - aft * pitch.sin();
     let water = if view.active {
-        view.surface - aft * view.slope.tan()
+        view.hull_surface - aft * view.slope.tan()
     } else {
         0.0
     };

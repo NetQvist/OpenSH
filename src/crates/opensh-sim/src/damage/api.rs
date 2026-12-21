@@ -686,7 +686,8 @@ impl DamageState {
             .collect()
     }
 
-    /// The effective crush depth (m, at the centre of mass, [`crush_limit`]): a boat's from
+    /// The effective crush depth (m, at the centre of gravity's depth: a boat's keel datum
+    /// less her `gc_height`, a ship's keel less her `KG`; [`crush_limit`]): a boat's from
     /// her hull's own crush depth (`.zon` `CrashDepth`, else the class's `MaxDepth`;
     /// twoteam/diving_spec_two_team.md 8.2 (A)) with the hull's own spread once per mission
     /// on the player's boat in a data set that does so ([`crush_spread`], 8.5 (A)); a ship's
