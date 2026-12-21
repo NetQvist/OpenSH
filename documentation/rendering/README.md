@@ -42,7 +42,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `clouds.md` | Volumetric clouds: the clouds setting, density, overcast and storm, the data's colour and fog, lighting, blue-noise jitter, the block march and temporal resolve, the panorama for the sea's reflection, the Beer shadow map and light shafts, cost, references. | changing the cloud layer's look or cost. |
 | `sky-banks.md` | The data's cloud banks (GWX's sky-scene emitters): reading, closed-form puffs, the quarter-resolution banks pass, the sky's compositing and the sea's mirrored banks. | changing the sky's data-driven cloud sprites. |
 | `storm.md` | Lightning (schedule, sprites, light, thunder), rain splashes, lens droplets, the cloud transition wipe. | changing lightning, splashes, lens drops or weather changes in the sky. |
-| `gpu.md` | Backends and adapters, GPU memory, GPU timing. | choosing backends or measuring GPU cost. |
+| `gpu.md` | Backends and adapters, GPU memory, errors and device loss, GPU timing. | choosing backends, handling GPU errors or measuring GPU cost. |
 | `frame-cost.md` | The game's frame cost in heavy scenes: how to measure it, CPU by stage and GPU by pass before and after, what was wasteful, what is left. | profiling the game or making a frame cheaper. |
 | `frame-survey.md` | The rendered frame over representative scenes of every set: the benchmark (`tools/frame_bench.py`), the baseline table, the bottlenecks ranked by cost × frequency, what was fixed, the proposals. | finding what to make cheaper next, or re-measuring after a change. |
 | `screenshots.md` | Headless screenshots and their command lines. | making a render image from the command line. |

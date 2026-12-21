@@ -1,10 +1,15 @@
-//! GPU context: instance, adapter selection (Vulkan first) and device.
+//! GPU context: instance, adapter selection (Vulkan first) and device, with the device's
+//! error handler and loss watch ([`GpuHealth`]; `documentation/rendering/gpu.md`, "Errors
+//! and device loss").
 
 use std::fmt;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::RenderError;
 use crate::frame_queue::FrameQueue;
+use crate::scene::ColorSpace;
 
 /// Requested graphics backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -102,6 +107,105 @@ fn timestamp_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     }
 }
 
+/// GPU errors logged in full before the rest are only counted (a broken draw repeats its
+/// error every frame). *Our choice.*
+const LOGGED_ERRORS: u64 = 32;
+
+/// What the device reports outside an error scope: its uncaptured errors (logged, never a
+/// panic) and its loss. Shared with the device's callbacks, which may run on any thread.
+#[derive(Debug, Default)]
+pub(crate) struct GpuHealth {
+    /// Uncaptured errors since the device was created.
+    errors: AtomicU64,
+    /// Why the device was lost, once it is.
+    lost: Mutex<Option<String>>,
+    /// Allocations still to fail as if out of memory (tests only set it,
+    /// [`GpuHealth::inject_out_of_memory`]).
+    injected_oom: AtomicU32,
+}
+
+impl GpuHealth {
+    /// Notes an uncaptured error and logs it, the first [`LOGGED_ERRORS`] in full (after a
+    /// device loss only counted: they echo the loss). Returns whether it was logged.
+    pub(crate) fn record_error(&self, error: &wgpu::Error) -> bool {
+        let n = self.errors.fetch_add(1, Ordering::Relaxed) + 1;
+        if self.loss().is_some() || n > LOGGED_ERRORS {
+            return false;
+        }
+        match error {
+            wgpu::Error::OutOfMemory { .. } => {
+                tracing::warn!("GPU out of memory outside an allocation check");
+            }
+            wgpu::Error::Validation { description, .. } => {
+                tracing::error!("GPU validation error: {description}");
+            }
+            wgpu::Error::Internal { description, .. } => {
+                tracing::error!("GPU internal error: {description}");
+            }
+        }
+        if n == LOGGED_ERRORS {
+            tracing::warn!("further GPU errors are counted, not logged");
+        }
+        true
+    }
+
+    /// Notes the device's loss (the first report wins) and logs it.
+    pub(crate) fn record_loss(&self, reason: wgpu::DeviceLostReason, message: &str) {
+        let why = match (reason, message.trim()) {
+            (wgpu::DeviceLostReason::Destroyed, "") => "device destroyed".to_owned(),
+            (wgpu::DeviceLostReason::Destroyed, m) => format!("device destroyed: {m}"),
+            (wgpu::DeviceLostReason::Unknown, "") => "device lost".to_owned(),
+            (wgpu::DeviceLostReason::Unknown, m) => format!("device lost: {m}"),
+        };
+        let mut lost = self
+            .lost
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if lost.is_none() {
+            tracing::error!("GPU {why}");
+            *lost = Some(why);
+        }
+    }
+
+    /// Why the device was lost, once it is.
+    pub(crate) fn loss(&self) -> Option<String> {
+        self.lost
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Uncaptured errors since the device was created.
+    pub(crate) fn errors(&self) -> u64 {
+        self.errors.load(Ordering::Relaxed)
+    }
+
+    /// Takes one injected allocation failure, if any is left.
+    pub(crate) fn take_injected_failure(&self) -> bool {
+        self.injected_oom
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+    }
+
+    /// Makes the next `n` checked allocations fail as if out of memory.
+    #[cfg(test)]
+    pub(crate) fn inject_out_of_memory(&self, n: u32) {
+        self.injected_oom.store(n, Ordering::Relaxed);
+    }
+
+    /// Registers the error handler and the loss callback on `device`.
+    fn watch(device: &wgpu::Device) -> Arc<Self> {
+        let health = Arc::new(Self::default());
+        let h = Arc::clone(&health);
+        device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            h.record_error(&e);
+        }));
+        let h = Arc::clone(&health);
+        device.set_device_lost_callback(move |reason, message| h.record_loss(reason, &message));
+        health
+    }
+}
+
 /// wgpu instance, adapter, device and queue. Window-independent; surfaces are created from
 /// it later.
 #[derive(Debug)]
@@ -111,6 +215,11 @@ pub struct GpuContext {
     pub(crate) device: wgpu::Device,
     /// The queue, its buffer writes through an upload ring ([`FrameQueue`]).
     pub(crate) queue: FrameQueue,
+    /// The device's uncaptured errors and loss.
+    pub(crate) health: Arc<GpuHealth>,
+    /// One-texel textures that stand in for a texture the GPU had no memory for
+    /// (`upload::upload_texture_guarded`), by colour space ([`GpuContext::placeholder`]).
+    placeholders: Placeholders,
     summary: AdapterSummary,
 }
 
@@ -217,12 +326,16 @@ impl GpuContext {
                 ..Default::default()
             })
             .await?;
+        let health = GpuHealth::watch(&device);
         let queue = FrameQueue::new(&device, queue);
+        let placeholders = Placeholders::new(&device, &queue);
         Ok(Self {
             instance,
             adapter,
             device,
             queue,
+            health,
+            placeholders,
             summary,
         })
     }
@@ -231,6 +344,83 @@ impl GpuContext {
     pub fn adapter_summary(&self) -> &AdapterSummary {
         &self.summary
     }
+
+    /// `Err(RenderError::DeviceLost)` once the device is lost: nothing more can be drawn
+    /// with it, and the caller shuts down with the reason.
+    pub(crate) fn check_device(&self) -> Result<(), RenderError> {
+        match self.health.loss() {
+            Some(why) => Err(RenderError::DeviceLost(why)),
+            None => Ok(()),
+        }
+    }
+
+    /// The one-texel stand-in for a texture of `color_space` the GPU had no memory for:
+    /// opaque white for a colour (sRGB) texture, so the material looks untextured; opaque
+    /// mid grey for a linear data texture, the neutral value of the data maps (a crew
+    /// normal map then reads flat, a caustics map even). *Our choice.*
+    pub(crate) fn placeholder(&self, color_space: ColorSpace) -> wgpu::TextureView {
+        match color_space {
+            ColorSpace::Srgb => self.placeholders.srgb.clone(),
+            ColorSpace::Linear => self.placeholders.linear.clone(),
+        }
+    }
+}
+
+/// The textures of [`GpuContext::placeholder`].
+#[derive(Debug)]
+struct Placeholders {
+    srgb: wgpu::TextureView,
+    linear: wgpu::TextureView,
+}
+
+impl Placeholders {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            srgb: texel(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4]),
+            linear: texel(
+                device,
+                queue,
+                wgpu::TextureFormat::Rgba8Unorm,
+                [128, 128, 128, 255],
+            ),
+        }
+    }
+}
+
+/// A one-texel texture of `format` holding `rgba`.
+fn texel(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    format: wgpu::TextureFormat,
+    rgba: [u8; 4],
+) -> wgpu::TextureView {
+    let size = wgpu::Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("missing texture"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        size,
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 #[cfg(test)]
@@ -243,5 +433,75 @@ mod tests {
         assert_eq!("dx12".parse::<BackendChoice>(), Ok(BackendChoice::Dx12));
         assert_eq!("opengl".parse::<BackendChoice>(), Ok(BackendChoice::Gl));
         assert!("glide".parse::<BackendChoice>().is_err());
+    }
+
+    fn validation(text: &str) -> wgpu::Error {
+        wgpu::Error::Validation {
+            source: Box::new(std::io::Error::other(text.to_owned())),
+            description: text.to_owned(),
+        }
+    }
+
+    #[test]
+    fn uncaptured_errors_are_logged_then_counted_never_a_panic() {
+        let health = GpuHealth::default();
+        let oom = wgpu::Error::OutOfMemory {
+            source: Box::new(std::io::Error::other("no memory")),
+        };
+        assert!(health.record_error(&oom));
+        let logged = (1..100)
+            .filter(|i| health.record_error(&validation(&format!("bad draw {i}"))))
+            .count();
+        assert_eq!(logged as u64, LOGGED_ERRORS - 1);
+        assert_eq!(health.errors(), 100);
+    }
+
+    #[test]
+    fn simulated_device_loss_is_reported_once_and_stops_drawing() {
+        let health = GpuHealth::default();
+        assert_eq!(health.loss(), None);
+        health.record_loss(wgpu::DeviceLostReason::Unknown, "driver reset");
+        health.record_loss(wgpu::DeviceLostReason::Destroyed, "");
+        assert_eq!(health.loss().as_deref(), Some("device lost: driver reset"));
+        // Errors after the loss echo it: counted, not logged.
+        assert!(!health.record_error(&validation("parent device is lost")));
+        assert_eq!(health.errors(), 1);
+    }
+
+    #[test]
+    fn injected_allocation_failures_run_out() {
+        let health = GpuHealth::default();
+        health.inject_out_of_memory(2);
+        assert!(health.take_injected_failure());
+        assert!(health.take_injected_failure());
+        assert!(!health.take_injected_failure());
+    }
+
+    /// A real device loss (the device destroyed) reaches the loss callback; the context
+    /// then refuses to draw with the reason, and nothing panics.
+    #[test]
+    fn gpu_device_loss_is_caught() {
+        let ctx = match GpuContext::new(ContextOptions::default()) {
+            Ok(c) => c,
+            Err(RenderError::NoAdapter(why)) => {
+                eprintln!("skipping GPU test: {why}");
+                return;
+            }
+            Err(e) => panic!("context setup failed: {e}"),
+        };
+        assert!(ctx.check_device().is_ok());
+        ctx.device.destroy();
+        let _ = ctx.device.poll(wgpu::PollType::wait_indefinitely());
+        match ctx.check_device() {
+            Err(RenderError::DeviceLost(why)) => assert!(why.contains("destroyed"), "{why}"),
+            other => panic!("expected a device loss, got {other:?}"),
+        }
+        // Work on the lost device is an error for the handler, not a panic.
+        let _ = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("after loss"),
+            size: 256,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
     }
 }

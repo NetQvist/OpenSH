@@ -1,4 +1,4 @@
-# Rendering: backends, GPU memory, GPU timing
+# Rendering: backends, GPU memory, errors and device loss, GPU timing
 
 ## Backends and adapters
 
@@ -12,12 +12,38 @@ DX12 renders the same frame as Vulkan; it needs the larger main-thread stack on 
 
 ## GPU memory
 
-The device asks wgpu for `MemoryHints::MemoryUsage` (smaller allocator blocks: 8–64 MB on the
-device, 4–32 MB in host memory, instead of 128–256 / 64–128 MB), which cut the game's reserved
-GPU memory from 738 to 495 MB on an OAE patrol at no measurable frame cost.
+The device asks wgpu for small allocator blocks (`MemoryHints::Manual`: 8–16 MB on the
+device, instead of wgpu's default 128–256 MB), so little memory is reserved but unused, and a
+new block stalls an upload step only briefly (`context.rs`).
 `Renderer::gpu_memory` returns wgpu's allocated and reserved bytes and `gpu_allocations` the
 allocations by resource label (both `None` where the backend has no report);
 `game/memory.md` has the budget.
+
+## Errors and device loss
+
+`context.rs`, `upload.rs`. Nothing the GPU reports panics:
+
+- **Error handler.** The device has an uncaptured-error handler (`GpuHealth`): each error
+  outside an error scope is counted (`Renderer::gpu_errors`) and logged (out of memory as a
+  warning, validation and internal errors as errors), the first 32 in full and the rest only
+  counted (*our choice*: a broken draw repeats its error every frame). After a device loss
+  the errors echo the loss and are only counted.
+- **Out of memory.** Material and data textures (`upload_texture_guarded`: scene textures,
+  the sky picture, the cloud map, the one-texel defaults) are created inside an
+  out-of-memory error scope. On failure the texture is tried again without its largest mip
+  level, then the next, down to the smallest level alone; if none fits, or writing the
+  pixels runs out of memory, a one-texel placeholder stands in (*our choice*): opaque white
+  for a colour texture, so the material looks untextured; opaque mid grey for a linear data
+  texture, the data maps' neutral value (a crew normal map reads flat). One warning per
+  texture names it, its size and what it got
+  (the size it loaded at, or the placeholder). Other textures and buffers are not checked:
+  out of memory there is an uncaptured error, logged.
+- **Device loss.** A loss callback records why the device was lost (a driver reset, the GPU
+  removed, the device destroyed; `Renderer::device_lost`). From then on
+  `render_to_surface` and `render_image` return `RenderError::DeviceLost` with the reason,
+  and the program shuts down with it in the log and on the console. The device and its
+  resources are not re-created. Losing the window surface (outdated, lost) is not a device
+  loss: the surface is reconfigured and the frame skipped (`surface.rs`).
 
 ## GPU timing
 

@@ -128,57 +128,14 @@ impl Renderer {
         Self::upload_texture_mips(ctx, t, &mips)
     }
 
+    /// The texture with its mip levels 1.. (`mips`), its allocation checked for running out
+    /// of GPU memory ([`crate::upload::upload_texture_guarded`]).
     pub(super) fn upload_texture_mips(
         ctx: &GpuContext,
         t: &TextureData,
         mips: &[mipmap::MipLevel],
     ) -> wgpu::TextureView {
-        let format = match t.color_space {
-            ColorSpace::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
-            ColorSpace::Linear => wgpu::TextureFormat::Rgba8Unorm,
-        };
-        let levels = mipmap::mip_count(t.width, t.height);
-        let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(&t.label),
-            size: wgpu::Extent3d {
-                width: t.width,
-                height: t.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: levels,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let write = |level: u32, w: u32, h: u32, data: &[u8]| {
-            ctx.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: level,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(h),
-                },
-                wgpu::Extent3d {
-                    width: w,
-                    height: h,
-                    depth_or_array_layers: 1,
-                },
-            );
-        };
-        write(0, t.width, t.height, &t.pixels);
-        for (i, m) in mips.iter().enumerate() {
-            write(i as u32 + 1, m.width, m.height, &m.pixels);
-        }
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
+        crate::upload::upload_texture_guarded(ctx, t, mips)
     }
 
     /// Uploads a texture and generates its full mip chain, its alpha taken as coverage

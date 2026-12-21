@@ -669,6 +669,19 @@ impl Renderer {
         self.ctx.adapter_summary()
     }
 
+    /// Why the GPU device was lost, once it is (drawing then returns
+    /// [`RenderError::DeviceLost`]; `documentation/rendering/gpu.md`, "Errors and device
+    /// loss").
+    pub fn device_lost(&self) -> Option<String> {
+        self.ctx.health.loss()
+    }
+
+    /// GPU errors reported outside an error scope since the device was created (logged,
+    /// never a panic).
+    pub fn gpu_errors(&self) -> u64 {
+        self.ctx.health.errors()
+    }
+
     /// GPU memory held through wgpu's allocator: bytes in live allocations and bytes of
     /// the memory blocks reserved for them; `None` when the backend does not report it
     /// (memory reports, `documentation/game/memory.md`).

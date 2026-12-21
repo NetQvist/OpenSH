@@ -37,4 +37,9 @@ pub enum RenderError {
     /// Reading the rendered image back failed.
     #[error("readback failed: {0}")]
     Readback(String),
+    /// The GPU device was lost (driver reset, GPU removed): nothing more is drawn, and the
+    /// program shuts down with the reason (`documentation/rendering/gpu.md`, "Errors and
+    /// device loss").
+    #[error("GPU {0}")]
+    DeviceLost(String),
 }

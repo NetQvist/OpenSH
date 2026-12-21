@@ -53,6 +53,7 @@ impl Renderer {
         if width == 0 || height == 0 || width > MAX_OUTPUT_SIZE || height > MAX_OUTPUT_SIZE {
             return Err(RenderError::InvalidSize { width, height });
         }
+        self.ctx.check_device()?;
         self.render_secondary(frame)?;
         self.ensure_offscreen(width, height);
         let mut encoder = self
@@ -142,12 +143,14 @@ impl Renderer {
 
     /// Renders `frame` into the window surface and presents it. Skips the frame (Ok) when
     /// the surface is temporarily unavailable (minimised, occluded, timeout) and
-    /// reconfigures it when outdated or lost.
+    /// reconfigures it when outdated or lost; [`RenderError::DeviceLost`] once the GPU device
+    /// is lost.
     pub fn render_to_surface(
         &mut self,
         surface: &mut WindowSurface,
         frame: &FrameDesc<'_>,
     ) -> Result<(), RenderError> {
+        self.ctx.check_device()?;
         let acquire = Instant::now();
         let Some(texture) = surface.acquire(&self.ctx) else {
             return Ok(());
