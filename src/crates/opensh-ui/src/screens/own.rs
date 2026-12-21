@@ -123,6 +123,64 @@ pub const NO_MODS_CHOSEN: u32 = 90411;
 pub const SAVED_IN_EFFECT: u32 = 90412;
 /// Status: saved, in effect at the next start.
 pub const SAVED_NEXT_START: u32 = 90413;
+/// The mod options page's button to the conflicts view (its title in capitals).
+pub const MOD_CONFLICTS: u32 = 91720;
+/// The mod options page's button to the mod sets view (its title in capitals).
+pub const MOD_SETS: u32 = 91721;
+/// The mod options page's button back to the options.
+pub const MOD_LIST: u32 = 91722;
+/// The mod sets view's button: save the choice under the typed name.
+pub const MOD_SET_SAVE: u32 = 91723;
+/// The mod sets view's button: load the selected set.
+pub const MOD_SET_LOAD: u32 = 91724;
+/// The mod sets view's button: delete the selected set.
+pub const MOD_SET_DELETE: u32 = 91725;
+/// A chosen mod's row with the files it replaces (name, count).
+pub const MOD_REPLACED_ROW: u32 = 91726;
+/// Status: a layer moved (name, place, count).
+pub const MOD_MOVED: u32 = 91727;
+/// Status: a move refused, one mod must stay above another (the two names).
+pub const MOD_MUST_FOLLOW: u32 = 91728;
+/// Status: the layer is already first or last.
+pub const MOD_CANNOT_MOVE: u32 = 91729;
+/// Status: the layers are being worked out.
+pub const MOD_WORKING: u32 = 91730;
+/// Status: no file in more than one chosen mod.
+pub const MOD_NO_CONFLICTS: u32 = 91731;
+/// Status: files in more than one chosen mod (count).
+pub const MOD_CONFLICTS_FOUND: u32 = 91732;
+/// A conflict row (path, the winning mod, the mods it hides).
+pub const MOD_CONFLICT_ROW: u32 = 91733;
+/// Status: no mod sets saved.
+pub const MOD_NO_SETS: u32 = 91734;
+/// A mod set's row (name, mod count, fingerprint).
+pub const MOD_SET_ROW: u32 = 91735;
+/// A fingerprint not worked out yet.
+pub const MOD_WORKING_OUT: u32 = 91736;
+/// Status: a set saved (its name).
+pub const MOD_SET_SAVED: u32 = 91737;
+/// Status: a set loaded (its name).
+pub const MOD_SET_LOADED: u32 = 91738;
+/// Status: a set loaded without mods not installed here (name, count).
+pub const MOD_SET_LOADED_MISSING: u32 = 91739;
+/// Status: a set deleted (its name).
+pub const MOD_SET_DELETED: u32 = 91740;
+/// Status: no set selected.
+pub const MOD_SELECT_SET: u32 = 91741;
+/// A new set's name (the number).
+pub const MOD_SET_NAME: u32 = 91742;
+/// Status: the name belongs to another data profile's set (the name).
+pub const MOD_SET_TAKEN: u32 = 91743;
+/// The question before a set is deleted (its name).
+pub const MOD_DELETE_ASK: u32 = 91744;
+/// Status: the layers could not be read (why).
+pub const MOD_LAYERS_FAILED: u32 = 91745;
+/// Status: a selected set's mods.
+pub const MOD_SET_DETAIL: u32 = 91746;
+/// Status: how to use the mod sets view.
+pub const MOD_SETS_HELP: u32 = 91747;
+/// The conflicts view's first row: the data fingerprint with the chosen mods.
+pub const MOD_FINGERPRINT_ROW: u32 = 91748;
 /// The departure point (longitude, latitude).
 pub const DEPARTURE: u32 = 90420;
 /// A patrol summary's grid objective (the grid).

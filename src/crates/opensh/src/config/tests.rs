@@ -136,6 +136,59 @@ fn mod_options_round_trip() {
 }
 
 #[test]
+fn mod_order_and_sets_round_trip() {
+    use opensh_ui::settings::ModSet;
+    let mut s = Settings::default();
+    s.mod_options
+        .chosen
+        .insert("oae".into(), vec!["No U-mark".into(), "Gramophone".into()]);
+    s.mod_options.order.insert(
+        "oae".into(),
+        vec![
+            "No U-mark".into(),
+            "Gramophone".into(),
+            "Frozen Harbors".into(),
+        ],
+    );
+    s.mod_options.sets = vec![
+        ModSet {
+            name: "Arctic run".into(),
+            profile: "oae".into(),
+            chosen: vec!["New Water Arctic".into()],
+            order: vec!["Frozen Harbors".into(), "New Water Arctic".into()],
+        },
+        ModSet {
+            name: "Plain".into(),
+            profile: "gwx".into(),
+            chosen: Vec::new(),
+            order: Vec::new(),
+        },
+    ];
+    let text = to_text(&s);
+    assert!(text.contains("Order.oae=No U-mark|Gramophone|Frozen Harbors\n"));
+    assert!(text.contains("Set.Plain=gwx; ;\n"));
+    let back = from_text(text.as_bytes(), Settings::default());
+    assert_eq!(back.mod_options, s.mod_options);
+    // Any case; blanks dropped; a set without a profile is no set.
+    let m = mod_selection_of(&Ini::parse(
+        b"[ModOptions]\nORDER.GWX= B | | A \norder.oae=\nset.Night = OAE ; X | Y\nSet.Bad=\n",
+        Comments::LineOnly,
+    ));
+    assert_eq!(m.order.get("gwx").unwrap(), &["B", "A"]);
+    assert!(!m.order.contains_key("oae") && m.chosen.is_empty());
+    assert_eq!(m.sets.len(), 1);
+    assert_eq!(
+        m.sets[0],
+        ModSet {
+            name: "Night".into(),
+            profile: "oae".into(),
+            chosen: vec!["X".into(), "Y".into()],
+            order: Vec::new(),
+        }
+    );
+}
+
+#[test]
 fn academy_certificates_round_trip() {
     use opensh_ui::screens::academy::{ExamResult, Grade};
     let mut s = Settings::default();

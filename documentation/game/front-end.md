@@ -47,8 +47,9 @@ game, all on one renderer and one sound output.
 - **Mod options** (`opensh_app::mod_options`, page `screens/mod_options.rs`, *ours*: in the
   stock install a pack's optional mods are enabled by a separate launcher): the
   profile's catalogue `[MOD OPTION LIST]` (`<name>=<exclusive group or -> | <description>`,
-  in layer order; GWX: 15 optional mods; OAE: 23 optional mods and submods; described in our own
-  words; stock has none) matched with the
+  optionally `| after <name>, <name>`: the options it must be laid above, *ours*, which no
+  catalogue uses yet; in layer order; GWX: 15 optional mods; OAE: 23 optional mods and
+  submods; described in our own words; stock has none) matched with the
   mod folders on disk: the settings file's `[ModOptions] Folder=`, else the profile's
   `[MOD OPTIONS] Folder` (GWX and OAE `MODS`, the mod enabler's default) inside each data root next
   to its `data/`; each folder below it is one mod laid out like a data root
@@ -60,20 +61,49 @@ game, all on one renderer and one sound output.
   Mediterranean campaigns), `environment` (the Arctic and Atlantic waters and the pack's
   earlier environment) and `screen layout` (the 1360x768 and 1366x768 interfaces). The
   packs' default is none enabled, so is ours. The page (options → "Mod options", shown only when the
-  set has options) lists them with `[x]`/`[  ]`/`[-]` (not installed), turns the selected
-  one on or off (on turns the others of its group off), None, Apply; the choice is saved
-  per data profile (`[ModOptions] gwx=A|B`, `game/settings.md`). At the next start
+  set has options; all of it *ours*) lists them in the player's layer order, bottom layer
+  first (later layers win), with `[x]`/`[  ]`/`[-]` (not installed) and, for a chosen one,
+  how many files of the layers below it replaces; turns the selected one on or off (on
+  turns the others of its group off), None, Apply.
+  - **Order**: "< Previous" moves the selected option one place towards the bottom layer
+    (up the list), "Next >" one place towards the top (`mod_options::step`); an option the catalogue says must be laid above another
+    cannot move below it. The order applies to every option, chosen or not, and changes no
+    choice. A saved order is made valid at load (`mod_options::layer_order`): its names
+    the catalogue knows in their order, the others after them in catalogue order, then
+    every option moved just above the last one it must be laid above.
+  - **Conflicts**: the files more than one chosen option supplies (`opensh_app::mod_options::conflicts`),
+    one row per file with the option whose copy is read and those it hides, under a first
+    row with the data fingerprint of the choice; the status line counts them.
+  - **Mod sets**: named choices of this data profile, each row with its number of mods and
+    its data fingerprint (`replay::data_fingerprint` of the data with the set's layers,
+    the value the multiplayer hello and replays carry, so players can compare theirs before
+    a game; worked out when the view shows). Save set keeps the current choice and order
+    under the name typed in the box (a copy of the save page's name box; empty: "Set N";
+    the separators `= ; | [ ]` dropped; a name another data profile's set has is refused),
+    Load set takes a set's order and its installed options (one per group) back to the list
+    for Apply, Delete set asks first. Sets are saved at once; the lobby's fingerprint check
+    is unchanged.
+  - The layers (per-option counts, conflicts, fingerprints) are worked out off the
+    interface thread (the page's worker runs the game's `LayerInspector`,
+    `profile::ModLayers`: the data roots and `--mod` layers with the options laid over them
+    in a VFS of its own, `Catalogue::layered`, nothing written); the page shows them as they arrive (`Screen::tick`).
+
+  The choice is saved per data profile (`[ModOptions] gwx=A|B`, bottom layer first), the
+  order too when it differs from the catalogue's (`Order.gwx=...`), and the sets
+  (`Set.<name>=<profile>; <chosen>; <order>`; `game/settings.md`). At the next start
   `session::open_data` (`GameProfile::apply_mod_options`) lays the chosen, installed
-  options over the data as mod layers (`Vfs::add_root`) in catalogue order, above the
-  `--mod`/`OPENSH_MODS` layers, at most one per group (the first named); what each adds
-  and replaces is logged. Nothing in a data root or mod folder is written. The GWX and
+  options over the data as mod layers (`Vfs::add_root`) in the player's layer order (the
+  catalogue's when none is saved), above the `--mod`/`OPENSH_MODS` layers, at most one per
+  group (the first named); what each adds and replaces is logged. Nothing in a data root or
+  mod folder is written. The GWX and
   OAE data sets in `assets/` hold no optional-mod folders and no selector data (the packs'
   options selectors are programs; its switches are executable-patch settings, which
   the patch settings file covers), so there the page lists the catalogue as not installed. Real-data
   tests: `opensh-app` `real_mod_options` (the GWX list; one per group; a chosen option's
   file overrides the data; for OAE each option alone swaps in its own file, none leaves the
-  data, one per group; mod folders made in the temporary folder, named as the catalogue
-  spells them).
+  data, one per group, and the two music options show one conflict on the music list whose
+  winner follows the layer order; mod folders made in the temporary folder, named as the
+  catalogue spells them).
 - **Game rules** (page `screens/fidelity.rs`, *ours*): options → "Game rules" (a copy of
   "Video settings" right of "Mod options") opens a list page like the graphics page: the
   fidelity profile (Faithful, OpenSH+), the escort doctrine (Faithful, Hard) and one row per

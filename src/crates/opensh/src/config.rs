@@ -197,15 +197,28 @@ pub fn to_text(s: &Settings) -> String {
     out += &interface_text(&s.interface);
     // OpenSH's debug views, written only when set.
     out += &debug_text(&s.debug);
-    // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`.
+    // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`, the layer
+    // orders `Order.<data profile>=...` and the named sets `Set.<name>=<profile>; ...; ...`.
     let m = &s.mod_options;
-    if m.folder.is_some() || !m.chosen.is_empty() {
+    if m.folder.is_some() || !m.chosen.is_empty() || !m.order.is_empty() || !m.sets.is_empty() {
         out += "\n[ModOptions]\n";
         if let Some(f) = &m.folder {
             out += &format!("Folder={f}\n");
         }
         for (profile, names) in &m.chosen {
             out += &format!("{profile}={}\n", names.join("|"));
+        }
+        for (profile, names) in &m.order {
+            out += &format!("{ORDER_KEY}{profile}={}\n", names.join("|"));
+        }
+        for set in &m.sets {
+            let value = format!(
+                "{}; {}; {}",
+                set.profile,
+                set.chosen.join("|"),
+                set.order.join("|")
+            );
+            out += &format!("{SET_KEY}{}={}\n", set.name, value.trim_end());
         }
     }
     // Academy certificates: `<profile>=<per course grade:score or ->`.
@@ -656,7 +669,29 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     s
 }
 
-/// The `[ModOptions]` section: the folder and the chosen optional mods per data profile.
+/// The `[ModOptions]` key prefix of a data profile's layer order (`Order.gwx`).
+const ORDER_KEY: &str = "Order.";
+/// The `[ModOptions]` key prefix of a named mod set (`Set.<name>`).
+const SET_KEY: &str = "Set.";
+
+/// `key` without `prefix` (any case), when it starts with it.
+fn strip_prefix_any_case<'k>(key: &'k str, prefix: &str) -> Option<&'k str> {
+    let head = key.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| key[prefix.len()..].trim())
+}
+
+/// The option names of a `|`-separated list (blanks dropped).
+fn mod_names(v: &str) -> Vec<String> {
+    v.split('|')
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The `[ModOptions]` section: the folder, the chosen optional mods and the layer order per
+/// data profile, and the named mod sets.
 fn mod_selection_of(ini: &Ini) -> ModSelection {
     let mut m = ModSelection::default();
     let Some(sec) = ini.section("ModOptions") else {
@@ -666,13 +701,26 @@ fn mod_selection_of(ini: &Ini) -> ModSelection {
         let (k, v) = (k.trim(), v.trim());
         if k.eq_ignore_ascii_case("Folder") {
             m.folder = (!v.is_empty()).then(|| v.to_string());
+        } else if let Some(profile) = strip_prefix_any_case(k, ORDER_KEY) {
+            let names = mod_names(v);
+            if !profile.is_empty() && !names.is_empty() {
+                m.order.insert(profile.to_ascii_lowercase(), names);
+            }
+        } else if let Some(name) = strip_prefix_any_case(k, SET_KEY) {
+            let mut parts = v.splitn(3, ';');
+            let profile = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+            let chosen = mod_names(parts.next().unwrap_or(""));
+            let order = mod_names(parts.next().unwrap_or(""));
+            if !name.is_empty() && !profile.is_empty() {
+                m.sets.push(opensh_ui::settings::ModSet {
+                    name: name.to_string(),
+                    profile,
+                    chosen,
+                    order,
+                });
+            }
         } else if !k.is_empty() {
-            let names: Vec<String> = v
-                .split('|')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_string)
-                .collect();
+            let names = mod_names(v);
             if !names.is_empty() {
                 m.chosen.insert(k.to_ascii_lowercase(), names);
             }

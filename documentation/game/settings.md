@@ -33,7 +33,10 @@ in-game options' "Reset default action" clears them all), `[Maps]` (OpenSH's own
 `AttackAids` 0/1, default 0: the attack map's extra plotting aids,
 `game/maps.md`; written only when set), `[ModOptions]` (OpenSH's own: `Folder=` another
 folder of optional-mod folders, `<data profile>=<name>|<name>` the chosen optional mods,
-bottom layer first; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
+bottom layer first; `Order.<data profile>=<name>|...` the player's layer order of every
+option, bottom first, kept only when it differs from the catalogue's; `Set.<name>=<data
+profile>; <chosen>; <order>` a named mod set (names unique in any case, lists `|`-separated);
+keys and profiles in any case; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
 (OpenSH's own: `Record` 0/1, default 0: record every window game as a replay, `game/replays.md`;
 written only when set; the Graphics page's "Record replays" row edits it), `[Interface]`
 (OpenSH's own, below, "Interface"), `[Debug]` (OpenSH's

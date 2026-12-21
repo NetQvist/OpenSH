@@ -1,7 +1,9 @@
 //! A data set's optional mods (`documentation/game/front-end.md`, "Mod options"): the
-//! profile's catalogue (`[MOD OPTION LIST]`: name, exclusive group, description, in layer
-//! order) matched with the mod folders found on disk, and the chosen ones laid over the
-//! data as mod layers at load (later layers win).
+//! profile's catalogue (`[MOD OPTION LIST]`: name, exclusive group, description, the
+//! options an entry must load after, in layer order) matched with the mod folders found on
+//! disk, and the chosen ones laid over the data as mod layers at load in the player's
+//! layer order (later layers win). [`conflicts`] lists the files more than one option
+//! layer supplies.
 //!
 //! Where the folders are: the settings file's `[ModOptions] Folder=` when given, else the
 //! profile's `[MOD OPTIONS] Folder` (GWX and OAE: `MODS`) inside each data root, next to its
@@ -32,6 +34,9 @@ pub struct ModOption {
     pub description: String,
     /// Exclusive group: at most one option of a group is used.
     pub group: Option<String>,
+    /// The options this one must be laid above when both are listed (the catalogue's
+    /// `after <name>, <name>` field).
+    pub after: Vec<String>,
     /// The mod's folder (a data root); `None`: not installed.
     pub folder: Option<PathBuf>,
 }
@@ -43,6 +48,54 @@ pub struct Catalogue {
     pub options: Vec<ModOption>,
     /// The folders searched for mods (those that exist).
     pub searched: Vec<PathBuf>,
+    /// The data roots the options are laid over (the data set and its `--mod` layers).
+    pub roots: Vec<PathBuf>,
+}
+
+/// A file that more than one option layer supplies ([`conflicts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    /// The virtual path (as the winning layer spells it).
+    pub path: String,
+    /// The layer it is read from (index into the VFS's roots).
+    pub winner: usize,
+    /// The lower option layers whose copy it hides, bottom first.
+    pub hidden: Vec<usize>,
+}
+
+/// Every file that more than one layer from `first` up supplies, by path: which of those
+/// layers wins and which it hides. Layers below `first` (the data set and its `--mod`
+/// layers) do not count. Nothing is read but the index.
+pub fn conflicts(vfs: &Vfs, first: usize) -> Vec<Conflict> {
+    let mut out: Vec<Conflict> = (first..vfs.layer_count())
+        .flat_map(|layer| vfs.overrides_of_layer(layer))
+        .filter_map(|e| {
+            let p = vfs.provenance(&e.path)?;
+            let hidden: Vec<usize> = p.shadowed.iter().copied().filter(|&l| l >= first).collect();
+            (!hidden.is_empty()).then(|| Conflict {
+                path: e.path.clone(),
+                winner: p.layer,
+                hidden,
+            })
+        })
+        .collect();
+    out.sort_by_key(|c| c.path.to_lowercase());
+    out
+}
+
+/// The catalogue value's `after <name>, <name>` field (any case), when the last `|` field
+/// is one.
+fn after_field(field: &str) -> Option<Vec<String>> {
+    let f = field.trim();
+    let head = f.get(..6)?;
+    head.eq_ignore_ascii_case("after ").then(|| {
+        f[6..]
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
 }
 
 /// Letters and digits of `s`, lower case (how folder and option names are compared).
@@ -98,10 +151,14 @@ impl Catalogue {
         let searched: Vec<PathBuf> = searched.into_iter().filter(|p| p.is_dir()).collect();
         let entries = settings.section_pairs(LIST_SECTION);
         let folders: Vec<PathBuf> = searched.iter().flat_map(|d| sub_folders(d)).collect();
-        Catalogue::build(&entries, folders, searched)
+        Catalogue {
+            roots: roots.to_vec(),
+            ..Catalogue::build(&entries, folders, searched)
+        }
     }
 
-    /// The catalogue from its entries (`name`, `group | description`) and the mod folders.
+    /// The catalogue from its entries (`name`, `group | description`, optionally
+    /// `| after <name>, <name>`) and the mod folders.
     pub fn build(
         entries: &[(String, String)],
         folders: Vec<PathBuf>,
@@ -110,12 +167,17 @@ impl Catalogue {
         let mut options: Vec<ModOption> = entries
             .iter()
             .map(|(name, value)| {
-                let (group, description) = value.split_once('|').unwrap_or(("-", value));
+                let (group, rest) = value.split_once('|').unwrap_or(("-", value));
+                let (description, after) = rest
+                    .rsplit_once('|')
+                    .and_then(|(d, a)| after_field(a).map(|a| (d, a)))
+                    .unwrap_or((rest, Vec::new()));
                 let group = group.trim();
                 ModOption {
                     name: name.trim().to_string(),
                     description: description.trim().to_string(),
                     group: (!group.is_empty() && group != "-").then(|| group.to_string()),
+                    after,
                     folder: None,
                 }
             })
@@ -150,6 +212,7 @@ impl Catalogue {
                             name,
                             description: String::new(),
                             group: None,
+                            after: Vec::new(),
                             folder: Some(f),
                         });
                     }
@@ -158,7 +221,11 @@ impl Catalogue {
         }
         extra.sort_by_key(|o| o.name.to_lowercase());
         options.extend(extra);
-        Catalogue { options, searched }
+        Catalogue {
+            options,
+            searched,
+            ..Catalogue::default()
+        }
     }
 
     /// The option named `name` (any case).
@@ -168,9 +235,11 @@ impl Catalogue {
             .find(|o| o.name.eq_ignore_ascii_case(name.trim()))
     }
 
-    /// The installed options of `chosen` in layer order, at most one per exclusive group
-    /// (the one named first; the page never saves two, a hand-edited file may).
-    pub fn resolve(&self, chosen: &[String]) -> Vec<&ModOption> {
+    /// The installed options of `chosen` in the layer order `order` (option names, bottom
+    /// first; options it does not name follow in catalogue order; empty: the catalogue's
+    /// order), at most one per exclusive group (the one named first; the page never saves
+    /// two, a hand-edited file may).
+    pub fn resolve(&self, chosen: &[String], order: &[String]) -> Vec<&ModOption> {
         let mut picked: Vec<&ModOption> = Vec::new();
         for name in chosen {
             let Some(o) = self.get(name) else {
@@ -196,16 +265,20 @@ impl Catalogue {
             }
             picked.push(o);
         }
-        let rank = |o: &ModOption| self.options.iter().position(|x| x.name == o.name);
+        let rank = |o: &ModOption| {
+            let listed = order.iter().position(|n| n.eq_ignore_ascii_case(&o.name));
+            let place = self.options.iter().position(|x| x.name == o.name);
+            (listed.unwrap_or(usize::MAX), place)
+        };
         picked.sort_by_key(|o| rank(o));
         picked
     }
 
-    /// Lays the chosen options over `vfs` as mod layers (layer order); returns the names
-    /// applied.
-    pub fn apply(&self, vfs: &mut Vfs, chosen: &[String]) -> Result<Vec<String>> {
+    /// Lays the chosen options over `vfs` as mod layers in the layer order `order`
+    /// ([`Catalogue::resolve`]); returns the names applied.
+    pub fn apply(&self, vfs: &mut Vfs, chosen: &[String], order: &[String]) -> Result<Vec<String>> {
         let mut applied = Vec::new();
-        for o in self.resolve(chosen) {
+        for o in self.resolve(chosen, order) {
             let Some(folder) = &o.folder else { continue };
             vfs.add_root(folder.clone())
                 .with_context(|| format!("mod option {}", o.name))?;
@@ -219,6 +292,16 @@ impl Catalogue {
             applied.push(o.name.clone());
         }
         Ok(applied)
+    }
+
+    /// The data roots ([`Catalogue::roots`]) with the options `layers` laid over them in
+    /// that order (bottom first; [`Catalogue::resolve`] keeps one per group and skips what
+    /// is not installed): a VFS of its own (the data set's index shared with the game's
+    /// while that lives), and the names applied, whose layers are the VFS's last.
+    pub fn layered(&self, layers: &[String]) -> Result<(Vfs, Vec<String>)> {
+        let mut vfs = Vfs::shared(self.roots.iter().cloned()).context("the data roots")?;
+        let applied = self.apply(&mut vfs, layers, layers)?;
+        Ok((vfs, applied))
     }
 }
 
@@ -235,131 +318,4 @@ pub fn applied(settings: &ProfileSettings, vfs: &Vfs, name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The OAE tower option holds only when its folder is a layer over the data.
-    #[test]
-    fn an_option_holds_only_when_laid_over_the_data() {
-        let s = ProfileSettings::built_in(crate::profile::ProfileId::Oae);
-        let base = std::env::temp_dir().join(format!("opensh-modopt-{}", std::process::id()));
-        let data = base.join("oae");
-        let tower = base.join("MODS").join("ANVART_STIEBLER_TURMSR01R02");
-        let other = base.join("MODS").join("No U-mark");
-        for d in [&data, &tower, &other] {
-            std::fs::create_dir_all(d).unwrap();
-        }
-        let mut vfs = Vfs::new([&data]).unwrap();
-        assert!(!applied(&s, &vfs, "Stiebler Turms"), "nothing chosen");
-        vfs.add_root(other).unwrap();
-        assert!(!applied(&s, &vfs, "Stiebler Turms"), "another option");
-        assert!(applied(&s, &vfs, "No U-mark"));
-        vfs.add_root(tower).unwrap();
-        assert!(applied(&s, &vfs, "stiebler turms"));
-        // The data root never counts as an option, whatever its name.
-        let only = Vfs::new([base.join("MODS").join("ANVART_STIEBLER_TURMSR01R02")]).unwrap();
-        assert!(!applied(&s, &only, "Stiebler Turms"));
-        assert!(!applied(&s, &vfs, "Unknown Option"));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    fn entries() -> Vec<(String, String)> {
-        [
-            ("Alpha Fix", "- | first"),
-            ("No Medals", "badges | none"),
-            ("No Medals or Ranks", "badges | none at all"),
-        ]
-        .iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect()
-    }
-
-    #[test]
-    fn folders_match_entries_and_groups_keep_one() {
-        let folders = vec![
-            PathBuf::from("m/GWX - No Medals or Ranks"),
-            PathBuf::from("m/no_medals"),
-            PathBuf::from("m/Zeta Extra"),
-        ];
-        let c = Catalogue::build(&entries(), folders, vec![]);
-        assert_eq!(c.options.len(), 4);
-        assert!(c.get("Alpha Fix").unwrap().folder.is_none());
-        assert_eq!(
-            c.get("no medals").unwrap().folder,
-            Some(PathBuf::from("m/no_medals"))
-        );
-        assert_eq!(
-            c.get("No Medals or Ranks").unwrap().folder,
-            Some(PathBuf::from("m/GWX - No Medals or Ranks"))
-        );
-        assert_eq!(c.get("Zeta Extra").unwrap().description, "");
-        assert_eq!(c.get("No Medals").unwrap().group.as_deref(), Some("badges"));
-        // One per group (the first named), not-installed and unknown names skipped, layer
-        // order from the catalogue.
-        let chosen: Vec<String> = [
-            "Zeta Extra",
-            "No Medals or Ranks",
-            "No Medals",
-            "Alpha Fix",
-            "x",
-        ]
-        .map(String::from)
-        .to_vec();
-        let names: Vec<&str> = c.resolve(&chosen).iter().map(|o| o.name.as_str()).collect();
-        assert_eq!(names, ["No Medals or Ranks", "Zeta Extra"]);
-    }
-
-    /// The OAE catalogue (`profiles/oae.ini`): the documents' folder names find their
-    /// options, and each exclusive group keeps one.
-    #[test]
-    fn oae_catalogue_matches_the_documents_folder_names() {
-        let s = ProfileSettings::built_in(crate::profile::ProfileId::Oae);
-        assert_eq!(s.get(SECTION, "Folder").unwrap().value.trim(), "MODS");
-        let entries = s.section_pairs(LIST_SECTION);
-        assert_eq!(entries.len(), 23);
-        let folders = [
-            "New water (Arctic)",
-            "Widescreen MaGui modified (1366x768)",
-            "ANVART_STIEBLER_TURMSR01R02",
-            "Optional O2-Gauges",
-            "No U-mark",
-            "Late war sensors snorkel antennas",
-        ]
-        .map(|f| PathBuf::from("MODS").join(f))
-        .to_vec();
-        let c = Catalogue::build(&entries, folders, vec![]);
-        assert_eq!(c.options.len(), 23, "every folder found its option");
-        for (name, folder) in [
-            ("New Water Arctic", "New water (Arctic)"),
-            (
-                "Widescreen MaGui modified 1366x768",
-                "Widescreen MaGui modified (1366x768)",
-            ),
-            ("Stiebler Turms", "ANVART_STIEBLER_TURMSR01R02"),
-            ("Optional O2-Gauges", "Optional O2-Gauges"),
-            ("No U-mark", "No U-mark"),
-            (
-                "Late War Sensors Snorkel Antennas",
-                "Late war sensors snorkel antennas",
-            ),
-        ] {
-            assert_eq!(
-                c.get(name).unwrap().folder,
-                Some(PathBuf::from("MODS").join(folder)),
-                "{name}"
-            );
-        }
-        assert!(c.get("Late Sensors Compilation").unwrap().folder.is_none());
-        let group = |g: &str| -> Vec<&str> {
-            c.options
-                .iter()
-                .filter(|o| o.group.as_deref() == Some(g))
-                .map(|o| o.name.as_str())
-                .collect()
-        };
-        assert_eq!(group("campaign").len(), 3);
-        assert_eq!(group("environment").len(), 3);
-        assert_eq!(group("screen layout").len(), 2);
-        assert!(c.options.iter().all(|o| !o.description.is_empty()));
-    }
-}
+mod tests;

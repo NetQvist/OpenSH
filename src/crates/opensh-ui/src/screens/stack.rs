@@ -467,6 +467,10 @@ impl ScreenStack {
                 }
                 self.dispatch(ui, ev, &mut actions);
             }
+            // Work the screen finished in the background shows ([`Screen::tick`]).
+            if self.dialog.is_none() && self.help.is_none() && self.stack.len() == depth {
+                self.with_top(ui, &mut actions, |s, cx| s.tick(cx));
+            }
             return actions;
         }
         if let Input::PointerUp { .. } = input {

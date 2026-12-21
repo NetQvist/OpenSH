@@ -49,7 +49,9 @@ place two); the title and the text follow the text layout of every box
 (`ui/pipeline.md`, "Text": an overfull title shows its first line)), routes `Input` (`PointerMoved/Down/Up`, `Wheel`, `Text`,
 `Key`, `Tick`), handles back buttons (`BackB`) and Escape, and draws. Keys go to the top
 screen's `UiState::nav_key` (the focus, lists, selectors, Enter as a click), the held list
-arrow's steps of a `Tick` to the screen as events; a key a screen took as a chord
+arrow's steps of a `Tick` to the screen as events, then `Screen::tick` to the top screen
+when no message box or help page covers it (the mod options page shows the layers its
+worker finished); a key a screen took as a chord
 (`Screen::chord`, the controls page waiting for a key) does nothing more as a key. In the
 message box the arrow keys move between the answers and Enter gives the focused one.
 Activated rows take the screen's default action: a single mission starts
@@ -141,9 +143,12 @@ line notes a row's meaning. English labels (the data has no strings).
 `screens::mod_options` (OpenSH's own page, *ours*: the packs bring a launcher of their
 own): "Mod options" right of "Graphics", shown only when the data set has optional mods
 (`FrontEndData::mod_options`, `ModOptionsData`); built the same way, one row per option
-(`[x]` on, `[  ]` off, `[-]` not installed), On / Off for the selected row (turning one on
-turns the others of its exclusive group off, `mod_options::toggle`), None, Apply changes
-(`SettingsChanged` with `Settings::mod_options`); the status line shows the row's
+(`[x]` on, `[  ]` off, `[-]` not installed) in the player's layer order, On / Off for the
+selected row (turning one on turns the others of its exclusive group off,
+`mod_options::toggle`), None, Apply changes (`SettingsChanged` with
+`Settings::mod_options`), "< Previous" / "Next >" (move the row's layer), Conflicts and
+Mod sets (views of the same list, "Mod list" back; the sets view adds Load set, Delete set,
+Save set and a copy of the save page's name box); the status line shows the row's
 description. Behaviour: `game/front-end.md`, "Mod options".
 `screens::fidelity` (OpenSH's own page, *ours*): "Game rules" right of "Mod options"'s
 place, always shown; built the same way, one row per rule (`fidelity::Row`): the profile

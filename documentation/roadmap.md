@@ -63,5 +63,6 @@ A separate editor.
   running the simulation headless.
 
 ### Other later items
-Campaign editing tools, mod management (OAE/GWX already work as overlays),
+Campaign editing tools, mod management beyond the "Mod options" page (layer order,
+conflicts and named sets are there, `game/front-end.md`),
 localisation beyond the data's languages, accessibility options.

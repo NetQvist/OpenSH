@@ -409,6 +409,10 @@ pub trait Screen: std::fmt::Debug {
     /// The hovered item changed (for help texts).
     fn hover(&mut self, _cx: &mut ScreenCtx<'_>, _item: Option<ItemId>) {}
 
+    /// Once per frame while the screen is on top and no message box or help page covers
+    /// it: shows what work in the background finished (the mod options page's layers).
+    fn tick(&mut self, _cx: &mut ScreenCtx<'_>) {}
+
     /// The hovered control's `ToolTipText` shows beside the pointer
     /// ([`crate::Ui::cursor_tooltip`], [`crate::tooltip`]); every screen's controls have
     /// them unless a screen turns them off.

@@ -22,7 +22,10 @@ use opensh_sim::supplies::AirModel;
 use opensh_sim::tuning::{DieselOverload, FailurePeriod, SnorkelWind, StormReload, Tuning};
 use opensh_sim::weapons::KNOT;
 use opensh_sim::{AttentionReason, SimEvent, SimEventKind, SimState, UnitKind};
-use opensh_ui::screens::mod_options::{ModOptionRow, ModOptionsData};
+use opensh_ui::screens::mod_options::{
+    self as mod_page, InspectorRef, LayerConflict, LayerInspector, LayerReport, ModOptionRow,
+    ModOptionsData,
+};
 use opensh_vfs::Vfs;
 
 use opensh_hud::periscope::{EngineReticle, Optic, OpticSet};
@@ -65,19 +68,19 @@ impl GameProfile {
     }
 
     /// Finds the data set's optional mods and lays those the settings file chooses for this
-    /// profile (`[ModOptions]`) over `vfs` as mod layers (`documentation/game/front-end.md`,
-    /// "Mod options").
+    /// profile (`[ModOptions]`) over `vfs` as mod layers in the player's layer order
+    /// (`Order.<profile>`, made valid by [`mod_page::layer_order`];
+    /// `documentation/game/front-end.md`, "Mod options").
     pub fn apply_mod_options(&mut self, vfs: &mut Vfs, settings_file: Option<&Path>) -> Result<()> {
         let selection = crate::config::mod_selection(settings_file);
         let roots = vfs.roots().to_vec();
         let folder = selection.folder.as_deref().map(Path::new);
         self.mod_options = Catalogue::load(&self.settings, &roots, folder);
-        let chosen = selection
-            .chosen
-            .get(self.profile.id.as_str())
-            .cloned()
-            .unwrap_or_default();
-        self.mod_applied = self.mod_options.apply(vfs, &chosen)?;
+        let id = self.profile.id.as_str();
+        let chosen = selection.chosen.get(id).cloned().unwrap_or_default();
+        let saved = selection.order.get(id).cloned().unwrap_or_default();
+        let order = mod_page::layer_order(&self.mod_option_rows(), &saved);
+        self.mod_applied = self.mod_options.apply(vfs, &chosen, &order)?;
         if !self.mod_options.options.is_empty() {
             tracing::info!(
                 "mod options: {} listed, {} installed, applied: {:?}",
@@ -93,23 +96,73 @@ impl GameProfile {
         Ok(())
     }
 
-    /// The mod options page's data.
+    /// The data set's optional mods as the mod options page lists them (catalogue order).
+    fn mod_option_rows(&self) -> Vec<ModOptionRow> {
+        self.mod_options
+            .options
+            .iter()
+            .map(|o| ModOptionRow {
+                name: o.name.clone(),
+                description: o.description.clone(),
+                group: o.group.clone(),
+                after: o.after.clone(),
+                installed: o.folder.is_some(),
+            })
+            .collect()
+    }
+
+    /// The mod options page's data, with the inspector that works out a choice's
+    /// conflicts, replaced files and data fingerprint ([`ModLayers`]).
     pub fn mod_options_page(&self) -> ModOptionsData {
         ModOptionsData {
             profile: self.profile.id.as_str().to_string(),
-            options: self
-                .mod_options
-                .options
-                .iter()
-                .map(|o| ModOptionRow {
-                    name: o.name.clone(),
-                    description: o.description.clone(),
-                    group: o.group.clone(),
-                    installed: o.folder.is_some(),
-                })
-                .collect(),
+            options: self.mod_option_rows(),
             applied: self.mod_applied.clone(),
+            inspector: Some(InspectorRef(std::sync::Arc::new(ModLayers(
+                self.mod_options.clone(),
+            )))),
         }
+    }
+}
+
+/// The mod options page's [`LayerInspector`]: the data roots below the options (the data
+/// set and its `--mod` layers) with the options laid over them in the order given, in a
+/// VFS of its own (`Catalogue::layered`; nothing is written); per option the files it
+/// replaces, the files more than one option supplies (`mod_options::conflicts`) and the
+/// fingerprint the multiplayer hello and replays would carry
+/// ([`crate::replay::data_fingerprint`]).
+#[derive(Debug)]
+struct ModLayers(Catalogue);
+
+impl LayerInspector for ModLayers {
+    fn inspect(&self, layers: &[String]) -> Result<LayerReport, String> {
+        let (vfs, applied) = self.0.layered(layers).map_err(|e| format!("{e:#}"))?;
+        let first = vfs.layer_count() - applied.len();
+        let name = |layer: usize| {
+            layer
+                .checked_sub(first)
+                .and_then(|i| applied.get(i))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let overrides = applied
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.clone(), vfs.overrides_of_layer(first + i).len()))
+            .collect();
+        let conflicts = opensh_app::mod_options::conflicts(&vfs, first)
+            .into_iter()
+            .map(|c| LayerConflict {
+                path: c.path,
+                winner: name(c.winner),
+                hidden: c.hidden.into_iter().map(name).collect(),
+            })
+            .collect();
+        Ok(LayerReport {
+            overrides,
+            conflicts,
+            fingerprint: crate::replay::data_fingerprint(&vfs),
+        })
     }
 }
 

@@ -2,7 +2,9 @@
 //! `documentation/game/front-end.md`, "Mod options"): the GWX catalogue loads for the GWX
 //! data, an exclusive group keeps one, and a chosen option's file overrides the data at
 //! load; for OAE every option alone swaps in its own files, the pack's default (none)
-//! leaves the data alone and each exclusive group keeps one. The mod folders are made by the test in the temporary folder (the data sets are
+//! leaves the data alone and each exclusive group keeps one; two OAE options that supply the
+//! same file show as a conflict whose winner follows the layer order. The mod folders are
+//! made by the test in the temporary folder (the data sets are
 //! read-only and hold no optional-mod folders). Ignored by default; run with
 //! `cargo test -p opensh-app --release --test it -- --ignored --nocapture real_mod_options`.
 
@@ -66,7 +68,7 @@ fn real_mod_options_list_loads_for_gwx() {
     assert!(c.options.iter().all(|o| o.folder.is_none()));
     let mut layered = Vfs::new(vfs.roots().to_vec()).unwrap();
     let applied = c
-        .apply(&mut layered, &["No Harbour Lights".to_string()])
+        .apply(&mut layered, &["No Harbour Lights".to_string()], &[])
         .unwrap();
     assert!(applied.is_empty() && layered.layer_count() == 1);
 }
@@ -87,10 +89,14 @@ fn real_mod_options_exclusive_group_allows_one() {
         "No Medals or Ranks on Crew".to_string(),
         "No Medals on Crew".to_string(),
     ];
-    let picked: Vec<&str> = c.resolve(&both).iter().map(|o| o.name.as_str()).collect();
+    let picked: Vec<&str> = c
+        .resolve(&both, &[])
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect();
     assert_eq!(picked, ["No Medals or Ranks on Crew"]);
     let mut layered = Vfs::new(vfs.roots().to_vec()).unwrap();
-    assert_eq!(c.apply(&mut layered, &both).unwrap().len(), 1);
+    assert_eq!(c.apply(&mut layered, &both, &[]).unwrap().len(), 1);
     assert!(layered.exists("data/b.txt") && !layered.exists("data/a.txt"));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -106,7 +112,7 @@ fn real_mod_options_chosen_file_overrides_the_data() {
     let c = Catalogue::load(&settings, vfs.roots(), Some(dir.as_path()));
     let mut layered = Vfs::new(vfs.roots().to_vec()).unwrap();
     let applied = c
-        .apply(&mut layered, &["no harbour lights".to_string()])
+        .apply(&mut layered, &["no harbour lights".to_string()], &[])
         .unwrap();
     assert_eq!(applied, ["No Harbour Lights"]);
     assert_eq!(layered.read(path).unwrap(), ours);
@@ -295,12 +301,12 @@ fn real_mod_options_oae_each_choice_swaps_its_files() {
     );
     // The pack's default: nothing enabled, the data as it is.
     let mut plain = Vfs::shared(vfs.roots().to_vec()).unwrap();
-    assert!(c.apply(&mut plain, &[]).unwrap().is_empty());
+    assert!(c.apply(&mut plain, &[], &[]).unwrap().is_empty());
     assert_eq!(plain.layer_count(), 1);
     for (option, _, path, replaces) in OAE_FILES {
         assert_eq!(vfs.exists(path), replaces, "{option}: {path} in the data");
         let mut layered = Vfs::shared(vfs.roots().to_vec()).unwrap();
-        let applied = c.apply(&mut layered, &[option.to_string()]).unwrap();
+        let applied = c.apply(&mut layered, &[option.to_string()], &[]).unwrap();
         assert_eq!(applied, [option]);
         assert_eq!(layered.read(path).unwrap(), oae_bytes(option), "{option}");
         assert_eq!(layered.overrides_of_layer(1).len(), usize::from(replaces));
@@ -325,7 +331,11 @@ fn real_mod_options_oae_groups_keep_one() {
     let dir = oae_mods("oae-groups");
     let c = Catalogue::load(&settings, vfs.roots(), Some(dir.as_path()));
     let all: Vec<String> = OAE_FILES.iter().map(|(o, ..)| o.to_string()).collect();
-    let picked: Vec<&str> = c.resolve(&all).iter().map(|o| o.name.as_str()).collect();
+    let picked: Vec<&str> = c
+        .resolve(&all, &[])
+        .iter()
+        .map(|o| o.name.as_str())
+        .collect();
     // One per group (the first named): Black Sea, New Water Arctic, 1360x768.
     assert_eq!(picked.len(), OAE_FILES.len() - 2 - 2 - 1);
     for gone in [
@@ -338,7 +348,7 @@ fn real_mod_options_oae_groups_keep_one() {
         assert!(!picked.contains(&gone), "{gone}");
     }
     let mut layered = Vfs::shared(vfs.roots().to_vec()).unwrap();
-    c.apply(&mut layered, &all).unwrap();
+    c.apply(&mut layered, &all, &[]).unwrap();
     let campaign = "data/Campaigns/Campaign/Campaign_SCR.mis";
     assert_eq!(
         layered.read(campaign).unwrap(),
@@ -381,11 +391,63 @@ fn real_mod_options_oae_tower_option_holds_when_chosen() {
     assert!(!opensh_app::mod_options::applied(&settings, &vfs, &name));
     let mut layered = Vfs::shared(vfs.roots().to_vec()).unwrap();
     let chosen = std::slice::from_ref(&name);
-    assert_eq!(c.apply(&mut layered, chosen).unwrap(), chosen);
+    assert_eq!(c.apply(&mut layered, chosen, &[]).unwrap(), chosen);
     assert!(opensh_app::mod_options::applied(&settings, &layered, &name));
     // Another option alone does not bring the towers.
     let mut other = Vfs::shared(vfs.roots().to_vec()).unwrap();
-    c.apply(&mut other, &["No U-mark".to_string()]).unwrap();
+    c.apply(&mut other, &["No U-mark".to_string()], &[])
+        .unwrap();
     assert!(!opensh_app::mod_options::applied(&settings, &other, &name));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// OAE's two music options both supply the music list: with both chosen the conflicts list
+/// it once, the later layer wins, and the player's order turns it round; the per-layer
+/// counts and the data fingerprint follow the layers (`mod_options::conflicts`,
+/// `Catalogue::layered`).
+#[test]
+#[ignore]
+fn real_mod_options_oae_conflicts_follow_the_order() {
+    use opensh_app::mod_options::conflicts;
+    let Some((vfs, settings)) = oae() else { return };
+    let dir = oae_mods("oae-conflicts");
+    let c = Catalogue::load(&settings, vfs.roots(), Some(dir.as_path()));
+    assert_eq!(c.roots, vfs.roots());
+    let music = "data/Sound/Music/music.cfg";
+    let (boot, youtube) = (
+        "Das Boot Music".to_string(),
+        "Music for YouTube".to_string(),
+    );
+    // Catalogue order: the film music first, the streaming music above it.
+    let both = [boot.clone(), youtube.clone()];
+    let (layered, applied) = c.layered(&both).unwrap();
+    assert_eq!(applied, both);
+    let first = layered.layer_count() - applied.len();
+    assert_eq!(first, vfs.layer_count());
+    let found = conflicts(&layered, first);
+    println!("OAE music options: {found:?}");
+    assert_eq!(found.len(), 1, "only the music list is shared");
+    assert!(found[0].path.eq_ignore_ascii_case(music));
+    assert_eq!(
+        (found[0].winner, found[0].hidden.as_slice()),
+        (first + 1, &[first][..])
+    );
+    assert_eq!(layered.read(music).unwrap(), oae_bytes(&youtube));
+    // Both replace the data's music list.
+    assert_eq!(layered.overrides_of_layer(first).len(), 1);
+    assert_eq!(layered.overrides_of_layer(first + 1).len(), 1);
+    // The player's order: the film music above; it wins now.
+    let turned = [youtube, boot];
+    let (swapped, applied) = c.layered(&turned).unwrap();
+    assert_eq!(applied, turned);
+    assert_eq!(swapped.read(music).unwrap(), oae_bytes(&turned[1]));
+    let found = conflicts(&swapped, first);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].winner, first + 1);
+    // Two options without a shared file: no conflict.
+    let (apart, _) = c
+        .layered(&["No U-mark".to_string(), "Gramophone".to_string()])
+        .unwrap();
+    assert!(conflicts(&apart, first).is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }

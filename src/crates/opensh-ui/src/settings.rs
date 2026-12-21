@@ -641,6 +641,25 @@ pub struct ModSelection {
     pub folder: Option<String>,
     /// The chosen options' names by data profile id (`gwx=A|B`), bottom layer first.
     pub chosen: std::collections::BTreeMap<String, Vec<String>>,
+    /// The player's layer order by data profile id (`Order.gwx=A|B|C`: every option,
+    /// bottom layer first; none: the catalogue's order).
+    pub order: std::collections::BTreeMap<String, Vec<String>>,
+    /// The named mod sets (`Set.<name>=<profile>; <chosen>; <order>`), in file order.
+    pub sets: Vec<ModSet>,
+}
+
+/// A named mod set: a data profile's choice and layer order kept under a name (the mod
+/// options page's "Mod sets", [`crate::screens::mod_options`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModSet {
+    /// The name (unique, any case).
+    pub name: String,
+    /// The data profile id it belongs to (`oae`).
+    pub profile: String,
+    /// The chosen options, bottom layer first.
+    pub chosen: Vec<String>,
+    /// The layer order of every option, bottom layer first.
+    pub order: Vec<String>,
 }
 
 /// OpenSH's own replay options (`[Replays]` of the settings file; the graphics page's
