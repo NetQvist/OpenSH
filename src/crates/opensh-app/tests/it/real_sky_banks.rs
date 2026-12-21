@@ -1,6 +1,7 @@
 //! Real-data test for the sky scene's cloud banks (`documentation/rendering/sky-banks.md`;
 //! `notes/formats/sky-scene.md`, "Cloud banks"): GWX's sky simulation file carries cloud
-//! emitters, stock's and OAE's none. Ignored by default; run with
+//! emitters, stock's and OAE's none; OAE's carries the northern lights' object, the others
+//! none. Ignored by default; run with
 //! `cargo test -p opensh-app --release --test it real_sky_banks:: -- --ignored --nocapture`.
 
 use opensh_app::sky_banks;
@@ -88,7 +89,27 @@ fn real_sky_banks_only_where_the_data_has_them() {
             }
         }
         let banks = all.iter().filter(|b| sky_banks::is_bank(b)).count();
-        println!("[{label}] {} emitters, {banks} cloud banks", all.len());
+        let auroras = all.iter().filter(|b| sky_banks::is_aurora(b)).count();
+        println!(
+            "[{label}] {} emitters, {banks} cloud banks, {auroras} northern lights",
+            all.len()
+        );
+        if label == "oae" {
+            // Exactly the northern lights' object, with its own texture, hidden until driven.
+            assert_eq!(auroras, 1, "[oae]");
+            let r = sky_banks::load(&vfs, &mut cache).expect("[oae] the northern lights");
+            assert_eq!(r.banks.len(), 1, "[oae]");
+            let b = &r.banks[0];
+            assert_eq!(b.aurora, Some(Default::default()), "[oae]");
+            assert!(!b.layers.is_empty(), "[oae] no layer with a texture");
+            assert!(!r.textures.is_empty(), "[oae] no texture");
+            for t in &r.textures {
+                assert!(t.width > 0 && t.height > 0, "[oae] {}", t.label);
+                assert_eq!(t.pixels.len(), (t.width * t.height * 4) as usize);
+            }
+        } else {
+            assert_eq!(auroras, 0, "[{label}]");
+        }
         if label == "gwx" {
             assert_eq!(banks, 18, "[gwx]");
             // Every GWX bank: `SphereRadius` 3000 and reflected in the sea

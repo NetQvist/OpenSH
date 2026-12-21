@@ -338,6 +338,11 @@ impl SkyBanksPass {
         self.banks = banks.banks.clone();
     }
 
+    /// Gives the aurora banks this frame's strength (`crate::sky_banks::set_aurora`).
+    pub fn set_aurora(&mut self, light: f32, opacity: f32) {
+        crate::sky_banks::set_aurora(&mut self.banks, light, opacity);
+    }
+
     /// Whether a data set's banks are set.
     pub fn has_banks(&self) -> bool {
         self.group.is_some()

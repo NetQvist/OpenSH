@@ -16,6 +16,7 @@
 //! tower breaks the surface.
 
 pub mod acoustic;
+pub mod aurora;
 mod beamlight;
 pub mod blocking;
 pub mod clutter;

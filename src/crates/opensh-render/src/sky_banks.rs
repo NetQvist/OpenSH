@@ -7,6 +7,8 @@
 //! weather's wind. Drawn by `pass::sky_banks` and lit in the sky pass like the cloud deck;
 //! the banks the data reflects are drawn mirrored too, for the sea (`ocean.wgsl`
 //! `reflected_banks`). A bank whose `SphereRadius` sphere misses a view is not placed for it.
+//! The sky scene's aurora object goes the same way, drawn only at the strength the
+//! simulation gives each frame ([`SkyBank::aurora`], [`set_aurora`]).
 
 use glam::{Mat4, Vec3, Vec4};
 
@@ -51,6 +53,31 @@ pub struct SkyBank {
     /// Its puff layers: the texture index and the data's bitmap, in sky-scene units
     /// (sizes and speeds) and seconds.
     pub layers: Vec<(u16, DataBitmap)>,
+    /// The sky's northern lights, not a cloud bank: drawn at this strength only (none
+    /// until [`set_aurora`] gives one). `None`: a cloud bank.
+    pub aurora: Option<AuroraStrength>,
+}
+
+/// The aurora object's strength this frame (the simulation's northern lights,
+/// `opensh_sim::sensors::aurora`).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AuroraStrength {
+    /// The multiple of the data's colour the puffs are drawn with.
+    pub light: f32,
+    /// The puffs' opacity before their opacity curve and texture, in place of the data's
+    /// own (which holds the object hidden until it is driven); 0: not drawn.
+    pub opacity: f32,
+}
+
+/// Gives the aurora banks of `banks` this frame's strength (`light` the colour's multiple,
+/// `opacity` the puffs' opacity); cloud banks are left alone.
+pub fn set_aurora(banks: &mut [SkyBank], light: f32, opacity: f32) {
+    for a in banks.iter_mut().filter_map(|b| b.aurora.as_mut()) {
+        *a = AuroraStrength {
+            light: light.max(0.0),
+            opacity: opacity.clamp(0.0, 1.0),
+        };
+    }
 }
 
 /// One puff as drawn.
@@ -98,7 +125,19 @@ pub(crate) fn puffs(
 ) {
     out.clear();
     for (bi, bank) in banks.iter().enumerate().filter(|(i, _)| keep(*i)) {
+        if bank
+            .aurora
+            .is_some_and(|a| a.opacity <= 0.0 || a.light <= 0.0)
+        {
+            continue;
+        }
         let axis_tint = if bank.wake_tint { tint } else { Vec3::ONE };
+        // The aurora's strength: its opacity in place of the data's, its colour's multiple
+        // (a cloud bank: the data's opacity under the fit, its colour).
+        let (base, fit, light) = match bank.aurora {
+            Some(a) => (Some(a.opacity), 1.0, a.light),
+            None => (None, OPACITY_FIT, 1.0),
+        };
         for (li, (texture, b)) in bank.layers.iter().enumerate() {
             // As many as the data keeps alive: its rate over a life, at most its cap.
             let alive = (b.rate.max(0.0) * b.life.max(0.0)).ceil() as u32;
@@ -115,7 +154,8 @@ pub(crate) fn puffs(
                 let age = s * life;
                 let born = k as i64 as u32;
                 let r = |j: u32| rand3(key ^ born.wrapping_mul(0x9e37_79b9), i, j);
-                let opacity = ((b.opacity + b.opacity_variation * (2.0 * r(1) - 1.0))
+                let opacity = ((base.unwrap_or(b.opacity)
+                    + b.opacity_variation * (2.0 * r(1) - 1.0))
                     * curve_at(&b.opacity_curve, s))
                 .clamp(0.0, 1.0);
                 let size = (b.size + b.size_variation * (2.0 * r(2) - 1.0)).max(0.0)
@@ -133,11 +173,11 @@ pub(crate) fn puffs(
                     + (across * phi.cos() + around * phi.sin()) * rho
                     + dir * (speed * age)
                     + bank.drift * (b.wind * age);
-                let opacity = OPACITY_FIT * opacity;
+                let opacity = fit * opacity;
                 out.push(Puff {
                     position,
                     size,
-                    colour: b.colour_at(s) * axis_tint,
+                    colour: b.colour_at(s) * axis_tint * light,
                     opacity,
                     // The data's spin (0 in every bank: the flat puff textures stay level).
                     rotation: b.spin_variation * (2.0 * r(8) - 1.0),
@@ -162,6 +202,7 @@ mod tests {
             wake_tint: true,
             sphere_radius: 0.0,
             reflected: true,
+            aurora: None,
             layers: vec![(
                 0,
                 DataBitmap {
@@ -216,6 +257,44 @@ mod tests {
         assert!(!bank_in_view(&b, view_proj));
         b.sphere_radius = 900.0;
         assert!(bank_in_view(&b, view_proj));
+    }
+
+    #[test]
+    fn the_aurora_is_drawn_only_at_its_strength() {
+        let mut banks = vec![
+            bank(),
+            SkyBank {
+                aurora: Some(AuroraStrength::default()),
+                wake_tint: false,
+                ..bank()
+            },
+        ];
+        // The data holds the object hidden (a negative opacity); undriven it is not drawn.
+        if let Some((_, b)) = banks[1].layers.first_mut() {
+            b.opacity = -0.2;
+        }
+        let mut out = Vec::new();
+        puffs(&banks, |_| true, 1234.5, Vec3::ONE, &mut out);
+        assert!(out.iter().all(|p| p.bank == 0));
+        let clouds: Vec<Puff> = out.clone();
+        // Driven: its puffs at the strength's opacity (under their curve) and the colour's
+        // multiple, no cloud fit; the cloud bank unchanged.
+        set_aurora(&mut banks, 2.5, 0.3);
+        assert_eq!(banks[0].aurora, None);
+        puffs(&banks, |_| true, 1234.5, Vec3::ONE, &mut out);
+        let (sky, aurora): (Vec<Puff>, Vec<Puff>) = out.iter().partition(|p| p.bank == 0);
+        assert_eq!(sky, clouds);
+        assert!(!aurora.is_empty());
+        for p in &aurora {
+            assert!(p.opacity > 0.0 && p.opacity <= 0.3 + 1e-6, "{}", p.opacity);
+        }
+        assert!(aurora.iter().any(|p| p.opacity > OPACITY_FIT));
+        let white = aurora.iter().map(|p| p.colour.x).fold(0.0, f32::max);
+        assert!((white - 2.5).abs() < 1e-5, "{white}");
+        // Back to nothing.
+        set_aurora(&mut banks, 0.0, 0.0);
+        puffs(&banks, |_| true, 1234.5, Vec3::ONE, &mut out);
+        assert!(out.iter().all(|p| p.bank == 0));
     }
 
     #[test]

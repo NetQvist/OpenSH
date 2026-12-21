@@ -431,6 +431,9 @@ pub struct MissionSky {
     data_sky: Option<opensh_app::sky_data::DataSky>,
     /// The drawn moonlight's multiple (`WeatherView::night`; 0 without the set's own moonlight).
     moon_light: f32,
+    /// The sky scene's aurora object's light and opacity (`WeatherView::night`, the
+    /// simulation's northern lights; 0: not drawn).
+    aurora: (f32, f32),
     /// Lightning, lens drops and the cloud transition from the data
     /// (`documentation/rendering/storm.md`, "Lightning"); handed to the renderer once.
     storm: Option<opensh_app::storm::StormLook>,
@@ -475,6 +478,7 @@ impl MissionSky {
             water: None,
             data_sky: None,
             moon_light: 0.0,
+            aurora: (0.0, 0.0),
             storm: None,
             storm_applied: false,
             caustics: None,
@@ -611,11 +615,16 @@ impl MissionSky {
         self.weather = weather;
     }
 
-    /// Follows the simulation's weather: the weather drawn ([`view_weather`]) and the night's
-    /// moonlight (`WeatherView::night`, a data set's moon light multiplier).
+    /// Follows the simulation's weather: the weather drawn ([`view_weather`]), the night's
+    /// moonlight (`WeatherView::night`, a data set's moon light multiplier) and its northern
+    /// lights (the aurora object's light and opacity).
     pub fn follow(&mut self, v: &opensh_sim::weather::WeatherView) {
         self.weather = view_weather(v);
         self.moon_light = v.night.moon_light.max(0.0) as f32;
+        self.aurora = (
+            v.night.aurora_light.max(0.0) as f32,
+            v.night.aurora_opacity.clamp(0.0, 1.0) as f32,
+        );
     }
 
     /// The sun's clock.
@@ -641,6 +650,9 @@ impl MissionSky {
             moon_light_scale: self.moon_light,
             ..self.sun.night_sky(seconds)
         }));
+        // The northern lights on the sky scene's aurora object (`sky_banks`; none in a set
+        // without it).
+        renderer.set_sky_aurora(self.aurora.0, self.aurora.1);
         let lighting = self.sun.lighting(seconds);
         if let Some(water) = &self.water {
             // Between the colour tables' weather types, blended (no pop as the deck turns).

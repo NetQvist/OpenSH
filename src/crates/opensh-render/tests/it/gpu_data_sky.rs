@@ -539,6 +539,7 @@ fn north_bank(reflected: bool, sphere: f32) -> opensh_render::SkyBanks {
             wake_tint: false,
             sphere_radius: sphere,
             reflected,
+            aurora: None,
             layers: vec![(0, puff)],
         }],
         textures: vec![TextureData {

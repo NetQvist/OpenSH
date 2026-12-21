@@ -1,7 +1,8 @@
 //! One mechanism for the data sets' extra sensor factors
 //! (`documentation/simulation/sensor-factors.md`, "Sensor factors"): the enemy's sensors by
 //! year of the war, the water stirred by depth charges, a boat near the surface, shallow
-//! water, thermal layers, escorts out of charges and moonlight. Stock has none of them
+//! water, thermal layers, escorts out of charges, moonlight and the northern lights
+//! (`super::aurora`). Stock has none of them
 //! ([`SensorFactors::default`] changes nothing); OAE's values come from its global tuning
 //! file (*data*, read by the executable: `opensh::profile::load_tuning`).
 //!
@@ -296,8 +297,8 @@ pub struct NightSky {
     pub moon_brightness: f64,
     /// Moon elevation (degrees).
     pub moon_elevation_deg: f64,
-    /// The northern lights' term, added to the value after the moon's ([`northern_lights_term`];
-    /// 0 without them).
+    /// The northern lights' share `s` ([`northern_lights_share`]; 0 without them): the
+    /// value gains the night's base × `s` after the moon's divisor.
     pub northern_lights: f64,
 }
 
@@ -384,8 +385,10 @@ impl NightLight {
     /// The night light's value under `sky` from the day's `day` (`Sim.cfg`'s light factor)
     /// with the moon's phase multiplier `albedo`: `day` with the sun up; below the horizon
     /// the ramp ([`NightLight::ramp`]) to the weather's night value, divided by the moon's
-    /// divisor, plus the northern lights' term. [`eye_light_factor`] turns it into the
-    /// factor the enemy's eyes divide by.
+    /// divisor, plus that base × the northern lights' share (`base × J / (1 − impact × J)`,
+    /// [`super::aurora::NorthernLights::share`]): the aurora's term sits beside the moon's,
+    /// before the one conversion, so both act the same way. [`eye_light_factor`] turns it
+    /// into the factor the enemy's eyes divide by.
     pub fn value(&self, day: f64, sky: &NightSky, albedo: f64) -> f64 {
         let sun_tan = sky.sun_elevation_deg.clamp(-89.0, 89.0).to_radians().tan();
         if sun_tan >= 0.0 {
@@ -398,7 +401,7 @@ impl NightLight {
             &sky.classes,
             albedo,
         );
-        base / self.moon_divisor(share) + sky.northern_lights
+        base / self.moon_divisor(share) + base * sky.northern_lights.max(0.0)
     }
 }
 
@@ -409,10 +412,11 @@ pub fn eye_light_factor(value: f64) -> f64 {
     value.max(0.0)
 }
 
-/// The northern lights' term on the night light's value ([`NightSky::northern_lights`]):
-/// none (no northern lights are simulated).
-pub fn northern_lights_term(_state: &crate::state::SimState) -> f64 {
-    0.0
+/// The northern lights' share on the night light's value ([`NightSky::northern_lights`]):
+/// the data set's northern lights at their strength now at the player's place
+/// ([`super::aurora::now`], [`super::aurora::NorthernLights::share`]); 0 without them.
+pub fn northern_lights_share(state: &crate::state::SimState) -> f64 {
+    super::aurora::now(state).map_or(0.0, |(n, j)| n.share(j))
 }
 
 /// The light factor the enemy's eyes divide by now, from `day` (`Sim.cfg`'s): the data
@@ -432,7 +436,7 @@ pub fn enemy_light_factor(state: &crate::state::SimState, day: f64) -> Option<f6
         classes: sky_classes(clock.cloud_cover, rain),
         moon_brightness: phase_brightness(light.moon_illuminated),
         moon_elevation_deg: light.moon_elevation_deg,
-        northern_lights: northern_lights_term(state),
+        northern_lights: northern_lights_share(state),
     };
     let albedo = state.tunables.get(crate::tunables::Tunable::MoonAlbedo);
     Some(eye_light_factor(n.value(day, &sky, albedo)))
@@ -525,6 +529,13 @@ pub struct NightLook {
     /// The factor on the visibility, the watch's and the drawn fog's
     /// ([`NightFogDistance::visibility_scale`]; 1 without).
     pub visibility_scale: f64,
+    /// The sky scene's aurora object's light: the multiple of its own colour it is drawn
+    /// with ([`super::aurora::NorthernLights::light`]; 0 without northern lights or between
+    /// their episodes).
+    pub aurora_light: f64,
+    /// The aurora object's opacity ([`super::aurora::NorthernLights::opacity`]; 0: not
+    /// drawn).
+    pub aurora_opacity: f64,
 }
 
 impl NightLook {
@@ -534,13 +545,27 @@ impl NightLook {
         fog_level: 0,
         moon_light: 0.0,
         visibility_scale: 1.0,
+        aurora_light: 0.0,
+        aurora_opacity: 0.0,
     };
 }
 
 /// The night's look now: the moon from the sky clock's last light under its cloud cover,
 /// the fog level of the weather here (else of the sensors' visibility), the sky's
-/// daylight (before the moon's correction).
+/// daylight (before the moon's correction), and the northern lights at their strength
+/// now ([`super::aurora::now`]).
 pub fn night_look(state: &crate::state::SimState) -> NightLook {
+    let (aurora_light, aurora_opacity) =
+        super::aurora::now(state).map_or((0.0, 0.0), |(n, j)| (n.light(j), n.opacity(j)));
+    NightLook {
+        aurora_light,
+        aurora_opacity,
+        ..moon_look(state)
+    }
+}
+
+/// [`night_look`]'s moon and fog.
+fn moon_look(state: &crate::state::SimState) -> NightLook {
     let f = &state.tuning.sensor_factors;
     let Some(m) = f.moonlight else {
         return NightLook::NONE;
@@ -565,6 +590,7 @@ pub fn night_look(state: &crate::state::SimState) -> NightLook {
             .night_fog_distance
             .as_ref()
             .map_or(1.0, |d| d.visibility_scale(fog_level, moon, env.daylight)),
+        ..NightLook::NONE
     }
 }
 
@@ -597,6 +623,8 @@ pub struct SensorFactors {
     pub night_fog_distance: Option<NightFogDistance>,
     /// The enemy's light factor at night (outside the crew visuals switch).
     pub night_light: Option<NightLight>,
+    /// The northern lights (`super::aurora`): on the enemy's night light factor and drawn.
+    pub northern_lights: Option<super::aurora::NorthernLights>,
     /// The enemy's sonar and hydrophones work this much better or worse per patrol: a
     /// factor in 1 ± this on their ranges, drawn from the patrol's seed (OAE's random sonar
     /// option; *our choice* of the form; 0: off).
@@ -619,6 +647,7 @@ impl SensorFactors {
             && self.night_fog.is_none()
             && self.night_fog_distance.is_none()
             && self.night_light.is_none()
+            && self.northern_lights.is_none()
             && self.random_sonar == 0.0
     }
 

@@ -146,6 +146,9 @@ set's sky instead of the model's sky radiance:
   In fog the data's cloud banks over it fade into that colour (`sky-banks.md`). Under the
   deck the sun disc is drawn after the clouds and the precipitation's veil: a small crisp
   disc through heavy fog.
+- **Northern lights** (OAE): the sky scene's own aurora object, drawn through the cloud
+  banks' path at the strength of the simulation's northern lights (`sky-banks.md`, Northern
+  lights; `simulation/sensor-factors.md`). Stock and GWX have no such object.
 - Below the horizon without an ocean the model's ground stays; under water nothing changes.
 
 Without the pictures (the viewer without data, tests) the model's sky is drawn.

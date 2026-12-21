@@ -392,6 +392,7 @@ fn stress_weather_volumetric_clouds_cost() {
                     wake_tint: true,
                     sphere_radius: 3000.0,
                     reflected: true,
+                    aurora: None,
                     layers: (0..3).map(|_| (0, puff(life, max, size))).collect(),
                 }
             })

@@ -118,6 +118,12 @@ pub fn sensor_factors(g: &GlobalTuning) -> SensorFactors {
     // the moon light multiplier (what is drawn, "not so much detection") and the enemy's
     // night light factor.
     f.read_night(&num, on("Switch crew visuals correction on or off"));
+    // The northern lights under their own switch: on the enemy's night light factor and
+    // drawn with the sky scene's aurora object (`opensh_sim::sensors::aurora`).
+    f.northern_lights = opensh_sim::sensors::aurora::NorthernLights::from_keys(
+        &num,
+        on("Switch northern lights on or off"),
+    );
     tracing::info!(?f, "sensor factors from the data's global tuning file");
     f
 }

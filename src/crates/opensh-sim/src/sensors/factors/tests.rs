@@ -262,13 +262,86 @@ fn the_moon_share_is_the_cube_of_the_phase_faded_low_and_clouded() {
     };
     let v = n.value(1.3, &sky, MOON_ALBEDO);
     assert!((v - 1.0 / 1.4 / 0.4).abs() < 1e-9, "{v}");
-    // The northern lights' term is added after the moon's.
+    // The northern lights add the night's base × their share after the moon's divisor.
     let lit = NightSky {
         northern_lights: 0.1,
         ..sky
     };
-    assert!((n.value(1.3, &lit, MOON_ALBEDO) - v - 0.1).abs() < 1e-12);
+    assert!((n.value(1.3, &lit, MOON_ALBEDO) - v - 0.1 / 1.4).abs() < 1e-12);
     assert_eq!(eye_light_factor(v), v);
+}
+
+#[test]
+fn the_northern_lights_raise_the_night_light_beside_the_moon() {
+    use crate::sensors::aurora::NorthernLights;
+    let n = oae_night_light();
+    // OAE's northern lights (*data*).
+    let aurora = NorthernLights {
+        light_multiplier: 5.0,
+        opacity_multiplier: 0.6,
+        max_interval_s: 12.0 * 3600.0,
+        max_duration_s: 2.0 * 3600.0,
+        impact: 0.15,
+        threshold_tan: -0.25,
+        start_zone_m: 6_500_000.0,
+        end_zone_m: 7_000_000.0,
+    };
+    // At full dark without a moon, strength 0.5: the night's 1 / 1.4 gains
+    // (1 / 1.4) × 0.5 / (1 − 0.15 × 0.5).
+    let dark = NightSky {
+        sun_elevation_deg: -30.0,
+        classes: CLEAR,
+        moon_brightness: 0.0,
+        moon_elevation_deg: -10.0,
+        northern_lights: aurora.share(0.5),
+    };
+    let base = 1.0 / 1.4;
+    let v = n.value(1.3, &dark, MOON_ALBEDO);
+    assert!((v - (base + base * 0.5 / 0.925)).abs() < 1e-12, "{v}");
+    // The term rides beside the moon's, before the one conversion: a clear full moon
+    // divides the base, the aurora still adds base × share.
+    let moon = NightSky {
+        moon_brightness: 1.0,
+        moon_elevation_deg: 60.0,
+        ..dark
+    };
+    let m = n.value(1.3, &moon, MOON_ALBEDO);
+    assert!((m - (base / 0.4 + base * 0.5 / 0.925)).abs() < 1e-12, "{m}");
+    // By day nothing: the day's value stands.
+    let day = NightSky {
+        sun_elevation_deg: 10.0,
+        ..dark
+    };
+    assert_eq!(n.value(1.3, &day, MOON_ALBEDO), 1.3);
+    // Through the state: a night at 68° N in an episode lifts the enemy's factor and draws
+    // the aurora; stock has none.
+    let mut state = moonlit_night(SensorFactors {
+        night_light: Some(n),
+        northern_lights: Some(aurora),
+        ..SensorFactors::default()
+    });
+    if let Some(c) = state.sensors.sky.as_mut() {
+        c.origin = opensh_core::coords::WorldPos(glam::DVec3::new(0.0, 0.0, -68.0 * 120_000.0));
+    }
+    let t = (0..20_000)
+        .map(|k| f64::from(k) * 60.0)
+        .find(|&t| aurora.episode_at(state.seed, t).is_some())
+        .expect("an episode");
+    state.tick = crate::time::Tick((t * f64::from(crate::time::TICKS_PER_SECOND)) as u64);
+    assert!((northern_lights_share(&state) - 1.0 / 0.85).abs() < 1e-12);
+    let without = SensorFactors {
+        northern_lights: None,
+        ..state.tuning.sensor_factors.clone()
+    };
+    let mut plain = state.clone();
+    plain.tuning.sensor_factors = without;
+    let lifted = enemy_light_factor(&state, 1.3).unwrap();
+    let before = enemy_light_factor(&plain, 1.3).unwrap();
+    assert!(lifted > before, "{lifted} {before}");
+    let look = night_look(&state);
+    assert!((look.aurora_light - 5.0).abs() < 1e-12);
+    assert!((look.aurora_opacity - 0.6).abs() < 1e-12);
+    assert_eq!(night_look(&plain).aurora_opacity, 0.0);
 }
 
 #[test]

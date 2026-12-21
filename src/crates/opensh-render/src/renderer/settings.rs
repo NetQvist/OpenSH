@@ -472,6 +472,13 @@ impl Renderer {
         self.sky_banks.set(&self.ctx.device, &self.ctx.queue, banks);
     }
 
+    /// Sets the strength of the sky scene's aurora object this frame (`light` the multiple
+    /// of its colour, `opacity` its puffs' opacity; 0: not drawn;
+    /// `documentation/rendering/sky-banks.md`, "Northern lights").
+    pub fn set_sky_aurora(&mut self, light: f32, opacity: f32) {
+        self.sky_banks.set_aurora(light, opacity);
+    }
+
     /// Whether the data set's cloud banks are set.
     pub fn has_sky_banks(&self) -> bool {
         self.sky_banks.has_banks()

@@ -3,8 +3,9 @@
 The sky scene's particle emitters (`data/scene.sim`, its cloud banks) drawn as faint soft
 sprites ("puffs") around the viewer. Only a set whose file
 carries cloud emitters has them (GWX today: 18 banks); stock's file is empty and OAE's holds
-another sky effect only, so neither draws any. Nothing is keyed to a set: the reader takes
-every emitter whose bitmaps are all named `cloud_puff`.
+the northern lights' object instead ("Northern lights" below), so neither draws cloud banks.
+Nothing is keyed to a set: the reader takes every emitter whose bitmaps are all named
+`cloud_puff`, and every one whose bitmaps are all named `Northern light ...` as an aurora.
 
 ## Reading (`opensh_app::sky_banks`)
 
@@ -12,7 +13,7 @@ every emitter whose bitmaps are all named `cloud_puff`.
   `FastParticleGenerator` with the generator reader (`opensh_assets::particle_gen`) and its
   `SphereRadius`, `Wind.GlobalWind`, `UseShipWakeColor` and `IsDensityModifierActive`, and
   the node's `WaterReflection` controller's `Reflection` (GWX: every bank 1).
-- `load` keeps the cloud emitters, resolves their textures (embedded in the file) and turns
+- `load` keeps the cloud emitters (`is_bank`) and the aurora emitters (`is_aurora`), resolves their textures (embedded in the file) and turns
   each bitmap into the renderer's `DataBitmap` with the weapons' effects' conversion
   (`data_effects::data_bitmap`: global scales, colour keys to linear, the colour keys'
   opacity as the opacity curve), then back from metres to the sky scene's units.
@@ -98,17 +99,46 @@ the sea drawn, the eye above it; the secondary view's sea has none. At GWX's opa
 banks are faint in the sky and the sea's reflectance makes their mirror images fainter still
 (under one 8-bit level in the viewer's partly cloudy daylight still from 3 m up).
 
+## Northern lights
+
+OAE's sky simulation file holds one emitter for the aurora (the node `Northern Lights...`, a
+`ParticleGenerator` with one bitmap `Northern light 0`: flat-lying (`Alignement` 2),
+green-tinted sprites with their own embedded texture, high in the north, 61° up; beside it a
+light node of the same name). Its stored opacity is negative (−0.2): the object is hidden
+until something drives it. OpenSH draws that data object, never an invented shader:
+
+- `opensh_app::sky_banks::is_aurora` takes it (*our reading*: the bitmap's name is the only
+  thing telling it from other sky effects) and `load` turns it into a `SkyBank` like the
+  clouds, with `aurora: Some(..)` at strength 0.
+- Each frame the game hands the simulation's northern lights to the renderer
+  (`opensh::sky::MissionSky` follows `WeatherView::night` and calls
+  `Renderer::set_sky_aurora(light, opacity)`; `opensh_render::sky_banks::set_aurora`): light =
+  the global tuning file's light multiplier (5) × the strength J, opacity = its opacity
+  multiplier (0.6) × J (`simulation/sensor-factors.md`, Northern lights).
+- Placing (`sky_banks::puffs`): an aurora bank at opacity or light 0 is left out; otherwise its
+  puffs take the given opacity in place of the data's (still under the data's opacity curve
+  and the texture's alpha) and their colour (the keys × `GlobalColorScale` 0.3) × the light.
+  `OPACITY_FIT` is the cloud banks' fit and is not applied to it (*our reading*).
+- It is drawn and composited as the banks are (above): the same picture, the same light and
+  fog. Not reflected in the sea (the node has no `WaterReflection`). With the clouds setting
+  Off no bank is drawn, the aurora neither.
+
+Stock and GWX have no aurora emitter: nothing is drawn.
+
 ## Cost
 
 About 2 700 puffs in GWX (8 horizon banks of 30 large puffs, 8 of 195–225 small ones, the
 overhead bank's 425 and the high southern bank's 285): CPU placement once per frame, the
 puffs uploaded for the view and again for the sea's mirror (about 260 KB per frame over the
 sea), each drawn at a quarter resolution. Measured with the clouds (`clouds.md`, Cost).
+OAE: the aurora's up to 6 puffs (12 at most) while it shows; between episodes none, but the
+quarter-resolution picture is still cleared each frame.
 
 ## Tests
 
 - `sky_banks::tests` (unit): banks formed from the start, the same time placing the same
-  puffs, `a_bank_is_in_a_view_by_its_sphere`.
+  puffs, `a_bank_is_in_a_view_by_its_sphere`, `the_aurora_is_drawn_only_at_its_strength`;
+  `opensh_app::sky_banks::tests` (the cloud and aurora emitters by their bitmaps' names).
 - `gpu_data_sky_banks_in_the_sea` (`tests/it/gpu_data_sky.rs`, 160×90, a dense white bank
   3.3° up over the data sky picture): the reflected bank brightens the sea under the horizon
   beside the sun's glitter (+2 levels against 28 in the sky), the farther sea and the sky
@@ -116,7 +146,8 @@ sea), each drawn at a quarter resolution. Measured with the clouds (`clouds.md`,
   puffs reach into the view shows with GWX's sphere and is left out with none; the clouds Off
   draw neither.
 - `real_sky_banks_only_where_the_data_has_them` (opensh-app, real data): GWX's 18 banks,
-  each `SphereRadius` 3000 and reflected.
+  each `SphereRadius` 3000 and reflected; OAE's one aurora emitter, its texture loaded, held
+  at strength 0; none in stock and GWX.
 
 ## Not yet
 

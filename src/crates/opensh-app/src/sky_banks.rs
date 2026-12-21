@@ -3,8 +3,10 @@
 //! simulation file `data/scene.sim`, read with the generator reader
 //! (`opensh_assets::particle_gen`) and turned into the renderer's [`SkyBanks`]: soft sprites
 //! placed on the sky around the viewer. Only a set whose file carries such emitters has
-//! banks (GWX today); stock's file is empty, OAE's holds another sky effect only (an emitter
-//! whose bitmaps are not cloud puffs is not a bank, see [`is_bank`]).
+//! banks (GWX today); stock's file is empty. OAE's holds the northern lights' object instead
+//! ([`is_aurora`]), which goes the same way but is drawn only at the strength the
+//! simulation's northern lights give each frame (`opensh_sim::sensors::aurora`; the
+//! renderer's `set_sky_aurora`). An emitter that is neither is left out.
 //!
 //! Game hook, once at load: `sky_banks::apply(&vfs, &mut renderer)`.
 
@@ -14,6 +16,7 @@ use opensh_assets::particle_gen::ParticleGen;
 use opensh_assets::{AssetCache, frame};
 use opensh_formats::controllers::{self, Value};
 use opensh_render::scene::{ColorSpace, TextureData};
+use opensh_render::sky_banks::AuroraStrength;
 use opensh_render::{SkyBank, SkyBanks};
 
 use opensh_fxdata::data_effects::data_bitmap;
@@ -107,13 +110,31 @@ pub fn is_bank(b: &DataBank) -> bool {
             .all(|p| p.name.trim().eq_ignore_ascii_case("cloud_puff"))
 }
 
+/// Whether an emitter is the sky's northern lights: every one of its bitmaps is named
+/// `Northern light ...` (OAE's one bitmap `Northern light 0`, on the node `Northern
+/// Lights...`). *Our reading*: as for the clouds, the name is the only thing telling it from
+/// the other sky effects.
+pub fn is_aurora(b: &DataBank) -> bool {
+    !b.generator.bitmaps.is_empty()
+        && b.generator.bitmaps.iter().all(|p| {
+            p.name
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("northern light")
+        })
+}
+
 /// The renderer's banks of the data set (`None` when it has none), with their textures:
 /// sizes and speeds stay in the sky scene's units (*our reading*: the sky scene's objects
 /// stand at their own radii around the viewer, the banks at 1100–1400 units against GWX's
 /// dome of about 2500), the generator's scales applied as for the weapons' effects
-/// ([`data_bitmap`]).
+/// ([`data_bitmap`]). The northern lights' object ([`is_aurora`]) is one of them, hidden
+/// until its strength is set.
 pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Option<SkyBanks> {
-    let data: Vec<_> = read(vfs, cache).into_iter().filter(is_bank).collect();
+    let data: Vec<_> = read(vfs, cache)
+        .into_iter()
+        .filter(|b| is_bank(b) || is_aurora(b))
+        .collect();
     if data.is_empty() {
         return None;
     }
@@ -178,6 +199,7 @@ pub fn load(vfs: &Vfs, cache: &mut AssetCache) -> Option<SkyBanks> {
             sphere_radius: b.sphere_radius,
             reflected: b.water_reflection,
             layers,
+            aurora: is_aurora(b).then(AuroraStrength::default),
         });
     }
     (!banks.is_empty()).then_some(SkyBanks { banks, textures })
@@ -188,8 +210,9 @@ pub fn apply(vfs: &Vfs, renderer: &mut opensh_render::Renderer) {
     let banks = load(vfs, &mut AssetCache::new());
     if let Some(b) = &banks {
         tracing::debug!(
-            "sky banks: {} emitters, {} textures",
+            "sky banks: {} emitters ({} northern lights), {} textures",
             b.banks.len(),
+            b.banks.iter().filter(|b| b.aurora.is_some()).count(),
             b.textures.len()
         );
     }
@@ -228,5 +251,15 @@ mod tests {
         assert!(is_bank(&bank(&["cloud_puff ", "cloud_puff"])));
         assert!(!is_bank(&bank(&["cloud_puff", "aurora"])));
         assert!(!is_bank(&bank(&[])));
+        assert!(!is_bank(&bank(&["Northern light 0"])));
+    }
+
+    #[test]
+    fn the_northern_lights_are_their_own_emitter() {
+        assert!(is_aurora(&bank(&["Northern light 0"])));
+        assert!(is_aurora(&bank(&["northern light 0 ", "Northern light 1"])));
+        assert!(!is_aurora(&bank(&["Northern light 0", "cloud_puff"])));
+        assert!(!is_aurora(&bank(&["cloud_puff"])));
+        assert!(!is_aurora(&bank(&[])));
     }
 }
