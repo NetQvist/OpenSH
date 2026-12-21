@@ -14,6 +14,15 @@
 //! damaged on disk (cut off, a flipped bit) or edited by hand is refused with a reason
 //! before anything is rebuilt.
 //!
+//! The header also carries a fingerprint of each data root's own files
+//! (`SaveProfile::prints`). A save whose profile and layer names match but whose
+//! fingerprints differ was made before a layer changed under the same folder name: [`load`]
+//! rebuilds it, and the simulation's restore compares every unit's data-sized lists
+//! (compartments, equipment, burn zones, mounts, tubes and storage slots, ...) with the
+//! rebuilt scenario's first (`opensh_sim::save::unit_list_mismatches`). All equal: it
+//! loads, with a warning naming the changed layers; any difference: it is refused with a
+//! report naming the unit, the list and both lengths.
+//!
 //! Files live in the `saves` folder next to the settings file (`<name>.patrol`). The later
 //! saves a load discards ([`PendingLoad`]) move into its `discarded` folder only once the
 //! loaded game runs.
@@ -470,6 +479,14 @@ pub fn check_value(header: &Header, doc: &SaveDoc) -> String {
     for layer in &header.profile.layers {
         h.text(layer);
     }
+    // Only when the save has them: a save written before them checks as it did.
+    if !header.profile.prints.is_empty() {
+        h.bytes(b"p");
+        h.word(header.profile.prints.len() as u64);
+        for print in &header.profile.prints {
+            h.text(print);
+        }
+    }
     h.text(&header.build);
     h.text(&header.written);
     for (name, value) in doc.sections().filter(|(n, _)| *n != CHECK_MEMBER) {
@@ -575,21 +592,56 @@ pub struct PatrolFile {
 /// Reads save text made with the running `profile`: refused when it is not a patrol save,
 /// of a newer format, made with other data, cut off or damaged (its check value).
 pub fn parse(text: &str, running: &SaveProfile) -> Result<PatrolFile, SaveError> {
+    parse_with_changes(text, running).map(|(file, _)| file)
+}
+
+/// [`parse`], with the data roots that changed since the save was made: those whose
+/// fingerprint in the save's header differs from the running data's
+/// ([`SaveProfile::changed_roots`], named by [`SaveProfile::root_name`]: `the base data`,
+/// ``layer `name` ``). Empty when every one matches or the save has none (a save written
+/// before saves had them loads as before).
+pub fn parse_with_changes(
+    text: &str,
+    running: &SaveProfile,
+) -> Result<(PatrolFile, Vec<String>), SaveError> {
     let mut loaded = opensh_save::load(text, &SCHEMA, running)?;
     verify(&mut loaded)?;
+    let changed = loaded
+        .header
+        .profile
+        .changed_roots(running)
+        .into_iter()
+        .map(|i| running.root_name(i))
+        .collect();
     let head: SavedHead = loaded.doc.read(PATROL_SECTION)?;
-    Ok(PatrolFile {
+    let file = PatrolFile {
         source: Source::of_saved(head.source),
         seed: head.seed,
         title: head.title,
         doc: loaded.doc,
-    })
+    };
+    Ok((file, changed))
 }
 
 /// Reads a save file.
 pub fn read(path: &Path, running: &SaveProfile) -> Result<PatrolFile> {
+    read_with_changes(path, running).map(|(file, _)| file)
+}
+
+/// Reads a save file with the data roots changed since it was made
+/// ([`parse_with_changes`]).
+pub fn read_with_changes(path: &Path, running: &SaveProfile) -> Result<(PatrolFile, Vec<String>)> {
     let text = opensh_save::read_text(path)?;
-    parse(&text, running).with_context(|| format!("loading {}", path.display()))
+    parse_with_changes(&text, running).with_context(|| format!("loading {}", path.display()))
+}
+
+/// `the base data`, ``layer `a` and layer `b` ``: the changed roots for a message.
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// Writes a save atomically.
@@ -701,7 +753,12 @@ fn rebuild_as(
     })
 }
 
-/// Reads and rebuilds a save file (the loader thread).
+/// Reads and rebuilds a save file (the loader thread). A save made before some of the data
+/// roots changed (their fingerprints differ, [`read_with_changes`]) is rebuilt all the same:
+/// when every unit's data-sized lists still fit the changed data it loads (adapted) with a
+/// warning naming the changed roots; otherwise the restore refuses it, before the running
+/// game changes, with the report of `opensh_sim::save::unit_list_mismatches` prefixed by
+/// the changed roots.
 pub fn load(
     vfs: &Vfs,
     rules: &crate::profile::SetRules,
@@ -709,8 +766,22 @@ pub fn load(
     path: &Path,
 ) -> Result<Loaded> {
     let profile = crate::campaign::career::save_profile(vfs, rules.profile);
-    let file = read(path, &profile)?;
-    rebuild(vfs, rules, careers_dir, &file).map_err(|e| anyhow!("{e:#}"))
+    let (file, changed) = read_with_changes(path, &profile)?;
+    if changed.is_empty() {
+        return rebuild(vfs, rules, careers_dir, &file).map_err(|e| anyhow!("{e:#}"));
+    }
+    let changed = and_list(&changed);
+    match rebuild(vfs, rules, careers_dir, &file) {
+        Ok(loaded) => {
+            tracing::warn!(
+                "{}: {changed} changed since this save was made; its units still fit the \
+                 data, so it loads adapted to the changed data",
+                path.display()
+            );
+            Ok(loaded)
+        }
+        Err(e) => Err(anyhow!("{changed} changed since this save was made: {e:#}")),
+    }
 }
 
 /// The folder, inside the saves folder, that the later saves a load discards move to.

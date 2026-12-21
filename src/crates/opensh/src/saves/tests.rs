@@ -510,3 +510,68 @@ fn waiting_crew_reports_round_trip_through_a_patrol_save() {
             .is_none()
     );
 }
+
+/// A save carries each data root's fingerprint; read with the same layer names but other
+/// fingerprints it names the changed roots, its check value covers them, and a save without
+/// them names none.
+#[test]
+fn a_save_names_the_data_roots_changed_since_it_was_made() {
+    let made = SaveProfile {
+        layers: vec!["mod".into(), "extra".into()],
+        prints: vec![
+            "0000000000000001".into(),
+            "0000000000000002".into(),
+            "0000000000000003".into(),
+        ],
+        ..SaveProfile::new("stock")
+    };
+    let source = Source::Builtin("slice".into());
+    let text = compose(&source, "", &empty_body(), &made);
+    assert!(text.contains("\"prints\": ["), "{text}");
+    let (_, changed) = parse_with_changes(&text, &made).unwrap();
+    assert!(changed.is_empty(), "{changed:?}");
+    // `mod` changed under its name: loaded, the layer named.
+    let running = SaveProfile {
+        prints: vec![
+            "0000000000000001".into(),
+            "00000000000000ff".into(),
+            "0000000000000003".into(),
+        ],
+        ..made.clone()
+    };
+    let (file, changed) = parse_with_changes(&text, &running).unwrap();
+    assert_eq!(file.source, source);
+    assert_eq!(changed, ["layer `mod`"]);
+    assert_eq!(
+        and_list(&[
+            "the base data".into(),
+            "layer `mod`".into(),
+            "layer `b`".into()
+        ]),
+        "the base data, layer `mod` and layer `b`"
+    );
+    // The fingerprints are covered by the check value: an edited one is refused.
+    let edited = text.replacen("0000000000000002", "0000000000000009", 1);
+    let e = parse(&edited, &made).unwrap_err().to_string();
+    assert!(e.contains("check value"), "{e}");
+    // A save without fingerprints (written before saves had them) names no change.
+    let old = compose(
+        &source,
+        "",
+        &empty_body(),
+        &SaveProfile {
+            prints: Vec::new(),
+            ..made
+        },
+    );
+    assert!(!old.contains("prints"));
+    let (_, changed) = parse_with_changes(&old, &running).unwrap();
+    assert!(changed.is_empty());
+    // Other layer names are refused as before, whatever the fingerprints.
+    let renamed = SaveProfile {
+        layers: vec!["other".into(), "extra".into()],
+        ..running
+    };
+    let e = parse(&text, &renamed).unwrap_err().to_string();
+    assert!(e.contains("made with"), "{e}");
+}

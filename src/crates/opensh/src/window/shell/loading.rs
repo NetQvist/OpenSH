@@ -131,7 +131,7 @@ impl Shell {
             profile,
             data,
         )
-        .map_or(ReplayMode::Off, ReplayMode::Record)
+        .map_or(ReplayMode::Off, |spec| ReplayMode::Record(Box::new(spec)))
     }
 
     /// Starts loading the original HUD of the text language on a worker thread (its

@@ -19,6 +19,7 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
   "format": 1,
   "kind": "career",
   "layers": [],
+  "prints": ["<16 hex digits>"],
   "profile": "stock",
   "written": "<UTC time>"
 }
@@ -27,9 +28,17 @@ A save is one UTF-8 JSON object, pretty-printed (two spaces) with its keys sorte
 - **Header** members: `format` (the kind's format version), `kind` (`career`, `patrol` or
   `replay`: `game/replays.md`), `profile` (the data profile id: `stock`, `oae`,
   `gwx`, `unknown`), `layers` (the folder names of the data layers above the base root,
-  bottom to top; names only, never paths), `build` (the build that wrote it) and `written`
-  (UTC). `format`, `kind` and `profile` are required; `build` and `written` are
-  informational.
+  bottom to top; names only, never paths), `prints` (a fingerprint of each data root's own
+  files: the base root first, then each layer bottom to top; 16 hex digits each; below),
+  `build` (the build that wrote it) and `written` (UTC). `format`, `kind` and `profile` are
+  required; `prints` is written when the game knows the data (a save without it loads as
+  before); `build` and `written` are informational.
+- **Layer fingerprints** (`replay::layer_fingerprints`, via `career::save_profile`): per
+  root, 64-bit FNV-1a over the lower-case paths and sizes of the files it supplies
+  (`Vfs::files_from_layer`), in path order, as the replay's whole-data fingerprint. A file
+  added, removed or resized changes it; a same-size edit does not. Every save kind writes
+  them; the patrol loader compares them ("Restoring"). Replays keep `replay.data`, the
+  multiplayer hello is unchanged.
 - **Body**: the kind's own members beside the header, read and written through `SaveDoc`
   (`put`, `read`, `read_into`). Unknown keys are ignored; a missing key takes its default;
   a value of the wrong type is an error naming its member and path
@@ -62,7 +71,8 @@ step per format change (`N → N+1`, a function rewriting the document's JSON). 
    format;
 4. read the header; refuse a save of another profile or other layers (ids and layer names
    compared case-insensitively): "this save was made with the oae data; the game is running
-   the stock data".
+   the stock data". The fingerprints are not compared here: `SaveProfile::changed_roots`
+   names the roots whose fingerprint differs, and the patrol loader decides what follows.
 
 Keep every step and a test fixture of each old format for as long as that format is
 supported. A format change is: bump the schema's `current`, add the step, add the old
@@ -118,7 +128,9 @@ pub struct Row {
    what the rebuild sets; or write a mirror where it must check the rebuilt state;
 2. add one line `"<name>" => <SimState field>,` to the `subsystems!` list in
    `opensh-sim/src/save/mod.rs` (member `sim.<name>`); a per-unit table also gets a line
-   in `row_counts` (a save with another number of rows is refused);
+   in `row_counts` (a save with another number of rows is refused), and each list in its
+   rows whose length the data sets (one item per compartment, zone, mount, tube, slot)
+   a line in `UNIT_LISTS` (below, "Restoring");
 3. test: a unit test with `opensh_sim::save::round_trip(&state.x, &mut fresh.x)` (must be
    `Ok(None)`: equal after loading, and a second save is the same text), and the real-data
    group `real_save` (`opensh-sim/tests/it/real_save.rs`), whose `differences()` output
@@ -133,7 +145,7 @@ same way, through the game's career desk (`opensh::campaign::listing`): a save t
 damaged, newer, in the old text format or of other data is not listed.
 
 **The game** (`opensh::campaign::career`): `save_profile(vfs, id)` is the profile the game
-runs (`SetRules::profile`, chosen when the data is opened) plus the layer names; `write_save` and `read_save` take it. A career started on one data set
+runs (`SetRules::profile`, chosen when the data is opened) plus the layer names and fingerprints; `write_save` and `read_save` take it. A career started on one data set
 and continued on another is refused with the message above.
 
 ## Patrol saves (mid-patrol)
@@ -197,6 +209,27 @@ the rest as the saved state had (`SimState::release_rows`). A save whose units a
 back are released after loading. A save whose
 classes or start units do not match the rebuilt scenario (a changed mission file or data)
 is refused with `cannot restore the save: ...`.
+
+**Lists the data sizes.** Before any table loads (every unit spawned and fitted), the
+restore compares each unit's lists whose length the data sets with the rebuilt ones
+(`opensh_sim::save::UNIT_LISTS`, `unit_list_mismatches`): compartments, bulkheads,
+flotation zones and equipment items (`damage.rows[i]`), burn zones (`fire.rows[i]`), gun
+mounts, aircraft parts, torpedo tubes and the bow, stern and deck storage slots
+(`weapons.launchers[i]`). An in-place load would cut or grow such a list against the data
+set beside it, so any difference refuses the save: ``the units' lists do not fit the
+data: unit 12 `<name>`: 9 compartments in the save, 3 in the data
+(`sim.damage.rows[12].flooded`)``, one entry per unit and kind of list, the first 8
+listed (*ours*). Left out: units released in the save, saved lists left empty, lists that
+change in play (holes, contacts, tracks, queues, stores left) and an escort's depth-charge
+launchers (saved whole, they load as saved). Sensors and fittings hold no such list.
+
+**A layer changed under its name** (*ours*). When the save's fingerprints differ from the
+running data's while ids and layer names match, `saves::load` rebuilds it all the same
+(`saves::read_with_changes` names the roots: `the base data`, ``layer `name` ``). Every
+list fits: it loads, adapted, with a log warning naming the changed roots. Any list
+differs: the refusal above, prefixed ``layer `name` changed since this save was made:``,
+on the loader thread before the running game changes; every save stays on disk. A save
+without fingerprints skips the comparison; the list check runs on every restore.
 
 **Re-made at load.** Three states a loaded game starts afresh on purpose
 (they are saved all the same, for a load in step, below). The sweeping beams of the watches, hydrophones and sonars start at
@@ -314,7 +347,11 @@ the boat at 55-70 m and the escort hunting it; the first single mission with eve
 joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
 patrol with its traffic, 20 min then 10 min; a single mission; the XXI mission with a
 VIIC/41 of 1943 chosen; the danger rule). Each
-compares every table after loading and again after running on. The window's parts have
+compares every table after loading and again after running on.
+`real_saves_after_a_layer_changed_under_its_name` loads a stock save after its scratch
+layer (in the test's temporary folder) changed under its name: a ship's hull length is
+refused with the report, a texture alone loads adapted; unit tests in `opensh-sim`
+`save::tests`, `opensh-save` `tests` and `opensh` `saves::tests`. The window's parts have
 unit round trips (`saves::tests` for the map, the view, the notepad and the panel's
 selection, the waiting crew reports; `tdc_panel::tests` for the notepad with its clock;
 `world::crew::cues::tests` for the crew's reaction clocks). The three track tables

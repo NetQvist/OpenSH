@@ -32,6 +32,15 @@ with GO TO GAME. **SAVED MISSIONS** (single mission sub-menu) lists the saves
   - on the loader or while the game is made (a changed mission file, a save that does
     not fit the rebuilt scenario): the running game was left at the load's start, so the
     menus return to the main menu.
+- **A mod changed under the same folder name.** Each save records a fingerprint of the
+  base data and of every mod layer (`saves.md`, "The framework", Layer fingerprints).
+  A save whose layers kept their names but changed since loads when every unit's
+  compartments, zones, mounts, tubes and storage slots still fit the changed data, with a
+  warning in the log naming the changed layers. Otherwise it is refused before the running
+  game changes, with a reason naming the layer, the unit, the list and both lengths:
+  ``layer `name` changed since this save was made: cannot restore the save: the units'
+  lists do not fit the data: unit 12 `<name>`: 9 compartments in the save, 3 in the data
+  (...)``. Every save stays on disk.
 - **Damaged saves.** Every patrol save carries a check value (`check`: 64-bit FNV-1a over
   the header and every other member, walked as values: `saves::check_value`). A save cut
   off, with a flipped bit, or edited by hand is refused with the reason; the layout of the

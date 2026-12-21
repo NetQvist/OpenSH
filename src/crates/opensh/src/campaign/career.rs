@@ -78,7 +78,8 @@ pub fn new_save_path(dir: &Path, career: &Career) -> PathBuf {
 
 /// The data a save is made with and must match on load: the running profile
 /// (`crate::profile::SetRules::profile`) and the folder names of the layers above the base
-/// root (names only, never paths).
+/// root (names only, never paths), with each root's fingerprint
+/// (`crate::replay::layer_prints`).
 pub fn save_profile(vfs: &Vfs, id: ProfileId) -> SaveProfile {
     SaveProfile {
         id: id.as_str().to_string(),
@@ -91,6 +92,7 @@ pub fn save_profile(vfs: &Vfs, id: ProfileId) -> SaveProfile {
                     .map_or_else(|| "layer".into(), |n| n.to_string_lossy().into_owned())
             })
             .collect(),
+        prints: crate::replay::layer_prints(vfs),
     }
 }
 

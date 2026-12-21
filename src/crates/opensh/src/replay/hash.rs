@@ -75,3 +75,40 @@ pub fn data_fingerprint(vfs: &Vfs) -> u64 {
     }
     h.0
 }
+
+/// A fingerprint of each data root's own files: the base root first, then each layer bottom
+/// to top. A root's fingerprint covers the visible files it supplies (`Vfs::files_from_layer`:
+/// those no higher layer replaces), their paths (lower case) and sizes in path order, hashed
+/// as [`data_fingerprint`] hashes the whole data. A file added to, removed from or resized
+/// in a layer changes that layer's fingerprint (and the one of a lower root whose file it
+/// newly replaces or uncovers); an edit that keeps a file's size does not.
+pub fn layer_fingerprints(vfs: &Vfs) -> Vec<u64> {
+    let mut roots: Vec<Vec<(String, u64)>> = vec![Vec::new(); vfs.layer_count()];
+    for e in vfs.files() {
+        if let Some(files) = roots.get_mut(e.root) {
+            files.push((opensh_vfs::normalise(&e.path), e.size));
+        }
+    }
+    roots
+        .into_iter()
+        .map(|mut files| {
+            files.sort_unstable();
+            let mut h = Fnv::new();
+            for (path, size) in files {
+                h.bytes(path.as_bytes());
+                h.bytes(&[0]);
+                h.u64(size);
+            }
+            h.0
+        })
+        .collect()
+}
+
+/// [`layer_fingerprints`] as a save's header writes them (16 hex digits each,
+/// `opensh_save::SaveProfile::prints`).
+pub fn layer_prints(vfs: &Vfs) -> Vec<String> {
+    layer_fingerprints(vfs)
+        .into_iter()
+        .map(|p| format!("{p:016x}"))
+        .collect()
+}

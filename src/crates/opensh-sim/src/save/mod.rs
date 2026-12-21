@@ -20,11 +20,19 @@
 //! data set) keep the rebuilt values. The restored state then runs on exactly as the saved
 //! one would have.
 //!
+//! Before any table loads, every unit's lists whose length the data sets ([`UNIT_LISTS`]:
+//! compartments, equipment items, flotation and burn zones, gun mounts, torpedo tubes and
+//! storage slots, aircraft parts) are compared with the rebuilt ones
+//! ([`unit_list_mismatches`]): an in-place load would cut or grow such a list against the
+//! data the rebuild set beside it, so a save made with other data there is refused with a
+//! report naming the unit, the list and both lengths, never loaded into an index fault.
+//!
 //! **Adding a subsystem's state** (the hook for new systems): derive
 //! `serde::Serialize, serde::Deserialize` with `#[serde(default)]` on the system's state
 //! types, mark every field that the spawn or the data sets and that never changes
 //! afterwards `#[serde(skip)]` (it keeps the rebuilt value), then add one line
-//! `"<name>" => <field>` to the `subsystems!` list below. [`differences`] in a test shows
+//! `"<name>" => <field>` to the `subsystems!` list below; a list in its per-unit rows whose
+//! length the data sets also gets a line in [`UNIT_LISTS`]. [`differences`] in a test shows
 //! any field that does not come back; [`round_trip`] checks one table.
 
 use std::fmt::Debug;
@@ -54,6 +62,14 @@ macro_rules! subsystems {
         fn load_subsystems(state: &mut SimState, sim: &Value) -> Result<(), SaveError> {
             $( opensh_save::read_member_into(sim, SIM_SECTION, $name, &mut state.$field)?; )*
             Ok(())
+        }
+
+        /// The table `name` of `state` as the save writes it (`None`: no such member).
+        fn subsystem_value(state: &SimState, name: &str) -> Option<Value> {
+            match name {
+                $( $name => Some(json::to_value(&state.$field)), )*
+                _ => None,
+            }
         }
 
         /// The subsystem fields whose debug text differs between `a` and `b`, each with
@@ -273,6 +289,12 @@ pub fn restore_in_step(
     let units: Vec<SavedUnit> = opensh_save::read_member(sim, SIM_SECTION, "units")?;
     restore_classes(state, &classes, data)?;
     restore_units(state, &units, data)?;
+    // Every unit is spawned and fitted from the data now: its data-sized lists must have
+    // the saved lengths before any table loads in place.
+    let lists = unit_list_mismatches(state, sim);
+    if !lists.is_empty() {
+        return Err(mismatch(list_report(&lists)));
+    }
     // The units' `player` flags were loaded in place.
     state.refresh_player();
     state.tick = head.tick;
@@ -338,6 +360,188 @@ fn check_row_counts(state: &SimState, before: &[(&str, usize)]) -> Result<(), Sa
         }
     }
     Ok(())
+}
+
+/// A per-unit list whose length the data sets: one item per compartment, equipment item,
+/// zone, mount, tube or slot of the unit's class and fit. The game indexes it
+/// beside the data the rebuild sets (`#[serde(skip)]` fields), so its saved length must be
+/// the rebuilt one.
+#[derive(Debug, Clone, Copy)]
+pub struct UnitList {
+    /// The subsystem member (`sim.<table>`).
+    pub table: &'static str,
+    /// The table's member holding one row per unit.
+    pub rows: &'static str,
+    /// The list inside a row: members, `.`-separated (`flood.rate`).
+    pub path: &'static str,
+    /// What the list counts, for the report.
+    pub what: &'static str,
+}
+
+const fn list(
+    table: &'static str,
+    rows: &'static str,
+    path: &'static str,
+    what: &'static str,
+) -> UnitList {
+    UnitList {
+        table,
+        rows,
+        path,
+        what,
+    }
+}
+
+/// Every per-unit list the restore compares ([`unit_list_mismatches`]). Lists that grow and
+/// shrink in play (holes, pending hits, contacts, tracks, reload queues, the stores an
+/// aircraft still carries) are not here: their saved length is the state's own. Nor are an
+/// escort's depth-charge launchers: they are saved whole and load as saved over the rebuilt
+/// fit. Sensors and fittings keep no data-sized list in their rows (their sets are fitted
+/// again and not saved, their arrays have fixed sizes).
+pub const UNIT_LISTS: &[UnitList] = &[
+    list("damage", "rows", "flooded", "compartments"),
+    list("damage", "rows", "inflow", "compartments"),
+    list("damage", "rows", "capacity", "compartments"),
+    list("damage", "rows", "leak", "compartments"),
+    list("damage", "rows", "breach", "compartments"),
+    list("damage", "rows", "zone_damage", "compartments"),
+    list("damage", "rows", "hole", "compartments"),
+    list("damage", "rows", "destroyed", "compartments"),
+    list("damage", "rows", "flood_level", "compartments"),
+    list("damage", "rows", "item_damage", "equipment items"),
+    list("damage", "rows", "item_destroyed", "equipment items"),
+    list("damage", "rows", "item_status", "equipment items"),
+    list("damage", "rows", "flood.rate", "compartments"),
+    list("damage", "rows", "flood.bulkheads", "bulkheads"),
+    list("damage", "rows", "flood.zones", "flotation zones"),
+    list("fire", "rows", "damage", "burn zones"),
+    list("fire", "rows", "fires", "burn zones"),
+    list("fire", "rows", "cooked", "burn zones"),
+    list("fire", "rows", "effects_done", "burn zones"),
+    list("guns", "rows", "mounts", "gun mounts"),
+    list("air", "rows", "parts", "aircraft parts"),
+    list("weapons", "launchers", "tubes", "torpedo tubes"),
+    list("weapons", "launchers", "fore_reserve", "bow storage slots"),
+    list("weapons", "launchers", "aft_reserve", "stern storage slots"),
+    list(
+        "weapons",
+        "launchers",
+        "fore_external",
+        "fore deck storage slots",
+    ),
+    list(
+        "weapons",
+        "launchers",
+        "aft_external",
+        "aft deck storage slots",
+    ),
+];
+
+/// A unit whose saved list has another length than the rebuilt scenario's
+/// ([`unit_list_mismatches`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListMismatch {
+    /// The unit's number.
+    pub unit: usize,
+    /// The unit's name.
+    pub name: String,
+    /// What the list counts ([`UnitList::what`]).
+    pub what: &'static str,
+    /// The saved member (`sim.damage.rows[3].flooded`).
+    pub field: String,
+    /// Its length in the save.
+    pub saved: usize,
+    /// Its length in the rebuilt scenario (the data now).
+    pub data: usize,
+}
+
+impl std::fmt::Display for ListMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "unit {} `{}`: {} {} in the save, {} in the data (`{}`)",
+            self.unit, self.name, self.saved, self.what, self.data, self.field
+        )
+    }
+}
+
+/// Most mismatches a refusal lists; the rest are counted (*ours*).
+pub const LIST_REPORT_MAX: usize = 8;
+
+/// The refusal's text for `lists` (not empty): the first [`LIST_REPORT_MAX`], then how many
+/// more.
+pub fn list_report(lists: &[ListMismatch]) -> String {
+    let mut text = String::from("the units' lists do not fit the data: ");
+    let shown: Vec<String> = lists
+        .iter()
+        .take(LIST_REPORT_MAX)
+        .map(ToString::to_string)
+        .collect();
+    text.push_str(&shown.join("; "));
+    if lists.len() > LIST_REPORT_MAX {
+        text.push_str(&format!("; and {} more", lists.len() - LIST_REPORT_MAX));
+    }
+    text
+}
+
+/// The lists of [`UNIT_LISTS`] whose length in the saved `sim` section differs from the
+/// rebuilt `state`'s, one per unit and kind of list (the first member that differs), in unit
+/// order. `state` holds every unit of the save (restored and fitted from the data, tables not
+/// yet loaded). Compared where both the saved and the rebuilt row hold the list; a unit
+/// released in the save is left out (its lists were freed), and so is a saved list left
+/// empty (a released unit's mounts) and a unit beyond either table (the row counts are
+/// checked apart).
+pub fn unit_list_mismatches(state: &SimState, sim: &Value) -> Vec<ListMismatch> {
+    let mut out: Vec<ListMismatch> = Vec::new();
+    let mut tables: Vec<&str> = UNIT_LISTS.iter().map(|l| l.table).collect();
+    tables.dedup();
+    for table in tables {
+        let Some(saved) = sim.get(table) else {
+            continue;
+        };
+        let Some(built) = subsystem_value(state, table) else {
+            continue;
+        };
+        for l in UNIT_LISTS.iter().filter(|l| l.table == table) {
+            let (Some(saved_rows), Some(built_rows)) = (
+                saved.get(l.rows).and_then(Value::as_array),
+                built.get(l.rows).and_then(Value::as_array),
+            ) else {
+                continue;
+            };
+            for (i, (s, b)) in saved_rows.iter().zip(built_rows).enumerate() {
+                if state.units.get(i).is_none_or(|u| u.released) {
+                    continue;
+                }
+                let at = |row: &Value| -> Option<usize> {
+                    let mut v = row;
+                    for key in l.path.split('.') {
+                        v = v.get(key)?;
+                    }
+                    v.as_array().map(Vec::len)
+                };
+                let (Some(saved_len), Some(data_len)) = (at(s), at(b)) else {
+                    continue;
+                };
+                if saved_len == data_len || saved_len == 0 {
+                    continue;
+                }
+                if out.iter().any(|m| m.unit == i && m.what == l.what) {
+                    continue;
+                }
+                out.push(ListMismatch {
+                    unit: i,
+                    name: state.units[i].name.clone(),
+                    what: l.what,
+                    field: format!("{SIM_SECTION}.{table}.{}[{i}].{}", l.rows, l.path),
+                    saved: saved_len,
+                    data: data_len,
+                });
+            }
+        }
+    }
+    out.sort_by_key(|m| m.unit);
+    out
 }
 
 /// Frees the rows of the released units in a restored state, which the rebuild filled

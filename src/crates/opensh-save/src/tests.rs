@@ -112,8 +112,8 @@ fn other_kinds_profiles_and_damage_are_refused() {
     ));
     let text = compose(&SCHEMA, &stock(), &body());
     let oae = SaveProfile {
-        id: "oae".into(),
         layers: vec!["extra".into()],
+        ..SaveProfile::new("oae")
     };
     let e = load(&text, &SCHEMA, &oae).unwrap_err().to_string();
     assert_eq!(
@@ -153,8 +153,8 @@ fn old_text_saves_are_refused_by_name() {
 #[test]
 fn layers_and_optional_header_members() {
     let profile = SaveProfile {
-        id: "gwx".into(),
         layers: vec!["a".into(), "b c".into()],
+        ..SaveProfile::new("gwx")
     };
     let text = compose(&SCHEMA, &profile, &body());
     let l = load(&text, &SCHEMA, &profile).unwrap();
@@ -164,6 +164,54 @@ fn layers_and_optional_header_members() {
     let l = load(bare, &SCHEMA, &stock()).unwrap();
     assert_eq!(l.header.build, "");
     assert_eq!(l.doc.get("thing"), Some(&json!({})));
+}
+
+#[test]
+fn layer_fingerprints_round_trip_and_name_the_changed_roots() {
+    let profile = SaveProfile {
+        layers: vec!["mod".into()],
+        prints: vec!["00112233445566aa".into(), "ffeeddccbbaa9988".into()],
+        ..SaveProfile::new("stock")
+    };
+    let text = compose(&SCHEMA, &profile, &body());
+    assert!(
+        text.contains("\"prints\": [\n    \"00112233445566aa\",\n    \"ffeeddccbbaa9988\"\n  ]"),
+        "{text}"
+    );
+    // Other fingerprints of the same layers still load: the loader decides what follows.
+    let changed = SaveProfile {
+        prints: vec!["00112233445566AA".into(), "0000000000000000".into()],
+        ..profile.clone()
+    };
+    let l = load(&text, &SCHEMA, &changed).unwrap();
+    assert_eq!(l.header.profile, profile);
+    assert!(
+        l.doc.get("prints").is_none(),
+        "a header member, not a section"
+    );
+    assert_eq!(l.header.profile.changed_roots(&changed), vec![1]);
+    assert_eq!(
+        l.header.profile.changed_roots(&profile),
+        Vec::<usize>::new()
+    );
+    assert_eq!(profile.root_name(0), "the base data");
+    assert_eq!(profile.root_name(1), "layer `mod`");
+    // Nothing to compare without fingerprints on either side; another count: all changed.
+    let bare = SaveProfile {
+        prints: Vec::new(),
+        ..profile.clone()
+    };
+    assert!(bare.changed_roots(&profile).is_empty() && profile.changed_roots(&bare).is_empty());
+    let short = SaveProfile {
+        prints: vec!["00112233445566aa".into()],
+        ..profile.clone()
+    };
+    assert_eq!(short.changed_roots(&profile), vec![0, 1]);
+    // A profile without fingerprints writes no member; a bad one is refused by name.
+    assert!(!compose(&SCHEMA, &stock(), &body()).contains("prints"));
+    let bad = text.replace("ffeeddccbbaa9988", "not hex");
+    let e = load(&bad, &SCHEMA, &profile).unwrap_err().to_string();
+    assert!(e.contains("prints"), "{e}");
 }
 
 #[test]

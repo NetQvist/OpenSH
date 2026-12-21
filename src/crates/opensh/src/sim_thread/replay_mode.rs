@@ -7,7 +7,7 @@ pub enum ReplayMode {
     #[default]
     Off,
     /// Records the game from its first tick; written when the thread stops.
-    Record(crate::replay::RecordSpec),
+    Record(Box<crate::replay::RecordSpec>),
     /// Plays a replay back: its orders and requests at their ticks, none of the game's;
     /// holds still at its end.
     Play(Box<crate::replay::Playback>),

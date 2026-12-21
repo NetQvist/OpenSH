@@ -1,8 +1,11 @@
 //! Patrol saves of the game (`opensh::saves`) over real data: a campaign patrol and a
 //! single mission, run for a while, saved to text, read back, rebuilt from their source and
-//! restored, compared table by table and run on side by side. Ignored by default; run
-//! from `src/` with all three of `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set:
+//! restored, compared table by table and run on side by side; and a save loaded after its
+//! mod layer changed under the same folder name. Ignored by default; run from `src/` with
+//! all three of `OPENSH_DATA`, `OPENSH_DATA_OAE`, `OPENSH_DATA_GWX` set:
 //! `cargo test -p opensh --profile realtest --test it -- --ignored real_saves`.
+
+use std::path::{Path, PathBuf};
 
 use opensh::campaign::{PatrolStart, PatrolStreamer};
 use opensh::saves::{self, Source};
@@ -193,4 +196,146 @@ fn real_saves_never_refused_in_danger() {
         .unwrap()
         .state;
     assert!(saves::capture(&state, None).is_ok());
+}
+
+/// `cfg` (the data's bytes, read as Latin-1) with every `Length=` line set to `length`.
+fn with_length(cfg: &[u8], length: &str) -> Vec<u8> {
+    let text: String = cfg.iter().map(|&b| char::from(b)).collect();
+    let mut out = String::new();
+    let mut found = false;
+    for line in text.split_inclusive('\n') {
+        let key = line.trim_start();
+        let is_length = key
+            .get(..6)
+            .is_some_and(|k| k.eq_ignore_ascii_case("length"))
+            && key
+                .get(6..)
+                .is_some_and(|r| r.trim_start().starts_with('='));
+        if is_length {
+            out.push_str(&format!("Length={length}\r\n"));
+            found = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    assert!(found, "the cfg has a Length line");
+    out.chars()
+        .map(|c| u8::try_from(c).unwrap_or(b'?'))
+        .collect()
+}
+
+/// A scratch mod layer `<tmp>/<case>/testmod` (the same folder name in every case) holding
+/// `files` (virtual path, bytes). Only the test's temporary folder is written.
+fn scratch_layer(tmp: &Path, case: &str, files: &[(String, Vec<u8>)]) -> PathBuf {
+    let root = tmp.join(case).join("testmod");
+    for (path, bytes) in files {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, bytes).unwrap();
+    }
+    root
+}
+
+/// A save made on stock with a mod layer, loaded after the layer changed under the same
+/// folder name: a layer that changes one ship's hull (so her compartments) is refused with
+/// a report naming the ship, the list and both lengths, and the save stays on disk; a layer
+/// that changes only a texture loads, adapted, naming the changed layer.
+#[test]
+#[ignore]
+fn real_saves_after_a_layer_changed_under_its_name() {
+    let Some(stock) = opensh_testkit::stock_root() else {
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("opensh_real_saves_layer_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let marker = ("data/opensh_layer_test.txt".to_string(), b"made".to_vec());
+    let open = |layer: PathBuf| {
+        let vfs = Vfs::new([stock.clone(), layer]).unwrap();
+        let rules = opensh::profile::SetRules::detect(&vfs);
+        let profile = opensh::campaign::career::save_profile(&vfs, rules.profile);
+        (vfs, rules, profile)
+    };
+    let (vfs, rules, profile) = open(scratch_layer(&tmp, "made", std::slice::from_ref(&marker)));
+    assert_eq!(profile.layers, ["testmod"]);
+    assert_eq!(profile.prints.len(), 2, "the base root and the layer");
+    // The first single mission with a player boat and a ship of some length.
+    let mut paths: Vec<String> = vfs
+        .files_in("data/SingleMissions")
+        .into_iter()
+        .filter(|e| e.extension() == "mis")
+        .map(|e| e.path.clone())
+        .collect();
+    paths.sort();
+    let longest_ship = |state: &SimState| {
+        state
+            .ids()
+            .filter(|&id| state.units[id.index()].kind == opensh_sim::UnitKind::Ship)
+            .filter_map(|id| match &state.class_of(id).params {
+                opensh_sim::state::ClassParams::Ship(p) if p.hull.length >= 40.0 => {
+                    Some((id, p.hull.length))
+                }
+                _ => None,
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    };
+    let (path, scenario) = paths
+        .into_iter()
+        .find_map(|p| {
+            let s = opensh::session::load_scenario(&vfs, Some(&p), "slice", 4).ok()?;
+            (s.state.player().is_some() && longest_ship(&s.state).is_some()).then_some((p, s))
+        })
+        .expect("a single mission with a player and a ship");
+    let mut state = scenario.state;
+    run(&mut state, None, 60);
+    let ship = longest_ship(&state).unwrap();
+    let ship_name = state.units[ship.index()].name.clone();
+    let body = saves::capture(&state, None).unwrap();
+    let text = saves::compose(&Source::Mission(path, None), "", &body, &profile);
+    let save = tmp.join("layer.patrol");
+    saves::write(&save, &text).unwrap();
+    // The same layer loads unchanged.
+    let (_, changed) = saves::read_with_changes(&save, &profile).unwrap();
+    assert!(changed.is_empty(), "{changed:?}");
+    saves::load(&vfs, &rules, None, &save).unwrap_or_else(|e| panic!("unchanged: {e:#}"));
+
+    // The ship's cfg with a 6 m hull: three compartments.
+    let catalog = opensh_sim::data::UnitCatalog::build(&vfs);
+    let class = state.class_of(ship).name.clone();
+    let entry = catalog.find(&class).expect("the ship's unit folder");
+    let cfg = with_length(&vfs.read(&entry.cfg).unwrap(), "6");
+    let (hull, hull_rules, _) = open(scratch_layer(
+        &tmp,
+        "hull",
+        &[marker.clone(), (entry.cfg.clone(), cfg)],
+    ));
+    let Err(e) = saves::load(&hull, &hull_rules, None, &save) else {
+        panic!("the changed hull is refused");
+    };
+    let e = format!("{e:#}");
+    eprintln!("refused: {e}");
+    assert!(
+        e.contains("layer `testmod` changed since this save was made"),
+        "{e}"
+    );
+    assert!(e.contains(&format!("`{ship_name}`: ")), "{e}");
+    assert!(
+        e.contains("compartments in the save") && e.contains(".flooded`)"),
+        "{e}"
+    );
+    assert!(save.exists(), "a refused load keeps the save");
+
+    // A layer that changes only a texture: loaded, adapted.
+    let texture = (
+        "data/Textures/TNormal/tex/opensh_layer_test.tga".to_string(),
+        vec![0u8; 64],
+    );
+    let (textured, textured_rules, textured_profile) =
+        open(scratch_layer(&tmp, "texture", &[marker, texture]));
+    let (_, changed) = saves::read_with_changes(&save, &textured_profile).unwrap();
+    assert_eq!(changed, ["layer `testmod`"]);
+    let loaded = saves::load(&textured, &textured_rules, None, &save)
+        .unwrap_or_else(|e| panic!("a texture change loads: {e:#}"));
+    assert_eq!(loaded.scenario.state.tick, state.tick);
+    let _ = std::fs::remove_dir_all(&tmp);
 }

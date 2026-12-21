@@ -1,5 +1,6 @@
 //! The header every save starts with: the top-level members
-//! `format`, `kind`, `profile`, `layers`, `build` and `written` of the save's JSON object.
+//! `format`, `kind`, `profile`, `layers`, `prints`, `build` and `written` of the save's JSON
+//! object.
 
 use std::fmt;
 
@@ -11,7 +12,9 @@ use crate::SaveError;
 pub const BUILD: &str = concat!("OpenSH ", env!("CARGO_PKG_VERSION"));
 
 /// The header's members (no section may have one of these names).
-pub const HEADER_KEYS: [&str; 6] = ["format", "kind", "profile", "layers", "build", "written"];
+pub const HEADER_KEYS: [&str; 7] = [
+    "format", "kind", "profile", "layers", "prints", "build", "written",
+];
 
 /// What a save holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,28 +51,67 @@ impl fmt::Display for Kind {
     }
 }
 
-/// The data a save was made with: the profile id (`stock`, `oae`, `gwx`, `unknown`)
-/// and the folder names of the layers above the base data root, bottom to top
-/// (names only: a save never holds a path).
+/// The data a save was made with: the profile id (`stock`, `oae`, `gwx`, `unknown`),
+/// the folder names of the layers above the base data root, bottom to top (names only: a
+/// save never holds a path), and a fingerprint of each root's own files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SaveProfile {
     /// The profile id.
     pub id: String,
     /// The layers above the base, bottom to top.
     pub layers: Vec<String>,
+    /// The fingerprint of the base root's own files, then of each layer's, bottom to top
+    /// (16 hex digits each; `opensh::replay::layer_fingerprints`). Empty: not known (a save
+    /// written before saves had them, or a profile made without the data).
+    pub prints: Vec<String>,
 }
 
 impl SaveProfile {
-    /// A profile without layers.
+    /// A profile without layers or fingerprints.
     pub fn new(id: &str) -> SaveProfile {
         SaveProfile {
             id: id.to_string(),
             layers: Vec::new(),
+            prints: Vec::new(),
+        }
+    }
+
+    /// The roots whose fingerprint differs between this profile (a save's) and `running`
+    /// (the data the game runs): `0` the base root, `i` the layer `layers[i - 1]`. Empty
+    /// when either has no fingerprints (nothing to compare) or every one matches; every
+    /// root when their counts differ. Fingerprints compare case-insensitively.
+    pub fn changed_roots(&self, running: &SaveProfile) -> Vec<usize> {
+        if self.prints.is_empty() || running.prints.is_empty() {
+            return Vec::new();
+        }
+        if self.prints.len() != running.prints.len() {
+            return (0..running.prints.len().max(self.prints.len())).collect();
+        }
+        self.prints
+            .iter()
+            .zip(&running.prints)
+            .enumerate()
+            .filter(|(_, (a, b))| !a.eq_ignore_ascii_case(b))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The name of root `i` for messages: `the base data` for 0, else the layer's
+    /// folder name in backticks.
+    pub fn root_name(&self, i: usize) -> String {
+        if i == 0 {
+            return "the base data".to_string();
+        }
+        match self.layers.get(i - 1) {
+            Some(name) => format!("layer `{name}`"),
+            None => format!("data root {i}"),
         }
     }
 
     /// The same data: the same id and the same layers in the same order (names compared
-    /// case-insensitively, the data's file names being case-insensitive).
+    /// case-insensitively, the data's file names being case-insensitive). The
+    /// fingerprints are not compared here: a changed layer is the loader's question
+    /// ([`SaveProfile::changed_roots`]).
     pub fn matches(&self, other: &SaveProfile) -> bool {
         self.id.eq_ignore_ascii_case(&other.id)
             && self.layers.len() == other.layers.len()
@@ -160,6 +202,19 @@ impl Header {
                 .collect::<Result<_, _>>()?,
             Some(other) => return Err(bad("layers", other)),
         };
+        let prints = match top.get("prints") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|p| {
+                    p.as_str()
+                        .filter(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                        .map(str::to_string)
+                        .ok_or_else(|| bad("prints", p))
+                })
+                .collect::<Result<_, _>>()?,
+            Some(other) => return Err(bad("prints", other)),
+        };
         let optional = |key: &str| {
             top.get(key)
                 .and_then(Value::as_str)
@@ -172,6 +227,7 @@ impl Header {
             profile: SaveProfile {
                 id: text(top, "profile")?.to_string(),
                 layers,
+                prints,
             },
             build: optional("build"),
             written: optional("written"),
@@ -193,6 +249,20 @@ impl Header {
                     .collect(),
             ),
         );
+        // Written only when known, so a profile made without the data writes the header
+        // it always did.
+        if !self.profile.prints.is_empty() {
+            top.insert(
+                "prints".into(),
+                Value::Array(
+                    self.profile
+                        .prints
+                        .iter()
+                        .map(|p| Value::from(p.as_str()))
+                        .collect(),
+                ),
+            );
+        }
         top.insert("build".into(), Value::from(self.build.as_str()));
         top.insert("written".into(), Value::from(self.written.as_str()));
     }

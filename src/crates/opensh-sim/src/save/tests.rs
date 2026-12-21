@@ -20,8 +20,13 @@ fn ship_class() -> UnitClass {
 
 /// Two ships on routes (the scenario "file": always built the same way).
 fn scenario() -> SimState {
+    scenario_of(ship_class())
+}
+
+/// [`scenario`] with the ships of `ship` (the same scenario on other data).
+fn scenario_of(ship: UnitClass) -> SimState {
     let mut st = SimState::new(42);
-    let class = st.add_class(ship_class());
+    let class = st.add_class(ship);
     for (i, x) in [0.0, 800.0].into_iter().enumerate() {
         let id = st.spawn(
             format!("Ship {i}"),
@@ -306,4 +311,116 @@ fn a_boat_keeps_which_rooms_stand_above_the_sea() {
     run(&mut a, 600);
     run(&mut b, 600);
     assert_eq!(save_text(&a), save_text(&b));
+}
+
+/// The saved list of `unit`'s damage row member `key` (`sim.damage.rows[unit].<key>`).
+fn damage_list<'a>(doc: &'a mut SaveDoc, unit: usize, key: &str) -> &'a mut Vec<Value> {
+    doc.get_mut("sim").unwrap()["damage"]["rows"][unit][key]
+        .as_array_mut()
+        .unwrap()
+}
+
+/// A save whose boat has one compartment fewer than the rebuilt scenario (made with other
+/// data under the same names) is refused before any table loads, naming the unit, the list,
+/// the member and both lengths.
+#[test]
+fn a_unit_with_one_compartment_fewer_than_the_data_is_refused_by_name() {
+    let mut a = boat_scenario();
+    run(&mut a, 200);
+    let mut doc = SaveDoc::parse(&save_text(&a)).unwrap();
+    let n = damage_list(&mut doc, 2, "flooded").len();
+    assert!(n > 1, "the boat has compartments");
+    for key in [
+        "flooded",
+        "inflow",
+        "capacity",
+        "leak",
+        "breach",
+        "hole",
+        "destroyed",
+    ] {
+        damage_list(&mut doc, 2, key).pop();
+    }
+    let mut b = boat_scenario();
+    let sim = doc.get("sim").unwrap().clone();
+    let lists = unit_list_mismatches(&b, &sim);
+    assert_eq!(
+        lists,
+        vec![ListMismatch {
+            unit: 2,
+            name: "Boat".into(),
+            what: "compartments",
+            field: "sim.damage.rows[2].flooded".into(),
+            saved: n - 1,
+            data: n,
+        }],
+        "one report per unit and kind of list"
+    );
+    let e = restore(&mut b, &doc, None).unwrap_err().to_string();
+    assert_eq!(
+        e,
+        format!(
+            "cannot restore the save: the units' lists do not fit the data: unit 2 `Boat`: {} \
+             compartments in the save, {n} in the data (`sim.damage.rows[2].flooded`)",
+            n - 1
+        )
+    );
+    // The unedited save of the same run loads.
+    let mut c = boat_scenario();
+    restore(&mut c, &SaveDoc::parse(&save_text(&a)).unwrap(), None).unwrap();
+}
+
+/// A ship class changed under the same name (another hull length, so another number of
+/// compartments and bulkheads) is refused too; a released unit's freed lists are not
+/// compared.
+#[test]
+fn a_ship_class_changed_under_its_name_is_refused_and_released_units_are_left_out() {
+    let mut a = scenario();
+    run(&mut a, 200);
+    let doc = SaveDoc::parse(&save_text(&a)).unwrap();
+    let longer = || {
+        let mut class = ship_class();
+        if let ClassParams::Ship(p) = &mut class.params {
+            p.hull.length *= 3.0;
+        }
+        scenario_of(class)
+    };
+    let b = longer();
+    let lists = unit_list_mismatches(&b, doc.get("sim").unwrap());
+    let units: Vec<usize> = lists.iter().map(|m| m.unit).collect();
+    assert!(units.contains(&0) && units.contains(&1), "{lists:#?}");
+    assert!(
+        lists
+            .iter()
+            .any(|m| m.what == "compartments" && m.field == "sim.damage.rows[0].flooded"),
+        "{lists:#?}"
+    );
+    // Ship 1 removed for good before the save: only ship 0 is reported.
+    let mut r = scenario();
+    run(&mut r, 200);
+    crate::mission::remove_units(&mut r, &[UnitId(1)]);
+    run(&mut r, 20);
+    let released = SaveDoc::parse(&save_text(&r)).unwrap();
+    let lists = unit_list_mismatches(&longer(), released.get("sim").unwrap());
+    assert!(
+        !lists.is_empty() && lists.iter().all(|m| m.unit == 0),
+        "{lists:#?}"
+    );
+}
+
+#[test]
+fn a_long_report_lists_the_first_mismatches_and_counts_the_rest() {
+    let one = |unit| ListMismatch {
+        unit,
+        name: format!("Ship {unit}"),
+        what: "burn zones",
+        field: format!("sim.fire.rows[{unit}].damage"),
+        saved: 3,
+        data: 4,
+    };
+    let lists: Vec<ListMismatch> = (0..LIST_REPORT_MAX + 2).map(one).collect();
+    let text = list_report(&lists);
+    assert!(text.starts_with("the units' lists do not fit the data: unit 0 `Ship 0`: 3 burn zones in the save, 4 in the data (`sim.fire.rows[0].damage`); "), "{text}");
+    assert!(text.ends_with("; and 2 more"), "{text}");
+    assert_eq!(text.matches("burn zones").count(), LIST_REPORT_MAX);
 }

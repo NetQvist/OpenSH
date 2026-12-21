@@ -297,7 +297,7 @@ impl SimThread {
                 runner.patrol = patrol;
                 match replay {
                     ReplayMode::Off => {}
-                    ReplayMode::Record(spec) => runner.record = Some(spec),
+                    ReplayMode::Record(spec) => runner.record = Some(*spec),
                     ReplayMode::Play(p) => runner.playback = Some(p),
                     ReplayMode::Net(l) => {
                         // A client follows the host's clock, never its own pause.
