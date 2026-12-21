@@ -101,6 +101,7 @@ impl NetGame {
                 })
                 .collect(),
             unlimited_torpedoes: settings.unlimited_torpedoes,
+            rules: settings.rules.clone(),
         };
         let notice = if matches!(settings.mode, opensh_net::GameMode::Generated(_)) {
             NetNotice::Generating

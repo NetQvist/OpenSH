@@ -560,6 +560,69 @@ pub struct Settings {
     pub debug: DebugOptions,
     /// The chosen optional mods (`[ModOptions]`, the mod options page).
     pub mod_options: ModSelection,
+    /// The fidelity setting new games start with (`[Fidelity]`, the game rules page).
+    pub fidelity: FidelityOptions,
+}
+
+/// The fidelity profile the player chooses (the simulation's `fidelity::Profile`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FidelityProfile {
+    /// The intended behaviour and numbers, without OpenSH's own extras (the default).
+    #[default]
+    Faithful,
+    /// Faithful with OpenSH's own extras on.
+    OpenShPlus,
+}
+
+impl FidelityProfile {
+    /// Both profiles, from the most faithful.
+    pub const ALL: [FidelityProfile; 2] = [FidelityProfile::Faithful, FidelityProfile::OpenShPlus];
+
+    /// The settings file's and the simulation's word (`faithful`, `opensh+`).
+    pub fn key(self) -> &'static str {
+        match self {
+            FidelityProfile::Faithful => "faithful",
+            FidelityProfile::OpenShPlus => "opensh+",
+        }
+    }
+}
+
+/// How escorts hunt the boat (the simulation's `fidelity::EscortDoctrine`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EscortChoice {
+    /// The intended hunt (the default).
+    #[default]
+    Faithful,
+    /// A harder hunt (OpenSH's own).
+    Hard,
+}
+
+impl EscortChoice {
+    /// Both doctrines.
+    pub const ALL: [EscortChoice; 2] = [EscortChoice::Faithful, EscortChoice::Hard];
+
+    /// The settings file's and the simulation's word (`faithful`, `hard`).
+    pub fn key(self) -> &'static str {
+        match self {
+            EscortChoice::Faithful => "faithful",
+            EscortChoice::Hard => "hard",
+        }
+    }
+}
+
+/// The fidelity setting the player chooses (`[Fidelity]` of the settings file; the game
+/// rules page, [`crate::screens::fidelity`]): the profile, the escort doctrine and the
+/// switches set apart from the profile. New missions, patrols and careers start with it; a
+/// loaded save or replay keeps its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FidelityOptions {
+    /// The profile whose defaults the switches take.
+    pub profile: FidelityProfile,
+    /// How escorts hunt.
+    pub escorts: EscortChoice,
+    /// Switches set apart from the profile (OpenSH's extras and the data set's pack
+    /// options), by the switch's name (`charge_deafening`).
+    pub overrides: std::collections::BTreeMap<String, bool>,
 }
 
 /// The chosen optional mods (`[ModOptions]` of the settings file; the mod options page,

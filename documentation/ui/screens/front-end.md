@@ -60,7 +60,7 @@ rows for a mission without a player boat; Start sends the row as `MissionLaunch:
 `Realism` (17 switches, presets applied at once, percentage, descriptions on hover,
 Accept after "Are you sure?" (Yes keeps the switches and leaves); ticked labels
 keep the normal colour, only the tick shows the check), `Options` (three language selectors listing the languages the set has, `game/languages.md`) → `Video` (check boxes, particle
-slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options`, `Credits`
+slider) / `Sound` (music, four knobs -135..+135° = 0..1, shown in dB) / `Controls` / `Graphics` / `Mod options` / `Game rules`, `Credits`
 (below), the multiplayer pages (below).
 
 `screens::controls` (OpenSH's own page, *ours*: the stock options have no key
@@ -103,6 +103,15 @@ own): "Mod options" right of "Graphics", shown only when the data set has option
 turns the others of its exclusive group off, `mod_options::toggle`), None, Apply changes
 (`SettingsChanged` with `Settings::mod_options`); the status line shows the row's
 description. Behaviour: `game/front-end.md`, "Mod options".
+`screens::fidelity` (OpenSH's own page, *ours*): "Game rules" right of "Mod options"'s
+place, always shown; built the same way, one row per rule (`fidelity::Row`): the profile
+(Faithful, OpenSH+), the escort doctrine (Faithful, Hard), then the switches of
+`FrontEndData::fidelity` (`FidelityData`, filled by the game: every extra, the pack options
+the data profile carries values for). A switch reads On or Off, "(set)" when the player's
+choice differs from the profile's; Previous / Next step the row (a switch stepped back to
+the profile's value drops the choice), Defaults, Apply changes (`SettingsChanged` with
+`Settings::fidelity`); the status line shows the row's note. Labels and notes are OpenSH's
+own lines 90520–90599. Behaviour: `game/settings.md`, "Game rules".
 Items under a page with no rectangle of its own are placed on its canvas
 (`UiTree::push_item`).
 

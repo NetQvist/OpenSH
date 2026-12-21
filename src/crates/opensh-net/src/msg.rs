@@ -3,7 +3,7 @@
 //! existing one changes).
 
 /// The protocol's version: a hello with another is refused.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Default TCP port (*our choice*).
 pub const DEFAULT_PORT: u16 = 47624;
@@ -72,8 +72,23 @@ pub struct GeneratedChoices {
     pub seed: u64,
 }
 
+/// The outcome-changing settings besides the difficulty: the host's, which every machine
+/// runs (`documentation/game/multiplayer.md`, "Game rules"). Plain words; the game reads
+/// them as its fidelity setting and tunable overrides.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GameRules {
+    /// The fidelity profile's name (`faithful`, `opensh+`; empty: the default).
+    pub profile: String,
+    /// The escort doctrine's name (`faithful`, `hard`; empty: the default).
+    pub escorts: String,
+    /// The switches set apart from the profile (extras and pack options): name, on.
+    pub switches: Vec<(String, bool)>,
+    /// The tunable overrides: key, value (empty in windowed games).
+    pub tunables: Vec<(String, f64)>,
+}
+
 /// The host's session settings.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct SessionSettings {
     /// Server name shown to joiners.
     pub name: String,
@@ -93,6 +108,8 @@ pub struct SessionSettings {
     pub crew_choice: bool,
     /// Unlimited torpedoes.
     pub unlimited_torpedoes: bool,
+    /// The fidelity setting and the tunable overrides the battle runs with.
+    pub rules: GameRules,
 }
 
 /// One player as the lobby shows them.

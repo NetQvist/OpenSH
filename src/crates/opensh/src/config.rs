@@ -1,5 +1,5 @@
 //! The user settings file (`documentation/game/settings.md`, "Settings file"): what the front end's
-//! option pages edit (languages, video, sound, realism, profile), kept between runs in a
+//! option pages edit (languages, video, sound, realism, game rules, profile), kept between runs in a
 //! small INI file in the user's configuration folder, never in a data root.
 //!
 //! Location, first match: `--config <file>`, the `OPENSH_CONFIG` environment variable (a
@@ -11,11 +11,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use opensh_formats::ini::{Comments, Ini};
+use opensh_sim::fidelity::{EscortDoctrine, Fidelity, Profile, Switch, SwitchKind};
 use opensh_sim::realism::KEYS;
 use opensh_ui::hud::{SpottedKind, SpottingChoice};
+use opensh_ui::screens::fidelity::{FidelityData, FidelitySwitch};
 use opensh_ui::settings::{
-    AntiAliasing, DebugLabels, DebugOptions, FullScreenMode, GraphicsOptions, ModSelection,
-    RealismModel, Settings, ShadowQuality,
+    AntiAliasing, DebugLabels, DebugOptions, EscortChoice, FidelityOptions, FidelityProfile,
+    FullScreenMode, GraphicsOptions, ModSelection, RealismModel, Settings, ShadowQuality,
 };
 
 /// File name inside the configuration folder.
@@ -160,6 +162,7 @@ pub fn to_text(s: &Settings) -> String {
     for (k, on) in KEYS.iter().zip(s.realism) {
         out += &format!("{k}={}\n", flag(on));
     }
+    out += &fidelity_text(&s.fidelity);
     out += &format!(
         "\n[Profile]\nRank={}\nName={}\nNames={}\n",
         s.profile.rank,
@@ -337,6 +340,120 @@ fn read_graphics(ini: &Ini, g: &mut GraphicsOptions) {
     *g = g.clone().sanitized();
 }
 
+/// The `[Fidelity]` section: the profile, the escort doctrine and one line per switch set
+/// apart from the profile (`<switch>=1|0`).
+fn fidelity_text(f: &FidelityOptions) -> String {
+    let mut out = format!(
+        "\n[Fidelity]\nProfile={}\nEscorts={}\n",
+        f.profile.key(),
+        f.escorts.key()
+    );
+    for (name, on) in &f.overrides {
+        out += &format!("{name}={}\n", flag(*on));
+    }
+    out
+}
+
+/// Reads `[Fidelity]` into `f`: a profile of the earlier three-profile setting
+/// (`corrected`) reads as Faithful; an unknown word keeps the value, an unknown switch or
+/// value is left out (each logged).
+fn read_fidelity(ini: &Ini, f: &mut FidelityOptions) {
+    let Some(sec) = ini.section("Fidelity") else {
+        return;
+    };
+    for (key, value) in sec.pairs() {
+        let (key, value) = (key.trim(), value.trim());
+        if key.eq_ignore_ascii_case("Profile") {
+            if value.eq_ignore_ascii_case("corrected") {
+                tracing::info!("settings: fidelity `corrected` is no longer offered; Faithful");
+                f.profile = FidelityProfile::Faithful;
+            } else {
+                match Profile::parse(value) {
+                    Some(p) => f.profile = profile_choice(p),
+                    None => tracing::warn!("settings: unknown fidelity `{value}` kept out"),
+                }
+            }
+        } else if key.eq_ignore_ascii_case("Escorts") {
+            match EscortDoctrine::parse(value) {
+                Some(d) => f.escorts = escort_choice(d),
+                None => tracing::warn!("settings: unknown escort doctrine `{value}` kept out"),
+            }
+        } else {
+            let on = opensh_formats::ini::parse_bool(value);
+            match (Switch::parse(key), on) {
+                (Some(s), Some(on)) => {
+                    f.overrides.insert(s.name().to_string(), on);
+                }
+                _ => tracing::warn!("settings: fidelity switch `{key}={value}` kept out"),
+            }
+        }
+    }
+}
+
+fn profile_choice(p: Profile) -> FidelityProfile {
+    match p {
+        Profile::Faithful => FidelityProfile::Faithful,
+        Profile::OpenShPlus => FidelityProfile::OpenShPlus,
+    }
+}
+
+fn escort_choice(d: EscortDoctrine) -> EscortChoice {
+    match d {
+        EscortDoctrine::Faithful => EscortChoice::Faithful,
+        EscortDoctrine::Hard => EscortChoice::Hard,
+    }
+}
+
+/// The simulation's fidelity setting of the player's choice (what a new mission, patrol or
+/// career starts with); a switch name the simulation does not know is left out.
+pub fn fidelity(o: &FidelityOptions) -> Fidelity {
+    let mut f = Fidelity::new(match o.profile {
+        FidelityProfile::Faithful => Profile::Faithful,
+        FidelityProfile::OpenShPlus => Profile::OpenShPlus,
+    });
+    f.escorts = match o.escorts {
+        EscortChoice::Faithful => EscortDoctrine::Faithful,
+        EscortChoice::Hard => EscortDoctrine::Hard,
+    };
+    for (name, &on) in &o.overrides {
+        if let Some(s) = Switch::parse(name) {
+            f.set(s, on);
+        }
+    }
+    f
+}
+
+/// Whether the game rules page offers `switch` with the data set's `tuning`: every extra;
+/// a pack option only where the active data profile carries its values (the night-vision
+/// factor, the aircraft homing torpedoes' rule).
+pub fn offered(switch: Switch, tuning: &opensh_sim::tuning::Tuning) -> bool {
+    match switch {
+        Switch::PackNightVisionCut => tuning.night_visibility < 1.0,
+        Switch::PackAirHomingTorpedoes => tuning.air_homing.is_some(),
+        s => s.kind() == SwitchKind::Extra,
+    }
+}
+
+/// The game rules page's switches with the data set's `tuning` ([`offered`]), in the
+/// registry's order, with their lines (`opensh_ui::screens::own::SWITCH_LABELS` and
+/// `SWITCH_NOTES` by the place in the registry) and their default in each profile.
+pub fn fidelity_page(tuning: &opensh_sim::tuning::Tuning) -> FidelityData {
+    use opensh_ui::screens::own::{SWITCH_LABELS, SWITCH_NOTES};
+    let switches = Switch::ALL
+        .iter()
+        .zip(0u32..)
+        .filter(|(s, _)| offered(**s, tuning))
+        .map(|(&s, i)| FidelitySwitch {
+            name: s.name().to_string(),
+            label: SWITCH_LABELS + i,
+            note: SWITCH_NOTES + i,
+            pack_option: s.kind() == SwitchKind::PackOption,
+            defaults: Profile::ALL.map(|p| s.kind().default_in(p)),
+        })
+        .collect();
+    FidelityData { switches }
+}
+
 /// The `[Debug]` section of `d` (empty when every entry is at its default).
 fn debug_text(d: &DebugOptions) -> String {
     if *d == DebugOptions::default() {
@@ -459,6 +576,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     for (i, k) in KEYS.iter().enumerate() {
         boolean("Realism", k, &mut s.realism[i]);
     }
+    read_fidelity(&ini, &mut s.fidelity);
     if let Some(p) = ini.section("Profile") {
         s.profile.rank = p.get("Rank").unwrap_or("").trim().to_string();
         // An empty name (files written before profiles) keeps the default profile.

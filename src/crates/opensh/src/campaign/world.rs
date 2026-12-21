@@ -105,6 +105,22 @@ pub fn air_weather(state: &SimState) -> opensh_campaign::air::AirWeather {
     )
 }
 
+/// OpenSH's opt-in rules of the air sessions from the fidelity setting: the weather term
+/// (`campaign_air_weather`), the take-off delay (`campaign_air_takeoff_delay`) and the
+/// direction-finding fix (`campaign_air_direction_finding`), each an extra (off in
+/// Faithful). Strikes at reported ships have no switch and stay off.
+pub fn air_options(
+    fidelity: &opensh_sim::fidelity::Fidelity,
+) -> opensh_campaign::air::AirSessionOptions {
+    use opensh_sim::fidelity::Switch;
+    opensh_campaign::air::AirSessionOptions {
+        weather: fidelity.on(Switch::CampaignAirWeather),
+        takeoff_delay: fidelity.on(Switch::CampaignAirTakeoffDelay),
+        direction_finding: fidelity.on(Switch::CampaignAirDirectionFinding),
+        report_strikes: false,
+    }
+}
+
 /// The side code of a simulation side (1 Allies, 2 Axis, 0 neutral).
 fn side_code(side: Side) -> i64 {
     match side {
@@ -602,7 +618,9 @@ impl WorldRun {
             let line = self.texts.text(world::text_ids::TRANSMISSION_ERROR);
             self.say(t, super::career::hq_line(&self.texts, &line));
         }
-        // The sessions' targets besides the boat, and the light they fly in.
+        // The sessions' targets besides the boat, the light they fly in, and OpenSH's
+        // opt-in rules of the fidelity setting.
+        self.patrols.options = air_options(&state.fidelity);
         self.patrols.nearby = air_targets(state);
         self.patrols.light = Some(opensh_sim::sensors::daylight::night_light(state));
         self.air(state, vfs, catalog, t, boat, radius_m);
@@ -834,5 +852,19 @@ mod tests {
             .map(|t| (t.key, t.group))
             .collect();
         assert_eq!(led, vec![(member.0, 2)]);
+    }
+
+    #[test]
+    fn the_air_sessions_take_the_campaign_air_extras() {
+        use opensh_sim::fidelity::{Fidelity, Profile, Switch};
+        let faithful = air_options(&Fidelity::default());
+        assert_eq!(faithful, opensh_campaign::air::AirSessionOptions::default());
+        let plus = air_options(&Fidelity::new(Profile::OpenShPlus));
+        assert!(plus.weather && plus.takeoff_delay && plus.direction_finding);
+        assert!(!plus.report_strikes);
+        let mut one = Fidelity::default();
+        one.set(Switch::CampaignAirTakeoffDelay, true);
+        let o = air_options(&one);
+        assert!(o.takeoff_delay && !o.weather && !o.direction_finding);
     }
 }

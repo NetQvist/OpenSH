@@ -8,8 +8,8 @@
 use std::io::{self, Read, Write};
 
 use crate::msg::{
-    Difficulty, GameMode, GeneratedChoices, Hello, PlayerId, PlayerInfo, Refusal, ResultLine, Seat,
-    SessionSettings, Start, TickOrders, Ticks, ToClient, ToHost,
+    Difficulty, GameMode, GameRules, GeneratedChoices, Hello, PlayerId, PlayerInfo, Refusal,
+    ResultLine, Seat, SessionSettings, Start, TickOrders, Ticks, ToClient, ToHost,
 };
 
 /// Largest payload a frame may carry (a start save may be several MB).
@@ -323,6 +323,43 @@ fn put_settings(o: &mut Out, s: &SessionSettings) {
     o.bool(s.boat_choice);
     o.bool(s.crew_choice);
     o.bool(s.unlimited_torpedoes);
+    put_rules(o, &s.rules);
+}
+
+fn put_rules(o: &mut Out, r: &GameRules) {
+    o.str(&r.profile);
+    o.str(&r.escorts);
+    o.len(r.switches.len());
+    for (name, on) in &r.switches {
+        o.str(name);
+        o.bool(*on);
+    }
+    o.len(r.tunables.len());
+    for (key, value) in &r.tunables {
+        o.str(key);
+        o.f64(*value);
+    }
+}
+
+fn get_rules(i: &mut In) -> Result<GameRules, CodecError> {
+    let profile = i.str()?;
+    let escorts = i.str()?;
+    let n = i.count()?;
+    let mut switches = Vec::with_capacity(n);
+    for _ in 0..n {
+        switches.push((i.str()?, i.bool()?));
+    }
+    let n = i.count()?;
+    let mut tunables = Vec::with_capacity(n);
+    for _ in 0..n {
+        tunables.push((i.str()?, i.f64()?));
+    }
+    Ok(GameRules {
+        profile,
+        escorts,
+        switches,
+        tunables,
+    })
 }
 
 fn get_settings(i: &mut In) -> Result<SessionSettings, CodecError> {
@@ -346,6 +383,7 @@ fn get_settings(i: &mut In) -> Result<SessionSettings, CodecError> {
         boat_choice: i.bool()?,
         crew_choice: i.bool()?,
         unlimited_torpedoes: i.bool()?,
+        rules: get_rules(i)?,
     })
 }
 
@@ -743,6 +781,15 @@ mod tests {
             boat_choice: true,
             crew_choice: false,
             unlimited_torpedoes: true,
+            rules: GameRules {
+                profile: "opensh+".into(),
+                escorts: "hard".into(),
+                switches: vec![
+                    ("charge_deafening".into(), false),
+                    ("pack_night_vision_cut".into(), true),
+                ],
+                tunables: vec![("guns.ai_ranging_start".into(), 12.5), ("x".into(), -0.0)],
+            },
         }
     }
 
@@ -895,6 +942,36 @@ mod tests {
             let b = encode_to_client(&m);
             assert_eq!(decode_to_client(&b).unwrap(), m);
         }
+    }
+
+    #[test]
+    fn the_lobby_carries_every_outcome_changing_setting() {
+        let full = settings();
+        let plain = SessionSettings {
+            difficulty: Difficulty::Easy,
+            ..SessionSettings::default()
+        };
+        for s in [full, plain] {
+            let m = ToClient::Lobby {
+                players: vec![info(0)],
+                settings: s.clone(),
+            };
+            let ToClient::Lobby { settings, .. } = decode_to_client(&encode_to_client(&m)).unwrap()
+            else {
+                panic!("not a lobby");
+            };
+            assert_eq!(settings.difficulty, s.difficulty);
+            assert_eq!(settings.rules, s.rules);
+            for (a, b) in settings.rules.tunables.iter().zip(&s.rules.tunables) {
+                assert_eq!(a.1.to_bits(), b.1.to_bits(), "{} bit for bit", a.0);
+            }
+        }
+        // A lobby cut inside its rules is refused.
+        let b = encode_to_client(&ToClient::Lobby {
+            players: Vec::new(),
+            settings: settings(),
+        });
+        assert!(decode_to_client(&b[..b.len() - 3]).is_err());
     }
 
     #[test]

@@ -56,8 +56,11 @@ at night half that.
 ### Options
 
 `AirPatrols::options` (`AirSessionOptions`): OpenSH's opt-in switches beside the rules
-above, all off by default; not saved; the embedding game sets them before each update, and
-no game setting turns them on yet, so a patrol plays with all four off:
+above, all off by default; not saved; the embedding game sets them before each update from
+the fidelity setting (`opensh::campaign::world::air_options`: `weather`, `takeoff_delay` and
+`direction_finding` follow the extras `campaign_air_weather`, `campaign_air_takeoff_delay`
+and `campaign_air_direction_finding`, on in OpenSH+, `simulation/fidelity.md`;
+`report_strikes` has no switch and stays off):
 
 | Option | Rule |
 |--------|------|

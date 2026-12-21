@@ -105,8 +105,9 @@ impl AirStrikeSettings {
 
 /// OpenSH's opt-in switches for the air sessions, beside the rules the data and the
 /// reference give; each off by default. Not saved: the embedding game sets
-/// [`AirPatrols::options`] before each update (no game setting turns them on yet, so a
-/// patrol plays with all four off).
+/// [`AirPatrols::options`] before each update from its fidelity setting (the weather term,
+/// the take-off delay and direction finding follow its extras; contact-report strikes have
+/// no switch and stay off).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AirSessionOptions {
     /// The wind, rain and cloud deck at the boat lower every chance ([`AirWeather::factor`]),

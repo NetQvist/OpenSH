@@ -1,9 +1,10 @@
 use super::*;
 
 /// The OPTIONS page: three language selectors, links to video and sound, apply, and
-/// OpenSH's "Controls", "Graphics" and "Mod options" buttons to its key remapping page
-/// ([`super::super::controls`]), graphics page ([`super::super::graphics`]) and mod options page
-/// ([`super::super::mod_options`], only when the data set has optional mods).
+/// OpenSH's "Controls", "Graphics", "Mod options" and "Game rules" buttons to its key
+/// remapping page ([`super::super::controls`]), graphics page ([`super::super::graphics`]),
+/// mod options page ([`super::super::mod_options`], only when the data set has optional
+/// mods) and game rules page ([`super::super::fidelity`]).
 #[derive(Debug, Default)]
 pub struct Options {
     pub(super) edit: Option<Settings>,
@@ -48,6 +49,9 @@ impl Screen for Options {
         // OpenSH's mod options page (ours: the original's packs bring their own launcher).
         super::super::mod_options::add_open_button(cx);
         super::super::mod_options::show_items(cx, false);
+        // OpenSH's game rules page (ours: the fidelity setting).
+        super::super::fidelity::add_open_button(cx);
+        super::super::fidelity::show_items(cx, false);
         let settings = cx.data.settings.clone();
         let codes = [
             &settings.languages.text,
@@ -121,6 +125,9 @@ impl Screen for Options {
             }
             UiEvent::Clicked(id) if id.0 == super::super::mod_options::OPEN_BUTTON => {
                 Nav::Push(Box::new(super::super::mod_options::ModOptions::default()))
+            }
+            UiEvent::Clicked(id) if id.0 == super::super::fidelity::OPEN_BUTTON => {
+                Nav::Push(Box::new(super::super::fidelity::Rules::default()))
             }
             UiEvent::Clicked(id) => match text_of(cx, id) {
                 Some(strings::VIDEO) => Nav::Push(Box::new(Video::default())),

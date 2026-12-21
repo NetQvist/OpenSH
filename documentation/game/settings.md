@@ -3,7 +3,7 @@
 ## Settings file
 
 `config.rs`: what the options pages edit (languages, video, sound, realism switches,
-profile), as a small INI file written by the game, never in a data root or a game
+game rules, profile), as a small INI file written by the game, never in a data root or a game
 install. Location, first match: `--config <file>`, `OPENSH_CONFIG` (a file path),
 `%APPDATA%\OpenSH\settings.ini` (Windows), `$XDG_CONFIG_HOME/opensh/settings.ini`,
 `$HOME/.config/opensh/settings.ini`. Sections `[Languages]` (`Text`, `Voice`, `Keyboard`:
@@ -17,7 +17,9 @@ stock options, and the textures are never reduced (no lower mip levels or size c
 `Resolution=<w>x<h>` (OpenSH's own key, not the stock options value): the window's
 size, or the exclusive full-screen mode's, written only when set; `--width`/`--height` on
 the command line win at start, headless runs use only them; the Graphics page's keys below), `[Sound]` (`Music` 0/1, `General`, `MusicVolume`, `Effects`,
-`Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Profile]`
+`Speech` 0..1), `[Realism]` (the 17 `GameplaySettings.cfg` keys, 0/1), `[Fidelity]` (OpenSH's
+own, the game rules below: `Profile`, `Escorts`, one line per switch set apart from the
+profile), `[Profile]`
 (`Rank`, `Name`, `Names`: the profiles list, `|`-separated; default one profile "Player";
 an empty `Name` keeps it), `[Spotting]` (the contact dialog's default answers set
 with "Set as default action": `Warship`, `Merchant`, `Submarine`, `Aircraft`, `GroundUnit` =
@@ -41,6 +43,37 @@ over the old one, `opensh_save::write_atomic`); headless runs read it only with
 
 Key overrides live beside it in `keys.ini` (`game/controls.md`), written by the options'
 Controls page.
+
+## Game rules
+
+The fidelity setting new games start with (`simulation/fidelity.md`), in `[Fidelity]`, always
+written; the options' Game rules page edits it (`ui/screens/front-end.md`;
+`opensh_ui::screens::fidelity`).
+
+| Key | Values (default) | Meaning |
+|-----|------------------|---------|
+| `Profile` | `faithful`, `opensh+` (`faithful`) | the profile: the intended behaviour and numbers, or with OpenSH's own extras on; `corrected` reads as `faithful` |
+| `Escorts` | `faithful`, `hard` (`faithful`) | the escort doctrine |
+| `<switch>` | 0/1 | a switch set apart from the profile, by its name (`charge_deafening=0`); an unknown name or value is left out |
+
+The page lists the profile, the escort doctrine and the switches: every extra, and a pack
+option only where the active data profile carries its values (`config::offered`: the night
+cut with a night-vision factor below 1, the aircraft homing torpedoes with the profile's
+`[AIRCRAFT]` rule; stock offers neither, OAE and GWX the night cut, OAE the torpedoes).
+A switch row reads On or Off as the profile sets it, or the player's own choice marked
+"(set)"; stepping a switch back to the profile's value drops the choice. Defaults restores
+Faithful, faithful escorts and no switch set.
+
+A new single mission, academy course or career patrol takes the setting at its load
+(`menu::Launch::load_with`, `menu::start_fidelity`); a running game keeps the setting it
+started with, and a loaded save or replay its own (`saves.md`, "What is in it"). Headless
+runs take the flags' instead (`--fidelity`, `--escorts`, `--switch`; `game/running.md`). A
+lobby the window hosts takes the setting as its game rules, with no tunable overrides
+(`game/multiplayer.md`, "Game rules"). Tests: `config/tests.rs`
+`fidelity_round_trips_and_corrected_reads_as_faithful`,
+`the_choice_becomes_the_simulations_setting`,
+`the_rules_page_offers_pack_options_only_with_their_values`; `menu.rs`
+`a_save_of_a_new_game_restores_its_fidelity_and_realism`; `screens/fidelity.rs` unit tests.
 
 ## Graphics
 

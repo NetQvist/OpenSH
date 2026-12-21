@@ -177,6 +177,7 @@ impl Shell {
                 self.modes.museum_keys = map.key_names("museum_camera");
                 f.stack.data.display = self.display_caps();
                 f.stack.data.mod_options = self.mod_options.clone();
+                f.stack.data.fidelity = crate::config::fidelity_page(&self.tuning);
                 f.stack.data.careers_dir = self.careers_dir.clone();
                 f.stack.data.saves_dir = crate::saves::saves_dir(self.config.as_deref());
                 f.stack.data.save_run = Some(crate::saves::run_of);

@@ -15,6 +15,7 @@ pub mod career;
 pub mod career_desk;
 pub mod controls;
 pub mod debrief;
+pub mod fidelity;
 pub mod frontend;
 pub mod graphics;
 pub mod mod_options;
@@ -190,6 +191,8 @@ pub struct FrontEndData {
     pub display: graphics::DisplayCaps,
     /// The data set's optional mods for the mod options page ([`mod_options`]).
     pub mod_options: mod_options::ModOptionsData,
+    /// The switches the game rules page offers ([`fidelity`]).
+    pub fidelity: fidelity::FidelityData,
     /// Where the game keeps career saves (`None`: no folder, saved careers are not offered).
     pub careers_dir: Option<std::path::PathBuf>,
     /// The folder of patrol saves (`None`: nothing to load or save).

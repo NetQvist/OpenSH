@@ -165,6 +165,8 @@ pub struct NetGame {
     clock: Option<MissionInfo>,
     /// Work a worker thread does for the session.
     pending: Option<Pending>,
+    /// The game rules this machine hosts with (the window's settings, [`NetGame::set_rules`]).
+    rules: opensh_net::GameRules,
 }
 
 impl std::fmt::Debug for NetGame {
@@ -198,7 +200,25 @@ impl NetGame {
             results: None,
             clock: None,
             pending: None,
+            rules: opensh_net::GameRules::default(),
         }
+    }
+
+    /// The game rules this machine hosts with (the window's fidelity setting); a lobby
+    /// hosted now takes them at once and tells everyone.
+    pub fn set_rules(&mut self, rules: opensh_net::GameRules) {
+        if rules == self.rules {
+            return;
+        }
+        if let Phase::Hosting { host, .. } = &self.phase {
+            let h = lock(host);
+            let settings = SessionSettings {
+                rules: rules.clone(),
+                ..h.settings()
+            };
+            h.set_settings(settings);
+        }
+        self.rules = rules;
     }
 
     /// Create game listens on `ip` instead of every interface (the tests: loopback).
@@ -303,7 +323,7 @@ impl NetGame {
         data: &mut NetData,
     ) -> Vec<Out> {
         self.close_session();
-        let settings = lobby::net_settings(s, &self.missions, self.seed);
+        let settings = lobby::net_settings(s, &self.missions, self.seed, &self.rules);
         let check = lobby::hello(
             &self.prep.vfs,
             &self.prep.rules,
@@ -706,6 +726,7 @@ impl NetGame {
         r.ready = own.is_some_and(|p| p.ready);
         r.chat = self.chat.clone();
         r.settings = lobby::ui_settings(&settings);
+        r.rules = lobby::rules_lines(&settings.rules, &|id| lobby::own_word(&self.lang, id));
         r.mission = match &settings.mode {
             opensh_net::GameMode::Mission(name) => self
                 .missions

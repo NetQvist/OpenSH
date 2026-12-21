@@ -201,3 +201,97 @@ fn profile_voice_default_only_without_a_file_choice() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn fidelity_round_trips_and_corrected_reads_as_faithful() {
+    let mut s = Settings::default();
+    // The defaults: Faithful, faithful escorts, nothing set apart.
+    let text = to_text(&s);
+    assert!(text.contains("[Fidelity]\nProfile=faithful\nEscorts=faithful\n"));
+    assert_eq!(
+        from_text(text.as_bytes(), Settings::default()).fidelity,
+        s.fidelity
+    );
+    s.fidelity.profile = FidelityProfile::OpenShPlus;
+    s.fidelity.escorts = EscortChoice::Hard;
+    s.fidelity
+        .overrides
+        .insert("charge_deafening".into(), false);
+    s.fidelity
+        .overrides
+        .insert("pack_night_vision_cut".into(), true);
+    let back = from_text(to_text(&s).as_bytes(), Settings::default());
+    assert_eq!(back.fidelity, s.fidelity);
+    // The earlier third profile reads as Faithful; switches of the earlier setting, unknown
+    // words and values are left out; names are read as the simulation reads them.
+    let old = from_text(
+        b"[Fidelity]\nProfile=corrected\nEscorts=gentle\nsensor_flags_as_written=1\n\
+          Air-Costs=1\nconvoy_scatter=maybe\n",
+        back,
+    );
+    assert_eq!(old.fidelity.profile, FidelityProfile::Faithful);
+    assert_eq!(old.fidelity.escorts, EscortChoice::Hard, "kept");
+    assert_eq!(old.fidelity.overrides.get("air_costs"), Some(&true));
+    assert!(
+        !old.fidelity
+            .overrides
+            .contains_key("sensor_flags_as_written")
+    );
+    assert!(!old.fidelity.overrides.contains_key("convoy_scatter"));
+}
+
+#[test]
+fn the_choice_becomes_the_simulations_setting() {
+    use opensh_sim::fidelity::{EscortDoctrine, Profile, Switch};
+    let mut o = FidelityOptions {
+        profile: FidelityProfile::OpenShPlus,
+        escorts: EscortChoice::Hard,
+        ..Default::default()
+    };
+    o.overrides.insert("air_costs".into(), false);
+    o.overrides.insert("pack_air_homing_torpedoes".into(), true);
+    o.overrides.insert("no_such_switch".into(), true);
+    let f = fidelity(&o);
+    assert_eq!(
+        (f.profile, f.escorts),
+        (Profile::OpenShPlus, EscortDoctrine::Hard)
+    );
+    assert!(!f.on(Switch::AirCosts) && f.on(Switch::ChargeDeafening));
+    assert!(f.on(Switch::PackAirHomingTorpedoes));
+    assert_eq!(f.overrides.len(), 2);
+    assert_eq!(fidelity(&FidelityOptions::default()), Fidelity::default());
+}
+
+#[test]
+fn the_rules_page_offers_pack_options_only_with_their_values() {
+    use opensh_sim::fidelity::Switch;
+    use opensh_ui::screens::own::{SWITCH_LABELS, SWITCH_NOTES};
+    let names =
+        |d: &FidelityData| -> Vec<String> { d.switches.iter().map(|s| s.name.clone()).collect() };
+    let plain = opensh_sim::tuning::Tuning::default();
+    let page = fidelity_page(&plain);
+    assert!(page.switches.iter().all(|s| !s.pack_option));
+    assert_eq!(
+        page.switches.len(),
+        Switch::ALL.len() - 2,
+        "{:?}",
+        names(&page)
+    );
+    let mut pack = plain;
+    pack.night_visibility = 0.5;
+    pack.air_homing = Some(opensh_sim::tuning::AirHoming {
+        from: 19430601,
+        search: 600.0,
+        hull_share: 0.75,
+    });
+    let page = fidelity_page(&pack);
+    assert_eq!(page.switches.len(), Switch::ALL.len());
+    // Lines by the place in the registry, within their blocks; defaults by profile.
+    assert!(Switch::ALL.len() <= 30, "the label block holds 30");
+    for (s, row) in Switch::ALL.iter().zip(&page.switches) {
+        let i = Switch::ALL.iter().position(|x| x == s).unwrap() as u32;
+        assert_eq!(row.name, s.name());
+        assert_eq!((row.label, row.note), (SWITCH_LABELS + i, SWITCH_NOTES + i));
+        assert_eq!(row.defaults, [false, !row.pack_option]);
+    }
+}

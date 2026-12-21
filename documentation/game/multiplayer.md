@@ -31,7 +31,8 @@ thread (the connection and the wait of up to 5 s for the host's answer, *our cho
 window keeps drawing, the join page says "Connecting to ..." and the answer arrives at a
 later frame as the controller's news (the room, the password question, or the refusal).
 
-The hello carries the protocol version, the build (the package version, the target, and
+The hello carries the protocol version (`opensh_net::PROTOCOL_VERSION`, 2: the session
+settings carry the game rules), the build (the package version, the target, and
 `no-land` when the world's sea floor is left out: `--no-land` changes the simulation), the
 data profile and its layers, and the data's fingerprint (`replay::data_fingerprint`). The
 host refuses any difference ("Wrong game version"), a wrong password, a full or a started
@@ -57,6 +58,24 @@ Start works only when every client is ready ("Please wait for all players ready!
 A client's own Ready, boat and crew show in its room at once (the host's lobby message
 confirms them); a new room starts without the last one's status line.
 
+### Game rules
+
+Every setting that changes the battle's outcome is the host's and travels in the session
+settings of every welcome and lobby message (`opensh_net::SessionSettings`): the difficulty
+(the realism preset) and the game rules (`opensh_net::GameRules`): the fidelity profile, the
+escort doctrine, the switches set apart from the profile (OpenSH's extras and the data set's
+pack options) and the tunable overrides, by name (`simulation/fidelity.md`,
+`simulation/tuning.md`, "Tunables"). A window host's rules are its settings' `[Fidelity]`
+(`game/settings.md`, "Game rules"; `net_game::lobby::settings_rules`) with no tunable
+overrides; changed in the options while it hosts, the lobby takes them at once
+(`NetGame::set_rules`, every client told). A headless host's are its flags' (`--fidelity`,
+`--escorts`, `--switch`, `--tune`; `lobby::args_rules`). The session room's rules panel lists
+them after the session's settings: the profile, the escorts, each switch set and the tunable
+overrides (`lobby::rules_lines`, OpenSH's own lines in the text language). A rule this build
+does not know (another build's switch, a value out of a tunable's bounds) refuses the start
+(`lobby::outcome_of`). The clients never apply their own settings' rules: the start save
+carries the host's (below).
+
 ## The start
 
 Start locks the session and counts down 3 s (*our choice*: `LOCK_SECONDS`; the clients see
@@ -71,7 +90,8 @@ host's start runs on a worker too, the room showing "Changing Files"):
    (`seats::apply_seats`).
 3. The scenario loaded seated with the session's seed: every commander submarine a crewed
    player boat.
-4. The difficulty's realism preset (the data's preset table, `menu::realism_model`).
+4. The difficulty's realism preset (the data's preset table, `menu::realism_model`) and the
+   game rules: the fidelity setting and the tunable overrides (`battle::start_rules`).
 5. Each player's crew grade where chosen (recruit, regular, veteran: rating 1 to 3,
    `crew::load_boat_crew`).
 6. The start weather as a single mission draws it, with the sensors' visibility.
@@ -151,7 +171,12 @@ step, N resyncs`) is the same on every machine of a battle in step.
 ## Tests
 
 - Unit tests of the lobby values, the seats, order checking, the lead window, the results
-  (the kill time on the mission clock, past midnight too).
+  (the kill time on the mission clock, past midnight too); the game rules through the
+  session and back, refused when unknown, and the rules panel's lines
+  (`lobby.rs` `the_rules_go_through_the_session_and_back`); the rules in the start save a
+  client restores (`battle.rs` `the_rules_reach_the_start_save_of_every_machine`); the lobby
+  message's codec round-tripping every outcome-changing setting (`opensh-net` `codec.rs`
+  `the_lobby_carries_every_outcome_changing_setting`).
 - `tests/it/real_multiplayer.rs` (ignored; stock data): a host and a client over loopback
   play a mission with two seats for 120 s at ×8, orders from both sides (a torpedo from the
   client); the hashes and the whole state are equal at the end and the client's turn shows

@@ -61,9 +61,9 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
 | `crew_efficiency_diving_steering` | extra | the command room's crew efficiency scales diving and steering | `crew::efficiency` (`crew.md`, Diving and Steering): off, 1 for both |
 | `crew_trim_compensation` | extra | the crew pumps the trim tanks against flood water and follows the silent-running pump rules | `physics::vertical::crew_trim` (`depth/trim-snorkel-and-crash-dive.md`, Out of trim): off, the trim tanks stay half full |
 | `air_costs` | extra | torpedo launches and diesel starts use compressed air, and the compressor leaks | `supplies` (`supplies.md`, Compressed air): off, no such costs |
-| `campaign_air_weather` | extra | the weather keeps campaign aircraft on the ground or shortens their patrols | not yet wired |
-| `campaign_air_takeoff_delay` | extra | campaign aircraft take off after a delay | not yet wired |
-| `campaign_air_direction_finding` | extra | direction-finding fixes on the boat's radio messages send campaign aircraft to her | not yet wired |
+| `campaign_air_weather` | extra | the weather keeps campaign aircraft on the ground or shortens their patrols | the campaign's air sessions (`opensh::campaign::world::air_options` → `AirSessionOptions::weather`, `../campaign/air-patrols.md`, "Options") |
+| `campaign_air_takeoff_delay` | extra | campaign aircraft take off after a delay | the air sessions (`AirSessionOptions::takeoff_delay`) |
+| `campaign_air_direction_finding` | extra | direction-finding fixes on the boat's radio messages send campaign aircraft to her | the air sessions (`AirSessionOptions::direction_finding`) |
 | `ai_gunnery_warmup` | extra | AI gunners range in with a growing accuracy, with an extra vertical error and the sea's share on the laying | `guns` (`firing::ai_error_scale`, an AI ship's rounds at ships and boats): the ranging (10 × falling to 1 × over 40 volleys at a target), a vertical error and the sea's share on the laying (`guns.md`, "AI gunnery"; tunables `guns.ai_ranging_start`, `guns.ai_ranging_volleys`, `guns.ai_elevation_error`) |
 | `aircraft_damage_abort` | extra | a damaged aircraft breaks off its attack | `air` (`aircraft.md`, Damage: at half damage) |
 | `auto_repair_team` | extra | the repair team goes to the worst damage without an order | not yet wired |
@@ -82,7 +82,15 @@ Each switch has a stable snake-case text name (`--switch <name>=on|off`, the sce
   switch.
 - A run's trace header lists the profile, the doctrine, every switch's state and the overrides
   (`../game/running.md`, "Trace").
-- The window and the multiplayer lobby do not set it yet: their games run Faithful.
+- The window: the player chooses the profile (Faithful or OpenSH+), the escort doctrine
+  (Faithful or Hard escorts) and per-switch overrides on the options' Game rules page; it is
+  kept in the settings file's `[Fidelity]` (`../game/settings.md`, "Game rules"). The page
+  offers every extra and the pack options only where the active data profile carries their
+  values. New single missions, academy courses and career patrols start with it; a running
+  game keeps the setting it started with, and a loaded save or replay its own.
+- Multiplayer: the host's setting, with its tunable overrides, is part of the lobby message
+  and of the battle's start save, so every machine runs the host's
+  (`../game/multiplayer.md`, "Game rules").
 
 ## Saves
 
@@ -95,4 +103,7 @@ faithful escorts, no overrides); a save naming an unknown profile or switch is r
 `fidelity.rs` unit tests (each kind's default in both profiles, overrides, names parsed and
 printed, unknown names refused, the saved form);
 `save/tests.rs` `fidelity_and_tunables_save_and_a_save_without_them_loads_the_defaults`;
-`asw/doctrine.rs` `each_doctrine_has_its_table`.
+`asw/doctrine.rs` `each_doctrine_has_its_table`; the settings file, the Game rules page, a
+new game's save and the lobby (`../game/settings.md`, "Game rules";
+`../game/multiplayer.md`, "Tests"); `campaign/world.rs`
+`the_air_sessions_take_the_campaign_air_extras`.

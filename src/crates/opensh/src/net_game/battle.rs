@@ -3,10 +3,12 @@
 //! occupied seats, or a generated one), the start save every machine rebuilds it from.
 //!
 //! Every machine runs the battle from the same start: the host loads the mission seated
-//! (`opensh_sim::mission::seats`), sets the difficulty's realism, the crews' grades and
-//! the weather, captures the first tick as a patrol save body and sends it with the mission
+//! (`opensh_sim::mission::seats`), sets the difficulty's realism, the game rules (fidelity
+//! setting and tunable overrides, [`opensh_net::GameRules`]), the crews' grades and the
+//! weather, captures the first tick as a patrol save body and sends it with the mission
 //! text ([`opensh_net::Start`]); every machine (the host too) then rebuilds the scenario
-//! from that text and restores the save into it ([`rebuild`], `crate::saves::Source::Multiplayer`).
+//! from that text and restores the save into it ([`rebuild`], `crate::saves::Source::Multiplayer`),
+//! so every peer runs the host's rules.
 
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_campaign::generated::{self, BattleChoices};
@@ -151,6 +153,8 @@ pub struct BattleSpec {
     pub players: Vec<Player>,
     /// The session's "unlimited torpedoes": the player boats' reloads never run out.
     pub unlimited_torpedoes: bool,
+    /// The host's game rules: the fidelity setting and the tunable overrides.
+    pub rules: opensh_net::GameRules,
 }
 
 /// The crew rating of a grade (recruit, regular, veteran: the rosters' tiers 1 to 3).
@@ -264,12 +268,14 @@ pub fn scenario_of(vfs: &Vfs, text: &str, seed: u64) -> Result<Scenario> {
 }
 
 /// The host builds the battle: the mission text with the players' seats, loaded seated
-/// with the session's seed; the difficulty's realism, the crews' grades and the start's
-/// weather set; its first tick captured as a save ([`Start`]).
+/// with the session's seed; the difficulty's realism, the game rules, the crews' grades and
+/// the start's weather set; its first tick captured as a save ([`Start`]).
 pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> Result<Start> {
     if spec.players.is_empty() {
         bail!("a battle needs a player");
     }
+    let (fidelity, tunables) =
+        super::lobby::outcome_of(&spec.rules).context("the session's game rules")?;
     let (text, title) = mission_text(vfs, spec)?;
     let choices = seat_choices(&spec.players);
     let seated = seats::apply_seats(&text, &choices).context("the battle's seats")?;
@@ -278,6 +284,7 @@ pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> 
     let units = seats::seat_units(state, &choices).context("the battle's boats")?;
     let realism = crate::menu::realism_model(vfs).presets[preset_index(spec.difficulty)];
     state.set_realism(opensh_sim::Realism::from_flags(realism));
+    start_rules(state, fidelity, tunables);
     for (p, (_, unit)) in spec.players.iter().zip(&units) {
         if let Some(grade) = p.crew {
             opensh_sim::crew::load_boat_crew(vfs, state, *unit, crew_rating(grade))
@@ -310,6 +317,29 @@ pub fn build(vfs: &Vfs, rules: &crate::profile::SetRules, spec: &BattleSpec) -> 
         tick: scenario.state.tick.0,
         seats,
     })
+}
+
+/// Sets the battle's fidelity setting and tunable overrides before its first tick; the
+/// start save carries them to every machine (`opensh_sim::save`).
+pub fn start_rules(
+    state: &mut opensh_sim::SimState,
+    fidelity: opensh_sim::fidelity::Fidelity,
+    tunables: opensh_sim::tunables::Tunables,
+) {
+    tracing::info!(
+        "multiplayer: rules {}{}",
+        fidelity.describe(),
+        if tunables.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", tunables {}",
+                tunables.to_string().trim().replace('\n', ", ")
+            )
+        }
+    );
+    state.set_fidelity(fidelity);
+    state.set_tunables(tunables);
 }
 
 /// The mission's weather started in the state as a single mission's is at its start
@@ -429,6 +459,26 @@ mod tests {
         assert_eq!(crew_rating(2), 3);
         assert_eq!(crew_rating(9), 3);
         assert_eq!(preset_index(Difficulty::Realistic), 3);
+    }
+
+    #[test]
+    fn the_rules_reach_the_start_save_of_every_machine() {
+        use opensh_sim::fidelity::{EscortDoctrine, Fidelity, Profile, Switch};
+        use opensh_sim::tunables::Tunables;
+        let mut fidelity = Fidelity::new(Profile::OpenShPlus);
+        fidelity.escorts = EscortDoctrine::Hard;
+        fidelity.set(Switch::MerchantFlight, false);
+        let tunables = Tunables::parse("guns.ai_ranging_volleys = 20\n").unwrap();
+        let rules = super::super::lobby::game_rules(&fidelity, &tunables);
+        let (f, t) = super::super::lobby::outcome_of(&rules).unwrap();
+        let mut state = opensh_sim::SimState::new(3);
+        start_rules(&mut state, f, t);
+        // The start save as the host sends it, read back by a client.
+        let body = crate::saves::capture(&state, None).unwrap();
+        let mut back = opensh_sim::SimState::new(3);
+        opensh_sim::save::restore(&mut back, &body, None).unwrap();
+        assert_eq!(back.fidelity, fidelity);
+        assert_eq!(back.tunables, tunables);
     }
 
     #[test]

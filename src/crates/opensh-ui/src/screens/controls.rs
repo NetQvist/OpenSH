@@ -201,6 +201,7 @@ pub(super) fn enter_list_page(cx: &mut ScreenCtx<'_>, own: &[u32], title: &str) 
     show_items(cx, false);
     super::graphics::show_items(cx, false);
     super::mod_options::show_items(cx, false);
+    super::fidelity::show_items(cx, false);
     let hide: Vec<ItemId> = cx
         .pages
         .iter()

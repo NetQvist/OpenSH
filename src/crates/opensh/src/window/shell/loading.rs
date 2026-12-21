@@ -74,6 +74,7 @@ impl Shell {
                 let seed = self.args.seed;
                 let rules = self.rules.clone();
                 let careers_dir = self.careers_dir.clone();
+                let fidelity = crate::config::fidelity(&self.settings.fidelity);
                 let (tx, rx) = mpsc::channel();
                 std::thread::Builder::new()
                     .name("mission load".into())
@@ -83,7 +84,13 @@ impl Shell {
                             Vfs::shared(roots)
                                 .context("opening data roots")
                                 .and_then(|vfs| {
-                                    launch.load(&vfs, &rules, careers_dir.as_deref(), seed)
+                                    launch.load_with(
+                                        &vfs,
+                                        &rules,
+                                        careers_dir.as_deref(),
+                                        seed,
+                                        &fidelity,
+                                    )
                                 });
                         let _ = tx.send(loaded);
                     })

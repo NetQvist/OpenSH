@@ -1,6 +1,6 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499): the text of the pages only OpenSH has (graphics, controls, mod options,
-//! career import) and of what no set's string table words. [`crate::Ui::menu_string`]
+//! 90300–90499 and 90520–90599): the text of the pages only OpenSH has (graphics, controls,
+//! mod options, career import, game rules) and of what no set's string table words. [`crate::Ui::menu_string`]
 //! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
 //! line's text comes from").
 
@@ -159,6 +159,43 @@ pub const IMPORT_OK: u32 = 90449;
 pub const OPTION_ROWS: u32 = 90460;
 /// Their notes, same order (+0 … +9).
 pub const OPTION_NOTES: u32 = 90470;
+/// The game rules page's title ([`super::fidelity`]).
+pub const RULES_TITLE: u32 = 90520;
+/// The options page's button to the game rules page.
+pub const RULES_BUTTON: u32 = 90521;
+/// The game rules page's profile row (also the lobby's rules panel).
+pub const RULES_PROFILE: u32 = 90522;
+/// The game rules page's escorts row.
+pub const RULES_ESCORTS: u32 = 90523;
+/// The Faithful profile, and the faithful escort doctrine.
+pub const FAITHFUL: u32 = 90524;
+/// The OpenSH+ profile.
+pub const OPENSH_PLUS: u32 = 90525;
+/// The hard escort doctrine.
+pub const HARD: u32 = 90526;
+/// The profile row's note.
+pub const RULES_PROFILE_NOTE: u32 = 90527;
+/// The escorts row's note.
+pub const RULES_ESCORTS_NOTE: u32 = 90528;
+/// A switch value the player set apart from the profile (the value).
+pub const RULE_SET: u32 = 90529;
+/// Status: how to change a rule.
+pub const SELECT_RULE: u32 = 90530;
+/// Status: the rules saved for new games.
+pub const RULES_APPLIED: u32 = 90531;
+/// Status: the default rules restored.
+pub const RULES_DEFAULTS: u32 = 90532;
+/// The note of one of OpenSH's own extras (the switch's note).
+pub const EXTRA_NOTE: u32 = 90533;
+/// The note of a data set's pack option (the switch's note).
+pub const PACK_OPTION_NOTE: u32 = 90534;
+/// The lobby's rules panel: the tunable overrides' heading.
+pub const RULES_TUNABLES: u32 = 90535;
+/// The fidelity switches' labels, by their place in the simulation's switch registry
+/// (+0 … +29).
+pub const SWITCH_LABELS: u32 = 90540;
+/// The fidelity switches' notes, same order (+0 … +29).
+pub const SWITCH_NOTES: u32 = 90570;
 /// The credits page's scroll: OpenSH's own credits (`|` breaks lines; [`super::frontend::Credits`]).
 pub const CREDITS: u32 = 90480;
 /// The pause menu's "Save Replay" while the game is not recorded (`[Replays] Record` off;

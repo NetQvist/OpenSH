@@ -3,9 +3,11 @@ use super::*;
 impl Shell {
     /// New settings from the options pages: sound volumes, the display and graphics
     /// options (`display.rs`; all at once but the MSAA count), the menu texts; saved to the
-    /// settings file. Realism applies at the next mission start (the launch carries it);
-    /// particle density applies at once, the keyboard language too (the key table is read
-    /// again).
+    /// settings file. Realism and the game rules (the fidelity setting) apply at the next
+    /// new mission, patrol or career (the launch carries the realism, `Launch::load_with`
+    /// the fidelity; a running game and a loaded save keep theirs), and a lobby this
+    /// machine hosts takes the game rules at once; particle density applies at once, the
+    /// keyboard language too (the key table is read again).
     pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -33,6 +35,9 @@ impl Shell {
             f.apply_settings(&s);
         }
         self.apply_effects_quality(&s);
+        if let Some(n) = self.net.as_mut() {
+            n.set_rules(crate::net_game::lobby::settings_rules(&s.fidelity));
+        }
         let keys_changed = s.languages.keyboard != self.settings.languages.keyboard;
         self.settings = s;
         if keys_changed {

@@ -683,6 +683,9 @@ pub fn menu_launch(
     let settings = crate::config::load(args.config.as_deref(), &realism);
     let mut front = FrontEnd::open(vfs.roots(), settings, realism, false, rules.profile)?;
     front.stack.data.mod_options = profile.mod_options_page();
+    let limits = crate::profile::CompressionLimits::load(vfs, &profile.settings);
+    let tuning = crate::profile::load_tuning(vfs, &profile.settings, &limits);
+    front.stack.data.fidelity = crate::config::fidelity_page(&tuning);
     let size = (args.width, args.height);
     let mut gpu: Option<(Renderer, GpuUi)> = None;
     let mut modes = crate::modes::Modes::default();
@@ -733,10 +736,11 @@ pub fn menu_launch(
         front.stack.data.realism.percentage(launch.realism())
     );
     let careers_dir = front.stack.data.careers_dir.clone();
-    Ok(Some(launch.load(
+    Ok(Some(launch.load_with(
         vfs,
         rules,
         careers_dir.as_deref(),
         args.seed,
+        &args.fidelity_setting(),
     )?))
 }

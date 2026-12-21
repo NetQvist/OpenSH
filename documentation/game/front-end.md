@@ -31,11 +31,14 @@ game, all on one renderer and one sound output.
 - **Actions**: `StartMission(MissionLaunch)` ends a running mission and loads the chosen
   one: the mission file with the chosen boat in place of the mission's
   (`menu::load_launch` → `session::load_scenario_as`; `simulation/missions.md`, "The
-  player's boat") and the launch's realism switches (`SimState::set_realism`). `ResumeGame` (GO TO GAME) returns to the paused mission.
+  player's boat"), the launch's realism switches (`SimState::set_realism`) and the
+  settings' game rules (the fidelity setting, `menu::Launch::load_with`; a career patrol
+  too, a loaded save or replay keeps its own; `game/settings.md`, "Game rules"). `ResumeGame` (GO TO GAME) returns to the paused mission.
   `SettingsChanged` applies the sound volumes (General → master, Music → music, FX →
   effects and ambience, Speech → speech, music off → 0), full screen (borderless) and the
   menu text language (strings, OpenSH's own lines and mission list reload; `languages.md`), and saves the settings file;
-  realism applies at the next start. `Quit` (EXIT GAME, confirmed) closes the window.
+  realism and the game rules apply at the next start (a lobby the window hosts takes the
+  game rules at once). `Quit` (EXIT GAME, confirmed) closes the window.
 - **Escape in the game** (when no station, map, manual or help uses it) pauses the
   simulation and opens the main menu with GO TO GAME; GO TO GAME resumes (time runs
   again unless it was paused before); SINGLE MISSION starts another mission; EXIT quits.
@@ -71,6 +74,14 @@ game, all on one renderer and one sound output.
   file overrides the data; for OAE each option alone swaps in its own file, none leaves the
   data, one per group; mod folders made in the temporary folder, named as the catalogue
   spells them).
+- **Game rules** (page `screens/fidelity.rs`, *ours*): options → "Game rules" (a copy of
+  "Video settings" right of "Mod options") opens a list page like the graphics page: the
+  fidelity profile (Faithful, OpenSH+), the escort doctrine (Faithful, Hard) and one row per
+  switch the game offers (`config::fidelity_page` from the data set's tuning: every extra,
+  the pack options only where the data profile carries their values), Previous / Next to
+  step the selected row, Defaults, Apply. The labels and notes are OpenSH's own lines
+  (90520–90599; a switch's by its place in the switch registry). Apply saves `[Fidelity]`
+  (`game/settings.md`, "Game rules"); new missions, patrols and careers start with it.
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
   single mission) in `data/Menu/Loading/`, placed like a stock

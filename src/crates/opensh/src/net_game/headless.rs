@@ -102,6 +102,7 @@ impl HostLobby {
                 })
                 .collect(),
             unlimited_torpedoes: settings.unlimited_torpedoes,
+            rules: settings.rules,
         };
         let start = battle::build(&self.prep.vfs, &self.prep.rules, &spec)?;
         lock(&self.host).broadcast(&ToClient::Start(start.clone()));
@@ -386,6 +387,7 @@ pub fn run(args: &crate::cli::Args, ticks: u64) -> Result<()> {
                 name: "OpenSH".into(),
                 max_players: args.mp_players.clamp(1, opensh_net::MAX_PLAYERS),
                 mode,
+                rules: super::lobby::args_rules(args)?,
                 ..SessionSettings::default()
             };
             let lobby = HostLobby::open(

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow, bail};
 use opensh_campaign::career::{Career, CareerData};
 use opensh_formats::menu::ItemId;
+use opensh_sim::fidelity::Fidelity;
 use opensh_sim::mission::debrief::Debriefing;
 use opensh_sim::mission::script::{CrewCount, MissionStatus, ObjectiveStatus};
 use opensh_sim::realism::{Preset, Realism, RealismSettings};
@@ -393,7 +394,32 @@ impl Launch {
         }
     }
 
+    /// A new game (a mission or a career patrol), not a loaded save or replay: it takes the
+    /// fidelity setting of the settings ([`Launch::load_with`]).
+    pub fn is_new(&self) -> bool {
+        matches!(self, Launch::Mission(_) | Launch::Career(_))
+    }
+
+    /// [`Launch::load`] with the fidelity setting a new game starts with (the settings'
+    /// game rules, `crate::config::fidelity`); a loaded save or replay keeps its own.
+    pub fn load_with(
+        &self,
+        vfs: &Vfs,
+        rules: &SetRules,
+        careers_dir: Option<&Path>,
+        seed: u64,
+        fidelity: &Fidelity,
+    ) -> Result<Loaded> {
+        let mut loaded = self.load(vfs, rules, careers_dir, seed)?;
+        if self.is_new() {
+            start_fidelity(&mut loaded.scenario.state, fidelity);
+        }
+        Ok(loaded)
+    }
+
     /// Loads the scenario with the data set's values; careers are kept in `careers_dir`.
+    /// A new game runs the default fidelity setting ([`Launch::load_with`] sets the
+    /// settings').
     pub fn load(
         &self,
         vfs: &Vfs,
@@ -412,6 +438,13 @@ impl Launch {
             }
         }
     }
+}
+
+/// Sets the fidelity setting a new game starts with, before its first tick; saves and
+/// replays of the game carry it from then on (`opensh_sim::save`).
+pub fn start_fidelity(state: &mut opensh_sim::SimState, fidelity: &Fidelity) {
+    tracing::info!("fidelity: {}", fidelity.describe());
+    state.set_fidelity(fidelity.clone());
 }
 
 /// What the front end shows besides the menus.
@@ -504,6 +537,7 @@ impl FrontEnd {
             help_keys: Vec::new(),
             display: Default::default(),
             mod_options: Default::default(),
+            fidelity: Default::default(),
             careers_dir,
             saves_dir: None,
             save_run: None,
@@ -875,6 +909,49 @@ pub fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new game's start as the window makes it (the settings' fidelity, `start_fidelity`)
+    /// saved and loaded, and the replay start alike (a replay's start is a patrol save
+    /// body): the loaded game runs the setting and realism it was started with, whatever
+    /// the settings say now.
+    #[test]
+    fn a_save_of_a_new_game_restores_its_fidelity_and_realism() {
+        use opensh_sim::fidelity::{EscortDoctrine, Profile, Switch};
+        use opensh_ui::settings::{EscortChoice, FidelityOptions, FidelityProfile};
+        let vfs = Vfs::default();
+        let rules = SetRules::detect(&vfs);
+        let mut chosen = FidelityOptions {
+            profile: FidelityProfile::OpenShPlus,
+            escorts: EscortChoice::Hard,
+            ..Default::default()
+        };
+        chosen.overrides.insert("convoy_scatter".into(), false);
+        let fidelity = crate::config::fidelity(&chosen);
+        let mut scenario = crate::session::load_scenario(&vfs, None, "slice", 5).unwrap();
+        let mut flags = [false; opensh_ui::settings::REALISM_OPTIONS];
+        flags[2] = true;
+        scenario.state.set_realism(Realism::from_flags(flags));
+        start_fidelity(&mut scenario.state, &fidelity);
+        assert_eq!(scenario.state.fidelity.profile, Profile::OpenShPlus);
+        assert_eq!(scenario.state.fidelity.escorts, EscortDoctrine::Hard);
+        assert!(!scenario.state.fidelity.on(Switch::ConvoyScatter));
+        let body = crate::saves::capture(&scenario.state, None).unwrap();
+        let profile = crate::campaign::career::save_profile(&vfs, rules.profile);
+        let source = crate::saves::Source::Builtin("slice".into());
+        let text = crate::saves::compose(&source, "", &body, &profile);
+        let file = crate::saves::parse(&text, &profile).unwrap();
+        let loaded = crate::saves::rebuild(&vfs, &rules, None, &file).unwrap();
+        let state = &loaded.scenario.state;
+        assert_eq!(state.fidelity, fidelity);
+        assert_eq!(state.realism, scenario.state.realism);
+        assert!(
+            state.tunables.is_empty(),
+            "a windowed game has no tunable overrides"
+        );
+        // A loaded save is not a new game: it keeps its own setting.
+        let saved = Launch::Saved(std::path::PathBuf::from("x.patrol"), source);
+        assert!(!saved.is_new());
+    }
 
     #[test]
     fn debriefing_to_page_model() {

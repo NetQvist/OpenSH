@@ -28,7 +28,10 @@ impl Shell {
                 self.args.seed,
             )));
         }
-        self.net.as_mut().expect("made above")
+        let rules = crate::net_game::lobby::settings_rules(&self.settings.fidelity);
+        let net = self.net.as_mut().expect("made above");
+        net.set_rules(rules);
+        net
     }
 
     /// A multiplayer page's action.
