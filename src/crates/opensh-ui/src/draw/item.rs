@@ -220,7 +220,9 @@ impl Ui {
             }
             _ if state.image(id).is_some() => {
                 let path = state.image(id).unwrap_or_default().to_string();
-                let tint = item.color.unwrap_or(Rgba::WHITE).to_bytes();
+                let tint = state
+                    .tint(id)
+                    .unwrap_or_else(|| item.color.unwrap_or(Rgba::WHITE).to_bytes());
                 if let Some(tex) = self.textures.load(&self.vfs, &path)
                     && let Some(t) = self.textures.get(tex)
                 {

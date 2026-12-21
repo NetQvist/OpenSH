@@ -125,8 +125,9 @@ game, all on one renderer and one sound output.
   notes).
 - **Loading screen** (`loading.rs`): the layout has no loading page. The picture is the
   mission folder's `Media.cfg` `[Loading] Map=` (stock: `SingleMissions.tga` for every
-  single mission) in `data/Menu/Loading/`, placed like a stock
-  screen page (4:3, centred, sides extended). The pictures carry the empty progress
+  single mission) in `data/Menu/Loading/`, centred on a
+  page of the data layout's own shape (`loading::screen_canvas`: stock 4:3, the packs 16:9),
+  sides extended. The pictures carry the empty progress
   bar frame at a place that differs per data set (stock bottom left, OAE middle left, GWX
   shorter at the bottom); OpenSH detects the frame in the picture's pixels (once, when the picture loads, kept with it;
   the stock position as fallback) for the caption under the bar only. The progress is a
@@ -143,7 +144,7 @@ game, all on one renderer and one sound output.
   screen H lines high a point at y lies y − (H − picture height) down the picture.
   OpenSH scales the picture with the 2D interface (*our choice*) and lays the
   route on it as on a screen of the data set's own height
-  (`loading::screen_lines`: the tallest page canvas of the layout, stock 768, the packs
+  (`loading::screen_canvas`: the tallest page canvas of the layout, stock 768, the packs
   1080; `loading::route_on_picture`); dots and marker scale with the picture. The route is
   the museum `Media.cfg`'s active `Path` (GWX's, y 1001) or, with none, the
   built-in default (`loading::default_path`): stock and OAE `59,690 250,690 550,690`, GWX
@@ -157,9 +158,14 @@ game, all on one renderer and one sound output.
   pictures, inside the 30-line frames at 964-993 and 966-995, the first dot's x 59 at about
   83 against the frame's 80. The fit to the frame found in the picture (`frame_offset`;
   *ours*) stays as a guard and moves none of the three sets' routes.
-  The loading pictures are 4:3 in every set (the top 1024 × 768 or 1440 × 1080 of the
-  square texture, black below; OAE's round seal stays round only at 4:3), so they are drawn
-  at 4:3 also where the packs' menu pages are 16:9. The pictures' one-bit alpha is clear everywhere,
+  The art is the top 1024 × 768 (GWX 1440 × 1080) of the square texture in every set, black
+  below. The packs' is squeezed sideways for their 16:9 screen (OAE's round seal is round only
+  at 16:9), so it is stretched to that page, and the bar, the dots and the marker with it; the
+  caption's text keeps its shape. The orders are typed on the picture's paper
+  (`loading::draw_orders`): a mission's `Briefing`, a career patrol's orders line once its
+  patrol is made (*ours*); black, in layout font 5, word-wrapped in a box at 648,188 of
+  344 × 340 on the 1024 × 768 canvas (*reference*), laid out there and stretched with the
+  picture, so the lines break alike on every screen. The pictures' one-bit alpha is clear everywhere,
   so the picture is drawn opaque. Progress: progress is real work, not a pace from `Cfg/progress.cfg`: 20 % when the mission file is read (on a
   worker thread), the rest by unit models uploaded (built on worker threads, uploaded about
   40 ms per frame, so the window stays responsive; `loading.md`). The simulation thread
@@ -194,7 +200,9 @@ file, as single missions and the academy) or `Career` (a campaign patrol, below)
   the boat first gets its type's standard fit for 1939 (`fit_class_boat`: tower, the six
   gun slots and the dated equipment, replacing the mission's; which type the academy sets
   up is a *guess*, the mission's own class is used), then only the gun slots change: Navigation and Torpedoes none, Naval Artillery the deck gun only,
-  Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; training and exam
+  Flak Artillery the first flak mount of that fit only (`A01`; none when its 1939 fit has none), Convoy Attack the mission's own; Navigation, Naval Artillery and Flak Artillery
+  carry no torpedoes, tubes, reserves and deck containers empty (`course_has_torpedoes`,
+  `opensh_sim::mission::remove_player_torpedoes`, *reference*); training and exam
   alike (`MissionLaunch::course`), and the start clock is 1 September 1939 at a random hour and
   minute (`opensh_sim::mission::set_start_clock`;
   which the course page's check box chooses); the crew is one fixed set-up for every course: every course sets the boat family to the

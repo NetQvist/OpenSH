@@ -59,7 +59,7 @@ fn real_eventcam_layout() {
         let (cw, ch, expected) = match var {
             "OPENSH_DATA" => (1024, 768, (2.0, 484.0, 228.0, 150.0)),
             "OPENSH_DATA_OAE" => (1920, 1080, (2.0, 197.0, 340.0, 255.0)),
-            _ => (1920, 1080, (9.0, 748.0, 356.0, 265.0)),
+            _ => (1920, 1080, (9.0, 748.0, 354.0, 264.0)),
         };
         let w = hud.event_cam_window(cw, ch).expect("event camera page");
         println!("{var}: picture {:?}, close {:?}", w.picture, w.close);

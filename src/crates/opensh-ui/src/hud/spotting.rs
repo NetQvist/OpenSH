@@ -114,6 +114,7 @@ pub struct SpottingAnswer {
 #[derive(Debug, Default)]
 pub(crate) struct SpottingDialog {
     group: Option<ItemId>,
+    message_box: Option<ItemId>,
     title: Option<ItemId>,
     check: Option<ItemId>,
     buttons: Vec<(ItemId, SpottingChoice)>,
@@ -139,6 +140,7 @@ impl SpottingDialog {
         let f = |name: &str| find::id(tree, node, name);
         Self {
             group: Some(tree.layout.items[node].id),
+            message_box: f("Message box"),
             title: f("Message"),
             check: f("Always"),
             buttons: SpottingChoice::ALL
@@ -216,12 +218,27 @@ impl SpottingDialog {
         std::mem::take(&mut self.answers)
     }
 
-    /// Shows or hides the group and sets the title (every update).
+    /// The shift that centres the box on the group's full-screen area, as stock's data has it
+    /// exactly; the packs' layouts leave it up and to the left on their taller canvas (*ours*
+    /// for them).
+    fn centring(&self, tree: &UiTree) -> Option<(ItemId, (f32, f32))> {
+        let screen = tree.nodes[tree.node(self.group?)?].rect?;
+        let id = self.message_box?;
+        let at = tree.nodes[tree.node(id)?].rect?;
+        let dx = screen.x + (screen.w - at.w) * 0.5 - at.x;
+        let dy = screen.y + (screen.h - at.h) * 0.5 - at.y;
+        Some((id, (dx.round(), dy.round())))
+    }
+
+    /// Shows or hides the group, centres the box and sets the title (every update).
     pub(crate) fn apply(&self, ui: &Ui, state: &mut UiState) {
         let Some(group) = self.group else {
             return;
         };
         state.set_visible(group, self.open.is_some());
+        if let Some((id, shift)) = self.centring(&ui.tree) {
+            state.set_offset(id, Some(shift));
+        }
         if let (Some(kind), Some(t)) = (self.open, self.title) {
             state.set_text(t, ui.menu_string(kind.title_string()));
         }

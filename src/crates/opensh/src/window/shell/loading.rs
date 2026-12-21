@@ -60,14 +60,13 @@ impl Shell {
         };
         let lang = self.settings.languages.text.clone();
         self.orders = match (&launch, &mission) {
-            (Some(crate::menu::Launch::Mission(l)), _) => {
-                opensh_hud::game_hud::orders_of_briefing(&l.mission.briefing)
-            }
-            (Some(crate::menu::Launch::Career(_)), _) => None,
+            (Some(l), _) => l.orders(&self.vfs, &lang),
             (None, Some(m)) => opensh_hud::game_hud::orders_for(&self.vfs, &lang, m),
             _ => None,
         };
-        self.front()?.loading = Some(LoadingView::new(picture));
+        let mut view = LoadingView::new(picture);
+        view.orders = self.orders.as_ref().map(|o| o.briefing.clone());
+        self.front()?.loading = Some(view);
         if let Some(s) = self.sound.as_mut()
             && launch.is_some()
         {
@@ -231,6 +230,14 @@ impl Shell {
                 // The data-only parts of the game start on workers; the screen draws
                 // while they run.
                 let mut loaded = *loaded;
+                // A career patrol's orders are known now: they go on the loading paper.
+                if let Some(board) = loaded.patrol.as_ref().and_then(|p| p.board())
+                    && let Some(view) = self.front()?.loading.as_mut()
+                    && view.orders.is_none()
+                {
+                    let orders = crate::campaign::career::BoardReader::new(board).orders();
+                    view.orders = Some(orders.briefing).filter(|t| !t.trim().is_empty());
+                }
                 let land = self.land_data();
                 let prelude = super::super::lifecycle::Prelude::start(
                     &self.vfs,
@@ -325,6 +332,11 @@ impl Shell {
                 ..self.limits
             });
             game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
+            if matches!(&self.source, Some(crate::saves::Source::Mission(path, _))
+                if opensh_ui::screens::academy::is_course(path))
+            {
+                game.spotting = std::mem::take(&mut game.spotting).silent();
+            }
             if let Some(parts) = self.pending_game.take() {
                 game.load_parts(&parts, self.sound.as_mut());
             }

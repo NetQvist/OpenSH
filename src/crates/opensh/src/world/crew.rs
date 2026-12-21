@@ -317,6 +317,17 @@ impl Crews {
             .map_or_else(Vec::new, |b| b.crew.take_phrases())
     }
 
+    /// Seconds the watch officer on the bridge needs after a report before his next: his
+    /// graph's clips (he turns back and raises his binoculars). 0 with nobody there.
+    pub fn watch_rest(&self) -> f64 {
+        self.boat
+            .iter()
+            .flat_map(|b| &b.crew.figures)
+            .filter(|f| f.station == Station::WatchOfficer)
+            .map(opensh_assets::crew::CrewFigure::rest_after_report)
+            .fold(0.0, f64::max)
+    }
+
     /// The crew's cues for this frame (events since the last frame, the boat's state, who
     /// speaks); also kept for [`Crews::draw_player`]. Give them to the room's crew too.
     pub fn frame_cues(

@@ -71,7 +71,8 @@ torpedo icon per own torpedo in the water at the top left.
   for their 1920x1080 HUD, and on 768 lines OAE's frame and button would run off the top). The picture fills the frame art's
   rectangle: stock stretches `EvCamB.tga` over the `Border` = the group (228x150); the
   mods draw a larger frame 1:1 from the crop (OAE 340x255 texels of a 363x258 item, GWX
-  356x265, both above the stock-sized group, which keeps 228x150; a `Cam Area` item of
+  356x265, of which the frame's art covers 354x264: the picture ends with the art,
+  `TextureStore::art_bounds`; both above the stock-sized group, which keeps 228x150; a `Cam Area` item of
   180x175 has no material and is not used). The frame's transparent opening is 8–9
   texels inside the crop in all three sets, so its edge covers the picture's rim. The
   picture is the renderer's secondary view (`documentation/rendering/secondary-view.md`) at that rectangle's pixel size (so its aspect), drawn under the border and over

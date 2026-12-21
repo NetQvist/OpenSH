@@ -112,6 +112,8 @@ impl WindowLayout {
 /// its 240×180-texel crop over the item (= the group, 228×150); the mods draw a larger
 /// frame 1:1 (`No stretch`) from the crop origin: OAE's crop is 340×255 texels in a
 /// 363×258 item (the rest of the item is transparent), GWX's 356×265 fills its item.
+/// The crop may reach past the frame's art (GWX's by 2 texels at the right and 1 at the
+/// foot): the picture ends with the art ([`opensh_ui::assets::TextureStore::art_bounds`]), or it would show beside the frame.
 /// The frame's transparent opening lies 8–9 texels inside the crop on every side in all
 /// three sets (read from the texture's alpha). `None` without a usable item.
 pub(super) fn frame_rect(
@@ -136,6 +138,7 @@ pub(super) fn frame_rect(
         .textures
         .get(texture)
         .map(|t| (t.width() as f32, t.height() as f32))?;
+    let art = ui.textures.art_bounds(&ui.vfs, &path, crop);
     // Canvas pixels to screen pixels for this page.
     let canvas_w = ui.tree.nodes[group].rect?.w;
     let s = if canvas_w > 0.0 {
@@ -145,7 +148,12 @@ pub(super) fn frame_rect(
     };
     let w = placed.w.min(crop[2] * tw * s);
     let h = placed.h.min(crop[3] * th * s);
-    Some(Rect::new(placed.x, placed.y, w, h))
+    let Some(art) = art else {
+        return Some(Rect::new(placed.x, placed.y, w, h));
+    };
+    let (x0, y0) = (art.x * s, art.y * s);
+    let (x1, y1) = (w.min((art.x + art.w) * s), h.min((art.y + art.h) * s));
+    Some(Rect::new(placed.x + x0, placed.y + y0, x1 - x0, y1 - y0))
 }
 
 /// The layout's own launched-torpedo icons (the optics pages' `Launched torp` group) are

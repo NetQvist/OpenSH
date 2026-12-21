@@ -99,6 +99,9 @@ pub fn load_launch(vfs: &Vfs, launch: &MissionLaunch, seed: u64) -> Result<Loade
         }
         let (deck, flak) = opensh_ui::screens::academy::AcademyFit::of_course(course).guns();
         opensh_sim::mission::retain_player_guns(&mut scenario.state, deck, flak);
+        if !opensh_ui::screens::academy::course_has_torpedoes(course) {
+            opensh_sim::mission::remove_player_torpedoes(&mut scenario.state);
+        }
         let mix = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (seed >> 31);
         let minute_of_day = (mix >> 20) % (24 * 60);
         opensh_sim::mission::set_start_clock(
@@ -378,6 +381,15 @@ impl Launch {
         }
     }
 
+    /// The orders page of a mission: its briefing (a saved or replayed single mission's read
+    /// again in the text language `lang`). A career patrol's come with its board.
+    pub fn orders(&self, vfs: &Vfs, lang: &str) -> Option<opensh_ui::hud::OrdersModel> {
+        match self {
+            Launch::Mission(l) => opensh_hud::game_hud::orders_of_briefing(&l.mission.briefing),
+            _ => opensh_hud::game_hud::orders_for(vfs, lang, self.mission_path()?),
+        }
+    }
+
     /// The loading picture: the mission's (`Media.cfg`), for a patrol the campaign map
     /// picture `Map.tga` of `data/Menu/Loading` when the data has it.
     pub fn picture(&self, vfs: &Vfs) -> Option<String> {
@@ -457,6 +469,8 @@ pub struct LoadingView {
     /// A line under the bar (a multiplayer battle's Synchronizing, Changing Files or
     /// Generating, the data's strings), if any.
     pub caption: Option<String>,
+    /// The orders typed on the picture's paper (`|` breaks lines), if any.
+    pub orders: Option<String>,
     /// The picture's texture once loaded (`Some(None)`: it did not load).
     texture: Option<Option<crate::loading::Picture>>,
 }
@@ -468,6 +482,7 @@ impl LoadingView {
             picture,
             progress: 0.0,
             caption: None,
+            orders: None,
             texture: None,
         }
     }
@@ -669,6 +684,9 @@ impl FrontEnd {
                     })
                     .as_ref();
                 let mut list = crate::loading::draw(ui, texture, l.progress, (w, h));
+                if let Some(o) = l.orders.as_deref() {
+                    crate::loading::draw_orders(ui, &mut list, texture, o, (w, h));
+                }
                 if let Some(c) = l.caption.as_deref() {
                     crate::loading::draw_caption(ui, &mut list, texture, c, (w, h));
                 }
@@ -909,7 +927,10 @@ pub fn run_script(
         for action in front.step(step, w, h)? {
             if let Some(l) = Launch::of(&action) {
                 tracing::info!("menu: start {}", l.describe());
-                front.loading = Some(LoadingView::new(l.picture(&front.ui.vfs)));
+                let lang = front.settings().languages.text.clone();
+                let mut view = LoadingView::new(l.picture(&front.ui.vfs));
+                view.orders = l.orders(&front.ui.vfs, &lang).map(|o| o.briefing);
+                front.loading = Some(view);
                 out.launch = Some(l);
             } else {
                 tracing::info!("menu: {action:?}");

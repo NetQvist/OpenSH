@@ -280,10 +280,11 @@ impl Scene3d {
         // The crowd lines the crew's graphs said last frame (`PlayPhrase`: the cheer).
         let mut phrases = self.crews.take_phrases();
         phrases.extend(self.interiors.take_crew_phrases());
-        if !phrases.is_empty()
-            && let Some(s) = sound
-        {
-            s.say_crowd(&phrases);
+        if let Some(s) = sound {
+            s.set_watch_rest(self.crews.watch_rest());
+            if !phrases.is_empty() {
+                s.say_crowd(&phrases);
+            }
         }
         // The sea at the shown time: the worker's grids asked ahead, blended (`sea.rs`),
         // scaled by position as the simulation's hulls ride it (`weather::local_sea`).

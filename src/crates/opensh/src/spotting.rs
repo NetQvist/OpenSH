@@ -6,10 +6,13 @@
 //! is not wrecked, for an aircraft only when at least one flak gun is fitted and working;
 //! not when that gun's crew is already at it, not when the sea is too rough to man the
 //! guns (the boat's storm limit, `opensh_sim::guns::manning`), never for ground units.
-//! One box at a time; a contact that slips out of sight before the answer closes its box
+//! One box per kind in sight: while the lookouts hold a hostile unit of a kind, another of
+//! that kind opens none, and of several seen together the nearest is asked about; a second
+//! kind waits until the open box is answered (*reference*). A Naval Academy course has no
+//! box (*reference*). A contact that slips out of sight before the answer closes its box
 //! quietly. "Engage target!" sends the gun crew up to fight that contact, "Maintain
 //! current orders!" changes nothing, "Dive to periscope depth!" orders periscope depth.
-//! The box asks again each time the boat sights a unit anew, answered before or not, and
+//! The box asks again each time the boat sights a kind anew, answered before or not, and
 //! "Set as default action" does not stop it (observed with the night escorts: "WARSHIP
 //! SPOTTED!" came back after it was answered, the tick did not stop it): the ticked answer
 //! is kept per kind and given at once on each new sighting, and the box still opens, its
@@ -180,11 +183,32 @@ pub fn parse_kind(s: &str) -> Option<SpottedKind> {
     }
 }
 
+/// The kinds the box asks about, in the order they are asked.
+const ASKED: [SpottedKind; 4] = [
+    SpottedKind::Warship,
+    SpottedKind::Merchant,
+    SpottedKind::Submarine,
+    SpottedKind::Aircraft,
+];
+
+/// A unit as the box's rules see it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seen {
+    side: Side,
+    kind: SpottedKind,
+    /// From the player's boat (m).
+    distance: f64,
+}
+
 /// The open dialog and the answers given at once on a sighting.
 #[derive(Debug, Default)]
 pub struct Spotting {
     /// The contact the open dialog is about.
     open: Option<(UnitId, SpottedKind)>,
+    /// Per kind of [`ASKED`]: the contact to ask about once no box is open.
+    waiting: [Option<UnitId>; ASKED.len()],
+    /// Never asks ([`Spotting::silent`]).
+    silent: bool,
     defaults: SpottingDefaults,
     /// The defaults changed (the shell saves them).
     changed: bool,
@@ -201,10 +225,18 @@ impl Spotting {
         }
     }
 
-    /// The reactions to `events` of one publish: for each hostile unit the player's boat
-    /// newly sees (again or for the first time) that its guns could fight ([`GunGate`])
-    /// the kind's saved answer and the box, and [`Reaction::Close`] when the open
-    /// dialog's contact is lost.
+    /// Without the box: a Naval Academy course never asks (*reference*).
+    pub fn silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
+    /// The reactions to `events` of one publish. A hostile unit the lookouts newly see is
+    /// asked about only while they hold no other hostile unit of its kind; of several of a
+    /// kind seen together only the nearest is. A kind that comes up while a box is open
+    /// waits for the answer. For the unit asked about, if its guns could fight it
+    /// ([`GunGate`]): the kind's saved answer and the box; [`Reaction::Close`] when the
+    /// open dialog's contact is lost.
     pub fn on_events(
         &mut self,
         events: &[SimEvent],
@@ -214,60 +246,52 @@ impl Spotting {
         let Some(player) = snap.player.as_ref().map(|p| p.id) else {
             return Vec::new();
         };
-        let Some(side) = snap.unit(player).map(|u| u.side) else {
+        let Some(own) = snap.unit(player) else {
             return Vec::new();
         };
-        self.react(player, side, events, gate, |id| {
-            snap.unit(id)
-                .filter(|u| u.alive)
-                .and_then(|u| Some((u.side, kind_of(u)?)))
+        let (side, at) = (own.side, own.position);
+        let held: Vec<UnitId> = snap.contacts.iter().map(|c| c.target).collect();
+        self.react(player, side, events, gate, &held, |id| {
+            snap.unit(id).filter(|u| u.alive).and_then(|u| {
+                Some(Seen {
+                    side: u.side,
+                    kind: kind_of(u)?,
+                    distance: u.position.distance(at),
+                })
+            })
         })
     }
 
-    /// [`Self::on_events`] with the units looked up by `unit` (side and kind of a live,
-    /// reportable unit).
+    /// [`Self::on_events`] with the units the lookouts `held` after the events and a live,
+    /// reportable unit looked up by `unit`.
     fn react(
         &mut self,
         player: UnitId,
         side: Side,
         events: &[SimEvent],
         gate: GunGate,
-        unit: impl Fn(UnitId) -> Option<(Side, SpottedKind)>,
+        held: &[UnitId],
+        unit: impl Fn(UnitId) -> Option<Seen>,
     ) -> Vec<Reaction> {
+        if self.silent {
+            return Vec::new();
+        }
         let mut out = Vec::new();
+        let mut gained: Vec<UnitId> = Vec::new();
         for e in events {
             match e.kind {
-                SimEventKind::ContactLost { observer, target }
-                    if observer == player && self.open.is_some_and(|(u, _)| u == target) =>
-                {
-                    self.open = None;
-                    out.push(Reaction::Close);
+                SimEventKind::ContactLost { observer, target } if observer == player => {
+                    gained.retain(|&u| u != target);
+                    for w in &mut self.waiting {
+                        *w = w.filter(|&u| u != target);
+                    }
+                    if self.open.is_some_and(|(u, _)| u == target) {
+                        self.open = None;
+                        out.push(Reaction::Close);
+                    }
                 }
                 SimEventKind::ContactGained { observer, target } if observer == player => {
-                    let Some((s, kind)) = unit(target) else {
-                        continue;
-                    };
-                    if !opensh_sim::sensors::acoustic::hostile(side, s) || !gate.allows(kind) {
-                        continue;
-                    }
-                    let saved = self.defaults.get(kind);
-                    if let Some(choice) = saved {
-                        out.push(Reaction::Act {
-                            unit: target,
-                            kind,
-                            choice,
-                        });
-                    }
-                    // One box at a time: a contact seen meanwhile is not asked about (it
-                    // may be on its next sighting).
-                    if self.open.is_none() {
-                        self.open = Some((target, kind));
-                        out.push(Reaction::Ask {
-                            unit: target,
-                            kind,
-                            ticked: saved.is_some(),
-                        });
-                    }
+                    gained.push(target);
                 }
                 _ => {}
             }
@@ -278,6 +302,50 @@ impl Spotting {
         {
             self.open = None;
             out.push(Reaction::Close);
+        }
+        let hostile =
+            |id: UnitId| unit(id).filter(|u| opensh_sim::sensors::acoustic::hostile(side, u.side));
+        for (kind, waiting) in ASKED.into_iter().zip(&mut self.waiting) {
+            let of_kind = |id: &UnitId| hostile(*id).filter(|u| u.kind == kind);
+            // One of the kind is in sight already: another is no news.
+            if held
+                .iter()
+                .any(|id| !gained.contains(id) && of_kind(id).is_some())
+            {
+                continue;
+            }
+            let nearest = gained
+                .iter()
+                .filter_map(|id| Some((*id, of_kind(id)?.distance)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((id, _)) = nearest {
+                *waiting = Some(id);
+            }
+        }
+        for (kind, waiting) in ASKED.into_iter().zip(&mut self.waiting) {
+            if self.open.is_some() {
+                break;
+            }
+            let Some(target) = waiting.take() else {
+                continue;
+            };
+            if hostile(target).is_none() || !gate.allows(kind) {
+                continue;
+            }
+            let saved = self.defaults.get(kind);
+            if let Some(choice) = saved {
+                out.push(Reaction::Act {
+                    unit: target,
+                    kind,
+                    choice,
+                });
+            }
+            self.open = Some((target, kind));
+            out.push(Reaction::Ask {
+                unit: target,
+                kind,
+                ticked: saved.is_some(),
+            });
         }
         out
     }

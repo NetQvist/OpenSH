@@ -73,6 +73,14 @@ impl GameAudio {
         self.crew.cast = cast;
     }
 
+    /// The watch officer's rest after each report, seconds (his figure's clips,
+    /// `documentation/audio/crew-speech.md`).
+    pub fn set_watch_rest(&mut self, seconds: f64) {
+        self.crew
+            .speaker
+            .set_rest(speech::Role::WatchOfficer.speaker(), seconds);
+    }
+
     /// Queues the officers' voice lines for reports (from
     /// [`crate::events::EventLog::take_spoken`]): mood from the situation, priority and
     /// timeout from the crew message table, the intercom for officers in another

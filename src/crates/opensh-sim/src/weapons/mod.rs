@@ -896,6 +896,26 @@ impl WeaponsState {
         })
     }
 
+    /// Empties a boat's tubes, internal stores and deck containers, before the game starts
+    /// (no work on them is under way).
+    pub fn remove_torpedoes(&mut self, id: UnitId) {
+        let Some(Some(l)) = self.launchers.get_mut(id.index()) else {
+            return;
+        };
+        for tube in &mut l.tubes {
+            tube.loaded = None;
+            tube.reloading = None;
+        }
+        for store in [
+            &mut l.fore_reserve,
+            &mut l.aft_reserve,
+            &mut l.fore_external,
+            &mut l.aft_external,
+        ] {
+            store.fill(None);
+        }
+    }
+
     /// Puts up to `n` torpedoes into the empty places of a boat's internal stores (the bow
     /// room first, then the stern room), of the kind most common aboard (a supply boat or a
     /// port alongside: `opensh_campaign::world`, resupply). Returns how many went in.
@@ -1053,6 +1073,11 @@ mod tests {
         assert_eq!(w.restock(UnitId(0), usize::MAX), 0);
         // A unit without tubes takes nothing.
         assert_eq!(w.restock(UnitId(1), 4), 0);
+        // An academy course without torpedoes: nothing left in the tubes and stores.
+        w.remove_torpedoes(UnitId(0));
+        assert_eq!(w.reserves(UnitId(0)), (0, 0));
+        let l = w.launchers[0].as_ref().unwrap();
+        assert!(l.tubes.iter().all(|t| t.loaded.is_none()));
     }
 
     #[test]

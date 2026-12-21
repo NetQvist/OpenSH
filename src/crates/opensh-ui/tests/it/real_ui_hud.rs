@@ -817,6 +817,87 @@ fn real_ui_hud_tdc_salvo_switch() {
     });
 }
 
+/// The packs' optics pages have one tube knob for both modes: on single shots it shows the
+/// single face, stands at the selected tube and selects one; on salvo it is the preset
+/// knob with the layout's face. OAE has a `Single` picture for it, GWX the attack map's blank
+/// ring with numerals.
+#[test]
+#[ignore]
+fn real_ui_hud_optics_tube_knob_follows_the_mode() {
+    use opensh_ui::hud::TdcSetting;
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut knobs = 0;
+        for station in [
+            Station::AttackPeriscope,
+            Station::ObsPeriscope,
+            Station::Uzo,
+        ] {
+            let mut a = attack();
+            a.station = station;
+            a.selected_tube = 2;
+            if let Some(t) = a.tdc.as_mut() {
+                t.salvo = false;
+            }
+            run.hud.update(&run.ui, a.clone());
+            run.draw();
+            assert!(
+                run.hud
+                    .dial_needles(&run.ui, DialKind::SalvoTube)
+                    .is_empty(),
+                "[{label}] {station:?}: a salvo knob on single shots"
+            );
+            let Some(&knob) = run.hud.dial_needles(&run.ui, DialKind::Tube).first() else {
+                continue;
+            };
+            knobs += 1;
+            run.shot(&a, &format!("optic-single-{station:?}"));
+            let def = run.hud.dial_def(knob).unwrap().clone();
+            // Which of the two faces the page draws: (single, salvo).
+            let faces = |run: &mut Run| {
+                let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+                let drawn = |name: &str| {
+                    list.cmds.iter().any(|c| match c {
+                        opensh_ui::draw::DrawCmd::Image { texture, .. } => run
+                            .ui
+                            .textures
+                            .get(*texture)
+                            .is_some_and(|t| t.path.to_ascii_lowercase().ends_with(name)),
+                        _ => false,
+                    })
+                };
+                (drawn("/single.tga"), drawn("/salvo.tga"))
+            };
+            if label == "oae" {
+                assert_eq!(faces(&mut run), (true, false), "[{label}] {station:?}");
+            }
+            let (x, y) = run.dial_point(knob, def.angle(4.0));
+            run.click_at(x, y);
+            let got = run.take();
+            assert!(
+                got.contains(&HudCommand::Tdc(TdcSetting::Tube(3))),
+                "[{label}] {station:?}: {got:?}"
+            );
+            if let Some(t) = a.tdc.as_mut() {
+                t.salvo = true;
+                t.salvo_preset = Some(1);
+            }
+            run.shot(&a, &format!("optic-salvo-{station:?}"));
+            if label == "oae" {
+                assert_eq!(faces(&mut run), (false, true), "[{label}] {station:?}");
+            }
+            assert_eq!(
+                run.hud.dial_needles(&run.ui, DialKind::SalvoTube),
+                [knob],
+                "[{label}] {station:?}"
+            );
+        }
+        println!("[{label}] {knobs} optics tube knobs");
+        // The packs' attack and observation periscopes and their UZO.
+        assert_eq!(knobs, if label == "stock" { 0 } else { 3 }, "[{label}]");
+    });
+}
+
 /// The TDC's input switch (manual p. 19): on auto the target-data dials follow the
 /// optics and a press on them does nothing; the switch (the stock `Autoupdate` check box,
 /// the packs' type 56 dial) throws it to manual, and the dials then set the TDC (all sets).
@@ -1086,6 +1167,11 @@ fn real_ui_hud_spotting_dialog() {
             run.hud.item_rect(&run.ui, id).expect("placed")
         };
         let bx = rect(&run, "Message box");
+        let middle = (bx.x + bx.w * 0.5, bx.y + bx.h * 0.5);
+        assert!(
+            (middle.0 - W as f32 * 0.5).abs() < 2.0 && (middle.1 - H as f32 * 0.5).abs() < 2.0,
+            "[{label}] the box is centred: {bx:?}"
+        );
         let panel = list.cmds.iter().any(|c| {
             matches!(c, DrawCmd::Image { dst, tint, .. }
                 if (dst.w - bx.w).abs() < 1.0 && (dst.h - bx.h).abs() < 1.0

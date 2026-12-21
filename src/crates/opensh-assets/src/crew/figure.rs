@@ -100,6 +100,18 @@ impl CrewFigure {
             .position(|(c, _)| c.clip.name.eq_ignore_ascii_case(name))
     }
 
+    /// Seconds his graph takes after a report before it can hear the next
+    /// ([`StateGraph::clips_after_report`]); 0 off duty or without a graph.
+    pub fn rest_after_report(&self) -> f64 {
+        let Some(graph) = self.graph.as_ref().filter(|_| self.runner.on_duty()) else {
+            return 0.0;
+        };
+        graph
+            .clips_after_report()
+            .filter_map(|c| Some(self.clips[self.clip_index(c)?].0.duration()))
+            .sum()
+    }
+
     /// The name of the clip playing.
     pub fn playing(&self) -> Option<&str> {
         self.playing.map(|i| self.clips[i].0.clip.name.as_str())

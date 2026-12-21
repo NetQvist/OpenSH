@@ -11,8 +11,9 @@
 //! Frames on the 1024×768 canvas, inside rectangle x, y, w, h (`notes/formats/cfg.md`):
 //! stock (59, 690, 555, 14), OAE (59, 378, 532, 36), GWX (57, 686, 535, 21); the bar is a
 //! thin outlined frame with a dark red fill growing from the left, no text. OpenSH fills the
-//! inside of the frame; the picture is placed like a stock screen page
-//! (uniform scale, centred, sides extended).
+//! inside of the frame; the picture fills a page of the data layout's own shape, centred, its
+//! sides extended ([`screen_canvas`], [`picture_rect`]): 4:3 in stock, 16:9 in the packs, whose
+//! art is squeezed sideways into the 4:3 part of the texture (OAE's seal is round at 16:9).
 //!
 //! The progress is a route ([`route_spec`], [`curve_dots`]): a smooth curve through the
 //! points filled with one `point.tga` dot per screen unit, revealed from the first point with
@@ -22,7 +23,7 @@
 //! `y − (H − h)` lines down the picture's screen part `h` lines high. OpenSH scales the
 //! picture, so it lays the route on the picture as it would lie on the screen the data set's
 //! art is made for: `H` is the tallest page canvas of the data's layout (stock 768, the packs
-//! 1080; [`screen_lines`]). A picture wider than 1024 is reduced to 1024 when loaded (a power
+//! 1080; [`screen_canvas`]). A picture wider than 1024 is reduced to 1024 when loaded (a power
 //! of two), so its screen part is 768 lines of the reduced picture and the route lies on that
 //! 1024 × 768 canvas, scaled with the picture: so stock's default line (690) lies on stock's frame, OAE's (690 at 1080 lines) 378
 //! down the picture inside OAE's frame, and GWX's (999, its museum's 1001) at about 966 and
@@ -41,8 +42,8 @@ use opensh_formats::tga;
 
 use opensh_ui::Ui;
 use opensh_ui::assets::{Texture, TextureId};
-use opensh_ui::draw::{DrawCmd, DrawList};
-use opensh_ui::tree::Rect;
+use opensh_ui::draw::{DrawCmd, DrawList, TEXT_WRAP, TextStyle, layout_text};
+use opensh_ui::tree::{Canvas, Rect};
 use opensh_vfs::Vfs;
 
 /// Folder of the loading pictures.
@@ -51,7 +52,8 @@ pub const LOADING_DIR: &str = "data/Menu/Loading";
 /// set).
 pub const DEFAULT_PICTURE: &str = "SingleMissions.tga";
 
-/// The stock canvas the picture fills (4:3).
+/// The canvas the picture's texels count on: the top 4:3 part of its square texture, whatever
+/// the shape of the page it is drawn on ([`picture_rect`]).
 const CANVAS: (f32, f32) = (1024.0, 768.0);
 /// The inside of the stock pictures' bar frame on the 1024×768 canvas (data; module docs),
 /// the fallback when a picture shows no frame.
@@ -70,6 +72,8 @@ pub struct Picture {
     /// The route drawn instead of the bar's fill when the data's `Media.cfg` has an active
     /// `Path` ([`route_spec`]).
     pub route: Option<Route>,
+    /// The data's screen the picture is made for ([`screen_canvas`]); its shape is the page's.
+    pub screen: Canvas,
 }
 
 /// Luma (0..255) of an RGBA pixel.
@@ -350,13 +354,15 @@ fn load_small(ui: &mut Ui, name: &str) -> Option<(TextureId, (f32, f32))> {
     Some((ui.textures.insert(t), size))
 }
 
-/// The data set's screen height in the original's pixels: the tallest page canvas of the
-/// data's layout (stock 768, the packs 1080), the screen its loading art is made
-/// for.
-pub fn screen_lines(ui: &Ui) -> f32 {
+/// The screen the data set's loading art is made for: the tallest page canvas of the data's
+/// layout (stock 1024 × 768, the packs 1920 × 1080).
+pub fn screen_canvas(ui: &Ui) -> Canvas {
     (0..ui.tree.nodes.len())
-        .map(|n| ui.tree.canvas(n).height)
-        .fold(CANVAS.1, f32::max)
+        .map(|n| ui.tree.canvas(n))
+        .fold(
+            Canvas::STOCK,
+            |a, c| if c.height > a.height { c } else { a },
+        )
 }
 
 /// A route point `(x, y)` (screen pixels from the screen's top-left corner) on the picture:
@@ -441,7 +447,7 @@ pub fn frame_offset(dots: &[(f32, f32)], dot: (f32, f32), (fx, fy, fw, fh): Bar)
 }
 
 /// The route of a loading picture `picture_w` pixels wide on a screen `screen_h` lines high
-/// ([`screen_lines`]) with its frame `frame` ([`lay_route`]): the museum's `Media.cfg` `Path`
+/// ([`screen_canvas`]) with its frame `frame` ([`lay_route`]): the museum's `Media.cfg` `Path`
 /// when that file names `picture` and has an active one (GWX), else the built-in default
 /// `default` (white, no end marker), with its pictures loaded. `None` when the dot picture is
 /// missing.
@@ -522,14 +528,16 @@ pub fn load_picture(ui: &mut Ui, path: &str, default_route: &str) -> Option<Pict
                 px[3] = 255;
             }
             let found = detect_frame(&img.rgba, img.width, img.height);
-            let lines = screen_lines(ui);
-            let route = cfg_route(ui, path, default_route, (img.width as f32, lines), found);
+            let screen = screen_canvas(ui);
+            let size = (img.width as f32, screen.height);
+            let route = cfg_route(ui, path, default_route, size, found);
             let frame = found.unwrap_or(BAR);
             let texture = Texture::from_rgba(path, img.width, img.height, img.rgba);
             Some(Picture {
                 texture: ui.textures.insert(texture),
                 bar: frame,
                 route,
+                screen,
             })
         }
         Err(e) => {
@@ -539,18 +547,26 @@ pub fn load_picture(ui: &mut Ui, path: &str, default_route: &str) -> Option<Pict
     }
 }
 
-/// The screen rectangle of the 4:3 picture on a `w`×`h` screen.
-pub fn picture_rect(w: f32, h: f32) -> Rect {
-    let s = (h / CANVAS.1).min(w / CANVAS.0);
-    let (pw, ph) = (CANVAS.0 * s, CANVAS.1 * s);
+/// The rectangle of the picture on a `w`×`h` screen: the largest of the shape of `screen` (the
+/// data's own, [`screen_canvas`]), centred.
+pub fn picture_rect(screen: Canvas, w: f32, h: f32) -> Rect {
+    let s = (h / screen.height).min(w / screen.width);
+    let (pw, ph) = (screen.width * s, screen.height * s);
     Rect::new((w - pw) * 0.5, (h - ph) * 0.5, pw, ph)
+}
+
+/// The page of `picture` ([`picture_rect`]; the stock shape without one) and its screen pixels
+/// per unit of the 1024×768 canvas, across and down.
+fn page_of(picture: Option<&Picture>, w: f32, h: f32) -> (Rect, (f32, f32)) {
+    let page = picture_rect(picture.map_or(Canvas::STOCK, |p| p.screen), w, h);
+    (page, (page.w / CANVAS.0, page.h / CANVAS.1))
 }
 
 /// The loading screen: `picture` (from [`load_picture`]; black without one) and
 /// the bar at `progress` (0..1), for a `w`×`h` screen.
 pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32)) -> DrawList {
     let (w, h) = (w as f32, h as f32);
-    let page = picture_rect(w, h);
+    let (page, (sx, sy)) = page_of(picture, w, h);
     let mut bar = BAR;
     let mut list = DrawList::default();
     list.cmds.push(DrawCmd::Fill {
@@ -576,17 +592,16 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
         });
         list.cmds.push(DrawCmd::ExtendEdges { content: page });
     }
-    let s = page.w / CANVAS.0;
     let p = progress.clamp(0.0, 1.0);
     if let Some(route) = picture.and_then(|p| p.route.as_ref()) {
         draw_route(&mut list, route, page, (w, h), p);
     } else if p > 0.0 {
         list.cmds.push(DrawCmd::Fill {
             dst: Rect::new(
-                page.x + bar.0 * s,
-                page.y + bar.1 * s,
-                bar.2 * s * p,
-                bar.3 * s,
+                page.x + bar.0 * sx,
+                page.y + bar.1 * sy,
+                bar.2 * sx * p,
+                bar.3 * sy,
             ),
             color: FILL,
         });
@@ -596,12 +611,14 @@ pub fn draw(ui: &Ui, picture: Option<&Picture>, progress: f32, (w, h): (u32, u32
 
 /// The route's dots revealed from the first point on with the progress, tinted, and the end
 /// marker. Dots and marker are laid on
-/// the picture in its own pixels and scaled with it: a dot's top-left corner on its
+/// the picture in its own pixels and scaled with it (across and down, as the page's shape
+/// asks): a dot's top-left corner on its
 /// spot at its picture's own size; the marker's top-left corner on its spot at its own size
 /// (not stretched into its 76 × 76 box). What falls outside the screen (`screen` is its width
 /// and height) is not drawn.
 fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32), progress: f32) {
-    let s = page.w / CANVAS.0 * route.scale;
+    let sx = page.w / CANVAS.0 * route.scale;
+    let sy = page.h / CANVAS.1 * route.scale;
     let mut put = |texture: TextureId, src: (f32, f32), dst: Rect, tint: [u8; 4]| {
         if dst.x < screen.0 && dst.y < screen.1 && dst.x + dst.w > 0.0 && dst.y + dst.h > 0.0 {
             list.cmds.push(DrawCmd::Image {
@@ -619,19 +636,63 @@ fn draw_route(list: &mut DrawList, route: &Route, page: Rect, screen: (f32, f32)
         put(
             route.dot.0,
             route.dot.1,
-            Rect::new(page.x + d.0 * s, page.y + d.1 * s, w * s, h * s),
+            Rect::new(page.x + d.0 * sx, page.y + d.1 * sy, w * sx, h * sy),
             route.color,
         );
     }
     if let Some(m) = route.end {
-        let (x, y) = (page.x + m.at.0 * s, page.y + m.at.1 * s);
+        let (x, y) = (page.x + m.at.0 * sx, page.y + m.at.1 * sy);
         put(
             m.texture,
             m.size,
-            Rect::new(x, y, m.size.0 * s, m.size.1 * s),
+            Rect::new(x, y, m.size.0 * sx, m.size.1 * sy),
             [255; 4],
         );
     }
+}
+
+/// The orders' box on the picture's paper, on the 1024×768 canvas (*reference*; no data file
+/// carries it).
+const ORDERS_BOX: Rect = Rect::new(648.0, 188.0, 344.0, 340.0);
+/// The layout font of the orders (*reference*; the in-game orders page's font too, data).
+const ORDERS_FONT: u32 = 5;
+
+/// The orders typed on the picture's paper (`LoadingView::orders`: a mission's `Briefing`, a
+/// career patrol's orders): black, word-wrapped in [`ORDERS_BOX`], laid out on the canvas and
+/// stretched with the picture, so its lines break alike on every page shape. Nothing without
+/// a picture.
+pub fn draw_orders(
+    ui: &mut Ui,
+    list: &mut DrawList,
+    picture: Option<&Picture>,
+    text: &str,
+    (w, h): (u32, u32),
+) {
+    if picture.is_none() {
+        return;
+    }
+    let (page, (sx, sy)) = page_of(picture, w as f32, h as f32);
+    let Some(font) = ui
+        .fonts
+        .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, ORDERS_FONT)
+        .cloned()
+    else {
+        return;
+    };
+    let style = TextStyle::new(TEXT_WRAP, 1.0, [0, 0, 0, 255]);
+    let mut glyphs = Vec::new();
+    layout_text(&font, text, ORDERS_BOX, &style, &mut glyphs);
+    for cmd in &mut glyphs {
+        if let DrawCmd::Image { dst, .. } = cmd {
+            *dst = Rect::new(
+                page.x + dst.x * sx,
+                page.y + dst.y * sy,
+                dst.w * sx,
+                dst.h * sy,
+            );
+        }
+    }
+    list.cmds.append(&mut glyphs);
 }
 
 /// The caption under the loading bar (a multiplayer battle's "Synchronizing", "Changing
@@ -645,8 +706,8 @@ pub fn draw_caption(
     text: &str,
     (w, h): (u32, u32),
 ) {
-    let page = picture_rect(w as f32, h as f32);
-    let s = page.w / CANVAS.0;
+    // The text keeps its shape: scaled by the page's height alone.
+    let (page, (_, s)) = page_of(picture, w as f32, h as f32);
     let bar = picture.map_or(BAR, |p| p.bar);
     let ids: Vec<u32> = ui.tree.layout.items.iter().filter_map(|i| i.font).collect();
     let font = ids.into_iter().find_map(|id| {
@@ -666,8 +727,8 @@ pub fn draw_caption(
     );
     // Centred both ways (`TextFlags` bits 0 and 2); light grey is *our choice* (the data's
     // loading page has no caption item to take a colour from).
-    let style = opensh_ui::draw::TextStyle::new(1 | 4, s, [220, 220, 220, 255]);
-    opensh_ui::draw::layout_text(&font, text, rect, &style, &mut list.cmds);
+    let style = TextStyle::new(1 | 4, s, [220, 220, 220, 255]);
+    layout_text(&font, text, rect, &style, &mut list.cmds);
 }
 
 #[cfg(test)]
@@ -675,12 +736,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picture_fits_four_by_three() {
-        let r = picture_rect(1920.0, 1080.0);
-        assert_eq!((r.w, r.h), (1440.0, 1080.0));
-        assert_eq!(r.x, 240.0);
-        let r = picture_rect(1024.0, 1024.0);
+    fn picture_fills_the_shape_of_the_datas_screen() {
+        let r = picture_rect(Canvas::STOCK, 1920.0, 1080.0);
+        assert_eq!((r.x, r.w, r.h), (240.0, 1440.0, 1080.0));
+        let r = picture_rect(Canvas::STOCK, 1024.0, 1024.0);
         assert_eq!((r.w, r.h, r.y), (1024.0, 768.0, 128.0));
+        // The packs' 16:9 layouts: the whole of a 16:9 screen, centred on a wider one.
+        let r = picture_rect(Canvas::WIDE, 1920.0, 1080.0);
+        assert_eq!((r.x, r.y, r.w, r.h), (0.0, 0.0, 1920.0, 1080.0));
+        let r = picture_rect(Canvas::WIDE, 3440.0, 1440.0);
+        assert_eq!((r.x, r.w, r.h), (440.0, 2560.0, 1440.0));
     }
 
     /// A grey picture with a light-outlined black frame (inside x 100..400, y 300..312).

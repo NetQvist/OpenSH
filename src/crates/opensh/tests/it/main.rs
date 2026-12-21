@@ -51,6 +51,7 @@ mod real_save_faults;
 mod real_saves;
 mod real_seabed;
 mod real_set_rules;
+mod real_sightings;
 mod real_speech;
 mod real_supplies;
 mod real_wake_strips;

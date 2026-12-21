@@ -19,11 +19,17 @@ first *n* flak items in name order count as the *n* fitted guns, ours); not when
 gun's crew is already at it; not when the sea is too rough to man the guns (the boat's
 storm limit, `opensh_sim::guns::guns_too_rough`, captured as `CombatView::guns_too_rough`).
 Otherwise there is no box, only the usual "Ship spotted, sir!" report. Ground units never
-get it (the "GROUND UNIT SPOTTED!" string exists but is unused). One box at a time: a
-contact seen while a box is open is not asked about (it may be on a later sighting); a
+get it (the "GROUND UNIT SPOTTED!" string exists but is unused). One box per kind in sight
+(*reference*): while the lookouts hold a hostile unit of a kind, another of that kind opens
+none, and of several seen together the nearest is asked about, so a convoy asks once for its
+merchants and once for its escorts. One box at a time: a kind that comes up while a box is
+open waits and opens after the answer (in the order warship, merchant, submarine,
+aircraft), unless its contact is lost by then or its gun cannot be used. The first unit
+counts as held from its sighting on (*ours*). A
 contact that slips out of sight (`ContactLost`) or sinks before the answer closes its box
-quietly, nothing happens. A unit is asked about again each time the boat sights it anew
-(after it was out of sight), answered before or not ("WARSHIP SPOTTED!" comes back after it was answered).
+quietly, nothing happens. A kind is asked about again once none of it was in sight,
+answered before or not. A Naval Academy course never opens the box (*reference*,
+`Spotting::silent`).
 While the dialog is open no key
 works and pointer input reaches only its three lines and the tick box (modal, it can stay up for minutes, the game
 running on behind it; it does not pause the game).
@@ -34,11 +40,10 @@ aircraft); "Maintain current orders!" closes it and changes nothing; "Dive to pe
 depth!" orders periscope depth at once. "Set as default action" is kept per kind
 (warship, merchant, submarine, aircraft) and does not stop the box (ticking it
 does not stop it): ticked, the answer is saved in the settings file (`[Spotting]`) and given
-at once on each later sighting of that kind, and the box still opens, its tick shown ticked
+at once whenever that kind's box opens, and the box still opens, its tick shown ticked
 (*our choice* of what the tick does);
 the box's answer then is carried out too and saved again or, unticked, clears the kind's
-saved answer. A unit sighted while another's box is open gets the kind's saved answer
-without a box. "Reset default action" in the in-game options dialog (the
+saved answer. "Reset default action" in the in-game options dialog (the
 main menu's OPTIONS while a mission runs, `GameOptions`; the layout's
 `Page Ingame Options`) wipes the saved answers of every kind at once and reaches the
 running game (`Spotting::set_defaults`). The packs' dialog rule (`Spotting::dialog_cap`,
@@ -51,11 +56,13 @@ any dialog from dropping compression below it on the navigation map. Whether
 the stock dialog also opens for sound contacts or only for sightings, and whether it
 opens while submerged, is not known (OpenSH asks whenever the rules above allow it).
 Headless stills: `--spotting <kind>[:hover|:ticked]`. Tests: `spotting.rs` (gate, one box
-at a time, asked again on a new sighting, lost contact, defaults given with the box
+at a time, one per kind in sight, the nearest, the waiting kind, no box in a course, asked again on a new sighting, lost contact, defaults given with the box
 ticked, set/cleared/reset, engage orders, wrecked guns), `opensh-ui` `hud::spotting` (the
 box opened ticked),
 `config/tests.rs` (`[Spotting]` round trip), `opensh-ui` `screens::frontend::tests` (reset, the full-settings button, greying) and
-`real_ui_hud_spotting_dialog` (the drawn dialog on all three sets).
+`real_ui_hud_spotting_dialog` (the drawn dialog on all three sets);
+`real_sightings_at_the_start_of_every_mission` (opensh: every single mission's first 120 s,
+no box for a kind already in sight, one log line per ship).
 
 ### The station HUD (`opensh_hud::game_hud`)
 The model (`model`), the HUD's commands as orders (`ops`) and the stations (`stations`) live in the library crate `opensh-hud`; the GPU side lives there too (`opensh_hud::game_hud::{GameHud, Under, EventCamHud}`, file `opensh-hud/src/game_hud/gpu.rs`: texture upload and preload, the image under the pages, the optic mask, the event camera on screen; the renderer is passed in as a parameter). The game crate keeps the per-frame wiring. The camera reaches the model through the `CameraView` trait (`opensh_hud::camera`), which the game's `View` implements.

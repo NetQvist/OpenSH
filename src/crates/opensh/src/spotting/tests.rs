@@ -17,14 +17,20 @@ fn later_dialogs_keep_compression_under_the_rule() {
 
 /// Unit 0 the player (Axis); 1 an Allied merchant, 2 an Allied warship, 3 a neutral
 /// merchant, 4 an Allied aircraft, 5 an Allied ground unit, 6 another Allied merchant.
-fn unit(id: UnitId) -> Option<(Side, SpottedKind)> {
-    Some(match id.0 {
+/// Each is its number × 1000 m off.
+fn unit(id: UnitId) -> Option<Seen> {
+    let (side, kind) = match id.0 {
         1 | 6 => (Side::Allies, SpottedKind::Merchant),
         2 => (Side::Allies, SpottedKind::Warship),
         3 => (Side::Neutral, SpottedKind::Merchant),
         4 => (Side::Allies, SpottedKind::Aircraft),
         5 => (Side::Allies, SpottedKind::GroundUnit),
         _ => return None,
+    };
+    Some(Seen {
+        side,
+        kind,
+        distance: f64::from(id.0) * 1000.0,
     })
 }
 
@@ -34,7 +40,18 @@ const BOTH: GunGate = GunGate {
 };
 
 fn react(s: &mut Spotting, gate: GunGate, events: &[SimEvent]) -> Vec<Reaction> {
-    s.react(UnitId(0), Side::Axis, events, gate, unit)
+    react_holding(s, gate, &[], events)
+}
+
+/// [`react`] with the lookouts already holding `held`.
+fn react_holding(
+    s: &mut Spotting,
+    gate: GunGate,
+    held: &[u32],
+    events: &[SimEvent],
+) -> Vec<Reaction> {
+    let held: Vec<UnitId> = held.iter().map(|&u| UnitId(u)).collect();
+    s.react(UnitId(0), Side::Axis, events, gate, &held, unit)
 }
 
 fn ev(kind: SimEventKind) -> SimEvent {
@@ -119,11 +136,59 @@ fn one_box_at_a_time_for_hostiles_seen_by_the_player() {
         vec![ask(1, SpottedKind::Merchant)],
     );
     s.answer(&a);
-    // The aircraft seen while the box was open asks when seen again.
+    // The aircraft seen while the first box was open waited for its answer.
     assert_eq!(
-        react(&mut s, BOTH, &[gained(0, 4)]),
+        react(&mut s, BOTH, &[]),
         vec![ask(4, SpottedKind::Aircraft)]
     );
+    assert!(react(&mut s, BOTH, &[]).is_empty(), "asked once");
+}
+
+#[test]
+fn one_box_per_kind_in_sight() {
+    let mut s = Spotting::default();
+    let merchant = answer(SpottedKind::Merchant, SpottingChoice::Maintain, false);
+    // Of two merchants seen together the nearer; the warship first.
+    let r = react_holding(
+        &mut s,
+        BOTH,
+        &[1, 2, 6],
+        &[gained(0, 6), gained(0, 1), gained(0, 2)],
+    );
+    assert_eq!(r, vec![ask(2, SpottedKind::Warship)]);
+    s.answer(&answer(
+        SpottedKind::Warship,
+        SpottingChoice::Maintain,
+        false,
+    ));
+    assert_eq!(
+        react_holding(&mut s, BOTH, &[1, 2, 6], &[]),
+        vec![ask(1, SpottedKind::Merchant)]
+    );
+    s.answer(&merchant);
+    // Another merchant while one is in sight: no box. The neutral one does not count.
+    assert!(react_holding(&mut s, BOTH, &[1, 6], &[gained(0, 6)]).is_empty());
+    assert_eq!(
+        react_holding(&mut s, BOTH, &[3, 6], &[gained(0, 6)]),
+        vec![ask(6, SpottedKind::Merchant)]
+    );
+    s.answer(&merchant);
+    // One that waits and is lost before the answer is not asked about.
+    react(&mut s, BOTH, &[gained(0, 2), gained(0, 1)]);
+    react(&mut s, BOTH, &[lost(0, 1)]);
+    s.answer(&answer(
+        SpottedKind::Warship,
+        SpottingChoice::Maintain,
+        false,
+    ));
+    assert!(react(&mut s, BOTH, &[]).is_empty());
+}
+
+#[test]
+fn an_academy_course_never_asks() {
+    let mut s = Spotting::default().silent();
+    assert!(react(&mut s, BOTH, &[gained(0, 1), gained(0, 2)]).is_empty());
+    assert_eq!(s.open(), None);
 }
 
 #[test]
@@ -161,7 +226,7 @@ fn lost_contact_closes_the_box_quietly() {
     assert!(s.take_changed().is_none());
     // A contact gone from the snapshot (sunk) closes too.
     react(&mut s, BOTH, &[gained(0, 6)]);
-    let r = s.react(UnitId(0), Side::Axis, &[], BOTH, |id| {
+    let r = s.react(UnitId(0), Side::Axis, &[], BOTH, &[], |id| {
         (id.0 != 6).then(|| unit(id)).flatten()
     });
     assert_eq!(r, vec![Reaction::Close]);
@@ -186,14 +251,12 @@ fn defaults_per_kind_set_cleared_and_reset() {
         ]
     );
     let mut s2 = Spotting::new(d);
-    // While a box is open the saved answer is still given, without a second box.
+    // While a box is open the saved answer waits with its kind's box.
     assert_eq!(
-        react(&mut s2, BOTH, &[gained(0, 1), gained(0, 2)]),
-        vec![
-            ask(1, SpottedKind::Merchant),
-            act(2, SpottedKind::Warship, SpottingChoice::Dive),
-        ]
+        react(&mut s2, BOTH, &[gained(0, 1)]),
+        vec![ask(1, SpottedKind::Merchant)]
     );
+    assert!(react(&mut s2, BOTH, &[gained(0, 2)]).is_empty());
     // Answering unticked clears the kind's saved answer (here: none was saved).
     s2.answer(&answer(
         SpottedKind::Merchant,

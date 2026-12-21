@@ -66,7 +66,14 @@ the boat's `[Salvo]` preset (`TdcSetting::SalvoPreset(n)` → `AttackAction::Sal
 (31) selects a tube. Each knob group has its own label (strings 2771 / 2772, "TUBE
 SELECTION" / "TUBES SELECTION") and face marks `Sel 1`..`Sel 8`: the single knob shows
 only the boat's tubes, the salvo knob's marks get `TdcModel.salvo_labels` (the preset's
-tubes in the data's order, "I, III, II, IV"; empty positions hidden). The lamps' `sel` ring marks the selected tube, in salvo
+tubes in the data's order, "I, III, II, IV"; empty positions hidden). OAE's optics pages have
+one knob for both modes (a type 32 dial, no `Tubes single sel` beside it): on single shots it
+shows the `Single` picture the data has beside the knob's `Salvo` face, stands at the selected
+tube and selects one; on salvo it is the preset knob (`hud::dials::single_face`, `kind_now`;
+the swap is our reading of the unused picture). GWX's optics knob works alike; its salvo face
+is painted into the panel, so on single shots it takes the attack map's single-knob face, the
+blank ring with the numerals of the boat's tubes (`attack_map_face`, `Hud::dial_face_marks`,
+*ours*). The lamps' `sel` ring marks the selected tube, in salvo
 mode the salvo's tubes (`TdcModel.salvo_tubes`): the tubes `Q` opens and Fire launches.
 
 Gun pages: a click on a shell sheet (`AP_shell` ..) sends `PageCommand::GunShell`
@@ -93,7 +100,9 @@ set's dial file maps to a driven kind, 43 dropped; unbound records printed);
 stand at the HUD clock and turn as the game runs); `tests/it/real_ui_hud.rs` `real_ui_hud_tdc_pattern_dials`
 (FaT/LuT button → pattern dials, straight-run click → `AttackCommand`, all sets);
 `real_ui_hud_tdc_salvo_switch` (switch press → salvo, the salvo knob replaces the single
-knob, knob → preset, press → single; all sets).
+knob, knob → preset, press → single; all sets);
+`real_ui_hud_optics_tube_knob_follows_the_mode` (the packs' optics knobs: face, needle and
+click in both modes).
 
 ## The HUD clock
 The game keeps one clock, the mission clock (`MissionInfo::time_at`): the log's times, the

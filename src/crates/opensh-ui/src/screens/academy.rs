@@ -40,8 +40,8 @@ pub const FLAK_COURSE: usize = 2;
 
 /// What the boat of a course carries, in training and in the exam alike
 /// (`documentation/game/front-end.md`): only the six gun slots change (the deck gun `M01`, the flak
-/// `A01`, `A02`, `S01` to `S03`); radar, hydrophone, sonar, periscopes, sights and the torpedoes
-/// stay as they are, and no ammunition is set. Navigation and Torpedoes empty all six, Naval
+/// `A01`, `A02`, `S01` to `S03`); radar, hydrophone, sonar, periscopes, sights
+/// stay as they are, and no ammunition is set (the torpedoes: [`course_has_torpedoes`]). Navigation and Torpedoes empty all six, Naval
 /// Artillery keeps the deck gun only, Flak Artillery the first flak slot only, Convoy Attack leaves
 /// them. The game applies it after the mission has loaded (`menu::load_launch`,
 /// `opensh_sim::mission::retain_player_guns`).
@@ -78,6 +78,23 @@ impl AcademyFit {
             AcademyFit::Everything => (true, usize::MAX),
         }
     }
+}
+
+/// Whether the boat of course `index` (menu order, [`COURSES`]) carries torpedoes: Navigation,
+/// Naval Artillery and Flak Artillery sail with empty tubes and no reserves (*reference*;
+/// Navigation observed too).
+pub fn course_has_torpedoes(index: usize) -> bool {
+    !matches!(
+        COURSES.get(index).copied(),
+        Some("Navigation" | "Naval Artillery" | "Flak Artillery")
+    )
+}
+
+/// Whether the mission file `path` is a course of the academy (its folder of the data).
+pub fn is_course(path: &str) -> bool {
+    path.replace('\\', "/")
+        .to_ascii_lowercase()
+        .starts_with("data/navalacademy/")
 }
 
 /// Menu string of the first course button (Navigation; the others follow).
@@ -804,6 +821,8 @@ mod tests {
         assert_eq!(AcademyFit::of_course(99), AcademyFit::Everything);
         assert_eq!(AcademyFit::DeckGun.guns(), (true, 0));
         assert_eq!(AcademyFit::Flak.guns(), (false, 1));
+        let torpedoes: Vec<bool> = (0..COURSES.len()).map(course_has_torpedoes).collect();
+        assert_eq!(torpedoes, [false, false, false, true, true]);
     }
 
     #[test]

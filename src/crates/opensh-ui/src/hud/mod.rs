@@ -597,6 +597,7 @@ impl Hud {
         self.viewport = Some(viewport);
         self.place_attack_target(ui, viewport);
         let mut list = ui.draw(&self.pages, viewport, &self.state, &Default::default());
+        self.dial_face_marks(ui, &mut list);
         // The burial question's message box on top, centred (as the front end's,
         // `crate::screens::place_dialog`).
         if self.bury_question

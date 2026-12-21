@@ -101,6 +101,15 @@ pub fn retain_player_guns(state: &mut SimState, deck: bool, flak: usize) {
     }
 }
 
+/// Takes every torpedo off every player boat: tubes, reserves and deck containers (a naval
+/// academy course without torpedoes). Call it after the mission has loaded.
+pub fn remove_player_torpedoes(state: &mut SimState) {
+    let players: Vec<UnitId> = state.players().collect();
+    for id in players {
+        state.weapons.remove_torpedoes(id);
+    }
+}
+
 /// Sets a scenario's start to the local clock time `local` (year, month, day, hour, minute)
 /// of its origin's time zone and restarts the daylight clock on it (a naval academy
 /// course starts on 1 September 1939 at a random hour and minute;

@@ -43,7 +43,9 @@ of the boat (lookouts, radar, hydrophone) held it at the look before
 (`EventLog::observe` notes what they hold, `EventLog::extend` compares), by the first sense
 in the order lookouts, radar, hydrophone when several gain it at once; a ship first heard and
 then seen gets the sound report only, and a held sound contact is not reported again when its
-words change. Dropped by every sense (their decay times, `Contacts.cfg`), the next detection
+words change. The line is written at once, whether or not the officer is still speaking, with
+no limit on how many follow each other (*reference*): a convoy of thirty ships gives thirty
+lines, while waiting voice reports merge (`audio/crew-speech.md`). Dropped by every sense (their decay times, `Contacts.cfg`), the next detection
 is a new contact. "Enemy aircraft
 engaging us" (600), "Firing at will" / "Holding fire" for gun orders (1054+, with the
 watch officer's voice lines), "Star shell, sir!" when an escort's star shell burns within

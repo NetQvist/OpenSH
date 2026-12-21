@@ -17,8 +17,10 @@ scroll text with a transparent `Color` and white state colours (centred, wrapped
 answer lines are buttons with `Color` alpha 0x32 over the same swatch (a faint darker bar)
 and text in their state colours (grey `0xAAAAAA`, white under the pointer); the tick box
 `nc/ch_squarecheck`. No frame and no dimming: the full-screen `Bkgr capture` has `Color`
-alpha 0 in all three sets (it only catches clicks). Position: stock centred on its 1024×768
-canvas, OAE at x 455 and GWX at x 538 of 1920 (over the periscope lens). The game side is
+alpha 0 in all three sets (it only catches clicks). Position: centred on the
+screen in every set (`SpottingDialog::centring`). Stock's data has it exactly there; the packs'
+layouts leave it at x 455 (OAE) and 538 (GWX), 234 from the top of 1920×1080, up and to the left
+of the middle (centred there, *ours*). The game side is
 `documentation/game/hud.md`, "Contact dialog". Its "Reset default action" lives in the in-game
 options dialog (`screens::frontend::GameOptions`, the layout's `Page Ingame Options`, what
 OPTIONS opens mid-mission); OpenSH adds an "Options" button there with

@@ -22,7 +22,10 @@
 //!   urgent priority, the earlier place among equals, its age from the newer (*ours*);
 //! - at most [`QueueSettings::max_pending`] wait per speaker; on overflow the least
 //!   urgent, then the oldest, of his list goes (*ours*);
-//! - a short pause ([`QueueSettings::gap`]) follows every utterance.
+//! - a short pause ([`QueueSettings::gap`]) follows every utterance;
+//! - a speaker may need a rest after it before his next report ([`SpeechQueue::set_rest`]:
+//!   the watch officer raises his binoculars again first, *data*); what he has waiting is
+//!   merged meanwhile. Lines more urgent than [`REST_PRIORITY`] do not wait for it.
 //!
 //! The waiting lists survive a saved game ([`SpeechQueue::snapshot`],
 //! [`SpeechQueue::restore`]): every waiting report with its lines, priority, timeout and
@@ -93,6 +96,10 @@ impl Default for QueueSettings {
         }
     }
 }
+
+/// Reports from this priority on wait out the speaker's rest ([`SpeechQueue::set_rest`]);
+/// order echoes and alarms are more urgent (*ours*).
+pub const REST_PRIORITY: u8 = 4;
 
 /// A queue decision.
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +181,10 @@ pub struct SpeechQueue {
     seq: u64,
     /// The game clock (seconds) the waiting reports age on.
     game: f64,
+    /// Seconds a speaker needs after an utterance before his next report.
+    rests: BTreeMap<u32, f64>,
+    /// Clock time a speaker's rest ends.
+    resting: BTreeMap<u32, f64>,
 }
 
 impl SpeechQueue {
@@ -273,7 +284,11 @@ impl SpeechQueue {
             .collect();
         heads.sort_unstable();
         let mut actions = Vec::new();
+        self.resting.retain(|_, until| *until > now);
         for (priority, _, speaker) in heads {
+            if priority >= REST_PRIORITY && self.resting.contains_key(&speaker) {
+                continue;
+            }
             let urgent = self.is_urgent(priority);
             let chatter = |a: &Active| a.priority > self.settings.urgent_priority;
             let same = self.active.iter().position(|a| a.speaker == speaker);
@@ -335,6 +350,20 @@ impl SpeechQueue {
         let gap = f64::from(self.settings.gap);
         if let Some(a) = self.active.iter_mut().find(|a| a.token == token) {
             a.until = now + seconds.max(0.0) + gap;
+            if let Some(rest) = self.rests.get(&a.speaker) {
+                self.resting
+                    .insert(a.speaker, now + seconds.max(0.0) + rest.max(gap));
+            }
+        }
+    }
+
+    /// The seconds `speaker` needs after an utterance before his next report (0: none).
+    pub fn set_rest(&mut self, speaker: u32, seconds: f64) {
+        if seconds > 0.0 {
+            self.rests.insert(speaker, seconds);
+        } else {
+            self.rests.remove(&speaker);
+            self.resting.remove(&speaker);
         }
     }
 
@@ -356,6 +385,7 @@ impl SpeechQueue {
         self.pending.clear();
         self.active.clear();
         self.playing.clear();
+        self.resting.clear();
     }
 
     /// Every waiting report for a saved game, in the order they were queued, with the game
@@ -541,6 +571,11 @@ impl SpeechPlayer {
     /// Queues an utterance; `false` if dropped (see [`SpeechQueue::push`]).
     pub fn say(&mut self, request: SpeechRequest) -> bool {
         self.queue.push(request)
+    }
+
+    /// A speaker's rest after an utterance ([`SpeechQueue::set_rest`]).
+    pub fn set_rest(&mut self, speaker: u32, seconds: f64) {
+        self.queue.set_rest(speaker, seconds);
     }
 
     /// Sets the game clock (simulation seconds) the waiting reports age on

@@ -315,3 +315,41 @@ fn real_academy_crew_follows_the_course_date() {
     let crew = state.crew.get(id).expect("a crew");
     assert_eq!(roster(crew), roster(&of_1939), "{class}: the 1939 roster");
 }
+
+/// Navigation and the two gunnery courses sail without a torpedo in every set, tubes and
+/// reserves alike; Torpedoes and Convoy Attack have theirs. Every course is one whose
+/// sightings open no box (`academy::is_course`).
+#[test]
+#[ignore = "needs OPENSH_DATA"]
+fn real_academy_courses_carry_their_torpedoes() {
+    use opensh_ui::screens::academy;
+    opensh_testkit::par_sets(|set, vfs| {
+        for index in 0..5 {
+            let course = academy::load_course(vfs, index, "en", &|_| true);
+            let mission = course.mission.expect("the course mission");
+            assert!(academy::is_course(&mission.path), "{set}: course {index}");
+            let launch = opensh_ui::screens::MissionLaunch {
+                mission,
+                boat: None,
+                realism: [false; opensh_ui::settings::REALISM_OPTIONS],
+                exam: None,
+                course: Some(index),
+            };
+            let loaded = load_launch(vfs, &launch, 1).unwrap();
+            let state = &loaded.scenario.state;
+            let id = state.player().expect("a player boat");
+            let w = &state.weapons;
+            let tubes = w.tubes(id).len();
+            let ready = (0..tubes as u8)
+                .filter(|t| w.loaded(id, *t).is_some())
+                .count();
+            let reserves = w.reserves(id);
+            println!(
+                "{set} {}: {ready} of {tubes} tubes loaded, reserves {reserves:?}",
+                course.folder
+            );
+            let any = ready > 0 || reserves != (0, 0);
+            assert_eq!(any, index >= 3, "{set} {}", course.folder);
+        }
+    });
+}

@@ -232,6 +232,27 @@ impl StateGraph {
         out
     }
 
+    /// The clips a man plays after a report before he can take the next: from the first
+    /// state that hears one (`HasExtMsg`), the `true` branch of the state it leads to, once
+    /// he no longer talks (the watch officer turns back and raises his binoculars). Empty
+    /// for a graph without them.
+    pub fn clips_after_report(&self) -> impl Iterator<Item = &str> {
+        self.states
+            .iter()
+            .flat_map(|s| &s.branches)
+            .find(|b| b.condition_name() == "HasExtMsg")
+            .and_then(|b| self.state_index(b.to))
+            .map(|i| &self.states[i])
+            .filter(|s| {
+                s.branches
+                    .iter()
+                    .any(|b| b.condition_name() == "IsTalking" && b.to == s.id)
+            })
+            .and_then(|s| s.branches.iter().find(|b| b.condition_name() == "true"))
+            .into_iter()
+            .flat_map(|b| b.clips().map(|(c, _)| c))
+    }
+
     /// The idle loop: the clips of the default (`true`) branch of the first state named
     /// `…Idle` (or the first state with clips), for figures that do not run the graph.
     pub fn idle_clips(&self) -> Vec<String> {

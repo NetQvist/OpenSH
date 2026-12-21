@@ -50,6 +50,29 @@ fn start_token(actions: &[Action]) -> u64 {
         .unwrap()
 }
 
+/// The watch officer's next report waits out his rest, those coming meanwhile merged into
+/// one; an order's echo and another officer do not wait.
+#[test]
+fn a_speaker_rests_before_his_next_report() {
+    let mut q = SpeechQueue::new(QueueSettings::default());
+    q.set_rest(1, 5.0);
+    push(&mut q, req(1, 4, "ship"), 0.0);
+    let t = start_token(&poll(&mut q, 0.0));
+    q.set_duration(t, 3.0, 0.0);
+    for k in 1..=6 {
+        push(&mut q, req(1, 4, "ship"), f64::from(k) * 0.5);
+    }
+    assert_eq!(q.pending_len(), 1, "merged");
+    assert!(poll(&mut q, 4.0).is_empty(), "silent, but not ready yet");
+    push(&mut q, req(2, 4, "sound"), 4.0);
+    assert_eq!(started(&poll(&mut q, 4.0)), ["sound"]);
+    push(&mut q, req(1, 3, "echo"), 5.0);
+    let t = start_token(&poll(&mut q, 5.0));
+    q.set_duration(t, 1.0, 5.0);
+    assert!(poll(&mut q, 10.9).is_empty(), "rested from the echo");
+    assert_eq!(started(&poll(&mut q, 11.1)), ["ship"]);
+}
+
 #[test]
 fn one_at_a_time_by_priority_then_age() {
     let mut q = SpeechQueue::new(ONE_VOICE);

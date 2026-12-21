@@ -4,9 +4,11 @@
 
 use opensh_formats::menu::ItemId;
 
+use super::find;
 use super::{AttackCommand, Hud, HudCommand, HudModel, TdcSetting, Telegraph};
 use crate::Ui;
 use crate::dials::DialDef;
+use crate::draw::{DrawCmd, DrawList, TextStyle, layout_text};
 use crate::state::UiState;
 use crate::tree::{NodeIndex, Rect};
 
@@ -220,9 +222,109 @@ pub(super) struct BoundDial {
     needle_rect: Option<Rect>,
     /// The group's rectangle (linear needles are placed in it).
     group_rect: Option<Rect>,
+    /// A salvo knob that is the page's only tube knob: its face for single shots.
+    single_face: Option<Face>,
+}
+
+/// A dial face's picture (a path and its crop).
+#[derive(Debug, Clone, PartialEq)]
+struct Face {
+    path: String,
+    crop: Option<[f32; 4]>,
+    /// The tube numerals to draw on a blank face, tube I first (none on a printed one).
+    marks: Vec<FaceMark>,
+}
+
+/// A numeral of a blank dial face, as its layout text item has it.
+#[derive(Debug, Clone, PartialEq)]
+struct FaceMark {
+    font: u32,
+    string: u32,
+    flags: u32,
+    colour: [u8; 4],
+    /// Its rectangle as shares of the face's.
+    at: Rect,
+}
+
+/// The attack map's single-tube knob: page and group names.
+const TDC_PAGE: &str = "Page TDC";
+const SINGLE_KNOB: &str = "Tubes single sel";
+
+/// The face of the attack map's single-tube knob with its numerals (GWX's blank ring), for
+/// an optics knob whose own face is painted into the panel. `None` when that knob has no
+/// picture or no numerals.
+fn attack_map_face(ui: &Ui) -> Option<Face> {
+    let tree = &ui.tree;
+    let page = tree.find_page(TDC_PAGE)?;
+    // Beside the salvo knob: GWX has a second single knob among its FaT/LuT settings.
+    let beside = tree.nodes[find::node(tree, page, "Tubes salvo sel")?].parent?;
+    let group = find::node(tree, beside, SINGLE_KNOB)?;
+    let dial = find::node(tree, group, "Dial")?;
+    let of = tree.nodes[dial].rect.filter(|r| r.w > 0.0 && r.h > 0.0)?;
+    let picture = tree.layout.items[dial].materials.iter().flatten().next()?;
+    let marks: Vec<FaceMark> = (1..=8)
+        .map_while(|n| {
+            let node = find::node(tree, group, &format!("Sel {n}"))?;
+            let item = &tree.layout.items[node];
+            let r = tree.nodes[node].rect.filter(|r| r.w > 0.0 && r.h > 0.0)?;
+            Some(FaceMark {
+                font: item.font?,
+                string: item.text?,
+                flags: item.text_flags.unwrap_or(0),
+                colour: item.color.map_or([255; 4], |c| c.to_bytes()),
+                at: Rect::new(
+                    (r.x - of.x) / of.w,
+                    (r.y - of.y) / of.h,
+                    r.w / of.w,
+                    r.h / of.h,
+                ),
+            })
+        })
+        .collect();
+    (!marks.is_empty()).then(|| Face {
+        path: picture.path.clone(),
+        crop: picture.crop,
+        marks,
+    })
+}
+
+/// The single-shot face of the salvo knob `def` in `group`: the picture `Single…` the data
+/// has beside the knob's own `Salvo…` (OAE's optics pages: `Salvo.tga`, `Single.tga`, the
+/// same knob positions); for a knob without a picture of its own (GWX's optics panel has the
+/// salvo face painted in) the attack map's ([`attack_map_face`]). `None` where the page has a `Tubes single sel` knob beside it (the
+/// TDC pages) or the data has no such picture.
+fn single_face(ui: &Ui, def: &DialDef, group: Option<NodeIndex>) -> Option<Face> {
+    let tree = &ui.tree;
+    let parent = tree.nodes[group?].parent?;
+    if find::node(tree, parent, SINGLE_KNOB).is_some() {
+        return None;
+    }
+    let own = &tree.layout.items[tree.node(def.dial)?].materials;
+    let Some(face) = own.iter().flatten().next() else {
+        return attack_map_face(ui);
+    };
+    let cut = face.path.rfind(['/', '\\']).map_or(0, |i| i + 1);
+    let (dir, file) = face.path.split_at(cut);
+    let salvo = file.get(..5).filter(|s| s.eq_ignore_ascii_case("salvo"))?;
+    let path = format!("{dir}Single{}", &file[salvo.len()..]);
+    ui.vfs.exists(&path).then_some(Face {
+        path,
+        crop: face.crop,
+        marks: Vec::new(),
+    })
 }
 
 impl BoundDial {
+    /// What the dial shows and sets now: a salvo knob with a single-shot face
+    /// ([`single_face`]) is the single-tube knob while the TDC is on single shots.
+    fn kind_now(&self, m: &HudModel) -> DialKind {
+        if self.single_face.is_some() && !m.tdc.as_ref().is_some_and(|t| t.salvo) {
+            DialKind::Tube
+        } else {
+            self.kind
+        }
+    }
+
     /// A dial without a layout (tests).
     #[cfg(test)]
     pub(super) fn bare(def: DialDef) -> BoundDial {
@@ -232,6 +334,7 @@ impl BoundDial {
             group: None,
             needle_rect: None,
             group_rect: None,
+            single_face: None,
         }
     }
 }
@@ -271,6 +374,9 @@ pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
                 group,
                 needle_rect: tree.nodes[needle].rect,
                 group_rect: group.and_then(|g| tree.nodes[g].rect),
+                single_face: (kind == DialKind::SalvoTube)
+                    .then(|| single_face(ui, &def, group))
+                    .flatten(),
                 def,
             })
         })
@@ -286,6 +392,51 @@ pub(super) fn bind(ui: &Ui) -> Vec<BoundDial> {
 }
 
 impl Hud {
+    /// Draws the tube numerals of the blank single-shot faces ([`Face::marks`], the boat's
+    /// tubes only) right over the face, under the needle.
+    pub(super) fn dial_face_marks(&self, ui: &mut Ui, list: &mut DrawList) {
+        for d in &self.dials {
+            let Some(face) = d.single_face.as_ref().filter(|f| !f.marks.is_empty()) else {
+                continue;
+            };
+            if d.kind_now(&self.model) != DialKind::Tube {
+                continue;
+            }
+            let Some(node) = ui.tree.node(d.def.dial) else {
+                continue;
+            };
+            let Some(p) = list.placed.iter().rev().find(|p| p.node == node) else {
+                continue;
+            };
+            let (r, scale) = (p.rect, p.scale);
+            let Some(at) = list
+                .cmds
+                .iter()
+                .rposition(|c| matches!(c, DrawCmd::Image { dst, .. } if *dst == r))
+            else {
+                continue;
+            };
+            let mut marks = Vec::new();
+            for m in face.marks.iter().take(self.model.tubes.len()) {
+                let text = ui.menu_string(m.string);
+                let font = ui
+                    .fonts
+                    .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, m.font);
+                if let Some(font) = font {
+                    let rect = Rect::new(
+                        r.x + m.at.x * r.w,
+                        r.y + m.at.y * r.h,
+                        m.at.w * r.w,
+                        m.at.h * r.h,
+                    );
+                    let style = TextStyle::new(m.flags, scale, m.colour);
+                    layout_text(font, &text, rect, &style, &mut marks);
+                }
+            }
+            list.cmds.splice(at + 1..at + 1, marks);
+        }
+    }
+
     /// The draggable dial (one with a command) whose dial face is at a point.
     pub(super) fn dial_at(&self, ui: &Ui, x: f32, y: f32) -> Option<usize> {
         self.placed.iter().rev().find_map(|p| {
@@ -423,7 +574,7 @@ impl Hud {
             self.attack_commands.push(c);
             return;
         }
-        let c = match d.kind {
+        let c = match d.kind_now(&self.model) {
             DialKind::Throttle => HudCommand::Telegraph(telegraph_at(v)),
             DialKind::Speed => HudCommand::Speed(v / MS_PER_KNOT),
             // `RealVal=35,-35`: positive values are to port.
@@ -459,7 +610,9 @@ impl Hud {
     pub fn dial_needles(&self, ui: &Ui, kind: DialKind) -> Vec<ItemId> {
         self.dials
             .iter()
-            .filter(|d| d.kind == kind && self.item_rect(ui, d.def.needle).is_some())
+            .filter(|d| {
+                d.kind_now(&self.model) == kind && self.item_rect(ui, d.def.needle).is_some()
+            })
             .map(|d| d.def.needle)
             .collect()
     }
@@ -496,7 +649,7 @@ fn clock_minutes(clock: f64) -> f32 {
 /// (current, ordered) values of a dial from the model; `None` hides the needle.
 fn dial_values(d: &BoundDial, m: &HudModel) -> (Option<f32>, Option<f32>) {
     let tdc = m.tdc.as_ref();
-    match d.kind {
+    match d.kind_now(m) {
         // Surfaced with the surface ordered: one needle (a surfaced boat's gauge
         // shows only the black needle at its 4-7 m reading, no ordered needle at 0).
         DialKind::Depth => (
@@ -609,6 +762,14 @@ pub(super) fn set_dial(st: &mut UiState, d: &BoundDial, m: &HudModel) {
     if d.kind == DialKind::Other {
         return;
     }
+    if let Some(face) = &d.single_face {
+        let single = d.kind_now(m) == DialKind::Tube;
+        st.set_image(d.def.dial, single.then(|| face.path.clone()));
+        st.set_image_crop(d.def.dial, face.crop.filter(|_| single));
+        // An item without a picture may be fully transparent (GWX's).
+        let shown = single && !face.marks.is_empty();
+        st.set_tint(d.def.dial, shown.then_some([255; 4]));
+    }
     let angle = |v: f32| {
         if d.kind == DialKind::Compass {
             // `Dynamic`: the card turns so that the heading is at the top; the course
@@ -686,6 +847,7 @@ mod tests {
             group: None,
             needle_rect: None,
             group_rect: None,
+            single_face: None,
         };
         // 1000 m is 7.2 % through the range: ln(0.0722 * 30 + 1) / ln(31) = 0.3357.
         let t = (to_face(&d, 1000.0) - 300.0) / 9700.0;

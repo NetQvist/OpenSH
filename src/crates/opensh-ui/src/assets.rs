@@ -82,6 +82,43 @@ pub struct TextureStore {
     field_requests: std::sync::Arc<HashMap<String, Vec<[f32; 4]>>>,
     /// Shape fields by texture ([`TextureStore::field`]).
     fields: HashMap<TextureId, ShapeField>,
+    /// Bounds of the art measured so far ([`TextureStore::art_bounds`]), by texture key and
+    /// the crop's bits.
+    art: HashMap<(String, [u32; 4]), Option<crate::tree::Rect>>,
+}
+
+/// The bounds of the opaque texels (alpha at least half) of `t` within `crop` (shares of the
+/// picture), in texels from the crop's corner. `None` without any, or without the pixels.
+fn opaque_bounds(t: &Texture, crop: [f32; 4]) -> Option<crate::tree::Rect> {
+    let level = &t.levels[0];
+    let (tw, th) = (level.width as usize, level.height as usize);
+    if level.pixels.len() < tw * th * 4 {
+        return None;
+    }
+    let (cx, cy) = (crop[0] * tw as f32, crop[1] * th as f32);
+    let (cw, ch) = (crop[2] * tw as f32, crop[3] * th as f32);
+    let span = |from: f32, len: f32, max: usize| {
+        (from.max(0.0).floor() as usize).min(max)..((from + len).max(0.0).ceil() as usize).min(max)
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (tw, th, 0, 0);
+    for y in span(cy, ch, th) {
+        for x in span(cx, cw, tw) {
+            if level.pixels[(y * tw + x) * 4 + 3] >= 128 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let left = (x0 as f32 - cx).max(0.0);
+    let top = (y0 as f32 - cy).max(0.0);
+    let right = (x1 as f32 - cx).min(cw);
+    let foot = (y1 as f32 - cy).min(ch);
+    Some(crate::tree::Rect::new(left, top, right - left, foot - top))
 }
 
 /// Decodes an interface TGA. A 32-bit image whose header declares no alpha bits still uses
@@ -359,6 +396,30 @@ impl TextureStore {
                 }
             }
         }
+    }
+
+    /// The bounds of the opaque art of the TGA at `path` within `crop` (shares of the
+    /// picture), in texels from the crop's corner; `None` without any. Measured once; the
+    /// file is decoded again when its pixels are already freed ([`Self::release_pixels`]).
+    pub fn art_bounds(
+        &mut self,
+        vfs: &Vfs,
+        path: &str,
+        crop: [f32; 4],
+    ) -> Option<crate::tree::Rect> {
+        let key = (opensh_vfs::normalise(path), crop.map(f32::to_bits));
+        if let Some(known) = self.art.get(&key) {
+            return *known;
+        }
+        let held = self.by_path.get(&key.0).copied().flatten();
+        let bounds = match held.filter(|&id| self.has_pixels(id)) {
+            Some(id) => self.get(id).and_then(|t| opaque_bounds(t, crop)),
+            None => read_texture(vfs, &key.0)
+                .ok()
+                .and_then(|t| opaque_bounds(&t, crop)),
+        };
+        self.art.insert(key, bounds);
+        bounds
     }
 
     /// Marks a texture as a font atlas fit for crisp text ([`crisp_text_atlas`]); the GPU
