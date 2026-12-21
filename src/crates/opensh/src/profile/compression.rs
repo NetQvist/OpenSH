@@ -20,8 +20,8 @@ pub struct CompressionLimits {
     /// `PrayState`: an escort hunts the boat or depth charges fall
     /// (`crate::compression_watch::prayed_on`).
     pub pray_state: u32,
-    /// `RadioReport`: a headquarters radio report drops compression to this (when the
-    /// profile has no `RadioMessage` rule of its own).
+    /// `RadioReport`: a radio contact report about something near the boat drops
+    /// compression to this, as do a reached depth and a mission status change.
     pub radio_report: u32,
     /// `SoundEffects`: above it no one-shot sound effect starts (loops go on).
     pub sound_effects: u32,
@@ -33,8 +33,10 @@ pub struct CompressionLimits {
     pub render_3d: u32,
     /// `Maximum`: the highest compression at all.
     pub maximum: u32,
-    /// A headquarters radio message drops compression to this (`None`: it does not, stock;
-    /// OAE ×16). Profile `[COMPRESSION RULES] RadioMessage`.
+    /// A campaign news message (the campaign's radio messages) drops compression to this:
+    /// stock ×1 (*reference*, also the default without the key); `None`: no drop, the
+    /// packs (*reference*). Profile `[COMPRESSION RULES] RadioMessage` (a number, or
+    /// [`NO_DROP_KEY`]); nearby contact reports keep [`Self::radio_report`].
     pub radio_message: Option<u32>,
     /// Fatigue builds and recovers only at or below this compression: the data's
     /// `3DRender` in every set (twoteam/crew_spec_two_team.md 4.2 (D/A)); `None` (always)
@@ -50,17 +52,28 @@ pub struct CompressionLimits {
     pub dialog: Option<DialogRule>,
 }
 
-/// OAE's contact-dialog rule: the first dialog drops compression to ×1; the following
-/// ones only cap it at [`DialogRule::later_cap`], except the aircraft dialog (always ×1),
-/// until [`DialogRule::reset_seconds`] after the first. Profile `[COMPRESSION RULES]`
-/// `DialogLaterCap`, `DialogResetHours` (mod-pack documentation).
+/// The packs' contact-dialog rule: the first dialog drops compression to ×1; the following
+/// ones only cap it at [`DialogRule::later_cap`] (OAE ×128, mod-pack documentation; GWX
+/// [`NO_CAP`]: they keep compression), except the aircraft dialog (always ×1), until
+/// [`DialogRule::reset_seconds`] after the first. Profile `[COMPRESSION RULES]`
+/// `DialogLaterCap` (a number, or [`NO_DROP_KEY`]), `DialogResetHours`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DialogRule {
-    /// The cap of a later dialog (×128).
+    /// The cap of a later dialog (OAE ×128; [`NO_CAP`]: none, GWX).
     pub later_cap: u32,
     /// Game seconds after the first dialog when the next drops to ×1 again (6 h).
     pub reset_seconds: u32,
 }
+
+/// The profile value of a compression rule that drops nothing (`RadioMessage`,
+/// `DialogLaterCap`; any case).
+pub const NO_DROP_KEY: &str = "none";
+/// [`DialogRule::later_cap`] of a later dialog that does not drop compression at all: no
+/// compression lies above it.
+pub const NO_CAP: u32 = u32::MAX;
+/// [`CompressionLimits::radio_message`] without the profile key: stock's drop to ×1 on a
+/// campaign news message (*reference*).
+pub const NEWS_DROP: u32 = 1;
 
 /// `SoundEffects` when neither the data nor the profile gives it (stock's own settings
 /// file, `[TIME COMPRESSION] SoundEffects=2`; the packs too).
@@ -89,7 +102,7 @@ impl Default for CompressionLimits {
             particles: PARTICLES,
             render_3d: 32,
             maximum: 1024,
-            radio_message: None,
+            radio_message: Some(NEWS_DROP),
             fatigue_max: None,
             minimum: None,
             minimum_on: false,
@@ -139,14 +152,23 @@ impl CompressionLimits {
                 .and_then(|r| u32::try_from(r.value).ok())
         };
         let limits = CompressionLimits {
-            radio_message: rule("RadioMessage"),
+            radio_message: match drop_rule(settings, "RadioMessage") {
+                DropRule::Missing => d.radio_message,
+                DropRule::NoDrop => None,
+                DropRule::To(n) => Some(n),
+            },
             minimum: rule("MinimumKey"),
             fatigue_max: settings
                 .get_bool(RULES, "FatigueUpTo3DRender")
                 .inspect(|r| log_value("FatigueUpTo3DRender", r))
                 .is_none_or(|r| r.value)
                 .then_some(limits.render_3d),
-            dialog: rule("DialogLaterCap").map(|later_cap| DialogRule {
+            dialog: match drop_rule(settings, "DialogLaterCap") {
+                DropRule::Missing => None,
+                DropRule::NoDrop => Some(NO_CAP),
+                DropRule::To(n) => Some(n),
+            }
+            .map(|later_cap| DialogRule {
                 later_cap,
                 reset_seconds: (settings
                     .get_f64(RULES, "DialogResetHours")
@@ -158,6 +180,11 @@ impl CompressionLimits {
         };
         tracing::info!("time compression limits: {limits:?}");
         limits
+    }
+
+    /// The compression a campaign news message drops to (`None`: it keeps compression).
+    pub fn news_cap(&self) -> Option<u32> {
+        self.radio_message.map(|m| m.max(1))
     }
 
     /// The largest compression `events` allow at compression `now` (`None`: no attention
@@ -218,3 +245,34 @@ impl CompressionLimits {
         .max(1)
     }
 }
+
+/// A compression rule's profile value: missing (or empty, or unreadable), "none", or a
+/// compression of at least ×1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropRule {
+    Missing,
+    NoDrop,
+    To(u32),
+}
+
+/// The profile's `[COMPRESSION RULES] key` as a [`DropRule`] (logged when set).
+fn drop_rule(settings: &ProfileSettings, key: &str) -> DropRule {
+    let Some(r) = settings.get(RULES, key) else {
+        return DropRule::Missing;
+    };
+    let v = r.value.trim();
+    if v.eq_ignore_ascii_case(NO_DROP_KEY) {
+        log_value(key, &r);
+        return DropRule::NoDrop;
+    }
+    match opensh_formats::ini::parse_i64(v).and_then(|n| u32::try_from(n).ok()) {
+        Some(n) if n >= 1 => {
+            log_value(key, &r);
+            DropRule::To(n)
+        }
+        _ => DropRule::Missing,
+    }
+}
+
+#[cfg(test)]
+mod tests;

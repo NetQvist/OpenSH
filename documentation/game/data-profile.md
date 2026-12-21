@@ -33,7 +33,9 @@ file next to the settings file. From the data set:
   key `HydrophoneDeafOnSnorkel` still loads, true with OAE's depths), `RandomSonar`,
   `RandomThermocline`, `PackTypeDepth`
   (the packs' depth per boat type, `II:12,VII:13,IX:13.6,XXI:16` in OAE and GWX,
-  *reference*: the player's radar off below it and after a load, the fog warning's gate);
+  *reference*: the player's radar off below it and after a load, the fog warning's gate),
+  `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its tower option, `Stiebler
+  Turms`, is laid over the data; `simulation/sensors-radar.md`);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,
@@ -48,8 +50,9 @@ file next to the settings file. From the data set:
   `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (true in both packs: the cut
   follows the watch's fog warning, `simulation/attention.md`). (The crew's rest and
   decoration rules are the same in every set, no profile keys: `simulation/crew.md`.) The game's own
-  compression rules (`CompressionLimits`: `[COMPRESSION RULES]` radio, minimum key, dialog,
-  fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
+  compression rules (`CompressionLimits`: `[COMPRESSION RULES]` `RadioMessage` (campaign
+  news: stock 1, the packs `none`), minimum key, `DialogLaterCap` (OAE 128, GWX `none`) and
+  `DialogResetHours`, fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
   `BoatKillReports`, `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]

@@ -57,11 +57,12 @@ Ctrl+K, Shift+K), `Report_depth_under_keel` / GWX's `Get_depth_under_sub_keel` (
 `Lower_whole_obs_periscope` (Shift+O / Ctrl+O: the observation periscope all the way up or
 down), `Toggle_TDC_autoupdate` (OAE Ctrl+T; stock and GWX have no key: the TDC page's input
 switch, `Action::TdcAutoUpdate` → `TdcCommand::ManualInput`, `simulation/tdc.md`), GWX's `Request_New_grid` (no key in its
-file, Shift+M commented out; OAE's Shift+M, below). **The packs' fixed keys** (keys the
+file, Shift+M commented out; the packs' Shift+M, below). **The packs' fixed keys** (keys the
 packs' patched game handles outside their keyboard files; the profile's `[KEYS] Fixed`, put
 on the command where the file gives it no key, so the controls page lists them and
-`keys.ini` moves them): OAE Shift+M `Request_New_grid` (its help file: "New GRID request")
-and Shift+N `Toggle_minimum_compression`, GWX Shift+N (the compression minimum,
+`keys.ini` moves them): Shift+M `Request_New_grid` in both packs (OAE's help file: "New
+GRID request"; GWX's patched game handles it while its keyboard file leaves the command
+without a key) and Shift+N `Toggle_minimum_compression` in both (the compression minimum,
 `simulation/attention.md`; OpenSH's own command name); OAE Ctrl+Shift+K `Raise_pennants`
 (OpenSH's own command: its help file's Shift+K "Raise pennants (only works in base)", whose
 key its keyboard file gives the flak's target, so Ctrl+Shift+K is *ours*; docked in a home

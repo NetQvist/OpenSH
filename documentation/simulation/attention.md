@@ -54,14 +54,21 @@ constants above), which the game fills from the data set (`EnemyDetected`, `Crit
 `AttentionCaps::radio_report`; "Tuning").
 
 The game adds rules of its own on top (`opensh::profile::CompressionLimits`, applied by the
-simulation thread and the window; profile `[COMPRESSION RULES]`, empty in stock):
-a headquarters radio message of a career patrol drops compression to `RadioMessage` (OAE
-16; `PatrolStreamer::after_tick` reports it); the player's minimum (`MinimumKey`, both
+simulation thread and the window; profile `[COMPRESSION RULES]`):
+a campaign news message of a career patrol (the campaign's radio messages,
+`PatrolStreamer::after_tick` reports it) drops compression to `RadioMessage`
+(`CompressionLimits::news_cap`): stock ×1 (*reference*, also the value without the key),
+`none` in both packs, which keep compression (*reference*); nearby radio contact reports
+keep their own `RadioReport` cut (below); the player's minimum (`MinimumKey`, both
 packs 128, toggled by Shift+N, the packs' fixed key on `Toggle_minimum_compression`,
 `game/controls.md`) keeps contacts (ships and aircraft) and the
 contact dialog from dropping compression below it while compression is at it or above,
 which is only on the navigation map; the contact dialog's rule (`DialogLaterCap`,
-`DialogResetHours`, OAE: `game/hud.md` "Contact dialog"); and the GWX fatigue rule
+`DialogResetHours`, `game/hud.md` "Contact dialog"): after the first dialog, which drops to
+×1, the later ship dialogs within the reset time cap compression at OAE's ×128 (mod-pack
+documentation) or, in GWX (`DialogLaterCap=none`, `opensh::profile::NO_CAP`, 6 hours;
+*guess*: the pack's documents do not state the rule's form), keep it; aircraft dialogs
+always drop to ×1, and in stock every dialog does; and the GWX fatigue rule
 (`FatigueUpTo3DRender`: above the data's `3DRender`, ×32, the thread orders
 `Command::HoldFatigue` when the compression crosses it, which sets the saved
 `CrewState::fatigue_held`; fatigue then neither builds nor recovers, "Crew"). That last rule
@@ -97,10 +104,9 @@ one-off drops (above) stay as they are on top.
 No message line: no set's strings have one for a drop (GWX's only compression lines are the
 minimum key's). Without land data (`--no-land`) the land ceiling never holds. Every
 mission message, critical or not, drops the compression to ×1 (`AttentionReason::MissionMessage`);
-a mission accomplished or failed drops it to `RadioReport`. A headquarters radio message of a
-career patrol drops it to the profile's `RadioMessage` rule where there is one, else to
-`RadioReport` (data 8; the report's distance of about 100 km is not tested: the message carries no
-position).
+a mission accomplished or failed drops it to `RadioReport`. A campaign news message of a
+career patrol drops it to the profile's `RadioMessage` rule: ×1 in stock, no drop in the
+packs (`none`); the message carries no position, so no distance rule applies to it.
 OAE's damping of fast units at high compression (its global tuning file: units above 50 kt slowed by 0.5 per doubling past a ceiling near the boat) is switched off by its own data (`Switch TC fix on or off` 0) and is not applied when a mod layer switches it on: it keeps fast units from stepping past the detection checks, and OpenSH's sensors check every tick at any compression (the profile logs the switch, `opensh::profile`). Ranges, shallows depth,
 the look-ahead's sample spacing, the depth charges' range and the readings of damage and crew are our choices
 (`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests.

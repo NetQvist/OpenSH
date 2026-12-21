@@ -1,6 +1,8 @@
 //! The data set's values live in their owners, not in process globals: stock and
 //! the packs, opened at once on threads of their own (as the real-data tests run), each see
-//! their own profile, report rules, living-world switches, optics and station cameras.
+//! their own profile, report rules, living-world switches, optics and station cameras; and
+//! each set's time-compression rules for campaign news and later contact dialogs, and its
+//! CAM ships.
 
 use opensh::campaign::PatrolStart;
 use opensh::profile::{GameProfile, SetRules};
@@ -61,4 +63,68 @@ fn real_set_rules_parallel_sets_keep_their_own() {
             );
         }
     }
+}
+
+/// Each set's news and dialog rules with its data's limits: a campaign news message drops
+/// stock to ×1 and leaves the packs' compression alone; later ship dialogs keep compression
+/// in GWX (6 game hours), are capped at ×128 in OAE, and every dialog drops in stock.
+#[test]
+#[ignore = "needs OPENSH_DATA and a pack"]
+fn real_set_rules_news_and_later_dialogs() {
+    use opensh::profile::{CompressionLimits, NO_CAP};
+    use opensh_app::profile::ProfileId;
+    opensh_testkit::par_sets(|label, vfs| {
+        let id = profile::detect(vfs).id;
+        let l = CompressionLimits::load(vfs, &ProfileSettings::built_in(id));
+        let dialog = l.dialog.map(|d| (d.later_cap, d.reset_seconds));
+        println!(
+            "{label}: news {:?}, dialog {dialog:?}, radio report {}",
+            l.news_cap(),
+            l.radio_report
+        );
+        match id {
+            ProfileId::Stock => {
+                assert_eq!(l.news_cap(), Some(1), "{label}");
+                assert_eq!(dialog, None, "{label}");
+            }
+            ProfileId::Oae => {
+                assert_eq!(l.news_cap(), None, "{label}");
+                assert_eq!(dialog, Some((128, 6 * 3600)), "{label}");
+            }
+            ProfileId::Gwx => {
+                assert_eq!(l.news_cap(), None, "{label}");
+                assert_eq!(dialog, Some((NO_CAP, 6 * 3600)), "{label}");
+            }
+            ProfileId::Unknown => panic!("{label}: profile not detected"),
+        }
+    });
+}
+
+/// Each set's CAM ships (`AirCover::is_cam_ship`: one aircraft in every air group): the
+/// catapult merchant classes, never a fleet or escort carrier.
+#[test]
+#[ignore = "needs OPENSH_DATA and a pack"]
+fn real_set_rules_cam_ships() {
+    use opensh_campaign::Campaign;
+    use opensh_campaign::air::AirCover;
+    opensh_testkit::par_sets(|label, vfs| {
+        let cover = AirCover::load(vfs, &Campaign::load(vfs).expect("campaign loads"));
+        let cam: Vec<&String> = cover
+            .carriers
+            .keys()
+            .filter(|c| cover.is_cam_ship(c))
+            .collect();
+        println!(
+            "{label}: CAM ships {cam:?} of {} carriers",
+            cover.carriers.len()
+        );
+        assert!(
+            cover.carriers.len() > cam.len(),
+            "{label}: carriers stay carriers"
+        );
+        match profile::detect(vfs).id {
+            opensh_app::profile::ProfileId::Stock => assert!(cam.is_empty(), "{label}"),
+            _ => assert_eq!(cam.len(), 1, "{label}: the pack's catapult merchant"),
+        }
+    });
 }

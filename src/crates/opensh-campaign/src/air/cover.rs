@@ -6,6 +6,10 @@ use super::*;
 /// Ship types that are carriers: the cfg `UnitType` of escort carriers (8) and carriers
 /// (9) (*data*: the roster's type names; the carriers' cfgs carry `[AirGroup N]` lists).
 pub const CARRIER_TYPES: [i32; 2] = [8, 9];
+/// Aircraft a catapult ship carries: a ship class whose every dated `[AirGroup N]` list
+/// holds this many aircraft in all is a CAM ship (*ours*: no carrier carries one aircraft;
+/// the data's CAM classes list one fighter or flying boat).
+pub const CAM_AIRCRAFT: u32 = 1;
 /// Session keys of carriers start here (land bases count from 0), so a carrier's launch
 /// key and rolls never meet a land base's.
 pub const CARRIER_KEY: u32 = 1 << 24;
@@ -36,7 +40,9 @@ pub struct AirCover {
     /// Air bases (layer order).
     pub bases: Vec<AirBase>,
     /// Carriers' dated squadron lists by lower-case class name (`data/Sea/*/*.cfg` of
-    /// [`CARRIER_TYPES`] with `[AirGroup N]` lists, *data*).
+    /// [`CARRIER_TYPES`] with `[AirGroup N]` lists, and the CAM ships of any type,
+    /// [`is_cam`]; *data*). A CAM ship launches one aircraft per mission, which does not
+    /// land on her ([`AirCover::is_cam_ship`], [`AirPatrols::cam_spent`]).
     pub carriers: BTreeMap<String, Vec<AirGroupList>>,
     /// Aircraft types by lower-case class name.
     pub types: BTreeMap<String, AirType>,
@@ -89,13 +95,12 @@ impl AirCover {
             ) else {
                 continue;
             };
-            if !CARRIER_TYPES.contains(&(kind as i32)) {
+            let groups = parse_air_groups(&bytes);
+            let cam = is_cam(&groups);
+            if groups.is_empty() || !(cam || CARRIER_TYPES.contains(&(kind as i32))) {
                 continue;
             }
-            let groups = parse_air_groups(&bytes);
-            if !groups.is_empty() {
-                carriers.insert(class.trim().to_ascii_lowercase(), groups);
-            }
+            carriers.insert(class.trim().to_ascii_lowercase(), groups);
         }
         let mut bases = Vec::new();
         for g in campaign.land_groups().chain(campaign.scripted_groups()) {
@@ -181,6 +186,7 @@ impl AirCover {
         tracing::info!(
             bases = bases.len(),
             carriers = carriers.len(),
+            cam_ships = carriers.values().filter(|g| is_cam(g)).count(),
             types = types.len(),
             "air cover loaded"
         );
@@ -196,10 +202,18 @@ impl AirCover {
         }
     }
 
-    /// True if ships of class `class` are carriers with squadrons.
+    /// True if ships of class `class` are carriers with squadrons (CAM ships among them).
     pub fn is_carrier(&self, class: &str) -> bool {
         self.carriers
             .contains_key(&class.trim().to_ascii_lowercase())
+    }
+
+    /// True if ships of class `class` are CAM ships: carriers whose air groups make them
+    /// so ([`is_cam`]).
+    pub fn is_cam_ship(&self, class: &str) -> bool {
+        self.carriers
+            .get(&class.trim().to_ascii_lowercase())
+            .is_some_and(|g| is_cam(g))
     }
 
     /// A carrier at sea as an air base: its class's squadron lists, always in being, at
@@ -433,6 +447,16 @@ impl AirCover {
         }
         out
     }
+}
+
+/// Whether a ship class's dated air groups make it a CAM ship: it has some, and each holds
+/// [`CAM_AIRCRAFT`] aircraft in all, whatever the class's `UnitType` (a catapult merchant
+/// may be typed as an escort carrier so that it launches at all).
+pub fn is_cam(groups: &[AirGroupList]) -> bool {
+    !groups.is_empty()
+        && groups
+            .iter()
+            .all(|g| g.squadrons.iter().map(|s| s.count).sum::<u32>() == CAM_AIRCRAFT)
 }
 
 /// The loadout kind a target asks for (*reference*: by the target's kind): a submarine the

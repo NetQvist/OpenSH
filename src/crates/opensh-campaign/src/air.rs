@@ -31,7 +31,7 @@ pub use cover::*;
 pub use launch::*;
 pub use settings::*;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use opensh_core::astro::{DayPhase, Observer, Refraction, UtcDateTime, sky_state};
 use opensh_core::coords::{GeoPos, WorldPos};
@@ -204,6 +204,9 @@ pub struct AirPatrols {
     /// Launches decided, waiting for their time ([`AirSessionOptions::takeoff_delay`];
     /// saved, so a loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
+    /// The CAM ships (the simulation's unit numbers, [`AirCover::is_cam_ship`]) whose one
+    /// aircraft has flown this mission: they launch no more (saved; older saves: none).
+    pub cam_spent: BTreeSet<u32>,
 }
 
 impl Default for AirPatrols {
@@ -232,6 +235,7 @@ impl AirPatrols {
             radio_fix: None,
             radio_fix_sessions: 0,
             pending: Vec::new(),
+            cam_spent: BTreeSet::new(),
         }
     }
 
@@ -320,7 +324,8 @@ impl AirPatrols {
 
     /// [`Self::update`] with the carriers at sea in the bubble as more air bases: each
     /// session scores them as land bases (from their present place), and their launches
-    /// carry [`AirLaunch::carrier`].
+    /// carry [`AirLaunch::carrier`]. A CAM ship launches once per mission
+    /// ([`Self::cam_spent`]): one aircraft, which does not land on her.
     pub fn update_with_carriers(
         &mut self,
         cover: &AirCover,
@@ -345,8 +350,9 @@ impl AirPatrols {
         player_side: i64,
         carriers: &[CarrierAtSea],
     ) -> Vec<AirLaunch> {
-        let at_sea: Vec<(u32, AirBase)> = carriers
+        let mut at_sea: Vec<(u32, AirBase)> = carriers
             .iter()
+            .filter(|c| !self.cam_spent.contains(&c.unit))
             .filter_map(|c| Some((c.unit, cover.carrier_base(c)?)))
             .collect();
         let every = (cover.settings.session_seconds / 60.0).max(1.0);
@@ -383,6 +389,7 @@ impl AirPatrols {
                 light,
             };
             let new = self.session(cover, &place, &list, &at_sea);
+            let new = self.spend_cam_flights(cover, new, &mut at_sea);
             self.radio_fix_sessions = self.radio_fix_sessions.saturating_sub(1);
             if self.radio_fix_sessions == 0 {
                 self.radio_fix = None;
@@ -397,6 +404,34 @@ impl AirPatrols {
             .partition(|l| l.at <= t);
         self.pending = wait;
         due
+    }
+
+    /// A session's launches with the CAM ships' rule: a CAM ship launches once per mission
+    /// (*reference*), one aircraft that flies from where she is but does not land on her (no
+    /// carrier: its home is the point it appeared at, where the flight ends, like a
+    /// land-based raid's; *ours*); the ship is spent for the mission (kept in saves,
+    /// *ours*), so her other launches of the session are dropped and she leaves `at_sea`.
+    fn spend_cam_flights(
+        &mut self,
+        cover: &AirCover,
+        launches: Vec<AirLaunch>,
+        at_sea: &mut Vec<(u32, AirBase)>,
+    ) -> Vec<AirLaunch> {
+        let mut out = Vec::with_capacity(launches.len());
+        for mut l in launches {
+            if let Some(unit) = l.carrier
+                && cover.is_cam_ship(&l.base.class)
+            {
+                if !self.cam_spent.insert(unit) {
+                    continue;
+                }
+                l.carrier = None;
+                l.count = CAM_AIRCRAFT;
+            }
+            out.push(l);
+        }
+        at_sea.retain(|(unit, _)| !self.cam_spent.contains(unit));
+        out
     }
 
     /// The targets of one session: the list, the boat at the enemy's radio fix while it
@@ -532,3 +567,6 @@ struct Place {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod cam_tests;

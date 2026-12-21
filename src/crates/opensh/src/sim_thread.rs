@@ -679,12 +679,9 @@ impl Runner {
             self.handle(SimControl::Pause(true));
             return true;
         }
-        // A headquarters message slows time where the data set says so.
-        let radio_cap = radio.then(|| {
-            self.limits
-                .radio_message
-                .unwrap_or(self.limits.radio_report)
-        });
+        // A campaign news message drops compression where the data set says so (stock ×1,
+        // the packs not at all).
+        let radio_cap = radio.then(|| self.limits.news_cap()).flatten();
         // The situations that hold a ceiling while they last: land close by, an enemy
         // hunting the boat, contacts, damage, a worn-out crew (reads the state only).
         self.ceiling = self.watch.check(&self.state, &self.limits);

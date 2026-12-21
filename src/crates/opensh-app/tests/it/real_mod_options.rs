@@ -360,3 +360,32 @@ fn real_mod_options_oae_groups_keep_one() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// OAE's tower option is found among its mod folders and holds for the profile's rules
+/// (`mod_options::applied`, the fixed forward radar's `[SENSORS] FixedFrontRadarMod`) only
+/// once its folder is laid over the data.
+#[test]
+#[ignore]
+fn real_mod_options_oae_tower_option_holds_when_chosen() {
+    let Some((vfs, settings)) = oae() else { return };
+    let dir = oae_mods("oae-tower");
+    let c = Catalogue::load(&settings, vfs.roots(), Some(dir.as_path()));
+    let name = settings
+        .get("SENSORS", "FixedFrontRadarMod")
+        .map(|r| r.value.trim().to_string())
+        .expect("OAE names the tower option");
+    assert!(
+        c.get(&name).and_then(|o| o.folder.as_ref()).is_some(),
+        "{name} found"
+    );
+    assert!(!opensh_app::mod_options::applied(&settings, &vfs, &name));
+    let mut layered = Vfs::shared(vfs.roots().to_vec()).unwrap();
+    let chosen = std::slice::from_ref(&name);
+    assert_eq!(c.apply(&mut layered, chosen).unwrap(), chosen);
+    assert!(opensh_app::mod_options::applied(&settings, &layered, &name));
+    // Another option alone does not bring the towers.
+    let mut other = Vfs::shared(vfs.roots().to_vec()).unwrap();
+    c.apply(&mut other, &["No U-mark".to_string()]).unwrap();
+    assert!(!opensh_app::mod_options::applied(&settings, &other, &name));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -222,9 +222,46 @@ impl Catalogue {
     }
 }
 
+/// Whether the profile's optional mod `name` is laid over `vfs`: one of its layers above the
+/// first (the data root itself) is a folder the catalogue gives that option (the folder's
+/// name contains the option's, [`Catalogue::build`]). Rules that belong to an optional mod
+/// (the profile names it) hold only then; nothing chosen, nothing holds.
+pub fn applied(settings: &ProfileSettings, vfs: &Vfs, name: &str) -> bool {
+    let entries = settings.section_pairs(LIST_SECTION);
+    let layers: Vec<PathBuf> = vfs.roots().iter().skip(1).cloned().collect();
+    Catalogue::build(&entries, layers, Vec::new())
+        .get(name)
+        .is_some_and(|o| o.folder.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The OAE tower option holds only when its folder is a layer over the data.
+    #[test]
+    fn an_option_holds_only_when_laid_over_the_data() {
+        let s = ProfileSettings::built_in(crate::profile::ProfileId::Oae);
+        let base = std::env::temp_dir().join(format!("opensh-modopt-{}", std::process::id()));
+        let data = base.join("oae");
+        let tower = base.join("MODS").join("ANVART_STIEBLER_TURMSR01R02");
+        let other = base.join("MODS").join("No U-mark");
+        for d in [&data, &tower, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let mut vfs = Vfs::new([&data]).unwrap();
+        assert!(!applied(&s, &vfs, "Stiebler Turms"), "nothing chosen");
+        vfs.add_root(other).unwrap();
+        assert!(!applied(&s, &vfs, "Stiebler Turms"), "another option");
+        assert!(applied(&s, &vfs, "No U-mark"));
+        vfs.add_root(tower).unwrap();
+        assert!(applied(&s, &vfs, "stiebler turms"));
+        // The data root never counts as an option, whatever its name.
+        let only = Vfs::new([base.join("MODS").join("ANVART_STIEBLER_TURMSR01R02")]).unwrap();
+        assert!(!applied(&s, &only, "Stiebler Turms"));
+        assert!(!applied(&s, &vfs, "Unknown Option"));
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     fn entries() -> Vec<(String, String)> {
         [

@@ -74,7 +74,7 @@ and `campaign_air_direction_finding`, on in OpenSH+, `simulation/fidelity.md`;
 Carriers in the tactical bubble are air bases (*data*: the ships of `UnitType` 8, escort
 carrier, and 9, carrier, whose cfg has `[AirGroup N]` lists, read from `data/Sea` into
 `AirCover::carriers`; stock: the Bogue and Casablanca escort carriers and Illustrious; the
-packs more, with GWX's CAM ship). `AirPatrols::update_with_carriers(&cover, t, boat,
+packs more, with a CAM ship each, below). `AirPatrols::update_with_carriers(&cover, t, boat,
 player_side, &carriers)` takes the carriers afloat (`CarrierAtSea`: the sim's unit, class,
 side, present place; crew rating the default medium, *our choice*) as more bases in every
 session: the same score and launch from where she is now, keys from `CARRIER_KEY` up; they
@@ -84,6 +84,20 @@ out the land base unit, and the game makes the carrier the aircraft's home
 aircraft lands on her within the landing radius, `simulation/aircraft.md`). Test
 `a_carrier_at_sea_launches_and_is_the_aircraft_home` (unit) and the sim's
 `a_carriers_aircraft_follows_her_and_lands_on_her`.
+
+**CAM ships.** A ship class whose every dated `[AirGroup N]` list holds one aircraft in all
+(`AirCover::is_cam_ship`, `is_cam`, `CAM_AIRCRAFT`; *ours*: no carrier carries one) is a
+catapult merchant, whatever its `UnitType` (the packs type theirs as escort carriers, 8, so
+it launches at all), and joins `AirCover::carriers`: OAE and GWX have one such class each
+(a flying boat and a fighter), stock none. It is scored and launches like a carrier, but
+once per mission (*reference*): its first launch is one aircraft (`AirLaunch::count` 1)
+with no carrier, so the aircraft does not land on her: as for a land base, its home is the
+point it appeared at (her place at the launch), where its flight ends (*ours*). The ship is
+then spent (`AirPatrols::cam_spent`, the simulation's unit numbers, saved with the air
+state, *ours*; older saves load with none): her other launches of that session are dropped
+and she is no base
+in later sessions. A CAM ship streamed out of the bubble and back in is a new unit and may
+launch again. Tests `air::cam_tests` (unit) and `real_set_rules_cam_ships` (data, `opensh`).
 
 API for the game:
 1. `AirCover::load(&vfs, &campaign)` once (bases, squadrons, types, loadouts, settings).

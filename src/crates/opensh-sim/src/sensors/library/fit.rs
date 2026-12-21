@@ -78,8 +78,9 @@ pub fn refit(state: &mut SimState) {
 /// What comes with the boat's tower and snorkel beside the bought sets: the snorkel
 /// head's warning receiver when the boat has a snorkel and its table offers one by the
 /// date ([`EquipmentTable::snorkel_receiver`]), and, where the data set keeps a fixed
-/// forward radar beside a rotating one (`Tuning::fixed_front_radar`), the newest fixed
-/// forward set of the boat's table by the date (not revolving, not all round).
+/// forward radar beside a rotating one (`Tuning::fixed_front_radar`: OAE with its optional
+/// tower mod laid over the data), the newest fixed forward set of the boat's table by the
+/// date (not revolving, not all round).
 pub fn fit_with_tower(
     state: &mut SimState,
     id: UnitId,

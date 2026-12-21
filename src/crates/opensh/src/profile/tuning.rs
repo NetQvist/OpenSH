@@ -106,6 +106,7 @@ pub fn load_tuning(vfs: &Vfs, settings: &ProfileSettings, limits: &CompressionLi
     }
     t.air = air_model(settings);
     load_combat_rules(&mut t, global.as_ref(), settings);
+    t.fixed_front_radar &= front_radar_mod_applied(vfs, settings);
     tracing::info!("simulation tuning: {t:?}");
     t
 }
@@ -539,6 +540,24 @@ pub(super) fn load_combat_rules(
         log_value("FixedFrontRadar", &r);
         t.fixed_front_radar = r.value;
     }
+}
+
+/// Whether the optional mod that carries the fixed forward radar (`[SENSORS]
+/// FixedFrontRadarMod`, OAE's tower option) is laid over the data
+/// (`opensh_app::mod_options::applied`); true when the profile names none.
+fn front_radar_mod_applied(vfs: &Vfs, settings: &ProfileSettings) -> bool {
+    let Some(r) = settings
+        .get("SENSORS", "FixedFrontRadarMod")
+        .filter(|r| !r.value.trim().is_empty())
+    else {
+        return true;
+    };
+    let on = opensh_app::mod_options::applied(settings, vfs, r.value.trim());
+    tracing::debug!(
+        "tuning FixedFrontRadarMod = {} (applied: {on})",
+        r.value.trim()
+    );
+    on
 }
 
 /// The packs' weather rules (`opensh_sim::tuning::WeatherRule`) and GWX's wind cut of
