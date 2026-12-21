@@ -1,7 +1,7 @@
 //! The key table's commands that were last without a function (`documentation/game/
 //! controls.md`, "The rest of the key table"): the officers' root menus, the dials' value
-//! commands as a typed value on the dial, the ship camera on a unit and its tight toggle,
-//! the rooms' free cameras and the console.
+//! commands as a typed value on the dial, the ship camera on a unit and its tight toggle (its
+//! horizon level or tilting with the ship), the rooms' free cameras and the console.
 
 use super::*;
 use crate::text_ids as tx;
@@ -96,19 +96,13 @@ impl Game {
         self.hud.dirty = true;
     }
 
-    /// The ship camera between riding with its unit's heading and holding its compass
-    /// bearing (the data's `Cam_tight_toggle`; *our reading* of "tight"), keeping the
-    /// picture where it is at the switch.
+    /// The ship camera's horizon between level and rolling and pitching with the ridden ship
+    /// (the data's `Cam_tight_toggle`: the camera's `Tight`); the azimuth stays counted from
+    /// her bow.
     pub(super) fn toggle_tight_camera(&mut self) {
-        if self.view.mode != ViewMode::Ship {
-            return;
+        if self.view.mode == ViewMode::Ship {
+            self.view.toggle_ship_tight();
         }
-        let Some(snap) = self.link.latest() else {
-            return;
-        };
-        let unit = self.view.ship_focus.or(self.link.player_id());
-        let heading = unit.and_then(|id| snap.unit(id)).map_or(0.0, |u| u.heading);
-        self.view.toggle_ship_tight(heading);
     }
 
     /// A room's free camera (the data's `Radio_room_free_camera`,

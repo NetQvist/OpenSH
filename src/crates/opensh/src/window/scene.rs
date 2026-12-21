@@ -104,7 +104,7 @@ pub(crate) struct Scene3d {
     pub(crate) pennants_up: bool,
     /// The pennants flown on the player's boat (model names, point order).
     pub(crate) pennants: Vec<String>,
-    /// The water on the view's lens (rain, a dipped periscope).
+    /// The water and the dip blur on the view's lens (rain, a dipped camera).
     pub(crate) lens: crate::sky::LensWater,
     /// When the pennants were last raised or lowered (simulation seconds).
     pub(crate) pennants_changed: Option<f64>,
@@ -434,14 +434,20 @@ impl Scene3d {
             s.height(glam::DVec2::new(eye_world.x, eye_world.z))
         });
         let clearance = (eye_world.y - sea_y) as f32;
-        let wet = self.lens.update(
+        let lens = self.lens.update(
             dt.unwrap_or(0.0),
-            crate::sky::wet_lens_view(frame.mode),
+            crate::sky::LensCamera::of(input.view, frame.mode),
             clearance,
             self.sky.lens_wetness(),
         );
+        let wet = lens.wet;
         if self.log_parts {
-            tracing::info!("lens: wetness {wet:?}, {clearance:.2} m above the sea");
+            tracing::info!("lens: {lens:?}, {clearance:.2} m above the sea");
+        }
+        // The dip blur through the scene's blur, over the view's own (the periscope's).
+        if lens.blur > 0.0 {
+            let px = lens.blur * input.view.cameras.blur_px;
+            renderer.set_scene_blur(renderer.scene_blur().max(px));
         }
         let at = match self.flash_age {
             Some(age) => self

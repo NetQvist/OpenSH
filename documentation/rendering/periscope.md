@@ -104,6 +104,12 @@ What the periscope stations show besides the 3D view while the scope rises and g
   slide down it and a wavy white front runs from the upper third to the bottom, all fading
   out. The time since the head came out is tracked per frame (`Eyepiece::observe`); a still
   of a rising scope (headless) takes it from the head's height over its climb rate.
+- **Lens drops and dip blur**: in the 3D view under the page, each periscope's library
+  camera's `CameraEffects` (`rendering/storm.md`, "Lens droplets"): breaking the surface
+  leaves drops on the lens at full strength, running off over its `DropsDuration` (stock 4 s;
+  a head just clearing the sea, within its `Radius` of 0.3 m, gets some as well); going under
+  blurs the view for its `BlurDuration` (stock 3 s, OAE 1 s, GWX attack 3 s and observation
+  4 s), the blur at least `(1 + depth / Radius)` of full while the head stays just under.
 - **Black and back**: the page's cover slides over the view (`ui/hud/optics.md`, the cover): black
   below 0.3 m of raised travel, open from 0.8 m (`COVER_SHUT`, `COVER_CLEAR`, fitted), so the
   view glows in from the top when raised and darkens from the bottom up when lowered.

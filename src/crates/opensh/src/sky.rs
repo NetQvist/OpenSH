@@ -30,6 +30,9 @@ use opensh_vfs::Vfs;
 
 use crate::session::MissionInfo;
 
+mod lens;
+pub use lens::*;
+
 /// The fill light on outdoor models (`Lighting::ambient_fill`): the ambient on a hull side
 /// turned away from the sun at least 0.4 of the direct sun's irradiance, so that a hull side
 /// turned away from the morning sun is only a little darker than the lit
@@ -693,62 +696,6 @@ impl MissionSky {
         }
         lighting
     }
-}
-
-/// How long (s, wall clock) an optic's lens takes to shed the water after it was under the
-/// sea. *Our choice* (no observation of the original's optics in rain or a heavy sea).
-pub const LENS_DRY_S: f32 = 4.0;
-
-/// How near (m) below the eye a crest must rise to throw its water on the lens (a wave
-/// washing over the bridge, a periscope head just clearing the sea): full at the eye,
-/// none from this far down. *Our choice*.
-pub const LENS_WAVE_REACH: f32 = 1.0;
-
-/// The water on the lens of an optic or the bridge camera (`documentation/rendering/
-/// storm.md`, "Lens droplets"): the rain's wetness while the view looks through one, and
-/// full after the optic was under the sea (a periscope dipped by the waves) or as wet as
-/// a crest came near it ([`LENS_WAVE_REACH`]), drying over [`LENS_DRY_S`]. Spray reaching
-/// the eye adds its water in the renderer. Runs on the wall clock: drops run off at their own pace whatever the
-/// time compression.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct LensWater {
-    /// Wall clock (s) since the mission's start, the drops' clock.
-    pub clock: f64,
-    /// The water left from a dip (0 … 1).
-    dip: f32,
-}
-
-impl LensWater {
-    /// Advances by `dt` (s, wall clock) and returns the lens's wetness: `exposed` when the
-    /// view looks through a lens in the open, `clearance` how far (m) the lens stands above
-    /// the sea under it (below zero: under the sea, no drops then), `rain` the rain's
-    /// wetness. `None` when no lens in the open is looked through.
-    pub fn update(&mut self, dt: f32, exposed: bool, clearance: f32, rain: f32) -> Option<f32> {
-        self.clock += f64::from(dt.max(0.0));
-        if !exposed {
-            self.dip = 0.0;
-            return None;
-        }
-        if clearance < 0.0 {
-            self.dip = 1.0;
-            return None;
-        }
-        let wave = (1.0 - clearance / LENS_WAVE_REACH).clamp(0.0, 1.0);
-        self.dip = (self.dip - dt.max(0.0) / LENS_DRY_S).max(wave);
-        Some(rain.max(self.dip).clamp(0.0, 1.0))
-    }
-}
-
-/// Whether a view looks through a lens that rain wets: the periscopes, the bridge (its
-/// camera and binoculars), the UZO and the guns' sights. *Our choice*: the outside cameras
-/// (external, free, ship, remote) stay dry, as the observer's rain shots from the external
-/// camera show no drops.
-pub fn wet_lens_view(mode: crate::view::ViewMode) -> bool {
-    use crate::view::ViewMode as M;
-    matches!(
-        mode,
-        M::Periscope | M::ObsPeriscope | M::Bridge | M::Uzo | M::DeckGun | M::Flak
-    )
 }
 
 /// The lightning schedule's seed of a mission: its start and place, so a mission replays

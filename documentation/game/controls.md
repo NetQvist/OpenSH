@@ -24,7 +24,23 @@ modifiers (stock: Up/Down and numpad 8/2 forward/back, Left/Right turn, Ctrl+Lef
 captured Left/Right strafe, Home/End and numpad 7/1 up/down, numpad 9/3 tilt; the `_fast`
 commands, Shift, move five times as fast; the data's Ctrl variants are the same commands at
 normal speed); the wheel moves it 10 m a line along the view direction, so looking down and
-scrolling back climbs as it backs away. **Mouse look (never inverted):** in every look and orbit view (external, ship and
+scrolling back climbs as it backs away. Its caps are its library camera's
+(`_Dummy_Cam_FreeCamera` `FreeMove`, *data*, `station_eye::FreeCaps`): the pitch within
+±`MaxAngle` (89° in every set) and the height up to `MaxHeight` model units of 10 m (stock 70:
+700 m; OAE and GWX 10000: 100 km), the lowest 300 m under the sea (`view::FREE_DEPTH`,
+*ours*). Its ramp, top speed and turn rate stay OpenSH's fitted ones (`game/hud.md`, "Free
+camera"). **Open point:** the camera's own speeds and inertias (`MoveSpeed`, `MoveInertia`
+0.15 s, `RotationSpeed`, `RotationInertia` 0.2–0.21 s, the run factors) would make its ramp
+nearly instant against the observed ramp of about a second, so how its keys reach it is
+not settled; its bank while turning (`InclAngle` 7°, `InclInertia` 0.5 s, the free camera's
+alone) waits on the same question, and the rooms' free cameras keep their read movement
+without their inertias. **Ship camera keys:** the free camera's turn and tilt keys swing the
+ship camera round and over as a drag does (`View::ship_keys`), at its orbit's
+`SphericalMove` `FreeMove.RotationSpeed` per second of full input (120°/s in every set,
+*data*; the reading as the keyed rate *ours*); the rate follows the keys as
+`rate + (keys − rate) × min(1, 10 dt)` (*reference*: about a tenth of a second to start and
+stop), on the wall clock, so the same at any frame rate and time compression; the keys stop at
+the camera's azimuth and elevation limits (none in any set's ship camera). **Mouse look (never inverted):** in every look and orbit view (external, ship and
 free cameras, bridge, binoculars, UZO, both periscopes, the deck and flak guns and a gun
 laid by hand, the rooms' eye points and free camera, the viewer's orbit and fly cameras) a
 held-button drag turns the view the way the mouse moves: left turns the view left, right
@@ -215,9 +231,15 @@ Enter gives the order as a drag of that dial does (*ours*: the stock layout sets
 dial only). `Report_nearest_radio_contact`: the radio man's "Report contacts" (stock's
 nearest radio contact heard, `campaign/careers/requests-at-sea.md`). `Camera_on_unit`: the ship camera on
 the TDC's locked target, else on the external camera's unit, else on the boat (with "No
-external view" only the boat). `Cam_tight_toggle`: the ship camera between riding with the
-ship's heading (as it starts) and holding its compass bearing while the ship turns (*our
-reading* of "tight"; the picture stays put at the switch). `Radio_room_free_camera` /
+external view" only the boat). `Cam_tight_toggle`: the ship camera's horizon between level
+(the true vertical as the view's up) and rolling and pitching with the ridden ship (her tilted
+up); its azimuth is always counted from her bow, so it swings round with her in both. It
+starts as its library camera's `Tight` gives: a chain's `RestrictedRotation` `Tight`, else what
+its `FollowParent` follows (the ship camera's `Rotation` 0, 1, 0: the heading only, level;
+*our reading* of the flags), so level in every set (`station_eye::TurnLimits`). The chain's
+azimuth limits (wrapped to ±180°) and `Targetable` apply as read: with `Targetable` and a
+look target the azimuth locks onto the target's bearing (`View::look_target`; no set's ship
+camera is `Targetable`). `Radio_room_free_camera` /
 `Conning_tower_free_camera`: the free camera of the radio room / conning tower (the camera
 library's `_Dummy_Cam_FreeRadioRoom` / `FreeConningTower` movement), starting at the room's
 eye (cameras 8 / 15). `Final_page`: the mission's debriefing page (`Page final`) over the

@@ -691,9 +691,228 @@ fn end_lowers_the_free_camera_1_5_m_per_0_1_s() {
         },
         100.0,
     );
-    assert_eq!(v.free_eye.y, FREE_HEIGHT.1);
-    hold(&mut v, end, 100.0);
-    assert_eq!(v.free_eye.y, FREE_HEIGHT.0);
+    assert_eq!(v.free_eye.y, v.free_caps().max_height_m);
+    hold(&mut v, end, 300.0);
+    assert_eq!(v.free_eye.y, FREE_DEPTH);
+}
+
+#[test]
+fn the_free_camera_keeps_its_data_caps() {
+    // The stock `FreeMove`: `MaxAngle` 89°, `MaxHeight` 70 model units (700 m).
+    let (mut v, _) = free_at_start(0.0);
+    assert_eq!(v.free_caps().max_height_m, 700.0);
+    let up = FreeMove {
+        tilt: 1.0,
+        rise: 1.0,
+        ..FreeMove::default()
+    };
+    hold(&mut v, up, 60.0);
+    assert!((v.free_pitch - 89f64.to_radians()).abs() < 1e-12);
+    assert_eq!(v.free_eye.y, 700.0);
+    // The drag and the wheel keep them too.
+    v.drag(0.0, 10_000.0);
+    assert!((v.free_pitch + 89f64.to_radians()).abs() < 1e-12);
+    v.free_pitch = 0.5;
+    v.wheel(1_000.0);
+    assert_eq!(v.free_eye.y, 700.0);
+    // A set's own caps.
+    let mut cams = station_eye::STOCK_CAMERAS;
+    cams.free.caps = station_eye::FreeCaps {
+        max_angle_deg: 45.0,
+        max_height_m: 100_000.0,
+    };
+    v.cameras = Arc::new(cams);
+    hold(&mut v, up, 10.0);
+    assert!((v.free_pitch - 45f64.to_radians()).abs() < 1e-12);
+    assert!(v.free_eye.y > 700.0);
+}
+
+/// A boat rolled 20° to starboard and her bow 5° up, heading `heading`.
+fn rolling(heading: f64) -> UnitPose {
+    UnitPose {
+        roll: 20f64.to_radians(),
+        pitch: 5f64.to_radians(),
+        ..boat(heading)
+    }
+}
+
+#[test]
+fn tight_levels_the_horizon_and_loose_tilts_with_the_ship() {
+    let b = rolling(0.3);
+    let mut v = View::default();
+    v.enter_ship();
+    // Every set's ship camera starts level (`FollowParent` follows the heading only).
+    assert!(!v.ship_loose);
+    let level = v.frame(&[b], Some(UnitId(0)));
+    let up = level.camera.rotation * Vec3::Y;
+    // Level: the picture's right axis lies in the horizontal plane.
+    assert!((level.camera.rotation * Vec3::X).y.abs() < 1e-5, "{up}");
+    v.toggle_ship_tight();
+    assert!(v.ship_loose);
+    let tilted = v.frame(&[b], Some(UnitId(0)));
+    let hull = opensh_sim::pose::pose_rotation(b.heading, b.pitch, b.roll)
+        * opensh_sim::pose::pose_rotation(b.heading, 0.0, 0.0).inverse();
+    let want = hull * (level.camera.rotation * Vec3::Y);
+    let got = tilted.camera.rotation * Vec3::Y;
+    assert!((got - want).length() < 1e-5, "{got} {want}");
+    assert!((tilted.camera.rotation * Vec3::X).y.abs() > 0.05);
+    // The azimuth from the bow is the same in both: the eye seen from above stands where it
+    // did when the hull is upright.
+    let upright = boat(0.3);
+    let a = v.frame(&[upright], Some(UnitId(0)));
+    v.toggle_ship_tight();
+    let c = v.frame(&[upright], Some(UnitId(0)));
+    assert!((a.camera.position - c.camera.position).length() < 1e-4);
+    // Turning the ship swings the camera with her in both modes.
+    for loose in [false, true] {
+        v.ship_loose = loose;
+        let f0 = v.frame(&[boat(0.0)], Some(UnitId(0)));
+        let f1 = v.frame(&[boat(1.0)], Some(UnitId(0)));
+        let turn = (f1.bearing - f0.bearing).rem_euclid(TAU);
+        assert!((turn - 1.0).abs() < 1e-4, "{loose}: {turn}");
+    }
+}
+
+#[test]
+fn a_targetable_ship_camera_locks_onto_its_target() {
+    let own = boat(0.0);
+    // A target due east of the boat.
+    let target = UnitPose {
+        id: UnitId(3),
+        position: own.position + DVec3::new(2_000.0, 0.0, 0.0),
+        ..boat(0.0)
+    };
+    let mut v = View::default();
+    v.enter_ship();
+    v.look_target = Some(UnitId(3));
+    // Every set's ship camera is not `Targetable`: the target changes nothing.
+    let free = v.frame(&[own, target], Some(UnitId(0)));
+    v.look_target = None;
+    assert_eq!(free, v.frame(&[own, target], Some(UnitId(0))));
+    let mut cams = station_eye::STOCK_CAMERAS;
+    cams.ship.turn.targetable = true;
+    v.cameras = Arc::new(cams);
+    v.look_target = Some(UnitId(3));
+    let f = v.frame(&[own, target], Some(UnitId(0)));
+    assert!(
+        (f.bearing - std::f64::consts::FRAC_PI_2).abs() < 1e-4,
+        "{}",
+        f.bearing
+    );
+}
+
+#[test]
+fn keyed_ship_turning_follows_the_keys_over_a_tenth_of_a_second() {
+    // One step: the rate moves min(1, 10 dt) of the way.
+    assert!((approach_rate(0.0, 1.0, 0.05) - 0.5).abs() < 1e-12);
+    assert_eq!(approach_rate(0.2, 1.0, 0.5), 1.0);
+    assert_eq!(approach_rate(0.2, 1.0, 0.0), 0.2);
+    let right = FreeMove {
+        turn: 1.0,
+        ..FreeMove::default()
+    };
+    let full = 120f64.to_radians();
+    // The same turn at 30 and at 120 frames a second.
+    let mut turned = Vec::new();
+    for fps in [30.0, 120.0] {
+        let mut v = View::default();
+        v.enter_ship();
+        let y0 = v.ship_yaw;
+        for _ in 0..(2.0 * fps) as usize {
+            v.ship_keys(right, 1.0 / fps);
+        }
+        assert!((v.ship_rate.0 - full).abs() < 1e-6);
+        turned.push(f64::from(y0 - v.ship_yaw).rem_euclid(TAU));
+    }
+    // Two seconds at full input less about a tenth of a second's start.
+    assert!((turned[0] - turned[1]).abs() < 0.1, "{turned:?}");
+    assert!(
+        (turned[1] - (2.0 * full - 0.1 * full)).abs() < 0.05,
+        "{turned:?}"
+    );
+    // Released, it stops over the same time; outside the ship camera nothing moves.
+    let mut v = View::default();
+    v.enter_ship();
+    v.ship_rate = (full, 0.0);
+    v.ship_keys(FreeMove::default(), 0.5);
+    assert_eq!(v.ship_rate.0, 0.0);
+    let mut other = View::default();
+    other.ship_keys(right, 1.0);
+    assert_eq!(other.ship_rate, (0.0, 0.0));
+    // Tilting up lowers the eye, within the orbit's limit.
+    let mut v = View::default();
+    v.enter_ship();
+    let up = FreeMove {
+        tilt: 1.0,
+        ..FreeMove::default()
+    };
+    for _ in 0..600 {
+        v.ship_keys(up, 0.01);
+    }
+    // The eye's lowest is the camera's highest elevation turned over.
+    let lowest = -v.cameras.ship.clamp_pitch(10.0) as f32;
+    assert!((v.ship_pitch - lowest).abs() < 1e-6 && lowest < 0.0);
+    // A camera with narrower limits: looking up at most 30°, down 10°, 40° either side of
+    // the bow; the keys stop there.
+    let mut cams = station_eye::STOCK_CAMERAS;
+    cams.ship.pitch_deg = (-10.0, 30.0);
+    cams.ship.turn.azimuth_deg = (-40.0, 40.0);
+    let mut v = View {
+        cameras: Arc::new(cams),
+        ..View::default()
+    };
+    v.enter_ship();
+    v.ship_yaw = 0.0;
+    let up_right = FreeMove {
+        turn: 1.0,
+        tilt: 1.0,
+        ..FreeMove::default()
+    };
+    for _ in 0..600 {
+        v.ship_keys(up_right, 0.01);
+    }
+    assert!((f64::from(v.ship_pitch) + 30f64.to_radians()).abs() < 1e-6);
+    let look = -f64::from(v.ship_yaw);
+    assert!((opensh_core::angle::wrap_pi(look) - 40f64.to_radians()).abs() < 1e-6);
+    let down = FreeMove {
+        tilt: -1.0,
+        ..FreeMove::default()
+    };
+    for _ in 0..600 {
+        v.ship_keys(down, 0.01);
+    }
+    assert!((f64::from(v.ship_pitch) - 10f64.to_radians()).abs() < 1e-6);
+}
+
+#[test]
+fn the_lens_effects_follow_the_active_camera() {
+    let mut v = View::default();
+    // Stock: the periscopes carry them, the bridge, guns, ship and free cameras do not.
+    for (mode, some) in [
+        (ViewMode::Periscope, true),
+        (ViewMode::ObsPeriscope, true),
+        (ViewMode::Uzo, false),
+        (ViewMode::Bridge, false),
+        (ViewMode::DeckGun, false),
+        (ViewMode::Ship, false),
+        (ViewMode::Free, false),
+        (ViewMode::External, false),
+    ] {
+        v.mode = mode;
+        assert_eq!(v.lens_effects().is_some(), some, "{mode:?}");
+    }
+    let fx = station_eye::CameraEffects {
+        drops_s: 15.0,
+        blur_s: 15.0,
+        radius_m: 1.0,
+    };
+    let mut cams = station_eye::STOCK_CAMERAS;
+    cams.optic_effects.binocular = Some(fx);
+    v.cameras = Arc::new(cams);
+    v.mode = ViewMode::Bridge;
+    assert_eq!(v.lens_effects(), None);
+    v.zoomed = true;
+    assert_eq!(v.lens_effects(), Some(fx));
 }
 
 #[test]

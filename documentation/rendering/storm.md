@@ -82,13 +82,31 @@ holds, runs down (`WaterSpeed` × 0.016 picture heights per second, `RUN_OFF_PER
 picture is shifted by the map × `DifractionCoef` of the picture's height and blurred by a
 ring of six samples at the data's `MaxBlurMipMap` texel size.
 
-Wetness (`opensh::sky::LensWater`, *our choice*): the rain's intensity in the views through
-a lens in the open — the periscopes, the bridge (camera and binoculars), the UZO, the guns'
-sights; the outside cameras stay dry (no drops on the external views).
-A periscope dipped under the sea comes up fully wet and sheds it over 4 s (`LENS_DRY_S`); a
-crest rising within 1 m below the lens (`LENS_WAVE_REACH`, *our choice*: a wave washing
-over the bridge, a periscope head just clearing the sea) wets it as far as it came near
-(1 at the lens), drying the same way. The drops run on the wall clock.
+Wetness (`opensh::sky::LensWater`): the rain's intensity in the views through a lens in the
+open — the periscopes, the bridge (camera and binoculars), the UZO, the guns' sights (*our
+choice*; the outside cameras stay dry in rain, no drops on the external views).
+
+**Drops and dip blur from the sea** (`sky::DipTimers`): only a camera whose library chain
+carries `CameraEffects` (`data/Library/Cameras.dat`, *data*: `DropsDuration`,
+`BlurDuration`, `Radius` in model units of 10 m; `station_eye::CameraEffects`) takes them:
+stock the two periscopes (4 s, 3 s, 0.3 m); OAE also the UZO (10 s, 10 s, 1 m), the
+binoculars (15 s, 15 s, 1 m), the bridge camera (2 s, 1 s, 1 m), the deck gun (4 s, 4 s,
+0.3 m) and the ship camera (1.6 s, 1 s, 0.3 m), its periscopes' blur 1 s; GWX as OAE with its
+own durations, the observation periscope 5 s and 4 s, and the external free camera (1.6 s,
+0.8 s, 0.3 m). From the lens's height over the sea under it, each frame (the rule
+*reference*):
+- coming out after being under: the drops at full strength (`DropsDuration` left);
+- above, the last height within `Radius`: at least `(1 − height / Radius)` of them;
+- going under after being above: the blur at full strength (`BlurDuration` left);
+- below, the last depth within `Radius`: at least `(1 + depth / Radius)` of it;
+- each strength is the time left over its duration, falling to 0.
+
+The drops' strength is the lens's wetness where it is more than the rain's (an outside camera
+with the controller shows them alone while there are any); none are drawn under the sea. The
+blur goes through the scene's blur (the periscope's motion blur's input; the larger of the
+two): its strength × the main blur effect's full radius, 2^`MaxBlurMipMap` px (*data*,
+`Effects.cfg [BlurEffect]`, 16 px in every set). Another camera starts dry and sharp. The
+drops and blur run on the wall clock.
 
 **Spray at the lens** (`effects::particles::lens_spray`, `storm::SprayLens::wetness`): the
 particles of each frame's effects that come near the eye wet the lens too, in the views
@@ -137,8 +155,10 @@ stores none). Without the mask the deck blends as a whole.
 | Storm strength | storm deck share × rain | our choice |
 | `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
 | `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |
-| `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life, `LENS_DRY_S` | 10, 0.45, 0.016, 4–8 s, 4 s | our choice |
-| `LENS_WAVE_REACH`, `LENS_SPRAY_FULL`, `LENS_SPRAY_DRY_S` | 1 m, 2, 4 s | our choice |
+| `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life | 10, 0.45, 0.016, 4–8 s | our choice |
+| `CameraEffects` `DropsDuration`, `BlurDuration`, `Radius` | per camera (above) | data (`Cameras.dat`) |
+| Drop and dip-blur rule | full on crossing, `1 ∓ depth / Radius` near the surface | reference |
+| `LENS_SPRAY_FULL`, `LENS_SPRAY_DRY_S` | 2, 4 s | our choice |
 | Spray reach: bow droplets, column, dome, shell splash, other spray | the packs' `DropletsMinimumDistance` (OAE 1, 20, 15, 10, 5 m; GWX 1 m for the bow); else 1.5, 15, 10, 6, 4 m | data (pairing ours); else our choice |
 | Transition mask, span | `CloudsTransition.tga`, 2 × the far distance | data; span our choice |
 | `WX_WIPE_EDGE` | 0.06 | our choice |

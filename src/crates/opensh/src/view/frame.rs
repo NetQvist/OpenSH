@@ -38,7 +38,10 @@ impl View {
             _ => own,
         };
         match (self.mode, ridden) {
-            (ViewMode::Ship, Some(boat)) => self.ship_frame(boat),
+            (ViewMode::Ship, Some(boat)) => {
+                let target = self.look_target.and_then(|id| pose_of(poses, id));
+                self.ship_frame(boat, target)
+            }
             (mode, Some(boat)) if mode.first_person() => self.first_person_frame(mode, boat),
             _ => self.orbit_frame(poses, player, own),
         }
@@ -77,38 +80,49 @@ impl View {
         }
     }
 
-    /// The ship camera: an orbit round the ridden ship.
-    fn ship_frame(&self, boat: &UnitPose) -> ViewFrame {
-        // Orbit round the ship, the azimuth counted from its heading: it rides
-        // with the hull. The orbit's yaw turns the other way from a compass
-        // bearing (0 south of the target, a quarter turn east of it).
+    /// The ship camera: an orbit round the ridden ship, its azimuth always counted from her
+    /// bow (`station_eye::TurnLimits::azimuth`: wrapped, within the camera's limits, locked on
+    /// `target`'s bearing where the camera is `Targetable`). Its up is the true vertical, or
+    /// with [`View::ship_loose`] her tilted up: the whole view rolls and pitches with her.
+    fn ship_frame(&self, boat: &UnitPose, target: Option<&UnitPose>) -> ViewFrame {
+        use opensh_sim::pose::pose_rotation;
+        // The orbit's yaw turns the other way from a compass bearing (0 south of the
+        // target, a quarter turn east of it); the eye at `ship_yaw` looks along `-ship_yaw`
+        // from the bow.
+        let bearing = target.map(|t| {
+            let d = t.position - boat.position;
+            opensh_core::angle::bearing_of(d) - boat.heading
+        });
+        let look = self.ship_turn().azimuth(-f64::from(self.ship_yaw), bearing);
         let orbit = Orbit {
             target: Vec3::ZERO,
-            yaw: if self.ship_loose {
-                self.ship_yaw
-            } else {
-                self.ship_yaw - boat.heading as f32
-            },
+            yaw: -look as f32 - boat.heading as f32,
             pitch: self.ship_pitch,
             distance: self.ship_distance,
             fov_y: self.ship_fov(),
         };
-        let eye = orbit.eye();
+        let mut camera = Camera::look_at(
+            orbit.eye(),
+            Vec3::ZERO,
+            self.ship_fov(),
+            (self.ship_distance * 0.002).max(0.1),
+            FAR,
+        );
+        if self.ship_loose {
+            let tilt = pose_rotation(boat.heading, boat.pitch, boat.roll)
+                * pose_rotation(boat.heading, 0.0, 0.0).inverse();
+            camera.position = tilt * camera.position;
+            camera.rotation = tilt * camera.rotation;
+        }
         ViewFrame {
-            camera: Camera::look_at(
-                eye,
-                Vec3::ZERO,
-                self.ship_fov(),
-                (self.ship_distance * 0.002).max(0.1),
-                FAR,
-            ),
+            bearing: bearing_of(-camera.position),
+            camera,
             origin: if self.ship_surface {
                 let p = boat.position;
                 DVec3::new(p.x, p.y.max(0.0), p.z) + DVec3::Y * 2.0
             } else {
                 boat.position + DVec3::Y * 2.0
             },
-            bearing: bearing_of(-eye),
             hidden: None,
             mode: ViewMode::Ship,
             optic: false,

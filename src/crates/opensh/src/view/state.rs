@@ -165,7 +165,6 @@ impl View {
     /// external and free cameras along `heading` (compass, radians).
     pub fn look_ahead(&mut self, heading: f64) {
         match self.mode {
-            ViewMode::Ship if self.ship_loose => self.ship_yaw = -(heading as f32),
             ViewMode::Ship => self.ship_yaw = 0.0,
             // The orbit's yaw 0 stands south of the target looking north; positive moves
             // the camera east (see [`View::yaw`]): it looks along `heading` at `-heading`.
@@ -244,9 +243,9 @@ impl View {
         let f = from.frame(poses, player);
         let fwd = f.camera.forward();
         self.free_eye = f.origin + f.camera.position.as_dvec3();
-        self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
         self.free_yaw = bearing_of(fwd);
         self.free_pitch = f64::from(fwd.y.clamp(-1.0, 1.0)).asin();
+        self.clamp_free();
         self.start_free();
     }
 
@@ -267,10 +266,12 @@ impl View {
         self.ship_on(None);
     }
 
-    /// Puts the ship camera on `ship` (`None`: the player's boat) at the start view.
+    /// Puts the ship camera on `ship` (`None`: the player's boat) at the start view, its
+    /// horizon as its camera's `Tight` gives (level in every set).
     pub fn ship_on(&mut self, ship: Option<UnitId>) {
         self.ship_focus = ship;
-        self.ship_loose = false;
+        self.ship_loose = !self.cameras.ship.turn.tight;
+        self.ship_rate = (0.0, 0.0);
         self.ship_yaw = SHIP_START_YAW;
         self.ship_pitch = SHIP_START_PITCH;
         self.ship_distance = SHIP_DISTANCE;
@@ -295,17 +296,81 @@ impl View {
         self.ship_fit_pending = false;
     }
 
-    /// The ship camera between riding with the ship (tight) and holding its compass
-    /// bearing (the data's `Cam_tight_toggle`, *our reading*); `heading`: the ridden ship's
-    /// (radians), so the picture stays where it is at the switch.
-    pub fn toggle_ship_tight(&mut self, heading: f64) {
-        let h = heading as f32;
-        self.ship_yaw = if self.ship_loose {
-            self.ship_yaw + h
-        } else {
-            self.ship_yaw - h
-        };
+    /// The ship camera's horizon between level (the true vertical up) and rolling and
+    /// pitching with the ridden ship (her tilted up): the data's `Cam_tight_toggle`. The
+    /// azimuth stays counted from her bow either way.
+    pub fn toggle_ship_tight(&mut self) {
         self.ship_loose = !self.ship_loose;
+    }
+
+    /// The ship camera's turning: its camera's limits and `Tight`, `Targetable`
+    /// (`station_eye::TurnLimits`).
+    pub fn ship_turn(&self) -> station_eye::TurnLimits {
+        self.cameras.ship.turn
+    }
+
+    /// The ship camera's keys for `seconds` (wall time, so the same under time compression):
+    /// Home / End move it away or back ([`Self::ship_move`]); the turn and tilt keys swing it
+    /// round and over as a drag does, never inverted, at the camera's keyed rate
+    /// (`station_eye::StationCamera::turn_rate`, else [`SHIP_TURN_FALLBACK`]) per second of
+    /// full input, the rate following the keys ([`approach_rate`]). Elevation within the
+    /// camera's limits and the orbit's.
+    pub fn ship_keys(&mut self, m: FreeMove, seconds: f64) {
+        if self.mode != ViewMode::Ship || !(seconds.is_finite() && seconds > 0.0) {
+            return;
+        }
+        self.ship_move(m.rise, seconds);
+        let full = self.cameras.ship.turn_rate.unwrap_or(SHIP_TURN_FALLBACK);
+        let (yaw, pitch) = self.ship_rate;
+        self.ship_rate = (
+            approach_rate(yaw, m.turn * full, seconds),
+            approach_rate(pitch, m.tilt * full, seconds),
+        );
+        // As a drag: right (+) swings the eye the orbit's negative way, up (+) lowers it
+        // so the view tilts up. The eye at `ship_yaw` looks along `-ship_yaw` from the bow,
+        // held within the camera's azimuth limits as the frame shows it.
+        let yaw = f64::from(self.ship_yaw) - self.ship_rate.0 * seconds;
+        let look = self.ship_turn().azimuth(-yaw, None);
+        self.ship_yaw = (-look as f32).rem_euclid(std::f32::consts::TAU);
+        // The orbit's pitch is the eye's height angle, the view's elevation turned over: the
+        // camera's elevation limits apply to its negative.
+        let pitch = f64::from(self.ship_pitch) - self.ship_rate.1 * seconds;
+        let limit = f64::from(opensh_render::camera::MAX_PITCH);
+        let held = -self.cameras.ship.clamp_pitch(-pitch);
+        self.ship_pitch = held.clamp(-limit, limit) as f32;
+    }
+
+    /// The external free camera's caps (its `FreeMove` node, `station_eye::FreeCamera`).
+    pub fn free_caps(&self) -> station_eye::FreeCaps {
+        self.cameras.free.caps
+    }
+
+    /// Holds the free camera within its caps: the pitch within ±`MaxAngle`, the height
+    /// between [`FREE_DEPTH`] and `MaxHeight` above the sea.
+    pub(super) fn clamp_free(&mut self) {
+        let caps = self.free_caps();
+        let p = caps.max_pitch();
+        self.free_pitch = self.free_pitch.clamp(-p, p);
+        let top = caps.max_height_m.max(FREE_DEPTH);
+        self.free_eye.y = self.free_eye.y.clamp(FREE_DEPTH, top);
+    }
+
+    /// The lens effects of the active camera (`station_eye::CameraEffects`: drops and dip
+    /// blur), if its library camera carries them: the optic's, the bridge's, a gun's or its
+    /// sight's, the ship camera's, the free camera's.
+    pub fn lens_effects(&self) -> Option<station_eye::CameraEffects> {
+        let c = &*self.cameras;
+        match self.mode {
+            ViewMode::Periscope => c.optic_effects.periscope,
+            ViewMode::ObsPeriscope => c.optic_effects.obs_periscope,
+            ViewMode::Uzo => c.optic_effects.uzo,
+            ViewMode::Bridge if self.zoomed => c.optic_effects.binocular,
+            ViewMode::Bridge => c.bridge.effects,
+            ViewMode::DeckGun | ViewMode::Flak => self.gun_camera().and_then(|g| g.effects),
+            ViewMode::Ship => c.ship.effects,
+            ViewMode::Free => c.free.effects,
+            _ => None,
+        }
     }
 
     /// Moves the free camera by `m` over `seconds` (wall time). The forward / back key
@@ -319,7 +384,8 @@ impl View {
         }
         let speed = if m.speed > 0.0 { m.speed } else { 1.0 };
         self.free_yaw = (self.free_yaw + m.turn * FREE_TURN * seconds).rem_euclid(TAU);
-        self.free_pitch = (self.free_pitch + m.tilt * FREE_TURN * seconds).clamp(-1.5, 1.5);
+        self.free_pitch += m.tilt * FREE_TURN * seconds;
+        self.clamp_free();
         let (s, c) = self.free_yaw.sin_cos();
         // North = −Z, east = +X.
         let right = DVec3::new(c, 0.0, s);
@@ -349,7 +415,7 @@ impl View {
             let dir = m.rise.signum();
             self.free_eye.y += dir * FREE_STEP_HEIGHT / FREE_STEP_SECONDS * seconds;
         }
-        self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
+        self.clamp_free();
     }
 
     /// Home (`+1`) moves the ship camera away from the boat, End (`−1`) back (*our choice*)

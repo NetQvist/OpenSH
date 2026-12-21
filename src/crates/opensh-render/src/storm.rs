@@ -178,8 +178,7 @@ impl SprayLens {
 pub const LENS_SPRAY_FULL: f32 = 2.0;
 
 /// How long (s, the lens clock) the spray's water takes to run off without the packs'
-/// `DropletsMaxDuration` (`LensSprayReach::dry_s`). *Our choice*, as a dipped periscope's
-/// (`opensh::sky::LENS_DRY_S`).
+/// `DropletsMaxDuration` (`LensSprayReach::dry_s`). *Our choice*.
 pub const LENS_SPRAY_DRY_S: f32 = 4.0;
 
 /// One lightning sprite as the shader reads it (`precip.wgsl` `FlashSprite`).

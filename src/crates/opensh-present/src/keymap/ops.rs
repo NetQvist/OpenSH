@@ -123,8 +123,8 @@ pub enum KeyOp {
     /// The ship camera on a unit: the TDC's locked target, else the external camera's
     /// unit, else the player's boat (the data's `Camera_on_unit`; no key in any set).
     CameraOnUnit,
-    /// The ship camera between riding with its unit's heading and holding its compass
-    /// bearing (the data's `Cam_tight_toggle`; no key in any set; *our reading*).
+    /// The ship camera's horizon between level and rolling and pitching with the ridden ship
+    /// (the data's `Cam_tight_toggle`; no key in any set).
     TightCamera,
     /// The console page opened or closed (the data's `Console`, Scroll Lock).
     Console,

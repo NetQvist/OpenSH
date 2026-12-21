@@ -64,8 +64,9 @@ const DRAG_SPEED: f32 = 0.005;
 const LOOK_SPEED: f64 = 0.003;
 /// Orbit distance limits (metres).
 const ORBIT_DISTANCE: (f32, f32) = (5.0, 20_000.0);
-/// Free camera height limits (metres above sea level): 50 m above and 300 m below the sea.
-pub const FREE_HEIGHT: (f64, f64) = (-300.0, 50.0);
+/// Free camera: the lowest it goes (metres; 300 m below the sea, *our choice*). The highest
+/// and the pitch limit are its `FreeMove` caps (`station_eye::FreeCamera`, [`View::free_caps`]).
+pub const FREE_DEPTH: f64 = -300.0;
 /// Free camera: acceleration of the forward / back movement while the key is held
 /// (m/s², so the distance is `78 t²`; Shift ×5, Ctrl ×0.2). Tuned: 0.2 s still over the fore
 /// deck, 0.6 s just short of the stem, 0.7 s about a boat's width ahead of it (3 / 28 / 38 m).
@@ -110,6 +111,14 @@ pub const SHIP_START_PITCH: f32 = 0.37;
 /// Ship camera: Home / End speed (metres per second, away / closer). Home is the observer's
 /// account; End as the way back is *our choice*.
 const SHIP_ZOOM_SPEED: f32 = 30.0;
+/// Ship camera: how fast the keyed turn rate follows the keys (per second): each step the rate
+/// moves `min(1, SHIP_TURN_RESPONSE × dt)` of the way to the keys' rate (*reference*; about
+/// 0.1 s to settle).
+pub const SHIP_TURN_RESPONSE: f64 = 10.0;
+/// Ship camera: the keyed turn rate at full input (radians per second) where its chain has no
+/// `SphericalMove` rate (`station_eye::StationCamera::turn_rate`; every set's is 120°/s, so
+/// this is that, *data*).
+pub const SHIP_TURN_FALLBACK: f64 = 120.0 * std::f64::consts::PI / 180.0;
 /// The menu string of the free camera's title (`EXTERNAL VIEW`), as the station's.
 pub const FREE_TITLE: u32 = 3701;
 /// The menu string of the ship camera's title (`SHIP CAMERA`).
@@ -128,6 +137,16 @@ pub fn free_ramp_distance(t: f64) -> f64 {
 }
 
 pub use opensh_player::view::ViewMode;
+
+/// One step of a keyed turn rate towards the keys' rate `input` over `dt` seconds:
+/// `rate + (input − rate) × min(1, SHIP_TURN_RESPONSE × dt)` (*reference*), so the turn
+/// starts and stops over about a tenth of a second at any frame rate.
+pub fn approach_rate(rate: f64, input: f64, dt: f64) -> f64 {
+    if !(dt.is_finite() && dt > 0.0) {
+        return rate;
+    }
+    rate + (input - rate) * (SHIP_TURN_RESPONSE * dt).min(1.0)
+}
 
 /// Where an optic was left: its train relative to the bow, its elevation and its power.
 /// Each periscope keeps its own ([`View::scope_aims`]): the two are separate instruments,
@@ -200,12 +219,18 @@ pub struct View {
     /// Free camera: direction and seconds Home / End has been held, and the steps taken.
     pub free_rise: (f64, f64, u32),
     /// Ship camera azimuth relative to the ship's heading (radians, 0 = astern,
-    /// [`SHIP_START_YAW`] the starboard beam).
+    /// [`SHIP_START_YAW`] the starboard beam): always counted from the bow.
     pub ship_yaw: f32,
-    /// The ship camera holds its compass bearing instead of riding with the ship's heading
-    /// (the data's `Cam_tight_toggle`; then [`Self::ship_yaw`] is a bearing in the orbit's
-    /// convention).
+    /// The ship camera's view is built on the ridden ship's tilted up, the horizon rolling
+    /// and pitching with her; else on the true vertical, a level horizon (the camera's
+    /// `Tight` off or on; the data's `Cam_tight_toggle` flips it, [`View::toggle_ship_tight`]).
     pub ship_loose: bool,
+    /// The ship camera's keyed turn rates (yaw, pitch; radians per second), following the
+    /// keys ([`approach_rate`]).
+    pub ship_rate: (f64, f64),
+    /// The unit a `Targetable` camera's azimuth locks onto (`None`: no lock;
+    /// `station_eye::TurnLimits::azimuth`). The ship camera's chain is `Targetable` in no set.
+    pub look_target: Option<UnitId>,
     /// The ship the ship camera rides (`,` steps through the ships); `None`: the player's
     /// boat.
     pub ship_focus: Option<UnitId>,
@@ -276,6 +301,8 @@ impl Default for View {
             free_rise: (0.0, 0.0, 0),
             ship_yaw: SHIP_START_YAW,
             ship_loose: false,
+            ship_rate: (0.0, 0.0),
+            look_target: None,
             ship_focus: None,
             ship_pitch: SHIP_START_PITCH,
             ship_distance: SHIP_DISTANCE,

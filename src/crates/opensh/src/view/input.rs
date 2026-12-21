@@ -37,7 +37,8 @@ impl View {
                 // 2026-12-13): left turns left, up looks up.
                 let (yaw, pitch) = drag_turn(dx, dy, LOOK_SPEED);
                 self.free_yaw = (self.free_yaw + yaw).rem_euclid(TAU);
-                self.free_pitch = (self.free_pitch + pitch).clamp(-1.5, 1.5);
+                self.free_pitch += pitch;
+                self.clamp_free();
             }
             _ => {
                 let k = LOOK_SPEED / f64::from(self.magnification());
@@ -79,7 +80,7 @@ impl View {
                 let (sp, cp) = self.free_pitch.sin_cos();
                 let view = DVec3::new(s * cp, sp, -c * cp);
                 self.free_eye += view * f64::from(lines) * FREE_WHEEL_STEP;
-                self.free_eye.y = self.free_eye.y.clamp(FREE_HEIGHT.0, FREE_HEIGHT.1);
+                self.clamp_free();
             }
             // The data's `Cam_wheel_zoom`: the zoom levels; the ship camera has none in
             // stock, where the wheel does nothing (the observer's account), the packs' four.

@@ -174,6 +174,11 @@ impl Renderer {
         self.scene_blur = radius.max(0.0);
     }
 
+    /// The scene's blur radius in pixels set for this frame ([`Self::set_scene_blur`]).
+    pub fn scene_blur(&self) -> f32 {
+        self.scene_blur
+    }
+
     /// Darkens the main view's 3D picture toward black by this share (0 = none, 1 = black;
     /// clamped), under the interface layer and overlay: the fade of a near blast. Set it
     /// every frame.

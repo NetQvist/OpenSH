@@ -30,29 +30,93 @@ fn night_exposure_falls_after_the_twilight() {
     assert!(night_exposure(-11.5) < 1.0 && night_exposure(-11.5) > NIGHT_EXPOSURE);
 }
 
+/// The stock periscopes' lens: 4 s of drops, 3 s of blur, 0.3 m (`Radius` 0.03).
+const SCOPE_LENS: crate::station_eye::CameraEffects = crate::station_eye::CameraEffects {
+    drops_s: 4.0,
+    blur_s: 3.0,
+    radius_m: 0.3,
+};
+
+fn lens(mode: crate::view::ViewMode, effects: bool) -> LensCamera {
+    LensCamera {
+        mode,
+        rain: wet_lens_view(mode),
+        effects: effects.then_some(SCOPE_LENS),
+    }
+}
+
 #[test]
-fn the_lens_wets_in_rain_and_after_a_dip() {
+fn the_lens_wets_in_rain_but_outside_cameras_stay_dry() {
+    use crate::view::ViewMode as M;
     let mut l = LensWater::default();
-    assert_eq!(l.update(0.1, true, 5.0, 0.4), Some(0.4));
+    let bridge = lens(M::Bridge, false);
+    assert_eq!(l.update(0.1, bridge, 5.0, 0.4).wet, Some(0.4));
+    assert_eq!(l.update(0.1, lens(M::External, false), 5.0, 0.4).wet, None);
     assert_eq!(
-        l.update(0.1, false, 5.0, 0.4),
-        None,
-        "outside cameras stay dry"
-    );
-    assert_eq!(
-        l.update(0.1, true, -0.5, 0.0),
+        l.update(0.1, bridge, -0.5, 0.4).wet,
         None,
         "no drops under the sea"
     );
-    let after = l.update(1.0, true, 5.0, 0.0).unwrap();
-    assert!((after - (1.0 - 1.0 / LENS_DRY_S)).abs() < 1e-5);
-    assert_eq!(l.update(LENS_DRY_S, true, 5.0, 0.0), Some(0.0));
-    assert!((l.clock - (0.3 + 1.0 + f64::from(LENS_DRY_S))).abs() < 1e-6);
-    // A crest rising near the lens throws water on it, then it dries.
-    let wet = l.update(0.1, true, 0.25 * LENS_WAVE_REACH, 0.0).unwrap();
-    assert!((wet - 0.75).abs() < 1e-5);
-    let later = l.update(1.0, true, 5.0, 0.0).unwrap();
-    assert!((later - (0.75 - 1.0 / LENS_DRY_S)).abs() < 1e-5);
+    // A camera without lens effects gets no drops from the sea: only the rain's.
+    assert_eq!(l.update(0.1, bridge, 5.0, 0.0).wet, Some(0.0));
+    let at_the_surface = l.update(0.1, bridge, 0.0, 0.0);
+    assert_eq!((at_the_surface.wet, at_the_surface.blur), (Some(0.0), 0.0));
+    assert!((l.clock - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn drops_after_coming_out_and_near_the_surface() {
+    use crate::view::ViewMode as M;
+    let scope = lens(M::Periscope, true);
+    let mut l = LensWater::default();
+    l.update(0.1, scope, -1.0, 0.0);
+    // Out of the sea: full drops, fading over `DropsDuration`.
+    assert_eq!(l.update(0.1, scope, 0.5, 0.0).wet, Some(1.0));
+    let wet = l.update(1.0, scope, 2.0, 0.0).wet.unwrap();
+    assert!((wet - 0.75).abs() < 1e-6, "{wet}");
+    assert_eq!(l.update(3.0, scope, 2.0, 0.0).wet, Some(0.0));
+    // Above, the last height within `Radius`: at least (1 − depth / Radius) of them.
+    l.update(0.1, scope, 0.1, 0.0);
+    let wet = l.update(0.1, scope, 0.15, 0.0).wet.unwrap();
+    assert!((wet - 0.5).abs() < 1e-6, "{wet}");
+    // From farther up, a dip towards the surface throws no water.
+    l.update(5.0, scope, 2.0, 0.0);
+    assert_eq!(l.update(0.1, scope, 0.15, 0.0).wet, Some(0.0));
+    // The rain's wetness shows where it is more.
+    assert_eq!(l.update(0.1, scope, 2.0, 0.6).wet, Some(0.6));
+    // An outside camera with lens effects: the drops alone, none once they ran off.
+    let ship = lens(M::Ship, true);
+    let mut l = LensWater::default();
+    l.update(0.1, ship, -1.0, 0.9);
+    assert_eq!(l.update(0.1, ship, 1.0, 0.9).wet, Some(1.0));
+    assert_eq!(l.update(5.0, ship, 1.0, 0.9).wet, None);
+}
+
+#[test]
+fn going_under_blurs_the_lens() {
+    use crate::view::ViewMode as M;
+    let scope = lens(M::Periscope, true);
+    let mut l = LensWater::default();
+    l.update(0.1, scope, 1.0, 0.0);
+    // Under the sea after being above: full blur, fading over `BlurDuration`.
+    assert_eq!(l.update(0.1, scope, -0.5, 0.0).blur, 1.0);
+    let blur = l.update(1.5, scope, -2.0, 0.0).blur;
+    assert!((blur - 0.5).abs() < 1e-6, "{blur}");
+    assert_eq!(l.update(2.0, scope, -2.0, 0.0).blur, 0.0);
+    // Below, the last depth within `Radius`: at least (1 + depth / Radius) of it.
+    l.update(0.1, scope, -0.1, 0.0);
+    let blur = l.update(0.1, scope, -0.15, 0.0).blur;
+    assert!((blur - 0.5).abs() < 1e-6, "{blur}");
+    // No blur without the controller, nor in another camera's first frame.
+    let mut l = LensWater::default();
+    let bare = lens(M::Periscope, false);
+    l.update(0.1, bare, 1.0, 0.0);
+    assert_eq!(l.update(0.1, bare, -0.5, 0.0).blur, 0.0);
+    l.update(0.1, scope, 1.0, 0.0);
+    assert_eq!(
+        l.update(0.1, lens(M::ObsPeriscope, true), -0.5, 0.0).blur,
+        0.0
+    );
 }
 
 #[test]

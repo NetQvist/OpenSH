@@ -217,7 +217,8 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   numpad 9/3 tilt, a held left drag turns left/right and tilts up/down with the mouse, not
   inverted, the wheel moves 10 m (*ours*); the keys are the data set's movement commands
   (`game/controls.md`, "The data's own keys"); kept
-  between 300 m below and 50 m above the sea. While it is active those keys move the camera
+  between 300 m below the sea and its `FreeMove` `MaxHeight` above it, its pitch within
+  `MaxAngle` (`game/controls.md`, "Free camera"). While it is active those keys move the camera
   (Home/End then do not set the torpedo depth); letter keys stay boat orders. `--view free`
   starts in it (headless: from the external orbit given by `--yaw/--pitch/--distance`).
 - **Ship camera** (F12 then `,`, label SHIP CAMERA; `ViewMode::Ship`): orbits the own boat
