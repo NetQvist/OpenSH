@@ -373,6 +373,42 @@ pub fn drag_turn(dx: f32, dy: f32, k: f64) -> (f64, f64) {
     (f64::from(dx) * k, -f64::from(dy) * k)
 }
 
+/// The units the player's own sensors hold now, in id order without repeats: the watch's
+/// and periscopes' contacts (`Snapshot::contacts`), the hydrophone's
+/// (`PlayerView::sound_contacts`) and the radar's (`PlayerView::radar`). Units known only
+/// by radio are not among them.
+pub fn own_sensor_contacts(snap: &opensh_sim::Snapshot) -> Vec<UnitId> {
+    let mut ids: Vec<UnitId> = snap.contacts.iter().map(|c| c.target).collect();
+    if let Some(p) = &snap.player {
+        ids.extend(p.sound_contacts.iter().map(|c| c.target));
+        if let Some(r) = &p.radar {
+            ids.extend(r.contacts.iter().map(|c| c.target));
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The units the external and ship cameras' next / previous keys step through, in id
+/// order: the player's own boat (`player`), always, and each other unit that `pick`
+/// accepts and the player's own sensors hold (`held`, [`own_sensor_contacts`]). An
+/// undetected unit, or one known only by radio, is never in it; a sinking ship stays in
+/// it while she is held. With no contacts it is the boat alone. Without a player boat
+/// (no own sensors: a scenario with none) every unit `pick` accepts is in it.
+pub fn held_units(
+    units: &[opensh_sim::snapshot::UnitView],
+    player: Option<UnitId>,
+    held: &[UnitId],
+    pick: impl Fn(&opensh_sim::snapshot::UnitView) -> bool,
+) -> Vec<UnitId> {
+    units
+        .iter()
+        .filter(|u| Some(u.id) == player || (pick(u) && (player.is_none() || held.contains(&u.id))))
+        .map(|u| u.id)
+        .collect()
+}
+
 /// The unit after (`forward`) or before `current` among `ids`, wrapping.
 pub fn cycle(ids: &[UnitId], current: Option<UnitId>, forward: bool) -> Option<UnitId> {
     if ids.is_empty() {

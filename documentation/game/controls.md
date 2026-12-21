@@ -145,6 +145,19 @@ order), `-` turns the view along the boat's heading (a first-person view over th
 ship camera from astern, the external and free cameras along the heading); they replace
 OpenSH's former `=` / `-` time compression. **`;`** (`Snorkel_depth`, a crew order, string
 1033 "Snorkel depth"): the snorkel raised and the boat to its depth (`Command::Snorkel`).
+**The cameras' next and previous units** (`,` / `.` in the external camera, `,` in the ship
+camera; `view::held_units`, then `view::cycle`): they step, in id order and wrapping, through
+the player's own boat and the units the player's own sensors hold now
+(`view::own_sensor_contacts`: the watch's and periscopes' contacts, `Snapshot::contacts`, the
+hydrophone's, `PlayerView::sound_contacts`, and the radar's, `PlayerView::radar`).
+An undetected unit is never reached, nor a unit known only by radio (the map's radio
+reports); torpedoes are never picked (the event camera follows them), and the ship camera
+picks only ships and boats. A sinking ship stays pickable while she is held. With no contact
+the camera stays on the boat; a focus on a unit no longer held steps back into the list
+(*ours*: the list is read at the key press). A scenario without a player boat has no own
+sensors: there the keys step through every unit they pick (*ours*). The remote camera's
+`,` / `.` (the weapons in flight) and "No external view" (the keys do nothing) are separate
+rules.
 **Commands with no key in any set** that do what OpenSH already does (the controls page
 lists them for binding): `Maintain_current_depth`, `Navigation_map`, `Attack_map`,
 `Captain_log`, `Radio_messages`, `Free_camera`, `Open_torpedo_tube`, `Close_torpedo_tube`,

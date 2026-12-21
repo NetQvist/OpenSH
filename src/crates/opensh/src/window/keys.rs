@@ -446,17 +446,16 @@ impl Game {
                 );
             }
             // In the ship camera `,` steps it to the next ship (observed: it stays the ship
-            // camera, on the next ship's starboard side).
+            // camera, on the next ship's starboard side): the boat and the ships and boats
+            // the player's own sensors hold (`view::held_units`).
             KeyCode::Comma if self.view.mode == ViewMode::Ship => {
                 if let Some(snap) = self.link.latest() {
-                    let ids: Vec<_> = snap
-                        .units
-                        .iter()
-                        .filter(|u| {
-                            u.alive && matches!(u.kind, UnitKind::Ship | UnitKind::Submarine)
-                        })
-                        .map(|u| u.id)
-                        .collect();
+                    let ids = crate::view::held_units(
+                        &snap.units,
+                        self.link.player_id(),
+                        &crate::view::own_sensor_contacts(&snap),
+                        |u| matches!(u.kind, UnitKind::Ship | UnitKind::Submarine),
+                    );
                     let current = self.view.ship_focus.or(self.link.player_id());
                     let next = cycle(&ids, current, true);
                     self.view
@@ -465,14 +464,15 @@ impl Game {
             }
             KeyCode::Comma | KeyCode::Period => {
                 if let Some(snap) = self.link.latest() {
-                    // Own boat and ships; torpedoes are not picked (observed: `>` cycles
+                    // The own boat and the units the player's own sensors hold
+                    // (`view::held_units`); torpedoes are not picked (observed: `>` cycles
                     // the boat and the ships only; the event camera follows torpedoes).
-                    let ids: Vec<_> = snap
-                        .units
-                        .iter()
-                        .filter(|u| u.kind != UnitKind::Torpedo)
-                        .map(|u| u.id)
-                        .collect();
+                    let ids = crate::view::held_units(
+                        &snap.units,
+                        self.link.player_id(),
+                        &crate::view::own_sensor_contacts(&snap),
+                        |u| u.kind != UnitKind::Torpedo,
+                    );
                     let current = self.view.focus.or(self.link.player_id());
                     self.view.focus = cycle(&ids, current, code == KeyCode::Period);
                     self.view.set_mode(ViewMode::External);

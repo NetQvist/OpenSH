@@ -1024,3 +1024,128 @@ fn cycling_wraps() {
     assert_eq!(cycle(&ids, None, true), Some(UnitId(0)));
     assert_eq!(cycle(&[], None, true), None);
 }
+
+/// Units for the camera filter: the boat (0), a ship held (1), an undetected ship (2), a
+/// ship known only by radio (3, never in the contact list), a held torpedo (4) and a held
+/// sinking ship (5).
+fn camera_units() -> Vec<opensh_sim::snapshot::UnitView> {
+    use opensh_sim::UnitKind;
+    use opensh_sim::snapshot::UnitView;
+    let unit = |id: u32, kind: UnitKind, alive: bool| UnitView {
+        id: UnitId(id),
+        kind,
+        alive,
+        ..UnitView::default()
+    };
+    vec![
+        unit(0, UnitKind::Submarine, true),
+        unit(1, UnitKind::Ship, true),
+        unit(2, UnitKind::Ship, true),
+        unit(3, UnitKind::Ship, true),
+        unit(4, UnitKind::Torpedo, true),
+        unit(5, UnitKind::Ship, false),
+    ]
+}
+
+fn held(ids: &[u32]) -> Vec<UnitId> {
+    ids.iter().map(|&i| UnitId(i)).collect()
+}
+
+#[test]
+fn the_external_camera_steps_through_the_boat_and_held_contacts_only() {
+    let units = camera_units();
+    let not_torpedo = |u: &opensh_sim::snapshot::UnitView| u.kind != opensh_sim::UnitKind::Torpedo;
+    let ids = held_units(&units, Some(UnitId(0)), &held(&[1, 4, 5]), not_torpedo);
+    // The undetected ship (2) and the radio-only one (3) are skipped, the torpedo is not
+    // picked, the held sinking ship stays.
+    assert_eq!(ids, [UnitId(0), UnitId(1), UnitId(5)]);
+    // From the boat the next key reaches the held ship, then the sinking one, then back.
+    assert_eq!(cycle(&ids, Some(UnitId(0)), true), Some(UnitId(1)));
+    assert_eq!(cycle(&ids, Some(UnitId(1)), true), Some(UnitId(5)));
+    assert_eq!(cycle(&ids, Some(UnitId(5)), true), Some(UnitId(0)));
+}
+
+#[test]
+fn the_own_boat_is_always_in_the_camera_list() {
+    let units = camera_units();
+    // Even where the pick would refuse its kind, and whether or not it is a contact.
+    let ships_only = |u: &opensh_sim::snapshot::UnitView| u.kind == opensh_sim::UnitKind::Ship;
+    let ids = held_units(&units, Some(UnitId(0)), &held(&[0, 2]), ships_only);
+    assert_eq!(ids, [UnitId(0), UnitId(2)]);
+}
+
+#[test]
+fn with_no_contacts_the_camera_stays_on_the_boat() {
+    let units = camera_units();
+    let ids = held_units(&units, Some(UnitId(0)), &[], |_| true);
+    assert_eq!(ids, [UnitId(0)]);
+    assert_eq!(cycle(&ids, Some(UnitId(0)), true), Some(UnitId(0)));
+    assert_eq!(cycle(&ids, Some(UnitId(0)), false), Some(UnitId(0)));
+    // A focus left on a unit no longer held comes back to the boat.
+    assert_eq!(cycle(&ids, Some(UnitId(2)), true), Some(UnitId(0)));
+}
+
+#[test]
+fn every_own_sensor_holds_units_for_the_camera() {
+    use opensh_sim::sensors::acoustic::{
+        Aspect, ContactClass, RangeClass, SoundContactView, SpeedClass,
+    };
+    use opensh_sim::sensors::radar::{RadarContactView, RadarView};
+    use opensh_sim::snapshot::PlayerView;
+    let sound = |id: u32| SoundContactView {
+        target: UnitId(id),
+        bearing: 0.0,
+        class: ContactClass::Merchant,
+        speed: SpeedClass::Slow,
+        closing: false,
+        aspect: Aspect::default(),
+        range: RangeClass::Long,
+    };
+    let echo = |id: u32| RadarContactView {
+        target: UnitId(id),
+        bearing: 0.0,
+        range: 5000.0,
+        kind: opensh_sim::UnitKind::Ship,
+        age: 0.0,
+    };
+    let radar = RadarView {
+        name: String::new(),
+        on: true,
+        working: true,
+        beam: 0.0,
+        previous_beam: 0.0,
+        beam_width: 0.1,
+        mode: Default::default(),
+        max_range: 10_000.0,
+        windows: Vec::new(),
+        revolving: true,
+        contacts: vec![echo(6), echo(1)],
+        clutter: Default::default(),
+        clutter_range: 0.0,
+    };
+    let snap = opensh_sim::Snapshot {
+        contacts: vec![opensh_sim::sensors::ContactView {
+            target: UnitId(1),
+            bearing: 0.0,
+            range: 1000.0,
+        }],
+        player: Some(PlayerView {
+            sound_contacts: vec![sound(7), sound(1)],
+            radar: Some(radar),
+            ..PlayerView::default()
+        }),
+        ..opensh_sim::Snapshot::default()
+    };
+    // The watch's (1), the hydrophone's (7) and the radar's (6) contacts, once each and in
+    // id order; a unit known only by radio is in none of the lists.
+    assert_eq!(own_sensor_contacts(&snap), held(&[1, 6, 7]));
+    assert!(own_sensor_contacts(&opensh_sim::Snapshot::default()).is_empty());
+}
+
+#[test]
+fn without_a_player_boat_the_camera_steps_through_every_picked_unit() {
+    let units = camera_units();
+    let not_torpedo = |u: &opensh_sim::snapshot::UnitView| u.kind != opensh_sim::UnitKind::Torpedo;
+    let ids = held_units(&units, None, &[], not_torpedo);
+    assert_eq!(ids, held(&[0, 1, 2, 3, 5]));
+}

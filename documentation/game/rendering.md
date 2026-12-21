@@ -200,7 +200,8 @@
 
 - **Cameras** (`view.rs`):
   - external: orbit around the focused unit (default the player's boat), mouse drag and
-    wheel; `,`/`.` cycle the focus through all units; on another unit than the own boat
+    wheel; `,`/`.` cycle the focus through the own boat and the units the player's own sensors hold
+    (`game/controls.md`); on another unit than the own boat
     the orbit's centre stays at least 2 m above the sea (`SUNK_FOCUS_HEIGHT`, *our
     choice*): a sinking ship's camera stays over the place she went down, with her
     debris, slick and smoke, instead of following the hull into the dark (the own boat is
