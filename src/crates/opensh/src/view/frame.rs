@@ -1,8 +1,25 @@
 use super::*;
+use crate::station_eye::{CameraSway, Jolt, JoltKind, Mount};
+use opensh_gamesound::concussion;
+use opensh_sim::{SimEvent, SimEventKind, Snapshot};
 
 /// Rise in metres when looking over the watch on either bow (our fit).
 /// The eye stays on its mount ahead and reaches full height at 45 degrees.
 const BRIDGE_RISE: f64 = 0.11;
+
+/// A near blast's screen fade `age` seconds after it (0..1 of its depth): the two stages,
+/// down over [`FADE_DOWN`] and back over [`FADE_BACK`].
+pub fn blast_fade(age: f64) -> f64 {
+    if age.is_nan() || age < 0.0 {
+        0.0
+    } else if age < FADE_DOWN {
+        age / FADE_DOWN
+    } else if age < FADE_DOWN + FADE_BACK {
+        1.0 - (age - FADE_DOWN) / FADE_BACK
+    } else {
+        0.0
+    }
+}
 
 impl View {
     /// The viewpoint for the given poses.
@@ -98,8 +115,10 @@ impl View {
         }
     }
 
-    /// A first-person view from the boat's model: periscope, UZO, bridge, a gun's sight.
-    fn first_person_frame(&self, mode: ViewMode, boat: &UnitPose) -> ViewFrame {
+    /// The eye of a first-person `mode` in the boat's model space, whether it is the
+    /// model's (it rides with the hull; a fixed height above the reference point stays
+    /// level) and the rest direction relative to the bow (a gun's).
+    fn station_eye_local(&self, mode: ViewMode) -> (DVec3, bool, f64) {
         // Eye in the boat's model space: the drawn head of the periscope looked
         // through, the model's UZO / watch position, a gun's sight; else a fixed
         // height above the reference point.
@@ -142,10 +161,25 @@ impl View {
         } else {
             DVec3::Y * BRIDGE_EYE_HEIGHT
         });
-        let eye =
-            opensh_sim::pose::pose_rotation(boat.heading, boat.pitch, boat.roll).as_dquat() * local;
+        (local, model_eye.is_some(), rest)
+    }
+
+    /// The eye of a first-person `mode` relative to the boat's reference point (mission
+    /// frame), the rest direction and whether the eye is the model's.
+    fn station_eye_offset(&self, mode: ViewMode, boat: &UnitPose) -> (DVec3, f64, bool) {
+        let (local, model, rest) = self.station_eye_local(mode);
         // Mounts ride with the hull; a fixed height stays level.
-        let eye = if model_eye.is_some() { eye } else { local };
+        let eye = if model {
+            opensh_sim::pose::pose_rotation(boat.heading, boat.pitch, boat.roll).as_dquat() * local
+        } else {
+            local
+        };
+        (eye, rest, model)
+    }
+
+    /// A first-person view from the boat's model: periscope, UZO, bridge, a gun's sight.
+    fn first_person_frame(&self, mode: ViewMode, boat: &UnitPose) -> ViewFrame {
+        let (eye, rest, model) = self.station_eye_offset(mode, boat);
         let station_cam = self.gun_camera().or(self.bridge_camera());
         let fov_y = match (self.optic(), station_cam) {
             (Some(o), _) => periscope::fov_y(o, o.magnification(self.zoomed), self.optic_radius),
@@ -154,18 +188,7 @@ impl View {
         };
         let near = station_cam.map_or(0.2, |c| c.near.clamp(0.05, 1.0));
         let bearing = (boat.heading + rest + self.look).rem_euclid(TAU);
-        // The horizon rocks with the hull: the hull's tilt (its pose without the
-        // heading, a share of it) turns the whole view.
-        // Stabilised aiming views keep the horizon level (`View::stabilize`).
-        let share = if self.stabilize && self.aiming() {
-            0.0
-        } else {
-            HULL_TILT_SHARE
-        };
-        let tilt =
-            opensh_sim::pose::pose_rotation(boat.heading, boat.pitch * share, boat.roll * share)
-                * opensh_sim::pose::pose_rotation(boat.heading, 0.0, 0.0).inverse();
-        let rotation = tilt
+        let rotation = self.hull_turn(mode, boat)
             * Quat::from_rotation_y(-bearing as f32)
             * Quat::from_rotation_x(self.look_pitch as f32);
         ViewFrame {
@@ -181,10 +204,132 @@ impl View {
             // The own boat stays in every optic (the periscope sees its deck, bow
             // and wake); only without the model's mount would the UZO's eye sit
             // inside the tower.
-            hidden: (mode == ViewMode::Uzo && model_eye.is_none()).then_some(boat.id),
+            hidden: (mode == ViewMode::Uzo && !model).then_some(boat.id),
             mode: self.mode,
             optic: self.optic().is_some(),
         }
+    }
+
+    /// How the hull and the camera's pendulums turn a first-person view (applied before the
+    /// look's own turn): the hull's pitch and roll in full (the camera rides with it), the
+    /// mechanical pendulum's swing against it and the jolts' kicks, both about the hull's
+    /// axes. Stabilised aiming views (`View::stabilize`) drop the hull's part, its tilt and
+    /// the swing it drives, and keep the kicks.
+    fn hull_turn(&self, mode: ViewMode, boat: &UnitPose) -> Quat {
+        use opensh_sim::pose::pose_rotation;
+        let stabilised = self.stabilize && self.aiming();
+        let (swing, kick) = if self.sway_mode == Some(mode) {
+            (self.sway.hull_swing(), self.sway.kick_swing())
+        } else {
+            ([0.0; 2], [0.0; 2])
+        };
+        let level = pose_rotation(boat.heading, 0.0, 0.0).inverse();
+        let tilt = if stabilised {
+            Quat::IDENTITY
+        } else {
+            pose_rotation(boat.heading, boat.pitch, boat.roll) * level
+        };
+        let (pitch, roll) = if stabilised {
+            (kick[0], kick[1])
+        } else {
+            (swing[0] + kick[0], swing[1] + kick[1])
+        };
+        tilt * pose_rotation(boat.heading, pitch, roll) * level
+    }
+
+    /// The active first-person camera's pendulums: its library camera's (the bridge's, a
+    /// gun's). A camera without a shock pendulum of its own (the bridge, the periscopes, the
+    /// UZO and binoculars, whose chains carry none) borrows the deck gun's (*ours*: a near
+    /// blast kicks every station).
+    pub fn camera_sway(&self) -> CameraSway {
+        let own = self
+            .gun_camera()
+            .or(self.bridge_camera())
+            .map_or(CameraSway::NONE, |c| c.sway);
+        CameraSway {
+            mech: own.mech,
+            shock: own.shock.or(self.cameras.deck_gun.sway.shock),
+        }
+    }
+
+    /// The simulation's blasts and collisions for the camera (`snap`: the state after
+    /// them): a blast near the player's boat (`opensh_gamesound::concussion::near_blast`)
+    /// jolts the camera with its impact and fades the screen; a collision of the boat jolts
+    /// it with its closing speed (*ours*: the speed as the collision's strength), from the
+    /// other hull. Call with every batch of events.
+    pub fn on_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
+        let Some((id, at)) = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.unit(p.id))
+            .map(|u| (u.id, u.position))
+        else {
+            return;
+        };
+        for e in events {
+            let t = e.tick.seconds();
+            if let Some(near) = concussion::near_blast(&e.kind, at) {
+                self.near_blasts.push((t, near.closeness));
+                self.sway.jolt(Jolt {
+                    at: t,
+                    from: near.position,
+                    kind: JoltKind::Blast {
+                        impact: near.impact,
+                    },
+                });
+            } else if let SimEventKind::Collision { a, b, speed } = e.kind {
+                let other = match (a == id, b == id) {
+                    (true, _) => b,
+                    (_, true) => a,
+                    _ => continue,
+                };
+                if let Some(u) = snap.unit(other) {
+                    self.sway.jolt(Jolt {
+                        at: t,
+                        from: u.position,
+                        kind: JoltKind::Collision { strength: speed },
+                    });
+                }
+            }
+        }
+        let now = snap.tick.seconds();
+        self.near_blasts
+            .retain(|(t, _)| now - t < FADE_DOWN + FADE_BACK);
+    }
+
+    /// Moves the first-person camera's pendulums to the shown time `time` (simulation
+    /// seconds) for the poses shown (`station_eye::SwayState::advance`): the jolts due push,
+    /// the mount's motion and gravity pull. Call once a frame before [`Self::frame`]. Another
+    /// view, or none, starts them again at rest.
+    pub fn advance_sway(&mut self, poses: &[UnitPose], player: Option<UnitId>, time: f64) {
+        let boat = player.and_then(|p| pose_of(poses, p));
+        let Some(boat) = boat.filter(|_| self.mode.first_person()) else {
+            self.sway.restart();
+            self.sway_mode = None;
+            return;
+        };
+        if self.sway_mode != Some(self.mode) {
+            self.sway.restart();
+            self.sway_mode = Some(self.mode);
+        }
+        let (eye, _, _) = self.station_eye_offset(self.mode, boat);
+        let mount = Mount {
+            at: time,
+            position: boat.position + eye,
+            hull: opensh_sim::pose::pose_rotation(boat.heading, boat.pitch, boat.roll).as_dquat(),
+        };
+        let sway = self.camera_sway();
+        self.sway.advance(&sway, &mount);
+    }
+
+    /// How far near blasts darken the screen at shown time `time` (0 clear .. 1 black): the
+    /// deepest of the blasts' two-stage fades ([`blast_fade`]), each [`FADE_DEPTH`] × its
+    /// closeness. A pure function of the blasts seen ([`Self::on_events`]).
+    pub fn screen_fade(&self, time: f64) -> f32 {
+        self.near_blasts
+            .iter()
+            .map(|&(t, closeness)| blast_fade(time - t) * closeness * FADE_DEPTH)
+            .fold(0.0, f64::max) as f32
     }
 
     /// The external orbit camera round the focused unit.

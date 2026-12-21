@@ -119,8 +119,9 @@
     origin are both unchanged.
   - Wave motion of units: the simulation's heave, pitch and roll in the snapshot poses
     (`simulation/sea.md`, "Sea"; the same field, seed and time as the drawn sea), none for
-    a dived boat. The first-person eyes ride with the hull and the view tilts with 0.6 of
-    its pitch and roll (`view::HULL_TILT_SHARE`, *guess*): the horizon rocks on the bridge.
+    a dived boat. The first-person eyes ride with the hull and the view tilts with its
+    pitch and roll, swung by the camera's pendulums ("Cameras", below): the horizon rocks
+    on the bridge.
     `UnitView::heave` keeps the wave share of `position.y` and `wave_pitch` and
     `wave_roll` that of the pitch and roll, so the hull-in-water effects read the
     calm-water deck along the whole hull.
@@ -217,7 +218,7 @@
     drawn (its deck, bow, stern and wake when looking fore or aft); UZO (`U`): the bridge eye (below), own boat drawn (hidden
     only for a model without a UZO mount, whose eye would sit inside the tower). Optics, fields and zoom levels: "Periscope and TDC".
   - deck gun (F10) and flak (F11): first person at the gun's camera dummy (below);
-    `Tab` or the wheel step the zoom. The eye rides with the boat's pose (the view tilts with part of it, above)
+    `Tab` or the wheel step the zoom. The eye rides with the boat's pose (the view tilts with it, below)
     and with the gun: the gun looked from trains and elevates to the view (at its own
     speed and limits) and its camera dummy moves with it (`rendering/moving-parts.md`, "Gun mounts").
   - eyes from the boat's model (`HullShape::of`, `station_eye.rs` in `opensh-present`, `View::set_eyes`): the
@@ -254,5 +255,40 @@
     −10..70°, bridge −30..90°), `CameraParams.Clip` the near plane. The deck gun's zoom
     steps: 1× at the gun camera, then the sight camera's steps above 1× with the page's
     sight frame (our reading; the 1× has no frame).
+  - sway and jolts (`station_eye::{CameraSway, SwayState}`, `View::advance_sway`,
+    `View::on_events`, `View::hull_turn`): a first-person view turns with the hull's
+    pitch and roll, then by its camera chain's pendulums about the hull's axes (pitch and
+    roll only, no yaw). Both pendulums are read from the chain (*data*: `CElasticPendulum`
+    `Elasticity`, `Dumper`, `MaxAngle`, and `Coef`); the spring is `Elasticity` × 9.81, the
+    damping 2√spring × `Dumper`, steps of at most 1/30 s, each angle held at ±`MaxAngle`
+    (*reference*). The mechanical pendulum (`MechShocksPendulum`) hangs along the up axis
+    plus the mount's motion over g, capped at length 1 (*reference*; the motion taken as
+    the mount's acceleration from its last three places, *our reading*), so it swings
+    against the hull's tilt; collisions push it by `min(max(0.1/d, 1) × strength, 7)` and
+    hits above an energy of 10,000 by `min(energy × 1e-5, 7)` (*reference*). The shock pendulum (`ShocksCollision`) is pushed by every
+    near blast and collision by `min(impact × Coef × 0.2, 50)`, away from where it came
+    from (*reference*). A push adds push × 1/30 rad/s to the swing (*our reading*). In the
+    three sets' libraries the mechanical pendulum sits only on the room cameras (fore,
+    aft, radio room, conning tower, its periscope station; OAE and GWX also the free
+    command room camera), which the interior view does not swing yet; the bridge, UZO,
+    binocular and periscope chains carry none, so those views ride rigidly with the hull
+    (`RotSpring` on the bridge chain is not read). The gun chains carry a shock pendulum
+    (stock deck gun and sight: `Elasticity` 50, `Dumper` 0.9, `MaxAngle` 45°, `Coef` 0.2;
+    2 cm: 35, 0.95, 15°, 0.2; 3.7 cm: 45, 1, 45°, 0.03); a camera without one borrows the
+    deck gun's (*ours*: a near blast kicks every station). A blast is near by the
+    concussion's rule (`audio/mixing-rules.md`, "Concussion"); its impact is the strength
+    falling with the square of the distance beyond 5 m; a collision's strength is its
+    closing speed, from the other hull (*ours*). Stabilised aiming views ("No stabilize
+    view" off) drop the hull's part, its tilt and the swing it drives, and keep the
+    kicks. The pendulums are a function of the shown poses, the events and the time step;
+    another view, a step back in time or a step over 0.25 s starts them at rest (*ours*).
+  - near blasts (`View::screen_fade`, `view::frame::blast_fade`): a two-stage fade toward
+    black (*reference*), down over 0.15 s and back over 1.5 s, as deep as 0.8 × the blast's
+    closeness (1 at the boat, 0 at the edge of the near range; the times and depth
+    *guess*), the deepest of the blasts; the compression drop is the attention rule for
+    explosions within 2 km (`simulation/attention.md`). The window does not call
+    `View::on_events`, `View::advance_sway` or `View::screen_fade` yet, and the renderer
+    has no fade input: without them the views ride rigidly with the hull and nothing
+    kicks or fades.
 
 Effects, sinking ships, gunfire and air combat, star shells and hedgehogs: `rendering-effects.md`.

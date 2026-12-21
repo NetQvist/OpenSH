@@ -189,14 +189,12 @@ fn the_horizon_rocks_with_the_hull() {
     let level = view.frame(&[b], Some(UnitId(0))).camera.rotation;
     b.roll = 0.2;
     let rolled = view.frame(&[b], Some(UnitId(0))).camera.rotation;
-    // Looking ahead, the view's up turns about the line of sight by the share of the
-    // roll; the bearing stays.
+    // Looking ahead, the view's up turns about the line of sight by the whole roll (the
+    // bridge camera's chain has no mechanical pendulum: it rides rigidly with the hull);
+    // the bearing stays.
     let (up0, up1) = (level * Vec3::Y, rolled * Vec3::Y);
     let angle = up0.angle_between(up1);
-    assert!(
-        (f64::from(angle) - 0.2 * HULL_TILT_SHARE).abs() < 1e-3,
-        "{angle}"
-    );
+    assert!((f64::from(angle) - 0.2).abs() < 1e-3, "{angle}");
     let (f0, f1) = (level * Vec3::NEG_Z, rolled * Vec3::NEG_Z);
     assert!(f0.angle_between(f1) < 1e-3);
 }
@@ -215,10 +213,222 @@ fn stabilised_aiming_views_hold_the_horizon() {
     // "No stabilize view": the optic rocks with the hull as the bridge does.
     view.stabilize = false;
     let angle = (level * Vec3::Y).angle_between(up(&view));
+    assert!((f64::from(angle) - 0.2).abs() < 1e-3, "{angle}");
+}
+
+/// A pendulum let go at `start` radians of roll: the times it crosses zero going either
+/// way and the largest swing past zero, over `seconds` in 60 Hz frames.
+fn free_swing(p: &station_eye::Pendulum, start: f64, seconds: f64) -> (Vec<f64>, f64) {
+    let mut s = station_eye::Swing {
+        angle: [0.0, start],
+        rate: [0.0; 2],
+    };
+    let (dt, mut t) = (1.0 / 60.0, 0.0);
+    let (mut crossings, mut overshoot) = (Vec::new(), 0.0_f64);
+    while t < seconds {
+        let before = s.angle[1];
+        s.advance(p, [0.0; 2], 1.0, dt);
+        t += dt;
+        if before.signum() != s.angle[1].signum() && before != 0.0 {
+            crossings.push(t);
+        }
+        if s.angle[1] < 0.0 {
+            overshoot = overshoot.max(-s.angle[1]);
+        }
+    }
+    (crossings, overshoot)
+}
+
+#[test]
+fn pendulum_period_and_damping_follow_the_controller() {
+    // Elasticity 1: the spring g, a period of about 2 s.
+    let light = station_eye::Pendulum::new(1.0, 0.05, 90.0, 0.5);
+    assert!((light.spring() - 9.81).abs() < 1e-12);
+    assert!((light.period() - 2.006).abs() < 1e-3);
+    let (crossings, _) = free_swing(&light, 0.1, 8.0);
+    let period = crossings[3] - crossings[1];
+    assert!((period - light.period()).abs() < 0.05, "{period}");
+    // Dumper 0.7: damping 2√spring × 0.7, one small overshoot (about 4.6 % for that
+    // ratio) and still after.
+    let heavy = station_eye::Pendulum::new(1.0, 0.7, 90.0, 0.5);
+    assert!((heavy.damping() - 2.0 * 9.81_f64.sqrt() * 0.7).abs() < 1e-12);
+    let (_, overshoot) = free_swing(&heavy, 0.1, 6.0);
+    assert!((overshoot / 0.1 - 0.046).abs() < 0.015, "{overshoot}");
+}
+
+#[test]
+fn a_frame_is_cut_into_steps_of_at_most_a_thirtieth() {
+    let p = station_eye::Pendulum::new(50.0, 0.9, 45.0, 0.2);
+    let start = station_eye::Swing {
+        angle: [0.0, 0.05],
+        rate: [0.3, 0.0],
+    };
+    let mut once = start;
+    once.advance(&p, [0.0; 2], 1.0, 0.2);
+    let mut steps = start;
+    for _ in 0..6 {
+        steps.advance(&p, [0.0; 2], 1.0, 1.0 / 30.0);
+    }
+    assert_eq!(once, steps);
+    // Held at MaxAngle, the rate stopped there.
+    let mut hard = station_eye::Swing::default();
+    hard.push([1.0, 0.0], 1.0e4);
+    hard.advance(&p, [0.0; 2], 1.0, 1.0 / 30.0);
+    assert!((hard.angle[0] - 45f64.to_radians()).abs() < 1e-12);
+    assert_eq!(hard.rate[0], 0.0);
+}
+
+/// A still mount at the origin, the hull rolled by `roll`, at time `at`.
+fn still_mount(at: f64, roll: f64) -> station_eye::Mount {
+    station_eye::Mount {
+        at,
+        position: DVec3::ZERO,
+        hull: opensh_sim::pose::pose_rotation(0.0, 0.0, roll).as_dquat(),
+    }
+}
+
+#[test]
+fn a_shock_kick_decays() {
+    let sway = station_eye::STOCK_CAMERAS.deck_gun.sway;
+    let mut state = station_eye::SwayState::default();
+    state.advance(&sway, &still_mount(0.0, 0.0));
+    // A blast 10 m to starboard at the waterline.
+    state.jolt(station_eye::Jolt {
+        at: 0.05,
+        from: DVec3::new(10.0, 0.0, 0.0),
+        kind: station_eye::JoltKind::Blast { impact: 250.0 },
+    });
+    let mut peak = 0.0_f64;
+    let mut t = 0.0;
+    while t < 1.5 {
+        t += 1.0 / 60.0;
+        state.advance(&sway, &still_mount(t, 0.0));
+        peak = peak.max(state.kick_swing()[1].abs());
+    }
+    assert!(peak > 1e-3, "{peak}");
+    assert!(state.kick_swing()[1].abs() < 0.01 * peak);
+    assert_eq!(state.kick_swing()[0], 0.0);
+    assert!(state.pending().is_empty());
+    // The push: min(impact × Coef × 0.2, 50).
+    let shock = sway.shock.unwrap();
+    assert!((shock.shock_push(250.0) - 10.0).abs() < 1e-12);
+    assert_eq!(shock.shock_push(1.0e6), 50.0);
+}
+
+#[test]
+fn a_mechanical_pendulum_hangs_plumb_in_a_heeled_hull() {
+    let sway = station_eye::CameraSway {
+        mech: Some(station_eye::Pendulum::new(1.0, 0.7, 45.0, 0.5)),
+        shock: None,
+    };
+    let mut state = station_eye::SwayState::default();
+    state.advance(&sway, &still_mount(0.0, 0.0));
+    // The hull heels 0.2 rad and stays: the camera swings back to level within seconds.
+    let mut t = 0.0;
+    while t < 6.0 {
+        t += 1.0 / 60.0;
+        state.advance(&sway, &still_mount(t, 0.2));
+    }
     assert!(
-        (f64::from(angle) - 0.2 * HULL_TILT_SHARE).abs() < 1e-3,
-        "{angle}"
+        (state.hull_swing()[1] + 0.2).abs() < 1e-3,
+        "{:?}",
+        state.hull_swing()
     );
+    // A camera without one rides rigidly with the hull.
+    let mut rigid = station_eye::SwayState::default();
+    rigid.advance(&station_eye::CameraSway::NONE, &still_mount(0.0, 0.2));
+    rigid.advance(&station_eye::CameraSway::NONE, &still_mount(0.1, 0.2));
+    assert_eq!(rigid.hull_swing(), [0.0; 2]);
+}
+
+fn blast_snapshot(t: u64) -> opensh_sim::Snapshot {
+    use opensh_sim::snapshot::{PlayerView, UnitView};
+    let b = boat(0.0);
+    opensh_sim::Snapshot {
+        index: Default::default(),
+        removed_oil: Vec::new(),
+        tick: opensh_sim::Tick(t),
+        units: vec![UnitView {
+            id: b.id,
+            kind: opensh_sim::UnitKind::Submarine,
+            position: b.position,
+            ..UnitView::default()
+        }],
+        player: Some(PlayerView {
+            id: b.id,
+            ..PlayerView::default()
+        }),
+        contacts: Vec::new(),
+        depth_charges: Vec::new(),
+        weather: None,
+        sea_scale: Default::default(),
+        hazards: Default::default(),
+        land: Vec::new(),
+        clock_shift_s: 0,
+    }
+}
+
+#[test]
+fn a_near_blast_kicks_even_a_stabilised_view_and_fades_the_screen() {
+    let b = boat(0.0);
+    let mut view = View {
+        mode: ViewMode::Uzo,
+        ..View::default()
+    };
+    let level = view.frame(&[b], Some(b.id)).camera.rotation;
+    view.advance_sway(&[b], Some(b.id), 0.0);
+    let snap = blast_snapshot(1);
+    let blast = opensh_sim::SimEvent {
+        tick: snap.tick,
+        kind: opensh_sim::SimEventKind::Explosion {
+            position: b.position + DVec3::new(15.0, 0.0, 0.0),
+            strength: 1000.0,
+        },
+    };
+    view.on_events(&[blast], &snap);
+    let at = snap.tick.seconds();
+    assert_eq!(view.near_blasts.len(), 1);
+    // A far one is not near.
+    let far = opensh_sim::SimEvent {
+        tick: snap.tick,
+        kind: opensh_sim::SimEventKind::Explosion {
+            position: b.position + DVec3::new(500.0, 0.0, 0.0),
+            strength: 1000.0,
+        },
+    };
+    view.on_events(&[far], &snap);
+    assert_eq!(view.near_blasts.len(), 1);
+    // The UZO has no shock pendulum of its own: it borrows the deck gun's.
+    assert_eq!(
+        view.camera_sway().shock,
+        station_eye::STOCK_CAMERAS.deck_gun.sway.shock
+    );
+    let mut t = 0.0;
+    let mut kicked = 0.0_f32;
+    while t < at + 0.3 {
+        t += 1.0 / 60.0;
+        view.advance_sway(&[b], Some(b.id), t);
+        let up = view.frame(&[b], Some(b.id)).camera.rotation * Vec3::Y;
+        kicked = kicked.max((level * Vec3::Y).angle_between(up));
+    }
+    assert!(kicked > 1e-3, "{kicked}");
+    // The fade: two stages, down then back.
+    let closeness = view.near_blasts[0].1;
+    let depth = (FADE_DEPTH * closeness) as f32;
+    assert_eq!(view.screen_fade(at - 0.01), 0.0);
+    assert!((view.screen_fade(at + FADE_DOWN) - depth).abs() < 1e-6);
+    assert!((view.screen_fade(at + FADE_DOWN * 0.5) - 0.5 * depth).abs() < 1e-6);
+    assert!((view.screen_fade(at + FADE_DOWN + 0.5 * FADE_BACK) - 0.5 * depth).abs() < 1e-6);
+    assert_eq!(view.screen_fade(at + FADE_DOWN + FADE_BACK), 0.0);
+}
+
+#[test]
+fn the_blast_fade_has_two_stages() {
+    assert_eq!(frame::blast_fade(-0.1), 0.0);
+    assert_eq!(frame::blast_fade(0.0), 0.0);
+    assert!((frame::blast_fade(FADE_DOWN) - 1.0).abs() < 1e-12);
+    assert!((frame::blast_fade(FADE_DOWN + FADE_BACK * 0.25) - 0.75).abs() < 1e-12);
+    assert_eq!(frame::blast_fade(FADE_DOWN + FADE_BACK), 0.0);
 }
 
 #[test]

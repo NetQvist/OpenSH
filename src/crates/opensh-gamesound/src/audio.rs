@@ -5,7 +5,8 @@
 //! the diving and surfacing sounds, hull creaks by depth (`opensh_audio::creaks`), ambience
 //! beds by place and weather, the crew's spoken reports ([`crate::speech`], queued by
 //! `opensh_audio::speaker`) and the music
-//! (`opensh_audio::music`, situation from [`crate::music`]).
+//! (`opensh_audio::music`, situation from [`crate::music`]). A blast near the boat rings in
+//! the ears and holds every bus down for a while ([`crate::concussion`]).
 //!
 //! Timers run on simulation time (deterministic headless runs); voice lines on the audio
 //! clock. Randomness comes from one seeded generator.
@@ -29,6 +30,7 @@ use opensh_formats::music::MusicConfig;
 use opensh_sim::{SimEvent, SimEventKind, Snapshot, Tick, UnitId, UnitKind};
 use opensh_vfs::Vfs;
 
+use crate::concussion::{self, Concussion};
 use crate::music::MusicDirector;
 use crate::sound_map::{self, CueContext, DiveState};
 use crate::speech::{self, Mood, Report, VoiceCast};
@@ -83,6 +85,11 @@ pub const VOLUME_STEP: f32 = 0.1;
 pub const MENU_TRACK: &str = "Menu.Music.Track1";
 /// Music is silent above this time compression (like effects and ambience; voice stays).
 const MUSIC_MAX_COMPRESSION: u32 = 8;
+/// The buses and the concussion ring follow its envelope with this ramp (s; *ours*: about a
+/// frame, so the steps do not click).
+const CONCUSSION_RAMP: f32 = 0.05;
+/// The concussion ring's fade when its envelope ends (s; *ours*).
+const RING_STOP_FADE: f32 = 0.1;
 
 /// Where the sound goes (`--audio`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,6 +251,10 @@ pub struct GameAudio {
     /// One-shot sound effects start only at or below this time compression (the data's
     /// `[TIME COMPRESSION] SoundEffects`; `None`: always). Loops go on above it.
     one_shot_max: Option<u32>,
+    /// The concussion's envelope ([`crate::concussion`]).
+    concussion: Concussion,
+    /// The concussion ring's voice and its record's level.
+    ring: Option<(VoiceId, f32)>,
 }
 
 /// The clocks, the pause and the time compression the mix follows.
@@ -397,6 +408,8 @@ impl GameAudio {
             interface: InterfaceVoices::default(),
             gramophone: crate::gramophone::Gramophone::default(),
             one_shot_max: None,
+            concussion: Concussion::default(),
+            ring: None,
         };
         let folder = crate::gramophone::Gramophone::folder(&game.audio);
         game.gramophone =
@@ -578,10 +591,12 @@ impl GameAudio {
     }
 
     /// The master and bus volumes in effect: the options, the mute key, the time
-    /// compression's shares and the headphones (music and the gramophone, both on the
-    /// music bus, are muted on the hydrophone: `sound_map::heard_on_headphones`).
+    /// compression's shares, the headphones (music and the gramophone, both on the
+    /// music bus, are muted on the hydrophone: `sound_map::heard_on_headphones`) and the
+    /// concussion's ducking of every bus (`concussion::duck_gain`).
     pub fn bus_volumes(&self) -> (f32, [(Bus, f32); 4]) {
         let o = self.options;
+        let duck = concussion::duck_gain(self.concussion.level());
         let master = if self.muted { 0.0 } else { o.master };
         let music = if self.headphones.worn.is_some()
             && !sound_map::heard_on_headphones(sound_map::MixLayer::Music)
@@ -593,10 +608,10 @@ impl GameAudio {
         (
             master,
             [
-                (Bus::Speech, o.speech),
-                (Bus::Music, music),
-                (Bus::Effects, o.effects * self.run.mix.0),
-                (Bus::Ambience, o.ambience * self.run.mix.1),
+                (Bus::Speech, o.speech * duck),
+                (Bus::Music, music * duck),
+                (Bus::Effects, o.effects * self.run.mix.0 * duck),
+                (Bus::Ambience, o.ambience * self.run.mix.1 * duck),
             ],
         )
     }
@@ -627,6 +642,7 @@ impl GameAudio {
     /// creaks and voice lines. `dt`: wall seconds since the last update (the audio clock).
     pub fn update(&mut self, frame: &AudioFrame, dt: f32) {
         self.run.clock += f64::from(dt.max(0.0));
+        let since = frame.time - self.run.time;
         self.run.time = frame.time;
         if frame.paused != self.run.paused {
             self.run.paused = frame.paused;
@@ -650,6 +666,7 @@ impl GameAudio {
                 self.apply_buses(0.5);
             }
         }
+        self.update_concussion(since);
         let ears = frame.ears;
         self.cues.ear = Some(ears.position);
         self.audio.set_listener(Listener {
@@ -702,10 +719,15 @@ impl GameAudio {
         (self.gramophone.records().len(), self.gramophone.playing())
     }
 
-    /// Stops every voice except the music.
+    /// Stops every voice except the music, and the concussion ring with its ducking.
     /// The crew's waiting lists stay (a pause stops the game clock they age on; a mission
     /// left clears them, [`GameAudio::forget_mission`]).
     fn stop_everything(&mut self, fade: f32) {
+        if self.concussion.running() {
+            self.concussion.clear();
+            self.ring = None;
+            self.apply_buses(fade);
+        }
         self.gramophone.stop(&mut self.audio);
         for bus in [Bus::Effects, Bus::Speech, Bus::Ambience] {
             self.audio.stop_all(Some(bus), fade);
@@ -751,8 +773,82 @@ impl GameAudio {
             opensh_sim::DT as f32,
         );
         self.on_events(events, snap);
+        self.concussion_events(events, snap);
         self.speak(&log.take_spoken(), snap);
         self.render_until(time);
+    }
+
+    /// The concussion ring for a batch of events (`snap`: the state after them): a blast
+    /// near the player's boat ([`concussion::near_blast`]) starts the ring or renews its
+    /// hold. Not while paused or above the one-shots' time compression.
+    pub fn concussion_events(&mut self, events: &[SimEvent], snap: &Snapshot) {
+        if self.run.paused || !self.one_shots_allowed() {
+            return;
+        }
+        let Some(boat) = snap
+            .player
+            .as_ref()
+            .and_then(|p| snap.unit(p.id))
+            .map(|u| u.position)
+        else {
+            return;
+        };
+        if !events
+            .iter()
+            .any(|e| concussion::near_blast(&e.kind, boat).is_some())
+        {
+            return;
+        }
+        if self.concussion.strike() {
+            self.start_ring();
+        }
+        self.apply_buses(CONCUSSION_RAMP);
+    }
+
+    /// The concussion's envelope `k` now (0 when no ring runs). Tests and traces.
+    pub fn concussion_level(&self) -> f64 {
+        self.concussion.level()
+    }
+
+    /// Starts the concussion ring (`concussion::RING_SOUND`) at the envelope's level.
+    fn start_ring(&mut self) {
+        let bank = self.audio.bank().clone();
+        let Some(level) = bank
+            .id(concussion::RING_SOUND)
+            .and_then(|id| bank.def(id))
+            .map(|d| d.level)
+        else {
+            tracing::debug!("sound {}: not in the table", concussion::RING_SOUND);
+            return;
+        };
+        let params = PlayParams {
+            volume: concussion::ring_gain(level, self.concussion.level()),
+            bus: Some(Bus::Effects),
+            ..PlayParams::default()
+        };
+        self.ring = self
+            .play(concussion::RING_SOUND, params)
+            .map(|v| (v, level));
+    }
+
+    /// Runs the concussion's envelope `dt` simulation seconds on: the buses' ducking and the
+    /// ring's own level follow it; the ring stops when it ends.
+    fn update_concussion(&mut self, dt: f64) {
+        if !self.concussion.running() {
+            return;
+        }
+        let ended = self.concussion.advance(dt);
+        let k = self.concussion.level();
+        if let Some((voice, level)) = self.ring {
+            if ended {
+                self.audio.stop(voice, RING_STOP_FADE);
+                self.ring = None;
+            } else {
+                self.audio
+                    .set_volume(voice, concussion::ring_heard(level, k), CONCUSSION_RAMP);
+            }
+        }
+        self.apply_buses(CONCUSSION_RAMP);
     }
 
     /// Offline output: the looping voices of `unit` sounding now, by sound-table name, with

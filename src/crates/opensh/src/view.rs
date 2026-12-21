@@ -2,7 +2,9 @@
 //! through the scene), the bridge (with binoculars), the deck and flak guns, the attack and
 //! observation periscopes and the UZO. The optics' magnifications and fields come
 //! from [`opensh_hud::periscope`]; the bridge and gun eyes and cameras from
-//! [`crate::station_eye`].
+//! [`crate::station_eye`]. A first-person view rides with the hull and swings and jolts by
+//! its camera's pendulums ([`View::advance_sway`]); a near blast fades the screen
+//! ([`View::screen_fade`]).
 //!
 //! Every frame is rendered relative to an `f64` origin: the orbit target or the
 //! eye position. Unit positions are made relative to it in `f64` before converting to `f32`
@@ -19,7 +21,7 @@ use opensh_sim::sensors::periscope::Scope;
 
 use std::sync::Arc;
 
-use crate::station_eye::{self, StationCamera, StationCameras, StationEyes};
+use crate::station_eye::{self, StationCamera, StationCameras, StationEyes, SwayState};
 use opensh_gamesound::audio::Ears;
 use opensh_gamesound::sound_map;
 use opensh_hud::periscope::{self, Optic, OpticSet};
@@ -41,11 +43,14 @@ pub const WATCH_EYE_ABOVE: f64 = 1.6;
 /// Default periscope head height above the boat's reference point in metres, until the
 /// simulation's head is known (`session::periscope_camera_height`).
 pub const PERISCOPE_HEIGHT: f64 = 7.0;
-/// Share of the hull's wave pitch and roll that tilts a first-person view (bridge, UZO,
-/// guns, periscopes): the horizon rocks with the boat, a little less than the hull
-/// (the watch keeps his head level, in part). *Guess*; no observation of the original's
-/// bridge view in a seaway yet.
-pub const HULL_TILT_SHARE: f64 = 0.6;
+/// A near blast's screen fade ([`View::screen_fade`]): the picture darkens toward black over
+/// this many seconds (the first of the two stages, *reference*; the time a *guess*).
+pub const FADE_DOWN: f64 = 0.15;
+/// The fade's second stage: the picture clears again over this many seconds (*guess*).
+pub const FADE_BACK: f64 = 1.5;
+/// The fade's depth for a blast at the boat (0 clear .. 1 black), scaled by the blast's
+/// closeness (`opensh_gamesound::concussion::NearBlast::closeness`). *Guess.*
+pub const FADE_DEPTH: f64 = 0.8;
 /// Lowest point (m above the sea level) the external camera orbits when it looks at
 /// another unit than the own boat: a sinking ship's camera stays over the place she went
 /// down (*our choice*; the original's camera on a sunk ship is not observed).
@@ -233,6 +238,12 @@ pub struct View {
     /// The data set's surfaced station cameras (`crate::profile::SetRules::cameras`; stock
     /// until the game sets its data's).
     pub cameras: Arc<StationCameras>,
+    /// The first-person camera's pendulums in motion ([`View::advance_sway`]).
+    pub sway: SwayState,
+    /// The view [`View::sway`] swings for (another view starts it again at rest).
+    pub sway_mode: Option<ViewMode>,
+    /// The near blasts seen (simulation seconds, closeness), for [`View::screen_fade`].
+    pub near_blasts: Vec<(f64, f64)>,
 }
 
 pub use opensh_player::view::FreeMove;
@@ -275,6 +286,9 @@ impl Default for View {
             remote_shot: None,
             optics: Arc::new(OpticSet::default()),
             cameras: Arc::new(station_eye::STOCK_CAMERAS),
+            sway: SwayState::default(),
+            sway_mode: None,
+            near_blasts: Vec::new(),
         }
     }
 }

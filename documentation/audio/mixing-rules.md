@@ -51,3 +51,28 @@
 
 The options screen's General / Music / FX / Speech dials map to master / Music / Effects
 (+ Ambience) / Speech.
+
+## Concussion
+
+A blast close to the player's boat rings in the ears (`opensh-gamesound/src/concussion.rs`,
+`GameAudio::concussion_events`):
+
+- **Trigger**: an `Explosion` event within `RANGE_SHARE` (2, *guess*) times its lethal reach
+  of the boat's reference point. The lethal reach is where the blast's effective charge
+  (full within 5 m, falling with the square of the distance) drops to the damage floor of
+  20: a stock depth charge (1000) about 35 m, a stock torpedo (2000) 50 m. The camera's
+  jolt and the screen fade use the same rule (`game/rendering.md`, "Cameras").
+- **Envelope** `k` (*reference*): 5.5 s long, rising from 0 to 1 over the first 0.5 s,
+  1 while more than 2 s are left, then falling to 0. A new blast while it holds or falls
+  sets the time left back to 5 s; during the rise it changes nothing. It runs on
+  simulation time and stops with a pause or when the mission is left.
+- **Ring**: the data's `Effects.Blur` record (*data*: looping, level 91, in stock, OAE and
+  GWX) starts with the envelope on the effects bus, at the level factor `0.8 + 0.2 k`, and
+  stops when it ends.
+- **Ducking** (*reference*): every bus (music, ambience, speech, effects) at the level factor
+  `1 − 0.13 k`, taken before the decibel conversion as for a sound at full level
+  (`concussion::duck_gain`: −12.2 dB at `k` = 1; the per-record level is left out, *ours*).
+  The ring's own voice carries the inverse of the effects bus's ducking, so it alone is
+  not held down. Buses and ring follow the envelope with a 0.05 s ramp (*ours*).
+- Headless runs (`GameAudio::tick`) raise it with each tick's events; the window's event
+  drain does not call `GameAudio::concussion_events` yet.

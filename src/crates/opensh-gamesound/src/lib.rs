@@ -8,6 +8,7 @@
 //! | [`audio`] | Sound: output, listener, unit loops, event one-shots, beds, creaks, voice lines, music |
 //! | [`interface`] | Interface sounds: clicks, dial turns, periscope travel, stopwatch tick, room clock |
 //! | [`ambience`] | How the beds move: wind steps and gusts, cross-fades, the hydrophone bed |
+//! | [`concussion`] | The concussion ring of a near blast and its ducking of the other sounds |
 //! | [`sound_map`] | What plays when: event cues, the listener's place, engine and bed mixes |
 //! | [`unit_sounds`] | A model's sound sources (`.dsd`) |
 //! | [`speech`] | The crew's reports as text and voice |
@@ -18,6 +19,7 @@
 
 pub mod ambience;
 pub mod audio;
+pub mod concussion;
 pub mod events;
 pub mod gramophone;
 pub mod interface;
