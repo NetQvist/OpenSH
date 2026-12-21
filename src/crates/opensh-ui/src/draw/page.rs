@@ -271,26 +271,19 @@ impl Ui {
             .map_or(0.0, |f| f.line_width(&codes))
     }
 
-    /// The font of the HUD's tooltip line (`Tip text`, the data's tooltip font), else
-    /// font 1.
+    /// The pointer tooltip's font: `Tip text` of the layout's `Tool tip` group
+    /// ([`crate::tooltip::TipLook`]), else font 1.
     pub fn tooltip_font(&self) -> u32 {
-        (0..self.tree.layout.items.len())
-            .find(|&n| {
-                self.tree.layout.items[n]
-                    .name
-                    .as_deref()
-                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("Tip text"))
-            })
-            .and_then(|n| self.tree.layout.items[n].font)
-            .unwrap_or(1)
+        crate::tooltip::TipLook::read(&self.tree).map_or(1, |l| l.font)
     }
 
-    /// A tooltip beside the pointer as the front end's hotspots show theirs (the
-    /// office's MISSION and the desk's TRANSFER):
-    /// a dark box with a thin grey frame and the label in the tooltip font, its top-left
-    /// corner `TOOLTIP_OFFSET` canvas units right of and below the pointer at `at` (screen
-    /// pixels); `scale` is canvas → screen. Kept inside `screen` (w, h). `alpha` (0..1)
-    /// fades the whole box ([`crate::tooltip::tip_alpha`]).
+    /// The pointer tooltip of a control (the HUD's and every screen's controls without a
+    /// tooltip box, the office's hotspots): the layout's `Tool tip` group
+    /// ([`crate::tooltip::TipLook`]) for the pointer at `at` (screen pixels). The `Tip box`
+    /// picture in its `Display` mode and colour, as wide as the text plus
+    /// [`crate::tooltip::TIP_BOX_MARGIN`]; the text in the `Tip text` font, colour and
+    /// `TextFlags`; `scale` is canvas → screen. Kept inside `screen` (w, h). `alpha` (0..1)
+    /// fades the whole group ([`crate::tooltip::tip_alpha`]). Nothing without the group.
     pub fn cursor_tooltip(
         &mut self,
         text: &str,
@@ -300,34 +293,61 @@ impl Ui {
         alpha: f32,
         out: &mut Vec<DrawCmd>,
     ) {
-        let fade = |c: [u8; 4]| {
-            let a = (f32::from(c[3]) * alpha.clamp(0.0, 1.0)).round() as u8;
-            [c[0], c[1], c[2], a]
-        };
-        let font = self.tooltip_font();
-        let codes = cp1252(text);
-        let Some(f) = self
-            .fonts
-            .load(&self.vfs, &self.tree.layout, &mut self.textures, font)
-        else {
+        let Some(look) = crate::tooltip::TipLook::read(&self.tree) else {
             return;
         };
-        let (pad_x, pad_y) = TOOLTIP_PADDING;
-        let w = (f.line_width(&codes) + 2.0 * pad_x) * scale;
-        let h = (f.line_height + 2.0 * pad_y) * scale;
-        let x = (at.0 + TOOLTIP_OFFSET.0 * scale).min(screen.0 - w).max(0.0);
-        let y = (at.1 + TOOLTIP_OFFSET.1 * scale).min(screen.1 - h).max(0.0);
-        let frame = Rect::new(x, y, w, h);
-        let line = scale.max(1.0);
-        out.push(DrawCmd::Fill {
-            dst: frame,
-            color: fade(TOOLTIP_FRAME),
-        });
-        out.push(DrawCmd::Fill {
-            dst: Rect::new(x + line, y + line, w - 2.0 * line, h - 2.0 * line),
-            color: fade(TOOLTIP_FILL),
-        });
-        let style = TextStyle::new(0x5, scale, fade(TOOLTIP_TEXT));
-        layout_text(f, text, frame, &style, out);
+        let alpha = alpha.clamp(0.0, 1.0);
+        let fade = |c: [u8; 4]| [c[0], c[1], c[2], (f32::from(c[3]) * alpha).round() as u8];
+        let width = self.text_width(look.font, text);
+        let (frame, line) = look.rects(width, at, scale, screen);
+        if let Some(node) = look.box_node {
+            let start = out.len();
+            self.draw_bitmap(node, 0, frame, scale, 0.0, out);
+            for c in &mut out[start..] {
+                if let DrawCmd::Image { tint, .. } | DrawCmd::Rotated { tint, .. } = c {
+                    *tint = fade(*tint);
+                }
+            }
+        }
+        let style = TextStyle::new(look.text_flags, scale, fade(look.text_color));
+        if let Some(f) =
+            self.fonts
+                .load(&self.vfs, &self.tree.layout, &mut self.textures, look.font)
+        {
+            layout_text(f, text, line, &style, out);
+        }
+    }
+
+    /// The pointer tooltip boxes in a draw list: each one's screen rectangle's top-left
+    /// corner piece and its colour (the `Tip box` picture's first piece; for tests and
+    /// headless renders). Empty when the layout has no tooltip box.
+    pub fn tooltip_boxes(&mut self, list: &DrawList) -> Vec<(Rect, [u8; 4])> {
+        let Some(node) = crate::tooltip::TipLook::read(&self.tree).and_then(|l| l.box_node) else {
+            return Vec::new();
+        };
+        let Some(path) = self.tree.layout.items[node]
+            .materials
+            .first()
+            .and_then(Option::as_ref)
+            .map(|m| m.path.clone())
+        else {
+            return Vec::new();
+        };
+        let Some(texture) = self.textures.load(&self.vfs, &path) else {
+            return Vec::new();
+        };
+        list.cmds
+            .iter()
+            .filter_map(|c| match *c {
+                DrawCmd::Image {
+                    texture: t,
+                    src,
+                    dst,
+                    tint,
+                    ..
+                } if t == texture && src.x == 0.0 && src.y == 0.0 => Some((dst, tint)),
+                _ => None,
+            })
+            .collect()
     }
 }

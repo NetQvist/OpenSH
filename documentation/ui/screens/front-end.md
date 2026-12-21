@@ -157,9 +157,9 @@ nothing for the first 0.5 s the pointer rests on the control, then the box fades
 stays while the pointer stays, fades out over the last 0.2 s and is gone 7.5 s after the pointer
 came; moving to another control starts the wait again. The box stays where the pointer was when it
 began to show (`PointerTip::show`; test `tooltip_stays_where_it_appeared`). Look (`Ui::cursor_tooltip`):
-a near-black box with a 1 px grey frame and light grey text in the HUD's tooltip font (`Tip text`'s),
-its top-left corner 23 × 8 canvas units right of and below the pointer, kept on the screen, the
-whole box faded by the tooltip's opacity. No tooltip while a
+the layout's `Tool tip` group, its box as wide as the text plus 8, under the pointer, kept on
+the screen, the whole group faded by the tooltip's opacity (`ui/pipeline.md`, "Pointer
+tooltip"). No tooltip while a
 dialog or the help page is up. Tests `only_controls_without_a_box_take_a_pointer_tooltip`,
 `a_screen_control_shows_its_tooltip_after_the_wait`; on the HUD `real_ui_hud_tdc_buttons_show_pointer_tooltips`
 (all three sets, ignored: needs the data).

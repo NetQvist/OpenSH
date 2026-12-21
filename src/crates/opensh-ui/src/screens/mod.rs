@@ -442,6 +442,12 @@ pub trait Screen: std::fmt::Debug {
     fn pointer(&mut self, _cx: &mut ScreenCtx<'_>, _event: &PointerEvent) -> Option<Nav> {
         None
     }
+
+    /// Whether the screen is dragging something ([`Screen::pointer`]: the barracks' men)
+    /// once the press has become a drag (the window shows the data's `Drag` cursor).
+    fn dragging(&self) -> bool {
+        false
+    }
 }
 
 /// What the pointer did, for [`Screen::pointer`].

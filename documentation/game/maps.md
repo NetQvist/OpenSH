@@ -251,8 +251,9 @@ tool's next step beside the cursor); the attack map page's one button (named `He
 (`+`, `-`, Boat, the tools, To TDC); also Ctrl+key. Marks, lines, circles and the course
 are kept in `MapState` for the whole patrol (the game session). A chosen tool stays in
 hand until another is chosen; its picture from `Menu/MouseCurs` (`Mouse.cfg` names and hot
-spots: Line, Compass, Course, Pencil, Protractor, Eraser, Square for the timed speed) is
-drawn at the cursor and the window's cursor hidden meanwhile. Left click uses the tool; a
+spots: Line, Compass, Course, Pencil, Protractor, Eraser, Square for the timed speed; the
+`...Ext` picture while a drawing is in progress) is the window's cursor meanwhile
+(`game/controls.md`, "Mouse cursors"). Left click uses the tool; a
 drag with the ruler or the dividers draws from the press; after the release the far end keeps following the cursor and the next click ends it (two clicks do the same), other drags
 (more than 4 layout pixels across or 3 down or up, `ui/pipeline.md`, "Drags") pan; the arrow keys scroll the view by a tenth of the screen's shorter
 side and the view scrolls at 500 px/s while the pointer rests in the 3 px edge of the

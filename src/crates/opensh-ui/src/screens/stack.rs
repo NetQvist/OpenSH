@@ -68,6 +68,11 @@ impl ScreenStack {
         self.stack.last().map_or("", |e| e.screen.name())
     }
 
+    /// Whether the screen on top is dragging something ([`Screen::dragging`]).
+    pub fn dragging(&self) -> bool {
+        self.stack.last().is_some_and(|e| e.screen.dragging())
+    }
+
     /// The open message box, if any.
     pub fn dialog(&self) -> Option<&Dialog> {
         self.dialog.as_ref().map(|(d, _)| d)

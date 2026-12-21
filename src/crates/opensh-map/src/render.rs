@@ -16,8 +16,7 @@ use super::input::Button;
 use super::palette::{
     LABEL_BACK, PANEL, PANEL_SELECTED, PANEL_TEXT, PAPER_MEAN, SCALE_INK, TEXT, TITLE_SECONDS,
 };
-use super::style::Art;
-use super::symbols::blit_tinted;
+use super::style::ToolCursor;
 use super::text::{angle_minutes, aob_text, measurement_text, scale_labels};
 use super::tools::{Tool, direction, range_bearing};
 use super::view::{MapCamera, distance_text, duration_text, scale_bar};
@@ -125,7 +124,6 @@ impl MapState {
             self.draw_tool_help(&mut c);
         }
         self.draw_frame(&mut c, &p, screen, snap);
-        self.draw_tool_cursor(&mut c);
         Some((self.out.insert(c).image(), complete))
     }
 
@@ -257,19 +255,13 @@ impl MapState {
         chart_text(c, font, at, text, SCALE_INK, self.text_scale() * 1.5);
     }
 
-    /// The picture of the tool in hand (`Menu/MouseCurs`), drawn at the cursor with its
-    /// hot spot; the window's own cursor is hidden meanwhile ([`MapState::take_cursor_change`]).
-    pub(super) fn draw_tool_cursor(&self, c: &mut Canvas) {
-        let (Some(cursor), Some((art, (xo, yo)))) = (self.cursor, self.tool_cursor()) else {
-            return;
-        };
-        let centre = cursor - DVec2::new(*xo, *yo)
-            + DVec2::new(f64::from(art.width), f64::from(art.height)) * 0.5;
-        blit_tinted(c, art, centre, 1.0, [255, 255, 255, 255]);
-    }
-
-    /// The tool picture in hand, if any (no tool: the window's cursor).
-    pub(super) fn tool_cursor(&self) -> Option<&(Art, (f64, f64))> {
+    /// The window's cursor for the tool in hand while a map is open: the tool's picture of
+    /// `Menu/MouseCurs/Mouse.cfg` (*data*: `Pencil`, `Line`, `Compass`, `Course`,
+    /// `Protractor`, `Square` for the timed speed, `Eraser`), extended while a drawing with
+    /// it is in progress (its first point placed: the `...Ext` picture, *our reading*). No
+    /// tool in hand: `None` (the window's ordinary cursor). The window draws it
+    /// (`documentation/game/controls.md`, "Mouse cursors"); the chart never does.
+    pub fn tool_cursor(&self) -> Option<ToolCursor> {
         self.screen?;
         let name = match self.tools.tool {
             Tool::Pan => return None,
@@ -281,22 +273,10 @@ impl MapState {
             Tool::Speed => "Square",
             Tool::Delete => "Eraser",
         };
-        self.art.cursors.get(name)
-    }
-
-    /// Whether the window's cursor should now be shown, if that changed since the last
-    /// call (hidden while a tool picture stands in for it).
-    pub fn take_cursor_change(&mut self) -> Option<bool> {
-        let hide = self.tool_cursor().is_some();
-        (hide != self.cursor_hidden).then(|| {
-            self.cursor_hidden = hide;
-            !hide
+        Some(ToolCursor {
+            name,
+            extended: !self.tools.pending.is_empty(),
         })
-    }
-
-    /// The window's cursor was shown again from outside (the menu).
-    pub fn reset_cursor(&mut self) {
-        self.cursor_hidden = false;
     }
 
     /// Text scale of the navigation map: the layout's font size on screen.
@@ -623,4 +603,58 @@ fn night_factors(f: &opensh_ui::hud::NightFilter, (w, h): (u32, u32)) -> Vec<u8>
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_core::astro::UtcDateTime;
+    use opensh_player::messages::Messages;
+
+    fn map() -> MapState {
+        let info = MissionInfo {
+            start: UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
+        };
+        MapState::new(&info, None, Messages::showing_ids())
+    }
+
+    /// The tool in hand names the window's cursor; its `Ext` picture while a drawing with
+    /// it is in progress; none with the map closed or no tool in hand.
+    #[test]
+    fn the_tool_in_hand_names_the_windows_cursor() {
+        let mut m = map();
+        m.tools.select(Tool::Ruler);
+        assert_eq!(m.tool_cursor(), None, "map closed");
+        m.open(MapScreen::Navigation);
+        let cursor = |name, extended| Some(ToolCursor { name, extended });
+        assert_eq!(m.tool_cursor(), cursor("Line", false));
+        m.click(MapScreen::Navigation, DVec2::ZERO);
+        assert_eq!(m.tool_cursor(), cursor("Line", true), "first point placed");
+        m.click(MapScreen::Navigation, DVec2::new(0.0, 1500.0));
+        assert_eq!(m.tool_cursor(), cursor("Line", false), "line done");
+        for (tool, name) in [
+            (Tool::Mark, "Pencil"),
+            (Tool::Compass, "Compass"),
+            (Tool::Course, "Course"),
+            (Tool::Protractor, "Protractor"),
+            (Tool::Speed, "Square"),
+            (Tool::Delete, "Eraser"),
+        ] {
+            m.tools.select(tool);
+            assert_eq!(m.tool_cursor(), cursor(name, false), "{tool:?}");
+        }
+        m.tools.select(Tool::Protractor);
+        m.click(MapScreen::Navigation, DVec2::ZERO);
+        assert_eq!(m.tool_cursor(), cursor("Protractor", true));
+        m.tools.select(Tool::Pan);
+        assert_eq!(m.tool_cursor(), None, "no tool in hand");
+        // The tool's picture is the window's cursor: a bare move with a tool in hand and
+        // nothing drawn at the pointer redraws nothing.
+        m.original_tools = true;
+        m.tools.select(Tool::Ruler);
+        m.mouse_move(DVec2::new(10.0, 10.0));
+        assert!(!m.mouse_move(DVec2::new(20.0, 10.0)));
+    }
 }

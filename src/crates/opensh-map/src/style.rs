@@ -283,13 +283,16 @@ pub struct MapArt {
     pub font: Option<ChartFont>,
     /// Pencil face of the tools.
     pub pencil: Option<ChartFont>,
-    /// The tools' mouse pictures by name (`Line`, `Compass`, ...) with their hot spots
-    /// (`Menu/MouseCurs/Mouse.cfg` `XO`/`YO`).
-    pub cursors: HashMap<String, (Art, (f64, f64))>,
 }
 
-/// The mouse pictures' folder and table.
-const MOUSE_DIR: &str = "data/Menu/MouseCurs";
+/// The window's cursor for the map tool in hand ([`crate::MapState::tool_cursor`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolCursor {
+    /// The cursor's name in `Menu/MouseCurs/Mouse.cfg` (`Line`, `Compass`, ...).
+    pub name: &'static str,
+    /// A drawing with the tool is in progress: the `<name>Ext` picture.
+    pub extended: bool,
+}
 
 impl MapArt {
     /// Loads the art named by `Maps.cfg` (materials `Mat8` city, `Mat6`/`Mat7` destroyed,
@@ -338,7 +341,6 @@ impl MapArt {
             selection: by_key("Mat5"),
             font: ChartFont::load(vfs, CHART_FONT),
             pencil: ChartFont::load(vfs, PENCIL_FONT),
-            cursors: load_cursors(vfs, &tga),
         }
     }
 
@@ -356,33 +358,6 @@ impl MapArt {
             .get(&(kind, slot))
             .or_else(|| self.symbols.get(&(kind, 0)))
     }
-}
-
-/// The mouse pictures of `Mouse.cfg`: `[Cursor N]` `Name` (the TGA's name), `XO`, `YO`.
-fn load_cursors(
-    vfs: &Vfs,
-    tga: &dyn Fn(&str) -> Option<Art>,
-) -> HashMap<String, (Art, (f64, f64))> {
-    let mut out = HashMap::new();
-    let Ok(bytes) = vfs.read(&format!("{MOUSE_DIR}/Mouse.cfg")) else {
-        return out;
-    };
-    let cfg = Ini::parse(&bytes, Comments::Inline);
-    for k in 1..=64 {
-        let section = format!("Cursor {k}");
-        let Some(name) = cfg.get(&section, "Name") else {
-            continue;
-        };
-        let num = |key: &str| {
-            cfg.get(&section, key)
-                .and_then(|v| v.trim().parse::<f64>().ok())
-                .unwrap_or(0.0)
-        };
-        if let Some(img) = tga(&format!("{MOUSE_DIR}/{}.tga", name.trim())) {
-            out.insert(name.trim().to_string(), (img, (num("XO"), num("YO"))));
-        }
-    }
-    out
 }
 
 /// The navigation and attack map settings of a data set (defaults without data).

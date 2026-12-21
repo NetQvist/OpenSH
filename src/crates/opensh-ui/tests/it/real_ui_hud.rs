@@ -272,17 +272,8 @@ fn par_runs(f: impl Fn(Run) + Sync) {
 #[test]
 #[ignore]
 fn real_ui_hud_tdc_buttons_show_pointer_tooltips() {
-    use opensh_ui::draw::{DrawCmd, TOOLTIP_FILL, TOOLTIP_FRAME};
-    // The tooltip: its frame fill followed by its inner fill.
-    let tip_boxes = |list: &opensh_ui::draw::DrawList| {
-        list.cmds
-            .windows(2)
-            .filter(|w| {
-                matches!(w[0], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FRAME[..3])
-                    && matches!(w[1], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FILL[..3])
-            })
-            .count()
-    };
+    // The tooltip: the `Tool tip` group's box picture (`Ui::tooltip_boxes`).
+    let tip_boxes = |ui: &mut Ui, list: &opensh_ui::draw::DrawList| ui.tooltip_boxes(list).len();
     par_runs(|mut run| {
         // The fire button: in the weapons officer's row (OAE) or in his torpedo attack
         // orders (stock, GWX).
@@ -304,19 +295,18 @@ fn real_ui_hud_tdc_buttons_show_pointer_tooltips() {
         let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5);
         run.input(Input::PointerMoved { x, y });
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
-        assert_eq!(tip_boxes(&list), 0, "[{}] no tooltip at once", run.label);
+        assert_eq!(
+            tip_boxes(&mut run.ui, &list),
+            0,
+            "[{}] no tooltip at once",
+            run.label
+        );
         // Half way through the fade in (0.5 s wait, 0.2 s fade): the box at half strength.
         run.input(Input::Tick(0.6));
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
-        let fill = list.cmds.windows(2).find_map(|w| match (&w[0], &w[1]) {
-            (DrawCmd::Fill { color: frame, .. }, DrawCmd::Fill { color, .. })
-                if frame[..3] == TOOLTIP_FRAME[..3] && color[..3] == TOOLTIP_FILL[..3] =>
-            {
-                Some(color[3])
-            }
-            _ => None,
-        });
-        let half = f32::from(TOOLTIP_FILL[3]) * 0.5;
+        let fill = run.ui.tooltip_boxes(&list).first().map(|b| b.1[3]);
+        // The box's colour in all three sets: `Tip box` `Color=0xC8C8C8C8`.
+        let half = f32::from(0xC8u8) * 0.5;
         assert!(
             fill.is_some_and(|a| (f32::from(a) - half).abs() <= 2.0),
             "[{}] fading in: {fill:?}",
@@ -325,7 +315,7 @@ fn real_ui_hud_tdc_buttons_show_pointer_tooltips() {
         run.input(Input::Tick(0.4));
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
         assert_eq!(
-            tip_boxes(&list),
+            tip_boxes(&mut run.ui, &list),
             1,
             "[{}] tooltip after a second",
             run.label
@@ -333,7 +323,7 @@ fn real_ui_hud_tdc_buttons_show_pointer_tooltips() {
         run.input(Input::Tick(7.0));
         let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
         assert_eq!(
-            tip_boxes(&list),
+            tip_boxes(&mut run.ui, &list),
             0,
             "[{}] tooltip gone after 8 s",
             run.label

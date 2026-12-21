@@ -69,6 +69,10 @@ impl Screen for BarracksPage {
         self.show(cx);
     }
 
+    fn dragging(&self) -> bool {
+        self.drag.is_some_and(|d| d.moved)
+    }
+
     fn pointer(&mut self, cx: &mut ScreenCtx<'_>, ev: &PointerEvent) -> Option<Nav> {
         match ev.phase {
             PointerPhase::Down => {

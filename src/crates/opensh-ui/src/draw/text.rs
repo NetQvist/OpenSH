@@ -341,20 +341,6 @@ impl TextStyle {
     }
 }
 
-/// The front end's pointer tooltip ([`Ui::cursor_tooltip`]), tuned on the
-/// office screens: the box's top-left corner from
-/// the pointer's tip (canvas units of a 1024x768 page), the text's padding inside the box,
-/// and the colours (a 1 px grey frame, a near-opaque black box, light grey text).
-pub const TOOLTIP_OFFSET: (f32, f32) = (23.0, 8.0);
-/// Padding of the tooltip's text (canvas units).
-pub const TOOLTIP_PADDING: (f32, f32) = (4.0, 3.0);
-/// The tooltip's frame colour (observed 156 grey).
-pub const TOOLTIP_FRAME: [u8; 4] = [156, 156, 156, 255];
-/// The tooltip's box (observed black, the background faintly through it).
-pub const TOOLTIP_FILL: [u8; 4] = [0, 0, 0, 217];
-/// The tooltip's text (observed 165 grey).
-pub const TOOLTIP_TEXT: [u8; 4] = [165, 164, 163, 255];
-
 /// Lays out `text` in `rect` (screen pixels) by `style` and emits its glyph quads; returns
 /// the number of lines. The one text layout of every box:
 /// - lines from [`break_text`] for the box's width, shown from `style.first_line` on;

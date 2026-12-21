@@ -273,3 +273,33 @@ optic's turning, a gun's trigger) keep a key let go in the frame it went down un
 frame has read it (`Input::frame_read`).
 
 The console, the gun stations and the deck stations: `controls-stations.md`.
+
+## Mouse cursors
+
+The window shows the data set's own mouse pictures, never the system arrow while the data has
+the one asked for (`window/shell/cursors.rs`). They are read once from
+`Menu/MouseCurs/Mouse.cfg` (*data*: `[Mouse] Cursors`, at most 16 rows `[Cursor N]` with
+`Name`, the picture `<Name>.tga` beside it, and its hot spot `XO`, `YO` in picture pixels
+from the top left; all three sets list `Default` 8, 3, `Pencil`, `Line`, `Square`,
+`Compass`, `Course`, `Eraser`, `Highlight` 8, 3, `Drag` (stock and GWX 0, 0; OAE 8, 3),
+`Protractor` and the tools' `...Ext` pictures, some 256 × 256 or larger with their hot spot
+in the middle). Each picture becomes a window cursor scaled with the interface: the fit of
+the data set's layout canvas to the window (stock's 1024 × 768: 1 at 1024 × 768, 1.41 at
+1920 × 1080; the packs' 1920 × 1080: 1 there; never under 0.5, *ours*), the hot spot
+scaled with it; a resize makes them again. Which one shows (*ours*: the
+order):
+
+| What the pointer does | Cursor |
+|-----------------------|--------|
+| A picture being dragged: a chart sheet or map tool on a HUD page (moved, its disc turned or its index slid), a torpedo on the weapons page, a man on the crew page or in the barracks, once the press is a drag (`ui/pipeline.md`, "Drags") | `Drag` |
+| A map open with a tool in hand | the tool's picture (`Pencil` marks, `Line` the ruler, `Compass`, `Course`, `Protractor`, `Square` the timed speed, `Eraser`), its `<name>Ext` picture while a drawing with it is in progress (its first point placed, *our reading*; `MapState::tool_cursor`) |
+| Over a clickable object of the bridge or a room (`controls-stations.md`) | `Highlight` |
+| Anything else: menus, loading screen, the game | `Default` |
+
+A set lacking the picture asked for (an `Ext` picture: the tool's own first) shows the
+system arrow. The map draws no cursor into its chart. Tests (`opensh`):
+`the_cursor_follows_what_the_pointer_does`,
+`each_state_shows_its_picture_and_a_missing_one_the_system_arrow`,
+`the_table_gives_names_and_hot_spots_up_to_its_count`,
+`pictures_scale_with_the_interface_and_keep_their_hot_spot`; (`opensh-map`)
+`the_tool_in_hand_names_the_windows_cursor`.

@@ -160,17 +160,7 @@ impl Shell {
         if let Some(r) = self.running.as_ref() {
             game.input.look.apply(&r.window);
         }
-        // A map tool's picture stands in for the cursor (back for the menu).
-        let cursor = if signal == GameSignal::Menu {
-            game.map.reset_cursor();
-            Some(true)
-        } else {
-            game.map.take_cursor_change()
-        };
-        if let (Some(visible), Some(r)) = (cursor, self.running.as_ref()) {
-            r.window.set_cursor_visible(visible);
-        }
-        if let Some(r) = self.running.as_ref() {
+        if let Some(r) = self.running.as_mut() {
             if signal == GameSignal::Menu {
                 game.clear_hover();
             }

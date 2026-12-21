@@ -427,6 +427,18 @@ impl Hud {
             .filter(|d| d.moved)
             .map(|d| (d.group, d.slot, d.start))
     }
+
+    /// Whether something is being dragged: a chart sheet or map tool (moved, its disc
+    /// turned or its index slid), a torpedo or a man of the crew page, once the press has
+    /// become a drag (the window shows the data's `Drag` cursor meanwhile).
+    pub fn dragging(&self) -> bool {
+        let sheet = match self.sheet_drag {
+            Some(SheetDrag::Move { moved, .. } | SheetDrag::Turn { moved, .. }) => moved,
+            Some(SheetDrag::Slide { .. }) => true,
+            None => false,
+        };
+        sheet || self.weapon_drag().is_some() || self.crew_drag.is_some_and(|d| d.moved)
+    }
 }
 
 /// True when y (nomograph picture pixels) lies on a scale's printed span.
@@ -494,16 +506,21 @@ mod tests {
         hud.update(&ui, super::super::HudModel::default());
         // Stock canvas at 768 lines: one screen pixel per layout pixel.
         hud.draw(&mut ui, Viewport::new(1024, 768));
+        assert!(!hud.dragging());
         assert!(hud.handle(&ui, &Input::PointerDown { x: 150.0, y: 250.0 }));
         hud.handle(&ui, &Input::PointerMoved { x: 154.0, y: 253.0 });
         assert_eq!(hud.state.node_offset(sheet), None, "inside the box: stays");
+        assert!(!hud.dragging(), "a press is no drag yet");
         hud.handle(&ui, &Input::PointerMoved { x: 150.0, y: 253.5 });
         assert_eq!(hud.state.node_offset(sheet), Some((0.0, 3.5)));
+        assert!(hud.dragging(), "the drag cursor's state");
         hud.handle(&ui, &Input::PointerMoved { x: 151.0, y: 250.0 });
         assert_eq!(
             hud.state.node_offset(sheet),
             Some((1.0, 0.0)),
             "a drag stays one"
         );
+        hud.handle(&ui, &Input::PointerUp { x: 151.0, y: 250.0 });
+        assert!(!hud.dragging(), "let go");
     }
 }

@@ -804,3 +804,113 @@ fn tint_multiplies() {
         [255, 128, 0, 128]
     );
 }
+
+/// A layout with the pointer tooltip's `Tool tip` group: stock's (font 1, 170 × 22) or
+/// GWX's (font 18, 180 × 32), with the data's colours.
+fn tip_layout(font: u32, w: u32, h: u32) -> String {
+    format!(
+        "[G11 I1]\r\nName=Tool tip\r\nType=1026\r\nItemID=0x11000000\r\nParentID=0x0\r\nPos=0,16,0,0\r\nColor=0xFFFFFFFF\r\n\
+         [G11 I2]\r\nName=Tip text\r\nType=1029\r\nItemID=0x11000002\r\nParentID=0x11000000\r\nPos=0,32,{w},{h}\r\nColor=0xC8C8C8C8\r\nFont={font}\r\nText=0\r\nTextFlags=0x5\r\n\
+         [G11 I3]\r\nName=Tip box\r\nType=1030\r\nItemID=0x11000001\r\nParentID=0x11000000\r\nPos=0,32,{w},{h}\r\nColor=0xC8C8C8C8\r\nMaterials=1\r\nDisplay=4;All directions\r\nMat 0=data/menu/data/border.tga\r\n\
+         [G31 I1]\r\nName=Group officers\r\nType=1026\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
+         [G31 I2]\r\nName=Tip text\r\nType=1029\r\nItemID=0x31000001\r\nParentID=0x31000000\r\nPos=0,700,300,20\r\nFont=7\r\n"
+    )
+}
+
+fn tip_tree(font: u32, w: u32, h: u32) -> crate::tree::UiTree {
+    use crate::tree::{CanvasPolicy, UiTree};
+    use opensh_formats::menu::MenuLayout;
+    UiTree::new(
+        MenuLayout::parse(tip_layout(font, w, h).as_bytes()),
+        CanvasPolicy::Auto,
+    )
+}
+
+#[test]
+fn the_tooltip_look_is_the_layouts_tool_tip_group() {
+    use crate::tooltip::TipLook;
+    let t = tip_tree(1, 170, 22);
+    let look = TipLook::read(&t).expect("group");
+    assert_eq!(look.font, 1, "the group's own line, not another `Tip text`");
+    assert_eq!(look.text_color, [0xC8; 4]);
+    assert_eq!(look.text_flags, 0x5);
+    assert_eq!(look.box_node, t.node(ItemId(0x1100_0001)));
+    assert_eq!((look.box_at, look.box_height), ((0.0, 32.0), 22.0));
+    assert_eq!((look.text_at, look.text_height), ((0.0, 32.0), 22.0));
+    // GWX's group: font 18 in a box 32 high.
+    let gwx = TipLook::read(&tip_tree(18, 180, 32)).expect("group");
+    assert_eq!(gwx.font, 18);
+    assert_eq!(gwx.box_height, 32.0);
+    // A layout without the group draws no pointer tooltip.
+    let none = crate::tree::UiTree::new(
+        opensh_formats::menu::MenuLayout::parse(
+            b"[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n",
+        ),
+        crate::tree::CanvasPolicy::Auto,
+    );
+    assert_eq!(TipLook::read(&none), None);
+}
+
+#[test]
+fn the_tooltip_box_is_the_text_plus_8_at_the_groups_offset_and_stays_on_screen() {
+    use crate::tooltip::{TIP_BOX_MARGIN, TipLook};
+    let look = TipLook::read(&tip_tree(1, 170, 22)).expect("group");
+    assert_eq!(TIP_BOX_MARGIN, 8.0);
+    // A text 50 font pixels wide at scale 2: a box 116 px wide, 44 high, 64 px under
+    // the pointer.
+    let (frame, line) = look.rects(50.0, (100.0, 100.0), 2.0, (1000.0, 1000.0));
+    assert_eq!(frame, Rect::new(100.0, 164.0, 116.0, 44.0));
+    assert_eq!(line, frame, "the text centred in the box");
+    // Near the bottom-right corner the box moves back inside the screen.
+    let (frame, _) = look.rects(50.0, (990.0, 990.0), 1.0, (1000.0, 1000.0));
+    assert_eq!(frame, Rect::new(942.0, 978.0, 58.0, 22.0));
+    // GWX's taller box.
+    let gwx = TipLook::read(&tip_tree(18, 180, 32)).expect("group");
+    let (frame, _) = gwx.rects(100.0, (0.0, 0.0), 1.0, (1000.0, 1000.0));
+    assert_eq!(frame, Rect::new(0.0, 32.0, 108.0, 32.0));
+}
+
+#[test]
+fn the_tooltip_box_is_nine_sliced_in_its_colour_and_fades_as_a_whole() {
+    use crate::assets::{FontStore, Texture, TextureStore};
+    use opensh_formats::menu::StringTable;
+    let mut ui = Ui {
+        vfs: opensh_vfs::Vfs::default(),
+        tree: tip_tree(1, 170, 22),
+        strings: StringTable::default(),
+        own: StringTable::default(),
+        textures: TextureStore::default(),
+        fonts: FontStore::default(),
+        help: Default::default(),
+    };
+    let key = opensh_vfs::normalise("data/menu/data/border.tga");
+    let texture = Texture::from_rgba(&key, 8, 8, vec![255; 8 * 8 * 4]);
+    ui.textures.add_decoded(vec![key], vec![Ok(texture)]);
+    let draw = |ui: &mut Ui, alpha: f32| {
+        let mut cmds = Vec::new();
+        // No font in this layout's data: the text measures 0, the box is the margin wide.
+        ui.cursor_tooltip("x", (10.0, 10.0), 4.0, (1000.0, 1000.0), alpha, &mut cmds);
+        DrawList {
+            cmds,
+            ..Default::default()
+        }
+    };
+    let full = draw(&mut ui, 1.0);
+    let images = full
+        .cmds
+        .iter()
+        .filter(|c| matches!(c, DrawCmd::Image { .. }))
+        .count();
+    // Sliced: the 8-texel picture spans the 8-pixel-wide box at once across, and is cut
+    // in three down its 22 pixels (scale 4: 32 x 88 on screen).
+    assert_eq!(images, 3, "{:?}", full.cmds);
+    let boxes = ui.tooltip_boxes(&full);
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(boxes[0].0.x, 10.0);
+    assert_eq!(boxes[0].0.y, 10.0 + 32.0 * 4.0);
+    assert_eq!(boxes[0].1, [0xC8; 4], "the box's colour");
+    let half = draw(&mut ui, 0.5);
+    assert_eq!(ui.tooltip_boxes(&half)[0].1, [0xC8, 0xC8, 0xC8, 100]);
+    let gone = draw(&mut ui, 0.0);
+    assert_eq!(ui.tooltip_boxes(&gone)[0].1[3], 0);
+}

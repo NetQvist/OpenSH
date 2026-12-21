@@ -360,8 +360,6 @@ pub struct MapState {
     fresh_open: bool,
     /// When the navigation map was opened (its title shows for [`TITLE_SECONDS`]).
     opened_at: Option<Instant>,
-    /// Whether the window's own cursor was last asked hidden (a tool picture instead).
-    cursor_hidden: bool,
     cursor: Option<DVec2>,
     press: Option<Press>,
     size: DVec2,

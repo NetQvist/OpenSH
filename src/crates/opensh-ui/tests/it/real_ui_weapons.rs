@@ -140,23 +140,16 @@ fn real_ui_weapons_drag() {
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_ui_weapons_slot_tooltips() {
-    use opensh_ui::draw::{DrawCmd, DrawList, TOOLTIP_FILL, TOOLTIP_FRAME};
     use opensh_ui::hud::{SlotWork, SlotWorkKind};
-    let tip_boxes = |list: &DrawList| {
-        list.cmds
-            .windows(2)
-            .filter(|w| {
-                matches!(w[0], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FRAME[..3])
-                    && matches!(w[1], DrawCmd::Fill { color, .. } if color[..3] == TOOLTIP_FILL[..3])
-            })
-            .count()
-    };
+    // The tooltip: the `Tool tip` group's box picture (`Ui::tooltip_boxes`).
     let rest_on = |hud: &mut Hud, ui: &mut Ui, name: &str| {
         let (x, y) = centre(hud, ui, name);
         hud.handle(ui, &Input::PointerMoved { x, y });
-        let at_once = tip_boxes(&hud.draw(ui, Viewport::new(W, H)));
+        let list = hud.draw(ui, Viewport::new(W, H));
+        let at_once = ui.tooltip_boxes(&list).len();
         hud.handle(ui, &Input::Tick(1.0));
-        let later = tip_boxes(&hud.draw(ui, Viewport::new(W, H)));
+        let list = hud.draw(ui, Viewport::new(W, H));
+        let later = ui.tooltip_boxes(&list).len();
         (at_once, later)
     };
     for (label, vfs) in data::data_sets() {

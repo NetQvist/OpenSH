@@ -1,13 +1,12 @@
 //! Clicking the boat's own instruments in the bridge view: the clickable objects of the
 //! fitted tower (`Focusable3DObj` of its `.cam`, `notes/formats/cam.md`) whose command
 //! names a station, picked by a ray from the eye through the mouse against the object's
-//! bounds on the hull's current pose; and the data's hover cursor (`Highlight` of
-//! `Menu/MouseCurs/Mouse.cfg`). `documentation/game/controls.md`, "Mouse".
+//! bounds on the hull's current pose. The window shows the data's `Highlight` cursor over
+//! such an object (`window/shell/cursors.rs`; `documentation/game/controls.md`, "Mouse
+//! cursors").
 
 use glam::{Mat4, Vec3};
-use opensh_formats::ini::{Comments, Ini};
 use opensh_sim::pose::UnitPose;
-use opensh_vfs::Vfs;
 
 use crate::view::ViewFrame;
 
@@ -51,41 +50,6 @@ pub fn cursor_ndc(cursor: (f64, f64), size: (u32, u32)) -> (f32, f32, f32) {
         (1.0 - 2.0 * cursor.1 / h) as f32,
         (w / h) as f32,
     )
-}
-
-/// The mouse picture shown over a clickable object: `Highlight` of the data's
-/// `Menu/MouseCurs/Mouse.cfg` with its hot spot (`XO`, `YO`), if the data has it.
-pub fn highlight_cursor(vfs: &Vfs) -> Option<winit::window::CustomCursorSource> {
-    const DIR: &str = "data/Menu/MouseCurs";
-    let cfg = Ini::parse(
-        &vfs.read(&format!("{DIR}/Mouse.cfg")).ok()?,
-        Comments::Inline,
-    );
-    let section = (1..=64).map(|k| format!("Cursor {k}")).find(|s| {
-        cfg.get(s, "Name")
-            .is_some_and(|n| n.trim().eq_ignore_ascii_case("Highlight"))
-    })?;
-    let num = |key: &str| {
-        cfg.get(&section, key)
-            .and_then(|v| v.trim().parse::<u16>().ok())
-            .unwrap_or(0)
-    };
-    let img = opensh_formats::tga::decode(&vfs.read(&format!("{DIR}/Highlight.tga")).ok()?)
-        .inspect_err(|e| tracing::warn!("Highlight.tga: {e}"))
-        .ok()?;
-    let (w, h) = (
-        u16::try_from(img.width).ok()?,
-        u16::try_from(img.height).ok()?,
-    );
-    winit::window::CustomCursor::from_rgba(
-        img.rgba,
-        w,
-        h,
-        num("XO").min(w.saturating_sub(1)),
-        num("YO").min(h.saturating_sub(1)),
-    )
-    .inspect_err(|e| tracing::warn!("Highlight cursor: {e}"))
-    .ok()
 }
 
 #[cfg(test)]

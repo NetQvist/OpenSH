@@ -116,6 +116,7 @@ impl Shell {
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(());
         }
+        self.refresh_cursors(event_loop);
         self.net_poll();
         match self.mode {
             Mode::Menu => {

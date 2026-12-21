@@ -522,11 +522,11 @@ impl MapState {
         }
     }
 
-    /// Whether the open map draws anything at the pointer: the tool's picture, the drawing
-    /// in progress, the tool helper, or OpenSH's info panel with the pointer's position.
+    /// Whether the open map draws anything at the pointer: the drawing in progress, the
+    /// tool helper, or OpenSH's info panel with the pointer's position (the tool's picture
+    /// is the window's cursor, [`MapState::tool_cursor`]).
     fn pointer_drawn(&self) -> bool {
-        self.tool_cursor().is_some()
-            || !self.tools.pending.is_empty()
+        !self.tools.pending.is_empty()
             || self.tool_help
             || !self.original_tools
             || self.reveal.is_some()

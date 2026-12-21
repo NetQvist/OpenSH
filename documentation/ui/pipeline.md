@@ -158,7 +158,31 @@ one rule, `placement::drag_started`: the
 pointer's travel from the press point, converted to layout pixels with the page's
 placement scale (the UI scale included; the maps use the chart's layout scale), is more
 than 4 across or more than 3 down or up (*reference*; per axis). A press that stays inside
-is a click; a drag stays one until released.
+is a click; a drag stays one until released. While a picture is dragged (`Hud::dragging`,
+`ScreenStack::dragging`) the window shows the data's `Drag` cursor
+(`game/controls.md`, "Mouse cursors").
+
+**Pointer tooltip.** The tooltip a control shows beside the pointer (HUD and screens alike,
+timing in `opensh-ui/src/tooltip.rs`) is the layout's top-level `Tool tip` group
+(`tooltip::TipLook`, *data*, `menu_1024_768.ini` group `0x11000000`, the same in stock and
+OAE; GWX's text is bigger):
+
+| Item | Stock, OAE | GWX | Drawn as |
+|------|------------|-----|----------|
+| `Tip box` | `border.tga`, `Display=4`, `Color=0xC8C8C8C8`, 170 × 22 | the same, 180 × 32 | the picture nine-sliced (the item widget's `Display=4`) and tinted by its colour: a 1 px frame and dark middle at 200/255 |
+| `Tip text` | font 1, `Color=0xC8C8C8C8`, `TextFlags=0x5` | font 18 | the line in its font, colour and flags (centred both ways in the box) |
+
+The box is as wide as the font's measured width of the text plus 8 layout pixels
+(*reference*); its height is the item's. The items sit at their `Pos` from the pointer, x to
+the right and y downwards: 0 across and 32 down in all three sets, just under the 32-pixel
+cursor pictures (*our reading* of the group's offsets; the group's own `Pos` moves nothing).
+Box and text move back together to stay on the screen, and the tooltip's opacity
+(`tip_alpha`: 0.5 s wait, 0.2 s fade in, gone 7.5 s after the pointer came, observed) fades
+the whole group. A layout without the group (or without its `Tip text`) shows no pointer
+tooltip. `Ui::cursor_tooltip`; `Ui::tooltip_boxes` finds the boxes in a draw list (tests).
+Tests: `the_tooltip_look_is_the_layouts_tool_tip_group`,
+`the_tooltip_box_is_the_text_plus_8_at_the_groups_offset_and_stays_on_screen`,
+`the_tooltip_box_is_nine_sliced_in_its_colour_and_fades_as_a_whole`.
 
 ## Drawing quality
 - Texels filtered in linear light with premultiplied alpha; layers blended in gamma space

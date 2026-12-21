@@ -6,6 +6,7 @@ use super::*;
 use opensh_ui::screens::Input;
 
 mod bench;
+pub(in crate::window) mod cursors;
 mod display;
 mod loading;
 mod menu;
@@ -225,12 +226,13 @@ impl Shell {
         );
         self.frame_interval = crate::graphics::frame_interval(&self.settings.video.graphics);
         self.apply_effects_quality(&self.settings.clone());
-        let highlight = crate::bridge_pick::highlight_cursor(&self.vfs)
-            .map(|c| event_loop.create_custom_cursor(c));
+        let mut cursors = cursors::CursorSet::load(&self.vfs);
+        cursors.make(event_loop, (size.width, size.height));
+        cursors.show(&window, cursors::Pointer::Default);
         self.running = Some(Running {
             window,
             surface,
-            highlight,
+            cursors,
         });
         if self.mode == Mode::Menu {
             self.open_menu()?;
@@ -263,19 +265,37 @@ fn menu_key(event: &KeyEvent) -> Option<Input> {
     super::input::ui_input(&event.logical_key, event.text.as_deref())
 }
 
-/// The hover cursor over a clickable object of the game's view, else the normal one
-/// (`crate::bridge_pick`; the system's hand without the data's picture).
-fn set_pointer(game: &mut Game, run: &Running) {
-    use winit::window::{Cursor, CursorIcon};
-    let Some(hover) = game.take_pointer_change() else {
-        return;
-    };
-    let cursor: Cursor = match (hover, &run.highlight) {
-        (true, Some(c)) => c.clone().into(),
-        (true, None) => CursorIcon::Pointer.into(),
-        (false, _) => CursorIcon::Default.into(),
-    };
-    run.window.set_cursor(cursor);
+/// The game's cursor (`cursors.rs`): `Drag` while a HUD picture is dragged, the map tool's
+/// picture while a map is open with a tool in hand, `Highlight` over a clickable object of
+/// the view (`crate::bridge_pick`, `crate::room_pick`), else `Default`.
+fn set_pointer(game: &mut Game, run: &mut Running) {
+    if let Some(hover) = game.take_pointer_change() {
+        run.cursors.hover = hover;
+    }
+    let dragging = game.hud.ghud.as_ref().is_some_and(|g| g.hud.dragging());
+    let pointer = cursors::Pointer::of(dragging, game.map.tool_cursor(), run.cursors.hover);
+    run.cursors.show(&run.window, pointer);
+}
+
+impl Shell {
+    /// Makes the window's cursors at the window's scale (again after a resize) and, while
+    /// the menus or the loading screen show, sets their cursor: `Drag` while a menu
+    /// screen drags something (the barracks' men), else `Default`. The game sets its own
+    /// ([`set_pointer`]).
+    pub(in crate::window) fn refresh_cursors(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(run) = self.running.as_mut() else {
+            return;
+        };
+        run.cursors
+            .make(event_loop, (self.size.width, self.size.height));
+        if self.mode == Mode::Game {
+            return;
+        }
+        let dragging =
+            self.mode == Mode::Menu && self.front.as_ref().is_some_and(|f| f.stack.dragging());
+        let pointer = cursors::Pointer::of(dragging, None, false);
+        run.cursors.show(&run.window, pointer);
+    }
 }
 
 /// Opens the window and plays: the main menu (no mission, scenario or campaign given, or

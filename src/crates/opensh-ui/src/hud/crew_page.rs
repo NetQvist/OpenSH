@@ -21,7 +21,7 @@ pub(super) struct CrewDrag {
     start: (f32, f32),
     scale: f32,
     /// Moved far enough to be a drag rather than a click.
-    moved: bool,
+    pub(super) moved: bool,
 }
 
 /// Longest time between two presses on a crew page title that makes a double click

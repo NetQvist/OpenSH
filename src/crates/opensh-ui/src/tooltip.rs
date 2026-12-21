@@ -6,11 +6,107 @@
 //! fades in over [`TIP_FADE`] seconds where the pointer is, stays there while the pointer
 //! stays on the control, and fades out to be gone [`TIP_END`] seconds after the pointer came. A control with a
 //! `ToolTipBox` shows its text in that box at once instead.
+//!
+//! The box is the layout's `Tool tip` group ([`TipLook`]): its `Tip box` picture and its
+//! `Tip text` line, sized to the text and placed beside the pointer.
 
-use opensh_formats::menu::{Item, ItemId, ItemKind};
+use opensh_formats::menu::{Item, ItemId, ItemKind, Rgba};
 
 use crate::hud::find;
-use crate::tree::{NodeIndex, UiTree};
+use crate::tree::{NodeIndex, Rect, UiTree};
+
+/// The tooltip box's width beyond its text's measured width (layout pixels; *reference*).
+pub const TIP_BOX_MARGIN: f32 = 8.0;
+
+/// The pointer tooltip's look, read from the layout's top-level `Tool tip` group (*data*,
+/// `menu_1024_768.ini` group `0x11000000`): the `Tip box` picture (its material,
+/// `Display` mode and colour; stock, OAE and GWX `border.tga` nine-sliced, colour
+/// `0xC8C8C8C8`) and the `Tip text` line (its font, colour and `TextFlags`; stock and OAE
+/// font 1 in 170 × 22, GWX font 18 in 180 × 32).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TipLook {
+    /// The `Tip box` picture (`None`: the group has none; the text is drawn alone).
+    pub box_node: Option<NodeIndex>,
+    /// The box's offset from the pointer, right and down (layout pixels).
+    pub box_at: (f32, f32),
+    /// The box's height (layout pixels; its width follows the text).
+    pub box_height: f32,
+    /// The text's offset from the pointer, right and down (layout pixels).
+    pub text_at: (f32, f32),
+    /// The text's height (layout pixels).
+    pub text_height: f32,
+    /// The text's font (layout font id).
+    pub font: u32,
+    /// The text's colour (`0xRRGGBBAA` as bytes).
+    pub text_color: [u8; 4],
+    /// The text's `TextFlags`.
+    pub text_flags: u32,
+}
+
+impl TipLook {
+    /// The `Tool tip` group of the layout (`None`: the layout has no such group, or it has
+    /// no `Tip text`: no pointer tooltip is drawn). The items sit at their `Pos` from the
+    /// pointer, x to the right and y downwards (*our reading* of the group's offsets: 0
+    /// across and 32 down in all three sets, just under the 32-pixel cursor pictures); the
+    /// group's own `Pos` is where it waits on the canvas and moves nothing.
+    pub fn read(tree: &UiTree) -> Option<TipLook> {
+        let group = (0..tree.nodes.len()).find(|&n| {
+            tree.nodes[n].parent.is_none()
+                && tree.layout.items[n].kind == ItemKind::Group
+                && find::is_named(tree, n, "Tool tip")
+        })?;
+        let text = find::child(tree, group, "Tip text")?;
+        let box_node = find::child(tree, group, "Tip box")
+            .filter(|&b| tree.layout.items[b].materials.iter().any(Option::is_some));
+        let place = |n: NodeIndex| {
+            tree.layout.items[n]
+                .pos
+                .map_or(((0.0, 0.0), 0.0), |p| ((p.x, p.y), p.h))
+        };
+        let (text_at, text_height) = place(text);
+        let (box_at, box_height) = box_node.map_or((text_at, text_height), place);
+        let item = &tree.layout.items[text];
+        Some(TipLook {
+            box_node,
+            box_at,
+            box_height,
+            text_at,
+            text_height,
+            font: item.font.unwrap_or(1),
+            text_color: item.color.unwrap_or(Rgba::WHITE).to_bytes(),
+            text_flags: item.text_flags.unwrap_or(0),
+        })
+    }
+
+    /// The box and the text rectangles (screen pixels) for a text `text_width` font pixels
+    /// wide shown for the pointer at `at` (screen pixels) on a page drawn at `scale`
+    /// (canvas → screen): the box is the text's width plus [`TIP_BOX_MARGIN`] wide, the
+    /// text as wide as the box; both move together to stay inside `screen` (w, h).
+    pub fn rects(
+        &self,
+        text_width: f32,
+        at: (f32, f32),
+        scale: f32,
+        screen: (f32, f32),
+    ) -> (Rect, Rect) {
+        let w = (text_width + TIP_BOX_MARGIN) * scale;
+        let place = |off: (f32, f32), h: f32| {
+            Rect::new(at.0 + off.0 * scale, at.1 + off.1 * scale, w, h * scale)
+        };
+        let (bx, tx) = (
+            place(self.box_at, self.box_height),
+            place(self.text_at, self.text_height),
+        );
+        let right = bx.right().max(tx.right());
+        let bottom = bx.bottom().max(tx.bottom());
+        let left = bx.x.min(tx.x);
+        let top = bx.y.min(tx.y);
+        let dx = (screen.0 - right).min(0.0).max(-left);
+        let dy = (screen.1 - bottom).min(0.0).max(-top);
+        let shift = |r: Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+        (shift(bx), shift(tx))
+    }
+}
 
 /// Seconds the pointer rests on a control before its tooltip starts to show.
 pub const TIP_DELAY: f32 = 0.5;

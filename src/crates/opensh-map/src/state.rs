@@ -106,7 +106,6 @@ impl MapState {
             centre_pending: false,
             fresh_open: false,
             opened_at: None,
-            cursor_hidden: false,
             cursor: None,
             press: None,
             size: DVec2::new(1280.0, 720.0),

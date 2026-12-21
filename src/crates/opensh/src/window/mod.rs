@@ -109,8 +109,8 @@ const LOST_DEBRIEF_DELAY: Duration = Duration::from_secs(8);
 struct Running {
     window: Arc<Window>,
     surface: WindowSurface,
-    /// The data's hover cursor (`crate::bridge_pick::highlight_cursor`), if it has one.
-    highlight: Option<winit::window::CustomCursor>,
+    /// The data's mouse cursors (`shell/cursors.rs`).
+    cursors: shell::cursors::CursorSet,
 }
 
 /// What a key in the game asks of the shell.
