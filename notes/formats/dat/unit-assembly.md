@@ -115,7 +115,8 @@ have no colour of their own: OpenSH draws them mid-grey, not in the grey code
 #### Gun mounts (2026-12-12)
 A mounted library gun carries a `wpn_Cannon` controller on its root node, in the library
 file's same-stem `.sim` or, for a library `.dat` without one, in the `.dat` itself (a GWX
-deck-gun library). Its embedded `obj_Turret` ([../sim/objects.md](../sim/objects.md)) names two nodes of the gun's
+deck-gun library). One OAE gun library's `.dat` name differs from its `.sim`'s and `.zon`'s
+only by a space (D); OpenSH pairs them by name without spaces (`Vfs::companion`). Its embedded `obj_Turret` ([../sim/objects.md](../sim/objects.md)) names two nodes of the gun's
 subtree: `Train`, the node that trains (`<DMY_88mm_UDeck_Gun_High_Rotation>` on the stock
 8.8 cm, `DMY_20mmSingle_UFlak_High_Rotation` on the 2 cm; empty on the ships' library guns,
 read as the whole mount training: Likely), and `Barrel`, the node that elevates

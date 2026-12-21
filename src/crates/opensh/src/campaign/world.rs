@@ -10,7 +10,8 @@
 //! - **contact reports, orders and the pack** every [`REPORT_INTERVAL`]: headquarters' and
 //!   friendly boats' reports, the intercept order and its pack ([`opensh_campaign::world`]);
 //! - **resupply**: a U-tanker that is the end page's base (within [`END_REACH_M`], known by
-//!   class and type) supplies the surfaced boat as the patrol goes on; stopped in a friendly
+//!   class and type) supplies the surfaced boat when the player picks the end page's
+//!   "Continue mission" ([`WorldRun::continue_mission`]); stopped in a friendly
 //!   or supply port the boat is offered the dock prompt. Docked at a home base or a foreign
 //!   port, [`WorldRun::port`] names it: a career patrol may end there ("Dock at", the board's
 //!   request, `super::career`); "Continue mission" goes on, refitted only with OpenSH's own
@@ -322,8 +323,11 @@ pub struct WorldRun {
     start_at: Option<WorldPos>,
     left_start: bool,
     /// The base the end page offers "Dock at" now, and whether it is a foreign port
-    /// ([`WorldRun::reach`]).
+    /// ([`WorldRun::reach`]; never a U-tanker).
     reach: Option<(String, bool)>,
+    /// The U-tanker that is the end page's base now: it supplies the boat when the player
+    /// continues the patrol ([`WorldRun::continue_mission`]; found again at each update).
+    end_tanker: Option<SupplyPoint>,
     /// The profile's switches.
     world_rules: world::WorldRules,
     /// Class tonnage (unit cfg `Displacement`).
@@ -368,6 +372,7 @@ impl WorldRun {
         }
         let mut patrols = AirPatrols::new(seed);
         patrols.grounding_fog_level = rules.grounding_fog_level;
+        patrols.cam_one_flight = rules.cam_one_flight;
         let mut attacks = BoatAttacks::new(seed);
         attacks.rules.meet_m = contacts.long_range_m;
         attacks.rules.sizes = contacts.sizes;
@@ -409,6 +414,7 @@ impl WorldRun {
             start_at: None,
             left_start: false,
             reach: None,
+            end_tanker: None,
             world_rules: rules,
             tonnage: HashMap::new(),
             next_report: 0.0,

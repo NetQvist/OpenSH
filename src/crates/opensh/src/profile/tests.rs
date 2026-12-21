@@ -126,6 +126,8 @@ fn tuning_from_the_built_in_profiles() {
         (o.grounding_fog_level, g.grounding_fog_level),
         (None, Some(2))
     );
+    // The CAM ships' one flight: GWX only.
+    assert!(g.cam_one_flight && !o.cam_one_flight && !world(ProfileId::Stock).cam_one_flight);
     let unknown = load_tuning(
         &vfs,
         &ProfileSettings::built_in(ProfileId::Unknown),

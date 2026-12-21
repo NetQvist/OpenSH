@@ -221,8 +221,8 @@ pub fn report_rules(
 
 /// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
 /// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `BoatKillReports`,
-/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]` `PackTanker` and the
-/// U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]` ([`hq_reply_rules`]) (missing
+/// `GroundingFogLevel`, `CamOneFlight`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]`
+/// `PackTanker` and the U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]` ([`hq_reply_rules`]) (missing
 /// keys: stock's, off).
 pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
     let flag = |section: &str, key: &str| {
@@ -250,6 +250,7 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
                 log_value("GroundingFogLevel", &r);
                 r.value
             }),
+        cam_one_flight: flag(WORLD, "CamOneFlight"),
         pack_tanker: flag("RESUPPLY", "PackTanker"),
         tanker: tanker_rules(settings),
         hq: hq_reply_rules(settings),

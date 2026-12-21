@@ -139,8 +139,8 @@ fn real_officers_every_menu_order_works() {
 /// The career requests at sea reach the interface through the data's own buttons
 /// (`documentation/game/hud.md`, "Requests from the radio room"): the radio man's report
 /// menu sends contact and patrol reports in every set; its 2905 button is stock's "Report
-/// contacts" and the packs' "Abandon"; GWX adds `&Request_New_grid`, OAE asks for a new
-/// grid only by its fixed key (the profile's `[KEYS] Fixed`). The radio man's "Request"
+/// contacts" and the packs' "Abandon"; GWX adds `&Request_New_grid`, and both packs bind
+/// the request to the profile's fixed Shift+M (`[KEYS] Fixed`). The radio man's "Request"
 /// button (2901) is hidden by the data in every set (`Color` alpha 0) and no item carries
 /// the request strings 2910–2913 (air reconnaissance, air strike, supply, escort to base):
 /// those requests have no button, and OpenSH adds none.

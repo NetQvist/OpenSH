@@ -42,7 +42,7 @@ if let Some(m) = hud.map_view(&ui) { /* draw the chart into m.chart; m.tools are
 | `pages.md` | 2D pages: captain's log, radio, recognition manual, notepad sheets, hydrophone notepad. | changing a 2D page. |
 | `crew-and-damage.md` | Crew page (at sea and barracks) and the damage page over it. | changing the crew or damage screen. |
 | `optics.md` | `view_area`, engine-drawn optic overlays, gun sights, periscope lever, height scale, cover and reticle, scene blur. | changing a periscope, UZO, binocular or gun page. |
-| `dials-and-tdc.md` | Dials (the logarithmic range face), the TDC page (pattern, salvo), gun page input, typed dial entry. | changing a dial or the TDC page. |
+| `dials-and-tdc.md` | Dials (the logarithmic range face), the TDC page (pattern, salvo), gun page input, typed dial entry; the HUD clock (local time by the boat's longitude). | changing a dial or the TDC page. |
 | `contact-dialog.md` | The contact dialog (`hud::spotting`). | touching the contact dialog. |
 
 Tests (general): `tests/it/real_ui_hud.rs` (ignored, real data): three

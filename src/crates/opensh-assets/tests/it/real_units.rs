@@ -255,6 +255,72 @@ fn real_units_slow_playable_guns_by_date() {
     });
 }
 
+/// A library `.dat` whose name differs from its `.sim`'s only by a space still finds it
+/// (`Vfs::companion`): every ship whose `.eqp` links a gun of such a library mounts it as a
+/// turret (OAE has one such library, its armed trawler's guns).
+#[test]
+#[ignore]
+fn real_units_library_with_a_spaced_name_mounts_its_guns() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let (mut pairs, mut mounted) = (0, 0);
+        for dat in vfs.files_in("data/Library") {
+            if dat.extension() != "dat" || vfs.exists(&opensh_vfs::sibling(&dat.path, "sim")) {
+                continue;
+            }
+            let Some(sim) = vfs.companion(&dat.path, "sim") else {
+                continue;
+            };
+            pairs += 1;
+            let sim_scene = Scene::parse(&vfs.read(&sim).unwrap()).unwrap();
+            let names = Scene::parse_names(&vfs.read(&dat.path).unwrap())
+                .unwrap()
+                .names;
+            let guns: Vec<String> = sim_scene
+                .controllers
+                .iter()
+                .filter(|c| c.class == "wpn_Cannon")
+                .filter_map(|c| names.get(&c.target).map(|n| n.to_ascii_lowercase()))
+                .collect();
+            assert!(!guns.is_empty(), "{set}: {sim} names its cannons");
+            for eqp in vfs.files_in("data/Sea") {
+                if eqp.extension() != "eqp" {
+                    continue;
+                }
+                let ini = Ini::parse(&vfs.read(&eqp.path).unwrap(), Comments::Inline);
+                for section in &ini.sections {
+                    let Some(link) = section.get("LinkName") else {
+                        continue;
+                    };
+                    if !guns.contains(&link.to_ascii_lowercase()) {
+                        continue;
+                    }
+                    let date = section
+                        .get("StartDate")
+                        .and_then(|d| d.trim().parse::<u32>().ok());
+                    let options = UnitOptions {
+                        date,
+                        geometry_only: true,
+                        ..UnitOptions::default()
+                    };
+                    let model = opensh_vfs::sibling(&eqp.path, "dat");
+                    let m = load_unit(vfs, &mut cache, &model, &options).unwrap();
+                    assert!(
+                        m.turrets.iter().any(|t| t.name.eq_ignore_ascii_case(link)),
+                        "{set}: {model} mounts {link} as a turret"
+                    );
+                    mounted += 1;
+                }
+            }
+        }
+        println!("{set}: {pairs} spaced library pairs, {mounted} gun links mounted");
+        assert!(
+            pairs == 0 || mounted > 0,
+            "{set}: some ship links such a gun"
+        );
+    });
+}
+
 /// A path without its extension.
 fn stem(path: &str) -> &str {
     path.rsplit_once('.').map_or(path, |(s, _)| s)

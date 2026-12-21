@@ -110,7 +110,9 @@ impl CareerRun {
                     }
                 }
             }
-            PatrolRequest::ContactReport | PatrolRequest::NearestContact => {}
+            PatrolRequest::ContactReport
+            | PatrolRequest::NearestContact
+            | PatrolRequest::ContinueMission => {}
         }
         self.post();
     }

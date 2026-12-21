@@ -89,8 +89,11 @@ aircraft lands on her within the landing radius, `simulation/aircraft.md`). Test
 (`AirCover::is_cam_ship`, `is_cam`, `CAM_AIRCRAFT`; *ours*: no carrier carries one) is a
 catapult merchant, whatever its `UnitType` (the packs type theirs as escort carriers, 8, so
 it launches at all), and joins `AirCover::carriers`: OAE and GWX have one such class each
-(a flying boat and a fighter), stock none. It is scored and launches like a carrier, but
-once per mission (*reference*): its first launch is one aircraft (`AirLaunch::count` 1)
+(a flying boat and a fighter), stock none. It is scored and launches like a carrier; with
+the profile's `[CAMPAIGN WORLD] CamOneFlight` (GWX; `WorldRules::cam_one_flight`,
+`AirPatrols::cam_one_flight`, set when the patrol starts) only once per mission
+(*reference*), otherwise (stock, OAE) it is a carrier like any other, launching and
+recovering as long as she is afloat. Under the rule its first launch is one aircraft (`AirLaunch::count` 1)
 with no carrier, so the aircraft does not land on her: as for a land base, its home is the
 point it appeared at (her place at the launch), where its flight ends (*ours*). The ship is
 then spent (`AirPatrols::cam_spent`, the simulation's unit numbers, saved with the air

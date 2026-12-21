@@ -487,6 +487,7 @@ pub fn import(
         barracks: Barracks::default(),
         decorations,
         log: Vec::new(),
+        last_tanker: None,
         patrol_deaths: 0,
     };
     log_patrols(&mut c, started);

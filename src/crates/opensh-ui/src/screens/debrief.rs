@@ -429,6 +429,7 @@ impl Screen for Debrief {
         };
         match text_of(cx, *id) {
             Some(strings::CONTINUE) if !self.model.ended => {
+                cx.emit(Action::ContinueMission);
                 cx.emit(Action::ResumeGame);
                 Nav::Pop
             }
@@ -580,7 +581,7 @@ mod tests {
         let out = s
             .click_item(&mut ui, ItemId(0x2000_0003))
             .expect("Continue on screen");
-        assert!(out.contains(&Action::ResumeGame));
+        assert!(out.contains(&Action::ContinueMission) && out.contains(&Action::ResumeGame));
         assert_eq!(s.current(), "main menu");
         assert!(s.data.game_running);
 

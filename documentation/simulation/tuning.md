@@ -14,7 +14,6 @@ without tuning are unchanged.
 | `attention` (`AttentionCaps`) | "Attention" | the constants | `[TIME COMPRESSION]` (data `Main.cfg` in the packs) |
 | `attention.fog_change`, `attention.fog_change_near_surface` | "Attention": fog setting in or lifting | none | `[COMPRESSION RULES] FogChange`, `FogChangeNearSurface` (OAE and GWX 16, following the watch's fog warning) |
 | `disturbance_time` | the extra `charge_deafening`'s blanket time (`sensors::acoustic::disturbance_time`; 0: the tunable `sensors.charge_deafening_time`; without the extra no set has the blanket) | 0 | `[SENSORS] DisturbanceTime` (stock and GWX 0; OAE: data, its tuning file's 60 s) |
-| `hydrophone_deaf_on_snorkel` | acoustic sensors | off | `[SENSORS] HydrophoneDeafOnSnorkel` |
 | `hydrophone_block_depth` | acoustic sensors: the player's hydrophone block (`sensors::acoustic::hydrophone_block_cause`; `sensors-periscopes-acoustic.md`, Hydrophone block) | none | `[SENSORS] HydrophoneBlockDepth` (OAE `II:7.7,VII:9,IX:9.5,XXI:8.5`, *reference*; the older `HydrophoneDeafOnSnorkel=true` turns it on with those depths) |
 | `equipment_repair_factor`, `realistic_repair_factor`, `repair_estimate_step` | damage control (equipment repairs only; every repair with realistic repair on; the page's compartment clocks) | 1, 2, none | the patch settings file `Val1` (packs: 60, data) else `[REPAIR] EquipmentFactor`; `[REPAIR] RealisticFactor`; `[REPAIR] EstimateStep` (OAE, GWX: 3600 s) |
 | `torpedo.failure_periods`, `torpedo.wave_depth_failure` | torpedo failures | history, off | `[TORPEDOES] FailurePeriods`, `WaveDepthFailure` |
@@ -27,7 +26,7 @@ without tuning are unchanged.
 | `electric_floor_kw` | least draw of the first electric screw while the screws turn (`orders-and-power.md`, "Battery") | 0 | `[BATTERY] ElectricFloorKw` (OAE and GWX 22) |
 | `charge_push` | near depth charges push the boat off her depth (`damage.md`, "Jolt") | 0 | `[DIVING] ChargePush` (GWX 3 m, *guess*) |
 | `air_homing` (`AirHoming { from, search, hull_share }`) | aircraft homing torpedoes (`aircraft.md`) | none | `[AIRCRAFT] HomingTorpedoFrom`, `HomingTorpedoSearch`, `HomingTorpedoHullShare` (OAE 19430701, 600 s, 0.75; profile) |
-| `fixed_front_radar` | a fixed forward radar beside a rotating one (`sensors-radar.md`, "Radar") | off | `[SENSORS] FixedFrontRadar` (OAE true) |
+| `fixed_front_radar` | a fixed forward radar beside a rotating one (`sensors-radar.md`, "Radar") | off | `[SENSORS] FixedFrontRadar` (OAE true), held only while the optional mod that `[SENSORS] FixedFrontRadarMod` names is laid over the data (`opensh_app::mod_options::applied`; OAE's tower option, off by default; empty: no mod needed) |
 | `periscope_max_speed` | periscopes (lowered above it, "Periscopes") | none | `[SENSORS] PeriscopeMaxSpeed` (knots; OAE 7.5, GWX 7.0; the packs' patch settings file `Val19`) |
 | `periscope_blur_speed` | periscope view blurred above it ("Periscopes") | none | `[SENSORS] PeriscopeBlurSpeed` (knots; OAE 5.0, GWX 4.5; the patch settings file `Val18`) |
 | `air` (`supplies::AirModel`) | the air aboard ("Supplies") | CO2, 40 h | `[AIR] OxygenModel`, `RenewableFactor`, `BottledFactor` (OAE oxygen, 3.5, 1; GWX oxygen, 2, 2.5; profile) |

@@ -1,8 +1,8 @@
 //! Resupply at sea and in port:
 //!
 //! - **U-tankers** (none in stock; OAE and GWX): when the end page's base
-//!   ([`end_page_base`]) is a U-tanker and the patrol goes on (the end page's "Continue
-//!   mission"), the boat is supplied at once, with no approach, speed limit or wait
+//!   ([`end_page_base`]) is a U-tanker and the player picks the end page's "Continue
+//!   mission", the boat is supplied at once, with no approach, speed limit or wait
 //!   ([`ResupplyState::end_page_tanker`]). A U-tanker is known by its class and type, never
 //!   by the text of the dock line ([`DockKind::tanker`]). The packs' amounts and refusals
 //!   ([`ResupplyRules`], profile `[RESUPPLY]`): fuel + 30 % of the tanks, the hull + 5..20 %
@@ -375,7 +375,8 @@ pub enum TankerOutcome {
 pub struct ResupplyState {
     /// The campaign seed.
     pub seed: u64,
-    /// The last U-tanker supply (saved with the patrol).
+    /// The last U-tanker supply (saved with the patrol, and with the career:
+    /// [`Self::carry_last_tanker`]).
     pub last_tanker: Option<CampaignTime>,
     /// Supplies taken (tankers and ports).
     pub supplies: u32,
@@ -501,11 +502,12 @@ impl ResupplyState {
         }
     }
 
-    /// The end page's base at `t` is the U-tanker `tanker` (`None`: no U-tanker is): while
-    /// the patrol goes on (the end page's "Continue mission") it supplies the boat at once,
-    /// once in each reach, unless it refuses ([`Self::tanker_check`]); a refusal is said
-    /// once, and the checks run again at each update while it stays the base (the weather
-    /// may clear).
+    /// The end page's base at `t` is the U-tanker `tanker` (`None`: no U-tanker is, which
+    /// ends the reach): when the player continues the patrol (the end page's "Continue
+    /// mission") it supplies the boat at once, once in each reach, unless it refuses
+    /// ([`Self::tanker_check`]); the same refusal is not said twice in a row (the game
+    /// clears it at each Continue, so the player hears it again), and the checks run again
+    /// at each call (the weather may clear).
     pub fn end_page_tanker(
         &mut self,
         rules: &ResupplyRules,
@@ -537,6 +539,15 @@ impl ResupplyState {
                 TankerOutcome::Supplied(self.take_tanker(rules, t))
             }
         }
+    }
+
+    /// Keeps the later of this patrol's last U-tanker supply and the career's `career`
+    /// (`Career::last_tanker`) in both, so the days between two supplies run across patrols
+    /// and saves.
+    pub fn carry_last_tanker(&mut self, career: &mut Option<CampaignTime>) {
+        let last = self.last_tanker.max(*career);
+        self.last_tanker = last;
+        *career = last;
     }
 
     /// Takes a port's or supply ship's full refit (the extra `mid_patrol_refit`).

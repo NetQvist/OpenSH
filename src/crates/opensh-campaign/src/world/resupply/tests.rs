@@ -538,3 +538,46 @@ fn texts_use_the_data_or_ours() {
     assert_eq!(s.text(&texts, 2), "Supplied, 2 torpedoes");
     assert_eq!(DockRefusal::Repeated.text(&texts), "#4832");
 }
+
+/// The days between two U-tanker supplies run across patrols: a supply on day 10 of one
+/// patrol is in the career's save, so the next patrol's U-tanker refuses before day 24.
+#[test]
+fn the_tanker_days_run_across_patrols() {
+    let rules = ResupplyRules::pack();
+    let t = june_1942();
+    let day = |d: f64| t.plus_minutes(d * 24.0 * 60.0);
+    let mut career = None;
+    let mut first = ResupplyState::new(1);
+    first.carry_last_tanker(&mut career);
+    assert_eq!(career, None);
+    assert!(matches!(
+        first.end_page_tanker(&rules, Some("U-459"), day(10.0), (4.0, 0), VII),
+        TankerOutcome::Supplied(_)
+    ));
+    first.carry_last_tanker(&mut career);
+    assert_eq!(career, Some(day(10.0)));
+    // The next patrol starts with a fresh state and the career's day.
+    let mut second = ResupplyState::new(2);
+    second.carry_last_tanker(&mut career);
+    assert_eq!(
+        second.end_page_tanker(&rules, Some("U-460"), day(20.0), (4.0, 0), VII),
+        TankerOutcome::Refused(DockRefusal::Repeated)
+    );
+    assert_eq!(
+        second.end_page_tanker(&rules, None, day(21.0), (4.0, 0), VII),
+        TankerOutcome::Quiet
+    );
+    assert!(matches!(
+        second.end_page_tanker(&rules, Some("U-460"), day(25.0), (4.0, 0), VII),
+        TankerOutcome::Supplied(_)
+    ));
+    second.carry_last_tanker(&mut career);
+    assert_eq!(career, Some(day(25.0)));
+    // A later patrol state is not set back by an older career day.
+    let mut older = Some(day(1.0));
+    second.carry_last_tanker(&mut older);
+    assert_eq!(
+        (second.last_tanker, older),
+        (Some(day(25.0)), Some(day(25.0)))
+    );
+}

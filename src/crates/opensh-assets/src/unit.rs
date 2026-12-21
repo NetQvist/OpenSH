@@ -287,7 +287,9 @@ pub fn load_unit(
     b.set_emblem(options.emblem.clone());
     let lift = waterline_lift(&*b.scene(dat_path)?);
     b.add_file(dat_path, Mat4::from_translation(Vec3::NEG_Y * lift))?;
-    let sim_path = opensh_vfs::sibling(dat_path, "sim");
+    let sim_path = vfs
+        .companion(dat_path, "sim")
+        .unwrap_or_else(|| opensh_vfs::sibling(dat_path, "sim"));
     add_funnels(&mut b, dat_path, &sim_path);
     add_sinking_piece(&mut b, dat_path);
     add_own_turrets(&mut b, dat_path, &sim_path);
@@ -295,10 +297,9 @@ pub fn load_unit(
     add_focusables(&mut b, dat_path);
     add_camera_positions(&mut b, dat_path, 0);
     add_fitting_placements(&mut b, dat_path);
-    let eqp_path = opensh_vfs::sibling(dat_path, "eqp");
-    if !vfs.exists(&eqp_path) {
+    let Some(eqp_path) = vfs.companion(dat_path, "eqp") else {
         return Ok(with_muzzles(b.finish()));
-    }
+    };
     let mut pending = select_equipment(&vfs.read(&eqp_path)?, options);
     let mut used_mounts: Vec<usize> = Vec::new();
     loop {
@@ -545,7 +546,9 @@ fn add_fitting_placements(b: &mut ModelBuilder<'_>, dat_path: &str) {
 /// Notes the model piece the same-stem `.zon`'s `SinkingEffects` controller sits on
 /// ([`Model::sinking_piece`]).
 fn add_sinking_piece(b: &mut ModelBuilder<'_>, dat_path: &str) {
-    let Some(zon) = opensh_vfs::sibling_of(dat_path, "dat", "zon") else {
+    let Some(zon) = opensh_vfs::sibling_of(dat_path, "dat", "zon")
+        .and_then(|_| b.vfs().companion(dat_path, "zon"))
+    else {
         return;
     };
     let Ok(scene) = crate::shared::unit_scene(b.vfs(), &zon) else {

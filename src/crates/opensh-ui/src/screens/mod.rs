@@ -153,6 +153,10 @@ pub enum Action {
     /// "Return to base" at the dock prompt (`debrief::Debrief::dock_prompt`): end the
     /// career patrol at the port docked at; the game resumes until the patrol ends.
     EndPatrolAtPort,
+    /// The end page's "Continue mission" (`debrief::Debrief`, before its
+    /// [`Action::ResumeGame`]): on a career patrol a U-tanker that is the end page's base
+    /// supplies the boat.
+    ContinueMission,
     /// Open a video file of the data in the system's own player (the academy's View
     /// Tutorial); OpenSH does not play videos itself. The file's real path.
     OpenVideo(std::path::PathBuf),

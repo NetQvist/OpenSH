@@ -265,6 +265,9 @@ impl PatrolStreamer {
                 self.contact_report(state);
             } else if r == opensh_hud::game_hud::PatrolRequest::NearestContact {
                 self.nearest_contact(state);
+            } else if r == opensh_hud::game_hud::PatrolRequest::ContinueMission {
+                let t = self.time_at(state.tick.seconds());
+                self.world.continue_mission(state, &self.vfs, t);
             } else if let Some(run) = self.career.as_mut() {
                 // A message to headquarters goes out on the surface and raises the enemy's
                 // air strike probability (*data*, `AirStrike.cfg`).
@@ -290,7 +293,10 @@ impl PatrolStreamer {
             run.note_hits(state, events);
             run.set_port(self.world.port(), self.world.port_foreign());
             run.set_reach(self.world.reach());
-            run.set_reach(self.world.reach());
+            // The days between two U-tanker supplies run across patrols (the career's save).
+            self.world
+                .resupply
+                .carry_last_tanker(&mut run.career.last_tanker);
             run.set_hq_rules(self.world.rules().hq);
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)
@@ -350,7 +356,10 @@ impl PatrolStreamer {
     }
 
     /// Attaches the career of a career patrol.
-    pub fn attach_career(&mut self, run: career::CareerRun) {
+    pub fn attach_career(&mut self, mut run: career::CareerRun) {
+        self.world
+            .resupply
+            .carry_last_tanker(&mut run.career.last_tanker);
         self.career = Some(run);
     }
 

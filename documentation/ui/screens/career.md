@@ -144,9 +144,9 @@ ending crew beside the labels "Starting crew:" and "Ending crew:"), the
 primary and secondary objectives as `name - state` lines (strings 577..581, scroll texts
 0x27D50001/2, the lines `OBJECTIVE_INSET` inside their frames, `UiState::set_text_inset`,
 *ours*); Continue mission (575; hidden once the mission
-ended) → `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
+ended) → `ContinueMission`, `ResumeGame` and `Pop`; the button written "Return to base" (576) relabelled "Exit
 To Menu" (175) → `Action::EndMission`, `game_running = false`, `Nav::Root(MainMenu)`;
-Escape does Continue while the mission runs, else Exit. The main menu over a running
+Escape resumes the game (`ResumeGame` alone) while the mission runs, else Exit. The main menu over a running
 mission with a script (`FrontEndData::mission_summary`, the game's current
 `DebriefModel`) opens the page from EXIT GAME instead of the quit question (*ours*: the
 page shown on leaving a mission); without a summary EXIT GAME asks to quit as before.

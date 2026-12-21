@@ -17,7 +17,9 @@ in base (`refit_days`, `arrived`, `flotilla_since`, `planned`), `orders` (the ne
 `completed`, `kills` with `time`, `class`, `name`, `kind`, `side`, `tonnage`,
 `renown_awarded`), `fit` (tower, gun positions, slots, emblem picture), `barracks` (`men`,
 `recruits`, each with name, grade, experience, patrols, qualifications, medals,
-compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations` and `log`.
+compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations`, `log` and
+`last_tanker` (the boat's last U-tanker supply, `null` without one; missing in older saves:
+none).
 A newer format, a damaged or cut-off file and a save of other data are refused. A save
 without fit, crew or recruits
 (older development files) gets the year's standard fit, a crew and recruits on load

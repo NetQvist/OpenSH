@@ -27,7 +27,7 @@
   unless the boat sinks more than 20 m past the ordered depth (`physics.crew_trim_silent_slip`,
   *guess*) or loses a quarter of its reserve (`damage::SILENT_PUMP_LIMIT`, *guess*): then
   the crew pumps anyway until back within 5 m and under half the limit
-  (`PhysicsState::pumps_anyway`, *ours*). *Depth creep* (`Tuning::silent_depth_creep`; OAE, GWX ships it off):
+  (`PhysicsState::pumps_anyway`, *ours*). *Depth creep* (`Tuning::silent_depth_creep`; on in OAE, off in stock and GWX):
   rigged for silent running with the keel below `Tuning::silent_creep_depth` (`[DIVING]
   SilentCreepDepth`, OAE 100 m, *reference*) the ordered depth itself grows every step by
   the speed band the boat makes: 0.0025 m/s at up to 1.8 kn (9 m an hour) and 0.001 m/s at

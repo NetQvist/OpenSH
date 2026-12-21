@@ -117,7 +117,8 @@ Items under a page with no rectangle of its own are placed on its canvas
 
 `Action`s: `StartMission(MissionLaunch{mission, boat: Option<BoatChoice>, realism})`,
 `StartCareer(CareerLaunch)`, `ResumeGame`, `SettingsChanged(Settings)`, `Quit`,
-`Entered(name)`, `EndPatrolAtPort`, `NotAvailable(name)`.
+`Entered(name)`, `EndPatrolAtPort`, `ContinueMission` (the end page's Continue, before
+`ResumeGame`), `NotAvailable(name)`.
 
 The game creates `FrontEndData { settings, realism, missions, boats, game_running }`
 (`settings::RealismModel` from `opensh_sim::realism::RealismSettings` presets and

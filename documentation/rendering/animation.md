@@ -121,7 +121,7 @@ cargo run --release -p opensh-viewer -- --data ../assets/stock --unit data/Subma
 ## Vertex morphs (`opensh_assets::morph`, `opensh_render` morph pass)
 
 Meshes whose node carries a `MeshAnimation` or `SynchroMesh` controller morph
-(`morph::is_morph_class`). Seven drivers:
+(`morph::is_morph_class`). Six drivers:
 
 - **Own loop**: the morph track of the mesh's own file (target = the mesh record), looped
   on game time from a phase by the node (*ours*: a ship's flags do not wave in step):

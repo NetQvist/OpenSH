@@ -198,7 +198,8 @@ pub(crate) fn class_figures(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Cl
 #[derive(Debug)]
 pub struct CareerRun {
     data: Arc<CareerData>,
-    /// The career (as at the start of the patrol until it ends).
+    /// The career (as at the start of the patrol until it ends; only its last U-tanker
+    /// supply follows the patrol's, `Career::last_tanker`).
     pub career: Career,
     /// The patrol tracker.
     pub tracker: PatrolTracker,

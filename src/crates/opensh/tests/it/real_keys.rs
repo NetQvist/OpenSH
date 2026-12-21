@@ -173,14 +173,15 @@ fn real_keys_tables() {
         assert_officer_keys(&m);
         let en = KeyMap::load(&vfs, "en", &a, None);
         assert_officer_keys(&en);
-        // Shift+N fixed; Shift+M not (the file keeps the grid request without a key).
+        // The profile's fixed keys: Shift+M the new grid request (the file keeps the
+        // request without a key), Shift+N the compression minimum.
         assert_eq!(
             en.resolve(K::KeyN, true, false, false),
             Resolved::Op(KeyOp::MinimumCompression)
         );
         assert_eq!(
             en.resolve(K::KeyM, true, false, false),
-            key(K::KeyM, true, false)
+            Resolved::Op(KeyOp::NewGrid)
         );
     }
     if let Some((vfs, a)) = vfs("OPENSH_DATA") {

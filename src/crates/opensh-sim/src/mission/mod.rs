@@ -57,7 +57,8 @@ pub struct Scenario {
     /// time is the local clock of its origin's nautical time zone ([`clock_zone_hours`]),
     /// converted here; built-in scenarios and patrols give theirs in UTC.
     pub start_utc: (i32, u32, u32, u32, u32, u32),
-    /// Hours the mission clock (the file's start time, the HUD clock) runs ahead of UTC:
+    /// Hours the mission clock (the file's start time; the HUD shows it moved by the boat's
+    /// zone) runs ahead of UTC:
     /// the origin's nautical time zone for a mission file, 0 for built-in scenarios and
     /// patrols.
     pub clock_offset_h: i32,

@@ -140,6 +140,9 @@ struct Index {
     /// Key as in `entries`: the lower layers a file of a higher layer hides, bottom to top.
     /// Only files that some layer overrides are listed.
     shadowed: HashMap<String, Vec<usize>>,
+    /// Key: [`companion_index_key`] of a file; the `entries` keys of the files that share
+    /// it (one, or names that differ only by spaces).
+    companions: HashMap<String, Vec<String>>,
 }
 
 /// The indexes of [`Vfs::shared`] by root list, held weakly: an index lives while some
@@ -206,9 +209,17 @@ impl Vfs {
         found.sort_by(|a, b| a.0.cmp(&b.0));
         let count = found.len();
         // A shared index is copied first (the other users keep theirs).
-        let Index { entries, shadowed } = Arc::make_mut(&mut self.index);
+        let Index {
+            entries,
+            shadowed,
+            companions,
+        } = Arc::make_mut(&mut self.index);
         for (path, real, size) in found {
             let key = normalise(&path);
+            let named = companions.entry(companion_index_key(&key)).or_default();
+            if !named.contains(&key) {
+                named.push(key.clone());
+            }
             let entry = Entry {
                 path,
                 real,
@@ -294,6 +305,27 @@ impl Vfs {
         self.entry(path).is_some()
     }
 
+    /// The companion file of `path` with extension `ext` (without the dot): [`sibling`] when
+    /// that file exists; otherwise the one file of the same folder with that extension
+    /// whose name matches `path`'s by [`companion_key`] (the data's file names sometimes
+    /// differ from their companions' only by a space); `None` when there is none, or more
+    /// than one.
+    pub fn companion(&self, path: &str, ext: &str) -> Option<String> {
+        let exact = sibling(path, ext);
+        if self.exists(&exact) {
+            return Some(exact);
+        }
+        match self
+            .index
+            .companions
+            .get(&companion_index_key(&exact))?
+            .as_slice()
+        {
+            [one] => self.index.entries.get(one).map(|e| e.path.clone()),
+            _ => None,
+        }
+    }
+
     /// Reads the copy of a file in the lowest layer it hides (the base data set when a
     /// mod replaces the file); `None` when no layer is hidden or the copy cannot be read.
     /// For rules files a mod may leave keys out of: the key then comes from here.
@@ -370,6 +402,23 @@ pub fn normalise(path: &str) -> String {
         .filter(|p| !p.is_empty() && *p != ".")
         .collect();
     parts.join("/").to_lowercase()
+}
+
+/// A file name as [`Vfs::companion`] matches it: lower case, without ASCII whitespace.
+pub fn companion_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// [`normalise`]d `path` with [`companion_key`] applied to its file name (the folders kept).
+fn companion_index_key(path: &str) -> String {
+    let path = normalise(path);
+    match path.rsplit_once('/') {
+        Some((dir, name)) => format!("{dir}/{}", companion_key(name)),
+        None => companion_key(&path),
+    }
 }
 
 /// Lower-case extension of a path without the dot (empty if none).
@@ -638,6 +687,45 @@ mod tests {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, content).unwrap();
+    }
+
+    #[test]
+    fn a_companion_whose_name_differs_by_a_space_is_found() {
+        let root = temp_root("companion");
+        put(&root, "data/Library/A (B C).dat", "dat");
+        put(&root, "data/Library/A (BC).sim", "sim");
+        put(&root, "data/Library/A (BC).zon", "zon");
+        put(&root, "data/Library/Same.dat", "dat");
+        put(&root, "data/Library/Same.sim", "sim");
+        put(&root, "data/Library/Two (X Y).dat", "dat");
+        put(&root, "data/Library/Two (XY).sim", "sim");
+        put(&root, "data/Library/Two (X  Y).sim", "sim");
+        put(&root, "data/Other/A (BC).cam", "cam");
+        let vfs = Vfs::new([root.clone()]).unwrap();
+        let read = |p: Option<String>| p.map(|p| vfs.read(&p).unwrap());
+        assert_eq!(
+            read(vfs.companion("data/Library/A (B C).dat", "sim")),
+            Some(b"sim".to_vec())
+        );
+        assert_eq!(
+            read(vfs.companion("data/library/a (b c).DAT", "zon")),
+            Some(b"zon".to_vec())
+        );
+        assert_eq!(
+            read(vfs.companion("data/Library/A (BC).sim", "dat")),
+            Some(b"dat".to_vec())
+        );
+        // The exact name first; another folder is never searched.
+        assert_eq!(
+            vfs.companion("data/Library/Same.dat", "sim").as_deref(),
+            Some("data/Library/Same.sim")
+        );
+        assert_eq!(vfs.companion("data/Library/A (B C).dat", "cam"), None);
+        // Two candidates: none chosen.
+        assert_eq!(vfs.companion("data/Library/Two (X Y).dat", "sim"), None);
+        assert_eq!(vfs.companion("data/Library/Missing.dat", "sim"), None);
+        assert_eq!(companion_key("Gun (X Y).DAT"), "gun(xy).dat");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

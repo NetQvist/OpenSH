@@ -445,14 +445,17 @@ mod tests {
         // The rules panel: profile, escorts, each switch set, the overrides.
         let lines = rules_lines(&rules, &|id| id.to_string());
         let id = |i: u32| i.to_string();
+        let label = |s: Switch| {
+            own::SWITCH_LABELS + Switch::ALL.iter().position(|x| *x == s).unwrap() as u32
+        };
         assert_eq!(
             lines,
             [
                 String::new(),
                 format!("{}: {}", id(own::RULES_PROFILE), id(own::OPENSH_PLUS)),
                 format!("{}: {}", id(own::RULES_ESCORTS), id(own::HARD)),
-                format!("{}: {}", id(own::SWITCH_LABELS + 1), id(own::OFF)),
-                format!("{}: {}", id(own::SWITCH_LABELS + 16), id(own::ON)),
+                format!("{}: {}", id(label(Switch::ChargeDeafening)), id(own::OFF)),
+                format!("{}: {}", id(label(Switch::PackNightVisionCut)), id(own::ON)),
                 format!("{}:", id(own::RULES_TUNABLES)),
                 "guns.ai_ranging_start = 12".to_string(),
             ]

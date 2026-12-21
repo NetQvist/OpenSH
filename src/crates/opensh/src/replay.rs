@@ -128,11 +128,12 @@ fn request_name(r: PatrolRequest) -> &'static str {
         PatrolRequest::StatusReport => "StatusReport",
         PatrolRequest::WeatherReport => "WeatherReport",
         PatrolRequest::NearestContact => "NearestContact",
+        PatrolRequest::ContinueMission => "ContinueMission",
     }
 }
 
 /// Every request ([`request_name`] reads them back).
-const REQUESTS: [PatrolRequest; 8] = [
+const REQUESTS: [PatrolRequest; 9] = [
     PatrolRequest::NewGrid,
     PatrolRequest::AbandonShip,
     PatrolRequest::EndAtPort,
@@ -141,6 +142,7 @@ const REQUESTS: [PatrolRequest; 8] = [
     PatrolRequest::StatusReport,
     PatrolRequest::WeatherReport,
     PatrolRequest::NearestContact,
+    PatrolRequest::ContinueMission,
 ];
 
 impl Replay {

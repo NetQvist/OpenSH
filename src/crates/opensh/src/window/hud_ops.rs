@@ -315,7 +315,7 @@ impl Game {
                 R::NewGrid => s.grid_change,
                 R::AbandonShip => s.abandon_ship,
                 R::EndAtPort => b.port().is_some(),
-                R::LeaveAtSea => false,
+                R::LeaveAtSea | R::ContinueMission => false,
                 R::ContactReport | R::StatusReport | R::WeatherReport | R::NearestContact => true,
             }
         });

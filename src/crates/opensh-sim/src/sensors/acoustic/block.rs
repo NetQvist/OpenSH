@@ -29,8 +29,7 @@ impl AcousticState {
 }
 
 /// The packs' hydrophone block ([`hydrophone_block_cause`]): the diesels drive the boat
-/// while her throttle, which follows the telegraph, stands above this share of flank, ahead
-/// or astern. *Reference.*
+/// while her telegraph stands above this share of flank, ahead or astern. *Reference.*
 pub const BLOCK_THROTTLE: f64 = 0.01;
 
 /// How long the hydrophone block outlasts its cause (game seconds: counted in simulation
@@ -49,9 +48,9 @@ fn block_linger_ticks() -> u64 {
 }
 
 /// The block's cause for a boat whose keel is `keel` m deep with her type's block depth
-/// `depth` (m), her diesels running (`diesels`) at throttle `throttle` (signed share of
-/// flank): shallower than the depth, or the diesels driving her. Charging on the snorkel at
-/// All Stop is no cause.
+/// `depth` (m), her diesels running (`diesels`) with the telegraph at `throttle` (signed
+/// share of flank): shallower than the depth, or the diesels driving her. Charging on the
+/// snorkel at All Stop is no cause.
 pub fn blocks_hydrophone(keel: f64, depth: f64, diesels: bool, throttle: f64) -> bool {
     keel < depth || (diesels && throttle.abs() > BLOCK_THROTTLE)
 }
@@ -59,7 +58,9 @@ pub fn blocks_hydrophone(keel: f64, depth: f64, diesels: bool, throttle: f64) ->
 /// Whether the hydrophone block's cause holds for unit `id` now: only a player boat, only
 /// with the data set's block depths (`Tuning::hydrophone_block_depth`, by the crew layout's
 /// boat type, any other the VII's), by [`blocks_hydrophone`] on her keel depth (the depth
-/// gauge's), her diesels and her throttle. AI boats are never blocked.
+/// gauge's), her diesels and her telegraph's share of flank (the order rung, not the
+/// throttle winding down to it: the linger counts from All Stop). AI boats are never
+/// blocked.
 pub fn hydrophone_block_cause(state: &SimState, id: UnitId) -> bool {
     let Some(depths) = state.tuning.hydrophone_block_depth else {
         return false;
@@ -80,7 +81,9 @@ pub fn hydrophone_block_cause(state: &SimState, id: UnitId) -> bool {
         keel,
         depth,
         state.physics.diesels_running(id),
-        state.physics.throttle(id),
+        p.ship
+            .telegraph
+            .fraction(state.physics.answered(id).telegraph),
     )
 }
 

@@ -54,7 +54,8 @@ grid-change request (the grid change is off where the set lacks its
 strings 2919–2925). The packs keep: intercept orders
 and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, the
 U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
-air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`); no set
+air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`) and
+the CAM ships' one flight per mission (`CamOneFlight=true`, `campaign/air-patrols.md`); no set
 radios the other boats' sinkings (`BoatKillReports=false`: no data line).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
@@ -221,35 +222,41 @@ classes `SSTypeXIV` or `Resupply Uboat` of the player's side (`Tanker`).
 **The patrol's end** (`WorldRun::offer_end`): the
 surfaced boat within `END_REACH_M` = 25 km of a naval base of the player's side (a land base,
 home or foreign port, the home base included, at once; in the packs also a scripted supply
-unit of class `NavalBase` or a U-tanker submarine) is offered "Dock at" whatever its speed: no
-approach, no speed limit, no wait. With several in reach it names the first of the world's
+unit of class `NavalBase` or a U-tanker submarine) is the end page's base whatever its speed:
+no approach, no speed limit, no wait (a land base is offered "Dock at", a U-tanker supplies
+the boat, below). With several in reach it names the first of the world's
 list, not the nearest (`world::end_page_base`): stand-alone units of every layer before the
 units in groups, then the layers random, scripted, land, then record order (the patrol's own
 file, last in the list, holds no base; the U-tanker submarines of the simulation come last);
 so a pack's scripted supply unit in reach comes before any land base. The end page opens only
 from the pause page's Exit Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`;
-`PatrolRequest::LeaveAtSea` ends the patrol there, completed). Docked at a port (the dock
+`PatrolRequest::LeaveAtSea` ends the patrol there, completed). "Dock at" names the first base
+in reach that is no U-tanker: a patrol never ends at a U-tanker (*ours*); a U-tanker that is
+the end page's base supplies the boat instead (below). Docked at a port (the dock
 prompt below, `WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record
 names the port; the career's base rules give the next orders from the flotilla's base and a
 grid of its pool, "Careers"). With no base in reach, leaving the patrol is the pause page's
 Exit Patrol ("Careers", "Requests and outcomes at sea").
 
 **U-tankers** (`DockKind::tanker`, `ResupplyState::end_page_tanker`,
-`WorldRun::end_page_tanker`). A U-tanker is known by its class and type alone, never by the
+`WorldRun::continue_mission`, `WorldRun::end_page_tanker`). A U-tanker is known by its class and type alone, never by the
 dock line's text (which reads differently in every language): a scripted supply unit
 (`SupplyShip`) or a U-tanker submarine (`Tanker`). In OAE the class rule finds 16 scripted
 supply units of the player's side over the war, every one a "U-…" supply point but one, a naval
 base unit of 1945 in the South Atlantic; in GWX 14, all of them "U-…" supply points (the
 neutral side's one in each set is never a base of the end page). When the end page's base is
-a U-tanker and the patrol goes on (the end page's "Continue mission"), it supplies the
-surfaced boat at once: no approach, speed limit, wait or transfer time; once in each reach. It
+a U-tanker and the player picks the end page's "Continue mission" (`Action::ContinueMission`,
+`PatrolRequest::ContinueMission`, carried out with the next tick), it supplies the surfaced
+boat at once: no approach, speed limit, wait or transfer time; once in each reach. A boat
+that only passes within reach is not supplied. It
 refuses, the checks in this order (*reference*): a boat other than a type VII or IX (the
 data's roster type, `opensh_sim::supplies::boat_type`; 4833); within `TankerMinDays` = 14
 calendar days of the last U-tanker supply (4832; the time is kept with the patrol's resupply
-state); the heaviest fog (weather level 3, `opensh_sim::attention::HEAVIEST_FOG_LEVEL`) or a
-wind above `TankerMaxWind` = 10 m/s rounded to whole m/s (4831). A refusal is said once; the
-checks run again at each update while the U-tanker stays the base, so a clearing sky brings
-the supply. By the packs' rules (`[RESUPPLY] PackTanker=true`; `supplies::top_up`;
+state and with the career, `Career::last_tanker`, `ResupplyState::carry_last_tanker`, so the
+days run across patrols; older career saves: none); the heaviest fog (weather level 3,
+`opensh_sim::attention::HEAVIEST_FOG_LEVEL`) or a wind above `TankerMaxWind` = 10 m/s rounded
+to whole m/s (4831). A refusal is said at each Continue; the checks run again then, so a
+clearing sky brings the supply. By the packs' rules (`[RESUPPLY] PackTanker=true`; `supplies::top_up`;
 *reference*, the profile's keys): `TankerFuelShare` = 30 % of the tanks added, capped at full
 (never lowered; no HP air or oxygen); the hull + `TankerHull` = 5 to 20 whole percent of its
 hit points, drawn evenly, capped (`DamageState::restore_hit_points`: no equipment, flooding or
@@ -345,7 +352,7 @@ the last report scan). The AI torpedoes running and the ships they struck are no
 The requests reach the interface through the data's own buttons (`game/hud.md`, "Requests
 from the radio room"; `careers/requests-at-sea.md`, "Requests and outcomes at sea"): the radio man's report
 menu sends contact (2906) and patrol (2908) reports in every set; its 2905 button reads
-"Report contacts" in stock (the nearest contact heard) and "Abandon" in the packs; GWX's `&Request_New_grid` and OAE's fixed Shift+M (the profile's `[KEYS]
+"Report contacts" in stock (the nearest contact heard) and "Abandon" in the packs; GWX's `&Request_New_grid` and both packs' fixed Shift+M (the profile's `[KEYS]
 Fixed`) ask for a new grid; the dock prompt ends a patrol at a port. The requests 2910–2913
 (air reconnaissance, air strike, supply, escort to base) have no item in any set and OpenSH
 adds none. The other boats' kills stay in the world; they are not on the aces list (the 15 are the data's aces).

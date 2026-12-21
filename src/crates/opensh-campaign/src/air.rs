@@ -161,6 +161,12 @@ pub struct AirPatrols {
     /// observer (2026-12-14) knows none: in fog aircraft fly but often do not find the boat).
     #[serde(skip)]
     pub grounding_fog_level: Option<i64>,
+    /// A CAM ship ([`AirCover::is_cam_ship`]) launches once per mission and is then spent
+    /// ([`Self::cam_spent`]); off, she is a carrier like any other (the profile's
+    /// `[CAMPAIGN WORLD] CamOneFlight`, GWX; set from the profile when the patrol starts,
+    /// not saved).
+    #[serde(skip)]
+    pub cam_one_flight: bool,
     /// The weather at the boat (wind, rain, the cloud deck; the game sets it before each
     /// update, not saved): with [`AirSessionOptions::weather`] it also lowers every chance
     /// ([`AirWeather::factor`]).
@@ -205,7 +211,8 @@ pub struct AirPatrols {
     /// saved, so a loaded patrol launches them as the saved one would).
     pub pending: Vec<AirLaunch>,
     /// The CAM ships (the simulation's unit numbers, [`AirCover::is_cam_ship`]) whose one
-    /// aircraft has flown this mission: they launch no more (saved; older saves: none).
+    /// aircraft has flown this mission: they launch no more while
+    /// [`Self::cam_one_flight`] holds (saved; older saves: none).
     pub cam_spent: BTreeSet<u32>,
 }
 
@@ -226,6 +233,7 @@ impl AirPatrols {
             increase: [0.0; 3],
             fog_level: 0,
             grounding_fog_level: None,
+            cam_one_flight: false,
             weather: AirWeather::default(),
             light: None,
             nearby: Vec::new(),
@@ -352,7 +360,7 @@ impl AirPatrols {
     ) -> Vec<AirLaunch> {
         let mut at_sea: Vec<(u32, AirBase)> = carriers
             .iter()
-            .filter(|c| !self.cam_spent.contains(&c.unit))
+            .filter(|c| !(self.cam_one_flight && self.cam_spent.contains(&c.unit)))
             .filter_map(|c| Some((c.unit, cover.carrier_base(c)?)))
             .collect();
         let every = (cover.settings.session_seconds / 60.0).max(1.0);
@@ -389,7 +397,11 @@ impl AirPatrols {
                 light,
             };
             let new = self.session(cover, &place, &list, &at_sea);
-            let new = self.spend_cam_flights(cover, new, &mut at_sea);
+            let new = if self.cam_one_flight {
+                self.spend_cam_flights(cover, new, &mut at_sea)
+            } else {
+                new
+            };
             self.radio_fix_sessions = self.radio_fix_sessions.saturating_sub(1);
             if self.radio_fix_sessions == 0 {
                 self.radio_fix = None;

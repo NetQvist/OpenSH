@@ -34,8 +34,9 @@ file next to the settings file. From the data set:
   `RandomThermocline`, `PackTypeDepth`
   (the packs' depth per boat type, `II:12,VII:13,IX:13.6,XXI:16` in OAE and GWX,
   *reference*: the player's radar off below it and after a load, the fog warning's gate),
-  `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its tower option, `Stiebler
-  Turms`, is laid over the data; `simulation/sensors-radar.md`);
+  `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its optional tower mod, the
+  option the profile's `FixedFrontRadarMod` names, is laid over the data;
+  `simulation/sensors-radar.md`);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,
@@ -55,7 +56,8 @@ file next to the settings file. From the data set:
   `DialogResetHours`, fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
-  `BoatKillReports`, `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]
+  `BoatKillReports`, `GroundingFogLevel`, `CamOneFlight` (GWX), `[REPORTS]
+  ContactReportInterval`, `[RESUPPLY]
   PackTanker` and the U-tanker's values `TankerMinDays`, `TankerFuelShare`,
   `TankerMaxTorpedoes`, `TankerMaxWind`, `TankerHull` (`tanker_rules` →
   `world::ResupplyRules`: 14 days, 0.3 of the tanks, 4, 10 m/s, 5,20 % in both packs,

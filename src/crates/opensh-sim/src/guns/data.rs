@@ -492,7 +492,9 @@ impl GunLibrary {
     pub fn load(vfs: &Vfs) -> Self {
         let mut lib = Self::default();
         let entries = vfs.files_in("data/Library");
-        let stem = |p: &str| opensh_vfs::without_extension(p).to_ascii_lowercase();
+        // Stems as the companion lookup matches them (a library's `.dat` may differ from its
+        // `.sim` by a space, `opensh_vfs::Vfs::companion`).
+        let stem = |p: &str| opensh_vfs::companion_key(opensh_vfs::without_extension(p));
         let sims: std::collections::BTreeSet<String> = entries
             .iter()
             .filter(|e| e.extension() == "sim")
@@ -556,7 +558,8 @@ impl GunLibrary {
             };
             let dat = Some(path)
                 .filter(|p| !opensh_vfs::extension_of(p).eq_ignore_ascii_case("dat"))
-                .and_then(|p| vfs.read(&opensh_vfs::sibling(p, "dat")).ok())
+                .and_then(|p| vfs.companion(p, "dat"))
+                .and_then(|d| vfs.read(&d).ok())
                 .and_then(|b| Scene::parse_names(&b).ok());
             scenes.push((path.clone(), scene, dat));
         }

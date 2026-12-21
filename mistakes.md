@@ -28,7 +28,9 @@ has the history. With no open entries, the section just says _None._
   string files; the rules-page test now checks that every switch has both lines in English
   and German.
 - Prevention / migrated to: append new switches at the end of `switches!` and add their
-  label and note lines in the same change.
+  label and note lines in the same change; tests take a switch's label from its place in
+  `Switch::ALL`, never a hand-counted offset (a parallel change that fixed the lobby test's
+  offset by hand broke it again once merged).
 
 ### 2026-12-21 — the ship body change left the sinking-time tests failing
 - What happened: after ships got a buoyant body, the history tests of sinking times failed:

@@ -101,7 +101,8 @@ fn real_set_rules_news_and_later_dialogs() {
 }
 
 /// Each set's CAM ships (`AirCover::is_cam_ship`: one aircraft in every air group): the
-/// catapult merchant classes, never a fleet or escort carrier.
+/// catapult merchant classes, never a fleet or escort carrier; their one flight per
+/// mission only in GWX (`[CAMPAIGN WORLD] CamOneFlight`).
 #[test]
 #[ignore = "needs OPENSH_DATA and a pack"]
 fn real_set_rules_cam_ships() {
@@ -122,7 +123,16 @@ fn real_set_rules_cam_ships() {
             cover.carriers.len() > cam.len(),
             "{label}: carriers stay carriers"
         );
-        match profile::detect(vfs).id {
+        let id = profile::detect(vfs).id;
+        let one_flight =
+            opensh::profile::world_rules(&ProfileSettings::built_in(id)).cam_one_flight;
+        println!("{label}: one flight per mission {one_flight}");
+        assert_eq!(
+            one_flight,
+            id == opensh_app::profile::ProfileId::Gwx,
+            "{label}"
+        );
+        match id {
             opensh_app::profile::ProfileId::Stock => assert!(cam.is_empty(), "{label}"),
             _ => assert_eq!(cam.len(), 1, "{label}: the pack's catapult merchant"),
         }

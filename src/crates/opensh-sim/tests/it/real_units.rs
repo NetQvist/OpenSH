@@ -118,3 +118,48 @@ fn real_units_type_viic() {
         }
     }
 }
+
+/// A library `.sim` whose `.dat` differs from it only by a space (`Vfs::companion`) gives
+/// its cannons their node names: every `wpn_Cannon` of such a library is a gun of the gun
+/// data (OAE's armed trawler's guns).
+#[test]
+#[ignore]
+fn real_units_library_with_a_spaced_name_names_its_guns() {
+    use opensh_formats::scene::Scene;
+    use opensh_sim::guns::GunLibrary;
+    for (label, vfs) in data_sets() {
+        let guns = GunLibrary::load(&vfs);
+        let mut pairs = 0;
+        for sim in vfs.files_in("data/Library") {
+            if sim.extension() != "sim" || vfs.exists(&opensh_vfs::sibling(&sim.path, "dat")) {
+                continue;
+            }
+            let Some(dat) = vfs.companion(&sim.path, "dat") else {
+                continue;
+            };
+            pairs += 1;
+            let names = Scene::parse_names(&vfs.read(&dat).unwrap()).unwrap().names;
+            let scene = Scene::parse(&vfs.read(&sim.path).unwrap()).unwrap();
+            let cannons: Vec<String> = scene
+                .controllers
+                .iter()
+                .filter(|c| c.class == "wpn_Cannon")
+                .map(|c| {
+                    names
+                        .get(&c.target)
+                        .map(|n| n.to_ascii_lowercase())
+                        .unwrap_or_default()
+                })
+                .collect();
+            assert!(!cannons.is_empty(), "{label}: {} holds cannons", sim.path);
+            for c in &cannons {
+                assert!(
+                    guns.guns.contains_key(c),
+                    "{label}: gun {c:?} of {}",
+                    sim.path
+                );
+            }
+        }
+        println!("{label}: {pairs} spaced library pairs");
+    }
+}

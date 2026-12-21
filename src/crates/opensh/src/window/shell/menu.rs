@@ -79,6 +79,13 @@ impl Shell {
                     self.play_replay(&path);
                     Ok(())
                 }
+                UiAction::ContinueMission => {
+                    // Carried out with the next tick, as the game resumes (`ResumeGame`).
+                    if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
+                        b.request(opensh_hud::game_hud::PatrolRequest::ContinueMission);
+                    }
+                    Ok(())
+                }
                 UiAction::EndPatrolAtPort => {
                     if let Some(b) = self.game.as_ref().and_then(|g| g.board.as_ref()) {
                         b.request(opensh_hud::game_hud::PatrolRequest::EndAtPort);

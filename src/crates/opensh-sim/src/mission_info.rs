@@ -9,7 +9,8 @@ use crate::mission::{Scenario, shift_hours};
 /// What the game needs to know about the mission besides the simulation state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MissionInfo {
-    /// Mission start by the mission clock (the HUD clock): UTC + [`Self::clock_offset_h`].
+    /// Mission start by the mission clock (the log's and the rules'; the HUD shows it moved by
+    /// the boat's zone): UTC + [`Self::clock_offset_h`].
     pub start: UtcDateTime,
     /// Latitude and longitude (degrees) of the mission frame's origin.
     pub origin_lat_lon: (f64, f64),
@@ -37,7 +38,8 @@ impl MissionInfo {
         })
     }
 
-    /// The mission clock (the HUD's, the log's) `seconds` after the start.
+    /// The mission clock (the log's and the rules'; the HUD shows it moved by the boat's
+    /// zone) `seconds` after the start.
     pub fn time_at(&self, seconds: f64) -> UtcDateTime {
         self.start
             .julian_day()

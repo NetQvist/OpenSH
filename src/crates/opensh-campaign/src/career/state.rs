@@ -105,6 +105,10 @@ pub struct Career {
     /// The captain's log: what happened, when.
     #[serde(default)]
     pub log: Vec<LogEntry>,
+    /// The boat's last U-tanker supply, over the patrols (the packs' days between two
+    /// supplies, `crate::world::ResupplyState::carry_last_tanker`; older saves: none).
+    #[serde(default)]
+    pub last_tanker: Option<CampaignTime>,
     /// Men killed on the patrol that is being closed ([`Career::crew_returned`]); the patrol's
     /// record takes it ([`PatrolRecord::deaths`]).
     #[serde(skip)]

@@ -241,6 +241,7 @@ impl CareerData {
             barracks: Barracks::default(),
             decorations: Vec::new(),
             log: Vec::new(),
+            last_tanker: None,
             patrol_deaths: 0,
         };
         // The career-start rank test on the flotilla's starting renown (4.5).

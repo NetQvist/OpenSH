@@ -9,12 +9,10 @@ pub(super) fn add_library_turret(b: &mut ModelBuilder<'_>, path: &str, node: Obj
     let Some(root) = b.node_from(path, node) else {
         return;
     };
-    let sim = opensh_vfs::sibling(path, "sim");
-    let holder = if b.vfs().exists(&sim) {
-        sim
-    } else {
-        path.to_string()
-    };
+    let holder = b
+        .vfs()
+        .companion(path, "sim")
+        .unwrap_or_else(|| path.to_string());
     let Ok(scene) = b.scene(&holder) else {
         return;
     };
@@ -76,14 +74,13 @@ pub(super) fn add_library_wreck(
 }
 
 /// Adds the extensible parts of the `obj_Extensible` / `obj_Snorkel` controllers in the
-/// same-stem `.sim` of `path` (else in `path` itself) whose targets are nodes of the model.
+/// companion `.sim` (`Vfs::companion`) of `path` (else in `path` itself) whose targets are
+/// nodes of the model.
 pub(super) fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
-    let sim = opensh_vfs::sibling(path, "sim");
-    let holder = if b.vfs().exists(&sim) {
-        sim
-    } else {
-        path.to_string()
-    };
+    let holder = b
+        .vfs()
+        .companion(path, "sim")
+        .unwrap_or_else(|| path.to_string());
     let Ok(scene) = b.scene(&holder) else {
         return;
     };
@@ -120,16 +117,19 @@ pub(super) fn add_extensibles(b: &mut ModelBuilder<'_>, path: &str) {
     }
 }
 
-/// Places the camera dummies of the same-stem `.cam` of `path` (if present) whose
+/// Places the camera dummies of the companion `.cam` of `path` (if present) whose
 /// `EditObjPos` sets `UseInitialLocalPos`: the node, added from `path` as model node
 /// `first` or later, stands at `InitialLocalPos` (original units, in its parent's frame)
 /// instead of its modelled place (the gun stations' eyes: the stock 2 cm and 3.7 cm flak
 /// cameras sit at their sights; `notes/formats/cam.md`, `EditObjPos`).
 pub(super) fn add_camera_positions(b: &mut ModelBuilder<'_>, path: &str, first: usize) {
-    let cam = opensh_vfs::sibling(path, "cam");
-    if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
+    let Some(cam) = b
+        .vfs()
+        .companion(path, "cam")
+        .filter(|c| b.vfs().entry(c).is_some_and(|e| e.size > 0))
+    else {
         return;
-    }
+    };
     let Ok(scene) = b.scene(&cam) else {
         return;
     };
@@ -150,14 +150,17 @@ pub(super) fn add_camera_positions(b: &mut ModelBuilder<'_>, path: &str, first: 
     }
 }
 
-/// Adds the clickable objects of the same-stem `.cam` of `path` (if present): its
+/// Adds the clickable objects of the companion `.cam` of `path` (if present): its
 /// `Focusable3DObj` controllers whose targets are nodes of the model (a conning tower's
 /// UZO, `notes/formats/cam.md`).
 pub(super) fn add_focusables(b: &mut ModelBuilder<'_>, path: &str) {
-    let cam = opensh_vfs::sibling(path, "cam");
-    if b.vfs().entry(&cam).is_none_or(|e| e.size == 0) {
+    let Some(cam) = b
+        .vfs()
+        .companion(path, "cam")
+        .filter(|c| b.vfs().entry(c).is_some_and(|e| e.size > 0))
+    else {
         return;
-    }
+    };
     let Ok(scene) = b.scene(&cam) else {
         return;
     };

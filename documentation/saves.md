@@ -227,7 +227,7 @@ How a subsystem saves its state and how to add one: "Saving a state type" above.
 | `sea`, `seabed` | the sea model's keys and state (rebuilt if it changed); the floor samples and grounding |
 | `avoid`, `ram`, `collisions` | collision avoidance, ramming runs, contacts in progress (between hulls, and of hulls with quays and piers: touching, exempt, tested last tick; the quays' walls are rebuilt from the data) |
 | `weapons`, `tdc` | torpedoes in the tubes and in the reload racks, reloads part-way, torpedoes running, the TDC's inputs, lock and solution |
-| `sensors`, `crew` | environment, sky clock and the light by place of its last update, every observer's visual, hydrophone and sonar tracks, each enemy sonar's last look at the player boats (the pings heard between its rounds), masts, radar, warning receiver, decoys and the enemy's radar intercepts, the enemy impairment's charge ring, out-of-charges count and blinding (`AcousticState::impairment`; missing in older saves: empty); every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
+| `sensors`, `crew` | environment, sky clock and the light by place of its last update, every observer's visual, hydrophone and sonar tracks, each enemy sonar's last look at the player boats (the pings heard between its rounds), masts, radar, warning receiver, decoys and the enemy's radar intercepts, the enemy impairment's charge ring, out-of-charges count and blinding (`AcousticState::impairment`; missing in older saves: empty), each player boat's last hydrophone-block cause tick (missing in older saves: none); every man's fatigue, morale, health, post and the watch; whether fatigue is held (`crew.fatigue_held`; missing in older saves: not held) |
 | `weather` | the weather now, the change under way, its timer and the forced changes still to come (the weather does not jump on reload) |
 | `ai`, `convoy`, `air`, `fire`, `mission` | helmsmen's routes and alerts, convoys and their stations, aircraft and falling stores, the air bases and the date of the latest fit (a patrol adds them as groups stream in), fires and burning oil, the mission script's triggers, objectives and dormant groups |
 | `damage`, `guns`, `asw` | hull and equipment damage, repairs part-way, flooding (with which boat compartments stand above the sea, read by the first tick's hits and repairs); guns, reloads and shells; escorts' hunts (with their plans and night sweeps), depth charges in the water, the units hostile to neutrals and until when |
@@ -242,7 +242,8 @@ The game adds `map` (the maps' marks, rulers, circles, protractor and speed tool
 the plotted course) and `campaign` (a campaign patrol's streaming: the groups present
 and their units, the next update; under `world` the living world: the air sessions'
 probability and last session, the launches waiting for take-off and where the friendly
-bases search after the player's contact report (`friendly_target`), the aircraft in play, the contact reports' slots, the orders
+bases search after the player's contact report (`friendly_target`), the CAM ships already
+launched (`cam_spent`; missing in older saves: none), the aircraft in play, the contact reports' slots, the orders
 and their packs, the resupply state with the last U-tanker supply, the other boats'
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
 the port docked at, the pack boats brought into play, its message log and counts,
@@ -254,8 +255,9 @@ path, found again in the careers folder; the language of the headquarters messag
 next check, the ships already counted, the units the player hit (`credit_hit`, `credit_weapon`), the men's health at the last check, the world's
 objectives, the grid request (`grid_change`) and the abandon order (`abandon`); under `tracker` the patrol tracker: phase, grid reached, time on station,
 kills, the radio log, the radio messages still to come by table index, and the base the
-flotilla moved to; under `career` the career itself as at the patrol's start, as a career
-save holds it). Loading
+flotilla moved to; under `career` the career itself as at the patrol's start, but for its
+last U-tanker supply (`Career::last_tanker`, which follows the patrol's), as a career save
+holds it). Loading
 rebuilds the patrol from the career's orders and outfit, attaches a new run and reads the
 saved state into it; when the patrol ends, the career file is written as usual. A career
 patrol already back in base is not saved ("the patrol is over").

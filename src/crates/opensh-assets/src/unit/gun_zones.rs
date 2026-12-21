@@ -23,7 +23,9 @@ pub struct CollisionSphere {
 /// Every collision sphere (`Collision` true) of the `.zon` beside the model file `path`,
 /// in file order; empty without a `.zon`.
 pub fn collision_spheres(vfs: &Vfs, path: &str) -> Vec<CollisionSphere> {
-    let Some(zon) = opensh_vfs::sibling_of(path, "dat", "zon") else {
+    let Some(zon) =
+        opensh_vfs::sibling_of(path, "dat", "zon").and_then(|_| vfs.companion(path, "zon"))
+    else {
         return Vec::new();
     };
     let Ok(scene) = crate::shared::unit_scene(vfs, &zon) else {

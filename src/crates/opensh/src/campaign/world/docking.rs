@@ -2,12 +2,12 @@ use super::*;
 
 impl WorldRun {
     /// Docking: the end page's base (the first naval base of the world's list within 25 km,
-    /// [`Self::offer_end`]) and, when it is a U-tanker, its supply while the patrol goes on
-    /// ([`Self::end_page_tanker`]); the dock prompt at a port the boat lies in, and with the
-    /// extra `mid_patrol_refit` the refit at a port or beside a supply ship, handed over after
-    /// [`world::resupply::SUPPLY_MINUTES`] unless she moves off, dives or the enemy has her
-    /// detected (the data's crew lines 4607-4611, 4615; `documentation/campaign/living-world.md`,
-    /// "Resupply").
+    /// [`Self::offer_end`]) and, when it is a U-tanker, its supply when the player continues
+    /// the patrol ([`Self::continue_mission`]); the dock prompt at a port the boat lies in,
+    /// and with the extra `mid_patrol_refit` the refit at a port or beside a supply ship,
+    /// handed over after [`world::resupply::SUPPLY_MINUTES`] unless she moves off, dives or
+    /// the enemy has her detected (the data's crew lines 4607-4611, 4615;
+    /// `documentation/campaign/living-world.md`, "Resupply").
     pub(super) fn dock(
         &mut self,
         state: &mut SimState,
@@ -28,8 +28,24 @@ impl WorldRun {
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
         let points = self.supply_points_near(state, campaign, t, centre, surfaced, true);
         let base = self.offer_end(&points, boat, surfaced);
-        let tanker = base.filter(|p| p.kind.tanker());
-        self.end_page_tanker(state, vfs, player, tanker.as_ref(), t);
+        self.end_tanker = base.filter(|p| p.kind.tanker());
+        if self.end_tanker.is_none() {
+            // Out of the U-tanker's reach: the next reach supplies again.
+            self.end_page_tanker(state, vfs, player, None, t);
+        }
+    }
+
+    /// The end page's "Continue mission" (`PatrolRequest::ContinueMission`) at `t`: a
+    /// U-tanker that is the end page's base supplies the boat, once in each reach, or says
+    /// why not (each time the player continues; [`Self::end_page_tanker`]).
+    pub fn continue_mission(&mut self, state: &mut SimState, vfs: &Vfs, t: CampaignTime) {
+        let (Some(player), Some(tanker)) = (state.player(), self.end_tanker.clone()) else {
+            return;
+        };
+        if matches!(self.resupply.tanker, Some((_, Some(_)))) {
+            self.resupply.tanker = None;
+        }
+        self.end_page_tanker(state, vfs, player, Some(&tanker), t);
     }
 
     /// The port docking of [`Self::dock`] (stopped in a harbour: the dock prompt) and the
@@ -109,8 +125,9 @@ impl WorldRun {
     /// "Which base" (A), round 9): the first of the world's list within [`END_REACH_M`] of
     /// the surfaced boat, not the nearest (`world::end_page_base`): a land base of the
     /// player's side, the home base included, or in the packs a scripted U-tanker or supply
-    /// ship of class `NavalBase`, or a U-tanker submarine, at any speed. Kept for the career's
-    /// `LeaveAtSea`, and returned: a U-tanker supplies the boat ([`Self::end_page_tanker`]).
+    /// ship of class `NavalBase`, or a U-tanker submarine, at any speed. Returned: a U-tanker
+    /// supplies the boat ([`Self::continue_mission`]). The career's `LeaveAtSea` ("Dock at")
+    /// keeps the first base in reach that is no U-tanker: a patrol never ends at one (*ours*).
     fn offer_end(
         &mut self,
         points: &[SupplyPoint],
@@ -120,17 +137,22 @@ impl WorldRun {
         let base = world::end_page_base(points, boat, END_REACH_M)
             .filter(|_| surfaced)
             .cloned();
-        self.reach = base
-            .as_ref()
+        let docks: Vec<SupplyPoint> = points
+            .iter()
+            .filter(|p| !p.kind.tanker())
+            .cloned()
+            .collect();
+        self.reach = world::end_page_base(&docks, boat, END_REACH_M)
+            .filter(|_| surfaced)
             .map(|p| (p.name.clone(), p.kind == DockKind::ForeignPort));
         base
     }
 
-    /// The end page's base is the U-tanker `tanker` (`None`: no U-tanker is): as the patrol
-    /// goes on (the end page's "Continue mission") it supplies the boat at once, once in each
-    /// reach, or says why not (`ResupplyState::end_page_tanker`: the boat's type, the days
-    /// since the last supply, the weather at the boat). Known by class and type alone
-    /// (`DockKind::tanker`), never by the dock line's text.
+    /// The end page's base is the U-tanker `tanker` (`None`: no U-tanker is): when the player
+    /// continues the patrol (the end page's "Continue mission") it supplies the boat at once,
+    /// once in each reach, or says why not (`ResupplyState::end_page_tanker`: the boat's
+    /// type, the days since the last supply, the weather at the boat). Known by class and
+    /// type alone (`DockKind::tanker`), never by the dock line's text.
     pub(super) fn end_page_tanker(
         &mut self,
         state: &mut SimState,

@@ -70,6 +70,9 @@ pub struct WorldRules {
     /// From this mission fog level at the boat the air bases send no aircraft
     /// (`crate::air::AirPatrols::grounding_fog_level`; GWX's manual); `None`: never.
     pub grounding_fog_level: Option<i64>,
+    /// A CAM ship launches once per mission and is then spent
+    /// (`crate::air::AirPatrols::cam_one_flight`; GWX); off: a carrier like any other.
+    pub cam_one_flight: bool,
     /// The packs' U-tanker rules ([`ResupplyRules::pack_tanker`]).
     pub pack_tanker: bool,
     /// The U-tanker's amounts and limits (the profile's `[RESUPPLY]` `TankerMinDays`,

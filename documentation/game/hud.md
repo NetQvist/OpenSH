@@ -41,10 +41,11 @@ saved answer. A unit sighted while another's box is open gets the kind's saved a
 without a box. "Reset default action" in the in-game options dialog (the
 main menu's OPTIONS while a mission runs, `GameOptions`; the layout's
 `Page Ingame Options`) wipes the saved answers of every kind at once and reaches the
-running game (`Spotting::set_defaults`). OAE's dialog rule (`Spotting::dialog_cap`,
-profile `[COMPRESSION RULES] DialogLaterCap=128`, `DialogResetHours=6`): only the first
-dialog drops compression to ×1; later ones within 6 game hours of it only cap it at ×128
-(the situation's own cap, `EnemyDetected`, already applied); an aircraft dialog always
+running game (`Spotting::set_defaults`). The packs' dialog rule (`Spotting::dialog_cap`,
+profile `[COMPRESSION RULES] DialogLaterCap`, `DialogResetHours`): only the first ship
+dialog drops compression to ×1; later ones within 6 game hours of it only cap it, OAE at
+×128 (`DialogLaterCap=128`; the situation's own cap, `EnemyDetected`, already applied),
+while GWX keeps compression (`DialogLaterCap=none`, *guess*); an aircraft dialog always
 drops to ×1. The player's minimum (Shift+N in the packs, `simulation/attention.md`) keeps
 any dialog from dropping compression below it on the navigation map. Whether
 the stock dialog also opens for sound contacts or only for sightings, and whether it
@@ -66,7 +67,7 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   hours ahead of UTC, and at a mission's origin it shows the briefed time. Only the strip's
   hour and minute readouts and the packs' clock hands follow it: the log, the chronometer
   and every rule keep the mission clock, `MissionInfo::time_at`; the sun and moon use UTC,
-  `julian_at`; `display-time.md`), compression
+  `julian_at`; `ui/hud/dials-and-tdc.md`, "The HUD clock"), compression
   (red when the achieved rate is below 90 % of the requested one or paused), heading,
   ordered course, speed and ordered speed in knots, telegraph (the order handle at once,
   the answering needle at the crew's answer: `PlayerView.answered_telegraph`), rudder and
@@ -175,8 +176,9 @@ The model (`model`), the HUD's commands as orders (`ops`) and the stations (`sta
   … Km!", 4809, or "No radio messages received!", 4810; `campaign/careers/requests-at-sea.md`); the
   packs label it "Abandon U-boat!" / "Abandon the boat!" (OAE `&Report contacts`, GWX
   `&Abandon`) and it posts `AbandonShip`. GWX's `&Request_New_grid` (2919) and the fixed
-  key Shift+M (OAE's help file names it; its layout and keyboard file have neither button
-  nor key: the profile's fixed key on `Request_New_grid`, `game/controls.md`) post `NewGrid`. Each is posted only where the set's
+  key Shift+M in both packs (the profile's `[KEYS] Fixed` on `Request_New_grid`,
+  `game/controls.md`; OAE's help file names the key, neither pack's keyboard file binds it)
+  post `NewGrid`. Each is posted only where the set's
   `CareerSwitches` offers it (`campaign/careers/requests-at-sea.md`, "Requests and outcomes at sea");
   elsewhere the button logs "Not available". Surrender has no button or key: it is how
   leaving a mission ends while the enemy has the boat detected (`game/patrols.md`,

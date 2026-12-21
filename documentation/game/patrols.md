@@ -98,7 +98,9 @@ string 513 ("%2d healthy, %2d wounded, %2d dead", start and end) beside the crew
 career's normal end 547; none for an accomplished mission:), the mission title on
 the line under it *(ours)*, "Continue mission" (575;
 hidden once the mission has ended) and the second button relabelled "Exit To Menu" (175), in the single-mission summary. Continue sends
-`ResumeGame`; Exit goes to the main menu with no mission running.
+`ContinueMission` (on a career patrol `PatrolRequest::ContinueMission`: a U-tanker that is
+the end page's base supplies the boat, `campaign/living-world.md`, "Resupply") and
+`ResumeGame`; Escape only `ResumeGame`; Exit goes to the main menu with no mission running.
 
 The game (`menu::debrief_model` turns a `Debriefing` into the page's `DebriefModel`:
 accomplished when the status is, ended once there is an end reason, tons and units rounded,

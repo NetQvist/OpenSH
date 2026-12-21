@@ -24,6 +24,9 @@ pub enum PatrolRequest {
     /// Stock's "Report contacts": the radio man names the nearest radio contact heard
     /// (`opensh_campaign::world::nearest_radio_contact`; the world's).
     NearestContact,
+    /// The end page's "Continue mission": the patrol goes on, and a U-tanker that is the
+    /// end page's base supplies the boat or says why not.
+    ContinueMission,
 }
 
 /// What the game does besides the boat's orders.

@@ -3,21 +3,25 @@
 ## Model and commands
 - `HudModel` (all optional data `Option`/defaults): `station`, `unavailable` (stations that
   cannot be manned now: their stations-column buttons disabled, `UiState::set_enabled`),
-  `clock` (s since midnight),
+  `clock` (s since midnight: the HUD clock, the time of day at the boat's longitude,
+  `opensh_hud::game_hud::hud_clock`; `dials-and-tdc.md`, "The HUD clock"),
   `compression`, `compression_limited`, `paused`, `heading`, `ordered_course`, `speed` and
   `ordered_speed` (knots), `telegraph` (the order), `answered_telegraph` (the engine room's
   answer), `rudder` (degrees, + = starboard), `ordered_rudder` (`None` while steering a
   course), `depth`,
   `ordered_depth`, `periscope_depth` (the height scale's red marker: at a periscope station
   the keel depth at which its head would stand at the water, else the class's periscope
-  depth), `crush_depth` (readout red at 90 %), `battery`,
+  depth), `crush_depth` (readout red at 90 %), `battery`, `battery_banks` (the fore and aft
+  batteries' charge 0..1, dial types 37 and 38), `shaft_rpm` (port and starboard, signed,
+  negative astern; dial types 2 and 3),
   `fuel` (0..1), `co2` (the type-39 dial, 0..1: stock the CO₂ level, the packs the bottled
   oxygen used), `compressed_air` (share 0..1, drawn on the dial's own kg/cm² `RealVal` scale),
   `silent_running`, `noise` (0..1, own radiated noise), `detection_time` (seconds until an
   enemy gains the boat, `opensh_sim::attention::player_detection_time`: the stealth meter
   shows the first level whose name's minutes reach it, `3 min - highest` .. `1000 min -
   lowest`, the quietest with no enemy in reach; green at flank alone),
-  `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `selected_tube`,
+  `noise_meter_hidden` (realism `NoNoiseMeter`: the meter's levels stay hidden), `contacts`, `tubes` (`TubeModel{stern, lamp, torpedo}`), `tube_doors` (each tube's outer door, 0 shut
+  ..= 1 open, dial types 48–53), `selected_tube`,
   `torpedoes_running`, `tdc` (`TdcModel`: bearing, range, AOB, target speed, gyro,
   torpedo depth/speed, magnetic, salvo/spread, auto-update, lock, target name, run time),
   `periscope_raised`, `periscope_cover` (the periscope cover's share slid off the view,
