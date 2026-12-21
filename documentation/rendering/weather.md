@@ -223,9 +223,13 @@ during the mission) belong to the simulation; the renderer only draws the curren
   sets a minimum glint of 1.45 × its radiance. Drop widths range from 65% to
   135% of the nominal width, with larger drops falling faster.
   Snow: soft flakes with a little sway. At least 1.2 px
-  wide with coverage alpha, occluded by the depth buffer, not under water. Up to 80 000 drops
-  (many short streaks evenly over the picture) / 16 000 flakes × intensity ×
-  `precipitation_density`. Rain on the sea: animated ring
+  wide with coverage alpha, occluded by the depth buffer, not under water. Rain drops
+  (`Weather::rain_drops_drawn`): the sky scene's `Rain` `DropsNumber` (*data*, 2000 in every
+  set; `Weather::rain_drops`, set by `opensh::sky::MissionSky` from
+  `opensh_world::storm::RainData`) × the drawn rain strength × `precipitation_density`, at
+  most `MAX_RAIN_DROPS` 8000 (a performance cap, *ours*; also the full-strength count
+  without the data): a count as large as the data may hold only meets the cap. Snow:
+  16 000 flakes × intensity × `precipitation_density`. Rain on the sea: animated ring
   ripples in the normal and less glint (anchored to the world: the cells repeat every
   1017.5 m, `RIPPLE_PERIOD_M`, and the frame's `anchor` carries the render origin reduced
   by that period); wet surfaces: darker diffuse, smoother (roughness
@@ -274,6 +278,8 @@ during the mission) belong to the simulation; the renderer only draws the curren
 | `FOG_LEVEL_VISIBILITY_M` | 20 / 12 / 10 / 2.1 km | level 0 guess; 1 tuning; 2, 3 data ratios |
 | `RAIN_VISIBILITY_M`, `SNOW_VISIBILITY_M` (light → heavy) | 12 → 1.5 km, 4 → 0.5 km | physics (typical ranges) |
 | `SPRAY_WIND`, `SPRAY_VISIBILITY_M` | 11 → 25 m/s, 2.5 km | guess |
+| Rain drops at full strength | `Rain` `DropsNumber` (2000) | data (sky scene) |
+| `MAX_RAIN_DROPS` | 8000 drops | ours (performance cap) |
 | Cloud optical depths, bases | 10/24/60, 1500/700/450 m | physics (typical cumulus, stratus, nimbostratus) |
 | `OVERCAST_TINT` | 0.88, 1.00, 1.32 (linear) | tuning (storm look) |
 | `MOON_LIGHT_RATIO`, `NIGHT_SKY_RATIO`, `STAR_RATIO` | 4·10⁻⁴; (1.4, 1.6, 2.0)·10⁻⁵; 4·10⁻⁷ (a magnitude-0 star; the night sky's own values, `sky.md` "Stars") | art direction tuned at the auto-exposure limit of the time (`max_ev` 8; now 10, `lighting.md`); moon and blue lowered after the daylight comparison and the night bridge (no moonlit scene, near-grey night skies) |

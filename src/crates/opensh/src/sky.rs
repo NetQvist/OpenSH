@@ -232,6 +232,7 @@ pub fn view_weather(v: &opensh_sim::weather::WeatherView) -> Weather {
         wind: glam::Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
         time_s: 0.0,
         origin: DVec2::ZERO,
+        rain_drops: None,
     }
 }
 
@@ -451,6 +452,9 @@ pub struct MissionSky {
     /// Lightning, lens drops and the cloud transition from the data
     /// (`documentation/rendering/storm.md`, "Lightning"); handed to the renderer once.
     storm: Option<opensh_app::storm::StormLook>,
+    /// The rain's drops at full strength: the sky scene's `Rain` `DropsNumber` (*data*,
+    /// `opensh_world::storm::RainData`; `None` without it: the renderer's cap).
+    rain_drops: Option<u32>,
     storm_applied: bool,
     /// The data's caustics picture, handed to the renderer at the next [`Self::apply`].
     caustics: Option<opensh_render::TextureData>,
@@ -494,6 +498,7 @@ impl MissionSky {
             moon_light: 0.0,
             aurora: (0.0, 0.0),
             storm: None,
+            rain_drops: None,
             storm_applied: false,
             caustics: None,
             storm_seed: storm_seed(&info),
@@ -515,6 +520,10 @@ impl MissionSky {
             .inspect_err(|e| tracing::warn!("sky from the data: {e:#}"))
             .ok();
         self.storm = opensh_app::storm::StormLook::load(vfs);
+        self.rain_drops = opensh_world::storm::RainData::load(vfs)
+            .inspect_err(|e| tracing::warn!("rain from the data: {e:#}"))
+            .ok()
+            .map(|r| r.drops);
         self.caustics = opensh_app::caustics::load(vfs);
         self
     }
@@ -646,20 +655,29 @@ impl MissionSky {
         &mut self.sun
     }
 
-    /// Sets the renderer's weather and night sky for a frame, and the world clock of its
-    /// animated textures; returns the frame's lighting (daylight; the renderer applies the
-    /// weather to it).
+    /// The weather handed to the renderer for a frame at simulation time `seconds` with the
+    /// render origin `origin` (mission frame): the weather drawn ([`Self::weather`], the
+    /// one value every pass's storm terms and the lightning's strength come from), its
+    /// clock, the origin's world position and the data's rain drop count.
+    pub fn drawn_weather(&self, seconds: f64, origin: DVec3) -> Weather {
+        let at = self.world_origin + origin;
+        Weather {
+            time_s: seconds,
+            origin: DVec2::new(at.x, at.z),
+            rain_drops: self.rain_drops,
+            ..self.weather
+        }
+    }
+
+    /// Sets the renderer's weather ([`Self::drawn_weather`]) and night sky for a frame, and
+    /// the world clock of its animated textures; returns the frame's lighting (daylight; the
+    /// renderer applies the weather to it).
     pub fn apply(&mut self, renderer: &mut Renderer, seconds: f64, origin: DVec3) -> Lighting {
         renderer.set_material_clock(seconds);
         if let Some(picture) = self.caustics.take() {
             opensh_app::caustics::apply(renderer, &picture);
         }
-        let at = self.world_origin + origin;
-        renderer.set_weather(Some(&Weather {
-            time_s: seconds,
-            origin: DVec2::new(at.x, at.z),
-            ..self.weather
-        }));
+        renderer.set_weather(Some(&self.drawn_weather(seconds, origin)));
         renderer.set_night_sky(Some(&NightSky {
             moon_light_scale: self.moon_light,
             ..self.sun.night_sky(seconds)
@@ -724,3 +742,48 @@ fn storm_seed(info: &MissionInfo) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+/// The storm's one value per frame: the weather drawn feeds the renderer and the lightning.
+#[cfg(test)]
+mod storm_set_tests {
+    use super::*;
+    use opensh_core::astro::UtcDateTime;
+    use opensh_render::WeatherPreset;
+
+    fn summer_sky(weather: Weather) -> MissionSky {
+        let info = MissionInfo {
+            start: UtcDateTime::new(1941, 7, 1, 0, 0, 0.0).unwrap(),
+            origin_lat_lon: (55.0, -20.0),
+            clock_offset_h: 0,
+        };
+        MissionSky::new(info, weather)
+    }
+
+    #[test]
+    fn every_storm_term_comes_from_the_weather_drawn() {
+        let mut sky = summer_sky(Weather::preset(WeatherPreset::Storm));
+        sky.rain_drops = Some(2000);
+        let drawn = sky.drawn_weather(12.5, DVec3::new(100.0, 0.0, -40.0));
+        // The renderer's weather: the deck, the rain and the wind as drawn, this frame's
+        // clock, and the data's drop count.
+        let w = sky.weather();
+        assert_eq!(drawn.storm_blend(), w.storm_blend());
+        assert_eq!(drawn.overcast_blend(), w.overcast_blend());
+        assert_eq!(drawn.precipitation_intensity, w.precipitation_intensity);
+        assert_eq!(drawn.wind, w.wind);
+        assert_eq!((drawn.time_s, drawn.rain_drops), (12.5, Some(2000)));
+        assert_eq!(drawn.rain_drops_drawn(1.0), 2000);
+        // The lightning's strength from the same weather.
+        assert_eq!(sky.lightning_strength(), 1.0);
+        assert_eq!(
+            sky.lightning_strength(),
+            opensh_app::storm::storm_strength(&drawn, true)
+        );
+        // A new weather reaches both at once: nothing keeps the storm's.
+        sky.set_weather(Weather::preset(WeatherPreset::Clear));
+        let clear = sky.drawn_weather(13.0, DVec3::ZERO);
+        assert_eq!((clear.storm_blend(), clear.overcast_blend()), (0.0, 0.0));
+        assert_eq!(clear.rain_drops_drawn(1.0), 0);
+        assert_eq!(sky.lightning_strength(), 0.0);
+    }
+}

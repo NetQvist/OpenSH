@@ -91,11 +91,17 @@ the end: OAE 745 nodes with one material (483 413 of their 838 295 faces), 52 wi
 none; stock 1 node with one material (320 of 2374 faces) — every `.dat` of each set
 scanned. Whole hulls are among them (OAE: a trawler, a merchant, a cargo ship and others,
 material byte 1 on a node with one material). **One material** (Likely): the out-of-range
-faces take it, whatever the wrap rule would be (wrapping and clamping agree). **Several**
-(Unknown): indices run up to 14 on a node with two materials (an OAE coaster), up to 158 on
-a land model; whether they wrap or clamp is not in the data, so OpenSH draws them in the neutral
-grey. Crew figures (255 on all faces of a two-material node) are assembled separately
-(`opensh_assets::crew`, `documentation/rendering/animation.md`). OpenSH: `opensh_assets::model`, `ModelBuilder::mesh_for`.
+faces take it, whatever the wrap rule would be (wrapping and clamping agree). **Several**:
+indices run up to 14 on a node with two materials (an OAE coaster), up to 158 on a land
+model; the data does not say how they map, and OpenSH takes the listed material at the
+index modulo the list's length (*reference*), the same rule as for one material. **None**:
+the faces have no material and are drawn in the neutral grey (two GWX hulls among them).
+Real-data count `real_assets_face_material_wrap_counts` (every `.dat` of each set; nodes,
+faces past the list): several materials stock 0, OAE 56 (93 201), GWX 76 (65 699); one
+stock 1 (320), OAE 745 (483 413), GWX 287 (211 578); none OAE 10 (733), GWX 10 (2331).
+Crew figures (255 on all faces of a two-material node) are assembled separately
+(`opensh_assets::crew`, `documentation/rendering/animation.md`). OpenSH:
+`opensh_assets::model`, `ModelBuilder::mesh_for`, `subtree::wrap_slots`.
 
 #### Material slots of mounted equipment (Likely, 2026-12-12)
 Library equipment (`platforme.dat` platforms, `guns.dat` guns) uses materials named

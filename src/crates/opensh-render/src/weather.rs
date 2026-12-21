@@ -142,6 +142,35 @@ pub struct Weather {
     /// World position (x, z, metres) of the render frame's origin, so the clouds stay put
     /// in the world when the origin is moved. Zero for a fixed frame.
     pub origin: DVec2,
+    /// Rain drops drawn at full strength: the data's sky scene `Rain` controller's
+    /// `DropsNumber` (`opensh_world::storm::RainData::drops`); `None` without the data
+    /// (tools, tests): [`MAX_RAIN_DROPS`]. See [`Weather::rain_drops_drawn`].
+    pub rain_drops: Option<u32>,
+}
+
+/// Most rain drops drawn in a frame, whatever the data asks for (a performance cap, *ours*).
+pub const MAX_RAIN_DROPS: u32 = 8000;
+
+impl Weather {
+    /// Rain drops drawn this frame (0 without rain): the data's count at full strength
+    /// ([`Self::rain_drops`]) × the drawn rain strength × `density` (the precipitation
+    /// density setting, `WeatherSettings::precipitation_density`), at most
+    /// [`MAX_RAIN_DROPS`]. A count as large as the data may hold only meets the cap.
+    pub fn rain_drops_drawn(&self, density: f32) -> u32 {
+        if self.precipitation != PrecipitationKind::Rain {
+            return 0;
+        }
+        let full = self.rain_drops.unwrap_or(MAX_RAIN_DROPS) as f32;
+        let strength = self.precipitation_intensity.clamp(0.0, 1.0);
+        let density = if density.is_finite() {
+            density.max(0.0)
+        } else {
+            0.0
+        };
+        (full * strength * density)
+            .round()
+            .min(MAX_RAIN_DROPS as f32) as u32
+    }
 }
 
 impl Default for Weather {
@@ -233,3 +262,84 @@ pub const PRECIP_LEVEL_INTENSITY: [f32; 3] = {
     let v = visibility::PRECIP_LEVEL_INTENSITY;
     [v[0] as f32, v[1] as f32, v[2] as f32]
 };
+
+/// The rain's drop count and the storm's one value per frame.
+#[cfg(test)]
+mod storm_set_tests {
+    use super::*;
+    use crate::sky::sun_direction;
+
+    fn rain(drops: Option<u32>, strength: f32) -> Weather {
+        Weather {
+            precipitation_intensity: strength,
+            rain_drops: drops,
+            ..Weather::preset(WeatherPreset::Storm)
+        }
+    }
+
+    #[test]
+    fn the_rain_draws_the_data_drops_by_its_strength_up_to_the_cap() {
+        // The data's 2000 drops at full strength; half of them at half strength.
+        assert_eq!(rain(Some(2000), 1.0).rain_drops_drawn(1.0), 2000);
+        assert_eq!(rain(Some(2000), 0.5).rain_drops_drawn(1.0), 1000);
+        // The density setting scales them; none without rain.
+        assert_eq!(rain(Some(2000), 0.5).rain_drops_drawn(0.5), 500);
+        assert_eq!(rain(Some(2000), 0.0).rain_drops_drawn(1.0), 0);
+        let snow = Weather::preset(WeatherPreset::Snow);
+        assert_eq!(snow.rain_drops_drawn(1.0), 0);
+        // A large count meets the cap, however large.
+        assert_eq!(
+            rain(Some(20_000), 1.0).rain_drops_drawn(1.0),
+            MAX_RAIN_DROPS
+        );
+        assert_eq!(
+            rain(Some(u32::MAX), 1.0).rain_drops_drawn(4.0),
+            MAX_RAIN_DROPS
+        );
+        assert_eq!(
+            rain(Some(20_000), 0.5).rain_drops_drawn(1.0),
+            MAX_RAIN_DROPS
+        );
+        assert_eq!(rain(Some(10_000), 0.5).rain_drops_drawn(1.0), 5000);
+        // Without the data: the cap at full strength.
+        assert_eq!(rain(None, 0.5).rain_drops_drawn(1.0), MAX_RAIN_DROPS / 2);
+        // The precipitation pass draws that many.
+        let s = WeatherState {
+            weather: Some(rain(Some(2000), 0.5)),
+            ..Default::default()
+        };
+        assert_eq!(s.particle_count(), 1000);
+    }
+
+    #[test]
+    fn every_pass_reads_this_frames_storm() {
+        let l = Lighting::daylight(sun_direction(30.0, 40.0), SkyDesc::default());
+        let mut s = WeatherState::default();
+        let mut frame = |w: Weather| {
+            s.weather = Some(w);
+            let (_, u) = s.prepare(&l);
+            (u, s.volume)
+        };
+        let storm = rain(Some(2000), 0.8);
+        let (u, volume) = frame(storm);
+        // The frame block (sky, sea, fog, lights) and the clouds pass's layer: one weather.
+        assert_eq!(u.clouds[3], storm.overcast_blend());
+        assert_eq!(volume.storm, storm.storm_blend());
+        assert_eq!((u.precip[0], u.precip[1]), (1.0, 0.8));
+        assert_eq!(u.wind[3], 0.8, "the rain on the sea");
+        assert!(u.fog[2] > 0.0, "the rain's haze");
+        assert_eq!(volume.storm, 1.0);
+        // The next frame's weather replaces every term: none keeps the storm's.
+        let (u, volume) = frame(Weather::preset(WeatherPreset::Clear));
+        assert_eq!((u.clouds[3], volume.storm), (0.0, 0.0));
+        assert_eq!((u.precip[1], u.wind[3], u.fog[2]), (0.0, 0.0, 0.0));
+        // Half way to a storm deck: the same share everywhere.
+        let mixed = Weather {
+            cloud_kind: CloudKind::Overcast,
+            cloud_mix: 0.5,
+            ..storm
+        };
+        let (u, volume) = frame(mixed);
+        assert_eq!((u.clouds[3], volume.storm), (1.0, 0.5));
+    }
+}

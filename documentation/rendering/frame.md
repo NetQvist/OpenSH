@@ -264,8 +264,14 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
      from the mod data: the test fails on a miss whose file is in the set); no unit material
      is emissive or blank white in any set. Each unit's hull (the material over most of its
      triangles) is textured, and no alpha-tested hull is cut out over half its texels, except
-     OAE 1 and GWX 3 hulls whose faces index past a multi-material node's list (unknown
-     slot; drawn in the neutral grey). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
+     two GWX hulls drawn by nodes without materials (neutral grey).
+   - **Material index wrap** (`ModelBuilder::mesh_for`, `subtree::wrap_slots`): a face
+     whose material index lies past its node's material list takes the listed material at
+     the index modulo the list's length (a node with one material: that one at any index);
+     only a node without materials draws its faces in the neutral grey. Real-data count
+     `real_assets_face_material_wrap_counts`: nodes past their list with several materials
+     stock 0, OAE 56, GWX 76 (wrapped); with one stock 1, OAE 745, GWX 287; with none
+     OAE 10, GWX 10 (`notes/formats/dat/unit-assembly.md`). Shading: Lambert diffuse + GGX specular (height-correlated Smith,
    Schlick Fresnel, F0 = 0.04 mixed to base colour by metalness) from the sun, multiplied by
    the shadow term; hemispheric ambient for diffuse (normal-indexed sky/ground blend) and a
    rough environment estimate for specular (reflection-indexed). Light maps (uv1) multiply
@@ -314,9 +320,15 @@ Beer shadow map and panorama (bindings 16, 17, `clouds.md`; placed by the unifor
    × the auto-exposure state in auto mode), ACES filmic fit
    (S. Hill: input/output matrices + RRT/ODT rational fit, without the fit's constant term, which cut every input below about 0.0035 to black: night hulls and the twilight sky vanished), written to an sRGB target. One pipeline per output format,
    created on first use. After the tone curve the main view's picture is darkened toward
-   black by the screen fade (`Renderer::set_screen_fade`, a near blast's,
-   `game/rendering.md`), then it composites the 2D interface layer (premultiplied "over",
+   black by the screen fade (`Renderer::set_screen_fade`: the start fade's or a near
+   blast's, the deeper; `game/rendering.md`), then it composites the 2D interface layer (premultiplied "over",
    see "2D interface") and the debug overlay, which the fade leaves alone.
+   - **Start fade** (`view::frame::start_fade`, `View::mark_shown`): a mission's picture
+     fades in from black over 3 s (`START_FADE`, *reference*; from black, *ours*), evenly,
+     a pure function of the shown game time since its first shown frame (black there,
+     half at 1.5 s, clear at 3 s; a step back in time is clear). The window marks the
+     first frame a mission's game is drawn (after the loading screen; a loaded save is a
+     new mission's game); a headless still marks none and shows no start fade.
 9. **Temporal pass** (`temporal.md`): only with TAA or upscaling. Blends the tonemapped
    source with the reprojected history at the output size. Its motion vectors (from the
    depth buffer for the camera, the sea's waves, the moved or morphed instances) and the

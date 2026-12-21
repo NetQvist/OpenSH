@@ -147,13 +147,13 @@ impl ModelBuilder<'_> {
                 *slot = self.unmapped_material(scene, id, *slot);
             }
         }
-        // Faces whose material index is past the node's list: with one material they take
-        // it (mod models: OAE 745, GWX 287 such nodes, most of their faces, among them whole
-        // hulls; `notes/formats/dat/unit-assembly.md`, "Face material indices out of range"); with several the slot is
-        // unknown and they stay neutral grey.
-        let fallback = match slots[..] {
-            [only] => only,
-            _ => self.fallback_material(),
+        // Faces whose material index is past the node's list take the listed material at
+        // the index modulo the list's length ([`wrap_slots`], applied below; one material:
+        // that one). Only a node without materials draws its faces in the neutral grey
+        // (`notes/formats/dat/unit-assembly.md`, "Face material indices out of range").
+        let fallback = match slots.first() {
+            Some(&first) => first,
+            None => self.fallback_material(),
         };
         // A node with an `AnimatedTexture` draws its materials as animated variants, when
         // its mesh's UVs lie on one tile (a whole picture is not shifted; `texanim`).
@@ -167,8 +167,8 @@ impl ModelBuilder<'_> {
                     .iter()
                     .map(|&i| self.animated_material(i, a))
                     .collect();
-                // The neutral grey of unknown slots stays still.
-                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                // The neutral grey of a node without materials stays still.
+                let fallback = slots.first().copied().unwrap_or(fallback);
                 (slots, fallback)
             }
             None => (slots, fallback),
@@ -181,7 +181,7 @@ impl ModelBuilder<'_> {
         let (slots, fallback) = match city {
             Some(c) => {
                 let slots: Vec<usize> = slots.iter().map(|&i| self.city_material(i, c)).collect();
-                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                let fallback = slots.first().copied().unwrap_or(fallback);
                 (slots, fallback)
             }
             None => (slots, fallback),
@@ -194,11 +194,12 @@ impl ModelBuilder<'_> {
             Some(c) => {
                 let slots: Vec<usize> =
                     slots.iter().map(|&i| self.caustic_material(i, c)).collect();
-                let fallback = if slots.len() == 1 { slots[0] } else { fallback };
+                let fallback = slots.first().copied().unwrap_or(fallback);
                 (slots, fallback)
             }
             None => (slots, fallback),
         };
+        let slots = wrap_slots(&slots, mesh);
         let mut built = build_mesh(mesh, &slots, fallback, light_channel);
         // An emblem slot without an emblem: its faces are not drawn (the slot's material
         // and its variants: they keep its name).
@@ -222,5 +223,72 @@ impl ModelBuilder<'_> {
         }
         self.meshes.insert(key, built.clone());
         built
+    }
+}
+
+/// The node's material slots `slots` for every face material index its mesh uses: an index
+/// past the list takes the listed material at the index modulo the list's length (a node
+/// with one material: that one, at any index). Without materials the list stays empty and
+/// every face takes the neutral grey.
+pub(super) fn wrap_slots(slots: &[usize], mesh: &Mesh) -> Vec<usize> {
+    let used = mesh
+        .faces
+        .iter()
+        .map(|f| usize::from(f.material) + 1)
+        .max()
+        .unwrap_or(0);
+    if slots.is_empty() || used <= slots.len() {
+        return slots.to_vec();
+    }
+    (0..used).map(|i| slots[i % slots.len()]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::scene::Face;
+
+    /// A mesh of one triangle per face material index in `materials`.
+    fn faces(materials: &[u8]) -> Mesh {
+        Mesh {
+            id: ObjectId(1),
+            unknown8: 0,
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            faces: materials
+                .iter()
+                .map(|&material| Face {
+                    positions: [0, 2, 1],
+                    uvs: [0, 0, 0],
+                    material,
+                })
+                .collect(),
+            uvs: vec![[0.0, 0.0]],
+            uv_channels: vec![],
+            normals: None,
+        }
+    }
+
+    #[test]
+    fn an_index_past_the_list_wraps_round_it() {
+        // Three materials, a face at index 4: the second (4 mod 3 = 1).
+        let mesh = faces(&[0, 4]);
+        let slots = wrap_slots(&[10, 11, 12], &mesh);
+        assert_eq!(slots, [10, 11, 12, 10, 11]);
+        let built = build_mesh(&mesh, &slots, 99, None);
+        let drawn: Vec<usize> = built.submeshes.iter().map(|s| s.material).collect();
+        assert_eq!(drawn, [10, 11], "no face in the neutral grey");
+    }
+
+    #[test]
+    fn one_material_takes_every_index_and_none_stays_grey() {
+        let mesh = faces(&[0, 1, 255]);
+        let slots = wrap_slots(&[7], &mesh);
+        assert!(slots.len() == 256 && slots.iter().all(|&s| s == 7));
+        // Indices within the list keep it as it is.
+        assert_eq!(wrap_slots(&[3, 4, 5], &faces(&[0, 2])), [3, 4, 5]);
+        // A node without materials: the fallback (grey) draws its faces.
+        let empty = wrap_slots(&[], &mesh);
+        assert!(empty.is_empty());
+        assert_eq!(build_mesh(&mesh, &empty, 9, None).submeshes[0].material, 9);
     }
 }

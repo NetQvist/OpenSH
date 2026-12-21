@@ -16,6 +16,7 @@ impl Weather {
             wind: Vec3::new(0.0, 0.0, -5.0),
             time_s: 0.0,
             origin: DVec2::ZERO,
+            rain_drops: None,
         };
         let deck = |kind: CloudKind, cover: f32, w: Self| Self {
             cloud_cover: cover,
@@ -117,6 +118,7 @@ impl Weather {
             wind: Vec3::new(heading.sin(), 0.0, -heading.cos()) * speed,
             time_s: 0.0,
             origin: DVec2::ZERO,
+            rain_drops: None,
         }
     }
 

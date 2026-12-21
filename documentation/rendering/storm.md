@@ -59,6 +59,20 @@ after distance / 343 m/s. A bolt beyond the sound's audible radius is placed at 
 that radius in its direction (the table's fall-off then makes it a far rumble). Quiet mode
 has no audio device: silent.
 
+## One storm value per frame
+
+Every storm term comes from one weather per frame: `opensh::sky::MissionSky` holds the
+weather drawn (followed from the simulation's `WeatherView` with each new snapshot), hands
+it to the renderer once a frame (`MissionSky::drawn_weather`, `Renderer::set_weather`) and
+reads the lightning's strength from the same value. The renderer builds the frame's weather
+block once from it (`WeatherState::prepare`), and every pass reads that block or its
+companion: the sky, the sea, the fog and the lights the deck's overcast share
+(`clouds.w`), the rain's strength (`precip.y`, the rain's haze `fog.z`, the rain on the sea
+`wind.w`); the volumetric clouds the storm deck's share (`CloudVolume::storm`); the rain
+pass the drop count (`weather.md`, "Rain and snow"). No pass keeps a value of an earlier
+frame or a default while the weather is set (tests `weather::storm_set_tests`,
+`sky::storm_set_tests`); indoors the block is off.
+
 ## Rain splashes
 
 On near upward-facing surfaces in rain (`precip.wgsl` `vs_splash`, *our choice*: the data
@@ -152,7 +166,7 @@ stores none). Without the mask the deck blends as a whole.
 | Sprites, lives, curves, light colour, intensity, range, flicker | as stored | data |
 | `FLASH_SPRITE_RADIANCE`, `FLASH_AMBIENT`, `FLASH_DECK_GAIN` | 20, 0.15, 2 | our choice |
 | `FLASH_GLOW_RADIANCE`, `FLASH_GLOW_RIM`, `FLASH_FOG_SHARE`, deck mip | 2.5, 0.35, 0.5, 3 | our choice |
-| Storm strength | storm deck share × rain | our choice |
+| Storm strength | full overcast share (deck × cover ramp), in the season | our choice |
 | `SPLASH_PERIOD`, `SPLASH_LIFE`, `SPLASH_NEAR`, `SPLASH_FAR`, `SPLASH_SIZE`, `SPLASH_MAX_PX`, `MAX_SPLASHES` | 0.35 s, 0.12 s, 3 m, 25 m, 0.1 m, 24 px, 6000 | our choice (real drops) |
 | `DifractionCoef`, `WaterSpeed`, `MaxBlurMipMap`, drop map | 0.03, 3, 4, `WaterDroplets.tga` | data (`Effects.cfg`) |
 | `DROPLET_TILES`, `LENS_COVER`, `RUN_OFF_PER_SPEED`, drop life | 10, 0.45, 0.016, 4–8 s | our choice |

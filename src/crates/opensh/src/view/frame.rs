@@ -7,6 +7,22 @@ use opensh_sim::{SimEvent, SimEventKind, Snapshot};
 /// The eye stays on its mount ahead and reaches full height at 45 degrees.
 const BRIDGE_RISE: f64 = 0.11;
 
+/// The fade in from black at a mission's start (*reference*): the picture is black on its
+/// first shown frame and clears over this many seconds of shown game time.
+pub const START_FADE: f64 = 3.0;
+
+/// The start fade `age` seconds of shown game time after the mission's first shown frame
+/// (0 clear .. 1 black): black at the start, clearing evenly over [`START_FADE`]. A time
+/// before the first frame (the shown time stepped back) is clear: the fade never holds
+/// the picture black.
+pub fn start_fade(age: f64) -> f64 {
+    if age.is_nan() || age < 0.0 {
+        0.0
+    } else {
+        (1.0 - age / START_FADE).max(0.0)
+    }
+}
+
 /// A near blast's screen fade `age` seconds after it (0..1 of its depth): the two stages,
 /// down over [`FADE_DOWN`] and back over [`FADE_BACK`].
 pub fn blast_fade(age: f64) -> f64 {
@@ -308,14 +324,26 @@ impl View {
         self.sway.advance(&sway, &mount);
     }
 
-    /// How far near blasts darken the screen at shown time `time` (0 clear .. 1 black): the
-    /// deepest of the blasts' two-stage fades ([`blast_fade`]), each [`FADE_DEPTH`] × its
-    /// closeness. A pure function of the blasts seen ([`Self::on_events`]).
+    /// Marks the mission's first shown frame at shown game time `time` (simulation
+    /// seconds), where the start fade ([`start_fade`]) begins; later calls keep the first.
+    /// The window calls it every frame; a still never does, so it shows no start fade.
+    pub fn mark_shown(&mut self, time: f64) {
+        if self.shown_from.is_none() && time.is_finite() {
+            self.shown_from = Some(time);
+        }
+    }
+
+    /// How far the screen is darkened at shown time `time` (0 clear .. 1 black): the
+    /// deepest of the start fade ([`start_fade`] since [`Self::mark_shown`]'s first frame)
+    /// and the near blasts' two-stage fades ([`blast_fade`]), each [`FADE_DEPTH`] × its
+    /// closeness. A pure function of the shown time, the first frame and the blasts seen
+    /// ([`Self::on_events`]).
     pub fn screen_fade(&self, time: f64) -> f32 {
+        let start = self.shown_from.map_or(0.0, |t0| start_fade(time - t0));
         self.near_blasts
             .iter()
             .map(|&(t, closeness)| blast_fade(time - t) * closeness * FADE_DEPTH)
-            .fold(0.0, f64::max) as f32
+            .fold(start, f64::max) as f32
     }
 
     /// The external orbit camera round the focused unit.
@@ -401,4 +429,38 @@ pub fn camera_jolts(events: &[SimEvent], snap: &Snapshot) -> Vec<(Jolt, Option<f
         }
     }
     out
+}
+
+#[cfg(test)]
+mod start_fade_tests {
+    use super::*;
+
+    #[test]
+    fn the_start_fades_in_from_black_over_three_seconds() {
+        assert_eq!(start_fade(0.0), 1.0);
+        assert!((start_fade(1.5) - 0.5).abs() < 1e-12);
+        assert_eq!(start_fade(START_FADE), 0.0);
+        assert_eq!(start_fade(10.0), 0.0);
+        // A step back in time or a broken clock never holds the picture black.
+        assert_eq!(start_fade(-1.0), 0.0);
+        assert_eq!(start_fade(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn the_screen_fade_starts_at_the_first_shown_frame() {
+        let mut view = View::default();
+        // Before a frame was shown (a still): no start fade.
+        assert_eq!(view.screen_fade(100.0), 0.0);
+        view.mark_shown(100.0);
+        view.mark_shown(101.0);
+        assert_eq!(view.shown_from, Some(100.0), "the first frame counts");
+        assert_eq!(view.screen_fade(100.0), 1.0);
+        assert!((view.screen_fade(101.5) - 0.5).abs() < 1e-6);
+        assert_eq!(view.screen_fade(103.0), 0.0);
+        // A near blast during the fade: the deeper of the two.
+        view.near_blasts.push((101.5, 1.0));
+        let blast = (FADE_DEPTH) as f32;
+        assert!((view.screen_fade(101.5 + FADE_DOWN) - blast).abs() < 1e-6);
+        assert!((view.screen_fade(101.5) - 0.5).abs() < 1e-6);
+    }
 }

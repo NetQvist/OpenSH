@@ -270,6 +270,9 @@ pub struct View {
     pub sway_mode: Option<ViewMode>,
     /// The near blasts seen (simulation seconds, closeness), for [`View::screen_fade`].
     pub near_blasts: Vec<(f64, f64)>,
+    /// Shown game time of the mission's first shown frame, where the start fade begins
+    /// ([`View::mark_shown`]; `None`: not shown yet, no start fade).
+    pub shown_from: Option<f64>,
 }
 
 pub use opensh_player::view::FreeMove;
@@ -317,6 +320,7 @@ impl Default for View {
             sway: SwayState::default(),
             sway_mode: None,
             near_blasts: Vec::new(),
+            shown_from: None,
         }
     }
 }

@@ -261,7 +261,7 @@ fn particle_counts_follow_intensity_and_settings() {
         weather: Some(Weather::preset(WeatherPreset::Storm)),
         ..Default::default()
     };
-    assert_eq!(s.particle_count(), MAX_RAIN_DROPS as u32);
+    assert_eq!(s.particle_count(), MAX_RAIN_DROPS);
     s.set_settings(WeatherSettings::LOW);
     assert_eq!(s.particle_count(), 0);
     s.set_settings(WeatherSettings::default());

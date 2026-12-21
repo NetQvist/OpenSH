@@ -151,6 +151,8 @@ impl Game {
         } else if !self.behind_page && self.hud.due(now) {
             self.draw_text_hud(renderer, vfs, &snap, frame.bearing, now);
         }
+        // The start fade runs from the mission's first shown frame.
+        self.view.mark_shown(time);
         super::scene::set_view_filters(
             renderer,
             &self.view,
