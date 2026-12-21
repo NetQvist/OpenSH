@@ -8,30 +8,49 @@ switch for these (only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
 stock; the graded status answers 4835–4862 in the packs. The
 interface sends `PatrolRequest`s to the simulation thread with the orders (`BoardReader::request` → `SimControl::Patrol`: the radio man's menu and the dock prompt, `game/hud.md`); after the tick they arrive for, the
-game's `CareerRun::request` carries them out (`PatrolStreamer::after_tick`). The shares are *guesses* (`open-values.md`).
+game's `CareerRun::request` carries them out (`PatrolStreamer::after_tick`). The values are
+*reference* unless marked (`open-values/career.md`).
 The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
 a shared `Arc` slice, copied from the patrol's log only when a message arrived.
 
 - **The day on station** (shared): "Patrol grid X for 24 hours" counts the time inside the
   orders' square (`STATION_HOURS`: "about a day expected in it"); it is
   also what a grid request needs first.
-- **A new patrol grid** (`GridChange`, packs): asked surfaced (else "We must surface to
-  transmit.", ours), once a patrol (2921), after the first grid's day on station (2920),
-  with more than half the fuel (2924); acknowledged (2925); about two hours later
-  (`GridRules::answer_min` 120) refused with 50 % (2922) or granted: "New patrol grid XXXX
-  assigned." (2923, `XXXX` filled), the grid drawn from the flotilla's pool for the date
-  (`Flotilla::patrol_grid`, a later patrol number, not the current grid). The new grid is an
-  objective "Patrol new grid Y" and the map's goal; reaching it counts as patrolling it
-  and headquarters orders the boat home (the packs' 4837, else ours). Saved as
-  `career.grid_change` in the patrol save.
-- **Abandon ship** (`Abandon`, packs): the order is irreversible ("Abandon U-boat!", 2905);
-  at the next surfaced check the charges are set ("Prepare to abandon U-boat!", 4809; the
-  packs' 566 "Scuttling charges set! 10 minutes ..."), 10 minutes later the boat is gone:
-  up to half the men are lost (rolled; marked dead for `Career::crew_returned`), and with a
-  chance equal to the hull integrity when the charges were set (the straight proportion and
-  the up-to-half losses are *ours*) a U-boat picks up the rest: the patrol ends (hull 0,
-  not lost), the career ends (`Rescued`, saved as `Ended=rescued`) and a new one starts
-  from the loss date (the packs' rule): `CareerData::new_career_from`, the same
+- **A new patrol grid** (`GridChange`, `GridRules`, packs): taken with the depth gauge (the
+  keel depth) at 10 m or less (`GRID_REQUEST_MAX_GAUGE_M`); deeper (or without a reading)
+  nothing is asked and OpenSH answers "Surface first to send." (90207, *ours*). A request
+  taken is acknowledged at once ("Wait...", 2925); its answer is decided then, in this
+  order: the patrol's request spent already (2921); the first grid's day on station not
+  done (2920); fuel at or below half (2924, `GRID_REQUEST_MIN_FUEL`). A request that passes
+  the checks is spent for the patrol, then refused 1 in 4 (2922, `GRID_REFUSE_ONE_IN`), else
+  granted (2923, `XXXX` filled). Every answer, refusals included, comes when the hour
+  counter reaches the request's hour + 2 (`GridRules::answer_due`: the start of the second
+  full hour, 61 to 120 minutes later), at the first check at or after it, so a long step at
+  high compression or a month's end loses none. The new grid comes from the data profile's
+  table (`[GRID CHANGE] Areas`, `GridAreas`; `game/data-profile.md`): the row of the
+  current grid's letters (the longest matching key, else the `*` row), the pick starting at
+  a random entry and stepping on past the current grid, so the entry after the current one
+  is twice as likely as each other. No profile ships a table, so the new grid comes from
+  the flotilla's pool for the date (`Flotilla::patrol_grid`, a later patrol number, not
+  the current grid); no grid at all: refused (2922). A grant orders the patrol to the new
+  grid (`requests::reset_objectives`): both objectives start again ("Reach grid Y", then
+  "Patrol grid Y for 24 hours"), the map's goal moves, and headquarters orders the boat
+  home only when the new grid is patrolled (the patrol report then counts the new grid's
+  objectives). Saved as `career.grid_change` in the patrol save (spent, the answers to
+  come, the granted grid); a loaded patrol gets the granted grid back
+  (`requests::restore_granted`).
+- **Abandon ship** (`Abandon`, `AbandonRules`, packs): the order is irreversible ("Abandon
+  U-boat!", 2905). The charges are set at the next patrol report: the reports fall every
+  120 minutes from the departure (`PATROL_REPORT_GAP_MIN`; the phase from the departure is
+  *ours*), surfaced or not ("Prepare to abandon U-boat!", 4809; the packs' 566 "Scuttling
+  charges set! 10 minutes ..."). 10 minutes later (`SCUTTLE_MIN`, counted in campaign
+  minutes, so across midnight too) the boat is gone: of the living men (the dead are never
+  counted again) round(living × u / 256) are lost, `u` uniform in 0..255
+  (`CREW_SHARE_STEPS`, `requests::men_lost`), the rest saved; the lost are marked dead and
+  booked in the career (`Career::crew_returned`). The patrol ends as boat lost (hull 0).
+  With a chance equal to the hull integrity when the charges were set (*ours*) a U-boat
+  picks the men up: the career ends (`Rescued`, saved as `Ended=rescued`) and a new one
+  starts from the loss date (the packs' rule): `CareerData::new_career_from`, the same
   captain, flotilla and realism, the flotilla's dated entry in effect (its boat and
   starting renown), the first patrol leaving the next day (*ours*), written as a new save
   beside the old one (it appears in the careers list); otherwise the enemy does and the

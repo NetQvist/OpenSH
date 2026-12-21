@@ -479,3 +479,53 @@ fn logged_tonnage_adds_up_to_five_percent_per_merchant() {
     assert_eq!(logged_tonnage("Ship", 0.0, true), 0.0);
     assert_eq!(logged_tonnage("Ship Alma", 8000.0, false), 8000.0);
 }
+
+/// A granted grid orders the patrol there: both objectives start again (reach, then patrol
+/// it for the day on station); a tracker made anew from the career gets the grid back
+/// with its progress, a reach of the old square at the restoring check undone.
+#[test]
+fn a_granted_grid_resets_both_objectives() {
+    use super::requests::{reset_objectives, restore_granted};
+    let d = data();
+    let c = d.new_career("Kapitan", 0, 0, vec![true; 17], 5).unwrap();
+    let o = c.orders.clone().unwrap();
+    let radio = parse_messages(b"");
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+    let first = o.square().unwrap();
+    let mut now = o.start.plus_minutes(60.0);
+    t.update(now, first.centre(), true, true);
+    for _ in 0..25 {
+        now = now.plus_minutes(60.0);
+        t.update(now, first.centre(), true, true);
+    }
+    assert!(t.station_done.is_some() && t.phase == PatrolPhase::Returning);
+    let new = if o.grid == "BE12" { "BE13" } else { "BE12" };
+    reset_objectives(&mut t, new);
+    assert_eq!(t.orders.grid, new);
+    assert_eq!(t.phase, PatrolPhase::Outbound);
+    let texts = crate::world::WorldTexts::default();
+    assert!(t.objectives(&texts).iter().all(|(_, done)| !done));
+    // Still in the old grid: nothing done.
+    now = now.plus_minutes(60.0);
+    assert!(t.update(now, first.centre(), true, true).is_empty());
+    // The new grid reached is not yet patrolled.
+    let sq = crate::grid::GridSquare::parse(new).unwrap();
+    now = now.plus_minutes(600.0);
+    let ev = t.update(now, sq.centre(), true, true);
+    assert!(ev.contains(&PatrolEvent::ReachedGrid(new.to_string())));
+    assert!(t.station_done.is_none() && t.phase == PatrolPhase::OnStation);
+    for _ in 0..24 {
+        now = now.plus_minutes(60.0);
+        t.update(now, sq.centre(), true, true);
+    }
+    assert!(t.objectives(&texts).iter().all(|(_, done)| *done));
+    // A loaded patrol: the tracker made anew with the first grid; its check in the old square
+    // marked the old grid reached, which the restore undoes.
+    let mut back = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
+    let loaded = o.start.plus_minutes(3000.0);
+    back.update(loaded, first.centre(), true, true);
+    assert!(restore_granted(&mut back, new, loaded));
+    assert_eq!((back.reached, back.phase), (None, PatrolPhase::Outbound));
+    assert_eq!(back.square.as_ref().map(|s| s.name.as_str()), Some(new));
+    assert!(!restore_granted(&mut back, new, loaded), "once");
+}

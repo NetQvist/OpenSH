@@ -63,7 +63,11 @@ file next to the settings file. From the data set:
   `world::ResupplyRules`: 14 days, 0.3 of the tanks, 4, 10 m/s, 5,20 % in both packs,
   *reference*); `campaign/living-world.md`; and `[HQ REPLIES] AcknowledgementOneIn`,
   `SmallBandShare`, `HullTrouble`, `FuelTrouble` → `opensh_campaign::career::hq::HqReplyRules`,
-  headquarters' status answer in the packs, `campaign/careers/requests-at-sea.md`) come from the same files
+  headquarters' status answer in the packs, `campaign/careers/requests-at-sea.md`; and
+  `[GRID CHANGE] Areas`, the new-grid table of a grid request: rows separated by `|`, each
+  `<keys>: <grids>`, keys the leading letters of the current grid or `*`, read by
+  `CareerRun` from the built-in profile as `opensh_campaign::career::requests::GridAreas`;
+  no profile ships a table, the flotilla's patrol pool stands in) come from the same files
   (keys). Keys a
   profile lacks keep the stock defaults.
 

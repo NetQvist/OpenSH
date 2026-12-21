@@ -25,16 +25,19 @@ impl CareerRun {
                 let line = if self.switches.grid_change {
                     let fuel = player.map_or(0.0, |p| state.supplies.fuel(p));
                     let done = self.tracker.station_done.is_some();
-                    match self.grid_change.request(
-                        &GridRules::default(),
-                        t,
-                        done,
-                        fuel,
-                        surfaced,
-                        &self.texts,
-                    ) {
-                        Ok(l) | Err(l) => l,
-                    }
+                    // The depth gauge: the keel depth (a boat without depths: 0 surfaced).
+                    let gauge = player.map_or(f64::NAN, |p| {
+                        let body = &state.bodies[p.index()];
+                        match &state.class_of(p).params {
+                            ClassParams::Submarine(s) => s.keel_depth(body),
+                            _ if opensh_sim::physics::SubmarineParams::surfaced(body) => 0.0,
+                            _ => f64::NAN,
+                        }
+                    });
+                    let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
+                    let rules = self.grid_rules();
+                    self.grid_change
+                        .request(&rules, t, gauge, done, fuel, seed, &self.texts)
                 } else {
                     self.texts.get(91).unwrap_or_else(no)
                 };
@@ -123,51 +126,73 @@ impl CareerRun {
         self.status_replies.rules = rules;
     }
 
-    /// Headquarters' answer to a grid request, the new grid reached, abandoning the boat.
+    /// The grid-change rules with the data profile's new-grid table (`[GRID CHANGE] Areas`
+    /// of the built-in profile the run's save names; none: the flotilla's patrol pool).
+    fn grid_rules(&self) -> GridRules {
+        let areas = opensh_app::profile::ProfileId::parse(&self.profile.id)
+            .and_then(|id| {
+                opensh_app::profile::ProfileSettings::built_in(id)
+                    .get("GRID CHANGE", "Areas")
+                    .map(|r| opensh_campaign::career::requests::GridAreas::parse(r.value))
+            })
+            .unwrap_or_default();
+        GridRules {
+            areas,
+            ..GridRules::default()
+        }
+    }
+
+    /// Headquarters' answers to grid requests (a grant orders the patrol to the new grid:
+    /// both objectives start again), abandoning the boat. `_surfaced` is not needed: the
+    /// charges are set at a patrol report whatever the depth.
     pub(super) fn requests_update(
         &mut self,
         t: CampaignTime,
-        pos: opensh_core::coords::GeoPos,
-        surfaced: bool,
+        _pos: opensh_core::coords::GeoPos,
+        _surfaced: bool,
         hull: f64,
     ) {
+        use opensh_campaign::career::requests::{reset_objectives, restore_granted};
         let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
-        let fl = self.data.flotillas.get(self.career.flotilla);
-        let number = self.tracker.orders.number;
-        let current = self.tracker.orders.grid.clone();
-        let family = self.career.boat.0;
-        let answer = self.grid_change.update(
-            &GridRules::default(),
-            t,
-            seed,
-            |salt| {
-                let fl = fl?;
-                (0..4)
-                    .filter_map(|k| fl.patrol_grid(t, number + 1 + k, seed ^ salt, family))
-                    .find(|g| *g != current)
-            },
-            &self.texts,
-        );
-        if let Some(line) = answer {
-            self.radio(t, hq_line(&self.texts, &line));
-        }
-        if let Some(sq) = self
-            .grid_change
-            .granted
-            .as_deref()
-            .and_then(GridSquare::parse)
-            && self.grid_change.arrive(t, sq.contains(pos))
+        // A loaded patrol's tracker is made anew with the first grid: the granted one again.
+        if let Some(g) = self.grid_change.granted.clone()
+            && restore_granted(&mut self.tracker, &g, t)
         {
-            let line = self
-                .texts
-                .get(opensh_campaign::career::requests::text_ids::RETURN_HOME)
-                .unwrap_or_else(|| self.texts.text(patrol_ids::PATROL_DONE));
-            self.radio(t, hq_line(&self.texts, &line));
+            self.post();
         }
+        if !self.grid_change.pending.is_empty() {
+            let rules = self.grid_rules();
+            let fl = self.data.flotillas.get(self.career.flotilla);
+            let number = self.tracker.orders.number;
+            let current = self.tracker.orders.grid.clone();
+            let family = self.career.boat.0;
+            let news = self.grid_change.update(
+                &rules,
+                t,
+                &current,
+                seed,
+                |salt| {
+                    let fl = fl?;
+                    (0..4)
+                        .filter_map(|k| fl.patrol_grid(t, number + 1 + k, seed ^ salt, family))
+                        .find(|g| !g.eq_ignore_ascii_case(&current))
+                },
+                &self.texts,
+            );
+            for line in news.lines {
+                self.radio(t, hq_line(&self.texts, &line));
+            }
+            if let Some(g) = news.granted {
+                tracing::info!("career: new patrol grid {g}");
+                reset_objectives(&mut self.tracker, &g);
+                self.post();
+            }
+        }
+        let departure = self.tracker.orders.start;
         let (lines, fate) = self.abandon.update(
             &AbandonRules::default(),
             t,
-            surfaced,
+            departure,
             hull,
             seed,
             &self.texts,
@@ -176,19 +201,22 @@ impl CareerRun {
             self.radio(t, l);
         }
         if let Some(fate) = fate {
-            let lost = match fate {
-                AbandonFate::RescuedByUboat { lost } | AbandonFate::Captured { lost } => lost,
-            };
-            let ids: Vec<u32> = self.crew_health.iter().map(|(id, _)| *id).collect();
-            for id in opensh_campaign::career::requests::men_lost(&ids, lost, seed) {
+            // The living men only; the dead are never counted again.
+            for id in
+                opensh_campaign::career::requests::men_lost(&self.crew_health, fate.lost(), seed)
+            {
                 if let Some(h) = self.crew_health.iter_mut().find(|(i, _)| *i == id) {
                     h.1 = opensh_sim::crew::Health::Dead;
                 }
             }
+            // The men lost go into the career; the patrol ends as boat lost either way.
+            self.career.crew_returned(&self.crew_health);
             match fate {
                 AbandonFate::RescuedByUboat { .. } => {
                     let line = self.texts.text(world_ids::OWN_CREW_RESCUED);
                     self.radio(t, line);
+                    self.end_as(t, 0.0, true, Some(CareerEnd::Rescued));
+                    // The patrol has ended above; this writes the new career's save.
                     self.rescued(t);
                 }
                 AbandonFate::Captured { .. } => {

@@ -792,3 +792,33 @@ fn real_career_rules_per_set() {
         );
     }
 }
+
+/// The requests' lines resolve per set: the packs carry every grid answer (2920–2925, the
+/// grant with its `XXXX` grid) and the abandon lines, so both requests are offered; stock
+/// offers neither.
+#[test]
+#[ignore]
+fn real_career_request_lines_resolve() {
+    use opensh_campaign::career::requests::{CareerSwitches, text_ids};
+    use opensh_campaign::world::WorldTexts;
+    for (label, vfs) in data_sets() {
+        let texts = WorldTexts::load(&vfs, "en");
+        let s = CareerSwitches::from_texts(&texts);
+        let pack = label != "stock";
+        assert_eq!((s.grid_change, s.abandon_ship), (pack, pack), "{label}");
+        if pack {
+            for id in text_ids::GRID_FIRST..=text_ids::GRID_WAIT {
+                assert!(!texts.text(id).is_empty(), "{label}: {id}");
+            }
+            assert!(
+                texts.text(text_ids::GRID_NEW).contains("XXXX"),
+                "{label}: 2923"
+            );
+            assert!(!texts.text(text_ids::SCUTTLE).is_empty(), "{label}: 566");
+        }
+        println!(
+            "{label}: grid change {}, abandon {}",
+            s.grid_change, s.abandon_ship
+        );
+    }
+}

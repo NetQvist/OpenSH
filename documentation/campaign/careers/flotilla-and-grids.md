@@ -55,7 +55,9 @@
   set's file; `max_ammo_per_slot(calibre)`, `shell_slots_for`). Read, not yet applied: default
   loads are not clamped.
 - `career::PatrolTracker` runs the objectives: "Reach grid X", then "Patrol grid X for 24
-  hours" (time inside the square), then the return to base. It also records the kills.
+  hours" (time inside the square), then the return to base. A new grid granted at sea
+  starts both again for that grid (`requests-at-sea.md`, "A new patrol grid"). It also
+  records the kills.
 - **Kills** (`CareerRun::count_kills`, every check): a ship or boat that died is the
   player's kill only when the player's torpedo, shell (deck or anti-aircraft gun) or hull
   hit it before (`CareerRun::note_hits` reads every tick's events into
