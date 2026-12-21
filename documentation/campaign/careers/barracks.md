@@ -34,9 +34,11 @@
   the rank: the qualification list is kept as it was, never replaced or cut), `award` (the
   Iron Cross 2nd, 1st, German Cross and Knight's Cross are a ladder, each needing the one
   below; the clasp, the badge and the wound badge once each in any order; the wound badge by
-  the last patrol's wounds; the Oak Leaves grades never awarded). Every decoration adds
-  `[MEDALS_CREW] HpStep` hit points, `HpStep1stClass` for the first-class ones (5 / 10 in every set,
-  *data*), to the man's `Crewman::hp_bonus`; the bonus stays his through placement changes,
+  the last patrol's wounds; the Oak Leaves grades never awarded). The Iron Cross
+  first class adds `[MEDALS_CREW] HpStep1stClass` hit points and the front clasp `HpStep` (10 / 5 in
+  every set, *data*; which decoration gives which: *reference*) to the man's `Crewman::hp_bonus`; the
+  Iron Cross second class multiplies the experience he has by `Experience` (1.25, *data*) once, on
+  its award (*reference*; test `medals_in_order_with_their_effects`); the bonus stays his through placement changes,
   patrols and saves, and reaches the patrol crew (`Crewman::roster_entry`: his hit points and
   his ceiling aboard are the rank's `Hp` plus the bonus, `CrewMember::hp_bonus`), where the
   bunks heal him back to it (`simulation/crew.md`, "Wounded"; test

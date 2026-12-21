@@ -228,12 +228,27 @@ fn medals_in_order_with_their_effects() {
         Err(CrewRefusal::NeedMedal(Medal::IronCross2))
     );
     let m = c.barracks.man(3).unwrap();
-    assert_eq!(m.hp_bonus, 10.0);
+    // The clasp's `HpStep`; the badge gives no hit points.
+    assert_eq!(m.hp_bonus, 5.0);
     assert_eq!(
         c.award(&r, 4, Medal::IronCross2),
         Err(CrewRefusal::NoneToAward)
     );
-    // Decorated men gain more experience.
+    // The Iron Cross second class: `Experience` times what he has, once; no hit points.
+    let before = c.barracks.man(3).unwrap().experience;
+    c.barracks.tokens.add_medals(Medal::IronCross2, 1);
+    assert_eq!(c.award(&r, 3, Medal::IronCross2), Ok(()));
+    let m = c.barracks.man(3).unwrap();
+    assert!(before > 0.0);
+    assert!((m.experience - 1.25 * before).abs() < 1e-9);
+    assert_eq!(m.hp_bonus, 5.0);
+    // The first class: `HpStep1stClass`; the German Cross above it none.
+    for medal in [Medal::IronCross1, Medal::GermanCross] {
+        c.barracks.tokens.add_medals(medal, 1);
+        assert_eq!(c.award(&r, 3, medal), Ok(()));
+        assert_eq!(c.barracks.man(3).unwrap().hp_bonus, 15.0);
+    }
+    // A decorated man gains what every man gains.
     let before = c.barracks.man(3).unwrap().experience;
     c.crew_after_patrol(
         &r,
@@ -242,7 +257,7 @@ fn medals_in_order_with_their_effects() {
             ..PatrolTally::default()
         },
     );
-    assert!((c.barracks.man(3).unwrap().experience - before - 1.25).abs() < 1e-9);
+    assert!((c.barracks.man(3).unwrap().experience - before - 1.0).abs() < 1e-9);
 }
 
 #[test]

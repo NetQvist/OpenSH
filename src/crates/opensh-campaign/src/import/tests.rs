@@ -130,10 +130,10 @@ fn the_crew_file_gives_the_men() {
     assert_eq!((m.grade, m.patrols, m.head), (7, 3, 2));
     assert_eq!(m.qualifications, vec![1]);
     assert_eq!(m.medals, vec![Medal::KnightsCross, Medal::Badge]);
-    // Each medal gives what an award gives: the Knight's Cross the first-class hit points,
-    // the badge the plain step and the morale floor.
+    // Each medal gives what an award gives: the badge the morale floor; neither of the two
+    // gives hit points.
     let mr = &d.crew.medals;
-    assert_eq!(m.hp_bonus, mr.hp_step_first + mr.hp_step);
+    assert_eq!(m.hp_bonus, 0.0);
     assert_eq!(m.morale_bonus, mr.morale);
     assert_eq!(m.fatigue_bonus, 0.0);
     assert!(m.wounded);

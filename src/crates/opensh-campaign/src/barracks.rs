@@ -137,14 +137,6 @@ impl Medal {
         Medal::ALL.get(usize::from(code)).copied()
     }
 
-    /// The Iron Cross first class and the higher crosses (`HpStep1stClass`).
-    pub fn first_class(self) -> bool {
-        matches!(
-            self,
-            Medal::IronCross1 | Medal::GermanCross | Medal::KnightsCross
-        )
-    }
-
     /// The medal a man must hold first (`Need to award %s medal first!`, string 1765): the
     /// Iron Cross second class, first class, German Cross and Knight's Cross are a ladder
     /// (each needs the one below, so all lower ones); the clasp, the badge and the wound badge
@@ -221,18 +213,16 @@ pub struct Crewman {
 }
 
 impl Crewman {
-    /// Adds what holding `medal` gives (`[MEDALS_CREW]`, `rules`): its hit points
-    /// (`HpStep`, the first-class and higher `HpStep1stClass`); the U-boat war badge sets
-    /// the morale floor's share (`IncreaseMoraleMin`) and the wound badge the fatigue
-    /// ceiling's (`DecreaseFatigueMax`), once each: they do not add up per decoration
-    /// (`documentation/campaign/career-import.md`; which decoration each is: A?).
+    /// Adds what holding `medal` gives (`[MEDALS_CREW]`, `rules`): the Iron Cross first class
+    /// its hit points (`HpStep1stClass`) and the front clasp its own (`HpStep`), *reference*;
+    /// the U-boat war badge sets the morale floor's share (`IncreaseMoraleMin`) and the wound
+    /// badge the fatigue ceiling's (`DecreaseFatigueMax`), once each: they do not add up per
+    /// decoration (`documentation/campaign/career-import.md`; which decoration each is: A?).
+    /// The Iron Cross second class gives experience when it is awarded (`Career::award`).
     pub fn add_medal_bonuses(&mut self, medal: Medal, rules: &MedalRules) {
-        self.hp_bonus += if medal.first_class() {
-            rules.hp_step_first
-        } else {
-            rules.hp_step
-        };
         match medal {
+            Medal::IronCross1 => self.hp_bonus += rules.hp_step_first,
+            Medal::FrontClasp => self.hp_bonus += rules.hp_step,
             Medal::Badge => self.morale_bonus = rules.morale,
             Medal::Wound => self.fatigue_bonus = rules.fatigue,
             _ => {}

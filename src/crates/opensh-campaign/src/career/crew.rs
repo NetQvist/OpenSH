@@ -199,6 +199,10 @@ impl Career {
         m.medals.push(medal);
         m.medals.sort_unstable();
         m.add_medal_bonuses(medal, mr);
+        if medal == Medal::IronCross2 {
+            // `[MEDALS_CREW] Experience`: once, on what he has (*reference*).
+            m.experience *= mr.experience;
+        }
         let name = m.name.clone();
         self.log(LogEvent::Medal {
             name,
@@ -238,7 +242,7 @@ impl Career {
     }
 
     /// The crew's part of the end of a patrol: patrols and experience for the men aboard
-    /// (decorated men gain `Experience` times more), the promotions and medals earned,
+    /// (the same for every man), the promotions and medals earned,
     /// a wound badge for each man wounded (*ours*), the wounded healed for the next patrol
     /// (*ours*: the stay in base is weeks long) and marked as wounded on it.
     pub fn crew_after_patrol(&mut self, rules: &BarracksRules, tally: &PatrolTally) {
@@ -252,12 +256,7 @@ impl Career {
                 m.wounded_at = Some(patrol);
             }
             m.patrols += 1;
-            let f = if m.medals.is_empty() {
-                1.0
-            } else {
-                rules.medals.experience
-            };
-            m.experience += gain * f;
+            m.experience += gain;
             m.wounded = false;
         }
         let promotions = rules.promotions_for(renown);
