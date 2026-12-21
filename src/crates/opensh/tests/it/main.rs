@@ -46,6 +46,7 @@ mod real_remote_cam;
 mod real_repair;
 mod real_replay;
 mod real_room_pick;
+mod real_save_faults;
 mod real_saves;
 mod real_seabed;
 mod real_set_rules;

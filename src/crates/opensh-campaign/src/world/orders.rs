@@ -14,15 +14,15 @@
 //!   group (`Contacts.cfg` `[ContactRange] Long`: stock 20 km, OAE and GWX 16 km), and
 //!   fails when it runs out or the group is gone;
 //! - the pack is a shadowing episode of the player's own contact reports (`pack_episode`,
-//!   twoteam/behaviour_spec_two_team.md 4.14 (A)): an opening roll by sea area and date, a
-//!   number of reports to draw ([`PackRules::reports`]) with a will-fail roll by date, a
-//!   call-off roll at each report; when the number is reached, at night outside the heaviest
-//!   fog (or at the fiftieth report), up to four boats of the reserve list (the
-//!   data's units parked at [`RESERVE_SPOT_M`], up to twelve listed when the world is built,
-//!   the last listed first; none left: the opening roll answers "attack alone") are set
-//!   straight to their places 25 km from the player's boat, with no travel, no later arrival
-//!   and no loss on the way; distance to the contact plays no part (twoteam/
-//!   answers_round5_misc.md B 4.14 (A)). A pack forms whole or fails whole.
+//!   *reference*): an opening roll by sea area and date, a number of reports to draw
+//!   ([`PackRules::reports`]) with a will-fail roll by date, a call-off roll at each report;
+//!   when the number is reached, at night outside the heaviest fog (or at the fiftieth
+//!   report), up to four boats of the reserve list (the data's units parked at
+//!   [`RESERVE_SPOT_M`], up to twelve listed when the patrol's world is first built and saved
+//!   with the orders, the last listed first; none left: the opening roll answers "attack
+//!   alone") are set straight to their places 25 km from the player's boat, with no travel,
+//!   no later arrival and no loss on the way; distance to the contact plays no part
+//!   (*reference*). A pack forms whole or fails whole.
 //! - the packs' other documented rules ([`PackRules`], numbers ours): packs gather only in
 //!   the open sea ([`OpenSea`]). The player's contact reports always arrive.
 //!
@@ -47,11 +47,11 @@ use super::{WorldTexts, fill, text_ids};
 /// *Guess*: about a day at a Type VII's surface speed.
 pub const INTERCEPT_RANGE_M: f64 = 500_000.0;
 /// The spot off the map where the reserve boats of the packs wait (map metres east and
-/// north; the data's units `Wolf1`.. sit exactly there, twoteam/answers_round5_misc.md
-/// B 4.14 (D)).
+/// north; *data*: the GWX and OAE campaign layers' units `Wolf1`.. sit exactly there, stock
+/// has none).
 pub const RESERVE_SPOT_M: (f64, f64) = (-10_000_000.0, 7_000_000.0);
-/// Most reserve boats listed when the patrol's world is built (twoteam/answers_round5_misc.md
-/// B 4.14 (A): up to twelve; GWX has 12 units there, OAE 36).
+/// Most reserve boats listed when the patrol's world is first built (*reference*: up to
+/// twelve; *data*: GWX has 12 units there, OAE 36).
 pub const RESERVE_LISTED: usize = 12;
 /// The packs' documented wolfpack rules (mod-pack documentation, clean-room rewrite:
 /// `oae/hsie-patch-v16b1` §16, `gwx/kc-manual` 7.13) with numbers of our own: the documents
@@ -237,15 +237,17 @@ pub enum OrderEvent {
     /// Headquarters' line about the pack (joining, assembled, alone, given up).
     Pack(String),
     /// Headquarters' answer to the player's report in the packs' words, chosen when the
-    /// report was sent: the game holds it until headquarters replies to the report (twoteam/
-    /// behaviour_spec_two_team.md 4.14, 4.15 (A), round 7), instead of the plain
-    /// acknowledgement.
+    /// report was sent: the game holds it until headquarters replies to the report
+    /// (*reference*), instead of the plain acknowledgement.
     Reply(String),
     /// The order was carried out (the objective line).
     Done(String),
     /// The order lapsed (the objective line).
     Failed(String),
 }
+
+/// The key of the reserve list in the saved orders ([`WorldOrders::reserve`]).
+const RESERVE_KEY: &str = "reserve";
 
 /// The generated orders of a patrol.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -266,10 +268,10 @@ pub struct WorldOrders {
     #[serde(skip)]
     pub packs: bool,
     /// The reserve boats still waiting at [`RESERVE_SPOT_M`], in the order listed; a pack
-    /// takes up to four from the end ([`WorldOrders::set_reserve`]). Not saved: made afresh
-    /// when the patrol's world is built, at every start and every load (twoteam/
-    /// behaviour_spec_two_team.md 4.14 (A; the reading the item recommends), round 7).
-    #[serde(skip)]
+    /// takes up to four from the end. Listed once, when the patrol's world is first built
+    /// ([`WorldOrders::set_reserve`]), and saved with the orders: a load takes the saved list
+    /// as it stands, so the boats a pack took never wait again however often the patrol is
+    /// saved and loaded ([`WorldOrders::load_saved`]).
     pub reserve: Vec<ReserveBoat>,
     /// Headquarters' pack messages on their way, oldest first.
     pub pending: Vec<RadioLine>,
@@ -333,7 +335,8 @@ impl WorldOrders {
 
     /// Lists the reserve boats when the patrol's world is built: the units of `campaign`'s
     /// layers of `side` parked exactly at [`RESERVE_SPOT_M`], the first [`RESERVE_LISTED`] in
-    /// file order (twoteam/answers_round5_misc.md B 4.14 (A)).
+    /// file order (*reference*). A loaded patrol's saved list replaces it
+    /// ([`Self::load_saved`]).
     pub fn set_reserve(&mut self, campaign: &crate::campaign::Campaign, side: i64) {
         self.reserve = campaign
             .scripted_groups()
@@ -351,9 +354,24 @@ impl WorldOrders {
             .collect();
     }
 
-    /// After a load: the boats a saved pack already took stand at their places, not on the
-    /// parking spot, so the rebuilt list leaves them out (A?: whether the original puts them
-    /// back on the spot at loading is open, twoteam/behaviour_spec_two_team.md 4.14).
+    /// Reads saved orders (a patrol save's `orders`) into these, rebuilt with the patrol's
+    /// world, in place. The reserve list is the saved one; a save written before the list was
+    /// saved keeps the rebuilt list less the boats its packs already took
+    /// ([`Self::drop_placed_from_reserve`]).
+    pub fn load_saved(&mut self, saved: &opensh_save::Value) -> Result<(), opensh_save::JsonError> {
+        let has_reserve = saved.get(RESERVE_KEY).is_some();
+        let rebuilt = std::mem::take(&mut self.reserve);
+        opensh_save::load_into(self, saved)?;
+        if !has_reserve {
+            self.reserve = rebuilt;
+            self.drop_placed_from_reserve();
+        }
+        Ok(())
+    }
+
+    /// For a save without the reserve list only ([`Self::load_saved`]): the boats a saved
+    /// pack already took stand at their places, not on the parking spot, so the rebuilt list
+    /// leaves them out (*ours*).
     pub fn drop_placed_from_reserve(&mut self) {
         let placed: std::collections::HashSet<&str> = self
             .orders

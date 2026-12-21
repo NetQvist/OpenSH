@@ -3,10 +3,10 @@ use opensh_formats::menu::StringTable;
 
 fn open_sea_orders() -> WorldOrders {
     let mut o = WorldOrders::new(1);
-    // The pack gate reads the boat's sea area: here the open North Atlantic (80 %;
-    // twoteam/behaviour_spec_two_team.md 4.14 (A)), the gate's own tests cover the rest.
+    // The pack gate reads the boat's sea area: here the open North Atlantic (80 %,
+    // *reference*), the gate's own tests cover the rest.
     o.conditions.at = GeoPos::new(-30.0, 50.0, 0.0);
-    // Six boats wait at the reserve spot (twoteam/answers_round5_misc.md B 4.14).
+    // Six boats wait at the reserve spot.
     o.reserve = (1..=6)
         .map(|k| ReserveBoat {
             name: format!("Wolf{k}"),
@@ -294,8 +294,8 @@ fn the_packs_line_is_chosen_at_the_report_and_reports_are_lost_deterministically
     let mut o = open_sea_orders();
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 5);
-    // The line comes back with the report, for the game to hold until headquarters replies
-    // (twoteam/behaviour_spec_two_team.md 4.14, 4.15 (A), round 7); nothing is queued.
+    // The line comes back with the report, for the game to hold until headquarters replies;
+    // nothing is queued.
     let r2 = report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy);
     let mut c = o.clone();
     c.seed = (0..64u64)
@@ -326,22 +326,90 @@ fn the_packs_line_is_chosen_at_the_report_and_reports_are_lost_deterministically
     }
 }
 
-#[test]
-fn the_reserve_list_is_not_saved_and_a_load_leaves_out_the_boats_a_pack_took() {
+/// Orders whose pack formed on the third report: four of the six reserve boats placed, two
+/// left waiting.
+fn formed_pack() -> WorldOrders {
+    let t0 = CampaignTime::from_codes(19420301, 0).unwrap();
+    let boat = GeoPos::new(0.0, 50.0, 0.0);
+    let texts = pack_texts();
     let mut o = open_sea_orders();
-    o.orders.push(InterceptOrder::default());
-    o.orders[0].pack.boats.push(PackBoat {
-        name: "Wolf6".into(),
-        ..PackBoat::default()
-    });
+    o.on_report(&report(t0, 10.0, ContactKind::Convoy), boat, &texts);
+    certain_episode(&mut o, t0, 3);
+    o.on_player_report(
+        &report(t0.plus_minutes(60.0), 12.0, ContactKind::Convoy),
+        boat,
+        &texts,
+    );
+    let r3 = report(t0.plus_minutes(120.0), 14.0, ContactKind::Convoy);
+    (0..40u64)
+        .find_map(|seed| {
+            let mut c = o.clone();
+            c.seed = seed;
+            let ev = c.on_player_report(&r3, boat, &texts);
+            pack_lines(&ev)
+                .contains(&"Gathered.".to_string())
+                .then_some(c)
+        })
+        .expect("a seed that is not called off")
+}
+
+fn saved_text(o: &WorldOrders) -> String {
+    opensh_save::json::to_text(&opensh_save::to_value(o))
+}
+
+#[test]
+fn the_reserve_list_is_saved_and_a_load_neither_refills_it_nor_adds_boats() {
+    let formed = formed_pack();
+    assert_eq!(formed.orders[0].pack.boats.len(), 4);
+    assert_eq!(formed.reserve.len(), 2);
+    let saved = opensh_save::to_value(&formed);
+    // The world built again at the load lists every parked boat; the saved list wins.
+    let mut loaded = open_sea_orders();
+    assert_eq!(loaded.reserve.len(), 6);
+    loaded.load_saved(&saved).unwrap();
+    assert_eq!(loaded.reserve, formed.reserve);
+    assert_eq!(loaded.orders, formed.orders);
+    for b in &formed.orders[0].pack.boats {
+        assert!(
+            loaded.reserve.iter().all(|r| r.name != b.name),
+            "{}",
+            b.name
+        );
+    }
+    // Saved and loaded over and over: the same list, the same text.
+    let text = saved_text(&formed);
+    let mut again = loaded;
+    for _ in 0..3 {
+        assert_eq!(saved_text(&again), text);
+        let value = opensh_save::to_value(&again);
+        again = open_sea_orders();
+        again.load_saved(&value).unwrap();
+    }
+    assert_eq!(again.reserve, formed.reserve);
+}
+
+#[test]
+fn an_emptied_reserve_list_stays_empty_after_a_load() {
+    let mut o = open_sea_orders();
+    o.reserve.clear();
     let saved = opensh_save::to_value(&o);
-    // The rebuilt world lists its parked boats again; the load keeps that list.
-    let mut rebuilt = open_sea_orders();
-    opensh_save::load_into(&mut rebuilt, &saved).unwrap();
-    assert_eq!(rebuilt.reserve.len(), 6);
-    rebuilt.drop_placed_from_reserve();
-    assert_eq!(rebuilt.reserve.len(), 5);
-    assert!(rebuilt.reserve.iter().all(|r| r.name != "Wolf6"));
+    let mut loaded = open_sea_orders();
+    loaded.load_saved(&saved).unwrap();
+    assert!(loaded.reserve.is_empty());
+}
+
+#[test]
+fn a_save_without_the_reserve_list_keeps_the_rebuilt_one_less_the_boats_a_pack_took() {
+    let formed = formed_pack();
+    let mut saved = opensh_save::to_value(&formed);
+    assert!(
+        saved.as_object_mut().unwrap().remove("reserve").is_some(),
+        "the list is saved"
+    );
+    let mut loaded = open_sea_orders();
+    loaded.load_saved(&saved).unwrap();
+    let names: Vec<&str> = loaded.reserve.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["Wolf1", "Wolf2"]);
 }
 
 #[test]

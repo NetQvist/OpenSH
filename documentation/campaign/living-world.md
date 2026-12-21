@@ -121,11 +121,12 @@ and no boat lost on the way.
 - *The waiting boats*: not boats near the contact
   but the reserve units the data parks at one fixed spot off the map (`WorldOrders::reserve`,
   `RESERVE_SPOT_M`; the layers' `Wolf1`.. units, side of the player: GWX 12, OAE 36, stock none).
-  Up to twelve sitting exactly there are listed when the patrol's world is built
-  (`WorldOrders::set_reserve`), at every start and every load; the list is not saved
-  (the list is made once per run of the game), and a load leaves out the boats a saved pack
-  already took (`WorldOrders::drop_placed_from_reserve`; whether they should be put back on
-  the spot is *guess*). Each pack moves up to four, last listed first, so with twelve listed three
+  Up to twelve sitting exactly there are listed when the patrol's world is first built
+  (`WorldOrders::set_reserve`), and the list is saved with the orders: a load takes the saved
+  list (`WorldOrders::load_saved`), so the boats a pack took never wait again, however often
+  the patrol is saved, quit and loaded. A save without the list loads the list the rebuilt
+  world makes, less the boats its packs already took (`WorldOrders::drop_placed_from_reserve`,
+  *ours*). Each pack moves up to four, last listed first, so with twelve listed three
   packs form before none is left. Two reports are rare: the report count is drawn evenly
   from 2 to 12 in the packs (1 in 11, the usual wait about seven reports; 2 to 24 where the
   profile sets no range: 1 in 23), and the placement waits for the night.

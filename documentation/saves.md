@@ -276,7 +276,10 @@ and their units, the next update; under `world` the living world: the air sessio
 probability and last session, the launches waiting for take-off and where the friendly
 bases search after the player's contact report (`friendly_target`), the CAM ships already
 launched (`cam_spent`; missing in older saves: none), the aircraft in play, the contact reports' slots, the orders
-and their packs, the resupply state with the last U-tanker supply, the other boats'
+and their packs with the packs' reserve list (`orders.reserve`: the boats still waiting off
+the map; a load takes it as saved, so a pack's boats never wait again; missing in older
+saves: the list made when the world is rebuilt, less the boats a saved pack took), the
+resupply state with the last U-tanker supply, the other boats'
 attacks (`attacks`: their kills, the ships gone by group, each boat's last attack and count),
 the port docked at, the pack boats brought into play, its message log and counts, the AI
 boats' torpedoes running (`ai_torpedoes`: torpedo, boat, last position), the ships they
@@ -346,7 +349,15 @@ the boat at 55-70 m and the escort hunting it; the first single mission with eve
 joined), and `opensh/tests/it/real_saves.rs` through the game's own files (a campaign
 patrol with its traffic, 20 min then 10 min; a single mission; the XXI mission with a
 VIIC/41 of 1943 chosen; the danger rule). Each
-compares every table after loading and again after running on.
+compares every table after loading and again after running on. The `real_save_faults`
+groups of both crates (`opensh-sim/tests/it/real_save_faults.rs`,
+`opensh/tests/it/real_save_faults.rs`) hold one test per load fault OpenSH guards against
+(`game/fixes.md`, "Saves and robustness"): ships keeping their orders, pending AI orders,
+an aircraft saved mid-stick, a ship out of the fight, a lapsed contact, a battery firing and
+a lit searchlight, the player's credit for a ship sunk after the load, other boats'
+torpedoes running with crew reports waiting (the state hash and the save text after ten
+minutes), a contact prompt answered after its unit left, and the next patrol's orders after
+a foreign port or a U-tanker.
 `real_saves_after_a_layer_changed_under_its_name` loads a stock save after its scratch
 layer (in the test's temporary folder) changed under its name: a ship's hull length is
 refused with the report, a texture alone loads adapted; unit tests in `opensh-sim`

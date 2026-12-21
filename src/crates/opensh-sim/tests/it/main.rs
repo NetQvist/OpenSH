@@ -59,6 +59,7 @@ mod real_missions;
 mod real_missions_multiplayer;
 mod real_night_light;
 mod real_save;
+mod real_save_faults;
 mod real_sea;
 mod real_sensor_flags;
 mod real_shelling;

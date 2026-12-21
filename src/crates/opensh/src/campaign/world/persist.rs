@@ -7,8 +7,9 @@ use super::*;
 /// running, the shots waiting for their tube's door, the ships they struck and each boat's
 /// last shot (so a hit or a sinking after the load is still that boat's; a save without
 /// them loads with none). The air
-/// patrols, reports, orders, resupply and attacks load into the rebuilt world's in place
-/// (their rules, the sea and the cached contacts stay the rebuilt ones). Keys of older saves
+/// patrols, reports, orders (with the packs' reserve list as saved), resupply and attacks
+/// load into the rebuilt world's in place (their rules, the sea and the cached contacts stay
+/// the rebuilt ones). Keys of older saves
 /// no longer read (a pending repeat request, `error_reply`) are ignored.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -86,9 +87,11 @@ impl WorldRun {
         self.left_start = s.left_start;
         self.aircraft = s.aircraft;
         load_into(&mut self.reports, &s.reports).map_err(|e| at(e.at_key("reports")))?;
-        load_into(&mut self.orders, &s.orders).map_err(|e| at(e.at_key("orders")))?;
-        // The reserve list is not saved: the rebuilt one, less the boats a pack took.
-        self.orders.drop_placed_from_reserve();
+        // The reserve list as saved (a save without it: the rebuilt one, less the boats its
+        // packs took).
+        self.orders
+            .load_saved(&s.orders)
+            .map_err(|e| at(e.at_key("orders")))?;
         load_into(&mut self.resupply, &s.resupply).map_err(|e| at(e.at_key("resupply")))?;
         load_into(&mut self.attacks, &s.attacks).map_err(|e| at(e.at_key("attacks")))?;
         self.port = s.port;
@@ -207,6 +210,40 @@ mod tests {
             once,
             opensh_save::to_value(&reloaded(&b).saved()).to_string()
         );
+    }
+
+    /// The packs' reserve list comes back as saved: the world rebuilt at the load lists every
+    /// parked boat again, the saved list (four taken by a pack) replaces it.
+    #[test]
+    fn the_reserve_list_loads_as_saved_not_as_rebuilt() {
+        use opensh_campaign::world::orders::{PackBoat, ReserveBoat};
+        let boat = |k: usize| ReserveBoat {
+            name: format!("Wolf{k}"),
+            class: "SSTypeVIIC".into(),
+        };
+        let mut a = world();
+        a.orders.reserve = vec![boat(1), boat(2)];
+        a.orders.orders.push(Default::default());
+        a.orders.orders[0].pack.boats = (3..=6)
+            .rev()
+            .map(|k| PackBoat {
+                name: format!("Wolf{k}"),
+                ..PackBoat::default()
+            })
+            .collect();
+        let text = opensh_save::to_value(&a.saved()).to_string();
+        let value: Value = text.parse().unwrap();
+        let mut b = world();
+        b.orders.reserve = (1..=6).map(boat).collect();
+        b.load_saved(&value).unwrap();
+        assert_eq!(b.orders.reserve, a.orders.reserve);
+        // A save written before the list was saved: the rebuilt list less the boats taken.
+        let mut old = value;
+        old["orders"].as_object_mut().unwrap().remove("reserve");
+        let mut c = world();
+        c.orders.reserve = (1..=6).map(boat).collect();
+        c.load_saved(&old).unwrap();
+        assert_eq!(c.orders.reserve, a.orders.reserve);
     }
 
     #[test]
