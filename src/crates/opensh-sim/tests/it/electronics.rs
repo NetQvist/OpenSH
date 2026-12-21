@@ -7,10 +7,10 @@ use opensh_sim::air::RadarSet;
 use opensh_sim::asw::{self, AswFit};
 use opensh_sim::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use opensh_sim::save::round_trip;
-use opensh_sim::sensors::acoustic::AcousticSet;
+use opensh_sim::sensors::acoustic::{AcousticSet, PING_RANGE_ERROR};
 use opensh_sim::sensors::decoy::DecoyRefusal;
 use opensh_sim::sensors::library::{DecoyType, ElectronicSet};
-use opensh_sim::sensors::radar::RadarCommand;
+use opensh_sim::sensors::radar::{RadarCommand, SCOPE_ECHOES};
 use opensh_sim::sensors::warning::SignalTrend;
 use opensh_sim::state::ClassParams;
 use opensh_sim::{
@@ -246,6 +246,80 @@ fn radar_reports_the_contact_once_and_the_view_shows_it() {
         "{}",
         view.beam
     );
+}
+
+#[test]
+fn the_scope_shows_the_ten_nearest_of_fourteen_held_contacts() {
+    // Fourteen merchants round the surfaced boat, 400 m apart from 1.2 km out: the radar holds
+    // all of them, the scope shows the ten nearest.
+    let mut w = World::new(5, 0.0, at(0.0, 1200.0, 0.0), false, Side::Allies);
+    let class = w.state.units[w.other.index()].class;
+    let mut ships = vec![w.other];
+    for k in 1..14u32 {
+        let ship = w.state.spawn(
+            "other",
+            UnitKind::Ship,
+            Side::Allies,
+            class,
+            false,
+            Body {
+                position: at(f64::from(k) * 25.0, 1200.0 + 400.0 * f64::from(k), 0.0),
+                heading: std::f64::consts::FRAC_PI_2,
+                ..Body::default()
+            },
+        );
+        ships.push(ship);
+    }
+    let boat = w.boat;
+    w.state
+        .sensors
+        .radar
+        .set_radar(boat, Some(all_round("round", 9000.0)));
+    w.order(Command::Radar(RadarCommand::Power(true)));
+    let all_held = |w: &World| ships.iter().all(|&s| w.state.sensors.radar.holds(boat, s));
+    assert!(w.run_until(60.0, all_held).is_some());
+    let view = opensh_sim::sensors::radar::view(&w.state, boat).unwrap();
+    assert_eq!(view.contacts.len(), 14, "the contacts are not limited");
+    let shown: Vec<UnitId> = view.scope_echoes().iter().map(|e| e.target).collect();
+    assert_eq!(shown.len(), SCOPE_ECHOES);
+    assert_eq!(shown, ships[..10]);
+}
+
+#[test]
+fn the_active_sonar_range_error_stays_within_five_percent_over_fifty_reports() {
+    // The boat 20 m down pings the merchant 1 km ahead once a second: every echo's range is
+    // within the lasting error band, and the error of the later reports is as large as that of
+    // the first ones (it never shrinks toward the exact range).
+    let mut w = World::new(9, 20.0, at(0.0, 1000.0, 0.0), false, Side::Allies);
+    let (boat, other) = (w.boat, w.other);
+    w.state
+        .sensors
+        .acoustic
+        .set_sets(boat, None, Some(AcousticSet::boat_sonar()));
+    let mut errors = Vec::new();
+    for _ in 0..50 {
+        w.events.clear();
+        w.order(Command::SonarPing { bearing: 0.0 });
+        let truth = (w.state.bodies[other.index()].position
+            - w.state.bodies[boat.index()].position)
+            .with_y(0.0)
+            .length();
+        let range = w.events.iter().find_map(|e| match e.kind {
+            SimEventKind::SonarEcho { target, range, .. } if target == other => Some(range),
+            _ => None,
+        });
+        errors.push(range.expect("an echo") / truth - 1.0);
+        w.run_until(1.0, |_| false);
+    }
+    assert!(
+        errors.iter().all(|e| e.abs() <= PING_RANGE_ERROR + 1e-3),
+        "{errors:?}"
+    );
+    let mean = |e: &[f64]| e.iter().map(|x| x.abs()).sum::<f64>() / e.len() as f64;
+    let (early, late) = (mean(&errors[..25]), mean(&errors[25..]));
+    // Drawn evenly within ±5 %: about 2.5 % on average, early and late alike.
+    assert!(late > 0.6 * early && late > 0.015, "{early} {late}");
+    assert!(errors[40..].iter().any(|e| e.abs() > 0.02), "{errors:?}");
 }
 
 fn escort_radar(name: &str, min_surface: f64) -> AswFit {

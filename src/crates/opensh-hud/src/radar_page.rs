@@ -4,7 +4,9 @@
 //!
 //! The data has no layout for the page (the command names the radio room's view and its
 //! title string), so the scope is OpenSH's own, in the map's style: heading up, rings
-//! at a quarter of the range, the beam, and the echoes as squares. The range scales are
+//! at a quarter of the range, the beam, and the echoes as squares: at most the ten nearest
+//! held contacts per update (`RadarView::scope_echoes`, *reference*; the radar holds every
+//! contact, the scope leaves the farther ones out). The range scales are
 //! the short and the long range, 4.5 and 15 km (twoteam/behaviour_spec_two_team.md 8.6
 //! (A); no data key holds them, `documentation/open-values/`), labelled in hectometres
 //! (8.6 (A)). The range label lower left is the nearest echo under the beam at that moment,
@@ -120,7 +122,8 @@ pub fn draw(
             2.0,
             BEAM,
         );
-        for rc in &radar.contacts {
+        let shown = radar.scope_echoes();
+        for rc in &shown {
             let r = rc.range / range;
             if r > 1.0 {
                 continue;
@@ -130,7 +133,7 @@ pub fn draw(
             c.fill_rect(at.x as i32 - 3, at.y as i32 - 3, 7, 7, BLIP);
         }
         // The range to the nearest echo under the beam, lower left, on four drums.
-        let label = range_drums(under_beam(radar, heading, range));
+        let label = range_drums(under_beam(radar, &shown, heading, range));
         c.text(
             (centre.x - radius) as i32,
             (centre.y + radius) as i32 - Canvas::text_height(text_scale),
@@ -152,15 +155,17 @@ pub fn draw(
 }
 
 /// The range (m) of the nearest echo under the beam right now that lies inside the scale
-/// `range`: the echoes whose bearing lies in the frame's arc, from where the beam stood a
-/// frame before to where it stands now, widened ahead of the newer position by the set's
-/// sweep arc, the beam width; `None` with none. The widening is always clockwise (ahead is the
+/// `range`: of the echoes the scope shows (`shown`, `RadarView::scope_echoes`), those whose
+/// bearing lies in the frame's arc, from where the beam stood a frame before to where it
+/// stands now, widened ahead of the newer position by the set's sweep arc, the beam width;
+/// `None` with none. The widening is always clockwise (ahead is the
 /// normal sense of turn), so the arc is one-sided at rest as well: there is no centred
 /// window, and arcs of successive frames join without gaps (twoteam/
 /// behaviour_spec_two_team.md 8.6 (A), "The step and its clock", "No centred window").
 /// `heading` is the boat's compass heading.
 fn under_beam(
     radar: &opensh_sim::sensors::radar::RadarView,
+    shown: &[opensh_sim::sensors::radar::RadarContactView],
     heading: f64,
     range: f64,
 ) -> Option<f64> {
@@ -174,8 +179,7 @@ fn under_beam(
     } else {
         (radar.beam, 0.0, -step + radar.beam_width)
     };
-    radar
-        .contacts
+    shown
         .iter()
         .filter(|rc| {
             let off = (rc.bearing - heading - start).rem_euclid(TAU);
@@ -267,18 +271,41 @@ mod tests {
             clutter_range: 0.0,
         };
         // The nearest under the beam, not the nearest overall (1000 m is off the beam).
-        assert_eq!(under_beam(&radar, 0.0, 15_000.0), Some(3000.0));
+        assert_eq!(
+            under_beam(&radar, &radar.scope_echoes(), 0.0, 15_000.0),
+            Some(3000.0)
+        );
         // Outside the selected scale: no value.
-        assert_eq!(under_beam(&radar, 0.0, 2500.0), None);
+        assert_eq!(under_beam(&radar, &radar.scope_echoes(), 0.0, 2500.0), None);
         // A moving beam covers the arc since the last tick, widened ahead by its width: an echo
         // the beam just passed counts, one it has left behind (before the arc) does not.
         let mut moving = radar.clone();
         moving.previous_beam = 0.3;
         moving.contacts.push(echo(0.35, 500.0));
         moving.contacts.push(echo(0.25, 100.0));
-        assert_eq!(under_beam(&moving, 0.0, 15_000.0), Some(500.0));
+        assert_eq!(
+            under_beam(&moving, &moving.scope_echoes(), 0.0, 15_000.0),
+            Some(500.0)
+        );
         // The heading moves the compass bearings under the beam.
-        assert_eq!(under_beam(&radar, 0.4, 15_000.0), Some(1000.0));
+        assert_eq!(
+            under_beam(&radar, &radar.scope_echoes(), 0.4, 15_000.0),
+            Some(1000.0)
+        );
+        // An echo farther than the scope's ten nearest is not shown, so the label does not
+        // read it even under the beam.
+        let mut crowded = radar;
+        crowded.contacts = (0..10).map(|k| echo(2.0, 100.0 + f64::from(k))).collect();
+        crowded.contacts.push(echo(0.5, 5000.0));
+        assert_eq!(crowded.scope_echoes().len(), 10);
+        assert_eq!(
+            under_beam(&crowded, &crowded.scope_echoes(), 0.0, 15_000.0),
+            None
+        );
+        assert_eq!(
+            under_beam(&crowded, &crowded.contacts, 0.0, 15_000.0),
+            Some(5000.0)
+        );
     }
 
     #[test]

@@ -49,6 +49,10 @@ pub const DEFAULT_SWEEP: f64 = 15.0;
 pub const RADAR_SLOT: u16 = 6;
 /// Equipment slot of the radar aerial (bridge).
 pub const AERIAL_SLOT: u16 = 3;
+/// Most echoes the player's scope shows per update: the nearest held contacts
+/// ([`RadarView::scope_echoes`]). The radar's contacts themselves are not limited.
+/// *Reference.*
+pub const SCOPE_ECHOES: usize = 10;
 
 /// The radar family of `Sensors.cfg` and the contact keeping of `Contacts.cfg`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -216,12 +220,34 @@ pub struct RadarView {
     pub windows: Vec<(f64, f64)>,
     /// The aerial turns (the packs' rotating sets).
     pub revolving: bool,
-    /// Held contacts.
+    /// Held contacts, every one (the scope draws [`Self::scope_echoes`]).
     pub contacts: Vec<RadarContactView>,
     /// The weather's clutter at the set (`super::clutter`): the scope's speckle.
     pub clutter: super::clutter::Clutter,
     /// How far the sea's clutter reaches from the aerial (m, its 1/e range).
     pub clutter_range: f64,
+}
+
+impl RadarView {
+    /// The echoes the scope shows this update: the [`SCOPE_ECHOES`] nearest held contacts
+    /// ([`nearest_echoes`]). [`Self::contacts`] keeps every held contact.
+    pub fn scope_echoes(&self) -> Vec<RadarContactView> {
+        nearest_echoes(&self.contacts, SCOPE_ECHOES)
+    }
+}
+
+/// The `n` nearest of `contacts`, nearer first; equal ranges by the lower unit id, so the
+/// choice never depends on the order the contacts come in. Any number of contacts beyond
+/// `n` is simply left out.
+pub fn nearest_echoes(contacts: &[RadarContactView], n: usize) -> Vec<RadarContactView> {
+    let mut sorted = contacts.to_vec();
+    sorted.sort_by(|a, b| {
+        a.range
+            .total_cmp(&b.range)
+            .then(a.target.0.cmp(&b.target.0))
+    });
+    sorted.truncate(n);
+    sorted
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -1091,6 +1117,80 @@ mod tests {
         assert!(swept(b, b, 7f64.to_radians(), w) && !swept(b, b, 3f64.to_radians(), w));
         // Turning counter-clockwise covers the same bearings widened ahead of the upper end.
         assert!(swept(b, a, 0.0, 0.0) && swept(b, a, 7f64.to_radians(), w));
+    }
+
+    fn echo_at(target: u32, range: f64) -> RadarContactView {
+        RadarContactView {
+            target: UnitId(target),
+            bearing: 0.1 * f64::from(target),
+            range,
+            kind: UnitKind::Ship,
+            age: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_scope_shows_the_ten_nearest_of_fourteen_echoes() {
+        // Fourteen echoes in no order, 500 m apart: the scope shows the ten nearest, nearer
+        // first; the four farthest are simply left out.
+        let ranges = [
+            6000.0, 500.0, 7000.0, 2500.0, 1000.0, 4500.0, 3000.0, 6500.0, 1500.0, 5500.0, 4000.0,
+            2000.0, 5000.0, 3500.0,
+        ];
+        let contacts: Vec<_> = ranges
+            .iter()
+            .enumerate()
+            .map(|(i, &r)| echo_at(i as u32 + 1, r))
+            .collect();
+        let view = RadarView {
+            name: String::new(),
+            on: true,
+            working: true,
+            beam: 0.0,
+            previous_beam: 0.0,
+            beam_width: 0.1,
+            mode: RadarMode::Sweep,
+            max_range: 10_000.0,
+            windows: Vec::new(),
+            revolving: true,
+            contacts,
+            clutter: super::super::clutter::Clutter::NONE,
+            clutter_range: 0.0,
+        };
+        let shown = view.scope_echoes();
+        assert_eq!(SCOPE_ECHOES, 10);
+        assert_eq!(shown.len(), 10);
+        let got: Vec<f64> = shown.iter().map(|e| e.range).collect();
+        let want: Vec<f64> = (1..=10).map(|k| 500.0 * f64::from(k)).collect();
+        assert_eq!(got, want);
+        // The radar's contacts stay whole.
+        assert_eq!(view.contacts.len(), 14);
+        // Fewer than ten: all of them.
+        assert_eq!(nearest_echoes(&view.contacts[..3], SCOPE_ECHOES).len(), 3);
+    }
+
+    #[test]
+    fn equal_ranges_on_the_scope_go_by_unit_id_whatever_the_order() {
+        // Nine near echoes, then three sharing the tenth place's range: the lowest unit id
+        // takes it, and the same one in any order of the list.
+        let mut contacts: Vec<_> = (1..=9).map(|k| echo_at(k, 100.0 * f64::from(k))).collect();
+        contacts.extend([
+            echo_at(30, 2000.0),
+            echo_at(12, 2000.0),
+            echo_at(21, 2000.0),
+        ]);
+        let shown = nearest_echoes(&contacts, SCOPE_ECHOES);
+        assert_eq!(shown.len(), 10);
+        assert_eq!(shown[9].target, UnitId(12));
+        contacts.reverse();
+        let again = nearest_echoes(&contacts, SCOPE_ECHOES);
+        assert_eq!(shown, again);
+        // Two at the same range among the nearest: the lower id first.
+        let pair = nearest_echoes(&[echo_at(8, 700.0), echo_at(3, 700.0)], SCOPE_ECHOES);
+        assert_eq!(
+            pair.iter().map(|e| e.target).collect::<Vec<_>>(),
+            [UnitId(3), UnitId(8)]
+        );
     }
 
     #[test]
