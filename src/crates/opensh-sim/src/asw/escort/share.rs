@@ -2,7 +2,8 @@
 //! ordinary detections are offered to the group's leader, which plans a hunt, and spread
 //! one unit a detection round over the side (twoteam/ai_escorts_spec_two_team.md 2.11, 3.2,
 //! 3.4, 6.1, 6.3 (A); twoteam/behaviour_spec_two_team.md 2.3 (A)); a listener's fixes reach
-//! the attackers of its group ([`listener_fix`]).
+//! the attackers of its group ([`listener_fix`]); with the extra `escort_group_sharing` a
+//! held contact reaches the other escort groups nearby, which send help ([`group_share`]).
 
 use super::*;
 
@@ -213,6 +214,13 @@ pub(crate) fn alarms(
     for (ship, at) in flares {
         fire_unless_held_back(state, ship, at, events);
     }
+    // The extra `escort_group_sharing`: held contacts reach other escort groups nearby.
+    if state
+        .fidelity
+        .on(crate::fidelity::Switch::EscortGroupSharing)
+    {
+        group_share(state);
+    }
     // Alarms due arrive (the victim's group's in the tick of the attack).
     for i in state.live_ids().map(|id| id.index()) {
         let r = &mut state.asw.rows[i];
@@ -223,6 +231,128 @@ pub(crate) fn alarms(
             r.alarm = Some(fix);
         }
     }
+}
+
+/// With the extra `escort_group_sharing`: another escort group's leader takes a contact
+/// held by a ship of a group within this of it (m; the default of
+/// `Tunable::AswGroupShareRadius`, *guess*) ...
+pub const GROUP_SHARE_RADIUS: f64 = 20_000.0;
+/// ... the reported fix it takes lies up to this off the passing ship's own fix, drawn per
+/// receiving group (m; the default of `Tunable::AswGroupShareError`, *guess*) ...
+pub const GROUP_SHARE_ERROR: f64 = 1000.0;
+/// ... and it sends this many escorts to search it (*ours*).
+pub const GROUP_SHARE_HELPERS: usize = 1;
+
+/// A contact passed to another group by radio: the passing ship's own fix `fix` moved
+/// `error` × the second draw on a bearing of the first (draws in `[0, 1)`): the receiving
+/// group's own error, never the boat's true place.
+pub fn reported_fix(fix: DVec3, error: f64, (bearing, share): (f64, f64)) -> DVec3 {
+    flat(fix) + heading_vector(std::f64::consts::TAU * bearing) * (error.max(0.0) * share)
+}
+
+/// Escort groups share held contacts (the extra `escort_group_sharing`, run each tick after
+/// the side's detections): while a ship of a group that has escorts holds a hostile boat
+/// (her own fresh fix, never a memory; the group's best fix when several hold her), every
+/// other escort group of her side whose leader lies within `asw.group_share_radius` of her
+/// and that is not hunting (no member off patrol, no alarm waiting, none holding the boat
+/// itself) takes it as a reported contact: the torpedo alarm's path, its
+/// [`GROUP_SHARE_HELPERS`] free escorts nearest the fix searching a fix
+/// `asw.group_share_error` rough ([`reported_fix`]), under the escort doctrine in force. A
+/// group sends one helper at a time: while she hunts the group is busy; back on patrol
+/// (the search's end or the contact forgotten) she rejoins her group.
+fn group_share(state: &mut SimState) {
+    use crate::tunables::Tunable;
+    let tick = state.tick;
+    let radius = state.tunables.get(Tunable::AswGroupShareRadius);
+    let error = state.tunables.get(Tunable::AswGroupShareError);
+    // The escort groups, in unit order.
+    let mut groups: Vec<Group> = Vec::new();
+    for id in state.live_ids() {
+        let g = group_of(state, id);
+        if is_escort(state, id.index()) && !groups.contains(&g) {
+            groups.push(g);
+        }
+    }
+    if groups.len() < 2 {
+        return;
+    }
+    // Each escort group's held boats: (group, holder, fix).
+    let mut held: Vec<(Group, UnitId, (UnitId, Fix, u8))> = Vec::new();
+    for id in state.live_ids() {
+        let Some(boat) = state.asw.rows.get(id.index()).and_then(|r| r.holding) else {
+            continue;
+        };
+        let u = &state.units[id.index()];
+        let g = group_of(state, id);
+        if !u.alive || u.player || !groups.contains(&g) {
+            continue;
+        }
+        let Some(k) = own_fix(state, id, boat).filter(|k| age(tick, k.1.at) <= FRESH) else {
+            continue;
+        };
+        match held.iter_mut().find(|h| h.0 == g && h.2.0 == boat) {
+            Some(h) if better(k, Some(h.2)) => *h = (g, id, k),
+            Some(_) => {}
+            None => held.push((g, id, k)),
+        }
+    }
+    for (from, holder, (boat, fix, _)) in held {
+        let side = state.units[holder.index()].side;
+        let at = state.bodies[holder.index()].position;
+        for &g in &groups {
+            if g == from {
+                continue;
+            }
+            let Some(leader) = leader_of(state, g) else {
+                continue;
+            };
+            let l = &state.units[leader.index()];
+            if !l.alive
+                || l.side != side
+                || horizontal_hypot(state.bodies[leader.index()].position - at) > radius
+                || group_busy(state, g, boat)
+            {
+                continue;
+            }
+            let salt = 0x65_0000 + 2 * u64::from(boat.0);
+            let draws = (
+                roll(state, tick, leader, salt),
+                roll(state, tick, leader, salt + 1),
+            );
+            let report = reported_fix(fix.position, error, draws);
+            let mut free: Vec<(f64, UnitId)> = free_of(state, g)
+                .into_iter()
+                .map(|u| {
+                    (
+                        horizontal_hypot(state.bodies[u.index()].position - report),
+                        u,
+                    )
+                })
+                .collect();
+            free.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.0.cmp(&y.1.0)));
+            for (_, u) in free.into_iter().take(GROUP_SHARE_HELPERS) {
+                state.asw.rows[u.index()].queued_alarm = Some((tick, report));
+            }
+        }
+    }
+}
+
+/// Whether group `g` is busy for a shared contact on `boat`: a member hunts (off patrol) or
+/// has an alarm waiting, or holds the boat herself (her own detection plans her group's
+/// hunt).
+fn group_busy(state: &SimState, g: Group, boat: UnitId) -> bool {
+    let members = match g {
+        Group::Convoy(c) => state.convoy.members(c),
+        Group::Alone(u) => vec![u],
+    };
+    members.iter().any(|&u| {
+        state.asw.rows.get(u.index()).is_some_and(|r| {
+            r.mode != EscortMode::Patrol
+                || r.alarm.is_some()
+                || r.queued_alarm.is_some()
+                || r.holding == Some(boat)
+        })
+    })
 }
 
 /// The escorts a group plan sends.
@@ -609,5 +739,43 @@ mod tests {
         assert!(free_of(&state, g).is_empty());
         // A ship alone leads herself, damaged or not.
         assert_eq!(leader_of(&state, Group::Alone(a)), Some(a));
+    }
+
+    #[test]
+    fn a_reported_fix_lies_within_the_error_of_the_passing_ships_fix() {
+        let fix = DVec3::new(300.0, -60.0, -4000.0);
+        for k in 0..100 {
+            let draws = ((k as f64 * 0.37) % 1.0, (k as f64 * 0.61) % 1.0);
+            let p = reported_fix(fix, GROUP_SHARE_ERROR, draws);
+            let off = horizontal_hypot(p - fix);
+            assert!(p.y == 0.0, "on the surface");
+            assert!(off <= GROUP_SHARE_ERROR + 1e-9, "{off:.0} m");
+            assert!((off - GROUP_SHARE_ERROR * draws.1).abs() < 1e-6);
+        }
+        // No error, the passing ship's own fix.
+        assert_eq!(reported_fix(fix, 0.0, (0.3, 0.9)), flat(fix));
+    }
+
+    #[test]
+    fn a_group_hunting_or_alarmed_takes_no_shared_contact() {
+        let mut state = SimState::new(5);
+        let a = destroyer(&mut state, DVec3::ZERO);
+        let b = destroyer(&mut state, DVec3::new(500.0, 0.0, 0.0));
+        let boat = UnitId(99);
+        let convoy = crate::convoy::form(&mut state, &[a, b], a, 19_410_601).unwrap();
+        let g = Group::Convoy(convoy);
+        assert!(!group_busy(&state, g, boat));
+        // An alarm waiting for one member: one helper at a time.
+        state.asw.rows[b.index()].queued_alarm = Some((state.tick, DVec3::ZERO));
+        assert!(group_busy(&state, g, boat));
+        state.asw.rows[b.index()].queued_alarm = None;
+        // A member that holds the boat herself plans her group's own hunt.
+        state.asw.rows[a.index()].holding = Some(boat);
+        assert!(group_busy(&state, g, boat));
+        assert!(!group_busy(&state, g, UnitId(98)));
+        state.asw.rows[a.index()].holding = None;
+        // A member off patrol.
+        state.asw.rows[b.index()].set_mode(EscortMode::Search, state.tick);
+        assert!(group_busy(&state, g, boat));
     }
 }

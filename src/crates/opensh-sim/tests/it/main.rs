@@ -8,6 +8,7 @@ mod ai;
 mod air;
 mod air_combat;
 mod asw;
+mod asw_group_share;
 mod attention;
 mod avoid;
 mod battery;

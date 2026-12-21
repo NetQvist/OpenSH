@@ -227,6 +227,8 @@ switches! {
     ConvoyReroute = "convoy_reroute", Extra;
     /// Air patrols over an area grow after the boat is sighted there.
     ReactiveAirCover = "reactive_air_cover", Extra;
+    /// Escort groups pass a held contact to other escort groups nearby, which send help.
+    EscortGroupSharing = "escort_group_sharing", Extra;
     /// Equipment repairs take the data set's longer times.
     PackRepairTime = "pack_repair_time", PackOption;
     /// The weapons officer's range for the TDC is rounded to steps that grow with the distance.
@@ -513,6 +515,7 @@ mod tests {
             ("transit_compression", Switch::TransitCompression),
             ("convoy_reroute", Switch::ConvoyReroute),
             ("reactive_air_cover", Switch::ReactiveAirCover),
+            ("escort_group_sharing", Switch::EscortGroupSharing),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

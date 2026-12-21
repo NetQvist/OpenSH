@@ -165,6 +165,12 @@ tunables! {
     /// How close the listener of an attack plan comes to the remembered contact while the others attack.
     AswListenerStandoff = "asw.listener_standoff",
         crate::asw::escort::LISTENER_STANDOFF, 0.0, 500.0, "m", Ours;
+    /// With the extra escort_group_sharing: how far from the ship that holds a contact another escort group's leader takes it.
+    AswGroupShareRadius = "asw.group_share_radius",
+        crate::asw::escort::GROUP_SHARE_RADIUS, 0.0, 100_000.0, "m", Guess;
+    /// With the extra escort_group_sharing: the most a receiving group's reported fix lies off the passing ship's own.
+    AswGroupShareError = "asw.group_share_error",
+        crate::asw::escort::GROUP_SHARE_ERROR, 0.0, 10_000.0, "m", Guess;
     /// The weight of the formation's course against the way out from its centre in the direction a screen escort sweeps out.
     ConvoySweepAhead = "convoy.sweep_ahead_share",
         crate::convoy::SWEEP_AHEAD_SHARE, 0.0, 2.0, "x", Guess;
