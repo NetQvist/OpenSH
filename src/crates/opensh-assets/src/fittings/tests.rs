@@ -265,7 +265,7 @@ fn the_down_clip_takes_the_up_clips_correction() {
 
 /// A telegraph handle as the packs build it: a node with a handle below it, a graph whose
 /// idle state plays a handle clip per telegraph order, and the clips: each turns the handle
-/// from upright to its step over 1 s (flank +50°, back standard −30°).
+/// from upright to its step over 1 s (flank +50°, standard +20°, back standard −30°).
 fn telegraph_prop() -> PropRig {
     let model = Model {
         nodes: vec![
@@ -312,6 +312,7 @@ fn telegraph_prop() -> PropRig {
                 vec![
                     branch(2, 2, &["Order", "Ahead_flank"], None),
                     branch(3, 2, &["Order", "Back_standard"], None),
+                    branch(4, 2, &["Order", "Ahead_standard"], None),
                     branch(1, 1000, &["true"], None),
                 ],
             ),
@@ -325,12 +326,21 @@ fn telegraph_prop() -> PropRig {
                 "Back_Standard",
                 vec![branch(0, 1000, &["true"], Some("EOT_B2"))],
             ),
+            state(
+                4,
+                "Ahead_Standard",
+                vec![branch(0, 1000, &["true"], Some("EOT_3"))],
+            ),
         ],
     };
-    let clips = [turn("EOT_5", 50.0), turn("EOT_B2", -30.0)]
-        .into_iter()
-        .filter_map(|c| ClipBinding::new(&model, c, 0, None))
-        .collect();
+    let clips = [
+        turn("EOT_5", 50.0),
+        turn("EOT_B2", -30.0),
+        turn("EOT_3", 20.0),
+    ]
+    .into_iter()
+    .filter_map(|c| ClipBinding::new(&model, c, 0, None))
+    .collect();
     PropRig {
         node: 0,
         graph: Arc::new(graph),
@@ -353,7 +363,10 @@ fn handle_angle(locals: &[(usize, Mat4)]) -> Option<f32> {
 fn the_telegraph_prop_poses_its_handle_by_the_orders() {
     let prop = telegraph_prop();
     assert_eq!(prop.nodes(), vec![1]);
-    assert_eq!(prop.clip_names().collect::<Vec<_>>(), ["EOT_5", "EOT_B2"]);
+    assert_eq!(
+        prop.clip_names().collect::<Vec<_>>(),
+        ["EOT_5", "EOT_B2", "EOT_3"]
+    );
     let mut set = PropSet::new(std::slice::from_ref(&prop));
     let rigs = std::slice::from_ref(&prop);
     let order = |name: &str| CrewCues {
@@ -377,6 +390,39 @@ fn the_telegraph_prop_poses_its_handle_by_the_orders() {
     set.record(rigs, 6.0, &quiet);
     let back = handle_angle(&set.locals(rigs, 6.0)).expect("posed");
     assert!((back + 30.0).abs() < 0.1, "{back}");
+}
+
+/// Ahead flank, then ahead standard 0.1 s later while the flank clip still plays: the
+/// standard order is kept and taken when the flank clip ends, so the handle ends on
+/// standard, not on flank; an order the graph does not name is not kept.
+#[test]
+fn an_order_during_a_handle_clip_is_taken_when_it_ends() {
+    let prop = telegraph_prop();
+    let rigs = std::slice::from_ref(&prop);
+    let mut set = PropSet::new(rigs);
+    let order = |name: &str| CrewCues {
+        orders: vec![crate::crew::graph::CrewOrder {
+            name: name.into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    set.record(rigs, 0.0, &CrewCues::default());
+    set.record(rigs, 1.0, &order("Ahead_flank"));
+    set.record(rigs, 1.1, &order("Ahead_standard"));
+    set.record(rigs, 1.5, &CrewCues::default());
+    let flank = handle_angle(&set.locals(rigs, 1.5)).expect("posed");
+    assert!((flank - 25.0).abs() < 0.1, "still the flank clip: {flank}");
+    set.record(rigs, 4.0, &CrewCues::default());
+    let standard = handle_angle(&set.locals(rigs, 4.0)).expect("posed");
+    assert!((standard - 20.0).abs() < 0.1, "{standard}");
+    // All stop is named by no branch: the handle stays where it is.
+    set.record(rigs, 4.05, &order("Ahead_flank"));
+    set.record(rigs, 4.1, &order("All_stop"));
+    set.record(rigs, 8.0, &CrewCues::default());
+    let held = handle_angle(&set.locals(rigs, 8.0)).expect("posed");
+    assert!((held - 50.0).abs() < 0.1, "{held}");
 }
 
 /// A handle track that starts from the node's pose begins its first play at the stored

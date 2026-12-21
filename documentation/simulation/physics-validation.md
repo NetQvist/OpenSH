@@ -103,7 +103,8 @@ with a flat battery; the snorkel's own noise and wake (it is as loud as a surfac
 boat on diesels); depth keeping on the snorkel in a heavy sea; `MaxDepth` is a helmsman limit only
 (hull crushing belongs to damage); in the targets the IXC and IIA keep more way on the surface
 after a crash-dive order than in the model (IXC 17 / 14 kt at 10 / 15 s, ours 13 / 9 kt:
-the model takes the submerged drag once the deck is awash); the snorkel delay is a guess and the delays with a
+the model takes the submerged drag once the deck is awash); the snorkel waits for its mast
+(`depth/snorkel-mast.md`: the data's `ext_time`, a hinged mast only once fully up) and the delays with a
 thin crew are open (item 15); in the target runs
 the hull angle answers a depth order within
 5 s while the depth rate waits about 10 s (ours: the hull follows the path, so both wait);

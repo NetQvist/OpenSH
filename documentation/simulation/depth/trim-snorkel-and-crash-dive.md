@@ -37,7 +37,7 @@
   order is taken as usual, a shallower one too, and the creep goes on from it; an emergency
   blow sets the gauge to the surface like any blow. Stock and GWX: no creep (tests
   `tests/it/tuning.rs`, `silent_creep_*`).
-- *Snorkel* (`Command::Snorkel(bool)`, review item 4): with the snorkel ordered up, the
+- *Snorkel* (`Command::Snorkel(bool)`): with the snorkel ordered up, the
   boat submerged and the snorkel head still above the calm sea
   (the keel no deeper than the head's line at the mast's state,
   `SubmarineParams::snorkel_line_at`: her own line until the snorkel mast stands,
@@ -45,7 +45,7 @@
   deeper of the normal engines' line and the gauge's datum plus the head's height above the
   surfaced waterline; each boat's figure a *guess*). The head comes from the model that carries the snorkel's extensible entry: the
   boat's own (its top plus its travel), or the equipment the `.eqp` mounts on the `SNK`
-  point (the stock and OAE VII and IX): the mounting place's height plus the top of the
+  point (the VII and IX of stock and OAE, GWX's VIIC/41 and VIIF): the mounting place's height plus the top of the
   equipment's own upright box plus its travel (a folding mast counts raised;
   `SubmarineParams::snorkel_head`). Lines (keel): stock VIIC and VIIB 12.3 m, IXB and IXC
   14.8 m, IXD2 15.3 m, XXI 16.6 m (head 10.3 m); OAE VIIC 14.6 m, IXC 14.5 m, XXI 16.7 m.

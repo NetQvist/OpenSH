@@ -116,7 +116,8 @@ pub(super) fn piercing_span(
 
 /// The heads (mission frame) and breadths (m) of a boat's masts: every mast of its model
 /// ([`HullShape::masts`]), a periscope raised by its own share (`UnitView::periscopes`, as
-/// the world draws it), the others as drawn. A model without masts (a placeholder): the
+/// the world draws it), the snorkel by its own (`UnitView::snorkel`; none once destroyed,
+/// as it is not drawn), the others as drawn. A model without masts (a placeholder): the
 /// player's periscope head `periscope` metres above the reference point, over the bridge
 /// watch.
 pub(super) fn mast_heads(
@@ -141,9 +142,11 @@ pub(super) fn mast_heads(
     shape
         .masts
         .iter()
+        .filter(|m| !(m.raise == MastRaise::Snorkel && u.snorkel_destroyed))
         .map(|m| {
             let share = match m.raise {
                 MastRaise::Periscope(i) => u.periscopes.get(i).copied().unwrap_or(0.0),
+                MastRaise::Snorkel => u.snorkel,
                 MastRaise::Fixed => 0.0,
             };
             (pose_point(pose, m.head_at(share)), m.width)

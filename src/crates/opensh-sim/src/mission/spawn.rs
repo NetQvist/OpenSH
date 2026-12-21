@@ -470,6 +470,7 @@ pub fn spawn_group(
     crate::asw::equip_units(vfs, state, date, &ids);
     crate::air::equip_units(vfs, state, date, &ids);
     crate::weapons::dated::equip_units(vfs, state, date, &ids);
+    crate::sensors::periscope::equip_snorkels(vfs, state, date, &ids);
     crate::fire::equip_units(vfs, state, &ids);
     crate::damage::keel::equip_units(vfs, state, &ids);
     crate::collision::hull::equip_units(vfs, state, &ids);

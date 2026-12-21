@@ -12,9 +12,10 @@ rudder's actual angle). A newer order for a waiting station replaces it without 
 the delay (the crew is already on its way); `PhysicsState::pending_orders` lists the waiting
 ones (each with the indicator reading it shows, `orders::Shown`).
 The crew's reply (`OrderAcknowledged`) comes at once, in the tick the order arrives;
-the machinery waits. Delays at a normal crew: helm 4.0 s *(was 2.75 s)*, telegraph 2.7 s,
+the machinery waits. Delays at a normal crew: helm 4.0 s, telegraph 2.7 s,
 depth 0 s with the planes' 7.2 s dead time below, crash dive 2.7 s (the alarm, then the
-vents and the planes), snorkel at once (was a 5 s *guess*); divided
+vents and the planes), snorkel at once (the diesels then wait for the mast to stand,
+`depth/snorkel-mast.md`); divided
 by the station's crew efficiency (`crew::efficiency`: Steering, Propulsion, Diving) clamped
 to 0.25–1.25 (an unmanned station answers four times slower). Steering and Diving are 1
 unless the extra `crew_efficiency_diving_steering` is on (`crew.md`), so only the engine
@@ -23,7 +24,7 @@ where they are for `PLANES_DELAY` = 7.2 s (5 s for an order to surface, whose bl
 7.2 s; a crash dive acts at once; on the surface the vents and planes act at once, with
 the tower out after half of it; under water the ballast answers at once). *Sources*: no delay or response key in the `.sim`/`.cfg`; the
 acknowledgement voice clips show orders are repeated back; the delays are *tuning*, so the depth
-rate changes only about 9-10 s after a depth order (were guesses of 1.5 / 3 / 2 / 1 s).
+rate changes only about 9-10 s after a depth order.
 Once acknowledged, the machinery's own rates do the rest:
 the throttle follows at 2.0 of flank per second and the rudder at 9.7°/s (both *tuning*) × steering crew × rudder health, the planes at 3°/s with their force × plane health × diving crew, the tanks at
 their flood and blow times × diving crew (the steering and diving crew factors 1 by default, `crew.md`). AI units act at once; `set_crew_orders(false)` turns the delays

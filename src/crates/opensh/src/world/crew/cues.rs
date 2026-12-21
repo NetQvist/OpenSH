@@ -18,6 +18,7 @@ use opensh_sim::event::{SimEvent, SimEventKind};
 use opensh_sim::guns::GunCommand;
 use opensh_sim::snapshot::{Snapshot, UnitView};
 use opensh_sim::{UnitId, UnitKind};
+use opensh_ui::hud::Officer;
 use opensh_vfs::Vfs;
 
 use opensh_gamesound::speech::Role;
@@ -101,6 +102,46 @@ pub fn order_of(command: &Command) -> Vec<CrewOrder> {
     }
 }
 
+/// The data's order of an officer's menu (`Maneuver_officer`, `Navigation_officer`,
+/// `Weapons_officer`, `Sonar_operator`, `Radio_operator`, `Watch_officer`) and the group
+/// its graphs read it under (*our reading*: the officer's own order group).
+fn officer_order(officer: Officer) -> (&'static str, &'static str) {
+    match officer {
+        Officer::ChiefEngineer => ("Maneuver_officer", "AnyManeuver"),
+        Officer::Navigator => ("Navigation_officer", "AnyNavigation"),
+        Officer::Weapons => ("Weapons_officer", "AnyWeapons"),
+        Officer::Sonar => ("Sonar_operator", "AnySonar"),
+        Officer::Radio => ("Radio_operator", "AnyRadio"),
+        Officer::Watch => ("Watch_officer", "AnyWatch"),
+    }
+}
+
+/// The orders of the officers' menu going from `from` to `to` (`None`: closed): the
+/// closed one's `<order>_end`, then the opened one's order (the data's commands of the
+/// portraits and their keys; the sound man's raises the periscope well, the watch
+/// officer's the tower's UZO). Nothing when the menu stays as it was.
+pub fn officer_orders(from: Option<Officer>, to: Option<Officer>) -> Vec<CrewOrder> {
+    if from == to {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    if let Some((name, group)) = from.map(officer_order) {
+        out.push(CrewOrder {
+            name: format!("{name}_end"),
+            group,
+            value: None,
+        });
+    }
+    if let Some((name, group)) = to.map(officer_order) {
+        out.push(CrewOrder {
+            name: name.into(),
+            group,
+            value: None,
+        });
+    }
+    out
+}
+
 /// The port the boat lies in (`UboatState InHarbor` / `InHarborNeutral`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Harbour {
@@ -151,6 +192,8 @@ pub struct CueTracker {
     watched: Option<(UnitId, bool)>,
     /// In port: no contacts, the graphs' harbour states.
     harbour: Option<Harbour>,
+    /// The officer whose menu is open ([`CueTracker::set_officer`]).
+    officer: Option<Officer>,
 }
 
 impl CueTracker {
@@ -280,6 +323,13 @@ impl CueTracker {
         if harbour.is_some() {
             self.watched = None;
         }
+    }
+
+    /// The officer whose menu the HUD shows (`None`: none): a change gives the frame's
+    /// cues the menu's orders ([`officer_orders`]).
+    pub fn set_officer(&mut self, officer: Option<Officer>) {
+        self.orders.extend(officer_orders(self.officer, officer));
+        self.officer = officer;
     }
 
     /// The watched contact now (its bearing from the bow); forgets it once it is gone

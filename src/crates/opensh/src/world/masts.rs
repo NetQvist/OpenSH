@@ -324,15 +324,6 @@ impl World {
             .find(|r| r.scope() == Some(scope))
             .map(|r| r.head_at(unit.periscopes[scope.index()]))
     }
-
-    /// Where the snorkel's head stands on the unit's model at its present level (model
-    /// space), if the model has a snorkel mast.
-    pub fn snorkel_head(&self, unit: &UnitView) -> Option<Vec3> {
-        self.mast_rigs(unit)
-            .iter()
-            .find(|r| r.snorkel().is_some())
-            .map(|r| r.head_at(unit.snorkel))
-    }
 }
 
 #[cfg(test)]

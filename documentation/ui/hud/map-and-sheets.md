@@ -18,8 +18,8 @@
   inks (the tools and highlight, finished drawings, the course, the equator and meridian, the
   degree labels): `opensh_map::ToolStyle` (profile `[MAP]` `ToolDecimals`, `RulerMarks`,
   `ToolColour`, `DrawnColour`, `CourseColour`, `EquatorColour`, `MeridianColour`,
-  `DegreeLabelColour`, `DegreeLabelInset`; `game/maps.md`, "The tools' digits by data set" and
-  "The chart's inks by data set"), handed to the map when a mission loads; the HUD's tool
+  `DegreeLabelColour`, `DegreeLabelInset`; `game/map-inks-and-tools.md`, "The tools' digits by data set"
+  and "The chart's inks by data set"), handed to the map when a mission loads; the HUD's tool
   buttons are not affected.
 - Night filter on the navigation map: `map_view`'s `night_filter` (`NightFilter`) is set at
   night when the page's `… night filter` picture has no alpha (stock and OAE: an opaque
@@ -68,7 +68,7 @@
   eight (the grid templates, the sea-area templates, the nomograph and the protractor) lie
   almost wholly beyond the canvas's edges (all past the top, some also past a side) with a
   sliver showing; stock has none, and GWX's tools are not pull-outs (their wooden grips lie
-  on the canvas). A click on the handle (a
+  on the canvas). A click on the handle (*ours*; a
   press let go without a drag, the interface's drag rule) pulls the group onto the canvas
   (`Slide::pull`: the least move that brings it inside on each axis; on an axis where it is
   longer than the canvas, its far end, where the handle shows, to the canvas edge), and the
@@ -79,7 +79,7 @@
 Gaps: the slide-out reading (collapsed by default, open on hover) is from the stock
 stations column and map strip; for the mods' panels it is
 Likely (nothing else in the layout toggles them). The pull-outs' click toggle is OpenSH's
-reading of the handles (Likely); the layout gives only the drag.
+own reading of the handles (*ours*); the layout gives only the drag.
 
 The attack map's `Target` item (`maptarget.tga`: a translucent bearing rose, 0–345° marks
 round a centre, 479 px in the layout; bound as the page's direct child, OAE also names a

@@ -16,6 +16,11 @@
 //!   its foot in 10 s (stock VII/IX; OAE VIIC, VIIC/41, VIIF, IXB, IXC, IXD2; GWX VIIC/41
 //!   and VIIF); a boat without a snorkel, or whose snorkel equipment carries no
 //!   `obj_Snorkel` (GWX VIIC and the IX), has none; on 1939-09-01 only the XXI has one.
+//! - A career VIIC on 1942-06-01 (stock, OAE): with the snorkel bought its `SNK` point
+//!   carries the snorkel rig (`opensh_sim::fit::snorkel_mount`, the fit's link in place of
+//!   the dated one), without it the cover and no snorkel mast; by its dates the `.eqp`
+//!   mounts no snorkel then, so a boat without a fit cannot snorkel
+//!   (`UnitInfo::snorkel_dated_out`).
 
 use std::path::PathBuf;
 
@@ -280,4 +285,48 @@ fn real_snorkel_masts_by_boat_and_set() {
         }
     }
     println!("{checked} snorkel masts checked");
+}
+
+#[test]
+#[ignore = "needs OPENSH_DATA / OPENSH_DATA_OAE"]
+fn real_snorkel_follows_the_career_fit_not_the_date() {
+    let date = 19420601;
+    for var in ["OPENSH_DATA", "OPENSH_DATA_OAE"] {
+        let Some(root) = root(var) else {
+            eprintln!("{var} not set; skipped");
+            continue;
+        };
+        let vfs = Vfs::new([root]).unwrap();
+        let mut cache = AssetCache::new();
+        let path = vfs
+            .files_with_extension("dat")
+            .into_iter()
+            .map(|e| e.path.clone())
+            .find(|p| p.split('/').nth(2) == Some("NSS_Uboat7c") && p.matches('/').count() == 3)
+            .expect("the VIIC's model");
+        let eqp = vfs.read(&opensh_vfs::sibling(&path, "eqp")).unwrap();
+        let mount = opensh_sim::fit::snorkel_mount(&eqp).expect("a dated SNK point");
+        assert!(
+            !mount.snorkel.holds(date),
+            "{var}: no snorkel by the dates in 1942"
+        );
+        for bought in [true, false] {
+            let options = UnitOptions {
+                date: Some(date),
+                geometry_only: true,
+                fitted: vec![mount.link(bought)],
+                ..UnitOptions::default()
+            };
+            let model = load_unit(&vfs, &mut cache, &path, &options).unwrap();
+            let parts: Vec<_> = (0..model.parts.len()).map(|i| i..i + 1).collect();
+            let rig = MastRig::of(&model, &parts)
+                .into_iter()
+                .find(|r| r.snorkel().is_some());
+            println!(
+                "{var} 1942 VIIC, snorkel bought {bought}: rig {}",
+                rig.is_some()
+            );
+            assert_eq!(rig.is_some(), bought, "{var}: snorkel bought {bought}");
+        }
+    }
 }

@@ -44,6 +44,9 @@ pub fn finish_scenario_with(
     state.set_realism(settings.preset(crate::realism::Preset::Normal));
     crate::guns::equip(vfs, state, date);
     crate::asw::equip(vfs, state, date);
+    // Before the sensors: the snorkel head's warning receiver needs the snorkel.
+    let boats: Vec<UnitId> = state.ids().collect();
+    crate::sensors::periscope::equip_snorkels(vfs, state, date, &boats);
     crate::sensors::library::equip_with(vfs, state, date, equipment);
     crate::air::equip(vfs, state, date);
     let ids: Vec<UnitId> = state.ids().collect();

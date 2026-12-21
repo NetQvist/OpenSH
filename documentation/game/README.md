@@ -24,6 +24,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `event-log.md` | Event log. | adding log messages. |
 | `periscope-and-tdc.md` | Periscope and TDC stations. | changing aiming and firing in the game. |
 | `maps.md` | Navigation map (F5), navigator, attack map (F6), map tools. | changing the maps. |
+| `map-inks-and-tools.md` | The maps' inks and the plotting tools' digits by data set (profile `[MAP]`). | changing a map colour, the degree labels or the tools' digits. |
 | `sound.md` | Sound in the game. | wiring game events to sounds. |
 | `saving.md` | Saving and loading. | changing save/load in the game. |
 | `replays.md` | Replays: recording the start and the orders, playback in the window, the headless check. | changing replays, the order stream, or anything that may break determinism. |

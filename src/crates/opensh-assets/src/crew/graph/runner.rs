@@ -668,11 +668,17 @@ impl PropClip {
 /// next one queued, or the graph takes its polled branches at the clip's end; with nothing
 /// playing it is polled on every [`PROP_STEP`]. The prop then shows the clip on it
 /// ([`PropRunner::current`]): playing, held at its end, or held where `StopAnim` stopped
-/// it. A function of the cue stream and its times only.
+/// it. An order its graph names that comes while a clip plays and no branch takes is kept
+/// (the newest of its group) and offered again when the clip ends, so a handle never stays
+/// on a step the orders have left (*ours*). A function of the cue stream and its times
+/// only.
 #[derive(Debug, Clone)]
 pub struct PropRunner {
     runner: GraphRunner,
     seed: u64,
+    /// Orders the graph names that came while a clip played and no branch took, the newest
+    /// of each group: offered again when the clip ends.
+    pending: Vec<CrewOrder>,
     /// Clips queued after the current one.
     queue: VecDeque<String>,
     /// The clip on the prop.
@@ -691,6 +697,7 @@ impl PropRunner {
         PropRunner {
             runner: GraphRunner::new(seed),
             seed,
+            pending: Vec::new(),
             queue: VecDeque::new(),
             current: None,
             from: None,
@@ -758,10 +765,60 @@ impl PropRunner {
             };
             // The polls of this step ran in `play_to`: only the event branches here (and
             // whatever follows them without a clip).
+            let busy = self
+                .current
+                .as_ref()
+                .is_some_and(|c| c.running() && c.end() > t);
+            let before = self.runner.state;
             let out = self.runner.update(graph, &ev, PROP_STATION, false);
+            let taken = out != GraphOutput::default() || self.runner.state != before;
             self.apply(out, t, &length);
+            if busy && !taken {
+                self.keep(graph, &cues.orders);
+            }
         }
         self.time = t;
+    }
+
+    /// Keeps the orders of `orders` that `graph` names (an `Order…` branch on the order or
+    /// its group), each replacing a kept order of its group.
+    fn keep(&mut self, graph: &StateGraph, orders: &[CrewOrder]) {
+        for o in orders {
+            let named = graph.states.iter().flat_map(|s| &s.branches).any(|b| {
+                let arg = b.condition_arg();
+                match b.condition_name() {
+                    "Order" => {
+                        o.name.eq_ignore_ascii_case(arg) || o.group.eq_ignore_ascii_case(arg)
+                    }
+                    "OrderPositiveVal" | "OrderNegativeVal" => o.name.eq_ignore_ascii_case(arg),
+                    _ => false,
+                }
+            });
+            if named {
+                self.pending.retain(|p| p.group != o.group);
+                self.pending.push(o.clone());
+            }
+        }
+    }
+
+    /// Offers the kept orders ([`Self::keep`]) to the graph at game time `at` as one
+    /// update's events, once: whatever no branch takes now is dropped.
+    fn offer_pending(
+        &mut self,
+        graph: &StateGraph,
+        states: &CrewCues,
+        at: f64,
+        length: &impl Fn(&str) -> Option<f64>,
+    ) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let ev = CrewCues {
+            orders: std::mem::take(&mut self.pending),
+            ..states.clone()
+        };
+        let out = self.runner.update(graph, &ev, PROP_STATION, false);
+        self.apply(out, at, length);
     }
 
     /// Plays on to `t`: a clip that ran out hands over to the next queued, or the graph
@@ -793,6 +850,8 @@ impl PropRunner {
                     }
                     let out = self.runner.update(graph, states, PROP_STATION, true);
                     self.apply(out, end, length);
+                    // An order that came while the clip played (`Self::keep`).
+                    self.offer_pending(graph, states, end, length);
                 }
                 None => {
                     let next = ((self.time / PROP_STEP + 1e-6).floor() + 1.0) * PROP_STEP;

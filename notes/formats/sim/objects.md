@@ -117,7 +117,8 @@ Embedded `obj_Extensible` (type 5).
 `…_SCHNORCHEL`; 0/10: 3), OAE 13 (5/10: 1, the XXI; 0/10: 12), GWX 9 (5/10: 1, the XXI;
 0/10: 8). The 0-height ones are in sensor and snorkel equipment files (`Library/Sensors.sim`
 and the packs' snorkel equipment), mounted on the VII/IX through the `SNK` point
-(Likely: the snorkel there does not rise).
+(Likely: the snorkel there does not rise along its axis; the node lies along the casing, and
+the engine reads it as hinged, swinging up about its foot over `ext_time`).
 
 | Property | Type | Values |
 |---|---|---|

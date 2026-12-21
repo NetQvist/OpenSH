@@ -92,8 +92,8 @@ pub(super) const PANEL_SELECTED: Rgba = [130, 190, 255, 255];
 
 /// The chart's inks a data set sets for itself: profile `[MAP]` `ToolColour`, `DrawnColour`,
 /// `CourseColour`, `EquatorColour`, `MeridianColour`, `DegreeLabelColour` and
-/// `DegreeLabelInset` (`opensh::profile::tool_style`; documentation/game/maps.md, "The
-/// chart's inks by data set"). The defaults are the colours above.
+/// `DegreeLabelInset` (`opensh::profile::tool_style`; documentation/game/map-inks-and-tools.md,
+/// "The chart's inks by data set"). The defaults are the colours above.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapColours {
     /// The tools and the highlight: a drawing being made, the newest drawing and a mark's

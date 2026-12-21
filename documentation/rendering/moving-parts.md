@@ -118,20 +118,22 @@ the wreck copies the gun's turn once, at the destruction).
   fallen already) and a repaired mount is whole again. A third case (a gun with
   collision spheres of its own in its `.zon`, thrown off as a loose piece) is not built:
   `opensh_assets::unit::gun_zones::collision_spheres` reads them and no library gun file of
-  any set has one, so no gun takes it.
-  Land sites' guns are not wrecked.
+  any set has one, so no gun takes it. Land sites' guns are not wrecked.
 
 In a career the player's boat carries the conning tower and guns of its fit
-(`campaign/careers/dockyard.md`, "Boat fit"); a single mission's boat keeps the class's dated
-`.eqp` entries. `BoatFit::model_links` (`opensh_sim::fit`) turns the fit into `.eqp`-style
+(`campaign/careers/dockyard.md`, "Boat fit"); a single mission's boat carries her year's
+default fit (`sensors::library::equip`), and a boat `Basic.cfg` does not know keeps the
+class's dated `.eqp` entries. `BoatFit::model_links` (`opensh_sim::fit`) turns the fit into `.eqp`-style
 entries: the tower's model on `Z01` (`[Z01]` of `Basic.cfg`: the `Dummy<k>` whose `Idx<k>`
 is the `[CONING_TYPE]` index, `data/objects/Turm…_hd`; the XXI's `NULL`, its tower being
 part of its hull) and, when the fit names guns, each position's mount (`M01`, `A01`,
 `A02`, `S01`..`S03`, `guns::fitted::mount_name`) with `NULL` on the positions the fit
 leaves empty (the flak tower VIIC/4 has no deck gun). `UnitOptions::fitted` applies them
 after the dates and the loadout, so the fitted tower's own mount points take the fitted
-guns. The same index table is used by all three
-sets.
+guns. The same index table is used by all three sets. The `SNK` point follows the fit,
+whatever the dates (`fit::snorkel_mount`): the snorkel when bought, else the casing's cover
+(`NULL` without one), so the drawn snorkel is the one the simulation raises
+(`simulation/depth/snorkel-mast.md`).
 
 Game side (`opensh/src/world/fitted.rs`): `PlayerFit::of` reads the fit from
 `SimState::fit` when the mission starts, and `World::set_player_fit` gives the player's
@@ -141,8 +143,7 @@ station cameras (bridge, UZO, flak; `StationEyes::of`) and the bridge crew's soc
 
 **Tower emblem** (`UnitOptions::emblem`, `model::is_emblem_slot`): every tower of the three
 sets carries a texture-less material `cfg#E01` (grey, on two quads, one each side, their
-UVs spanning 0..1). With an emblem
-(the career's `BoatFit::emblem`, `PlayerFit::emblem`, part of the slot key; the museum's
+UVs spanning 0..1). With an emblem (the career's `BoatFit::emblem`, `PlayerFit::emblem`, part of the slot key; the museum's
 boats the first flotilla's badge) the slot takes the picture, cut out by its alpha and
 clamped; without one its faces are left out (every other boat). The packs' textured
 `cfg#E02` front emblems keep their picture, cut out by its alpha (GWX's is fully
@@ -184,8 +185,7 @@ Rudders and diving planes turn on the model with the simulation (game side,
 `Front_diveplane` and `Rear_diveplane` node lists; a kind the `.sim` lists none of by node
 name) and their hinges (`ControlSurface::{hinge, axis}`: model Y for a rudder, X for a
 plane, through the node origin on the surface's forward half, else a quarter chord aft of
-the leading edge). `SurfaceRig::of` takes each surface's node subtree with its scene
-instances.
+the leading edge). `SurfaceRig::of` takes each surface's node subtree with its instances.
 
 - **Source**: `UnitView::rudder` (every ship and boat: the rudder's actual angle,
   `physics::Helm::rudder`, + = starboard), `UnitView::planes` (`[bow, stern]`, + = rise;
@@ -210,9 +210,8 @@ instances.
   them once surfaced and level, `physics::dive::rig_bow_planes`), then turns with the
   planes; folded and level it is left as modelled (`SurfaceRig::pose`). The VII, IX and
   II bow planes are one fixed node across both sides with no fold in the data and do not
-  fold. Boats without plane nodes (two midget boats, the XXIII, one coastal boat
-  and one model with a rudder only) show none; two midget boats' rudder nodes have no
-  geometry.
+  fold. Boats without plane nodes (two midget boats, the XXIII, one coastal boat and one
+  model with a rudder only) show none; two midget boats' rudder nodes have no geometry.
 
 ## Torpedo-tube doors
 
@@ -312,7 +311,8 @@ renderer.set_launches(Some(&LaunchFrame {
 
 The packs' radio aerial, flag and crew on deck move on the player's boat, and the rooms'
 hatches open, as the simulation has them (`simulation/fittings.md`); every other state-graph
-node is a prop run by its own graph (`interiors.md`, "Props"). Stock has none.
+node is a prop (`interiors.md`, "Props"): the rooms' props run by their own graphs; the
+tower's UZO prop is found but not run on the exterior model. Stock has none.
 
 - **Rigs** (`opensh_assets::fittings`): every model node carrying a state graph
   (`Model::graphs`, the nodes' `StateMachineCtl.GraphName`) whose name is a fitting's

@@ -109,6 +109,47 @@ pub fn select_equipment(eqp: &[u8], options: &UnitOptions) -> Vec<EquipmentEntry
         .collect()
 }
 
+/// One `[Equipment N]` entry of the base set with its dates ([`dated_entries`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatedEntry {
+    /// Model to mount.
+    pub link: String,
+    /// `StartDate` (`YYYYMMDD`), if any.
+    pub start: Option<i64>,
+    /// `EndDate` (`YYYYMMDD`), if any.
+    pub end: Option<i64>,
+}
+
+impl DatedEntry {
+    /// Whether the entry is mounted on date `date` (`YYYYMMDD`), as [`select_equipment`]
+    /// decides it.
+    pub fn holds(&self, date: u32) -> bool {
+        let d = i64::from(date);
+        self.start.is_none_or(|s| d >= s) && self.end.is_none_or(|e| d <= e)
+    }
+}
+
+/// The base set's entries (no `Loadout` label) of mount point `node` in an `.eqp`, in file
+/// order, with their dates.
+pub fn dated_entries(eqp: &[u8], node: &str) -> Vec<DatedEntry> {
+    let ini = Ini::parse(eqp, Comments::Inline);
+    ini.sections
+        .iter()
+        .filter(|s| s.get("Loadout").is_none())
+        .filter(|s| {
+            s.get("NodeName")
+                .is_some_and(|n| n.eq_ignore_ascii_case(node))
+        })
+        .filter_map(|s| {
+            Some(DatedEntry {
+                link: s.get("LinkName")?.to_string(),
+                start: s.get("StartDate").and_then(parse_i64),
+                end: s.get("EndDate").and_then(parse_i64),
+            })
+        })
+        .collect()
+}
+
 fn select_pass(ini: &Ini, options: &UnitOptions, labelled: bool, chosen: &mut Vec<EquipmentEntry>) {
     for section in &ini.sections {
         let (Some(node), Some(link)) = (section.get("NodeName"), section.get("LinkName")) else {

@@ -494,8 +494,10 @@ pub fn snorkel_damage(state: &SimState, id: UnitId) -> f64 {
 /// snorkel-depth orders, `Command::Snorkel`), the boat is alive and submerged, not in a
 /// crash dive, and her ordered depth is neither the surface nor deeper than her snorkel
 /// line (`SubmarineParams::snorkel_line`); otherwise down (the lower order, a deeper depth
-/// order, surfacing, a crash dive). *Ours*: the data's orders mapped on OpenSH's own
-/// snorkel and depth orders.
+/// order, surfacing, a crash dive). The last three also end the snorkel order
+/// (`physics::orders`), so the mast stays down until the snorkel is ordered again; the
+/// depth checks here guard the order's own step. *Ours*: the data's orders mapped on
+/// OpenSH's own snorkel and depth orders.
 pub fn snorkel_wanted(state: &SimState, id: UnitId) -> bool {
     let i = id.index();
     if !state.units.get(i).is_some_and(|u| u.alive) {
@@ -510,6 +512,37 @@ pub fn snorkel_wanted(state: &SimState, id: UnitId) -> bool {
         && !state.physics.crash_diving(id)
         && !p.depths.surfaces(ordered)
         && ordered <= p.snorkel_line()
+}
+
+/// Marks the submarines of `ids` whose `.eqp` mounts no snorkel on their fit date
+/// (`date`, `YYYYMMDD`, or the unit's own, `SimState::fit_date`): the `SNK` point's snorkel
+/// entry (`fit::snorkel_mount`) is dated after it or ended before it
+/// (`UnitInfo::snorkel_dated_out`, read by `SimState::snorkel_fitted`). A boat whose class
+/// model mounts no dated snorkel is left as it is.
+pub fn equip_snorkels(vfs: &opensh_vfs::Vfs, state: &mut SimState, date: u32, ids: &[UnitId]) {
+    let mut mounts: std::collections::HashMap<String, Option<crate::fit::SnorkelMount>> =
+        std::collections::HashMap::new();
+    for &id in ids {
+        let Some(unit) = state.units.get(id.index()) else {
+            continue;
+        };
+        if unit.kind != UnitKind::Submarine {
+            continue;
+        }
+        let model = state.class_of(id).model.clone();
+        if model.is_empty() {
+            continue;
+        }
+        let mount = mounts.entry(model.clone()).or_insert_with(|| {
+            vfs.read(&opensh_vfs::sibling(&model, "eqp"))
+                .ok()
+                .and_then(|b| crate::fit::snorkel_mount(&b))
+        });
+        let out = mount
+            .as_ref()
+            .is_some_and(|m| !m.snorkel.holds(state.fit_date(id, date)));
+        state.units[id.index()].snorkel_dated_out = out;
+    }
 }
 
 /// The physics' snorkel line of `id` (keel depth, m) at its mast's present state
@@ -983,6 +1016,33 @@ mod tests {
             run(&mut state, 10.0);
             assert_eq!(level(&state, id), 0.0, "{command:?}");
         }
+    }
+
+    #[test]
+    fn a_deeper_order_or_a_crash_dive_ends_the_snorkel_order() {
+        for command in [
+            Command::Depth(40.0),
+            Command::CrashDive,
+            Command::BlowBallast,
+        ] {
+            let (mut state, id, _, keel) = snorkel_boat(SnorkelKind::Hinged);
+            order(&mut state, id, Command::Snorkel(true));
+            run(&mut state, 10.0);
+            order(&mut state, id, command);
+            assert!(!state.physics.snorkel_ordered(id), "{command:?}");
+            run(&mut state, 10.0);
+            // Back at snorkel depth: the mast stays down until it is ordered again.
+            order(&mut state, id, Command::Depth(keel));
+            assert!(!state.physics.snorkel_ordered(id), "{command:?}");
+            run(&mut state, 10.0);
+            assert_eq!(level(&state, id), 0.0, "{command:?}");
+            assert!(!state.physics.snorkelling(id), "{command:?}");
+        }
+        // A depth order at or above the snorkel line keeps it.
+        let (mut state, id, _, keel) = snorkel_boat(SnorkelKind::Hinged);
+        order(&mut state, id, Command::Snorkel(true));
+        order(&mut state, id, Command::Depth(keel - 1.0));
+        assert!(state.physics.snorkel_ordered(id));
     }
 
     #[test]

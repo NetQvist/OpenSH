@@ -1,4 +1,4 @@
-# Rendering: periscope masts and eyepiece
+# Rendering: periscope and snorkel masts, eyepiece
 
 ## Periscope masts
 
@@ -61,7 +61,9 @@ The snorkel moves on the model with the simulation's snorkel level (game side,
 - **Mount**: the `SNK` point is mounted like any other equipment by its dates
   (`opensh_assets::unit`): the VII and IX carry the casing's cover there until the
   snorkel's date, then the snorkel lying along the casing (stock from 1943-07, OAE from
-  1944-03, GWX from 1944-01 on the VIIC). The XXI's snorkel is part of her own model.
+  1944-03, GWX from 1944-01 on the VIIC). A career boat's point follows her fit instead
+  (the snorkel bought or the cover, `moving-parts.md`, "Fitted conning tower"). The XXI's
+  snorkel is part of her own model.
 - **Mast**: the model's `obj_Snorkel` (`opensh_assets::masts::snorkel_mast`, shared with
   the simulation): its node subtree, its kind (*reference*: upright when its node's up axis
   has an upward component above 0.9, else hinged), its foot (the node's origin) and its
@@ -72,8 +74,7 @@ The snorkel moves on the model with the simulation's snorkel level (game side,
   turned `level × (90° − stowed angle)` about the horizontal axis through its foot that
   swings its axis up, so it stands upright over its foot fully raised (its head at the
   raised height the simulation's snorkel line uses: stock VIIC 7.79 m, IXC 9.87 m above the
-  model's waterline). It does not turn with the scopes. `World::snorkel_head` gives the
-  drawn head.
+  model's waterline). It does not turn with the scopes.
 - **Source**: `UnitView::snorkel` (the level, every unit; moved by the simulation over
   `ext_time` ÷ (1 − damage), 10 s whole) and `UnitView::snorkel_destroyed`: a destroyed
   snorkel is shrunk to a point with its subtree like a destroyed periscope.
@@ -81,8 +82,9 @@ The snorkel moves on the model with the simulation's snorkel level (game side,
   all three sets; hinged: stock VIIB, VIIC, IXB, IXC, IXD2; OAE VIIC, VIIC/41, VIIF, IXB,
   IXC, IXD2; GWX VIIC/41 and VIIF. GWX's VIIC and IX mount snorkel equipment with no
   `obj_Snorkel`: it is drawn lying along the casing and does not move.
-- The wake feathers of the masts (`effects/wake-wash-and-cost.md`) leave a hinged snorkel
-  out; a vertical one leaves its feather at its rest pose.
+- The snorkel's wake feather (`effects/wake-wash-and-cost.md`, "Mast feathers") stands at
+  its head as drawn: lifted or swung up by the level (`WaterlineMast::head_at`,
+  `MastRaise::Snorkel`), none once destroyed.
 
 ## Periscope eyepiece
 

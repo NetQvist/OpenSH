@@ -71,8 +71,8 @@ pub const PLANES_REORDER_DELAY: f64 = 4.0;
 /// helm's delay with [`super::vertical::FLOOD_TIME`] (was a 1 s *guess*).
 /// Blowing ballast answers as fast (*guess*: the same emergency drill).
 pub const ACK_CRASH: f64 = 2.7;
-/// Delay of raising or lowering the snorkel mast (s). Not observed: at once (was a 5 s
-/// *guess*; the mast's own travel is not modelled).
+/// Delay of the crew's acknowledgement of a snorkel order (s): at once (not observed); the
+/// mast then moves over its `ext_time` (`sensors::periscope::SnorkelMast`).
 pub const ACK_SNORKEL: f64 = 0.0;
 /// The crew's efficiency is taken no lower than this when scaling a delay (an unmanned
 /// station still answers, four times slower) ... *Guess.*
@@ -403,6 +403,12 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
         _ => None,
     };
     let keel = sub.as_ref().map(|p| p.keel_depth(&body));
+    // A depth order to the surface or below the snorkel line ends the snorkel order (the
+    // mast comes down, `sensors::periscope::snorkel_wanted`, and stays down).
+    let ends_snorkel = |depth: f64| {
+        sub.as_ref()
+            .is_some_and(|p| p.depths.surfaces(depth) || depth > p.snorkel_line())
+    };
     let tank_fix = state.tuning.crash_tank_fix;
     // A depth order is "pending" (reported when reached) if it moves the boat.
     let moves = |depth: f64| {
@@ -444,9 +450,13 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
             row.blowing = false;
             row.depth_ordered = true;
             row.depth_pending = moves(row.helm.ordered_depth);
+            if ends_snorkel(d.max(0.0)) {
+                row.snorkel_ordered = false;
+            }
         }
         Command::BlowBallast => {
             if sub.is_some() {
+                row.snorkel_ordered = false;
                 row.surface_dive = false;
                 row.helm.ordered_depth = 0.0;
                 row.crash = false;
@@ -474,6 +484,7 @@ pub(super) fn execute_order(state: &mut SimState, order: Order) {
             // In shallow water a data set may level it off higher or refuse it
             // (`crash_target`).
             if let Some(depth) = crash_level {
+                row.snorkel_ordered = false;
                 row.helm.ordered_depth = depth;
                 row.helm.telegraph = EngineOrder::Flank;
                 row.helm.ordered_speed = None;

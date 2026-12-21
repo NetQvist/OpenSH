@@ -46,7 +46,8 @@ pub(crate) fn decode_tree(class: &str, body: &[u8]) -> Option<PropertyTree> {
         if !rest.is_empty() && split_named(rest, props_off).is_none() {
             return None;
         }
-        tracing::debug!(
+        // The reader that knows the file tells it (`opensh_sim::guns::data`, gun blocks).
+        tracing::trace!(
             class,
             declared = l0,
             present = total,

@@ -107,7 +107,12 @@ fn parses_sensor_and_crew_orders() {
         s[4].action,
         Action::Crew(CrewCommand::ToQuarters(Compartment::DieselEngines))
     );
+    let s = parse("snorkel; snorkel up; snorkel down").unwrap();
+    assert_eq!(s[0].action, Action::Snorkel(None));
+    assert_eq!(s[1].action, Action::Snorkel(Some(true)));
+    assert_eq!(s[2].action, Action::Snorkel(Some(false)));
     for bad in [
+        "snorkel sideways",
         "silent maybe",
         "crew man",
         "crew man galley",

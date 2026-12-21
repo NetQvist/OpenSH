@@ -12,9 +12,16 @@ snorkel rule: `trim-snorkel-and-crash-dive.md`, "Snorkel". The drawn mast:
   IX; before the snorkel's date the point carries the casing's cover). Its `ext_time` is
   the time for the full travel or swing (10 s on every boat of the three sets); a vertical
   mast rises its `max_height` (the XXI's 5 m). The simulation reads the mast from the
-  class's model without a date (the last dated `SNK` entry, the snorkel); the player's boat
-  under a fit without a snorkel cannot order it up (`SimState::snorkel_fitted`), so her
-  mast stays stowed. A boat without one (the II and
+  class's model without a date (the last `SNK` entry, the snorkel). Who may raise it
+  (`SimState::snorkel_fitted`) follows what the boat draws: the player's boat under a fit
+  when the fit has a snorkel (her `SNK` point then carries the snorkel, else the cover,
+  whatever the dates: `opensh_sim::fit::snorkel_mount`, `rendering/moving-parts.md`,
+  "Fitted conning tower"; a single mission's boat carries her year's fit from `Basic.cfg`,
+  `sensors::library::equip`); any other boat, and a player's boat without any fit, only
+  when her `.eqp` mounts the snorkel on her fit date (`sensors::periscope::equip_snorkels`,
+  `UnitInfo::snorkel_dated_out`: a computer-run VIIC of 1942 cannot snorkel; a point whose
+  entries all carry one model, or `NULL`, gives no dates to follow). A boat
+  that may not raise it keeps it stowed. A boat without one (the II and
   XXIII, and boats whose snorkel equipment carries no `obj_Snorkel`, GWX's VIIC and IX among
   them) has no level and keeps the fixed line below.
 - **Kind** (*reference*): a mast whose node's up axis has an upward component above 0.9
@@ -35,7 +42,10 @@ snorkel rule: `trim-snorkel-and-crash-dive.md`, "Snorkel". The drawn mast:
   ordered depth neither the surface nor deeper than her snorkel line
   (`SubmarineParams::snorkel_line`); otherwise down: the lower order, a depth order below
   the line, a surfacing order or a blow, a crash dive, and a surfaced boat (the mast lies
-  stowed).
+  stowed). A depth order below the line or to the surface, a blow and a crash dive taken
+  also end the snorkel order (`physics::orders`), so the mast stays down when the boat
+  comes back to snorkel depth until the snorkel is ordered again (and the X key's toggle
+  then raises it at the first press).
 - **Destroyed**: a snorkel with no hit points left drops to stowed in the same tick, cannot
   be raised and is published as destroyed (`UnitView::snorkel_destroyed`) so the renderer
   hides it; repaired back to some hit points it is a mast again.
@@ -53,7 +63,10 @@ snorkel rule: `trim-snorkel-and-crash-dive.md`, "Snorkel". The drawn mast:
   with the periscope masts (`sensors::periscope::save`); a save without them loads the
   snorkels stowed.
 - Tests: `sensors::periscope` unit tests (hinged 90° in 10 s and stowed surfaced, vertical
-  at its rate and counting once not fully down, the orders that lower it, damage 0.5 halving
+  at its rate and counting once not fully down, the orders that lower it and end the order
+  (back at snorkel depth it stays down), damage 0.5 halving
   the rate, destroyed hidden, the time floor and the hinged snap), `periscope::save` (round
   trip, an old save), `opensh-assets` `masts` (kinds, swing about the foot, rise);
-  real-data `opensh/tests/it/real_masts.rs` (each boat's snorkel kind per set).
+  `opensh-sim` `fit` (the `SNK` point's snorkel and cover); real-data
+  `opensh/tests/it/real_masts.rs` (each boat's snorkel kind per set; a 1942 career VIIC
+  draws the snorkel only when it is bought).

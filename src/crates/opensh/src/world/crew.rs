@@ -274,6 +274,13 @@ impl Crews {
         self.tracker.set_harbour(harbour);
     }
 
+    /// The officer whose menu the HUD shows (`None`: none): its opening and closing
+    /// reach the crew and the rooms' props as the data's orders
+    /// (`cues::CueTracker::set_officer`).
+    pub fn set_officer(&mut self, officer: Option<opensh_ui::hud::Officer>) {
+        self.tracker.set_officer(officer);
+    }
+
     /// The crew's reaction clocks (saved with a patrol, `crate::saves::save_crew`).
     pub fn tracker(&self) -> &cues::CueTracker {
         &self.tracker

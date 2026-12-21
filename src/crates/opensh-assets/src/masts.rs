@@ -260,8 +260,11 @@ pub enum MastRaise {
     /// A periscope (0 attack, 1 observation): its head rises by its travel times the
     /// periscope's raised share.
     Periscope(usize),
-    /// Any other mast (aerial and radar masts, a vertical snorkel, a snorkel-like mast): its
-    /// feather stands where the model draws it at rest.
+    /// The snorkel ([`snorkel_mast`]): its head lifted (vertical) or swung up (hinged) by
+    /// the snorkel's raised share ([`WaterlineMast::snorkel`]).
+    Snorkel,
+    /// Any other mast (aerial and radar masts, a snorkel-like mast): its feather stands
+    /// where the model draws it at rest.
     Fixed,
 }
 
@@ -281,19 +284,26 @@ pub struct WaterlineMast {
     /// Breadth (m) of the mast's own geometry (its node's parts, not what rides on it):
     /// the x extent, the boat's beam direction.
     pub width: f32,
+    /// The snorkel's geometry ([`MastRaise::Snorkel`]): its head at a raised share
+    /// ([`SnorkelGeometry::head_at`]); `None` for any other mast.
+    pub snorkel: Option<SnorkelGeometry>,
 }
 
 impl WaterlineMast {
-    /// The head (model space) at the raised share `share` (ignored for a fixed mast).
+    /// The head (model space) at the raised share `share` (ignored for a fixed mast): a
+    /// snorkel's lifted or swung by its geometry, any other's along its axis.
     pub fn head_at(&self, share: f64) -> Vec3 {
-        self.head + self.axis * (share.clamp(0.0, 1.0) as f32 * self.travel)
+        match &self.snorkel {
+            Some(s) => s.head_at(share),
+            None => self.head + self.axis * (share.clamp(0.0, 1.0) as f32 * self.travel),
+        }
     }
 }
 
-/// Every mast of a model that can cut the water: the periscopes ([`periscope_masts`]) and
-/// the other `obj_Extensible` / `obj_Snorkel` parts that draw geometry (aerial and radar
-/// masts, `type` 3; a vertical snorkel at its rest pose; a snorkel-like `type` 5), each at
-/// most once. A hinged snorkel ([`SnorkelKind::Hinged`]) is left out.
+/// Every mast of a model that can cut the water: the periscopes ([`periscope_masts`]), the
+/// snorkel ([`snorkel_mast`], vertical or hinged, [`MastRaise::Snorkel`]) and the other
+/// `obj_Extensible` / `obj_Snorkel` parts that draw geometry (aerial and radar masts,
+/// `type` 3; a snorkel-like `type` 5), each at most once.
 pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
     let own_width = |node: usize| {
         crate::model::bounds_of(model.parts.iter().filter(|p| p.node == node))
@@ -309,20 +319,25 @@ pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
             axis: m.axis,
             travel: m.travel,
             width: own_width(m.node),
+            snorkel: None,
         })
         .collect();
     let on_periscope = |node: usize| periscopes.iter().any(|m| m.nodes.contains(&node));
-    // A hinged snorkel lies along the casing at rest: no mast standing in the water.
-    let hinged = snorkel_mast(model)
-        .filter(|s| s.kind == SnorkelKind::Hinged)
-        .map(|s| s.node);
     let mut seen: Vec<usize> = Vec::new();
+    // The snorkel: its head where its raised share puts it.
+    if let Some(s) = snorkel_mast(model) {
+        seen.push(s.node);
+        out.push(WaterlineMast {
+            raise: MastRaise::Snorkel,
+            head: s.head(),
+            axis: s.axis,
+            travel: s.travel,
+            width: own_width(s.node),
+            snorkel: Some(s),
+        });
+    }
     for e in &model.extensibles {
-        if matches!(e.kind, 0 | 1)
-            || on_periscope(e.node)
-            || seen.contains(&e.node)
-            || Some(e.node) == hinged
-        {
+        if matches!(e.kind, 0 | 1) || on_periscope(e.node) || seen.contains(&e.node) {
             continue;
         }
         seen.push(e.node);
@@ -335,6 +350,7 @@ pub fn waterline_masts(model: &Model) -> Vec<WaterlineMast> {
             axis: Vec3::Y,
             travel: 0.0,
             width: own_width(e.node),
+            snorkel: None,
         });
     }
     out
@@ -485,8 +501,12 @@ mod tests {
         assert_eq!(t.kind, SnorkelKind::Hinged);
         assert!((t.stowed() - 10f32.to_radians()).abs() < 1e-5);
         assert!((t.head_at(1.0) - (foot + Vec3::new(0.0, 6.5, 0.0))).length() < 1e-4);
-        // Not a mast standing in the water.
-        assert!(waterline_masts(&snorkel_boat(foot, lying, 0.0)).is_empty());
+        // Its feather's head swings with it: along the deck stowed, over its foot raised.
+        let w = waterline_masts(&snorkel_boat(foot, lying, 0.0));
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].raise, MastRaise::Snorkel);
+        assert!((w[0].head_at(0.0) - s.head()).length() < 1e-5);
+        assert!((w[0].head_at(1.0) - s.head_at(1.0)).length() < 1e-5);
     }
 
     #[test]
@@ -512,8 +532,11 @@ mod tests {
         };
         assert_eq!(lean(20.0), SnorkelKind::Vertical);
         assert_eq!(lean(30.0), SnorkelKind::Hinged);
-        // A vertical snorkel stands in the water as drawn.
-        assert_eq!(waterline_masts(&model).len(), 1);
+        // A vertical snorkel's feather rises with it.
+        let w = waterline_masts(&model);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].raise, MastRaise::Snorkel);
+        assert!((w[0].head_at(1.0).y - 10.2).abs() < 1e-4);
         // Only an `obj_Snorkel` makes a snorkel (a `type` 5 halyard does not).
         let mut halyard = model;
         halyard.extensibles[0].snorkel = false;

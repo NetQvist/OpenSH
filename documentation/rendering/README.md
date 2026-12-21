@@ -32,7 +32,7 @@ bloom, histogram auto-exposure (sky-weighted, flash-clipped, per scene kind), a 
 | `hull-marks.md` | Hull damage marks: scorch and dirt splotches where shells, torpedoes and bombs struck (the data's `VisualDamage`), deck blast marks (no holes, no soot stains, nothing below the data's `MinDamage`). | changing how hits mark a hull. |
 | `land-sites.md` | Land sites (batteries, flak, searchlights, structures) drawn with their models, turned to their heading. | changing how land sites are drawn. |
 | `moving-parts.md` | Gun mounts, the fitted conning tower, radar aerials, control surfaces, torpedo-tube doors, torpedo launches, the fittings (aerial, flag, deck crew, hatches), OAE's victory pennants. | animating a model part or a torpedo launch; the career tower on the boat; turning radars; fittings and pennants. |
-| `periscope.md` | Periscope masts and the eyepiece. | changing periscope raise/lower or the optic overlay. |
+| `periscope.md` | Periscope and snorkel masts and the eyepiece. | changing periscope or snorkel raise/lower, the snorkel's hinge pose, or the optic overlay. |
 | `gunfire.md` | Gunfire and air combat visuals. | changing muzzle flashes, tracers, shells, aircraft fire. |
 | `lighting.md` | Sun cascades, contact shadows, ambient occlusion, bloom, exposure, local tone, light units, outdoor fill and point lights. | changing lighting or tonemapping. |
 | `graphics.md` | Display quality: MSAA, FXAA and TAA, render scale, gamma, anisotropy, vertical sync, HDR output; the compose pass; their cost. | changing anti-aliasing, the render scale, HDR output or the frame's last pass. |

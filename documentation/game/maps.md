@@ -97,7 +97,7 @@ and the latitude/longitude grid is straight. North is up.
   replaces the squares: lines 50 layout pixels apart on the plane (`PixPerUnit`), every
   fifth darker (`MinorSqrs`), no labels. No graticule; the prime meridian blue and the
   equator red, translucent (the packs: opaque, with degree labels along the chart's edges;
-  "The chart's inks by data set").
+  `map-inks-and-tools.md`, "The chart's inks by data set").
 - **Patrol area**: not drawn (A: the orders name
   the square only). The career's goal square (`PatrolBoard.goal`, via `BoardReader::goal`
   into `MapState::goal`) still decides which large squares carry their two-digit numbers.
@@ -161,7 +161,7 @@ and the latitude/longitude grid is straight. North is up.
   the realism option **No map contact update** (`PlayerView.realism.no_map_update`; its
   help text: it disables the map's "god's eye mode") no contacts or bearings are drawn
   (*Likely*).
-- **Plotted course**: thin black legs from the boat; at each waypoint a small
+- **Plotted course**: thin black legs from the boat (stock's inks; per set: `map-inks-and-tools.md`); at each waypoint a small
   flag, the distance along the course beside it (`204KM`) and over that the time still to
   go at the present speed (`hh:mm`, `N/A` below 0.05 m/s, string 2046); passed legs
   dimmed. New waypoints go after the end of the course; a click on the boat lays none (it
@@ -276,7 +276,7 @@ update"; a click elsewhere
 puts the pick down; the wheel zooms at the cursor; Tab / Shift+Tab step through the zoom
 levels; right click cancels the drawing, then puts the tool down (with no tool it does
 nothing); Esc does the same and then closes the map; F5/F6 again closes it,
-F2/F3/F4/F12 leave it for that view. The newest drawing is red, earlier ones black with
+F2/F3/F4/F12 leave it for that view. The newest drawing is red, earlier ones black (stock's inks; per set: `map-inks-and-tools.md`) with
 grey writing. Drawings are shared by both maps and stay until erased.
 
 The packs' page tools lie over the chart as HUD pictures (`ui/hud/map-and-sheets.md`, chart sheets and map
@@ -297,34 +297,7 @@ and a protractor; OAE's navigation-map tools are pictures on its chart table.
 | Speed (timed) | Ctrl+T | target now, target later | speed and course from the two fixes and the game time between them; a running timer while waiting |
 | Erase | Ctrl+E | one | removes the nearest waypoint or drawing within 8 px |
 
-**The tools' digits by data set** (`opensh_map::ToolStyle`, profile `[MAP]`, `opensh::profile::tool_style`; set when
-a mission loads, `MapState::tool_style`). `ToolDecimals` gives five whole numbers, the decimals of the ruler's start
-label, the marks along the ruler, the ruler's length, the dividers' radius (all km) and the protractor's angle
-(degrees); `RulerMarks` says whether the ruler carries a labelled dot every scale-bar length. Stock and GWX use `1,1,1,1,0` with
-the marks (the defaults; the data has no answer, so the choice is OpenSH's); OAE writes `1,2,3,3,1` and draws the ruler
-bare, a line with its two labels (*ours*: its digits follow the mod's own look, not read from the data). Tests
-`tool_labels_take_their_decimals`, `the_ruler_follows_its_style` (`opensh-map`), `map_tool_style_from_the_built_in_profiles`
-(`opensh`).
-
-**The chart's inks by data set** (`opensh_map::MapColours` in `ToolStyle::colours`, profile `[MAP]`,
-`opensh::profile::map_colours`; each `r,g,b` or `r,g,b,a`, a missing or unreadable key keeps the chart's own colour).
-`ToolColour` is the tools and the highlight: a drawing being made, the newest drawing and its writing, a mark's label,
-the waypoint being laid or picked and its text, the boat's start when selected. `DrawnColour` is the finished drawings'
-lines and marks (their writing stays grey) and the course's text while it is being plotted. `CourseColour` is the
-plotted course's legs and flags; the legs and points already sailed take it at 110/255 opacity. Stock and GWX:
-`136,18,18`, `17,17,17`, `30,31,31` (the stock chart as observed); OAE: dark red `128,20,19`, dark brown `64,58,52`,
-dark blue `12,0,117` (*reference*). `EquatorColour` and `MeridianColour` colour the two zero lines (stock: the chart's
-own translucent dark red and blue, `grid::EQUATOR`, `grid::MERIDIAN`); the packs draw them opaque, red `255,0,0` and
-blue `0,0,255` (the look *reference*, the colours *guess*). `DegreeLabelColour` turns on degree labels, which stock has
-none of: the longitudes along the drawn chart's top edge and the latitudes along its left edge (`30°W`, `45°N`, `0°`),
-each centred on its meridian or parallel, `DegreeLabelInset` layout pixels in from the edge (the packs: the course
-colour and 12 px, *guess*; without the key the tunable `map.degree_label_inset`, 12). The step is the finest of 1, 2,
-5, 10, 15, 30 and 45° that keeps neighbours 100 layout pixels apart; a label that would leave the chart, or a longitude
-over the latitudes' column, is left out (*ours*: the places and steps; `grid::degree_labels`). They are drawn for the
-present camera over the cached marks layer, so they keep to the edges while the chart is dragged. Tests
-`equator_and_meridian_take_the_sets_colours`, `degree_labels_stand_in_from_the_edge`, `degree_texts_and_steps`,
-`default_inks_are_the_palette` (`opensh-map`), `map_colours_from_the_built_in_profiles`,
-`map_colour_keys_read_and_fall_back` (`opensh`), `real_map_colours` (real data).
+**The tools' digits and the chart's inks by data set** (profile `[MAP]`): `map-inks-and-tools.md`.
 
 Ctrl+Z removes the last waypoint (Course tool) or drawing, Del / Shift+Del and Ctrl+click edit the course (above), Ctrl+X clears the drawings and
 finished torpedo tracks, Ctrl+C centres on the boat. **To TDC** (button, Ctrl+S) sends the

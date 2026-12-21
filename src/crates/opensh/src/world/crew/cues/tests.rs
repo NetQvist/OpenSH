@@ -242,3 +242,28 @@ fn collisions_and_hard_groundings_jolt_at_most_once_per_repeat() {
     assert!(t.collision);
     assert_eq!(t.last_jolt, Some(13.5));
 }
+
+#[test]
+fn the_officers_menu_gives_its_orders() {
+    let names = |v: Vec<CrewOrder>| v.into_iter().map(|o| (o.name, o.group)).collect::<Vec<_>>();
+    assert!(officer_orders(None, None).is_empty());
+    assert!(officer_orders(Some(Officer::Sonar), Some(Officer::Sonar)).is_empty());
+    assert_eq!(
+        names(officer_orders(None, Some(Officer::Sonar))),
+        [("Sonar_operator".to_string(), "AnySonar")]
+    );
+    assert_eq!(
+        names(officer_orders(Some(Officer::Sonar), Some(Officer::Watch))),
+        [
+            ("Sonar_operator_end".to_string(), "AnySonar"),
+            ("Watch_officer".to_string(), "AnyWatch")
+        ]
+    );
+    // Through the tracker: one frame's cues carry the change once.
+    let mut t = CueTracker::new();
+    t.set_officer(Some(Officer::Sonar));
+    t.set_officer(Some(Officer::Sonar));
+    assert_eq!(t.orders.len(), 1);
+    t.set_officer(None);
+    assert_eq!(t.orders[1].name, "Sonar_operator_end");
+}

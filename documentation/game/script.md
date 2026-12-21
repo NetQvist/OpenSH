@@ -30,6 +30,7 @@ and `fire` goes through the TDC as the fire key does, as headless. Example:
 | `tdc open`, `tdc close` | open / close the selected tube's door (`Q` / `W`) |
 | `tdc weapons`, `tdc card <type>` | open the weapons screen; open the card of torpedo type n (`[TORPEDO_TYPEn]`) |
 | `tdc tube <n>`, `tdc salvo <n,n,…>`, `tdc single`, `tdc spread <deg>`, `tdc depth <m>` | tube, salvo tubes (salvo on), single shot, spread, running depth |
+| `snorkel [up\|down]` | raise or lower the snorkel (`Command::Snorkel`; no argument: the X key's toggle); the crew refuses to raise it while the keel is below the snorkel line, so order the depth first and the snorkel once there (`depth 12; t=60:snorkel up`) |
 | `silent [on\|off]` | silent running (no argument: on) |
 | `ping` | active sonar ping along the start view's bearing |
 | `radar` [`on`\|`off`\|`focus`\|`sweep`] | radar on, off or toggled; `focus` rests the beam on the start view's bearing, `sweep` resumes the sweep |

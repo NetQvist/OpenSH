@@ -133,6 +133,7 @@ fn dive_frame(y: f64, pitch: f64, head: Option<DVec3>) -> EffectsBuffers {
             axis: Vec3::Y,
             travel: 0.0,
             width: 0.17,
+            snorkel: None,
         })
         .into_iter()
         .collect();
@@ -177,6 +178,7 @@ fn two_scopes() -> Vec<WaterlineMast> {
             axis: Vec3::Y,
             travel: 5.0,
             width: 0.17,
+            snorkel: None,
         })
         .collect()
 }

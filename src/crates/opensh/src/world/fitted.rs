@@ -5,8 +5,11 @@
 //! keep the class's equipment); everything taken from the model follows the tower: the
 //! gun mounts, the periscope and aerial masts, the station cameras (bridge, UZO, flak) and
 //! the bridge crew's sockets, and the career's tower emblem on the tower's emblem faces
-//! (`cfg#E01`; other boats leave those faces out). Without a fit (a single mission) the boat keeps the
-//! mission's dated tower.
+//! (`cfg#E01`; other boats leave those faces out). The `SNK` point carries the snorkel when
+//! the fit has one and the casing's cover when it does not, whatever the dates
+//! (`opensh_sim::fit::snorkel_mount`). A single mission's boat carries her year's fit
+//! (`opensh_sim::sensors::library::equip`); without any fit (a boat `Basic.cfg` does not
+//! know) she keeps the dated tower and snorkel point.
 //!
 //! The boat's radar sets (the simulation's fit, `opensh_sim::sensors::radar`: the bought
 //! or the year's set, and OAE's fixed forward set beside a rotating one) hang on the
@@ -51,6 +54,16 @@ impl PlayerFit {
                 Some(fit.model_links(&Ini::parse(&basic, Comments::Inline)))
             })
             .unwrap_or_default();
+        // The `SNK` point as the fit has it (the snorkel bought or not), not by its dates:
+        // the drawn snorkel is the one the simulation raises (`SimState::snorkel_fitted`).
+        if let Some(fit) = &state.fit
+            && let Some(mount) = vfs
+                .read(&opensh_vfs::sibling(&state.class_of(id).model, "eqp"))
+                .ok()
+                .and_then(|b| opensh_sim::fit::snorkel_mount(&b))
+        {
+            links.push(mount.link(fit.has(opensh_sim::fit::Slot::Snorkel)));
+        }
         let radars = radar_links(vfs, state, id, &links);
         links.extend(radars);
         tracing::info!(

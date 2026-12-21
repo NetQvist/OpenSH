@@ -233,6 +233,54 @@ impl BoatFit {
     }
 }
 
+/// The `SNK` mount point of a boat's `.eqp` ([`snorkel_mount`]): the snorkel and what the
+/// point carries before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnorkelMount {
+    /// The snorkel: the point's last entry, the one the class's date-less model mounts and
+    /// the simulation's mast reads (`data::boat_model`).
+    pub snorkel: opensh_assets::unit::DatedEntry,
+    /// The point's first entry with another model (the casing's cover), if any.
+    pub cover: Option<String>,
+}
+
+/// The `SNK` point of the `.eqp` `eqp` (its base set), when its snorkel is dated or another
+/// entry comes before it (the VII's and IX's cover, then the snorkel); `None` otherwise: no
+/// such point, one undated snorkel every date mounts, a point whose entries all carry one
+/// model (an IX whose point keeps its cover in every period, a boat with `NULL` there), or
+/// a `NULL` last entry.
+pub fn snorkel_mount(eqp: &[u8]) -> Option<SnorkelMount> {
+    let entries = opensh_assets::unit::dated_entries(eqp, "SNK");
+    let snorkel = entries.last()?.clone();
+    if snorkel.link.eq_ignore_ascii_case("NULL") {
+        return None;
+    }
+    let cover = entries
+        .iter()
+        .find(|e| !e.link.eq_ignore_ascii_case(&snorkel.link))
+        .map(|e| e.link.clone());
+    if cover.is_none() && entries.len() > 1 {
+        return None;
+    }
+    (snorkel.start.is_some() || snorkel.end.is_some() || cover.is_some())
+        .then_some(SnorkelMount { snorkel, cover })
+}
+
+impl SnorkelMount {
+    /// The `SNK` entry of a boat whose fit has (`fitted`) or lacks the snorkel: the snorkel,
+    /// else the cover (`NULL` without one), whatever the dates say.
+    pub fn link(&self, fitted: bool) -> opensh_assets::unit::EquipmentEntry {
+        opensh_assets::unit::EquipmentEntry {
+            node: "SNK".into(),
+            link: if fitted {
+                self.snorkel.link.clone()
+            } else {
+                self.cover.clone().unwrap_or_else(|| "NULL".into())
+            },
+        }
+    }
+}
+
 /// The model of conning tower `tower` (a `[CONING_TYPE<i>]` index): the `Dummy<k>` of the
 /// `[Z01]` entry whose `Idx<k>` is the index (`data/objects/Turm…_hd`, or `NULL` for a tower
 /// that is part of the hull's own model); `None` when `[Z01]` has no such entry
@@ -346,6 +394,34 @@ pub fn year_row(section: &Section, year: i32) -> usize {
 mod tests {
     use super::*;
     use opensh_formats::ini::Comments;
+
+    #[test]
+    fn the_snorkel_mount_gives_the_cover_or_the_snorkel() {
+        let eqp = b"[Equipment 1]\r\nNodeName=SNK\r\nLinkName=Cover\r\nStartDate=19380101\r\n\
+            EndDate=19431231\r\n[Equipment 2]\r\nNodeName=SNK\r\nLinkName=Snorkel\r\n\
+            StartDate=19440101\r\n[Equipment 3]\r\nNodeName=A01\r\nLinkName=Gun\r\n";
+        let m = snorkel_mount(eqp).expect("dated");
+        assert_eq!(m.snorkel.link, "Snorkel");
+        assert_eq!(m.cover.as_deref(), Some("Cover"));
+        assert!(!m.snorkel.holds(19_420_601) && m.snorkel.holds(19_440_601));
+        assert_eq!(m.link(true).link, "Snorkel");
+        assert_eq!(m.link(false).link, "Cover");
+        assert_eq!(m.link(false).node, "SNK");
+        // One undated snorkel: every date mounts it, nothing to choose.
+        assert!(snorkel_mount(b"[E]\r\nNodeName=SNK\r\nLinkName=Snorkel\r\n").is_none());
+        assert!(snorkel_mount(b"[E]\r\nNodeName=A01\r\nLinkName=Gun\r\n").is_none());
+        // A dated one without a cover: none before its date.
+        let late = snorkel_mount(b"[E]\r\nNodeName=SNK\r\nLinkName=S\r\nStartDate=19440101\r\n")
+            .expect("dated");
+        assert_eq!(late.link(false).link, "NULL");
+        // One model in every period (a cover kept to the end), or no model at all: the
+        // point never carries a snorkel to choose.
+        let same = b"[E1]\r\nNodeName=SNK\r\nLinkName=Mask\r\nStartDate=19380101\r\n\
+            EndDate=19430701\r\n[E2]\r\nNodeName=SNK\r\nLinkName=Mask\r\nStartDate=19430701\r\n";
+        assert!(snorkel_mount(same).is_none());
+        let none = b"[E1]\r\nNodeName=SNK\r\nLinkName=NULL\r\nStartDate=19380101\r\n";
+        assert!(snorkel_mount(none).is_none());
+    }
 
     const AMMO: &str = "[SUBMARINE_AMMO3]; VIIC\nType=1\nVersion=1\nNbYears=2\n\
         Year0=1939\nZ01_00=5 ; tower\nM01_00=1\nA01_00=8\nSnorkel_00=-1\nBatteries_00=1265\n\

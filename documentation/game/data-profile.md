@@ -38,7 +38,8 @@ file next to the settings file. From the data set:
   `30,31,31`; OAE `128,20,19`, `64,58,52`, `12,0,117`, *reference*), `EquatorColour`,
   `MeridianColour`, `DegreeLabelColour`, `DegreeLabelInset` (stock none: the chart's own
   translucent lines, no degree labels; OAE and GWX `255,0,0`, `0,0,255`, labels in the course
-  colour, 12 px, *guess*; `game/maps.md`, "The chart's inks by data set").
+  colour, *guess*; no profile gives the inset, the tunable's 12 px holds;
+  `game/map-inks-and-tools.md`, "The chart's inks by data set").
 - Simulation tuning (`load_tuning` → `opensh_sim::tuning::Tuning`, set on the scenario's
   state before the simulation thread starts, headless before the first tick): the attention
   caps (`EnemyDetected`, `CriticalDamage`, `RadioReport` for a reached depth); the

@@ -60,8 +60,8 @@ renderer.render(&FrameDesc { camera: p.camera, lighting: p.lighting,
   third of a g leans an item aft by atan ⅓; a 5 g blast swings an item as far as a 1 g
   one; the forced swing is the same shown all along, twice or only at the end.
 - Props (`Interior::props`; "Props", below): the packs' command rooms move their telegraph
-  handles, gramophone record, the sound man's periscope well and (OAE) the trim handle by
-  their own state graphs; the hatches are fittings (`InteriorState::hatches`).
+  handles, gramophone record, the sound man's periscope well (the IX's in her conning
+  tower) and (OAE) the trim handle by their own state graphs; the hatches are fittings (`InteriorState::hatches`).
 - Eyes: `Interior::eyes` with the library camera's field of view (`AngularAngle` 75° read
   as the vertical field at every aspect, Hor+: about 91° across at 4:3, 106° at 16:9,
   127° at 21:9), yaw and pitch limits and links; `switch_to(eye)` moves between
@@ -326,8 +326,8 @@ the player can know or do: it shows only the flooding the damage screen already 
 
 Every node with a state graph that is not a crew station, a crew figure or a fitting
 (`moving-parts.md`, "Fittings") moves by its own graph: the packs' command rooms'
-telegraph handles, gramophone record, the sound man's periscope well and OAE's trim
-handle. Stock has none.
+telegraph handles, gramophone record, the sound man's periscope well (the IX's in her
+conning tower) and OAE's trim handle. Stock has none.
 
 - **Rigs** (`opensh_assets::fittings::prop_rigs`, `PropRig`): a node of `Model::graphs`
   whose graph is not a crew station's (its node is a crew socket), not a crew figure's (its
@@ -341,7 +341,10 @@ handle. Stock has none.
   the boat's state) plus the gramophone's play and stop (`Gramophone_play` when a record
   starts, `Gramophone_stop` when it falls silent: `opensh_gamesound::gramophone`). Orders
   take effect at the 20 Hz step at or before their time; a clip that runs out hands over
-  at its exact end. A prop shows the clip on it: playing, held at its end, or held where
+  at its exact end. An order the graph names (an `Order…` branch on it or its group) that
+  comes while a clip plays and no branch takes is kept, the newest of its group, and
+  offered once when the clip ends (*ours*: so a handle never stays on a step the orders
+  have left). A prop shows the clip on it: playing, held at its end, or held where
   the graph's `StopAnim` stopped it. Tracks that start from the node's pose start where
   the clip before left it. Seeds of random draws come from the node (*ours*). Not saved:
   a loaded game starts the props at their stored pose.
@@ -349,26 +352,34 @@ handle. Stock has none.
   `EOT_5`, `EOT_4`, `EOT_3`, `EOT_2`, `EOT_1` on ahead flank, full, standard, one third and
   slow and `EOT_B1` .. `EOT_B4` on back slow, standard, full and emergency, and hold the
   last through all stop (their graph has no branch for it); an order that comes while a
-  handle clip plays is not taken (the graph's playing state has no order branch). The
+  handle clip plays (the graph's playing state has no order branch) is taken when the clip
+  ends (Runner, above). The
   periscope well plays `Peri_Up` on the sound man's order and `Peri_Down` on crash dive,
   dive, set depth or the sound man's end order; OAE's trim handle `TRG_Up` on dive, set
   depth, crash dive, snorkel or periscope depth and `TRG_Dn` on surface, emergency surface
   or abandon ship (a depth order while `TRG_Dn` plays stops it where it stands); the
   gramophone turns its record (`rotate_record`, looped) while it plays and stops it where
   it stands. The cue stream carries the telegraph, depth (`Set_depth`), crash dive,
-  snorkel and surface orders and the gramophone; the officers' menu orders (the sound
-  man's) are not in it, so the periscope well stays down.
+  snorkel and surface orders, the gramophone and the officers' menu orders: opening an
+  officer's menu (his portrait or key) gives the data's `Sonar_operator`,
+  `Watch_officer`, ... under his order group, and closing it the same with `_end`
+  (`world::crew::cues::officer_orders`; the groups *our reading*), so the sound man's menu
+  raises the periscope well and its close lowers it. The depth orders come only as
+  `Set_depth` and `Surface` (the graphs' `Dive`, `Periscope_depth` and `Emergency_surface`
+  branches are not taken; their `Set_depth` and `Surface` branches move the same handles),
+  and OpenSH has no abandon-ship order.
 - **Pose**: the rooms (`InteriorPose::record_cues` every frame from `InteriorView::record`,
   shown or not; `InteriorPose::update` at the frame's time); the props' clips move nodes
   of their own, no dial's (the telegraphs' pointers stay dials set from the boat's state).
   A track that starts from the node's pose and follows no clip that moved the node starts
   at the stored pose. The playable boats' one prop, the packs' tower UZO graph (`UZO_Up`
-  on the watch officer's menu order), is found as a rig but not run on the exterior
-  model: that order is not in the cue stream.
+  on the watch officer's menu order, which the cue stream carries), is found as a rig but not run
+  on the exterior model: the boat's model has no prop runner yet.
 - **Checked**: unit tests (`crew::graph::runner::prop_tests`: ahead flank, all stop, back
   slow, back standard pose `EOT_5` then `EOT_B2`; the gramophone's record stops where it
   stands; the same cues give the same prop at any frame rate; `fittings::tests`: a
-  telegraph handle turns to its step); `real_fittings_props` (every room's graph node is a
+  telegraph handle turns to its step, an order during a handle clip is taken when it ends;
+  `world::crew::cues::tests`: the officers' menu orders); `real_fittings_props` (every room's graph node is a
   station, figure, fitting or prop; the packs' VII and IX command rooms bind all nine
   handle clips on both telegraphs and the record on three gramophone nodes, the VII
   command room and the IX conning tower the periscope well's clips, OAE's II, VII and IX

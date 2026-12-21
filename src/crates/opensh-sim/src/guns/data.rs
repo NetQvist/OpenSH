@@ -610,8 +610,10 @@ impl GunLibrary {
                 continue;
             }
             for c in sim.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
-                let Some(t) = tree(c) else { continue };
                 let Some(name) = dat.as_ref().unwrap_or(sim).name(c.target) else {
+                    continue;
+                };
+                let Some(t) = gun_tree(c, "a library .sim", name) else {
                     continue;
                 };
                 if !trees.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
@@ -854,12 +856,14 @@ impl GunLibrary {
         {
             let dat = opensh_assets::shared::unit_scene(vfs, model).ok();
             for c in scene.controllers.iter().filter(|c| c.class == "wpn_Cannon") {
-                let Some(t) = tree(c) else { continue };
                 let name = dat
                     .as_ref()
                     .and_then(|d| d.name(c.target))
                     .unwrap_or("gun")
                     .to_string();
+                let Some(t) = gun_tree(c, "a unit's .sim", &name) else {
+                    continue;
+                };
                 out.push(Arc::new(self.gun_from_tree(&t, &name)));
             }
         }
@@ -969,6 +973,28 @@ pub(crate) fn ammo_damage(t: &PropertyTree, prefix: &str) -> AmmoDamage {
         min_radius: g("MinRadius"),
         max_radius: g("MaxRadius").max(g("MinRadius")),
     }
+}
+
+/// [`tree`] of a gun block, telling once at `info` when its total length runs past its
+/// chunk (a `BadFraming` diagnostic at offset 0; the block is bounded by the chunk), with
+/// the file named by its kind (`what`: "a unit's .sim", "a library .sim") and the gun's
+/// node `name`.
+fn gun_tree(c: &opensh_formats::scene::Controller, what: &str, name: &str) -> Option<PropertyTree> {
+    let t = tree(c)?;
+    if let Some((declared, actual)) = t.diagnostics.iter().find_map(|d| match d.kind {
+        opensh_formats::controllers::DiagnosticKind::BadFraming { declared, actual }
+            if d.offset == 0 =>
+        {
+            Some((declared, actual))
+        }
+        _ => None,
+    }) {
+        tracing::info!(
+            "{what}: gun block {name}: its length runs {} bytes past its chunk; read within it",
+            declared.saturating_sub(actual)
+        );
+    }
+    Some(t)
 }
 
 pub(crate) fn tree(c: &opensh_formats::scene::Controller) -> Option<PropertyTree> {

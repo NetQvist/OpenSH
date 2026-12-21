@@ -527,6 +527,12 @@ fn parse_player_order(s: &str) -> Result<Action> {
         },
         "crash" => Action::CrashDive,
         "blow" => Action::BlowBallast,
+        "snorkel" => Action::Snorkel(match words.next() {
+            None => None,
+            Some("up" | "on") => Some(true),
+            Some("down" | "off") => Some(false),
+            Some(w) => bail!("snorkel: expected up or down, got `{w}`"),
+        }),
         "silent" => Action::SilentRunning(match words.next() {
             None => None,
             Some("on") => Some(true),

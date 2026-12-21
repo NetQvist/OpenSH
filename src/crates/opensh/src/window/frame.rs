@@ -48,6 +48,10 @@ impl Game {
         self.scene
             .crews
             .set_harbour(crate::world::crew::cues::Harbour::of_port(docked));
+        // The officers' menu opened or closed: its orders for the crew and the rooms'
+        // props (the sound man's periscope well).
+        let officer = self.hud.ghud.as_ref().and_then(|g| g.hud.officer());
+        self.scene.crews.set_officer(officer);
         let clock = SceneClock { at, rate, dt };
         self.apply_compression_switches(renderer, at);
         self.scene

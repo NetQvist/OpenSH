@@ -167,6 +167,9 @@ pub struct UnitInfo {
     /// The date (`YYYYMMDD`) of the fit the unit carries when it is not the scenario's: the
     /// mission's `CfgDate` (`mission::mis::MisUnit::fit_date`); `None`: the scenario date.
     pub fit_date: Option<u32>,
+    /// Its `.eqp` mounts no snorkel on its fit date (the `SNK` point's dates,
+    /// `sensors::periscope::equip_snorkels`): it cannot raise one, as it draws none.
+    pub snorkel_dated_out: bool,
 }
 
 /// Kinematic state: what physics writes and everything else reads.
@@ -436,14 +439,15 @@ impl SimState {
         &self.classes[self.units[unit.index()].class.0 as usize]
     }
 
-    /// True when unit `id` may raise a snorkel: always, except the player's boat under a
-    /// fit ([`SimState::fit`]) without one.
+    /// True when unit `id` may raise a snorkel: the player's boat under a fit
+    /// ([`SimState::fit`]) when the fit has one; any other unit unless its `.eqp` mounts no
+    /// snorkel on its fit date ([`UnitInfo::snorkel_dated_out`]), so the simulation snorkels
+    /// only with the snorkel the boat draws.
     pub fn snorkel_fitted(&self, id: UnitId) -> bool {
+        let unit = self.units.get(id.index());
         match &self.fit {
-            Some(fit) if self.units.get(id.index()).is_some_and(|u| u.player) => {
-                fit.has(crate::fit::Slot::Snorkel)
-            }
-            _ => true,
+            Some(fit) if unit.is_some_and(|u| u.player) => fit.has(crate::fit::Slot::Snorkel),
+            _ => !unit.is_some_and(|u| u.snorkel_dated_out),
         }
     }
 
@@ -695,6 +699,7 @@ impl SimState {
             deck_cargo: None,
             docked: false,
             fit_date: None,
+            snorkel_dated_out: false,
         });
         if player {
             self.refresh_player();
