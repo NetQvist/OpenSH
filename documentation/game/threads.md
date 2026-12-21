@@ -135,6 +135,34 @@ the packs' sets; stock has no land group there) and two in the Strait of Dover o
 coast batteries (land sites met on all three sets: 8 on stock, 55 on each pack), and checks
 that nothing is read on the ticking thread and that stock meets sites off Dover.
 
+## Time compression
+
+**Outcomes are the same at every compression level and every frame rate.** The simulation
+always runs the same fixed 1/20 s tick; compression only changes how many ticks the thread
+runs per wall second (and so how large its batches are), and the frame rate only changes
+how often the frame takes the mailbox. Neither the compression nor the frame time reaches
+the simulation: every game rule that depends on them reaches it as an order at a tick. An
+attack, a hunt or a crossing played at ×1 at 30 frames a second and at ×1024 at 144 ends in
+the same state, tick for tick, with the same seed and the same orders at the same ticks.
+The one deliberate exception is the data sets' fatigue rule: above the data's `3DRender`
+(×32) crew fatigue neither builds nor recovers (`simulation/attention.md`, "Attention"),
+which the thread gives as `Command::HoldFatigue`, recorded with the other orders. When
+something needs attention the compression drops, which changes only the pacing.
+
+How it is tested (`sim_thread/tests.rs`): the same game runs through the thread's own
+batches on a fake clock at ×1, ×8, ×128 and ×1024, with the frame taking the mailbox at 60,
+144, 30 and 60 frames a second and the thread waking up to 2 ms late after its waits, so the
+batches run 1, 1, about 10 and about 80 to 120 ticks each. The full state hash (every field
+a patrol save holds) after the same tick count is identical at every compression, and again
+when the game is saved, written to save text, loaded and run on at three points on the way.
+`outcomes_do_not_depend_on_compression_or_frame_rate` runs a synthetic scenario (a boat
+under orders and a merchant on a route, 3 game minutes, no data; a load also gives the
+saved state back exactly); `real_threads_outcomes_do_not_depend_on_compression` (ignored,
+real data) runs the built-in escort scenario on every configured set for 4 game minutes,
+loading as the game does (`saves::parse`, `saves::rebuild`). Both run with limits that never drop the
+compression and without the fatigue rule, so each run keeps the compression it asked for;
+an attention cap of the simulation's own is raised again at once, as a player would.
+
 Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the stock range).
 Values above ×32 can be set only
 while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window

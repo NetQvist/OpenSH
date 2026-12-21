@@ -347,3 +347,356 @@ fn thread_publishes_and_stops() {
     sim.send(SimControl::Pause(true));
     drop(sim);
 }
+
+// Compression invariance: the same game run at ×1, ×8, ×128 and ×1024, with the frame taking
+// the mailbox at different rates, ends in the same state, with or without saves and loads on
+// the way (`documentation/game/threads.md`, "Time compression").
+
+/// The runs: each compression with its own frame rate (60, 144, 30 and 60 frames a second).
+const PACES: [(u32, Duration); 4] = [
+    (1, Duration::from_micros(16_667)),
+    (8, Duration::from_micros(6_944)),
+    (128, Duration::from_micros(33_333)),
+    (1024, Duration::from_micros(16_667)),
+];
+
+/// Limits that neither hold nor drop the compression and never hold fatigue (the data sets'
+/// fatigue rule is the one deliberate exception to invariance, `threads.md`), so each run
+/// keeps the compression it asked for.
+fn open_limits() -> crate::profile::CompressionLimits {
+    let open = 1 << 20;
+    crate::profile::CompressionLimits {
+        enemy_detected: open,
+        air_enemy_detected: open,
+        critical_damage: open,
+        crew_efficiency: open,
+        land_proximity: open,
+        hunter_state: open,
+        pray_state: open,
+        radio_report: open,
+        render_3d: open,
+        maximum: open,
+        radio_message: None,
+        fatigue_max: None,
+        minimum: None,
+        minimum_on: false,
+        dialog: None,
+        ..Default::default()
+    }
+}
+
+/// The earliest time at which the pacing has exactly `end` due, so no batch runs past it.
+fn deadline(pacer: &Pacer, end: u64) -> Instant {
+    let mut t = pacer.when(end);
+    while pacer.due(t) < end {
+        t += Duration::from_nanos(1);
+    }
+    t
+}
+
+/// A runner driven the way [`Runner::run_loop`] drives it, on a fake clock: a batch, the
+/// frame taking the mailbox at its own rate, the wait until the next tick is due (at least
+/// [`MIN_BATCH_INTERVAL`], none while behind) plus a late wake-up of up to 2 ms.
+struct Drive {
+    runner: Runner,
+    mailbox: Arc<Mailbox>,
+    _control: Sender<SimControl>,
+    compression: u32,
+    frame: Duration,
+    clock: Instant,
+    next_frame: Instant,
+    /// The late wake-ups' draws (a fixed sequence per run).
+    draws: u64,
+    /// The most ticks one batch ran.
+    largest_batch: u64,
+}
+
+impl Drive {
+    fn new(state: SimState, (compression, frame): (u32, Duration), clock: Instant) -> Self {
+        let (control, rx) = mpsc::channel();
+        let mailbox = Arc::new(Mailbox::default());
+        let mut runner = Runner::new(state, compression, false, rx, mailbox.clone());
+        runner.handle(SimControl::Limits(open_limits()));
+        let mut d = Drive {
+            runner,
+            mailbox,
+            _control: control,
+            compression,
+            frame,
+            clock,
+            next_frame: clock + frame,
+            draws: u64::from(compression),
+            largest_batch: 0,
+        };
+        d.anchor();
+        d.runner.send_snapshot();
+        d
+    }
+
+    /// The pacing restarted at the fake clock (as `reanchor` does at the wall clock).
+    fn anchor(&mut self) {
+        let tick = self.runner.state.tick.0;
+        self.runner.pacer = Pacer::new(self.clock, tick, self.runner.compression);
+        self.runner.rate_window = (self.clock, tick);
+    }
+
+    fn late(&mut self) -> Duration {
+        self.draws = self
+            .draws
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        Duration::from_micros((self.draws >> 33) % 2000)
+    }
+
+    /// Runs the batches until tick `end` exactly.
+    fn run_to(&mut self, end: u64) {
+        while self.runner.state.tick.0 < end {
+            let before = self.runner.state.tick.0;
+            let now = self.clock;
+            let next = self.runner.batch(&|| now);
+            let ran = self.runner.state.tick.0 - before;
+            assert!(self.runner.state.tick.0 <= end, "a batch ran past {end}");
+            self.largest_batch = self.largest_batch.max(ran);
+            if self.runner.compression != self.compression {
+                // The simulation's own attention cap dropped it: the player raises it again.
+                self.runner
+                    .handle(SimControl::Compression(self.compression));
+                assert_eq!(self.runner.compression, self.compression);
+                self.anchor();
+            }
+            if self.clock >= self.next_frame {
+                self.mailbox.take();
+                self.next_frame = self.clock + self.frame;
+            }
+            let wait = if self.runner.behind {
+                Duration::ZERO
+            } else {
+                next.saturating_duration_since(self.clock)
+                    .max(MIN_BATCH_INTERVAL)
+            };
+            let late = self.late();
+            self.clock = (self.clock + wait + late).min(deadline(&self.runner.pacer, end));
+        }
+    }
+
+    fn order(&mut self, command: Command) {
+        let unit = self.runner.state.player().expect("a player boat");
+        self.runner
+            .handle(SimControl::Order(Order { unit, command }));
+    }
+}
+
+/// One game: `start`'s state run to `end` at `pace`, the player's `orders` given at their
+/// ticks, saved and loaded again (through the save text, by `load`) at the `saves` ticks.
+/// Returns the state's full hash before and after each load and at the end, and the most
+/// ticks a batch ran. `exact`: a load must give back the saved state but for what a load
+/// re-makes on purpose ([`SimState::apply_load_resets`]).
+fn game(
+    start: SimState,
+    pace: (u32, Duration),
+    orders: &[(u64, Command)],
+    saves: &[u64],
+    end: u64,
+    load: &dyn Fn(&str) -> SimState,
+    exact: bool,
+) -> (Vec<u64>, u64) {
+    // The escort scenario's source (the synthetic scenario's loader does not read it).
+    let source = crate::saves::Source::Builtin("escort".into());
+    let profile = opensh_save::SaveProfile::new("test");
+    let mut stops: Vec<u64> = orders
+        .iter()
+        .map(|o| o.0)
+        .chain(saves.iter().copied())
+        .chain([end])
+        .collect();
+    stops.sort_unstable();
+    stops.dedup();
+    let mut drive = Drive::new(start, pace, Instant::now());
+    let mut hashes = Vec::new();
+    let mut largest = 0;
+    for stop in stops {
+        drive.run_to(stop);
+        if saves.contains(&stop) {
+            let saved = &drive.runner.state;
+            hashes.push(crate::replay::full_hash(saved, None));
+            let body = crate::saves::capture(saved, None).expect("a save");
+            let loaded = load(&crate::saves::compose(&source, "", &body, &profile));
+            if exact {
+                let mut expected = saved.clone();
+                expected.apply_load_resets();
+                assert_eq!(
+                    crate::replay::full_hash(&loaded, None),
+                    crate::replay::full_hash(&expected, None),
+                    "the load at tick {stop} gives the saved state back"
+                );
+            }
+            hashes.push(crate::replay::full_hash(&loaded, None));
+            largest = largest.max(drive.largest_batch);
+            let (clock, draws) = (drive.clock, drive.draws);
+            drive = Drive::new(loaded, pace, clock);
+            drive.draws = draws;
+        }
+        for (_, c) in orders.iter().filter(|o| o.0 == stop) {
+            drive.order(*c);
+        }
+    }
+    assert_eq!(drive.runner.state.tick.0, end);
+    hashes.push(crate::replay::full_hash(&drive.runner.state, None));
+    (hashes, largest.max(drive.largest_batch))
+}
+
+/// Runs the game at every pace, without and with the saves, and checks that the hashes
+/// agree at every compression and that the batches really differed in size.
+fn assert_invariant(
+    label: &str,
+    start: &(dyn Fn() -> SimState + Sync),
+    orders: &[(u64, Command)],
+    saves: &[u64],
+    end: u64,
+    load: &(dyn Fn(&str) -> SimState + Sync),
+    exact: bool,
+) {
+    let runs: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = PACES
+            .iter()
+            .map(|&pace| {
+                s.spawn(move || {
+                    let plain = game(start(), pace, orders, &[], end, load, exact);
+                    let loaded = game(start(), pace, orders, saves, end, load, exact);
+                    (pace.0, plain, loaded)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let (_, (plain, _), (loaded, _)) = &runs[0];
+    assert_eq!(loaded.len(), 2 * saves.len() + 1);
+    for (c, (p, batch), (l, _)) in &runs {
+        assert_eq!(p, plain, "{label}: ×{c} ends elsewhere than ×1");
+        assert_eq!(
+            l, loaded,
+            "{label}: ×{c} with saves and loads differs from ×1"
+        );
+        eprintln!(
+            "{label}: ×{c} batches of up to {batch} ticks, hash {:016x}",
+            p[0]
+        );
+    }
+    let batches: Vec<u64> = runs.iter().map(|r| r.1.1).collect();
+    assert_eq!(batches[0], 1, "{label}: ×1 runs a tick per batch");
+    assert!(
+        batches.windows(2).all(|w| w[0] <= w[1]) && batches[3] >= 64,
+        "{label}: batch sizes {batches:?}"
+    );
+}
+
+/// A boat and a merchant on a route: everything the test needs, no data.
+fn invariance_scenario() -> SimState {
+    use opensh_sim::{Body, Side, UnitClass, UnitKind, ai};
+    let mut state = SimState::new(11);
+    let boat = state.add_class(UnitClass {
+        name: "test boat".into(),
+        model: String::new(),
+        params: opensh_sim::state::ClassParams::Submarine(Default::default()),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "test ship".into(),
+        model: String::new(),
+        params: opensh_sim::state::ClassParams::Ship(Default::default()),
+    });
+    state.spawn(
+        "Boat",
+        UnitKind::Submarine,
+        Side::Axis,
+        boat,
+        true,
+        Body::default(),
+    );
+    let start = glam::DVec3::new(0.0, 0.0, -3000.0);
+    let merchant = state.spawn(
+        "Merchant",
+        UnitKind::Ship,
+        Side::Allies,
+        ship,
+        false,
+        Body {
+            position: start,
+            heading: 90f64.to_radians(),
+            speed: 4.0,
+            ..Body::default()
+        },
+    );
+    let route = vec![
+        ai::Waypoint::new(start + glam::DVec3::new(2000.0, 0.0, 0.0), 4.0),
+        ai::Waypoint::new(start + glam::DVec3::new(2000.0, 0.0, 2000.0), 5.0),
+    ];
+    state.ai.set_route(merchant, ai::Route::new(route, 4.0));
+    state
+}
+
+const TPS: u64 = TICKS_PER_SECOND as u64;
+
+#[test]
+fn outcomes_do_not_depend_on_compression_or_frame_rate() {
+    use opensh_sim::EngineOrder;
+    let orders = [
+        (0, Command::Telegraph(EngineOrder::Full)),
+        (20 * TPS, Command::Course(90f64.to_radians())),
+        (50 * TPS, Command::Depth(20.0)),
+        (100 * TPS, Command::Rudder(15f64.to_radians())),
+        (150 * TPS, Command::Telegraph(EngineOrder::Stop)),
+    ];
+    let load = |text: &str| {
+        let file = crate::saves::parse(text, &opensh_save::SaveProfile::new("test")).unwrap();
+        let mut state = invariance_scenario();
+        opensh_sim::save::restore(&mut state, &file.doc, None).unwrap();
+        state
+    };
+    assert_invariant(
+        "synthetic",
+        &invariance_scenario,
+        &orders,
+        &[45 * TPS, 90 * TPS, 135 * TPS],
+        180 * TPS,
+        &load,
+        true,
+    );
+}
+
+/// The built-in escort scenario (an escort, a merchant and the boat) on every configured
+/// set: 4 game minutes, the boat ahead standard, diving and turning.
+#[test]
+#[ignore]
+fn real_threads_outcomes_do_not_depend_on_compression() {
+    use opensh_sim::EngineOrder;
+    opensh_testkit::par_sets(|set, vfs| {
+        const SEED: u64 = 2;
+        let start = || {
+            crate::session::load_scenario(vfs, None, "escort", SEED)
+                .unwrap()
+                .state
+        };
+        let rules = crate::profile::SetRules::detect(vfs);
+        let load = |text: &str| {
+            let file = crate::saves::parse(text, &opensh_save::SaveProfile::new("test")).unwrap();
+            crate::saves::rebuild(vfs, &rules, None, &file)
+                .unwrap()
+                .scenario
+                .state
+        };
+        let orders = [
+            (TPS, Command::Telegraph(EngineOrder::Standard)),
+            (60 * TPS, Command::Depth(30.0)),
+            (150 * TPS, Command::Rudder(15f64.to_radians())),
+        ];
+        assert_invariant(
+            set,
+            &start,
+            &orders,
+            &[50 * TPS, 120 * TPS, 190 * TPS],
+            240 * TPS,
+            &load,
+            false,
+        );
+    });
+}

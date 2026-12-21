@@ -61,6 +61,18 @@ horizon, local positions keep the geocentric accuracy. Near the horizon, real re
 varies by tenths of a degree with the weather. Sun events ignore the observer's height (dip of
 the horizon).
 
+## Comparing twilight
+Dusk and dawn detection (how dark it is, and so how far the eyes see) follows the sun's
+altitude, not the clock (`simulation/sensors-light-weather.md`, "Daylight"). When OpenSH's
+twilight detection is compared with any reference (another program, a recording, a
+published table), compare at the **same sun altitude**, not the same clock time. OpenSH's
+sun path is accurate (solstice error ≤ 0.0045°, above), so a reference whose sun runs a
+fraction of a degree high or low reaches a given altitude minutes earlier or later: at 50 N
+around the solstices, where the sun sets at a shallow angle, a 0.5° error in the sun's
+height moves sunset and the twilight limits by several minutes. A loaded game's sky
+follows the saved time (the sky clock is saved, `saves.md`), so a comparison after a load
+holds too.
+
 ## Sample values (period dates)
 Computed by this module: sea level, standard refraction, UTC. The North Atlantic row uses the
 point 50 N 20 W.
