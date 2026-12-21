@@ -286,22 +286,25 @@ impl StationView {
     }
 
     /// What the engine draws over the layout: the UZO's reticle, bearing strip and lock
-    /// mark; the other optic pages' bearing strips scrolled to the look; the gun pages' loading bar, counts and the deck gun's aim mark (`screen`: the
-    /// screen's size).
+    /// mark; the stock periscope pages' reticle; the other optic pages' bearing strips
+    /// scrolled to the look; the gun pages' loading bar, counts and the deck gun's aim mark
+    /// (`marks`: the engine-drawn reticle parts the data set shows; `screen`: the screen's
+    /// size).
     pub fn engine_overlay(
         &self,
         ui: &mut Ui,
         placed: &[crate::state::Placed],
         model: &HudModel,
+        marks: super::engine_reticle::EngineReticle,
         screen: (f32, f32),
         out: &mut Vec<DrawCmd>,
     ) {
         if let Some(u) = &self.uzo {
-            u.overlay(ui, placed, model, out);
+            u.overlay(ui, placed, model, marks, out);
         }
         if let Some(r) = &self.scope_reticle {
             let cover = self.optic.as_ref().and_then(|o| o.scope_cover.as_ref());
-            r.overlay(ui, placed, cover, out);
+            r.overlay(ui, placed, cover, marks, out);
         }
         if let (Some(id), Some(look)) = (self.bearing_strip, model.optic_look) {
             scroll_bearing_strip(ui, placed, id, look, StripInk::Layout, out);
@@ -396,6 +399,15 @@ impl StationView {
 }
 
 impl super::Hud {
+    /// The engine-drawn reticle parts the data set shows on the optic pages (profile
+    /// `[OPTICS] EngineReticle`): the centre lines (`centre`), the rulers and their ticks
+    /// (`graduations`) of the stock periscope and UZO pages' reticle and the UZO's lock
+    /// mark (`lock`). The layout pages draw no stadimeter line or bearing scale of the
+    /// engine's, so those parts change nothing here. Default: every part.
+    pub fn set_engine_reticle(&mut self, marks: super::engine_reticle::EngineReticle) {
+        self.engine_reticle = marks;
+    }
+
     /// Binds the data set's stopwatch items (profile `[OPTICS] StopwatchItem`): each id
     /// that names an item of an optic station's page works the chronometer's stopwatch as
     /// a click on its face does ([`PageCommand::Chronometer`]: start, stop, reset) and shows

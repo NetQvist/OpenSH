@@ -185,6 +185,18 @@ pub fn conditions_at(state: &SimState, p: glam::DVec3) -> Option<Conditions> {
     state.weather.as_ref().map(|w| w.conditions_at(p.x, p.z))
 }
 
+/// The mission fog level (0..3) at world position `p` now: the level of the weather's
+/// conditions there as they are (eased through a change, held while the weather is held;
+/// [`super::levels_of`]), without a dynamic weather the level nearest the sensors'
+/// visibility. The one level every wolfpack rule reads: the pack's eyes, the pack's
+/// placement and the U-tanker's refusal in fog.
+pub fn fog_level_at(state: &SimState, p: glam::DVec3) -> i64 {
+    conditions_at(state, p).map_or_else(
+        || opensh_core::visibility::nearest_fog_level(state.sensors.environment.visibility) as i64,
+        |c| super::levels_of(&c).fog,
+    )
+}
+
 /// Sea-level visibility (m) at `p`: the weather's there, scaled from the environment's
 /// own value so a hand-set visibility still holds where the weather is "here". Without a
 /// dynamic weather, the environment's visibility.

@@ -112,13 +112,14 @@ pub fn rate(level: f64, keys: &detect::AiKeys, own_sensitivity: f64) -> f64 {
     detect::ai_rate(level, s, keys.detection_time)
 }
 
-/// The weather level now (0..3; the mission's `Fog` level): the dynamic weather's, else the
-/// level nearest the sensors' visibility.
+/// The weather level now (0..3; the mission's `Fog` level) at the player's boat: the fog
+/// level of the conditions as they are, the same level the pack's placement and the
+/// U-tanker read ([`crate::weather::fog_level_at`]).
 pub fn weather_level(state: &SimState) -> i64 {
-    state.weather.as_ref().map_or_else(
-        || opensh_core::visibility::nearest_fog_level(state.sensors.environment.visibility) as i64,
-        |w| w.levels().fog,
-    )
+    let at = state
+        .player()
+        .map_or(glam::DVec3::ZERO, |p| state.bodies[p.index()].position);
+    crate::weather::fog_level_at(state, at)
 }
 
 #[cfg(test)]

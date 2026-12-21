@@ -133,8 +133,10 @@ weights, `missions::list_single_missions(vfs, lang)`), then
 slider, edit box, radio, list or scroll text) that has a `ToolTipText` and no `ToolTipBox` of
 its own gets a tooltip beside the pointer, on every menu screen and on the in-game HUD alike
 (the TDC and the other station pages included); a control with a `ToolTipBox` shows its text in
-that box at once as before. A screen shows them unless it turns them off (`Screen::cursor_tooltips`
-is true by default; before, only the office and the logs desk had them). The topmost control under
+that box at once. A static picture gets one too when the layout gives it a
+`ToolTipText` (`tooltip::has_pointer_tip`; OAE's weather-meter levels, `ui/hud/strip.md`); a static
+picture without one never hides the tooltip of a control below it. A screen shows them unless it turns them off (`Screen::cursor_tooltips`
+is true by default). The topmost control under
 the pointer counts, so a picture that takes no clicks, such as a decoration in a personnel file,
 shows its text too. Timing (`TIP_DELAY`, `TIP_FADE`, `TIP_END`; test `tooltip_waits_fades_and_ends`):
 nothing for the first 0.5 s the pointer rests on the control, then the box fades in over 0.2 s,

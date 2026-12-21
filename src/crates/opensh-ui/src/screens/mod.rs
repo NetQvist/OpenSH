@@ -244,7 +244,7 @@ fn cursor_tooltip(
 ) {
     let found = pointer.and_then(|(x, y)| {
         let p = placed.iter().rev().find(|p| {
-            p.rect.contains(x, y) && crate::tooltip::is_control(ui.tree.layout.items[p.node].kind)
+            p.rect.contains(x, y) && crate::tooltip::has_pointer_tip(&ui.tree.layout.items[p.node])
         })?;
         let text = ui.menu_string(crate::tooltip::pointer_text(&ui.tree, p.node)?);
         let id = ui.tree.layout.items[p.node].id;

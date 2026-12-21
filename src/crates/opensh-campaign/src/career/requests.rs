@@ -54,8 +54,6 @@ pub mod text_ids {
     /// OpenSH's own: a grid request needs the boat at the surface (deeper than
     /// [`super::GridRules::max_gauge_m`]).
     pub const OWN_SURFACE_TO_SEND: u32 = 90207;
-    /// OpenSH's own: the new grid's objective (the grid).
-    pub const OWN_NEW_GRID: u32 = 90208;
 }
 
 /// Which requests and outcomes a set offers (from its menu strings).
@@ -206,6 +204,12 @@ impl Default for GridRules {
 }
 
 impl GridRules {
+    /// Whether a request is taken (and so sent by radio) with the depth gauge at
+    /// `gauge_m`: at [`Self::max_gauge_m`] or shallower (a NaN reading is no reading).
+    pub fn takes(&self, gauge_m: f64) -> bool {
+        !gauge_m.is_nan() && gauge_m <= self.max_gauge_m
+    }
+
     /// When the answer to a request made at `asked` is due: the start of the hour
     /// [`Self::reply_hours`] after the request's hour.
     pub fn answer_due(&self, asked: CampaignTime) -> CampaignTime {
@@ -293,8 +297,7 @@ impl GridChange {
         seed: u64,
         texts: &WorldTexts,
     ) -> String {
-        // A NaN reading is no reading: not taken.
-        if gauge_m.is_nan() || gauge_m > rules.max_gauge_m {
+        if !rules.takes(gauge_m) {
             return texts.text(text_ids::OWN_SURFACE_TO_SEND);
         }
         let reply = if self.spent {
@@ -359,12 +362,6 @@ impl GridChange {
         }
         news
     }
-
-    /// No objective of its own: a granted grid becomes the patrol's two objectives
-    /// ([`reset_objectives`]), so this is always `None`.
-    pub fn objective(&self, _texts: &WorldTexts) -> Option<(String, bool)> {
-        None
-    }
 }
 
 /// Orders the patrol of `tracker` to `grid`: the grid and its square change and both
@@ -382,24 +379,16 @@ pub fn reset_objectives(tracker: &mut PatrolTracker, grid: &str) {
     tracker.phase = super::PatrolPhase::Outbound;
 }
 
-/// Puts the granted `grid` back on a tracker made anew from the career (a loaded patrol
-/// save holds the progress, not the grid): its grid and square change, the progress stays,
-/// except a reach recorded at `t` itself, which the check just made against the old square
-/// and is undone. True when the tracker had another grid.
-pub fn restore_granted(tracker: &mut PatrolTracker, grid: &str, t: CampaignTime) -> bool {
+/// Puts the granted `grid` back on a tracker made anew from the career, when a patrol save
+/// is loaded (the save holds the progress, not the grid): its grid and square change, the
+/// progress stays. True when the tracker had another grid.
+pub fn restore_granted(tracker: &mut PatrolTracker, grid: &str) -> bool {
     if tracker.orders.grid.eq_ignore_ascii_case(grid) || tracker.phase == super::PatrolPhase::InBase
     {
         return false;
     }
     tracker.orders.grid = grid.to_string();
     tracker.square = GridSquare::parse(grid);
-    if tracker.reached == Some(t) {
-        tracker.reached = None;
-        tracker.station_minutes = 0;
-        if tracker.phase == super::PatrolPhase::OnStation {
-            tracker.phase = super::PatrolPhase::Outbound;
-        }
-    }
     true
 }
 
@@ -408,6 +397,8 @@ pub fn restore_granted(tracker: &mut PatrolTracker, grid: &str, t: CampaignTime)
 pub const PATROL_REPORT_GAP_MIN: i64 = 120;
 /// Minutes from setting the scuttling charges to the end of the boat (*reference*).
 pub const SCUTTLE_MIN: i64 = 10;
+/// Hit points the hull is left with when the scuttling charges go off (*reference*).
+pub const SCUTTLE_HIT_POINTS: f64 = 2.0;
 /// The lost share of the crew is a whole draw `u` in 0..this over this (*reference*).
 pub const CREW_SHARE_STEPS: u64 = 256;
 

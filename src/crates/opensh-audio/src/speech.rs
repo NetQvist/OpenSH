@@ -128,20 +128,26 @@ impl SpeechIndex {
             return Some(p);
         }
         // The shared lines are spelled differently between the packs (`Smoke_Horizon`,
-        // `SmokeHorizon`): compare without the underscores.
+        // `SmokeHorizon`): compare without the underscores; of several such files the one
+        // with the smallest path, so the pick never depends on the map's order.
         if set == SHARED_SET {
             let loose = |s: &str| s.replace('_', "");
             let want = loose(&key.line);
-            return self
+            let found = self
                 .lines
                 .iter()
-                .find(|(k, _)| {
+                .filter(|(k, _)| {
                     k.set == SHARED_SET
                         && k.role == role
                         && k.mood == mood
                         && loose(&k.line) == want
                 })
-                .map(|(_, p)| p.as_str());
+                .map(|(_, p)| p.as_str())
+                .min();
+            if let Some(p) = found {
+                tracing::debug!("speech: line {line:?} matched without underscores: {p}");
+            }
+            return found;
         }
         None
     }

@@ -39,8 +39,9 @@ torpedo's drop line (`game/event-log.md`). The report after either is queued and
 itself, like any other: no line replaces or silences it. The smoke line's file sits at the
 speech folder's root under a different spelling in each pack (OAE with an underscore
 between the words, GWX without); root lines are matched by their letters and digits without
-the underscores (`SpeechIndex::path`), so the line is spoken in both packs, in each voice
-language whose folder has it (OAE's German folder, GWX's both).
+the underscores (`SpeechIndex::path`; of several such files the smallest path, the match
+logged at debug level), so the line is spoken in both packs, in each voice language whose
+folder has it (OAE's German folder, GWX's both).
 
 The parts of an utterance are scheduled back to back with start delays (no gap); the
 speaking runs on the player's own clock (the `update` time), the waiting on the game clock

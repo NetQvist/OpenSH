@@ -49,12 +49,12 @@ pub use resupply::{
 };
 
 /// The living world's per-set switches the data cannot express (the profile's
-/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]` and
-/// `[HQ REPLIES]`; read by
+/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]`, `[HQ REPLIES]` and
+/// `[GRID CHANGE]`; read by
 /// the game, `opensh::profile::world_rules`). The defaults are stock's (the observer,
 /// 2026-12-14: no intercept orders, no wolfpack messages, no reports of other boats'
 /// sinkings, aircraft not grounded by fog, no pack U-tanker rules).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct WorldRules {
     /// Headquarters orders the boat to intercept a reported convoy or task force
     /// ([`WorldOrders::intercept`]).
@@ -85,6 +85,9 @@ pub struct WorldRules {
     /// The packs' status-answer odds and trouble limits (the profile's `[HQ REPLIES]`,
     /// [`crate::career::hq::HqReplyRules`]).
     pub hq: crate::career::hq::HqReplyRules,
+    /// The new-grid table for grid requests (the profile's `[GRID CHANGE] Areas`,
+    /// [`crate::career::requests::GridAreas`]); empty: the flotilla's patrol pool alone.
+    pub grid_areas: crate::career::requests::GridAreas,
 }
 
 /// A group key packed into one number (layer, template index, instance): the form the

@@ -54,6 +54,8 @@ impl HudShot {
             &ghud.ui,
             &crate::profile::stopwatch_items(&profile.settings),
         );
+        ghud.hud
+            .set_engine_reticle(crate::profile::engine_reticle(&profile.settings));
         tracing::info!("HUD loaded in {:.2?}", start.elapsed());
         let orders = args
             .mission

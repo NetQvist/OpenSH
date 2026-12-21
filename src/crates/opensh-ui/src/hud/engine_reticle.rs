@@ -2,9 +2,11 @@
 //! (`documentation/game/periscope-and-tdc.md`, "Engine-drawn reticle"): the centre cross,
 //! the graduations, the relative-bearing scale, the lock marker and the stadimeter line.
 //! A data set whose optic pages carry their own reticle art hides some or all of them
-//! (profile `[OPTICS] EngineReticle`, read by `opensh::profile::engine_reticle`).
+//! (profile `[OPTICS] EngineReticle`, read by `opensh::profile::engine_reticle`). Both
+//! the layout HUD ([`super::Hud::set_engine_reticle`]) and the overlay HUD
+//! (`opensh_hud::periscope::draw_optic`) honour it.
 
-/// The engine-drawn marks an optic shows ([`super::draw_optic`]).
+/// The engine-drawn marks an optic shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EngineReticle {
     /// The centre cross: the horizontal line across the view and the vertical post.

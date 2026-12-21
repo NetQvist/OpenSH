@@ -481,8 +481,8 @@ fn logged_tonnage_adds_up_to_five_percent_per_merchant() {
 }
 
 /// A granted grid orders the patrol there: both objectives start again (reach, then patrol
-/// it for the day on station); a tracker made anew from the career gets the grid back
-/// with its progress, a reach of the old square at the restoring check undone.
+/// it for the day on station); a tracker made anew from the career (a loaded save) gets the
+/// grid back with its progress.
 #[test]
 fn a_granted_grid_resets_both_objectives() {
     use super::requests::{reset_objectives, restore_granted};
@@ -519,13 +519,13 @@ fn a_granted_grid_resets_both_objectives() {
         t.update(now, sq.centre(), true, true);
     }
     assert!(t.objectives(&texts).iter().all(|(_, done)| *done));
-    // A loaded patrol: the tracker made anew with the first grid; its check in the old square
-    // marked the old grid reached, which the restore undoes.
+    // A loaded patrol: the tracker made anew with the first grid gets the granted one back
+    // before any check, so the first check after the load tests the new square.
     let mut back = PatrolTracker::new(o.clone(), RadioSchedule::new(&radio, o.start, c.seed));
-    let loaded = o.start.plus_minutes(3000.0);
-    back.update(loaded, first.centre(), true, true);
-    assert!(restore_granted(&mut back, new, loaded));
-    assert_eq!((back.reached, back.phase), (None, PatrolPhase::Outbound));
+    assert!(restore_granted(&mut back, new));
     assert_eq!(back.square.as_ref().map(|s| s.name.as_str()), Some(new));
-    assert!(!restore_granted(&mut back, new, loaded), "once");
+    assert!(!restore_granted(&mut back, new), "once");
+    let loaded = o.start.plus_minutes(3000.0);
+    assert!(back.update(loaded, first.centre(), true, true).is_empty());
+    assert_eq!((back.reached, back.phase), (None, PatrolPhase::Outbound));
 }

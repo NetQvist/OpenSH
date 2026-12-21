@@ -57,7 +57,6 @@
 90205=Den in Planquadrat %s gemeldeten Kampfverband abfangen
 90206=Die in Planquadrat %s gemeldeten Schiffe abfangen
 90207=Zum Senden zuerst auftauchen.
-90208=Neues Planquadrat %s patrouillieren
 90210=%s: Geleitzug in Planquadrat %s angegriffen. %s Schiff versenkt, %s BRT.
 90211=%s: Geleitzug in Planquadrat %s angegriffen. %s Schiffe versenkt, %s BRT.
 90212=%s: %s versenkt, %s BRT.

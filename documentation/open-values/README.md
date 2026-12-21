@@ -15,7 +15,8 @@ name the file and section where the value is documented; the code constant is ma
 | `damage.md` | Flooding, fires, repairs, the crew. | measuring flooding, fire, repair or crew effects. |
 | `sensors.md` | Detection, light, hydrophone and sonar, periscopes, weather, time compression, collisions, detail levels. | measuring detection, the periscope, light or weather. |
 | `escorts-aircraft.md` | Escort behaviour, hunting and charges, the convoy screen, aircraft patrols and attacks. | measuring escorts or aircraft. |
-| `rendering-world.md` | Rendering and world: culling, fog, sky, weather, light, relief, under water, water colour, clouds, materials. | tuning how the scene looks, or checking the sky, sea or weather. |
+| `rendering-world.md` | Rendering and world: culling, fog, sea and sky light, weather, light, relief, under water, water colour, materials. | tuning how the scene looks, or checking the sea or weather. |
+| `rendering-sky.md` | The sky: the night sky, the data's sky and cloud layer, cloud banks, volumetric clouds, the northern lights. | checking the sky, the clouds or the northern lights. |
 | `rendering-effects-crew.md` | Rendering: hull marks, sinking, hull spray and streams, effects from the data, crew figures, crew page, periscope. | tuning effects or the crew screen in play. |
 | `audio-ui-campaign/README.md` | Speech, music, ambience, the interface and the campaign world. | checking speech, music, interface or campaign-world numbers. |
 | `career.md` | The dockyard, barracks, awards, aces and transfers. | checking the career desk in play. |

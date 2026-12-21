@@ -34,6 +34,7 @@ pub mod damage;
 mod dial_entry;
 mod dials;
 mod drag;
+pub mod engine_reticle;
 pub mod find;
 pub mod help;
 mod hydrophone;
@@ -269,6 +270,8 @@ pub struct Hud {
     crew_man_click: Option<((usize, usize), f64)>,
     /// Seconds of [`Hud::tick`]s (double clicks).
     clock: f64,
+    /// The marks the engine draws over the optic pages ([`Hud::set_engine_reticle`]).
+    engine_reticle: engine_reticle::EngineReticle,
     /// The crew page's "Bury dead crew?" question is open (the message box over the HUD).
     bury_question: bool,
     /// Captain's log: first line shown (`None` = the last page) and (total, visible) lines.
@@ -377,6 +380,7 @@ impl Hud {
             crew_title_click: None,
             crew_man_click: None,
             clock: 0.0,
+            engine_reticle: engine_reticle::EngineReticle::ALL,
             bury_question: false,
             pressed: None,
             log_first: None,
@@ -593,6 +597,7 @@ impl Hud {
                 ui,
                 &list.placed,
                 &self.model,
+                self.engine_reticle,
                 (viewport.width, viewport.height),
                 &mut list.cmds,
             );
@@ -653,7 +658,7 @@ impl Hud {
     /// the crew works on the place ([`weapons::slot_text`]).
     fn pointer_tip_item(&self, ui: &Ui, x: f32, y: f32) -> Option<ItemId> {
         let p = self.placed.iter().rev().find(|p| {
-            p.rect.contains(x, y) && crate::tooltip::is_control(ui.tree.layout.items[p.node].kind)
+            p.rect.contains(x, y) && crate::tooltip::has_pointer_tip(&ui.tree.layout.items[p.node])
         })?;
         let id = ui.tree.layout.items[p.node].id;
         if matches!(self.hot.get(&id), Some(Hot::Weapon(..))) {

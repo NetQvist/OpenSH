@@ -30,8 +30,7 @@ use opensh_sim::{Snapshot, UnitKind};
 
 use crate::camera::{CameraView, ViewMode};
 
-mod marks;
-pub use marks::*;
+pub use opensh_ui::hud::engine_reticle::*;
 
 /// Optic circle radius as a fraction of the screen height (optics sized by the
 /// screen height; the attack periscope's circle is about 0.37 of the height, tuned).

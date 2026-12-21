@@ -287,7 +287,7 @@ pub fn load_career(
         vfs,
         &start,
         seed,
-        rules.world,
+        rules.world.clone(),
         Some((&data, &outfit)),
     )?;
     scenario

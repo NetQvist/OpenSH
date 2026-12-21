@@ -43,7 +43,8 @@
   the boat has fitted; an order for missing equipment is refused when given.
 - Pointer tooltips (`opensh_ui::tooltip`, `Hud::pointer_tooltip`): any control with a
   `ToolTipText` and no `ToolTipBox` of its own, the TDC's buttons and dials among them and also
-  a picture that takes no clicks, gets a box beside the pointer once the pointer has rested on it
+  a picture that takes no clicks, and any static picture the layout gives a `ToolTipText`
+  (`tooltip::has_pointer_tip`; a static picture without one never hides a control's tip), gets a box beside the pointer once the pointer has rested on it
   0.5 s; it fades in over 0.2 s, stays where the pointer was when it began to show, and is gone
   7.5 s after the pointer came (timing and look: `ui/screens/front-end.md`, "Pointer tooltips"). Controls
   with a `ToolTipBox` keep showing their text in that box at once. The box stays down while the
@@ -86,6 +87,9 @@ weather meter) the `Fog_Medium_High_Winds` level
 (the officers' report rules, profile `[REPORTS]`): GWX hides it with the keel below 13 m
 (`VisibilityHiddenBelow`, `HudModel.visibility_hidden`; string 2355: surfaced or about
 periscope depth), OAE's meter reads "no fog" below 20 m (`VisibilityClearBelow`).
+Hovering the shown level gives the layout's title from the data as a pointer tooltip: OAE's
+`Fog_*` pictures carry `ToolTipText` 4996 (the heavy level 4999), so OAE's meter shows its
+visibility title; stock and GWX have no static picture with a `ToolTipText`.
 
 Gaps: tube lamp slot meanings are Likely. Instrument pairs alternate only when their groups share a place (GWX shows the rudder dial
 beside the compass; its strip defaults to the fine 25 m depth gauge while the 200 m

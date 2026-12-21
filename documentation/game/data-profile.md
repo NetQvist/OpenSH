@@ -23,7 +23,8 @@ file next to the settings file. From the data set:
   and observation periscopes, the UZO and the binoculars from `data/Library/Cameras.dat`
   (`Optical.ZoomLevels`, `CameraParams.AngularAngle` of the `_Dummy_Cam_*` nodes); the
   stock values where a node has none. With them the profile's `[OPTICS] EngineReticle`
-  (`engine_reticle` → `EngineReticle`, on every optic: the marks the engine draws over the
+  (`engine_reticle` → `EngineReticle` (`opensh_ui::hud::engine_reticle`), on every optic
+  and on the layout HUD, `SetRules::engine_reticle`: the marks the engine draws over the
   view; stock `all`, OAE `none`, GWX `centre,stadimeter`, *reference*;
   `game/periscope-and-tdc.md`, "Engine-drawn reticle").
 - Interface and controls (`SetRules`): `[OPTICS] StopwatchItem` (`stopwatch_items`: the
@@ -47,9 +48,7 @@ file next to the settings file. From the data set:
   `simulation/sensors-radar.md`);
   `PackEyeNear`, `PackEyeFar`, `PackEyeCertain` (the packs' wolfpack eye, `1000`, `6000`,
   `10000` in OAE and GWX, *reference*, all three or none: `simulation/sensors.md`,
-  "Detection rule"),
-  `FixedFrontRadar` with `FixedFrontRadarMod` (OAE: only while its tower option, `Stiebler
-  Turms`, is laid over the data; `simulation/sensors-radar.md`);
+  "Detection rule"; stock.ini lists them empty);
   `[WEATHER] RandomStart`, `PolarWindFloor` and the weather's rules (`FixedIntervalHours`,
   `RandomFirstChange`, `ChangeAtStart`, `WindPastMax`, `StormEnd`, `LeastWind`;
   `simulation/sensors-light-weather.md`, "Weather"); `[REPAIR] EquipmentFactor`,
@@ -69,22 +68,21 @@ file next to the settings file. From the data set:
   `DialogResetHours`, fatigue) and the officers' report rules (`report_rules` → `opensh_gamesound::events::ReportRules`,
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
-  `BoatKillReports`, `GroundingFogLevel`, `CamOneFlight` (GWX), `[REPORTS]
-  ContactReportInterval`, `[RESUPPLY]
-  PackTanker` and the U-tanker's values `TankerMinDays`, `TankerFuelShare`,
   `PackReports` (the fewest and most contact reports to a wolfpack, 2,12 in both packs,
   *reference*; default 2,24; `world::PackRules::reports`), `BoatKillReports`,
-  `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and the
-  U-tanker's values `TankerMinDays`, `TankerFuelShare`,
+  `GroundingFogLevel`, `CamOneFlight` (GWX), `[REPORTS] ContactReportInterval`,
+  `[RESUPPLY] PackTanker` and the U-tanker's values `TankerMinDays`, `TankerFuelShare`,
   `TankerMaxTorpedoes`, `TankerMaxWind`, `TankerHull` (`tanker_rules` →
   `world::ResupplyRules`: 14 days, 0.3 of the tanks, 4, 10 m/s, 5,20 % in both packs,
   *reference*); `campaign/living-world.md`; and `[HQ REPLIES] AcknowledgementOneIn`,
   `SmallBandShare`, `HullTrouble`, `FuelTrouble` → `opensh_campaign::career::hq::HqReplyRules`,
   headquarters' status answer in the packs, `campaign/careers/requests-at-sea.md`; and
   `[GRID CHANGE] Areas`, the new-grid table of a grid request: rows separated by `|`, each
-  `<keys>: <grids>`, keys the leading letters of the current grid or `*`, read by
-  `CareerRun` from the built-in profile as `opensh_campaign::career::requests::GridAreas`;
-  no profile ships a table, the flotilla's patrol pool stands in) come from the same files
+  `<keys>: <grids>`, keys the leading letters of the current grid or `*`, read once with
+  the world rules (`WorldRules::grid_areas`, `opensh_campaign::career::requests::GridAreas`;
+  a user's override file sets it like any other key) and handed to the run
+  (`CareerRun::set_grid_areas`); no profile ships a table, the flotilla's patrol pool
+  stands in) come from the same files
   (keys). Keys a
   profile lacks keep the stock defaults.
 

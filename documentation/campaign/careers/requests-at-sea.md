@@ -12,6 +12,11 @@ game's `CareerRun::request` carries them out (`PatrolStreamer::after_tick`). The
 *reference* unless marked (`open-values/career.md`).
 The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
 a shared `Arc` slice, copied from the patrol's log only when a message arrived.
+`CareerRun::request` returns whether a message went out by radio: a status or weather
+report sent, or a grid request taken (any answer, the depth gauge at 10 m or less). Each
+such message raises the enemy's air strike probability (`WorldRun::radio_sent`,
+`campaign/living-world.md`); a request refused for depth, or one the set does not offer,
+sends nothing.
 
 - **The day on station** (shared): "Patrol grid X for 24 hours" counts the time inside the
   orders' square (`STATION_HOURS`: "about a day expected in it"); it is
@@ -37,8 +42,9 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   "Patrol grid Y for 24 hours"), the map's goal moves, and headquarters orders the boat
   home only when the new grid is patrolled (the patrol report then counts the new grid's
   objectives). Saved as `career.grid_change` in the patrol save (spent, the answers to
-  come, the granted grid); a loaded patrol gets the granted grid back
-  (`requests::restore_granted`).
+  come, the granted grid); a loaded patrol gets the granted grid back as the save is read,
+  before any check (`CareerRun::load_state`, `requests::restore_granted`), so the first
+  check after the load already tests the granted square.
 - **Abandon ship** (`Abandon`, `AbandonRules`, packs): the order is irreversible ("Abandon
   U-boat!", 2905). The charges are set at the next patrol report: the reports fall every
   120 minutes from the departure (`PATROL_REPORT_GAP_MIN`; the phase from the departure is
@@ -47,7 +53,10 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   minutes, so across midnight too) the boat is gone: of the living men (the dead are never
   counted again) round(living × u / 256) are lost, `u` uniform in 0..255
   (`CREW_SHARE_STEPS`, `requests::men_lost`), the rest saved; the lost are marked dead and
-  booked in the career (`Career::crew_returned`). The patrol ends as boat lost (hull 0).
+  booked in the career (`Career::crew_returned`). The hull is left at 2 hit points
+  (`SCUTTLE_HIT_POINTS`, *reference*; `CareerRun::take_scuttled`, applied by the game to
+  the boat after the check, a hull already worse kept as it is), and the patrol ends as
+  boat lost.
   With a chance equal to the hull integrity when the charges were set (*ours*) a U-boat
   picks the men up: the career ends (`Rescued`, saved as `Ended=rescued`) and a new one
   starts from the loss date (the packs' rule): `CareerData::new_career_from`, the same

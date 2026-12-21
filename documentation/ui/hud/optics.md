@@ -100,10 +100,16 @@
     (long 10 px at ±10, short 6 px, −11..11) and one at x 144 with ticks to the right
     (−10..10), 1 px dark ink at 70 %, cut at the lens circle (radius 290), in layout pixels
     fitted to the stock pages and drawn after the cover, so it shows over the glow and
-    vanishes over black. Before the stock pages drew only
-    the `10` labels.
+    vanishes over black.
+  - The data set's engine-drawn reticle parts (profile `[OPTICS] EngineReticle`,
+    `Hud::set_engine_reticle`, set at the HUD's load beside the stopwatch items) gate these
+    marks: `centre` the stock periscope's cross-hair and the UZO's centre line,
+    `graduations` the rulers and their ticks of both, `lock` the UZO's lock triangle
+    (`game/periscope-and-tdc.md`, "Engine-drawn reticle").
 - Scene blur: the periscope views blur the 3D scene (not the interface) while the scope
   travels or the boat is above the blur speed (`Renderer::set_scene_blur`, a 17-tap blur in
   the tonemap pass).
 
-Gaps: the compass tape on the optics is not bound beyond visibility.
+Gaps: the compass tape on the optics is not bound beyond visibility. The layout pages draw
+no stadimeter line of the engine's (GWX keeps the `stadimeter` part, which the overlay
+HUD's optics draw); a later item.

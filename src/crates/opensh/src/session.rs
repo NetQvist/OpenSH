@@ -211,7 +211,7 @@ pub fn load_from_args(
         let start =
             crate::campaign::PatrolStart::parse(&args.date, &args.at, &args.boat, args.radius_km)?;
         let (scenario, patrol) =
-            crate::campaign::patrol_scenario(vfs, &start, args.seed, rules.world)?;
+            crate::campaign::patrol_scenario(vfs, &start, args.seed, rules.world.clone())?;
         return Ok(Loaded {
             scenario,
             own_weather: true,

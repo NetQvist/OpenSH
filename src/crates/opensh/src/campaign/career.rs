@@ -228,6 +228,11 @@ pub struct CareerRun {
     switches: CareerSwitches,
     /// A request for a new grid.
     pub grid_change: GridChange,
+    /// The grid-change rules with the data profile's new-grid table
+    /// ([`CareerRun::set_grid_areas`]).
+    grid_rules: GridRules,
+    /// The scuttling charges went off at the last check ([`CareerRun::take_scuttled`]).
+    scuttled: bool,
     /// Abandoning the boat.
     pub abandon: Abandon,
     /// The delayed answers to status reports.
@@ -324,6 +329,8 @@ impl CareerRun {
             texts,
             switches,
             grid_change: GridChange::default(),
+            grid_rules: GridRules::default(),
+            scuttled: false,
             abandon: Abandon::default(),
             status_replies: Default::default(),
             port: None,
@@ -441,6 +448,11 @@ impl CareerRun {
         self.abandon = s.abandon;
         self.status_replies = s.status_replies;
         self.tracker.load_saved(s.tracker);
+        // The tracker is made anew with the first grid: a granted one goes back on it before
+        // any check, so the first check after the load tests the granted square.
+        if let Some(g) = self.grid_change.granted.as_deref() {
+            opensh_campaign::career::requests::restore_granted(&mut self.tracker, g);
+        }
         self.post();
     }
 
@@ -477,7 +489,6 @@ impl CareerRun {
     fn post(&self) {
         if let Ok(mut b) = self.board.lock() {
             b.objectives = self.tracker.objectives(&self.texts).to_vec();
-            b.objectives.extend(self.grid_change.objective(&self.texts));
             b.objectives.extend(self.world_objectives.iter().cloned());
             if let Some(sq) = self
                 .grid_change

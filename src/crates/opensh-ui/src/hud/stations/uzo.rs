@@ -57,6 +57,7 @@ impl UzoPage {
         ui: &Ui,
         placed: &[crate::state::Placed],
         model: &HudModel,
+        marks: crate::hud::engine_reticle::EngineReticle,
         out: &mut Vec<DrawCmd>,
     ) {
         use uzo_fit::*;
@@ -75,35 +76,41 @@ impl UzoPage {
         let mut reticle = Vec::new();
         let mut fill = |dst: Rect| reticle.push(DrawCmd::Fill { dst, color: INK });
         let (lx0, ly0, lx1, ly1) = LENS;
-        // Horizontal ruler with ticks below, long every tenth (from the centre line).
-        fill(Rect::new(
-            x0 + lx0 * k,
-            y0 + RULER_Y * k,
-            (lx1 - lx0) * k,
-            t,
-        ));
-        let n = ((CX - lx0) / STEP) as i32;
-        for i in -n..=n {
-            let x = CX + i as f32 * STEP;
-            let long = i % 10 == 0;
-            let r = px(x, RULER_Y, 0.0, if long { 8.0 } else { 6.0 });
-            fill(Rect::new(r.x, r.y, if long { 2.0 * t } else { t }, r.h));
-        }
-        // Centre line, top to bottom.
-        let r = px(CX, ly0, 0.0, ly1 - ly0);
-        fill(Rect::new(r.x, r.y, t, r.h));
-        // Vertical ruler with ticks to the right, long every 25th from the ruler's row.
-        let r = px(LEFT_X, ly0, 0.0, ly1 - ly0);
-        fill(Rect::new(r.x, r.y, t, r.h));
-        let m = ((ly1 - ly0) / STEP) as i32;
-        for i in -m..=m {
-            let y = RULER_Y + i as f32 * STEP;
-            if !(ly0..=ly1).contains(&y) {
-                continue;
+        if marks.graduations {
+            // Horizontal ruler with ticks below, long every tenth (from the centre line).
+            fill(Rect::new(
+                x0 + lx0 * k,
+                y0 + RULER_Y * k,
+                (lx1 - lx0) * k,
+                t,
+            ));
+            let n = ((CX - lx0) / STEP) as i32;
+            for i in -n..=n {
+                let x = CX + i as f32 * STEP;
+                let long = i % 10 == 0;
+                let r = px(x, RULER_Y, 0.0, if long { 8.0 } else { 6.0 });
+                fill(Rect::new(r.x, r.y, if long { 2.0 * t } else { t }, r.h));
             }
-            let long = i % 25 == 0;
-            let r = px(LEFT_X, y, if long { 8.0 } else { 6.0 }, 0.0);
-            fill(Rect::new(r.x, r.y, r.w, if long { 2.0 * t } else { t }));
+        }
+        if marks.centre {
+            // Centre line, top to bottom.
+            let r = px(CX, ly0, 0.0, ly1 - ly0);
+            fill(Rect::new(r.x, r.y, t, r.h));
+        }
+        if marks.graduations {
+            // Vertical ruler with ticks to the right, long every 25th from the ruler's row.
+            let r = px(LEFT_X, ly0, 0.0, ly1 - ly0);
+            fill(Rect::new(r.x, r.y, t, r.h));
+            let m = ((ly1 - ly0) / STEP) as i32;
+            for i in -m..=m {
+                let y = RULER_Y + i as f32 * STEP;
+                if !(ly0..=ly1).contains(&y) {
+                    continue;
+                }
+                let long = i % 25 == 0;
+                let r = px(LEFT_X, y, if long { 8.0 } else { 6.0 }, 0.0);
+                fill(Rect::new(r.x, r.y, r.w, if long { 2.0 * t } else { t }));
+            }
         }
         // Under the frame: before the background's picture.
         let bg_at = out.iter().position(|c| {
@@ -119,7 +126,7 @@ impl UzoPage {
         }
         // Lock mark, tip at the crosshair (observed): locked, a small green triangle under
         // it pointing up; with a torpedo running, an orange one over it pointing down.
-        if model.tdc.as_ref().is_some_and(|t| t.locked) {
+        if marks.lock && model.tdc.as_ref().is_some_and(|t| t.locked) {
             let fired = model.torpedoes_running > 0;
             let colour = if fired { LOCK_FIRED } else { LOCK };
             let (cx, cy) = (x0 + CX * k, y0 + ((ly0 + ly1) / 2.0 - 2.0) * k);

@@ -269,17 +269,10 @@ impl PatrolStreamer {
                 let t = self.time_at(state.tick.seconds());
                 self.world.continue_mission(state, &self.vfs, t);
             } else if let Some(run) = self.career.as_mut() {
-                // A message to headquarters goes out on the surface and raises the enemy's
-                // air strike probability (*data*, `AirStrike.cfg`).
-                let transmits = matches!(
-                    r,
-                    opensh_hud::game_hud::PatrolRequest::StatusReport
-                        | opensh_hud::game_hud::PatrolRequest::WeatherReport
-                        | opensh_hud::game_hud::PatrolRequest::NewGrid
-                );
-                run.request(r, state, self.start.time);
-                if transmits
-                    && player_surfaced(state)
+                // A message to headquarters that goes out by radio (a status or weather
+                // report at radio depth, a grid request at the depth-gauge reading the set
+                // takes it) raises the enemy's air strike probability (*data*, `AirStrike.cfg`).
+                if run.request(r, state, self.start.time)
                     && let Some(player) = state.player()
                 {
                     let origin = state.mission_origin.unwrap_or(WorldPos::ORIGIN);
@@ -298,10 +291,22 @@ impl PatrolStreamer {
                 .resupply
                 .carry_last_tanker(&mut run.career.last_tanker);
             run.set_hq_rules(self.world.rules().hq);
+            run.set_grid_areas(&self.world.rules().grid_areas);
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)
                 .iter()
                 .any(|e| matches!(e, opensh_campaign::career::PatrolEvent::Radio(_)));
+            // The scuttling charges went off: the hull is left at `SCUTTLE_HIT_POINTS` hit
+            // points (*reference*); the patrol has ended as boat lost.
+            if run.take_scuttled()
+                && let Some(player) = state.player()
+            {
+                let hp = state.damage.hull_hit_points(player);
+                if hp > 0.0 {
+                    let left = opensh_campaign::career::requests::SCUTTLE_HIT_POINTS.min(hp);
+                    state.damage.script_damage(player, 1.0 - left / hp);
+                }
+            }
             if self.world_seen < self.world.log.len() {
                 run.world_news(&self.world.log[self.world_seen..], self.world.objectives());
                 self.world_seen = self.world.log.len();

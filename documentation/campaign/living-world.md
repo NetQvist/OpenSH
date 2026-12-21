@@ -51,15 +51,12 @@ searchlights, bases and those structures).
 (`opensh::profile::SetRules::world`) and given to the patrol's `WorldRun`). Stock has no intercept orders, no wolfpack
 gathering, assembly or attack messages, no reports of other boats' sinkings and no
 grid-change request (the grid change is off where the set lacks its
-strings 2919–2925). The packs keep: intercept orders
-and the wolfpack (`InterceptOrders`, `Wolfpacks`), the contact-report interval, the
-U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
-air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`) and
-the CAM ships' one flight per mission (`CamOneFlight=true`, `campaign/air-patrols.md`); no set
-and the wolfpack (`InterceptOrders`, `Wolfpacks`, `PackReports=2,12`), the contact-report
-interval, the U-tanker rules, and in GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the
-air sessions' own stop from weather level 2 already covers, `campaign/air-patrols.md`); no set
-radios the other boats' sinkings (`BoatKillReports=false`: no data line).
+strings 2919–2925). The packs keep: intercept orders and the wolfpack (`InterceptOrders`,
+`Wolfpacks`, `PackReports=2,12`), the contact-report interval, the U-tanker rules, and in
+GWX the fog grounding of air bases (`GroundingFogLevel=2`, which the air sessions' own stop
+from weather level 2 already covers, `campaign/air-patrols.md`) and the CAM ships' one
+flight per mission (`CamOneFlight=true`, `campaign/air-patrols.md`); no set radios the
+other boats' sinkings (`BoatKillReports=false`: no data line).
 
 **Contact reports** (*data* + ours; `world::RadioContacts` reads `data/Cfg/Contacts.cfg`
 `[ContactSettings]` and `[ContactRange] Long`), and for the navigation map's remembered sensor contacts `Decay Time For Precise` / `Imprecise Sensor Contacts` (`RadioContacts::precise_decay_s`, `imprecise_decay_s`; `game/maps.md`). A group's `ReportPosMin` / `ReportPosProbability` (the
@@ -149,7 +146,8 @@ and no boat lost on the way.
   reinforcements will join convoy tomorrow", "pack has disbanded", "strong enemy activity",
   "contact to pack lost") and places nothing. Otherwise, at night at the player's boat (the
   sun more than 6° below the horizon, `air::is_night`, *ours*) and below the heaviest fog (weather level
-  3, `pack_gate::may_place`), the waiting boats
+  3 of the weather at the boat as it is now, `weather::fog_level_at`, the level the pack's
+  eyes read too; `pack_gate::may_place`), the waiting boats
   (the reserve list, below: up to 4, the last listed first, whatever their distance from the
   contact) are set straight to their places 25 km from the player's boat on the course the player
   entered (rounded; no error) plus and minus 12° and 37° (`pack_gate::places`,
@@ -213,7 +211,9 @@ hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."
 
 **Radio and the air sessions** (*data*: `AirStrike.cfg`). Every message the player sends
 raises the enemy's strike probability by `Enemy Air Strike Probability Increase on Radio
-Messages Sent` (a status, weather or grid request sent surfaced, a contact report); a
+Messages Sent` (a status or weather report sent, a grid request taken at a depth-gauge
+reading of 10 m or less: `CareerRun::request` says which went out,
+`campaign/careers/requests-at-sea.md`; a contact report); a
 contact report also raises the player's side's by `Friendly ... on Contact Report Sent`, which
 scores that side's sessions against the enemy's units near the boat; the enemy detecting the
 boat (`opensh_sim::attention::player_detected` turning true) raises it by `... on Player
@@ -266,7 +266,8 @@ data's roster type, `opensh_sim::supplies::boat_type`; 4833); within `TankerMinD
 calendar days of the last U-tanker supply (4832; the time is kept with the patrol's resupply
 state and with the career, `Career::last_tanker`, `ResupplyState::carry_last_tanker`, so the
 days run across patrols; older career saves: none); the heaviest fog (weather level 3,
-`opensh_sim::attention::HEAVIEST_FOG_LEVEL`) or a wind above `TankerMaxWind` = 10 m/s rounded
+`opensh_sim::attention::HEAVIEST_FOG_LEVEL`, of the weather as it is now,
+`weather::fog_level_at`) or a wind above `TankerMaxWind` = 10 m/s rounded
 to whole m/s (4831). A refusal is said at each Continue; the checks run again then, so a
 clearing sky brings the supply. By the packs' rules (`[RESUPPLY] PackTanker=true`; `supplies::top_up`;
 *reference*, the profile's keys): `TankerFuelShare` = 30 % of the tanks added, capped at full

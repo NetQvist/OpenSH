@@ -203,8 +203,12 @@ impl ScopeReticle {
         ui: &Ui,
         placed: &[Placed],
         cover: Option<&ScopeCover>,
+        marks: super::engine_reticle::EngineReticle,
         out: &mut Vec<DrawCmd>,
     ) {
+        if !marks.centre && !marks.graduations {
+            return;
+        }
         let place = |id: ItemId| {
             placed
                 .iter()
@@ -214,7 +218,7 @@ impl ScopeReticle {
         let Some(bg) = place(self.background) else {
             return;
         };
-        let lines = reticle_lines(bg.rect.x, bg.rect.y, bg.scale);
+        let lines = reticle_lines(bg.rect.x, bg.rect.y, bg.scale, marks);
         let same = |a: &Rect, b: &Rect| {
             (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 && (a.w - b.w).abs() < 1.0
         };
@@ -238,8 +242,15 @@ impl ScopeReticle {
     }
 }
 
-/// The reticle's strokes in screen pixels for a page placed at `(x0, y0)` with scale `k`.
-pub(crate) fn reticle_lines(x0: f32, y0: f32, k: f32) -> Vec<Rect> {
+/// The reticle's strokes in screen pixels for a page placed at `(x0, y0)` with scale `k`:
+/// the centre lines with `marks.centre`, the rulers and their ticks with
+/// `marks.graduations`.
+pub(crate) fn reticle_lines(
+    x0: f32,
+    y0: f32,
+    k: f32,
+    marks: super::engine_reticle::EngineReticle,
+) -> Vec<Rect> {
     use fit::*;
     let t = k.max(1.0).round();
     let at = |x: f32, y: f32| (x0 + x * k, y0 + y * k);
@@ -254,7 +265,8 @@ pub(crate) fn reticle_lines(x0: f32, y0: f32, k: f32) -> Vec<Rect> {
         }
     };
     // The horizontal centre line and the ruler, each across the lens.
-    for y in [CY, RULER_Y] {
+    let rows = [(CY, marks.centre), (RULER_Y, marks.graduations)];
+    for (y, _) in rows.into_iter().filter(|r| r.1) {
         let h = half(y - CY);
         hline(y, CX - h, CX + h);
     }
@@ -265,9 +277,13 @@ pub(crate) fn reticle_lines(x0: f32, y0: f32, k: f32) -> Vec<Rect> {
             out.push(Rect::new(xa, a, t, b - a));
         }
     };
-    for x in [CX, RULER_X] {
+    let columns = [(CX, marks.centre), (RULER_X, marks.graduations)];
+    for (x, _) in columns.into_iter().filter(|c| c.1) {
         let h = half(x - CX);
         vline(x, CY - h, CY + h);
+    }
+    if !marks.graduations {
+        return out;
     }
     // Ticks: down from the horizontal ruler, right of the vertical one; long every tenth.
     for i in -H_TICKS..=H_TICKS {
@@ -321,7 +337,8 @@ mod tests {
 
     #[test]
     fn reticle_fits_the_observed_lines() {
-        let lines = reticle_lines(0.0, 0.0, 1.0);
+        use crate::hud::engine_reticle::EngineReticle;
+        let lines = reticle_lines(0.0, 0.0, 1.0, EngineReticle::ALL);
         let has = |x: f32, y: f32| lines.iter().any(|r| r.contains(x, y));
         // Centre lines and rulers where the observation has them.
         assert!(has(362.0, 200.0) && has(200.0, 340.0));
@@ -332,5 +349,26 @@ mod tests {
         assert!(has(153.0, 340.0 - 143.0) && !has(153.0, 340.0 - 14.3));
         // Nothing outside the lens circle.
         assert!(!has(362.0, 40.0) && !has(60.0, 340.0));
+        // The profile's parts: the centre lines alone, the rulers and ticks alone, none.
+        let only = |marks: EngineReticle| {
+            let lines = reticle_lines(0.0, 0.0, 1.0, marks);
+            let has = |x: f32, y: f32| lines.iter().any(|r| r.contains(x, y));
+            (
+                has(362.0, 200.0),
+                has(300.0, 122.0),
+                has(362.0 - 143.0, 131.0),
+            )
+        };
+        let centre = EngineReticle {
+            centre: true,
+            ..EngineReticle::NONE
+        };
+        let graduations = EngineReticle {
+            graduations: true,
+            ..EngineReticle::NONE
+        };
+        assert_eq!(only(centre), (true, false, false));
+        assert_eq!(only(graduations), (false, true, true));
+        assert!(reticle_lines(0.0, 0.0, 1.0, EngineReticle::NONE).is_empty());
     }
 }

@@ -67,7 +67,8 @@ viewer).
 
 ## Drawing (`pass::sky_banks`, `shaders/sky_banks.wgsl`, `sky.wgsl` `sky_banked`, `weather.wgsl` `wx_banks_over`)
 
-Main view only, with any clouds setting but Off, outdoors over the sky background. The
+Main view only, outdoors over the sky background; the cloud banks with any clouds setting
+but Off, the aurora bank with any. The
 puffs are drawn as flat-lying sprites into a quarter-resolution `Rgba16Float` picture,
 summed without sorting (rgb opacity × colour × texture, a opacity; the puffs are faint, so
 the sum stands for an optical depth). The sky pass (group 2) reads it where nothing else is
@@ -121,7 +122,8 @@ until something drives it. OpenSH draws that data object, never an invented shad
   `OPACITY_FIT` is the cloud banks' fit and is not applied to it (*our reading*).
 - It is drawn and composited as the banks are (above): the same picture, the same light and
   fog. Not reflected in the sea (the node has no `WaterReflection`). With the clouds setting
-  Off no bank is drawn, the aurora neither.
+  Off the cloud banks are left out but the aurora is still drawn (`BanksInput::clouds`;
+  the aurora is no cloud); with no aurora bank the pass then draws nothing.
 
 Stock and GWX have no aurora emitter: nothing is drawn.
 

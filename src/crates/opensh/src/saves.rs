@@ -408,7 +408,7 @@ fn career_scenario(
         vfs,
         &start,
         seed,
-        rules.world,
+        rules.world.clone(),
         Some((&data, &outfit)),
     )?;
     let file = saved.file.as_str();
@@ -636,7 +636,8 @@ fn rebuild_as(
             false,
         ),
         Source::Campaign(start) => {
-            let (s, p) = crate::campaign::patrol_scenario(vfs, start, file.seed, rules.world)?;
+            let (s, p) =
+                crate::campaign::patrol_scenario(vfs, start, file.seed, rules.world.clone())?;
             (s, Some(p), true)
         }
         Source::Career => {

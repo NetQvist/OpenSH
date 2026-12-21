@@ -43,6 +43,13 @@ fn tuning_from_the_built_in_profiles() {
     assert_eq!(oae.sensor_factors.random_sonar, 0.15);
     assert_eq!(oae.sensor_factors.random_thermocline, 0.25);
     let gwx = load_tuning(&vfs, &ProfileSettings::built_in(ProfileId::Gwx), &limits);
+    // The packs' wolfpack eye (`[SENSORS] PackEye*`): 1 km, 6 km and the certain level
+    // 10 000 in both packs; stock has none (an ordinary eye).
+    let packs =
+        opensh_sim::sensors::pack_eye::PackEye::new(Some(1000.0), Some(6000.0), Some(10_000.0));
+    assert!(packs.is_some());
+    assert_eq!((oae.pack_eye, gwx.pack_eye), (packs, packs));
+    assert_eq!(stock.pack_eye, None);
     assert!(!gwx.torpedo.wave_depth_failure);
     assert!(gwx.dive_waits_for_transfer);
     assert!(!gwx.silent_depth_creep && !stock.silent_depth_creep);

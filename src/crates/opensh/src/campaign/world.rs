@@ -77,14 +77,14 @@ const LEFT_START_M: f64 = 5000.0;
 pub const END_REACH_M: f64 = 25_000.0;
 
 /// The mission fog level (0 none, 1 light, 2 medium, 3 heavy, the heaviest fog a U-tanker
-/// refuses in) of the weather at the player's boat: the level whose visibility is nearest
-/// (`opensh_sim::weather::levels_of`); 0 without a dynamic weather.
+/// refuses in) of the weather at the player's boat as it is now
+/// (`opensh_sim::weather::fog_level_at`, the level the pack's eyes read too); 0 without a
+/// player.
 pub fn fog_level(state: &SimState) -> i64 {
     let Some(player) = state.player() else {
         return 0;
     };
-    opensh_sim::weather::conditions_at(state, state.bodies[player.index()].position)
-        .map_or(0, |c| opensh_sim::weather::levels_of(&c).fog)
+    opensh_sim::weather::fog_level_at(state, state.bodies[player.index()].position)
 }
 
 /// The weather at the player's boat for the air sessions' weather option (wind, rain, the

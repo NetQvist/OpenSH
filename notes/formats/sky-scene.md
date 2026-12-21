@@ -193,8 +193,9 @@ decoded with `opensh-inspect scene --full --values` and the real-data test
 
 - **Stock**: 180 bytes, no nodes, one `_SimMan` controller: no banks.
 - **OAE**: 4.2 MB, three nodes: a light, the moon's light and one `ParticleGenerator` node
-  of another sky effect (one bitmap of flat-lying (`Alignement` 2) green-tinted sprites high
-  in the north, 61° up; its own embedded texture). No cloud emitters.
+  of the northern lights (the aurora object: one bitmap of flat-lying (`Alignement` 2)
+  green-tinted sprites high in the north, 61° up; its own embedded texture). No cloud
+  emitters.
 - **GWX**: 5.2 MB, 19 nodes: the moon's light and 18 emitter nodes, each with a
   `GlobalWind`, a `FastParticleGenerator`, `WaterReflection` (`Reflection` 1) and
   `VisibleUnderWater` (`Under` 0); four embedded textures `Vol_cloud_1..4.tga` (1024², near

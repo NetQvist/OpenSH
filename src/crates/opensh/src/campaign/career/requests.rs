@@ -1,13 +1,16 @@
 use super::*;
 
 impl CareerRun {
-    /// Carries out a request at simulation state `state` (patrol start `start`).
-    /// [`PatrolRequest::ContactReport`] and [`PatrolRequest::NearestContact`] belong to the
-    /// world (`super::PatrolStreamer`).
-    pub fn request(&mut self, req: PatrolRequest, state: &SimState, start: CampaignTime) {
+    /// Carries out a request at simulation state `state` (patrol start `start`); true when
+    /// a message went out by radio (a status or weather report at radio depth, a grid
+    /// request the set takes at that depth-gauge reading), which the caller counts for the
+    /// enemy's air strike chance. [`PatrolRequest::ContactReport`] and
+    /// [`PatrolRequest::NearestContact`] belong to the world (`super::PatrolStreamer`).
+    pub fn request(&mut self, req: PatrolRequest, state: &SimState, start: CampaignTime) -> bool {
         if self.tracker.phase == PatrolPhase::InBase {
-            return;
+            return false;
         }
+        let mut sent = false;
         let t = start.plus_minutes(state.tick.seconds() / 60.0);
         let player = state.player().filter(|p| state.units[p.index()].alive);
         // The radio sends surfaced or about periscope or snorkel depth (`Depths::radio_depth`).
@@ -35,9 +38,16 @@ impl CareerRun {
                         }
                     });
                     let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
-                    let rules = self.grid_rules();
-                    self.grid_change
-                        .request(&rules, t, gauge, done, fuel, seed, &self.texts)
+                    sent = self.grid_rules.takes(gauge);
+                    self.grid_change.request(
+                        &self.grid_rules,
+                        t,
+                        gauge,
+                        done,
+                        fuel,
+                        seed,
+                        &self.texts,
+                    )
                 } else {
                     self.texts.get(91).unwrap_or_else(no)
                 };
@@ -70,7 +80,7 @@ impl CareerRun {
                     opensh_sim::physics::SubmarineParams::surfaced(&state.bodies[p.index()])
                 });
                 if !afloat {
-                    return;
+                    return false;
                 }
                 if let Some(base) = self.reach.clone() {
                     tracing::info!("career: the patrol ends at {base} (Dock at)");
@@ -93,6 +103,7 @@ impl CareerRun {
                 } else {
                     let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
+                    sent = true;
                     // One answer, late (from 10 minutes, by the hour; one report answered
                     // per two hours): `hq::StatusReplies`, chosen when due (`kills.rs`).
                     let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
@@ -108,6 +119,7 @@ impl CareerRun {
                 } else {
                     let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
+                    sent = true;
                     if let Some(l) = opensh_campaign::career::hq::weather_reply(&self.texts) {
                         self.radio(t, l);
                     }
@@ -118,6 +130,7 @@ impl CareerRun {
             | PatrolRequest::ContinueMission => {}
         }
         self.post();
+        sent
     }
 
     /// The data set's status-answer rules (`crate::profile::SetRules::world`, the profile's
@@ -126,20 +139,19 @@ impl CareerRun {
         self.status_replies.rules = rules;
     }
 
-    /// The grid-change rules with the data profile's new-grid table (`[GRID CHANGE] Areas`
-    /// of the built-in profile the run's save names; none: the flotilla's patrol pool).
-    fn grid_rules(&self) -> GridRules {
-        let areas = opensh_app::profile::ProfileId::parse(&self.profile.id)
-            .and_then(|id| {
-                opensh_app::profile::ProfileSettings::built_in(id)
-                    .get("GRID CHANGE", "Areas")
-                    .map(|r| opensh_campaign::career::requests::GridAreas::parse(r.value))
-            })
-            .unwrap_or_default();
-        GridRules {
-            areas,
-            ..GridRules::default()
+    /// The data set's new-grid table for grid requests (`crate::profile::SetRules::world`,
+    /// the loaded profile's `[GRID CHANGE] Areas`, the user's override included; empty: the
+    /// flotilla's patrol pool): the game sets it on the run before each check.
+    pub fn set_grid_areas(&mut self, areas: &opensh_campaign::career::requests::GridAreas) {
+        if self.grid_rules.areas != *areas {
+            self.grid_rules.areas = areas.clone();
         }
+    }
+
+    /// Whether the scuttling charges went off since the last call: the game then leaves
+    /// the boat's hull at [`opensh_campaign::career::requests::SCUTTLE_HIT_POINTS`].
+    pub fn take_scuttled(&mut self) -> bool {
+        std::mem::take(&mut self.scuttled)
     }
 
     /// Headquarters' answers to grid requests (a grant orders the patrol to the new grid:
@@ -152,22 +164,16 @@ impl CareerRun {
         _surfaced: bool,
         hull: f64,
     ) {
-        use opensh_campaign::career::requests::{reset_objectives, restore_granted};
+        use opensh_campaign::career::requests::reset_objectives;
         let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
-        // A loaded patrol's tracker is made anew with the first grid: the granted one again.
-        if let Some(g) = self.grid_change.granted.clone()
-            && restore_granted(&mut self.tracker, &g, t)
-        {
-            self.post();
-        }
         if !self.grid_change.pending.is_empty() {
-            let rules = self.grid_rules();
+            let rules = &self.grid_rules;
             let fl = self.data.flotillas.get(self.career.flotilla);
             let number = self.tracker.orders.number;
             let current = self.tracker.orders.grid.clone();
             let family = self.career.boat.0;
             let news = self.grid_change.update(
-                &rules,
+                rules,
                 t,
                 &current,
                 seed,
@@ -201,6 +207,7 @@ impl CareerRun {
             self.radio(t, l);
         }
         if let Some(fate) = fate {
+            self.scuttled = true;
             // The living men only; the dead are never counted again.
             for id in
                 opensh_campaign::career::requests::men_lost(&self.crew_health, fate.lost(), seed)

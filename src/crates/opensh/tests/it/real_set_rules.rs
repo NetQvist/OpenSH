@@ -29,7 +29,8 @@ fn real_set_rules_parallel_sets_keep_their_own() {
             rules.reports.clone(),
         );
         let start = PatrolStart::parse("1941-06-01T12:00", "47.5N,5W", "SSTypeVIIC", 50.0).unwrap();
-        let (_, patrol) = opensh::campaign::patrol_scenario(vfs, &start, 3, rules.world).unwrap();
+        let (_, patrol) =
+            opensh::campaign::patrol_scenario(vfs, &start, 3, rules.world.clone()).unwrap();
         let saves = opensh::campaign::career::save_profile(vfs, rules.profile);
         assert_eq!(
             log.rules(),

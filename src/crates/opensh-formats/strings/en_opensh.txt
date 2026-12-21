@@ -61,7 +61,6 @@
 90205=Intercept the task force reported in grid %s
 90206=Intercept the ships reported in grid %s
 90207=Surface first to send.
-90208=Patrol new grid %s
 90210=%s: Convoy attacked in grid %s. %s ship sunk, %s tons.
 90211=%s: Convoy attacked in grid %s. %s ships sunk, %s tons.
 90212=%s: %s sunk, %s tons.

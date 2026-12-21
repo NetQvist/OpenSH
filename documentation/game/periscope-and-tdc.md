@@ -52,10 +52,14 @@ relative-bearing scale and its pointer), `lock` (the brackets) and `stadimeter` 
 reading); `profile::engine_reticle`, "Data profile"). Stock draws all of them; OAE none (its
 optic pages carry their own reticle art); GWX the centre cross and the stadimeter line
 (its pages carry the graduations; *reference*). The readout under the optic and the notes
-(blind, blurred, awash) always show. Missing key, or a part name OpenSH does not know: all,
-with a warning. On the data layout's pages the engine-drawn reticle, bearing strip and
+(blind, blurred, awash) always show. Missing key: all; a part name OpenSH does not know:
+all, with a warning. On the data layout's pages the engine-drawn reticle, bearing strip and
 lock mark are bound to the stock pages' look only (`ui/hud/optics.md`), so the packs' pages
-show their own art there in any case.
+show their own art there in any case; on the stock pages the setting acts too
+(`Hud::set_engine_reticle`): `centre` the centre lines, `graduations` the rulers and their
+ticks of the periscope and UZO reticles, `lock` the UZO's lock mark. The layout pages have
+no engine-drawn stadimeter line or bearing scale, so those two parts act on the overlay
+HUD's optics only.
 
 **Each periscope its own aim.** The attack and observation periscopes are separate
 instruments: each keeps its own train (bearing relative to the bow), elevation and power

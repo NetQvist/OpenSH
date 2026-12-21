@@ -73,10 +73,8 @@ radius *ours*) to make a group of at least `Small Contact Min Size` ships (the d
 smoke report is 12 game hours back, and any group of at least `Small Contact Min Size` enemy warships or merchants in the contact plot counts (the new ship's or another, a radio-known one: the career's radio contact plot, each standing report's ship count, given to `EventLog::set_radio_groups` whenever the plot changes) (the packs fix the 12 hours); neither line has a data string, and stock has no voice file for the torpedo line
 (text only there). After either substituted report the next report of any officer is
 said as itself, voice included: nothing takes its place (test
-`the_report_after_a_substituted_one_is_said_normally`). The smoke line's voice file is the
-watch officer's file at the speech folder's root, found under either pack's spelling
-(OAE `Smoke_Horizon`, GWX `SmokeHorizon`: root lines are matched without underscores,
-`SpeechIndex::path`), so both packs speak it.
+`the_report_after_a_substituted_one_is_said_normally`). The smoke line's voice file:
+`audio/crew-speech.md`, "Substituted reports".
 
 **The packs' rule lines** (`Report::Pack`, `speech::PackLine`; the set's own string, said
 only where the set has it, `Messages::has`, so stock shows none; text only, no set ships a

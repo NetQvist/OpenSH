@@ -413,12 +413,12 @@ impl Renderer {
         lighting: &Lighting,
     ) {
         let aspect = width as f32 / height as f32;
-        // The data's cloud banks (`documentation/rendering/sky-banks.md`): with any clouds.
+        // The data's sky banks (`documentation/rendering/sky-banks.md`): the cloud banks
+        // with any clouds, the aurora banks whatever the clouds' setting.
         let banks = main
             && !indoor
             && !self.camera_under_water
-            && matches!(lighting.background, Background::Sky(_))
-            && self.weather.settings.clouds.on();
+            && matches!(lighting.background, Background::Sky(_));
         let wake = opensh_core::color::srgb_to_linear_rgb_clamped(self.ocean.look().wake);
         self.sky_banks.prepare(
             &self.ctx.device,
@@ -431,6 +431,7 @@ impl Renderer {
                 tint: wake,
                 // The banks the data reflects, mirrored for the sea (`ocean.wgsl`).
                 sea: ocean,
+                clouds: self.weather.settings.clouds.on(),
             }),
         );
     }

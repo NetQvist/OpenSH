@@ -148,6 +148,7 @@ impl Shell {
         let (roots, lang) = (self.vfs.roots().to_vec(), lang.clone());
         let stock_pages = self.rules.ui_stock_pages.clone();
         let stopwatch_items = self.rules.stopwatch_items.clone();
+        let engine_reticle = self.rules.engine_reticle;
         let (tx, rx) = mpsc::channel();
         let job_lang = lang.clone();
         let spawned = std::thread::Builder::new()
@@ -158,6 +159,7 @@ impl Shell {
                     GameHud::load(&roots, &lang).map(|mut h| {
                         h.ui.tree.recentre_stock_pages(&stock_pages);
                         h.hud.bind_stopwatch_items(&h.ui, &stopwatch_items);
+                        h.hud.set_engine_reticle(engine_reticle);
                         h
                     })
                 })

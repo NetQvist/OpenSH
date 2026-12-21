@@ -136,6 +136,9 @@ pub struct SetRules {
     pub ui_stock_pages: Vec<String>,
     /// The optic pages' stopwatch items ([`stopwatch_items`]).
     pub stopwatch_items: Vec<opensh_formats::menu::ItemId>,
+    /// The engine-drawn reticle parts ([`engine_reticle`]), for the layout HUD's optic
+    /// pages (`opensh_ui::hud::Hud::set_engine_reticle`); the optics carry them too.
+    pub engine_reticle: EngineReticle,
     /// The mouse-look turn per pixel ([`mouse_look_factor`]).
     pub mouse_look_factor: f32,
 }
@@ -143,17 +146,17 @@ pub struct SetRules {
 impl SetRules {
     /// The values of the data in `vfs` under the chosen `profile`.
     pub fn of(vfs: &Vfs, profile: &GameProfile) -> SetRules {
+        let marks = engine_reticle(&profile.settings);
         SetRules {
             profile: profile.profile.id,
             world: world_rules(&profile.settings),
             reports: report_rules(vfs, &profile.settings),
             map_tools: tool_style(&profile.settings),
-            optics: std::sync::Arc::new(
-                read_optics(vfs).with_engine_reticle(engine_reticle(&profile.settings)),
-            ),
+            optics: std::sync::Arc::new(read_optics(vfs).with_engine_reticle(marks)),
             cameras: std::sync::Arc::new(crate::station_eye::read_cameras(vfs)),
             ui_stock_pages: ui_stock_pages(&profile.settings),
             stopwatch_items: stopwatch_items(&profile.settings),
+            engine_reticle: marks,
             mouse_look_factor: mouse_look_factor(&profile.settings),
         }
     }
@@ -231,9 +234,9 @@ pub fn report_rules(
 /// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
 /// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `PackReports`, `BoatKillReports`,
 /// `GroundingFogLevel`, `CamOneFlight`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]`
-/// `PackTanker` and the U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]`
-/// ([`hq_reply_rules`]) (missing
-/// keys: stock's, off).
+/// `PackTanker` and the U-tanker's values ([`tanker_rules`]), `[HQ REPLIES]`
+/// ([`hq_reply_rules`]) and `[GRID CHANGE] Areas` (the new-grid table; missing keys:
+/// stock's, off).
 pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
     let flag = |section: &str, key: &str| {
         settings.get_bool(section, key).is_some_and(|r| {
@@ -269,6 +272,13 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
         pack_tanker: flag("RESUPPLY", "PackTanker"),
         tanker: tanker_rules(settings),
         hq: hq_reply_rules(settings),
+        grid_areas: settings
+            .get("GRID CHANGE", "Areas")
+            .map(|r| {
+                log_value("Areas", &r);
+                opensh_campaign::career::requests::GridAreas::parse(r.value)
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -377,7 +387,7 @@ pub fn ui_stock_pages_of(profile: ProfileId) -> Vec<String> {
 /// profile `[OPTICS] EngineReticle`, `all`, `none` or a list of the parts `centre`,
 /// `graduations`, `bearing`, `lock`, `stadimeter` (the key is *ours*; the built-in
 /// profiles' values are *reference*: a set whose optic pages carry their own reticle art
-/// hides the engine's marks). Missing key or an unknown part: all (with a warning).
+/// hides the engine's marks). Missing key: all; an unknown part: all, with a warning.
 pub fn engine_reticle(settings: &ProfileSettings) -> EngineReticle {
     let Some(r) = settings.get_list("OPTICS", "EngineReticle") else {
         return EngineReticle::ALL;

@@ -1,12 +1,13 @@
 //! The pointer tooltip of the menu controls. A control (a picture array, button, check
 //! box, slider, edit box or list) with `ToolTipText` and no `ToolTipBox` of its own shows
-//! its text beside the pointer, on the HUD and on every screen alike: once the pointer
-//! has rested on it for [`TIP_DELAY`] seconds the box fades in over [`TIP_FADE`] seconds
-//! where the pointer is, stays there while the pointer stays on the control, and fades
-//! out to be gone [`TIP_END`] seconds after the pointer came. A control with a
+//! its text beside the pointer, and so does a static picture the layout gives a
+//! `ToolTipText` (such as a weather meter's level pictures), on the HUD and on every
+//! screen alike: once the pointer has rested on it for [`TIP_DELAY`] seconds the box
+//! fades in over [`TIP_FADE`] seconds where the pointer is, stays there while the pointer
+//! stays on the control, and fades out to be gone [`TIP_END`] seconds after the pointer came. A control with a
 //! `ToolTipBox` shows its text in that box at once instead.
 
-use opensh_formats::menu::{ItemId, ItemKind};
+use opensh_formats::menu::{Item, ItemId, ItemKind};
 
 use crate::hud::find;
 use crate::tree::{NodeIndex, UiTree};
@@ -48,11 +49,18 @@ pub fn is_control(kind: ItemKind) -> bool {
     )
 }
 
-/// The string id of a node's pointer tooltip: a control's `ToolTipText` when it names
-/// no `ToolTipBox`.
+/// Whether an item may show a pointer tooltip: a control, or a static picture whose
+/// layout gives it a `ToolTipText` (a picture without one never hides a control's tip).
+pub fn has_pointer_tip(item: &Item) -> bool {
+    is_control(item.kind)
+        || (item.kind == ItemKind::StaticBitmap && item.tooltip_text.is_some_and(|t| t > 0))
+}
+
+/// The string id of a node's pointer tooltip: the `ToolTipText` of a control, or of a
+/// static picture that has one ([`has_pointer_tip`]), when it names no `ToolTipBox`.
 pub fn pointer_text(tree: &UiTree, n: NodeIndex) -> Option<u32> {
     let item = &tree.layout.items[n];
-    if !is_control(item.kind) || find::tooltip_box(tree, n).is_some() {
+    if !has_pointer_tip(item) || find::tooltip_box(tree, n).is_some() {
         return None;
     }
     item.tooltip_text.filter(|&t| t > 0)
@@ -141,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn only_controls_without_a_box_take_a_pointer_tooltip() {
+    fn controls_and_titled_pictures_without_a_box_take_a_pointer_tooltip() {
         use crate::tree::CanvasPolicy;
         use opensh_formats::menu::MenuLayout;
         const L: &str = "[G31 I1]\r\nType=1027\r\nItemID=0x31000000\r\nParentID=0x0\r\nPos=0,0,0,0\r\n\
@@ -149,14 +157,26 @@ mod tests {
             [G31 I3]\r\nType=1032\r\nItemID=0x31000002\r\nParentID=0x31000000\r\nPos=0,600,50,20\r\nToolTipText=6\r\nToolTipBox=0x31000005\r\n\
             [G31 I4]\r\nType=1030\r\nItemID=0x31000003\r\nParentID=0x31000000\r\nPos=0,500,50,20\r\nToolTipText=7\r\n\
             [G31 I5]\r\nType=1031\r\nItemID=0x31000004\r\nParentID=0x31000000\r\nPos=0,400,50,20\r\nToolTipText=0\r\n\
-            [G31 I6]\r\nType=1029\r\nItemID=0x31000005\r\nParentID=0x31000000\r\nPos=0,300,50,20\r\n";
+            [G31 I6]\r\nType=1029\r\nItemID=0x31000005\r\nParentID=0x31000000\r\nPos=0,300,50,20\r\n\
+            [G31 I7]\r\nType=1030\r\nItemID=0x31000006\r\nParentID=0x31000000\r\nPos=0,200,50,20\r\n";
         let tree = UiTree::new(MenuLayout::parse(L.as_bytes()), CanvasPolicy::Auto);
         let text = |id: u32| pointer_text(&tree, tree.node(ItemId(id)).expect("item"));
         assert_eq!(text(0x3100_0001), Some(5), "a button");
         assert_eq!(text(0x3100_0002), None, "its own box shows it");
-        assert_eq!(text(0x3100_0003), None, "a picture is no control");
+        assert_eq!(
+            text(0x3100_0003),
+            Some(7),
+            "a picture with a text of its own"
+        );
         assert_eq!(text(0x3100_0004), None, "no text");
         assert_eq!(text(0x3100_0005), None);
+        assert_eq!(text(0x3100_0006), None, "a picture without a text");
+        let item = |id: u32| &tree.layout.items[tree.node(ItemId(id)).expect("item")];
+        assert!(has_pointer_tip(item(0x3100_0003)));
+        assert!(
+            !has_pointer_tip(item(0x3100_0006)),
+            "never hides a control's tip"
+        );
         for kind in [
             ItemKind::BitmapArray,
             ItemKind::Button,

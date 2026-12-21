@@ -71,6 +71,9 @@ pub(crate) struct BanksInput<'a> {
     pub tint: Vec3,
     /// The sea is drawn: the banks the data reflects are drawn mirrored for it.
     pub sea: bool,
+    /// The cloud banks are drawn (the clouds' setting is not Off); the aurora banks are
+    /// drawn either way.
+    pub clouds: bool,
 }
 
 #[derive(Debug)]
@@ -357,7 +360,10 @@ impl SkyBanksPass {
     ) {
         self.run = false;
         self.run_mirror = false;
-        let Some(input) = input.filter(|_| self.group.is_some()) else {
+        // Clouds off and no aurora bank: nothing to draw, as with no banks.
+        let Some(input) = input.filter(|i| {
+            self.group.is_some() && (i.clouds || self.banks.iter().any(|b| b.aurora.is_some()))
+        }) else {
             return;
         };
         if self.target.as_ref().is_none_or(|t| t.size != input.size) {
@@ -373,9 +379,10 @@ impl SkyBanksPass {
             .banks
             .iter()
             .map(|b| {
+                let shown = input.clouds || b.aurora.is_some();
                 (
-                    bank_in_view(b, view_proj),
-                    input.sea && b.reflected && bank_in_view(b, mirror_proj),
+                    shown && bank_in_view(b, view_proj),
+                    shown && input.sea && b.reflected && bank_in_view(b, mirror_proj),
                 )
             })
             .collect();

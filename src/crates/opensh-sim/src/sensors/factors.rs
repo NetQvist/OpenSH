@@ -416,7 +416,12 @@ pub fn eye_light_factor(value: f64) -> f64 {
 /// the data set's northern lights at their strength now at the player's place
 /// ([`super::aurora::now`], [`super::aurora::NorthernLights::share`]); 0 without them.
 pub fn northern_lights_share(state: &crate::state::SimState) -> f64 {
-    super::aurora::now(state).map_or(0.0, |(n, j)| n.share(j))
+    aurora_share(super::aurora::now(state))
+}
+
+/// [`northern_lights_share`] of an already worked out [`super::aurora::now`].
+fn aurora_share(aurora: Option<(super::aurora::NorthernLights, f64)>) -> f64 {
+    aurora.map_or(0.0, |(n, j)| n.share(j))
 }
 
 /// The light factor the enemy's eyes divide by now, from `day` (`Sim.cfg`'s): the data
@@ -424,6 +429,16 @@ pub fn northern_lights_share(state: &crate::state::SimState) -> f64 {
 /// place (its sun and moon), the sky's cloud cover and the weather's rain here; `None`
 /// without the set's night light or the sky clock's light (the day's value stands).
 pub fn enemy_light_factor(state: &crate::state::SimState, day: f64) -> Option<f64> {
+    enemy_light_factor_with(state, day, super::aurora::now(state))
+}
+
+/// [`enemy_light_factor`] with the northern lights now already worked out
+/// ([`super::aurora::now`]; one sensor pass works them out once).
+pub fn enemy_light_factor_with(
+    state: &crate::state::SimState,
+    day: f64,
+    aurora: Option<(super::aurora::NorthernLights, f64)>,
+) -> Option<f64> {
     let n = state.tuning.sensor_factors.night_light?;
     let clock = state.sensors.sky?;
     let light = clock.light?;
@@ -436,7 +451,7 @@ pub fn enemy_light_factor(state: &crate::state::SimState, day: f64) -> Option<f6
         classes: sky_classes(clock.cloud_cover, rain),
         moon_brightness: phase_brightness(light.moon_illuminated),
         moon_elevation_deg: light.moon_elevation_deg,
-        northern_lights: northern_lights_share(state),
+        northern_lights: aurora_share(aurora),
     };
     let albedo = state.tunables.get(crate::tunables::Tunable::MoonAlbedo);
     Some(eye_light_factor(n.value(day, &sky, albedo)))
@@ -555,8 +570,16 @@ impl NightLook {
 /// daylight (before the moon's correction), and the northern lights at their strength
 /// now ([`super::aurora::now`]).
 pub fn night_look(state: &crate::state::SimState) -> NightLook {
+    night_look_with(state, super::aurora::now(state))
+}
+
+/// [`night_look`] with the northern lights now already worked out ([`super::aurora::now`]).
+pub fn night_look_with(
+    state: &crate::state::SimState,
+    aurora: Option<(super::aurora::NorthernLights, f64)>,
+) -> NightLook {
     let (aurora_light, aurora_opacity) =
-        super::aurora::now(state).map_or((0.0, 0.0), |(n, j)| (n.light(j), n.opacity(j)));
+        aurora.map_or((0.0, 0.0), |(n, j)| (n.light(j), n.opacity(j)));
     NightLook {
         aurora_light,
         aurora_opacity,
@@ -564,8 +587,9 @@ pub fn night_look(state: &crate::state::SimState) -> NightLook {
     }
 }
 
-/// [`night_look`]'s moon and fog.
-fn moon_look(state: &crate::state::SimState) -> NightLook {
+/// [`night_look`]'s moon and fog (no northern lights: the moon's weight alone needs no
+/// walk of the aurora's clock).
+pub(crate) fn moon_look(state: &crate::state::SimState) -> NightLook {
     let f = &state.tuning.sensor_factors;
     let Some(m) = f.moonlight else {
         return NightLook::NONE;
