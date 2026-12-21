@@ -1,12 +1,13 @@
 //! A boat's consumables: diesel fuel, compressed (HP) air and the air the crew breathes
 //! (`documentation/simulation/supplies.md`, "Supplies"; owner: physics).
 //!
-//! - **Fuel** ([`fuel`]): burnt while the diesels run (surfaced, or on the snorkel), by the
-//!   boat's range table (`Ranges.Surfaced`, data) and while they charge the battery. An
-//!   empty tank stops the diesels: the boat runs on its battery (physics reads
-//!   [`SuppliesState::fuel`]). A damaged fuel tank (`Basic.cfg` slot `FuelTank`) leaks
-//!   down to its remaining health's share of the tanks ([`FUEL_LEAK_RATE`]); only a
-//!   destroyed tank empties. Realism `LimitedFuel` off: nothing is burnt or lost.
+//! - **Fuel** ([`fuel`]): burnt while the diesels run (surfaced, or on the snorkel): what
+//!   they give the screws and a charge, the rated burn set by the boat's range table
+//!   (`Ranges.Surfaced`, data). An empty tank stops the diesels: the boat runs on its
+//!   battery (physics reads [`SuppliesState::fuel`]). A damaged fuel tank (`Basic.cfg` slot
+//!   `FuelTank`) leaks down to its remaining health's share of the tanks
+//!   ([`FUEL_LEAK_RATE`]); only a destroyed tank empties. Realism `LimitedFuel` off: nothing
+//!   is burnt or lost.
 //! - **Compressed air**: the store is the physics row's (`PhysicsState::air`, a share of
 //!   the capacity): physics blows the tanks with it and the compressors refill it surfaced
 //!   or on the snorkel (a damaged compressor at its health's share, [`compressor_health`]).
@@ -365,8 +366,8 @@ struct Plant {
     electric: Propulsion,
     /// The surfaced range point (`Ranges.Surfaced`).
     range: Endurance,
-    /// The snorkel's top speed (m/s; `physics::snorkel_top_speed`).
-    snorkel: f64,
+    /// The diesels' rated shaft revolutions per minute (`SubmarineParams::rated_rpm`).
+    rated_rpm: f64,
 }
 
 impl Plant {
@@ -375,7 +376,7 @@ impl Plant {
             diesel: p.ship.propulsion,
             electric: p.electric,
             range: p.range_surfaced,
-            snorkel: crate::physics::snorkel_top_speed(p),
+            rated_rpm: p.rated_rpm(true),
         }
     }
 }
@@ -423,33 +424,75 @@ pub(crate) fn update(state: &mut SimState, first: usize, events: &mut Vec<SimEve
     }
 }
 
-/// Fuel: the diesels' propulsion by the range table, plus a charging diesel.
+/// The diesels count as whole at this health or more, and one of them can charge above
+/// [`DIESELS_CHARGE`]: the thresholds of the physics' charge (`physics::tick`, the damage
+/// model's one health for both diesels; *ours*).
+const DIESELS_WHOLE: f64 = 0.999;
+/// See [`DIESELS_WHOLE`].
+const DIESELS_CHARGE: f64 = 0.25;
+/// A charge runs while the battery is short of full by more than this (the physics' charge
+/// margin; *ours*).
+const CHARGE_FULL_MARGIN: f64 = 1.0e-4;
+
+/// Fuel: the diesels burn what they give (`fuel::plant_burn`): the screws' power by the hull
+/// law at the throttle's revolutions, less with damaged screws, and a charge's power; each
+/// running diesel at least its floor.
 fn burn_fuel(state: &mut SimState, id: UnitId, p: &Plant) {
     if !state.realism.limited_fuel || !state.physics.diesels_running(id) {
         return;
     }
-    // The diesels burn by the power they give: fading as she goes under, the least rate
-    // while engaged without power (`physics::dive`).
-    let throttle = state.physics.throttle(id).abs() * state.physics.diesel_power(id);
-    let v = if state.physics.snorkelling(id) {
-        let u = throttle * p.snorkel;
-        fuel::snorkel_speed(&p.diesel, &p.electric, u)
+    // The screws turn at the revolutions that hold the ordered speed (the throttle's share
+    // of the diesels' flank, astern less) against the hull's law, surfaced and on the
+    // snorkel alike; their power is r³ of the diesels' rated, × the diesels' share of their
+    // power now (fading as she goes under, none while engaged without power), less in
+    // proportion to the screws' damage.
+    let t = state.physics.throttle(id).clamp(-1.0, 1.0);
+    let astern = if t < 0.0 {
+        crate::physics::handling::SUBMARINE_ASTERN_SPEED
     } else {
-        throttle * p.diesel.max_speed
+        1.0
     };
-    // The cube of the revolutions, less with damaged screws, plus a charging diesel's own
-    // burn; never below the running diesel's tenth (twoteam/behaviour_spec_two_team.md 1.8
-    // (A)).
+    let top = fuel::flank_speed(&p.range, p.diesel.max_speed);
     let screws = state
         .damage
-        .system_health(id, crate::damage::BoatSystem::Propellers);
-    let mut rate = fuel::propulsion_burn(&p.range, p.diesel.max_speed, v, screws);
-    if state.physics.battery(id) < 1.0 && state.physics.charging(id) {
-        rate += fuel::charge_rate(&p.range);
-    }
-    let rate = rate.max(fuel::idle_burn(&p.range, p.diesel.max_speed));
+        .system_health(id, BoatSystem::Propellers)
+        .clamp(0.0, 1.0);
+    let drive =
+        fuel::drive_load(top, t.abs() * top * astern) * state.physics.diesel_power(id) * screws;
+    let rate = fuel::plant_burn(
+        &p.range,
+        &p.diesel,
+        &p.electric,
+        drive,
+        charge(state, id, p),
+    );
     let row = state.supplies.row_mut(id);
     row.fuel = (row.fuel - rate * DT).max(0.0);
+}
+
+/// What the diesels do besides driving, as the physics' charge has it: in recharge mode with
+/// the battery short of full and a diesel fit to charge, both whole one charges declutched,
+/// else the other charges and drives at its shaft's revolutions.
+fn charge(state: &SimState, id: UnitId, p: &Plant) -> fuel::Charge {
+    let c = state.physics.battery(id);
+    let diesels = state.damage.system_health(id, BoatSystem::Diesels);
+    let has_motors = p.electric.max_speed > 0.0;
+    if !has_motors
+        || !state.physics.charging(id)
+        || c >= 1.0 - CHARGE_FULL_MARGIN
+        || diesels <= DIESELS_CHARGE
+    {
+        fuel::Charge::None
+    } else if diesels >= DIESELS_WHOLE {
+        fuel::Charge::Declutched { c }
+    } else {
+        let x = if p.rated_rpm > 0.0 {
+            (state.physics.shaft_rpm(id).abs() / p.rated_rpm).min(1.0)
+        } else {
+            0.0
+        };
+        fuel::Charge::Shared { x, c }
+    }
 }
 
 /// Fuel from a damaged tank (the fuel above what it holds, [`FUEL_LEAK_RATE`]) and, with the

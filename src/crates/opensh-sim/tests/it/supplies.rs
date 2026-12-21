@@ -7,7 +7,7 @@ use crate::common::{SURFACE, viic_at, viic_boat};
 use opensh_sim::attention::AttentionReason;
 use opensh_sim::crew::data::RosterEntry;
 use opensh_sim::crew::{BoatLayout, Compartment, Crew, CrewMember, CrewRules, CrewType};
-use opensh_sim::physics::{KNOT, surfaced_motor_speed};
+use opensh_sim::physics::{KNOT, NAUTICAL_MILE, surfaced_motor_speed};
 use opensh_sim::supplies::atmosphere::{O2_BOTTLED, O2_NORMAL};
 use opensh_sim::supplies::{self, AirModel, Atmosphere};
 use opensh_sim::{
@@ -52,13 +52,20 @@ fn fuel_range_matches_the_range_table() {
     let at12 = fuel_range(Command::Speed(12.0 * KNOT), 12.0);
     println!("12 kt: {at12:.0} nm");
     assert!((at12 - 6500.0).abs() < 0.02 * 6500.0, "{at12}");
-    // Slower goes further (the burn as the cube, the range as the inverse square:
-    // 6 500 × (12 / 10)² = 9 360 nm at 10 kt; twoteam/behaviour_spec_two_team.md 1.8 (A)),
-    // flank much less.
+    // Slower goes further (the burn as the screws' power by the hull law, r³ ∝ v²(1 + v):
+    // about 9 100 nm at 10 kt), flank much less.
+    let p = viic_at(SURFACE, SURFACE);
+    let law = |kt: f64| {
+        supplies::fuel::range_at(&p.range_surfaced, p.ship.max_speed(), kt * KNOT).unwrap()
+            / NAUTICAL_MILE
+    };
     let at10 = fuel_range(Command::Speed(10.0 * KNOT), 10.0);
     let flank = fuel_range(Command::Telegraph(EngineOrder::Flank), 17.0);
-    println!("10 kt: {at10:.0} nm, flank: {flank:.0} nm");
-    assert!((at10 - 9360.0).abs() < 0.03 * 9360.0, "{at10}");
+    println!(
+        "10 kt: {at10:.0} nm (law {:.0}), flank: {flank:.0} nm",
+        law(10.0)
+    );
+    assert!((at10 - law(10.0)).abs() < 0.03 * law(10.0), "{at10}");
     assert!(flank < 0.75 * at12, "{flank}");
 }
 
@@ -83,30 +90,46 @@ fn charging_burns_fuel_at_rest() {
         &[order(id, Command::Telegraph(EngineOrder::Stop))],
         60.0,
     );
-    // A full battery at rest: a running diesel burns its floor (a tenth of the rated burn,
-    // twoteam/behaviour_spec_two_team.md 1.8 (A)) and nothing for the charge.
-    let boat_params = viic_at(SURFACE, SURFACE);
-    let idle = supplies::fuel::burn_rate(
-        &boat_params.range_surfaced,
-        boat_params.ship.max_speed(),
-        0.0,
-    );
+    // A full battery at rest: the running diesels burn their floor (a tenth of the rated
+    // burn) and nothing for a charge.
+    let p = viic_at(SURFACE, SURFACE);
+    let (range, diesel, electric) = (p.range_surfaced, p.ship.propulsion, p.electric);
+    let idle = supplies::fuel::burn_rate(&range, diesel.max_speed, 0.0);
     let used = 1.0 - s.supplies.fuel(id);
     assert!(
         (used - idle * 60.0).abs() < 0.05 * idle * 60.0,
         "full battery at rest burns the floor: {used} vs {}",
         idle * 60.0
     );
+    // An empty-ish battery: one diesel charges at full revolutions (its charge's power over
+    // the rated power), the other idles at its floor.
     let before = s.supplies.fuel(id);
     s.physics.set_battery(id, 0.3);
-    run(&mut s, &[], 3600.0);
-    let used = before - s.supplies.fuel(id);
-    // The charge's burn, never below a running diesel's floor (spec 1.8 (A)).
-    let expected = supplies::fuel::charge_rate(&boat_params.range_surfaced).max(idle) * 3600.0;
-    assert!(
-        (used - expected).abs() < 0.01 * expected,
-        "{used} vs {expected}"
+    let start = supplies::fuel::plant_burn(
+        &range,
+        &diesel,
+        &electric,
+        0.0,
+        supplies::fuel::Charge::Declutched { c: 0.3 },
     );
+    run(&mut s, &[], 600.0);
+    let end = supplies::fuel::plant_burn(
+        &range,
+        &diesel,
+        &electric,
+        0.0,
+        supplies::fuel::Charge::Declutched {
+            c: s.physics.battery(id),
+        },
+    );
+    let used = before - s.supplies.fuel(id);
+    let (low, high) = (end.min(start) * 600.0, end.max(start) * 600.0);
+    println!(
+        "charging 10 min: {used:.6} ({low:.6}..{high:.6}), idle {:.6}",
+        idle * 600.0
+    );
+    assert!(used > 0.99 * low && used < 1.01 * high, "{used}");
+    assert!(used > 2.0 * idle * 600.0, "{used}");
 }
 
 #[test]

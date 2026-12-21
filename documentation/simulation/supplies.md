@@ -17,22 +17,31 @@ Each realism switch off makes its supply unlimited (`GameplaySettings.cfg`; the 
 preset limits only O2 of the three).
 
 **Fuel** (`supplies::fuel`; `Realism::limited_fuel`). While the diesels run (surfaced on
-diesels, or on the snorkel) the tank loses `(u / u_ref)^k / t_ref` per second, the battery
-model's form: `u_ref` and the range `R_ref` of the boat's `Ranges.Surfaced` (*data*, the
-`.sim`; one point per boat, 12 kt in every set), `t_ref = R_ref / u_ref`, `u` the engine
-output as a speed (throttle × surfaced flank; on the snorkel the surfaced speed of the same
-share of the motors' power, `V_s·(u/V_e)·∛(P_e/P_d)`), so the data's range at its speed
-comes out exactly and the range at `u` is `R_ref·(u/u_ref)^(1−k)`. `k` = 3 (the burn goes
-as the cube of the revolutions, so the range as the inverse square of the speed). The
-rated burn is the
-burn at the diesels' flank speed; a running diesel never burns below `fuel::IDLE_BURN` = 0.1
-of it, which the cube reaches below about 46 % of the revolutions (about 8 kt on a Type VIIC),
-also while engaged without power; `fuel::range_at`
-includes the floor. Damaged screws (`BoatSystem::Propellers` health) scale the propulsion
-burn down with their health, never below the floor (`fuel::burn_rate_damaged`).
-VIIC (`real_supplies_viic_fuel_range`): stock 6 500 nm at 12 kt (the data), about 9 400 at
-10, about 3 000 at flank (the other sets scale with their data range). A diesel charging the
-battery (battery below full) burns 0.7 × the 12-kt rate on top (*guess*). Since the output,
+diesels, or on the snorkel) they burn what they give (`fuel::plant_burn`). A driving diesel
+gives what its screw needs: r³ of its rated power, r the screw's revolutions share that holds
+the ordered speed (the throttle's share of the diesels' flank speed, astern
+`handling::SUBMARINE_ASTERN_SPEED` of it)
+against the hull's resistance `k·u·(1 + u)`, `r³ = v²(1 + v) / (V²(1 + V))` (the law the
+screws and the battery's drain use, `physics::model::motor_revolutions`; the same on the
+snorkel), × the diesels' share of their power now (fading as she goes under, none while
+engaged without power), less in proportion to the screws' damage (`BoatSystem::Propellers`
+health; the rule *reference*). A charging diesel gives the charge's power, ½ × the motors' rated power × r₀ × (r₀ −
+c²) (`fuel::charge_load`, the charge law of "Physics"; r₀ = ∛(P_d/P_e) at full revolutions,
+c the battery's charge; *reference*), as a share of the rated power. Each of the two diesels
+burns half the rated burn at full revolutions times its own load, never below
+`fuel::IDLE_BURN` = 0.1 of it (*reference*), also while engaged without power; the screws'
+r³ reaches it below about 46 % of the revolutions (about 7.5 kt on a Type VIIC). With both
+diesels whole, a charge (recharge mode, the battery short of full) runs on one declutched at
+full revolutions while the other drives; with one damaged, the other charges at its shaft's
+revolutions and drives with what the charge leaves (`fuel::Charge`). The rated burn, both
+diesels driving at flank, is set so that the boat's `Ranges.Surfaced` (*data*, the `.sim`;
+one point per boat, 12 kt in every set) comes out exactly at its speed
+(`fuel::rated_burn`), so the range at a steady `v` is `R_ref · (v / u_ref) · max(r_ref³,
+0.1) / max(r³, 0.1)` (`fuel::range_at`). VIIC (`real_supplies_viic_fuel_range`): stock
+6 500 nm at 12 kt (the data), about 9 100 at 10, about 3 400 at flank (the other sets scale
+with their data range). Charging an empty battery stopped burns about a third of the rated
+burn on a stock-valued VIIC (3200 hp diesels, 750 hp motors: the charge about 0.31 of the
+rated power, the driving diesel at its floor), falling as the battery fills. Since the output,
 not the speed made good, sets the burn, a head sea shortens the range. Dry tanks: no
 diesels, the motors drive the surfaced hull on the battery (as when diving,
 `surfaced_motor_speed`), no snorkel, no charging. Classes without `Ranges` in their `.sim`
