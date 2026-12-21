@@ -50,6 +50,8 @@ fault, or proves one cannot happen, adds its row in its group here with its test
 
 | Fault avoided | OpenSH's rule | Sets | Test |
 |---|---|---|---|
+| The stopwatch's minute hand creeps round once an hour while its face counts twelve minutes a turn. | The minute hand, and the torpedo run's, turn once in twelve minutes (`ui/hud/dials-and-tdc.md`). | stock, OAE, GWX | `opensh-ui` `hud::dials::the_stopwatch_minute_hands_turn_once_in_twelve_minutes` |
+| A click just past flank ahead on the telegraph orders emergency astern, and other dials jump from their highest value to their lowest. | In the gap of a circular dial the nearer end counts (`ui/hud/dials-and-tdc.md`). | stock, OAE, GWX | `opensh-ui` `dials::parses_and_maps` |
 | The external camera shows units the crew has never seen. | It steps through the player's boat and the contacts the crew holds only. | stock, OAE, GWX | `opensh` `view::the_external_camera_steps_through_the_boat_and_held_contacts_only`, `it::real_fixes::real_fixes_the_external_camera_cycles_only_held_contacts` (*real data*) |
 | Answering "Engage" to a sighting leaves the guns unmanned. | Engage mans the contact's gun station, at fire at will on that contact (`game/hud.md`, Contact dialog). | stock, OAE, GWX | `opensh` `it::real_fixes::real_fixes_answering_engage_to_a_sighting_mans_the_guns` (*real data*) |
 | The TDC's dials show nonsense with an empty tube selected. | With an empty tube the TDC shows no solution: no gyro angle, no run time, no torpedo speed (`game/periscope-and-tdc.md`). | stock, OAE, GWX | `opensh` `it::real_fixes::real_fixes_the_tdc_dials_show_a_sensible_state_with_an_empty_tube` (*real data*) |
@@ -60,6 +62,7 @@ fault, or proves one cannot happen, adds its row in its group here with its test
 
 | Fault avoided | OpenSH's rule | Sets | Test |
 |---|---|---|---|
+| A line left over below an entry in the data takes its place: wrong boat prices, a decoy Type IX boats cannot buy, a man in the wrong room. | A key repeated in a section keeps its first value, a repeated section its first entries. | stock, OAE, GWX | `opensh-formats` `ini::parses_dialect` |
 | A flag padded with blanks before its comment reads false: crew efficiency scales no sensor, the packs' keels never roll their critical break, a padded room category is not found. | Values are read as written, blanks trimmed (`simulation/sensors-periscopes-acoustic.md`). | stock, OAE, GWX | `opensh-sim` `it::real_sensor_flags::real_sensor_flags_read_as_written`, `it::real_damage_control::real_damage_control_padded_zone_flags_read_as_written` (*real data*); `damage::keel::padded_flags_read_as_written`, `damage::flotation::padded_flags_and_categories_read_as_written` |
 | A very long settings line ends the file silently. | A settings line of any length is read whole; the data checker reports lines of 11,018 characters or more (*reference*; `data-checker.md`, `port-long-line`). | stock, OAE, GWX | `opensh-inspect` `check::tests::long_lines_are_read_whole_and_reported_from_the_threshold` |
 | Pictures stored with 16 bits a pixel turn invisible. | 16-bit pictures decode opaque. | stock, OAE, GWX | `opensh-formats` `tga::sixteen_bit_pictures_are_opaque` |
