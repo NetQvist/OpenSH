@@ -13,6 +13,8 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
 | Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
+| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
+| Resupply | `world::resupply::supply_points(&groups, side, origin)`, `end_page_base`, `DockKind` (`tanker`, `docks`, `refits`, `ends_patrol`), `ResupplyState` (`end_page_tanker` → `TankerOutcome`, `tanker_check`, `take_tanker`; the extra's refit: `beside`, `start_operation`, `operation_step`, `ask_beside`, `take_port`), `ResupplyRules` (`pack()`; the profile's `[RESUPPLY]` values), `TankerSupply` (`fuel_after`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
 | Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
@@ -45,7 +47,7 @@ vehicles or parked aircraft (the land layers' classes, searched: bunkers, AA pla
 searchlights, bases and those structures).
 
 **Per-set switches** (the profile's `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`,
-`[RESUPPLY] PackTanker`: `world::WorldRules`, read when the data is opened
+`[RESUPPLY]` `PackTanker` and the U-tanker's values: `world::WorldRules`, read when the data is opened
 (`opensh::profile::SetRules::world`) and given to the patrol's `WorldRun`). Stock has no intercept orders, no wolfpack
 gathering, assembly or attack messages, no reports of other boats' sinkings and no
 grid-change request (the grid change is off where the set lacks its
@@ -212,59 +214,85 @@ boat, a take-off delay and a softer weather term.
 **Resupply** (*data* + ours). Supply points: naval bases (`Type` 407) of the player's
 side in the land layer open on the date, the player's own country's (`Base`) or another's
 (`ForeignPort`: the allies' ports and the packs' Spanish secret ports, Cadiz in OAE and
-GWX, Las Palmas in GWX); the packs' scripted `NavalBase` "U-<ship> Supply Ship" units
-(`SupplyShip`); and U-tankers, submarine units of classes `SSTypeXIV` or `Resupply Uboat`
-of the player's side (`Tanker`). No data holds a docking distance or speed (searched:
-`data/Cfg`, the naval base, U-tanker and supply-ship unit files; the naval base unit is a
-1 × 1 m point that sits on the flotilla's departure point in every set), so they are the
-estimates from play: surfaced, at most 2 kn (`ResupplyRules::max_speed_kn`),
-within 300 m of a U-tanker or supply ship, inside the harbour for a port (well within 3 km:
-ours 1.5 km about the base point), for a minute (`DOCK_MINUTES`); a home port offers
-nothing before the boat has been 5 km from where the patrol started. Near a supply point at
-sea (2 km, ours) but not alongside, the crew says "We should move beside to supply boat!"
-(4607). The prompt "Dock at: <name>" (string 151; at a port where the patrol may end the
-end page in its career form, headline "U-Boat returning to base." 547) offers Continue mission (575) and "Dock at: <name>" (string 151, on the
-layout's "Dock at" button); then "We're docking, sir!" (4615) and "Transferring supplies!" (4608), and the
-supply takes 30 minutes (`SUPPLY_MINUTES`, ours). Moving off, diving or the enemy detecting
-the boat breaks it off: "Re-supply operation interrupted!" (4610), nothing handed over, a new
-prompt once she lies beside again; else "Re-supply operation completed!" (4611) and the
-goods. Two groups of lines stay unused, for want of a rule in any set's
+GWX, Las Palmas in GWX); the packs' scripted `NavalBase` units of `Type` 407, the supply
+units at sea and in the secret ports (`SupplyShip`); and U-tankers, submarine units of
+classes `SSTypeXIV` or `Resupply Uboat` of the player's side (`Tanker`).
+
+**The patrol's end** (`WorldRun::offer_end`): the
+surfaced boat within `END_REACH_M` = 25 km of a naval base of the player's side (a land base,
+home or foreign port, the home base included, at once; in the packs also a scripted supply
+unit of class `NavalBase` or a U-tanker submarine) is offered "Dock at" whatever its speed: no
+approach, no speed limit, no wait. With several in reach it names the first of the world's
+list, not the nearest (`world::end_page_base`): stand-alone units of every layer before the
+units in groups, then the layers random, scripted, land, then record order (the patrol's own
+file, last in the list, holds no base; the U-tanker submarines of the simulation come last);
+so a pack's scripted supply unit in reach comes before any land base. The end page opens only
+from the pause page's Exit Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`;
+`PatrolRequest::LeaveAtSea` ends the patrol there, completed). Docked at a port (the dock
+prompt below, `WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record
+names the port; the career's base rules give the next orders from the flotilla's base and a
+grid of its pool, "Careers"). With no base in reach, leaving the patrol is the pause page's
+Exit Patrol ("Careers", "Requests and outcomes at sea").
+
+**U-tankers** (`DockKind::tanker`, `ResupplyState::end_page_tanker`,
+`WorldRun::end_page_tanker`). A U-tanker is known by its class and type alone, never by the
+dock line's text (which reads differently in every language): a scripted supply unit
+(`SupplyShip`) or a U-tanker submarine (`Tanker`). In OAE the class rule finds 16 scripted
+supply units of the player's side over the war, every one a "U-…" supply point but one, a naval
+base unit of 1945 in the South Atlantic; in GWX 14, all of them "U-…" supply points (the
+neutral side's one in each set is never a base of the end page). When the end page's base is
+a U-tanker and the patrol goes on (the end page's "Continue mission"), it supplies the
+surfaced boat at once: no approach, speed limit, wait or transfer time; once in each reach. It
+refuses, the checks in this order (*reference*): a boat other than a type VII or IX (the
+data's roster type, `opensh_sim::supplies::boat_type`; 4833); within `TankerMinDays` = 14
+calendar days of the last U-tanker supply (4832; the time is kept with the patrol's resupply
+state); the heaviest fog (weather level 3, `opensh_sim::attention::HEAVIEST_FOG_LEVEL`) or a
+wind above `TankerMaxWind` = 10 m/s rounded to whole m/s (4831). A refusal is said once; the
+checks run again at each update while the U-tanker stays the base, so a clearing sky brings
+the supply. By the packs' rules (`[RESUPPLY] PackTanker=true`; `supplies::top_up`;
+*reference*, the profile's keys): `TankerFuelShare` = 30 % of the tanks added, capped at full
+(never lowered; no HP air or oxygen); the hull + `TankerHull` = 5 to 20 whole percent of its
+hit points, drawn evenly, capped (`DamageState::restore_hit_points`: no equipment, flooding or
+crew made good); 1 to `TankerMaxTorpedoes` = 4 torpedoes, drawn evenly, into the empty places
+among the first four of the bow room's internal store only (`WeaponsState::restock_tanker`),
+of the U-tanker's own torpedo type (the kind most loaded in its tubes) or, as with every set's
+U-tanker classes, which carry no torpedo loadout, the boat's most common kind (logged); no
+ammunition. The data's "Repairs and refuelling at U-Tanker finished. N Torpedoes loaded."
+(4830). By stock's rule (any set without `PackTanker`; `supplies::tanker_refill`): fuel full,
+the reserve back to the loadout (the same types), deck and flak ammunition; no repairs, no
+crew, in any weather. Stock has no U-tankers, no supply ships and no foreign ports. Run: OAE,
+the U-tanker UT-461 at 29.68 N 37.85 W on 1943-02-10 (two tubes fired first): "... 1
+Torpedoes loaded." (`resupply-tanker-oae.jpg`).
+
+**Docking at a port.** No data holds a docking distance or speed (searched: `data/Cfg`, the
+naval base, U-tanker and supply-ship unit files; the naval base unit is a 1 × 1 m point that
+sits on the flotilla's departure point in every set), so they are the estimates from play:
+surfaced, at most 2 kn (`ResupplyRules::max_speed_kn`), inside the harbour (well within 3 km:
+ours 1.5 km about the base point), for a minute (`DOCK_MINUTES`); a home port offers nothing
+before the boat has been 5 km from where the patrol started. The prompt "Dock at: <name>"
+(string 151; the end page in its career form, headline "U-Boat returning to base." 547)
+offers Continue mission (575) and "Dock at: <name>" (string 151, on the layout's "Dock at"
+button): "Dock at" ends the patrol at the port; Continue mission goes on with no refit
+(`DockKind::docks`, `DockKind::refits`).
+
+**The mid-patrol refit** (OpenSH's own extra `mid_patrol_refit`, off in Faithful, on in
+OpenSH+; `simulation/fidelity.md`). With it a port, and a scripted supply unit lain beside
+within about 300 m at 2 kn or less, refit the boat and the patrol goes on. Near a supply unit
+at sea (2 km, ours) but not alongside, the crew says "We should move beside to supply boat!"
+(4607). After the prompt (at a supply unit its line alone) come "We're docking, sir!" (4615) and
+"Transferring supplies!" (4608), and the refit takes 30 minutes (`SUPPLY_MINUTES`, ours).
+Moving off, diving or the enemy detecting the boat breaks it off: "Re-supply operation
+interrupted!" (4610), nothing handed over, a new prompt once she lies beside again; else
+"Re-supply operation completed!" (4611) and a full refit (`supplies::refit`: `replenish`,
+every empty reserve place loaded, hull repaired) with the guns stocked as at a patrol's start
+(`supplies::rearm_guns`). Two groups of lines stay unused, for want of a rule in any set's
 data: "Re-supply operation on going!" (4609) would repeat a state the crew already announces
 (4608 at the start, 4610/4611 at the end) with no cue for when; the harbour escort lines
 (4612–4614) answer the "Escort to base" request (2913), which no set's layout gives a button
-(the radio man's "Request" button, 2901, is hidden by the data in every set).
-**The patrol's end** (`WorldRun::offer_end`): the
-surfaced boat within `END_REACH_M` = 25 km of a naval base of the player's side (a land base,
-home or foreign port, the home base included, at once; in the packs also a scripted U-tanker or
-supply ship of class `NavalBase`) is offered "Dock at" whatever its speed: no approach, no
-speed limit, no wait. With several in reach it names the first of the world's list, not the
-nearest (`world::end_page_base`): stand-alone units of every layer before the units in
-groups, then the layers random, scripted, land, then record order (the patrol's own file,
-last in the list, holds no base); so a pack's U-tanker in reach comes before any
-land base. The end page opens only from the pause page's Exit
-Patrol (`WorldRun::reach` is the base it names, `CareerRun::reach`; `PatrolRequest::LeaveAtSea`
-ends the patrol there, completed). Docked at a port for supplies (the dock prompt,
-`WorldRun::port`), `PatrolRequest::EndAtPort` ends it there too (the record names the port;
-the career's base rules give the next orders from the flotilla's base, "Careers").
-The supply operation is separate (the harbour range, speed and minute
-above). Supply ships and U-tankers cannot end a patrol. With no base in reach, leaving the
-patrol is the pause page's Exit Patrol ("Careers", "Requests and outcomes at sea").
-A port or supply ship: a full refit (`supplies::refit`: `replenish`, every empty reserve
-place loaded, hull repaired) and the guns stocked as at a patrol's start
-(`supplies::rearm_guns`). A U-tanker by stock's rule (any set
-without `[RESUPPLY] PackTanker`; `supplies::tanker_refill`): fuel full, the reserve back to
-the loadout (the same types), deck and flak ammunition; no repairs, no crew, in any
-weather. By the packs' rules (`PackTanker=true`; `supplies::top_up`): 1–4
-torpedoes (rolled) of the boat's air (`G7a`) kind into the empty places among the first
-four of the bow room's internal store (`WeaponsState::restock_tanker`), a quarter of the
-hull damage repaired (*guess*), fuel up to 30 % (never lowered; no HP
-air or oxygen); refused when the wind is above 10 m/s or in heavy fog (4831), within 14
-days of the last U-tanker supply (4832), or for Type II and XXI boats (4833); the data's
-"Repairs and refuelling at U-Tanker finished. N Torpedoes loaded." (4830). Stock has no
-U-tankers, no supply ships and no foreign ports. Runs (before the supply time): OAE, the
-U-tanker UT-461 at 29.68 N 37.85 W on 1943-02-10 (two tubes fired first): "Dock at: UT-461
-... 1 Torpedoes loaded." (`resupply-tanker-oae.jpg`); GWX, Cadiz bay 1942-03-01: "Refit at
-Cadiz: 2 torpedoes loaded, fuel and air full, repairs done." (`resupply-cadiz-gwx.jpg`).
+(the radio man's "Request" button, 2901, is hidden by the data in every set). Supply ships and
+U-tankers cannot end a patrol through the dock prompt. Run (the extra on): GWX, Cadiz bay
+1942-03-01: "Refit at Cadiz: 2 torpedoes loaded, fuel and air full, repairs done."
+(`resupply-cadiz-gwx.jpg`).
 
 Numbers (`tests/it/real_world.rs`, seed 1):
 
@@ -274,7 +302,7 @@ Numbers (`tests/it/real_world.rs`, seed 1):
 | Home bases / foreign ports / supply ships / U-tankers (1940–44) | 22 / 0 / 0 / 0 | 100 / 22 / 8 / 7 | 161 / 27 / 8 / 8 |
 | Reports in 4 places × 4 days (single contacts; by boats; 1939, 1941, 1942, 1943) | 226 (181; 0) | 10 (2; 1) | 12 (8; 0) |
 | Orders / largest pack | 0 / 0 (none in stock) | 7 / 1 | 1 / 0 |
-| A U-tanker into an empty VIIC bow store (1942 fit) | 4 G7a in places 1–4 | same | same |
+| A U-tanker into an empty VIIC bow store (1942 fit, the `G7a` kind named) | 4 G7a in places 1–4 | same | same |
 
 ## Other boats attacking (`world::attacks`; the game's `WorldRun`)
 

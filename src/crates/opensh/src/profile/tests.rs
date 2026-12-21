@@ -90,6 +90,26 @@ fn tuning_from_the_built_in_profiles() {
     assert_eq!(g.contact_report_interval_min, Some(55.0));
     assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
     assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
+    // The packs' U-tanker values (`[RESUPPLY]`).
+    let tanker = |r: &opensh_campaign::world::WorldRules| {
+        let t = r.tanker;
+        let (days, fuel, wind) = (t.tanker_min_days, t.tanker_fuel_share, t.max_wind);
+        (days, fuel, t.tanker_torpedoes, wind, t.tanker_hull)
+    };
+    assert_eq!(tanker(&o), (14.0, 0.3, (1, 4), 10.0, (5, 20)));
+    assert_eq!(tanker(&g), tanker(&o));
+    // A user layer's values win; out-of-range ones keep the defaults.
+    let mut user = ProfileSettings::built_in(ProfileId::Oae);
+    user.add_user_layer(
+        "user.ini".into(),
+        b"[RESUPPLY]\nTankerMinDays=7\nTankerFuelShare=1.5\nTankerMaxTorpedoes=2\nTankerMaxWind=12\nTankerHull=10,30\n",
+    );
+    assert_eq!(
+        tanker(&world_rules(&user)),
+        (7.0, 0.3, (1, 2), 12.0, (10, 30))
+    );
+    user.add_user_layer("user2.ini".into(), b"[RESUPPLY]\nTankerHull=30,10\n");
+    assert_eq!(world_rules(&user).tanker.tanker_hull, (5, 20));
     // The packs' status-answer odds (`[HQ REPLIES]`) and the trouble limits.
     let hq = |r: &opensh_campaign::world::WorldRules| {
         let h = r.hq;

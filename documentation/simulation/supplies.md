@@ -5,11 +5,13 @@
 Module `supplies` (`src/crates/opensh-sim/src/supplies/`; one tick after the TDC, before
 the crew). Fuel, compressed (HP) air and the air the crew breathes, for every submarine.
 Everything starts full; `supplies::replenish` fills fuel, HP air, the oxygen bottles and the
-battery and vents the boat. At sea the living world's docking calls `supplies::refit` (a
-friendly or foreign port, a supply ship: `replenish`, every empty reserve place loaded, the
-hull repaired) or `supplies::top_up` (a U-tanker: fuel up to a share, never down, a number of
-torpedoes into the empty places, part of the hull damage), both returning the torpedoes
-taken aboard (`campaign/living-world.md`, "Resupply"); a career patrol ends in base and the
+battery and vents the boat. At sea the living world calls `supplies::top_up` (a U-tanker:
+a share of the tanks added, capped at full; a number of torpedoes of a named kind, else the
+boat's most common, into the empty places among the bow room's first four; a share of the
+hull's hit points restored, `DamageState::restore_hit_points`, no equipment or flooding) or,
+with the extra `mid_patrol_refit`, `supplies::refit` (a friendly or foreign port, a supply
+ship: `replenish`, every empty reserve place loaded, the hull repaired), both returning the
+torpedoes taken aboard (`campaign/living-world.md`, "Resupply"); a career patrol ends in base and the
 next starts full.
 Each realism switch off makes its supply unlimited (`GameplaySettings.cfg`; the `[Normal]`
 preset limits only O2 of the three).

@@ -9,10 +9,13 @@
 //!   ([`opensh_sim::land`]), taken out when the group leaves;
 //! - **contact reports, orders and the pack** every [`REPORT_INTERVAL`]: headquarters' and
 //!   friendly boats' reports, the intercept order and its pack ([`opensh_campaign::world`]);
-//! - **resupply**: stopped alongside a U-tanker or in a friendly or supply port, the boat is
-//!   offered the dock prompt and takes "Continue mission" (the refit). Docked at a home base
-//!   or a foreign port, [`WorldRun::port`] names it: a career patrol may end there
-//!   ("Return to base", the board's request, `super::career`);
+//! - **resupply**: a U-tanker that is the end page's base (within [`END_REACH_M`], known by
+//!   class and type) supplies the surfaced boat as the patrol goes on; stopped in a friendly
+//!   or supply port the boat is offered the dock prompt. Docked at a home base or a foreign
+//!   port, [`WorldRun::port`] names it: a career patrol may end there ("Dock at", the board's
+//!   request, `super::career`); "Continue mission" goes on, refitted only with OpenSH's own
+//!   extra `mid_patrol_refit` (off in Faithful), under which a supply ship alongside refits
+//!   the boat too;
 //! - **other U-boats attacking** ([`opensh_campaign::world::attacks`]): away from the boat
 //!   abstractly at each report scan; in the tactical bubble the friendly boats of the
 //!   streamed groups, and the pack boats brought in beside an ordered convoy, fire torpedoes
@@ -72,9 +75,9 @@ const LEFT_START_M: f64 = 5000.0;
 /// no speed limit (map metres; twoteam/behaviour_spec_two_team.md 4.4 (A): about 25 km).
 pub const END_REACH_M: f64 = 25_000.0;
 
-/// The mission fog level (0 none, 1 light, 2 medium, 3 heavy) of the weather at the
-/// player's boat: the level whose visibility is nearest (`opensh_sim::weather::levels_of`);
-/// 0 without a dynamic weather.
+/// The mission fog level (0 none, 1 light, 2 medium, 3 heavy, the heaviest fog a U-tanker
+/// refuses in) of the weather at the player's boat: the level whose visibility is nearest
+/// (`opensh_sim::weather::levels_of`); 0 without a dynamic weather.
 pub fn fog_level(state: &SimState) -> i64 {
     let Some(player) = state.player() else {
         return 0;
@@ -294,9 +297,11 @@ pub struct WorldRun {
     struck: Vec<(UnitId, UnitId)>,
     /// Each AI boat's last shot (simulation seconds).
     last_shot: HashMap<UnitId, f64>,
-    /// The fog level at the boat at the last update ([`fog_level`]).
+    /// The fog level at the boat at the last update ([`fog_level`]; the U-tanker's weather
+    /// rule).
     fog: i64,
-    /// The wind at the boat at the last update ([`wind_speed`]; the packs' storm rule).
+    /// The wind at the boat at the last update ([`wind_speed`]; the packs' storm rule and the
+    /// U-tanker's weather rule).
     wind: f64,
     /// The weather at the boat for the air sessions at the last update ([`air_weather`]).
     air_weather: opensh_campaign::air::AirWeather,
@@ -372,7 +377,7 @@ impl WorldRun {
             land: LandCatalog::build(vfs),
             rules: ResupplyRules {
                 pack_tanker: rules.pack_tanker,
-                ..ResupplyRules::default()
+                ..rules.tanker
             },
             patrols,
             aircraft: Vec::new(),
@@ -839,6 +844,19 @@ mod tests {
             .map(|t| (t.key, t.group))
             .collect();
         assert_eq!(led, vec![(member.0, 2)]);
+    }
+
+    #[test]
+    fn the_mid_patrol_refit_is_an_extra_off_in_faithful() {
+        use opensh_sim::fidelity::{Fidelity, Profile, Switch};
+        let mut state = SimState::new(1);
+        assert!(!docking::mid_patrol_refit(&state));
+        state.fidelity = Fidelity::new(Profile::OpenShPlus);
+        assert!(docking::mid_patrol_refit(&state));
+        let mut one = Fidelity::default();
+        one.set(Switch::MidPatrolRefit, true);
+        state.fidelity = one;
+        assert!(docking::mid_patrol_refit(&state));
     }
 
     #[test]

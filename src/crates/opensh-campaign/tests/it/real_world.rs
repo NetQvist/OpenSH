@@ -506,7 +506,9 @@ fn real_world_reports_and_orders() {
 }
 
 /// The supply points of the world on the 1st of June of 1940..1944: home bases, foreign
-/// ports, supply ships, U-tankers.
+/// ports, supply ships, U-tankers; and the U-tankers known by class and type
+/// (`DockKind::tanker`: the scripted supply units and the U-tanker submarines of the player's
+/// side), counted.
 #[test]
 #[ignore]
 fn real_world_supply_points() {
@@ -522,6 +524,25 @@ fn real_world_supply_points() {
             }
         }
         let n = |k: DockKind| by.get(&format!("{k:?}")).map_or(0, |s| s.len());
+        let mut tankers = std::collections::BTreeSet::new();
+        for year in 1940..=1944 {
+            let t = CampaignTime::parse(&format!("{year}-06-01T12:00")).unwrap();
+            for p in supply_points(&campaign.spawns_in(t, &Area::World, 1), 2, "German") {
+                if p.own_side && p.kind.tanker() {
+                    tankers.insert(p.name);
+                }
+            }
+        }
+        println!(
+            "{label}: U-tankers by class and type {} {:?}",
+            tankers.len(),
+            tankers
+        );
+        if label == "stock" {
+            assert!(tankers.is_empty(), "stock has no U-tankers");
+        } else {
+            assert!(!tankers.is_empty(), "{label}: no U-tanker by class");
+        }
         println!(
             "{label}: home bases {}, foreign ports {} {:?}, supply ships {} {:?}, U-tankers {}",
             n(DockKind::Base),
@@ -542,8 +563,8 @@ fn real_world_supply_points() {
     });
 }
 
-/// A U-tanker's torpedoes on a real Type VIIC of 1942 with an empty bow store: four air
-/// torpedoes (the fit's `G7a` kind) into the first four places, nothing elsewhere (mod-pack
+/// A U-tanker's torpedoes on a real Type VIIC of 1942 with an empty bow store: four of the
+/// kind named (here the fit's `G7a`) into the first four places, nothing elsewhere (mod-pack
 /// documentation, `opensh_sim::weapons::WeaponsState::restock_tanker`).
 #[test]
 #[ignore]
@@ -562,6 +583,7 @@ fn real_world_tanker_supply() {
             panic!("{label}: not a torpedo");
         };
         let g7a = g7a.type_index;
+        let g7a_name = fit.kinds[air].name.clone();
         fit.fore_reserve.clear();
         let mut w = WeaponsState::default();
         w.register_fit("SSTypeVIIC", fit);
@@ -572,7 +594,10 @@ fn real_world_tanker_supply() {
         };
         w.on_spawn(UnitId(0), &boat);
         let before = w.reserves(UnitId(0));
-        assert_eq!(w.restock_tanker(UnitId(0), 4), TANKER_PLACES);
+        assert_eq!(
+            w.restock_tanker(UnitId(0), 4, Some(&g7a_name)),
+            TANKER_PLACES
+        );
         let stores = w.stores(UnitId(0));
         println!(
             "{label}: VIIC stores {before:?} -> {:?}, bow store {:?} (G7a type {g7a})",

@@ -452,7 +452,7 @@ mod tests {
                 format!("{}: {}", id(own::RULES_PROFILE), id(own::OPENSH_PLUS)),
                 format!("{}: {}", id(own::RULES_ESCORTS), id(own::HARD)),
                 format!("{}: {}", id(own::SWITCH_LABELS + 1), id(own::OFF)),
-                format!("{}: {}", id(own::SWITCH_LABELS + 15), id(own::ON)),
+                format!("{}: {}", id(own::SWITCH_LABELS + 16), id(own::ON)),
                 format!("{}:", id(own::RULES_TUNABLES)),
                 "guns.ai_ranging_start = 12".to_string(),
             ]

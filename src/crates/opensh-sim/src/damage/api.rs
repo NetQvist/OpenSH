@@ -133,6 +133,19 @@ impl DamageState {
         }
     }
 
+    /// Restores `share` (0..1) of a unit's hull hit points, its structural damage never below
+    /// none (a U-tanker's hull work, `supplies::top_up`): no flooding, leak, equipment or
+    /// compartment is made good.
+    pub fn restore_hit_points(&mut self, id: UnitId, share: f64) {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return;
+        };
+        let Some(hull) = row.hull else {
+            return;
+        };
+        row.damage = (row.damage - share.clamp(0.0, 1.0) * hull.hit_points).max(0.0);
+    }
+
     /// Scripted damage (the headless script's `damage` / `sink`): raises a unit's structural
     /// damage to `share` (0..1) of its hull's hit points; at 1 the hull breaks as under a
     /// critical hit (every compartment floods, a ship's girder breaks amidships). Never

@@ -1,10 +1,13 @@
 use super::*;
 
 impl WorldRun {
-    /// Docking: the boat surfaced and stopped within reach of a supply point gets the dock
-    /// prompt, then the supply runs [`world::resupply::SUPPLY_MINUTES`] and is handed over
-    /// unless she moves off, dives or the enemy has her detected (the data's crew lines
-    /// 4607–4611, 4615; `documentation/campaign/living-world.md`, "Resupply").
+    /// Docking: the end page's base (the first naval base of the world's list within 25 km,
+    /// [`Self::offer_end`]) and, when it is a U-tanker, its supply while the patrol goes on
+    /// ([`Self::end_page_tanker`]); the dock prompt at a port the boat lies in, and with the
+    /// extra `mid_patrol_refit` the refit at a port or beside a supply ship, handed over after
+    /// [`world::resupply::SUPPLY_MINUTES`] unless she moves off, dives or the enemy has her
+    /// detected (the data's crew lines 4607-4611, 4615; `documentation/campaign/living-world.md`,
+    /// "Resupply").
     pub(super) fn dock(
         &mut self,
         state: &mut SimState,
@@ -24,11 +27,13 @@ impl WorldRun {
         let boat = origin.offset(body.position);
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
         let points = self.supply_points_near(state, campaign, t, centre, surfaced, true);
-        self.offer_end(&points, boat, surfaced);
+        let base = self.offer_end(&points, boat, surfaced);
+        let tanker = base.filter(|p| p.kind.tanker());
+        self.end_page_tanker(state, vfs, player, tanker.as_ref(), t);
     }
 
-    /// The supply operation of [`Self::dock`] (the observed docking at a harbour or beside
-    /// a tanker or supply ship).
+    /// The port docking of [`Self::dock`] (stopped in a harbour: the dock prompt) and the
+    /// extra `mid_patrol_refit`'s refit at a port or beside a supply ship.
     fn dock_supply(
         &mut self,
         state: &mut SimState,
@@ -48,7 +53,11 @@ impl WorldRun {
             self.left_start = true;
         }
         let surfaced = opensh_sim::physics::SubmarineParams::surfaced(&body);
-        let points = self.supply_points_near(state, campaign, t, centre, surfaced, false);
+        let refit = mid_patrol_refit(state);
+        // The ports always (the dock prompt); the supply ships only for the extra's refit;
+        // never the U-tanker submarines (their supply comes from the end page).
+        let mut points = self.supply_points_near(state, campaign, t, centre, surfaced, false);
+        points.retain(|p| p.kind.docks(refit));
         let distance = |p: &SupplyPoint| p.position.horizontal_distance(boat);
         let near = points
             .iter()
@@ -57,7 +66,7 @@ impl WorldRun {
             .cloned();
         let stopped = body.speed.abs() <= self.rules.max_speed_kn * KNOT;
         let beside = near.as_ref().filter(|_| stopped).map(|p| p.name.as_str());
-        // Near a supply point at sea but not lying beside it: the crew says so, once.
+        // Near a supply ship but not lying beside it: the crew says so, once.
         let approaching = points
             .iter()
             .filter(|p| p.kind.at_sea() && distance(p) <= world::resupply::APPROACH_M)
@@ -92,7 +101,7 @@ impl WorldRun {
             return;
         }
         if let Some(point) = near {
-            self.begin_docking(state, player, &point, t);
+            self.begin_docking(&point, t, refit);
         }
     }
 
@@ -100,17 +109,95 @@ impl WorldRun {
     /// "Which base" (A), round 9): the first of the world's list within [`END_REACH_M`] of
     /// the surfaced boat, not the nearest (`world::end_page_base`): a land base of the
     /// player's side, the home base included, or in the packs a scripted U-tanker or supply
-    /// ship of class `NavalBase`, at any speed. Kept for the career's `LeaveAtSea`; no prompt
-    /// of its own (the end page opens only from the pause page's Exit Patrol).
-    fn offer_end(&mut self, points: &[SupplyPoint], boat: WorldPos, surfaced: bool) {
-        self.reach = world::end_page_base(points, boat, END_REACH_M)
+    /// ship of class `NavalBase`, or a U-tanker submarine, at any speed. Kept for the career's
+    /// `LeaveAtSea`, and returned: a U-tanker supplies the boat ([`Self::end_page_tanker`]).
+    fn offer_end(
+        &mut self,
+        points: &[SupplyPoint],
+        boat: WorldPos,
+        surfaced: bool,
+    ) -> Option<SupplyPoint> {
+        let base = world::end_page_base(points, boat, END_REACH_M)
             .filter(|_| surfaced)
+            .cloned();
+        self.reach = base
+            .as_ref()
             .map(|p| (p.name.clone(), p.kind == DockKind::ForeignPort));
+        base
+    }
+
+    /// The end page's base is the U-tanker `tanker` (`None`: no U-tanker is): as the patrol
+    /// goes on (the end page's "Continue mission") it supplies the boat at once, once in each
+    /// reach, or says why not (`ResupplyState::end_page_tanker`: the boat's type, the days
+    /// since the last supply, the weather at the boat). Known by class and type alone
+    /// (`DockKind::tanker`), never by the dock line's text.
+    pub(super) fn end_page_tanker(
+        &mut self,
+        state: &mut SimState,
+        vfs: &Vfs,
+        player: UnitId,
+        tanker: Option<&SupplyPoint>,
+        t: CampaignTime,
+    ) {
+        let boat_type = opensh_sim::supplies::boat_type(state, player);
+        let outcome = self.resupply.end_page_tanker(
+            &self.rules,
+            tanker.map(|p| p.name.as_str()),
+            t,
+            (self.wind, self.fog),
+            boat_type,
+        );
+        let got = match outcome {
+            world::TankerOutcome::Quiet => return,
+            world::TankerOutcome::Refused(why) => {
+                let text = why.text(&self.texts);
+                self.say(t, text);
+                return;
+            }
+            world::TankerOutcome::Supplied(got) => got,
+        };
+        let Some(point) = tanker else {
+            return;
+        };
+        let text = match got.torpedoes {
+            // The packs' U-tanker.
+            Some(n) => {
+                let kind = tanker_torpedo_kind(state, &point.name);
+                if kind.is_none() {
+                    tracing::info!(
+                        "U-tanker {}: no torpedo type in its data; the boat's most common",
+                        point.name
+                    );
+                }
+                let loaded = opensh_sim::supplies::top_up(
+                    state,
+                    player,
+                    got.fuel,
+                    n as usize,
+                    kind.as_deref(),
+                    got.hull,
+                ) as u32;
+                got.text(&self.texts, loaded)
+            }
+            // Stock's rule: everything back to the loadout but repairs.
+            None => {
+                let loaded = opensh_sim::supplies::tanker_refill(state, player);
+                if got.ammunition {
+                    opensh_sim::supplies::rearm_guns(vfs, state, player, t.date_code());
+                }
+                world::fill(
+                    &self.texts.text(world::text_ids::OWN_SUPPLIED),
+                    &[point.name.clone(), loaded.to_string()],
+                )
+            }
+        };
+        self.say(t, text);
+        self.stats.supplies += 1;
     }
 
     /// The supply points the boat may dock at (none while she is not `surfaced`): the
-    /// ports and tenders of the campaign around `centre`, and the U-tankers of the
-    /// simulation.
+    /// ports and supply units of the campaign around `centre`, and the U-tanker submarines
+    /// of the simulation.
     pub(super) fn supply_points_near(
         &self,
         state: &SimState,
@@ -158,15 +245,10 @@ impl WorldRun {
         points
     }
 
-    /// Docking at `point` begins: the dock prompt, the port the patrol ends in, a
-    /// tanker's refusal, else the crew's lines and the supply operation started.
-    pub(super) fn begin_docking(
-        &mut self,
-        state: &SimState,
-        player: UnitId,
-        point: &SupplyPoint,
-        t: CampaignTime,
-    ) {
+    /// Docking at port or supply ship `point` begins: the dock prompt, the port the patrol
+    /// may end in; with the extra `mid_patrol_refit` (`refit`) the crew's lines and the refit
+    /// started. Without it a port offers only the end ("Dock at") or going on, unrefitted.
+    pub(super) fn begin_docking(&mut self, point: &SupplyPoint, t: CampaignTime, refit: bool) {
         self.resupply.docked_at = Some(point.name.clone());
         if point.kind.ends_patrol() {
             self.port = Some(point.name.clone());
@@ -174,17 +256,8 @@ impl WorldRun {
         }
         let prompt = world::resupply::dock_prompt(&self.texts, &point.name);
         self.say(t, prompt);
-        if point.kind == DockKind::Tanker {
-            let boat_class = state.class_of(player).name.clone();
-            let wind = opensh_sim::weather::wind_speed(state).unwrap_or(0.0);
-            if let Err(why) =
-                self.resupply
-                    .tanker_check(&self.rules, t, wind, self.fog, &boat_class)
-            {
-                let text = why.text(&self.texts);
-                self.say(t, text);
-                return;
-            }
+        if !point.kind.refits(refit) {
+            return;
         }
         let docking = self.texts.text(world::text_ids::DOCKING);
         self.say(t, docking);
@@ -193,7 +266,7 @@ impl WorldRun {
         self.resupply.start_operation(&point.name, t);
     }
 
-    /// The supply at `point` is complete: what it gives goes aboard.
+    /// The extra's refit at `point` is complete: a full refit goes aboard.
     pub(super) fn hand_over(
         &mut self,
         state: &mut SimState,
@@ -204,40 +277,44 @@ impl WorldRun {
     ) {
         let done = self.texts.text(world::text_ids::SUPPLY_COMPLETED);
         self.say(t, done);
-        let date = t.date_code();
-        if point.kind == DockKind::Tanker {
-            let got = self.resupply.take_tanker(&self.rules, t);
-            let text = match got.torpedoes {
-                // The packs' U-tanker.
-                Some(n) => {
-                    let loaded = opensh_sim::supplies::top_up(
-                        state, player, got.fuel, n as usize, got.repair,
-                    ) as u32;
-                    got.text(&self.texts, loaded)
-                }
-                // Stock's rule: everything back to the loadout but repairs.
-                None => {
-                    let loaded = opensh_sim::supplies::tanker_refill(state, player);
-                    if got.ammunition {
-                        opensh_sim::supplies::rearm_guns(vfs, state, player, date);
-                    }
-                    world::fill(
-                        &self.texts.text(world::text_ids::OWN_SUPPLIED),
-                        &[point.name.clone(), loaded.to_string()],
-                    )
-                }
-            };
-            self.say(t, text);
-        } else {
-            self.resupply.take_port();
-            let loaded = opensh_sim::supplies::refit(state, player);
-            opensh_sim::supplies::rearm_guns(vfs, state, player, date);
-            let line = world::fill(
-                &self.texts.text(world::text_ids::OWN_REFIT),
-                &[point.name.clone(), loaded.to_string()],
-            );
-            self.say(t, line);
-        }
+        self.resupply.take_port();
+        let loaded = opensh_sim::supplies::refit(state, player);
+        opensh_sim::supplies::rearm_guns(vfs, state, player, t.date_code());
+        let line = world::fill(
+            &self.texts.text(world::text_ids::OWN_REFIT),
+            &[point.name.clone(), loaded.to_string()],
+        );
+        self.say(t, line);
         self.stats.supplies += 1;
     }
+}
+
+/// OpenSH's own extra `mid_patrol_refit` (off in Faithful): a port or a supply ship
+/// alongside refits the boat in full and the patrol goes on. Off, a port only ends the
+/// patrol ("Dock at") or lets it go on unrefitted.
+pub(super) fn mid_patrol_refit(state: &SimState) -> bool {
+    state
+        .fidelity
+        .on(opensh_sim::fidelity::Switch::MidPatrolRefit)
+}
+
+/// The torpedo type a U-tanker of the simulation named `name` hands over: the kind most
+/// loaded in its tubes (the data's loadout of the unit); `None` when it carries none (every
+/// set's U-tanker classes: no torpedo loadout) or is no unit of the simulation (a scripted
+/// supply unit), and the boat's most common kind goes aboard.
+fn tanker_torpedo_kind(state: &SimState, name: &str) -> Option<String> {
+    let i = state
+        .units
+        .iter()
+        .position(|u| u.alive && !u.player && u.name == name)?;
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for t in state.weapons.tubes(UnitId(i as u32)) {
+        if let Some(k) = t.loaded {
+            *count.entry(k).or_default() += 1;
+        }
+    }
+    count
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+        .map(|(k, _)| k)
 }

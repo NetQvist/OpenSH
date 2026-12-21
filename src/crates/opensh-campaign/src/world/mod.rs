@@ -43,12 +43,13 @@ pub use reports::{
     radio_decay_min, radio_plot,
 };
 pub use resupply::{
-    DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
-    WorldOrder, end_page_base, is_tanker, supply_points, world_order,
+    DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerOutcome,
+    TankerSupply, WorldOrder, end_page_base, is_tanker, supply_points, tanker_supplies_type,
+    world_order,
 };
 
 /// The living world's per-set switches the data cannot express (the profile's
-/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and
+/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]` and
 /// `[HQ REPLIES]`; read by
 /// the game, `opensh::profile::world_rules`). The defaults are stock's (the observer,
 /// 2026-12-14: no intercept orders, no wolfpack messages, no reports of other boats'
@@ -71,6 +72,10 @@ pub struct WorldRules {
     pub grounding_fog_level: Option<i64>,
     /// The packs' U-tanker rules ([`ResupplyRules::pack_tanker`]).
     pub pack_tanker: bool,
+    /// The U-tanker's amounts and limits (the profile's `[RESUPPLY]` `TankerMinDays`,
+    /// `TankerFuelShare`, `TankerMaxTorpedoes`, `TankerMaxWind`, `TankerHull`; missing keys
+    /// keep [`ResupplyRules::default`]'s); its `pack_tanker` is [`Self::pack_tanker`]'s.
+    pub tanker: ResupplyRules,
     /// The packs' status-answer odds and trouble limits (the profile's `[HQ REPLIES]`,
     /// [`crate::career::hq::HqReplyRules`]).
     pub hq: crate::career::hq::HqReplyRules,

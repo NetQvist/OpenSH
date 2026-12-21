@@ -918,19 +918,21 @@ impl WeaponsState {
     }
 
     /// A U-tanker's torpedoes: up to `n` into the empty places among the first
-    /// [`TANKER_PLACES`] of the bow room's internal store, of the boat's air (steam, `G7a`)
-    /// kind, else the kind most common aboard (mod-pack documentation, clean-room rewrite,
-    /// `oae/hsie-patch-v16b1`, `gwx/kc-manual`: "1-4 air torpedoes, loaded only into the
-    /// first 4 slots of the fore internal reserve"). Returns how many went in.
-    pub fn restock_tanker(&mut self, id: UnitId, n: usize) -> usize {
+    /// [`TANKER_PLACES`] of the bow room's internal store (mod-pack documentation, clean-room
+    /// rewrite, `oae/hsie-patch-v16b1`, `gwx/kc-manual`: "loaded only into the first 4 slots
+    /// of the fore internal reserve"), of the kind named `kind` (the U-tanker's own, case
+    /// ignored) when the boat carries it, else of the kind most common aboard. Returns how
+    /// many went in.
+    pub fn restock_tanker(&mut self, id: UnitId, n: usize, kind: Option<&str>) -> usize {
         let Some(Some(l)) = self.launchers.get_mut(id.index()) else {
             return 0;
         };
-        let air = l
-            .kinds
-            .iter()
-            .position(|k| k.name.to_ascii_lowercase().starts_with("g7a"));
-        let Some(kind) = air.or_else(|| common_kind(l)) else {
+        let named = kind.and_then(|name| {
+            l.kinds
+                .iter()
+                .position(|k| k.name.eq_ignore_ascii_case(name.trim()))
+        });
+        let Some(kind) = named.or_else(|| common_kind(l)) else {
             return 0;
         };
         let mut put = 0;
@@ -1052,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tanker_loads_air_torpedoes_into_the_first_four_bow_places() {
+    fn a_tanker_loads_its_torpedoes_into_the_first_four_bow_places() {
         let torpedo = |name: &str| UnitClass {
             name: name.into(),
             model: "torpedo.dat".into(),
@@ -1088,13 +1090,19 @@ mod tests {
         let mut w = WeaponsState::default();
         w.register_fit("TestBoat", fit);
         w.on_spawn(UnitId(0), &boat);
-        // Places 1..3 of the bow store take G7a (kind 1); 4, 5 and the stern stay empty.
-        assert_eq!(w.restock_tanker(UnitId(0), 4), 3);
+        // A kind the boat does not carry, or none named: the kind most common aboard (G7e).
+        let mut other = w.clone();
+        assert_eq!(other.restock_tanker(UnitId(0), 2, Some("G7e_TIII")), 2);
+        let l = other.launchers[0].as_ref().unwrap();
+        assert_eq!(l.fore_reserve[..4], [Some(0), Some(0), Some(0), None]);
+        // Places 1..3 of the bow store take the named G7a (kind 1); 4, 5 and the stern stay
+        // empty.
+        assert_eq!(w.restock_tanker(UnitId(0), 4, Some("g7a_ti")), 3);
         let l = w.launchers[0].as_ref().unwrap();
         assert_eq!(l.fore_reserve[..4], [Some(0), Some(1), Some(1), Some(1)]);
         assert!(l.fore_reserve[4..].iter().all(Option::is_none));
         assert_eq!(w.reserves(UnitId(0)), (4, 0));
-        assert_eq!(w.restock_tanker(UnitId(0), 4), 0);
+        assert_eq!(w.restock_tanker(UnitId(0), 4, None), 0);
     }
 
     #[test]

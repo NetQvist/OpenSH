@@ -205,6 +205,8 @@ switches! {
     HqSinkingReplies = "hq_sinking_replies", Extra;
     /// Under the packs' deck-reload rule an enemy held near the boat stops the deck transfer and the crew secures the deck.
     DeckWorkEnemyWatch = "deck_work_enemy_watch", Extra;
+    /// Ports, foreign ports and supply ships alongside refit the boat in full (torpedoes, fuel, repairs, guns) and the patrol goes on.
+    MidPatrolRefit = "mid_patrol_refit", Extra;
 }
 
 impl Switch {
@@ -410,6 +412,7 @@ mod tests {
             ("convoy_scatter", Switch::ConvoyScatter),
             ("hq_sinking_replies", Switch::HqSinkingReplies),
             ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
+            ("mid_patrol_refit", Switch::MidPatrolRefit),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

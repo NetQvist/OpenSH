@@ -12,7 +12,10 @@
   units in groups; then random, scripted, land layer; then record order), so in the packs a
   scripted U-tanker or supply ship of class `NavalBase` in reach is named before a land base;
   else Return to base, or at 100 % realism Abandon Career ("Requests and outcomes at sea"
-  below; `living-world.md`, "Resupply").
+  below; `living-world.md`, "Resupply"). A U-tanker as that base (known by class and type)
+  supplies the boat while the patrol goes on. Lying in a port, the dock prompt's "Dock at"
+  ends the patrol there; its Continue mission goes on with no refit (a refit at sea only with
+  OpenSH's own extra `mid_patrol_refit`, off in Faithful).
   `PatrolTracker::arrival_ends` (off in the game) keeps the older rule: the tracker ends
   the patrol itself at the orders' base, surfaced within `BASE_RADIUS_M` of the departure
   point after being twice that far away;

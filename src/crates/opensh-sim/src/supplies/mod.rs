@@ -333,16 +333,26 @@ pub fn rearm_guns(vfs: &opensh_vfs::Vfs, state: &mut SimState, id: UnitId, date:
     crate::guns::stock::stock_player(vfs, state, id, date);
 }
 
-/// Tops a boat up from a U-tanker alongside: fuel up to `fuel` (a share of the tanks; never
-/// down), up to `torpedoes` air torpedoes into the empty places among the first four of
-/// the bow room's store (`WeaponsState::restock_tanker`), and `repair` (0..1) of the hull's
-/// damage made good. Returns the torpedoes taken aboard (`opensh_campaign::world`,
-/// resupply; `documentation/campaign/living-world.md`, "Resupply").
-pub fn top_up(state: &mut SimState, id: UnitId, fuel: f64, torpedoes: usize, repair: f64) -> usize {
+/// Tops a boat up from a U-tanker: `fuel` (a share of the tanks) added, capped at full; up
+/// to `torpedoes` torpedoes of the kind named `kind` (else the boat's most common kind) into
+/// the empty places among the first four of the bow room's store
+/// (`WeaponsState::restock_tanker`); `hull` (a share of the hull's hit points) restored,
+/// capped, with no equipment, flooding or crew made good
+/// (`DamageState::restore_hit_points`). Returns the torpedoes taken aboard
+/// (`opensh_campaign::world`, resupply; `documentation/campaign/living-world.md`,
+/// "Resupply").
+pub fn top_up(
+    state: &mut SimState,
+    id: UnitId,
+    fuel: f64,
+    torpedoes: usize,
+    kind: Option<&str>,
+    hull: f64,
+) -> usize {
     let row = state.supplies.row_mut(id);
-    row.fuel = row.fuel.max(fuel.clamp(0.0, 1.0));
-    state.damage.repair_hull(id, repair);
-    state.weapons.restock_tanker(id, torpedoes)
+    row.fuel = (row.fuel + fuel.max(0.0)).min(1.0).max(row.fuel);
+    state.damage.restore_hit_points(id, hull);
+    state.weapons.restock_tanker(id, torpedoes, kind)
 }
 
 /// What the tick needs of a boat's class (copied, so the state stays borrowable without
@@ -706,14 +716,18 @@ mod tests {
         );
         assert_eq!(s.weapons.reserves(id), (1, 0));
         s.supplies.set_fuel(id, 0.1);
-        // The packs' tanker: fuel up to 30 %, 3 torpedoes rolled.
-        assert_eq!(top_up(&mut s, id, 0.3, 3, 0.25), 3);
-        assert_eq!(s.supplies.fuel(id), 0.3);
+        assert!(s.damage.script_damage(id, 0.5));
+        let hull = s.damage.integrity(id);
+        // The packs' tanker: 30 % of the tanks added, 3 torpedoes drawn, 10 % of the hull.
+        assert_eq!(top_up(&mut s, id, 0.3, 3, None, 0.1), 3);
+        assert!((s.supplies.fuel(id) - 0.4).abs() < 1e-12);
         assert_eq!(s.weapons.reserves(id), (4, 0));
-        // Never down; only the empty places among the bow store's first four.
-        s.supplies.set_fuel(id, 0.6);
-        assert_eq!(top_up(&mut s, id, 0.3, 4, 0.25), 0);
-        assert_eq!(s.supplies.fuel(id), 0.6);
+        assert!((s.damage.integrity(id) - (hull + 0.1)).abs() < 1e-9);
+        // Capped at full; only the empty places among the bow store's first four.
+        s.supplies.set_fuel(id, 0.9);
+        assert_eq!(top_up(&mut s, id, 0.3, 4, None, 1.0), 0);
+        assert_eq!(s.supplies.fuel(id), 1.0);
+        assert_eq!(s.damage.integrity(id), 1.0);
         // A port: everything full (the fifth bow place too).
         s.supplies.set_fuel(id, 0.2);
         assert_eq!(refit(&mut s, id), 1);

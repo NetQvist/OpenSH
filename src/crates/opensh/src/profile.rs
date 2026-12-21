@@ -221,8 +221,9 @@ pub fn report_rules(
 
 /// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
 /// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `BoatKillReports`,
-/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and
-/// `[HQ REPLIES]` ([`hq_reply_rules`]) (missing keys: stock's, off).
+/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]` `PackTanker` and the
+/// U-tanker's values ([`tanker_rules`]) and `[HQ REPLIES]` ([`hq_reply_rules`]) (missing
+/// keys: stock's, off).
 pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
     let flag = |section: &str, key: &str| {
         settings.get_bool(section, key).is_some_and(|r| {
@@ -250,8 +251,58 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
                 r.value
             }),
         pack_tanker: flag("RESUPPLY", "PackTanker"),
+        tanker: tanker_rules(settings),
         hq: hq_reply_rules(settings),
     }
+}
+
+/// The U-tanker's amounts and limits (`opensh_campaign::world::ResupplyRules`): profile
+/// `[RESUPPLY]` `TankerMinDays` (calendar days), `TankerFuelShare` (0..1 of the tanks),
+/// `TankerMaxTorpedoes` (at least 1), `TankerMaxWind` (m/s), `TankerHull` (fewest, most whole
+/// percent of the hull's hit points); missing or out-of-range keys keep the defaults.
+pub fn tanker_rules(settings: &ProfileSettings) -> opensh_campaign::world::ResupplyRules {
+    const RESUPPLY: &str = "RESUPPLY";
+    let mut rules = opensh_campaign::world::ResupplyRules::default();
+    let value = |key: &str, ok: &dyn Fn(f64) -> bool| {
+        settings
+            .get_f64(RESUPPLY, key)
+            .filter(|r| ok(r.value))
+            .map(|r| {
+                log_value(key, &r);
+                r.value
+            })
+    };
+    if let Some(v) = value("TankerMinDays", &|v| v >= 0.0) {
+        rules.tanker_min_days = v;
+    }
+    if let Some(v) = value("TankerFuelShare", &|v| (0.0..=1.0).contains(&v)) {
+        rules.tanker_fuel_share = v;
+    }
+    if let Some(v) = value("TankerMaxWind", &|v| v >= 0.0) {
+        rules.max_wind = v;
+    }
+    if let Some(r) = settings
+        .get_i64(RESUPPLY, "TankerMaxTorpedoes")
+        .filter(|r| r.value >= 1)
+    {
+        log_value("TankerMaxTorpedoes", &r);
+        rules.tanker_torpedoes.1 = u32::try_from(r.value).unwrap_or(u32::MAX);
+    }
+    if let Some(r) = settings.get_list(RESUPPLY, "TankerHull") {
+        let p: Vec<u32> = r
+            .value
+            .iter()
+            .filter_map(|v| v.trim().parse().ok())
+            .collect();
+        if let [lo, hi] = p[..]
+            && lo <= hi
+            && hi <= 100
+        {
+            log_value("TankerHull", &r);
+            rules.tanker_hull = (lo, hi);
+        }
+    }
+    rules
 }
 
 /// The packs' status-answer rules (`opensh_campaign::career::hq::HqReplyRules`): profile
