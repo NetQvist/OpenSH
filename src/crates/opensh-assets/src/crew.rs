@@ -16,15 +16,17 @@
 //!   [`Model::crew_sockets`].
 //! - **Animation**: a figure's pose is a vertex morph of the whole body (decoded here, see
 //!   [`BodyMorph`]) plus node tracks for the head, headgear and binocular sockets. Clips are
-//!   **baked** once per data set ([`BakedClip`]): the body at a fixed rate as ready meshes
-//!   shared by every figure that plays the clip, so a figure only picks a frame and poses
-//!   its few nodes each frame.
+//!   **baked** once per data set ([`BakedClip`]): the body at the morph's own key times
+//!   (blended linearly between them) as quantised poses shared by every figure that plays
+//!   the clip, so a figure only picks two frames and poses its few nodes each frame.
 //! - **Reactions** ([`graph`]): a station's state graph is decoded and run per figure
 //!   ([`graph::GraphRunner`]) from what happens on the boat ([`CrewCues`]: the boat's
 //!   situation, orders, shocks, who is talking); a clip that starts from the current pose
 //!   (the data's track flag) runs on from the figure's pose, any other cross-fades.
 //!   Gun crews follow their gun through the socket's driver clip (the loader's `…_fire`
-//!   clip from the end of his gun's reload).
+//!   clip from the end of his gun's reload). Above the data's character-animation
+//!   compression ([`CrewCues::quick`]) the clip on show plays out and holds while the
+//!   graph moves on one step a tick, its clips counting as played at once.
 //! - **Faces** ([`face`]) and **lip-sync** ([`lips`]): expression and mouth morphs of the
 //!   head, blinking, the mouth from the voice line's lip-sync keys.
 
@@ -78,16 +80,9 @@ use crate::model::{AssetCache, MeshAsset, Model, ModelBuilder, build_mesh};
 pub const CREW_DIR: &str = "data/Crew";
 /// Controller class naming a socket's state graph.
 pub const STATE_CONTROLLER_CLASS: &str = "StateMachineCtl";
-/// Rate (frames per second) at which body morphs are baked. *Our choice*: the data's morph
-/// keys are 0.04–0.16 s apart; 12 per second keeps the slow idle motion smooth at a few
-/// MB per clip.
-pub const BAKE_RATE: f64 = 12.0;
-/// Steps between two baked frames at which the body is blended (*our choice*: with
-/// [`BAKE_RATE`] about 100 poses a second, so the body moves smoothly at any frame rate
-/// while a figure's mesh is rewritten at most that often).
-pub const BODY_BLEND_STEPS: u8 = 8;
-/// Most baked frames per clip (*our choice*; caps the memory of long clips).
-pub const MAX_BAKED_FRAMES: usize = 64;
+/// Baked body frames closer together than this (seconds) are one (*our choice*: keys at
+/// the same time, or a key at the clip's end).
+pub const BAKE_TIME_EPSILON: f64 = 1e-4;
 /// The body's socket for the head.
 pub const HEAD_SOCKET: &str = "01_DMY_Head";
 /// The head's socket for headgear (cap, headset).

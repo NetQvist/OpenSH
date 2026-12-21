@@ -143,6 +143,14 @@ impl CrewFigure {
         if time.is_finite() {
             self.clock = Some(time);
         }
+        // Above the data's `CharacterAnim` the clip on show plays out and holds, and the
+        // graph moves on without new clips (`CrewCues::quick`); back at or below it the
+        // graph's next clips start from the pose he holds.
+        let quick = cues.quick;
+        let was_quick = std::mem::replace(&mut self.runner.quick, quick);
+        if !quick {
+            self.runner.skipped = false;
+        }
         let turn_before = self.whole_turn();
         let start_span = self
             .playing
@@ -196,9 +204,23 @@ impl CrewFigure {
                 let fatigue = cues
                     .mood(self.station.compartment())
                     .map_or(0.0, |m| f64::from(m.fatigue).clamp(0.0, 1.0));
-                self.advance(&graph, cues, dt * (1.0 - TIRED_PACE * fatigue));
+                let dt = dt * (1.0 - TIRED_PACE * fatigue);
+                if quick {
+                    self.advance_quick(&graph, cues, dt);
+                } else {
+                    self.advance(&graph, cues, dt);
+                }
+            }
+        } else if quick && was_quick && !first {
+            // The idle loop's clip on show plays out and holds.
+            if let Some(p) = self.playing {
+                self.clip_time = (self.clip_time + dt).min(self.clips[p].0.duration());
             }
         } else {
+            if was_quick && !quick && !first {
+                // Back on the loop by the game clock, from the pose he held.
+                self.fade_from_here();
+            }
             self.idle_at(time);
         }
         self.sweep(dt as f32);
@@ -227,6 +249,7 @@ impl CrewFigure {
         self.stride.turn = 0.0;
         self.stride.heading = None;
         self.said.clear();
+        self.runner.skipped = false;
     }
 
     /// Poses the figure at `time` (at or a little after its last tick) from its state: the
@@ -242,6 +265,10 @@ impl CrewFigure {
         self.frac = (since / CREW_TICK) as f32;
         let at = match self.playing {
             _ if self.driver.is_some() => self.clip_time,
+            _ if self.graph.is_none() && !self.stride.walking && self.runner.quick => {
+                let d = self.playing.map_or(0.0, |p| self.clips[p].0.duration());
+                (self.clip_time + since).min(d)
+            }
             _ if self.graph.is_none() && !self.stride.walking => {
                 self.idle_at(time);
                 self.clip_time
@@ -347,6 +374,24 @@ impl CrewFigure {
         }
     }
 
+    /// One graph step of `dt` seconds under [`CrewCues::quick`]: what is queued counts as
+    /// played, the clip on show runs on to its end and holds, and the graph takes at most
+    /// one step ([`GraphRunner::quick_update`]) whose clips, interrupts and voice lines
+    /// are done at once. A man with no clip on show (back from a walk) takes his graph's
+    /// clips as when placed (*ours*: never the bare rest body).
+    fn advance_quick(&mut self, graph: &StateGraph, cues: &CrewCues, dt: f64) {
+        if self.playing.is_none() {
+            self.react(graph, cues, true);
+            return;
+        }
+        self.queue.clear();
+        if let Some(p) = self.playing {
+            self.clip_time = (self.clip_time + dt).min(self.clips[p].0.duration());
+        }
+        let played = self.finished();
+        self.runner.quick_update(graph, cues, self.station, played);
+    }
+
     /// The clip has played and nothing is queued.
     fn finished(&self) -> bool {
         match self.playing {
@@ -356,10 +401,13 @@ impl CrewFigure {
     }
 
     /// Runs the graph once; starts or queues the clips it asks for. True if a clip was
-    /// started or queued.
+    /// started or queued. Above the data's `CharacterAnim` ([`CrewCues::quick`]: a man
+    /// placed, or back from a walk) its voice lines count as said at once.
     fn react(&mut self, graph: &StateGraph, cues: &CrewCues, idle: bool) -> bool {
         let mut out = self.runner.update(graph, cues, self.station, idle);
-        self.said.append(&mut out.phrases);
+        if !self.runner.quick {
+            self.said.append(&mut out.phrases);
+        }
         // Nobody takes them in some hosts (the museum): keep the latest few.
         let over = self.said.len().saturating_sub(MAX_SAID);
         self.said.drain(..over);

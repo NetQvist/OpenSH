@@ -411,6 +411,10 @@ pub struct CrewCues {
     /// Living men per compartment (compartment id, count) from the crew page; a
     /// compartment not listed, or an empty list, has every post manned.
     pub men: Vec<(i64, usize)>,
+    /// The time compression is above the data's `[TIME COMPRESSION] CharacterAnim` (a
+    /// state): the clip playing runs to its end and holds, and the graphs' clip starts,
+    /// interrupts and voice lines count as done at once (`CrewFigure::tick`).
+    pub quick: bool,
 }
 
 impl CrewCues {

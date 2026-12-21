@@ -412,6 +412,7 @@ impl CueTracker {
                 .as_ref()
                 .and_then(|p| p.crew.as_ref())
                 .map_or_else(Vec::new, men),
+            quick: false,
         }
     }
 

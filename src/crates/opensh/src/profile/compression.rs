@@ -25,7 +25,8 @@ pub struct CompressionLimits {
     pub radio_report: u32,
     /// `SoundEffects`: above it no one-shot sound effect starts (loops go on).
     pub sound_effects: u32,
-    /// `CharacterAnim`: above it the crew's animations stand still.
+    /// `CharacterAnim`: above it the crew's clips play out and hold and their graphs start
+    /// no new ones (`CrewCues::quick`).
     pub character_anim: u32,
     /// `Particles`: above it no particle effect is drawn.
     pub particles: u32,

@@ -16,9 +16,9 @@ impl Scene3d {
         } = *input;
         self.catch_up_world(renderer, input);
         let lighting = self.light(renderer, input);
-        // Indoors: the room's camera, light and instances instead of the world's.
-        // The room's crew stands still with the outdoor figures (`CharacterAnim`).
-        let crew_time = self.crews.posed_time(time);
+        // Indoors: the room's camera, light and instances instead of the world's. The
+        // room's crew runs on the game clock; above `CharacterAnim` its cues hold its clips
+        // (`CrewCues::quick`).
         let compartments = input
             .snap
             .player
@@ -27,7 +27,7 @@ impl Scene3d {
         let room = match indoor_state(input) {
             Some((gauges, hull)) => {
                 self.interiors
-                    .frame(renderer, &gauges, hull, self.night, crew_time, compartments)
+                    .frame(renderer, &gauges, hull, self.night, time, compartments)
             }
             None => None,
         };

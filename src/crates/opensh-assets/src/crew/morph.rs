@@ -72,6 +72,28 @@ impl BodyMorph {
         Some(BodyMorph { keys, frames })
     }
 
+    /// The times a clip of `duration` seconds bakes this morph at: its start, every key
+    /// time inside the clip and its end (ascending, at least [`BAKE_TIME_EPSILON`] apart).
+    /// Between two of them [`Self::sample`] is linear, so blending the baked frames
+    /// linearly gives the morph itself.
+    pub fn bake_times(&self, duration: f64) -> Vec<f64> {
+        let d = if duration.is_finite() {
+            duration.max(0.0)
+        } else {
+            0.0
+        };
+        let mut times = vec![0.0];
+        for &(t, _) in &self.keys {
+            let t = f64::from(t);
+            let last = times[times.len() - 1];
+            if t >= last + BAKE_TIME_EPSILON && t <= d - BAKE_TIME_EPSILON {
+                times.push(t);
+            }
+        }
+        times.push(d);
+        times
+    }
+
     /// Positions at `t` seconds: linear between the keys' frames, held outside.
     pub fn sample(&self, t: f64) -> Vec<[f32; 3]> {
         let (first, last) = (self.keys[0], self.keys[self.keys.len() - 1]);
@@ -187,12 +209,14 @@ impl BodyFrame {
     }
 }
 
-/// A clip ready for figures: its node tracks and the body baked at [`BAKE_RATE`].
+/// A clip ready for figures: its node tracks and the body baked at the morph's key times
+/// ([`BodyMorph::bake_times`]).
 #[derive(Debug, Clone)]
 pub struct BakedClip {
     /// The clip (node tracks: head, headgear, binocular sockets).
     pub clip: Arc<Clip>,
-    /// Times of the baked frames (seconds, from 0 to the clip's duration).
+    /// Times of the baked frames (seconds, ascending, from 0 to the clip's duration; one
+    /// per body frame when the clip has a body morph).
     pub times: Vec<f64>,
     /// The body pose per baked frame (empty when the clip has no body morph: the figure
     /// keeps the rest body).
@@ -211,36 +235,65 @@ impl BakedClip {
 
     /// The baked frame nearest to `t` seconds into the clip.
     pub fn frame_at(&self, t: f64) -> usize {
-        let n = self.times.len();
-        if n < 2 {
-            return 0;
+        match self.frames_between(t) {
+            Some((_, j, x)) if x >= 0.5 => j,
+            Some((i, _, _)) => i,
+            None => 0,
         }
-        let d = self.duration();
-        if d <= 0.0 || !t.is_finite() {
-            return 0;
-        }
-        (((t / d).clamp(0.0, 1.0) * (n - 1) as f64).round() as usize).min(n - 1)
     }
 
     /// The baked frames around `t` seconds into the clip and the weight of the second:
-    /// `(i, j, w)` with `j = i + 1` between frames, `w` rounded to [`BODY_BLEND_STEPS`]ths
-    /// (`w` 0 and `i == j` on a frame).
+    /// `(i, j, w)` with `j = i + 1` between frames, `w` the share of the span between them
+    /// (`w` 0 and `i == j` on a frame). Not rounded: the data's shake clips move parts of
+    /// the body several metres a second between keys 0.04 s apart, so even a millisecond
+    /// off would show.
     pub fn frames_around(&self, t: f64) -> (usize, usize, f32) {
-        let n = self.times.len();
-        let d = self.duration();
-        if n < 2 || d <= 0.0 || !t.is_finite() {
+        let Some((i, j, x)) = self.frames_between(t) else {
             return (0, 0, 0.0);
-        }
-        let x = (t / d).clamp(0.0, 1.0) * (n - 1) as f64;
-        let steps = f64::from(BODY_BLEND_STEPS);
-        let x = (x * steps).round() / steps;
-        let i = (x.floor() as usize).min(n - 1);
-        let w = (x - i as f64) as f32;
-        if w <= 0.0 || i + 1 >= n {
+        };
+        let w = x as f32;
+        if w <= 0.0 {
             (i, i, 0.0)
+        } else if w >= 1.0 {
+            (j, j, 0.0)
         } else {
-            (i, i + 1, w)
+            (i, j, w)
         }
+    }
+
+    /// The baked frames around `t` (clamped into the clip) and the exact share of the way
+    /// from the first to the second (0..1); `None` without two frame times.
+    fn frames_between(&self, t: f64) -> Option<(usize, usize, f64)> {
+        let n = self.times.len();
+        if n < 2 || !t.is_finite() {
+            return None;
+        }
+        let t = t.clamp(self.times[0], self.times[n - 1]);
+        let j = self.times.partition_point(|&x| x <= t).clamp(1, n - 1);
+        let i = j - 1;
+        let span = self.times[j] - self.times[i];
+        let x = if span > 0.0 {
+            ((t - self.times[i]) / span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        Some((i, j, x))
+    }
+
+    /// The body's stored positions (engine frame) `t` seconds into the clip as a figure
+    /// shows them: the baked frames around `t` blended by [`Self::frames_around`]'s
+    /// weight. `None` without a body.
+    pub fn stored_at(&self, t: f64) -> Option<Vec<Vec3>> {
+        let (i, j, w) = self.frames_around(t);
+        let mut p = self.positions(i)?;
+        if j != i
+            && let Some(q) = self.positions(j)
+        {
+            for (a, b) in p.iter_mut().zip(q) {
+                *a = a.lerp(b, w);
+            }
+        }
+        Some(p)
     }
 
     /// The stored positions of frame `i` (engine frame).

@@ -39,10 +39,10 @@ response there. Test coverage includes `real_crew_rosters_assemble`.
 | `Station` | What a socket is for (`Chief`, `HelmAft`, `HelmFore`, `Navigator`, `Pump`, `Weapons`, `Radio`, `Sonar`, `Lookout`, `WatchOfficer`, `DeckGun`, `Flak`), its compartment and whether an officer stands there. |
 | `CrewSocket { node, name, station, alternate, graph, clip, watch_man }` | A `DMY_Soclu_*` node of a model (`Model::crew_sockets`, filled while building any model): its state graph or `ExtAnimCtl` clip, and a bridge socket's `WatchMan` record (`WatchMan`: sector, start heading, own sweep speed, active flag). `alternate`: the bridge's storm set (`POSR_*`, `UZOR`, with their own graphs `POSWatchR`/`UZOR` and clips), manned in a storm ("Bridge watch", below). `post()` names the bridge post both sets share (`pos_ne`, `uzo`); `watch()` the man's `Watch`. |
 | `assign(sockets, roster, fill)` | Which man stands where: officers by rank first, then men of the socket's compartment; `fill` sockets nobody is rostered for get a default look. A storm socket gets the look of its post's normal socket (the same man), none if that post is empty or either socket lacks its `WatchMan` record. |
-| `BodyMorph`, `BodyRest`, `BodyFrame`, `BakedClip` | The body's vertex morph decoded (dense or masked frames, i16 × scale + offset) and baked at 12 frames/s (at most 64 frames) as the stored positions quantised to 16 bits over the clip's bounds; `BodyRest` maps them onto the built body mesh and recomputes the normals (`mesh_for`). |
+| `BodyMorph`, `BodyRest`, `BodyFrame`, `BakedClip` | The body's vertex morph decoded (dense or masked frames, i16 × scale + offset) and baked at the morph's own key times (`BodyMorph::bake_times`: the clip's start, every key inside it and its end, the data's keys 0.04–0.24 s apart; however long the clip) as the stored positions quantised to 16 bits over the clip's bounds; a figure blends the two frames around its time linearly with the exact weight (the shake clips move parts of the body several metres a second between keys 0.04 s apart, so a rounded time would show; a moving figure's mesh is rewritten each frame), so the shown body is the morph itself within 5 mm (`BakedClip::stored_at`, `real_crew_bake_follows_the_morphs`); `BodyRest` maps them onto the built body mesh and recomputes the normals (`mesh_for`). |
 | `graph::StateGraph`, `GraphRunner` | A station's `StateMachineClass` decoded and run: event branches every update, polled branches when the queued clips have played, branches without clips followed at once (at most 16 a step). `reachable_clips` gives the clips of branches the runner can take (unmodelled conditions left out): those are baked. `UboatState InHarbor` / `InHarborNeutral` hold as long as the boat is in that port (the graphs loop their harbour clips through them); the other `UboatState` branches fire once when the state begins. `StopAnim <clip>` stops that clip where it stands (`GraphOutput::stops`): the packs' gramophone and trim-handle graphs use it on the rooms' props (`interiors.md`, "Props"). |
 | `graph::PropRunner`, `PropClip` | A prop's graph (a node's graph that is no crew station: `interiors.md`, "Props"), run on the same cues: the orders of an update take effect at the 20 Hz step at or before their time (`PROP_STEP`), a clip that runs out hands over to the next queued or to the graph's polled branches at its exact end, and with nothing playing the graph is polled each step. The prop shows the clip on it (`PropClip::at`): playing, held at its end, or where `StopAnim` stopped it. A function of the cue stream and its times, not of the frames; a time before the last starts it again from the graph's start. |
-| `CrewCues { state, orders, shock, collision, speaking, outcome, moods, watched, men }` | What the crew reacts to: `UboatState` (`BoatState`, with `ReadyForShakeSurface`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth), the boat's torpedo hitting or missing (`AttackOutcome`: `UboatState Hunter_Success` / `Hunter_Failed`), the men's fatigue and morale per compartment (`CompartmentMood`), the contact the bridge watch looks at (`Sighting`: its bearing from the bow now and whether it flies; for `IsContactTarget` and `RotateToTarget`), the living men per compartment (`men`: which seats are manned). Orders, shock, collision and outcome are events: one update; the boat's state, the watched contact and the rest are states. |
+| `CrewCues { state, orders, shock, collision, speaking, outcome, moods, watched, men, quick }` | What the crew reacts to: `UboatState` (`BoatState`, with `ReadyForShakeSurface`), acknowledged orders under the graphs' names (`Order X`, groups `AnyManeuver`, …, rudder value for `OrderPositiveVal/NegativeVal`), a shock strength for `OnHitGreaterThan`, a collision, who speaks (`IsTalking`, `HasExtMsg`, the mouth), the boat's torpedo hitting or missing (`AttackOutcome`: `UboatState Hunter_Success` / `Hunter_Failed`), the men's fatigue and morale per compartment (`CompartmentMood`), the contact the bridge watch looks at (`Sighting`: its bearing from the bow now and whether it flies; for `IsContactTarget` and `RotateToTarget`), the living men per compartment (`men`: which seats are manned), the time compression above `CharacterAnim` (`quick`: "Above the character-animation compression", below). Orders, shock, collision and outcome are events: one update; the boat's state, the watched contact and the rest are states. |
 | `Camera on` / `off`, `EyeballSetTarget CrtCamera` | The camera never feeds the crew (rule: the camera does not affect the world; `instructions/code-conventions.md`): `Camera on` never holds and `Camera off` always does, so no man turns to the player's eye; `EyeballSetTarget` (whose only target in the data is the player's eye) is ignored and the eyes look ahead. |
 | `eyes::EyeBall` | The heads' `EyeBall` controllers (one per eye node: up and down 7°, sideways 18°, 0.4 s from target to target, read as degrees and seconds, Likely) and the aim of an eye at a target within them (`gaze_to`, `clamp`, `turned`); nothing aims the eyes now (no game target). |
 | `GraphRunner::watch`, `CrewSocket::watch`, `Watch`, `Watch::facing`, `CrewSet::face_watch` | The bridge watch and contacts (below, "Bridge watch"). Each lookout and the watch officer has his socket's `WatchMan` sector, start heading and own sweep speed, and a rest heading: the way his socket faces (`Watch::facing`: the socket's −Y in the host model, read from the data, set by `face_watch`). Headings are bearings from the bow, clockwise, in the conning tower's frame (`GraphRunner::heading`; the figure's turn is his heading from his rest heading). `IsContactTarget` holds while there is a watched contact (argument `0`: a ship, `1`: an aircraft, none: any); `RotateToTarget` turns the man to face it (`Sweep::Target`) and keeps following its bearing. `IsWatchActive`, `IsWatchNotActive` and `IsAtMargin` are answered from his watch (below). |
@@ -212,22 +212,40 @@ the game's time (`catch_up`) on a fixed lattice of game time, `CREW_TICK` = 0.1 
 no clip sampling), each recorded cue at the first tick at or after it, and posed there
 (`pose`: the clip at its time plus the time since the tick, the cross-fade from its source
 clip sampled again, the turn and place between the last two ticks). A crew drawn every frame
-and one drawn only now run the same ticks and show the same men. Above the data's
-`[TIME COMPRESSION] CharacterAnim` (4 in all sets) the figures stand still
-(`Crews::freeze`, set by the window each frame): drawn at the game time they stopped at
-(`Crews::posed_time`, the rooms' crew and hanging items too), while the game is still
-recorded; back at or below it they catch up as after being unseen. Differences, documented:
+and one drawn only now run the same ticks and show the same men.
+
+**Above the character-animation compression.** While the time compression is above the
+data's `[TIME COMPRESSION] CharacterAnim` (*data*, `Main.cfg`: 4 in all sets;
+`CompressionLimits::character_anim`; *our reading*: strictly above, so ×4 still plays) the
+crew's cues say so (`CrewCues::quick`, set by the window each frame through `Crews::freeze`,
+outside and in the rooms, recorded with the other cues): each man's clip on show plays on
+to its end on the game clock and holds its last pose; what was queued behind it counts as
+played; the graph's clip starts, interrupts and voice lines count as done at once
+(`GraphRunner::quick_update`), so the graph moves on without playing them. It takes one
+step a tick at most (*ours*: a graph whose states wait on their clips' ends would otherwise
+run round its loop without end), so under a long stretch of compression a man's state is a
+random walk of his graph by his own seed (the runner's), the same however often he was
+drawn. Back at or below the threshold each man is in the state his graph reached and its
+next clips start from the pose he holds. A man with no clip on show (back from a walk, or
+placed) takes his graph's clips as when placed, its voice lines unsaid; a figure without a graph holds the clip of
+its idle loop it was in and goes back to the loop by the game clock afterwards, cross-faded;
+the walking clip and the gun crews' clips (driven by their gun) run as at any speed (*ours*).
+An unseen crew is caught up through the same ticks. The rooms' hanging items swing on the
+game clock at any compression (`interiors.md`).
+
+Differences, documented:
 more than `CREW_CATCH_UP` (120 s) unseen, the men are put back into their stations instead
 (`CrewFigure::reset`: graph state kept, the clip phased by the game clock as
 (game time + phase) mod length, walks at their ends), not replaying the idle branches'
 random picks; a clip change during a cross-fade fades from the clip, not from the blend;
-the crew runs on the game clock, so under time compression the men's clips run faster
-(above 120 s of game time per frame they are placed anew each frame); voice lines said in a
+the crew runs on the game clock, so up to `CharacterAnim` the men's clips run faster
+(above 120 s of game time per frame they are placed anew each frame, in the clips their
+graphs reached); voice lines said in a
 catch-up more than a second before now are dropped. The camera only decides which figures
-are drawn, never a pose or a place; the cues come from `opensh/src/world/crew/cues.rs`. Memory (stock, measured with `CrewKit::bytes`): a type VII
-command room's crew 21 MB (6 figures, 132 clips the graphs can reach, faces 1.7 MB); every
-room and boat of the set together 36 MB (was 360 MB with a mesh per baked frame). On the GPU
-one body and one face mesh per figure.
+are drawn, never a pose or a place; the cues come from `opensh/src/world/crew/cues.rs`. Memory (measured with `CrewKit::bytes`, `real_crew_bake_follows_the_morphs`): every
+room's and playable boat's crew of a set together 21–22 MB, of which the baked bodies of
+the 251–252 clips they can reach 18.5 MB (the morphs' own frames are fewer than 12 a
+second on average). On the GPU one body and one face mesh per figure.
 
 Viewer: `--interior 7 --crew` (every station of the room), `--unit <boat> --crew` (bridge
 and gun crews), `--crew-time <s>` (the crew runs that long), `--crew-cue calm|alarm|shake|

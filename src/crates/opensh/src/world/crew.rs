@@ -206,9 +206,10 @@ pub struct Crews {
     lips: cues::SpeechLips,
     /// This frame's cues ([`Crews::frame_cues`]).
     cues: CrewCues,
-    /// The game time the figures stand still at while the time compression is above the
-    /// data's `CharacterAnim` ([`Crews::freeze`]; `None`: they move).
-    frozen_at: Option<f64>,
+    /// The time compression is above the data's `CharacterAnim` ([`Crews::freeze`]): the
+    /// men's clips play out and their graphs move on without new clips
+    /// ([`CrewCues::quick`]).
+    quick: bool,
     /// The player's bridge is in a storm (the snapshot's `PlayerView::bridge_storm`, taken
     /// by [`Crews::draw_player`] and [`Crews::record_player`]).
     storm: bool,
@@ -241,21 +242,15 @@ pub struct CrewInput<'a> {
 }
 
 impl Crews {
-    /// Stops the figures' animations at game time `time` (`frozen`: the time compression
-    /// is above the data's `CharacterAnim`) or lets them move again; the game is still
-    /// recorded, so they catch up with it when they move again.
-    pub fn freeze(&mut self, frozen: bool, time: f64) {
-        self.frozen_at = if frozen {
-            Some(*self.frozen_at.get_or_insert(time))
-        } else {
-            None
-        };
-    }
-
-    /// The time the figures (outside and in the rooms) are posed at for the game time
-    /// `time`: the time they stood still at while frozen.
-    pub fn posed_time(&self, time: f64) -> f64 {
-        self.frozen_at.map_or(time, |f| f.min(time))
+    /// Whether the time compression is above the data's `CharacterAnim` (`above`, set by
+    /// the window each frame before [`Self::frame_cues`]). Above it the crew's cues say so
+    /// ([`CrewCues::quick`], outside and in the rooms): each man's clip runs to its end on
+    /// the game clock and holds its last pose, and his graph moves on with its clip
+    /// starts, interrupts and voice lines done at once. Recorded with the cues, so a crew
+    /// caught up later runs the same ticks.
+    pub fn freeze(&mut self, above: bool, _time: f64) {
+        self.quick = above;
+        self.cues.quick = above;
     }
 
     /// Takes in a batch of simulation events (orders, shocks, hits, shots).
@@ -309,6 +304,7 @@ impl Crews {
     ) -> CrewCues {
         let speaking = speech.map_or_else(Vec::new, |s| self.lips.speaking(vfs, s));
         self.cues = self.tracker.frame(dt, snap, speaking);
+        self.cues.quick = self.quick;
         self.cues.clone()
     }
 
@@ -602,7 +598,7 @@ impl Crews {
         out: &mut Vec<DrawInstance>,
     ) {
         self.record(input);
-        let time = self.posed_time(input.time);
+        let time = input.time;
         let Some(b) = self.boat.as_mut() else { return };
         if b.unit != input.boat.id || !input.surfaced || frame.hidden == Some(b.unit) {
             return;

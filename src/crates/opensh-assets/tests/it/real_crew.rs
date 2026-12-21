@@ -307,6 +307,86 @@ fn real_crew_sockets_have_clips() {
     });
 }
 
+/// Every clip the rooms' and the playable boats' crews can reach shows its body morph as
+/// stored: baked at the morph's key times and blended between them, no vertex is 5 mm or
+/// more off the morph sampled itself, every 0.01 s of every clip, however long. Prints the
+/// baked bodies' memory and what 12 frames a second capped at 64 a clip would hold.
+#[test]
+#[ignore]
+fn real_crew_bake_follows_the_morphs() {
+    par_sets(|set, vfs| {
+        let mut cache = AssetCache::new();
+        let mut kit = CrewKit::new();
+        let mut hosts: Vec<(String, Model)> = Vec::new();
+        for boat in interior::boat_types(vfs) {
+            for room in interior::rooms_of(vfs, &boat) {
+                let r = Interior::load(vfs, &mut cache, &boat, room).expect("room loads");
+                hosts.push((format!("type {boat} {room:?}"), r.model));
+            }
+        }
+        let options = UnitOptions {
+            date: Some(19410601),
+            ..UnitOptions::default()
+        };
+        for path in playable_boats(vfs) {
+            let m = load_unit(vfs, &mut cache, &path, &options).expect("boat loads");
+            hosts.push((path, m));
+        }
+        let mut clips: BTreeMap<String, std::sync::Arc<crew::BakedClip>> = BTreeMap::new();
+        for (_, model) in &hosts {
+            let crew = kit.crew_for(vfs, &mut cache, model, &[], |_| true);
+            // The walking clip's upper body is grafted on (`walk::graft`): not the morph.
+            for f in &crew.figures {
+                for (k, (c, _)) in f.clips.iter().enumerate() {
+                    if f.stride.clip != Some(k) {
+                        clips
+                            .entry(c.clip.name.to_ascii_lowercase())
+                            .or_insert_with(|| c.clone());
+                    }
+                }
+            }
+        }
+        let (mut worst, mut worst_clip) = (0.0f32, String::new());
+        let (mut baked, mut capped, mut checked) = (0usize, 0usize, 0usize);
+        for c in clips.values() {
+            let (Some(rest), Some(morph)) = (c.rest.as_ref(), c.clip.morphs.first()) else {
+                continue;
+            };
+            let m = face::clip_morph(vfs, &mut cache, &c.clip, &morph.node, &rest.raw.positions)
+                .unwrap_or_else(|| panic!("{set}: {} has no morph", c.clip.name));
+            let d = c.duration();
+            for k in 0..=(d * 100.0).ceil() as usize {
+                let t = (k as f64 / 100.0).min(d);
+                let got = c.stored_at(t).expect("a body");
+                for (a, b) in m.sample(t).into_iter().zip(got) {
+                    let e = opensh_assets::frame::point(a).distance(b);
+                    if e > worst {
+                        worst = e;
+                        worst_clip = format!("{} at {t:.2} s", c.clip.name);
+                    }
+                }
+            }
+            baked += c.bytes();
+            let even = ((d * 12.0).ceil() as usize + 1).clamp(2, 64);
+            capped += even * rest.count() * 6;
+            checked += 1;
+        }
+        println!(
+            "{set}: {checked} clips, worst {:.2} mm ({worst_clip}); bodies {:.1} MB at key \
+             times, {:.1} MB at 12/s capped at 64; kit {:.1} MB",
+            worst * 1000.0,
+            baked as f64 / 1e6,
+            capped as f64 / 1e6,
+            kit.bytes() as f64 / 1e6
+        );
+        assert!(checked > 50, "{set}: only {checked} clips with a body");
+        assert!(
+            worst < 0.005,
+            "{set}: {worst_clip} is {worst} m off its morph"
+        );
+    });
+}
+
 /// The decoded body morphs keep the body's shape: edge lengths of the mesh change by about
 /// a tenth on average between rest and a pose (a wrong vertex order changes them many
 /// times over), and the posed body is about a man's height.

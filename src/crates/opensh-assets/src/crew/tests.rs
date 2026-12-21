@@ -496,6 +496,298 @@ fn baked_frames_are_picked_by_time() {
     assert_eq!(b.frames_around(0.5625), (1, 2, 0.125));
     assert_eq!(b.frames_around(2.0), (4, 4, 0.0));
     assert_eq!(b.frames_around(9.0), (4, 4, 0.0));
+    // Frames at the morph's own key times, unevenly apart: the weight is the share of
+    // the span between the two around `t`.
+    let keyed = BakedClip {
+        times: vec![0.0, 0.04, 0.2, 1.0],
+        ..b
+    };
+    assert_eq!(keyed.frames_around(0.02), (0, 1, 0.5));
+    assert_eq!(keyed.frames_around(0.6), (2, 3, 0.5));
+    let (i, j, w) = keyed.frames_around(0.1);
+    assert_eq!((i, j), (1, 2));
+    assert!((w - 0.375).abs() < 1e-6, "{w}");
+    assert_eq!(keyed.frame_at(0.03), 1);
+    assert_eq!(keyed.frame_at(0.5), 2);
+}
+
+/// A 12 s idle (data units: a slow sway, keys 0.16 s apart) with a quick fidget at 6 s
+/// (keys 0.04 s apart, the hand 8 cm out and back), as a body morph of two vertices.
+fn long_idle_with_a_fidget() -> BodyMorph {
+    let mut times: Vec<f32> = (0..=75).map(|i| i as f32 * 0.16).collect();
+    times.extend((1..5).map(|i| 6.0 + i as f32 * 0.04));
+    times.sort_by(f32::total_cmp);
+    times.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let at = |t: f32| {
+        let bump = if (6.0..=6.2).contains(&t) {
+            0.08 * (1.0 - ((t - 6.1) / 0.1).abs())
+        } else {
+            0.0
+        };
+        let u = crate::frame::UNIT_METRES;
+        vec![
+            [(0.02 * t.sin() + bump) / u, 1.0 / u, 0.0],
+            [0.0, 0.5 / u, 0.01 * t.cos() / u],
+        ]
+    };
+    BodyMorph {
+        keys: times.iter().enumerate().map(|(i, &t)| (t, i)).collect(),
+        frames: times.iter().map(|&t| at(t)).collect(),
+    }
+}
+
+/// A clip baked from `morph` at `times`.
+fn baked_at(morph: &BodyMorph, times: Vec<f64>) -> BakedClip {
+    let poses: Vec<Vec<Vec3>> = times
+        .iter()
+        .map(|&t| {
+            morph
+                .sample(t)
+                .into_iter()
+                .map(crate::frame::point)
+                .collect()
+        })
+        .collect();
+    let (bodies, quant) = BakedClip::quantise(&poses);
+    BakedClip {
+        clip: Arc::new(Clip {
+            name: "idle".into(),
+            source: "s".into(),
+            tracks: vec![],
+            morphs: vec![],
+            unresolved: vec![],
+        }),
+        times,
+        bodies,
+        quant,
+        rest: None,
+    }
+}
+
+/// The largest distance (m) between a baked clip as shown and the morph itself, every
+/// 1/240 s over `duration`.
+fn bake_error(morph: &BodyMorph, baked: &BakedClip, duration: f64) -> f32 {
+    let mut worst = 0.0f32;
+    for k in 0..=(duration * 240.0) as usize {
+        let t = k as f64 / 240.0;
+        let want = morph.sample(t).into_iter().map(crate::frame::point);
+        let got = baked.stored_at(t).expect("a body");
+        for (a, b) in want.zip(got) {
+            worst = worst.max(a.distance(b));
+        }
+    }
+    worst
+}
+
+#[test]
+fn a_long_idle_keeps_its_fidget_frames() {
+    let morph = long_idle_with_a_fidget();
+    let times = morph.bake_times(12.0);
+    // Every key inside the clip is a baked frame, with the clip's start and end.
+    assert_eq!(times.first(), Some(&0.0));
+    assert_eq!(times.last(), Some(&12.0));
+    for &(t, _) in &morph.keys {
+        let t = f64::from(t);
+        if t > 0.0 && t < 12.0 - 1e-3 {
+            assert!(
+                times.iter().any(|&b| (b - t).abs() < 1e-9),
+                "key {t} not baked"
+            );
+        }
+    }
+    assert!(times.windows(2).all(|w| w[1] > w[0]));
+    let baked = baked_at(&morph, times);
+    let err = bake_error(&morph, &baked, 12.0);
+    assert!(err < 0.005, "the baked idle is {err} m off the morph");
+    // Spread over 64 even frames the fidget is lost (about 5 frames a second).
+    let even = baked_at(
+        &morph,
+        (0..64).map(|i| 12.0 * f64::from(i) / 63.0).collect(),
+    );
+    assert!(bake_error(&morph, &even, 12.0) > 0.01);
+    // A clip shorter than its keys and one of no length still bake two frames.
+    assert_eq!(morph.bake_times(0.1), vec![0.0, 0.1]);
+    assert_eq!(morph.bake_times(0.0), vec![0.0, 0.0]);
+}
+
+/// The sample figure under the cues `quick` (the time compression above `CharacterAnim`).
+fn quick(on: bool) -> CrewCues {
+    CrewCues {
+        quick: on,
+        ..CrewCues::default()
+    }
+}
+
+fn crash_dive(quick: bool) -> CrewCues {
+    CrewCues {
+        orders: vec![CrewOrder {
+            name: "CrashDive".into(),
+            group: "AnyManeuver",
+            value: None,
+        }],
+        quick,
+        ..CrewCues::default()
+    }
+}
+
+#[test]
+fn above_character_anim_the_clip_plays_out_and_none_starts() {
+    let mut f = figure(None, false);
+    for i in 0..=2 {
+        f.update(f64::from(i) * 0.1, &quick(false), None);
+    }
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.clip_time < 0.5);
+    // From 0.3 s above the threshold, an order at 0.5 s: the idle clip runs to its end
+    // (1 s) and holds; the order's interrupt and the loop's next idle count as done.
+    for i in 3..=30 {
+        let cues = if i == 5 {
+            crash_dive(true)
+        } else {
+            quick(true)
+        };
+        f.update(f64::from(i) * 0.1, &cues, None);
+        assert_eq!(f.playing(), Some("idle"), "tick {i}");
+        assert!(f.fading().is_none(), "tick {i}");
+    }
+    assert!((arm_x(&f) - 1.0).abs() < 1e-4, "arm at {}", arm_x(&f));
+    assert!(f.take_said().is_empty());
+    // Between ticks the pose holds too.
+    f.pose(3.05, &quick(true));
+    assert!((arm_x(&f) - 1.0).abs() < 1e-4);
+    // Back at or below it: the graph's next clip starts from the pose he holds.
+    f.update(3.1, &quick(false), None);
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.fading().is_some());
+    assert!(f.clip_time < 0.2);
+}
+
+#[test]
+fn above_character_anim_a_man_placed_says_nothing() {
+    // A graph that says a line with the clip it starts: placed above the threshold the
+    // man takes the clip (never the bare rest body) but the line counts as said.
+    let cheer = |seed: u64| {
+        let mut f = figure(None, false);
+        f.graph = Some(Arc::new(StateGraph {
+            name: "c".into(),
+            states: vec![graph::GraphState {
+                id: 0,
+                name: "Stalker_Idle".into(),
+                branches: vec![branch(
+                    graph::KIND_POLL,
+                    &["true"],
+                    &[("PlayPhrase", "Cheer"), ("PlayAnim", "idle")],
+                )],
+            }],
+        }));
+        f.runner = GraphRunner::new(seed);
+        f
+    };
+    let mut f = cheer(1);
+    f.update(0.0, &quick(true), None);
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.take_said().is_empty());
+    let mut f = cheer(1);
+    f.update(0.0, &quick(false), None);
+    assert_eq!(f.take_said(), vec!["Cheer".to_string()]);
+}
+
+#[test]
+fn above_character_anim_an_order_moves_the_graph_without_its_clip() {
+    let mut f = figure(None, false);
+    f.update(0.0, &quick(false), None);
+    f.update(0.1, &crash_dive(true), None);
+    assert_eq!(f.playing(), Some("idle"));
+    assert!(f.runner.skipped);
+    // At x1 the same order interrupts with the dive.
+    f.update(0.2, &crash_dive(false), None);
+    assert_eq!(f.playing(), Some("dive"));
+}
+
+/// The sample figure with a two-state graph whose states wait on their clips' ends: from
+/// `Stalker_Idle` half the time to `Stalker_Look` (the dive clip), else idle again; from
+/// `Stalker_Look` back with the idle clip.
+fn wanderer(seed: u64) -> CrewFigure {
+    let mut f = figure(None, false);
+    let to = |mut b: GraphBranch, to: i32| {
+        b.to = to;
+        b
+    };
+    f.graph = Some(Arc::new(StateGraph {
+        name: "w".into(),
+        states: vec![
+            graph::GraphState {
+                id: 0,
+                name: "Stalker_Idle".into(),
+                branches: vec![
+                    to(
+                        branch(
+                            graph::KIND_POLL,
+                            &["random", "0.5"],
+                            &[("PlayAnim", "dive")],
+                        ),
+                        1,
+                    ),
+                    to(
+                        branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]),
+                        0,
+                    ),
+                ],
+            },
+            graph::GraphState {
+                id: 1,
+                name: "Stalker_Look".into(),
+                branches: vec![to(
+                    branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "idle")]),
+                    0,
+                )],
+            },
+        ],
+    }));
+    f.runner = GraphRunner::new(seed);
+    f
+}
+
+/// Runs a one-man crew through 2 s at x1, 6 s above `CharacterAnim` and 2 s at x1, the
+/// game recorded every 0.05 s and the crew brought up to the game's time at `drawn`
+/// (seconds); the man's state at each tick while above it.
+fn run_wanderer(seed: u64, drawn: &[f64]) -> (CrewFigure, Vec<usize>) {
+    let mut set = CrewSet {
+        figures: vec![wanderer(seed)],
+    };
+    let mut timeline = CrewTimeline::default();
+    let mut states = Vec::new();
+    for k in 0..=200 {
+        let t = f64::from(k) * 0.05;
+        let cues = quick((2.0..8.0).contains(&t));
+        timeline.record(t, &cues, &[true]);
+        if drawn.iter().any(|d| (d - t).abs() < 1e-9) {
+            timeline.catch_up(&mut set, t, |_| Some(Vec3::ZERO), None, |_| None);
+            if cues.quick {
+                states.push(set.figures[0].runner.state);
+            }
+        }
+    }
+    (set.figures.remove(0), states)
+}
+
+#[test]
+fn above_character_anim_graphs_walk_one_branch_a_tick_and_land_alike() {
+    let every: Vec<f64> = (0..=200).map(|k| f64::from(k) * 0.05).collect();
+    let (seen, states) = run_wanderer(7, &every);
+    // The graph moves on while above the threshold (both states visited), one branch a
+    // tick at most: never round its loop without end, and the clip on show holds.
+    assert!(states.contains(&0) && states.contains(&1));
+    let changes = states.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!(changes > 5 && changes < states.len(), "{changes} changes");
+    // Drawn every frame or only at three moments: the same man at x1 again.
+    let (late, _) = run_wanderer(7, &[1.0, 5.0, 10.0]);
+    assert_eq!(seen.runner.state, late.runner.state);
+    assert_eq!(seen.playing(), late.playing());
+    assert!((seen.clip_time - late.clip_time).abs() < 1e-9);
+    // The walk is the man's own: another seed takes another path.
+    let (_, other) = run_wanderer(8, &every);
+    assert_ne!(states, other);
 }
 
 /// A lookout's graph as the data has it (`POSWatch`, cut down): scanning, a contact turns

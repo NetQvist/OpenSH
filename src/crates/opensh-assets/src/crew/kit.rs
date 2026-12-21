@@ -125,28 +125,32 @@ impl CrewKit {
         grafted
     }
 
-    /// Bakes a clip's body morph (the first body file's mesh) at [`BAKE_RATE`].
+    /// Bakes a clip's body morph (the first body file's mesh) at the morph's own key times
+    /// ([`BodyMorph::bake_times`]: every stored frame the clip reaches, however long the
+    /// clip), so blending neighbouring baked frames linearly gives the morph itself.
     fn bake(&mut self, vfs: &Vfs, cache: &mut AssetCache, clip: Arc<Clip>) -> Arc<BakedClip> {
         let duration = clip.duration();
-        let n = ((duration * BAKE_RATE).ceil() as usize + 1).clamp(2, MAX_BAKED_FRAMES);
-        let times: Vec<f64> = (0..n)
-            .map(|i| duration * i as f64 / (n - 1) as f64)
-            .collect();
         let body = self.body_mesh(vfs, cache);
         let morph = body.as_ref().and_then(|b| {
             let node = clip.morphs.first()?.node.clone();
             face::clip_morph(vfs, cache, &clip, &node, &b.raw.positions)
         });
-        let (bodies, quant, rest) = match (body, morph) {
+        let (times, bodies, quant, rest) = match (body, morph) {
             (Some(b), Some(m)) => {
+                let times = m.bake_times(duration);
                 let poses: Vec<Vec<Vec3>> = times
                     .iter()
                     .map(|&t| m.sample(t).into_iter().map(crate::frame::point).collect())
                     .collect();
                 let (frames, quant) = BakedClip::quantise(&poses);
-                (frames, quant, Some(b))
+                (times, frames, quant, Some(b))
             }
-            _ => (Vec::new(), (Vec3::ZERO, Vec3::ZERO), None),
+            _ => (
+                vec![0.0, duration.max(0.0)],
+                Vec::new(),
+                (Vec3::ZERO, Vec3::ZERO),
+                None,
+            ),
         };
         Arc::new(BakedClip {
             clip,

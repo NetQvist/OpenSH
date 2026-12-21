@@ -182,6 +182,11 @@ pub struct GraphRunner {
     surface_shake: Option<bool>,
     /// Random state (xorshift; seeded per figure so runs are reproducible).
     rng: u64,
+    /// The figure's last tick ran under [`CrewCues::quick`].
+    pub(crate) quick: bool,
+    /// Under [`CrewCues::quick`]: the clips the graph asked for since its clip on show
+    /// counted as played at once ([`GraphRunner::quick_update`]).
+    pub(crate) skipped: bool,
 }
 
 impl GraphRunner {
@@ -202,6 +207,8 @@ impl GraphRunner {
             scan_rate: 0.0,
             surface_shake: None,
             rng: seed.wrapping_mul(opensh_core::rng::GOLDEN) | 1,
+            quick: false,
+            skipped: false,
         }
     }
 
@@ -582,6 +589,27 @@ impl GraphRunner {
                 return out;
             }
             idle = true;
+        }
+        out
+    }
+
+    /// One graph step under [`CrewCues::quick`] (the time compression above the data's
+    /// `CharacterAnim`): one [`Self::update`], whose clips, interrupt and voice lines the
+    /// caller drops: they count as done at once, so the next step asks the polled
+    /// branches. `played`: the clip on show has played (it runs to its end and holds; the
+    /// graph waits for it as at any speed). One step a tick at most (*ours*): a graph whose
+    /// states wait on their clips' ends moves one branch a tick, a random walk by the
+    /// figure's seed, never round its loop without end. Returns what was skipped.
+    pub fn quick_update(
+        &mut self,
+        graph: &StateGraph,
+        cues: &CrewCues,
+        station: super::super::Station,
+        played: bool,
+    ) -> GraphOutput {
+        let out = self.update(graph, cues, station, played || self.skipped);
+        if out.interrupt || !out.clips.is_empty() {
+            self.skipped = true;
         }
         out
     }

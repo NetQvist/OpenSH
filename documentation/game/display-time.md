@@ -7,7 +7,7 @@ snapshots' timeline. The delay is one mean publish interval plus the worst recen
 of a snapshot (so it grows under load, up to 0.3 s, and shrinks over about 30 s). Poses are
 interpolated at the clock's time between the held snapshots; the sea, effects, propellers,
 gun lays and sound take the same time; crew clips run on the frame's wall time with their
-bodies blended between baked frames (`opensh-assets` `crew.rs`, `BODY_BLEND_STEPS`). The
+bodies blended between baked frames (`opensh-assets` `crew/morph.rs`, `BakedClip::frames_around`). The
 sea worker evaluates grids ahead of that time and each frame blends the two around it
 (`opensh_app::sea::SeaWorker::present`, `game/rendering.md`, "Sea"). Headless runs do not use the
 clock (they step and evaluate at exact ticks).
