@@ -307,3 +307,50 @@ fn emblems_follow_the_renown() {
         .unwrap();
     assert_eq!(c.fit.emblem.as_deref(), Some("x.tga"));
 }
+
+/// Guns by the boat's type: a gun the standard fits give only to other types is not offered
+/// and not sold; the gun a tower brings stays.
+#[test]
+fn guns_are_offered_to_the_boats_whose_they_are() {
+    let text = YARD.replace(
+        "[M01]\nDaysSpent=2\nNbGuns=1\nIdx0=1\n",
+        "[M01]\nDaysSpent=2\nNbGuns=2\nIdx0=0\nIdx1=1\n",
+    ) + "[SUBMARINE2]\nVersion0=0\nName0=IXB\nMonth0=1\nYear0=1939\n\
+        [SUBMARINE3]\nVersion0=0\nName0=XXI\nMonth0=1\nYear0=1944\n\
+        [SUBMARINE_AMMO3]\nType=2\nVersion=0\nNbYears=1\nYear0=1939\nM01_00=0\nA01_00=8\n\
+        [SUBMARINE_AMMO4]\nType=3\nVersion=0\nNbYears=1\nYear0=1944\nZ01_00=9\nA01_00=9\n\
+        [CONING_TYPE9]\nIdx=9\nYear=1944\nMonth=1\nSubNb=1\nSubType0=3\nSubVersion0=0\nA01=8\n\
+        [AMMO_TYPE0]\nIdx=0\nYear=1939\nMonth=1\n[AMMO_TYPE9]\nIdx=9\nYear=1943\nMonth=1\n";
+    let text = text.replace(
+        "NbGuns=3\nIdx0=6\nIdx1=7\nIdx2=8\n",
+        "NbGuns=4\nIdx0=6\nIdx1=7\nIdx2=8\nIdx3=9\n",
+    );
+    let ini = Ini::parse_str(&text, Comments::Inline);
+    let cat = Catalogue::parse(&ini);
+    let guns = |c: &Career, rules: &CareerRules, at: GunPos| -> Vec<u32> {
+        cat.offers(c, rules)
+            .iter()
+            .filter_map(|o| match o.item {
+                Item::Gun(p, g) if p == at => Some(g),
+                _ => None,
+            })
+            .collect()
+    };
+    let (mut c, _) = viic("1944-03-01T08:00", 5000.0);
+    let rules = CareerRules::parse(&ini);
+    // The Type VII: her deck gun, not the Type IX's; no turret of the Type XXI.
+    assert_eq!(guns(&c, &rules, GunPos::M01), vec![1]);
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 7, 8]);
+    for item in [Item::Gun(GunPos::M01, 0), Item::Gun(GunPos::A01, 9)] {
+        assert_eq!(cat.check(&c, &rules, item), Err(Refusal::DoesNotFit));
+    }
+    // The Type XXI: the turret; gun 6, which no standard fit names, is anyone's; gun 8 came
+    // with the tower and is shown until she has the turret.
+    c.boat = (3, 0);
+    c.fit.tower = Some(9);
+    c.fit.guns = [(GunPos::A01, 8)].into();
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 8, 9]);
+    assert_eq!(cat.check(&c, &rules, Item::Gun(GunPos::A01, 9)), Ok(()));
+    c.fit.guns = [(GunPos::A01, 9)].into();
+    assert_eq!(guns(&c, &rules, GunPos::A01), vec![6, 9]);
+}

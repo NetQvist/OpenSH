@@ -318,3 +318,40 @@ fn real_refit_emblems_are_offered() {
         }
     });
 }
+
+/// The guns on sale follow the boat's type in every set: the deck guns apart for the Types VII
+/// and IX, the turret for the Type XXI only and she gets no other light flak; every gun of a
+/// standard fit suits the boat it is on.
+#[test]
+#[ignore]
+fn real_refit_guns_by_boat_type() {
+    use opensh_campaign::refit::GunPos;
+    par_sets(|label, vfs| {
+        let ini = basic(vfs);
+        let cat = Catalogue::parse(&ini);
+        for b in &cat.boats {
+            let suits = |g: u32| cat.gun_suits(g, b.boat.0);
+            for year in 1939..=1945 {
+                let fit = BoatFit::year_default(&ini, b.boat, year).unwrap_or_default();
+                for g in fit.guns.values() {
+                    assert!(suits(*g), "{label}: {} {year}: gun {g}", b.name);
+                }
+            }
+            let t = b.boat.0;
+            assert_eq!(
+                (suits(0), suits(1)),
+                (t == 2, t == 1),
+                "{label}: {}",
+                b.name
+            );
+            for g in cat.mounts_of(GunPos::A01) {
+                assert_eq!(
+                    suits(*g),
+                    (t == 3) == (*g == 9),
+                    "{label}: {} gun {g}",
+                    b.name
+                );
+            }
+        }
+    });
+}

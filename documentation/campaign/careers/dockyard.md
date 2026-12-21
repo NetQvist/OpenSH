@@ -78,6 +78,12 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   resets the guns to its defaults. A torpedo type replaces one torpedo of the most numerous
   other type (*ours*). Boats are offered only of the types the flotilla sails by the date
   (*ours*: its dated entries).
+- **Guns by the boat's type** (`Catalogue::gun_suits`): a gun that the standard fits
+  (`[SUBMARINE_AMMO<n>]`, every year row) give to other boat types only is neither listed nor
+  sold (*reference*; whose gun it is, *data*). In all three sets the 8.8 cm deck gun is so the
+  Type VII's, the 10.5 cm the Type IX's, the turret the Type XXI's, and she gets no other light
+  flak. A gun no standard fit names goes on every boat with the position. A gun already mounted
+  (a tower's default) stays and is listed. Test `guns_are_offered_to_the_boats_whose_they_are`.
 - **Emblems** (`emblems`, `Item::Emblem`; `[SPECIAL2]`): the
   `Specials` tab's category `[SPECIAL2]` (menu string 1302, "Side Emblem", GWX "Conning
   Tower Emblem") lists the own flotilla's badge (`Flotilla.cfg` `Emblem<F>`, when the file

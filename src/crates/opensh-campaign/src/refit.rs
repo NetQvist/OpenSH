@@ -61,6 +61,9 @@ pub struct Catalogue {
     pub guns: Vec<GunOffer>,
     /// Mount choices of each gun position (`[M01]`..: `[AMMO_TYPE]` indices).
     pub mounts: Vec<(GunPos, Vec<u32>)>,
+    /// The guns the standard fits name, by boat type: (type, `[AMMO_TYPE]` index)
+    /// ([`Catalogue::gun_suits`]).
+    pub standard_guns: Vec<(usize, u32)>,
     /// Torpedo types.
     pub torpedoes: Vec<TorpedoOffer>,
     /// Systems.
@@ -82,6 +85,24 @@ fn ym(s: &Section, year: &str, month: &str) -> i32 {
     let y = int(s, year).unwrap_or(1938) as i32;
     let m = int(s, month).unwrap_or(1).clamp(1, 12) as u32;
     year_month(y, m)
+}
+
+/// The guns named by the standard fits of `boats` (`[SUBMARINE_AMMO<n>]`, every year row):
+/// (boat type, `[AMMO_TYPE]` index), each once.
+fn standard_guns(basic: &Ini, boats: &[BoatOffer]) -> Vec<(usize, u32)> {
+    let mut all: Vec<(usize, u32)> = boats
+        .iter()
+        .filter_map(|b| Some((b.boat.0, opensh_sim::fit::ammo_section(basic, b.boat)?)))
+        .flat_map(|(t, s)| {
+            (0..32)
+                .filter(|y| int(s, &format!("Year{y}")).is_some())
+                .flat_map(|y| BoatFit::from_row(s, y).guns.into_values())
+                .map(move |g| (t, g))
+        })
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 /// The (year, month) of a year-month ordinal.
@@ -120,6 +141,7 @@ impl Catalogue {
                 });
             }
         }
+        c.standard_guns = standard_guns(basic, &c.boats);
         for i in 0..64 {
             let Some(s) = basic.section(&format!("CONING_TYPE{i}")) else {
                 continue;
@@ -272,6 +294,19 @@ impl Catalogue {
             .map_or(&[], |(_, g)| g.as_slice())
     }
 
+    /// Whether gun `g` is one for boats of `boat_type`: a gun the standard fits give to other
+    /// types only is theirs (the Type VII's and IX's deck guns, the Type XXI's turret and,
+    /// aboard her, every other light flak gun); a gun no standard fit names goes on any boat
+    /// with the position. The rule is *reference*, which gun is whose *data*.
+    pub fn gun_suits(&self, g: u32, boat_type: usize) -> bool {
+        let of = |t: Option<usize>| {
+            self.standard_guns
+                .iter()
+                .any(|&(k, n)| n == g && t.is_none_or(|t| t == k))
+        };
+        of(Some(boat_type)) || !of(None)
+    }
+
     /// Every item of the catalogue that fits `career`'s boat (or is a boat), with its price
     /// and state: what the U-boat page lists.
     pub fn offers(&self, career: &Career, rules: &CareerRules) -> Vec<Offer> {
@@ -284,7 +319,11 @@ impl Catalogue {
         );
         if let Some(tower) = career.fit.tower.and_then(|t| self.tower(t)) {
             for &(pos, _) in &tower.guns {
-                items.extend(self.mounts_of(pos).iter().map(|&g| Item::Gun(pos, g)));
+                let shown = |&g: &u32| {
+                    self.gun_suits(g, career.boat.0) || fitted(career, Item::Gun(pos, g))
+                };
+                let guns = self.mounts_of(pos).iter().copied().filter(shown);
+                items.extend(guns.map(|g| Item::Gun(pos, g)));
             }
         }
         items.extend(self.torpedoes.iter().map(|t| Item::Torpedo(t.index)));
@@ -399,6 +438,9 @@ impl Catalogue {
                 }
                 if career.fit.guns.get(&pos) == Some(&g) {
                     return Err(Refusal::AlreadyFitted);
+                }
+                if !self.gun_suits(g, career.boat.0) {
+                    return Err(Refusal::DoesNotFit);
                 }
                 not_yet(o.from)?;
             }
