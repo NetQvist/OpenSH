@@ -140,8 +140,11 @@ as she goes under.
 
 Enter fires through the TDC (`simulation/tdc.md`, "TDC"): the fire control's tube, running
 depth and speed setting go to the TDC (also whenever `Y`, Home/End or Insert change them),
-then, unless the TDC is locked, the view's compass bearing as the optic bearing (in the
-external view: the direction the camera looks), then the fire order. Unlocked with no
+then, unless the TDC is locked or its optic input is off (the input switch on manual: the
+bearing set by hand stands), the view's compass bearing as the optic bearing (in the
+external view: the direction the camera looks), then the fire order. The tube, depth and
+speed setting start as the TDC stands, in a new game and a loaded one
+(`FireControl::of_player`). Unlocked with no
 target data the torpedo runs along the view bearing; after `L` the TDC gets the
 contact's data (without manual targeting) and leads the target. The HUD's `TDC:` line
 shows the lock, bearing, range, AOB (S/P = starboard/port), speed, the gyro angle and run

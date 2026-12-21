@@ -215,6 +215,14 @@ impl Tdc {
         }
     }
 
+    /// The target's place relative to a boat at `own` (m, plane) one tick on, by the believed
+    /// course and speed and the boat's own motion.
+    fn dead_reckoned(&self, own: &Body) -> glam::DVec2 {
+        let own_velocity = solve::direction(own.heading) * own.speed;
+        let target_velocity = solve::direction(self.target_course) * self.target_speed;
+        solve::direction(self.bearing) * self.range + (target_velocity - own_velocity) * DT
+    }
+
     /// Tubes that fire on [`TdcCommand::Fire`], in order.
     pub fn firing_tubes(&self, tube_count: usize) -> Vec<u8> {
         if self.salvo {
@@ -295,7 +303,8 @@ struct PendingShot {
     tube: u8,
     /// Fan offset from the tube's solution (radians).
     offset: f64,
-    /// The TDC settings at the fire order.
+    /// The TDC settings at the fire order, the target data kept on the target while the
+    /// shot waits ([`carry_pending`]).
     tdc: Tdc,
 }
 
@@ -612,7 +621,9 @@ fn launch_shot(state: &mut SimState, shot: &PendingShot, events: &mut Vec<SimEve
     weapons::fire(state, shot.unit, &fire, events);
 }
 
-/// Per tick, after the sensors: follows locks (bearing) and dead-reckons the target data.
+/// Per tick, after the sensors: follows locks (bearing) and dead-reckons the target data, the
+/// TDCs' and the waiting shots' ([`carry_pending`]). Without a range (cleared) there is no
+/// target place to dead-reckon.
 pub fn update(state: &mut SimState) {
     for i in 0..state.tdc.rows.len() {
         let Some(mut tdc) = state.tdc.rows[i] else {
@@ -630,11 +641,8 @@ pub fn update(state: &mut SimState) {
             tdc.lock = None;
         }
         let truth = tdc.lock.map(|t| state.bodies[t.index()]);
-        if tdc.auto_update {
-            let own_velocity = solve::direction(own.heading) * own.speed;
-            let target_velocity = solve::direction(tdc.target_course) * tdc.target_speed;
-            let rel =
-                solve::direction(tdc.bearing) * tdc.range + (target_velocity - own_velocity) * DT;
+        if tdc.auto_update && tdc.range > 0.0 {
+            let rel = tdc.dead_reckoned(&own);
             tdc.range = rel.length();
             if !tdc.optic_input && truth.is_none() && rel.length_squared() > 0.0 {
                 tdc.bearing = solve::compass(rel);
@@ -645,6 +653,36 @@ pub fn update(state: &mut SimState) {
                 solve::compass(solve::plane(target.position) - solve::plane(own.position));
         }
         state.tdc.rows[i] = Some(tdc);
+    }
+    carry_pending(state);
+}
+
+/// Keeps the target data of the shots still waiting (for their doors or their place in the
+/// salvo) on the target they were ordered at: while the TDC still holds the lock of the fire
+/// order, its data as they stand; else the order's data dead-reckoned, whatever the input
+/// switch says and wherever the TDC points by now. A shot ordered without a range keeps its
+/// bearing. Torpedo settings, pattern and fan stay the order's.
+fn carry_pending(state: &mut SimState) {
+    let TdcState { rows, pending, .. } = &mut state.tdc;
+    for shot in pending {
+        let aim = &mut shot.tdc;
+        let live = rows.get(shot.unit.index()).and_then(Option::as_ref);
+        match live.filter(|t| aim.lock.is_some() && t.lock == aim.lock) {
+            Some(live) => {
+                aim.bearing = live.bearing;
+                aim.range = live.range;
+                aim.target_course = live.target_course;
+                aim.target_speed = live.target_speed;
+            }
+            None => {
+                aim.lock = None;
+                if aim.range > 0.0 {
+                    let rel = aim.dead_reckoned(&state.bodies[shot.unit.index()]);
+                    aim.range = rel.length();
+                    aim.bearing = solve::compass(rel);
+                }
+            }
+        }
     }
 }
 

@@ -448,12 +448,11 @@ pub fn run(args: &crate::cli::Args, ticks: u64) -> Result<()> {
         crate::session::ticks_to_seconds(ticks) / f64::from(compression) * 4.0 + 60.0,
     );
     let mut next = 0;
-    let fire = crate::controls::FireControl::default();
     let status = machine.run_to(end, wall, |m, snap| {
         while next < script.len() && script[next].at <= snap.tick {
             match script[next].action.player() {
                 Some(action) => {
-                    for c in script_commands(snap, action, &fire) {
+                    for c in script_commands(snap, action) {
                         m.order(c);
                     }
                 }
@@ -478,12 +477,8 @@ pub fn run(args: &crate::cli::Args, ticks: u64) -> Result<()> {
 
 /// The commands of a scripted action for the snapshot's own boat (as keys would give them;
 /// the attack stations' and the guns' actions are not scripted in a battle).
-pub fn script_commands(
-    snap: &Snapshot,
-    action: crate::controls::Action,
-    fire: &crate::controls::FireControl,
-) -> Vec<Command> {
-    use crate::controls::{Action, Instruments};
+pub fn script_commands(snap: &Snapshot, action: crate::controls::Action) -> Vec<Command> {
+    use crate::controls::{Action, FireControl, Instruments};
     let Some(player) = snap.player.as_ref() else {
         return Vec::new();
     };
@@ -497,6 +492,9 @@ pub fn script_commands(
         periscope_depth: opensh_sim::orders::periscope_depth(player),
         view_bearing: boat.heading,
     };
+    // The torpedo settings are the TDC's own.
+    let tdc = player.tdc.as_ref().map(|t| &t.tdc);
+    let fire = &tdc.map_or_else(FireControl::default, FireControl::from_tdc);
     match action {
         Action::Attack(_) | Action::Gun(_) => {
             tracing::warn!("multiplayer: scripted {action:?} is not given in a battle");

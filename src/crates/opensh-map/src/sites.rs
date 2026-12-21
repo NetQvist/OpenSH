@@ -1,12 +1,12 @@
 //! Land sites on the maps and target designation (`documentation/game/maps.md`, "Land
 //! targets"): the snapshot's land sites (batteries, flak, searchlights, structures) are
 //! marked on both maps, and a click on one with no tool in hand orders the deck gun to
-//! engage it (`GunCommand::TargetSite`), as aiming the gun view at it and giving the
-//! target order does (`crate::guns_ui`). The mark and the pick are *ours*: the original's
+//! engage it (`GunCommand::TargetSite`, then fire at will), as aiming the gun view at it and
+//! giving the target order does (`crate::guns_ui`). The mark and the pick are *ours*: the original's
 //! way of designating a land target is not observed.
 
 use glam::DVec2;
-use opensh_sim::guns::{GunCommand, GunStation};
+use opensh_sim::guns::{FireMode, GunCommand, GunStation};
 use opensh_sim::land::{LandSiteView, SiteKind};
 use opensh_sim::state::Side;
 use opensh_sim::{Command, Snapshot};
@@ -65,15 +65,21 @@ impl MapState {
     }
 
     /// A click with no tool in hand at plane point `at`: a land site there becomes the deck
-    /// gun's target. `None` when there is no site under the pointer.
+    /// gun's target, to be fired at. `None` when there is no site under the pointer.
     pub(super) fn pick_site(&mut self, at: DVec2, mpp: f64) -> Option<MapOutput> {
         let site = pick(&self.sites, at, SITE_PICK_PX * mpp)?;
         self.target_site = Some(site);
         Some(MapOutput {
-            commands: vec![Command::Guns(GunCommand::TargetSite {
-                station: GunStation::Deck,
-                site: Some(site),
-            })],
+            commands: vec![
+                Command::Guns(GunCommand::TargetSite {
+                    station: GunStation::Deck,
+                    site: Some(site),
+                }),
+                Command::Guns(GunCommand::Mode {
+                    station: GunStation::Deck,
+                    mode: FireMode::FireAtWill,
+                }),
+            ],
             reports: vec![self.messages.text(crate::text_ids::LAND_TARGET).into()],
         })
     }
@@ -134,5 +140,29 @@ mod tests {
         assert_eq!(pick(&sites, DVec2::ZERO, 50.0), Some(1));
         assert_eq!(pick(&sites, DVec2::new(70.0, 0.0), 50.0), Some(3));
         assert_eq!(pick(&sites, DVec2::new(500.0, 0.0), 50.0), None);
+    }
+
+    #[test]
+    fn a_click_on_a_site_orders_the_deck_gun_to_engage_it() {
+        use opensh_player::messages::Messages;
+        let info = opensh_sim::mission_info::MissionInfo {
+            start: opensh_core::astro::UtcDateTime::new(1941, 6, 1, 12, 0, 0.0).unwrap(),
+            origin_lat_lon: (50.0, -20.0),
+            clock_offset_h: 0,
+        };
+        let mut m = MapState::new(&info, None, Messages::showing_ids());
+        m.sites = vec![site(4, 30.0, Side::Allies, false)];
+        assert_eq!(m.pick_site(DVec2::new(900.0, 0.0), 1.0), None);
+        let out = m.pick_site(DVec2::new(28.0, 0.0), 1.0).unwrap();
+        let station = GunStation::Deck;
+        let (site, mode) = (Some(4), FireMode::FireAtWill);
+        assert_eq!(
+            out.commands,
+            [
+                Command::Guns(GunCommand::TargetSite { station, site }),
+                Command::Guns(GunCommand::Mode { station, mode }),
+            ]
+        );
+        assert_eq!(out.reports.len(), 1);
     }
 }

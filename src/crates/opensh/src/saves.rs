@@ -1137,31 +1137,20 @@ pub fn load_log(
     Ok(())
 }
 
-/// The attack notepad's figures with its running speed clock and the TDC panel's
-/// selection (tube, running depth, speed setting) (`notepad`).
-pub fn save_notepad(
-    notepad: &opensh_hud::tdc_panel::Notepad,
-    fire: &crate::controls::FireControl,
-) -> Value {
-    opensh_save::json!({
-        "notepad": opensh_save::to_value(notepad),
-        "fire": opensh_save::to_value(fire),
-    })
+/// The attack notepad's figures with its running speed clock (`notepad`). The torpedo
+/// settings are the TDC's, saved with the simulation (`FireControl::of_player`).
+pub fn save_notepad(notepad: &opensh_hud::tdc_panel::Notepad) -> Value {
+    opensh_save::json!({ "notepad": opensh_save::to_value(notepad) })
 }
 
-/// Reads what [`save_notepad`] gave (a save without the selection keeps the panel's).
+/// Reads what [`save_notepad`] gave.
 pub fn load_notepad(
     notepad: &mut opensh_hud::tdc_panel::Notepad,
-    fire: &mut crate::controls::FireControl,
     saved: &Value,
 ) -> Result<(), SaveError> {
     let at = |e| SaveError::field(NOTEPAD_SECTION, e);
     let pad = opensh_save::member(saved, NOTEPAD_SECTION, "notepad")?;
-    opensh_save::load_into(notepad, pad).map_err(|e| at(e.at_key("notepad")))?;
-    if let Some(f) = saved.get("fire") {
-        opensh_save::load_into(fire, f).map_err(|e| at(e.at_key("fire")))?;
-    }
-    Ok(())
+    opensh_save::load_into(notepad, pad).map_err(|e| at(e.at_key("notepad")))
 }
 
 /// The crew's reaction clocks (`crew`: alarm, shake, damage, the boat's torpedoes still

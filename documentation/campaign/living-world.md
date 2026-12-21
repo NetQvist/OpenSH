@@ -307,7 +307,7 @@ Moving off, diving or the enemy detecting the boat breaks it off: "Re-supply ope
 interrupted!" (4610), nothing handed over, a new prompt once she lies beside again; else
 "Re-supply operation completed!" (4611) and a full refit (`supplies::refit`: `replenish`,
 every empty reserve place loaded, hull repaired) with the guns stocked as at a patrol's start
-(`supplies::rearm_guns`). Two groups of lines stay unused, for want of a rule in any set's
+(`supplies::rearm_guns`: the fitted guns with their own rounds). Two groups of lines stay unused, for want of a rule in any set's
 data: "Re-supply operation on going!" (4609) would repeat a state the crew already announces
 (4608 at the start, 4610/4611 at the end) with no cue for when; the harbour escort lines
 (4612–4614) answer the "Escort to base" request (2913), which no set's layout gives a button

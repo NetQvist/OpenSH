@@ -3,6 +3,8 @@ use crate::physics::{HullDims, KNOT, Propulsion, ShipParams};
 use crate::state::{Side, UnitClass};
 use crate::{Body, Order, step};
 
+mod player_orders;
+
 fn class(params: ClassParams) -> UnitClass {
     UnitClass {
         name: "unit".into(),

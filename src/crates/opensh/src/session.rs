@@ -351,9 +351,9 @@ impl Session {
             state.detail.set_force_full(true);
         }
         Ok(Self {
+            fire: FireControl::of_player(&state),
             state,
             info,
-            fire: FireControl::default(),
             log: EventLog::default(),
             events: Vec::new(),
             weather: scenario.weather,

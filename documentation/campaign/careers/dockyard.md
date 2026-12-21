@@ -52,7 +52,8 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   looked up in the position's `Basic.cfg` section (`[M01]`, `[A01]`.., `Idx<k>` →
   `Dummy<k>`; a position without a section uses the first of its kind), and the mount
   name is the gun library's node (the `.eqp` links use the same names); deck mounts first,
-  stocked from their `[AMMO_TYPE]`s. A fit without guns keeps the class's. The tower's
+  stocked from their `[AMMO_TYPE]`s, at a resupply at sea again (`restock_player`). A fit
+  without guns keeps the class's. The tower's
   choice reaches the guns through the positions it resets. On the 3D boat the fitted
   tower's model and the fitted guns replace the class's dated ones
   (`documentation/rendering/moving-parts.md`, "Fitted conning tower").

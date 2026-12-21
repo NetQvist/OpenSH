@@ -14,7 +14,8 @@ use opensh_core::units::MS_TO_KNOTS;
 use opensh_sim::sensors::periscope::Scope;
 use opensh_sim::sensors::radar::{RadarCommand, RadarMode};
 use opensh_sim::snapshot::PlayerView;
-use opensh_sim::{Command, EngineOrder, TdcCommand};
+use opensh_sim::tdc::Tdc;
+use opensh_sim::{Command, EngineOrder, SimState, TdcCommand};
 
 /// Telegraph positions from emergency astern to flank.
 pub const TELEGRAPH_STEPS: [EngineOrder; 10] = [
@@ -168,16 +169,30 @@ pub struct FireControl {
 }
 
 impl Default for FireControl {
+    /// A TDC's settings as they start ([`FireControl::from_tdc`]).
     fn default() -> Self {
-        Self {
-            tube: 0,
-            depth: 3.0,
-            speed: 0,
-        }
+        Self::from_tdc(&Tdc::default())
     }
 }
 
 impl FireControl {
+    /// The settings the boat's TDC stands at, so that the torpedo runs as the dials show
+    /// until the player changes them.
+    pub fn from_tdc(tdc: &Tdc) -> Self {
+        Self {
+            tube: tdc.tube,
+            depth: tdc.depth,
+            speed: tdc.speed_setting,
+        }
+    }
+
+    /// [`FireControl::from_tdc`] of the player's boat in `state` (a new or a loaded game);
+    /// the start settings without a boat or a TDC.
+    pub fn of_player(state: &SimState) -> Self {
+        let tdc = state.player().and_then(|p| state.tdc.get(p));
+        tdc.map_or_else(Self::default, Self::from_tdc)
+    }
+
     /// Selects the next tube of `count` (wraps).
     pub fn next_tube(&mut self, count: usize) {
         self.tube = if count == 0 {
@@ -368,8 +383,8 @@ pub fn to_commands(action: Action, at: &Instruments<'_>, fire: &FireControl) -> 
 
 /// The TDC orders of a plain fire key press: the fire control's tube, depth and speed
 /// setting, the view bearing as the optic input (unless the TDC is locked on a contact,
-/// which then gives the bearing), then fire along the TDC's solution. Empty if the boat
-/// has no TDC.
+/// which then gives the bearing, or the optic input is off: the bearing set by hand
+/// stands), then fire along the TDC's solution. Empty if the boat has no TDC.
 pub fn tdc_fire_commands(at: &Instruments<'_>, fire: &FireControl) -> Vec<Command> {
     let Some(tdc) = at.player.tdc.as_ref() else {
         return Vec::new();
@@ -379,7 +394,7 @@ pub fn tdc_fire_commands(at: &Instruments<'_>, fire: &FireControl) -> Vec<Comman
         Command::Tdc(TdcCommand::Depth(fire.depth)),
         Command::Tdc(TdcCommand::SpeedSetting(fire.speed)),
     ];
-    if tdc.tdc.lock.is_none() {
+    if tdc.tdc.lock.is_none() && tdc.tdc.optic_input {
         commands.push(Command::Tdc(TdcCommand::Bearing(at.view_bearing)));
     }
     commands.push(Command::Tdc(TdcCommand::Fire));

@@ -2,9 +2,9 @@ use super::*;
 
 impl Game {
     /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
-    /// the message log, radio page and captain's log, the notepad and the TDC panel's
-    /// selection, the station and camera, the crew's reaction clocks and, with the game's
-    /// `sound`, the crew's reports still waiting to be said.
+    /// the message log, radio page and captain's log, the notepad, the station and camera,
+    /// the crew's reaction clocks and, with the game's `sound`, the crew's reports still
+    /// waiting to be said.
     pub(in crate::window) fn save_parts(
         &self,
         doc: &mut opensh_save::SaveDoc,
@@ -20,7 +20,7 @@ impl Game {
         }
         let log = saves::save_log(&self.log, &self.hud.radio, &self.hud.captains_log);
         doc.put_value(saves::LOG_SECTION, log);
-        let notepad = saves::save_notepad(&self.attack.notepad, &self.fire);
+        let notepad = saves::save_notepad(&self.attack.notepad);
         doc.put_value(saves::NOTEPAD_SECTION, notepad);
         let view = saves::save_view(self.station(), &self.view);
         doc.put_value(saves::VIEW_SECTION, view);
@@ -70,7 +70,7 @@ impl Game {
             }
         }
         if let Some(s) = doc.get(saves::NOTEPAD_SECTION)
-            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, &mut self.fire, s)
+            && let Err(e) = saves::load_notepad(&mut self.attack.notepad, s)
         {
             tracing::warn!("notepad of the save not restored: {e}");
         }

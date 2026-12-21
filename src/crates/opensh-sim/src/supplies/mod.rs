@@ -328,9 +328,17 @@ pub fn tanker_refill(state: &mut SimState, id: UnitId) -> usize {
     state.weapons.restock(id, usize::MAX)
 }
 
-/// The player's deck and flak guns stocked again for `date` (`YYYYMMDD`) from the data's
-/// `[SUBMARINE_AMMOn]` rows, as at a patrol's start (a port's refit, a U-tanker).
+/// The player's deck and flak guns stocked again as at a patrol's start (a port's refit, a
+/// U-tanker): the guns of the boat's fit with their own rounds, else the class's guns for
+/// `date` (`YYYYMMDD`) from the data's `[SUBMARINE_AMMOn]` rows.
 pub fn rearm_guns(vfs: &opensh_vfs::Vfs, state: &mut SimState, id: UnitId, date: u32) {
+    if let Some(fit) = state.fit.clone().filter(|f| !f.guns.is_empty()) {
+        match crate::weapons::load::read_basic(vfs) {
+            Ok(basic) if crate::guns::fitted::restock_player(state, id, &basic, &fit) => return,
+            Ok(_) => {}
+            Err(e) => tracing::warn!("fitted guns' rounds: {e}"),
+        }
+    }
     crate::guns::stock::stock_player(vfs, state, id, date);
 }
 

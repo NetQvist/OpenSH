@@ -312,10 +312,11 @@ the bearing. While a map is open, Ctrl+key never falls through to the plain-key 
 and flak a filled square, searchlights a ring, structures a hollow square, in the side's
 colour, faded once destroyed). With no tool in hand a click within 12 px of a site that is
 not destroyed and not the own side's orders the deck gun to engage it
-(`GunCommand::TargetSite` for `GunStation::Deck`, the log line "Deck gun: land target
-designated"); the designated site is circled until it is destroyed or gone. The gun then
+(`GunCommand::TargetSite` and fire at will for `GunStation::Deck`, the log line "Deck gun:
+land target designated"); the designated site is circled until it is destroyed or gone. The gun then
 lays on it within its range and the visibility (`simulation/land-defences.md`, "Shooting at
-sites"); structures are engaged only so. Test `a_click_picks_the_nearest_live_enemy_site`.
+sites"); structures are engaged only so. Tests `a_click_picks_the_nearest_live_enemy_site`,
+`a_click_on_a_site_orders_the_deck_gun_to_engage_it`.
 
 **Open.** The tool
 drawer's tab and buttons are the HUD's (it lowers on hover); friendly ships'

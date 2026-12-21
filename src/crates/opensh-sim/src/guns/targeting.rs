@@ -139,11 +139,17 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
         return aircraft_target(state, id, m, me, side);
     }
     let player_side = row.player || state.units[id.index()].player;
-    if let Some(t) = row.ordered[s] {
-        return ordered_target(state, id, m, t, me, player_side);
-    }
+    // Holding fire stands over an ordered target too (only the player's boat has fire modes:
+    // every other unit fires at will).
     if row.mode[s] != FireMode::FireAtWill {
         return None;
+    }
+    // A land site ordered and in reach comes before any unit ([`choose_site`]).
+    if ordered_site(state, id, m).is_some() {
+        return None;
+    }
+    if let Some(t) = row.ordered[s] {
+        return ordered_target(state, id, m, t, me, player_side);
     }
     // A merchant holds fire until it is attacked (`ai::alarm`); a neutral one fires at once
     // on an offender it holds (`documentation/simulation/ai.md`;
@@ -168,35 +174,101 @@ pub(super) fn choose_target(state: &SimState, id: UnitId, m: &Mount) -> Option<U
             t != id && u.alive && crate::asw::hostile_units(state, id, t)
         })
     };
-    let range = match m.gun.role {
+    let open = crew_reach(state, m).min(row.engage[s].unwrap_or(f64::INFINITY));
+    let in_reach = |t: &UnitId| {
+        target_distance(state, me, *t) <= open && super::firing::bears(state, id, m, *t)
+    };
+    match m.gun.role {
+        // The player's flak: aircraft only, by the officer's priority.
         GunRole::AntiAircraft => {
-            // The player's flak: aircraft only, by the officer's priority.
-            let open = state
-                .guns
-                .crew
-                .flak_selection
-                .min(row.engage[s].unwrap_or(f64::INFINITY));
             let air = candidates()
                 .filter(|t| state.units[t.index()].kind == UnitKind::Aircraft)
-                .filter(|t| (state.bodies[t.index()].position - me).length() <= open)
-                .filter(|&t| super::firing::bears(state, id, m, t));
-            return pick_aircraft(state, me, row.air, air);
+                .filter(in_reach);
+            pick_aircraft(state, me, row.air, air)
         }
-        GunRole::Surface => state.guns.crew.deck_selection,
-    };
-    // The player's deck gun: the nearest ship or surfaced boat within the officer's
-    // selection range and the gun's reach.
-    let range = range
-        .min(m.gun.table.max_range().max(m.gun.max_range))
-        .min(row.engage[s].unwrap_or(f64::INFINITY));
-    nearest(
-        state,
-        me,
-        candidates()
-            .filter(|&t| state.units[t.index()].kind == UnitKind::Ship || surfaced_boat(state, t))
-            .filter(|t| horizontal(state.bodies[t.index()].position - me) <= range)
-            .filter(|&t| super::firing::bears(state, id, m, t)),
-    )
+        // The player's deck gun: the nearest ship or surfaced boat.
+        GunRole::Surface => nearest(
+            state,
+            me,
+            candidates()
+                .filter(|&t| {
+                    state.units[t.index()].kind == UnitKind::Ship || surfaced_boat(state, t)
+                })
+                .filter(in_reach),
+        ),
+    }
+}
+
+/// How far (m) the player's crew at mount `m` takes targets: the data's selection range
+/// ([`CrewGunnery::selection`]), a deck gun's also within the gun's reach.
+fn crew_reach(state: &SimState, m: &Mount) -> f64 {
+    let selection = state.guns.crew.selection(m.station);
+    match m.gun.role {
+        GunRole::AntiAircraft => selection,
+        GunRole::Surface => selection.min(m.gun.table.max_range().max(m.gun.max_range)),
+    }
+}
+
+/// The distance (m) of target `t` from `me` as the crews' ranges count it: to an aircraft
+/// through the air, to anything else over the water.
+fn target_distance(state: &SimState, me: DVec3, t: UnitId) -> f64 {
+    let d = state.bodies[t.index()].position - me;
+    if state.units[t.index()].kind == UnitKind::Aircraft {
+        d.length()
+    } else {
+        horizontal(d)
+    }
+}
+
+/// Drops the orders of player boat `id`'s stations whose target is gone, so that a crew
+/// firing at will goes on with the next enemy: a unit dead, dived, out of the boat's sight
+/// (neither a held contact nor in plain sight, as the TDC's lock) or outside every mount's
+/// reach or arc (*reference*); a land site out of action. A site only out of reach stays
+/// ordered (*ours*: it is laid down on the map from far off).
+pub(super) fn drop_gone_targets(state: &mut SimState, id: UnitId) {
+    for station in [GunStation::Deck, GunStation::Flak] {
+        let s = station.index();
+        let row = &state.guns.rows[id.index()];
+        let unit_gone = row.ordered[s].is_some_and(|t| !still_a_target(state, id, station, t));
+        let site_gone = row.site[s].is_some_and(|si| !site_stands(state, id, si));
+        let row = &mut state.guns.rows[id.index()];
+        if unit_gone {
+            tracing::debug!(?id, ?station, target = ?row.ordered[s], "ordered target gone");
+            row.ordered[s] = None;
+        }
+        if site_gone {
+            row.site[s] = None;
+        }
+    }
+}
+
+/// Whether the target `t` ordered for `station` can still be engaged by one of its mounts
+/// ([`drop_gone_targets`]; the ordered engagement range only holds the fire).
+fn still_a_target(state: &SimState, id: UnitId, station: GunStation, t: UnitId) -> bool {
+    let me = state.bodies[id.index()].position;
+    (state.sensors.holds(id, t) || crate::tdc::sight::in_plain_sight(state, id, t))
+        && state.guns.rows[id.index()]
+            .mounts
+            .iter()
+            .filter(|m| m.station == station)
+            .any(|m| {
+                takes(state, m, t)
+                    && target_distance(state, me, t) <= crew_reach(state, m)
+                    && super::firing::bears(state, id, m, t)
+            })
+}
+
+/// Whether mount `m` can be ordered onto unit `t`: a live ship, a surfaced boat or, for an
+/// anti-aircraft gun, an aircraft.
+fn takes(state: &SimState, m: &Mount, t: UnitId) -> bool {
+    let u = &state.units[t.index()];
+    u.alive
+        && match u.kind {
+            UnitKind::Aircraft => m.gun.role == GunRole::AntiAircraft,
+            UnitKind::Ship => true,
+            UnitKind::Submarine => surfaced_boat(state, t),
+            UnitKind::Torpedo => false,
+        }
 }
 
 /// How much an AI gun prefers a target of kind `k`, higher wins, 0 never
@@ -381,28 +453,10 @@ fn ordered_target(
     me: DVec3,
     player_side: bool,
 ) -> Option<UnitId> {
-    let row = &state.guns.rows[id.index()];
-    let s = m.station.index();
-    let u = &state.units[t.index()];
-    let ok = u.alive
-        && match u.kind {
-            UnitKind::Aircraft => m.gun.role == GunRole::AntiAircraft,
-            UnitKind::Ship => true,
-            UnitKind::Submarine => surfaced_boat(state, t),
-            UnitKind::Torpedo => false,
-        };
     // The officer's engagement range holds the crew until the target closes.
-    let held = player_side
-        && row.engage[s].is_some_and(|e| {
-            let d = state.bodies[t.index()].position - me;
-            let d = if u.kind == UnitKind::Aircraft {
-                d.length()
-            } else {
-                horizontal(d)
-            };
-            d > e
-        });
-    (ok && !held && super::firing::bears(state, id, m, t)).then_some(t)
+    let engage = state.guns.rows[id.index()].engage[m.station.index()];
+    let held = player_side && engage.is_some_and(|e| target_distance(state, me, t) > e);
+    (takes(state, m, t) && !held && super::firing::bears(state, id, m, t)).then_some(t)
 }
 
 /// The aircraft the player's flak takes by the officer's priority (*our choice*): the
