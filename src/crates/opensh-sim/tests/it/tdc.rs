@@ -548,25 +548,101 @@ fn bow_and_stern_rooms_fire_independently() {
     assert_eq!(state.tdc.salvo_pending(boat), 1);
 }
 
-/// The observer, 2026-12-13: a salvo from shut tubes opens their doors together, fires the
-/// first once they are open and the others at the salvo interval; each door then shuts.
-#[test]
-fn a_salvo_from_shut_tubes_waits_for_the_doors_then_fires_at_the_interval() {
-    use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS, WeaponsCommand};
-    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+/// Shuts the doors of the first `n` tubes and waits until they are.
+fn shut_doors(state: &mut SimState, boat: UnitId, n: u8) {
+    use opensh_sim::weapons::{DOOR_SECONDS, WeaponsCommand};
     let mut events = Vec::new();
-    let shut: Vec<Order> = (0..3)
+    let shut: Vec<Order> = (0..n)
         .map(|tube| Order {
             unit: boat,
             command: Command::Weapons(WeaponsCommand::TubeDoor { tube, open: false }),
         })
         .collect();
-    step(&mut state, &shut, &mut events);
+    step(state, &shut, &mut events);
     for _ in 0..(DOOR_SECONDS as u32 + 1) * 20 {
-        step(&mut state, &[], &mut events);
+        step(state, &[], &mut events);
     }
-    assert!(state.weapons.doors(boat)[..3].iter().all(|&d| d == 0.0));
-    events.clear();
+    let doors = state.weapons.doors(boat);
+    assert!(doors[..usize::from(n)].iter().all(|&d| d == 0.0));
+}
+
+/// Each torpedo of a salvo from shut tubes is aimed as it leaves, seconds after the order:
+/// at the target it was ordered at, whether the TDC is locked on her, dead-reckons her or
+/// holds the entered data, and wherever it is turned while the shots wait.
+#[test]
+fn waiting_shots_are_aimed_at_their_target_as_they_leave() {
+    let auto = || vec![];
+    let cases: [(&str, bool, Vec<TdcCommand>, Vec<TdcCommand>); 5] = [
+        ("dead-reckoned", false, auto(), auto()),
+        ("locked", true, auto(), auto()),
+        (
+            "by hand",
+            false,
+            vec![TdcCommand::ManualInput(true)],
+            auto(),
+        ),
+        ("turned", false, auto(), vec![TdcCommand::Bearing(3.0)]),
+        ("cleared", true, auto(), vec![TdcCommand::Reset]),
+    ];
+    for (case, lock, before, after) in cases {
+        // Steaming west across the bow at 8 kn.
+        let at = DVec3::new(700.0, 0.0, -1500.0);
+        let (mut state, boat, ship) = scenario(0.0, at, 1.5 * PI, 8.0 * KNOT);
+        shut_doors(&mut state, boat, 3);
+        let steady = truth(&state, boat, ship).3;
+        let tubes: Vec<_> = (0..3)
+            .map(|t| opensh_sim::tdc::launch(&state, boat, t, 0).unwrap())
+            .collect();
+        let order = |c: &TdcCommand| tdc(boat, *c);
+        let mut orders: Vec<Order> = before.iter().map(order).collect();
+        orders.extend(enter_truth(&state, boat, ship));
+        orders.extend([
+            tdc(boat, TdcCommand::Lock(lock.then_some(ship))),
+            tdc(boat, TdcCommand::Salvo(true)),
+            tdc(boat, TdcCommand::SalvoTubes(0b0111)),
+            tdc(boat, TdcCommand::Fire),
+        ]);
+        let mut events = Vec::new();
+        step(&mut state, &orders, &mut events);
+        let mut orders: Vec<Order> = after.iter().map(order).collect();
+        let mut shots = 0;
+        for _ in 0..14 * 20 {
+            events.clear();
+            step(&mut state, &orders, &mut events);
+            orders.clear();
+            for e in &events {
+                let SimEventKind::TorpedoFired { torpedo, tube, .. } = e.kind else {
+                    continue;
+                };
+                shots += 1;
+                let (bearing, range, aob, target_speed) = truth(&state, boat, ship);
+                assert!((target_speed - steady).abs() < 0.05, "she keeps her speed");
+                let mut now = opensh_sim::tdc::Tdc {
+                    bearing,
+                    range,
+                    target_speed,
+                    ..Default::default()
+                };
+                now.set_aob(aob);
+                let body = &state.bodies[boat.index()];
+                let want = now.solve(body, &tubes[usize::from(tube)]).unwrap().course;
+                let course = state.weapons.run(torpedo).unwrap().course;
+                let off = opensh_core::angle::wrap_pi(course - want).to_degrees();
+                assert!(off.abs() < 0.2, "{case}, tube {tube}: {off} deg off");
+            }
+        }
+        assert_eq!(shots, 3, "{case}");
+    }
+}
+
+/// The observer, 2026-12-13: a salvo from shut tubes opens their doors together, fires the
+/// first once they are open and the others at the salvo interval; each door then shuts.
+#[test]
+fn a_salvo_from_shut_tubes_waits_for_the_doors_then_fires_at_the_interval() {
+    use opensh_sim::weapons::{DOOR_SECONDS, EJECT_SECONDS};
+    let (mut state, boat, _) = scenario(0.0, DVec3::new(0.0, 0.0, -20_000.0), 0.0, 0.0);
+    shut_doors(&mut state, boat, 3);
+    let mut events = Vec::new();
     let start = state.tick.0;
     step(
         &mut state,

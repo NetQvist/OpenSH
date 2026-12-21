@@ -30,7 +30,7 @@ step; stock empty = exact).
 
 **Auto-update** (default on; `TdcCommand::AutoUpdate`): each tick the
 believed relative position (bearing, range) moves by (target velocity − own velocity) × DT
-and the range follows. With the **optic input** on (default) the bearing is the optic's; off, it is
+and the range follows (without a range, 0, there is nothing to move). With the **optic input** on (default) the bearing is the optic's; off, it is
 dead-reckoned too. *(Our model.)*
 
 **Input switch** (`TdcCommand::ManualInput`; the data's command `Toggle_TDC_autoupdate`, OAE
@@ -83,7 +83,11 @@ same for both rooms and every boat *(a fixed
 rule, not data)*; each torpedo slides out over the boat's eject time and
 starts its run at its end (Weapons, "Tube doors"); each torpedo gets its
 tube's solution at its own launch tick plus its fan offset (n torpedoes evenly over the
-spread, tube order = port to starboard). The bow and the stern room fire independently:
+spread, tube order = port to starboard). While it waits, its target data stay on the target
+it was ordered at (`tdc::carry_pending`): the TDC's own while that holds the lock of the fire
+order, else the order's, dead-reckoned from tick to tick (without a range the ordered bearing
+stands), so a TDC turned to another target meanwhile does not redirect it (*our choice*).
+Depth, speed, pistol, pattern and fan stay the order's. The bow and the stern room fire independently:
 each room's shots are one interval apart, so a stern salvo may be ordered while a bow salvo
 runs. A fire order while a salvo of the same room is running is refused;
 `TdcState::salvo_pending` counts the torpedoes still to go; a dead boat's pending shots
