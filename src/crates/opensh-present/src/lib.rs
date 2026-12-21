@@ -17,11 +17,13 @@
 //! | [`room_effects`] | The rooms' damage reactions: their effect graphs run over the boat's damage (generators on and off, lamp flicker) |
 //! | [`room_flood`] | The flooding a walk-around room shows: its compartment's share and leak from the damage screen's rows |
 //! | [`combat`] | Guns and aircraft: the sim's gun and air tables per publish, flashes, tracers, bursts, stores, crashes |
+//! | [`gulls`] | The gull flock near land and around ships: a seeded flock on a lattice of game time |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod clicks;
 pub mod combat;
 pub mod effects;
+pub mod gulls;
 pub mod hull_marks;
 pub mod hull_streams;
 pub mod keymap;

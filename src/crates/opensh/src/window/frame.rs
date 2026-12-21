@@ -381,6 +381,7 @@ impl Game {
             })
             .flatten();
         sound.set_room_clock(clock);
+        sound.set_gulls(self.scene.world.gulls_heard());
         let stopwatch = self
             .hud
             .chronometer_start

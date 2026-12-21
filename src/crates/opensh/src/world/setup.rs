@@ -56,6 +56,7 @@ impl World {
             focus: None,
             hazards: crate::hazards::HazardModels::default(),
             land_sites: crate::land::SiteModels::default(),
+            gulls: gulls::Gulls::default(),
         })
     }
 

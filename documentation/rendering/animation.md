@@ -194,6 +194,64 @@ the last frame keeps the positions it replaces in a buffer of the mesh's own, wh
 motion-vector pass reads (`temporal.md`, "Motion vectors"); the morph pass therefore needs
 five storage buffers per stage.
 
+## Gulls (`opensh_present::gulls`, `opensh::world::gulls`)
+
+The world scene's flock controller (`BirdCtrl` on the `Dummy` node of `data/scene.dat`,
+one in every set, without properties: *data*) brings out a flock of ten gulls (*reference*)
+near land. The rule works in scene units of 10 m (*reference*; A?: the scale is to be
+confirmed by observation); the harbour pieces' own looping birds (above) are apart from it.
+
+- **Lattice**: the flock steps at 20 Hz of game time (`STEP_S`), its draws seeded by the
+  run's seed (`PlayerView::seed`), as a pure function of game time, the player's path, the
+  units and the land (`FlockWorld`): `Flock::advance` steps up to a time, so a flock
+  stepped every frame and one caught up at once are the same. The game steps it every
+  frame whether the world is seen or not (`World::update_gulls`), each lattice time taking
+  the boat and the units interpolated between the two frames' poses; the camera never
+  feeds it. A clock going back, or a gap over an hour, starts it afresh, hidden (*ours*).
+- **Land**: once a game second (*reference*) the land near the boat: the terrain's
+  one-degree land-mask cells, the boat's and the eight around it (A?: "one cell" read as
+  the mask's cell), each cell's land pixels and their centre read once (`LandCells`),
+  weighted together into the land's centre. Without land data there are no gulls.
+- **Coming out**: land near and the flock in: the birds appear 100 units (1 km) from the
+  boat toward the land's centre at 4 units (40 m) (*reference*), each scattered up to 3
+  units across and a quarter of that up or down (*guess*), and the gulls are heard.
+- **Goals**: the birds hold over the boat at 4 units for 150 s; then, at each look, a ship
+  within 80 units of the boat is followed (over her at 4 units) while she stays within 160
+  units, for at most 150 s (*reference*); the next look after a follow waits another 150 s
+  (*ours*). With no ship they circle the boat on (20 sin t, 2 (sin t + 1), 20 cos t) units,
+  t = game time / 30 s: one turn in about 188 s at 0–40 m (*reference*). With the land
+  gone they head back to the land last seen (*ours*), and the flock is hidden once no bird
+  is within 100 units of the boat (*reference*).
+- **Flying**: alignment with the other birds' mean velocity × 1.5 per second and steering
+  to the goal at half weight (*reference*; no separation term), each bird to its own
+  seeded place up to 2 units around the goal (*ours*: without it the flock would gather on
+  one point), at up to 15 m/s (`CRUISE`, *our fit*: a gull's cruise) slowing over the last
+  8 s (*ours*); a push away from a unit within half its length and 0.5 units, a climb
+  below 2.1 units over the sea or the ground (the height *reference*, both pushes
+  *guess*), damping 0.1 per second (*guess*); speed held within 0.1–1 velocity units at 6
+  units a second each, 6–60 m/s (*reference*); bank 20 × the turn rate into the turn
+  (*reference* factor), within ±1.2 rad (*ours*). Circling the boat the birds fly about
+  6.5 m/s.
+- **Drawing**: each bird is the library's gull (`data/Library/Pescarus.dat`, *data*: 64
+  vertices, 1.97 m across the wings) in a scene of its own, so each flaps on its own phase
+  (0.37 s apart, *ours*) of its file's wing morph (36 frames over 1.17 s, *data*), centred
+  on its bounds and turned head first, back up (`GULL_TURN`, *our reading*: the file holds
+  the bird on its side, head +Z, back −X); drawn between its last two lattice steps, one
+  step behind the flock, so it moves smoothly at any frame rate (`Flock::drawn_position`),
+  within 3 km of the render origin (*ours*), posed only while the world is seen
+  (`World::pose_gulls`). The model loads the first time the flock comes out.
+- **Calls**: the same state gives the gulls' calls (`World::gulls_heard`, the flock's
+  centre, `GameAudio::set_gulls`): the random playlist on the flock's node in
+  `data/scene.dsd` (*data*, every set: `Animations.Seagulls.Seagull`, a random one of its
+  files every 5–20 s, the first at once; its `AmbientVolume` heard above the water only).
+- **Tests**: unit (`opensh-present` `gulls`): the same flock stepped every frame or caught
+  up, placement toward the land, the circle's period (one turn about 188 s), hidden once
+  the land is gone, a ship followed within the ranges and for at most 150 s, a clock going
+  back, the birds drawn smoothly between steps; (`opensh` `world::gulls`) a cell's land centre, interpolation between frames, the
+  model's turn; (`opensh-gamesound` `ambience`) the calls' timing and where they are heard.
+  Real data (`real_gulls`, `#[ignore]`): in every set the flock controller, the gull model
+  with a moving wing morph, the calls' playlist, land off Brest and none in mid-ocean.
+
 ## Tests
 
 - Unit (`opensh-assets`): `frame::rotation_key` against node Euler angles; linear and held

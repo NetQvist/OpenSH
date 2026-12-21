@@ -463,6 +463,11 @@ impl Land {
         })
     }
 
+    /// The world data the land streams from.
+    pub fn data(&self) -> &Arc<LandData> {
+        &self.data
+    }
+
     /// World position of a mission-frame point.
     pub fn world_of(&self, mission: DVec3) -> DVec3 {
         self.origin + mission

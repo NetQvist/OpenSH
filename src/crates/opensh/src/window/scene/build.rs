@@ -68,6 +68,18 @@ impl Scene3d {
             },
             &mut self.instances,
         );
+        // The gull flock steps whether the world is seen or not (`world::gulls`).
+        let land = self.land.as_ref();
+        let land = land.map(|l| (&l.data().db, l.world_of(glam::DVec3::ZERO)));
+        let gulls = crate::world::gulls::GullsInput {
+            snap,
+            poses,
+            time,
+            land,
+        };
+        self.world.update_gulls(renderer, vfs, gulls);
+        self.world
+            .draw_gulls(frame.origin, time, &mut self.instances);
         // The flags, pennants and figures that wave (`world::morphs`), while a view shows
         // the world (their poses are functions of the time: nothing to catch up).
         if self.world_seen(input) {
@@ -75,6 +87,7 @@ impl Scene3d {
             if let Some(land) = self.land.as_ref() {
                 land.pose_morphs(renderer, frame.origin, time);
             }
+            self.world.pose_gulls(renderer, time);
             let morphed = self.world.pose_morphs(
                 renderer,
                 &snap.units,

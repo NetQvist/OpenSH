@@ -3,11 +3,15 @@
 //! bed in place of the interior's; the sound station's bed under the headphones in place of
 //! every other; the wind's gusts and silences ([`crate::ambience::WindGusts`]); the camera
 //! library's `Environment` values the listening place is read from
-//! ([`GameAudio::camera_environment`]).
+//! ([`GameAudio::camera_environment`]); the gulls' calls while the flock is out
+//! ([`GameAudio::set_gulls`], [`GullPlaylist`]).
 
 use super::*;
 use crate::ambience::{self as amb, Switch, WindGusts, WindNow};
 use crate::sound_map::{CameraEnvironments, DataCamera};
+use opensh_formats::container::ObjectId;
+use opensh_formats::controllers::{self, Value};
+use opensh_formats::scene::Scene;
 
 /// One ambience bed playing (or going out).
 #[derive(Debug, Clone)]
@@ -54,6 +58,8 @@ pub(super) struct Ambience {
     seed: u64,
     /// The camera library's `Environment` values.
     cameras: CameraEnvironments,
+    /// The gulls' calls.
+    gulls: GullCalls,
 }
 
 impl Ambience {
@@ -69,6 +75,7 @@ impl Ambience {
             wind: None,
             seed,
             cameras,
+            gulls: GullCalls::new(seed),
         }
     }
 
@@ -84,6 +91,203 @@ impl Ambience {
     pub(super) fn restart(&mut self, mission_seed: u64) {
         self.gusts = WindGusts::new(self.seed ^ mission_seed);
         self.wind = None;
+        self.gulls.restart(self.seed);
+    }
+}
+
+/// The world scene: its flock controller's node carries the gulls' playlist (*data*).
+pub const WORLD_SCENE: &str = "data/scene.dat";
+/// The world scene's sounds (*data*).
+pub const WORLD_SOUNDS: &str = "data/scene.dsd";
+/// The flock controller's class in the world scene (*data*).
+pub const FLOCK_CONTROLLER: &str = "BirdCtrl";
+
+/// The gulls' calls from the data: the random playlist (`SoundPlaylist2`) on the node that
+/// carries the flock controller, and its channel's `AmbientVolume` gains (*data*, every
+/// set: `Animations.Seagulls.Seagull`, a call every 5 to 20 s, heard with the camera above
+/// the water only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GullPlaylist {
+    /// The sound-table record played (its numbered files picked at random).
+    pub name: String,
+    /// Seconds from one call to the next, least and most (`DelayMin`, `DelayMax`).
+    pub delay: (f32, f32),
+    /// The channel's gains by where the listener is.
+    pub gains: ChannelGains,
+}
+
+impl GullPlaylist {
+    /// The playlist of the world scene `dat` and its sounds `dsd`; `None` without a flock
+    /// controller or a playlist on its node.
+    pub fn of(dat: &Scene, dsd: &Scene) -> Option<Self> {
+        let node: ObjectId = dat
+            .controllers
+            .iter()
+            .find(|c| c.class == FLOCK_CONTROLLER)?
+            .target;
+        let trees: Vec<(&str, ObjectId, controllers::ControllerBody)> = dsd
+            .controllers
+            .iter()
+            .filter_map(|c| Some((c.class.as_str(), c.target, controllers::decode(c).ok()?)))
+            .collect();
+        let tree = trees
+            .iter()
+            .filter(|(class, target, _)| *class == "SoundPlaylist2" && *target == node)
+            .find_map(|(.., b)| b.tree())?;
+        let name = tree.get("Name").and_then(Value::as_str)?.to_string();
+        let ident = tree.get("Identifier").and_then(Value::as_str).unwrap_or("");
+        let f = |key: &str| tree.get(key).and_then(Value::as_f32);
+        let low = f("DelayMin").unwrap_or(0.0).max(0.0);
+        let high = f("DelayMax").unwrap_or(low).max(low);
+        let gains = trees
+            .iter()
+            .filter(|(class, ..)| *class == "AmbientVolume")
+            .filter_map(|(.., b)| b.tree())
+            .flat_map(|t| t.get("Sounds").and_then(Value::as_array).unwrap_or(&[]))
+            .find(|s| {
+                s.get("Identifier")
+                    .and_then(Value::as_str)
+                    .is_some_and(|i| i.eq_ignore_ascii_case(ident))
+            })
+            .map_or_else(ChannelGains::default, |s| {
+                let d = ChannelGains::default();
+                let g = |key: &str, or: f32| s.get(key).and_then(Value::as_f32).unwrap_or(or);
+                ChannelGains {
+                    object_above: g("ObjectAboveWater", d.object_above),
+                    object_below: g("ObjectBelowWater", d.object_below),
+                    camera_above: g("CameraAboveWater", d.camera_above),
+                    camera_below: g("CameraBelowWater", d.camera_below),
+                    camera_interior: g("CameraInterior", d.camera_interior),
+                    camera_sonar: g("CameraSonar", d.camera_sonar),
+                }
+            });
+        Some(Self {
+            name,
+            delay: (low, high),
+            gains,
+        })
+    }
+
+    /// The playlist of the data set's world scene (`None`, logged, without one).
+    pub fn read(vfs: &Vfs) -> Option<Self> {
+        let parse = |path: &str| {
+            vfs.read(path).ok().and_then(|b| {
+                Scene::parse(&b)
+                    .inspect_err(|e| tracing::info!("{path}: {e}"))
+                    .ok()
+            })
+        };
+        let playlist = Self::of(&parse(WORLD_SCENE)?, &parse(WORLD_SOUNDS)?);
+        if playlist.is_none() {
+            tracing::info!("gulls: no playlist on the world scene's flock");
+        }
+        playlist
+    }
+
+    /// The gain of a call heard from `at` (0 under the headphones: the channel's sound
+    /// station gain stands in for them).
+    pub fn gain(&self, at: Listening, headphones: bool) -> f32 {
+        if headphones {
+            self.gains.object_above * self.gains.camera_sonar
+        } else {
+            self.gains.gain(false, at)
+        }
+    }
+}
+
+/// The gulls' calls while the flock is out: the first at once, then one at a seeded
+/// random time between the playlist's least and most delay after the last, each a random
+/// file of the record, from the flock's centre.
+#[derive(Debug)]
+pub(super) struct GullCalls {
+    /// The data's playlist (`None`: not read yet).
+    playlist: Option<Option<GullPlaylist>>,
+    /// Where the flock is while it is out (mission frame).
+    at: Option<DVec3>,
+    /// Seconds to the next call while the flock is out (`None`: it just came out).
+    next: Option<f64>,
+    /// The delays' draws.
+    rng: u64,
+}
+
+impl GullCalls {
+    fn new(seed: u64) -> Self {
+        Self {
+            playlist: None,
+            at: None,
+            next: None,
+            rng: (seed ^ 0x6011_CA11) | 1,
+        }
+    }
+
+    /// A new mission: the flock is in, the draws start afresh (the playlist stays).
+    fn restart(&mut self, seed: u64) {
+        let playlist = self.playlist.take();
+        *self = Self::new(seed);
+        self.playlist = playlist;
+    }
+
+    /// Moves the calls on by `dt` (s): whether a call starts now.
+    pub(super) fn due(&mut self, dt: f64) -> bool {
+        let Some(playlist) = self.playlist.as_ref().and_then(Option::as_ref) else {
+            return false;
+        };
+        if self.at.is_none() {
+            self.next = None;
+            return false;
+        }
+        let left = self.next.map_or(0.0, |n| n - dt);
+        if left > 0.0 {
+            self.next = Some(left);
+            return false;
+        }
+        let (low, high) = playlist.delay;
+        let u = opensh_core::rng::unit_f64(opensh_core::rng::xorshift64_star(&mut self.rng));
+        self.next = Some(left + f64::from(low) + f64::from(high - low) * u);
+        true
+    }
+}
+
+impl GameAudio {
+    /// The data set's gull playlist ([`GullPlaylist::read`]).
+    pub fn gull_playlist(vfs: &Vfs) -> Option<GullPlaylist> {
+        GullPlaylist::read(vfs)
+    }
+
+    /// Where the gull flock is (mission frame) while it is out, `None` while it is in
+    /// (handed every frame). The data's playlist is read with the first call.
+    pub fn set_gulls(&mut self, at: Option<DVec3>) {
+        let calls = &mut self.ambience.gulls;
+        if at.is_some() && calls.playlist.is_none() {
+            calls.playlist = Some(GullPlaylist::read(&self.files));
+        }
+        calls.at = at;
+    }
+
+    /// The gulls' calls: one starts when due, at the flock, at the playlist's gain for
+    /// where the listener is (nothing where it is 0: inside the hull, under the water).
+    fn update_gulls(&mut self, listening: Listening, dt: f32) {
+        if !self.ambience.gulls.due(f64::from(dt)) {
+            return;
+        }
+        let (Some(at), Some(Some(playlist))) = (
+            self.ambience.gulls.at,
+            self.ambience.gulls.playlist.as_ref(),
+        ) else {
+            return;
+        };
+        let gain = playlist.gain(listening, self.headphones.worn.is_some());
+        if gain <= 0.0 {
+            return;
+        }
+        let name = playlist.name.clone();
+        let level = self.audio.bank().get(&name).map_or(1.0, |d| d.level);
+        let params = PlayParams {
+            volume: opensh_audio::factor_gain(level, gain),
+            random_variant: true,
+            ..PlayParams::at(to_f32(at))
+        };
+        self.play(&name, params);
     }
 }
 
@@ -240,6 +444,7 @@ impl GameAudio {
         });
         self.ambience.beds = beds;
         self.update_wind(listening, dt);
+        self.update_gulls(listening, dt);
     }
 
     /// The wind: its voice starts with a gust and stops at its end; its level is the
@@ -329,5 +534,67 @@ mod tests {
         assert_eq!(starts(&mut a), first, "same mission seed, same gusts");
         a.restart(2);
         assert_ne!(starts(&mut a), first, "another mission, other gusts");
+    }
+}
+
+#[cfg(test)]
+mod gull_tests {
+    use super::*;
+
+    fn calls() -> GullCalls {
+        let mut c = GullCalls::new(11);
+        c.playlist = Some(Some(GullPlaylist {
+            name: "Animations.Seagulls.Seagull".into(),
+            delay: (5.0, 20.0),
+            gains: ChannelGains {
+                camera_below: 0.0,
+                camera_interior: 0.0,
+                camera_sonar: 0.0,
+                ..ChannelGains::default()
+            },
+        }));
+        c
+    }
+
+    #[test]
+    fn gulls_call_at_once_then_every_5_to_20_s_while_out() {
+        let mut c = calls();
+        assert!(!c.due(1.0), "no flock, no call");
+        c.at = Some(DVec3::new(100.0, 40.0, 0.0));
+        assert!(c.due(0.016), "the first call as the flock comes out");
+        let mut since = 0.0;
+        let mut gaps = Vec::new();
+        for _ in 0..20_000 {
+            since += 0.05;
+            if c.due(0.05) {
+                gaps.push(since);
+                since = 0.0;
+            }
+        }
+        assert!(gaps.len() > 40, "{}", gaps.len());
+        assert!(gaps.iter().all(|g| (4.95..=20.05).contains(g)), "{gaps:?}");
+        // The flock in: no calls, and the next one at once when it is out again.
+        c.at = None;
+        assert!(!c.due(30.0));
+        c.at = Some(DVec3::ZERO);
+        assert!(c.due(0.0));
+        // The same seed calls at the same times.
+        let (mut a, mut b) = (calls(), calls());
+        a.at = Some(DVec3::ZERO);
+        b.at = Some(DVec3::ZERO);
+        let ta: Vec<bool> = (0..2000).map(|_| a.due(0.05)).collect();
+        let tb: Vec<bool> = (0..2000).map(|_| b.due(0.05)).collect();
+        assert_eq!(ta, tb);
+    }
+
+    #[test]
+    fn gulls_are_heard_above_the_water_only() {
+        let c = calls();
+        let p = c.playlist.unwrap().unwrap();
+        assert_eq!(p.gain(Listening::AboveWater, false), 1.0);
+        assert_eq!(p.gain(Listening::Deck, false), 1.0);
+        assert_eq!(p.gain(Listening::BelowWater, false), 0.0);
+        assert_eq!(p.gain(Listening::Interior, false), 0.0);
+        assert_eq!(p.gain(Listening::AboveWater, true), 0.0, "headphones");
     }
 }

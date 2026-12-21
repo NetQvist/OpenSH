@@ -21,6 +21,7 @@ impl World {
         self.hazards.release(renderer);
         self.land_sites.release(renderer);
         self.pennants.release(renderer);
+        self.gulls.release(renderer);
         for s in [
             self.torpedo,
             self.fallback,

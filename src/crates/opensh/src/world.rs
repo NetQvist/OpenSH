@@ -15,6 +15,8 @@
 //! so a unit's transform is its heading/pitch/roll rotation and its position relative to the
 //! frame's `f64` origin. Models face −Z (bow) in the engine frame.
 //!
+//! The gull flock near land ([`gulls`]) is stepped every frame and drawn beside the units.
+//!
 //! Each model also yields its [`HullShape`] (size, funnel outlets, bridge and UZO eye points)
 //! for the effects (`crate::effects`) and the bridge cameras (`crate::view`).
 
@@ -51,6 +53,7 @@ pub mod crew;
 pub mod doors;
 pub mod fitted;
 pub mod fittings;
+pub mod gulls;
 pub mod guns;
 mod loader;
 pub mod masts;
@@ -171,6 +174,8 @@ pub struct World {
     hazards: crate::hazards::HazardModels,
     /// The land defences' models (`crate::land::SiteModels`).
     land_sites: crate::land::SiteModels,
+    /// The gull flock and its model ([`gulls`]).
+    gulls: gulls::Gulls,
 }
 
 #[cfg(test)]
