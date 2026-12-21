@@ -556,7 +556,7 @@ fn real_fixes_the_shallow_water_ceiling_looks_along_the_course_ahead() {
         let mut found = None;
         'search: for (lon, lat) in coasts {
             let origin = WorldPos::from_geo(GeoPos::new(lon, lat, 0.0));
-            let floor = opensh::seabed::WorldSeabed::new(land.db.clone(), origin);
+            let floor = opensh::seabed::WorldSeabed::new(land.db.clone(), &land.locations, origin);
             for i in -60..=60 {
                 for j in -60..=60 {
                     let at = (f64::from(i) * 250.0, f64::from(j) * 250.0);

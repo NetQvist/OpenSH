@@ -56,17 +56,12 @@ bytes, linear between table entries):
   checked against the mission editor's `Height` of 1,913 land units in the three sets
   (median error 3 m). Confidence **Likely** up to about 2,000 m (byte 206); above that
   only one knot (byte 232) and the end of the range.
-- **Sea floor** (bytes below 46): `depth = 90 m · (exp((46 − v)/30) − 1)`, fitted to the
-  bytes of shelf seas of known depth (Dogger Bank, North Sea, Channel, Baltic, Gulf);
-  byte 0 is the deep ocean (`DEEP_OCEAN`, −1,000 m: deeper than any shelf and enough for
-  the renderer, which hides it under the sea). Confidence **Low** (the mods re-made the
-  shelf).
-- **Under the sea mask** the floor is `relief::sea_floor_f`: the byte's sea depth plus
-  `SEA_FILL` (15 m), bytes 46 and above counting as 46. Inner waters carry no bathymetry
-  (whole sounds and bays hold exactly 46, **Likely**); the fill depth
-  is tuned so the floor lies 10–20 m under the surfaced boat's keel at the start of the academy navigation
-  course (we give 20 m, 14 m under the keel), **Low**. `metres` keeps the raw byte scale (sea
-  level 0 m at 46) for maps and other users.
+- **Sea floor** (bytes below 48 under the sea mask, `relief::sea_floor_f`, *reference*):
+  a table of depths, even between its knots (`SEA_KNOTS`): 16 m at 47, 17 m at 46, 28 m at
+  40, 40 m at 36, 80 m at 26, 111 m at 21, 148 m at 17, 220 m at 9, 256 m at 7, 448 m at 1;
+  byte 0 is the deep ocean, 1,500 m (`DEEP_OCEAN`). Land bytes under the sea mask count as 47.
+  Inner waters carry no bathymetry: whole sounds and bays hold exactly 46, so 17 m of water.
+  On land the byte 46 stays sea level (`metres`).
 
 **Sample positions**: relief index `i` lies at `(i − 3)/120` degrees from the west or
 north edge (`terrain::RELIEF_FIRST`, **Likely**: the unit heights fit offset 3 best,
@@ -99,8 +94,8 @@ cells on demand:
   mask. `coverage` is the bilinear land fraction of the mask (box-filtered on coarse
   levels), `d = (coverage − 0.5) · 200 m` the signed distance to the coast. Land is the
   positive relief faded in over the first 100 m inland plus a 2 % beach slope; sea is the
-  sea floor (`relief::sea_floor_f`, at least 15 m deep) faded in over 100 m plus a 5 %
-  shelf slope, so open water is at least 20 m deep. So the 0 m line follows the
+  sea floor (`relief::sea_floor_f`, at least 16 m deep) reached over 100 m, 5 % steep at the
+  waterline. So the 0 m line follows the
   mask exactly and the ocean (0 m) meets the land there. Engine choice (to check in play).
 - `height_at(source, x, z)`: the same heights at a point (placement of objects).
 - Missing cells (outside the database) are deep sea.

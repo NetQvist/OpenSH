@@ -50,17 +50,22 @@ fn assert_pack_reload_rules(t: &Tuning, id: ProfileId) {
     );
 }
 
+/// The environment data's weather rates per game second: 0.01 m/s and 0.01° of wind, 0.001 of
+/// the fog's way, and `rain`.
+fn assert_rates(r: opensh_sim::tuning::ChangeRates, rain: f64) {
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    assert!(
+        near(r.wind, 0.01) && near(r.heading, 0.01) && near(r.fog, 0.001) && near(r.rain, rain),
+        "{r:?}"
+    );
+}
+
 #[test]
 #[ignore = "needs OPENSH_DATA"]
 fn real_profile_tuning_stock_is_unchanged() {
     if let Some(mut t) = tuning("OPENSH_DATA", ProfileId::Stock) {
-        // The environment data's wind rates are read in every set, stock too: 0.01 m/s and
-        // 0.01° per game second.
-        let (a, b) = t.weather.wind_rates.take().expect("wind rates");
-        assert!(
-            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
-            "{a} {b}"
-        );
+        // The environment data's weather rates are read in every set, stock too.
+        assert_rates(std::mem::take(&mut t.weather.rates), 0.01);
         // Everything else keeps the simulation's defaults.
         assert_eq!(t, Tuning::default());
     }
@@ -112,12 +117,8 @@ fn real_profile_tuning_oae() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Redraw);
         assert_eq!(w.least_wind, None);
         assert!(!t.wind_cuts_orders);
-        // The environment data's wind rates, 0.01 m/s and 0.01° per game second.
-        let (a, b) = w.wind_rates.expect("wind rates");
-        assert!(
-            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
-            "{a} {b}"
-        );
+        // The environment data's weather rates.
+        assert_rates(w.rates, 0.017);
         // Main.cfg's caps.
         assert_eq!(t.attention.enemy_detected, 8);
         assert_eq!(t.attention.order_completed, 8);
@@ -206,12 +207,8 @@ fn real_profile_tuning_gwx() {
         assert_eq!(w.past_max, opensh_sim::tuning::WindPastMax::Fold);
         assert_eq!(w.least_wind, Some(3.0));
         assert!(t.wind_cuts_orders);
-        // The environment data's wind rates, 0.01 m/s and 0.01° per game second.
-        let (a, b) = w.wind_rates.expect("wind rates");
-        assert!(
-            (a - 0.01).abs() < 1e-6 && (b - 0.01).abs() < 1e-6,
-            "{a} {b}"
-        );
+        // The environment data's weather rates.
+        assert_rates(w.rates, 0.017);
         // No global tuning file: no moon multiplier, no night fog distances.
         assert!(t.sensor_factors.is_empty());
     }

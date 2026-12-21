@@ -166,18 +166,17 @@ Two data sources, no recalled values:
   its knots are listed in `documentation/open-values.md` ("Format-note fits").
 - **Sea floor.** The sea bytes fall from 46 (shallowest water) towards 0 (deep ocean, from
   `SeaInf` and the value statistics above). OAE re-made the shelf bytes; GWX equals stock at
-  the points sampled. No metre scale is in the data: the depth curve OpenSH uses is a fit to
-  general geography at points of known shelf depth (a plausibility-level stand-in, Low),
-  listed with its sample bytes in `documentation/open-values.md` ("Format-note fits").
+  the points sampled. No metre scale is in the data; the depths OpenSH uses are in
+  `documentation/world.md` ("Heights"), *reference*. They agree with general geography at
+  points of known shelf depth (Dogger Bank byte 39 = 31 m, central North Sea 27 = 76 m,
+  Celtic Sea 21 = 111 m, Gotland Deep 7 = 256 m).
 - **46 under the sea mask is a fill, not a depth (Likely).** Inner waters often carry no
   bathymetry: around the start of the stock naval-academy navigation course (55.27 N,
   9.71 E) a sound about 10 km across holds exactly 46 in every sample, while the channel
   south of it falls 46 → 44 → 39 → 33 within 2–3 km (25 × 25 samples printed by
   `real_seabed_academy_navigation_start`, opensh). The same course orders periscope depth
   (its zone 2, height −6 to −22 m) over that 46 water and 25 m over bytes 34–36, so the
-  data's floor there is well below sea level. OpenSH puts the floor under the sea mask a fill
-  depth below the byte's own depth (`relief::sea_floor_f`, `SEA_FILL` 15 m plus the tiles' 5 m
-  shelf: 20 m at the start; fill depth Low).
+  data's floor there is well below sea level: 17 m of water (`relief::sea_floor_f`).
 
 ## Terrain configs
 

@@ -49,6 +49,12 @@ pub trait SeabedSource: Send + Sync + std::fmt::Debug {
     /// Depth of the floor below sea level at mission-frame `(x, z)` in metres (positive
     /// down; negative is land above the sea). `None`: unknown (no floor there).
     fn depth_at(&self, x: f64, z: f64) -> Option<f64>;
+
+    /// True if a port or settlement stands in the land around mission-frame `(x, z)`: the
+    /// wind is held there (`weather::PORT_WIND`). `false` for a source that knows none.
+    fn port_near(&self, _x: f64, _z: f64) -> bool {
+        false
+    }
 }
 
 /// A level floor at one depth (metres).
@@ -200,6 +206,12 @@ impl SeabedState {
     /// True when a floor source is set.
     pub fn has_source(&self) -> bool {
         self.source.is_some()
+    }
+
+    /// True if a port or settlement stands near mission-frame `(x, z)`
+    /// ([`SeabedSource::port_near`]); `false` without a source.
+    pub fn port_near(&self, x: f64, z: f64) -> bool {
+        self.source.as_ref().is_some_and(|s| s.port_near(x, z))
     }
 
     /// The floor depth at mission-frame `(x, z)` (metres, positive down), if a source knows

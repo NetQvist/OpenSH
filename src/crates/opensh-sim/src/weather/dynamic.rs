@@ -25,6 +25,8 @@ impl DynamicWeather {
             forced: Vec::new(),
             sea_built: (now.sea_wind_speed, now.sea_wind_heading_deg),
             applied: (f64::NAN, f64::NAN),
+            port_near: None,
+            forced_target: false,
             last_update: None,
             held: None,
         };

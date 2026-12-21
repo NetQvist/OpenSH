@@ -37,7 +37,7 @@ use crate::sea;
 use crate::sensors::daylight;
 use crate::state::SimState;
 use crate::time::{TICKS_PER_SECOND, Tick};
-use crate::tuning::{WeatherRule, WindPastMax};
+use crate::tuning::{ChangeRates, WeatherRule, WindPastMax};
 pub use held::HeldWeather;
 
 /// Strongest wind (m/s): the mission editor's limit ("m/s, max 15", stock manual) and the
@@ -94,22 +94,31 @@ pub const STORM_END_WIND: f64 = 3.0;
 /// How fast the wind follows its target (m/s per second of game time) when the data has no
 /// `EnvSim` `Wind.WindSpeedChangeSpeed`: the built-in value
 /// (`documentation/simulation/sensors-light-weather.md`). Every set's `data/scene.dat` carries 0.01
-/// (*data*), read into `WeatherRule::wind_rates`: 0 to 15 m/s in about 25 game minutes.
+/// (*data*), read into `WeatherRule::rates`: 0 to 15 m/s in about 25 game minutes.
 pub const WIND_RATE: f64 = 1.0;
 /// How fast the wind veers or backs (degrees per second of game time) without the data's
 /// `Wind.WindHeadingChangeSpeed` (`documentation/simulation/sensors-light-weather.md`; as
 /// [`WIND_RATE`]; the sets' 0.01 turns 180° in about 5 game hours).
 pub const HEADING_RATE: f64 = 1.0;
-/// How fast fog forms or lifts: ln of the visibility per second (a factor of 40 in 30
-/// minutes; the levels' whole range, 20 km to 2.1 km, in about 18). *Guess.*
-pub const FOG_RATE: f64 = 3.689 / 1800.0;
-/// How fast the cloud cover changes (share per second; half the sky per hour). *Guess.*
-pub const CLOUD_RATE: f64 = 0.5 / 3600.0;
-/// How fast the deck thickens or thins (deck steps per second; one per hour). *Guess.*
-pub const DECK_RATE: f64 = 1.0 / 3600.0;
-/// How fast rain sets in or stops (intensity per second; none to heavy in 20 minutes).
-/// *Guess.*
-pub const PRECIP_RATE: f64 = 1.0 / 1200.0;
+/// The fastest fog forms or lifts: this share of the way from the clearest to the thickest
+/// level (20 km to 2.1 km, evenly in ln of the visibility, *ours*) per second of game time, the
+/// whole way in 1000 s. It is GWX's own `Fog.FogChangeSpeed`; stock's and OAE's (1) would have
+/// the fog there within a second.
+pub const FOG_RATE: f64 = 0.001;
+/// How fast rain sets in or stops without the data's `RainIntensityChangeSpeed` (intensity
+/// per second of game time; none to heavy in 100 s, stock's own value).
+pub const PRECIP_RATE: f64 = 0.01;
+/// The clouds change as fast as the wind drives them: this share of the whole sky (clear to
+/// overcast) per second of game time and m/s of wind (*reference*), so in 400 s at 10 m/s and
+/// not at all in a dead calm.
+pub const CLOUD_RATE: f64 = 0.000_25;
+/// The deck's steps from broken cloud to the storm deck: they change with the cover.
+pub const DECK_STEPS: f64 = 2.0;
+/// The wind aimed at is held to this near a port or settlement (m/s, *reference*;
+/// `SeabedSource::port_near`) ...
+pub const PORT_WIND: f64 = 6.0;
+/// ... looked for this often (s of game time, *reference*).
+pub const PORT_CHECK_S: u64 = 10;
 /// Time constant (s) of the sea following the actual wind: a minute. The sea follows the
 /// wind as it changes, nothing holds it back for hours
 /// (`documentation/simulation/sensors-light-weather.md`; A?: within seconds to minutes); the minute
@@ -295,6 +304,16 @@ pub struct Conditions {
     pub sea_wind_heading_deg: f64,
 }
 
+/// ln of the visibility between the clearest and the thickest fog level, the way
+/// [`ChangeRates::fog`] is a share of.
+fn fog_span() -> f64 {
+    let v = visibility::FOG_LEVEL_VISIBILITY_M;
+    let (clear, thick) = v
+        .iter()
+        .fold((1.0_f64, f64::MAX), |(a, b), &m| (a.max(m), b.min(m)));
+    (clear / thick.max(1.0)).ln().max(0.0)
+}
+
 /// The deck of mission levels: storm deck with heavy precipitation, overcast with any
 /// precipitation or full cloud, else broken cloud (the renderer's reading).
 pub fn deck_of(clouds: i64, precip: i64) -> f64 {
@@ -324,41 +343,31 @@ impl Conditions {
         }
     }
 
-    /// One step of `dt` seconds towards `target` at the bounded rates, the wind at the
-    /// built-in [`WIND_RATE`] and [`HEADING_RATE`].
-    pub fn advance(&mut self, target: &Conditions, dt: f64) {
-        self.advance_at(target, dt, (WIND_RATE, HEADING_RATE));
-    }
-
-    /// [`Self::advance`] with the wind's rates `(m/s, degrees)` per second of game time (the
-    /// data's `WindSpeedChangeSpeed` and `WindHeadingChangeSpeed`, `WeatherRule::wind_rates`).
-    pub fn advance_at(
-        &mut self,
-        target: &Conditions,
-        dt: f64,
-        (wind_rate, heading_rate): (f64, f64),
-    ) {
+    /// One step of `dt` seconds of game time towards `target` at the bounded rates (the
+    /// environment data's, `WeatherRule::rates`; the clouds at the wind's, [`CLOUD_RATE`]).
+    pub fn advance(&mut self, target: &Conditions, dt: f64, rates: &ChangeRates) {
         if dt.is_nan() || dt <= 0.0 {
             return;
         }
         let ln_vis = approach(
             self.fog_visibility_m.max(1.0).ln(),
             target.fog_visibility_m.max(1.0).ln(),
-            FOG_RATE * dt,
+            fog_span() * rates.fog.max(0.0) * dt,
         );
         self.fog_visibility_m = ln_vis.exp();
-        self.cloud_cover = approach(self.cloud_cover, target.cloud_cover, CLOUD_RATE * dt);
-        self.deck = approach(self.deck, target.deck, DECK_RATE * dt);
+        let clouds = CLOUD_RATE * self.wind_speed.max(0.0) * dt;
+        self.cloud_cover = approach(self.cloud_cover, target.cloud_cover, clouds);
+        self.deck = approach(self.deck, target.deck, DECK_STEPS * clouds);
         self.precip_intensity = approach(
             self.precip_intensity,
             target.precip_intensity,
-            PRECIP_RATE * dt,
+            rates.rain.max(0.0) * dt,
         );
-        self.wind_speed = approach(self.wind_speed, target.wind_speed, wind_rate.max(0.0) * dt);
+        self.wind_speed = approach(self.wind_speed, target.wind_speed, rates.wind.max(0.0) * dt);
         self.wind_heading_deg = approach_angle(
             self.wind_heading_deg,
             target.wind_heading_deg,
-            heading_rate.max(0.0) * dt,
+            rates.heading.max(0.0) * dt,
         );
         let k = 1.0 - (-dt / SEA_FOLLOW_S).exp();
         self.sea_wind_speed += (self.wind_speed - self.sea_wind_speed) * k;
@@ -475,6 +484,11 @@ pub struct DynamicWeather {
     sea_built: (f64, f64),
     /// What was last written into the sensors and the sky (visibility, cover).
     applied: (f64, f64),
+    /// A port or settlement near the boat at the last look ([`PORT_CHECK_S`]; `None` before
+    /// the first).
+    port_near: Option<bool>,
+    /// The target is a forced change's (tools, scripts): the port does not hold its wind.
+    forced_target: bool,
     last_update: Option<Tick>,
     /// Values held by the debug panel until released ([`held`]).
     held: Option<HeldWeather>,
