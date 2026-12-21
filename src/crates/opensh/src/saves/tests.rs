@@ -446,3 +446,67 @@ fn radio_lines_keep_their_list_and_an_older_save_loads_them_received() {
     assert_eq!(back[0].category, RadioCategory::Received);
     assert_eq!(back[0].text, "Report sent.");
 }
+
+/// The crew's reports still waiting (one being said, two waiting, two speakers, one over
+/// the intercom) come back from a patrol save with their order, ages and game clock; a
+/// save without them loads with none.
+#[test]
+fn waiting_crew_reports_round_trip_through_a_patrol_save() {
+    use opensh_audio::speaker::{Channel, QueueSettings, SpeechQueue, SpeechRequest};
+    let report = |speaker, priority, files: &[&str]| SpeechRequest {
+        speaker,
+        priority,
+        timeout: 20.0 * 60.0,
+        channel: Channel::Direct,
+        files: files.iter().map(|f| f.to_string()).collect(),
+    };
+    let mut q = SpeechQueue::new(QueueSettings {
+        max_speakers: 1,
+        ..QueueSettings::default()
+    });
+    q.set_game_time(100.25);
+    q.push(report(3, 5, &["contact", "bearing", "045"]));
+    q.set_game_time(130.5);
+    q.push(SpeechRequest {
+        channel: Channel::Intercom,
+        ..report(5, 4, &["depth", "60"])
+    });
+    q.set_game_time(171.125);
+    q.push(report(3, 5, &["range", "2400"]));
+    // The most urgent starts: the depth report is being said at the save.
+    q.poll(0.0);
+    assert_eq!(q.active().len(), 1);
+    q.set_game_time(1234.567);
+    let snapshot = q.snapshot();
+    assert_eq!(snapshot.waiting.len(), 3);
+
+    let profile = SaveProfile::new("stock");
+    let mut body = empty_body();
+    body.put_value(SPEECH_SECTION, save_speech(&snapshot));
+    let text = compose(&Source::Builtin("slice".into()), "", &body, &profile);
+    let file = parse(&text, &profile).unwrap();
+    assert!(WINDOW_SECTIONS.contains(&SPEECH_SECTION));
+    let back = load_speech(file.doc.get(SPEECH_SECTION).unwrap()).unwrap();
+    assert_eq!(back, snapshot);
+    let mut restored = SpeechQueue::new(*q.settings());
+    restored.restore(&back);
+    assert_eq!(restored.snapshot(), snapshot);
+    assert_eq!(restored.game_time(), 1234.567);
+    assert_eq!(restored.waiting(5)[0].channel, Channel::Intercom);
+    assert_eq!(restored.waiting(3).len(), 2);
+
+    // A save written without the member.
+    let old = compose(
+        &Source::Builtin("slice".into()),
+        "",
+        &empty_body(),
+        &profile,
+    );
+    assert!(
+        parse(&old, &profile)
+            .unwrap()
+            .doc
+            .get(SPEECH_SECTION)
+            .is_none()
+    );
+}

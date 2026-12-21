@@ -6,7 +6,7 @@
 //! game rebuilds the scenario from: the [`Source`], the seed and the title), `sim` (the
 //! simulation, `opensh_sim::save`) and the game's own parts (`campaign`: the campaign
 //! traffic in play; `career`: a career patrol's run with its career; `map`, `log`,
-//! `notepad`, `view`, `crew`, `marks`: the window's). Loading rebuilds the scenario from
+//! `notepad`, `view`, `crew`, `marks`, `speech`: the window's). Loading rebuilds the scenario from
 //! its source with the save's seed, then restores the simulation and the game parts into
 //! it, so the patrol runs on exactly from the saved moment.
 //!
@@ -76,14 +76,18 @@ pub const VIEW_SECTION: &str = "view";
 pub const CREW_SECTION: &str = "crew";
 /// The hits on the hulls, from which their damage marks follow (`crate::hull_marks`).
 pub const MARKS_SECTION: &str = "marks";
+/// The member of the crew's spoken reports still waiting to be said ([`save_speech`];
+/// optional: a save without it starts with none waiting).
+pub const SPEECH_SECTION: &str = "speech";
 /// The window's members (`Game::save_parts`), restored after the scenario is rebuilt.
-pub const WINDOW_SECTIONS: [&str; 6] = [
+pub const WINDOW_SECTIONS: [&str; 7] = [
     MAP_SECTION,
     LOG_SECTION,
     NOTEPAD_SECTION,
     VIEW_SECTION,
     CREW_SECTION,
     MARKS_SECTION,
+    SPEECH_SECTION,
 ];
 
 /// What the scenario of a save is rebuilt from.
@@ -868,6 +872,85 @@ pub fn load_map(map: &mut crate::map::MapState, saved: &Value) -> Result<(), Sav
     map.drawings = s.drawings;
     opensh_save::load_into(&mut map.course, &s.course).map_err(|e| at(e.at_key("course")))?;
     Ok(())
+}
+
+/// The crew's waiting reports as saved (`speech`).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct SavedSpeech {
+    /// The game clock (seconds) the reports' ages count on.
+    game: f64,
+    /// Every waiting report in the order queued.
+    waiting: Vec<SavedReport>,
+}
+
+/// One waiting report as saved.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SavedReport {
+    speaker: u32,
+    priority: u8,
+    /// Game seconds it may wait.
+    timeout: f32,
+    /// Heard from another compartment.
+    #[serde(default)]
+    intercom: bool,
+    /// Its voice lines (the first is the key reports merge on).
+    files: Vec<String>,
+    /// Game time it was queued.
+    queued: f64,
+}
+
+/// The crew's spoken reports still waiting (`speech`, from
+/// `opensh_gamesound::audio::GameAudio::speech_snapshot`): each with its speaker, voice
+/// lines, priority, timeout, channel and the game time it was queued, and the game clock.
+pub fn save_speech(snapshot: &opensh_audio::speaker::SpeechSnapshot) -> Value {
+    use opensh_audio::speaker::Channel;
+    let waiting = snapshot
+        .waiting
+        .iter()
+        .map(|w| SavedReport {
+            speaker: w.request.speaker,
+            priority: w.request.priority,
+            timeout: w.request.timeout,
+            intercom: w.request.channel == Channel::Intercom,
+            files: w.request.files.clone(),
+            queued: w.queued,
+        })
+        .collect();
+    opensh_save::to_value(&SavedSpeech {
+        game: snapshot.game,
+        waiting,
+    })
+}
+
+/// Reads what [`save_speech`] gave (for
+/// `opensh_gamesound::audio::GameAudio::restore_speech`).
+pub fn load_speech(saved: &Value) -> Result<opensh_audio::speaker::SpeechSnapshot, SaveError> {
+    use opensh_audio::speaker::{Channel, SpeechRequest, SpeechSnapshot, WaitingReport};
+    let s: SavedSpeech =
+        opensh_save::from_value(saved).map_err(|e| SaveError::field(SPEECH_SECTION, e))?;
+    let waiting = s
+        .waiting
+        .into_iter()
+        .map(|r| WaitingReport {
+            request: SpeechRequest {
+                speaker: r.speaker,
+                priority: r.priority,
+                timeout: r.timeout,
+                channel: if r.intercom {
+                    Channel::Intercom
+                } else {
+                    Channel::Direct
+                },
+                files: r.files,
+            },
+            queued: r.queued,
+        })
+        .collect();
+    Ok(SpeechSnapshot {
+        game: s.game,
+        waiting,
+    })
 }
 
 /// The message log, the radio messages page and the captain's log as saved (`log`).

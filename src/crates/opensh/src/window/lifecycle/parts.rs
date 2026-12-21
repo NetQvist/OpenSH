@@ -3,10 +3,21 @@ use super::*;
 impl Game {
     /// Writes the window's parts of a patrol save (`crate::saves`): the maps' drawings,
     /// the message log, radio page and captain's log, the notepad and the TDC panel's
-    /// selection, the station and camera, the crew's reaction clocks.
-    pub(in crate::window) fn save_parts(&self, doc: &mut opensh_save::SaveDoc) {
+    /// selection, the station and camera, the crew's reaction clocks and, with the game's
+    /// `sound`, the crew's reports still waiting to be said.
+    pub(in crate::window) fn save_parts(
+        &self,
+        doc: &mut opensh_save::SaveDoc,
+        sound: Option<&GameAudio>,
+    ) {
         use crate::saves;
         doc.put_value(saves::MAP_SECTION, saves::save_map(&self.map));
+        if let Some(s) = sound {
+            doc.put_value(
+                saves::SPEECH_SECTION,
+                saves::save_speech(&s.speech_snapshot()),
+            );
+        }
         let log = saves::save_log(&self.log, &self.hud.radio, &self.hud.captains_log);
         doc.put_value(saves::LOG_SECTION, log);
         let notepad = saves::save_notepad(&self.attack.notepad, &self.fire);
@@ -18,13 +29,25 @@ impl Game {
     }
 
     /// Restores what [`Self::save_parts`] wrote into the game just made from a save (a
-    /// part that does not read is logged and left as at a mission start).
-    pub(in crate::window) fn load_parts(&mut self, doc: &opensh_save::SaveDoc) {
+    /// part that does not read is logged and left as at a mission start); the crew's
+    /// waiting reports go into the game's `sound`.
+    pub(in crate::window) fn load_parts(
+        &mut self,
+        doc: &opensh_save::SaveDoc,
+        sound: Option<&mut GameAudio>,
+    ) {
         use crate::saves;
         if let Some(s) = doc.get(saves::MAP_SECTION)
             && let Err(e) = saves::load_map(&mut self.map, s)
         {
             tracing::warn!("map drawings of the save not restored: {e}");
+        }
+        // A save without the waiting reports: none wait.
+        if let (Some(s), Some(sound)) = (doc.get(saves::SPEECH_SECTION), sound) {
+            match saves::load_speech(s) {
+                Ok(snapshot) => sound.restore_speech(&snapshot),
+                Err(e) => tracing::warn!("waiting crew reports of the save not restored: {e}"),
+            }
         }
         if let Some(s) = doc.get(saves::LOG_SECTION) {
             match saves::load_log(

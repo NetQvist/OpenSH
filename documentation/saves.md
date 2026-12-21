@@ -164,7 +164,7 @@ sim                 tick, seed, origin (the mission frame, informational), and:
   detail              the detail levels (`simulation/detail-levels.md`, "Detail levels"): each
                       unit's level and last check in play, who watches and the last check
                       with a reason to, the convoys run as a group, the switch
-campaign, map, log, notepad, view, crew, marks
+campaign, map, log, notepad, view, crew, marks, speech
                     one member per game-side part
 check               the check value over the header and the other members (16 hex
                     digits; missing: a save from before it, loaded unchecked)
@@ -283,9 +283,14 @@ shots, the contact the bridge watch looks at; a frame's events and the harbour, 
 each frame, are not; the men's fatigue, morale and places are the simulation's and saved)
 and `marks` (the hits on the hulls by unit number: `at` in the unit's model frame, `side`,
 `damage`, `kind` (`shell`, `torpedo`, `from_above`); from which the damage marks follow,
-`rendering/hull-marks.md`). A part that does not read is logged and left as at a mission
-start. A save without `fire` keeps the panel's selection, one without `crew` starts the
-crew calm, one without `marks` has clean hulls.
+`rendering/hull-marks.md`), and `speech` (the crew's spoken reports still waiting: the
+game clock `game` and under `waiting`, in the order queued, each report's `speaker`,
+`priority`, `timeout` in game seconds, `intercom`, voice-line `files` and the game time it
+was `queued`; a report being said at the save is written as waiting, aged from the save,
+and said again from its start after the load; `audio/crew-speech.md`, "Saved reports").
+A part that does not read is logged and left as at a mission start. A save without `fire`
+keeps the panel's selection, one without `crew` starts the crew calm, one without `marks`
+has clean hulls, one without `speech` starts with no report waiting.
 
 Groups that joined a campaign patrol later are fitted again with the patrol's start
 date.
@@ -309,16 +314,18 @@ patrol with its traffic, 20 min then 10 min; a single mission; the XXI mission w
 VIIC/41 of 1943 chosen; the danger rule). Each
 compares every table after loading and again after running on. The window's parts have
 unit round trips (`saves::tests` for the map, the view, the notepad and the panel's
-selection; `tdc_panel::tests` for the notepad with its clock;
+selection, the waiting crew reports; `tdc_panel::tests` for the notepad with its clock;
 `world::crew::cues::tests` for the crew's reaction clocks). The three track tables
 (visual, hydrophone, sonar) hold only the tracks a pass touched (`sensors::table`), so
 they are saved as they are.
 
 **Game-side parts** (map marks, message log, notepad and TDC selection, view, crew
-reaction clocks, campaign streaming, the career run) derive their save, or have a saved
+reaction clocks, waiting crew reports, campaign streaming, the career run) derive their save, or have a saved
 mirror type, the same way and are written in the game's patrol save
 (`opensh/src/saves.rs`, one member each; the window's parts through
-`Game::save_parts` / `load_parts` in `window/lifecycle.rs`, the simulation thread's in
+`Game::save_parts` / `load_parts` in `window/lifecycle/parts.rs`, the waiting crew reports
+through the game's sound, `GameAudio::speech_snapshot` / `restore_speech`; the simulation
+thread's in
 `saves::capture`).
 
 **One tick for both halves.** The window asks the simulation thread for its part

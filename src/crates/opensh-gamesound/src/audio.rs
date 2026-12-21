@@ -22,7 +22,7 @@ use opensh_audio::creaks::{Creak, CreakSounds, HullCreaks};
 use opensh_audio::limit::{Decision, LimitSettings, LimitStats, OneShot, OneShotLimiter};
 use opensh_audio::music::{MusicPlayer, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
-use opensh_audio::speaker::{SpeechPlayer, SpeechSettings};
+use opensh_audio::speaker::{SpeechPlayer, SpeechSettings, SpeechSnapshot};
 use opensh_audio::{
     Audio, Bus, Listener, MessageTable, Mixer, MixerSettings, PlayParams, SoundBank, SoundFiles,
     SpeechIndex, VoiceId,
@@ -606,6 +606,21 @@ impl GameAudio {
             compression: self.run.compression,
             paused: self.run.paused,
         }
+    }
+
+    /// The crew's waiting reports for a patrol save
+    /// ([`opensh_audio::speaker::SpeechQueue::snapshot`]): every speaker's waiting list
+    /// with the game clock; a report being said goes in as waiting, to be said again from
+    /// its start after a load.
+    pub fn speech_snapshot(&self) -> SpeechSnapshot {
+        self.crew.speaker.snapshot()
+    }
+
+    /// Takes the crew's waiting reports of a loaded patrol save, at its game clock, so
+    /// their ages go on (call after [`GameAudio::begin_mission`], which forgets the
+    /// previous mission's).
+    pub fn restore_speech(&mut self, snapshot: &SpeechSnapshot) {
+        self.crew.speaker.restore(&mut self.audio, snapshot);
     }
 
     /// Stops the mission's sounds and forgets its state (the loaded sounds and the music

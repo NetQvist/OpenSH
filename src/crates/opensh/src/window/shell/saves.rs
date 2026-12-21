@@ -69,7 +69,7 @@ impl Shell {
         }
         // The game's state only changes at the next drain: the simulation may go on.
         let mut body = captured.release();
-        game.save_parts(&mut body);
+        game.save_parts(&mut body, self.sound.as_ref());
         let profile = crate::campaign::career::save_profile(&self.vfs, self.rules.profile);
         let text = crate::saves::compose(&source, "", &body, &profile);
         crate::bench::time("save compose", t.elapsed());

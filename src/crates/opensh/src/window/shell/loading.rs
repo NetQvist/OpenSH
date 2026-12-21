@@ -307,7 +307,7 @@ impl Shell {
             game.link.set_limits(self.limits);
             game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
             if let Some(parts) = self.pending_game.take() {
-                game.load_parts(&parts);
+                game.load_parts(&parts, self.sound.as_mut());
             }
             game.scene.event_cam_option = self.settings.video.event_camera;
             game.scene.underwater_visibility = self.settings.video.graphics.underwater_visibility;

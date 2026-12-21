@@ -249,6 +249,141 @@ fn two_voices_at_once_and_only_the_alarm_cuts_in() {
     assert_eq!(q.active().len(), 2);
 }
 
+/// The files each speaker waits to say, in order.
+fn lists(q: &SpeechQueue) -> Vec<(u32, Vec<String>)> {
+    [1, 2]
+        .into_iter()
+        .map(|s| {
+            let files = q.waiting(s).iter().map(|r| r.files.join(" ")).collect();
+            (s, files)
+        })
+        .collect()
+}
+
+#[test]
+fn waiting_reports_survive_a_snapshot_with_their_order_and_ages() {
+    let mut q = SpeechQueue::new(ONE_VOICE);
+    let timed = |speaker, priority, file: &str, timeout: f32| SpeechRequest {
+        timeout,
+        channel: Channel::Intercom,
+        files: vec![file.to_string(), "045".to_string()],
+        ..req(speaker, priority, file)
+    };
+    push(&mut q, timed(1, 5, "a", 100.0), 0.0);
+    push(&mut q, timed(2, 5, "b", 20.0), 10.0);
+    push(&mut q, timed(1, 3, "c", 100.0), 20.0);
+    q.set_game_time(25.0);
+    let snap = q.snapshot();
+    assert_eq!(snap.game, 25.0);
+    let queued: Vec<(String, f64)> = snap
+        .waiting
+        .iter()
+        .map(|r| (r.request.files[0].clone(), r.queued))
+        .collect();
+    assert_eq!(
+        queued,
+        [("a".into(), 0.0), ("b".into(), 10.0), ("c".into(), 20.0)]
+    );
+    // Into a fresh queue: the same lists in the same order, the same ages, the clock set.
+    let mut back = SpeechQueue::new(ONE_VOICE);
+    back.restore(&snap);
+    assert_eq!(back.game_time(), 25.0);
+    assert_eq!(back.snapshot(), snap);
+    assert_eq!(lists(&back), lists(&q));
+    assert_eq!(
+        lists(&back),
+        [
+            (1, vec!["c 045".into(), "a 045".into()]),
+            (2, vec!["b 045".into()])
+        ]
+    );
+    assert_eq!(back.waiting(1)[0].channel, Channel::Intercom);
+    // Both run on alike: "b" is past its 20 s at 31 s and goes at the next poll; the rest
+    // are said in the same order.
+    for t in [31.0, 40.0, 50.0] {
+        let (a, b) = (poll(&mut q, t), poll(&mut back, t));
+        assert_eq!(started(&a), started(&b), "at {t}");
+        for (x, y) in [(&a, &mut q), (&b, &mut back)] {
+            if let Some(token) = x.iter().find_map(|a| match a {
+                Action::Start { token, .. } => Some(*token),
+                Action::Interrupt { .. } => None,
+            }) {
+                y.set_duration(token, 1.0, t);
+            }
+        }
+        if t == 31.0 {
+            assert_eq!(started(&b), ["c"]);
+            assert!(back.waiting(2).is_empty(), "past its timeout: dropped");
+        }
+    }
+    assert!(back.is_idle() && q.is_idle());
+}
+
+#[test]
+fn the_utterance_being_said_at_a_save_is_said_again_from_its_start() {
+    let mut q = SpeechQueue::new(ONE_VOICE);
+    let long = SpeechRequest {
+        files: vec!["contact".into(), "0".into(), "4".into(), "5_end".into()],
+        ..req(1, 5, "")
+    };
+    push(&mut q, long.clone(), 0.0);
+    let second = SpeechRequest {
+        timeout: 100.0,
+        ..req(1, 5, "second")
+    };
+    push(&mut q, second, 1.0);
+    let a = poll(&mut q, 2.0);
+    q.set_duration(start_token(&a), 600.0, 2.0);
+    // Saved while the first is being said (its age counted from the save).
+    q.set_game_time(30.0);
+    let snap = q.snapshot();
+    assert_eq!(snap.waiting.len(), 2);
+    assert_eq!(snap.waiting[0].request, long);
+    assert_eq!(snap.waiting[0].queued, 30.0);
+    assert_eq!(snap.waiting[1].queued, 1.0);
+    let mut back = SpeechQueue::new(ONE_VOICE);
+    back.restore(&snap);
+    assert!(
+        back.active().is_empty(),
+        "nothing is being said after a load"
+    );
+    let a = poll(&mut back, 30.0);
+    let Action::Start { request, .. } = &a[0] else {
+        panic!("{a:?}");
+    };
+    assert_eq!(request, &long, "every piece again, from the first");
+    assert_eq!(back.waiting(1)[0].files, ["second"]);
+    // An utterance ended is not saved again.
+    let token = q.active()[0].token;
+    q.finish(token);
+    assert_eq!(q.snapshot().waiting.len(), 1);
+}
+
+#[test]
+fn a_report_without_voice_lines_is_not_restored() {
+    let snap = SpeechSnapshot {
+        game: 5.0,
+        waiting: vec![
+            WaitingReport {
+                request: SpeechRequest {
+                    files: Vec::new(),
+                    ..req(1, 5, "")
+                },
+                queued: 1.0,
+            },
+            WaitingReport {
+                request: req(2, 5, "kept"),
+                queued: f64::NAN,
+            },
+        ],
+    };
+    let mut q = SpeechQueue::new(ONE_VOICE);
+    q.restore(&snap);
+    assert_eq!(q.pending_len(), 1);
+    // A time that does not read counts from the clock.
+    assert_eq!(q.snapshot().waiting[0].queued, 5.0);
+}
+
 #[test]
 fn intercom_filter_cuts_lows_and_highs() {
     let rate = 44_100u32;

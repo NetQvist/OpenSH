@@ -24,6 +24,12 @@
 //!   urgent, then the oldest, of his list goes (*ours*);
 //! - a short pause ([`QueueSettings::gap`]) follows every utterance.
 //!
+//! The waiting lists survive a saved game ([`SpeechQueue::snapshot`],
+//! [`SpeechQueue::restore`]): every waiting report with its lines, priority, timeout and
+//! the game time it was queued; an utterance being said at the save goes back among the
+//! waiting, first among its speaker's reports of its priority, and is said from its start
+//! after the load, its age counted from the save (*ours*).
+//!
 //! Voices heard from another compartment are played as recorded by default (the observer:
 //! no intercom sound in the original); [`SpeechSettings::filter_intercom`] band-limits them
 //! ([`intercom_filter`]). The queue ([`SpeechQueue`]) is pure and runs on a caller-given
@@ -120,6 +126,28 @@ impl Pending {
     }
 }
 
+/// A waiting report as saved ([`SpeechSnapshot`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingReport {
+    /// The report: its speaker, voice lines (the first is the key it merges on), priority,
+    /// timeout and channel.
+    pub request: SpeechRequest,
+    /// Game time (seconds) it was queued or last merged: its age runs from here.
+    pub queued: f64,
+}
+
+/// Every speaker's waiting list, as a saved game keeps it ([`SpeechQueue::snapshot`],
+/// [`SpeechQueue::restore`]). Never the playing utterance's position: an utterance being
+/// said is kept as waiting, to be said again from its start.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SpeechSnapshot {
+    /// The game clock (seconds) at the snapshot.
+    pub game: f64,
+    /// The waiting reports of all speakers in the order they were queued (the order among
+    /// reports of equal priority).
+    pub waiting: Vec<WaitingReport>,
+}
+
 /// An utterance being said.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Active {
@@ -141,6 +169,8 @@ pub struct SpeechQueue {
     /// Each speaker's waiting list (ordered by speaker: deterministic).
     pending: BTreeMap<u32, Vec<Pending>>,
     active: Vec<Active>,
+    /// The waiting entry each utterance being said came from (by token), for a snapshot.
+    playing: BTreeMap<u64, Pending>,
     seq: u64,
     /// The game clock (seconds) the waiting reports age on.
     game: f64,
@@ -228,6 +258,7 @@ impl SpeechQueue {
     /// and age order; across speakers the same), interrupting chatter for urgent ones.
     pub fn poll(&mut self, now: f64) -> Vec<Action> {
         self.active.retain(|a| a.until > now);
+        self.forget_ended();
         let game = self.game;
         for list in self.pending.values_mut() {
             list.retain(|p| game - p.queued <= f64::from(p.request.timeout.max(0.0)));
@@ -271,6 +302,7 @@ impl SpeechQueue {
             };
             if let Some(k) = victim {
                 let a = self.active.remove(k);
+                self.playing.remove(&a.token);
                 actions.push(Action::Interrupt { token: a.token });
             }
             let Some(list) = self.pending.get_mut(&speaker) else {
@@ -288,6 +320,7 @@ impl SpeechQueue {
                 priority: p.request.priority,
                 until: f64::INFINITY,
             });
+            self.playing.insert(token, p.clone());
             actions.push(Action::Start {
                 token,
                 request: p.request,
@@ -308,12 +341,73 @@ impl SpeechQueue {
     /// Ends an utterance early (it could not be played).
     pub fn finish(&mut self, token: u64) {
         self.active.retain(|a| a.token != token);
+        self.forget_ended();
+    }
+
+    /// Forgets the waiting entries of utterances no longer being said.
+    fn forget_ended(&mut self) {
+        let active = &self.active;
+        self.playing
+            .retain(|t, _| active.iter().any(|a| a.token == *t));
     }
 
     /// Forgets everything waiting and playing.
     pub fn clear(&mut self) {
         self.pending.clear();
         self.active.clear();
+        self.playing.clear();
+    }
+
+    /// Every waiting report for a saved game, in the order they were queued, with the game
+    /// clock. An utterance being said goes in as waiting again, aged from now, in its
+    /// place among the waiting (first among its speaker's reports of its priority): after
+    /// a load it is said from its start.
+    pub fn snapshot(&self) -> SpeechSnapshot {
+        let game = self.game;
+        let waiting = self.pending.values().flatten().map(|p| (p, p.queued));
+        let said = self
+            .active
+            .iter()
+            .filter_map(|a| self.playing.get(&a.token))
+            .map(|p| (p, game));
+        let mut all: Vec<(u64, WaitingReport)> = waiting
+            .chain(said)
+            .map(|(p, queued)| {
+                let request = p.request.clone();
+                (p.seq, WaitingReport { request, queued })
+            })
+            .collect();
+        all.sort_by_key(|(seq, _)| *seq);
+        SpeechSnapshot {
+            game,
+            waiting: all.into_iter().map(|(_, r)| r).collect(),
+        }
+    }
+
+    /// Replaces everything waiting and playing with a [`SpeechQueue::snapshot`]: the game
+    /// clock set to the snapshot's first, so the reports' ages go on from where they
+    /// were; every report kept, in its order (a report with no voice line is skipped). A
+    /// report past its timeout goes at the next [`SpeechQueue::poll`].
+    pub fn restore(&mut self, snapshot: &SpeechSnapshot) {
+        self.clear();
+        self.game = snapshot.game;
+        for r in &snapshot.waiting {
+            if r.request.files.is_empty() {
+                continue;
+            }
+            self.seq += 1;
+            let entry = Pending {
+                request: r.request.clone(),
+                // Never queued after the clock (`f64::min` also turns a missing time into
+                // the clock's).
+                queued: r.queued.min(snapshot.game),
+                seq: self.seq,
+            };
+            self.pending
+                .entry(r.request.speaker)
+                .or_default()
+                .push(entry);
+        }
     }
 
     /// Utterances being said.
@@ -341,6 +435,7 @@ impl SpeechQueue {
     /// stands, so nothing waiting grows older).
     pub fn end_active(&mut self) {
         self.active.clear();
+        self.playing.clear();
     }
 
     /// True if nothing waits or plays.
@@ -452,6 +547,18 @@ impl SpeechPlayer {
     /// ([`SpeechQueue::set_game_time`]).
     pub fn set_game_time(&mut self, game: f64) {
         self.queue.set_game_time(game);
+    }
+
+    /// Every waiting report for a saved game ([`SpeechQueue::snapshot`]).
+    pub fn snapshot(&self) -> SpeechSnapshot {
+        self.queue.snapshot()
+    }
+
+    /// Stops what is being said and takes the waiting lists of a saved game
+    /// ([`SpeechQueue::restore`]).
+    pub fn restore(&mut self, audio: &mut Audio, snapshot: &SpeechSnapshot) {
+        self.stop_all(audio, 0.0);
+        self.queue.restore(snapshot);
     }
 
     /// The utterance volume (0..1).
