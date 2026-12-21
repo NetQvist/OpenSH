@@ -35,7 +35,8 @@ in-game options' "Reset default action" clears them all), `[Maps]` (OpenSH's own
 folder of optional-mod folders, `<data profile>=<name>|<name>` the chosen optional mods,
 bottom layer first; written only when set; `game/front-end.md`, "Mod options"), `[Replays]`
 (OpenSH's own: `Record` 0/1, default 0: record every window game as a replay, `game/replays.md`;
-written only when set; the Graphics page's "Record replays" row edits it), `[Debug]` (OpenSH's
+written only when set; the Graphics page's "Record replays" row edits it), `[Interface]`
+(OpenSH's own, below, "Interface"), `[Debug]` (OpenSH's
 own, the units' debug views, `game/debug.md`: `Enabled` 0/1, default 0: their keys work
 without `--debug`; `UnitLabels` `Off`/`Compact`/`Detailed`, `UnitList` 0/1, `MapReveal` 0/1:
 on at the start (only while the keys work); `UnitRange` 1–500 km, default 20: the labels' and
@@ -121,3 +122,20 @@ defaults; out-of-range ones are clamped.
 
 There is no texture option (the assets always load at full quality).
 Headless runs and tests never read these: they keep the renderer's fixed defaults.
+
+## Interface
+
+OpenSH's interface scale and text size (`game/accessibility.md`), in `[Interface]`, written
+only when one differs from the default; the Graphics page's three interface rows (HUD
+scale, menu scale, message text size) edit it, and Apply takes it at once: the HUD of a
+running game and the front end's pages (`window/shell/settings.rs`, `GameHud::set_interface`,
+`menu::FrontEnd::draw`). Missing or malformed values keep the defaults; out-of-range scales
+are clamped and rounded to the nearest step of 5 (`InterfaceOptions::sanitized`).
+
+| Key | Values (default) | Effect |
+|-----|------------------|--------|
+| `HudScale` | 75–200 % (100) | the in-game HUD's size; each panel grows from its anchor up to the window and stays on it |
+| `MenuScale` | 75–100 % (100) | the front end's pages' size; a page never exceeds the window |
+| `LogTextSize` | `Small`, `Normal`, `Large` (`Normal`) | the message log's text at 85, 100 or 125 % of the layout font; wrapping and paging follow |
+
+Test: `config/tests.rs` `interface_options_round_trip_and_default_to_the_data_look`.

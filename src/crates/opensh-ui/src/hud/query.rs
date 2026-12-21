@@ -103,7 +103,7 @@ impl Hud {
         let placement = crate::placement::PagePlacement::new(tree, page, viewport, &HashMap::new());
         let screen = |n: NodeIndex| {
             let r = tree.nodes[n].rect?;
-            Some(placement.to_screen(&r, placement.anchor_of(tree, n)))
+            Some(placement.screen_rect(tree, n, &r))
         };
         let drawn = |n: NodeIndex| {
             self.placed

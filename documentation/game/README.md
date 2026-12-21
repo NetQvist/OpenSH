@@ -10,6 +10,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `running.md` | Running: command line, scenarios, options, scenario files, the typed trace (`--trace`). | starting the game, adding a flag or a scenario-file key, or reading a trace. |
 | `front-end.md` | Front end: menus, loading screen, game screen; naval academy, museum. | touching the menus before a mission. |
 | `settings.md` | Settings file. | adding a persisted setting. |
+| `accessibility.md` | Accessibility: interface scale (HUD, menus) and the message log's text size. | changing how large the interface or its text is drawn. |
 | `languages.md` | Text, speech and keyboard languages: what a set offers, defaults, which files switch, OpenSH's German table, fonts. | touching a per-language file or OpenSH's own strings. |
 | `threads.md` | Threads. | touching the sim/render threads or their hand-off. |
 | `loading.md` | Start-up and mission loading: what runs on which thread, load times. | changing what loads before a mission starts or how. |

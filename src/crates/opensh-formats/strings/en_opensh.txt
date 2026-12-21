@@ -553,3 +553,13 @@
 91068=	General
 91069=F1	show / hide this list
 91070=Esc	close this list, quit
+; Interface scale and text size (91600-91619): the graphics page's interface rows 91600-91602, their notes 91603-91605, the text sizes 91606-91608
+91600=HUD scale
+91601=Menu scale
+91602=Message text size
+91603=Size of the in-game HUD (100: as the data draws it), panels grow from their screen edge up to the window
+91604=Size of the menus (100: as the data draws them, filling the window), smaller leaves a border
+91605=Size of the message log's text, its lines wrap and page to fit
+91606=Small
+91607=Normal
+91608=Large

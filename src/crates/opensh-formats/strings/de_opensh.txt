@@ -547,3 +547,13 @@
 91068=	Allgemein
 91069=F1	diese Liste zeigen / verbergen
 91070=Esc	diese Liste schließen, beenden
+; Interface scale and text size (91600-91619): the graphics page's interface rows 91600-91602, their notes 91603-91605, the text sizes 91606-91608
+91600=HUD-Größe
+91601=Menügröße
+91602=Textgröße der Meldungen
+91603=Größe der Anzeigen im Spiel (100: wie die Daten sie zeichnen), Tafeln wachsen vom Bildschirmrand bis zur Fenstergröße
+91604=Größe der Menüs (100: wie die Daten sie zeichnen, fensterfüllend), kleiner lässt einen Rand
+91605=Textgröße des Meldungsfensters, die Zeilen werden passend umbrochen und geblättert
+91606=Klein
+91607=Normal
+91608=Groß

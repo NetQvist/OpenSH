@@ -134,8 +134,9 @@ impl Scene3d {
         let sea = self.sea.latest();
         let height = |x: f64, z: f64| sea.map_or(0.0, |s| s.height(glam::DVec2::new(x, z)));
         let camera = self.event_cam.camera(time, poses, frame.origin, &height);
+        let viewport = g.viewport(w, h);
         let window = camera.and_then(|camera| {
-            let layout = self.event_cam.window(&mut g.ui, w, h)?;
+            let layout = self.event_cam.window(&mut g.ui, viewport)?;
             let (pw, ph) = layout.picture_size();
             let view = opensh_render::SecondaryView {
                 camera,

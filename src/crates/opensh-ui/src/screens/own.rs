@@ -1,5 +1,5 @@
 //! Ids of OpenSH's own menu lines (`src/crates/opensh-formats/strings/en_opensh.txt`, ids
-//! 90300–90499 and 90520–90599): the text of the pages only OpenSH has (graphics, controls,
+//! 90300–90499, 90520–90599 and 91600–91619): the text of the pages only OpenSH has (graphics, controls,
 //! mod options, career import, game rules) and of what no set's string table words. [`crate::Ui::menu_string`]
 //! resolves them after the set's own strings (`documentation/game/event-log.md`, "Where a
 //! line's text comes from").
@@ -159,6 +159,16 @@ pub const IMPORT_OK: u32 = 90449;
 pub const OPTION_ROWS: u32 = 90460;
 /// Their notes, same order (+0 … +9).
 pub const OPTION_NOTES: u32 = 90470;
+/// The graphics page's interface rows (HUD scale, menu scale, message text size; +0 … +2).
+pub const INTERFACE_ROWS: u32 = 91600;
+/// Their notes, same order (+0 … +2).
+pub const INTERFACE_NOTES: u32 = 91603;
+/// A text size: small.
+pub const TEXT_SMALL: u32 = 91606;
+/// A text size: normal (the data's).
+pub const TEXT_NORMAL: u32 = 91607;
+/// A text size: large.
+pub const TEXT_LARGE: u32 = 91608;
 /// The game rules page's title ([`super::fidelity`]).
 pub const RULES_TITLE: u32 = 90520;
 /// The options page's button to the game rules page.

@@ -320,7 +320,8 @@ impl Ui {
         };
         let item = &self.tree.layout.items[node];
         let tint = self.text_tint(item, interaction as usize, interactive);
-        let mut style = TextStyle::new(flags, scale, tint);
+        // The item's text size (`UiState::set_text_scale`): the glyphs and the wrap width.
+        let mut style = TextStyle::new(flags, scale * state.text_scale(id), tint);
         // The text's own box inside the item's (`UiState::set_text_inset`).
         let rect = state.text_inset(id).map_or(rect, |(dx, dy)| {
             let (dx, dy) = (dx * scale, dy * scale);

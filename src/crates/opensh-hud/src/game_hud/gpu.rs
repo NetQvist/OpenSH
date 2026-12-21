@@ -20,6 +20,7 @@ use opensh_ui::hud::{
 use opensh_ui::placement::Viewport;
 use opensh_ui::recognition::BookPage;
 use opensh_ui::screens::Input;
+use opensh_ui::settings::InterfaceOptions;
 use opensh_ui::tree::{CanvasPolicy, Rect};
 use opensh_vfs::Vfs;
 
@@ -64,6 +65,8 @@ pub struct GameHud {
     pub eyepiece: crate::eyepiece::Eyepiece,
     /// The message log's lines, kept between frames ([`HudContext::log_lines`](super::HudContext::log_lines)).
     pub log_lines: LogLines,
+    /// The HUD scale and the message log's text size ([`Self::set_interface`]).
+    interface: InterfaceOptions,
 }
 
 /// The event camera as the HUD shows it ([`GameHud::set_event_cam`]).
@@ -96,7 +99,31 @@ impl GameHud {
             event_cam: None,
             eyepiece: Default::default(),
             log_lines: LogLines::default(),
+            interface: InterfaceOptions::default(),
         })
+    }
+
+    /// Takes the player's interface options (`[Interface]`): the HUD scale for every
+    /// following draw (pages, event camera window and icons; hit tests use the same
+    /// draw) and the message log's text size.
+    pub fn set_interface(&mut self, o: InterfaceOptions) {
+        let o = o.sanitized();
+        self.interface = o;
+        self.hud.set_log_text_scale(&self.ui, o.log_text_factor());
+    }
+
+    /// The interface options in use.
+    pub fn interface(&self) -> InterfaceOptions {
+        self.interface
+    }
+
+    /// The HUD's viewport for a `width` × `height` screen: with the HUD scale; menu
+    /// pages drawn by the HUD (the station screens) keep the data's look.
+    pub fn viewport(&self, width: u32, height: u32) -> Viewport {
+        Viewport {
+            ui_scale: self.interface.hud_factor(),
+            ..Viewport::new(width, height)
+        }
     }
 
     /// The textures not loaded yet that the HUD shows at `stations`: the pages' bitmaps
@@ -207,7 +234,7 @@ impl GameHud {
     pub fn frame(&mut self, model: HudModel, width: u32, height: u32) -> DrawList {
         let (station, crew, damage) = (model.station, model.crew.is_some(), model.damage.is_some());
         self.hud.update(&self.ui, model);
-        let viewport = Viewport::new(width, height);
+        let viewport = self.viewport(width, height);
         if replaces_pages(station, crew) {
             let own = opensh_ui::hud::stations::page_names(station);
             return self.hud.draw_except(&mut self.ui, viewport, own);
@@ -335,23 +362,26 @@ impl GameHud {
         }
     }
 
-    /// The event camera's window drawn from the layout for a `width`×`height` screen.
+    /// The event camera's window drawn from the layout for a `width`×`height` screen
+    /// (with the HUD scale).
     pub fn event_cam_window(
         &mut self,
         width: u32,
         height: u32,
     ) -> Option<crate::event_cam::WindowLayout> {
-        crate::event_cam::WindowLayout::draw(&mut self.ui, width, height)
+        let viewport = self.viewport(width, height);
+        crate::event_cam::WindowLayout::draw(&mut self.ui, viewport)
     }
 
     /// Torpedo icons (one per entry, true for a steam torpedo) for a screen `height`
-    /// lines high.
+    /// lines high (with the HUD scale).
     pub fn event_cam_icons(
         &mut self,
         steam: &[bool],
         height: u32,
     ) -> Vec<opensh_ui::draw::DrawCmd> {
-        crate::event_cam::icons(&mut self.ui, steam, height)
+        let scale = self.interface.hud_factor();
+        crate::event_cam::icons(&mut self.ui, steam, height, scale)
     }
 
     /// Sets (or clears) the event camera shown over the HUD by [`Self::present`].

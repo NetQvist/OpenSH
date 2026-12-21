@@ -2170,3 +2170,145 @@ fn real_ui_hud_layout_canvas_manual_and_pause_banner() {
         );
     });
 }
+
+/// The interface scale on the command room's HUD at 1920 x 1080: at HUD scale 75 % and
+/// 200 % no item on the layout canvas that is on the screen at 100 % leaves it (layers
+/// covering the canvas aside, which may overrun the window), small pieces grow by the
+/// scale and large ones stop at the window (the hit tests use the same placed rectangles,
+/// `placement` unit tests). The message log's large text draws taller glyphs and fits
+/// fewer lines in the same box.
+#[test]
+#[ignore]
+fn real_ui_hud_interface_scale() {
+    use opensh_ui::draw::DrawCmd;
+    par_runs(|mut run| {
+        let label = run.label;
+        let mut m = cruising();
+        m.log = (0..24)
+            .map(|i| LogLine {
+                time: (13, i as u8),
+                role: "WO".into(),
+                text: format!("Report {i}: nothing in sight, sea calm, visibility good"),
+                ..LogLine::default()
+            })
+            .collect();
+        run.hud.update(&run.ui, m);
+        let screen = Rect::new(0.0, 0.0, W as f32, H as f32);
+        let inside = |r: &Rect| {
+            r.x >= screen.x - 0.5
+                && r.y >= screen.y - 0.5
+                && r.right() <= screen.right() + 0.5
+                && r.bottom() <= screen.bottom() + 0.5
+        };
+        // Items the rule keeps on the screen: on the layout canvas, not covering it.
+        let kept = |ui: &Ui, n: usize| {
+            let page = ui.tree.nodes[n].root;
+            let c = ui.tree.canvas(page);
+            let (mx, my) = (0.01 * c.width, 0.01 * c.height);
+            ui.tree.nodes[n].rect.is_some_and(|r| {
+                !(r.w >= 0.9 * c.width && r.h >= 0.9 * c.height)
+                    && r.x >= -mx
+                    && r.y >= -my
+                    && r.right() <= c.width + mx
+                    && r.bottom() <= c.height + my
+            })
+        };
+        let draw = |run: &mut Run, k: f32| {
+            let vp = Viewport {
+                ui_scale: k,
+                ..Viewport::new(W, H)
+            };
+            run.hud.draw(&mut run.ui, vp)
+        };
+        let base = draw(&mut run, 1.0);
+        let on_screen: Vec<usize> = base
+            .placed
+            .iter()
+            .filter(|p| inside(&p.rect) && kept(&run.ui, p.node))
+            .map(|p| p.node)
+            .collect();
+        assert!(on_screen.len() > 20, "[{label}] {} items", on_screen.len());
+        for k in [0.75, 2.0] {
+            let list = draw(&mut run, k);
+            let mut scales: Vec<f32> = Vec::new();
+            for p in list.placed.iter().filter(|p| on_screen.contains(&p.node)) {
+                assert!(
+                    inside(&p.rect),
+                    "[{label}] {k}: {:?} off the screen at {:?}",
+                    run.ui.tree.layout.items[p.node].name,
+                    p.rect
+                );
+                if !scales.iter().any(|s| (s - p.scale).abs() < 1e-3) {
+                    scales.push(p.scale);
+                }
+            }
+            let fit = (H as f32 / run.ui.tree.layout_canvas().height)
+                .min(W as f32 / run.ui.tree.layout_canvas().width);
+            println!(
+                "[{label}] HUD scale {k}: piece scales {:?} (fit {fit:.3})",
+                scales.iter().map(|s| s / fit).collect::<Vec<_>>()
+            );
+            if k < 1.0 {
+                assert!(
+                    scales.iter().all(|s| (s / fit - k).abs() < 1e-3),
+                    "[{label}] every piece at 75 %"
+                );
+            } else {
+                assert!(
+                    scales.iter().any(|s| (s / fit - k).abs() < 1e-3),
+                    "[{label}] small pieces at 200 %"
+                );
+                assert!(
+                    scales
+                        .iter()
+                        .all(|s| *s / fit <= k + 1e-3 && *s / fit >= 1.0 - 1e-3)
+                );
+            }
+        }
+        draw(&mut run, 1.0);
+        // The message log's text size: glyphs inside the log's text box.
+        let glyphs = |run: &mut Run, scale: f32| -> (f32, usize) {
+            run.hud.set_log_text_scale(&run.ui, scale);
+            let list = run.hud.draw(&mut run.ui, Viewport::new(W, H));
+            let Some(id) = run.hud.item_named(&run.ui, "Messages") else {
+                return (0.0, 0);
+            };
+            let Some(bx) = run.hud.item_rect(&run.ui, id) else {
+                return (0.0, 0);
+            };
+            let mut heights = Vec::new();
+            let mut rows: Vec<f32> = Vec::new();
+            for c in &list.cmds {
+                if let DrawCmd::Image { dst, .. } = c
+                    && dst.h < bx.h * 0.4
+                    && dst.x >= bx.x - 1.0
+                    && dst.right() <= bx.right() + 1.0
+                    && dst.y >= bx.y - 1.0
+                    && dst.bottom() <= bx.bottom() + 1.0
+                {
+                    heights.push(dst.h);
+                    if !rows.iter().any(|y| (y - dst.y).abs() < dst.h * 0.5) {
+                        rows.push(dst.y);
+                    }
+                }
+            }
+            heights.sort_by(f32::total_cmp);
+            (
+                heights.get(heights.len() / 2).copied().unwrap_or(0.0),
+                rows.len(),
+            )
+        };
+        let (normal_h, normal_rows) = glyphs(&mut run, 1.0);
+        let (large_h, large_rows) = glyphs(&mut run, 1.25);
+        glyphs(&mut run, 1.0);
+        println!(
+            "[{label}] log glyphs {normal_h:.1} px in {normal_rows} rows, large {large_h:.1} px in {large_rows} rows"
+        );
+        assert!(normal_rows > 0, "[{label}] log drawn");
+        assert!(
+            (large_h / normal_h - 1.25).abs() < 0.1,
+            "[{label}] large glyphs {large_h} of {normal_h}"
+        );
+        assert!(large_rows < normal_rows, "[{label}] fewer lines fit");
+    });
+}

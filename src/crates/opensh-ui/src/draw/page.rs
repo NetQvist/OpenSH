@@ -152,17 +152,13 @@ impl Ui {
                     continue;
                 };
                 let canvas_rect = shifted(canvas_rect, shift[node]);
-                let anchor = placement.anchor_of(&self.tree, node);
-                let rect = placement.to_screen(&canvas_rect, anchor);
-                list.placed.push(Placed {
-                    node,
-                    rect,
-                    scale: placement.scale,
-                });
+                let rect = placement.screen_rect(&self.tree, node, &canvas_rect);
+                let scale = placement.scale_of(&self.tree, node);
+                list.placed.push(Placed { node, rect, scale });
                 let place = ItemPlace {
                     node,
                     rect,
-                    scale: placement.scale,
+                    scale,
                     content: placement.content,
                 };
                 let first = list.cmds.len();
@@ -184,11 +180,11 @@ impl Ui {
                     continue;
                 };
                 let r = shifted(r, shift[target]);
-                let rect = placement.to_screen(&r, placement.anchor_of(&self.tree, target));
+                let rect = placement.screen_rect(&self.tree, target, &r);
                 let place = ItemPlace {
                     node: marker,
                     rect,
-                    scale: placement.scale,
+                    scale: placement.scale_of(&self.tree, target),
                     content: placement.content,
                 };
                 let first = list.cmds.len();

@@ -258,6 +258,7 @@ pub struct UiState {
     tabs: HashMap<ItemId, f32>,
     tabs_second: HashMap<ItemId, f32>,
     insets: HashMap<ItemId, (f32, f32)>,
+    text_scales: HashMap<ItemId, f32>,
     ticker: f32,
     dragging: Option<ItemId>,
     /// Fades, reveals, scrambles and text animations (`state/anim.rs`).
@@ -594,6 +595,21 @@ impl UiState {
     /// The paragraph highlight of a text item.
     pub fn text_highlight(&self, id: ItemId) -> Option<(usize, [u8; 4])> {
         self.highlight.get(&id).copied()
+    }
+
+    /// Draws the text of `id` at `scale` times its font's size (the message log's text
+    /// size); wrapping and the lines that fit follow the larger or smaller glyphs. `None`
+    /// or 1 restores the layout's size.
+    pub fn set_text_scale(&mut self, id: ItemId, scale: Option<f32>) {
+        match scale.filter(|s| s.is_finite() && *s > 0.0 && (*s - 1.0).abs() > 1e-6) {
+            Some(s) => self.text_scales.insert(id, s),
+            None => self.text_scales.remove(&id),
+        };
+    }
+
+    /// The text scale of a text item (1 unless set).
+    pub fn text_scale(&self, id: ItemId) -> f32 {
+        self.text_scales.get(&id).copied().unwrap_or(1.0)
     }
 
     /// Draws a bitmap item tinted `tint` (sRGB, straight alpha) instead of its `Color`

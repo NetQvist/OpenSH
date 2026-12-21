@@ -119,7 +119,10 @@ English (the data has no strings for them). The rows come from `FrontEndData::ke
 with one row per setting ("label:  value", `graphics::Row`): window mode, resolution,
 vertical sync, frame rate limit, render scale, upscaling, brightness (gamma), anti-aliasing,
 texture filtering, shadows, sea reflections, bloom, motion blur, field of view, sharpening,
-interface scaling, crisp text, surface detail, HDR output and paper white, then OpenSH's own
+interface scaling, crisp text, surface detail, HDR output and paper white, the three
+interface rows HUD scale, menu scale and message text size (`Row::HudScale`,
+`Row::MenuScale`, `Row::LogTextSize`, `[Interface]`, kept in the page's own
+`InterfaceOptions`; lines 91600–91608; `game/accessibility.md`), then OpenSH's own
 game option "Record replays" (`Row::RecordReplays`, `[Replays] Record`, off by default; kept
 in the page's own `ReplayOptions`, Next on, Previous off; its label and note are in the own
 lines' option block 90460–90479, past the graphics rows' full block; the clouds and

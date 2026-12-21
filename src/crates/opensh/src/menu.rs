@@ -674,7 +674,14 @@ impl FrontEnd {
                 }
                 list
             }
-            None => self.stack.draw(&mut self.ui, Viewport::new(w, h)),
+            None => {
+                // The menu scale (`[Interface] MenuScale`); hit tests use this draw.
+                let viewport = Viewport {
+                    menu_scale: self.stack.data.settings.interface.menu_factor(),
+                    ..Viewport::new(w, h)
+                };
+                self.stack.draw(&mut self.ui, viewport)
+            }
         }
     }
 

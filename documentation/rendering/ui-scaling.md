@@ -24,6 +24,15 @@ The renderer's defaults draw exactly what it drew before these options (headless
 and tests unchanged; the CPU raster `opensh_ui::raster` stays the reference for the
 default filter only).
 
+## Interface scale and text size
+
+The player can also change how large the interface is drawn, on top of the uniform scale
+from the canvas: the HUD scale (75–200 %), the menu scale (75–100 %) and the message log's
+text size (85, 100 or 125 %), all 100 % by default (`documentation/game/accessibility.md`;
+placement: `documentation/ui/placement.md`, "Interface scale"). They change only the
+quads' sizes and places; the art is magnified by the filters below as at any other scale,
+and crisp text and the shape fields keep glyphs and needles sharp at the larger sizes.
+
 ## The interface's magnifying filter
 
 Where a quad is magnified (≤ 1 texel per pixel) the 2D layer's shader (`ui2d.wgsl`)

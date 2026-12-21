@@ -528,9 +528,11 @@ impl EventCam {
         }
     }
 
-    /// The window drawn from `ui`'s layout for a `width`×`height` screen, its layout nodes
-    /// found once per followed torpedo. `None` while closed or without the page.
-    pub fn window(&mut self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+    /// The window drawn from `ui`'s layout for `viewport` (the HUD's, with its HUD scale),
+    /// its layout nodes found once per followed torpedo. `None` while closed or without the
+    /// page.
+    pub fn window(&mut self, ui: &mut Ui, viewport: Viewport) -> Option<WindowLayout> {
+        let (width, height) = (viewport.width as u32, viewport.height as u32);
         let torpedo = match self.follow.filter(|_| self.enabled) {
             Some(f) => f.torpedo,
             None if self.enabled && self.active.is_some() => UnitId(u32::MAX),
@@ -550,7 +552,7 @@ impl EventCam {
                 nodes
             }
         };
-        nodes?.draw(ui, width, height)
+        nodes?.draw(ui, viewport)
     }
 
     /// Takes the data's shake and blur of the hit shot (`None`: a steady, sharp shot).

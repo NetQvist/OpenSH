@@ -567,6 +567,8 @@ pub struct Settings {
     pub mod_options: ModSelection,
     /// The fidelity setting new games start with (`[Fidelity]`, the game rules page).
     pub fidelity: FidelityOptions,
+    /// OpenSH's interface scale and text size (`[Interface]`, the graphics page).
+    pub interface: InterfaceOptions,
 }
 
 /// The fidelity profile the player chooses (the simulation's `fidelity::Profile`).
@@ -702,6 +704,110 @@ pub struct MapOptions {
     pub attack_aids: bool,
 }
 
+/// The HUD scale's range in percent (`[Interface] HudScale`; *ours*).
+pub const HUD_SCALE_RANGE: (u32, u32) = (75, 200);
+
+/// The menu scale's range in percent (`[Interface] MenuScale`; *ours*): a screen page
+/// already fills the window along one axis at 100 % and never grows past it.
+pub const MENU_SCALE_RANGE: (u32, u32) = (75, 100);
+
+/// The interface scales' step in percent (*ours*).
+pub const SCALE_STEP: u32 = 5;
+
+/// The message log's text size (`[Interface] LogTextSize`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextSize {
+    /// 85 % of the layout font's size.
+    Small,
+    /// The layout font's size (the data's look).
+    #[default]
+    Normal,
+    /// 125 % of the layout font's size.
+    Large,
+}
+
+impl TextSize {
+    /// The sizes, smallest first.
+    pub const ALL: [TextSize; 3] = [TextSize::Small, TextSize::Normal, TextSize::Large];
+
+    /// The size in percent of the layout font's: 85, 100, 125 (*ours*).
+    pub fn percent(self) -> u32 {
+        match self {
+            TextSize::Small => 85,
+            TextSize::Normal => 100,
+            TextSize::Large => 125,
+        }
+    }
+
+    /// The settings file's word (`Small`, `Normal`, `Large`).
+    pub fn key(self) -> &'static str {
+        match self {
+            TextSize::Small => "Small",
+            TextSize::Normal => "Normal",
+            TextSize::Large => "Large",
+        }
+    }
+
+    /// The size a settings file's word names (any case).
+    pub fn from_key(word: &str) -> Option<TextSize> {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.key().eq_ignore_ascii_case(word.trim()))
+    }
+}
+
+/// OpenSH's interface scale and text size (`[Interface]` of the settings file; the
+/// graphics page's three interface rows; `documentation/game/accessibility.md`). The
+/// defaults are the data's look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterfaceOptions {
+    /// The in-game HUD's size in percent ([`HUD_SCALE_RANGE`]; 100: the data's).
+    pub hud_scale: u32,
+    /// The front end's pages' size in percent ([`MENU_SCALE_RANGE`]; 100: the data's).
+    pub menu_scale: u32,
+    /// The message log's text size.
+    pub log_text: TextSize,
+}
+
+impl Default for InterfaceOptions {
+    fn default() -> Self {
+        InterfaceOptions {
+            hud_scale: 100,
+            menu_scale: 100,
+            log_text: TextSize::Normal,
+        }
+    }
+}
+
+impl InterfaceOptions {
+    /// The options in range: each scale clamped to its range and rounded to the nearest
+    /// [`SCALE_STEP`].
+    pub fn sanitized(mut self) -> Self {
+        let fix = |v: u32, (lo, hi): (u32, u32)| {
+            let v = v.clamp(lo, hi);
+            ((v + SCALE_STEP / 2) / SCALE_STEP * SCALE_STEP).clamp(lo, hi)
+        };
+        self.hud_scale = fix(self.hud_scale, HUD_SCALE_RANGE);
+        self.menu_scale = fix(self.menu_scale, MENU_SCALE_RANGE);
+        self
+    }
+
+    /// The HUD scale as a factor (`Viewport::ui_scale`).
+    pub fn hud_factor(&self) -> f32 {
+        self.hud_scale as f32 / 100.0
+    }
+
+    /// The menu scale as a factor (`Viewport::menu_scale`).
+    pub fn menu_factor(&self) -> f32 {
+        self.menu_scale as f32 / 100.0
+    }
+
+    /// The message log's text scale as a factor.
+    pub fn log_text_factor(&self) -> f32 {
+        self.log_text.percent() as f32 / 100.0
+    }
+}
+
 /// The contact dialog's default answer per kind (`None`: ask;
 /// [`crate::hud::spotting`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -749,5 +855,46 @@ mod tests {
         assert_eq!(AudioSettings::db(1.0), 0);
         assert_eq!(AudioSettings::db(0.5), -6);
         assert_eq!(AudioSettings::db(0.0), -60);
+    }
+
+    #[test]
+    fn interface_options_default_to_the_data_look_and_stay_in_range() {
+        let d = InterfaceOptions::default();
+        assert_eq!(
+            (d.hud_scale, d.menu_scale, d.log_text),
+            (100, 100, TextSize::Normal)
+        );
+        assert_eq!(
+            (d.hud_factor(), d.menu_factor(), d.log_text_factor()),
+            (1.0, 1.0, 1.0)
+        );
+        let odd = InterfaceOptions {
+            hud_scale: 500,
+            menu_scale: 151,
+            log_text: TextSize::Large,
+        }
+        .sanitized();
+        assert_eq!((odd.hud_scale, odd.menu_scale), (200, 100));
+        let low = InterfaceOptions {
+            hud_scale: 10,
+            menu_scale: 0,
+            ..d
+        }
+        .sanitized();
+        assert_eq!((low.hud_scale, low.menu_scale), (75, 75));
+        let between = InterfaceOptions {
+            hud_scale: 133,
+            menu_scale: 88,
+            ..d
+        }
+        .sanitized();
+        assert_eq!((between.hud_scale, between.menu_scale), (135, 90));
+        assert_eq!(
+            TextSize::ALL.map(TextSize::percent),
+            [85, 100, 125],
+            "small, normal, large"
+        );
+        assert_eq!(TextSize::from_key(" large"), Some(TextSize::Large));
+        assert_eq!(TextSize::from_key("huge"), None);
     }
 }

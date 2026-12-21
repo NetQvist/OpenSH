@@ -40,13 +40,26 @@ impl Hud {
             .fonts
             .load(&ui.vfs, &ui.tree.layout, &mut ui.textures, font)
             .cloned()?;
+        // The item's text size (`UiState::set_text_scale`): wider glyphs wrap sooner and
+        // fewer lines fit.
+        let k = self.state.text_scale(id);
         let total = if text.is_empty() {
             0
         } else {
-            crate::draw::wrap_lines(&font, &text, rect.w, true).len()
+            crate::draw::wrap_lines(&font, &text, rect.w / k, true).len()
         };
-        let visible = ((rect.h / font.line_height.max(1.0)).floor() as usize).max(1);
+        let visible = ((rect.h / (font.line_height * k).max(1.0)).floor() as usize).max(1);
         Some((total, visible))
+    }
+
+    /// The message log's text size: `scale` times the layout font's size (1 = the data's
+    /// look; `[Interface] LogTextSize`). Its wrapping and paging follow at the next draw
+    /// ([`Hud::draw`] pages the log again each time).
+    pub fn set_log_text_scale(&mut self, ui: &Ui, scale: f32) {
+        if let Some(m) = self.items.messages {
+            let id = ui.tree.layout.items[m].id;
+            self.state.set_text_scale(id, Some(scale));
+        }
     }
 
     /// Keeps the log at its newest lines unless the player scrolled back.

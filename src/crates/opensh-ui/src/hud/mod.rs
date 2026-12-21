@@ -702,7 +702,7 @@ impl Hud {
             page = p;
         }
         let placement = crate::placement::PagePlacement::new(tree, page, viewport, &HashMap::new());
-        let (cx, cy) = placement.to_canvas(t.x, t.y, placement.anchor_of(tree, node));
+        let (cx, cy) = placement.canvas_point(tree, node, t.x, t.y);
         self.state.set_canvas_rect(
             id,
             Some(Rect::new(cx - r.w * 0.5, cy - r.h * 0.5, r.w, r.h)),

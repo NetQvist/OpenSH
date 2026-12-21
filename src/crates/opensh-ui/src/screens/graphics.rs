@@ -3,8 +3,9 @@
 //! (window mode, resolution, vertical sync, frame cap, render scale, gamma) and quality
 //! (anti-aliasing, anisotropic filtering, shadows, reflections, bloom, field of view,
 //! sharpening, the interface's filter, crisp text, surface detail, upscaling, motion blur,
-//! HDR output and its paper white), and OpenSH's own game options past the graphics rows
-//! (recording replays, `[Replays] Record`). Built on the
+//! HDR output and its paper white), and OpenSH's own options past the graphics rows (the
+//! interface's HUD scale, menu scale and message text size, `[Interface]`; recording
+//! replays, `[Replays] Record`). Built on the
 //! options page like the controls page ([`super::controls`]): a copy of the saved careers
 //! list holds one row per setting ("label:  value"), copies of the page's buttons step the
 //! selected row's value (Previous, Next), restore the defaults and apply. The labels and
@@ -22,8 +23,9 @@ use super::{Action, Nav, Screen, ScreenCtx};
 use crate::format::{Arg, format};
 use crate::settings::{
     AntiAliasing, CloudQuality, FOV_MAX, FOV_MIN, FullScreenMode, GAMMA_RANGE, GraphicsOptions,
-    PAPER_WHITE_RANGE, RENDER_SCALE_RANGE, Reflections, ReplayOptions, SHARPEN_MAX, ShadowQuality,
-    UPSCALING, UiFilter, Upscaling, VideoSettings,
+    HUD_SCALE_RANGE, InterfaceOptions, MENU_SCALE_RANGE, PAPER_WHITE_RANGE, RENDER_SCALE_RANGE,
+    Reflections, ReplayOptions, SCALE_STEP, SHARPEN_MAX, ShadowQuality, TextSize, UPSCALING,
+    UiFilter, Upscaling, VideoSettings,
 };
 use crate::state::UiEvent;
 
@@ -150,11 +152,18 @@ pub enum Row {
     /// The crew's eyes and turns follow the view (`VideoSettings::crew_look`; presentation
     /// only).
     CrewLook,
+    /// The in-game HUD's size (`[Interface] HudScale`; not a video setting: the page keeps
+    /// it in its own [`InterfaceOptions`], as the two rows below).
+    HudScale,
+    /// The front end's pages' size (`[Interface] MenuScale`).
+    MenuScale,
+    /// The message log's text size (`[Interface] LogTextSize`).
+    LogTextSize,
 }
 
 impl Row {
     /// The rows, top to bottom.
-    pub const ALL: [Row; 27] = [
+    pub const ALL: [Row; 30] = [
         Row::WindowMode,
         Row::Resolution,
         Row::VSync,
@@ -181,6 +190,9 @@ impl Row {
         Row::MotionBlur,
         Row::Hdr,
         Row::PaperWhite,
+        Row::HudScale,
+        Row::MenuScale,
+        Row::LogTextSize,
         Row::RecordReplays,
     ];
 
@@ -191,9 +203,16 @@ impl Row {
     /// The row's label (OpenSH's own line).
     fn label(self) -> u32 {
         match self as u32 {
+            _ if self.interface() => own::INTERFACE_ROWS + self as u32 - Row::HudScale as u32,
             i if i < Self::GRAPHICS_BLOCK => own::GRAPHICS_ROWS + i,
             i => own::OPTION_ROWS + i - Self::GRAPHICS_BLOCK,
         }
+    }
+
+    /// One of the interface rows (their lines are in the interface block of OpenSH's
+    /// lines, [`own::INTERFACE_ROWS`]).
+    fn interface(self) -> bool {
+        matches!(self, Row::HudScale | Row::MenuScale | Row::LogTextSize)
     }
 
     /// A note on the status line when the row is selected (OpenSH's own line).
@@ -221,6 +240,9 @@ impl Row {
             | Row::FloodWater
             | Row::CrewLook
             | Row::HullMaps => own::OPTION_NOTES + self as u32 - Self::GRAPHICS_BLOCK,
+            Row::HudScale | Row::MenuScale | Row::LogTextSize => {
+                own::INTERFACE_NOTES + self as u32 - Row::HudScale as u32
+            }
             _ => own::GRAPHICS_STEP,
         }
     }
@@ -284,7 +306,7 @@ fn vsync(v: &VideoSettings) -> u8 {
 fn value_text(
     row: Row,
     v: &VideoSettings,
-    replays: ReplayOptions,
+    (replays, interface): (ReplayOptions, InterfaceOptions),
     line: &dyn Fn(u32) -> String,
 ) -> String {
     let g = &v.graphics;
@@ -365,6 +387,13 @@ fn value_text(
         Row::Hdr => on(g.hdr),
         Row::PaperWhite => n(own::NITS, &g.paper_white),
         Row::RecordReplays => on(replays.record),
+        Row::HudScale => format!("{} %", interface.hud_scale),
+        Row::MenuScale => format!("{} %", interface.menu_scale),
+        Row::LogTextSize => line(match interface.log_text {
+            TextSize::Small => own::TEXT_SMALL,
+            TextSize::Normal => own::TEXT_NORMAL,
+            TextSize::Large => own::TEXT_LARGE,
+        }),
     }
 }
 
@@ -372,6 +401,25 @@ fn value_text(
 pub fn step_replays(mut o: ReplayOptions, dir: i32) -> ReplayOptions {
     o.record = dir > 0;
     o
+}
+
+/// `o` with an interface row stepped by `dir`: the scales by [`SCALE_STEP`] within their
+/// ranges, the text size small, normal, large; other rows leave it.
+pub fn step_interface(row: Row, mut o: InterfaceOptions, dir: i32) -> InterfaceOptions {
+    let scales = |(lo, hi): (u32, u32)| (lo..=hi).step_by(SCALE_STEP as usize).collect::<Vec<_>>();
+    match row {
+        Row::HudScale => {
+            o.hud_scale = step(&scales(HUD_SCALE_RANGE), o.hud_scale, dir, f64::from);
+        }
+        Row::MenuScale => {
+            o.menu_scale = step(&scales(MENU_SCALE_RANGE), o.menu_scale, dir, f64::from);
+        }
+        Row::LogTextSize => {
+            o.log_text = step(&TextSize::ALL, o.log_text, dir, |t| f64::from(t.percent()));
+        }
+        _ => {}
+    }
+    o.sanitized()
 }
 
 /// The frame caps the page steps through: off, 10–60 in fives, 70–240 in tens with the
@@ -506,8 +554,8 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
             g.paper_white = step(&list, g.paper_white, dir, f64::from);
         }
         Row::CrewLook => v.crew_look = dir > 0,
-        // Not a video setting ([`step_replays`]).
-        Row::RecordReplays => {}
+        // Not video settings ([`step_replays`], [`step_interface`]).
+        Row::RecordReplays | Row::HudScale | Row::MenuScale | Row::LogTextSize => {}
     }
     v.graphics = v.graphics.clone().sanitized();
     v
@@ -518,6 +566,7 @@ pub fn step_row(row: Row, v: &VideoSettings, dir: i32, caps: &DisplayCaps) -> Vi
 pub struct Graphics {
     edit: VideoSettings,
     replays: ReplayOptions,
+    interface: InterfaceOptions,
     selected: Option<usize>,
 }
 
@@ -526,7 +575,8 @@ impl Graphics {
         let rows = Row::ALL
             .iter()
             .map(|&r| {
-                let value = value_text(r, &self.edit, self.replays, &|id| cx.string(id));
+                let own = (self.replays, self.interface);
+                let value = value_text(r, &self.edit, own, &|id| cx.string(id));
                 format!("{}:  {value}", cx.string(r.label()))
             })
             .collect();
@@ -548,6 +598,7 @@ impl Graphics {
         };
         match row {
             Row::RecordReplays => self.replays = step_replays(self.replays, dir),
+            r if r.interface() => self.interface = step_interface(*r, self.interface, dir),
             _ => self.edit = step_row(*row, &self.edit, dir, &cx.data.display),
         }
         self.refresh(cx);
@@ -588,6 +639,7 @@ impl Screen for Graphics {
         }
         self.edit = cx.data.settings.video.clone();
         self.replays = cx.data.settings.replays;
+        self.interface = cx.data.settings.interface;
         self.refresh(cx);
         Self::status(cx, own::SELECT_SETTING);
     }
@@ -609,6 +661,7 @@ impl Screen for Graphics {
                 self.edit.resolution = None;
                 self.edit.crew_look = VideoSettings::default().crew_look;
                 self.replays = ReplayOptions::default();
+                self.interface = InterfaceOptions::default();
                 self.refresh(cx);
                 Self::status(cx, own::GRAPHICS_DEFAULTS);
             }
@@ -617,6 +670,7 @@ impl Screen for Graphics {
             {
                 cx.data.settings.video = self.edit.clone();
                 cx.data.settings.replays = self.replays;
+                cx.data.settings.interface = self.interface;
                 cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
                 Self::status(
                     cx,
@@ -776,13 +830,59 @@ mod tests {
         assert_eq!(Row::RecordReplays.note(), own::OPTION_NOTES);
         assert_eq!(Row::PaperWhite.label(), own::GRAPHICS_ROWS + 19);
         let line = |id: u32| id.to_string();
+        let i = InterfaceOptions::default();
         assert_eq!(
-            value_text(Row::RecordReplays, &v, on, &line),
+            value_text(Row::RecordReplays, &v, (on, i), &line),
             own::ON.to_string()
         );
         assert_eq!(
-            value_text(Row::RecordReplays, &v, off, &line),
+            value_text(Row::RecordReplays, &v, (off, i), &line),
             own::OFF.to_string()
+        );
+    }
+
+    #[test]
+    fn the_interface_rows_step_the_scales_and_the_text_size() {
+        let d = InterfaceOptions::default();
+        // HUD scale by fives from 100 to 75 and 200, then stays.
+        let up = step_interface(Row::HudScale, d, 1);
+        assert_eq!(up.hud_scale, 105);
+        assert_eq!(step_interface(Row::HudScale, d, -1).hud_scale, 95);
+        let mut top = d;
+        top.hud_scale = 200;
+        assert_eq!(step_interface(Row::HudScale, top, 1).hud_scale, 200);
+        let mut bottom = d;
+        bottom.hud_scale = 75;
+        assert_eq!(step_interface(Row::HudScale, bottom, -1).hud_scale, 75);
+        // Menu scale: 100 is its top (a page never exceeds the window).
+        assert_eq!(step_interface(Row::MenuScale, d, 1).menu_scale, 100);
+        assert_eq!(step_interface(Row::MenuScale, d, -1).menu_scale, 95);
+        // Text size: normal, large, then stays; small below normal.
+        let large = step_interface(Row::LogTextSize, d, 1);
+        assert_eq!(large.log_text, TextSize::Large);
+        assert_eq!(
+            step_interface(Row::LogTextSize, large, 1).log_text,
+            TextSize::Large
+        );
+        assert_eq!(
+            step_interface(Row::LogTextSize, d, -1).log_text,
+            TextSize::Small
+        );
+        // Other rows leave it; the interface rows leave the video settings.
+        assert_eq!(step_interface(Row::Bloom, up, 1), up);
+        let v = VideoSettings::default();
+        assert_eq!(step_row(Row::HudScale, &v, 1, &DisplayCaps::default()), v);
+        // Labels and notes in the interface block; values read as the page shows them.
+        assert_eq!(Row::HudScale.label(), own::INTERFACE_ROWS);
+        assert_eq!(Row::LogTextSize.label(), own::INTERFACE_ROWS + 2);
+        assert_eq!(Row::MenuScale.note(), own::INTERFACE_NOTES + 1);
+        assert_eq!(Row::RecordReplays.label(), own::OPTION_ROWS);
+        let line = |id: u32| id.to_string();
+        let own_rows = (ReplayOptions::default(), large);
+        assert_eq!(value_text(Row::HudScale, &v, own_rows, &line), "100 %");
+        assert_eq!(
+            value_text(Row::LogTextSize, &v, own_rows, &line),
+            own::TEXT_LARGE.to_string()
         );
     }
 }

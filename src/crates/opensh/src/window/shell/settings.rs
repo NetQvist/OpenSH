@@ -7,8 +7,9 @@ impl Shell {
     /// new mission, patrol or career (the launch carries the realism, `Launch::load_with`
     /// the fidelity; a running game and a loaded save keep theirs), and a lobby this
     /// machine hosts takes the game rules at once; particle density applies at once, the
-    /// keyboard language too (the key table is read again), and "crew look at you" (the
-    /// viewer attention, outside and in the rooms).
+    /// keyboard language too (the key table is read again), "crew look at you" (the
+    /// viewer attention, outside and in the rooms), and the interface scale and text size
+    /// (the HUD's here, the menus' through the front end).
     pub(in crate::window) fn apply_settings(&mut self, s: Settings) {
         if let Some(sound) = self.sound.as_mut() {
             let mut o = crate::config::audio_options(&s);
@@ -29,6 +30,9 @@ impl Shell {
                 .interiors
                 .set_flood_water(s.video.graphics.flood_water);
             g.map.attack_aids = s.maps.attack_aids;
+            if let Some(h) = g.hud.ghud.as_mut() {
+                h.set_interface(s.interface);
+            }
             g.apply_debug_options(&s.debug);
             // "Reset default action" (options) reaches the running game.
             g.spotting.set_defaults(s.spotting);

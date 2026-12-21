@@ -265,6 +265,10 @@ impl Shell {
                 self.spare_hud
                     .take()
                     .filter(|h| h.lang == self.settings.languages.text)
+                    .map(|mut h| {
+                        h.set_interface(self.settings.interface);
+                        h
+                    })
             };
             crate::bench::load_mark("land data and HUD");
             let mut loaded = loaded;

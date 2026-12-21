@@ -337,3 +337,47 @@ fn the_rules_page_offers_pack_options_only_with_their_values() {
         }
     }
 }
+
+#[test]
+fn interface_options_round_trip_and_default_to_the_data_look() {
+    // Defaults: no section written.
+    let s = Settings::default();
+    assert!(!to_text(&s).contains("[Interface]"));
+    // Set values come back; out-of-range ones are clamped and rounded to the step.
+    let set = Settings {
+        interface: InterfaceOptions {
+            hud_scale: 150,
+            menu_scale: 85,
+            log_text: TextSize::Large,
+        },
+        ..Settings::default()
+    };
+    let text = to_text(&set);
+    assert!(
+        text.contains("[Interface]\nHudScale=150\nMenuScale=85\nLogTextSize=Large\n"),
+        "{text}"
+    );
+    assert_eq!(
+        from_text(text.as_bytes(), Settings::default()).interface,
+        set.interface
+    );
+    let odd = from_text(
+        b"[Interface]\nHudScale=999\nMenuScale=120\nLogTextSize=small\n",
+        Settings::default(),
+    );
+    assert_eq!(
+        odd.interface,
+        InterfaceOptions {
+            hud_scale: 200,
+            menu_scale: 100,
+            log_text: TextSize::Small,
+        }
+    );
+    let partly = from_text(
+        b"[Interface]\nHudScale=77\nLogTextSize=huge\n",
+        Settings::default(),
+    );
+    assert_eq!(partly.interface.hud_scale, 75);
+    assert_eq!(partly.interface.menu_scale, 100);
+    assert_eq!(partly.interface.log_text, TextSize::Normal);
+}

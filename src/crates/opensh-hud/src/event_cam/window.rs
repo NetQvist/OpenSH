@@ -37,8 +37,9 @@ impl WindowNodes {
         })
     }
 
-    /// Draws the window for a `width`×`height` screen.
-    pub fn draw(self, ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
+    /// Draws the window for `viewport` (the HUD's: its HUD scale sizes the window as the
+    /// rest of the HUD, `GameHud::viewport`).
+    pub fn draw(self, ui: &mut Ui, viewport: Viewport) -> Option<WindowLayout> {
         let WindowNodes {
             page,
             hud,
@@ -54,12 +55,7 @@ impl WindowNodes {
             let canvas = ui.tree.canvas(hud);
             ui.tree.set_canvas(page, canvas);
         }
-        let list = ui.draw(
-            &[page],
-            Viewport::new(width, height),
-            &UiState::default(),
-            &Default::default(),
-        );
+        let list = ui.draw(&[page], viewport, &UiState::default(), &Default::default());
         let rect_of = |n| {
             list.placed
                 .iter()
@@ -96,10 +92,10 @@ impl WindowLayout {
         }
     }
 
-    /// Draws the layout's event camera page for a `width`×`height` screen (finding its
-    /// nodes by name; [`EventCam::window`] finds them once per torpedo).
-    pub fn draw(ui: &mut Ui, width: u32, height: u32) -> Option<WindowLayout> {
-        WindowNodes::find(ui)?.draw(ui, width, height)
+    /// Draws the layout's event camera page for `viewport` (finding its nodes by name;
+    /// [`EventCam::window`] finds them once per torpedo).
+    pub fn draw(ui: &mut Ui, viewport: Viewport) -> Option<WindowLayout> {
+        WindowNodes::find(ui)?.draw(ui, viewport)
     }
 
     /// The picture's size in whole pixels (at least 1×1).
@@ -172,8 +168,9 @@ pub fn layout_shows_icons(ui: &Ui, list: &DrawList) -> bool {
 pub const LAYOUT_ICONS: &str = "Launched torp";
 
 /// Torpedo icons at the top left of a screen `height` lines high, one per entry of
-/// `steam` (true: a steam torpedo's row, false: an electric one's).
-pub fn icons(ui: &mut Ui, steam: &[bool], height: u32) -> Vec<DrawCmd> {
+/// `steam` (true: a steam torpedo's row, false: an electric one's), sized and spaced by the
+/// HUD scale `ui_scale` (1: the data's look) as the rest of the HUD.
+pub fn icons(ui: &mut Ui, steam: &[bool], height: u32, ui_scale: f32) -> Vec<DrawCmd> {
     if steam.is_empty() {
         return Vec::new();
     }
@@ -187,7 +184,7 @@ pub fn icons(ui: &mut Ui, steam: &[bool], height: u32) -> Vec<DrawCmd> {
     else {
         return Vec::new();
     };
-    let s = height as f32 / 768.0;
+    let s = height as f32 / 768.0 * ui_scale.max(0.1);
     let icon_row = icon_row(&ui.tree.layout);
     let row_h = (icon_row * th).round();
     steam

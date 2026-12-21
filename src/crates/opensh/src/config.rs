@@ -17,7 +17,8 @@ use opensh_ui::hud::{SpottedKind, SpottingChoice};
 use opensh_ui::screens::fidelity::{FidelityData, FidelitySwitch};
 use opensh_ui::settings::{
     AntiAliasing, DebugLabels, DebugOptions, EscortChoice, FidelityOptions, FidelityProfile,
-    FullScreenMode, GraphicsOptions, ModSelection, RealismModel, Settings, ShadowQuality,
+    FullScreenMode, GraphicsOptions, InterfaceOptions, ModSelection, RealismModel, Settings,
+    ShadowQuality, TextSize,
 };
 
 /// File name inside the configuration folder.
@@ -192,6 +193,8 @@ pub fn to_text(s: &Settings) -> String {
     if s.replays.record {
         out += "\n[Replays]\nRecord=1\n";
     }
+    // OpenSH's interface scale and text size, written only when set.
+    out += &interface_text(&s.interface);
     // OpenSH's debug views, written only when set.
     out += &debug_text(&s.debug);
     // The chosen optional mods: `Folder=`, `<data profile>=<name>|<name>`.
@@ -455,6 +458,39 @@ pub fn fidelity_page(tuning: &opensh_sim::tuning::Tuning) -> FidelityData {
     FidelityData { switches }
 }
 
+/// The `[Interface]` section of `o` (empty when every entry is at its default, the data's
+/// look).
+fn interface_text(o: &InterfaceOptions) -> String {
+    if *o == InterfaceOptions::default() {
+        return String::new();
+    }
+    format!(
+        "\n[Interface]\nHudScale={}\nMenuScale={}\nLogTextSize={}\n",
+        o.hud_scale,
+        o.menu_scale,
+        o.log_text.key()
+    )
+}
+
+/// Reads `[Interface]` into `o` (what is missing or malformed keeps its value; scales out
+/// of range are clamped and rounded to their step).
+fn read_interface(ini: &Ini, o: &mut InterfaceOptions) {
+    let Some(sec) = ini.section("Interface") else {
+        return;
+    };
+    let percent = |key: &str, into: &mut u32| {
+        if let Some(v) = sec.get_i64(key) {
+            *into = v.clamp(0, 1000) as u32;
+        }
+    };
+    percent("HudScale", &mut o.hud_scale);
+    percent("MenuScale", &mut o.menu_scale);
+    if let Some(t) = sec.get("LogTextSize").and_then(TextSize::from_key) {
+        o.log_text = t;
+    }
+    *o = o.sanitized();
+}
+
 /// The `[Debug]` section of `d` (empty when every entry is at its default).
 fn debug_text(d: &DebugOptions) -> String {
     if *d == DebugOptions::default() {
@@ -569,6 +605,7 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
     read_graphics(&ini, &mut s.video.graphics);
     boolean("Maps", "AttackAids", &mut s.maps.attack_aids);
     boolean("Replays", "Record", &mut s.replays.record);
+    read_interface(&ini, &mut s.interface);
     read_debug(&ini, &mut s.debug);
     boolean("Sound", "Music", &mut s.audio.music);
     volume("Sound", "General", &mut s.audio.general);

@@ -638,3 +638,18 @@ fn texts_type_and_count_and_finish_on_input() {
     assert_eq!(s.list_alpha(list), 1.0);
     assert!(!s.is_visible(ItemId(4)), "a hide in progress ends hidden");
 }
+
+/// A text item's size: 1 unless set; 1, zero or a non-number clears it.
+#[test]
+fn text_scale_is_set_and_cleared() {
+    let mut s = UiState::default();
+    let id = ItemId(7);
+    assert_eq!(s.text_scale(id), 1.0);
+    s.set_text_scale(id, Some(1.25));
+    assert_eq!(s.text_scale(id), 1.25);
+    for clear in [Some(1.0), Some(0.0), Some(f32::NAN), None] {
+        s.set_text_scale(id, Some(0.85));
+        s.set_text_scale(id, clear);
+        assert_eq!(s.text_scale(id), 1.0, "{clear:?}");
+    }
+}

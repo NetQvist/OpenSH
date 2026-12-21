@@ -32,9 +32,35 @@
   the station title sit at the centred 1920 canvas's offset, the stations column at the
   left edge, the chart tabs and the chronometer at the right edge (until then the thirds
   rule sent the GWX dials to the right edge and left the chart sheets open over them).
-  The user UI scale (`Viewport::ui_scale`) multiplies `s` on HUD pages only.
+  The HUD scale (`Viewport::ui_scale`) multiplies `s` on HUD pages only, the menu scale
+  (`Viewport::menu_scale`) on screen pages (below, "Interface scale").
 - A preview starts with modal pop-ups hidden (`UiState::hide_modal_groups`: groups that
   cover 90 % of the canvas, i.e. dialogs with their click-capture layer).
+
+## Interface scale
+The player's HUD and menu scale (`game/accessibility.md`; 1 = the data's look, nothing
+moves):
+- **HUD pages**: the page scale is `s = fit · k` for HUD scale `k`. Every anchored node (a
+  top-level piece, or a nested group with an edge of its own) gets its own mapping
+  `screen = offset + canvas · s_piece` (`PagePlacement::screen_rect`, inverse
+  `canvas_point`, scale `scale_of`); its descendants use it. Its extent is the union of
+  its own and its descendants' rectangles cut to the canvas (a slide-out panel's hidden
+  part does not count), without nested pieces (their own extent) and without rectangles
+  covering 90 % of the canvas both ways (a modal dialog's click-capture layer,
+  `UiState::hide_modal_groups`: the dialog counts, the layer may overrun the window); a
+  group's items outside its own box count too (the packs put dials and pop-ups there).
+  `s_piece = min(s, cap)`, where `cap` is the scale at which the extent just fits the
+  window, never below `fit` (so the data's look at 100 % is unchanged); a nested group
+  takes at most its piece's scale. A piece with a pop-up of its own (the packs' attack
+  disc in the officers' group, the officers' orders menu) therefore grows less. The piece
+  keeps its anchor point (screen edge, corner or centre) and its scaled distance to it;
+  where its extent would then leave the window, it is moved back by the overrun. The draw (`Ui::draw`: `Placed` rectangles and the scale
+  text and thumbs are drawn at), the attack map's target symbol and the map view's chart
+  use the same per-node mapping, so hit tests land on what is drawn. *Ours.*
+- **Screen pages**: `s = fit · min(k_menu, 1)`: a screen page already fills the window along
+  one axis, so the menu scale only shrinks it; it stays centred, the backdrop's edges
+  continued round it.
+- Corner overlays (`in_corner_of`, the ticker page) follow their stage's scale.
 
 ## Message box
 The message box (`Page message`: a 296 × 142 paper picture, `CBS03.tga`, with a title,
