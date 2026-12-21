@@ -171,6 +171,93 @@ fn an_ammunition_zone_blast_names_its_effect_and_reaches_from_its_box_volume() {
     );
 }
 
+/// The strength and reach of the blast of the test ship's one box holding `cargo` (`mission`:
+/// her mission cargo, `CargoInt`), set off under `table`.
+fn blast((cargo, mission): (ZoneCargo, Option<i64>), table: &ZoneTable) -> (f64, f64) {
+    let (mut state, id) = ship_with_zone(Vec::new(), 0.0);
+    state.units[id.index()].cargo = mission;
+    {
+        let r = &mut state.fire.rows[id.index()];
+        let mut z = r.zones[0].clone();
+        z.cargo = cargo;
+        r.zones = Arc::new(vec![z]);
+        r.damage[0] = 25.0;
+    }
+    let pending = Pending {
+        zone: 0,
+        effect: 10.0,
+        breach: false,
+    };
+    let mut events = Vec::new();
+    check(&mut state, table, id, 0, Some(pending), &mut events);
+    let strength = events.iter().find_map(|e| match e.kind {
+        SimEventKind::CargoExploded { strength, .. } => Some(strength),
+        _ => None,
+    });
+    let reach = events.iter().find_map(|e| match e.kind {
+        SimEventKind::CargoExplosionEffect { reach, .. } => Some(reach),
+        _ => None,
+    });
+    (
+        strength.expect("the box explodes"),
+        reach.expect("the blast plays"),
+    )
+}
+
+#[test]
+fn a_cargo_blast_is_as_strong_as_the_sets_multiplier_for_its_cargo() {
+    let set = |ammo: f64, fuel: f64| ZoneTable {
+        cargo_explosion_range: 25.0,
+        ammo_force: ammo,
+        fuel_force: fuel,
+        ..ZoneTable::default()
+    };
+    // The same box, tick and seed: the same spread, so the strengths scale with the
+    // multipliers alone (strength = half the box volume × multiplier × spread).
+    const AMMO: (ZoneCargo, Option<i64>) = (ZoneCargo::Ammo, None);
+    const FUEL: (ZoneCargo, Option<i64>) = (ZoneCargo::Fuel, None);
+    let (base_ammo, base_reach) = blast(AMMO, &set(1.0, 1.0));
+    let (stock_ammo, stock_reach) = blast(AMMO, &set(4.0, 0.5));
+    let (pack_ammo, _) = blast(AMMO, &set(1.5, 0.5));
+    assert!((stock_ammo / base_ammo - 4.0).abs() < 1e-9);
+    assert!((pack_ammo / base_ammo - 1.5).abs() < 1e-9);
+    // Reach = range × multiplier × √(strength ÷ 100): × 4 × √4 = 8 for stock ammunition.
+    assert!((stock_reach / base_reach - 8.0).abs() < 1e-9);
+    // A `Custom` hold with ammunition aboard (`CargoInt` 1) blasts as ammunition.
+    let (custom_ammo, _) = blast((ZoneCargo::Custom, Some(1)), &set(4.0, 0.5));
+    let (custom_base, _) = blast((ZoneCargo::Custom, Some(1)), &set(1.0, 1.0));
+    assert!((custom_ammo / custom_base - 4.0).abs() < 1e-9);
+    // Fuel and other cargo (`CargoInt` 2 oil, 3 custom) take the other multiplier, 0.5 in
+    // every set.
+    for cargo in [
+        FUEL,
+        (ZoneCargo::Custom, Some(2)),
+        (ZoneCargo::Custom, Some(3)),
+    ] {
+        let (base, _) = blast(cargo, &set(1.0, 1.0));
+        let (stock, _) = blast(cargo, &set(4.0, 0.5));
+        let (pack, _) = blast(cargo, &set(1.5, 0.5));
+        assert!((stock / base - 0.5).abs() < 1e-9, "{cargo:?}");
+        assert!((pack / base - 0.5).abs() < 1e-9, "{cargo:?}");
+    }
+    // Absolute: half of the 8 m3 box × 4 × 60-140 % in effect units, as charge.
+    let scale = SimState::new(1).damage.scale;
+    let (lo, hi) = (
+        scale.charge(0.5 * 8.0 * 4.0 * 0.6),
+        scale.charge(0.5 * 8.0 * 4.0 * 1.4),
+    );
+    assert!(
+        stock_ammo >= lo - 1e-9 && stock_ammo <= hi + 1e-9,
+        "{stock_ammo}"
+    );
+    // A set without the lines keeps 2 (ammunition) and 1 (fuel).
+    let (fallback, _) = blast(AMMO, &ZoneTable::default());
+    assert!((fallback / base_ammo - 2.0).abs() < 1e-9);
+    let (fallback, _) = blast(FUEL, &ZoneTable::default());
+    let (base, _) = blast(FUEL, &set(1.0, 1.0));
+    assert!((fallback / base - 1.0).abs() < 1e-9);
+}
+
 #[test]
 fn the_critical_chance_is_the_struck_zones_or_the_fallback_without_data() {
     let (state, id) = ship_with_zone(Vec::new(), 0.4);

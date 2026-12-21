@@ -49,9 +49,12 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   the mine model's own surface; it would make contacts rarer and leave out the
   surfaced hits.
   Not built: the spheres are read (`opensh_assets::unit::gun_zones::collision_spheres`) but
-  not yet placed in model space for hulls. **Everyone is hurt, only the field's dates matter** (a net still acts by side). The **depth band** is centred on
-  `HeightIntervalMin` and as thick as the Min-Max gap (a field set -15 to -4 m lies 9.5 to
-  20.5 m down, so surfaced boats pass over). **Blasts trigger mines too**
+  not yet placed in model space for hulls. **Everyone is hurt, only the field's dates matter** (a net still acts by side). The **depth band** is the range the
+  mission states, `HeightIntervalMax` to `HeightIntervalMin` (*data*; a field set -15 to -4 m
+  lies 4 to 15 m down, so a surfaced boat whose keel reaches 4 m meets its shallowest mines).
+  A mine drawn deeper than the sea floor there is lifted onto the floor, its body radius above
+  it, and stays live (*ours*). Collision avoidance keeps ships out of a field whose shallowest
+  mines their keel reaches (`Field::depth_top`). **Blasts trigger mines too**
   (`blast_triggers`, after the escorts' tick): a depth charge within its `range`, a torpedo
   warhead or other explosion within the mine's full-damage radius, a shell hit or splash
   within a mine's body radius sets off the mines in reach; a mine's own blast sets off no other. Every mine that goes off **shoves ships**
@@ -66,14 +69,12 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   from January 1942 and `#26` from May 1943: a 5 km wide arc about 100 km west of Brest from
   49.05N to 47.17N, density 10 / 15, mines 4–15 m deep) are `Side=1`, `Origin=British`, so
   Allied (every boat is threatened now, so their owner no longer matters; test `real_hazards_brest_fields_by_owner`); the German
-  fields of the harbour approach (`Side=2`) now act on Axis boats too. With the band centred on `HeightIntervalMin` (mines 10–20 m deep in `#23` and `#26`, 2–4 m
-in `#36`) and the arc read as 10 km wide, an OAE VIIC crossing it straight sets off on
-average no mine surfaced (`#23`, `#26`: the keel at 4.6 m), 0.32 / 0.40 at periscope depth
-(the hull from 1.3 to 12 m), 0.15 / 0.14 with its keel at 30 m (the tower top at about 19 m,
-inside the band), and 0.091 through Brest's small `Minefield#36` surfaced (9.1 m swept,
-test `real_hazards_brest_field_crossings`). Earlier target (kept, not followed): about
-0.05 / 0.08 surfaced, 1–1.5 at periscope depth and none at 30 m, against the earlier band
-(4–15 m deep), which gave 0.049 / 0.066, 0.69 / 0.94 and none. No
+  fields of the harbour approach (`Side=2`) now act on Axis boats too. With the stated band (mines 4–15 m deep in `#23` and `#26`, 1–3 m
+in `#36`) and the arc read as 10 km wide, an OAE VIIC crossing it straight can set off a mine
+surfaced (`#23`, `#26`: the keel at 4.6 m reaches the shallowest mines), meets the most at
+periscope depth (the hull from 1.3 to 12 m, inside the band) and clears the band with its keel
+at 30 m (the tower top at about 19 m); Brest's small `Minefield#36` is met surfaced (9.1 m
+swept). The rates per crossing: test `real_hazards_brest_field_crossings`. No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`
@@ -168,8 +169,8 @@ boat; own fields and mines out of the depth band do nothing; a submerged boat in
 held between 60 and 70 m with one `NetContact` and damage, a surfaced one passes, one at
 60 m passes under; a sinking puts out its 4 lifeboats and 6 men, the boats gone after their 2 h; none
 without the models; the view lists mines and 12 net panels; save round trip; the cell
-generator is deterministic, puts about 76 mines in a 1.5 km² field of density 50 and lifts
-mines onto a shallow floor; the same straight field with a middle waypoint has as many mines
+generator is deterministic, puts about 76 mines in a 1.5 km² field of density 50, lays every
+mine of a field set -30 to -15 m between 15 and 30 m down and lifts mines onto a shallow floor; the same straight field with a middle waypoint has as many mines
 as without (the overlapping circles counted once), both within 5 % of the density × area; a ship without a lifeboat group puts out only men; lifeboats drift 13-23 m in
 5 min, men stay; a stopped Allied ship 30 m to starboard of an Allied wreck takes the two boats
 on that side aboard (one `SurvivorsRescued`), an Axis ship to port none, and the count reads

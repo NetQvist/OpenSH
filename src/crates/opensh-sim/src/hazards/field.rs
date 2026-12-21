@@ -10,7 +10,8 @@
 //! is mines per km² (the same reading), drawn square by square of the minefield object's
 //! `SquareLength` (20 m, `StaticObject` in `MineFieldDummy.dat`; the observer, 2026-12-13:
 //! squares that fill with mines), each mine at a random place in its square and a depth
-//! in a band centred on `HeightIntervalMin` as thick as the Min-Max gap. A net runs from the
+//! in the range the mission states, `HeightIntervalMax` to `HeightIntervalMin` (a mine the
+//! sea floor is shallower than rests on the floor, OpenSH's own rule). A net runs from the
 //! entity's position through its waypoints and hangs from its `Height`.
 
 use glam::{DVec2, DVec3};
@@ -123,10 +124,10 @@ pub struct Field {
     pub points: Vec<FieldPoint>,
     /// `Density`: mines per km² (the observer's reading, 2026-12-14).
     pub density: f64,
-    /// Shallowest mine depth (m, positive down; a net's `-HeightIntervalMax`; a minefield's
-    /// band is centred on `-HeightIntervalMin`, see [`Field::from_ordnance`]).
+    /// Shallowest mine depth (m, positive down; `-HeightIntervalMax`, the shallower end).
+    /// Collision avoidance keeps ships whose keel reaches it out of a minefield.
     pub depth_top: f64,
-    /// Deepest mine depth (m; a net's `-HeightIntervalMin`).
+    /// Deepest mine depth (m; `-HeightIntervalMin`, the deeper end).
     pub depth_bottom: f64,
     /// The entity's `Height` (m, ≤ 0): where a net's top hangs.
     pub height: f64,
@@ -304,17 +305,10 @@ impl Field {
             2 => FieldOwner::Axis,
             _ => side_of_origin(&o.origin).map_or(FieldOwner::Unknown, FieldOwner::of),
         };
+        // Mines and nets alike lie in the depth range the mission states (a field set -15 to
+        // -4 m lies 4 to 15 m down; either order of the two keys, nothing above the surface).
         let (a, b) = (-o.depth_max, -o.depth_min);
-        let (top, bottom) = match kind {
-            // A minefield's band is centred on `HeightIntervalMin` with the thickness of the
-            // Min-Max gap (twoteam/behaviour_spec_two_team.md 11.2 (A): -15 to -4 m lies about
-            // 9.5-20.5 m down).
-            FieldKind::Mines => {
-                let (centre, half) = (b, (b - a).abs() / 2.0);
-                ((centre - half).max(0.0), (centre + half).max(0.0))
-            }
-            FieldKind::Net => (a.min(b).max(0.0), a.max(b).max(0.0)),
-        };
+        let (top, bottom) = (a.min(b).max(0.0), a.max(b).max(0.0));
         Some(Field {
             name: o.name.clone(),
             kind,
@@ -407,7 +401,8 @@ fn mine_key(segment: usize, along: i64, across: i64, k: u32) -> u64 {
 /// The mines of minefield `field` (index `index` in the state, scenario seed `seed`)
 /// within `radius` metres horizontally of `c` (`around` = `(c, radius)`), each at its drawn depth; `floor` gives the
 /// sea floor's depth under a point (a mine deeper than the floor lies on it, its body
-/// radius above it).
+/// radius above it: OpenSH lifts mines that would be buried onto the floor, where they stay
+/// live, *ours*).
 pub fn mines_near(
     field: &Field,
     index: u32,

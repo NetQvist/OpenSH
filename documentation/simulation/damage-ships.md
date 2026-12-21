@@ -120,3 +120,9 @@ floods more zones than a contact hit: the OAE C2 breaks 0 of 6 (7 % of her reser
 (`real_breakup_pack_c2_settles_slowly`) stays afloat: OAE settles 0.70 m with a list of 2.5°
 (2.6° at most), her zones holding 22 % of her reserve.
 
+Cargo that goes up blasts with the set's own multipliers (`Zones.cfg` `[Global Params]`,
+*data*; `fire::data::ZoneTable`): ammunition × `AmmoForceMultiplyer` (stock 4.0, OAE and GWX
+1.5), fuel and other cargo × `FuelForceMultiplyer` (0.5 in all three sets); a set without the
+lines uses 2 and 1 (*guess*). The multiplier scales both the blast's strength and its reach
+(`fires.md`, "Fires", row Cargo explosions).
+

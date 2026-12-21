@@ -3,8 +3,8 @@
 //! - `data/Zones.cfg` (`notes/content/rules/damage-zones.md`): per zone id (`[Zones List]`
 //!   index) its `HitPoints`, `Multiplier`, `CargoType` (`None`, `Ammo`, `Fuel`, `Custom`)
 //!   and the fire effects it starts (`Effect<n>=#Fire_small, 40`: a small fire from 40 %
-//!   damage; `#Fire_big`: a big one); `[Global Params]` `CargoExplosionRange`,
-//!   (the file's `AmmoForceMultiplyer` / `FuelForceMultiplyer` lines are not used).
+//!   damage; `#Fire_big`: a big one); `[Global Params]` `CargoExplosionRange` and the
+//!   cargo blasts' strength multipliers `AmmoForceMultiplyer` / `FuelForceMultiplyer`.
 //! - The unit's `.zon` (`notes/formats/zon.md`): the `…ZonesCtrl` boxes (`Boxes[].Min/Max`
 //!   in the target node's space, original units; `Type` = zone id), placed in model space
 //!   (engine frame, metres: +X starboard, +Y up, −Z bow) through the node chain of the
@@ -127,16 +127,32 @@ pub struct ZoneTable {
     /// `FuelExplosion`: the effect a fuel explosion plays (`None` as above: GWX's line is
     /// commented out, so its fuel blasts have no fireball).
     pub fuel_explosion: Option<String>,
+    /// `AmmoForceMultiplyer`: the strength multiplier of an ammunition blast (*data*: stock
+    /// 4.0, OAE and GWX 1.5; [`AMMO_FORCE`] where the line is absent).
+    pub ammo_force: f64,
+    /// `FuelForceMultiplyer`: the strength multiplier of a fuel or other cargo blast
+    /// (*data*: 0.5 in all three sets; [`FUEL_FORCE`] where the line is absent).
+    pub fuel_force: f64,
 }
 
+/// Ammunition blast multiplier of a set whose `Zones.cfg` has no `AmmoForceMultiplyer`
+/// (*guess*).
+pub const AMMO_FORCE: f64 = 2.0;
+/// Fuel and other cargo blast multiplier of a set whose `Zones.cfg` has no
+/// `FuelForceMultiplyer` (*guess*).
+pub const FUEL_FORCE: f64 = 1.0;
+
 impl Default for ZoneTable {
-    /// The stock global constants and no zones.
+    /// The stock explosion range, the fallback cargo multipliers ([`AMMO_FORCE`],
+    /// [`FUEL_FORCE`]) and no zones.
     fn default() -> Self {
         Self {
             zones: BTreeMap::new(),
             cargo_explosion_range: 25.0,
             ammo_explosion: None,
             fuel_explosion: None,
+            ammo_force: AMMO_FORCE,
+            fuel_force: FUEL_FORCE,
         }
     }
 }
@@ -150,6 +166,14 @@ impl ZoneTable {
             let num = |k: &str| g.get_f64(k).filter(|v| v.is_finite() && *v > 0.0);
             if let Some(v) = num("CargoExplosionRange") {
                 table.cargo_explosion_range = v;
+            }
+            // A multiplier of 0 is a set's own choice (no blast strength), so it is kept.
+            let force = |k: &str| g.get_f64(k).filter(|v| v.is_finite() && *v >= 0.0);
+            if let Some(v) = force("AmmoForceMultiplyer") {
+                table.ammo_force = v;
+            }
+            if let Some(v) = force("FuelForceMultiplyer") {
+                table.fuel_force = v;
             }
             let name = |k: &str| {
                 g.get(k)
@@ -686,6 +710,7 @@ mod tests {
     fn parses_zones_and_globals() {
         let t = ZoneTable::parse(CFG.as_bytes());
         assert_eq!(t.cargo_explosion_range, 15.0);
+        assert_eq!((t.ammo_force, t.fuel_force), (1.5, 0.5));
         // A commented-out line is no effect.
         assert_eq!(t.ammo_explosion.as_deref(), Some("#Splinter_explosion"));
         assert_eq!(t.fuel_explosion, None);
@@ -696,6 +721,22 @@ mod tests {
         assert_eq!(t.zones[&3].cargo, ZoneCargo::Custom);
         assert_eq!(t.zones[&4].fire, Some((FireSize::Big, 0.2)));
         assert!(ZoneTable::parse(b"garbage\x00\xff").zones.is_empty());
+    }
+
+    #[test]
+    fn reads_the_cargo_force_multipliers_or_keeps_the_fallbacks() {
+        // The stock lines, with their trailing comments.
+        let stock = "[Global Params]\r\nCargoExplosionRange=25.0;  range\r\n\
+            AmmoForceMultiplyer=4.0;  multiplied by this factor\r\n\
+            FuelForceMultiplyer=0.5;  multiplied by this factor\r\n";
+        let t = ZoneTable::parse(stock.as_bytes());
+        assert_eq!((t.ammo_force, t.fuel_force), (4.0, 0.5));
+        // A set without the lines (or with commented-out or unreadable ones) keeps 2 / 1.
+        let none = "[Global Params]\nCargoExplosionRange=15.0\n;AmmoForceMultiplyer=3\n\
+            FuelForceMultiplyer=abc\n";
+        let t = ZoneTable::parse(none.as_bytes());
+        assert_eq!((t.ammo_force, t.fuel_force), (AMMO_FORCE, FUEL_FORCE));
+        assert_eq!((AMMO_FORCE, FUEL_FORCE), (2.0, 1.0));
     }
 
     #[test]

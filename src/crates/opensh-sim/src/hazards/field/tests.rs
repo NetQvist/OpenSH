@@ -37,8 +37,8 @@ fn fields_take_their_geometry_and_owner() {
     assert_eq!(mines.points.len(), 2);
     // `Radius` 0.4 km: half the width.
     assert_eq!(mines.points[1].half_width, 400.0);
-    // The band is centred on `HeightIntervalMin` (30 m) as thick as the Min-Max gap (20 m).
-    assert_eq!((mines.depth_top, mines.depth_bottom), (20.0, 40.0));
+    // The stated range: `HeightIntervalMax` (-10) to `HeightIntervalMin` (-30).
+    assert_eq!((mines.depth_top, mines.depth_bottom), (10.0, 30.0));
     assert!(!mines.owner.threatens(Side::Allies));
     assert!(mines.owner.threatens(Side::Axis));
     let net = Field::from_ordnance(&o[1], origin(), |_| None).unwrap();
@@ -69,7 +69,7 @@ fn mines_are_the_same_every_time_and_fill_the_band() {
     // (about 1.5 km²): about 76.
     assert!((55..=100).contains(&all.len()), "{} mines", all.len());
     for m in &all {
-        assert!((20.0..=40.0).contains(&-m.position.y));
+        assert!((10.0..=30.0).contains(&-m.position.y));
         assert!(m.position.z.abs() <= 400.0 + 1e-9);
         assert!((-400.0..=2400.0).contains(&m.position.x));
     }
@@ -191,13 +191,70 @@ fn net_panels_follow_the_line() {
     assert_eq!(square_count(2.0, 0.99), 2);
 }
 
-#[test]
-fn a_field_set_15_to_4_m_lies_9_and_a_half_to_20_and_a_half_m_down() {
-    // twoteam/behaviour_spec_two_team.md 11.2 (A).
+/// The field of [`LAYER`] with its depth keys set to `min` and `max` (m).
+fn field_set(min: &str, max: &str) -> Field {
     let layer = LAYER
-        .replace("HeightIntervalMin=-30", "HeightIntervalMin=-15")
-        .replace("HeightIntervalMax=-10", "HeightIntervalMax=-4");
+        .replace("HeightIntervalMin=-30", &format!("HeightIntervalMin={min}"))
+        .replace("HeightIntervalMax=-10", &format!("HeightIntervalMax={max}"));
     let o = parse_ordnance(layer.as_bytes());
-    let f = Field::from_ordnance(&o[0], origin(), |_| None).unwrap();
-    assert_eq!((f.depth_top, f.depth_bottom), (9.5, 20.5));
+    Field::from_ordnance(&o[0], origin(), |_| None).unwrap()
+}
+
+/// All mines of `field` (seed 7) over sea floor `floor`.
+fn every_mine(field: &Field, floor: &dyn Fn(f64, f64) -> Option<f64>) -> Vec<Mine> {
+    let mut all = Vec::new();
+    let around = (DVec2::new(1000.0, 0.0), 5000.0);
+    mines_near(field, 0, 7, around, LAYOUT, floor, &mut all);
+    all
+}
+
+#[test]
+fn a_field_set_30_to_15_m_lays_every_mine_between_15_and_30_m() {
+    let f = field_set("-30", "-15");
+    assert_eq!((f.depth_top, f.depth_bottom), (15.0, 30.0));
+    let all = every_mine(&f, &|_, _| None);
+    assert!(all.len() > 50, "{} mines", all.len());
+    let depths: Vec<f64> = all.iter().map(|m| -m.position.y).collect();
+    assert!(
+        depths.iter().all(|d| (15.0..=30.0).contains(d)),
+        "{depths:?}"
+    );
+    // The range is filled, not a band around one end: both halves hold mines.
+    assert!(depths.iter().any(|d| *d < 22.5) && depths.iter().any(|d| *d > 22.5));
+    // A field set -15 to -4 m lies 4 to 15 m down (the keys in either order, nothing above
+    // the surface).
+    let f = field_set("-15", "-4");
+    assert_eq!((f.depth_top, f.depth_bottom), (4.0, 15.0));
+    let f = field_set("-4", "-15");
+    assert_eq!((f.depth_top, f.depth_bottom), (4.0, 15.0));
+    let f = field_set("-10", "3");
+    assert_eq!((f.depth_top, f.depth_bottom), (0.0, 10.0));
+}
+
+#[test]
+fn a_mine_below_the_floor_is_lifted_onto_it() {
+    let f = field_set("-30", "-15");
+    let open = every_mine(&f, &|_, _| None);
+    // A 20 m floor: the mines drawn deeper than 20 m less their body radius rest on it, the
+    // others keep their depth, at the same places.
+    let floor = 20.0;
+    let rest = floor - LAYOUT.body_radius;
+    let shallow = every_mine(&f, &|_, _| Some(floor));
+    assert_eq!(open.len(), shallow.len());
+    let mut lifted = 0;
+    for (o, s) in open.iter().zip(&shallow) {
+        assert_eq!(o.key, s.key);
+        assert_eq!((o.position.x, o.position.z), (s.position.x, s.position.z));
+        if -o.position.y > rest {
+            assert!((-s.position.y - rest).abs() < 1e-9);
+            lifted += 1;
+        } else {
+            assert_eq!(o.position.y, s.position.y);
+        }
+    }
+    assert!(
+        lifted > 0 && lifted < open.len(),
+        "{lifted} of {}",
+        open.len()
+    );
 }

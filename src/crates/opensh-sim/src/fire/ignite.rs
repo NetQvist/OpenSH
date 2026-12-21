@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// Cargo explosion strength factor of ammunition (twoteam/behaviour_spec_two_team.md 6.8 (A)).
-const AMMO_FACTOR: f64 = 2.0;
-/// Cargo explosion strength factor of fuel and custom cargo (6.8 (A)).
-const FUEL_FACTOR: f64 = 1.0;
 /// Lowest and highest share of the strength the spread draws (6.8 (A): 60-140 %).
 const SPREAD_MIN: f64 = 0.6;
 const SPREAD_MAX: f64 = 1.4;
@@ -328,18 +324,19 @@ impl IgnitionZone<'_> {
     }
 
     /// The zone's cargo explodes (twoteam/behaviour_spec_two_team.md 6.8 (A), corrected):
-    /// strength = half the volume (m3) of one data box ([`BurnZone::blast_volume`]) × a fixed factor ([`AMMO_FACTOR`] ammunition,
-    /// [`FUEL_FACTOR`] fuel and custom) × a 60-140 % spread (seeded); reach =
-    /// `CargoExplosionRange` × the factor × √(strength ÷ 100); the data's force multipliers are
-    /// not used. The effect plays unscaled at the top centre of the box; a zone with no effect
-    /// line in the data uses [`FALLBACK_EFFECT`].
+    /// strength = half the volume (m3) of one data box ([`BurnZone::blast_volume`]) × the
+    /// set's cargo multiplier (`AmmoForceMultiplyer` for ammunition, `FuelForceMultiplyer`
+    /// for fuel and other cargo, [`ZoneTable::ammo_force`], [`ZoneTable::fuel_force`]) × a
+    /// 60-140 % spread (seeded); reach = `CargoExplosionRange` × the multiplier ×
+    /// √(strength ÷ 100). The effect plays unscaled at the top centre of the box; a zone with
+    /// no effect line in the data uses [`FALLBACK_EFFECT`].
     fn explode(&self, state: &mut SimState, table: &ZoneTable, events: &mut Vec<SimEvent>) {
         let (id, k, at) = (self.id, self.k, self.at);
         let ammo = self.what == Holds::Ammo;
         let (factor, effect) = if ammo {
-            (AMMO_FACTOR, &table.ammo_explosion)
+            (table.ammo_force, &table.ammo_explosion)
         } else {
-            (FUEL_FACTOR, &table.fuel_explosion)
+            (table.fuel_force, &table.fuel_explosion)
         };
         state.fire.rows[id.index()].cooked[k] = true;
         let spread = SPREAD_MIN
