@@ -113,10 +113,6 @@ Rows of `game/fixes.md` whose rule holds in the code but no test names it yet. S
 - **Sound** (`audio/open-items.md` "Open items", `game/sound.md`): how the game picks music
   situations and whether it shuffles; the voice variants (K/P/S) and what picks them; mix
   levels and attention rules. S–M; `opensh-gamesound`, `opensh-audio`. Open.
-- **Teaching overlays** (`game/teaching.md`): no lessons for the museum; the gun lessons
-  check reaching the station, not the station page's own steps; the course page's check
-  box sits at a place of our own, not yet seen in the OAE and GWX layouts. S;
-  `opensh-hud`, `opensh-ui`. Open.
 - **Interface scale** (`game/accessibility.md`): only the message log takes the text size
   (no captions yet); pieces that hold pop-ups outside their box (the orders menu, GWX's
   officers group) barely grow. S; `opensh-ui`.

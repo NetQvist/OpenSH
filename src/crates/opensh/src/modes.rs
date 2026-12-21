@@ -33,9 +33,6 @@ use crate::museum_world::{MuseumWorld, SceneStart};
 pub struct Modes {
     /// The academy course whose exam is running (menu order).
     pub exam: Option<usize>,
-    /// The lesson the game being loaded offers with the teaching overlays on (an academy
-    /// course, a new career's first patrol; `documentation/game/teaching.md`).
-    pub lessons: Option<opensh_hud::teach::LessonSet>,
     /// The museum's 3D view, once shown.
     pub museum: Option<MuseumView>,
     /// The museum's scene loading ahead of the museum page ([`Modes::preload_museum`]).

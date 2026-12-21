@@ -13,8 +13,6 @@
 //! ([`AcademyRecords`], in the settings file) and shown on the certificate and the course
 //! page; one exam with a stored result (any grade) adds `[PLAYER_RENOWN] AcademyBonus` once to
 //! a new career's balance ([`career_bonus`]). The tutorial video opens in the system's own player ([`Action::OpenVideo`]; no in-engine movie playback).
-//! OpenSH adds one check box to the course page, the teaching overlays
-//! (`documentation/game/teaching.md`; [`add_teaching_box`]), saved as `[Academy] Teaching`.
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_formats::menu::{ItemId, ItemKind};
@@ -107,52 +105,6 @@ mod strings {
     pub const START: u32 = 4010;
     /// Select Mission (label of the unused mission list).
     pub const SELECT_MISSION: u32 = 1422;
-}
-
-/// The course page's added check box: OpenSH's teaching overlays (an id no set's layout
-/// uses).
-pub const TEACHING_BOX: u32 = 0x1900_00F0;
-
-/// The teaching box's place: this far right of the Exam check box's right edge, and its
-/// width (layout pixels; *ours*: on Exam's row, clear of the manual and the results line).
-const TEACHING_GAP: f32 = 60.0;
-const TEACHING_WIDTH: f32 = 280.0;
-
-/// The teaching box as a copy of the course page's `exam` check box: OpenSH's own id and
-/// name, no text, tooltip or group of its own (the label is set by the screen), on Exam's
-/// row [`TEACHING_GAP`] to the right of it, [`TEACHING_WIDTH`] wide.
-fn teaching_item(exam: &opensh_formats::menu::Item) -> opensh_formats::menu::Item {
-    let mut item = exam.clone();
-    item.id = ItemId(TEACHING_BOX);
-    item.name = Some("Teaching".into());
-    item.text = None;
-    item.tooltip_text = None;
-    item.id_group = None;
-    if let Some(p) = item.pos.as_mut() {
-        p.x += p.w + TEACHING_GAP;
-        p.w = TEACHING_WIDTH;
-    }
-    item
-}
-
-/// Adds the teaching check box to the course page (once per interface) and shows the
-/// setting: checked when the overlays are on.
-pub fn add_teaching_box(cx: &mut ScreenCtx<'_>) {
-    let id = ItemId(TEACHING_BOX);
-    if cx.ui.tree.node(id).is_none()
-        && let Some(exam) = cx.item_by_text(strings::EXAM, Some(ItemKind::CheckBox))
-        && let Some(node) = cx.ui.tree.node(exam)
-    {
-        let item = teaching_item(&cx.ui.tree.layout.items[node]);
-        cx.ui.tree.push_item(item);
-    }
-    if cx.ui.tree.node(id).is_none() {
-        return;
-    }
-    let label = cx.string(super::own::TEACHING);
-    cx.state.set_text(id, label);
-    cx.state
-        .set_selected(id, cx.data.settings.teaching.overlays);
 }
 
 /// Stock ids of the course page.
@@ -768,7 +720,6 @@ impl Screen for AcademyCourse {
         let label = cx.item_by_text(strings::SELECT_MISSION, None);
         cx.show(label, false);
         self.show_mode(cx);
-        add_teaching_box(cx);
         self.page = 0;
         self.show_page(cx);
         if self.course.mission.is_none() {
@@ -780,14 +731,6 @@ impl Screen for AcademyCourse {
     }
 
     fn event(&mut self, cx: &mut ScreenCtx<'_>, event: &UiEvent) -> Nav {
-        // The teaching box: the setting, saved at once.
-        if let UiEvent::Toggled(id, on) = *event
-            && id == ItemId(TEACHING_BOX)
-        {
-            cx.data.settings.teaching.overlays = on;
-            cx.emit(Action::SettingsChanged(cx.data.settings.clone()));
-            return Nav::Stay;
-        }
         let id = match *event {
             UiEvent::Clicked(id) | UiEvent::Toggled(id, _) => id,
             _ => return Nav::Stay,
@@ -861,25 +804,6 @@ mod tests {
         assert_eq!(AcademyFit::of_course(99), AcademyFit::Everything);
         assert_eq!(AcademyFit::DeckGun.guns(), (true, 0));
         assert_eq!(AcademyFit::Flak.guns(), (false, 1));
-    }
-
-    #[test]
-    fn the_teaching_box_sits_on_the_exam_row_without_the_exam_s_group() {
-        let layout = opensh_formats::menu::MenuLayout::parse(
-            b"[G19 I10]\r\nType=1033\r\nItemID=0x19000004\r\nParentID=0x19000000\r\n\
-              Pos=114,554,124,38\r\nName=Exam\r\nText=1421\r\nIdGroup=3\r\n\
-              ToolTipText=7\r\n",
-        );
-        let exam = &layout.items[0];
-        let t = teaching_item(exam);
-        assert_eq!(t.id, ItemId(TEACHING_BOX));
-        assert_eq!((t.text, t.tooltip_text, t.id_group), (None, None, None));
-        assert_eq!(t.kind, ItemKind::CheckBox);
-        let p = t.pos.unwrap();
-        assert_eq!(
-            (p.x, p.y, p.w, p.h),
-            (114.0 + 124.0 + 60.0, 554.0, 280.0, 38.0)
-        );
     }
 
     #[test]
