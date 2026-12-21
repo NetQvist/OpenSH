@@ -102,6 +102,9 @@ tunables! {
     /// How far a manual ping or an echo sounding betrays the boat with the extra ping_betrayal, as a multiple of the sonar's maximum range.
     PingBetrayalReach = "sensors.ping_betrayal_reach",
         crate::sensors::acoustic::PING_HEARD_FACTOR, 0.0, 5.0, "x", Guess;
+    /// Half the opening a searchlight without a lamp record (a shore site's) lights within.
+    SearchlightUnrecordedHalfAngle = "sensors.searchlight_unrecorded_half_angle",
+        crate::searchlight::UNRECORDED_HALF_ANGLE_DEG, 0.5, 45.0, "deg", Guess;
     /// The trim water the crew may take in against flood water, as a share of the submerged mass (extra `crew_trim_compensation`).
     CrewTrimCapacity = "physics.crew_trim_capacity",
         crate::physics::vertical::TRIM_CAPACITY, 0.0, 0.1, "x", Guess;

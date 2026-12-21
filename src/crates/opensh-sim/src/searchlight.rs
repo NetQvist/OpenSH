@@ -3,15 +3,18 @@
 //! coastal searchlight sites (`land`).
 //!
 //! The rule:
-//! - off by day; at night a light comes on when a contact its owner knows of is within
-//!   [`REACH_M`], a fixed pointing limit in every set (the lamp's own range only sets how far
-//!   its beam is drawn, [`BeamView::reach`]); with several, the highest preference
+//! - a light burns only in the dark, the sky's own sunlight below [`SWITCH_ON_LIGHT`]
+//!   ([`lamps_on`]), when a contact its owner knows of is within [`REACH_M`], a fixed
+//!   pointing limit in every set (the lamp's own range sets how far its beam reaches,
+//!   [`BeamView::reach`]); with several, the highest preference
 //!   (aircraft; then submarines, escorts and heavy warships alike; merchants last), then
 //!   the nearest; it goes dark when nothing is left within the limit;
 //! - a ship's light: an aircraft, or a contact the ship's own lookouts hold, gets a steady
 //!   beam at once (ships and boats alike); a sea contact held only by radar, hydrophone or
-//!   sonar is swept ±[`SWEEP_FIRM_DEG`] at half the rate; a contact only remembered (the
-//!   escort's hunt, no sensor holding it) ±[`SWEEP_VAGUE_DEG`]. The observed ±45° then ±22°
+//!   sonar is swept ±[`SWEEP_FIRM_DEG`] at half the rate (0.75-2.25°/s); a contact only
+//!   remembered (the escort's hunt, no sensor holding it) ±[`SWEEP_VAGUE_DEG`] at
+//!   [`SWEEP_RATE_MIN_DEG_S`]-[`SWEEP_RATE_MAX_DEG_S`] (*reference*), the rate a seeded draw.
+//!   The observed ±45° then ±22°
 //!   on a surfaced boat at night fits a contact first remembered and then held by
 //!   hydrophone or radar while the eyes, their chance cut by the night, never hold it
 //!   (twoteam/behaviour_spec_two_team.md 11.1 (A));
@@ -21,8 +24,9 @@
 //!   trains and elevates at [`TRAIN_RATE_DEG_S`] within [`ELEVATION_MIN_DEG`]..
 //!   [`ELEVATION_MAX_DEG`]; a sweep runs at a rate drawn afresh at each re-aim;
 //! - spotting comes first: a lamp only turns on a contact already held, but once burning
-//!   its beam lights what it falls on for every enemy eye (`sensors::beamlight`), as any
-//!   lamp does.
+//!   its beam lights what lies inside it for every enemy eye (`sensors::beamlight`): only
+//!   the units within the beam's half-angle of its axis and within its reach, so a swept
+//!   beam lights its contact only as it crosses it (*reference*).
 
 mod data;
 mod save;
@@ -37,24 +41,44 @@ use crate::physics::SubmarineParams;
 use crate::state::{SimState, UnitId, UnitKind};
 use crate::time::{DT, Tick};
 
+/// The light below which the lamps burn: the sky's own sunlight
+/// (`sensors::daylight::night_light`, the light table's sun term), the level the escorts'
+/// night rules read too ([`crate::asw::escort::NIGHT`], 0.21, *reference*). The scene's
+/// daylight (the eyes' light) is a different scale: dusk under 0.7 is not yet dark for a
+/// lamp.
+pub const SWITCH_ON_LIGHT: f64 = crate::asw::escort::NIGHT;
+
+/// Whether the lamps may burn now ([`SWITCH_ON_LIGHT`]).
+pub fn lamps_on(state: &SimState) -> bool {
+    crate::sensors::daylight::night_light(state) < SWITCH_ON_LIGHT
+}
+
 /// The fixed pointing limit (m): a light turns only on contacts within it, whatever its
 /// lamp's range (the observer, 2026-12-13: "about 2 km", ships and shore batteries alike,
 /// the same in all three sets; twoteam/behaviour_spec_two_team.md 11.1 (A)); also how far a
-/// lamp without a record draws its beam.
+/// lamp without a record reaches.
 pub const REACH_M: f64 = 2000.0;
-/// Half the sweep around a contact only remembered (a site's: new) (degrees; the observer;
-/// twoteam/behaviour_spec_two_team.md 11.1 (A): 45).
+/// Half the beam's opening a lamp without a record lights within (degrees). *Guess*: every
+/// lamp record read in the three sets carries `Angle` 10 (`notes/formats/controllers/
+/// dat-rendering.md`, "SearchLightEffect"); the shore sites' lights have no record
+/// (`Tunable::SearchlightUnrecordedHalfAngle`).
+pub const UNRECORDED_HALF_ANGLE_DEG: f64 = 10.0;
+/// Half the sweep around a contact only remembered (a site's: new) (degrees, *reference*;
+/// the observer; twoteam/behaviour_spec_two_team.md 11.1 (A): 45).
 pub const SWEEP_VAGUE_DEG: f64 = 45.0;
 /// Half the sweep around a contact held only by radar, hydrophone or sonar (a site's: held
-/// a while) (degrees; the observer's "about 22", twoteam/behaviour_spec_two_team.md 11.1
-/// (A): 22.5).
+/// a while) (degrees, *reference*; the observer's "about 22",
+/// twoteam/behaviour_spec_two_team.md 11.1 (A): 22.5).
 pub const SWEEP_FIRM_DEG: f64 = 22.5;
-/// The slowest sweep rate of a rough contact (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// The slowest sweep rate of a remembered contact (degrees per second, *reference*;
+/// twoteam/behaviour_spec_two_team.md 11.1 (A)).
 pub const SWEEP_RATE_MIN_DEG_S: f64 = 1.5;
-/// The fastest sweep rate of a rough contact (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
+/// The fastest sweep rate of a remembered contact (degrees per second, *reference*;
+/// twoteam/behaviour_spec_two_team.md 11.1 (A)).
 pub const SWEEP_RATE_MAX_DEG_S: f64 = 4.5;
-/// The sweep rate of a partly identified contact relative to a rough one
-/// (twoteam/behaviour_spec_two_team.md 11.1 (A): half).
+/// The sweep rate of a contact held by another sensor than the eyes relative to a
+/// remembered one (*reference*; twoteam/behaviour_spec_two_team.md 11.1 (A): half, so
+/// 0.75-2.25°/s).
 pub const SWEEP_PARTIAL_RATE_FACTOR: f64 = 0.5;
 /// How fast the light trains and elevates (degrees per second; twoteam/behaviour_spec_two_team.md 11.1 (A)).
 pub const TRAIN_RATE_DEG_S: f64 = 30.0;
@@ -153,6 +177,9 @@ pub struct BeamView {
     pub reach: f64,
     /// Half the cone's opening (degrees; 0: the picture's own).
     pub cone_deg: f64,
+    /// Half the opening the beam lights within (degrees): the record's half-angle, else
+    /// [`UNRECORDED_HALF_ANGLE_DEG`] (`sensors::beamlight`).
+    pub lit_half_deg: f64,
     /// Beam colour `0xRRGGBB` (0: the picture's own).
     pub color: u32,
     /// The contact it lights.
@@ -269,16 +296,16 @@ fn origin(state: &SimState, l: &Searchlight) -> Option<(DVec3, crate::state::Sid
 }
 
 /// Per tick, after the land defences: each light takes the nearest spotted contact within
-/// reach at night, or goes dark.
+/// reach while the lamps may burn ([`lamps_on`]), or goes dark.
 pub fn update(state: &mut SimState) {
     if state.searchlights.lights.is_empty() {
         return;
     }
-    let dark = crate::land::dark(state);
+    let on = lamps_on(state);
     let tick = state.tick;
     // The units a light can turn on (live ships, surfaced boats and aircraft), gathered
     // once.
-    let candidates: Vec<UnitId> = if dark {
+    let candidates: Vec<UnitId> = if on {
         state
             .live_ids()
             .filter(|&id| {
@@ -306,7 +333,7 @@ pub fn update(state: &mut SimState) {
             state.units.get(u as usize).is_none_or(|info| info.player)
                 || state.sensors.rounds.acts(UnitId(u), tick)
         });
-        let target = if !dark {
+        let target = if !on {
             None
         } else if repick {
             origin(state, l)
@@ -479,6 +506,9 @@ fn nearest_spotted(
 
 /// The burning lights with their trained direction at the current tick.
 pub fn beams(state: &SimState) -> Vec<BeamView> {
+    let unrecorded = state
+        .tunables
+        .get(crate::tunables::Tunable::SearchlightUnrecordedHalfAngle);
     state
         .searchlights
         .lights
@@ -499,6 +529,11 @@ pub fn beams(state: &SimState) -> Vec<BeamView> {
                 direction: dir,
                 reach: l.reach_m(),
                 cone_deg: l.cone_deg,
+                lit_half_deg: if l.cone_deg > 0.0 {
+                    l.cone_deg
+                } else {
+                    unrecorded
+                },
                 color: l.color,
                 target: UnitId(t),
                 unit: l.unit.map(UnitId),
@@ -586,6 +621,32 @@ mod tests {
     }
 
     #[test]
+    fn the_lamps_burn_only_below_the_switch_on_light() {
+        // The sky's own sunlight (here the hand-set daylight: no light table) below 0.21,
+        // with a held contact within 2 km: on. At 0.21 and in dusk below the eyes' night
+        // level (0.5): dark.
+        for (light, on) in [(0.0, true), (0.2, true), (0.21, false), (0.5, false)] {
+            let mut s = scene(light, 1500.0);
+            s.sensors.force_hold(UnitId(1), UnitId(0));
+            update(&mut s);
+            assert_eq!(s.searchlights.lights[0].target.is_some(), on, "{light}");
+            assert_eq!(lamps_on(&s), on, "{light}");
+        }
+        assert_eq!(SWITCH_ON_LIGHT, 0.21);
+    }
+
+    #[test]
+    fn a_beam_lights_within_its_records_half_angle_else_the_unrecorded_one() {
+        let mut s = scene(0.0, 1500.0);
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        update(&mut s);
+        assert_eq!(beams(&s)[0].lit_half_deg, UNRECORDED_HALF_ANGLE_DEG);
+        assert_eq!(beams(&s)[0].cone_deg, 0.0, "the picture keeps its own");
+        s.searchlights.lights[0].cone_deg = 4.0;
+        assert_eq!(beams(&s)[0].lit_half_deg, 4.0);
+    }
+
+    #[test]
     fn the_pointing_limit_is_fixed_and_the_lamp_sets_the_beams_length() {
         // twoteam/behaviour_spec_two_team.md 11.1 (A): a 500 m lamp still lights a contact
         // at 1500 m (its beam drawn 500 m); a 4 km lamp does not light one at 3 km.
@@ -629,21 +690,70 @@ mod tests {
             .collect()
     }
 
+    /// The widest offset of a sweep trace and the slowest and fastest rates between its
+    /// ends (degrees, degrees per second).
+    fn sweep_of(offs: &[f64]) -> (f64, f64, f64) {
+        let widest = offs.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
+        let rates: Vec<f64> = offs
+            .windows(2)
+            .filter(|w| w[0].abs() < widest - 0.5 && w[1].abs() < widest - 0.5)
+            .map(|w| (w[1] - w[0]).abs() / DT)
+            .collect();
+        let slowest = rates.iter().copied().fold(f64::INFINITY, f64::min);
+        let fastest = rates.iter().copied().fold(0.0_f64, f64::max);
+        (widest, slowest, fastest)
+    }
+
     #[test]
-    fn a_remembered_contact_is_swept_wide_and_slowly() {
-        // 11.1 (A): a contact only remembered (the escort's hunt, no sensor holding it):
-        // ±45° at 1.5–4.5° a second.
+    fn a_remembered_contact_is_swept_45_degrees_at_1_5_to_4_5_a_second() {
+        // A contact only remembered (the escort's hunt, no sensor holding it).
         let mut s = scene(0.0, 1000.0);
         s.units[0].kind = UnitKind::Ship;
         s.asw.rows[1].force_hunt(UnitId(0), DVec3::new(1000.0, 0.0, 0.0));
         let vague = run(&mut s, 0, 200.0);
-        let widest = vague.iter().fold(0.0_f64, |m, a| m.max(a.abs()));
-        assert!((widest - SWEEP_VAGUE_DEG).abs() < 2.0, "{widest}");
-        let fastest = vague
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs() / DT)
-            .fold(0.0_f64, f64::max);
-        assert!(fastest <= SWEEP_RATE_MAX_DEG_S + 0.1, "{fastest}");
+        assert_eq!(s.searchlights.lights[0].level, 1);
+        let (widest, slowest, fastest) = sweep_of(&vague);
+        assert!((widest - SWEEP_VAGUE_DEG).abs() < 1.0, "{widest}");
+        assert!(slowest >= SWEEP_RATE_MIN_DEG_S - 0.05, "{slowest}");
+        assert!(fastest <= SWEEP_RATE_MAX_DEG_S + 0.05, "{fastest}");
+        // Seeded: the same run sweeps the same way, another seed differently.
+        let mut again = scene(0.0, 1000.0);
+        again.units[0].kind = UnitKind::Ship;
+        again.asw.rows[1].force_hunt(UnitId(0), DVec3::new(1000.0, 0.0, 0.0));
+        assert_eq!(run(&mut again, 0, 200.0), vague);
+        let mut other = scene(0.0, 1000.0);
+        other.seed ^= 0x9e37;
+        other.units[0].kind = UnitKind::Ship;
+        other.asw.rows[1].force_hunt(UnitId(0), DVec3::new(1000.0, 0.0, 0.0));
+        assert_ne!(run(&mut other, 0, 200.0), vague);
+    }
+
+    #[test]
+    fn a_contact_held_by_another_sensor_is_swept_22_5_degrees_at_half_the_rate() {
+        // Held by radar alone, not by the eyes.
+        let mut s = scene(0.0, 1000.0);
+        s.units[0].kind = UnitKind::Ship;
+        s.asw.rows[1]
+            .radar_tracks
+            .push(crate::asw::radar::RadarTrack {
+                target: UnitId(0),
+                progress: 1.0,
+                held: true,
+                last_seen: Tick(0),
+                position: DVec3::new(1000.0, 0.0, 0.0),
+                velocity: DVec3::ZERO,
+            });
+        let firm = run(&mut s, 0, 200.0);
+        assert_eq!(s.searchlights.lights[0].level, 2);
+        let (widest, slowest, fastest) = sweep_of(&firm);
+        assert!((widest - SWEEP_FIRM_DEG).abs() < 1.0, "{widest}");
+        assert!(slowest >= 0.75 - 0.05, "{slowest}");
+        assert!(fastest <= 2.25 + 0.05, "{fastest}");
+        // Once the eyes hold it too, the beam steadies on it.
+        s.sensors.force_hold(UnitId(1), UnitId(0));
+        let steady = run(&mut s, 4000, 60.0);
+        assert_eq!(s.searchlights.lights[0].level, 0);
+        assert!(steady[steady.len() / 2..].iter().all(|a| a.abs() < 0.5));
     }
 
     #[test]
