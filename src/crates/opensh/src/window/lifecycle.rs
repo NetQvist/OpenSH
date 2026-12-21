@@ -207,6 +207,7 @@ struct Assembly {
     map: MapState,
     book: RecognitionBook,
     board: Option<crate::campaign::career::BoardReader>,
+    fire: FireControl,
 }
 
 /// What the scene of a mission is built from ([`Game::build_scene`]).
@@ -260,6 +261,8 @@ impl Game {
             replay.keeps_start(),
         )?;
         let info = cond.info;
+        // The torpedo settings as the boat's TDC stands (a loaded save's too).
+        let fire = FireControl::of_player(&scenario.state);
         let (view, compression, script) = start_options(args, rules, &scenario)?;
         probe.at("weather and view");
         let SimParts {
@@ -323,6 +326,7 @@ impl Game {
                 map,
                 book,
                 board,
+                fire,
             },
         );
         game.enter_station(args, prelude.rooms, &mut probe)?;
@@ -413,6 +417,7 @@ impl Game {
             map,
             book,
             board,
+            fire,
         } = parts;
         // The shell sets the settings' table right after (`Shell::key_map`).
         let keymap = crate::keymap::KeyMap::default();
@@ -428,7 +433,7 @@ impl Game {
             input: Input::new(keymap, !args.quiet()),
             frame_stats: FrameStats::default(),
             log,
-            fire: FireControl::default(),
+            fire,
             view,
             map,
             attack: AttackUi::new(book, attack_messages),
