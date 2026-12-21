@@ -22,6 +22,13 @@
 //! one found. Each ceiling lasts only while its cause lasts (no hold time; land is looked
 //! for ahead on the course, [`land_ahead`], so turning away clears it). The ceilings hold
 //! from the first check after a start or a load: a patrol that starts in port is near land.
+//!
+//! The transit levels above the data's `Maximum` (the `transit_compression` switch,
+//! [`CompressionLimits::transit`]) are free only while nothing calls for attention: no
+//! situation above holds and the boat's sensors hold no contact ([`contact_held`]). Otherwise
+//! [`CompressionWatch::transit_ceiling`] holds them at the data's `Maximum`; every situation
+//! and every one-off cut still brings the compression down to its own level, as it does from
+//! the data's levels.
 
 use glam::DVec2;
 use opensh_sim::crew::{Compartment, EfficiencyLevel};
@@ -99,6 +106,26 @@ pub fn land_ahead(state: &SimState) -> bool {
             .seabed
             .depth_at(q.x, q.y)
             .is_some_and(|floor| floor - keel < KEEL_CLEARANCE)
+    })
+}
+
+/// The player's boat holds a contact on another unit, of any side: on her eyes, hydrophone,
+/// sonar or radar (the transit levels' contact rule; a new contact also cuts the
+/// compression once through its attention event). False with no boat.
+pub fn contact_held(state: &SimState) -> bool {
+    let Some(player) = state.player() else {
+        return false;
+    };
+    let sensors = &state.sensors;
+    state.units.iter().enumerate().any(|(i, u)| {
+        let id = UnitId(i as u32);
+        u.alive
+            && !u.removed
+            && id != player
+            && (sensors.holds(player, id)
+                || sensors.acoustic.hydrophone_fix(player, id).is_some()
+                || sensors.acoustic.sonar_fix(player, id).is_some()
+                || sensors.radar.holds(player, id))
     })
 }
 
@@ -189,6 +216,9 @@ pub struct CompressionWatch {
     damaged: bool,
     /// A station worn out ([`crew_exhausted`]).
     exhausted: bool,
+    /// The boat holds a contact ([`contact_held`]; looked for only with the transit levels
+    /// on).
+    contact: bool,
     next_land: u64,
     next_fast: u64,
     next_crew: u64,
@@ -215,6 +245,7 @@ impl CompressionWatch {
             self.prayed(prayed_on(state));
             self.player_hunted(opensh_sim::attention::player_hunted(state));
             self.damaged = critical_damage(state);
+            self.contact = limits.transit && contact_held(state);
         }
         if tick >= self.next_crew {
             self.next_crew = every(CREW_CHECK_SECONDS);
@@ -236,6 +267,28 @@ impl CompressionWatch {
         .flatten()
         .min()
         .map(|c| c.max(1))
+    }
+
+    /// The ceiling on the transit levels (`None`: they are free): the data's `Maximum` unless
+    /// the transit levels are on ([`CompressionLimits::transit`]) and nothing calls for
+    /// attention (no situation holds, no contact is held).
+    pub fn transit_ceiling(&self, limits: &CompressionLimits) -> Option<u32> {
+        let quiet = !self.contact && self.ceiling(limits).is_none();
+        (!(limits.transit && quiet)).then_some(limits.maximum.max(1))
+    }
+
+    /// The ceiling the compression is held at now: the lowest of [`Self::ceiling`] and
+    /// [`Self::transit_ceiling`] (`None`: nothing holds it).
+    pub fn held(&self, limits: &CompressionLimits) -> Option<u32> {
+        self.ceiling(limits)
+            .into_iter()
+            .chain(self.transit_ceiling(limits))
+            .min()
+    }
+
+    /// One contact check: the boat holds a contact ([`contact_held`]; no hold time).
+    pub fn contact(&mut self, held: bool) {
+        self.contact = held;
     }
 
     /// One land check: land `ahead` on the course (no hold: turning away clears it).

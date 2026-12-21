@@ -32,7 +32,8 @@ pub struct CompressionLimits {
     pub particles: u32,
     /// `3DRender`: while a 3D view shows (more is allowed only on the navigation map).
     pub render_3d: u32,
-    /// `Maximum`: the highest compression at all.
+    /// `Maximum`: the highest compression of the data's levels; above it only the transit
+    /// levels ([`Self::transit`], [`Self::top`]).
     pub maximum: u32,
     /// A campaign news message (the campaign's radio messages) drops compression to this:
     /// stock ×1 (*reference*, also the default without the key); `None`: no drop, the
@@ -49,6 +50,11 @@ pub struct CompressionLimits {
     pub minimum: Option<u32>,
     /// The minimum is switched on (the player's toggle, not a data value).
     pub minimum_on: bool,
+    /// The transit levels above [`Self::maximum`] up to [`TRANSIT_MAXIMUM`] are offered: the
+    /// game's `transit_compression` switch (`opensh_sim::fidelity::Switch::TransitCompression`,
+    /// not a data value). They run only on the navigation map while nothing calls for
+    /// attention (`crate::compression_watch::CompressionWatch::transit_ceiling`).
+    pub transit: bool,
     /// The contact dialog's compression rules (`None`: every dialog drops to ×1, stock).
     pub dialog: Option<DialogRule>,
 }
@@ -75,6 +81,10 @@ pub const NO_CAP: u32 = u32::MAX;
 /// [`CompressionLimits::radio_message`] without the profile key: stock's drop to ×1 on a
 /// campaign news message (*reference*).
 pub const NEWS_DROP: u32 = 1;
+
+/// The highest transit level (×2048, ×4096 and ×8192 continue the data's levels above its
+/// `Maximum`, ×1024 in every set; *ours*).
+pub const TRANSIT_MAXIMUM: u32 = 8192;
 
 /// `SoundEffects` when neither the data nor the profile gives it (stock's own settings
 /// file, `[TIME COMPRESSION] SoundEffects=2`; the packs too).
@@ -107,6 +117,7 @@ impl Default for CompressionLimits {
             fatigue_max: None,
             minimum: None,
             minimum_on: false,
+            transit: false,
             dialog: None,
         }
     }
@@ -216,6 +227,23 @@ impl CompressionLimits {
                 _ => None,
             })
             .min()
+    }
+
+    /// The highest compression the game's control offers: the data's [`Self::maximum`], or
+    /// [`TRANSIT_MAXIMUM`] with the transit levels on.
+    pub fn top(&self) -> u32 {
+        if self.transit {
+            self.maximum.max(TRANSIT_MAXIMUM)
+        } else {
+            self.maximum
+        }
+        .max(1)
+    }
+
+    /// `level` may be set only while the navigation map is open: above `3DRender`, and every
+    /// transit level above the data's maximum.
+    pub fn map_only(&self, level: u32) -> bool {
+        level > self.render_3d.min(self.maximum)
     }
 
     /// The player's minimum, if switched on and `now` is at it or above.

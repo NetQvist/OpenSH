@@ -276,6 +276,12 @@ impl Shell {
                 .state
                 .fidelity
                 .on(opensh_sim::fidelity::Switch::CrewLife);
+            // The transit levels follow the game's own switch (a loaded save's too).
+            let transit = loaded
+                .scenario
+                .state
+                .fidelity
+                .on(opensh_sim::fidelity::Switch::TransitCompression);
             let made = Instant::now();
             let replay = self.replay_mode();
             let start = super::super::lifecycle::GameStart {
@@ -304,7 +310,10 @@ impl Shell {
                 h.let_units_go();
             }
             let mut game = game;
-            game.link.set_limits(self.limits);
+            game.link.set_limits(crate::profile::CompressionLimits {
+                transit,
+                ..self.limits
+            });
             game.spotting = crate::spotting::Spotting::new(self.settings.spotting);
             if let Some(parts) = self.pending_game.take() {
                 game.load_parts(&parts, self.sound.as_mut());

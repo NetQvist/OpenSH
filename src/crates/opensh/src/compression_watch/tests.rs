@@ -165,6 +165,54 @@ fn contacts_hold_nothing_they_cut_once() {
 }
 
 #[test]
+fn the_transit_levels_are_free_only_while_nothing_calls_for_attention() {
+    let on = CompressionLimits {
+        transit: true,
+        ..limits()
+    };
+    let mut w = CompressionWatch::default();
+    assert_eq!(w.transit_ceiling(&on), None, "open sea, no contact");
+    assert_eq!(w.held(&on), None);
+    // Without the switch the data's maximum holds whatever the situation.
+    assert_eq!(w.transit_ceiling(&limits()), Some(1024));
+    assert_eq!(w.held(&limits()), Some(1024));
+    // A contact held: the data's maximum, the data's levels stay free.
+    w.contact(true);
+    assert_eq!(w.transit_ceiling(&on), Some(1024));
+    assert_eq!(w.ceiling(&on), None, "a contact holds no data level");
+    assert_eq!(w.held(&on), Some(1024));
+    w.contact(false);
+    // Every situation holds its own level, the transit levels with it.
+    w.land(true);
+    assert_eq!(w.transit_ceiling(&on), Some(1024));
+    assert_eq!(w.held(&on), Some(4), "land ahead: LandProximity");
+    w.land(false);
+    w.hunted(true);
+    assert_eq!(w.held(&on), Some(32), "detected: HunterState");
+    w.hunted(false);
+    w.player_hunted(true);
+    assert_eq!(w.held(&on), Some(on.pray_state), "hunted: PrayState");
+    w.player_hunted(false);
+    w.set_damage_and_crew(true, false);
+    assert_eq!(w.held(&on), Some(1), "damage going on: CriticalDamage");
+    w.set_damage_and_crew(false, false);
+    assert_eq!(w.held(&on), None, "nothing holds once it all ends");
+}
+
+#[test]
+fn a_lone_boat_holds_no_contact() {
+    assert!(!contact_held(&boat_at(0.0, None)));
+    assert!(!contact_held(&SimState::new(1)), "no boat");
+    let on = CompressionLimits {
+        transit: true,
+        ..limits()
+    };
+    let mut w = CompressionWatch::default();
+    assert_eq!(w.check(&boat_at(0.0, None), &on), None);
+    assert_eq!(w.held(&on), None);
+}
+
+#[test]
 fn the_lowest_ceiling_holds() {
     let l = limits();
     let mut w = CompressionWatch::default();

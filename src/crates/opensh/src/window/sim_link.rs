@@ -92,8 +92,8 @@ impl SimLink {
     pub(super) fn set_limits(&mut self, limits: crate::profile::CompressionLimits) {
         self.limits = limits;
         self.sim.send(SimControl::Limits(limits));
-        if self.compression > limits.maximum {
-            self.set_compression(limits.maximum.max(1));
+        if self.compression > limits.top() {
+            self.set_compression(limits.top());
         }
     }
 
@@ -266,13 +266,14 @@ impl Game {
         }
     }
 
-    /// One step of time compression up or down, within the data set's limits.
+    /// One step of time compression up or down, within the data set's limits (and the
+    /// transit levels above them with the `transit_compression` switch).
     pub(super) fn set_compression(&mut self, up: bool) {
         let next = step_compression(self.link.compression, up);
-        if next > self.link.limits.maximum {
+        if next > self.link.limits.top() {
             return;
         }
-        if next > self.link.limits.render_3d && self.map.screen != Some(MapScreen::Navigation) {
+        if self.link.limits.map_only(next) && self.map.screen != Some(MapScreen::Navigation) {
             if let Some(snap) = self.link.latest() {
                 let line = self.log.messages().line(
                     tx::COMPRESSION_MAP_ONLY,

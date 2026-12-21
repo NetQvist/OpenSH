@@ -222,3 +222,27 @@ lost unchanged (1289/96).
   mission (a catalogue keeps no models: they are large). The save text and the `Debug`
   text (hash maps sorted) of all 281 missions of the three sets, with one catalogue and
   with one each, are identical to the build before.
+
+## Transit compression
+
+The transit levels (×2048 to ×8192, `../game/threads.md`, "Time compression") ask for
+40 960 to 163 840 ticks a second. The simulation thread runs what fits: a batch stops after
+`BATCH_BUDGET` (16.7 ms) of wall time, the backlog beyond one batch is dropped, and the
+HUD's readout shows the achieved rate. `real_transit_ticks_per_second`
+(`opensh/src/sim_thread/tests.rs`, ignored, release; the thread's batches on the wall clock at
+×8192 for 5 s, every publish taken, beside the bare `step` on the same state for 5 s; one
+run per set on a machine loaded by other builds, so the absolute values are low and spread
+widely):
+
+| Set | Open sea (the built-in slice, 2 units): thread / bare step, ticks a second | Convoy single mission (41 units): thread / bare step |
+|-----|----------------------------------------|-------------------------------|
+| stock | 23 456 (×1173) / 17 401 (×870) | 355 (×18) / 482 (×24) |
+| OAE | 23 240 (×1162) / 17 154 (×858) | 511 (×26) / 509 (×25) |
+| GWX | 9 863 (×493) / 16 574 (×829) | 213 (×11) / 391 (×20) |
+
+The thread reaches about the bare step's rate (the batches' publishes and checks cost
+little beside the ticks); the spread between the two columns is the loaded machine's. At
+the convoy's tick on a quiet machine (95–230 µs, above) the thread gives some 4 300 to
+10 500 ticks a second (×220 to ×530): in a convoy even ×1024 runs at the achieved rate,
+and the transit levels only pay off in open sea with few units in play, where nothing calls
+for attention anyway.

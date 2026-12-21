@@ -4,7 +4,9 @@
 
 - **Simulation thread** (`sim_thread.rs`) owns the `SimState`. It computes the ticks due
   from the wall time since an anchor (20 Hz × compression; re-anchored on every compression
-  or pause change, so ticks never drift), runs them in batches of at most 2048 ticks, and
+  or pause change, so ticks never drift), runs them in batches of at most 2048 ticks and at
+  most 16.7 ms of wall time (`BATCH_BUDGET`, *ours*: a frame at 60 frames a second; a batch
+  out of time ends and the next starts at once, after the orders that came in), and
   publishes an `Arc<Snapshot>` plus the events since the last publish taken, the combat
   tables, the compression and the achieved rate. The snapshot holds the units in play only
   (units taken out of the scenario leave it; their burning oil is its own list), found by
@@ -15,7 +17,11 @@
   of released units still in play (spent torpedoes, wrecks at rest), which no longer change
   but for their burning oil, and copies them instead of building them again
   (`simulation/performance.md`, "Long patrols"). If it falls behind by more than one batch the backlog is dropped and
-  the HUD shows the lower achieved rate ("running x…") instead of stalling. Between batches it sleeps on the order channel until the next
+  the HUD shows the lower achieved rate instead of stalling: the compression readout shows
+  the achieved rate (simulated seconds per wall second, measured over half a second) when
+  it falls more than a tenth short of the level asked, never a rate the simulation does not
+  reach (`opensh_hud::game_hud::compression_shown`; the text overlay's clock line names both,
+"running x…"). Between batches it sleeps on the order channel until the next
   tick is due (at least 4 ms, which keeps batches and publishes few at high compression), so
   an order applies at the next tick. A batch that ended behind its pacing (the next tick
   already due, or a backlog dropped) does not sleep: the next batch starts at once, the
@@ -153,6 +159,10 @@ How it is tested (`sim_thread/tests.rs`): the same game runs through the thread'
 batches on a fake clock at ×1, ×8, ×128 and ×1024, with the frame taking the mailbox at 60,
 144, 30 and 60 frames a second and the thread waking up to 2 ms late after its waits, so the
 batches run 1, 1, about 10 to 16 and about 80 to 125 ticks each. The full state hash (every field
+batches on a fake clock at ×1, ×8, ×128, ×1024 and the transit level ×4096, with the frame
+taking the mailbox at 60, 144, 30, 60 and 60 frames a second and the thread waking up to
+2 ms late after its waits, so the batches run 1, 1, about 10, about 80 to 120 and some 330
+to 490 ticks each. The full state hash (every field
 a patrol save holds) after the same tick count is identical at every compression, and again
 when the game is saved, written to save text, loaded and run on at three points on the way.
 `outcomes_do_not_depend_on_compression_or_frame_rate` runs a synthetic scenario (a boat
@@ -164,11 +174,29 @@ never drop the compression and without the fatigue rule, so each run keeps the c
 it asked for; an attention cap of the simulation's own is raised again at once, as a player
 would.
 
-Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the stock range).
-Values above ×32 can be set only
-while the navigation map (F5) is open; leaving it drops a higher compression to ×32 (window
-mode, `window/sim_link.rs`). The ×32 and ×1024 limits are the data set's `3DRender` and `Maximum`
-where it has them ("Data profile").
+Time compression levels: ×1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024 (the stock range),
+then the transit levels ×2048, 4096 and 8192 (`COMPRESSION_LEVELS`; *ours*). Values above
+×32 can be set only while the navigation map (F5) is open; leaving it drops a higher
+compression to ×32 (window mode, `window/sim_link.rs`). The ×32 and ×1024 limits are the
+data set's `3DRender` and `Maximum` where it has them ("Data profile").
+
+**Transit levels.** With the extra `transit_compression` (`simulation/fidelity.md`; on in
+OpenSH+) the control goes on above the data's `Maximum` up to ×8192
+(`CompressionLimits::top`, `TRANSIT_MAXIMUM`), on the navigation map only
+(`CompressionLimits::map_only`), and only while nothing calls for attention: no ceiling of
+the compression watch holds and the boat's sensors hold no contact
+(`compression_watch::CompressionWatch::transit_ceiling`, `simulation/attention.md`,
+"Game-side triggers"). Otherwise the simulation thread holds the levels at the data's
+`Maximum`; every attention event and every ceiling cuts a transit level exactly as it cuts
+the data's levels, and nothing raises it again by itself. The simulation never reads the
+switch: the window offers the levels from the loaded game's setting (a save's or a battle's
+own) and the thread takes them only when the game's state has the switch on
+(`SimControl::Limits`), so a window cannot raise past the data's `Maximum` in a game
+without it. Without the switch the thread holds every compression at the data's `Maximum`.
+In a battle the host's thread applies its own rule as at every level (the lowest level
+asked runs; every machine runs the lobby's agreed setting). Where the simulation cannot
+keep up (a convoy in sight, `simulation/performance.md`, "Transit compression"), the
+batches run what fits their budget and the HUD shows the achieved rate.
 
 **Event-driven slow-down**: the simulation decides, the game applies. Each tick
 can end with `SimEventKind::Attention` events (enemy contact, damage, explosions or torpedo

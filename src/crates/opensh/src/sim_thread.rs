@@ -7,9 +7,11 @@
 //!
 //! Pacing: the number of ticks due is computed from the wall time since an anchor (reset on
 //! every compression or pause change), so ticks never drift. One batch runs at most
-//! [`MAX_TICKS_PER_BATCH`] ticks; if the thread falls further behind, the backlog is dropped
-//! (the effective compression shown to the player drops) instead of stalling. Between
-//! batches the thread sleeps on the order channel, so orders apply at the next tick.
+//! [`MAX_TICKS_PER_BATCH`] ticks and at most [`BATCH_BUDGET`] of wall time: a batch that
+//! runs out of time ends there and the next starts at once, after the orders that came in;
+//! if the thread falls further behind than one batch, the backlog is dropped (the achieved
+//! compression, which the HUD then shows, drops) instead of stalling. Between batches the
+//! thread sleeps on the order channel, so orders apply at the next tick.
 //!
 //! Publishing: one mailbox holds at most one [`Published`]. A batch publishes only when the
 //! frame took the last one (so at most at the display rate: a snapshot, the combat tables
@@ -33,10 +35,19 @@ use opensh_sim::{Command, Order, SimEvent, SimState, Snapshot, TICKS_PER_SECOND,
 
 use opensh_hud::game_hud::PatrolRequest;
 
-/// Selectable time compression levels (the range is ×1 to ×1024).
-pub const COMPRESSION_LEVELS: [u32; 11] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+/// Selectable time compression levels: ×1 to ×1024, the data's range (its `Maximum` caps
+/// them, `crate::profile::CompressionLimits::maximum`), then the transit levels ×2048,
+/// ×4096 and ×8192 above it (the `transit_compression` switch,
+/// `crate::profile::CompressionLimits::top`; *ours*).
+pub const COMPRESSION_LEVELS: [u32; 14] = [
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192,
+];
 /// Most ticks run between two publishes.
 pub const MAX_TICKS_PER_BATCH: u64 = 2048;
+/// Longest one batch runs its ticks (wall time; *ours*: a frame at 60 frames a second).
+/// A compression the simulation cannot keep up with then still publishes and takes orders
+/// at the display rate; the ticks not run are not made up once a batch's worth is missing.
+pub const BATCH_BUDGET: Duration = Duration::from_micros(16_667);
 /// Shortest pause between batches (caps the publish rate at high compression).
 const MIN_BATCH_INTERVAL: Duration = Duration::from_millis(4);
 /// Averaging window of the effective compression.
@@ -408,8 +419,9 @@ struct Runner {
     limits: crate::profile::CompressionLimits,
     /// The game-side ceilings: land near, the boat hunted, contacts, damage, the crew.
     watch: crate::compression_watch::CompressionWatch,
-    /// The ceiling the watch holds now (`None`: none): a compression asked above it is
-    /// held at it.
+    /// The ceiling the watch holds now, the transit rule's included (`None`: none; the
+    /// data's `Maximum` unless the transit levels are free,
+    /// `CompressionWatch::held`): a compression asked above it is held at it.
     ceiling: Option<u32>,
     /// The last batch ended behind its pacing (the next tick was already due).
     behind: bool,
@@ -443,6 +455,9 @@ impl Runner {
         let now = Instant::now();
         let tick = state.tick.0;
         let fatigue_ordered = state.crew.fatigue_held;
+        let limits = crate::profile::CompressionLimits::default();
+        let watch = crate::compression_watch::CompressionWatch::default();
+        let ceiling = watch.held(&limits);
         Self {
             state,
             compression: compression.max(1),
@@ -462,9 +477,9 @@ impl Runner {
             effective: 0.0,
             quit: false,
             patrol: None,
-            limits: crate::profile::CompressionLimits::default(),
-            watch: Default::default(),
-            ceiling: None,
+            limits,
+            watch,
+            ceiling,
             behind: false,
             record: None,
             recorder: None,
@@ -500,9 +515,18 @@ impl Runner {
                 self.urgent = true;
             }
             SimControl::Limits(l) => {
-                self.limits = l;
+                // The transit levels follow the game's own switch (saved with the state and,
+                // in a battle, the lobby's agreed setting), whatever the window asks.
+                let transit = self
+                    .state
+                    .fidelity
+                    .on(opensh_sim::fidelity::Switch::TransitCompression);
+                self.limits = crate::profile::CompressionLimits {
+                    transit: l.transit && transit,
+                    ..l
+                };
                 // The minimum key changes the contacts' ceiling at once.
-                self.ceiling = self.watch.ceiling(&self.limits);
+                self.ceiling = self.watch.held(&self.limits);
             }
             SimControl::Capture { reply } => self.capture(&reply),
             SimControl::ReplayCopy { reply } => {
@@ -683,8 +707,10 @@ impl Runner {
         // the packs not at all).
         let radio_cap = radio.then(|| self.limits.news_cap()).flatten();
         // The situations that hold a ceiling while they last: land close by, an enemy
-        // hunting the boat, contacts, damage, a worn-out crew (reads the state only).
-        self.ceiling = self.watch.check(&self.state, &self.limits);
+        // hunting the boat, damage, a worn-out crew; above the data's maximum also a contact
+        // held (reads the state only).
+        self.watch.check(&self.state, &self.limits);
+        self.ceiling = self.watch.held(&self.limits);
         // Something needs attention or a ceiling holds: drop to the compression it allows
         // (the change re-anchors the pacing and publishes at once).
         if let Some(m) = self
@@ -718,8 +744,12 @@ impl Runner {
         let behind = self.net_behind(now, due.saturating_sub(self.state.tick.0));
         let n = behind.min(MAX_TICKS_PER_BATCH);
         let (perf, first_tick) = (crate::perf::sim_clock(), self.state.tick.0);
-        for _ in 0..n {
+        for i in 0..n {
             if self.tick() || self.events.len() >= MAX_WAITING_EVENTS {
+                break;
+            }
+            // Out of time: the rest is due at once (the loop takes the orders first).
+            if i + 1 < n && clock().saturating_duration_since(now) >= BATCH_BUDGET {
                 break;
             }
         }

@@ -215,6 +215,8 @@ switches! {
     GeneratedMissionPreset = "generated_mission_preset", Extra;
     /// A single mission's weather follows its own change interval and drift limits instead of the seasonal rule.
     MissionWeatherAsWritten = "mission_weather_as_written", Extra;
+    /// Time compression may go above the data's maximum on the navigation map while nothing calls for attention.
+    TransitCompression = "transit_compression", Extra;
 }
 
 impl Switch {
@@ -428,6 +430,7 @@ mod tests {
                 "mission_weather_as_written",
                 Switch::MissionWeatherAsWritten,
             ),
+            ("transit_compression", Switch::TransitCompression),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

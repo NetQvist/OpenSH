@@ -102,6 +102,19 @@ one-off drops (above) stay as they are on top.
 | Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
 | Worn-out crew | a compartment other than the quarters, with living men, at no efficiency (`EfficiencyLevel::None`) while the same men rested (fatigue at their rank's minimum) would work it (every 10 s; *our reading*) | `CrewEfficiency` *(data: 1)* |
 
+**Transit levels.** With the extra `transit_compression` (`fidelity.md`; on in OpenSH+) the
+compression may go above the data's `Maximum` up to ×8192 on the navigation map
+(`game/threads.md`, "Time compression"). They are free only while nothing calls for
+attention: no situation in the table above holds and the boat's sensors hold no contact on
+any unit of any side (`contact_held`: on her eyes, hydrophone, sonar or radar; checked every
+second with the hunt and the damage, only while the transit levels are on). Otherwise
+`CompressionWatch::transit_ceiling` holds them at the data's `Maximum` (the data's levels
+below it stay free while only a contact is held); `CompressionWatch::held`, the lowest of
+both, is what the thread holds. Every situation and every one-off cut (the attention
+events, the radio rules) brings a transit level down to its own level, as it does from the
+data's levels; when the cause ends nothing raises it again. Without the switch the thread
+holds every compression at the data's `Maximum`.
+
 No message line: no set's strings have one for a drop (GWX's only compression lines are the
 minimum key's). Without land data (`--no-land`) the land ceiling never holds. Every
 mission message, critical or not, drops the compression to ×1 (`AttentionReason::MissionMessage`);
@@ -110,7 +123,11 @@ career patrol drops it to the profile's `RadioMessage` rule: ×1 in stock, no dr
 packs (`none`); the message carries no position, so no distance rule applies to it.
 OAE's damping of fast units at high compression (its global tuning file: units above 50 kt slowed by 0.5 per doubling past a ceiling near the boat) is switched off by its own data (`Switch TC fix on or off` 0) and is not applied when a mod layer switches it on: it keeps fast units from stepping past the detection checks, and OpenSH's sensors check every tick at any compression (the profile logs the switch, `opensh::profile`). Ranges, shallows depth,
 the look-ahead's sample spacing, the depth charges' range and the readings of damage and crew are our choices
-(`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests.
+(`documentation/open-values.md`). Tests: `compression_watch` and `sim_thread` unit tests
+(the transit levels: `the_transit_levels_are_free_only_while_nothing_calls_for_attention`,
+`without_the_transit_switch_the_levels_end_at_the_data_maximum`,
+`with_the_transit_switch_8192_runs_on_the_map_with_nothing_held`,
+`a_contact_or_land_ahead_cuts_the_transit_levels_to_the_watch_ceiling`).
 
 The data's switches above set levels (`CompressionLimits::sound_effects`, `character_anim`,
 `particles`; stock 2 / 4 / 8, the packs 2 / 4 / 32), applied by the window each frame:

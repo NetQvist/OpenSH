@@ -244,6 +244,7 @@
 90561=Zwei ortende Schiffe hörbar
 90562=Vorgabe für erzeugte Gefechte
 90563=Missionswetter wie geschrieben
+90564=Transit-Zeitraffer
 90570=Die Realismus-Schalter für Verwundbarkeit und Sinken vergrößern auch den Schaden und die Sinkzeit
 90571=Jede Wasserbombe macht die Sonar- und Horchgeräte in ihrer Nähe eine Weile taub
 90572=Die Leistung der Besatzung in der Zentrale bestimmt Tauchen und Steuern
@@ -268,6 +269,7 @@
 90591=Der Spieler hört die Ortungsimpulse zweier feindlicher Schiffe zugleich, nicht nur eines
 90592=Erzeugte Gefechte folgen OpenSHs eigener Zusammenstellung: ein Abschnitt einer Vorlage in sechs Monaten, die Boote in einer Linie auf der gewählten Entfernung
 90593=Das Wetter einer Einzelmission folgt ihrem eigenen Wechselintervall und ihren Schwankungsgrenzen statt der Jahreszeitenregel
+90594=Der Zeitraffer darf auf der Navigationskarte über das Maximum der Daten steigen, solange nichts Aufmerksamkeit verlangt
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)

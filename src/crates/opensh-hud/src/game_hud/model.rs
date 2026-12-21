@@ -316,15 +316,33 @@ fn boat_longitude(snap: &Snapshot, info: &MissionInfo) -> f64 {
         .lon
 }
 
+/// The compression the HUD's readout shows and whether it is held below the one asked: the
+/// achieved rate (simulated seconds per wall second, rounded, at least ×1) when it falls
+/// more than a tenth short of the requested `compression` (the simulation cannot keep up),
+/// else the requested one. Never a rate the simulation does not reach.
+pub fn compression_shown(compression: u32, effective: f64, paused: bool) -> (u32, bool) {
+    let limited = !paused && effective < f64::from(compression) * 0.9;
+    if limited {
+        (
+            (effective.round() as u32).clamp(1, compression.max(1)),
+            true,
+        )
+    } else {
+        (compression, false)
+    }
+}
+
 /// The HUD's instruments from the snapshot.
 pub fn model(c: &HudContext<'_>) -> HudModel {
     let snap = c.snapshot;
     let clock = hud_clock(c.info, snap.tick.seconds(), boat_longitude(snap, c.info));
+    let (compression, compression_limited) =
+        compression_shown(c.compression, c.effective, c.paused);
     let mut m = HudModel {
         station: c.station,
         clock,
-        compression: c.compression,
-        compression_limited: !c.paused && c.effective < f64::from(c.compression) * 0.9,
+        compression,
+        compression_limited,
         paused: c.paused,
         periscope_raised: optic_open(c.station, c.snapshot.player.as_ref()),
         zoom: c.view.magnification(),
@@ -855,6 +873,23 @@ pub fn damage_model(
 
 #[cfg(test)]
 mod weapons_tests;
+
+#[cfg(test)]
+mod compression_tests {
+    use super::compression_shown;
+
+    #[test]
+    fn the_readout_shows_the_achieved_rate_when_the_simulation_falls_behind() {
+        // On pace (within a tenth): the level asked.
+        assert_eq!(compression_shown(8192, 8000.0, false), (8192, false));
+        assert_eq!(compression_shown(1024, 1024.0, false), (1024, false));
+        // Behind: what the simulation reaches, never more than asked, at least x1.
+        assert_eq!(compression_shown(8192, 3127.4, false), (3127, true));
+        assert_eq!(compression_shown(4, 0.2, false), (1, true));
+        // Paused: the level asked (the readout shows the pause itself).
+        assert_eq!(compression_shown(2048, 0.0, true), (2048, false));
+    }
+}
 
 #[cfg(test)]
 mod clock_tests {

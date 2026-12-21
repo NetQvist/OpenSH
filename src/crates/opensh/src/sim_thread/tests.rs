@@ -14,8 +14,11 @@ fn pacing_counts_ticks_from_the_anchor() {
 fn compression_steps() {
     assert_eq!(step_compression(1, true), 2);
     assert_eq!(step_compression(1, false), 1);
-    assert_eq!(step_compression(1024, true), 1024);
+    assert_eq!(step_compression(1024, true), 2048);
+    assert_eq!(step_compression(8192, true), 8192);
     assert_eq!(step_compression(32, false), 16);
+    assert_eq!(level_at_least(5000), 8192);
+    assert_eq!(level_at_least(1 << 20), 8192);
 }
 
 fn numbered(from: u64, n: u64) -> Published {
@@ -254,10 +257,126 @@ fn a_held_ceiling_clamps_raising_until_the_situation_ends() {
     for _ in 0..crate::compression_watch::LAND_CHECK_SECONDS * u64::from(TICKS_PER_SECOND) {
         r.tick();
     }
-    assert_eq!(r.ceiling, None);
+    assert_eq!(r.ceiling, Some(1024), "only the data's maximum");
     assert_eq!(r.compression, 2);
     r.handle(SimControl::Compression(1024));
     assert_eq!(r.compression, 1024);
+}
+
+/// A boat alone in open water, with the fidelity `profile` (the transit levels' switch is
+/// an extra: on in OpenSH+).
+fn transit_runner(profile: opensh_sim::fidelity::Profile) -> Runner {
+    let (_tx, rx) = mpsc::channel();
+    let mut state = SimState::new(1);
+    state.set_fidelity(opensh_sim::fidelity::Fidelity::new(profile));
+    let class = state.add_class(opensh_sim::UnitClass {
+        name: "Boat".into(),
+        model: "boat.dat".into(),
+        params: opensh_sim::state::ClassParams::Ship(Default::default()),
+    });
+    state.spawn(
+        "boat",
+        opensh_sim::UnitKind::Ship,
+        opensh_sim::Side::Axis,
+        class,
+        true,
+        opensh_sim::Body {
+            heading: std::f64::consts::FRAC_PI_2,
+            ..Default::default()
+        },
+    );
+    Runner::new(state, 1, false, rx, Arc::default())
+}
+
+/// The data's limits (stock's levels) with the transit levels asked for.
+fn transit_limits() -> crate::profile::CompressionLimits {
+    crate::profile::CompressionLimits {
+        land_proximity: 4,
+        transit: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn without_the_transit_switch_the_levels_end_at_the_data_maximum() {
+    let off = crate::profile::CompressionLimits::default();
+    assert_eq!(off.top(), 1024, "the control offers the data's maximum");
+    assert_eq!(transit_limits().top(), 8192);
+    // The window asks for the transit levels; the game's switch is off (Faithful).
+    use opensh_sim::fidelity::Profile;
+    let mut r = transit_runner(Profile::Faithful);
+    r.handle(SimControl::Compression(8192));
+    assert_eq!(r.compression, 1024, "held at the maximum before any Limits");
+    r.handle(SimControl::Limits(transit_limits()));
+    assert!(!r.limits.transit, "the state's switch decides");
+    r.handle(SimControl::Compression(4096));
+    assert_eq!(r.compression, 1024);
+    r.tick();
+    assert_eq!(r.compression, 1024);
+    // OpenSH+ with the window's levels off: the same.
+    let mut r = transit_runner(Profile::OpenShPlus);
+    r.handle(SimControl::Limits(crate::profile::CompressionLimits {
+        transit: false,
+        ..transit_limits()
+    }));
+    r.handle(SimControl::Compression(2048));
+    assert_eq!(r.compression, 1024);
+}
+
+#[test]
+fn with_the_transit_switch_8192_runs_on_the_map_with_nothing_held() {
+    let l = transit_limits();
+    // Only on the navigation map: above the data's 3DRender, and every transit level.
+    assert!(l.map_only(8192) && l.map_only(2048) && l.map_only(64));
+    assert!(!l.map_only(32));
+    let mut r = transit_runner(opensh_sim::fidelity::Profile::OpenShPlus);
+    r.handle(SimControl::Limits(l));
+    assert!(r.limits.transit);
+    r.handle(SimControl::Compression(8192));
+    assert_eq!(r.compression, 8192);
+    for _ in 0..3 * TPS {
+        assert!(!r.tick(), "open water, no contact: nothing cuts it");
+    }
+    assert_eq!(r.compression, 8192);
+    assert_eq!(r.ceiling, None);
+}
+
+#[test]
+fn a_contact_or_land_ahead_cuts_the_transit_levels_to_the_watch_ceiling() {
+    let mut r = transit_runner(opensh_sim::fidelity::Profile::OpenShPlus);
+    r.handle(SimControl::Limits(transit_limits()));
+    r.handle(SimControl::Compression(8192));
+    r.tick();
+    assert_eq!(r.compression, 8192);
+    // A contact held: the transit levels are held at the data's maximum; the player keeps
+    // the data's levels.
+    r.watch.contact(true);
+    r.handle(SimControl::Limits(transit_limits()));
+    assert_eq!(r.ceiling, Some(1024));
+    r.handle(SimControl::Compression(8192));
+    assert_eq!(
+        r.compression, 1024,
+        "raising past the maximum does not take"
+    );
+    r.handle(SimControl::Compression(512));
+    assert_eq!(r.compression, 512, "the data's levels stay");
+    // The contact lost (the next check finds none): nothing raises it by itself.
+    r.watch.contact(false);
+    r.handle(SimControl::Limits(transit_limits()));
+    assert_eq!(r.ceiling, None);
+    assert_eq!(r.compression, 512);
+    r.handle(SimControl::Compression(8192));
+    assert_eq!(r.compression, 8192, "the player may raise it again");
+    // Land ahead: the watch's land ceiling, as from the data's levels.
+    r.state.set_seabed(Some(Arc::new(Coast(150.0))));
+    let mut cut = false;
+    for _ in 0..crate::compression_watch::LAND_CHECK_SECONDS * TPS + 1 {
+        cut |= r.tick();
+    }
+    assert!(cut, "the land check cuts it");
+    assert_eq!(r.compression, 4, "down to LandProximity");
+    r.handle(SimControl::Compression(8192));
+    assert_eq!(r.compression, 4);
 }
 
 #[test]
@@ -348,16 +467,18 @@ fn thread_publishes_and_stops() {
     drop(sim);
 }
 
-// Compression invariance: the same game run at ×1, ×8, ×128 and ×1024, with the frame taking
+// Compression invariance: the same game run at ×1, ×8, ×128, ×1024 and ×4096, with the frame taking
 // the mailbox at different rates, ends in the same state, with or without saves and loads on
 // the way (`documentation/game/threads.md`, "Time compression").
 
-/// The runs: each compression with its own frame rate (60, 144, 30 and 60 frames a second).
-const PACES: [(u32, Duration); 4] = [
+/// The runs: each compression with its own frame rate (60, 144, 30, 60 and 60 frames a
+/// second); ×4096 is a transit level.
+const PACES: [(u32, Duration); 5] = [
     (1, Duration::from_micros(16_667)),
     (8, Duration::from_micros(6_944)),
     (128, Duration::from_micros(33_333)),
     (1024, Duration::from_micros(16_667)),
+    (4096, Duration::from_micros(16_667)),
 ];
 
 /// Limits that neither hold nor drop the compression and never hold fatigue (the data sets'
@@ -585,7 +706,7 @@ fn assert_invariant(
     let batches: Vec<u64> = runs.iter().map(|r| r.1.1).collect();
     assert_eq!(batches[0], 1, "{label}: ×1 runs a tick per batch");
     assert!(
-        batches.windows(2).all(|w| w[0] <= w[1]) && batches[3] >= 64,
+        batches.windows(2).all(|w| w[0] <= w[1]) && batches[3] >= 64 && batches[4] >= 256,
         "{label}: batch sizes {batches:?}"
     );
 }
@@ -699,4 +820,65 @@ fn real_threads_outcomes_do_not_depend_on_compression() {
             false,
         );
     });
+}
+
+/// The thread's batches on the wall clock at ×`compression` for `seconds`, the frame taking
+/// every publish and the compression raised again after every cut: ticks run per wall second.
+fn ticks_per_second(state: SimState, compression: u32, seconds: f64) -> f64 {
+    let (_tx, rx) = mpsc::channel();
+    let mailbox = Arc::new(Mailbox::default());
+    let mut r = Runner::new(state, compression, false, rx, mailbox.clone());
+    r.handle(SimControl::Limits(open_limits()));
+    r.handle(SimControl::Compression(compression));
+    r.reanchor();
+    let (start, first) = (Instant::now(), r.state.tick.0);
+    while start.elapsed().as_secs_f64() < seconds {
+        r.batch(&Instant::now);
+        mailbox.take();
+        if r.compression != compression {
+            r.handle(SimControl::Compression(compression));
+        }
+    }
+    (r.state.tick.0 - first) as f64 / start.elapsed().as_secs_f64()
+}
+
+/// A bench, not a check (`documentation/simulation/performance.md`, "Transit compression"):
+/// the ticks a second the thread reaches at ×8192 in open sea (the built-in slice: the boat
+/// and one merchant) and in the convoy single mission (41 units), on every configured set
+/// one after the other (release: `tools/test.py`).
+#[test]
+#[ignore]
+fn real_transit_ticks_per_second() {
+    const CONVOY: &str = "data/SingleMissions/English/Happy Times/happy times.mis";
+    const SECONDS: f64 = 5.0;
+    for (set, vfs) in opensh_testkit::data_sets() {
+        for (label, mission) in [("open sea", None), ("convoy", Some(CONVOY))] {
+            let Ok(scenario) = crate::session::load_scenario(&vfs, mission, "slice", 1) else {
+                println!("{set} {label}: not loaded");
+                continue;
+            };
+            let state = scenario.state;
+            state.sea.prepare();
+            let units = state.units.len();
+            // The bare step's rate on the same state, alternately with the thread's.
+            let bare = |mut state: SimState| {
+                let (start, first) = (Instant::now(), state.tick.0);
+                let mut events = Vec::new();
+                while start.elapsed().as_secs_f64() < SECONDS {
+                    events.clear();
+                    step(&mut state, &[], &mut events);
+                }
+                (state.tick.0 - first) as f64 / start.elapsed().as_secs_f64()
+            };
+            let step_rate = bare(state.clone());
+            let rate = ticks_per_second(state, 8192, SECONDS);
+            println!(
+                "{set} {label}: {units} units, {rate:.0} ticks a second at x8192 (x{:.0}); \
+                 the bare step {step_rate:.0} (x{:.0})",
+                rate / f64::from(TICKS_PER_SECOND),
+                step_rate / f64::from(TICKS_PER_SECOND)
+            );
+            assert!(rate > 0.0);
+        }
+    }
 }
