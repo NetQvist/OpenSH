@@ -76,12 +76,17 @@ impl GameAudio {
         (s, track)
     }
 
-    /// The music: the situation from the director, silent above
-    /// [`MUSIC_MAX_COMPRESSION`]; after [`Audio::update`].
+    /// The music: the mission's first track from `BEGIN` (at the director's first call),
+    /// then the situation from the director, silent above [`MUSIC_MAX_COMPRESSION`]; the
+    /// track rises again when the headphones come off; after [`Audio::update`].
     pub(super) fn update_music(&mut self, frame: &AudioFrame, dt: f32) {
         let Some(music) = self.music.player.as_mut() else {
             return;
         };
+        if self.music.director.take_start() {
+            music.begin_mission();
+        }
+        music.set_headphones(self.headphones.worn.is_some());
         let situation = self.music.director.situation(frame.snapshot, frame.time);
         music.set_situation(situation);
         // A record on the gramophone holds the situation music (*ours*).
@@ -107,7 +112,9 @@ pub(super) fn new_director(player: Option<&MusicPlayer>) -> MusicDirector {
     }))
 }
 
-/// The music player over the data's `Music/music.cfg`; `None` (logged) without one.
+/// The music player over the data's `Music/music.cfg`; `None` (logged) without one. A file
+/// that lists no track in any situation gives a silent player (logged by
+/// [`MusicPlayer::new`]).
 pub(super) fn load_music(bank: &SoundBank, seed: u64) -> Option<MusicPlayer> {
     let path = bank.resolve("Music/music.cfg")?;
     let bytes = bank.read_file(&path)?;

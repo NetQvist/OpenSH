@@ -1,15 +1,15 @@
 //! The time-compression ceilings the game holds from the simulation's state while a
 //! situation lasts (`documentation/simulation/attention.md`, "Game-side triggers"): land
 //! close to the player's boat (`Main.cfg [TIME COMPRESSION] LandProximity`), an enemy
-//! hunting her (`HunterState`), an escort hunting her or depth charges falling
-//! (`PrayState`), damage still going on (`CriticalDamage`) and a station worn out
-//! (`CrewEfficiency`). While a situation lasts the compression cannot be raised past its
-//! value; when it ends the player may raise it again (nothing raises it by itself). A new
-//! contact (`EnemyDetected`, `AirEnemyDetected`, any side) or a radio report that creates
-//! a new entry of the contact plot within [`RADIO_REPORT_RANGE_M`] of the boat
-//! (`RadioReport`; a report that only refreshes an entry still standing, a stale one too,
-//! cuts nothing) holds nothing: it cuts the compression once, at that moment, and the
-//! player may raise it again at once
+//! holding her (`HunterState`), an escort hunting her, depth charges falling or the boat
+//! hunted (`PrayState`; `opensh_sim::attention::player_hunted`), damage still going on
+//! (`CriticalDamage`) and a station worn out (`CrewEfficiency`). While a situation lasts
+//! the compression cannot be raised past its value; when it ends the player may raise it
+//! again (nothing raises it by itself). A new contact (`EnemyDetected`, `AirEnemyDetected`,
+//! any side) or a radio report that creates a new entry of the contact plot within
+//! [`RADIO_REPORT_RANGE_M`] of the boat (`RadioReport`; a report that only refreshes an
+//! entry still standing, a stale one too, cuts nothing) holds nothing: it cuts the
+//! compression once, at that moment, and the player may raise it again at once
 //! (twoteam/behaviour_spec_two_team.md 1.6 (A), twoteam/crew_reports_spec_two_team.md 2.6
 //! (A); those cuts are the attention events, `CompressionLimits::limit`, and
 //! `crate::sim_thread` for the reports). The simulation never reads the compression; this
@@ -38,7 +38,9 @@ pub const HUNTER_STATE: u32 = 32;
 /// `CrewEfficiency` when neither the data nor the profile gives it (1 in all three sets).
 pub const CREW_EFFICIENCY: u32 = 1;
 /// `PrayState` when neither the data nor the profile gives it (8 in all three sets). Held
-/// while the boat is hunted by an escort or depth-charged ([`prayed_on`]).
+/// while the boat is hunted by an escort or depth-charged ([`prayed_on`]) and while she is
+/// hunted (`opensh_sim::attention::player_hunted`: submerged with a known hostile in sight,
+/// held within 1 km or selected, or after damage any hostile within 4.5 km; *reference*).
 pub const PRAY_STATE: u32 = 8;
 
 /// A radio contact report brings `RadioReport` only when what it names (the reported ship's
@@ -180,6 +182,9 @@ pub struct CompressionWatch {
     hunted: bool,
     /// An escort hunts the boat or depth charges fall ([`prayed_on`]).
     pray: bool,
+    /// The boat is hunted (`opensh_sim::attention::player_hunted`; the `PrayState`
+    /// ceiling, as [`Self::pray`]).
+    player_hunted: bool,
     /// Damage going on ([`critical_damage`]).
     damaged: bool,
     /// A station worn out ([`crew_exhausted`]).
@@ -208,6 +213,7 @@ impl CompressionWatch {
             self.next_fast = every(FAST_CHECK_SECONDS);
             self.hunted(opensh_sim::attention::player_detected(state));
             self.prayed(prayed_on(state));
+            self.player_hunted(opensh_sim::attention::player_hunted(state));
             self.damaged = critical_damage(state);
         }
         if tick >= self.next_crew {
@@ -222,7 +228,7 @@ impl CompressionWatch {
         [
             self.land.then_some(limits.land_proximity),
             self.hunted.then_some(limits.hunter_state),
-            self.pray.then_some(limits.pray_state),
+            (self.pray || self.player_hunted).then_some(limits.pray_state),
             self.damaged.then_some(limits.critical_damage),
             self.exhausted.then_some(limits.crew_efficiency),
         ]
@@ -245,6 +251,12 @@ impl CompressionWatch {
     /// One pray check: an escort hunts the boat or depth charges fall.
     pub fn prayed(&mut self, pray: bool) {
         self.pray = pray;
+    }
+
+    /// One check of the hunted state (`opensh_sim::attention::player_hunted`): held at
+    /// `PrayState` with the pray check, no hold time.
+    pub fn player_hunted(&mut self, hunted: bool) {
+        self.player_hunted = hunted;
     }
 
     /// Sets the damage and crew situations ([`Self::check`] reads them from the state).

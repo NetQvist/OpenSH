@@ -1,8 +1,8 @@
 use super::*;
 use glam::DVec3;
-use opensh_sim::Tick;
 use opensh_sim::mission::script::MissionStatus;
 use opensh_sim::snapshot::{PlayerView, UnitView};
+use opensh_sim::{ShipCategory, Tick};
 
 fn unit(id: u32, kind: UnitKind, side: Side, category: ShipCategory) -> UnitView {
     UnitView {
@@ -50,19 +50,29 @@ fn player(s: &mut Snapshot) -> &mut PlayerView {
     s.player.as_mut().unwrap()
 }
 
+/// The boat dived with its reference point at `reference` m (the keel 5 m below it) and
+/// hunted.
+fn hunted_at(s: &mut Snapshot, reference: f64) {
+    let p = player(s);
+    p.depths.keel = 5.0;
+    p.keel_depth = p.depths.keel_depth(reference);
+    p.surfaced = false;
+    p.hunted = true;
+}
+
+/// Begin is the player's first track at every mission start, in harbour or at sea: the
+/// director hands the start over once and never asks for Begin itself.
 #[test]
-fn back_in_harbour_is_normal() {
-    let mut s = snap();
-    let mut d = MusicDirector::default();
-    player(&mut s).fittings.in_harbour = true;
-    assert_eq!(d.situation(&s, 0.0), Situation::Begin, "the patrol's start");
-    player(&mut s).fittings.in_harbour = false;
-    assert_eq!(d.situation(&s, 10.0), Situation::Normal);
-    player(&mut s).fittings.in_harbour = true;
-    assert_eq!(d.situation(&s, 5000.0), Situation::Normal, "home again");
-    // A threat in port still comes first.
-    player(&mut s).detection_time = Some(0.0);
-    assert_eq!(d.situation(&s, 5010.0), Situation::Tension);
+fn begin_is_the_first_track_at_a_harbour_start_and_a_sea_start() {
+    for in_harbour in [true, false] {
+        let mut s = snap();
+        let mut d = MusicDirector::default();
+        player(&mut s).fittings.in_harbour = in_harbour;
+        assert!(d.take_start(), "the mission's start");
+        assert!(!d.take_start(), "once");
+        assert_eq!(d.situation(&s, 0.0), Situation::Normal);
+        assert_eq!(d.situation(&s, 10.0), Situation::Normal);
+    }
 }
 
 #[test]
@@ -97,25 +107,29 @@ fn the_set_is_kept_between_two_checks() {
     let mut s = snap();
     let mut d = MusicDirector::default();
     assert_eq!(d.situation(&s, 0.0), Situation::Normal);
-    player(&mut s).detection_time = Some(0.0);
+    hunted_at(&mut s, 20.0);
     assert_eq!(d.situation(&s, 5.0), Situation::Normal, "not judged yet");
     assert_eq!(d.situation(&s, 10.0), Situation::Tension);
 }
 
+/// Hunted: Tension down to a reference-point depth of 150 m, High tension deeper (the
+/// keel, 5 m lower, does not decide).
 #[test]
-fn detected_is_tension_and_deep_is_high_tension() {
+fn hunted_is_tension_and_below_150_m_high_tension() {
     let mut s = snap();
     let mut d = MusicDirector::default();
-    player(&mut s).detection_time = Some(0.0);
-    player(&mut s).keel_depth = 12.0;
-    assert_eq!(d.situation(&s, 10.0), Situation::Tension);
-    player(&mut s).keel_depth = TENSION_DEPTH + 5.0;
+    hunted_at(&mut s, 149.0);
+    assert_eq!(d.situation(&s, 10.0), Situation::Tension, "keel at 154 m");
+    hunted_at(&mut s, 151.0);
     assert_eq!(d.situation(&s, 20.0), Situation::HighTension);
-    player(&mut s).keel_depth = 12.0;
+    hunted_at(&mut s, 20.0);
     assert_eq!(d.situation(&s, 30.0), Situation::Tension);
-    // Lost: back to the patrol music at the next check.
-    player(&mut s).detection_time = Some(300.0);
+    // No longer hunted: back to the patrol music at the next check.
+    player(&mut s).hunted = false;
     assert_eq!(d.situation(&s, 40.0), Situation::Normal);
+    // Only detected by an enemy, not hunted: no tension.
+    player(&mut s).detection_time = Some(0.0);
+    assert_eq!(d.situation(&s, 50.0), Situation::Normal);
 }
 
 #[test]
@@ -141,11 +155,11 @@ fn fire_at_the_boat_is_battle_on_the_surface_and_tension_below() {
     player(&mut s).surfaced = true;
     d.on_events(&[shot(11.0)], &s);
     assert_eq!(d.situation(&s, 20.0), Situation::Battle);
-    // Nothing fired in the next interval: hunted only, a surfaced boat gets tension.
-    assert_eq!(d.situation(&s, 30.0), Situation::Tension);
+    // Nothing fired in the next interval: a surfaced boat is never hunted.
+    assert_eq!(d.situation(&s, 30.0), Situation::Normal);
     // Submerged and fired at: the tension sets by depth.
     player(&mut s).surfaced = false;
-    player(&mut s).keel_depth = 40.0;
+    player(&mut s).keel_depth = 160.0;
     d.on_events(&[shot(31.0)], &s);
     assert_eq!(d.situation(&s, 40.0), Situation::HighTension);
     // Fire at another target does not count.
@@ -169,9 +183,9 @@ fn charges_in_the_water_and_torpedoes() {
         name: String::new(),
     });
     player(&mut s).surfaced = false;
-    player(&mut s).keel_depth = 40.0;
+    player(&mut s).keel_depth = 200.0;
     assert_eq!(d.situation(&s, 10.0), Situation::HighTension);
-    player(&mut s).keel_depth = 10.0;
+    player(&mut s).keel_depth = 40.0;
     assert_eq!(d.situation(&s, 20.0), Situation::Tension);
     // On the surface the same charges mean battle.
     player(&mut s).surfaced = true;
@@ -189,7 +203,7 @@ fn a_torpedo_run_then_a_miss_holds_battle_one_more_check() {
     torpedo.launcher = Some(UnitId(0));
     s.units.push(torpedo);
     let mut d = MusicDirector::default();
-    player(&mut s).detection_time = Some(0.0);
+    hunted_at(&mut s, 20.0);
     assert_eq!(d.situation(&s, 10.0), Situation::Battle, "a torpedo runs");
     assert_eq!(d.situation(&s, 20.0), Situation::Battle, "still running");
     // The run ends without a sinking: the failed attack, then one more check of battle.
@@ -228,17 +242,24 @@ fn any_sinking_enemy_held_by_the_boats_senses_is_joy_first_and_defeat_sticks() {
     assert_eq!(d.situation(&s, 9000.0), Situation::Defeat);
 }
 
+/// A contact alone is no threat: the hunted state decides (`opensh_sim::attention::hunted`).
 #[test]
-fn warship_contact_is_tension() {
+fn a_contact_is_tension_only_when_the_boat_is_hunted() {
     let mut s = snap();
     let mut d = MusicDirector::default();
     s.contacts.push(opensh_sim::sensors::ContactView {
-        target: UnitId(2),
+        target: UnitId(1),
         bearing: 0.0,
         range: 3000.0,
     });
-    // A merchant in contact: no tension.
-    assert_eq!(d.situation(&s, 500.0), Situation::Normal);
-    s.contacts[0].target = UnitId(1);
+    assert_eq!(
+        d.situation(&s, 500.0),
+        Situation::Normal,
+        "a warship contact"
+    );
+    hunted_at(&mut s, 20.0);
     assert_eq!(d.situation(&s, 510.0), Situation::Tension);
+    // Hunted but on the surface (a stale flag): no tension.
+    player(&mut s).surfaced = true;
+    assert_eq!(d.situation(&s, 520.0), Situation::Normal);
 }

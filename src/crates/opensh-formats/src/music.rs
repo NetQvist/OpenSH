@@ -114,6 +114,12 @@ impl MusicConfig {
         Ok(MusicConfig { general, states })
     }
 
+    /// True when at least one situation lists a track (a mod file may list none: the
+    /// music then stays silent, logged by the player).
+    pub fn has_tracks(&self) -> bool {
+        self.states.iter().any(|s| !s.tracks.is_empty())
+    }
+
     /// The situation `name` (case-insensitive).
     pub fn state(&self, name: &str) -> Option<&MusicState> {
         self.states
@@ -150,6 +156,18 @@ mod tests {
         let c = MusicConfig::parse(b"[A]\nTracks=1\nTrack1=x.ogg\n[B]\nfoo=1\n").unwrap();
         assert_eq!(c.states.len(), 1);
         assert_eq!(c.general, MusicGeneral::default());
+    }
+
+    /// A mod file with its situations but no track in any: it parses, and says it has no
+    /// track (the game starts silent).
+    #[test]
+    fn situations_without_tracks_parse_with_no_tracks() {
+        let text = "[GENERAL]\nFadeTime=2\n[STATES]\nStates=2\nState1=BEGIN\nState2=NORMAL\n\
+                    [BEGIN]\nTracks=0\n[NORMAL]\nTracks=2\n;Track1=a.ogg\n";
+        let c = MusicConfig::parse(text.as_bytes()).unwrap();
+        assert_eq!(c.states.len(), 2);
+        assert!(!c.has_tracks());
+        assert!(MusicConfig::parse(SAMPLE.as_bytes()).unwrap().has_tracks());
     }
 
     #[test]

@@ -1,10 +1,10 @@
-//! Streaming decode, the music player and cross-fades on the offline backend.
+//! Streaming decode, the music player and its hand-over on the offline backend.
 //! Synthetic WAV files in memory; nothing is played. The decoder threads are real, so the
 //! rig waits for them to stay ahead of the render exactly as a device callback would.
 
 use std::sync::Arc;
 
-use opensh_audio::music::{MusicPlayer, Order, Situation, crossfade_gains};
+use opensh_audio::music::{MusicPlayer, Order, Situation};
 use opensh_audio::pcm::{PcmBuffer, encode_wav};
 use opensh_audio::{
     Audio, MemoryFiles, Mixer, MixerSettings, SoundBank, SoundFiles, StreamParams, VoiceId,
@@ -101,24 +101,6 @@ fn config(tracks: &[(&str, &[&str])], general: &str) -> MusicConfig {
         }
     }
     MusicConfig::parse(text.as_bytes()).unwrap()
-}
-
-#[test]
-fn crossfade_curve_is_equal_power() {
-    assert_eq!(crossfade_gains(0.0), (1.0, 0.0));
-    let (o, i) = crossfade_gains(1.0);
-    assert!(o.abs() < 1e-6 && (i - 1.0).abs() < 1e-6);
-    let mut prev = crossfade_gains(0.0);
-    for k in 1..=100 {
-        let g = crossfade_gains(k as f32 / 100.0);
-        assert!((g.0 * g.0 + g.1 * g.1 - 1.0).abs() < 1e-5, "power at {k}");
-        assert!(g.0 <= prev.0 && g.1 >= prev.1, "monotone at {k}");
-        prev = g;
-    }
-    let (o, i) = crossfade_gains(0.5);
-    assert!((o - i).abs() < 1e-6 && (o - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3);
-    assert_eq!(crossfade_gains(-3.0), crossfade_gains(0.0));
-    assert_eq!(crossfade_gains(9.0), crossfade_gains(1.0));
 }
 
 #[test]
@@ -280,15 +262,25 @@ fn situation_change_waits_for_certainty_and_minimum_duration() {
     player.set_situation(Situation::Battle);
     step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("calm.wav"), "min duration");
-    // MinDuration 2 is raised to FadeTime + 4 s = 4.25 s.
+    // MinDuration 2 is raised to FadeTime + 4 s = 4.25 s: decided at about 4.8 s.
     step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("calm.wav"), "raised minimum");
-    step(&mut rig, &mut player, 2.5, &mut t);
+    assert!(!player.is_loading());
+    // Then the new track loads for 3 s: it starts at about 7.8 s.
+    step(&mut rig, &mut player, 4.5, &mut t);
+    assert_eq!(player.current_track(), Some("calm.wav"), "loading");
+    assert!(player.is_loading());
+    step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("fight.wav"));
-    // Victory cuts in after about 4 s of the current track (and loops: name has LOOP).
+    // Victory is decided after about 4 s of the current track, then loads for 3 s (and
+    // loops: name has LOOP).
     player.set_situation(Situation::Victory);
     step(&mut rig, &mut player, 3.0, &mut t);
     assert_eq!(player.current_track(), Some("fight.wav"), "4 s first");
+    assert!(!player.is_loading());
+    step(&mut rig, &mut player, 3.0, &mut t);
+    assert_eq!(player.current_track(), Some("fight.wav"), "loading");
+    assert!(player.is_loading());
     step(&mut rig, &mut player, 1.0, &mut t);
     assert_eq!(player.current_track(), Some("win LOOP.wav"));
     step(&mut rig, &mut player, 6.0, &mut t);
@@ -320,12 +312,19 @@ fn high_tension_waits_for_the_raised_minimum() {
         rig.step_all(0.05, &mut player);
     }
     assert_eq!(player.current_track(), Some("calm.wav"));
-    // Only victory and defeat cut in; the minimum is FadeTime + 4 s = 6 s, not MinDuration 1.
+    // Only victory and defeat cut in; the minimum is FadeTime + 4 s = 6 s, not MinDuration 1:
+    // decided at about 6 s, started 3 s later.
     player.set_situation(Situation::HighTension);
     for _ in 0..100 {
         rig.step_all(0.05, &mut player);
     }
     assert_eq!(player.current_track(), Some("calm.wav"), "waits");
+    assert!(!player.is_loading());
+    for _ in 0..60 {
+        rig.step_all(0.05, &mut player);
+    }
+    assert_eq!(player.current_track(), Some("calm.wav"), "loading");
+    assert!(player.is_loading());
     for _ in 0..30 {
         rig.step_all(0.05, &mut player);
     }
@@ -356,12 +355,17 @@ fn a_played_file_forgets_the_situation() {
     assert_eq!(seq, [menu.as_str()], "no battle music over the menu");
     player.set_situation(Situation::Begin);
     assert_eq!(player.situation(), Some("BEGIN"));
-    tracks_played(&mut rig, &mut player, 1.0);
+    // The menu track has played past the minimum: decided at once, loading for 3 s.
+    tracks_played(&mut rig, &mut player, 2.5);
+    assert_eq!(player.current_track(), Some(menu.as_str()), "loading");
+    assert!(player.is_loading());
+    tracks_played(&mut rig, &mut player, 1.5);
     assert_eq!(player.current_track(), Some("start.wav"));
 }
 
+/// The next track starts at the end of the current one, at full level: no gap, no fade-in.
 #[test]
-fn tracks_cross_fade_without_a_gap() {
+fn tracks_hand_over_without_a_gap() {
     let mut files = MemoryFiles::default();
     files.insert("data/Sound/Music/a.wav", constant(8000, 2.0, 8192)); // 0.25
     files.insert("data/Sound/Music/b.wav", constant(8000, 2.0, 16384)); // 0.5
@@ -377,27 +381,28 @@ fn tracks_cross_fade_without_a_gap() {
         let out = rig.step_all(0.05, &mut player);
         levels.push(*out.last().unwrap());
     }
-    let at = |s: f32| levels[(s / 0.05) as usize - 1];
-    // Fade-in over 0.5 s from silence, then steady on the first track.
-    assert!(at(0.05) < 0.1);
-    assert!((at(0.8) - 0.25).abs() < 0.01, "{}", at(0.8));
-    // The overlap runs from 1.5 s to 2.0 s: the level never dips below the quieter track
-    // nor exceeds the equal-power sum, and ends on the second track.
-    for (i, v) in levels.iter().enumerate().skip(12) {
+    let at = |s: f32| levels[(s / 0.05).round() as usize - 1];
+    // Full level from the first rendered step: no fade-in.
+    assert!((at(0.1) - 0.25).abs() < 0.01, "{}", at(0.1));
+    assert!((at(1.75) - 0.25).abs() < 0.01, "{}", at(1.75));
+    // The second track follows the first at its end: the level never drops below the
+    // quieter track (a gap) nor exceeds both at full level (a spike).
+    for (i, v) in levels.iter().enumerate().skip(1) {
         assert!(
-            *v > 0.24 && *v < 0.57,
+            *v > 0.24 && *v < 0.76,
             "level {v} at {:.2} s: a gap or a spike",
             (i + 1) as f32 * 0.05
         );
     }
-    assert!((at(2.2) - 0.5).abs() < 0.01, "{}", at(2.2));
-    assert!(at(1.75) > 0.3 && at(1.75) < 0.56);
+    assert!((at(2.3) - 0.5).abs() < 0.01, "{}", at(2.3));
+    // Then the first again (in sequence).
+    assert!((at(4.4) - 0.25).abs() < 0.01, "{}", at(4.4));
 }
 
 #[test]
 fn missing_and_placeholder_tracks_are_skipped() {
     let mut files = MemoryFiles::default();
-    files.insert("data/Sound/Music/real.wav", constant(8000, 6.0, 4096));
+    files.insert("data/Sound/Music/real.wav", constant(8000, 30.0, 4096));
     files.insert("data/Sound/Music/Empty.wav", constant(8000, 1.0, 0));
     let cfg = config(
         &[
@@ -412,9 +417,12 @@ fn missing_and_placeholder_tracks_are_skipped() {
     let seq = tracks_played(&mut rig, &mut player, 5.0);
     assert!(seq.iter().all(|t| t == "real.wav"), "{seq:?}");
     assert!(!seq.is_empty());
-    // A situation whose set is an empty file (after the raised minimum play time) fades the music out to silence.
+    // A situation whose set is an empty file (after the raised minimum play time and the
+    // 3 s load window) fades the music out to silence.
     player.set_situation(Situation::Joy);
-    rig.step_all(0.05, &mut player);
+    tracks_played(&mut rig, &mut player, 2.8);
+    assert!(player.is_playing() && player.is_loading());
+    tracks_played(&mut rig, &mut player, 0.5);
     assert!(!player.is_playing());
 }
 

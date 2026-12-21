@@ -100,6 +100,55 @@ fn being_hunted_holds_without_a_hold_time() {
 }
 
 #[test]
+fn the_hunted_state_holds_the_data_pray_state() {
+    // A data set's own `PrayState` (not the default 8) is the ceiling.
+    let l = CompressionLimits {
+        pray_state: 6,
+        ..limits()
+    };
+    let mut w = CompressionWatch::default();
+    w.player_hunted(true);
+    assert_eq!(w.ceiling(&l), Some(6), "hunted: capped at PrayState");
+    w.player_hunted(false);
+    assert_eq!(w.ceiling(&l), None, "no hold time");
+    // The enemy holding the boat keeps its own `HunterState` ceiling.
+    w.hunted(true);
+    assert_eq!(w.ceiling(&l), Some(32));
+    w.player_hunted(true);
+    assert_eq!(w.ceiling(&l), Some(6), "the lower one holds");
+}
+
+#[test]
+fn a_damaged_dived_boat_with_a_hostile_near_is_capped_at_pray_state() {
+    let l = CompressionLimits {
+        pray_state: 6,
+        ..limits()
+    };
+    let mut state = SimState::new(5);
+    let boat = state.add_class(UnitClass {
+        name: "Boat".into(),
+        model: "boat.dat".into(),
+        params: ClassParams::Submarine(opensh_sim::physics::SubmarineParams::default()),
+    });
+    let ship = state.add_class(UnitClass {
+        name: "Ship".into(),
+        model: "ship.dat".into(),
+        params: ClassParams::Ship(ShipParams::default()),
+    });
+    let mut dived = Body::default();
+    dived.position.y = -20.0;
+    let player = state.spawn("boat", UnitKind::Submarine, Side::Axis, boat, true, dived);
+    let mut far = Body::default();
+    far.position.x = 4000.0;
+    state.spawn("merchant", UnitKind::Ship, Side::Allies, ship, false, far);
+    let mut w = CompressionWatch::default();
+    assert_eq!(w.check(&state, &l), None, "unknown and no damage");
+    assert!(state.damage.script_damage(player, 0.1));
+    w.reset();
+    assert_eq!(w.check(&state, &l), Some(6), "damaged, a hostile at 4 km");
+}
+
+#[test]
 fn contacts_hold_nothing_they_cut_once() {
     let mut l = limits();
     let mut w = CompressionWatch::default();

@@ -96,7 +96,7 @@ one-off drops (above) stay as they are on top.
 |-----------|----------------|--------:|
 | Land | the sea floor ahead comes within 5 m of the keel (`KEEL_CLEARANCE`): the floor of `SeabedSource` (the world relief) sampled every 100 m along the course, in the direction the boat moves, out to 200 m plus 200 s of travel at her speed (`land_ahead`; every second of game time). No hold: turning away clears it at once. A harbour is land close by. | `LandProximity` *(data: packs 128; stock 4 from its user-folder settings file)* |
 | Hunted | an enemy holds the boat (`attention::player_detected`: on its sensors or radar, an escort hunting her, an aircraft attacking her; every second); no hold time | `HunterState` *(data: 32 in all sets)* |
-| Pray | an enemy escort hunts the boat (target her, not on patrol) or an enemy's depth charge is in the water within 2000 m (`prayed_on`; every second; the range *ours*) | `PrayState` *(data: 8 in all sets)* |
+| Pray | an enemy escort hunts the boat (target her, not on patrol) or an enemy's depth charge is in the water within 2000 m (`prayed_on`; every second; the range *ours*), or the boat is hunted (`attention::player_hunted`, "Hunted state" below; every second; `CompressionWatch::player_hunted`, apart from the `HunterState` check's `hunted`) | `PrayState` *(data: 8 in all sets; the cap while hunted *reference*)* |
 | Contacts | none: a new contact cuts once through its attention event (above), the data's `EnemyDetected` / `AirEnemyDetected`, not below the player's minimum while it is on; nothing is held while the contact lasts | – |
 | Radio report | a radio contact report about something within 100 km of the boat (`RADIO_REPORT_RANGE_M`, measured from the boat; the campaign's `WorldRun::take_radio_cut`) cuts once, only when the report creates a new entry of the radio contact plot (a refresh of a standing entry cuts nothing) | `RadioReport` *(data: 8)* |
 | Damage | damage still going on: a fire aboard (`FireState::burning`) or flooding not under control (`DamageState::flooding_unchecked`: a leak or hole the crew is still working on, or water the pumps cannot keep up with; a breach the pumps hold does not count, as breaches are only sealed in port; every second; *our reading*) | `CriticalDamage` *(data: 1)* |
@@ -127,3 +127,31 @@ enemy has the player's boat detected now: a live unit of the other side holds he
 sensors, an escort hunts her, or an aircraft attacks her or holds her on radar. The game
 publishes it with every snapshot; leaving the mission then surrenders the boat
 (`game/patrols.md`, "Leaving a mission").
+
+## Hunted state
+
+`attention::hunted(state, player)` (read-only, pure; `player_hunted` for the first player
+boat) says whether the boat is hunted now. The game publishes it with every snapshot
+(`PlayerView::hunted`); the music's tension sets follow it (`game/sound.md`, "Music") and
+the compression watch holds `PrayState` while it lasts (above). The rule (*reference*;
+`hunted_by` over plain inputs):
+
+- the boat is submerged (`SubmarineParams::surfaced` false); a surfaced boat is never hunted;
+- and a hostile unit (`asw::hostile_units`: the other side, or a neutral while the boat is
+  an offender to it, `escorts/contacts-and-crews.md`, "Neutrals"; ships, merchants as well
+  as warships, boats and aircraft; not torpedoes) that the player knows is in sight at any range (a current
+  visual contact: held and seen within the last `IN_SIGHT_TICKS`, the held contacts'
+  re-evaluation period, *ours*), or is held by any of his sensors (eyes, hydrophone, sonar,
+  radar), seen or not, within 1 km (`HUNTED_HELD_RANGE`), or is the TDC's locked target
+  (the selected target, A?); damage plays no part in this test;
+- or, once damage is recorded on the boat (`damage_recorded`), any hostile unit within
+  4.5 km (`HUNTED_DAMAGED_RANGE`), known or not (A?: as written, any hostile).
+
+Damage recorded (A?: any hull or equipment damage since the mission started) is read from
+the damage the boat carries: hull structure lost or water aboard, a compartment damaged,
+flooded or destroyed, or an equipment item damaged or destroyed (*ours*). Hull structure is
+only restored in port or by a supply boat, so hull damage counts for the rest of the patrol;
+an item repaired in full at sea no longer counts.
+
+Being detected by an enemy (`player_detected`) is a different test: it holds `HunterState`
+and decides a surrender, not the music or `PrayState`.

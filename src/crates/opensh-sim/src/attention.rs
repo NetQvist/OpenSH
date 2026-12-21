@@ -381,6 +381,122 @@ pub fn boat_detected(state: &SimState, player: UnitId) -> bool {
     })
 }
 
+/// A known hostile unit counts for the hunted state while the player's sensors hold it
+/// within this distance of the boat, seen or not (m). *Reference.*
+pub const HUNTED_HELD_RANGE: f64 = 1000.0;
+/// Once damage is recorded on the boat, any hostile unit within this distance counts for
+/// the hunted state, known or not (m). *Reference.*
+pub const HUNTED_DAMAGED_RANGE: f64 = 4500.0;
+/// A visual contact is in sight while its last sighting is at most this many ticks old: a
+/// held contact in view is renewed every tick, so a sighting older than the re-evaluation
+/// period ([`crate::sensors::HELD_RECHECK_TICKS`]) means the target is out of view and the
+/// contact only kept (*ours*).
+pub const IN_SIGHT_TICKS: u64 = crate::sensors::HELD_RECHECK_TICKS;
+
+/// One hostile unit as the hunted state weighs it ([`hunted_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HostileUnit {
+    /// Horizontal distance from the boat (m).
+    pub distance: f64,
+    /// A current visual contact of the player's (in sight now).
+    pub in_sight: bool,
+    /// Held by any of the player's sensors (eyes, hydrophone, sonar, radar), seen or not.
+    pub held: bool,
+    /// The player's selected target (the TDC's locked contact).
+    pub selected: bool,
+}
+
+/// The hunted rule over plain inputs (`documentation/simulation/attention.md`, "Hunted
+/// state"): only `submerged`; then any hostile unit the player knows that is in sight at
+/// any range, held by his sensors within [`HUNTED_HELD_RANGE`], or his selected target;
+/// once damage is `damaged` (recorded on the boat), also any hostile unit within
+/// [`HUNTED_DAMAGED_RANGE`], known or not. Damage plays no part in the first test.
+pub fn hunted_by(
+    submerged: bool,
+    damaged: bool,
+    hostiles: impl IntoIterator<Item = HostileUnit>,
+) -> bool {
+    submerged
+        && hostiles.into_iter().any(|h| {
+            h.in_sight
+                || h.selected
+                || (h.held && h.distance <= HUNTED_HELD_RANGE)
+                || (damaged && h.distance <= HUNTED_DAMAGED_RANGE)
+        })
+}
+
+/// Whether the player's boat is hunted now ([`hunted`] of [`SimState::player`]).
+pub fn player_hunted(state: &SimState) -> bool {
+    state.player().is_some_and(|p| hunted(state, p))
+}
+
+/// Whether player boat `player` is hunted now (read-only): the boat is submerged and a
+/// hostile unit ([`crate::asw::hostile_units`]: the other side, or a neutral while
+/// the boat is an offender to it; warships and merchants, boats and aircraft alike) is in
+/// sight, held by her sensors within [`HUNTED_HELD_RANGE`], or the TDC's locked target;
+/// once damage is recorded on her ([`damage_recorded`]), any hostile unit within
+/// [`HUNTED_DAMAGED_RANGE`] (*reference*). The music's tension sets and the time
+/// compression's `PrayState` ceiling follow it (`documentation/simulation/attention.md`).
+pub fn hunted(state: &SimState, player: UnitId) -> bool {
+    let Some(me) = state.units.get(player.index()) else {
+        return false;
+    };
+    let body = &state.bodies[player.index()];
+    if crate::physics::SubmarineParams::surfaced(body) {
+        return false;
+    }
+    if !me.alive {
+        return false;
+    }
+    let here = body.position;
+    let damaged = damage_recorded(state, player);
+    let lock = state.tdc.get(player).and_then(|t| t.lock);
+    let sensors = &state.sensors;
+    let tick = state.tick.0;
+    let hostiles = state.units.iter().enumerate().filter_map(|(i, u)| {
+        let id = UnitId(i as u32);
+        let foe = u.alive
+            && !u.removed
+            && u.kind != crate::state::UnitKind::Torpedo
+            && id != player
+            && crate::asw::hostile_units(state, player, id);
+        if !foe {
+            return None;
+        }
+        let p = state.bodies[i].position;
+        let in_sight = sensors
+            .visual_fix(player, id)
+            .is_some_and(|f| tick.saturating_sub(f.at.0) <= IN_SIGHT_TICKS);
+        let held = sensors.holds(player, id)
+            || sensors.acoustic.hydrophone_fix(player, id).is_some()
+            || sensors.acoustic.sonar_fix(player, id).is_some()
+            || sensors.radar.holds(player, id);
+        Some(HostileUnit {
+            distance: (p.x - here.x).hypot(p.z - here.z),
+            in_sight,
+            held,
+            selected: lock == Some(id),
+        })
+    });
+    hunted_by(true, damaged, hostiles)
+}
+
+/// Damage is recorded on boat `id`: her hull has lost structure or holds water, a
+/// compartment is damaged, flooded or destroyed, or an equipment item is damaged or
+/// destroyed. Hull damage stays until a port or supply repair; an item counts until it is
+/// repaired in full (*ours*: the damage the boat carries stands for the damage recorded
+/// since the mission started).
+pub fn damage_recorded(state: &SimState, id: UnitId) -> bool {
+    let d = &state.damage;
+    d.integrity(id) < 1.0
+        || d.compartment_views(id)
+            .iter()
+            .any(|c| c.damage > 0.0 || c.flooding > 0.0 || c.destroyed)
+        || d.equipment(id)
+            .iter()
+            .any(|e| d.equipment_condition(id, e.slot) < 1.0)
+}
+
 /// Seconds until an enemy detects the player's boat (the stealth meter's reading; its
 /// levels are named by minutes, `3 min - highest` to `1000 min - lowest`, data): 0 while
 /// [`player_detected`], else the shortest mean time to a detection over the live enemy
@@ -489,6 +605,127 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// The hunted rule: submerged only; a known hostile in sight at any range, held within
+    /// 1 km, or selected; after damage any hostile within 4.5 km.
+    #[test]
+    fn the_hunted_rule() {
+        let seen = |distance| HostileUnit {
+            distance,
+            in_sight: true,
+            held: true,
+            selected: false,
+        };
+        let heard = |distance| HostileUnit {
+            distance,
+            held: true,
+            ..HostileUnit::default()
+        };
+        let unknown = |distance| HostileUnit {
+            distance,
+            ..HostileUnit::default()
+        };
+        assert!(
+            hunted_by(true, false, [seen(10_000.0)]),
+            "in sight at 10 km"
+        );
+        assert!(
+            !hunted_by(false, false, [seen(10_000.0)]),
+            "surfaced: never"
+        );
+        assert!(hunted_by(true, false, [heard(900.0)]), "held at 900 m");
+        assert!(!hunted_by(true, false, [heard(1100.0)]), "held at 1.1 km");
+        assert!(
+            !hunted_by(true, false, [unknown(900.0)]),
+            "unknown at 900 m"
+        );
+        let locked = HostileUnit {
+            selected: true,
+            ..unknown(20_000.0)
+        };
+        assert!(hunted_by(true, false, [locked]), "the locked target");
+        assert!(hunted_by(true, true, [unknown(4400.0)]), "damaged: 4.4 km");
+        assert!(!hunted_by(true, true, [unknown(4600.0)]), "damaged: 4.6 km");
+        assert!(!hunted_by(true, true, []), "nobody near");
+    }
+
+    /// A boat with a merchant and a neutral, the player's boat dived 20 m.
+    fn hunted_scene() -> (SimState, UnitId, UnitId, UnitId) {
+        let mut state = SimState::new(1);
+        let boat = state.add_class(UnitClass {
+            name: "Boat".into(),
+            model: "boat.dat".into(),
+            params: ClassParams::Submarine(SubmarineParams::default()),
+        });
+        let ship = state.add_class(UnitClass {
+            name: "Ship".into(),
+            model: "ship.dat".into(),
+            params: ClassParams::Ship(ShipParams::default()),
+        });
+        let mut dived = Body::default();
+        dived.position.y = -20.0;
+        let player = state.spawn("boat", UnitKind::Submarine, Side::Axis, boat, true, dived);
+        let merchant = state.spawn(
+            "merchant",
+            UnitKind::Ship,
+            Side::Allies,
+            ship,
+            false,
+            Body::default(),
+        );
+        let neutral = state.spawn(
+            "neutral",
+            UnitKind::Ship,
+            Side::Neutral,
+            ship,
+            false,
+            Body::default(),
+        );
+        (state, player, merchant, neutral)
+    }
+
+    #[test]
+    fn a_merchant_in_sight_hunts_a_dived_boat_and_a_neutral_only_after_an_offence() {
+        let (mut state, player, merchant, neutral) = hunted_scene();
+        state.bodies[merchant.index()].position.z = 10_000.0;
+        assert!(!hunted(&state, player), "nothing known");
+        state.sensors.force_hold(player, neutral);
+        assert!(!hunted(&state, player), "a neutral in sight");
+        // The boat hit a neutral: neutrals are hostile to her while her clock runs.
+        state.asw.offenders.push((player, Tick(state.tick.0 + 100)));
+        assert!(hunted(&state, player), "an offended neutral in sight");
+        state.asw.offenders.clear();
+        state.sensors.force_hold(player, merchant);
+        assert!(hunted(&state, player), "a merchant in sight at 10 km");
+        assert!(player_hunted(&state));
+        state.bodies[player.index()].position.y = 0.0;
+        assert!(!hunted(&state, player), "surfaced");
+    }
+
+    #[test]
+    fn a_contact_out_of_view_hunts_only_within_a_kilometre() {
+        let (mut state, player, merchant, _) = hunted_scene();
+        state.sensors.force_hold(player, merchant);
+        // Last seen long ago: kept, no longer in sight.
+        state.tick = Tick(IN_SIGHT_TICKS + 100);
+        state.bodies[merchant.index()].position.x = 900.0;
+        assert!(hunted(&state, player), "held at 900 m");
+        state.bodies[merchant.index()].position.x = 1100.0;
+        assert!(!hunted(&state, player), "held at 1.1 km");
+    }
+
+    #[test]
+    fn after_damage_any_hostile_within_four_and_a_half_kilometres_hunts() {
+        let (mut state, player, merchant, _) = hunted_scene();
+        state.bodies[merchant.index()].position.x = 4400.0;
+        assert!(!damage_recorded(&state, player));
+        assert!(!hunted(&state, player), "unknown, no damage");
+        assert!(state.damage.script_damage(player, 0.1));
+        assert!(damage_recorded(&state, player));
+        assert!(hunted(&state, player), "damaged: 4.4 km");
+        state.bodies[merchant.index()].position.x = 4600.0;
+        assert!(!hunted(&state, player), "damaged: 4.6 km");
     }
 
     #[test]

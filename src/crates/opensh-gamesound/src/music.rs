@@ -3,9 +3,8 @@
 //! [`opensh_audio::music::MusicPlayer`], which then applies the config's own timing
 //! (`Music/music.cfg`: the certainty time a situation must hold, the minimum play time,
 //! the fades). Nothing is held for a fixed time here: the music follows the situation as
-//! it is (the observer, 2026-12-14: the original picks the mood from the game situation,
-//! harbour, patrol, under depth charges, and going deeper than about 15 m switches between
-//! the two tension moods).
+//! it is. The mission's first track is the player's own (`BEGIN`, played to its end,
+//! [`MusicDirector::take_start`]); the director never asks for Begin.
 //!
 //! The rules (twoteam/behaviour_spec_two_team.md 8.4 (A); each situation's recognition):
 //! the situation is re-judged about every [`CHECK_INTERVAL`] seconds and keeps its set
@@ -18,20 +17,21 @@
 //! aircraft's bomb or torpedo, depth charges or a torpedo in the water near it) while an
 //! enemy holds the boat, the boat on the surface (*ours*: `PlayerView::surfaced` stands for
 //! the highest point more than about 1 m above the sea, A?) gives Battle, submerged the
-//! tension sets; hunted (the boat detected by an enemy, a hostile warship among the
-//! contacts): Tension with the keel down to [`TENSION_DEPTH`], High tension deeper; in
-//! harbour Begin (the patrol's start) until the boat has been at sea; else Normal. A
-//! mission left from the menu is Victory with its goals met (a career patrol always), else
-//! Defeat ([`MusicDirector::left_from_menu`]). Pure and deterministic: times are simulation
+//! tension sets; hunted (`PlayerView::hunted`, `opensh_sim::attention::hunted`; only
+//! submerged): the tension sets; of those, Tension with the boat's reference point down to
+//! [`HIGH_TENSION_DEPTH`], High tension deeper; else Normal. A mission left from the menu
+//! is Victory with its goals met (a career patrol always), else Defeat
+//! ([`MusicDirector::left_from_menu`]). Pure and deterministic: times are simulation
 //! seconds.
 
 use opensh_audio::music::Situation;
 use opensh_sim::mission::script::MissionStatus;
-use opensh_sim::{ShipCategory, Side, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
+use opensh_sim::{Side, SimEvent, SimEventKind, Snapshot, UnitId, UnitKind};
 
-/// Keel depth below which a threat is High tension rather than Tension (m; the observer,
-/// 2026-12-14: "deeper than about 15 m").
-pub const TENSION_DEPTH: f64 = 15.0;
+/// Depth of the boat's reference point (not the keel) below which a threat is High tension
+/// rather than Tension (m). *Reference.* (A recorded observation disagrees: "deeper than
+/// about 15 m", `documentation/game/sound.md`, "Music".)
+pub const HIGH_TENSION_DEPTH: f64 = 150.0;
 /// Depth charges and enemy torpedoes further than this from the boat are no threat to it (m,
 /// ours).
 pub const CHARGE_RANGE: f64 = 2000.0;
@@ -60,8 +60,8 @@ pub struct MusicDirector {
     battle_checks: u32,
     /// The mission's goals were met (or the mission was left from the menu with them met).
     victory: bool,
-    /// The boat has been out of harbour (a later harbour is no longer the patrol's start).
-    been_at_sea: bool,
+    /// The mission's start was handed to the player ([`MusicDirector::take_start`]).
+    started: bool,
     defeat: bool,
 }
 
@@ -86,9 +86,16 @@ impl MusicDirector {
             attacking: false,
             battle_checks: 0,
             victory: false,
-            been_at_sea: false,
+            started: false,
             defeat: false,
         }
+    }
+
+    /// True once, at the first call of a mission's director: the player then starts the
+    /// mission's first track from `BEGIN` (`MusicPlayer::begin_mission`), at a start in
+    /// harbour or at sea alike.
+    pub fn take_start(&mut self) -> bool {
+        !std::mem::replace(&mut self.started, true)
     }
 
     /// The mission was left from the menu: Victory when its goals are met at that moment or
@@ -152,11 +159,7 @@ impl MusicDirector {
     /// The situation at simulation time `time` with the newest snapshot: the last check's,
     /// unless one is due.
     pub fn situation(&mut self, snap: &Snapshot, time: f64) -> Situation {
-        let view = snap.player.as_ref();
-        let player = view.and_then(|p| snap.unit(p.id));
-        if view.is_some_and(|p| !p.fittings.in_harbour) {
-            self.been_at_sea = true;
-        }
+        let player = snap.player.as_ref().and_then(|p| snap.unit(p.id));
         if self.defeat || player.is_some_and(|u| !u.alive) {
             self.defeat = true;
             return Situation::Defeat;
@@ -241,21 +244,13 @@ impl MusicDirector {
         if attacked && view.surfaced {
             return Situation::Battle;
         }
-        let warship = snap.contacts.iter().any(|c| {
-            snap.unit(c.target).is_some_and(|u| {
-                u.alive && u.category == ShipCategory::Warship && hostile(u.side, boat.side)
-            })
-        });
-        // Hunted or attacked submerged: the tension moods by depth.
-        if attacked || detected || warship {
-            return if view.keel_depth > TENSION_DEPTH {
+        // Hunted or attacked submerged: the tension moods by the reference point's depth.
+        if attacked || (view.hunted && !view.surfaced) {
+            return if view.depths.reference_depth(view.keel_depth) > HIGH_TENSION_DEPTH {
                 Situation::HighTension
             } else {
                 Situation::Tension
             };
-        }
-        if view.fittings.in_harbour && !self.been_at_sea {
-            return Situation::Begin;
         }
         Situation::Normal
     }

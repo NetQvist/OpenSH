@@ -498,6 +498,10 @@ pub struct PlayerView {
     /// Seconds until an enemy detects the boat (the stealth meter;
     /// `attention::player_detection_time`): 0 detected, `None` no enemy in reach.
     pub detection_time: Option<f64>,
+    /// The boat is hunted (`attention::hunted`): submerged with a known hostile in sight,
+    /// held within 1 km or selected, or after damage any hostile within 4.5 km (the
+    /// music's tension sets, the `PrayState` compression ceiling).
+    pub hunted: bool,
     /// Held hydrophone contacts as the sound operator reports them.
     pub sound_contacts: Vec<sensors::acoustic::SoundContactView>,
     /// The ships the boat has in plain sight (`tdc::sight`: what its bridge or raised
@@ -594,6 +598,7 @@ impl Default for PlayerView {
             pumping: false,
             noise: 0.0,
             detection_time: None,
+            hunted: false,
             sound_contacts: Vec::new(),
             sighted: Vec::new(),
             hydrophone: Vec::new(),
@@ -1011,6 +1016,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         pumping: state.physics.pumping(id) || state.damage.pumping(id),
         noise: player_noise(state, id),
         detection_time: crate::attention::detection_time(state, id),
+        hunted: crate::attention::hunted(state, id),
         sound_contacts: sensors::acoustic::sound_contacts(state, id),
         sighted: crate::tdc::sight::plain_sight(state, id),
         hydrophone: state.sensors.acoustic.heard_by(id, state.player()),
