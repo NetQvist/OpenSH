@@ -434,11 +434,28 @@ impl Catalogue {
                 }
             }
         }
+        if career.refit_passes_war_end(self.days_for(rules, item)) {
+            return Err(Refusal::WarOver);
+        }
         let price = self.price(career, item);
         if price > 0.0 && career.renown < price {
             return Err(Refusal::NotEnoughRenown { price });
         }
         Ok(())
+    }
+
+    /// The days in the yard buying `item` adds to the stay: a boat its type's
+    /// ([`CareerRules::new_boat_days`]), a tower `[Z01]`, a gun its position's section, a
+    /// system its section's `DaysSpent`, an emblem `[SPECIAL2]`'s; a torpedo none.
+    pub fn days_for(&self, rules: &CareerRules, item: Item) -> u32 {
+        match item {
+            Item::Boat(b) => rules.new_boat_days(b.0),
+            Item::Tower(_) => self.days_of("Z01"),
+            Item::Gun(pos, _) => self.days_of(pos.key()),
+            Item::Torpedo(_) => 0,
+            Item::Equip(s) => self.equip(s).map_or(0, |o| o.days),
+            Item::Emblem(_) => self.emblem_days,
+        }
     }
 
     /// A torpedo type of the load that costs nothing and is not `t` (the one a bought
@@ -465,7 +482,8 @@ impl Catalogue {
         self.check(career, rules, item)?;
         let price = self.price(career, item);
         let (year, ..) = career.date.ymd_hm();
-        let days = match item {
+        let days = self.days_for(rules, item);
+        match item {
             Item::Boat(b) => {
                 career.boat = b;
                 career.boat_name = rules.boat_name(b);
@@ -483,7 +501,6 @@ impl Catalogue {
                     o.boat = b;
                     o.boat_name = career.boat_name.clone();
                 }
-                rules.new_boat_days(b.0)
             }
             Item::Tower(t) => {
                 career.fit.tower = Some(t);
@@ -491,11 +508,9 @@ impl Catalogue {
                     .tower(t)
                     .map(|o| o.guns.iter().copied().collect())
                     .unwrap_or_default();
-                self.days_of("Z01")
             }
             Item::Gun(pos, g) => {
                 career.fit.guns.insert(pos, g);
-                self.days_of(pos.key())
             }
             Item::Torpedo(t) => {
                 if let Some(old) = self.free_torpedo(career, t) {
@@ -508,20 +523,17 @@ impl Catalogue {
                         }
                     }
                 }
-                0
             }
             Item::Equip(s) => {
                 let o = self.equip(s).ok_or(Refusal::Unknown)?;
                 for &slot in &o.slots {
                     career.fit.set(slot, Some(s));
                 }
-                o.days
             }
             Item::Emblem(e) => {
                 career.fit.emblem = self.emblem(e).map(|o| o.path.clone());
-                self.emblem_days
             }
-        };
+        }
         career.renown -= price;
         career.refit_days += days;
         career.reschedule_departure();

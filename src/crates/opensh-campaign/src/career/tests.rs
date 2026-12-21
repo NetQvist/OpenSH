@@ -55,6 +55,10 @@ fn rules_parse() {
     assert_eq!(CareerRules::repair_days(1.0), 0);
     assert_eq!(CareerRules::repair_days(0.9), 10);
     assert_eq!(CareerRules::repair_days(0.674), 33);
+    // A part-percent of damage costs a full day.
+    assert_eq!(CareerRules::repair_days(0.796), 21);
+    assert_eq!(CareerRules::repair_days(0.29), 71);
+    assert_eq!(CareerRules::repair_days(0.0), 100);
     assert_eq!(
         r.boats[0].crew_max,
         CrewCount {
@@ -158,12 +162,13 @@ fn a_patrol_cycle() {
         rec.report()
             .contains(&format!("Reach grid {grid}: Complete"))
     );
-    // 28 days in base and 10 for the 10 % of hull lost; then the second patrol's orders.
+    // 28 days in base: the 10 days for the 10 % of hull lost run inside them; then the
+    // second patrol's orders.
     let next = c.orders.clone().unwrap();
     assert_eq!(next.number, 2);
     assert_eq!(
         next.start.0.div_euclid(MINUTES_PER_DAY) - now.0.div_euclid(MINUTES_PER_DAY),
-        38
+        28
     );
     assert_eq!(c.totals(), (1, 1, 5000.0));
 }
@@ -236,6 +241,15 @@ fn completed_patrol_needs_a_kill_and_docking() {
         RenownAccount::of(&r, &k, 0, (false, false), true).completed,
         0.0
     );
+    // A submarine or another kill alone does not qualify.
+    for kind in [KillKind::Submarine, KillKind::Other] {
+        let alone = [kill(kind, KillSide::Allied, 800.0, 300.0)];
+        assert_eq!(
+            RenownAccount::of(&r, &alone, 0, (false, false), false).completed,
+            0.0,
+            "{kind:?}"
+        );
+    }
     assert_eq!(
         RenownAccount::of(&r, &k, 0, (false, false), false).completed,
         100.0
@@ -266,7 +280,9 @@ fn the_renown_account() {
     ];
     let a = RenownAccount::of(&r, &kills, 0, (true, false), false);
     assert_eq!(a.merchants, (2, 7000.0, 300.0 - 150.0));
-    assert_eq!(a.warships, (2, 2000.0, 600.0 - 500.0));
+    // The submarine pays its renown on its own line, with no tonnage.
+    assert_eq!(a.warships, (1, 1300.0, 600.0));
+    assert_eq!(a.submarines, (1, -500.0));
     assert_eq!(a.wrong, (1, -500.0));
     assert_eq!((a.orders, a.completed), (500.0, 100.0));
     assert_eq!(a.total, 150.0 + 100.0 + 500.0 + 100.0);
@@ -528,4 +544,165 @@ fn a_granted_grid_resets_both_objectives() {
     let loaded = o.start.plus_minutes(3000.0);
     assert!(back.update(loaded, first.centre(), true, true).is_empty());
     assert_eq!((back.reached, back.phase), (None, PatrolPhase::Outbound));
+}
+
+/// A submarine sunk pays its renown but is no ship sunk: not in the counts, the logged
+/// tonnage, the crew's tally or the badge's big patrol, and alone it earns no
+/// `CompletedPatrol`.
+#[test]
+fn a_submarine_kill_pays_renown_only() {
+    let d = data();
+    let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    let o = c.orders.clone().unwrap();
+    let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+    t.add_kill(kill(KillKind::Submarine, KillSide::Allied, 12_000.0, 400.0));
+    let rec = d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
+    assert_eq!(rec.renown, 400.0, "the kill only: no CompletedPatrol");
+    assert_eq!(rec.warships(), (0, 0.0));
+    assert_eq!(rec.counted(), (0, 0.0));
+    assert_eq!(c.totals(), (1, 0, 0.0));
+    assert_eq!(c.renown_earned, 400.0);
+    // With a merchant the patrol completes; the submarine's tonnage still stays out.
+    let mut t = PatrolTracker::new(c.orders.clone().unwrap(), RadioSchedule::default());
+    t.add_kill(kill(KillKind::Submarine, KillSide::Allied, 12_000.0, 400.0));
+    t.add_kill(kill(KillKind::Merchant, KillSide::Allied, 3000.0, 100.0));
+    let end = c.date.plus_minutes(600.0);
+    let rec = d.finish_patrol(&mut c, &t, end, 1.0, false);
+    assert_eq!(rec.renown, 400.0 + 100.0 + 100.0);
+    assert_eq!(rec.counted(), (1, 3000.0));
+    assert_eq!(c.totals(), (2, 1, 3000.0));
+    // Three completed patrols, but 12 000 t of submarine is not the badge's 10 000 t patrol.
+    c.patrols.push(PatrolRecord {
+        completed: true,
+        ..PatrolRecord::default()
+    });
+    assert!(c.patrols.iter().all(|p| p.completed));
+    let badge = |c: &Career| {
+        c.decorations
+            .iter()
+            .any(|a| a.index == crate::awards::BADGE)
+    };
+    c.further_awards(end);
+    assert!(!badge(&c));
+    c.patrols[2]
+        .kills
+        .push(kill(KillKind::Warship, KillSide::Allied, 10_000.0, 0.0));
+    c.further_awards(end);
+    assert!(badge(&c));
+}
+
+/// The history counts the warships by class: each kill in the row of its `UnitType`, in the
+/// order of the data's rows; a kill without a type (imported) and a merchant count in none.
+#[test]
+fn warship_classes_count_by_unit_type() {
+    let typed = |kind: KillKind, t: Option<i32>| Kill {
+        kind,
+        unit_type: t,
+        ..Kill::default()
+    };
+    let rec = PatrolRecord {
+        kills: vec![
+            typed(KillKind::Warship, Some(4)),  // destroyer
+            typed(KillKind::Warship, Some(4)),  // destroyer
+            typed(KillKind::Warship, Some(11)), // battleship
+            typed(KillKind::Warship, Some(0)),  // patrol craft
+            typed(KillKind::Warship, None),     // imported
+            typed(KillKind::Merchant, Some(102)),
+        ],
+        ..PatrolRecord::default()
+    };
+    let rows = rec.warship_types();
+    assert_eq!(rows[0], 1, "battleship first");
+    assert_eq!(rows[7], 2, "destroyer");
+    assert_eq!(rows[13], 1, "patrol craft last");
+    assert_eq!(rows.iter().sum::<u32>(), 4);
+    // Every warship type 0..13 has exactly one row.
+    let mut seen = WARSHIP_TYPE_ROWS.to_vec();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..14).collect::<Vec<_>>());
+}
+
+/// The stay in base after a patrol is the larger of `NbDaysInBase` and the repairs (hull
+/// days plus the yard days of the equipment still damaged); purchases add their days after.
+#[test]
+fn the_stay_is_the_larger_of_base_days_and_repairs() {
+    let r = data().rules;
+    assert_eq!(r.base_days(), 28);
+    // 15 hull days run inside the 28; 40 make the stay.
+    assert_eq!(r.stay_days(0.85, 0), 28);
+    assert_eq!(r.stay_days(0.60, 0), 40);
+    assert_eq!(r.stay_days(0.85, 13), 28);
+    assert_eq!(r.stay_days(0.85, 14), 29);
+    let d = CareerData {
+        catalogue: crate::refit::tests::yard().0,
+        ..data()
+    };
+    let c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+    // The data's day costs: radar `[EQUIP4]` 1, deck gun `[M01]` 2, flak `[A01]` 2,
+    // batteries `[EQUIP1]` 3, a diesel `[EQUIP0]` 3; a periscope has no refit table.
+    let days = |names: &[&str]| {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        d.equipment_yard_days(&c, &names)
+    };
+    assert_eq!(days(&["Radar"]), 1);
+    assert_eq!(days(&["DeckGun", "FlakGun1"]), 4);
+    assert_eq!(days(&["ForwardBatteries", "AftBatteries"]), 6);
+    assert_eq!(days(&["PortDieselEngine"]), 3);
+    assert_eq!(days(&["AttackPeriscope", "MainPump"]), 0);
+    // A patrol back with 25 % of the hull lost and the radar and deck gun damaged: 25 + 3
+    // days of repairs, the same as the base time; the flak too makes 30.
+    let stay = |damaged: &[&str]| {
+        let mut c = c.clone();
+        let o = c.orders.clone().unwrap();
+        let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+        t.damaged = damaged.iter().map(|n| n.to_string()).collect();
+        let end = o.start.plus_minutes(10.0 * 1440.0);
+        d.finish_patrol(&mut c, &t, end, 0.75, false);
+        let next = c.orders.unwrap().start;
+        next.0.div_euclid(MINUTES_PER_DAY) - end.0.div_euclid(MINUTES_PER_DAY)
+    };
+    assert_eq!(stay(&[]), 28);
+    assert_eq!(stay(&["Radar", "DeckGun"]), 28);
+    assert_eq!(stay(&["Radar", "DeckGun", "FlakGun1"]), 30);
+}
+
+/// A dockyard purchase whose days would move the departure to the war's last day (8 May 1945)
+/// or later is refused with the data's "The war ended!"; one that still leaves the day before
+/// is sold, and a torpedo (no yard days) always.
+#[test]
+fn a_late_april_purchase_past_the_war_is_refused() {
+    use crate::refit::{Item, Refusal};
+    let (cat, ini) = crate::refit::tests::yard();
+    let d = data();
+    let rules = d.rules.clone();
+    let at = |planned: &str| {
+        let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+        c.date = CampaignTime::parse(planned).unwrap();
+        (c.arrived, c.planned) = (c.date, c.date);
+        c.orders.as_mut().unwrap().start = c.date;
+        c.renown = 10_000.0;
+        c
+    };
+    // The tower costs 21 days in the yard.
+    assert_eq!(cat.days_for(&rules, Item::Tower(0)), 21);
+    let mut c = at("1945-04-17T08:00");
+    assert!(c.refit_passes_war_end(21));
+    let r = cat.check(&c, &rules, Item::Tower(0)).unwrap_err();
+    assert_eq!((r.clone(), r.string()), (Refusal::WarOver, Some(1949)));
+    assert_eq!(
+        cat.buy(&mut c, &rules, Some(&ini), Item::Tower(0)),
+        Err(Refusal::WarOver)
+    );
+    assert_eq!((c.renown, c.refit_days, c.fit.tower), (10_000.0, 0, None));
+    assert_eq!(
+        cat.check(&c, &rules, Item::Torpedo(2)),
+        Ok(()),
+        "no yard days"
+    );
+    // A day earlier the boat still sails on 7 May.
+    let mut c = at("1945-04-16T08:00");
+    assert_eq!(cat.buy(&mut c, &rules, Some(&ini), Item::Tower(0)), Ok(0.0));
+    let (y, m, dd, ..) = c.date.ymd_hm();
+    assert_eq!((y, m, dd), (1945, 5, 7));
+    assert!(c.ended.is_none());
 }

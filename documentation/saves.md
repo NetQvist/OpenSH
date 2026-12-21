@@ -252,7 +252,7 @@ they struck are not saved.
 
 A **career patrol** adds `career` (the career run: the career file's name, never a
 path, found again in the careers folder; the language of the headquarters messages; the
-next check, the ships already counted, the units the player hit (`credit_hit`, `credit_weapon`), the men's health at the last check, the world's
+next check, the ships already counted, the units the player hit (`credit_hit`, `credit_weapon`), the men's health and the boat's damaged equipment (`damaged`, data slot names) at the last check, the world's
 objectives, the grid request (`grid_change`) and the abandon order (`abandon`); under `tracker` the patrol tracker: phase, grid reached, time on station,
 kills, the radio log, the radio messages still to come by table index, and the base the
 flotilla moved to; under `career` the career itself as at the patrol's start, but for its

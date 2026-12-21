@@ -3,9 +3,12 @@
 ## Between patrols: awards, office and log (`awards`, `office`)
 
 - **Awards** (`awards`): the captain's decorations by `[PLAYER_RENOWN] MedalScore0..6`
-  (`Career::decorate`, logged), the three further awards of the patrols' counts (`Career::further_awards`,
+  (`Career::decorate`, logged) on the renown earned (`Career::renown_earned`: each patrol's
+  positive items counted once, never a sum of running totals; the same rule in every set:
+  stock's top decoration at 30 000, OAE's at 150 000, GWX's at 80 000, so it takes a long
+  career in the packs; real-data test `real_career_medals_on_earned_renown`), the three further awards of the patrols' counts (`Career::further_awards`,
 : U-boat badge 1988 after 3 completed patrols and one patrol (completed or not; a lost boat's tonnage counts too) of
-  10 000 t; front clasp 1989 and German Cross 1990 after 2 / 4 completed patrols with the hull whole and, apart,
+  10 000 t logged (merchants and warships; a submarine's tonnage is not logged); front clasp 1989 and German Cross 1990 after 2 / 4 completed patrols with the hull whole and, apart,
   with no man killed; a patrol is completed (`PatrolRecord::completed`) when it ended normally with the boat afloat and a friendly base within about 25 km (the dock page), whatever its tonnage, hull or losses and whichever order brought the boat home (a radio message neither ends a patrol nor sets the mark), never when the boat was lost or the career ended (the award test also runs at the lost patrol's end); `PatrolRecord::deaths`, decoration indices 7 to 9, pictures `M1` to `M3`), and the aces list (`Aces`, `data/Cfg/UboatAces.cfg`:
   `standings(date, captain, tonnage)` lists the 15 boats with the most tonnage to the date, then
   the captain's own line last, with 0 when he has no tonnage (`ACES_SHOWN`; the 15 are the data's aces

@@ -53,8 +53,8 @@ impl PatrolHistory {
             Arg::from(i64::from(p.warships.0)),
             Arg::from(p.warships.1),
         ];
-        // The warship classes are not counted yet.
-        args.extend(std::iter::repeat_n(Arg::from(0i64), 14));
+        // The warship classes, counted from the saved kills (no length limit on the text).
+        args.extend(p.warship_types.iter().map(|&n| Arg::from(i64::from(n))));
         text.push_str(&format(sunk, &args));
         text.push_str(&format(
             tail,

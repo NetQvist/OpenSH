@@ -176,16 +176,21 @@ pub enum Refusal {
     NotInFlotilla,
     /// An emblem the captain's renown gives no right to (`crate::emblems::may_carry`).
     NoEmblemRight,
+    /// Its days in the yard would move the departure to the war's last day or later
+    /// (`Career::refit_passes_war_end`; `The war ended!`, 1949).
+    WarOver,
 }
 
 impl Refusal {
     /// The data's menu string for the message, when it has one (`Not enough renown!` 48,
-    /// `You already have it!` 1780, `Cannot downgrade the submarine` 1967).
+    /// `You already have it!` 1780, `Cannot downgrade the submarine` 1967, `The war ended!`
+    /// 1949).
     pub fn string(&self) -> Option<u32> {
         match self {
             Refusal::NotEnoughRenown { .. } => Some(48),
             Refusal::AlreadyFitted => Some(1780),
             Refusal::Downgrade => Some(1967),
+            Refusal::WarOver => Some(1949),
             _ => None,
         }
     }
@@ -204,6 +209,7 @@ impl std::fmt::Display for Refusal {
             Refusal::NoRoom => write!(f, "no torpedo of the free load left to replace"),
             Refusal::NotInFlotilla => write!(f, "not a boat of the flotilla"),
             Refusal::NoEmblemRight => write!(f, "no right to this emblem yet"),
+            Refusal::WarOver => write!(f, "the war ends before the boat could sail"),
         }
     }
 }

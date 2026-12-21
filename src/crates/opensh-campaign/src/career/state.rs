@@ -226,7 +226,7 @@ impl Career {
     /// Moves the next departure after this stay's refits ([`departure_after_refits`]):
     /// the orders' start and the career date.
     pub fn reschedule_departure(&mut self) {
-        let next = departure_after_refits(self.planned, self.refit_days);
+        let next = self.departure_with(0);
         if let Some(o) = self.orders.as_mut() {
             o.start = next;
         }
@@ -256,14 +256,28 @@ impl Career {
             })
     }
 
-    /// Totals over the career: patrols, ships sunk, tonnage.
+    /// Totals over the career: patrols, ships sunk, tonnage (merchants and warships only,
+    /// [`Kill::counted`]).
     pub fn totals(&self) -> (usize, usize, f64) {
-        let ships = self.patrols.iter().map(|p| p.kills.len()).sum();
-        let tons = self
+        let (ships, tons) = self
             .patrols
             .iter()
-            .flat_map(|p| p.kills.iter().map(|k| k.tonnage))
-            .sum();
+            .map(PatrolRecord::counted)
+            .fold((0, 0.0), |(n, t), (pn, pt)| (n + pn, t + pt));
         (self.patrols.len(), ships, tons)
+    }
+
+    /// The departure this stay's refits plus `extra` more days in the yard would give
+    /// ([`departure_after_refits`]).
+    pub fn departure_with(&self, extra: u32) -> CampaignTime {
+        departure_after_refits(self.planned, self.refit_days.saturating_add(extra))
+    }
+
+    /// `extra` more days in the yard would move the departure to the war's last day
+    /// ([`WAR_END`]) or later: the dockyard refuses such a purchase (the career would sail
+    /// no more patrol).
+    pub fn refit_passes_war_end(&self, extra: u32) -> bool {
+        let (y, m, d, ..) = self.departure_with(extra).ymd_hm();
+        (y, m, d) >= WAR_END
     }
 }

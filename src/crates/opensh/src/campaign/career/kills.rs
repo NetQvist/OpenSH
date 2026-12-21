@@ -94,6 +94,7 @@ impl CareerRun {
                 tonnage: fig.tonnage,
                 renown_awarded: fig.renown,
                 time: t,
+                unit_type: fig.unit_type,
             };
             tracing::info!(
                 "career: sunk {} ({}), {:.0} t, renown {:.0}",
@@ -280,6 +281,7 @@ mod tests {
             tonnage,
             renown_awarded: 0.0,
             time: CampaignTime::from_ymd_hm(1941, 6, 1, 12, 0).unwrap(),
+            unit_type: None,
         }
     }
 

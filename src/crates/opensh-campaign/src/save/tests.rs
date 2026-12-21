@@ -35,6 +35,7 @@ fn a_career_round_trips() {
         tonnage: 1234.0,
         renown_awarded: 50.0,
         time: o.start.plus_minutes(90.0),
+        unit_type: None,
     });
     d.finish_patrol(&mut c, &t, o.start.plus_minutes(5000.0), 0.75, false);
     let text = to_text(&c, &stock());

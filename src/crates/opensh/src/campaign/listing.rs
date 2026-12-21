@@ -107,13 +107,15 @@ pub fn saved_career(path: &Path, c: &Career) -> SavedCareer {
                 hull: p.hull,
                 renown: p.renown,
                 objectives: p.objectives,
+                warship_types: p.warship_types(),
                 ..SavedPatrol::default()
             };
+            // Merchants and warships only: a submarine is no ship sunk (`Kill::counted`).
             for kill in &p.kills {
                 let slot = match kill.kind {
                     KillKind::Merchant => &mut sp.merchants,
-                    KillKind::Warship | KillKind::Submarine => &mut sp.warships,
-                    KillKind::Other => continue,
+                    KillKind::Warship => &mut sp.warships,
+                    KillKind::Submarine | KillKind::Other => continue,
                 };
                 slot.0 += 1;
                 slot.1 += kill.tonnage;

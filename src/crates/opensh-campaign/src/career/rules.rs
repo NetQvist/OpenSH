@@ -304,11 +304,23 @@ impl CareerRules {
             .unwrap_or(self.days_in_base)
     }
 
-    /// Days in the yard to repair the hull after a patrol: one per whole percent of hull
-    /// integrity lost (the stock patch readme: "1 day per percent of damage"), rounded to
-    /// the nearest percent. `hull` is the integrity at the end, 0..1.
+    /// Days in the yard to repair the hull after a patrol: 100 less the whole percent of
+    /// hull integrity left (*reference*; the stock patch readme: "1 day per percent of
+    /// damage"), so a part-percent of damage costs a full day (79.6 % left: 21 days).
+    /// `hull` is the integrity at the end, 0..1.
     pub fn repair_days(hull: f64) -> u32 {
-        ((1.0 - hull.clamp(0.0, 1.0)) * 100.0).round() as u32
+        // The small margin keeps a whole percent whole (0.29 × 100 is 28.999… in floats).
+        let left = (hull.clamp(0.0, 1.0) * 100.0 + 1e-9).floor();
+        (100.0 - left).max(0.0) as u32
+    }
+
+    /// The stay in base after a patrol, before purchases: the larger of `[TIME]
+    /// NbDaysInBase` (at least one day) and the repairs, the hull's
+    /// [`CareerRules::repair_days`] plus `equipment_days`, the yard days of the equipment
+    /// still damaged at the end (`CareerData::equipment_yard_days`).
+    pub fn stay_days(&self, hull: f64, equipment_days: u32) -> u32 {
+        let repairs = CareerRules::repair_days(hull).saturating_add(equipment_days);
+        self.base_days().max(1).max(repairs)
     }
 
     /// The rank after a rank test on the current balance (twoteam/behaviour_spec_two_team.md

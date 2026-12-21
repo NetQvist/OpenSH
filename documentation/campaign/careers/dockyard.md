@@ -8,16 +8,31 @@ qualifications are earned in port; boats are offered by date and flotilla, a new
 restarts the fits; fits are bought for renown with the data's date windows. Rules marked
 *ours* are guesses (`open-values.md`, "Career between patrols").
 
-- **Time in base** (*ours*; the
-  packs change `NbDaysInBase` for their shorter stays): the stay after a patrol is
-  `[TIME] NbDaysInBase` (stock 28, OAE 21, GWX 20) plus one day per whole percent of hull
-  integrity lost on the patrol (`CareerRules::repair_days`, rounded), set as the planned
-  departure (`Career::planned`); every purchase then adds its days in the yard on top
-  (`Career::refit_days`, `refit::departure_after_refits`): systems their category's
-  `DaysSpent` (1 to 3), guns their position's (2), a conning tower `[Z01] DaysSpent` (21),
-  torpedoes none, a new boat its type's `DaysSpentInBase` (28 in all sets; *ours*: the data
-  names no key for it). Whether the extras add to the
-  base stay, as here, or only lengthen it past it is open (`open-values.md`).
+- **Time in base** (the
+  packs change `NbDaysInBase` for their shorter stays): the stay after a patrol is the
+  larger of `[TIME] NbDaysInBase` (stock 28, OAE 21, GWX 20) and the repairs
+  (`CareerRules::stay_days`, *reference*): the hull's 100 less the whole percent of
+  integrity left (`CareerRules::repair_days`: 79.6 % left gives 21 days) plus the yard days
+  of every piece of equipment still damaged at the patrol's end
+  (`CareerData::equipment_yard_days`; the patrol's end hands the career the damaged items,
+  `PatrolTracker::damaged`). Each damaged item costs its refit section's `DaysSpent` (*data*;
+  `CareerData::slot_yard_days`, which section an item belongs to is *ours*): the deck gun
+  `[M01]`, the `n`-th flak gun the `n`-th flak position the tower carries, the sensors, the
+  decoy launcher and the snorkel the system section of their fit slot (`[EQUIP0]`..
+  `[EQUIP6]`), the batteries `[EQUIP1]`, the diesels `[EQUIP0]`; items with no refit table
+  (periscopes, pumps, rudders, ...) cost none. Every damaged item counts, manned or not
+  (*ours*). With 28 base days a patrol back with 15 % of the hull lost stays 28 days, one
+  with 40 % lost 40. The stay is set as the planned departure (`Career::planned`); every
+  purchase then adds its days in the yard after it (`Career::refit_days`,
+  `refit::departure_after_refits`, `Catalogue::days_for`): systems their category's
+  `DaysSpent` (1 to 3 in stock, up to 7 in OAE), guns their position's (2), a conning tower
+  `[Z01] DaysSpent` (21), torpedoes none, a new boat its type's `DaysSpentInBase` (28 in all
+  sets; *ours*: the data names no key for it).
+- **The war's end** (`Career::refit_passes_war_end`, `refit::Refusal::WarOver`): a purchase
+  whose days would move the departure to 8 May 1945 or later is refused with the data's
+  "The war ended!" (menu string 1949; `CareerRules` `WAR_END`); a torpedo, with no yard
+  days, still can be bought. A stay that by itself reaches that day ends the career as war
+  over ("Getting home and renown").
 - **Boat fit** (`opensh_sim::fit::BoatFit`, re-exported as `refit::BoatFit`): the one
   description of the player's boat that the career buys and the simulation reads: the
   conning tower (`[CONING_TYPE]` index), the gun on each position (`M01`, `A01`, `A02`,
@@ -55,7 +70,7 @@ restarts the fits; fits are bought for renown with the data's date windows. Rule
   `SpeedBoost`, `Energy`, `DaysSpent`) and emblems (below). `CareerData::offers(career)` lists everything with
   its price now, whether it is fitted and why it is refused (`refit::Refusal`: not yet,
   does not fit, already fitted 1780, downgrade 1967, not enough renown 48, no room, not a
-  boat of the flotilla, no right to the emblem yet). The page draws the fitted tower and guns over the boat from the
+  boat of the flotilla, no right to the emblem yet, the war ends first 1949). The page draws the fitted tower and guns over the boat from the
   tower's `conning_barracks_<tower>.cfg` (`ui/screens/career.md`, "Career pages"). `CareerData::buy(career, item)` changes the fit, the load or the
   boat, takes the renown, adds the item's days in the yard to the stay (the departure
   moves by them, "Time in base") and writes the captain's log. A new boat takes its year's standard fit, its

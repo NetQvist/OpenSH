@@ -45,8 +45,8 @@ pub const DECORATION_STRINGS: [u32; 10] =
     [1991, 1992, 1740, 1741, 1742, 1743, 1744, 1988, 1989, 1990];
 
 /// The further awards' rules: completed patrols for the badge, and the logged tonnage of
-/// one patrol of the career (completed or not) (twoteam/behaviour_spec_two_team.md 4.10
-/// (A); the data has no key).
+/// one patrol of the career (completed or not; merchants and warships, never submarines)
+/// (twoteam/behaviour_spec_two_team.md 4.10 (A); the data has no key).
 pub const BADGE_PATROLS: usize = 3;
 /// See [`BADGE_PATROLS`]: the tonnage of one patrol for the badge.
 pub const BADGE_TONNAGE: f64 = 10_000.0;
@@ -128,10 +128,8 @@ impl Career {
         let done = completed().count();
         let clean_hull = completed().filter(|p| p.hull >= 1.0).count();
         let no_deaths = completed().filter(|p| p.deaths == 0).count();
-        let big = self
-            .patrols
-            .iter()
-            .any(|p| p.kills.iter().map(|k| k.tonnage).sum::<f64>() >= BADGE_TONNAGE);
+        // Merchants and warships only: a submarine's tonnage is not logged.
+        let big = self.patrols.iter().any(|p| p.counted().1 >= BADGE_TONNAGE);
         let earned = [
             (BADGE, done >= BADGE_PATROLS && big),
             (
@@ -285,6 +283,35 @@ mod tests {
         assert_eq!((new[0].string(), new[1].string()), (1991, 1992));
         assert!(c.decorate(&scores, t).is_empty());
         assert_eq!(medal_scores(&Ini::default()).len(), 7);
+    }
+
+    /// Each patrol's earned renown counts once: three patrols of 1 500 make 4 500, one
+    /// decoration at 3 000, not a sum of the running totals (1 500 + 3 000 + 4 500).
+    #[test]
+    fn decorations_count_each_patrols_renown_once() {
+        use crate::career::{Kill, PatrolTracker};
+        use crate::radio::RadioSchedule;
+        let mut d = data();
+        d.medal_scores = vec![3000.0, 6000.0];
+        let mut c = d.new_career("K", 0, 0, vec![true; 17], 1).unwrap();
+        for n in 1..=3 {
+            let o = c.orders.clone().unwrap();
+            let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+            // 1 400 for the kill and the test data's 100 `CompletedPatrol`.
+            t.add_kill(Kill {
+                renown_awarded: 1400.0,
+                ..Kill::default()
+            });
+            d.finish_patrol(&mut c, &t, o.start.plus_minutes(600.0), 1.0, false);
+            assert_eq!(c.renown_earned, 1500.0 * f64::from(n));
+            let held: Vec<u8> = c
+                .decorations
+                .iter()
+                .map(|d| d.index)
+                .filter(|&i| usize::from(i) < MEDAL_COUNT)
+                .collect();
+            assert_eq!(held, if n < 2 { vec![] } else { vec![0] }, "patrol {n}");
+        }
     }
 
     #[test]

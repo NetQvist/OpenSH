@@ -338,6 +338,7 @@ fn kills_of(s: &Section, at: CampaignTime) -> Vec<Kill> {
                 tonnage: tons / count as f64,
                 renown_awarded: 0.0,
                 time: at,
+                unit_type: None,
             });
         }
     }

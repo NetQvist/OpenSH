@@ -15,7 +15,8 @@ in base (`refit_days`, `arrived`, `flotilla_since`, `planned`), `orders` (the ne
 `heading`, `boat`, `boat_name`, `station_hours`), `patrols` (each patrol done: `number`,
 `start`, `end`, `grid`, `base`, `boat`, `objectives`, `renown`, `hull` (0..1), `deaths`,
 `completed`, `kills` with `time`, `class`, `name`, `kind`, `side`, `tonnage`,
-`renown_awarded`), `fit` (tower, gun positions, slots, emblem picture), `barracks` (`men`,
+`renown_awarded`, `unit_type` (the class's `UnitType`; missing for an imported kill and in
+older saves: none)), `fit` (tower, gun positions, slots, emblem picture), `barracks` (`men`,
 `recruits`, each with name, grade, experience, patrols, qualifications, medals,
 compartment, wounds and bonuses; `tokens`, `tier`, `next_id`), `decorations`, `log` and
 `last_tanker` (the boat's last U-tanker supply, `null` without one; missing in older saves:

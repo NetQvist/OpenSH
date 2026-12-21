@@ -194,6 +194,19 @@ pub(crate) fn class_figures(vfs: &Vfs, catalog: &UnitCatalog, class: &str) -> Cl
         .unwrap_or_default()
 }
 
+/// The data slot names of the boat's equipment items that are damaged (any hit points lost,
+/// destroyed included), in the order of its equipment table: what the patrol's end hands the
+/// career for the yard days ([`PatrolTracker::damaged`]).
+pub(crate) fn damaged_equipment(state: &SimState, boat: UnitId) -> Vec<String> {
+    state
+        .damage
+        .equipment(boat)
+        .iter()
+        .filter(|e| state.damage.equipment_condition(boat, e.slot) < 1.0)
+        .map(|e| e.name.clone())
+        .collect()
+}
+
 /// The career side of a running patrol.
 #[derive(Debug)]
 pub struct CareerRun {
@@ -217,6 +230,9 @@ pub struct CareerRun {
     had_player: bool,
     /// The men's health at the last check (career id, health), for the end of the patrol.
     crew_health: Vec<(u32, opensh_sim::crew::Health)>,
+    /// The boat's equipment damaged at the last check (data slot names), for the stay in
+    /// base ([`PatrolTracker::damaged`]).
+    damaged: Vec<String>,
     /// The living world's generated objectives (line, done).
     world_objectives: Vec<(String, bool)>,
     /// The language of the headquarters messages (a mid-patrol save rebuilds the radio
@@ -259,6 +275,7 @@ pub struct SavedRun {
     credit_weapon: Vec<bool>,
     had_player: bool,
     crew_health: Vec<(u32, opensh_sim::crew::Health)>,
+    damaged: Vec<String>,
     world_objectives: Vec<(String, bool)>,
     grid_change: GridChange,
     abandon: Abandon,
@@ -324,6 +341,7 @@ impl CareerRun {
             figures: HashMap::new(),
             had_player: false,
             crew_health: Vec::new(),
+            damaged: Vec::new(),
             world_objectives: Vec::new(),
             lang: lang.to_string(),
             texts,
@@ -345,10 +363,14 @@ impl CareerRun {
     }
 
     /// Notes the player's hits among one tick's `events` (`state` after them): call after
-    /// every tick, before [`Self::after_tick`].
+    /// every tick, before [`Self::after_tick`]. On a check's tick it also notes the boat's
+    /// damaged equipment ([`damaged_equipment`]).
     pub fn note_hits(&mut self, state: &SimState, events: &[SimEvent]) {
         if let Some(player) = state.player() {
             self.credit.note(state, player, events);
+            if state.tick.seconds() >= self.next_check && state.units[player.index()].alive {
+                self.damaged = damaged_equipment(state, player);
+            }
         }
     }
 
@@ -422,6 +444,7 @@ impl CareerRun {
             credit_weapon: self.credit.weapon.clone(),
             had_player: self.had_player,
             crew_health: self.crew_health.clone(),
+            damaged: self.damaged.clone(),
             world_objectives: self.world_objectives.clone(),
             grid_change: self.grid_change.clone(),
             abandon: self.abandon.clone(),
@@ -443,6 +466,7 @@ impl CareerRun {
         };
         self.had_player = s.had_player;
         self.crew_health = s.crew_health;
+        self.damaged = s.damaged;
         self.world_objectives = s.world_objectives;
         self.grid_change = s.grid_change;
         self.abandon = s.abandon;
@@ -519,7 +543,9 @@ impl CareerRun {
                 let by_type = self
                     .figures
                     .get(&k.class)
-                    .and_then(|f| PennantKind::of_unit_type(f.unit_type?));
+                    .and_then(|f| f.unit_type)
+                    .or(k.unit_type)
+                    .and_then(PennantKind::of_unit_type);
                 let kind = by_type.or(match k.kind {
                     KillKind::Merchant => Some(PennantKind::Cargo),
                     KillKind::Warship | KillKind::Submarine => Some(PennantKind::War),
@@ -561,6 +587,12 @@ impl CareerRun {
         if !lost && !self.crew_health.is_empty() {
             self.career.crew_returned(&self.crew_health);
         }
+        // The equipment still damaged adds its yard days to the stay in base.
+        self.tracker.damaged = if lost {
+            Vec::new()
+        } else {
+            self.damaged.clone()
+        };
         let record =
             self.data
                 .finish_patrol_as(&mut self.career, &self.tracker, t, hull, lost, completed);

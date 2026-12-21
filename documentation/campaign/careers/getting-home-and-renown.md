@@ -38,14 +38,15 @@
 - **Renown accounting** (sunk tonnage, warship bonuses, orders
   carried out, losses with their deductions, from the data's rules):
   `RenownAccount::of(rules, kills, aircraft, objectives, lost)` gives the patrol's renown item by
-  item: merchants, warships and submarines, other kills (count, tonnage, renown: the unit's
+  item: merchants and warships (count, tonnage, renown: the unit's
   `RenownAwarded` × the side's `[RENOWN]` factor `NEUTRAL`/`ALLIED`/`AXIS`; the data's
-  warship bonus is the warships' larger `RenownAwarded`, no separate key), own-side ships
+  warship bonus is the warships' larger `RenownAwarded`, no separate key), submarines and
+  other kills (count and renown only), own-side ships
   sunk with their deduction (the `AXIS` multiple only: `WrongShipSunk` is read but has no
   effect), the orders carried out
   (`RenownReachGridObjCompleted`, `RenownPatrolGridObjCompleted`) and `CompletedPatrol`
-  (only for a patrol that ended docked at a friendly base and sank at least one ship or
-  aircraft; `finish_patrol_as` pays it only for a `completed` patrol). The aircraft the
+  (only for a patrol that ended docked at a friendly base and sank at least one merchant,
+  warship or aircraft; `finish_patrol_as` pays it only for a `completed` patrol). The aircraft the
   player shot down (`PatrolTracker::add_aircraft`, `AircraftKill`) pay like a ship, their
   class's `RenownAwarded` × the side's factor, scaled by the realism, in the account's
   `aircraft` line (`RenownAccount::with_aircraft`, the values *data*;
@@ -57,6 +58,20 @@
   (zeros kept) but unused, `MedalSettings` stays unused (meaning unknown). Every rules key is read from the set's `Basic.cfg`, a key
   it lacks from the base layer's copy (`Vfs::read_hidden_base`), only then from the stock
   constants; a value of 0 (OAE's `FirstRankRenown`, `NbMonthsInFlotilla`) is a value.
+- **Ships sunk and tonnage** (`Kill::counted`): only merchants and warships count as ships
+  sunk and in the logged tonnage (`PatrolRecord::counted`, `PatrolRecord::merchants`,
+  `PatrolRecord::warships`, `Career::totals`). A submarine sunk, or any other kill, pays its
+  renown but is no ship sunk, adds no tonnage (so nothing to the crew's experience and
+  tonnage medals or the U-boat badge's big patrol) and alone earns no `CompletedPatrol`.
+  A shared kill is credited by the rule of `flotilla-and-grids.md` ("Kills").
+- **Warship classes** (`PatrolRecord::warship_types`, `WARSHIP_TYPE_ROWS`): the patrol
+  history's 14 "Warship Types Sunk" rows (menu string 141) count the warships sunk by their
+  class's `UnitType` (*data*: the unit cfg's `[Unit] UnitType`, kept with each kill as it is
+  booked, `Kill::unit_type`), in the template's order (battleship 11, battlecruiser 10,
+  fleet carrier 9, escort carrier 8, heavy cruiser 7, light cruiser 6, auxiliary cruiser 13,
+  destroyer 4, destroyer escort 3, frigate 2, minelayer 12, minesweeper 5, corvette 1, patrol
+  craft 0; *ours*: matched by the rows' names against the roster's `[ClassNames] Type<n>`). An imported kill has
+  no class and counts in no row; the report text has no length limit.
 - **Realism scales renown**: every line of the
   account (kills, orders, `CompletedPatrol`, deductions) is paid at
   `0.25 + 0.75 × realism %` of its value (`CareerRules::realism_scale`, `RenownAccount::scaled`):
@@ -77,7 +92,8 @@
   test never takes. The crew's promotions and medals follow the patrol's renown and tonnage
   ("Between patrols"). `Career::renown_earned` sums the positive items of the patrols and
   scores the captain's decorations. The
-  next date is the return day plus the stay (below, "Time in base"), at a random hour and
+  next date is the return day plus the stay (`dockyard.md`, "Time in base": the larger of
+  `NbDaysInBase` and the hull and equipment repairs), at a random hour and
   minute (below). The boat follows the
   flotilla's dated entry when that boat is newer; the torpedo load is the year's default
   load. The next orders are set. The career ends when the boat is lost, when a single patrol

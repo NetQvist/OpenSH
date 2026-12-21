@@ -687,32 +687,166 @@ fn real_career_transfer_waiting() {
     }
 }
 
-/// The stay in base after a patrol is `[TIME] NbDaysInBase` (stock 28, the packs 21 and
-/// 20: the stock readme's minimum and the packs' changed value), plus a day per percent of
-/// hull lost; a new boat adds its type's days.
+/// The stay in base after a patrol is the larger of `[TIME] NbDaysInBase` (stock 28, the
+/// packs 21 and 20) and the repairs: 100 less the whole percent of hull left, plus the yard
+/// days of the equipment still damaged (each item its refit section's `DaysSpent`: the radar
+/// `[EQUIP4]` stock 1, OAE 5, GWX 1; the deck gun `[M01]` 2 in every set); a new boat adds
+/// its type's days.
 #[test]
 #[ignore]
 fn real_career_time_in_base() {
     for (label, vfs) in data_sets() {
         let data = CareerData::load(&vfs);
+        // (NbDaysInBase, the stay at 75 % hull, the stay with the radar and deck gun too).
         let expected = match label {
-            "stock" => 28,
-            "oae" => 21,
-            "gwx" => 20,
+            "stock" => (28, 28, 28),
+            "oae" => (21, 25, 32),
+            "gwx" => (20, 25, 28),
             _ => continue,
         };
-        assert_eq!(data.rules.base_days(), expected, "{label}");
-        let mut c = data
+        assert_eq!(data.rules.base_days(), expected.0, "{label}");
+        let c0 = data
             .new_career("Test", 0, 0, Vec::new(), 1)
             .expect("a career");
-        assert!(data.rules.new_boat_days(c.boat.0) > 0, "{label}");
-        let o = c.orders.clone().unwrap();
-        let t = PatrolTracker::new(o.clone(), RadioSchedule::default());
-        let end = o.start.plus_minutes(10.0 * 1440.0);
-        data.finish_patrol(&mut c, &t, end, 0.75, false);
-        let next = c.orders.as_ref().expect("next orders").start;
-        let days = next.0.div_euclid(1440) - end.0.div_euclid(1440);
-        assert_eq!(days, i64::from(expected) + 25, "{label}");
+        assert!(data.rules.new_boat_days(c0.boat.0) > 0, "{label}");
+        let stay = |damaged: &[&str]| {
+            let mut c = c0.clone();
+            let o = c.orders.clone().unwrap();
+            let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+            t.damaged = damaged.iter().map(|n| n.to_string()).collect();
+            let end = o.start.plus_minutes(10.0 * 1440.0);
+            data.finish_patrol(&mut c, &t, end, 0.75, false);
+            let next = c.orders.as_ref().expect("next orders").start;
+            next.0.div_euclid(1440) - end.0.div_euclid(1440)
+        };
+        assert_eq!(stay(&[]), expected.1, "{label}");
+        assert_eq!(stay(&["Radar", "DeckGun"]), expected.2, "{label}");
+        println!(
+            "{label}: base {} days; 75 % hull {} days; with radar and deck gun {} days",
+            expected.0, expected.1, expected.2
+        );
+    }
+}
+
+/// The captain's decorations come at the data's `[PLAYER_RENOWN] MedalScore0..6` on the
+/// renown earned, each patrol counted once (never a sum of the running totals), in every set:
+/// patrols paying a fixed earned renown give the k-th decoration on the first patrol whose
+/// earned total reaches `MedalScore<k>`.
+#[test]
+#[ignore]
+fn real_career_medals_on_earned_renown() {
+    use opensh_campaign::awards::MEDAL_COUNT;
+    use opensh_campaign::career::{Kill, RenownAccount};
+    for (label, vfs) in data_sets() {
+        let data = CareerData::load(&vfs);
+        let want: [f64; 7] = match label {
+            "stock" => [3000.0, 6000.0, 10000.0, 15000.0, 20000.0, 25000.0, 30000.0],
+            "oae" => [
+                8000.0, 15000.0, 30000.0, 50000.0, 80000.0, 100000.0, 150000.0,
+            ],
+            "gwx" => [3000.0, 7000.0, 15000.0, 25000.0, 37000.0, 50000.0, 80000.0],
+            _ => continue,
+        };
+        assert_eq!(data.medal_scores, want.to_vec(), "{label}");
+        let mut c = data
+            .new_career("Test", 0, 0, vec![true; 17], 1)
+            .expect("a career");
+        // About fifteen patrols to the top decoration.
+        let kill = Kill {
+            renown_awarded: (want[6] / 15.0).round(),
+            ..Kill::default()
+        };
+        let per_patrol = RenownAccount::of(
+            &data.rules,
+            std::slice::from_ref(&kill),
+            0,
+            (false, false),
+            false,
+        )
+        .positive;
+        assert!(per_patrol > 0.0, "{label}");
+        let (mut running_sum, mut patrols) = (0.0, 0);
+        while c.renown_earned < want[6] {
+            let Some(o) = c.orders.clone() else {
+                panic!("{label}: the career ended after {patrols} patrols");
+            };
+            let mut t = PatrolTracker::new(o.clone(), RadioSchedule::default());
+            t.add_kill(kill.clone());
+            data.finish_patrol(&mut c, &t, o.start.plus_minutes(10.0 * 1440.0), 1.0, false);
+            patrols += 1;
+            running_sum += c.renown_earned;
+            assert_eq!(c.renown_earned, per_patrol * f64::from(patrols), "{label}");
+            let held = c
+                .decorations
+                .iter()
+                .filter(|d| usize::from(d.index) < MEDAL_COUNT)
+                .count();
+            let due = want.iter().filter(|s| c.renown_earned >= **s).count();
+            assert_eq!(held, due, "{label}: patrol {patrols}");
+        }
+        let by_running_sum = want.iter().filter(|s| running_sum >= **s).count();
+        println!(
+            "{label}: {per_patrol:.0} earned a patrol: the top decoration ({:.0}) after {patrols} \
+             patrols (a sum of the running totals, {running_sum:.0}, would have given \
+             {by_running_sum} of 7)",
+            want[6]
+        );
+    }
+}
+
+/// The patrol history's "Warship Types Sunk" rows (menu string 141) are the 14 warship
+/// `UnitType`s in the order `WARSHIP_TYPE_ROWS` gives: each row's name is the roster's
+/// `[ClassNames] Type<n>` name of its type (a pack may rename one type in the roster).
+#[test]
+#[ignore]
+fn real_career_warship_type_rows() {
+    use opensh_campaign::career::WARSHIP_TYPE_ROWS;
+    use opensh_campaign::world::WorldTexts;
+    let norm = |s: &str| {
+        let k: String = s
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        k.strip_suffix('s').map_or(k.clone(), str::to_string)
+    };
+    for (label, vfs) in data_sets() {
+        let template = WorldTexts::load(&vfs, "en").text(141);
+        let parts: Vec<&str> = template.split('|').collect();
+        let head = parts
+            .iter()
+            .position(|p| norm(p) == "warshiptypessunk")
+            .unwrap_or_else(|| panic!("{label}: no warship types heading in {template:?}"));
+        let rows: Vec<String> = parts[head + 1..]
+            .iter()
+            .filter(|p| p.contains("%d"))
+            .map(|p| norm(p.split(':').next().unwrap_or("")))
+            .collect();
+        assert_eq!(rows.len(), 14, "{label}: {rows:?}");
+        let roster = vfs.read("data/Roster/English.cfg").expect("roster");
+        let roster = Ini::parse(&roster, Comments::Inline);
+        let name = |t: i32| norm(roster.get("ClassNames", &format!("Type{t}")).unwrap_or(""));
+        let mut matched = 0;
+        for (i, row) in rows.iter().enumerate() {
+            if *row == name(WARSHIP_TYPE_ROWS[i]) {
+                matched += 1;
+            } else {
+                // A renamed type matches no other type either.
+                assert!(
+                    (0..14).all(|t| name(t) != *row),
+                    "{label}: row {i} {row:?} is another type's name"
+                );
+                println!(
+                    "{label}: row {i} {row:?} against the roster's {:?}",
+                    name(WARSHIP_TYPE_ROWS[i])
+                );
+            }
+        }
+        assert!(
+            matched >= 13,
+            "{label}: {matched} of 14 rows match the roster"
+        );
+        println!("{label}: {matched} of 14 warship rows match the roster's names");
     }
 }
 

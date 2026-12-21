@@ -251,6 +251,58 @@ impl CareerData {
         Some(c)
     }
 
+    /// The yard days of the equipment still damaged at a patrol's end (`damaged`: the data
+    /// slot names of the boat's `[SUBMARINE<n>]` table), each item its own dockyard day cost
+    /// from the refit tables (*data*: the `DaysSpent` of the section that fits it,
+    /// [`CareerData::slot_yard_days`]); every damaged item counts, manned or not (*ours*).
+    pub fn equipment_yard_days(&self, career: &Career, damaged: &[String]) -> u32 {
+        damaged
+            .iter()
+            .map(|name| self.slot_yard_days(career, name))
+            .fold(0u32, u32::saturating_add)
+    }
+
+    /// The dockyard day cost of one damaged item by its data slot name (*ours*: which refit
+    /// section an item belongs to): the deck gun `[M01]`; flak gun `n` the `n`-th flak
+    /// position the boat's tower carries (`[A01]`.. `[S03]`, else `[A01]`); a sensor, the
+    /// decoy launcher or the snorkel the system section of its fit slot (`[EQUIP0]`..
+    /// `[EQUIP6]`); the batteries `[EQUIP1]`; the diesel engines the engine section
+    /// `[EQUIP0]`. Any other item (periscopes, pumps, rudders, ...) has no refit table and
+    /// costs no day; 0 too where the set has no such section.
+    pub fn slot_yard_days(&self, career: &Career, name: &str) -> u32 {
+        use crate::refit::{GunPos, Slot};
+        let cat = &self.catalogue;
+        let n = name.trim().to_ascii_lowercase();
+        if n == "deckgun" {
+            return cat.days_of(GunPos::M01.key());
+        }
+        if let Some(k) = n.strip_prefix("flakgun") {
+            let k = k.parse::<usize>().unwrap_or(1).max(1);
+            let flak: Vec<GunPos> = career
+                .fit
+                .guns
+                .keys()
+                .copied()
+                .filter(|p| *p != GunPos::M01)
+                .collect();
+            let pos = flak.get(k - 1).copied().unwrap_or(GunPos::A01);
+            return cat.days_of(pos.key());
+        }
+        let slot = opensh_sim::damage::equipment::fit_slot(name).or_else(|| {
+            if n == "forwardbatteries" {
+                Some(Slot::Batteries)
+            } else if n == "aftbatteries" {
+                Some(Slot::AftBatteries)
+            } else if n.ends_with("dieselengine") {
+                Some(Slot::SuperCharger)
+            } else {
+                None
+            }
+        });
+        slot.and_then(|s| cat.equipment.iter().find(|e| e.slots.contains(&s)))
+            .map_or(0, |e| e.days)
+    }
+
     /// Ends a patrol: the report and its renown, then the time in base (crew rest, refit
     /// and re-arm), the flotilla's boat and base for the new date, and the next orders.
     /// `hull` is the hull integrity at the end (0..1); `lost` ends the career.
@@ -325,17 +377,14 @@ impl CareerData {
         career.decorate(&self.medal_scores, end);
         career.further_awards(end);
         if !lost {
-            let tonnage: f64 = record.kills.iter().map(|k| k.tonnage).sum();
+            // Ships and tonnage: merchants and warships only (`Kill::counted`).
+            let (ships, tonnage) = record.counted();
             career.crew_after_patrol(
                 &self.crew,
                 &PatrolTally {
                     renown,
                     tonnage,
-                    ships: record
-                        .kills
-                        .iter()
-                        .filter(|k| matches!(k.kind, KillKind::Merchant | KillKind::Warship))
-                        .count() as u32,
+                    ships: ships as u32,
                     aircraft: tracker.aircraft_kills,
                     completed: record.completed,
                 },
@@ -352,9 +401,11 @@ impl CareerData {
             career.orders = None;
             return record;
         }
-        // Time in base: `NbDaysInBase` plus a day per percent of hull damage, from the
-        // return day; purchases add their days later (`Career::reschedule_departure`).
-        let days = i64::from(r.base_days().max(1) + CareerRules::repair_days(hull));
+        // Time in base from the return day: the larger of `NbDaysInBase` and the repairs
+        // (hull days and the yard days of the equipment still damaged); purchases add their
+        // days after it (`Career::reschedule_departure`).
+        let equipment = self.equipment_yard_days(career, &tracker.damaged);
+        let days = i64::from(r.stay_days(hull, equipment));
         let day0 = end.0.div_euclid(MINUTES_PER_DAY) + days;
         let number = career.patrols.len() as u32 + 1;
         let next = CampaignTime(day0 * MINUTES_PER_DAY + departure_minute(career.seed, number));

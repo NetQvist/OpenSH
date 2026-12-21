@@ -120,7 +120,19 @@ pub struct Kill {
     pub renown_awarded: f64,
     /// When.
     pub time: CampaignTime,
+    /// The class's `UnitType` (the unit cfg's `[Unit]`; warships 0..13), when it was known as
+    /// the kill was booked: the history's warship classes count by it
+    /// ([`PatrolRecord::warship_types`]). An imported kill has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_type: Option<i32>,
 }
+
+/// The `UnitType`s of the warship classes in the order of the patrol history's "Warship Types
+/// Sunk" rows (the menu template 141: battleship, battlecruiser, fleet carrier, escort
+/// carrier, heavy cruiser, light cruiser, auxiliary cruiser, destroyer, destroyer escort,
+/// frigate, minelayer, minesweeper, corvette, patrol craft; *ours*: matched by the rows'
+/// names against the roster's `[ClassNames] Type<n>` names, the same order in every set).
+pub const WARSHIP_TYPE_ROWS: [i32; 14] = [11, 10, 9, 8, 7, 6, 13, 4, 3, 2, 12, 5, 1, 0];
 
 /// An aircraft the player's boat shot down: it is paid like a ship, its own `RenownAwarded`
 /// times its side's `[RENOWN]` factor (twoteam/behaviour_spec_two_team.md 4.22 (A for the rule,
@@ -201,6 +213,14 @@ impl Kill {
     pub fn wrong(&self) -> bool {
         self.side == KillSide::Axis
     }
+
+    /// The kill counts as a ship sunk and in the logged tonnage: a merchant or a warship. A
+    /// submarine or any other kill pays its renown but stays out of the ship counts, the
+    /// tonnage (so out of crew experience and the tonnage awards) and the completed-patrol
+    /// test.
+    pub fn counted(&self) -> bool {
+        matches!(self.kind, KillKind::Merchant | KillKind::Warship)
+    }
 }
 
 /// Phase of a patrol.
@@ -276,6 +296,10 @@ pub struct PatrolTracker {
     /// ends the patrol too (the observer, 2026-12-14: the player may return to the old or
     /// the new base).
     pub old_base: Option<(f64, f64)>,
+    /// The boat's equipment still damaged at the end (the data slot names of its
+    /// `[SUBMARINE<n>]` table, `DeckGun`, `Radar`, ...): each adds its yard days to the stay
+    /// in base (`CareerData::equipment_yard_days`). The game sets it as the patrol ends.
+    pub damaged: Vec<String>,
     last: Option<CampaignTime>,
     was_inside: bool,
     radio: RadioSchedule,
@@ -300,6 +324,7 @@ impl PatrolTracker {
             bases: Vec::new(),
             arrival_ends: false,
             old_base: None,
+            damaged: Vec::new(),
             last: None,
             was_inside: false,
             radio,
@@ -466,11 +491,13 @@ pub struct PatrolRecord {
 pub struct RenownAccount {
     /// Merchants sunk: count, tonnage, renown (`RenownAwarded` × `ALLIED`/`NEUTRAL`).
     pub merchants: (usize, f64, f64),
-    /// Warships and submarines sunk: count, tonnage, renown (their larger `RenownAwarded`
-    /// is the data's warship bonus).
+    /// Warships sunk: count, tonnage, renown (their larger `RenownAwarded` is the data's
+    /// warship bonus).
     pub warships: (usize, f64, f64),
-    /// Anything else sunk: count, tonnage, renown.
-    pub other: (usize, f64, f64),
+    /// Submarines sunk: count and renown; no tonnage, no ship count ([`Kill::counted`]).
+    pub submarines: (usize, f64),
+    /// Anything else sunk: count and renown; no tonnage, no ship count.
+    pub other: (usize, f64),
     /// Own-side ships sunk: count and the deduction (the `AXIS` multiplier), already in the
     /// lines above.
     pub wrong: (usize, f64),
@@ -479,8 +506,9 @@ pub struct RenownAccount {
     pub aircraft: (usize, f64),
     /// Orders carried out: `RenownReachGridObjCompleted` + `RenownPatrolGridObjCompleted`.
     pub orders: f64,
-    /// `CompletedPatrol`: only for a boat docked at the end with at least one ship or
-    /// aircraft sunk (twoteam/behaviour_spec_two_team.md 4.3 (D/A)).
+    /// `CompletedPatrol`: only for a boat docked at the end with at least one merchant,
+    /// warship or aircraft sunk (twoteam/behaviour_spec_two_team.md 4.3 (D/A)); a submarine
+    /// or another kill alone does not qualify.
     pub completed: f64,
     /// The sum.
     pub total: f64,
@@ -493,10 +521,12 @@ impl RenownAccount {
     /// The account with every line paid at `scale` of its value (the realism share,
     /// [`CareerRules::realism_scale`]).
     pub fn scaled(mut self, scale: f64) -> Self {
-        for line in [&mut self.merchants, &mut self.warships, &mut self.other] {
+        for line in [&mut self.merchants, &mut self.warships] {
             line.2 *= scale;
         }
-        self.aircraft.1 *= scale;
+        for line in [&mut self.submarines, &mut self.other, &mut self.aircraft] {
+            line.1 *= scale;
+        }
         self.wrong.1 *= scale;
         self.orders *= scale;
         self.completed *= scale;
@@ -517,14 +547,19 @@ impl RenownAccount {
         let mut a = RenownAccount::default();
         for k in kills {
             let r = k.renown(rules);
-            let line = match k.kind {
-                KillKind::Merchant => &mut a.merchants,
-                KillKind::Warship | KillKind::Submarine => &mut a.warships,
-                KillKind::Other => &mut a.other,
+            // Merchants and warships count with their tonnage; the rest pay renown only.
+            let (ship, uncounted) = match k.kind {
+                KillKind::Merchant => (Some(&mut a.merchants), None),
+                KillKind::Warship => (Some(&mut a.warships), None),
+                KillKind::Submarine => (None, Some(&mut a.submarines)),
+                KillKind::Other => (None, Some(&mut a.other)),
             };
-            line.0 += 1;
-            line.1 += k.tonnage;
-            line.2 += r;
+            if let Some(line) = ship {
+                *line = (line.0 + 1, line.1 + k.tonnage, line.2 + r);
+            }
+            if let Some(line) = uncounted {
+                *line = (line.0 + 1, line.1 + r);
+            }
             a.positive += r.max(0.0);
             if k.wrong() {
                 a.wrong.0 += 1;
@@ -537,11 +572,12 @@ impl RenownAccount {
         if objectives.1 {
             a.orders += rules.patrol_grid;
         }
-        if !lost && (!kills.is_empty() || aircraft > 0) {
+        if !lost && (a.merchants.0 + a.warships.0 > 0 || aircraft > 0) {
             a.completed = rules.completed_patrol;
         }
         a.positive += (a.orders + a.completed).max(0.0);
-        a.total = a.merchants.2 + a.warships.2 + a.other.2 + a.orders + a.completed;
+        a.total =
+            a.merchants.2 + a.warships.2 + a.submarines.1 + a.other.1 + a.orders + a.completed;
         a
     }
 
@@ -566,9 +602,27 @@ impl PatrolRecord {
         self.sum(|k| k.kind == KillKind::Merchant)
     }
 
-    /// Warships (submarines included) sunk and their tonnage.
+    /// Warships sunk and their tonnage (submarines are not among them, [`Kill::counted`]).
     pub fn warships(&self) -> (usize, f64) {
-        self.sum(|k| matches!(k.kind, KillKind::Warship | KillKind::Submarine))
+        self.sum(|k| k.kind == KillKind::Warship)
+    }
+
+    /// Ships sunk and their logged tonnage: merchants and warships ([`Kill::counted`]).
+    pub fn counted(&self) -> (usize, f64) {
+        self.sum(Kill::counted)
+    }
+
+    /// The warships sunk by class, in the history's row order ([`WARSHIP_TYPE_ROWS`]): each
+    /// kill counts in the row of its class's `UnitType`; a kill without one (imported) counts
+    /// in none.
+    pub fn warship_types(&self) -> [u32; 14] {
+        let mut rows = [0u32; 14];
+        for t in self.kills.iter().filter_map(|k| k.unit_type) {
+            if let Some(i) = WARSHIP_TYPE_ROWS.iter().position(|&r| r == t) {
+                rows[i] += 1;
+            }
+        }
+        rows
     }
 
     fn sum(&self, pick: impl Fn(&Kill) -> bool) -> (usize, f64) {

@@ -61,6 +61,9 @@ pub struct SavedPatrol {
     pub merchants: (u32, f64),
     /// Warships sunk and tonnage.
     pub warships: (u32, f64),
+    /// Warships sunk by class, in the order of the history's "Warship Types Sunk" rows
+    /// (`opensh_campaign::career::WARSHIP_TYPE_ROWS`).
+    pub warship_types: [u32; 14],
     /// Hull integrity 0..1.
     pub hull: f64,
     /// Renown of the patrol.
