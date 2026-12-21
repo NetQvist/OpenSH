@@ -96,6 +96,18 @@ real-data group `real_memory` (`opensh/tests/real_memory.rs`) holds the headless
 plus the unit models near the boat under 150 MB of heap at load, less than 24 MB of
 growth over 600 s at flank and 300 MB private, on stock, OAE and GWX.
 
+**Long patrols.** A patrol of any length keeps its heap flat: the heap's least-squares slope
+from simulated day 10 to the end stays under 1 MB per simulated day (*ours*, an open
+point). Two soaks check it: the career soak's long mode (`OPENSH_SOAK_DAYS=60`, a whole
+patrol of 60 days or more in each set and start year) and the open-sea soak
+(`real_memory_slow_open_sea_soak_heap_slope`, run only with
+`OPENSH_MEMORY_SOAK=<set>:<year>[:<days>]`: the headless patrol at 50N 15W for weeks,
+without career and captain). Both report the heap by tag and the simulation's tables, and
+where the growth went (`simulation/performance-long-patrols.md`, "Patrols of any length").
+In a career patrol the simulation's state is the small part (1.4 MB of tables after the
+first hour of an OAE start, with some 80 units in play): the heap is the patrol's data and
+the classes met, and it follows the traffic.
+
 **Worst-case peaks (OAE, window 1280x720, Vulkan, release `memtrack` build).**
 Private bytes (heap table peak in brackets):
 

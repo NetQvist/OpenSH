@@ -1,8 +1,9 @@
 # Simulation performance: long patrols
 
 How a long patrol's cost and memory follow the units in play rather than every unit it ever
-streamed in. The tick's other costs and the measuring harness: `performance.md`; the career
-soak that measures these: `documentation/game/tests.md`, "Soak".
+streamed in, and the soaks that hold a patrol of any length to a written bound on its heap.
+The tick's other costs and the measuring harness: `performance.md`; the career soak that
+measures these: `documentation/game/tests.md`, "Soak".
 
 - **Long patrols** (the career soak with every tick timed, `documentation/game/tests.md`,
   "Soak"; GWX 1942 seed 1, four simulated days out of Brest towards the Caribbean, and
@@ -269,3 +270,76 @@ soak that measures these: `documentation/game/tests.md`, "Soak".
   over 1 ms whose slowest part is the streaming GWX 1491 (20.1 s in all) → 720 (1.7 s),
   stock 292 (9.4 s) → 169 (2.1 s); stock reached ×730 → ×783 asking for ×1024. The first
   day of a GWX patrol is the harbour's (×160–163 either way).
+
+## Patrols of any length
+
+OpenSH runs a patrol of any length without an engine fault, and its heap does not climb with
+the days. The goal the soaks check: a whole patrol of 60 or more simulated days, headless,
+asking for the set's highest compression all the way, in each set (stock, OAE, GWX) and
+start year (1940, 1942, 1943). It passes with no engine fault (a combat loss is a valid
+outcome, `ended=lost_in_combat`) and the heap's slope from day 10 to the end within the
+bound below.
+
+- **The bound**: 1 MB per simulated day (`HEAP_SLOPE_BOUND_MB` in `opensh/tests/stress_soak.rs`
+  and `real_memory.rs`; *ours*, an open point: 60 MB over a 60-day patrol, under half the
+  heap an OAE patrol holds after its first hour). The slope is the least-squares line
+  through the hourly heap samples from day 10 on (`SLOPE_FROM_DAY`: the first days hold the
+  harbour, the first traffic and the class data filling), checked once that window spans
+  5 days (`SLOPE_MIN_DAYS`); a shorter run reports its slope from day 1, unchecked
+  (`heap_slope_short` in the summary). `OPENSH_SOAK_HEAP_BOUND` changes the career soak's
+  bound for a run.
+- **The career soak's long mode** (`OPENSH_SOAK_DAYS=<days>`; `tools/soak.py` passes the
+  environment through): the orders' hours on station are the goal's, so the boat keeps to
+  her grid; once the goal day has passed the run sets them to 0, the station is done at the
+  next update inside the grid and she goes home. The player's limited-fuel switch is off
+  (a 60-day patrol at the transit's full speed outlasts the tanks). The run counts as
+  stuck only 30 days past the goal (`LONG_RETURN_DAYS`; `OPENSH_SOAK_MAX_DAYS` overrides
+  it), and adds a save → load round trip at half the goal (`long patrol`). The summary
+  says `goal=met` or `goal=short` (lost before the goal day: valid, try another seed),
+  `heap_slope` (MB per day) and the problem `HEAP SLOPE` above the bound.
+- **Where the heap goes**: after the first hour the summary lists the heap by the
+  allocator's tags (the process's, data opening included) and the simulation's tables and
+  message log (their clones: lengths, not capacity; the counter is process-wide, so an
+  estimate). At the end of each simulated day the run keeps the same figures, and the
+  summary splits the growth over the slope's window (in a shorter run, from its middle day
+  to its last) into the state, the message log and the rest (the patrol's campaign and
+  world, the class data and caches, spare capacity), with the tags and tables that grew
+  most.
+- **Runs cut short**: each simulated day a `soak-day` line (heap, units in play and in the
+  state, the slope so far) goes to stderr, which `tools/soak.py` writes to the run's log as
+  it comes, and with `OPENSH_SOAK_OUT` the hours so far (heap, units in play, rows, wall
+  time) go to `<set>-<year>-<seed>.progress.txt`, so a run stopped early keeps its slope.
+- **One or two at a time**: `OPENSH_SOAK_DAYS=60 RAYON_NUM_THREADS=2 python tools/soak.py
+  --sets gwx --years 1943 --jobs 1`. `RAYON_NUM_THREADS` caps the worker pool of a run on a
+  shared machine; the step's results do not depend on the thread count. The time is the
+  harbour's and the traffic's: the harbour hours of an OAE start cost 1-3 wall minutes each
+  on a machine shared with builds, the open sea a few seconds.
+- **The open-sea soak** (`real_memory_slow_open_sea_soak_heap_slope`,
+  `opensh/tests/real_memory.rs`, run only with `OPENSH_MEMORY_SOAK=<set>:<year>[:<days>]`,
+  60 days unless named): the headless patrol without the career and its captain at 50N 15W
+  from 1 June of the year, 200 km of traffic, the boat at slow on a box course (6-hour
+  legs, `LEG_HOURS`), the heap sampled each simulated hour against the same bound. It
+  measures the world's and the simulation's growth apart from the captain's fights, and
+  runs at about two to three wall minutes a simulated day with two runs on a machine
+  shared with builds (16 days: 31 min OAE, 42 min stock).
+
+Measured (release build on a machine shared with other builds; heap above the data opening):
+
+| Run | Days | End | Heap after the first hour → end (MB) | Slope (MB/day) | Heap per unit in play, first → last quarter (MB) |
+|---|---|---|---|---|---|
+| career, stock 1940 seed 1 | 4.8 | home, but the hull lost at the berth (below) | 64.9 → 72.9 | +1.33 from day 1; second half +1.4 | 0.99 → 0.96 |
+| career, OAE 1943 seed 1 | 1.9 | lost in combat at 46.7 h | 151.6 → 169.1 | +17.0 from day 1; second half +12.2 | 1.21 → 1.22 |
+| open sea, stock 1942 | 16 | ran its days (264 units in the state) | 46.1 (day 1) → 54.8 | **+0.44 over days 10-16** (checked) | — |
+| open sea, OAE 1942 | 16 | ran its days (214 units in the state) | 72.1 (day 1) → 67.4 | **+0.36 over days 10-16** (checked) | — |
+
+The heap follows the traffic: over the stock career run's days 2-4 it grew 4.6 MB while the
+units in play rose from 2 to 50 (the state's tables +1.0 MB, damage, sensors, fire and ASW
+the most; the rest +3.6 MB; by tag untagged +2.1, simulation +1.8, parsed scene files
++0.7), and the heap per unit in play stayed flat in both career runs. After the first hour of the OAE start the state's
+tables hold 1.4 MB; the heap is the patrol's data (allocator tags: untagged 98, parsed
+scene files 30, campaign 18, simulation 15 MB).
+
+Open: the 60-day runs of every set and year (one or two at a time) have not run yet. The
+stock 1940 boat foundered at her berth as the patrol ended (114.7 h, flooding forward, no
+enemy action in the last two hours, after two of the soak's tows): the soak counts it as a
+`LOST` problem; its cause is not yet known.

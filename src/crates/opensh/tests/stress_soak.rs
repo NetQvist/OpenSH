@@ -23,7 +23,13 @@
 //! `OPENSH_SOAK_STATION_HOURS` (the orders' hours on station, default the data's),
 //! `OPENSH_SOAK_OUT` (a folder for the summary file, else none), `OPENSH_SOAK_DUMP` (a file
 //! for the state's hash every simulated hour and the end state's save text, to compare
-//! two builds). The last stdout line starting
+//! two builds), `OPENSH_SOAK_DAYS` (a long patrol: the boat stays on station until that many
+//! simulated days have passed, then goes home; the fuel unlimited; the run may last
+//! `OPENSH_SOAK_DAYS` + 30 days unless `OPENSH_SOAK_MAX_DAYS` says otherwise),
+//! `OPENSH_SOAK_HEAP_BOUND` (the heap's slope bound, MB per simulated day, default
+//! [`HEAP_SLOPE_BOUND_MB`]). Each simulated day a `soak-day` line goes to stderr and, with
+//! `OPENSH_SOAK_OUT`, the hours so far to `<run>.progress.txt`, so a run cut short still
+//! leaves its measurements. The last stdout line starting
 //! `SOAK ` is the machine-readable summary.
 #![allow(clippy::float_cmp, clippy::unwrap_used)]
 
@@ -133,6 +139,20 @@ const TEAM_FLOODING: f64 = 0.005;
 /// Progress window for the stuck check (s), and the least distance made good in it (m).
 const STUCK_WINDOW_S: f64 = 3.0 * 3600.0;
 const STUCK_MIN_M: f64 = 1500.0;
+
+/// The heap's slope is fitted from this simulated day on: the first days hold the harbour,
+/// the first traffic and the caches filling (*ours*).
+const SLOPE_FROM_DAY: f64 = 10.0;
+/// The least span of hourly samples past [`SLOPE_FROM_DAY`] for the slope check (days;
+/// *ours*): shorter runs report the slope without checking it.
+const SLOPE_MIN_DAYS: f64 = 5.0;
+/// The written bound on the heap's slope over a long patrol (MB per simulated day; *ours*,
+/// an open point: a patrol of any length must not run out of memory, and 1 MB a day is 60
+/// MB over a 60-day patrol, under a tenth of the headless patrol's heap budget).
+const HEAP_SLOPE_BOUND_MB: f64 = 1.0;
+/// Simulated days a long patrol (`OPENSH_SOAK_DAYS`) may take past its goal to get home
+/// before the run counts as stuck (*ours*).
+const LONG_RETURN_DAYS: f64 = 30.0;
 
 // ---------------------------------------------------------------------------------------
 // Warnings: every `warn!`/`error!` of the run, caught by a tracing layer.
@@ -270,6 +290,10 @@ struct RunSpec {
     seed: u64,
     max_days: f64,
     station_hours: Option<u32>,
+    /// A long patrol: on station until this many simulated days have passed.
+    goal_days: Option<f64>,
+    /// The heap's slope bound (MB per simulated day).
+    heap_bound: f64,
 }
 
 fn spec() -> RunSpec {
@@ -280,13 +304,22 @@ fn spec() -> RunSpec {
             .ok()
             .and_then(|v| v.trim().parse::<f64>().ok())
     };
+    let goal_days = num("OPENSH_SOAK_DAYS").filter(|d| *d > 0.0);
     RunSpec {
         set: parts.first().copied().unwrap_or("stock").to_string(),
         year: parts.get(1).and_then(|y| y.parse().ok()).unwrap_or(1940),
         seed: parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(1),
-        max_days: num("OPENSH_SOAK_MAX_DAYS").unwrap_or(40.0),
+        max_days: max_days(goal_days, num("OPENSH_SOAK_MAX_DAYS")),
         station_hours: num("OPENSH_SOAK_STATION_HOURS").map(|h| h as u32),
+        goal_days,
+        heap_bound: num("OPENSH_SOAK_HEAP_BOUND").unwrap_or(HEAP_SLOPE_BOUND_MB),
     }
+}
+
+/// Simulated days before the run counts as stuck: as asked, else 40, or a long patrol's
+/// goal and [`LONG_RETURN_DAYS`] to get home.
+fn max_days(goal_days: Option<f64>, asked: Option<f64>) -> f64 {
+    asked.unwrap_or_else(|| goal_days.map_or(40.0, |g| g + LONG_RETURN_DAYS))
 }
 
 fn root_of(set: &str) -> Option<PathBuf> {
@@ -1528,6 +1561,205 @@ struct Hour {
     systems: Vec<(&'static str, f64)>,
 }
 
+/// The heap at the end of hour `i` (index) as (simulated day, MB) samples.
+fn heap_samples(hours: &[Hour]) -> Vec<(f64, f64)> {
+    hours
+        .iter()
+        .enumerate()
+        .map(|(i, h)| ((i + 1) as f64 / 24.0, mb(h.heap)))
+        .collect()
+}
+
+/// The heap's least-squares slope over a window of hourly samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Slope {
+    mb_per_day: f64,
+    /// The window's first and last sample (simulated days).
+    from: f64,
+    to: f64,
+    samples: usize,
+}
+
+impl Slope {
+    fn text(&self) -> String {
+        format!(
+            "{:+.2} MB/day over days {:.1}-{:.1} ({} samples)",
+            self.mb_per_day, self.from, self.to, self.samples
+        )
+    }
+}
+
+/// The least-squares slope of (day, MB) samples from day `from` on (`None` with fewer than
+/// two samples or no spread in time). A straight fit, so a busy last hour weighs no more
+/// than a quiet one.
+fn heap_slope(samples: &[(f64, f64)], from: f64) -> Option<Slope> {
+    let w: Vec<(f64, f64)> = samples.iter().copied().filter(|p| p.0 >= from).collect();
+    if w.len() < 2 {
+        return None;
+    }
+    let n = w.len() as f64;
+    let mx = w.iter().map(|p| p.0).sum::<f64>() / n;
+    let my = w.iter().map(|p| p.1).sum::<f64>() / n;
+    let sxx: f64 = w.iter().map(|p| (p.0 - mx).powi(2)).sum();
+    if sxx <= 0.0 {
+        return None;
+    }
+    let sxy: f64 = w.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum();
+    Some(Slope {
+        mb_per_day: sxy / sxx,
+        from: w[0].0,
+        to: w[w.len() - 1].0,
+        samples: w.len(),
+    })
+}
+
+/// The heap at the end of a simulated day: in all, by the allocator's tags, and the
+/// simulation's tables (bytes).
+#[derive(Debug, Clone)]
+struct DayMark {
+    day: usize,
+    heap: usize,
+    by_tag: Vec<(&'static str, usize)>,
+    tables: Vec<(&'static str, usize)>,
+}
+
+/// The heap's mark now (`heap`: the run's heap above its base).
+fn day_mark(day: usize, heap: usize, state: &SimState, log: &EventLog) -> DayMark {
+    DayMark {
+        day,
+        heap,
+        by_tag: report()
+            .by_tag
+            .iter()
+            .map(|(t, b)| (t.name(), *b))
+            .collect(),
+        tables: state_tables(state, log),
+    }
+}
+
+/// A mark's heap, its largest tags and tables (MB).
+fn mark_line(when: &str, m: &DayMark) -> String {
+    let top = |v: &[(&'static str, usize)]| {
+        let mut v: Vec<(&'static str, usize)> = v.to_vec();
+        v.sort_by_key(|p| std::cmp::Reverse(p.1));
+        v.iter()
+            .filter(|(_, b)| *b >= 50_000)
+            .take(10)
+            .map(|(n, b)| format!("{n} {:.1}", *b as f64 / 1e6))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!(
+        "heap {when}: {:.1} MB; by tag (MB, the process): {}; tables (MB, clones): {}",
+        mb(m.heap),
+        top(&m.by_tag),
+        top(&m.tables)
+    )
+}
+
+/// The heap a clone of `v` takes (bytes). The counter is process-wide: what another thread
+/// allocates meanwhile (the streaming's worker) counts too, so read it as an estimate.
+fn clone_bytes<T: Clone>(v: &T) -> usize {
+    let before = report().total;
+    let copy = std::hint::black_box(v.clone());
+    let after = report().total;
+    drop(copy);
+    after.saturating_sub(before)
+}
+
+/// The heap the simulation's tables and the message log take (their clones, bytes).
+fn state_tables(state: &SimState, log: &EventLog) -> Vec<(&'static str, usize)> {
+    let s = state;
+    vec![
+        ("units", clone_bytes(&s.units)),
+        ("bodies", clone_bytes(&s.bodies)),
+        ("classes", clone_bytes(&s.classes)),
+        ("physics", clone_bytes(&s.physics)),
+        ("weapons", clone_bytes(&s.weapons)),
+        ("tdc", clone_bytes(&s.tdc)),
+        ("damage", clone_bytes(&s.damage)),
+        ("sensors", clone_bytes(&s.sensors)),
+        ("ai", clone_bytes(&s.ai)),
+        ("asw", clone_bytes(&s.asw)),
+        ("sea", clone_bytes(&s.sea)),
+        ("crew", clone_bytes(&s.crew)),
+        ("avoid", clone_bytes(&s.avoid)),
+        ("collisions", clone_bytes(&s.collisions)),
+        ("air", clone_bytes(&s.air)),
+        ("guns", clone_bytes(&s.guns)),
+        ("land", clone_bytes(&s.land)),
+        ("searchlights", clone_bytes(&s.searchlights)),
+        ("fittings", clone_bytes(&s.fittings)),
+        ("fire", clone_bytes(&s.fire)),
+        ("convoy", clone_bytes(&s.convoy)),
+        ("seabed", clone_bytes(&s.seabed)),
+        ("mission", clone_bytes(&s.mission)),
+        ("supplies", clone_bytes(&s.supplies)),
+        ("hazards", clone_bytes(&s.hazards)),
+        ("detail", clone_bytes(&s.detail)),
+        ("state in all", clone_bytes(s)),
+        ("message log", clone_bytes(log)),
+    ]
+}
+
+/// The heap's growth from day mark `a` to `b`: in all, the tags and the tables that grew
+/// most, and what the tables do not hold (the patrol's campaign and world, the caches).
+fn growth_lines(a: &DayMark, b: &DayMark) -> Vec<String> {
+    let days = (b.day - a.day) as f64;
+    let delta = |x: &[(&'static str, usize)], y: &[(&'static str, usize)]| {
+        let mut out: Vec<(&'static str, f64)> = y
+            .iter()
+            .map(|(name, after)| {
+                let before = x.iter().find(|(n, _)| n == name).map_or(0, |p| p.1);
+                (*name, (*after as f64 - before as f64) / 1e6)
+            })
+            .filter(|(_, d)| d.abs() >= 0.005)
+            .collect();
+        out.sort_by(|p, q| q.1.abs().total_cmp(&p.1.abs()));
+        out
+    };
+    let list = |v: &[(&'static str, f64)]| {
+        v.iter()
+            .take(10)
+            .map(|(n, d)| format!("{n} {d:+.2}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let heap = (b.heap as f64 - a.heap as f64) / 1e6;
+    let tables = delta(&a.tables, &b.tables);
+    let state = tables
+        .iter()
+        .find(|(n, _)| *n == "state in all")
+        .map_or(0.0, |p| p.1);
+    let log = tables
+        .iter()
+        .find(|(n, _)| *n == "message log")
+        .map_or(0.0, |p| p.1);
+    vec![
+        format!(
+            "heap growth days {}-{}: {heap:+.1} MB ({:+.2} MB/day); the state {state:+.2}, the message log {log:+.2}, the rest (patrol, caches) {:+.2} MB",
+            a.day,
+            b.day,
+            heap / days,
+            heap - state - log
+        ),
+        format!(
+            "heap growth by tag (MB): {}",
+            list(&delta(&a.by_tag, &b.by_tag))
+        ),
+        format!(
+            "heap growth by table (MB, clones): {}",
+            list(
+                &tables
+                    .iter()
+                    .copied()
+                    .filter(|(n, _)| *n != "state in all")
+                    .collect::<Vec<_>>()
+            )
+        ),
+    ]
+}
+
 /// Tick times (µs) in buckets 5 % apart: quantiles without keeping every tick.
 #[derive(Debug, Clone)]
 struct TickHist {
@@ -1759,7 +1991,17 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         start.flotilla, start.entry, start.year, start.month, start.boat, start.base_name
     ));
     let model = realism_model(&vfs);
-    let realism = opensh::config::defaults(&model).realism;
+    let mut realism = opensh::config::defaults(&model).realism;
+    if spec.goal_days.is_some() {
+        // A long patrol outlasts the tanks at the transit's speed: the player's realism
+        // switch for limited fuel is off, as a player sets it for a long patrol.
+        if let Some(i) = opensh_sim::realism::KEYS
+            .iter()
+            .position(|k| *k == "LimitedFuel")
+        {
+            realism[i] = false;
+        }
+    }
     let launch = Launch::Career(CareerLaunch {
         start,
         realism,
@@ -1777,7 +2019,9 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         .as_mut()
         .and_then(|p| p.career_mut())
         .expect("career run");
-    if let Some(h) = spec.station_hours {
+    // A long patrol stays on station until its goal day; the run then sends her home.
+    let long_hours = spec.goal_days.map(|g| (g * 24.0).ceil() as u32);
+    if let Some(h) = spec.station_hours.or(long_hours) {
         run.tracker.orders.station_hours = h;
     }
     let orders = run.tracker.orders.clone();
@@ -1909,6 +2153,16 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
     // Other hulls' contacts with a quay or pier wall: (contacts, with damage), the hulls.
     let mut ai_walls = (0usize, 0usize);
     let mut ai_wall_hulls: BTreeMap<String, usize> = BTreeMap::new();
+    // A long patrol: sent home once its goal day has passed.
+    let mut sent_home = false;
+    // The heap by tag and the simulation's tables at the end of each simulated day.
+    let mut day_marks: Vec<DayMark> = Vec::new();
+    let progress = std::env::var_os("OPENSH_SOAK_OUT").map(|d| {
+        PathBuf::from(d).join(format!(
+            "{}-{}-{}.progress.txt",
+            spec.set, spec.year, spec.seed
+        ))
+    });
     loop {
         let sim_before = session.state.tick.seconds();
         step(&mut session, &mut pilot, home, start_at);
@@ -2103,6 +2357,17 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         if phases.last().is_some_and(|(p, _)| *p != board.phase) {
             phases.push((board.phase, now));
         }
+        if let Some(goal) = spec.goal_days
+            && !sent_home
+            && now >= goal * 86_400.0
+        {
+            // The goal day has passed: the station is done at the next update inside the
+            // grid (at once when she is there), and she goes home.
+            if let Some(run) = session.patrol.as_mut().and_then(|p| p.career_mut()) {
+                run.tracker.orders.station_hours = 0;
+            }
+            sent_home = true;
+        }
         if let Some(p) = session.state.player() {
             max_integrity_loss = max_integrity_loss.max(1.0 - session.state.damage.integrity(p));
         }
@@ -2152,6 +2417,49 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 rows: session.state.units.len(),
                 heap: report().total.saturating_sub(heap_base),
             });
+            // What the heap holds once the harbour is loaded: its tags and the tables.
+            if hours.len() == 1 {
+                let mark = day_mark(0, hours[0].heap, &session.state, &session.log);
+                sum.lines.push(mark_line("after the first hour", &mark));
+            }
+            // A simulated day: the heap's tags and the tables, a progress line, and the hours
+            // so far in the progress file (a run cut short keeps its measurements).
+            if hours.len().is_multiple_of(24) {
+                let day = hours.len() / 24;
+                day_marks.push(day_mark(
+                    day,
+                    hours[hours.len() - 1].heap,
+                    &session.state,
+                    &session.log,
+                ));
+                let samples = heap_samples(&hours);
+                let slope = heap_slope(&samples, SLOPE_FROM_DAY)
+                    .or_else(|| heap_slope(&samples, 1.0))
+                    .map_or("-".to_string(), |s| s.text());
+                let last = &hours[hours.len() - 1];
+                let line = format!(
+                    "soak-day {day}: heap {:.1} MB, {} units in play, {} in the state; slope {slope}",
+                    mb(last.heap),
+                    last.units,
+                    last.rows
+                );
+                eprintln!("{line}");
+                if let Some(path) = &progress {
+                    let mut text = format!("{line}\nhour heap_mb units rows wall_s\n");
+                    for (i, h) in hours.iter().enumerate() {
+                        let _ = writeln!(
+                            text,
+                            "{} {:.2} {} {} {:.2}",
+                            i + 1,
+                            mb(h.heap),
+                            h.units,
+                            h.rows,
+                            h.wall_s
+                        );
+                    }
+                    let _ = std::fs::write(path, text);
+                }
+            }
             // Where a tick's time goes, every 12 hours (on a copy; not in the hour's time).
             if hours.len() % 12 == 2 {
                 profiles.push((
@@ -2204,6 +2512,10 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
             Some("attacking")
         } else if !checked.contains(&"dived") && matches!(pilot.mode, Mode::Dived { .. }) {
             Some("dived")
+        } else if !checked.contains(&"long patrol")
+            && spec.goal_days.is_some_and(|g| now >= g * 0.5 * 86_400.0)
+        {
+            Some("long patrol")
         } else if !checked.contains(&"returning")
             && board.phase == PatrolPhase::Returning
             && now - phases.last().map_or(0.0, |p| p.1) > 3600.0
@@ -2436,6 +2748,52 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
                 "MEMORY: the heap grows beyond the traffic ({growth:+.1} MB per simulated day in the second half)"
             ));
         }
+        // The heap's slope from day [`SLOPE_FROM_DAY`] on, against the written bound; a
+        // shorter run reports its slope from the second day on, unchecked.
+        let samples = heap_samples(&hours);
+        match heap_slope(&samples, SLOPE_FROM_DAY) {
+            Some(s) if s.to - s.from >= SLOPE_MIN_DAYS => {
+                sum.lines.push(format!(
+                    "heap slope {} (bound {:.1} MB/day)",
+                    s.text(),
+                    spec.heap_bound
+                ));
+                sum.key
+                    .insert("heap_slope", format!("{:+.2}", s.mb_per_day));
+                if s.mb_per_day > spec.heap_bound {
+                    sum.problems.push(format!(
+                        "HEAP SLOPE: {} above the bound of {:.1} MB per simulated day",
+                        s.text(),
+                        spec.heap_bound
+                    ));
+                }
+            }
+            _ => {
+                if let Some(s) = heap_slope(&samples, 1.0) {
+                    sum.lines.push(format!(
+                        "heap slope {} (unchecked: under {SLOPE_MIN_DAYS:.0} days past day {SLOPE_FROM_DAY:.0})",
+                        s.text()
+                    ));
+                    sum.key
+                        .insert("heap_slope_short", format!("{:+.2}", s.mb_per_day));
+                }
+            }
+        }
+        // Where the heap went over the slope's window (or the second half of a shorter
+        // run): the allocator's tags and the simulation's tables, first day mark → last.
+        let from_day = if hours.len() as f64 / 24.0 >= SLOPE_FROM_DAY + SLOPE_MIN_DAYS {
+            SLOPE_FROM_DAY as usize
+        } else {
+            hours.len() / 48
+        };
+        let first = day_marks.iter().find(|m| m.day >= from_day.max(1));
+        if let (Some(a), Some(b)) = (first, day_marks.last())
+            && b.day > a.day
+        {
+            for line in growth_lines(a, b) {
+                sum.lines.push(line);
+            }
+        }
         let log = session.log.len();
         sum.lines
             .push(format!("session: {events_seen} events, {log} log lines"));
@@ -2517,6 +2875,18 @@ fn soak(spec: &RunSpec, root: &Path) -> Summary {
         ));
         sum.key.insert("reached_x", format!("{reached:.0}"));
         sum.key.insert("drops", c.drops.to_string());
+    }
+
+    // A long patrol's goal: met, or the patrol ended before it (a combat loss is valid).
+    if let Some(goal) = spec.goal_days {
+        let met = sim_s >= goal * 86_400.0;
+        sum.lines.push(format!(
+            "long patrol: goal {goal:.0} days {}; simulated {:.1} days",
+            if met { "met" } else { "not reached" },
+            sim_s / 86_400.0
+        ));
+        sum.key
+            .insert("goal", if met { "met" } else { "short" }.into());
     }
 
     // The end, the career pages and the next patrol.
@@ -2917,4 +3287,71 @@ fn stress_soak_harbour_profile() {
         );
     }
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn heap_slope_fits_a_line_from_the_window_day_on() {
+    // 2 MB/day after a jump in the first days: the jump stays out of the window.
+    let samples: Vec<(f64, f64)> = (1..=24 * 20)
+        .map(|h| {
+            let d = f64::from(h) / 24.0;
+            (d, if d < 10.0 { 10.0 * d } else { 50.0 + 2.0 * d })
+        })
+        .collect();
+    let s = heap_slope(&samples, 10.0).unwrap();
+    assert!((s.mb_per_day - 2.0).abs() < 1e-9, "{s:?}");
+    assert_eq!(s.samples, 24 * 10 + 1);
+    assert!((s.from - 10.0).abs() < 1e-9 && (s.to - 20.0).abs() < 1e-9);
+    // Flat with hourly noise: no slope.
+    let flat: Vec<(f64, f64)> = (1..=24 * 30)
+        .map(|h| {
+            (
+                f64::from(h) / 24.0,
+                70.0 + if h % 2 == 0 { 0.5 } else { -0.5 },
+            )
+        })
+        .collect();
+    assert!(heap_slope(&flat, 10.0).unwrap().mb_per_day.abs() < 0.01);
+}
+
+#[test]
+fn heap_slope_needs_two_samples_spread_in_time() {
+    assert!(heap_slope(&[], 0.0).is_none());
+    assert!(heap_slope(&[(11.0, 5.0)], 10.0).is_none());
+    assert!(heap_slope(&[(1.0, 5.0), (2.0, 6.0)], 10.0).is_none());
+    assert!(heap_slope(&[(12.0, 5.0), (12.0, 6.0)], 10.0).is_none());
+}
+
+#[test]
+fn heap_growth_is_split_into_the_state_the_log_and_the_rest() {
+    let mark = |day, heap, state, log| DayMark {
+        day,
+        heap,
+        by_tag: vec![("other", heap)],
+        tables: vec![
+            ("sensors", state / 2),
+            ("state in all", state),
+            ("message log", log),
+        ],
+    };
+    let lines = growth_lines(
+        &mark(10, 60_000_000, 4_000_000, 1_000_000),
+        &mark(20, 70_000_000, 6_000_000, 1_000_000),
+    );
+    assert!(lines[0].contains("+10.0 MB (+1.00 MB/day)"), "{}", lines[0]);
+    assert!(lines[0].contains("the state +2.00"), "{}", lines[0]);
+    assert!(
+        lines[0].contains("the rest (patrol, caches) +8.00"),
+        "{}",
+        lines[0]
+    );
+    assert!(lines[2].contains("sensors +1.00"), "{}", lines[2]);
+    assert!(!lines[2].contains("message log"), "{}", lines[2]);
+}
+
+#[test]
+fn a_long_patrol_runs_past_its_goal_before_counting_as_stuck() {
+    assert_eq!(max_days(None, None), 40.0);
+    assert_eq!(max_days(Some(60.0), None), 90.0);
+    assert_eq!(max_days(Some(60.0), Some(70.0)), 70.0);
 }
