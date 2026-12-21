@@ -26,6 +26,7 @@ use opensh_assets::{AssetCache, TextureAsset};
 use opensh_core::color::srgb_u8_to_linear;
 use opensh_formats::container::ObjectId;
 use opensh_formats::controllers::{self, PropertyTree, Value};
+use opensh_render::effects::{EffectChoice, NodeChoice, StrengthScaling};
 use opensh_render::scene::{ColorSpace, TextureData};
 use opensh_render::{
     DataBitmap, DataEffect, DataEffectId, DataEmitter, Renderer, ShellTrace, ShipFireEffects,
@@ -238,6 +239,7 @@ impl DataEffectSet {
             by_node: HashMap::new(),
             textures: HashMap::new(),
             queued: Vec::new(),
+            choice_links: Vec::new(),
         };
         let Ok(library) = cache.scene(vfs, PARTICLE_LIBRARY) else {
             return b.set;
@@ -451,13 +453,31 @@ impl DataEffectSet {
         {
             b.set.burning_oil = b.effect(cache, &library, node);
         }
-        // The launchers' linked effects come last, so the effects above keep their place
-        // (and their textures' sprite slots) whatever the launchers link.
-        b.queued_launchers(cache);
-        // The ships' recoloured fires launch what the library's fires do.
+        // The launchers' linked effects and the choices' alternatives come last, so the
+        // effects above keep their place (and their textures' sprite slots) whatever they
+        // link; each may link more of either.
+        while !(b.queued.is_empty() && b.choice_links.is_empty()) {
+            b.queued_launchers(cache);
+            b.queued_choices(cache, &library);
+        }
+        // The ships' recoloured fires launch and choose what the library's fires do.
         for (id, copy) in copies {
             if let Some(launchers) = b.set.launchers.get(&id).cloned() {
                 b.set.launchers.insert(copy, launchers);
+            }
+            let choices: Vec<Vec<NodeChoice>> = b.set.effects[usize::from(id.0)]
+                .1
+                .emitters
+                .iter()
+                .map(|e| e.choices.clone())
+                .collect();
+            for (e, c) in b.set.effects[usize::from(copy.0)]
+                .1
+                .emitters
+                .iter_mut()
+                .zip(choices)
+            {
+                e.choices = c;
             }
         }
         b.set
@@ -787,6 +807,124 @@ fn tree_of(c: &opensh_formats::scene::Controller, class: &str) -> Option<Propert
     controllers::decode(c).ok()?.tree().cloned()
 }
 
+/// The nodes of one effect with their choices and strength records
+/// (`documentation/rendering/effects/particles.md`, "Choices and strength").
+struct EffectTree {
+    /// Each node depth first in file order (the root first): its id, its parent within
+    /// the effect, its offset from the root (engine frame, metres), its choice and its
+    /// strength record.
+    nodes: Vec<TreeNode>,
+}
+
+struct TreeNode {
+    id: ObjectId,
+    parent: Option<ObjectId>,
+    offset: Vec3,
+    choice: Option<particle_gen::ChoiceRecord>,
+    scaling: Option<StrengthScaling>,
+}
+
+impl EffectTree {
+    fn read(scene: &opensh_formats::scene::Scene, root: ObjectId) -> Self {
+        let nodes = particle_gen::effect_nodes(scene, root)
+            .into_iter()
+            .map(|(id, offset, parent)| TreeNode {
+                id,
+                parent,
+                offset,
+                choice: particle_gen::choice(scene, id),
+                scaling: particle_gen::scalable(scene, id).map(|r| strength_scaling(scene, &r)),
+            })
+            .collect();
+        Self { nodes }
+    }
+
+    /// The index of node `id`.
+    fn index(&self, id: ObjectId) -> Option<usize> {
+        self.nodes.iter().position(|n| n.id == id)
+    }
+
+    /// The indices from `id` up to the root (`id`'s first).
+    fn path(&self, id: ObjectId) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut at = self.index(id);
+        while let Some(i) = at {
+            // A node seen twice (a ring) ends the walk.
+            if out.contains(&i) {
+                break;
+            }
+            out.push(i);
+            at = self.nodes[i].parent.and_then(|p| self.index(p));
+        }
+        out
+    }
+
+    /// The choices on the nodes from the root down to `node`, the root's first (their
+    /// alternatives linked later, [`Builder::queued_choices`]).
+    fn choices_of(&self, node: ObjectId) -> Vec<NodeChoice> {
+        let mut path = self.path(node);
+        path.reverse();
+        path.into_iter()
+            .filter_map(|i| {
+                let n = &self.nodes[i];
+                let c = n.choice?;
+                Some(NodeChoice {
+                    node: u16::try_from(i).ok()?,
+                    offset: n.offset,
+                    choice: EffectChoice {
+                        under: c.under,
+                        // *Our reading*: the data's length unit, as the node offsets.
+                        height: c.height * UNIT_METRES,
+                        alternative: None,
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// The strength record on `node` or the nearest node above it.
+    fn scaling_of(&self, node: ObjectId) -> Option<StrengthScaling> {
+        self.path(node)
+            .into_iter()
+            .find_map(|i| self.nodes[i].scaling)
+    }
+
+    /// The choices with an alternative: the carrying node's index and the linked node.
+    fn links(&self) -> impl Iterator<Item = (u16, ObjectId)> + '_ {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| Some((u16::try_from(i).ok()?, n.choice?.alternative?)))
+    }
+}
+
+/// The renderer's strength scaling of a `ScalableParticleEffect` record on a node of
+/// `scene`: factor `Scale` on the source value, no offset (*reference*: the record holds
+/// none), the `GlobalScale` factors, the emission disc in metres and the cone in radians,
+/// and the pull towards the `MoveTo` node: that node's own offset from its parent (*our
+/// reading*: in all three sets the link names a node just above the smoke it moves).
+fn strength_scaling(
+    scene: &opensh_formats::scene::Scene,
+    r: &particle_gen::ScalableRecord,
+) -> StrengthScaling {
+    StrengthScaling {
+        factor: r.scale,
+        offset: 0.0,
+        life: r.global.life,
+        density: r.global.density,
+        velocity: r.global.velocity,
+        weight: r.global.weight,
+        size: r.global.size,
+        spin: r.global.spin,
+        radius: r.emission_area[0] * UNIT_METRES,
+        cone: r.emission_area[1].to_radians(),
+        move_to: r
+            .move_to
+            .and_then(|id| scene.node(id))
+            .map_or(Vec3::ZERO, |n| frame::point(n.translation)),
+    }
+}
+
 struct Builder<'a> {
     vfs: &'a Vfs,
     set: DataEffectSet,
@@ -796,6 +934,9 @@ struct Builder<'a> {
     /// Registered effects of the particle and material libraries whose launchers are still
     /// to be read ([`Builder::queued_launchers`]).
     queued: Vec<(ObjectId, DataEffectId)>,
+    /// Choices whose alternative is still to be registered ([`Builder::queued_choices`]):
+    /// the effect, the node of it carrying the choice and the linked node.
+    choice_links: Vec<(DataEffectId, u16, ObjectId)>,
 }
 
 impl Builder<'_> {
@@ -810,10 +951,16 @@ impl Builder<'_> {
             return *id;
         }
         let gens = particle_gen::effect(library, node);
+        let tree = EffectTree::read(library, node);
         let effect = DataEffect {
             emitters: gens
                 .iter()
-                .map(|g| self.emitter(cache, library, g))
+                .map(|g| {
+                    let mut e = self.emitter(cache, library, g);
+                    e.choices = tree.choices_of(g.node);
+                    e.scaling = tree.scaling_of(g.node);
+                    e
+                })
                 .collect(),
             under_water: particle_gen::under_water(library, node),
         }
@@ -823,6 +970,12 @@ impl Builder<'_> {
             self.set.effects.push((name, effect));
             DataEffectId((self.set.effects.len() - 1) as u16)
         });
+        if let Some(id) = id {
+            self.choice_links.extend(
+                tree.links()
+                    .map(|(index, alternative)| (id, index, alternative)),
+            );
+        }
         // Registered before its launchers' links are read: an effect launching itself (or a
         // ring of them) links the one already registered.
         self.by_node.insert(node, id);
@@ -845,6 +998,37 @@ impl Builder<'_> {
             next += 1;
             if let Some(scene) = library_scene(self.vfs, cache, node) {
                 self.launchers(cache, &scene, node, id);
+            }
+        }
+        self.queued.clear();
+    }
+
+    /// Registers the alternatives of the queued choices (in the particle or material
+    /// library, else in `library`) and links them into their effects' choices. An
+    /// alternative that draws nothing is logged and plays nothing.
+    fn queued_choices(&mut self, cache: &mut AssetCache, library: &opensh_formats::scene::Scene) {
+        let links = std::mem::take(&mut self.choice_links);
+        for (id, index, node) in links {
+            let alternative = match library_scene(self.vfs, cache, node) {
+                Some(scene) => self.effect(cache, &scene, node),
+                None if library.node(node).is_some() => self.effect(cache, library, node),
+                None => None,
+            };
+            if alternative.is_none() {
+                tracing::warn!(
+                    "effect {}: its choice's alternative draws nothing; plays nothing",
+                    self.set.effects[usize::from(id.0)].0
+                );
+                continue;
+            }
+            let effect = &mut self.set.effects[usize::from(id.0)].1;
+            for c in effect
+                .emitters
+                .iter_mut()
+                .flat_map(|e| e.choices.iter_mut())
+                .filter(|c| c.node == index)
+            {
+                c.choice.alternative = alternative;
             }
         }
     }
@@ -906,12 +1090,17 @@ impl Builder<'_> {
                 data_bitmap(b, &s, sprite)
             })
             .collect();
+        let mut bitmaps: Vec<DataBitmap> = bitmaps;
+        for b in &mut bitmaps {
+            b.full_density = !p.density_modifier;
+        }
         DataEmitter {
             offset: g.offset,
             life: if p.life_time > 0.0 { p.life_time } else { 1.0 },
             radius: p.emission_area[0] * UNIT_METRES,
             cone: p.emission_area[1].to_radians(),
             bitmaps,
+            ..DataEmitter::default()
         }
     }
 
@@ -1040,6 +1229,9 @@ pub fn data_bitmap(
         wind: b.wind_coef,
         spin_variation: b.spin_variation.to_radians() * s.spin,
         start: b.time_to_start[0],
+        // Thinned by the density setting; the effects of the particle library take their
+        // generator's flag (`Builder::emitter`).
+        full_density: false,
     }
 }
 

@@ -13,7 +13,8 @@ pub(crate) struct Along<'a> {
     /// The source's frame (its offsets, directions and emission disc) → render frame.
     pub rotation: Quat,
     pub seed: u32,
-    /// Particle density setting: thins the births evenly (the lattice stays put).
+    /// Particle density setting: thins the births evenly (the lattice stays put) of the
+    /// bitmaps whose generators the data flags for it ([`DataBitmap::density`]).
     pub density: f32,
     /// Wind (m/s, horizontal): carries each bitmap by its `WindCoef`.
     pub wind: Vec3,
@@ -49,12 +50,15 @@ pub(crate) fn emit_along(
     e: &Along<'_>,
     out: &mut Vec<Particle>,
 ) {
-    let keep = e.density.clamp(0.0, 1.0);
     let split = e.split.max(1);
-    if keep <= 0.0 || !(e.now.is_finite() && e.rotation.is_finite()) {
+    if !(e.now.is_finite() && e.rotation.is_finite()) {
         return;
     }
     for (bi, b) in bitmaps.iter().enumerate() {
+        let keep = b.density(e.density).clamp(0.0, 1.0);
+        if keep <= 0.0 {
+            continue;
+        }
         let life_max = b.life + b.life_variation.abs();
         let cap = if b.max > 0 {
             b.max as f32 / b.life.max(1e-3)

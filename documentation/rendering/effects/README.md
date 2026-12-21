@@ -46,6 +46,10 @@ renderer.set_effects(Some(&EffectsFrame {
   particles: the white-out, below); `strength` 1 = a torpedo warhead; `age` in
   seconds; `duration()` says when it is over. Water effects start at `position.y` (the
   caller puts it on the sea surface).
+- `PointEffectKind::Data(id)` plays a registered data effect (`Renderer::set_data_effects`):
+  its choices may swap it for another by its height above the sea, and the particle-density
+  setting thins only the generators the data flags (`particles.md`, "Choices, strength and
+  density").
 - `SmokeKind`: `Funnel` (a thin dark wisp, drifts), `Fire` (flames + black column); `velocity`
   is the ship's, so the plume trails behind a moving ship in the relative wind.
   `Renderer::set_funnel_smoke(FunnelSmokeLook)` sets the funnel smoke's life, opacity, colour

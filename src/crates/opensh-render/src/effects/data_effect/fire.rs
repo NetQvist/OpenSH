@@ -102,7 +102,6 @@ pub(crate) fn emit_fire(
     if !(e.time.is_finite() && intensity > 0.0 && e.origin.is_finite()) {
         return;
     }
-    let density = e.density.clamp(0.05, 1.0);
     let keep = 0.3 + 0.7 * intensity;
     let thin = (-e.out_for.max(0.0) / SMOKE_OUT_THINNING).exp();
     let moved = Vec3::new(e.velocity.x, 0.0, e.velocity.z);
@@ -125,6 +124,8 @@ pub(crate) fn emit_fire(
             } else {
                 1.0
             };
+            // The density setting thins the generators the data flags for it.
+            let density = b.density(e.density).clamp(0.05, 1.0);
             let rate = b.rate * sources * density;
             let life_max = b.life + b.life_variation.abs();
             if !(rate > 0.0 && life_max > 0.0) {

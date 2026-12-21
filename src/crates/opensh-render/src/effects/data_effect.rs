@@ -46,6 +46,10 @@ pub const ADDITIVE_RADIANCE: f32 = 3.0;
 /// Most particles one bitmap of one effect makes (before the density setting).
 pub const MAX_PER_BITMAP: u32 = 400;
 
+/// How many times one played effect may be swapped for its alternative in a row (an
+/// alternative that chooses again; *ours*: no set chains them, this only stops a loop).
+pub const MAX_CHOICE_HOPS: u8 = 3;
+
 /// Seconds a data effect lasts at most (its generators' lives plus their particles'), the
 /// cap of [`DataEffect::duration`].
 pub const MAX_DURATION: f32 = 60.0;
@@ -131,9 +135,19 @@ pub struct DataBitmap {
     pub spin_variation: f32,
     /// Seconds after the generator's start it begins.
     pub start: f32,
+    /// The particle-density setting leaves it whole: its generator is not one the data
+    /// flags for thinning (`IsDensityModifierActive` false: halos, flashes, flat patches).
+    pub full_density: bool,
 }
 
 impl DataBitmap {
+    /// The share of its particles the particle-density setting `setting` keeps: the
+    /// setting itself, or all of them when the data leaves this generator whole
+    /// ([`Self::full_density`]).
+    pub fn density(&self, setting: f32) -> f32 {
+        if self.full_density { 1.0 } else { setting }
+    }
+
     /// The colour at share `t` of the life (linear; white without keys).
     pub fn colour_at(&self, t: f32) -> Vec3 {
         let k = &self.colours;
@@ -201,6 +215,172 @@ pub struct DataEmitter {
     pub radius: f32,
     pub cone: f32,
     pub bitmaps: Vec<DataBitmap>,
+    /// The data's `EffectChoices` on the nodes from the effect's root down to this
+    /// generator's node, the root's first ([`EffectChoice`]; every emitter carries the
+    /// root's).
+    pub choices: Vec<NodeChoice>,
+    /// How it grows with a source value (the data's `ScalableParticleEffect` on its node or
+    /// the nearest node above it; `None`: it has none).
+    pub scaling: Option<StrengthScaling>,
+}
+
+/// Where a played effect is swapped for another by its height (the data's
+/// `EffectChoices`): with [`Self::under`], an effect below [`Self::height`] is replaced;
+/// without it, one above. The replacement plays at the same point; an empty link plays
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectChoice {
+    /// `Water.Under`.
+    pub under: bool,
+    /// `Water.Height` (m above the sea).
+    pub height: f32,
+    /// `Water.Alternative` (`None`: plays nothing).
+    pub alternative: Option<DataEffectId>,
+}
+
+/// What an [`EffectChoice`] makes of an effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chosen {
+    /// It plays as it is.
+    Keep,
+    /// It is replaced by this effect (`None`: by nothing).
+    Replace(Option<DataEffectId>),
+}
+
+impl EffectChoice {
+    /// The choice for an effect `height` m above the sea (a height that is not finite keeps
+    /// it).
+    pub fn choose(&self, height: f32) -> Chosen {
+        let swap = if self.under {
+            height < self.height
+        } else {
+            height > self.height
+        };
+        if swap {
+            Chosen::Replace(self.alternative)
+        } else {
+            Chosen::Keep
+        }
+    }
+}
+
+/// An [`EffectChoice`] on one node of an effect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NodeChoice {
+    /// Which node of the effect carries it (0: the root; then depth first in file order).
+    pub node: u16,
+    /// The node's offset from the effect's point (m, the effect's frame).
+    pub offset: Vec3,
+    pub choice: EffectChoice,
+}
+
+/// How a generator grows with a source value (the data's `ScalableParticleEffect`): at
+/// scale `k` ([`StrengthScaling::scale`]) each of its values is `target × k + own × (1 −
+/// k)`, the target its own value times the factor here; the emission disc and cone blend
+/// towards the record's; the generator moves `k ×` [`Self::move_to`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StrengthScaling {
+    /// The factor on the source value (`Scale`).
+    pub factor: f32,
+    /// Subtracted from the source value times the factor (0: the data has none).
+    pub offset: f32,
+    /// The target factors on life, rate, speed, weight, size and spin (`GlobalScale`).
+    pub life: f32,
+    pub density: f32,
+    pub velocity: f32,
+    pub weight: f32,
+    pub size: f32,
+    pub spin: f32,
+    /// The emission disc's radius (m) and the cone's half-angle (radians) at full scale.
+    pub radius: f32,
+    pub cone: f32,
+    /// How far the generator moves at full scale (m, the effect's frame): towards the
+    /// node the record's `MoveTo` links (zero without one).
+    pub move_to: Vec3,
+}
+
+impl Default for StrengthScaling {
+    fn default() -> Self {
+        Self {
+            factor: 1.0,
+            offset: 0.0,
+            life: 1.0,
+            density: 1.0,
+            velocity: 1.0,
+            weight: 1.0,
+            size: 1.0,
+            spin: 1.0,
+            radius: 0.0,
+            cone: 0.0,
+            move_to: Vec3::ZERO,
+        }
+    }
+}
+
+/// The blend share of a source `value` under `factor` and `offset`: `value × factor −
+/// offset`, held to 0 … 1 (0 when not finite).
+pub fn strength_scale(value: f32, factor: f32, offset: f32) -> f32 {
+    let k = value * factor - offset;
+    if k.is_finite() {
+        k.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+impl StrengthScaling {
+    /// The blend share for a source `value` ([`strength_scale`]).
+    pub fn scale(&self, value: f32) -> f32 {
+        strength_scale(value, self.factor, self.offset)
+    }
+
+    fn ok(&self) -> bool {
+        [
+            self.factor,
+            self.offset,
+            self.life,
+            self.density,
+            self.velocity,
+            self.weight,
+            self.size,
+            self.spin,
+            self.radius,
+            self.cone,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+            && self.move_to.is_finite()
+    }
+}
+
+impl DataEmitter {
+    /// The generator as a source `value` grows it ([`StrengthScaling`]): `None` (no source,
+    /// or the source is gone) or no scaling of its own leaves it as the data has it.
+    pub fn scaled(&self, value: Option<f32>) -> DataEmitter {
+        let mut g = self.clone();
+        let (Some(value), Some(s)) = (value, self.scaling) else {
+            return g;
+        };
+        let k = s.scale(value);
+        let blend = |own: f32, target: f32| target * k + own * (1.0 - k);
+        let by = |f: f32| blend(1.0, f);
+        g.radius = blend(self.radius, s.radius);
+        g.cone = blend(self.cone, s.cone);
+        g.offset = self.offset + s.move_to * k;
+        for b in &mut g.bitmaps {
+            b.life *= by(s.life);
+            b.life_variation *= by(s.life);
+            b.rate *= by(s.density);
+            b.speed *= by(s.velocity);
+            b.speed_variation *= by(s.velocity);
+            b.weight *= by(s.weight);
+            b.weight_variation *= by(s.weight);
+            b.size *= by(s.size);
+            b.size_variation *= by(s.size);
+            b.spin_variation *= by(s.spin);
+        }
+        g
+    }
 }
 
 /// The generators of one effect of the data.
@@ -221,12 +401,24 @@ impl DataEffect {
             if !(e.life.is_finite() && e.life > 0.0) {
                 e.life = 1.0;
             }
+            e.choices
+                .retain(|c| c.offset.is_finite() && c.choice.height.is_finite());
+            e.scaling = e.scaling.filter(StrengthScaling::ok);
             if !(e.radius.is_finite() && e.cone.is_finite() && e.offset.is_finite()) {
                 e.bitmaps.clear();
             }
         }
         self.emitters.retain(|e| !e.bitmaps.is_empty());
         self
+    }
+
+    /// The choice on the effect's root (every emitter carries it), if it has one.
+    pub fn root_choice(&self) -> Option<EffectChoice> {
+        self.emitters
+            .first()
+            .and_then(|e| e.choices.first())
+            .filter(|c| c.node == 0)
+            .map(|c| c.choice)
     }
 
     /// Seconds until the last particle is gone (at most `MAX_DURATION`).

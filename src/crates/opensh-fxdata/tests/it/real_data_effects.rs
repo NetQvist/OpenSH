@@ -195,3 +195,222 @@ fn real_data_effects_launchers_link_effects_that_load() {
     });
     println!("effect launchers per set: {counts:?}");
 }
+
+/// The effects' choices and strength records (`EffectChoices`, `ScalableParticleEffect`):
+/// every one sits in the effect libraries (stock 9 and 6, OAE 14 and 7, GWX 13 and 13),
+/// every choice's height is 0 or 5 and its link, where it has one, names an effect that
+/// draws; the loaded effects carry them (the zone effects' splinter blasts swap for the
+/// depth charge's blast under water, the ships' fires play nothing there).
+#[test]
+#[ignore]
+fn real_data_effects_choices_and_strength_records() {
+    let counts = opensh_testkit::par_sets(|label, vfs| {
+        let mut cache = AssetCache::new();
+        let mut files: Vec<String> = vfs
+            .files_in("data/Library")
+            .into_iter()
+            .map(|e| e.path.clone())
+            .filter(|p| p.to_ascii_lowercase().ends_with(".dat"))
+            .collect();
+        files.sort();
+        let (mut choices, mut linked, mut scalable) = (0, 0, 0);
+        for f in &files {
+            let Ok(scene) = cache.scene(vfs, f) else {
+                continue;
+            };
+            for c in &scene.controllers {
+                let node = scene.name(c.target).unwrap_or("?").to_string();
+                if c.class == "EffectChoices" {
+                    let r = particle_gen::choice(&scene, c.target)
+                        .unwrap_or_else(|| panic!("{label} {node}: the choice reads"));
+                    choices += 1;
+                    assert!(
+                        r.height == 0.0 || r.height == 5.0,
+                        "{label} {node}: {}",
+                        r.height
+                    );
+                    let alt = r.alternative.map(|id| {
+                        let file = data_effects::effect_library(vfs, &mut cache, id)
+                            .unwrap_or_else(|| panic!("{label} {node}: the link resolves"));
+                        let lib = cache.scene(vfs, file).unwrap();
+                        assert!(
+                            !particle_gen::effect(&lib, id).is_empty(),
+                            "{label} {node}: the alternative draws"
+                        );
+                        lib.name(id).unwrap_or("?").to_string()
+                    });
+                    linked += usize::from(alt.is_some());
+                    println!(
+                        "{label}: {f} {node}: under {} height {} -> {}",
+                        r.under,
+                        r.height,
+                        alt.as_deref().unwrap_or("nothing")
+                    );
+                } else if c.class == "ScalableParticleEffect" {
+                    let r = particle_gen::scalable(&scene, c.target)
+                        .unwrap_or_else(|| panic!("{label} {node}: the record reads"));
+                    scalable += 1;
+                    println!(
+                        "{label}: {f} {node}: scale {} area {:?} {:?} move {:?}",
+                        r.scale,
+                        r.emission_area,
+                        r.global,
+                        r.move_to.and_then(|id| scene.name(id))
+                    );
+                }
+            }
+        }
+        let set = DataEffectSet::load(vfs, &mut cache);
+        let root = |id: Option<opensh_render::DataEffectId>| {
+            id.and_then(|i| set.effects[usize::from(i.0)].1.root_choice())
+        };
+        // The ships' fires: under the sea, nothing.
+        for fire in [set.ship_fire.small, set.ship_fire.big] {
+            let c = root(fire).unwrap_or_else(|| panic!("{label}: the fire's choice"));
+            assert!(
+                c.under && c.height == 0.0 && c.alternative.is_none(),
+                "{label}"
+            );
+        }
+        // The zone effects' splinter blasts: under the sea, the alternative blast.
+        let blast = set
+            .zone_effect("#Small_splinter_explosion")
+            .or_else(|| set.zone_effect("#Splinter_explosion"));
+        if let Some(c) = root(blast) {
+            let alt = c.alternative.expect("the splinter blast's alternative");
+            println!(
+                "{label}: the splinter blast under water plays {}",
+                set.effects[usize::from(alt.0)].0
+            );
+            assert!(c.under && c.height == 0.0, "{label}");
+        }
+        // Every loaded choice with a link in the data has its alternative registered.
+        let loaded = set
+            .effects
+            .iter()
+            .flat_map(|(_, e)| e.emitters.iter().flat_map(|g| &g.choices))
+            .filter(|c| c.choice.alternative.is_some())
+            .count();
+        let scaled = set
+            .effects
+            .iter()
+            .filter(|(_, e)| e.emitters.iter().any(|g| g.scaling.is_some()))
+            .map(|(n, _)| n.as_str())
+            .collect::<Vec<_>>();
+        println!(
+            "{label}: {choices} choices ({linked} linked), {scalable} strength records; \
+             loaded: {loaded} emitter choices linked, scaled effects {scaled:?}"
+        );
+        let expected = match label {
+            "stock" => (9, 6),
+            "oae" => (14, 7),
+            _ => (13, 13),
+        };
+        assert_eq!((choices, scalable), expected, "{label}");
+        (label, choices, linked, scalable)
+    });
+    println!("choices, linked, strength records per set: {counts:?}");
+}
+
+/// The last birth (s after the start) of a generator bitmap's particles: where the summed
+/// rate over the generator's life passes its last half particle (64 steps).
+fn last_birth(life: f32, b: &particle_gen::GenBitmap, s: &particle_gen::GlobalScale) -> f32 {
+    let steps = 64;
+    let dt = life / steps as f32;
+    let (mut sum, mut last) = (0.0, 0.0);
+    for k in 0..steps {
+        let t = k as f32 * dt;
+        let r = b.rate * s.density * b.rate_curve.at(t / life).max(0.0);
+        if r > 0.0 {
+            sum += r * dt;
+            if sum >= 0.5 {
+                last = t + dt;
+            }
+        }
+    }
+    last
+}
+
+/// The torpedo's procedural hit against the data generators it links (report only): the
+/// white curtain (about 3.2-4 s, *our fit*) against the generators of its water explosion
+/// (`amun_Torpedo` `Detonating.water_explosion`), the fireball and smoke (4-5.5 s, *our
+/// fit*) against its blast above the water (`Detonating.above_explosion`). Each generator
+/// removes itself once its run is over and no particle lives: `LifeTime` plus its longest
+/// particle life (run mode 0); its visible life ends with the last particle born. The
+/// standing parts are compared (the patches lying flat on the sea and the additive
+/// flashes left out); "differs" marks a life under half or over twice ours.
+#[test]
+#[ignore]
+fn real_data_effects_torpedo_lives_against_procedural() {
+    use opensh_formats::controllers::{self, Value};
+    opensh_testkit::par_sets(|label, vfs| {
+        let mut cache = AssetCache::new();
+        let library = cache.scene(vfs, particle_gen::PARTICLE_LIBRARY).unwrap();
+        let sim = cache.scene(vfs, "data/Library/Torpedo.sim").unwrap();
+        let link = |key: &str| {
+            sim.controllers
+                .iter()
+                .filter(|c| c.class == "amun_Torpedo")
+                .filter_map(|c| controllers::decode(c).ok()?.tree().cloned())
+                .find_map(|t| t.get(key).and_then(Value::as_id).filter(|i| !i.is_none()))
+        };
+        for (key, ours, procedural) in [
+            ("Detonating.water_explosion", "curtain", [3.2, 4.0]),
+            (
+                "Detonating.above_explosion",
+                "fireball and smoke",
+                [4.0, 5.5],
+            ),
+        ] {
+            let Some(root) = link(key) else {
+                println!("{label}: no {key}");
+                continue;
+            };
+            let name = library.name(root).unwrap_or("?");
+            let (mut removed, mut visible, mut standing) = (0.0f32, 0.0f32, 0.0f32);
+            for g in particle_gen::effect(&library, root) {
+                let p = &g.generator;
+                let life = if p.life_time > 0.0 { p.life_time } else { 1.0 };
+                let particle = |b: &particle_gen::GenBitmap| {
+                    (b.life[0] + b.life[1].abs()) * p.global.life + b.time_to_start[0]
+                };
+                let longest = p.bitmaps.iter().map(particle).fold(0.0, f32::max);
+                let seen = p
+                    .bitmaps
+                    .iter()
+                    .map(|b| last_birth(life, b, &p.global) + particle(b))
+                    .fold(0.0, f32::max);
+                println!(
+                    "{label}: {name} / {}: run mode {}, life {life} s; removed at {:.1} s, \
+                     last particle gone {seen:.1} s",
+                    g.node_name,
+                    p.run_mode,
+                    life + longest
+                );
+                if p.run_mode == 0 && !p.bitmaps.is_empty() {
+                    removed = removed.max(life + longest);
+                    visible = visible.max(seen);
+                    let stands = |b: &&particle_gen::GenBitmap| {
+                        b.alignment != 2 && b.blending != particle_gen::Blending::Additive
+                    };
+                    let seen = p
+                        .bitmaps
+                        .iter()
+                        .filter(stands)
+                        .map(|b| last_birth(life, b, &p.global) + particle(b))
+                        .fold(0.0, f32::max);
+                    standing = standing.max(seen);
+                }
+            }
+            let differs = standing < 0.5 * procedural[0] || standing > 2.0 * procedural[1];
+            println!(
+                "{label}: {ours} {:.1}-{:.1} s (ours) against {name}: standing parts gone by \
+                 {standing:.1} s{}, every particle by {visible:.1} s, removed at {removed:.1} s",
+                procedural[0],
+                procedural[1],
+                if differs { " (differs)" } else { "" }
+            );
+            assert!(visible.is_finite() && removed >= visible, "{label} {name}");
+        }
+    });
+}

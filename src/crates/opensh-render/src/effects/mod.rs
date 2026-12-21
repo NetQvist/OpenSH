@@ -15,7 +15,10 @@
 //!   the forward pass (soft against the depth buffer, lit by sun and sky, emissive in HDR).
 
 pub(crate) mod data_effect;
-pub use data_effect::{DataBitmap, DataEffect, DataEffectId, DataEmitter};
+pub use data_effect::{
+    Chosen, DataBitmap, DataEffect, DataEffectId, DataEmitter, EffectChoice, MAX_CHOICE_HOPS,
+    NodeChoice, StrengthScaling, strength_scale,
+};
 pub(crate) mod hull_bubbles;
 pub use hull_bubbles::HullBubble;
 pub(crate) mod hull_spray;
@@ -584,7 +587,8 @@ pub struct EffectsSettings {
     pub kelvin_waves: bool,
     /// Billboard particles (explosions, splashes, smoke, flames).
     pub particles: bool,
-    /// Particle count multiplier 0.1 … 1 (fewer, so cheaper).
+    /// Particle count multiplier 0.1 … 1 (fewer, so cheaper): thins OpenSH's own effects
+    /// and the data's generators the data flags for it (`DataBitmap::full_density` false).
     pub particle_density: f32,
 }
 

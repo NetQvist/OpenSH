@@ -244,6 +244,11 @@ pub struct ParticleGen {
     pub life_time: f32,
     /// 0 runs once, 1 repeats while its effect plays (Likely), 2 Unknown.
     pub run_mode: i32,
+    /// `IsDensityModifierActive`: the graphics particle-density setting thins this
+    /// generator. True without the flag (*guess*: as every generator was thinned before the
+    /// flag was read); false on the halos, flashes and flat patches on the sea (stock 19 of
+    /// the particle library's 112 generators, OAE 2, GWX none).
+    pub density_modifier: bool,
     pub emission_area: [f32; 2],
     pub global: GlobalScale,
     pub far: Option<FarScale>,
@@ -300,6 +305,10 @@ impl ParticleGen {
             kind,
             life_time: num("LifeTime").unwrap_or(0.0),
             run_mode: num("RunMode").map_or(0, |v| v as i32),
+            density_modifier: tree
+                .get("IsDensityModifierActive")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
             emission_area: tree
                 .get("EmissionArea")
                 .and_then(Value::as_vec2)
@@ -448,7 +457,7 @@ pub struct EffectGen {
     /// The node carrying it.
     pub node: ObjectId,
     pub node_name: String,
-    /// The node's offset from the effect's root (engine frame, the data's units).
+    /// The node's offset from the effect's root (engine frame, metres).
     pub offset: Vec3,
     /// Depth below the effect's root (0: the root itself).
     pub depth: u32,
@@ -495,6 +504,124 @@ pub fn under_water(scene: &Scene, root: ObjectId) -> bool {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
         })
+}
+
+/// An `EffectChoices` record (`notes/formats/controllers/dat-effects.md`): the effect is
+/// swapped for `alternative` (nothing when the link is empty) when it starts below
+/// `height` (`under`) or above it (not `under`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChoiceRecord {
+    /// `Water.Under`.
+    pub under: bool,
+    /// `Water.Height`, in the data's length unit (0 or 5 in all three sets).
+    pub height: f32,
+    /// `Water.Alternative` (`None`: the link is empty).
+    pub alternative: Option<ObjectId>,
+}
+
+impl ChoiceRecord {
+    /// The record of a decoded `EffectChoices` body (`None` without a finite height).
+    pub fn from_tree(tree: &PropertyTree) -> Option<Self> {
+        let height = tree
+            .number("Water.Height")
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())?;
+        Some(Self {
+            under: tree
+                .get("Water.Under")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            height,
+            alternative: tree
+                .get("Water.Alternative")
+                .and_then(Value::as_id)
+                .filter(|id| !id.is_none()),
+        })
+    }
+}
+
+/// The `EffectChoices` record on `node`, if it has one that decodes.
+pub fn choice(scene: &Scene, node: ObjectId) -> Option<ChoiceRecord> {
+    scene
+        .controllers_of(node)
+        .filter(|c| c.class == "EffectChoices")
+        .filter_map(|c| controllers::decode(c).ok())
+        .find_map(|b| b.tree().and_then(ChoiceRecord::from_tree))
+}
+
+/// A `ScalableParticleEffect` record (`notes/formats/controllers/dat-effects.md`): how the
+/// generators at and below its node grow with a source value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScalableRecord {
+    /// `EmissionArea` at full scale: the disc's radius (data unit) and the cone's half-angle
+    /// (degrees).
+    pub emission_area: [f32; 2],
+    /// `GlobalScale`: the factors on the generators' own values at full scale (1 where the
+    /// record has none).
+    pub global: GlobalScale,
+    /// `Scale`: the factor on the source value (0 or 1 in all three sets).
+    pub scale: f32,
+    /// `MoveTo`: the node the effect is pulled towards (`None`: the link is empty).
+    pub move_to: Option<ObjectId>,
+}
+
+impl ScalableRecord {
+    /// The record of a decoded `ScalableParticleEffect` body.
+    pub fn from_tree(tree: &PropertyTree) -> Self {
+        let num = |path: &str| {
+            tree.number(path)
+                .map(|v| v as f32)
+                .filter(|v| v.is_finite())
+        };
+        let factor = |path: &str| num(path).unwrap_or(1.0);
+        Self {
+            emission_area: tree
+                .get("EmissionArea")
+                .and_then(Value::as_vec2)
+                .filter(|a| a.iter().all(|v| v.is_finite()))
+                .unwrap_or([0.0; 2]),
+            global: GlobalScale {
+                life: factor("GlobalScale.LifeScale"),
+                density: factor("GlobalScale.DensityScale"),
+                velocity: factor("GlobalScale.VelocityScale"),
+                weight: factor("GlobalScale.WeightScale"),
+                size: factor("GlobalScale.SizeScale"),
+                spin: factor("GlobalScale.SpinScale"),
+                ..GlobalScale::default()
+            },
+            scale: num("Scale").unwrap_or(1.0),
+            move_to: tree
+                .get("MoveTo")
+                .and_then(Value::as_id)
+                .filter(|id| !id.is_none()),
+        }
+    }
+}
+
+/// The `ScalableParticleEffect` record on `node`, if it has one that decodes.
+pub fn scalable(scene: &Scene, node: ObjectId) -> Option<ScalableRecord> {
+    scene
+        .controllers_of(node)
+        .filter(|c| c.class == "ScalableParticleEffect")
+        .filter_map(|c| controllers::decode(c).ok())
+        .find_map(|b| b.tree().map(ScalableRecord::from_tree))
+}
+
+/// The nodes of the effect at `root` of `scene`, depth first in file order as [`effect`]
+/// walks them: each node's id, its offset from the root (engine frame, metres)
+/// and its parent within the effect (`None` for the root).
+pub fn effect_nodes(scene: &Scene, root: ObjectId) -> Vec<(ObjectId, Vec3, Option<ObjectId>)> {
+    let mut out = Vec::new();
+    let mut todo = vec![(root, Vec3::ZERO, None)];
+    while let Some((id, offset, parent)) = todo.pop() {
+        out.push((id, offset, parent));
+        let children: Vec<_> = scene
+            .children(id)
+            .map(|n| (n.id, offset + frame::point(n.translation), Some(id)))
+            .collect();
+        todo.extend(children.into_iter().rev());
+    }
+    out
 }
 
 /// The generators of the effect named `name` in `scene` (empty when it has no such node).
@@ -564,6 +691,102 @@ mod tests {
         assert_eq!(c.max(), 3.0);
         assert_eq!(Curve::default().at(0.3), 1.0);
         assert_eq!(Curve::default().max(), 1.0);
+    }
+
+    fn tree(class: &str, props: Vec<(&str, Value)>) -> PropertyTree {
+        use opensh_formats::controllers::Property;
+        PropertyTree {
+            class: class.into(),
+            properties: props
+                .into_iter()
+                .map(|(name, value)| Property {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn strukt(props: Vec<(&str, Value)>) -> Value {
+        use opensh_formats::controllers::Property;
+        Value::Struct(
+            props
+                .into_iter()
+                .map(|(name, value)| Property {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn effect_choices_and_strength_records_are_read() {
+        let water = |under: bool, height: f32, alt: u64| {
+            tree(
+                "EffectChoices",
+                vec![(
+                    "Water",
+                    strukt(vec![
+                        ("Under", Value::Bool(under)),
+                        ("Height", Value::Float(height)),
+                        ("Alternative", Value::Id(ObjectId(alt))),
+                    ]),
+                )],
+            )
+        };
+        let c = ChoiceRecord::from_tree(&water(true, 0.0, 7)).unwrap();
+        assert_eq!(
+            c,
+            ChoiceRecord {
+                under: true,
+                height: 0.0,
+                alternative: Some(ObjectId(7)),
+            }
+        );
+        // An empty link plays nothing.
+        let c = ChoiceRecord::from_tree(&water(false, 5.0, 0)).unwrap();
+        assert!(!c.under && c.height == 5.0 && c.alternative.is_none());
+        assert_eq!(
+            ChoiceRecord::from_tree(&water(true, f32::NAN, 7)),
+            None,
+            "no usable height"
+        );
+        let s = ScalableRecord::from_tree(&tree(
+            "ScalableParticleEffect",
+            vec![
+                ("EmissionArea", Value::Floats(vec![0.5, 45.0])),
+                (
+                    "GlobalScale",
+                    strukt(vec![
+                        ("LifeScale", Value::Float(2.0)),
+                        ("SizeScale", Value::Float(4.0)),
+                    ]),
+                ),
+                ("MoveTo", Value::Id(ObjectId(0))),
+                ("Scale", Value::Float(1.0)),
+            ],
+        ));
+        assert_eq!(s.emission_area, [0.5, 45.0]);
+        assert_eq!(
+            (s.global.life, s.global.size, s.global.density),
+            (2.0, 4.0, 1.0)
+        );
+        assert_eq!((s.scale, s.move_to), (1.0, None));
+    }
+
+    #[test]
+    fn the_density_flag_is_read_and_defaults_to_thinned() {
+        let generator = |flag: Option<bool>| {
+            let props = flag
+                .map(|f| vec![("IsDensityModifierActive", Value::Bool(f))])
+                .unwrap_or_default();
+            ParticleGen::from_tree(&tree("ParticleGenerator", props), GenKind::Particle)
+        };
+        assert!(generator(Some(true)).density_modifier);
+        assert!(!generator(Some(false)).density_modifier);
+        assert!(generator(None).density_modifier);
     }
 
     #[test]

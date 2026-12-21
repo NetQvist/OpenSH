@@ -61,27 +61,80 @@ pub(crate) struct DataEmit {
     pub density: f32,
     /// Wind (m/s, horizontal).
     pub wind: Vec3,
-    /// The sea level (render frame) an under-water effect stays below (`None`: unbounded).
+    /// The sea level (render frame) an under-water effect stays below (`None`: unbounded);
+    /// also the level the effect's choices measure its height from (`None`: the render
+    /// frame's zero; a frame drawing the sea always gives its level).
     pub ceiling: Option<f32>,
 }
 
-/// The particles of `effect` at `e.age` into `out`.
+/// The particles of `effect` at `e.age` into `out`. The data's choices pick what plays
+/// ([`EffectChoice`]): one on the effect's root swaps the whole effect for its alternative
+/// at the same point (or for nothing); one on a node below drops that node's generators and
+/// plays the alternative at the node. The height is the node's at this frame: for an effect
+/// standing still (every burst, a launched effect) its height where it started.
 pub(crate) fn emit(
     effects: &DataEffects,
     effect: &DataEffect,
     e: DataEmit,
     out: &mut Vec<Particle>,
 ) {
+    emit_chosen(effects, effect, e, out, 0);
+}
+
+/// [`emit`] after `hops` swaps (at most [`MAX_CHOICE_HOPS`]).
+fn emit_chosen(
+    effects: &DataEffects,
+    effect: &DataEffect,
+    e: DataEmit,
+    out: &mut Vec<Particle>,
+    hops: u8,
+) {
     if !(e.age >= 0.0 && e.age.is_finite()) {
         return;
     }
+    let sea = e.ceiling.unwrap_or(0.0);
+    let point = |offset: Vec3| e.origin + e.rotation * offset * e.scale;
+    // The alternative of a swapped node, played at the node (nothing past the hops).
+    let swap = |alternative: Option<DataEffectId>, at: Vec3, out: &mut Vec<Particle>| {
+        if let Some(fx) = alternative.and_then(|id| effects.get(id))
+            && hops < MAX_CHOICE_HOPS
+        {
+            emit_chosen(effects, fx, DataEmit { origin: at, ..e }, out, hops + 1);
+        }
+    };
+    if let Some(c) = effect.root_choice()
+        && let Chosen::Replace(alternative) = c.choose(e.origin.y - sea)
+    {
+        swap(alternative, e.origin, out);
+        return;
+    }
+    // The nodes below the root that are swapped, each played once.
+    let mut swapped: Vec<u16> = Vec::new();
+    let mut kept: Vec<u16> = Vec::new();
+    for c in effect.emitters.iter().flat_map(|g| &g.choices) {
+        if c.node == 0 || swapped.contains(&c.node) || kept.contains(&c.node) {
+            continue;
+        }
+        let at = point(c.offset);
+        match c.choice.choose(at.y - sea) {
+            Chosen::Keep => kept.push(c.node),
+            Chosen::Replace(alternative) => {
+                swapped.push(c.node);
+                swap(alternative, at, out);
+            }
+        }
+    }
     let mut born = Vec::new();
     for (gi, g) in effect.emitters.iter().enumerate() {
+        if g.choices.iter().any(|c| swapped.contains(&c.node)) {
+            continue;
+        }
         for (bi, b) in g.bitmaps.iter().enumerate() {
-            let cap = ((MAX_PER_BITMAP as f32 * e.density.clamp(0.05, 1.0)).ceil() as u32).max(1);
+            // The density setting thins the particles evenly (the generators the data
+            // flags for it).
+            let keep = b.density(e.density).clamp(0.05, 1.0);
+            let cap = ((MAX_PER_BITMAP as f32 * keep).ceil() as u32).max(1);
             births(g.life, b, cap, &mut born);
-            // The density setting thins the particles evenly.
-            let keep = e.density.clamp(0.05, 1.0);
             let key = e.seed ^ ((gi as u32) << 20) ^ ((bi as u32) << 12);
             let layer = effects.layer(b);
             let mut alive = 0u32;
