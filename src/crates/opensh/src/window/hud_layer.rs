@@ -4,6 +4,7 @@
 use super::*;
 use opensh_hud::crew_ui::CrewButton;
 use opensh_hud::tdc_panel::Button;
+use opensh_hud::teach::{LessonSet, Observed, Teacher, panel};
 
 /// The HUD over the 3D view: the original's HUD and station pages (or the interim text
 /// HUD), the 2D pages without a screen of their own and what they show.
@@ -51,6 +52,37 @@ pub(super) struct HudLayer {
     /// panels), kept across redraws so each clears and uploads only what changed
     /// (`documentation/rendering/ui-backend.md`, "Overlay").
     pub(super) overlay: Option<opensh_render::overlay::OverlayCanvas>,
+    /// OpenSH's teaching overlays (`documentation/game/teaching.md`).
+    pub(super) teach: TeachLayer,
+}
+
+/// OpenSH's teaching overlays in the game: the lesson panel and the "what is this" line
+/// (`opensh_hud::teach`). Presentation only: they read the snapshot and the interface and
+/// never give an order.
+#[derive(Debug, Default)]
+pub(super) struct TeachLayer {
+    /// The overlays are on (`[Academy] Teaching`; follows the setting while playing).
+    pub(super) on: bool,
+    /// The lesson taught (`None`: none offered, or the overlays were off at the start).
+    pub(super) teacher: Option<Teacher>,
+    /// Where the panel was drawn last (its close mark takes a click).
+    panel: Option<panel::PanelPlace>,
+    /// The hovered station control's wait before its "what is this" line shows (the data
+    /// tooltip's own timing).
+    tip: opensh_ui::tooltip::PointerTip,
+    /// When the overlays were last drawn (the tooltip's clock).
+    drawn: Option<Instant>,
+}
+
+/// The lesson a launch offers with the teaching overlays on: an academy course's (training
+/// or exam), or the guided first patrol when a new career starts; nothing for a saved game,
+/// a replay or any other mission.
+pub(super) fn lesson_set(launch: Option<&crate::menu::Launch>) -> Option<LessonSet> {
+    match launch? {
+        crate::menu::Launch::Mission(l) => l.course.map(LessonSet::Course),
+        crate::menu::Launch::Career(c) if c.career.is_none() => Some(LessonSet::FirstPatrol),
+        _ => None,
+    }
 }
 
 impl HudLayer {
@@ -75,6 +107,7 @@ impl HudLayer {
             help,
             radar_page: None,
             overlay: None,
+            teach: TeachLayer::default(),
         }
     }
 
@@ -558,6 +591,15 @@ impl Game {
                     }
                     return true;
                 }
+                // The lesson panel's close mark (the rest of the panel lets clicks through).
+                if let Some(p) = self.hud.teach.panel
+                    && p.close.contains(x, y)
+                {
+                    if *state == ElementState::Released {
+                        self.close_lesson();
+                    }
+                    return true;
+                }
                 match state {
                     ElementState::Pressed => {
                         self.hud.pressed = self.hud_input(Input::PointerDown { x, y });
@@ -701,10 +743,127 @@ impl Game {
             Some(a) => Under::Optic(a),
             None => Under::Scene,
         };
+        // The teaching overlays on top of the HUD's own draw list.
+        let extra = self.teach_frame(snap, list, now);
+        let with_extra;
+        let list = if extra.is_empty() {
+            list
+        } else {
+            let mut l = list.clone();
+            l.cmds.extend(extra);
+            with_extra = l;
+            &with_extra
+        };
         if let Some(g) = self.hud.ghud.as_mut() {
             g.present(renderer, list, under, w, h)?;
         }
         Ok(())
+    }
+
+    /// Starts the teaching overlays of a new game: on or off (`[Academy] Teaching`), and the
+    /// lesson its launch offers ([`lesson_set`]), taught only when they are on.
+    pub(super) fn start_teaching(&mut self, on: bool, lessons: Option<LessonSet>) {
+        self.hud.teach.on = on;
+        self.hud.teach.teacher = lessons.filter(|_| on).and_then(Teacher::new);
+        self.hud.teach.panel = None;
+    }
+
+    /// The player closed the lesson panel: nothing more of the lesson shows.
+    fn close_lesson(&mut self) {
+        if let Some(t) = self.hud.teach.teacher.as_mut() {
+            t.dismiss();
+        }
+        self.hud.teach.panel = None;
+        self.hud.dirty = true;
+    }
+
+    /// What the lesson reads of this frame: the snapshot's part, the station shown, the
+    /// maps' course and drawings, the notepad.
+    fn teach_look(&self, snap: &Snapshot) -> Observed {
+        let mut o = Observed::of_snapshot(snap, &self.scene.combat_view.stations);
+        o.station = Some(self.station());
+        o.waypoints = self.map.course.waypoints.len();
+        o.count_drawings(&self.map.drawings);
+        o.identified = self.attack.notepad.ship.is_some();
+        o.notepad_range = self.attack.notepad.range;
+        o
+    }
+
+    /// The teaching overlays' draw commands for this frame (empty when they are off): the
+    /// lesson moves on by what the frame shows, then its panel and highlight and the
+    /// hovered station control's "what is this" line are drawn.
+    fn teach_frame(
+        &mut self,
+        snap: &Snapshot,
+        list: &opensh_ui::draw::DrawList,
+        now: Instant,
+    ) -> Vec<opensh_ui::draw::DrawCmd> {
+        let mut out = Vec::new();
+        let dt = self
+            .hud
+            .teach
+            .drawn
+            .replace(now)
+            .map_or(0.0, |t| (now - t).as_secs_f32());
+        if !self.hud.teach.on || self.behind_page {
+            self.hud.teach.panel = None;
+            return out;
+        }
+        let look = self
+            .hud
+            .teach
+            .teacher
+            .as_ref()
+            .is_some_and(|t| !t.dismissed())
+            .then(|| self.teach_look(snap));
+        if let (Some(look), Some(t)) = (look, self.hud.teach.teacher.as_mut())
+            && t.observe(look)
+        {
+            self.hud.dirty = true;
+        }
+        let screen = (
+            self.size.width.max(1) as f32,
+            self.size.height.max(1) as f32,
+        );
+        let scale = list.placed.first().map_or(screen.1 / 768.0, |p| p.scale);
+        let station = self.station();
+        let pointer = self.input.last_cursor.map(|p| (p.x as f32, p.y as f32));
+        let keymap = &self.input.keymap;
+        let Some(g) = self.hud.ghud.as_mut() else {
+            return out;
+        };
+        let teach = &mut self.hud.teach;
+        teach.panel = None;
+        if let Some(t) = teach.teacher.as_ref().filter(|t| !t.dismissed()) {
+            if let Some(h) = t.step().highlight
+                && !t.complete()
+                && let Some(r) = opensh_hud::teach::highlight_rect(h, &g.ui, &g.hud)
+            {
+                panel::draw_frame(r, scale, &mut out);
+            }
+            let text = {
+                let ui = &g.ui;
+                panel::panel_text(t, &|id| ui.menu_string(id), &|c| keymap.key_names(c))
+            };
+            teach.panel = panel::draw_panel(&mut g.ui, &text, screen, scale, &mut out);
+        }
+        // "What is this": the hovered station control's line under its data tooltip.
+        let note = opensh_hud::teach::hovered_note(&g.ui, &g.hud, station);
+        teach.tip.hover(note.map(|n| n.0));
+        teach.tip.tick(dt);
+        if let (Some((id, line)), Some(pointer)) = (note, pointer)
+            && let Some((at, alpha)) = teach.tip.show(pointer)
+        {
+            let tip_scale = list
+                .placed
+                .iter()
+                .rev()
+                .find(|p| g.ui.tree.layout.items[p.node].id == id)
+                .map_or(scale, |p| p.scale);
+            let text = g.ui.menu_string(line);
+            panel::draw_note(&mut g.ui, &text, at, tip_scale, screen, alpha, &mut out);
+        }
+        out
     }
 
     /// The interim text HUD (`--overlay-hud`): the instruments, the map under it when one

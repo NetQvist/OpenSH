@@ -21,6 +21,7 @@ over a library (`src/lib.rs`), so the logic can be unit-tested and used by integ
 | `controls-stations.md` | Controls: the console, the gun stations and the deck stations. | touching the console, the guns' controls or the deck stations. |
 | `script.md` | Scripted orders (`--script`). | writing headless scripts. |
 | `hud.md` | HUD: contact dialog, station HUD, interim text HUD, crew and damage screen. | touching in-game HUD wiring. |
+| `teaching.md` | Teaching overlays: academy lessons, "what is this" lines, the guided first patrol (`[Academy] Teaching`). | touching `opensh_hud::teach` or adding a lesson. |
 | `event-camera.md` | Event camera, remote camera (weapon follow), replay camera status. | changing the event or remote camera. |
 | `event-log.md` | Event log. | adding log messages. |
 | `periscope-and-tdc.md` | Periscope and TDC stations. | changing aiming and firing in the game. |

@@ -266,6 +266,9 @@ pub const SWITCH_LABELS: u32 = 90540;
 pub const SWITCH_NOTES: u32 = 90570;
 /// The credits page's scroll: OpenSH's own credits (`|` breaks lines; [`super::frontend::Credits`]).
 pub const CREDITS: u32 = 90480;
+/// The academy course page's check box: OpenSH's teaching overlays (the overlays' own
+/// lines are 91750-91899, `opensh_hud::teach::lessons`).
+pub const TEACHING: u32 = 91756;
 /// The pause menu's "Save Replay" while the game is not recorded (`[Replays] Record` off;
 /// in the game lines' replay block beside `opensh_player::text_ids::REPLAY_PLAYING`).
 pub const REPLAYS_OFF: u32 = 90846;

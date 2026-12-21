@@ -33,6 +33,7 @@ impl Shell {
             if let Some(h) = g.hud.ghud.as_mut() {
                 h.set_interface(s.interface);
             }
+            g.hud.teach.on = s.teaching.overlays;
             g.apply_debug_options(&s.debug);
             // "Reset default action" (options) reaches the running game.
             g.spotting.set_defaults(s.spotting);

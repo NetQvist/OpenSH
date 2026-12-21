@@ -23,6 +23,7 @@
 //! | [`radar_page`] | The radar station page: the plan position indicator |
 //! | [`unit_debug`] | The units' debug labels in the 3D views and the unit list (`documentation/game/debug.md`) |
 //! | [`officer_gate`] | Which officer orders are carried out now, refusals by post |
+//! | [`teach`] | The academy's teaching overlays (off by default): lessons step by step, "what is this", the guided first patrol |
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod camera;
@@ -38,4 +39,5 @@ pub mod periscope;
 pub mod radar_page;
 pub mod recognition_ui;
 pub mod tdc_panel;
+pub mod teach;
 pub mod unit_debug;

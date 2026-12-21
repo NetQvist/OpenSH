@@ -43,7 +43,11 @@ written only when set; the Graphics page's "Record replays" row edits it), `[Int
 own, the units' debug views, `game/debug.md`: `Enabled` 0/1, default 0: their keys work
 without `--debug`; `UnitLabels` `Off`/`Compact`/`Detailed`, `UnitList` 0/1, `MapReveal` 0/1:
 on at the start (only while the keys work); `UnitRange` 1–500 km, default 20: the labels' and
-the list's range; written only when set; no options page edits it). Missing or malformed values keep the defaults: the menus' own values,
+the list's range; written only when set; no options page edits it), `[Academy]` (the
+academy certificates, `<profile>=<per course grade:score or ->`, and OpenSH's own `Teaching`
+0/1, default 0: the teaching overlays, `game/teaching.md`, written only when on, the academy
+course page's check box edits it; a profile named `Teaching` keeps its certificate line, read
+as one because its value is no 0/1). Missing or malformed values keep the defaults: the menus' own values,
 the data's Normal realism, and a window rather than full screen (ours). Window mode reads
 it at start and writes it on every `SettingsChanged`, atomically (a temporary file renamed
 over the old one, `opensh_save::write_atomic`); headless runs read it only with

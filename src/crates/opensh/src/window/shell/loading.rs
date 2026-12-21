@@ -31,6 +31,7 @@ impl Shell {
             Some(crate::menu::Launch::Mission(l)) => l.exam,
             _ => None,
         };
+        self.modes.lessons = super::super::hud_layer::lesson_set(launch.as_ref());
         self.source = match &launch {
             Some(crate::menu::Launch::Mission(l)) => Some(crate::saves::Source::Mission(
                 l.mission.path.clone(),
@@ -328,6 +329,7 @@ impl Shell {
                 .interiors
                 .set_flood_water(self.settings.video.graphics.flood_water);
             game.map.attack_aids = self.settings.maps.attack_aids;
+            game.start_teaching(self.settings.teaching.overlays, self.modes.lessons.take());
             game.apply_debug_options(&self.settings.debug);
             game.scene.crews.set_life(crew_life);
             game.scene

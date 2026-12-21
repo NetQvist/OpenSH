@@ -24,6 +24,9 @@ use opensh_ui::settings::{
 /// File name inside the configuration folder.
 pub const FILE_NAME: &str = "settings.ini";
 
+/// `[Academy]`'s key of OpenSH's teaching overlays (`Teaching=1`; `game/teaching.md`).
+const TEACHING_KEY: &str = "Teaching";
+
 /// The settings file the flags and environment ask for (see the module docs); `None` when
 /// no folder can be found.
 pub fn path(flag: Option<&Path>) -> Option<PathBuf> {
@@ -221,9 +224,13 @@ pub fn to_text(s: &Settings) -> String {
             out += &format!("{SET_KEY}{}={}\n", set.name, value.trim_end());
         }
     }
-    // Academy certificates: `<profile>=<per course grade:score or ->`.
-    if !s.academy.0.is_empty() {
+    // The academy: OpenSH's teaching overlays (written only when on) and the certificates,
+    // `<profile>=<per course grade:score or ->`.
+    if s.teaching.overlays || !s.academy.0.is_empty() {
         out += "\n[Academy]\n";
+        if s.teaching.overlays {
+            out += &format!("{TEACHING_KEY}=1\n");
+        }
         for (name, c) in &s.academy.0 {
             out += &format!("{name}={}\n", c.to_value());
         }
@@ -647,8 +654,17 @@ pub fn from_text(bytes: &[u8], defaults: Settings) -> Settings {
         }
     }
     if let Some(a) = ini.section("Academy") {
-        for (name, v) in a.pairs() {
+        // Every line, repeated keys too: a profile named like the switch writes its own.
+        for (name, v) in a.entries.iter().map(|e| (e.key.as_str(), e.value.as_str())) {
             let name = name.trim();
+            // The overlays' switch; a profile of that name keeps its certificate line, which
+            // is no 0/1.
+            if name.eq_ignore_ascii_case(TEACHING_KEY)
+                && let Some(on) = opensh_formats::ini::parse_bool(v.trim())
+            {
+                s.teaching.overlays = on;
+                continue;
+            }
             if !name.is_empty() {
                 s.academy.0.insert(
                     name.to_string(),

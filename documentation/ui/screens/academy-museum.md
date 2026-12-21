@@ -14,6 +14,13 @@ multipliers from `Basic.cfg`), grades, results and the per-profile certificates
 (`game/front-end.md`, "Naval academy"); `academy::career_bonus` adds `AcademyBonus` to a new
 career's renown when every course is passed.
 
+OpenSH adds one check box to the course page (`academy::add_teaching_box`, item `0x190000F0`,
+a copy of the Exam check box without its group, text or tooltip, on Exam's row 60 layout
+pixels to its right and 280 wide, *ours*), labelled with OpenSH's own line 91756 ("Teaching
+overlays"): OpenSH's teaching overlays (`game/teaching.md`). It shows `[Academy] Teaching` and
+a click sets it and saves the settings at once (`SettingsChanged`); a course started with it on
+gets the course's lesson.
+
 The manual (`academy::manual_pages`, shown in the page's `ManualText` item, canvas 769 x 244,
 font 1): each `[Log Entry n]`'s `EntryText` is one paragraph, `|` a line break inside it; a short entry without a full stop is a heading and starts a page, the
 page holds the heading and up to two paragraphs, a blank line between

@@ -557,6 +557,9 @@ pub struct Settings {
     pub spotting: SpottingDefaults,
     /// The academy certificates by profile.
     pub academy: crate::screens::academy::AcademyRecords,
+    /// OpenSH's teaching overlays (`[Academy] Teaching`, the academy course page's check
+    /// box).
+    pub teaching: TeachingOptions,
     /// OpenSH's map options (`[Maps]`).
     pub maps: MapOptions,
     /// OpenSH's replay options (`[Replays]`).
@@ -669,6 +672,16 @@ pub struct ReplayOptions {
     /// Record every game the window plays as a replay (`Record`, off by default;
     /// `documentation/game/replays.md`).
     pub record: bool,
+}
+
+/// OpenSH's own teaching overlays (`[Academy] Teaching` of the settings file; the academy
+/// course page's check box; `documentation/game/teaching.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TeachingOptions {
+    /// The lesson panel in academy courses and a new career's first patrol, and the "what is
+    /// this" line under the station controls' tooltips (`Teaching`, off by default).
+    /// Presentation only: no mission, score or rule changes.
+    pub overlays: bool,
 }
 
 /// How much the units' debug labels say (`[Debug] UnitLabels`).

@@ -205,6 +205,30 @@ fn academy_certificates_round_trip() {
 }
 
 #[test]
+fn teaching_overlays_round_trip_beside_the_certificates() {
+    use opensh_ui::screens::academy::{ExamResult, Grade};
+    let mut s = Settings::default();
+    assert!(!s.teaching.overlays, "off by default");
+    s.teaching.overlays = true;
+    let text = to_text(&s);
+    assert!(text.contains("[Academy]\nTeaching=1\n"), "{text}");
+    let back = from_text(text.as_bytes(), Settings::default());
+    assert!(back.teaching.overlays);
+    assert!(back.academy.0.is_empty(), "the switch is no profile");
+    // A profile named like the key keeps its certificate; the switch stays as written.
+    let r = ExamResult {
+        grade: Grade::Excellent,
+        score: 500.0,
+    };
+    s.academy.record("Teaching", 0, r);
+    let back = from_text(to_text(&s).as_bytes(), Settings::default());
+    assert!(back.teaching.overlays);
+    assert_eq!(back.academy.of("Teaching").0[0], Some(r));
+    let off = from_text(b"[Academy]\nTeaching=0\n", back);
+    assert!(!off.teaching.overlays);
+}
+
+#[test]
 fn round_trip_and_defaults() {
     let mut model = RealismModel::default();
     model.presets[1][7] = true;

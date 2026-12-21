@@ -293,3 +293,75 @@ fn real_hud_oae_clock_hands_turn() {
         );
     }
 }
+
+/// The teaching overlays are presentation only (`documentation/game/teaching.md`): the stock
+/// Torpedoes course run as an exam with its lesson watching every second ends in the same
+/// state (hash) and with the same exam result as the same run without it, and the lesson
+/// moves on by what the run shows. `#[ignore]`, needs `OPENSH_DATA`.
+#[test]
+#[ignore]
+fn real_hud_teaching_leaves_the_course_unchanged() {
+    use opensh_hud::teach::{LessonSet, Observed, Teacher};
+    use opensh_ui::screens::academy::{AcademyRules, COURSES, load_course};
+    let Some(root) = stock_root() else {
+        eprintln!("OPENSH_DATA not set; skipped");
+        return;
+    };
+    let vfs = open_vfs(&[root]).unwrap();
+    let course = COURSES.iter().position(|&c| c == "Torpedoes").unwrap();
+    let mission = load_course(&vfs, course, "en", &|_| true)
+        .mission
+        .expect("the stock Torpedoes course");
+    let launch = opensh_ui::screens::MissionLaunch {
+        mission,
+        boat: None,
+        realism: [false; opensh_ui::settings::REALISM_OPTIONS],
+        exam: Some(course),
+        course: Some(course),
+    };
+    let script = opensh::script::parse(
+        "t=0:periscope; t=0:telegraph third; t=40:periscope up; t=60:tdc lock; \
+         t=70:tdc stadimeter; t=80:tdc send; t=100:fire",
+    )
+    .unwrap();
+    let seconds = 240;
+    let run = |teach: bool| {
+        let loaded = opensh::menu::load_launch(&vfs, &launch, 7).unwrap();
+        let mut session = Session::new(loaded.scenario).unwrap();
+        let mut teacher = Teacher::new(LessonSet::Course(course)).unwrap();
+        for s in 0..seconds {
+            let from = opensh_sim::Tick(s * u64::from(TICKS_PER_SECOND));
+            let to = opensh_sim::Tick((s + 1) * u64::from(TICKS_PER_SECOND));
+            let due: Vec<_> = script
+                .iter()
+                .filter(|e| e.at >= from && e.at < to)
+                .cloned()
+                .collect();
+            session.run(&due, u64::from(TICKS_PER_SECOND), |_| 0.0);
+            if teach {
+                let snap = Snapshot::capture(&session.state);
+                let mut look = Observed::of_snapshot(&snap, &[]);
+                look.station = Some(Station::AttackPeriscope);
+                look.notepad_range = session.attack.notepad.range;
+                look.identified = session.attack.notepad.ship.is_some();
+                teacher.observe(look);
+            }
+        }
+        let hash = opensh::replay::state_hash(&session.state);
+        let result = opensh_sim::mission::debrief::Debriefing::of(&session.state, None)
+            .map(|d| AcademyRules::load(&vfs).result(course, &opensh::modes::exam_outcome(&d)));
+        (hash, result, teacher.step_index())
+    };
+    let (plain_hash, plain, _) = run(false);
+    let (taught_hash, taught, step) = run(true);
+    println!("hash {plain_hash:08x}, result {plain:?}, lesson at step {step}");
+    assert_eq!(
+        taught_hash, plain_hash,
+        "the same state with the lesson watching"
+    );
+    assert_eq!(taught, plain, "the same exam result");
+    assert!(
+        step >= 2,
+        "the lesson moved on: at the periscope, raised ({step})"
+    );
+}
