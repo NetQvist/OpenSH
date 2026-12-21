@@ -16,7 +16,7 @@
 | `audio` | `Audio`: the game-thread API and the backends. |
 | `speech` | `SpeechIndex`: crew voice lines by voice set, role, mood and line text; `MessageTable`: the crew messages of `Cfg/Message_*.cfg` (priority, timeout, slot alternatives; `find(file, phrase)`). |
 | `speaker` | `SpeechQueue` (pure priority queue of utterances), `SpeechPlayer` (plays it on an `Audio`), `intercom_filter`; see [crew-speech.md](crew-speech.md). |
-| `limit` | `OneShotLimiter`: the one-shot gate (distance, per source, per sound, global cap with priority); see "One-shot limits" in [one-shot-limits.md](one-shot-limits.md). |
+| `limit` | `OneShotLimiter`: the one-shot gate (distance, per source, per sound, global cap keeping the loudest); see "One-shot limits" in [one-shot-limits.md](one-shot-limits.md). |
 
 ## Using it
 

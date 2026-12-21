@@ -4,15 +4,16 @@
 //! The [`OneShotLimiter`] decides, before a one-shot starts, whether it plays:
 //!
 //! 1. **Distance**: a positional sound farther from the listener than its table
-//!    `MaxRadius` is inaudible and is not started.
+//!    `MaxRadius` is stopped outright, so it is not started (a one-shot that starts out of
+//!    range is never heard).
 //! 2. **Per source**: one source (a gun mount) starts the same sound at most once per
 //!    [`LimitSettings::source_interval`]; faster rounds merge into the voice already playing.
 //! 3. **Per sound**: at most [`LimitSettings::same_sound_max`] voices of one sound start
 //!    within [`LimitSettings::same_sound_window`], and at most
 //!    [`LimitSettings::same_sound_sounding`] of them sound at once; more merge into those.
 //! 4. **Global**: at most [`LimitSettings::max_one_shots`] one-shots sound at once; when
-//!    full, a new one replaces the least important (table priority, then the farthest)
-//!    playing one if it is more important, else it is dropped.
+//!    full, a new one replaces the quietest playing one if it is louder (*ours*: the table's
+//!    `Priority` is no importance), else it is dropped.
 //!
 //! The mixer's own voice cap (`MixerSettings::max_voices`) stays the hard limit behind
 //! this. Pure bookkeeping on the caller's clock; no audio is touched here (the caller stops
@@ -61,8 +62,9 @@ pub struct OneShot<'a> {
     pub distance: Option<f32>,
     /// The table's audible radius (0: unlimited).
     pub max_radius: f32,
-    /// The table's priority (larger = more important).
-    pub priority: u32,
+    /// The gain it would start at, the record's level and the distance included
+    /// ([`heard_gain`]): the quietest gives way when every slot is taken.
+    pub loudness: f32,
     /// How long it sounds, seconds (start delay included).
     pub duration: f32,
 }
@@ -76,7 +78,7 @@ pub enum DropReason {
     SourceRepeat,
     /// Too many voices of the same sound just started (merged into them).
     SameSound,
-    /// Every one-shot slot is taken by more important or nearer sounds.
+    /// Every one-shot slot is taken by louder sounds.
     Busy,
 }
 
@@ -104,7 +106,7 @@ pub struct LimitStats {
     pub source_repeat: u64,
     /// Not started: merged into the same sound's voices.
     pub same_sound: u64,
-    /// Not started: all slots busy with more important sounds.
+    /// Not started: all slots busy with louder sounds.
     pub busy: u64,
     /// Most one-shots sounding at once.
     pub peak: usize,
@@ -123,8 +125,7 @@ struct Entry {
     source: Option<u64>,
     start: f64,
     end: f64,
-    priority: u32,
-    distance: f32,
+    loudness: f32,
     voice: Option<VoiceId>,
 }
 
@@ -134,6 +135,23 @@ pub struct OneShotLimiter {
     settings: LimitSettings,
     entries: Vec<Entry>,
     stats: LimitStats,
+}
+
+/// The gain a one-shot of linear `gain` (its record's level with the cue's factor) is heard
+/// at `distance` m (`None`: at the listener) with the table's radii, by the
+/// inverse-distance law in air (`spatial::distance_gain`; 0 beyond `max_radius`).
+pub fn heard_gain(gain: f32, distance: Option<f32>, min_radius: f32, max_radius: f32) -> f32 {
+    match distance {
+        Some(d) => {
+            gain * crate::spatial::distance_gain(
+                d,
+                min_radius,
+                max_radius,
+                crate::spatial::ROLLOFF_AIR,
+            )
+        }
+        None => gain,
+    }
 }
 
 fn key(sound: &str) -> u64 {
@@ -205,8 +223,7 @@ impl OneShotLimiter {
             source: shot.source,
             start: now,
             end: now + f64::from(shot.duration.max(0.05)),
-            priority: shot.priority,
-            distance: shot.distance.unwrap_or(0.0),
+            loudness: shot.loudness,
             voice: None,
         });
         self.stats.peak = self.stats.peak.max(self.sounding(now));
@@ -263,24 +280,15 @@ impl OneShotLimiter {
         if sounding.len() < s.max_one_shots {
             return Decision::Play;
         }
-        // Full: the least important, then farthest, sounding one-shot gives way to a more
-        // important or nearer one.
-        let rank = |p: u32, d: f32| (p, -d);
-        let victim = sounding.iter().min_by(|a, b| {
-            rank(a.priority, a.distance)
-                .partial_cmp(&rank(b.priority, b.distance))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        // Full: the quietest sounding one-shot gives way to a louder one.
+        let victim = sounding
+            .iter()
+            .min_by(|a, b| a.loudness.total_cmp(&b.loudness));
         match victim {
-            Some(v)
-                if rank(shot.priority, shot.distance.unwrap_or(0.0))
-                    > rank(v.priority, v.distance) =>
-            {
-                match v.voice {
-                    Some(id) => Decision::Replace(id),
-                    None => Decision::Drop(DropReason::Busy),
-                }
-            }
+            Some(v) if shot.loudness > v.loudness => match v.voice {
+                Some(id) => Decision::Replace(id),
+                None => Decision::Drop(DropReason::Busy),
+            },
             _ => Decision::Drop(DropReason::Busy),
         }
     }
@@ -289,6 +297,7 @@ impl OneShotLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bank::level_gain;
 
     fn shot(sound: &str, source: Option<u64>, distance: f32) -> OneShot<'_> {
         OneShot {
@@ -296,7 +305,7 @@ mod tests {
             source,
             distance: Some(distance),
             max_radius: 3000.0,
-            priority: 1,
+            loudness: heard_gain(1.0, Some(distance), 100.0, 3000.0),
             duration: 2.0,
         }
     }
@@ -363,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn the_global_cap_keeps_the_important_and_near_sounds() {
+    fn the_global_cap_keeps_the_loudest_sounds() {
         let settings = LimitSettings {
             max_one_shots: 3,
             ..LimitSettings::default()
@@ -374,20 +383,24 @@ mod tests {
             assert_eq!(d, Decision::Play);
         }
         assert_eq!(l.sounding(0.1), 3);
-        // As important but farther: dropped.
+        // As loud a sound but farther, so quieter: dropped.
         assert_eq!(
             l.admit(&shot("d", None, 2000.0), 0.1),
             Decision::Drop(DropReason::Busy)
         );
-        // Nearer: replaces the farthest (voice 2, at 1002 m).
+        // Nearer: replaces the quietest (voice 2, the farthest at 1002 m).
         assert_eq!(
             admit(&mut l, &shot("e", None, 100.0), 0.1, 3),
             Decision::Replace(VoiceId(2))
         );
-        // More important: replaces the farthest of the least important.
+        // A louder record far off: replaces the quietest left (voice 1, at 1001 m).
         let mut loud = shot("f", None, 2500.0);
-        loud.priority = 128;
+        loud.loudness = heard_gain(1.0, Some(500.0), 100.0, 3000.0);
         assert_eq!(admit(&mut l, &loud, 0.2, 4), Decision::Replace(VoiceId(1)));
+        // The table's priority plays no part: a quiet record does not get in.
+        let mut quiet = shot("q", None, 100.0);
+        quiet.loudness = heard_gain(level_gain(0.3), Some(100.0), 100.0, 3000.0);
+        assert_eq!(l.admit(&quiet, 0.2), Decision::Drop(DropReason::Busy));
         assert_eq!(l.sounding(0.2), 3);
         // Once they have ended there is room again.
         assert_eq!(
@@ -395,7 +408,7 @@ mod tests {
             Decision::Play
         );
         let s = l.stats();
-        assert_eq!((s.played, s.replaced, s.busy, s.peak), (6, 2, 1, 3));
+        assert_eq!((s.played, s.replaced, s.busy, s.peak), (6, 2, 2, 3));
     }
 
     #[test]

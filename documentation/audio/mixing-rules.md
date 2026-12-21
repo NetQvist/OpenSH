@@ -12,14 +12,30 @@
   record's `Volume / 100`, `SoundDef::gain` its `level_gain`). `VolumeVar` is read but never
   applied: every play of a sound is heard at the record's level (`every_play_is_heard_at_the_tables_level`);
   only the pitch varies, by `PitchVar`.
-- **Gain** = the level's gain (above) × bus × master × distance × occlusion (−6 dB at full)
-  × environment gain (exterior voices).
-- **Distance** (3D voices with a position): 1 inside `MinRadius`, `min / (min + rolloff ×
-  (d − min))` beyond, silent from `MaxRadius` on with a short linear taper over the last 5 %
-  of the range (`EDGE_TAPER`) so the cut does not click. The roll-off factor is the
-  environment's: `ROLLOFF_AIR` 1.0 (the plain inverse-distance law, `min/d`) for every listener
-  place but `ROLLOFF_WATER` 0.7 with the listener under water (sounds carry farther there;
-  `sound_map::environment`). The radii's meaning is Likely.
+- **Channels** (*reference*): the table's `Category` is the channel a record plays on
+  (`bank::Category`): 0 music, 1 menu, 2 ambience, 3 speech, 4 main effects (the default),
+  5 secondary effects, 6-9 four further effects channels (a number past 9: main effects,
+  *ours*). Each channel's volume level × the master level multiplies the voice's level
+  before the decibel conversion (`Command::SetCategoryLevel`, `SetMasterLevel`;
+  `Audio::set_category_level`, `set_master_level`; `bank::level_factor_gain`: the gain
+  stands for the level `bank::gain_level`, so a record at 90 on a channel at 0.5 is heard
+  at 45). All channels are at 1 unless set. Voices without a record (voice lines, streams)
+  take the channel of their bus (`Category::of_bus`).
+- **Gain** = the level's gain (above) × channel and master levels (above) × bus × master
+  × distance × occlusion (−6 dB at full) × environment gain (exterior voices).
+- **Distance** (3D voices with a position; *reference*: `MinRadius` and `MaxRadius` are the
+  minimum and maximum distances in metres): 1 inside `MinRadius`, `min / (min + rolloff ×
+  (d − min))` beyond it up to and at `MaxRadius`, with no taper. Beyond `MaxRadius` a
+  source is stopped outright (`spatial::beyond_range`): a loop is silent there, its place
+  held, and is heard again from silence when it comes back in range (`Mixer`'s render;
+  test `a_loop_is_heard_again_when_it_comes_back_in_range`); a one-shot is ended, so one
+  that starts out of range is never heard and one carried out of range does not come back
+  (`a_one_shot_beyond_its_range_is_never_heard`; the one-shot gate also drops it before it
+  starts). The gain ramps over one 256-frame block, so the cut does not click. A play may
+  set its own radii (`PlayParams::radii`: the sinking ship's sound). The roll-off factor is
+  the environment's: `ROLLOFF_AIR` 1.0 (the plain inverse-distance law, `min/d`) for every
+  listener place but `ROLLOFF_WATER` 0.7 with the listener under water (sounds carry
+  farther there; `sound_map::environment`).
 - **Pan**: equal-power from the side component of the direction in listener space; sources
   inside `MinRadius` move towards the centre. Non-3D mono plays centred at 1/√2 per
   channel, stereo files pass through.
@@ -36,18 +52,30 @@
   under water), every voice its occlusion cut-off (20 kHz → 400 Hz).
 - **Loops, delay, fades**: `Loop` loops seamlessly; `Delay` holds the start; stops fade
   (at least one 256-frame block, click-free); gains, pitch, buses and master ramp linearly.
-- **Voice limit** (`MixerSettings::max_voices`, default 96): a new voice replaces the
-  least important (table `Priority`, larger = more important — semantics Unknown), then
-  quietest, voice; a less important new voice is dropped.
+- **Voice limit** (`MixerSettings::max_voices`, default 96): when full, the quietest voice
+  (the gain it was heard at in the last block, its fade included; a source beyond its range
+  is silent and goes first) gives way to a new voice at least as loud as it starts; a
+  quieter or silent new voice is dropped (*ours*; test `the_quietest_voice_is_stolen`). The table's
+  `Priority` plays no part: it is no importance. Its one meaning (*reference*: a still
+  source without Doppler refreshed only every 2^`Priority` frames) is a saving of work
+  OpenSH does not need, refreshing every source every frame (`SoundDef::priority`, read and
+  not used).
+- **Record defaults** (*reference*): a field the table leaves out reads as `Volume` 100,
+  `Pitch` 1, `MinRadius` 10, `MaxRadius` 100, `Category` 4 (`SoundRecord::default`; test
+  `categories_are_the_tables_channels`). `PitchVar` is drawn uniformly in [−`PitchVar`,
+  +`PitchVar`) per play (`the_pitch_varies_uniformly_by_the_tables_variation`).
 
 ## Buses
+
+The buses are OpenSH's mix groups (linear gains: the option dials, the time compression's
+shares, the ducking and the start fade), apart from the table's channels above:
 
 | Bus | Records |
 |-----|---------|
 | Music | `Category` 0, `Music.*`, `Menu.Music.*` |
 | Ambience | `Category` 2 (`Ambient.OceanSkyline`, `…Light`, `Hydrophone`, `Interior`, `Underwater`), other `Ambient.*` (wind, rain, harbour) |
 | Speech | `Category` 3 (`Speech.Voice`, a placeholder) and all voice lines (`play_file`) |
-| Effects | everything else (`Category` 4, the generic one; 5 = fires and flares, 6 = water splashes in OAE) |
+| Effects | everything else: the menu channel (1) and every effects channel (4, the generic one; 5 = fires and flares; 6 = water splashes in OAE) |
 
 The options screen's General / Music / FX / Speech dials map to master / Music / Effects
 (+ Ambience) / Speech.

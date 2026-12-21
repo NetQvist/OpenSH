@@ -120,25 +120,30 @@ pub fn hydrophone_mix(c: &HydrophoneContact, knob: f32) -> HydrophoneMix {
     }
 }
 
-/// What a sinking ship sounds like in the headphones (the table's sinking hull), in place of
-/// her engines and screws.
+/// What a sinking ship sounds like in the headphones (the table's sinking hull): once her
+/// sinking sound has started ([`sink_starts`]) her one hydrophone sound, in place of her
+/// engines and screws.
 pub const SINKING_HULL_SOUND: &str = "Ship.Sink_hyd";
-/// A sinking ship's hull is heard at full level down to this depth (m) ...
+/// The sinking hull's level at depth `u` (in units of 10 m, negative down) is
+/// `clamp(60 + 40 × (u + 20) / 18, 60, 100)` on the table's 0..100 scale (*reference*):
+/// full down to 20 m, falling evenly to [`SINKING_HULL_DEEP_LEVEL`] at 200 m ...
 pub const SINKING_HULL_FULL_M: f64 = 20.0;
-/// ... and fades to [`SINKING_HULL_DEEP_LEVEL`] by this depth (m), holding there.
+/// ... and holding there from this depth (m).
 pub const SINKING_HULL_DEEP_M: f64 = 200.0;
-/// See [`SINKING_HULL_DEEP_M`].
+/// See [`SINKING_HULL_FULL_M`]: level 60 (about −37.6 dB by the decibel law).
 pub const SINKING_HULL_DEEP_LEVEL: f32 = 0.6;
 
-/// A sinking ship's volume level with her `depth` m down: 1 down to [`SINKING_HULL_FULL_M`],
-/// falling evenly to [`SINKING_HULL_DEEP_LEVEL`] at [`SINKING_HULL_DEEP_M`] and below.
+/// A sinking ship's volume level factor (0..1) with her `depth` m down:
+/// `clamp(60 + 40 × (u + 20) / 18, 60, 100) / 100` with `u = −depth / 10` (*reference*), so
+/// 1 down to [`SINKING_HULL_FULL_M`], falling evenly to [`SINKING_HULL_DEEP_LEVEL`] at
+/// [`SINKING_HULL_DEEP_M`] and below; heard through the decibel law
+/// (`opensh_audio::level_gain`).
 pub fn sinking_hull_level(depth: f64) -> f32 {
     if depth.is_nan() {
         return 1.0;
     }
-    let span = SINKING_HULL_DEEP_M - SINKING_HULL_FULL_M;
-    let gone = ((depth - SINKING_HULL_FULL_M) / span).clamp(0.0, 1.0) as f32;
-    1.0 - (1.0 - SINKING_HULL_DEEP_LEVEL) * gone
+    let u = -depth / 10.0;
+    ((60.0 + 40.0 * (u + 20.0) / 18.0).clamp(60.0, 100.0) / 100.0) as f32
 }
 
 /// A sinking ship `depth` m down as a contact in the headphones: `offset` radians off the
@@ -190,21 +195,26 @@ pub enum MixLayer {
     Speech,
     /// Sonar pings (the enemy's on the hull, the own echo).
     SonarPing,
-    /// Other one-shots (explosions, the diving sounds), creaks and sinking ships.
+    /// A sinking ship's 3D sound (`Ship.Sink`; her hull is heard on the hydrophone as a
+    /// contact instead).
+    SinkingShip,
+    /// Other one-shots (explosions, the diving sounds) and creaks.
     Other,
 }
 
 /// Whether a layer sounds while the player listens on the hydrophone (the observer,
 /// 2026-12-15): the own boat's engines and hull splashes, other units' 3D engine noise
 /// (their hydrophone sounds are heard instead), aircraft engines, music and the gramophone
-/// are muted; the crew's speech goes on (played flat), sonar pings stay audible. What the
-/// observer did not name (`Other`) stays as it is (*ours*).
+/// are muted; the crew's speech goes on (played flat), sonar pings stay audible. A sinking
+/// ship's 3D sound is muted too (*reference*: her `Ship.Sink_hyd` contact is heard
+/// instead). What the observer did not name (`Other`) stays as it is (*ours*).
 pub fn heard_on_headphones(layer: MixLayer) -> bool {
     !matches!(
         layer,
         MixLayer::OwnBoat
             | MixLayer::UnitLoop
             | MixLayer::AircraftEngine
+            | MixLayer::SinkingShip
             | MixLayer::Music
             | MixLayer::Gramophone
     )

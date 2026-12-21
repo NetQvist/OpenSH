@@ -1,5 +1,5 @@
 //! The units' looping voices (engines, propellers, wakes, running torpedoes), the sinking
-//! ships and the lifeboats.
+//! ships (from 5 m under, `sound_map::sink_starts`) and the lifeboats.
 
 use super::*;
 
@@ -34,17 +34,20 @@ pub(super) struct UnitLoops {
     pub(super) lod_distance: f32,
     /// The own boat's voices were started as heard inside the hull.
     pub(super) interior: bool,
+    /// Her sinking sound has started ([`sound_map::sink_starts`]): her engine, propeller,
+    /// wake and distant loops are gone for good.
+    pub(super) sinking: bool,
 }
 
-/// A sinking ship sounding while she goes down ([`sound_map::WreckWatch::sounds`]).
+/// A ship whose sinking sound has started ([`sound_map::sink_starts`]); it plays until she
+/// leaves the scene or the mission ends.
 #[derive(Debug, Clone)]
 pub(super) struct Sinking {
     pub(super) unit: UnitId,
-    /// When she was lost (simulation seconds).
-    pub(super) lost: f64,
-    /// Her depth so far.
-    pub(super) watch: sound_map::WreckWatch,
     pub(super) voice: Option<VoiceId>,
+    /// Heard in the listening place now (muted on the hydrophone,
+    /// [`sound_map::MixLayer::SinkingShip`]).
+    pub(super) heard: bool,
 }
 
 /// The looping voices of the units, the sinking ships and the lifeboats.
@@ -56,6 +59,9 @@ pub(super) struct LoopVoices {
     pub(super) sinking: Vec<Sinking>,
     /// Lifeboats sounding ([`LIFEBOAT_SOUND`]): survivor key and voice.
     pub(super) lifeboats: Vec<(u64, VoiceId)>,
+    /// The bounding radius of each unit model (m; lower-case path), read once when one of
+    /// her kind starts sinking ([`sound_map::model_radius`]).
+    pub(super) radii: HashMap<String, Option<f32>>,
 }
 
 /// What one frame holds of a unit for its loops.
@@ -178,6 +184,7 @@ impl GameAudio {
             standby: standby.unwrap_or(DEFAULT_STANDBY),
             lod_distance: lod.unwrap_or(0.0),
             interior: false,
+            sinking: false,
         }
     }
 
@@ -217,6 +224,7 @@ impl GameAudio {
                 _ => pose.position.y < -2.0,
             };
             let mut entry = self.loops.units.remove(&u.id).unwrap_or_default();
+            self.watch_sinking(u, is_player, &mut entry);
             // The own boat is heard inside the hull without the hull filter: restart its
             // voices when the listener moves in or out.
             if is_player && entry.interior != inside {
@@ -245,6 +253,41 @@ impl GameAudio {
                 self.update_unit_loop(l, &c);
             }
             self.loops.units.insert(u.id, entry);
+        }
+    }
+
+    /// Starts a unit's sinking sound once her reference point first goes more than
+    /// [`sound_map::SINK_START_DEPTH_M`] under the calm sea: her engine, propeller, wake and
+    /// distant loops stop for good there and then, and she joins the sinking ships.
+    fn watch_sinking(
+        &mut self,
+        u: &opensh_sim::snapshot::UnitView,
+        is_player: bool,
+        entry: &mut UnitLoops,
+    ) {
+        if entry.sinking
+            || !sound_map::has_sinking_sound(u.kind, u.alive, is_player)
+            || !sound_map::sink_starts(u.heave - u.position.y)
+        {
+            return;
+        }
+        entry.sinking = true;
+        entry.loops.retain(|l| {
+            let machinery = matches!(
+                l.kind,
+                LoopKind::Engine | LoopKind::Propeller | LoopKind::Wake | LoopKind::Mix
+            );
+            if machinery && let Some(v) = l.voice {
+                self.audio.stop(v, 0.0);
+            }
+            !machinery
+        });
+        if !self.loops.sinking.iter().any(|s| s.unit == u.id) {
+            self.loops.sinking.push(Sinking {
+                unit: u.id,
+                voice: None,
+                heard: true,
+            });
         }
     }
 
@@ -443,35 +486,82 @@ impl GameAudio {
         self.loops.lifeboats = voices;
     }
 
+    /// The sinking ships' sound ([`sound_map::SINKING_SOUND`]): at the ship, at the table's
+    /// level in every listening place but the hydrophone, where it is muted; its range
+    /// from her model's bounding radius ([`sound_map::sink_radii`]). It ends only when she
+    /// leaves the scene.
     pub(super) fn update_sinking(&mut self, frame: &AudioFrame) {
-        let now = frame.time;
+        let heard = self.headphones.worn.is_none()
+            || sound_map::heard_on_headphones(sound_map::MixLayer::SinkingShip);
+        let table_gain = self
+            .audio
+            .bank()
+            .get(sound_map::SINKING_SOUND)
+            .map_or(1.0, |d| d.gain);
         let mut sinking = std::mem::take(&mut self.loops.sinking);
         sinking.retain_mut(|s| {
-            let unit = frame.snapshot.unit(s.unit);
-            let pos = unit.map(|u| to_f32(u.position));
-            let depth = unit.map(|u| u.heave - u.position.y);
-            if !s.watch.sounds(s.lost, now, depth) {
+            let Some(u) = frame.snapshot.unit(s.unit) else {
                 if let Some(v) = s.voice.take() {
-                    self.audio.stop(v, 3.0);
+                    self.audio.stop(v, 0.0);
                 }
                 return false;
+            };
+            let pose = opensh_sim::pose::pose_in(frame.poses, u.id)
+                .copied()
+                .unwrap_or_else(|| UnitPose::of(u));
+            let pos = to_f32(pose.position);
+            // A voice the mixer's limit took (a muted or distant one goes first) starts
+            // again: only her leaving the scene ends her sinking sound.
+            if s.voice.is_some_and(|v| !self.audio.is_playing(v)) {
+                s.voice = None;
             }
-            let pos = pos.unwrap_or(Vec3::ZERO);
             match s.voice {
-                Some(v) => self.audio.set_position(v, pos, Vec3::ZERO),
+                Some(v) => {
+                    self.audio.set_position(v, pos, Vec3::ZERO);
+                    if s.heard != heard {
+                        let gain = if heard { table_gain } else { 0.0 };
+                        self.audio.set_volume(v, gain, 0.15);
+                        s.heard = heard;
+                    }
+                }
                 None => {
+                    let radii = self.model_radius(u).and_then(sound_map::sink_radii);
                     s.voice = self.play(
-                        "Ship.Sink",
+                        sound_map::SINKING_SOUND,
                         PlayParams {
-                            fade_in: 1.0,
+                            volume: if heard { 1.0 } else { 0.0 },
+                            looping: Some(true),
+                            radii,
+                            force_3d: true,
                             ..PlayParams::at(pos)
                         },
                     );
+                    s.heard = heard;
                 }
             }
             true
         });
         self.loops.sinking = sinking;
+    }
+
+    /// A unit model's bounding radius (m; [`sound_map::model_radius`]), read once per model;
+    /// without its geometry half her hull length (*ours*), else `None`.
+    fn model_radius(&mut self, u: &opensh_sim::snapshot::UnitView) -> Option<f32> {
+        let key = u.model.to_ascii_lowercase();
+        let radius = match self.loops.radii.get(&key) {
+            Some(r) => *r,
+            None => {
+                let r = self
+                    .files
+                    .read(&u.model)
+                    .ok()
+                    .and_then(|b| opensh_formats::scene::Scene::parse(&b).ok())
+                    .and_then(|scene| sound_map::model_radius(&scene));
+                self.loops.radii.insert(key, r);
+                r
+            }
+        };
+        radius.or_else(|| (u.length > 0.0).then_some((u.length / 2.0) as f32))
     }
 }
 
@@ -548,5 +638,191 @@ pub(super) fn unit_loop(
         }
         LoopKind::Wake => (level, 1.0),
         LoopKind::Other => (1.0, 1.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use opensh_formats::sdl::SoundRecord;
+
+    /// The records in the table's file layout (length-prefixed `SoundInfo` blocks of
+    /// key/value properties).
+    fn sdl(records: &[SoundRecord]) -> Vec<u8> {
+        fn prop(out: &mut Vec<u8>, key: &str, value: &[u8]) {
+            out.extend_from_slice(&((key.len() + 1 + value.len()) as u32).to_le_bytes());
+            out.extend_from_slice(key.as_bytes());
+            out.push(0);
+            out.extend_from_slice(value);
+        }
+        let text = |s: &str| [s.as_bytes(), &[0]].concat();
+        let mut out = Vec::new();
+        for r in records {
+            let mut body = b"SoundInfo\0".to_vec();
+            prop(&mut body, "Name", &text(&r.name));
+            prop(&mut body, "WaveName", &text(&r.wave_name));
+            prop(&mut body, "Loop", &[u8::from(r.looping)]);
+            prop(&mut body, "Volume", &r.volume.to_le_bytes());
+            prop(&mut body, "Is3D", &[u8::from(r.is_3d)]);
+            prop(&mut body, "MinRadius", &r.min_radius.to_le_bytes());
+            prop(&mut body, "MaxRadius", &r.max_radius.to_le_bytes());
+            let len = body.len() + 4;
+            out.extend_from_slice(&(len as u16).to_le_bytes());
+            out.extend_from_slice(&((len - 4) as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&body);
+        }
+        out
+    }
+
+    /// A data root with a small fishing boat's fallback loops and the sinking sounds.
+    fn data_root(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("opensh-{name}-{}", std::process::id()));
+        let dir = root.join("data").join("Sound");
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let tone = opensh_audio::PcmBuffer {
+            sample_rate: 8000,
+            channels: 1,
+            samples: vec![8000; 8000],
+        };
+        std::fs::write(dir.join("tone.wav"), opensh_audio::pcm::encode_wav(&tone)).unwrap();
+        let rec = |name: &str| SoundRecord {
+            name: name.into(),
+            wave_name: "tone.wav".into(),
+            looping: true,
+            is_3d: true,
+            min_radius: 10.0,
+            max_radius: 5000.0,
+            ..SoundRecord::default()
+        };
+        let records = [
+            rec("Ship.NF_boat.Engine"),
+            rec("Ship.NF_boat.Propeller"),
+            rec("Ship.NF_boat.Shipwake"),
+            rec(sound_map::SINKING_SOUND),
+            SoundRecord {
+                is_3d: false,
+                ..rec(sound_map::SINKING_HULL_SOUND)
+            },
+        ];
+        std::fs::write(dir.join("t.sdl"), sdl(&records)).unwrap();
+        root
+    }
+
+    fn update(audio: &mut GameAudio, snap: &Snapshot, time: f64) {
+        let frame = AudioFrame {
+            snapshot: snap,
+            poses: &[],
+            ears: Ears {
+                position: DVec3::new(0.0, 5.0, 0.0),
+                forward: Vec3::NEG_Z,
+                up: Vec3::Y,
+                listening: Listening::AboveWater,
+            },
+            compression: 1,
+            paused: false,
+            time,
+        };
+        audio.update(&frame, 0.05);
+        audio.render_until(time);
+    }
+
+    #[test]
+    fn the_sinking_sound_starts_5_m_under_and_ends_her_other_loops() {
+        let root = data_root("sink-sound");
+        let output = Output::Offline {
+            path: None,
+            sample_rate: 8000,
+        };
+        let options = AudioOptions {
+            music: 0.0,
+            ..AudioOptions::default()
+        };
+        let mut audio = GameAudio::open(std::slice::from_ref(&root), &output, options, 1)
+            .expect("opens")
+            .expect("a table");
+        let mut snap = Snapshot::capture(&opensh_sim::SimState::new(1));
+        let ship = UnitId(7);
+        // A 30 m boat 300 m ahead under way, her reference point 5 m under.
+        snap.units.push(opensh_sim::snapshot::UnitView {
+            id: ship,
+            kind: UnitKind::Ship,
+            position: DVec3::new(0.0, -5.0, -300.0),
+            alive: true,
+            length: 30.0,
+            shaft_rpm: 100.0,
+            shaft_share: 0.5,
+            ..Default::default()
+        });
+        let mut t = 0.0;
+        let mut step = |audio: &mut GameAudio, snap: &Snapshot| {
+            t += 0.05;
+            update(audio, snap, t);
+        };
+        step(&mut audio, &snap);
+        let names = |a: &GameAudio| -> Vec<String> {
+            a.loop_pitches(ship).into_iter().map(|(n, _)| n).collect()
+        };
+        assert_eq!(
+            names(&audio),
+            ["Ship.NF_boat.Engine", "Ship.NF_boat.Propeller"],
+            "engine and screws (no wake that deep)"
+        );
+        assert!(audio.sinking_sounding().is_empty(), "not at 5 m");
+        // 5.01 m: the sinking sound starts, her machinery stops for good.
+        snap.unit_mut(ship).unwrap().position.y = -5.01;
+        step(&mut audio, &snap);
+        assert_eq!(audio.sinking_sounding(), [ship]);
+        assert!(names(&audio).is_empty());
+        assert!(audio.loops.units[&ship].loops.is_empty());
+        // Back near the surface and still under way: they do not come back, and nothing
+        // ends the sinking sound but her leaving the scene.
+        snap.unit_mut(ship).unwrap().position.y = -1.0;
+        for _ in 0..40 {
+            step(&mut audio, &snap);
+        }
+        assert!(names(&audio).is_empty());
+        assert_eq!(audio.sinking_sounding(), [ship]);
+        // On the hydrophone her 3D sound is muted; off it, heard again.
+        audio.set_headphones(Some(Headphones {
+            bearing: 0.0,
+            volume: 1.0,
+        }));
+        step(&mut audio, &snap);
+        assert!(!audio.loops.sinking[0].heard);
+        audio.set_headphones(None);
+        step(&mut audio, &snap);
+        assert!(audio.loops.sinking[0].heard);
+        // A voice taken from her (as the mixer's voice limit does) starts again.
+        let taken = audio.loops.sinking[0].voice.expect("sounding");
+        audio.audio.stop(taken, 0.0);
+        for _ in 0..3 {
+            step(&mut audio, &snap);
+        }
+        assert_eq!(audio.sinking_sounding(), [ship]);
+        assert_ne!(audio.loops.sinking[0].voice, Some(taken));
+        // Gone from the scene: her voice ends.
+        snap.units.retain(|u| u.id != ship);
+        step(&mut audio, &snap);
+        step(&mut audio, &snap);
+        assert!(audio.sinking_sounding().is_empty());
+        assert!(audio.loops.sinking.is_empty());
+        drop(audio);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_diving_boat_has_no_sinking_sound() {
+        let has = sound_map::has_sinking_sound;
+        assert!(has(UnitKind::Ship, true, false));
+        assert!(has(UnitKind::Ship, false, false));
+        assert!(
+            !has(UnitKind::Submarine, true, false),
+            "an enemy boat diving"
+        );
+        assert!(has(UnitKind::Submarine, false, false), "an enemy boat lost");
+        assert!(!has(UnitKind::Submarine, false, true), "the player's boat");
+        assert!(!has(UnitKind::Aircraft, false, false));
+        assert!(!has(UnitKind::Torpedo, false, false));
     }
 }

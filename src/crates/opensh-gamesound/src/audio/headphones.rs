@@ -5,8 +5,9 @@
 //! engine give ([`sound_map::hydrophone_mix`]), at the pitch of its engine or screws, over
 //! the station's bed. The rest of the mix follows [`sound_map::heard_on_headphones`]: the
 //! 3D engine noise, the own boat, music and the gramophone go quiet, the crew's speech is
-//! played flat, pings stay. A ship going down is heard by her sinking hull instead, fading
-//! with her depth ([`sound_map::sinking_hull_level`]).
+//! played flat, pings stay. A ship whose sinking sound has started (5 m under,
+//! [`sound_map::sink_starts`]) is heard by her sinking hull instead, fading with her depth
+//! ([`sound_map::sinking_hull_level`]).
 
 use super::*;
 
@@ -146,6 +147,10 @@ impl GameAudio {
             let Some(u) = snap.unit(s.target).filter(|u| u.alive).cloned() else {
                 continue;
             };
+            // Sinking: her hull's sound below replaces hers.
+            if self.loops.sinking.iter().any(|k| k.unit == u.id) {
+                continue;
+            }
             let offset = opensh_core::angle::angle_diff(s.bearing - heading, worn.bearing);
             let distance = own_at.map_or(f64::INFINITY, |at| (u.position - at).length());
             // The contact's own engine: its level and, for its screws' sound, the beat.
@@ -196,14 +201,18 @@ impl GameAudio {
                 .get(sound_map::SINKING_HULL_SOUND)
                 .map_or(0.0, |d| f64::from(d.min_radius));
             for s in &self.loops.sinking {
-                let Some(u) = snap.unit(s.unit).filter(|u| !u.alive) else {
+                let Some(u) = snap.unit(s.unit) else {
                     continue;
                 };
                 let to = u.position - at;
                 let bearing = opensh_core::angle::bearing_of(to);
                 let offset = opensh_core::angle::angle_diff(bearing - heading, worn.bearing);
-                let contact =
-                    sound_map::sinking_hull_contact(offset, to.length(), -u.position.y, size);
+                let contact = sound_map::sinking_hull_contact(
+                    offset,
+                    to.length(),
+                    u.heave - u.position.y,
+                    size,
+                );
                 want.push((
                     s.unit,
                     sound_map::hydrophone_mix(&contact, worn.volume),

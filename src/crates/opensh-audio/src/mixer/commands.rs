@@ -58,6 +58,18 @@ impl Mixer {
                 let frames = self.seconds_to_frames(ramp);
                 self.master.set(gain.max(0.0), frames);
             }
+            Command::SetCategoryLevel {
+                category,
+                level,
+                ramp,
+            } => {
+                let frames = self.seconds_to_frames(ramp);
+                self.categories[category as usize].set(level.clamp(0.0, 1.0), frames);
+            }
+            Command::SetMasterLevel { level, ramp } => {
+                let frames = self.seconds_to_frames(ramp);
+                self.master_level.set(level.clamp(0.0, 1.0), frames);
+            }
             Command::StopAll { bus, fade } => {
                 let frames = self.seconds_to_frames(fade).max(BLOCK_FRAMES as f32);
                 for v in &mut self.voices {
@@ -85,35 +97,11 @@ impl Mixer {
             self.retire(s.id, s.buffer);
             return;
         }
-        if self.voices.len() >= self.max_voices {
-            // Replace the least important, quietest voice if the new one is not less
-            // important than it.
-            let victim = self
-                .voices
-                .iter()
-                .enumerate()
-                .min_by(|a, b| {
-                    (a.1.priority, a.1.loudness)
-                        .partial_cmp(&(b.1.priority, b.1.loudness))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(i, v)| (i, v.priority));
-            match victim {
-                Some((i, p)) if p <= s.priority => {
-                    let old = self.voices.swap_remove(i);
-                    self.retire(old.id, old.buffer);
-                }
-                _ => {
-                    self.retire(s.id, s.buffer);
-                    return;
-                }
-            }
-        }
         let fade_frames = self.seconds_to_frames(s.fade_in);
         let mut fade = Ramp::new(if fade_frames > 1.0 { 0.0 } else { 1.0 });
         fade.set(1.0, fade_frames);
         let base_rate = s.buffer.sample_rate as f64 / self.sample_rate as f64;
-        self.voices.push(Voice {
+        let mut voice = Voice {
             id: s.id,
             buffer: s.buffer,
             bus: s.bus as usize,
@@ -128,12 +116,37 @@ impl Mixer {
             spatial: s.spatial,
             exterior: s.exterior,
             occlusion: s.occlusion.clamp(0.0, 1.0),
-            priority: s.priority,
+            category: s.category as usize,
             last: [0.0; 2],
             lp: [0.0; 2],
             fresh: true,
-            loudness: s.gain,
-        });
+            heard: 0.0,
+        };
+        // How loud it starts (its fade-in aside).
+        let ([l, r], _, _) = self.voice_params(&voice, voice.gain.value);
+        voice.heard = l.max(r);
+        if self.voices.len() >= self.max_voices {
+            // Full: the quietest voice gives way (*ours*; the table's priority is no
+            // importance), unless the new one would be quieter still or is silent itself
+            // (a silent voice never pushes out another silent one, held loops included).
+            let quietest = self
+                .voices
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.heard.total_cmp(&b.1.heard))
+                .map(|(i, v)| (i, v.heard));
+            match quietest {
+                Some((i, heard)) if voice.heard > 0.0 && heard <= voice.heard => {
+                    let old = self.voices.swap_remove(i);
+                    self.retire(old.id, old.buffer);
+                }
+                _ => {
+                    self.retire(voice.id, voice.buffer);
+                    return;
+                }
+            }
+        }
+        self.voices.push(voice);
     }
 
     pub(super) fn start_stream(&mut self, s: StreamStart) {
@@ -153,6 +166,7 @@ impl Mixer {
             ring: s.ring,
             shared: s.shared,
             bus: s.bus as usize,
+            category: Category::of_bus(s.bus) as usize,
             rate: s.sample_rate as f64 / self.sample_rate as f64,
             frac: 2.0,
             cur: [0.0; 2],

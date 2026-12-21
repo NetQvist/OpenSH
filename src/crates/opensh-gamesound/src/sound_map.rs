@@ -19,59 +19,86 @@ use crate::unit_sounds::Listening;
 pub const NEAR_CHARGE: f64 = 300.0;
 /// A depth charge deeper than this uses the deep-water blast (metres, *our choice*).
 pub const DEEP_CHARGE: f64 = 60.0;
-/// A sunk ship's sinking sounds (her noise going down and her hull in the headphones) play
-/// while she goes down ([`WreckWatch::sounds`]), but no longer than this many seconds after
-/// the loss (a safety cap, *our choice*).
-pub const SINKING_SOUND_CAP_S: f64 = 1800.0;
-/// A lost ship this deep (m) is gone: her sounds end there.
-pub const WRECK_GONE_DEPTH_M: f64 = 500.0;
-/// A wreck that went down less than [`WRECK_REST_DROP_M`] over [`WRECK_REST_WINDOW_S`] ...
-pub const WRECK_REST_WINDOW_S: f64 = 10.0;
-/// ... (m) ...
-pub const WRECK_REST_DROP_M: f64 = 0.1;
-/// ... once she is this much (m) deeper than she floated has come to rest: her sounds end.
-/// A ship still afloat, or hanging at the surface before she goes, sounds on (*our
-/// choice*, as the two above).
-pub const WRECK_UNDER_M: f64 = 5.0;
+/// A ship's sinking sound ([`SINKING_SOUND`]) starts when her reference point first goes
+/// more than this many metres below the calm sea (*reference*), not at her loss: at that
+/// moment her engine, propeller, wake and distant loops stop for good and her hydrophone
+/// sound becomes her sinking hull's ([`SINKING_HULL_SOUND`]). Nothing ends it but her
+/// leaving the scene (or the mission ending); the voice limit bounds how many play.
+pub const SINK_START_DEPTH_M: f64 = 5.0;
+/// The table record of a ship going down.
+pub const SINKING_SOUND: &str = "Ship.Sink";
+/// The sinking sound's minimum distance as a share of her model's bounding radius
+/// (*reference*) ...
+pub const SINK_MIN_RADIUS_SHARE: f32 = 0.4;
+/// ... and its maximum distance (*reference*): the range comes from her size, not from the
+/// sound table.
+pub const SINK_MAX_RADIUS_SHARE: f32 = 4.0;
 
-/// Follows a lost ship's depth to tell when her sinking sounds end.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct WreckWatch {
-    /// Her depth when first seen (m).
-    floated: Option<f64>,
-    /// Her depth by time (simulation seconds, m): the newest one at least
-    /// [`WRECK_REST_WINDOW_S`] old and all later ones.
-    track: std::collections::VecDeque<(f64, f64)>,
+/// Whether a unit's sinking sound starts with her reference point `calm_depth` m below the
+/// calm sea (positive down): more than [`SINK_START_DEPTH_M`] (5.01 m starts it, 5 m does
+/// not).
+pub fn sink_starts(calm_depth: f64) -> bool {
+    calm_depth > SINK_START_DEPTH_M
 }
 
-impl WreckWatch {
-    /// Whether a ship lost at `lost` still sounds at `now` (simulation seconds) with her
-    /// calm-water `depth` (m; `None`: she left the scene): within [`SINKING_SOUND_CAP_S`]
-    /// of the loss, above [`WRECK_GONE_DEPTH_M`] and not at rest ([`Self::at_rest`]).
-    pub fn sounds(&mut self, lost: f64, now: f64, depth: Option<f64>) -> bool {
-        let Some(depth) = depth else {
-            return false;
-        };
-        if now - lost > SINKING_SOUND_CAP_S || depth >= WRECK_GONE_DEPTH_M {
-            return false;
-        }
-        !self.at_rest(now, depth)
+/// Whether a unit has a sinking sound: every surface ship, and a lost submarine other than
+/// the player's (*ours*: a boat that only dives never starts it).
+pub fn has_sinking_sound(kind: UnitKind, alive: bool, is_player: bool) -> bool {
+    match kind {
+        UnitKind::Ship => true,
+        UnitKind::Submarine => !alive && !is_player,
+        UnitKind::Aircraft | UnitKind::Torpedo => false,
     }
+}
 
-    /// Notes her `depth` at `now`; true once she has gone [`WRECK_UNDER_M`] under and sank
-    /// less than [`WRECK_REST_DROP_M`] over the last [`WRECK_REST_WINDOW_S`].
-    pub fn at_rest(&mut self, now: f64, depth: f64) -> bool {
-        let floated = *self.floated.get_or_insert(depth);
-        self.track.push_back((now, depth));
-        let since = now - WRECK_REST_WINDOW_S;
-        while self.track.get(1).is_some_and(|&(t, _)| t <= since) {
-            self.track.pop_front();
-        }
-        let Some(&(then, before)) = self.track.front() else {
-            return false;
+/// The sinking sound's (minimum, maximum) distance in metres for a model of bounding
+/// `radius` m: [`SINK_MIN_RADIUS_SHARE`] and [`SINK_MAX_RADIUS_SHARE`] of it; `None` without
+/// a usable radius (the table's radii then).
+pub fn sink_radii(radius: f32) -> Option<(f32, f32)> {
+    (radius.is_finite() && radius > 0.0).then_some((
+        SINK_MIN_RADIUS_SHARE * radius,
+        SINK_MAX_RADIUS_SHARE * radius,
+    ))
+}
+
+/// A model's bounding radius in metres: the farthest vertex of its drawn meshes from the
+/// model's origin, each through its node's transform chain (at most 64 levels, so a
+/// malformed parent loop cannot hang). `None` without geometry.
+pub fn model_radius(scene: &opensh_formats::scene::Scene) -> Option<f32> {
+    use opensh_assets::frame;
+    let index: std::collections::HashMap<_, _> = scene
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id, i))
+        .collect();
+    let meshes: std::collections::HashMap<_, _> = scene.meshes.iter().map(|m| (m.id, m)).collect();
+    let mut radius: Option<f32> = None;
+    for node in scene
+        .nodes
+        .iter()
+        .filter(|n| n.visible && !n.mesh.is_none())
+    {
+        let Some(mesh) = meshes.get(&node.mesh) else {
+            continue;
         };
-        then <= since && depth - floated >= WRECK_UNDER_M && depth - before < WRECK_REST_DROP_M
+        let mut m = glam::Mat4::IDENTITY;
+        let mut at = node;
+        for _ in 0..64 {
+            m = frame::local_transform(at.translation, at.rotation) * m;
+            match index.get(&at.parent) {
+                Some(&p) if !at.parent.is_none() => at = &scene.nodes[p],
+                _ => break,
+            }
+        }
+        for p in &mesh.positions {
+            let d = m.transform_point3(frame::point(*p)).length();
+            if d.is_finite() {
+                radius = Some(radius.map_or(d, |r: f32| r.max(d)));
+            }
+        }
     }
+    radius.filter(|r| *r > 0.0)
 }
 
 /// Interior damage sounds on hits (3D, 2-30 m: placed in the hull).

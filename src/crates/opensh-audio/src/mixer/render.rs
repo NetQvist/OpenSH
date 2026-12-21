@@ -7,7 +7,10 @@ impl Mixer {
     /// its low-pass coefficient.
     pub(super) fn voice_params(&self, v: &Voice, gain: f32) -> ([f32; 2], f64, f32) {
         let bus = self.buses[v.bus].value;
-        let mut g = gain * bus * spatial::occlusion_gain(v.occlusion);
+        let mut g = gain
+            * bus
+            * self.category_gain(v.category, gain)
+            * spatial::occlusion_gain(v.occlusion);
         if v.exterior {
             g *= self.env.exterior_gain;
         }
@@ -38,12 +41,32 @@ impl Mixer {
         (gains, rate, a)
     }
 
+    /// The gain the level of channel `category` × the master level gives a voice heard at
+    /// `gain` (`bank::level_factor_gain`: the levels multiply before the decibel
+    /// conversion).
+    pub(super) fn category_gain(&self, category: usize, gain: f32) -> f32 {
+        let level = self.categories[category].value * self.master_level.value;
+        crate::bank::level_factor_gain(gain, level)
+    }
+
+    /// Whether voice `v` is beyond its range now (`spatial::beyond_range`).
+    fn beyond_range(&self, v: &Voice) -> bool {
+        v.spatial.as_ref().is_some_and(|s| {
+            let d = s.position.distance(self.listener.position);
+            spatial::beyond_range(d, s.min_radius, s.max_radius)
+        })
+    }
+
     pub(super) fn mix_block(&mut self, frames: usize) {
         let acc = &mut self.acc[..frames * 2];
         acc.fill(0.0);
         for b in &mut self.buses {
             b.advance(frames);
         }
+        for c in &mut self.categories {
+            c.advance(frames);
+        }
+        self.master_level.advance(frames);
         let mut i = 0;
         while i < self.streams.len() {
             if self.mix_stream(i, frames) {
@@ -84,10 +107,15 @@ impl Mixer {
     /// an empty ring yields silence (counted as an underrun) until the decoder catches up.
     pub(super) fn mix_stream(&mut self, i: usize, frames: usize) -> bool {
         let bus = self.buses[self.streams[i].bus].value;
+        let category = self.streams[i].category;
         let s = &mut self.streams[i];
         let gain = s.gain.advance(frames);
         let f0 = s.fade.value;
         let f1 = s.fade.advance(frames);
+        let bus = bus * {
+            let level = self.categories[category].value * self.master_level.value;
+            crate::bank::level_factor_gain(gain, level)
+        };
         let target = gain * bus * f1;
         let from = if s.fresh { gain * bus * f0 } else { s.last };
         s.fresh = false;
@@ -148,6 +176,22 @@ impl Mixer {
             v.delay = 0;
         }
         let n = frames - start;
+        if self.beyond_range(&self.voices[i]) {
+            // Beyond its range a source is stopped outright: a one-shot ends (one that
+            // starts out there is never heard), a loop is silent, its place held, and is
+            // heard again from silence once back in range.
+            let v = &mut self.voices[i];
+            if !v.looping {
+                return true;
+            }
+            v.gain.advance(n);
+            v.pitch.advance(n);
+            v.fade.advance(n);
+            v.last = [0.0; 2];
+            v.fresh = false;
+            v.heard = 0.0;
+            return v.stopping && v.fade.done() && v.fade.value <= 0.0;
+        }
         let (gain, fade_start, fade_end) = {
             let v = &mut self.voices[i];
             let g = v.gain.advance(n);
@@ -171,7 +215,6 @@ impl Mixer {
         let mono_mix = v.spatial.is_some();
         let inv_n = 1.0 / n.max(1) as f32;
         let mut ended = false;
-        let mut peak = 0.0f32;
         for k in 0..n {
             let t = (k + 1) as f32 * inv_n;
             let fade = fade_start + (fade_end - fade_start) * t;
@@ -207,12 +250,9 @@ impl Mixer {
                 l = v.lp[0];
                 r = v.lp[1];
             }
-            let ol = l * gl;
-            let or = r * gr;
-            peak = peak.max(ol.abs()).max(or.abs());
             let o = 2 * (start + k);
-            self.acc[o] += ol;
-            self.acc[o + 1] += or;
+            self.acc[o] += l * gl;
+            self.acc[o + 1] += r * gr;
 
             v.pos += rate;
             if v.pos >= frames_src as f64 {
@@ -225,7 +265,7 @@ impl Mixer {
             }
         }
         v.last = target;
-        v.loudness = peak;
+        v.heard = target[0].max(target[1]) * fade_end;
         ended || (v.stopping && v.fade.done() && v.fade.value <= 0.0)
     }
 }

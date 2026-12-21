@@ -13,10 +13,10 @@ the voice stealing churned constantly. The rules, in order (values *our choice*,
 
 | Rule | Value | Effect |
 |------|-------|--------|
-| Distance | the table's `MaxRadius` | A positional one-shot farther from the listener is not started (`OutOfRange`). |
+| Distance | the table's `MaxRadius` | A positional one-shot farther from the listener is not started (`OutOfRange`): a source beyond its range is stopped outright, so a one-shot that starts out there is never heard (the mixer ends one carried out of range too). |
 | Per source | 0.3 s | One source (a gun mount, `sound_map::mount_source`) starts the same sound at most every 0.3 s; faster rounds merge into the voice already sounding (`SourceRepeat`). |
 | Per sound | 4 starts per 0.5 s, 8 sounding | More voices of one sound merge into those (`SameSound`). |
-| Global | 32 one-shots | When full, a new one replaces the least important (table `Priority`), then farthest one if it is more important or nearer (`Replace`: the old voice is stopped with a 50 ms fade), else it is dropped (`Busy`). |
+| Global | 32 one-shots | When full, a new one replaces the quietest sounding one if it is louder (`OneShot::loudness`: the record's level with the cue's factor and the inverse-distance fall-off in air, `limit::heard_gain`; *ours*; the table's `Priority` is no importance) (`Replace`: the old voice is stopped with a 50 ms fade), else it is dropped (`Busy`). |
 
 Lengths come from the decoded buffer (÷ the table pitch, + the start delay). Counts:
 `GameAudio::one_shot_stats()` (`LimitStats`: started, replaced, merged per source and per

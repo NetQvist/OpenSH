@@ -1,6 +1,5 @@
 //! The one-shots of simulation events ([`crate::sound_map`]) through the one-shot gate.
 
-use super::loops::Sinking;
 use super::*;
 
 /// Fade when a ringing sound is cut (s; *ours*: a bell stopped, not clipped).
@@ -61,7 +60,12 @@ impl GameAudio {
             } else {
                 0.0
             },
-            priority: def.priority,
+            loudness: opensh_audio::limit::heard_gain(
+                def.gain * opensh_audio::factor_gain(def.level, cue.volume),
+                distance,
+                def.min_radius,
+                def.max_radius,
+            ),
             duration: length / def.pitch.max(0.1) + cue.delay.max(def.delay),
         };
         match self.cues.limiter.admit(&shot, self.run.clock) {
@@ -171,12 +175,6 @@ impl GameAudio {
         let player = snap.player.as_ref().map(|p| p.id);
         for e in events {
             match &e.kind {
-                SimEventKind::Sunk { unit } => self.loops.sinking.push(Sinking {
-                    unit: *unit,
-                    lost: e.tick.seconds(),
-                    watch: sound_map::WreckWatch::default(),
-                    voice: None,
-                }),
                 SimEventKind::DepthChargeDetonated { .. } | SimEventKind::Damaged { .. } => {
                     self.cues.last_alarm = Some(e.tick.seconds());
                 }

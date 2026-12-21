@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 
-use crate::bank::Bus;
+use crate::bank::{Bus, Category};
 use crate::pcm::PcmBuffer;
 use crate::spatial::{self, Listener};
 use crate::stream::StreamShared;
@@ -32,7 +32,7 @@ pub struct VoiceId(pub u64);
 pub struct MixerSettings {
     /// Output sample rate.
     pub sample_rate: u32,
-    /// Voices mixed at once; the quietest lower-priority voice is replaced when full.
+    /// Voices mixed at once; when full, the quietest voice gives way to a louder new one.
     pub max_voices: usize,
     /// Capacity of the command and event rings.
     pub queue_capacity: usize,
@@ -98,6 +98,8 @@ pub struct VoiceStart {
     pub buffer: Arc<PcmBuffer>,
     /// Bus.
     pub bus: Bus,
+    /// The table's channel ([`Category`]; its level multiplies the voice's).
+    pub category: Category,
     /// Linear gain.
     pub gain: f32,
     /// Playback-rate factor.
@@ -114,8 +116,6 @@ pub struct VoiceStart {
     pub exterior: bool,
     /// Occlusion 0..1.
     pub occlusion: f32,
-    /// Priority for voice stealing (larger = more important).
-    pub priority: u32,
 }
 
 /// Everything needed to start a streamed voice ([`crate::stream`]).
@@ -202,6 +202,23 @@ pub enum Command {
     SetMasterGain {
         /// Gain.
         gain: f32,
+        /// Ramp time, seconds.
+        ramp: f32,
+    },
+    /// Ramps a table channel's volume level 0..1 (it multiplies the level of every voice on
+    /// the channel before the decibel conversion, `bank::level_factor_gain`).
+    SetCategoryLevel {
+        /// Channel.
+        category: Category,
+        /// Level factor 0..1.
+        level: f32,
+        /// Ramp time, seconds.
+        ramp: f32,
+    },
+    /// Ramps the master channel's volume level 0..1 (multiplies every channel's).
+    SetMasterLevel {
+        /// Level factor 0..1.
+        level: f32,
         /// Ramp time, seconds.
         ramp: f32,
     },
@@ -299,15 +316,17 @@ struct Voice {
     spatial: Option<Spatial>,
     exterior: bool,
     occlusion: f32,
-    priority: u32,
+    /// Index of its table channel ([`Category`]).
+    category: usize,
     /// Stereo gains at the end of the previous block (for smooth interpolation).
     last: [f32; 2],
     /// Low-pass state per output channel.
     lp: [f32; 2],
     /// First block not yet rendered (no gain history).
     fresh: bool,
-    /// Loudness estimate of the last block (for stealing).
-    loudness: f32,
+    /// The gain it was heard at in the last block (the louder side, with its fade; 0
+    /// beyond its range): the quietest voice is stolen first.
+    heard: f32,
 }
 
 /// A voice fed from a decoder ring instead of a buffer: linear resampling from the ring's
@@ -318,6 +337,8 @@ struct StreamVoice {
     ring: rtrb::Consumer<i16>,
     shared: Arc<StreamShared>,
     bus: usize,
+    /// Index of its table channel ([`Category::of_bus`]).
+    category: usize,
     /// Source rate / output rate.
     rate: f64,
     /// Fraction between `cur` and `next`; at least 1 means a frame must be pulled.
@@ -352,6 +373,10 @@ pub struct Mixer {
     env: Environment,
     buses: [Ramp; Bus::COUNT],
     master: Ramp,
+    /// The table channels' level factors.
+    categories: [Ramp; Category::COUNT],
+    /// The master channel's level factor.
+    master_level: Ramp,
     acc: Vec<f32>,
     frames_rendered: u64,
 }
@@ -384,6 +409,8 @@ impl Mixer {
             env: Environment::default(),
             buses: [Ramp::new(1.0); Bus::COUNT],
             master: Ramp::new(1.0),
+            categories: [Ramp::new(1.0); Category::COUNT],
+            master_level: Ramp::new(1.0),
             acc: vec![0.0; BLOCK_FRAMES * 2],
             frames_rendered: 0,
         };

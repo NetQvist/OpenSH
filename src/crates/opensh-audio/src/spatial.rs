@@ -15,10 +15,6 @@ pub const SPEED_OF_SOUND_WATER: f32 = 1500.0;
 pub const LOWPASS_OFF_HZ: f32 = 20_000.0;
 /// Cut-off of a fully occluded source.
 pub const OCCLUDED_CUTOFF_HZ: f32 = 400.0;
-/// Fraction of the min..max range over which the gain tapers to zero at `max_radius` (the
-/// game cuts a sound off at its `MaxRadius`; the short taper only keeps the cut from
-/// clicking).
-pub const EDGE_TAPER: f32 = 0.05;
 /// Distance roll-off factor for a listener in air: the inverse-distance law as it is.
 pub const ROLLOFF_AIR: f32 = 1.0;
 /// Distance roll-off factor for a listener under water: sounds fall off more slowly
@@ -56,30 +52,31 @@ impl Listener {
     }
 }
 
+/// Whether a source `distance` metres away is beyond its `MaxRadius` (*reference*: the
+/// table's `MinRadius` and `MaxRadius` are the 3D minimum and maximum distances in metres;
+/// a maximum below the minimum counts as the minimum). A source beyond it is stopped
+/// outright: a loop is heard again once it is back in range, a one-shot is not
+/// (`Mixer`'s render).
+pub fn beyond_range(distance: f32, min_radius: f32, max_radius: f32) -> bool {
+    distance > max_radius.max(min_radius.max(0.01))
+}
+
 /// Gain for a source at `distance` metres with the table's `MinRadius`/`MaxRadius`
-/// (inferred meaning, `notes/formats/sdl.md`: Likely).
+/// (*reference* meaning: the 3D minimum and maximum distances in metres).
 ///
 /// Full gain inside `min`; beyond it the inverse-distance law `min / (min + rolloff × (d −
 /// min))` (with `rolloff` 1 that is `min / d`, −6 dB per doubling, the physical law for a
-/// point source; [`ROLLOFF_WATER`] for a listener under water); silent from `max` on, with
-/// a linear taper over the last [`EDGE_TAPER`] of the range so the cut does not click.
+/// point source; [`ROLLOFF_WATER`] for a listener under water) up to and at `max`; silent
+/// beyond `max` ([`beyond_range`]), with no taper before it.
 pub fn distance_gain(distance: f32, min_radius: f32, max_radius: f32, rolloff: f32) -> f32 {
+    if beyond_range(distance, min_radius, max_radius) {
+        return 0.0;
+    }
     let min = min_radius.max(0.01);
-    let max = max_radius.max(min);
     if distance <= min {
         return 1.0;
     }
-    if distance >= max {
-        return 0.0;
-    }
-    let roll = min / (min + rolloff.max(0.0) * (distance - min));
-    let taper_len = (max - min) * EDGE_TAPER;
-    let taper = if taper_len > 0.0 {
-        ((max - distance) / taper_len).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    roll * taper
+    min / (min + rolloff.max(0.0) * (distance - min))
 }
 
 /// Pan position in -1 (left) .. 1 (right) for a source at `source`. Sources inside
@@ -162,12 +159,14 @@ mod tests {
         assert_eq!(distance_gain(10.0, 10.0, 1000.0, air), 1.0);
         assert!((distance_gain(20.0, 10.0, 1000.0, air) - 0.5).abs() < 1e-6);
         assert!((distance_gain(40.0, 10.0, 1000.0, air) - 0.25).abs() < 1e-6);
-        // The plain law up to the short taper (last 5 % = 950.5..1000 m) ...
+        // The plain law right up to the far radius, no taper before it ...
         assert!((distance_gain(901.0, 10.0, 1000.0, air) - 10.0 / 901.0).abs() < 1e-6);
-        // ... inside it below the law, silent from the far radius on.
-        let g = distance_gain(976.0, 10.0, 1000.0, air);
-        assert!(g > 0.0 && g < 10.0 / 976.0 * 0.51);
-        assert_eq!(distance_gain(1000.0, 10.0, 1000.0, air), 0.0);
+        assert!((distance_gain(976.0, 10.0, 1000.0, air) - 10.0 / 976.0).abs() < 1e-6);
+        assert!((distance_gain(1000.0, 10.0, 1000.0, air) - 0.01).abs() < 1e-6);
+        // ... and silent beyond it: the source is stopped outright.
+        assert!(!beyond_range(1000.0, 10.0, 1000.0));
+        assert!(beyond_range(1000.01, 10.0, 1000.0));
+        assert_eq!(distance_gain(1000.01, 10.0, 1000.0, air), 0.0);
         assert_eq!(distance_gain(5000.0, 10.0, 1000.0, air), 0.0);
         // Monotonic.
         let mut last = 1.0;

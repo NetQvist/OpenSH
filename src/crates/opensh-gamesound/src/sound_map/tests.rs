@@ -78,17 +78,28 @@ fn a_big_contact_close_by_fills_more_of_the_dial() {
 
 #[test]
 fn a_sinking_hull_fades_as_she_goes_deeper() {
-    // Full while she settles and down to 20 m, then evenly down to 0.6 at 200 m and below.
+    // clamp(60 + 40 × (u + 20) / 18, 60, 100) with u = −depth / 10: full down to 20 m, then
+    // evenly down to 60 at 200 m and below.
     for depth in [-3.0, 0.0, 12.0, 20.0] {
         assert_eq!(sinking_hull_level(depth), 1.0, "{depth}");
     }
     assert!((sinking_hull_level(65.0) - 0.9).abs() < 1e-6);
+    assert!((sinking_hull_level(100.0) - (60.0 + 40.0 * 10.0 / 18.0) / 100.0).abs() < 1e-6);
     assert!((sinking_hull_level(110.0) - 0.8).abs() < 1e-6);
     assert!((sinking_hull_level(155.0) - 0.7).abs() < 1e-6);
     for depth in [200.0, 350.0, 5000.0] {
         assert!((sinking_hull_level(depth) - 0.6).abs() < 1e-6, "{depth}");
     }
     assert_eq!(sinking_hull_level(f64::NAN), 1.0);
+    // Through the decibel law: 0 dB near the surface, about −37.6 dB from 200 m.
+    let db = |depth: f64| 20.0 * opensh_audio::level_gain(sinking_hull_level(depth)).log10();
+    assert!(db(0.0).abs() < 1e-6);
+    assert!(
+        (db(100.0) + 94.0 * (1.0 - 0.8222222)).abs() < 1e-3,
+        "{}",
+        db(100.0)
+    );
+    assert!((db(200.0) + 37.6).abs() < 1e-3, "{}", db(200.0));
     // As a headphone contact: her hull at that level and its own pitch, more muffled far out.
     let near = sinking_hull_contact(0.0, 2000.0, 110.0, 20.0);
     assert!((near.engine_level - 0.8).abs() < 1e-6);
@@ -101,52 +112,72 @@ fn a_sinking_hull_fades_as_she_goes_deeper() {
     assert_eq!(deep.pitch, 1.0);
 }
 
-/// Follows a ship lost at 0 s every half second from 0 s up to `end` s with her depth by
-/// time; the first time she goes quiet (`None`: she sounds throughout).
-fn quiet_at(end: f64, depth: impl Fn(f64) -> f64) -> Option<f64> {
-    let mut w = WreckWatch::default();
-    (0..=(end * 2.0) as usize)
-        .map(|k| k as f64 * 0.5)
-        .find(|&t| !w.sounds(0.0, t, Some(depth(t))))
+#[test]
+fn the_sinking_sound_starts_more_than_5_m_under() {
+    for depth in [-2.0, 0.0, 4.9, 5.0] {
+        assert!(!sink_starts(depth), "{depth}");
+    }
+    for depth in [5.01, 6.0, 300.0] {
+        assert!(sink_starts(depth), "{depth}");
+    }
+    assert!(!sink_starts(f64::NAN));
 }
 
 #[test]
-fn a_wreck_that_comes_to_rest_goes_quiet() {
-    // Down 1 m/s for 30 s, then resting on the bottom at 30 m: quiet once she has held
-    // still for the window, not before.
-    let settles = |t: f64| t.min(30.0);
-    let quiet = quiet_at(120.0, settles).expect("goes quiet");
-    assert!(
-        quiet > 30.0 + WRECK_REST_WINDOW_S - 1.0 && quiet <= 30.0 + WRECK_REST_WINDOW_S + 0.5,
-        "{quiet}"
-    );
-    // Gone at 500 m, where she leaves the scene, even still going down.
-    let plunges = |t: f64| 5.0 * t;
-    assert_eq!(quiet_at(200.0, plunges), Some(WRECK_GONE_DEPTH_M / 5.0));
+fn the_sinking_sounds_range_comes_from_her_size() {
+    // A model of 70 m bounding radius: heard in full within 28 m, out to 280 m.
+    let (min, max) = sink_radii(70.0).expect("radii");
+    assert!((min - 28.0).abs() < 1e-4 && (max - 280.0).abs() < 1e-4);
+    assert_eq!(sink_radii(0.0), None);
+    assert_eq!(sink_radii(f32::NAN), None);
+    // Muted on the hydrophone (her hull is heard as a contact there), heard elsewhere.
+    assert!(!heard_on_headphones(MixLayer::SinkingShip));
+    assert!(heard_on_headphones(MixLayer::Other));
 }
 
 #[test]
-fn a_wreck_still_going_down_sounds_on() {
-    // A slow founder: 6 cm a second for ten minutes (0.6 m every window).
-    assert_eq!(quiet_at(600.0, |t| 0.06 * t), None);
-    // Down in steps: 2 m at once, then still for nearly the window, again and again.
-    assert_eq!(quiet_at(300.0, |t| 2.0 * (t / 10.0).ceil()), None);
-}
-
-#[test]
-fn a_ship_hanging_at_the_surface_sounds_on() {
-    // Lost but still afloat (a merchant settling slowly): not at rest at the surface, for
-    // the first minute and beyond, and not settled 3 m down either.
-    assert_eq!(quiet_at(120.0, |_| 0.0), None);
-    assert_eq!(quiet_at(120.0, |t| 0.4 * (t * 0.3).sin()), None);
-    assert_eq!(quiet_at(120.0, |t| (0.5 * t).min(3.0)), None);
-    // Within the safety cap only, and never once she left the scene.
-    let mut w = WreckWatch::default();
-    assert!(w.sounds(100.0, 100.0 + SINKING_SOUND_CAP_S, Some(0.0)));
-    assert!(!w.sounds(100.0, 101.0 + SINKING_SOUND_CAP_S, Some(0.0)));
-    assert!(!WreckWatch::default().sounds(0.0, 5.0, None));
-    // A depth not known: sounding on.
-    assert_eq!(quiet_at(60.0, |_| f64::NAN), None);
+fn a_models_radius_is_its_farthest_drawn_vertex() {
+    use opensh_formats::container::ObjectId;
+    use opensh_formats::scene::{Mesh, Node, NodeKind, Scene};
+    let mesh = |id: u64, positions: Vec<[f32; 3]>| Mesh {
+        id: ObjectId(id),
+        unknown8: 0,
+        positions,
+        faces: Vec::new(),
+        uvs: Vec::new(),
+        uv_channels: Vec::new(),
+        normals: None,
+    };
+    let node = |id: u64, parent: u64, mesh: u64, translation: [f32; 3], visible: bool| Node {
+        id: ObjectId(id),
+        sub: 100,
+        parent: ObjectId(parent),
+        mesh: ObjectId(mesh),
+        flags: 0,
+        visible,
+        translation,
+        rotation: [0.0; 3],
+        materials: Vec::new(),
+        vertex_colors: Vec::new(),
+        kind: NodeKind::Plain,
+    };
+    // In the data's units of 10 m: a hull 6 units (60 m) from bow to stern, a mast on a
+    // child node raised 1 unit, an invisible shadow far out.
+    let mut scene = Scene::default();
+    scene.meshes = vec![
+        mesh(10, vec![[0.0, 0.0, 3.0], [0.0, 0.0, -3.0]]),
+        mesh(11, vec![[0.0, 2.0, 2.0]]),
+        mesh(12, vec![[50.0, 0.0, 0.0]]),
+    ];
+    scene.nodes = vec![
+        node(1, 0, 10, [0.0; 3], true),
+        node(2, 1, 11, [0.0, 1.0, 0.0], true),
+        node(3, 0, 12, [0.0; 3], false),
+    ];
+    // The mast top: (0, 3, 2) units, √13 × 10 m.
+    let r = model_radius(&scene).expect("a radius");
+    assert!((r - 13f32.sqrt() * 10.0).abs() < 1e-3, "{r}");
+    assert_eq!(model_radius(&Scene::default()), None);
 }
 
 #[test]

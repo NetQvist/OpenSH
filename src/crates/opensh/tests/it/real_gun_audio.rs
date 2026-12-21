@@ -185,18 +185,19 @@ fn real_gun_audio_escort_engagement() {
                     let id = bank.id(name).expect("the report is in the table");
                     let def = bank.def(id).unwrap();
                     let secs = bank.buffer(id).map_or(1.0, |b| b.duration()) / f64::from(def.pitch);
-                    (secs, def.max_radius, def.priority)
+                    (secs, def.max_radius, (def.gain, def.min_radius))
                 };
                 let (old_len, ..) = length(cue.sound);
                 raw_old.spans.push((now, now + old_len));
-                let (len, radius, priority) = length(&new);
+                let (len, radius, (gain, min_radius)) = length(&new);
                 raw_new.spans.push((now, now + len));
+                let distance = cue.at.map(|p| (p - ear).length() as f32);
                 let shot = OneShot {
                     sound: &new,
                     source: cue.source,
-                    distance: cue.at.map(|p| (p - ear).length() as f32),
+                    distance,
                     max_radius: radius,
-                    priority,
+                    loudness: opensh_audio::limit::heard_gain(gain, distance, min_radius, radius),
                     duration: len as f32,
                 };
                 if !matches!(limiter.admit(&shot, now), Decision::Drop(_)) {

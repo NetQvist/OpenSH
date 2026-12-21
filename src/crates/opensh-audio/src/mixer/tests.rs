@@ -13,6 +13,7 @@ fn start(id: u64, buf: Arc<PcmBuffer>) -> VoiceStart {
         id: VoiceId(id),
         buffer: buf,
         bus: Bus::Effects,
+        category: Category::Effects,
         gain: 1.0,
         pitch: 1.0,
         looping: false,
@@ -21,7 +22,6 @@ fn start(id: u64, buf: Arc<PcmBuffer>) -> VoiceStart {
         spatial: None,
         exterior: false,
         occlusion: 0.0,
-        priority: 128,
     }
 }
 
@@ -156,33 +156,222 @@ fn set_pitch_ramps_the_playback_rate() {
 }
 
 #[test]
-fn delay_and_voice_stealing() {
+fn delay_holds_the_start() {
     let (mut m, mut link) = Mixer::new(settings());
     let b = buffer(8000, 1, vec![10000; 4000]);
-    let mut s = start(1, b.clone());
+    let mut s = start(1, b);
     s.delay_frames = 300;
     link.commands.push(Command::Play(s)).unwrap();
     let mut out = vec![0.0; 400];
     m.render(&mut out, 1);
     assert_eq!(out.iter().position(|&s| s != 0.0), Some(300));
-    // Fill up (4 voices), then a 5th low-priority voice is refused, a high one steals.
-    for id in 2..=4 {
-        link.commands
-            .push(Command::Play(start(id, b.clone())))
-            .unwrap();
+    assert_eq!(finished(&mut link), Vec::<u64>::new());
+}
+
+#[test]
+fn the_quietest_voice_is_stolen() {
+    let (mut m, mut link) = Mixer::new(settings());
+    let b = buffer(8000, 1, vec![10000; 4000]);
+    // Fill up with four voices at gains 1, 0.2, 0.5 and 0.8.
+    for (id, gain) in [(1, 1.0), (2, 0.2), (3, 0.5), (4, 0.8)] {
+        let mut s = start(id, b.clone());
+        s.gain = gain;
+        link.commands.push(Command::Play(s)).unwrap();
     }
-    let mut low = start(5, b.clone());
-    low.priority = 1;
-    link.commands.push(Command::Play(low)).unwrap();
+    let mut out = vec![0.0; 400];
     m.render(&mut out, 1);
     assert_eq!(m.active_voices(), 4);
+    // A fifth quieter than all of them is refused ...
+    let mut faint = start(5, b.clone());
+    faint.gain = 0.1;
+    link.commands.push(Command::Play(faint)).unwrap();
+    m.render(&mut out, 1);
     assert_eq!(finished(&mut link), vec![5]);
-    let mut high = start(6, b);
-    high.priority = 200;
-    link.commands.push(Command::Play(high)).unwrap();
+    // ... a louder one takes the quietest voice's place (voice 2 at 0.2), whatever the
+    // table's priority.
+    let mut new = start(6, b.clone());
+    new.gain = 0.3;
+    link.commands.push(Command::Play(new)).unwrap();
     m.render(&mut out, 1);
     assert_eq!(m.active_voices(), 4);
-    assert_eq!(finished(&mut link).len(), 1);
+    assert_eq!(finished(&mut link), vec![2]);
+    // A voice beyond its range is silent, so it goes first.
+    let mut far = start(7, b);
+    far.looping = true;
+    far.spatial = Some(Spatial {
+        position: Vec3::new(0.0, 0.0, -20.0),
+        velocity: Vec3::ZERO,
+        min_radius: 10.0,
+        max_radius: 1000.0,
+        doppler: 0.0,
+    });
+    link.commands.push(Command::Play(far)).unwrap();
+    m.render(&mut out, 1);
+    assert_eq!(finished(&mut link), vec![6]);
+    link.commands
+        .push(Command::SetPosition {
+            id: VoiceId(7),
+            position: Vec3::new(0.0, 0.0, -5000.0),
+            velocity: Vec3::ZERO,
+        })
+        .unwrap();
+    m.render(&mut out, 1);
+    let mut loud = start(8, buffer(8000, 1, vec![10000; 4000]));
+    loud.gain = 0.4;
+    link.commands.push(Command::Play(loud)).unwrap();
+    m.render(&mut out, 1);
+    assert_eq!(finished(&mut link), vec![7]);
+    // A new voice that starts silent (here beyond its range) pushes out no one.
+    let mut silent = start(9, buffer(8000, 1, vec![10000; 4000]));
+    silent.looping = true;
+    silent.spatial = Some(Spatial {
+        position: Vec3::new(0.0, 0.0, -5000.0),
+        velocity: Vec3::ZERO,
+        min_radius: 10.0,
+        max_radius: 1000.0,
+        doppler: 0.0,
+    });
+    link.commands.push(Command::Play(silent)).unwrap();
+    m.render(&mut out, 1);
+    assert_eq!(finished(&mut link), vec![9]);
+    assert_eq!(m.active_voices(), 4);
+}
+
+/// A source at `x` m on the right, 10..100 m radii.
+fn placed(id: u64, x: f32, looping: bool) -> VoiceStart {
+    let mut s = start(id, buffer(8000, 1, vec![16384; 4000]));
+    s.looping = looping;
+    s.spatial = Some(Spatial {
+        position: Vec3::new(x, 0.0, 0.0),
+        velocity: Vec3::ZERO,
+        min_radius: 10.0,
+        max_radius: 100.0,
+        doppler: 0.0,
+    });
+    s
+}
+
+fn right_level(out: &[f32]) -> f32 {
+    out.chunks_exact(2).map(|f| f[1].abs()).fold(0.0, f32::max)
+}
+
+#[test]
+fn a_one_shot_beyond_its_range_is_never_heard() {
+    let (mut m, mut link) = Mixer::new(settings());
+    // At the far radius it is heard by the law (10 / 100), with no taper.
+    link.commands
+        .push(Command::Play(placed(1, 100.0, false)))
+        .unwrap();
+    let mut out = vec![0.0; 2 * 256];
+    m.render(&mut out, 2);
+    assert!(
+        (right_level(&out) - 0.5 * 0.1).abs() < 1e-3,
+        "{}",
+        right_level(&out)
+    );
+    // Just beyond it: stopped at once, even when the listener comes close later.
+    link.commands
+        .push(Command::Play(placed(2, 100.5, false)))
+        .unwrap();
+    link.commands
+        .push(Command::Stop {
+            id: VoiceId(1),
+            fade: 0.0,
+        })
+        .unwrap();
+    m.render(&mut out, 2);
+    m.render(&mut out, 2);
+    assert_eq!(finished(&mut link), vec![1, 2]);
+    link.commands
+        .push(Command::SetListener(Listener {
+            position: Vec3::new(90.0, 0.0, 0.0),
+            ..Listener::default()
+        }))
+        .unwrap();
+    m.render(&mut out, 2);
+    assert!(out.iter().all(|s| *s == 0.0));
+    // A playing one-shot carried out of range is cut and does not come back.
+    link.commands
+        .push(Command::Play(placed(3, 95.0, false)))
+        .unwrap();
+    m.render(&mut out, 2);
+    assert!(right_level(&out) > 0.1);
+    link.commands
+        .push(Command::SetListener(Listener {
+            position: Vec3::new(-10.0, 0.0, 0.0),
+            ..Listener::default()
+        }))
+        .unwrap();
+    m.render(&mut out, 2);
+    assert_eq!(finished(&mut link), vec![3]);
+    link.commands
+        .push(Command::SetListener(Listener {
+            position: Vec3::new(90.0, 0.0, 0.0),
+            ..Listener::default()
+        }))
+        .unwrap();
+    m.render(&mut out, 2);
+    assert!(out.iter().all(|s| *s == 0.0));
+    assert_eq!(m.active_voices(), 0);
+}
+
+#[test]
+fn a_loop_is_heard_again_when_it_comes_back_in_range() {
+    let (mut m, mut link) = Mixer::new(settings());
+    link.commands
+        .push(Command::Play(placed(1, 150.0, true)))
+        .unwrap();
+    let mut out = vec![0.0; 2 * 256];
+    m.render(&mut out, 2);
+    assert!(out.iter().all(|s| *s == 0.0), "silent beyond its range");
+    assert_eq!(m.active_voices(), 1);
+    // The listener closes to 40 m: the loop sounds again, rising from silence.
+    link.commands
+        .push(Command::SetListener(Listener {
+            position: Vec3::new(110.0, 0.0, 0.0),
+            ..Listener::default()
+        }))
+        .unwrap();
+    m.render(&mut out, 2);
+    assert!(out[1].abs() < 0.02, "starts from silence: {}", out[1]);
+    m.render(&mut out, 2);
+    assert!(
+        (right_level(&out) - 0.5 * 0.25).abs() < 1e-3,
+        "{}",
+        right_level(&out)
+    );
+    assert_eq!(finished(&mut link), Vec::<u64>::new());
+}
+
+#[test]
+fn a_channels_level_multiplies_the_voices_level() {
+    let (mut m, mut link) = Mixer::new(settings());
+    let b = buffer(8000, 2, vec![16384; 2 * 8000]);
+    let mut s = start(1, b.clone());
+    s.gain = crate::bank::level_gain(0.9);
+    link.commands.push(Command::Play(s)).unwrap();
+    let mut other = start(2, b);
+    other.category = Category::SecondaryEffects;
+    link.commands.push(Command::Play(other)).unwrap();
+    link.commands
+        .push(Command::SetCategoryLevel {
+            category: Category::Effects,
+            level: 0.5,
+            ramp: 0.0,
+        })
+        .unwrap();
+    link.commands
+        .push(Command::SetMasterLevel {
+            level: 0.8,
+            ramp: 0.0,
+        })
+        .unwrap();
+    let mut out = vec![0.0; 2 * 512];
+    m.render(&mut out, 2);
+    // Voice 1: 90 × 0.5 × 0.8 = 36 on the table's scale; voice 2 (the secondary effects
+    // channel at full) at 100 × 0.8 = 80.
+    let want = 0.5 * (crate::bank::level_gain(0.36) + crate::bank::level_gain(0.8));
+    assert!((out[2 * 400] - want).abs() < 1e-4, "{} vs {want}", out[800]);
 }
 
 #[test]

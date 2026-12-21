@@ -3,8 +3,8 @@
 ## Tests
 
 - Unit (default): mixer maths (pass-through, centre level, gain sums, mono down-mix),
-  looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing, buses and ramps, pan, attenuation curve,
-  low-pass, Doppler (the factor scales the speed), the roll-off (air and water, the 5 % taper),
+  looping, resampling and pitch, the pitch ramp (`set_pitch`), delay, stealing the quietest voice, buses and ramps, the table's channel levels, pan, attenuation curve,
+  low-pass, Doppler (the factor scales the speed), the roll-off (air and water, no taper), the cut beyond `MaxRadius` (a one-shot never heard, a loop heard again in range), per-play radii, the `PitchVar` draw,
   the decibel law (`volume_levels_are_heard_in_decibels`, `every_play_is_heard_at_the_tables_level`),
   determinism; WAV round trip/chunks/8-bit; bank resolution, variants,
   cache eviction; speech index; message-table parsing; speech queue order, interrupts,
@@ -30,7 +30,7 @@
   opensh-gamesound `real_sound_engine_pitch_follows_the_telegraph` (the stock VIIC per
   telegraph order, surfaced on the bridge and at 30 m inside: the own engine loop's and the
   screws' rate in the mixer equals `engine_pitch` of the order's rpm); the sound map's
-  unit tests (`opensh-gamesound` `sound_map::tests` for the engine curves, hydrophone, wrecks,
+  unit tests (`opensh-gamesound` `sound_map::tests` for the engine curves, hydrophone, the sinking sound's start, range and hull level, a model's radius,
   pings and fittings; `ambience` for the bed switch, the wind's gusts and the bed levels), and
   real-data beds (`real_sound_beds_switch_in_five_steps_and_follow_the_place`,
   `real_sound_radio_room_bed_replaces_the_interior`, `real_sound_room_clock_follows_the_distance`,

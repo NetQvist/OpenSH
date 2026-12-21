@@ -77,8 +77,9 @@ impl SoundFiles for MemoryFiles {
     }
 }
 
-/// Mixer bus a sound plays on; each has its own volume (the options screen has General,
-/// Music, FX and Speech dials; ambience is ours).
+/// Mixer bus a sound plays on: OpenSH's mix groups, each with its own linear gain (the
+/// options screen's General, Music, FX and Speech dials, ambience ours; the time
+/// compression's shares, the ducking). The table's own channels are [`Category`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bus {
     /// Sound effects (default).
@@ -97,10 +98,10 @@ impl Bus {
     /// All buses in index order.
     pub const ALL: [Bus; Bus::COUNT] = [Bus::Effects, Bus::Speech, Bus::Music, Bus::Ambience];
 
-    /// The bus for a table record (Likely, from the names in each category): `Category` 0
-    /// → music, 2 → ambience (the `Ambient.*` sea, interior and hydrophone beds), 3 →
-    /// speech; other records by name: `Music.*` and `Menu.Music.*` → music, `Ambient.*` →
-    /// ambience, everything else effects.
+    /// The bus for a table record: `Category` 0 (music) → music, 2 (ambience: the
+    /// `Ambient.*` sea, interior and hydrophone beds) → ambience, 3 (speech) → speech; other
+    /// records by name (*ours*): `Music.*` and `Menu.Music.*` → music, `Ambient.*` →
+    /// ambience, everything else (the menu's and all the effects channels) effects.
     pub fn for_record(r: &SoundRecord) -> Bus {
         let name = r.name.to_ascii_lowercase();
         match r.category {
@@ -110,6 +111,72 @@ impl Bus {
             _ if name.starts_with("music.") || name.starts_with("menu.music.") => Bus::Music,
             _ if name.starts_with("ambient.") => Bus::Ambience,
             _ => Bus::Effects,
+        }
+    }
+}
+
+/// The table's `Category`: the channel a record plays on (*reference* meanings). Each
+/// channel has its own volume level, which with the master level multiplies the record's
+/// level before the decibel conversion (`Mixer`: `Command::SetCategoryLevel`,
+/// [`level_factor_gain`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Category {
+    /// 0: music.
+    Music = 0,
+    /// 1: the menus.
+    Menu = 1,
+    /// 2: ambience (the background beds).
+    Ambience = 2,
+    /// 3: speech.
+    Speech = 3,
+    /// 4: the main effects (the table's default).
+    Effects = 4,
+    /// 5: secondary effects (fires, flares).
+    SecondaryEffects = 5,
+    /// 6: the first of four further effects channels (the OAE water splashes).
+    Effects6 = 6,
+    /// 7: further effects.
+    Effects7 = 7,
+    /// 8: further effects.
+    Effects8 = 8,
+    /// 9: further effects.
+    Effects9 = 9,
+}
+
+impl Category {
+    /// Number of channels.
+    pub const COUNT: usize = 10;
+    /// All channels in index (category number) order.
+    pub const ALL: [Category; Category::COUNT] = [
+        Category::Music,
+        Category::Menu,
+        Category::Ambience,
+        Category::Speech,
+        Category::Effects,
+        Category::SecondaryEffects,
+        Category::Effects6,
+        Category::Effects7,
+        Category::Effects8,
+        Category::Effects9,
+    ];
+
+    /// The channel of a table `Category` number; a number past 9 plays on the main effects
+    /// (*ours*).
+    pub fn of_number(n: u32) -> Category {
+        usize::try_from(n)
+            .ok()
+            .and_then(|i| Category::ALL.get(i).copied())
+            .unwrap_or(Category::Effects)
+    }
+
+    /// The channel of a sound played without a table record (a voice line, a stream) on
+    /// `bus`.
+    pub fn of_bus(bus: Bus) -> Category {
+        match bus {
+            Bus::Music => Category::Music,
+            Bus::Ambience => Category::Ambience,
+            Bus::Speech => Category::Speech,
+            Bus::Effects => Category::Effects,
         }
     }
 }
@@ -155,7 +222,12 @@ pub struct SoundDef {
     pub max_radius: f32,
     /// Bus.
     pub bus: Bus,
-    /// The table's priority (1 or 128; semantics Unknown: we treat larger as more important).
+    /// The table's `Category`.
+    pub category: Category,
+    /// The table's `Priority` (1 or 128 in the data). Not used: it is no importance. Its
+    /// one meaning (*reference*: a still source without Doppler refreshed only every
+    /// 2^`Priority` frames) is a saving of work OpenSH does not need, refreshing every
+    /// source every frame; voice stealing goes by loudness (`Mixer`, `OneShotLimiter`).
     pub priority: u32,
     /// Start delay, seconds.
     pub delay: f32,
@@ -181,6 +253,7 @@ impl SoundDef {
             min_radius: r.min_radius.max(0.0),
             max_radius: r.max_radius.max(r.min_radius).max(0.0),
             bus: Bus::for_record(r),
+            category: Category::of_number(r.category),
             priority: r.priority,
             delay: r.delay.max(0.0),
         }
@@ -211,6 +284,34 @@ pub fn factor_gain(level: f32, factor: f32) -> f32 {
         return if factor > 0.0 { 1.0 } else { 0.0 };
     }
     level_gain(level * factor.max(0.0)) / own
+}
+
+/// The volume level 0..1 a linear gain stands for: the inverse of [`level_gain`] (a gain
+/// above 1 gives a level above 1; silence 0).
+pub fn gain_level(gain: f32) -> f32 {
+    if gain.is_nan() || gain <= 0.0 {
+        return 0.0;
+    }
+    1.0 + 20.0 * gain.log10() / LEVEL_SPAN_DB
+}
+
+/// The gain a level factor `factor` (a channel's level × the master's) gives on top of a
+/// voice heard at linear `gain`: the factor multiplies the level that gain stands for
+/// ([`gain_level`]) before the decibel conversion, `10^(0.94 × level × (factor − 1) / 20)`
+/// (1 at factor 1, silence at factor 0 or below).
+pub fn level_factor_gain(gain: f32, factor: f32) -> f32 {
+    if factor.is_nan() || factor <= 0.0 {
+        return 0.0;
+    }
+    // At full level (every channel unless set) nothing to work out.
+    if (factor - 1.0).abs() <= f32::EPSILON {
+        return 1.0;
+    }
+    let level = gain_level(gain);
+    if level <= 0.0 {
+        return 1.0;
+    }
+    10f32.powf(LEVEL_SPAN_DB * level * (factor - 1.0) / 20.0)
 }
 
 #[derive(Debug, Default)]
@@ -573,6 +674,77 @@ mod tests {
         let d = SoundDef::from_record(&r, None);
         assert!((d.level - 0.9).abs() < 1e-6);
         assert!((d.gain - level_gain(0.9)).abs() < 1e-7);
+        // The way back from a gain to its level.
+        for level in [0.05, 0.5, 0.9, 1.0] {
+            assert!(
+                (gain_level(level_gain(level)) - level).abs() < 1e-5,
+                "{level}"
+            );
+        }
+        assert_eq!(gain_level(0.0), 0.0);
+    }
+
+    #[test]
+    fn a_channel_level_multiplies_the_records_level() {
+        // A voice of a record at 90 on a channel at 0.5 is heard at 90 × 0.5 = 45.
+        let g = level_gain(0.9);
+        let heard = g * level_factor_gain(g, 0.5);
+        assert!((heard - level_gain(0.45)).abs() < 1e-6, "{heard}");
+        // With the master at 0.8 too: 90 × 0.5 × 0.8 = 36.
+        let heard = g * level_factor_gain(g, 0.5 * 0.8);
+        assert!((heard - level_gain(0.36)).abs() < 1e-6, "{heard}");
+        assert_eq!(level_factor_gain(g, 1.0), 1.0);
+        assert_eq!(level_factor_gain(g, 0.0), 0.0);
+        assert_eq!(level_factor_gain(0.0, 0.5), 1.0);
+    }
+
+    #[test]
+    fn categories_are_the_tables_channels() {
+        let channel = |n| Category::of_number(n);
+        assert_eq!(channel(0), Category::Music);
+        assert_eq!(channel(1), Category::Menu);
+        assert_eq!(channel(2), Category::Ambience);
+        assert_eq!(channel(3), Category::Speech);
+        assert_eq!(channel(4), Category::Effects);
+        assert_eq!(channel(5), Category::SecondaryEffects);
+        assert_eq!(
+            [channel(6), channel(7), channel(8), channel(9)],
+            [
+                Category::Effects6,
+                Category::Effects7,
+                Category::Effects8,
+                Category::Effects9
+            ]
+        );
+        assert_eq!(channel(42), Category::Effects);
+        for (i, c) in Category::ALL.iter().enumerate() {
+            assert_eq!(*c as usize, i);
+        }
+        // A record with every field missing: volume 100, pitch 1, radii 10..100 m, the
+        // main effects channel.
+        let d = SoundDef::from_record(
+            &SoundRecord {
+                name: "Bare".into(),
+                ..SoundRecord::default()
+            },
+            None,
+        );
+        assert_eq!((d.level, d.gain, d.pitch), (1.0, 1.0, 1.0));
+        assert_eq!((d.min_radius, d.max_radius), (10.0, 100.0));
+        assert_eq!((d.category, d.bus), (Category::Effects, Bus::Effects));
+        // Fires on the secondary effects channel, still under the FX dial.
+        let fire = SoundDef::from_record(
+            &SoundRecord {
+                name: "Fire.ShipFire".into(),
+                category: 5,
+                ..SoundRecord::default()
+            },
+            None,
+        );
+        assert_eq!(
+            (fire.category, fire.bus),
+            (Category::SecondaryEffects, Bus::Effects)
+        );
     }
 
     #[test]

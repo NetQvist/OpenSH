@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 use glam::Vec3;
 
 use crate::AudioError;
-use crate::bank::{Bus, SoundBank, SoundDef, SoundId};
+use crate::bank::{Bus, Category, SoundBank, SoundDef, SoundId};
 use crate::mixer::{
     Command, Environment, Event, Mixer, MixerLink, MixerSettings, Spatial, StreamStart, VoiceId,
     VoiceStart,
@@ -45,6 +45,8 @@ pub struct PlayParams {
     pub force_3d: bool,
     /// Plays a random one of the file's numbered variants ([`SoundBank::variants`]).
     pub random_variant: bool,
+    /// Overrides the table's `MinRadius` and `MaxRadius` (metres) of a positional sound.
+    pub radii: Option<(f32, f32)>,
 }
 
 impl Default for PlayParams {
@@ -62,6 +64,7 @@ impl Default for PlayParams {
             delay: None,
             force_3d: false,
             random_variant: false,
+            radii: None,
         }
     }
 }
@@ -326,7 +329,8 @@ impl Audio {
             min_radius: 10.0,
             max_radius: 1000.0,
             bus,
-            priority: 128,
+            category: Category::of_bus(bus),
+            priority: 1,
             delay: 0.0,
         };
         self.start(buffer, &def, params)
@@ -339,16 +343,17 @@ impl Audio {
         p: PlayParams,
     ) -> Result<VoiceId, AudioError> {
         // The volume is the table's every play; only the pitch varies (± the table's
-        // variation, uniformly).
+        // variation, uniformly in [−PitchVar, +PitchVar)).
         let gain = def.gain.clamp(0.0, 1.0) * p.volume.max(0.0);
         let pitch = (def.pitch + def.pitch_var * self.random()).max(0.05) * p.pitch.max(0.01);
         let positional = def.is_3d || p.force_3d;
+        let (min_radius, max_radius) = p.radii.unwrap_or((def.min_radius, def.max_radius));
         let spatial = match (positional, p.position) {
             (true, Some(position)) => Some(Spatial {
                 position,
                 velocity: p.velocity,
-                min_radius: def.min_radius,
-                max_radius: def.max_radius,
+                min_radius: min_radius.max(0.0),
+                max_radius: max_radius.max(min_radius).max(0.0),
                 doppler: def.doppler,
             }),
             _ => None,
@@ -360,6 +365,7 @@ impl Audio {
             id,
             buffer,
             bus: p.bus.unwrap_or(def.bus),
+            category: def.category,
             gain,
             pitch,
             looping: p.looping.unwrap_or(def.looping),
@@ -368,7 +374,6 @@ impl Audio {
             exterior: p.exterior.unwrap_or(spatial.is_some()),
             spatial,
             occlusion: p.occlusion,
-            priority: def.priority,
         };
         self.send(Command::Play(start))?;
         self.live.insert(id);
@@ -493,6 +498,21 @@ impl Audio {
         self.send_quiet(Command::SetMasterGain { gain, ramp });
     }
 
+    /// Ramps a table channel's volume level 0..1: it multiplies the level of the channel's
+    /// voices before the decibel conversion (`bank::level_factor_gain`).
+    pub fn set_category_level(&mut self, category: Category, level: f32, ramp: f32) {
+        self.send_quiet(Command::SetCategoryLevel {
+            category,
+            level,
+            ramp,
+        });
+    }
+
+    /// Ramps the master channel's volume level 0..1 (multiplies every channel's level).
+    pub fn set_master_level(&mut self, level: f32, ramp: f32) {
+        self.send_quiet(Command::SetMasterLevel { level, ramp });
+    }
+
     /// Stops all voices, or those of one bus, with a fade.
     pub fn stop_all(&mut self, bus: Option<Bus>, fade: f32) {
         self.send_quiet(Command::StopAll { bus, fade });
@@ -610,5 +630,103 @@ mod tests {
         // Mono at the centre: the level's gain on each side at −3 dB.
         let want = 0.5 * level_gain(0.9) * std::f32::consts::FRAC_1_SQRT_2;
         assert!(peaks.iter().all(|p| (p - want).abs() < 1e-4), "{peaks:?}");
+    }
+
+    /// A record at pitch 1 with `PitchVar` 0.2: every play's pitch is uniform in
+    /// [0.8, 1.2), both sides drawn.
+    #[test]
+    fn the_pitch_varies_uniformly_by_the_tables_variation() {
+        let mut files = MemoryFiles::default();
+        let tone = PcmBuffer {
+            sample_rate: 8000,
+            channels: 1,
+            samples: vec![1000; 8000],
+        };
+        files.insert("data/Sound/tone.wav", encode_wav(&tone));
+        let table = SoundTable::from_records(vec![SoundRecord {
+            name: "Tone".into(),
+            wave_name: "tone.wav".into(),
+            pitch_var: 0.2,
+            looping: true,
+            ..SoundRecord::default()
+        }]);
+        let files: Arc<dyn SoundFiles> = Arc::new(files);
+        let listing = files.list(SOUND_DIR);
+        let bank = Arc::new(SoundBank::with_table(table, files, listing));
+        let settings = MixerSettings {
+            sample_rate: 8000,
+            max_voices: 512,
+            queue_capacity: 512,
+        };
+        let (mut audio, mut mixer) = Audio::offline(bank, settings);
+        audio.set_seed(7);
+        let ids: Vec<VoiceId> = (0..400)
+            .map(|_| audio.play("Tone", PlayParams::default()).expect("plays"))
+            .collect();
+        let mut out = vec![0.0f32; 2 * 16];
+        mixer.render(&mut out, 2);
+        let pitches: Vec<f32> = ids.iter().filter_map(|v| mixer.voice_pitch(*v)).collect();
+        assert_eq!(pitches.len(), 400);
+        assert!(
+            pitches.iter().all(|p| (0.8..1.2).contains(p)),
+            "{pitches:?}"
+        );
+        let low = pitches.iter().filter(|p| **p < 1.0).count();
+        assert!((150..250).contains(&low), "{low} of 400 below 1");
+        let (lo, hi) = pitches
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        assert!(lo < 0.82 && hi > 1.18, "{lo}..{hi}");
+    }
+
+    /// The table's radii can be overridden per play.
+    #[test]
+    fn a_play_can_set_its_own_radii() {
+        let mut files = MemoryFiles::default();
+        let flat = PcmBuffer {
+            sample_rate: 8000,
+            channels: 1,
+            samples: vec![16384; 4000],
+        };
+        files.insert("data/Sound/flat.wav", encode_wav(&flat));
+        let table = SoundTable::from_records(vec![SoundRecord {
+            name: "Far".into(),
+            wave_name: "flat.wav".into(),
+            is_3d: true,
+            looping: true,
+            min_radius: 10.0,
+            max_radius: 100.0,
+            ..SoundRecord::default()
+        }]);
+        let files: Arc<dyn SoundFiles> = Arc::new(files);
+        let listing = files.list(SOUND_DIR);
+        let bank = Arc::new(SoundBank::with_table(table, files, listing));
+        let settings = MixerSettings {
+            sample_rate: 8000,
+            max_voices: 4,
+            queue_capacity: 64,
+        };
+        let (mut audio, mut mixer) = Audio::offline(bank, settings);
+        let at = Vec3::new(0.0, 0.0, -200.0);
+        audio.play("Far", PlayParams::at(at)).expect("plays");
+        let mut out = vec![0.0f32; 2 * 512];
+        mixer.render(&mut out, 2);
+        assert!(
+            out.iter().all(|s| *s == 0.0),
+            "200 m is beyond the table's 100 m"
+        );
+        audio
+            .play(
+                "Far",
+                PlayParams {
+                    radii: Some((40.0, 400.0)),
+                    ..PlayParams::at(at)
+                },
+            )
+            .expect("plays");
+        mixer.render(&mut out, 2);
+        // 40 / 200 of the level's gain, centred (−3 dB a side).
+        let want = 0.5 * 0.2 * std::f32::consts::FRAC_1_SQRT_2;
+        assert!((out[2 * 300] - want).abs() < 1e-3, "{}", out[600]);
     }
 }
