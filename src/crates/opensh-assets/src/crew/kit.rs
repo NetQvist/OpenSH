@@ -420,7 +420,7 @@ impl CrewKit {
             .is_some_and(|(c, _)| c.to_ascii_lowercase().ends_with("_fire"));
         let pose = Pose::new(&figure.model);
         let mut runner = GraphRunner::new(index as u64 + 1);
-        runner.watch = socket.station.watch(&socket.name);
+        runner.watch = socket.watch();
         Ok(CrewFigure {
             socket: index,
             node: socket.node,

@@ -519,6 +519,11 @@ pub struct PlayerView {
     /// The boat's fit (tower, guns, equipment; `SimState::fit`), `None` when the mission
     /// gave the class's own (the crew screen draws the fitted tower and guns).
     pub fit: Option<crate::fit::BoatFit>,
+    /// The bridge is in a storm: the weather at the boat above its storm limit (the wind
+    /// above the limit's wind, or the rain above its rain: `guns::deck_too_rough`, the test
+    /// that keeps the men off the guns; false without the limit or any wind). The bridge
+    /// watch stands at its storm places then.
+    pub bridge_storm: bool,
 }
 
 impl Default for PlayerView {
@@ -579,6 +584,7 @@ impl Default for PlayerView {
             sonar_fitted: false,
             snorkel_fitted: false,
             fit: None,
+            bridge_storm: false,
         }
     }
 }
@@ -982,6 +988,7 @@ fn player_view(state: &SimState, id: UnitId) -> PlayerView {
         sonar_fitted: state.sensors.acoustic.sonar_set(id).is_some(),
         snorkel_fitted: state.snorkel_fitted(id),
         fit: state.fit.clone(),
+        bridge_storm: crate::guns::deck_too_rough(state, id).unwrap_or(false),
     }
 }
 

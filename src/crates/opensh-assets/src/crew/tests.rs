@@ -165,22 +165,144 @@ fn loaders_play_the_firing_cycle_from_the_shot() {
     assert!((arm_x(&f) - 1.0).abs() < 1e-4);
 }
 
+/// A watch over the sector `left..right` (degrees) for a man facing `centre` at rest.
+fn watch(centre: f32, left: f32, right: f32, start: f32) -> Watch {
+    WatchMan {
+        left,
+        right,
+        start,
+        speed: 6.0,
+        active: false,
+    }
+    .watch(centre.to_radians())
+}
+
+/// Heading of a figure's watch in degrees, `0..360`.
+fn heading_deg(f: &CrewFigure) -> f32 {
+    f.runner.heading.to_degrees().rem_euclid(360.0)
+}
+
+/// The sweep runs back and forth across the sector, reversing at its limits; the rest turn
+/// brings him back to his rest heading.
 #[test]
-fn sweeps_turn_back_and_forth_and_return_to_rest() {
+fn a_sector_sweep_reverses_at_the_edges() {
     let mut f = figure(None, false);
+    f.runner.watch = Some(watch(135.0, 90.0, 180.0, 145.0));
     f.runner.sweep = Sweep::Sweep(30.0);
     let calm = CrewCues::default();
-    let mut max = 0.0f32;
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    let mut reversals = 0;
+    let mut dir = 0.0;
     for i in 0..200 {
         f.update(f64::from(i) * 0.1, &calm, None);
-        max = max.max(f.yaw.abs());
+        let h = heading_deg(&f);
+        assert!((90.0 - 1e-3..=180.0 + 1e-3).contains(&h), "heading {h}");
+        (lo, hi) = (lo.min(h), hi.max(h));
+        if f.sweep_dir * dir < 0.0 {
+            reversals += 1;
+            // Only at a limit.
+            assert!((h - 90.0).abs() < 1e-3 || (h - 180.0).abs() < 1e-3, "{h}");
+        }
+        dir = f.sweep_dir;
+        // The yaw is the heading from the rest heading, counter-clockwise.
+        assert!((f.yaw + (h - 135.0).to_radians()).abs() < 1e-3);
     }
-    assert!((max - SWEEP_HALF_DEGREES.to_radians()).abs() < 1e-3);
+    assert!(lo < 90.0 + 1e-3 && hi > 180.0 - 1e-3, "{lo}..{hi}");
+    assert!(reversals >= 5, "reversed {reversals} times");
     f.runner.sweep = Sweep::Rest;
-    for i in 200..300 {
+    for i in 200..210 {
         f.update(f64::from(i) * 0.1, &calm, None);
     }
     assert_eq!(f.yaw, 0.0);
+    assert!(!f.runner.watch_active());
+}
+
+/// The start heading lies in the sector; a man outside his sector comes back in at the
+/// sweep speed and is at its margin until then.
+#[test]
+fn the_start_heading_is_clamped_and_a_man_outside_comes_back() {
+    let w = watch(45.0, 0.0, 90.0, 120.0);
+    assert!((w.start_heading().to_degrees() - 90.0).abs() < 1e-4);
+    assert!((watch(45.0, 0.0, 90.0, 300.0).start_heading()).abs() < 1e-4);
+    let mut r = GraphRunner::new(1);
+    r.watch = Some(w);
+    r.heading = 120f32.to_radians();
+    r.sweep = Sweep::Sweep(6.0);
+    assert!(r.at_margin() && r.watch_active());
+    let mut dir = 0.0;
+    r.step_watch(1.0, &mut dir);
+    assert!((r.heading.to_degrees() - 114.0).abs() < 1e-3);
+    for _ in 0..4 {
+        r.step_watch(1.0, &mut dir);
+    }
+    assert!(!r.at_margin());
+    assert!((r.heading.to_degrees() - 90.0).abs() < 1e-3);
+    // Back in, he sweeps on the way he came.
+    r.step_watch(1.0, &mut dir);
+    assert!((r.heading.to_degrees() - 84.0).abs() < 1e-3);
+}
+
+/// Turns to a contact and back to rest run at 50 times the sweep speed: 300°/s after
+/// `StartRotate 6`, 350°/s on a man's own 7°/s.
+#[test]
+fn the_turn_rate_is_fifty_times_the_sweep() {
+    assert_eq!(WATCH_TURN_FACTOR, 50.0);
+    let mut r = GraphRunner::new(1);
+    r.watch = Some(watch(0.0, 0.0, 90.0, 0.0));
+    r.start_watch();
+    assert_eq!(r.sweep_speed(), 6.0);
+    r.sweep = Sweep::Target(170f32.to_radians());
+    let mut dir = 0.0;
+    r.step_watch(0.1, &mut dir);
+    assert!((r.heading.to_degrees() - 30.0).abs() < 1e-3);
+    assert!(r.watch_active());
+    for _ in 0..5 {
+        r.step_watch(0.1, &mut dir);
+    }
+    assert!((r.heading.to_degrees() - 170.0).abs() < 1e-3);
+    // There, with no turn left: no longer active; outside his sector: at its margin.
+    assert!(!r.watch_active() && r.at_margin());
+    let mut r = GraphRunner::new(1);
+    r.watch = Some(
+        WatchMan {
+            left: 0.0,
+            right: 360.0,
+            start: 21.0,
+            speed: 7.0,
+            active: true,
+        }
+        .watch(0.0),
+    );
+    r.start_watch();
+    assert_eq!(r.sweep, Sweep::Sweep(7.0));
+    r.sweep = Sweep::Rest;
+    r.step_watch(0.01, &mut dir);
+    assert!((r.heading.to_degrees() - 17.5).abs() < 1e-3);
+}
+
+/// A turn from 350° to 10° goes the short way, across north.
+#[test]
+fn a_turn_from_350_to_10_goes_across_north() {
+    let mut r = GraphRunner::new(1);
+    r.watch = Some(watch(0.0, 270.0, 360.0, 350.0));
+    r.start_watch();
+    assert!((heading_deg_of(r.heading) - 350.0).abs() < 1e-3);
+    r.sweep = Sweep::Target(10f32.to_radians());
+    let mut dir = 0.0;
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        r.step_watch(0.01, &mut dir);
+        seen.push(heading_deg_of(r.heading));
+    }
+    // 3° a step clockwise: 353, 356, 359, 2, … 10.
+    assert!((seen[0] - 353.0).abs() < 1e-3, "{seen:?}");
+    assert!((seen[3] - 2.0).abs() < 1e-3, "{seen:?}");
+    assert!((seen[9] - 10.0).abs() < 1e-3, "{seen:?}");
+    assert!(!r.watch_active());
+}
+
+fn heading_deg_of(h: f32) -> f32 {
+    h.to_degrees().rem_euclid(360.0)
 }
 
 #[test]
@@ -193,6 +315,28 @@ fn sockets_map_to_stations() {
     assert_eq!(s("DMY_Soclu_UZOR"), Some((Station::WatchOfficer, true)));
     assert_eq!(s("DMY_Soclu_XYZ"), None);
     assert_eq!(s("DMY_Other"), None);
+    use std::f32::consts::FRAC_PI_2;
+    // Both sets' sockets of a post share its number; the storm one is marked.
+    let mut ne = CrewSocket::new(0, "DMY_Soclu_POS_NE", None, None).unwrap();
+    let mut ne_storm = CrewSocket::new(1, "DMY_Soclu_POSR_NE", None, None).unwrap();
+    let uzo = CrewSocket::new(2, "DMY_Soclu_UZOR", None, None).unwrap();
+    assert_eq!(ne.post().as_deref(), Some("pos_ne"));
+    assert_eq!(ne_storm.post(), ne.post());
+    assert_eq!(uzo.post().as_deref(), Some("uzo"));
+    assert!(ne.watch().is_none(), "no record, no watch");
+    let record = WatchMan {
+        left: 0.0,
+        right: 90.0,
+        start: 38.0,
+        speed: 6.0,
+        active: true,
+    };
+    ne.watch_man = Some(record);
+    ne_storm.watch_man = Some(record);
+    let (a, b) = (ne.watch().unwrap(), ne_storm.watch().unwrap());
+    assert_eq!(a.post, b.post);
+    assert!(a.post != 0 && !a.storm && b.storm);
+    assert!((a.right - FRAC_PI_2).abs() < 1e-6 && (a.start.to_degrees() - 38.0).abs() < 1e-4);
     let d = Driver {
         min: 0.0,
         max: 20.0,
@@ -232,14 +376,26 @@ fn roster_reads_named_members_and_looks() {
 fn assign_puts_officers_and_men_on_their_stations() {
     let r = roster(&Ini::parse_str(roster_text(), Comments::Inline));
     let sock = |n: &str, i| CrewSocket::new(i, n, None, None).unwrap();
+    let on_watch = |n: &str, i| {
+        let mut s = sock(n, i);
+        s.watch_man = Some(WatchMan {
+            left: 0.0,
+            right: 360.0,
+            start: 21.0,
+            speed: 7.0,
+            active: true,
+        });
+        s
+    };
     let sockets = vec![
         sock("DMY_Soclu_HA", 0),
         sock("DMY_Soclu_CH", 1),
         sock("DMY_Soclu_N", 2),
-        sock("DMY_Soclu_UZO", 3),
-        sock("DMY_Soclu_UZOR", 4),
+        on_watch("DMY_Soclu_UZO", 3),
+        on_watch("DMY_Soclu_UZOR", 4),
         sock("DMY_Soclu_POS_NE", 5),
         sock("DMY_Soclu_POS_NW", 6),
+        sock("DMY_Soclu_POSR_NE", 7),
     ];
     // Fill the interior only.
     let a = assign(&sockets, &r, |s| s.station.interior());
@@ -252,8 +408,12 @@ fn assign_puts_officers_and_men_on_their_stations() {
     assert_eq!(looks[&0].head, 4);
     assert_eq!(looks[&3].head, 1);
     assert_eq!(looks[&5].head, 2);
-    // The alternate socket and the unmanned lookout post stay empty.
-    assert!(!looks.contains_key(&4) && !looks.contains_key(&6));
+    // The storm socket of the watch officer's post has his look; the unmanned lookout post
+    // stays empty, and so does a storm socket without a watch record (it could not change
+    // over and would stand beside its post's man).
+    assert_eq!(looks[&4], looks[&3]);
+    assert!(!looks.contains_key(&6));
+    assert!(!looks.contains_key(&7));
 }
 
 #[test]
@@ -394,11 +554,9 @@ fn lookout(rest: Mat4) -> CrewFigure {
     let mut f = figure(None, false);
     f.station = Station::Lookout;
     f.graph = Some(Arc::new(graph));
-    f.runner.watch = Some(Watch {
-        centre: Watch::facing(rest),
-        half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
-        scan: 0.0,
-    });
+    // His quarter about the way he faces, starting at its middle.
+    let centre = Watch::facing(rest).to_degrees();
+    f.runner.watch = Some(watch(centre, centre - 45.0, centre + 45.0, centre));
     f
 }
 
@@ -410,9 +568,9 @@ fn world_bearing(d: Vec3) -> f32 {
 /// The turn's direction checked through the whole chain: the stock conning tower's
 /// lookout sockets (rest transforms as the data has them: the bow and starboard-beam
 /// lookouts), the boat's world rotation (as `opensh_sim::pose::pose_rotation`: about +Y by
-/// −heading) and the figure's yaw. A contact on the starboard beam turns the starboard
-/// lookout to face +90° from the bow in world space; the bow lookout turns to the edge of
-/// his sector (+45°); losing the contact sends both back to scanning.
+/// −heading) and the figure's yaw. A contact on the starboard beam turns both lookouts to
+/// face +90° from the bow in world space (his sector does not limit the turn), quickly
+/// (300°/s); losing the contact sends both back to scanning.
 #[test]
 fn starboard_contact_turns_the_lookouts() {
     use std::f32::consts::FRAC_PI_2;
@@ -437,21 +595,16 @@ fn starboard_contact_turns_the_lookouts() {
         }),
         ..CrewCues::default()
     };
-    for (rest, turn) in [(starboard, 90f32), (bow, 45.0)] {
+    for rest in [starboard, bow] {
         let mut f = lookout(rest);
         f.update(0.0, &CrewCues::default(), None);
         f.update(0.05, &held, None);
         assert!(matches!(f.runner.sweep, Sweep::Target(_)));
-        // Faster than the scan (6°/s), not a snap: a few degrees in two frames, there
-        // within a second or two (the starboard man already faces the beam).
-        f.update(0.1, &held, None);
-        assert!(f.yaw.abs() < 0.1);
-        assert_eq!(f.yaw.abs() > 0.05, turn < 90.0);
-        // Before the graph's hold clips (0.5 + 1 s) have played.
-        for i in 3..=26 {
+        // 90° at 300°/s: there within a third of a second.
+        for i in 2..=8 {
             f.update(f64::from(i) * 0.05, &held, None);
         }
-        let want = heading + turn.to_radians();
+        let want = heading + FRAC_PI_2;
         let got = world_bearing(f.facing(boat * rest));
         assert!(
             (got - want).abs() < 1e-3,
@@ -465,49 +618,268 @@ fn starboard_contact_turns_the_lookouts() {
     }
 }
 
-/// The watch officer scans out over his side of the bridge: on the stock type VIIC his
-/// socket stands to port of the centre line facing starboard (toward the UZO and the
-/// captain's place); placed while scanning he already faces port, sweeps about the port
-/// beam and never turns his back to it; `RotateToRest` brings him round to the socket's
-/// heading the short way.
+/// A contact dead ahead (bearing 0) is a contact: the lookouts turn to it.
 #[test]
-fn the_watch_officer_scans_outboard() {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let rest = Mat4::from_cols(
+fn a_contact_at_bearing_0_is_looked_at() {
+    let starboard = Mat4::from_cols(
         Vec3::Z.extend(0.0),
         Vec3::NEG_X.extend(0.0),
         Vec3::NEG_Y.extend(0.0),
-        Vec3::new(-0.53, 3.8, -2.7).extend(1.0),
+        Vec3::new(0.4, 3.3, -0.8).extend(1.0),
     );
-    assert!((Watch::facing(rest) - FRAC_PI_2).abs() < 1e-5);
-    assert!((Watch::outboard(FRAC_PI_2, -0.53).abs() - PI).abs() < 1e-5);
-    assert!(Watch::outboard(FRAC_PI_2, 0.35).abs() < 1e-5);
-    let mut f = lookout(rest);
-    f.station = Station::WatchOfficer;
-    f.socket = 0;
-    f.runner.watch = Station::WatchOfficer.watch("DMY_Soclu_UZO");
-    f.runner.sweep = Sweep::Sweep(6.0);
-    let mut set = CrewSet { figures: vec![f] };
-    set.face_watch(&[rest]);
+    let mut f = lookout(starboard);
+    f.update(0.0, &CrewCues::default(), None);
+    let ahead = CrewCues {
+        watched: Some(Sighting {
+            bearing: 0.0,
+            air: false,
+        }),
+        ..CrewCues::default()
+    };
+    for i in 1..=8 {
+        f.update(f64::from(i) * 0.05, &ahead, None);
+    }
+    assert_eq!(f.runner.contact, Some(0.0));
+    assert_eq!(f.runner.sweep, Sweep::Target(0.0));
+    assert!(heading_deg(&f).min(360.0 - heading_deg(&f)) < 1e-3);
+    // Facing the bow: a quarter turn counter-clockwise from his starboard rest heading.
+    assert!((f.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+}
+
+/// The watch officer's graph in the `Stalker` mood (`UzoOfficer`, cut down as the data has
+/// it): `StartRotate 6,0` sets him sweeping at 6°/s, on watch in the same update; an
+/// order to the watch turns him back to rest (`RotateToRest`) into the "accomplish rest"
+/// state, whose `IsWatchActive` branch plays `UO_idle1` while that turn is under way; at
+/// rest, with no turn left, the branch does not hold and he goes on to pass the order.
+#[test]
+fn after_a_stalker_order_the_officer_plays_uo_idle1_until_he_is_at_rest() {
+    let to = |mut b: GraphBranch, to: i32| {
+        b.to = to;
+        b
+    };
+    let state = |id: i32, name: &str, branches: Vec<GraphBranch>| graph::GraphState {
+        id,
+        name: name.into(),
+        branches,
+    };
+    let graph = StateGraph {
+        name: "UzoOfficer".into(),
+        states: vec![
+            state(
+                0,
+                "Stalker_WaitToFinish",
+                vec![to(
+                    branch(graph::KIND_POLL, &["true"], &[("StartRotate", "6,0")]),
+                    1,
+                )],
+            ),
+            state(
+                1,
+                "Stalker_Idle",
+                vec![
+                    to(
+                        branch(
+                            graph::KIND_EVENT,
+                            &["Order", "AnyWatch"],
+                            &[("RotateToRest", ""), ("PlayAnimIntr", "UO_cs_d")],
+                        ),
+                        2,
+                    ),
+                    to(
+                        branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "UO_cs_bin180")]),
+                        1,
+                    ),
+                ],
+            ),
+            state(
+                2,
+                "Stalker_UO_AcomplishRest",
+                vec![
+                    to(
+                        branch(
+                            graph::KIND_POLL,
+                            &["IsWatchActive"],
+                            &[("PlayAnimIntr", "UO_idle1")],
+                        ),
+                        2,
+                    ),
+                    to(
+                        branch(graph::KIND_POLL, &["true"], &[("StopRotate", "")]),
+                        3,
+                    ),
+                ],
+            ),
+            state(
+                3,
+                "Stalker_UO_Rev_TalkToMega",
+                vec![to(
+                    branch(graph::KIND_POLL, &["true"], &[("PlayAnim", "UO_ps_d")]),
+                    3,
+                )],
+            ),
+        ],
+    };
+    let mut r = GraphRunner::new(1);
+    // At rest facing 90° (his socket); his record's 0–360° from 21° at 7°/s, not active.
+    r.watch = Some(watch(90.0, 0.0, 360.0, 21.0));
+    r.start_watch();
+    assert_eq!(r.sweep, Sweep::Hold);
+    assert!(!r.watch_active());
     let calm = CrewCues::default();
-    let half = SWEEP_HALF_DEGREES.to_radians();
-    let mut seen = (f32::MAX, f32::MIN);
-    for i in 0..600 {
-        set.update(f64::from(i) * 0.1, &calm, |_| None);
-        let b = world_bearing(set.figures[0].facing(rest));
-        let off = b - 1.5 * PI;
-        assert!(off.abs() <= half + 1e-3, "bearing {:.1}°", b.to_degrees());
-        seen = (seen.0.min(off), seen.1.max(off));
+    let out = r.update(&graph, &calm, Station::WatchOfficer, true);
+    assert_eq!(out.clips, ["UO_cs_bin180"]);
+    assert_eq!((r.sweep, r.sweep_speed()), (Sweep::Sweep(6.0), 6.0));
+    assert!(r.watch_active());
+    // The order: back to rest (69° away at 300°/s), the idle clip while he turns.
+    let order = CrewCues {
+        orders: vec![CrewOrder {
+            name: "Watch_crew".into(),
+            group: "AnyWatch",
+            value: None,
+        }],
+        ..CrewCues::default()
+    };
+    let out = r.update(&graph, &order, Station::WatchOfficer, false);
+    assert_eq!(out.clips, ["UO_cs_d"]);
+    assert_eq!(r.sweep, Sweep::Rest);
+    let out = r.update(&graph, &calm, Station::WatchOfficer, true);
+    assert_eq!(out.clips, ["UO_idle1"]);
+    let mut dir = 0.0;
+    r.step_watch(0.1, &mut dir);
+    assert!(r.watch_active(), "30° of 69° turned");
+    let out = r.update(&graph, &calm, Station::WatchOfficer, true);
+    assert_eq!(out.clips, ["UO_idle1"]);
+    for _ in 0..2 {
+        r.step_watch(0.1, &mut dir);
     }
-    // The whole sweep is used.
-    assert!(seen.0 < -half + 0.05 && seen.1 > half - 0.05, "{seen:?}");
-    let f = &mut set.figures[0];
-    f.runner.sweep = Sweep::Rest;
-    for i in 600..700 {
+    assert!((r.heading.to_degrees() - 90.0).abs() < 1e-3);
+    // At rest with no turn left: on to pass the order.
+    assert!(!r.watch_active());
+    let out = r.update(&graph, &calm, Station::WatchOfficer, true);
+    assert_eq!(out.clips, ["UO_ps_d"]);
+    assert_eq!(r.sweep, Sweep::Hold);
+}
+
+/// Without a sweep speed (none in his record, no `StartRotate` yet) a man's turn to rest
+/// is done at once, so a graph waiting on `IsWatchActive` never stands still for good.
+#[test]
+fn a_man_without_a_sweep_speed_turns_at_once() {
+    let mut r = GraphRunner::new(1);
+    let mut w = watch(90.0, 0.0, 360.0, 21.0);
+    w.speed = 0.0;
+    r.watch = Some(w);
+    r.start_watch();
+    r.sweep = Sweep::Rest;
+    assert!(r.watch_active());
+    let mut dir = 0.0;
+    r.step_watch(0.1, &mut dir);
+    assert!((r.heading.to_degrees() - 90.0).abs() < 1e-4);
+    assert!(!r.watch_active());
+}
+
+/// The watch officer sweeps his whole circle (the data's 0–360° sector): from his start
+/// heading to 360°, back to 0°, reversing at each end, and never jumps across north.
+#[test]
+fn the_watch_officer_sweeps_his_whole_circle() {
+    let mut f = lookout(Mat4::IDENTITY);
+    f.station = Station::WatchOfficer;
+    f.runner.watch = Some(
+        WatchMan {
+            left: 0.0,
+            right: 360.0,
+            start: 21.0,
+            speed: 7.0,
+            active: true,
+        }
+        .watch(90f32.to_radians()),
+    );
+    let calm = CrewCues::default();
+    let mut last: Option<f32> = None;
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for i in 0..1400 {
         f.update(f64::from(i) * 0.1, &calm, None);
+        // Kept unwrapped within the limits while he sweeps.
+        let h = f.runner.heading.to_degrees();
+        assert!((-1e-3..=360.0 + 1e-3).contains(&h), "{h}");
+        if let Some(p) = last {
+            assert!((h - p).abs() <= 0.7 + 1e-3, "{p} → {h}");
+        }
+        last = Some(h);
+        (lo, hi) = (lo.min(h), hi.max(h));
     }
-    let b = world_bearing(f.facing(rest));
-    assert!((b - FRAC_PI_2).abs() < 1e-3, "{:.1}°", b.to_degrees());
+    assert!(lo < 1e-3 && hi > 360.0 - 1e-3, "{lo}..{hi}");
+}
+
+/// One bridge post's two figures: the normal socket's (0) and the storm socket's (1).
+fn storm_post() -> CrewSet {
+    let mut set = CrewSet {
+        figures: vec![figure(None, false), figure(None, false)],
+    };
+    for (k, f) in set.figures.iter_mut().enumerate() {
+        f.socket = k;
+        f.station = Station::Lookout;
+        let mut w = watch(0.0, -45.0, 45.0, 0.0);
+        w.post = 7;
+        w.storm = k == 1;
+        f.runner.watch = Some(w);
+    }
+    set
+}
+
+/// In a storm each bridge post's man moves to his storm socket at the end of a clip, and
+/// back when it passes; one man per post is shown throughout, the post counts once among
+/// the men, and a crew brought up to the game's time later changes at the same tick.
+#[test]
+fn the_storm_moves_the_watch_to_its_storm_sockets_at_a_clip_boundary() {
+    let seat = |f: &CrewFigure| Some(Vec3::X * f.socket as f32);
+    let calm = CrewCues::default();
+    let one_man = CrewCues {
+        men: vec![(0, 1)],
+        ..CrewCues::default()
+    };
+    let (mut seen, mut late) = (storm_post(), storm_post());
+    assert_eq!(seen.manned(&one_man), [true, true]);
+    assert!(seen.figures[0].runner.on_duty() && !seen.figures[1].runner.on_duty());
+    let (mut timeline, mut late_timeline) = (CrewTimeline::default(), CrewTimeline::default());
+    let mut changes = Vec::new();
+    for i in 0..=70 {
+        let t = f64::from(i) * 0.1;
+        let storm = (2.1..4.05).contains(&t);
+        for (set, tl) in [(&mut seen, &mut timeline), (&mut late, &mut late_timeline)] {
+            set.set_storm(storm, t);
+            let wanted = set.manned(&calm);
+            tl.record(t, &calm, &wanted);
+        }
+        timeline.catch_up(&mut seen, t, seat, None, |_| None);
+        let shown: Vec<bool> = seen.figures.iter().map(|f| f.walk.shown()).collect();
+        assert_eq!(
+            shown.iter().filter(|&&s| s).count(),
+            1,
+            "at {t} s: {shown:?}"
+        );
+        let on = seen.figures[1].runner.on_duty();
+        assert_eq!(on, shown[1]);
+        if changes.last().map_or(on, |&(_, o)| o != on) {
+            changes.push((t, on));
+        }
+    }
+    // On the storm socket from the first clip end at or after 2.1 s (the idle loop is
+    // 1 s), back from the first one at or after 4.05 s.
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(
+        (2.1..3.15).contains(&changes[0].0) && changes[0].1,
+        "{changes:?}"
+    );
+    assert!(
+        (4.05..5.15).contains(&changes[1].0) && !changes[1].1,
+        "{changes:?}"
+    );
+    late_timeline.catch_up(&mut late, 7.0, seat, None, |_| None);
+    for (a, b) in seen.figures.iter().zip(&late.figures) {
+        assert_eq!(a.runner.on_duty(), b.runner.on_duty());
+        assert_eq!(a.walk, b.walk);
+        assert_eq!(a.playing(), b.playing());
+    }
 }
 
 /// A man leaving his seat plays the walking clip (faded in from his station pose), turns

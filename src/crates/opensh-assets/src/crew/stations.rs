@@ -63,39 +63,6 @@ impl Station {
         matches!(self, Station::Radio | Station::Sonar)
     }
 
-    /// The sector a bridge figure watches (`IsContactTarget`, `RotateToTarget`): a lookout
-    /// his quarter, the watch officer all round. The centre is the way the man faces at
-    /// rest: from the socket's transform when known ([`Watch::facing`]), else by the
-    /// socket's name as the stock conning towers have them (`POS_NE` the bow, `SE` the
-    /// starboard beam, `SW` the stern, `NW` the port beam: their sockets' facings, read
-    /// from the data).
-    pub fn watch(self, socket_name: &str) -> Option<Watch> {
-        use std::f32::consts::PI;
-        match self {
-            Station::WatchOfficer => Some(Watch {
-                centre: 0.0,
-                half: PI,
-                scan: 0.0,
-            }),
-            Station::Lookout => {
-                let n = socket_name.trim().to_ascii_lowercase();
-                let centre = match n.rsplit('_').next()? {
-                    "ne" => 0f32,
-                    "se" => 90.0,
-                    "sw" => 180.0,
-                    "nw" => 270.0,
-                    _ => return None,
-                };
-                Some(Watch {
-                    centre: centre.to_radians(),
-                    half: LOOKOUT_SECTOR_HALF_DEGREES.to_radians(),
-                    scan: 0.0,
-                })
-            }
-            _ => None,
-        }
-    }
-
     /// Order in which officers of a compartment take the stations (*our choice*: roster
     /// order onto chief, navigator, weapons officer, the order of the crew screen's
     /// CE / NO / WP posts).
@@ -118,13 +85,81 @@ pub struct CrewSocket {
     pub name: String,
     /// What it is for.
     pub station: Station,
-    /// One of the second set of bridge sockets (`POSR_…`, `UZOR`, graphs `…R`): the same
-    /// posts for the figures with the mirrored animations; one set is manned at a time.
+    /// One of the storm set of bridge sockets (`POSR_…`, `UZOR`, graphs `…R`): the bridge
+    /// watch's places in rough weather; one set is manned at a time
+    /// ([`CrewSet::set_storm`]).
     pub alternate: bool,
     /// `StateMachineCtl.GraphName`, if the socket has one.
     pub graph: Option<String>,
     /// The `ExtAnimCtl` clip and range driving the figure (gun crews).
     pub clip: Option<(String, Driver)>,
+    /// The socket's `WatchMan` record (the bridge watch's sector and sweep).
+    pub watch_man: Option<WatchMan>,
+}
+
+/// Controller class of a bridge man's watch.
+pub const WATCH_MAN_CLASS: &str = "WatchMan";
+
+/// A bridge man's watch as his socket's `WatchMan` record gives it *(data: every bridge
+/// socket of every conning tower in the three sets; stock type VIIC: the four lookouts
+/// 0–90°, 90–180°, 180–270° and 270–360°, the watch officer 0–360°, the storm set
+/// repeating them)*. Headings are degrees in the conning tower's frame: bearings from the
+/// bow, clockwise ([`Watch`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WatchMan {
+    /// The sector's first limit (`LeftLimit`, degrees).
+    pub left: f32,
+    /// The sector's second limit (`RightLimit`, degrees; at or past `left`).
+    pub right: f32,
+    /// The heading he starts at (`IniAngle`, degrees; clamped into the sector).
+    pub start: f32,
+    /// His own sweep speed (`RotSpeed`, degrees per second) until a `StartRotate` gives
+    /// another.
+    pub speed: f32,
+    /// He sweeps from the start (`Active`).
+    pub active: bool,
+}
+
+impl WatchMan {
+    /// The record of a `WatchMan` controller; `None` if it does not decode or lacks a
+    /// limit.
+    pub fn from_controller(c: &Controller) -> Option<Self> {
+        let body = controllers::decode(c).ok()?;
+        let tree = body.tree()?;
+        let f = |k: &str| {
+            tree.get(k)
+                .and_then(Value::as_f32)
+                .filter(|v| v.is_finite())
+        };
+        Some(WatchMan {
+            left: f("LeftLimit")?,
+            right: f("RightLimit")?,
+            start: f("IniAngle").unwrap_or(0.0),
+            speed: f("RotSpeed").unwrap_or(0.0),
+            active: tree.get("Active").and_then(Value::as_bool).unwrap_or(false),
+        })
+    }
+
+    /// The watch it gives a man whose socket faces `centre` at rest (a bearing from the
+    /// bow, radians, clockwise; [`Watch::facing`]).
+    pub fn watch(&self, centre: f32) -> Watch {
+        let left = self.left.to_radians();
+        // A sector given backwards is read from its first limit clockwise to its second.
+        let mut right = self.right.to_radians();
+        if right < left {
+            right += std::f32::consts::TAU * ((left - right) / std::f32::consts::TAU).ceil();
+        }
+        Watch {
+            centre,
+            left,
+            right,
+            start: self.start.to_radians(),
+            speed: self.speed.max(0.0),
+            active: self.active,
+            post: 0,
+            storm: false,
+        }
+    }
 }
 
 impl CrewSocket {
@@ -173,7 +208,35 @@ impl CrewSocket {
             alternate,
             graph,
             clip,
+            watch_man: None,
         })
+    }
+
+    /// The bridge post the socket stands for, the same for both sets (`pos_ne` for
+    /// `DMY_Soclu_POS_NE` and `DMY_Soclu_POSR_NE`, `uzo` for `UZO` and `UZOR`); `None` for a
+    /// socket of no bridge post.
+    pub fn post(&self) -> Option<String> {
+        if !matches!(self.station, Station::Lookout | Station::WatchOfficer) {
+            return None;
+        }
+        let lower = self.name.trim().to_ascii_lowercase();
+        let code = lower.strip_prefix("dmy_soclu")?.trim_start_matches('_');
+        Some(match code {
+            "uzor" => "uzo".to_string(),
+            c => c
+                .strip_prefix("posr_")
+                .map_or_else(|| c.to_string(), |rest| format!("pos_{rest}")),
+        })
+    }
+
+    /// The watch of a bridge man on this socket ([`WatchMan::watch`]) with his rest
+    /// heading not yet known (0: the bow; [`CrewSet::face_watch`] sets it from the
+    /// socket's transform); `None` for a socket without a `WatchMan` record.
+    pub fn watch(&self) -> Option<Watch> {
+        let mut w = self.watch_man?.watch(0.0);
+        w.post = self.post().map_or(0, |p| post_number(&p));
+        w.storm = self.alternate;
+        Some(w)
     }
 
     /// The socket of a node from its scene controllers (`ModelBuilder`).
@@ -191,8 +254,11 @@ impl CrewSocket {
         }
         let mut graph = None;
         let mut clip = None;
+        let mut watch_man = None;
         for c in controllers {
-            if c.class == STATE_CONTROLLER_CLASS {
+            if c.class == WATCH_MAN_CLASS {
+                watch_man = watch_man.or_else(|| WatchMan::from_controller(c));
+            } else if c.class == STATE_CONTROLLER_CLASS {
                 graph = graph.or_else(|| tree_str(c, "GraphName"));
             } else if c.class == crate::anim::DRIVER_CLASS
                 && let Some(name) = tree_str(c, "AnimName")
@@ -213,8 +279,18 @@ impl CrewSocket {
                 ));
             }
         }
-        CrewSocket::new(node, name, graph, clip)
+        let mut socket = CrewSocket::new(node, name, graph, clip)?;
+        socket.watch_man = watch_man;
+        Some(socket)
     }
+}
+
+/// A number for a bridge post key ([`CrewSocket::post`]; FNV-1a, never 0).
+fn post_number(key: &str) -> u32 {
+    let h = key.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    h.max(1)
 }
 
 /// A string property of a controller's property tree (trimmed, non-empty).
@@ -226,8 +302,11 @@ fn tree_str(c: &Controller, key: &str) -> Option<String> {
 
 /// Which sockets get a figure: the station's crew from the roster, in roster order, the
 /// officers by post onto the officer stations, the others onto the rest; a station without
-/// a man of its compartment gets a default look when `fill` says so. Of the two bridge
-/// socket sets only the first is used. Returns (socket index, look) pairs.
+/// a man of its compartment gets a default look when `fill` says so. A socket of the
+/// bridge's storm set gets the look of the same post's normal socket (the same man stands
+/// there in rough weather; [`CrewSet::set_storm`]), none if that post is empty or either
+/// socket lacks its `WatchMan` record (the change of sets goes by the watch). Returns
+/// (socket index, look) pairs in socket order.
 pub fn assign(
     sockets: &[CrewSocket],
     roster: &[RosterMan],
@@ -263,6 +342,22 @@ pub fn assign(
             out.push((i, look));
         }
     }
+    // The storm set: the same men as the normal posts. Only posts whose two sockets both
+    // carry a watch (`WatchMan`) can change over; any other storm socket stays empty (its
+    // man would stand beside the post's man).
+    let storm: Vec<(usize, CrewLook)> = (0..sockets.len())
+        .filter(|&i| sockets[i].alternate && sockets[i].watch_man.is_some())
+        .filter_map(|i| {
+            let post = sockets[i].post()?;
+            out.iter()
+                .find(|(j, _)| {
+                    let s = &sockets[*j];
+                    !s.alternate && s.watch_man.is_some() && s.post().as_ref() == Some(&post)
+                })
+                .map(|(_, look)| (i, *look))
+        })
+        .collect();
+    out.extend(storm);
     out.sort_by_key(|(i, _)| *i);
     out
 }

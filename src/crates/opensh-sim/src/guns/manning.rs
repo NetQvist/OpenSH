@@ -10,7 +10,9 @@
 //! Both read the weather at the boat (`crate::weather`, by position): its wind, not the
 //! sea's lagging one, and its precipitation intensity against the rain value. Without the
 //! data or any wind the old rule applies: WMO sea state 4 and above
-//! ([`super::GUN_SEA_LIMIT`]).
+//! ([`super::GUN_SEA_LIMIT`]). The same test ([`deck_too_rough`]) puts the bridge watch at
+//! its storm places (the snapshot's `PlayerView::bridge_storm`; without the limit or any
+//! wind it stays at its normal places).
 
 use opensh_formats::ini::{Comments, Ini};
 use opensh_vfs::Vfs;
@@ -85,6 +87,46 @@ pub fn guns_too_rough(state: &SimState, id: UnitId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stock limit (7 m/s, rain 0.1): the bridge is in a storm at 8 m/s of wind, not
+    /// at 6 m/s; the snapshot shows it.
+    #[test]
+    fn the_bridge_storm_follows_the_storm_limit() {
+        use crate::state::{Body, ClassParams, UnitClass, UnitKind};
+        let mut st = SimState::new(1);
+        let class = st.add_class(UnitClass {
+            name: "B".into(),
+            model: "b".into(),
+            params: ClassParams::Ship(Default::default()),
+        });
+        let id = st.spawn(
+            "boat",
+            UnitKind::Submarine,
+            crate::state::Side::Axis,
+            class,
+            true,
+            Body::default(),
+        );
+        assert_eq!(deck_too_rough(&st, id), None, "no limit");
+        st.guns.set_storm_limit(
+            id,
+            Some(StormLimit {
+                max_wind: 7.0,
+                max_rain: 0.1,
+            }),
+        );
+        let north = glam::DVec2::new(0.0, 1.0);
+        for (wind, storm) in [(8.0, true), (6.0, false)] {
+            st.set_sea_state(opensh_ocean::SeaState::wind(wind, north));
+            assert_eq!(deck_too_rough(&st, id), Some(storm), "{wind} m/s");
+            let snap = crate::snapshot::Snapshot::capture(&st);
+            assert_eq!(
+                snap.player.map(|p| p.bridge_storm),
+                Some(storm),
+                "{wind} m/s"
+            );
+        }
+    }
 
     #[test]
     fn parses_storm_conditions() {

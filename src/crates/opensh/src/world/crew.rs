@@ -15,9 +15,12 @@
 //! [`cues`] derives from the simulation (the same cues drive the room's crew indoors); the
 //! loaders' firing cycle follows their gun's last shot. Men the crew page sends up or down
 //! walk between the hatch area (the middle of the bridge seats) and their seats; the bridge
-//! watch turns to a contact the boat gains, each man within his sector, and scans again
-//! when it is lost. The figures advance from the game alone (`Crews::advance`), never from
-//! the camera; the camera only decides which of them are drawn.
+//! watch sweeps the sectors the data gives each post, turns to a contact the boat gains and
+//! scans again when it is lost, and stands at the conning tower's storm sockets while the
+//! bridge is in a storm (the snapshot's `PlayerView::bridge_storm`; each man moves at the
+//! end of a clip, `CrewSet::set_storm`). The figures advance from the game alone
+//! (`Crews::advance`), never from the camera; the camera only decides which of them are
+//! drawn.
 
 pub mod cues;
 
@@ -205,6 +208,9 @@ pub struct Crews {
     /// The game time the figures stand still at while the time compression is above the
     /// data's `CharacterAnim` ([`Crews::freeze`]; `None`: they move).
     frozen_at: Option<f64>,
+    /// The player's bridge is in a storm (the snapshot's `PlayerView::bridge_storm`, taken
+    /// by [`Crews::draw_player`] and [`Crews::record_player`]).
+    storm: bool,
 }
 
 impl std::fmt::Debug for Crews {
@@ -500,6 +506,7 @@ impl Crews {
             return;
         };
         self.prepare(renderer, vfs, world, Some(boat));
+        self.storm = p.bridge_storm;
         let input = CrewInput {
             boat,
             pose,
@@ -526,6 +533,7 @@ impl Crews {
         else {
             return;
         };
+        self.storm = p.bridge_storm;
         self.record(&CrewInput {
             boat,
             pose,
@@ -543,10 +551,12 @@ impl Crews {
         }
     }
 
-    /// Records this frame's game for the figures (every frame, drawn or not): the cues and
-    /// who should be at his seat, at the input's game time. Cheap: no animation; the
-    /// figures are brought up to the game's time when they are drawn ([`Self::draw`]), so
-    /// they show what the game has them doing whatever the camera did before.
+    /// Records this frame's game for the figures (every frame, drawn or not): the cues, who
+    /// should be at his seat and which bridge set stands the watch (the storm set while the
+    /// player's bridge is in a storm, `CrewSet::set_storm`), at the input's game time.
+    /// Cheap: no animation; the figures are brought up to the game's time when they are
+    /// drawn ([`Self::draw`]), so they show what the game has them doing whatever the
+    /// camera did before.
     pub fn record(&mut self, input: &CrewInput<'_>) {
         let Some(b) = self.boat.as_mut() else { return };
         if b.unit != input.boat.id {
@@ -561,6 +571,7 @@ impl Crews {
             }),
             None => b.crew.manned(&self.cues),
         };
+        b.crew.set_storm(self.storm, input.time);
         b.timeline.record(input.time, &self.cues, &manned);
         // Events are recorded once.
         self.cues.orders.clear();

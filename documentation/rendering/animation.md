@@ -259,8 +259,7 @@ five storage buffers per stage.
 - The step curve on scalar and vector tracks is the earlier key held.
 - Morphs on the CPU without compute shaders.
 - Morphs of the harbour pieces in the viewer's coast view (the game poses them).
-- `MngExtAnim` semantics; crews of other boats; the graphs' `IsWatchActive` and timer
-  conditions.
+- `MngExtAnim` semantics; crews of other boats; the graphs' timer conditions.
 - Decorations on the rank patches (the rosters give none).
 
 Crew figures (rosters, sockets, idle clips, reactions, faces, movement): `animation-crew.md`.

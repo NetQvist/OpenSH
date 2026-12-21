@@ -59,7 +59,7 @@ pub use face::{FaceRig, FaceState};
 pub use figure::*;
 pub use graph::{
     AttackOutcome, BoatState, CompartmentMood, CrewCues, CrewOrder, GraphRunner, Sighting,
-    Speaking, StateGraph, Sweep, Watch,
+    Speaking, StateGraph, Sweep, WATCH_TURN_FACTOR, Watch,
 };
 pub use kit::*;
 pub use lips::MouthPose;
@@ -106,22 +106,8 @@ pub const BINOCULAR_FILES: [&str; 2] = [
 /// `crate::anim::TrackFlags`). *Our choice*: long enough to hide a jump between poses,
 /// short against the clips (0.4–12 s).
 pub const FADE_SECONDS: f64 = 0.25;
-/// Half-width of the bridge watch's sweep (`StartRotate`; degrees). *Our guess*: each
-/// lookout covers his quarter (the four face the bow, the beams and the stern).
-pub const SWEEP_HALF_DEGREES: f32 = 45.0;
-/// Turn rate back to the socket's heading (`RotateToRest`; degrees per second, *our
-/// choice*).
-pub const REST_TURN_DEGREES: f32 = 30.0;
 /// Most voice lines a figure keeps until they are taken ([`CrewFigure::take_said`]).
 const MAX_SAID: usize = 4;
-/// Turn rate to a sighted contact (`RotateToTarget`; degrees per second). *Fitted to the
-/// observer's account* (2026-12-13): a deliberate swing over a second or two, much faster
-/// than the scan (`StartRotate 6`), not a snap.
-pub const TARGET_TURN_DEGREES: f32 = 45.0;
-/// Half-width of a lookout's sector (degrees): how far he turns to a contact from the way
-/// his socket faces (*our reading* of the observer's account: the four lookouts each watch
-/// their quarter; a contact outside it turns him to its edge).
-pub const LOOKOUT_SECTOR_HALF_DEGREES: f32 = 45.0;
 /// How much slower a worn-out man plays his clips (fraction of the pace lost at full
 /// fatigue; *guess*, the observer 2026-12-13: the men show their fatigue).
 pub const TIRED_PACE: f64 = 0.2;

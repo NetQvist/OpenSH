@@ -58,8 +58,10 @@ pub struct CrewFigure {
     /// Time of the last update (`None` before the first).
     pub(super) clock: Option<f64>,
     pub(super) fade: Option<Fade>,
-    /// Turn about the socket's vertical (radians; the bridge sweep, `StartRotate`).
+    /// Turn about the socket's vertical (radians, counter-clockwise seen from above; the
+    /// bridge watch's heading from his rest heading, [`GraphRunner::heading`]).
     pub yaw: f32,
+    /// The bridge sweep's way ([`GraphRunner::step_watch`]).
     pub(super) sweep_dir: f32,
     /// The face now (figures with a face rig).
     pub(super) face_state: Option<FaceState>,
@@ -181,6 +183,7 @@ impl CrewFigure {
             self.drive(value);
         } else if let Some(graph) = self.graph.clone() {
             if first {
+                self.runner.start_watch();
                 self.react(&graph, cues, true);
                 // Figures with the same loop are not in step; the loop's phase comes from
                 // the game clock (a man first placed at any time stands where his loop
@@ -188,11 +191,6 @@ impl CrewFigure {
                 if let Some(p) = self.playing {
                     self.clip_time =
                         Wrap::Loop.apply(time + self.phase, self.clips[p].0.duration());
-                }
-                // A man placed while scanning stands at his scanning heading (as he is
-                // placed in his clip's phase), not turning there from his rest heading.
-                if matches!(self.runner.sweep, Sweep::Sweep(_)) {
-                    self.yaw = self.scan_yaw();
                 }
             } else {
                 let fatigue = cues
@@ -436,55 +434,23 @@ impl CrewFigure {
         }
     }
 
-    /// The bridge sweep (`StartRotate`): back and forth over ±[`SWEEP_HALF_DEGREES`] about
-    /// the man's scanning heading ([`CrewFigure::scan_yaw`]; a man turned further, to a
-    /// contact or at rest, first comes back at the target rate); the turn back to the rest
-    /// heading (`RotateToRest`) and to a contact (`RotateToTarget`) at
-    /// [`TARGET_TURN_DEGREES`], the short way round.
+    /// The bridge watch ([`GraphRunner::step_watch`]: the sweep across his sector, the
+    /// turns to a contact and to rest) and the turn it gives the figure: his heading from
+    /// his rest heading. Positive yaw turns counter-clockwise seen from above (about the
+    /// socket's −Z, which is up), the headings run clockwise: checked in
+    /// `crew::tests::starboard_contact_turns_the_lookouts`.
     fn sweep(&mut self, dt: f32) {
-        let half = SWEEP_HALF_DEGREES.to_radians();
-        let centre = self.scan_yaw();
-        let off = wrap_pi_f32(self.yaw - centre);
-        match self.runner.sweep {
-            // (A tolerance: the yaw is kept about the centre, whose rounding must not
-            // read as being beyond the sweep.)
-            Sweep::Sweep(_) if off.abs() > half + 1e-4 => {
-                let step = TARGET_TURN_DEGREES.to_radians() * dt;
-                let back = off.abs() - half;
-                self.yaw -= off.signum() * back.min(step);
-                self.sweep_dir = -off.signum();
-            }
-            Sweep::Sweep(rate) => {
-                if self.sweep_dir == 0.0 {
-                    self.sweep_dir = 1.0;
-                }
-                let mut off = off + self.sweep_dir * rate.abs().to_radians() * dt;
-                if off.abs() >= half {
-                    off = off.clamp(-half, half);
-                    self.sweep_dir = -off.signum();
-                }
-                self.yaw = centre + off;
-            }
-            Sweep::Rest => {
-                let step = REST_TURN_DEGREES.to_radians() * dt;
-                self.yaw -= wrap_pi_f32(self.yaw).clamp(-step, step);
-            }
-            Sweep::Target(turn) => {
-                // Positive yaw turns counter-clockwise seen from above (about the socket's
-                // −Z, which is up), the bearing runs clockwise: checked in
-                // `crew::tests::starboard_contact_turns_the_lookouts`.
-                let want = -turn;
-                let step = TARGET_TURN_DEGREES.to_radians() * dt;
-                self.yaw += wrap_pi_f32(want - self.yaw).clamp(-step, step);
-            }
-            Sweep::Hold => {}
+        self.runner.step_watch(dt, &mut self.sweep_dir);
+        if let Some(w) = self.runner.watch {
+            self.yaw = -wrap_pi_f32(self.runner.heading - w.centre);
         }
     }
 
-    /// The yaw the scanning sweep is centred on: the rest heading for a lookout, the
-    /// officer's outboard beam ([`Watch::scan`]).
-    pub fn scan_yaw(&self) -> f32 {
-        -self.runner.watch.map_or(0.0, |w| w.scan)
+    /// Whether the figure's clip timeline is at a clip's boundary: no clip, the clip has
+    /// played, or it started within the last tick ([`CREW_TICK`]).
+    pub fn at_clip_boundary(&self) -> bool {
+        // (A tolerance: a clip started at a tick runs up to one tick's time.)
+        self.finished() || self.clip_time <= CREW_TICK * (1.0 + 1e-6)
     }
 
     /// Poses the nodes at `t` seconds of the playing clip (the body between its baked
@@ -683,27 +649,82 @@ impl CrewSet {
         self.pose(time, cues);
     }
 
-    /// Advances every figure to `time` ([`CrewFigure::tick`]; no posing).
+    /// Advances every figure on duty to `time` ([`CrewFigure::tick`]; no posing), after
+    /// changing the bridge's set where the game wants the other one ([`Self::set_storm`]).
     pub fn tick(
         &mut self,
         time: f64,
         cues: &CrewCues,
         values: impl Fn(&CrewFigure) -> Option<f32>,
     ) {
+        self.change_bridge_set(time);
         for f in &mut self.figures {
-            let v = values(f);
-            f.tick(time, cues, v);
+            if f.runner.on_duty() {
+                let v = values(f);
+                f.tick(time, cues, v);
+            }
         }
     }
 
-    /// Poses every figure at `time` ([`CrewFigure::pose`]).
-    pub fn pose(&mut self, time: f64, cues: &CrewCues) {
+    /// Records whether the game wants the bridge watch at its storm places (`storm`: the
+    /// weather at the boat above its storm limit) from game time `time` on: each post's
+    /// man moves to his storm socket (`POSR_…`, `UZOR`) or back at the first tick at or
+    /// after it where his clip ends ([`CrewFigure::at_clip_boundary`]), and runs that
+    /// socket's graph there. Kept only when it changes; a crew brought up to the game's
+    /// time later changes at the same tick.
+    pub fn set_storm(&mut self, storm: bool, time: f64) {
         for f in &mut self.figures {
+            if f.runner.watch.is_some() {
+                f.runner.want_storm(storm, time);
+            }
+        }
+    }
+
+    /// Moves each bridge post's man between its two sockets where the game wants the
+    /// other set ([`Self::set_storm`]) and his clip is at a boundary: the man on duty is
+    /// taken off (hidden), the other socket's figure placed at once in his stead (in his
+    /// graph's clips phased by the game clock, at his watch's start heading). A man
+    /// walking to or from his post changes when he is there.
+    fn change_bridge_set(&mut self, time: f64) {
+        for i in 0..self.figures.len() {
+            let f = &mut self.figures[i];
+            let Some(w) = f.runner.watch else { continue };
+            let wanted = f.runner.storm_wanted_at(time);
+            if !f.runner.on_duty() || wanted == w.storm || w.post == 0 {
+                continue;
+            }
+            let settled = matches!(f.walk, Walk::Here | Walk::Away | Walk::Unset);
+            if !settled || !f.at_clip_boundary() {
+                continue;
+            }
+            let partner = self.figures.iter().position(|g| {
+                g.runner
+                    .watch
+                    .is_some_and(|v| v.post == w.post && v.storm == wanted)
+            });
+            let Some(j) = partner else { continue };
+            let walk = self.figures[i].walk;
+            let off = &mut self.figures[i];
+            off.runner.duty = Some(false);
+            off.walk = Walk::Away;
+            off.last_walk = Walk::Away;
+            off.before = None;
+            let on = &mut self.figures[j];
+            on.reset();
+            on.runner.duty = Some(true);
+            on.walk = walk;
+            on.last_walk = walk;
+        }
+    }
+
+    /// Poses every figure on duty at `time` ([`CrewFigure::pose`]).
+    pub fn pose(&mut self, time: f64, cues: &CrewCues) {
+        for f in self.figures.iter_mut().filter(|f| f.runner.on_duty()) {
             f.pose(time, cues);
         }
     }
 
-    /// Sets each bridge figure's watch centre from the way its socket faces (`rest`: the
+    /// Sets each bridge figure's rest heading from the way its socket faces (`rest`: the
     /// sockets' rest transforms in host model space, by socket index; [`Watch::facing`]).
     /// Also keeps each figure's seat transform for turning him to the way he walks
     /// ([`Stride::rest`]).
@@ -715,24 +736,32 @@ impl CrewSet {
             f.stride.rest = Some(*m);
             if let Some(w) = f.runner.watch.as_mut() {
                 w.centre = Watch::facing(*m);
-                if f.station == Station::WatchOfficer {
-                    w.scan = Watch::outboard(w.centre, m.w_axis.x);
-                }
             }
         }
     }
 
     /// Which figures are manned with the living men per compartment of `cues`
-    /// ([`CrewCues::men`]): in figure order, as many per compartment as it has men.
+    /// ([`CrewCues::men`]): in figure order, as many per compartment as it has men. A
+    /// bridge post counts once: both its sockets' figures (the normal and the storm set,
+    /// [`Self::set_storm`]) are manned or not together.
     pub fn manned(&self, cues: &CrewCues) -> Vec<bool> {
         let mut used: HashMap<i64, usize> = HashMap::new();
+        let mut posts: HashMap<u32, bool> = HashMap::new();
         self.figures
             .iter()
             .map(|f| {
+                let post = f.runner.watch.map_or(0, |w| w.post);
+                if let Some(&m) = posts.get(&post) {
+                    return m;
+                }
                 let c = f.station.compartment();
                 let n = used.entry(c).or_insert(0);
                 *n += 1;
-                cues.men(c).is_none_or(|men| *n <= men)
+                let m = cues.men(c).is_none_or(|men| *n <= men);
+                if post != 0 {
+                    posts.insert(post, m);
+                }
+                m
             })
             .collect()
     }
@@ -740,7 +769,8 @@ impl CrewSet {
     /// Walks the figures to and from their seats ([`walk::step`]) and turns the walking
     /// ones to the way they walk ([`Stride`]): `wanted` per figure
     /// (e.g. [`CrewSet::manned`]), `seat` its seat in host space (`None`: no walking, e.g.
-    /// gun crews), `entry` where men come from (`None`: the middle of the seats).
+    /// gun crews), `entry` where men come from (`None`: the middle of the seats). A figure
+    /// off duty (the bridge set not manned, [`Self::set_storm`]) is away, without walking.
     pub fn walk(
         &mut self,
         dt: f64,
@@ -748,7 +778,15 @@ impl CrewSet {
         seat: impl Fn(&CrewFigure) -> Option<Vec3>,
         entry: Option<Vec3>,
     ) {
-        let seats: Vec<Option<Vec3>> = self.figures.iter().map(&seat).collect();
+        let duty: Vec<bool> = self.figures.iter().map(|f| f.runner.on_duty()).collect();
+        let wanted: Vec<bool> = wanted.iter().zip(&duty).map(|(&w, &d)| w && d).collect();
+        let wanted = wanted.as_slice();
+        let seats: Vec<Option<Vec3>> = self
+            .figures
+            .iter()
+            .zip(&duty)
+            .map(|(f, &d)| d.then(|| seat(f)).flatten())
+            .collect();
         let entry = entry.unwrap_or_else(|| {
             let placed: Vec<Vec3> = seats.iter().flatten().copied().collect();
             placed.iter().sum::<Vec3>() / placed.len().max(1) as f32
