@@ -138,15 +138,15 @@ FORWARD_BUDGET_MS = 6.0
 # Graphics settings (`[Video]`, documentation/game/settings.md). The game has no presets;
 # these are the benchmark's: low, medium, high (the defaults), TAA, TAA with upscaling.
 SETTINGS: dict[str, dict[str, str]] = {
-    "low": {"AntiAliasing": "FXAA", "Shadows": "Low", "Reflections": "Off", "Bloom": "0",
+    "low": {"Clouds": "Flat", "AntiAliasing": "FXAA", "Shadows": "Low", "Reflections": "Off", "Bloom": "0",
             "Anisotropy": "4"},
-    "medium": {"AntiAliasing": "MSAA2", "Shadows": "Medium", "Reflections": "Low",
+    "medium": {"Clouds": "Flat", "AntiAliasing": "MSAA2", "Shadows": "Medium", "Reflections": "Low",
                "Bloom": "1", "Anisotropy": "8"},
-    "high": {"AntiAliasing": "MSAA4", "Shadows": "High", "Reflections": "High", "Bloom": "1",
+    "high": {"Clouds": "Volumetric", "AntiAliasing": "MSAA4", "Shadows": "High", "Reflections": "High", "Bloom": "1",
              "Anisotropy": "16"},
-    "taa": {"AntiAliasing": "TAA", "Shadows": "High", "Reflections": "High", "Bloom": "1",
+    "taa": {"Clouds": "Volumetric", "AntiAliasing": "TAA", "Shadows": "High", "Reflections": "High", "Bloom": "1",
             "Anisotropy": "16"},
-    "taa-up": {"AntiAliasing": "TAA", "Upscaling": "Quality", "Shadows": "High",
+    "taa-up": {"Clouds": "Volumetric", "AntiAliasing": "TAA", "Upscaling": "Quality", "Shadows": "High",
                "Reflections": "High", "Bloom": "1", "Anisotropy": "16"},
 }
 SIZES = [(1920, 1080), (2560, 1440)]

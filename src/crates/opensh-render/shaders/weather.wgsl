@@ -185,6 +185,19 @@ fn wx_fog_light(dir: vec3<f32>, dist: f32) -> vec3<f32> {
     return w.fog_light.rgb * wx_air_light(dir, dist) + sun;
 }
 
+// The layer's mean opacity from which its deck closes over the sky, and is closed.
+const WX_CLOSED_DECK: vec2<f32> = vec2<f32>(0.6, 0.95);
+
+// The data's clear sky `sky` behind the volumetric clouds: under a closed deck there is no
+// blue to see where the far clouds fade into the air, but the tables' haze (`FogColor`).
+fn wx_sky_behind_deck(sky: vec3<f32>) -> vec3<f32> {
+    if !wx_layer_on() {
+        return sky;
+    }
+    let closed = smoothstep(WX_CLOSED_DECK.x, WX_CLOSED_DECK.y, frame.weather.layer.z);
+    return mix(sky, frame.data_sky.band_color.rgb, closed);
+}
+
 // The sky `sky` along the upward unit `dir` seen through a fog bank (fog levels 1 to 3; the
 // clear day's haze leaves the sky as it is): the fog layer the sea fades into, opaque at the
 // horizon and thin overhead, so sea and sky meet in one colour.

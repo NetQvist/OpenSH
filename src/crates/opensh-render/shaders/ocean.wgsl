@@ -823,7 +823,7 @@ fn data_sky_over(pic: vec4<f32>, dir: vec3<f32>, cone: f32) -> vec3<f32> {
         // The volumetric clouds as the sky pass composites them (sky.wgsl), from their
         // panorama; under the data's layer by the data's `CloudsReflection`.
         let layered = wx_layer_on();
-        let c = wx_volume_over(sky, dir, cone, select(1.0, frame.data_sky.clouds.w, layered));
+        let c = wx_volume_over(wx_sky_behind_deck(sky), dir, cone, select(1.0, frame.data_sky.clouds.w, layered));
         sky = c.rgb;
         if !wx_layer_data_fog() {
             let cover = select(1.0 - w.cloud_map2.z, c.a, layered);

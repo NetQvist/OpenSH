@@ -449,7 +449,9 @@ impl Default for GraphicsOptions {
             // Full size: the pass costs a few hundredths of a millisecond on a current GPU
             // (`documentation/rendering/reflections.md`, "Cost").
             reflections: Reflections::High,
-            clouds: CloudQuality::default(),
+            // A few tenths of a millisecond on the development GPU; Flat for older ones
+            // (`documentation/rendering/clouds.md`, "Cost").
+            clouds: CloudQuality::Volumetric,
             upscaling: Upscaling::Off,
             motion_blur: false,
             lingering_foam: true,

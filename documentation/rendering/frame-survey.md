@@ -34,8 +34,9 @@ created in that frame). `--matrix` runs the benchmark's graphics settings at 192
 
 The settings (`[Video]`, `game/settings.md`; the game has no presets, these are the
 benchmark's): `low` FXAA, shadows Low, no reflections, no bloom, anisotropy 4; `medium`
-MSAA 2, shadows Medium, reflections Low, anisotropy 8; `high` (the defaults) MSAA 4,
-shadows High, reflections High, bloom, anisotropy 16; `taa` as high with TAA; `taa-up` TAA
+MSAA 2, shadows Medium, reflections Low, anisotropy 8, both with flat clouds; `high` (the
+defaults) MSAA 4, shadows High, reflections High, bloom, anisotropy 16, volumetric clouds
+(the tables here were measured with flat ones; the difference: `clouds.md`, "Cost"); `taa` as high with TAA; `taa-up` TAA
 with Quality upscaling. VSync and the frame cap are off.
 
 Builds: a plain release build for the times; `--features spans,memtrack` adds the

@@ -271,7 +271,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             sky = wx_layer_over(sky + beam, wx_layer_grad(layer_uv, layer_dx, layer_dy), ray);
         } else if sky_has_clouds(deck) {
             let volume = sky_clouds.on.x > 0.5;
-            let behind = select(sky + beam, sky, volume);
+            let behind = select(sky + beam, wx_sky_behind_deck(sky), volume);
             let clouded = sky_clouded(behind, view, deck, deck_dx, deck_dy, in.clip.xy);
             // The clouds fade into the fog towards the horizon (the data's clouds fog
             // ends lie inside the cloud dome), the sky behind them does not: the deck's

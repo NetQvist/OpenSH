@@ -96,6 +96,8 @@ fn graphics_options_round_trip_and_clamp() {
     assert_eq!(g.clouds, opensh_ui::settings::CloudQuality::Off);
     assert!(g.crisp_text, "missing keys keep the defaults");
     assert!(g.flood_water, "flood water on by default");
+    let bare = from_text(b"[Video]\n", Settings::default()).video.graphics;
+    assert_eq!(bare.clouds, opensh_ui::settings::CloudQuality::Volumetric);
     assert!(!g.underwater_visibility);
 }
 

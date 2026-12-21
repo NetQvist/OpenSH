@@ -12,7 +12,9 @@ data set's; the volume gives them depth, shading, shadows and reflections.
 ## Setting
 
 `WeatherSettings::clouds: CloudQuality` — `Off` (no clouds), `Flat` (the 2.5D deck),
-`Volumetric`; `Flat` is the default. `WeatherSettings::LOW` uses `Flat`. Viewer: `--clouds
+`Volumetric`. The game's default is `Volumetric` (*our choice*: `Flat` is there for older
+GPUs); the renderer's own, which tests, the viewer and stills without settings use, is
+`Flat`, as is `WeatherSettings::LOW`. Viewer: `--clouds
 off|flat|volumetric`. Volumetric needs compute shaders (the noise volumes are made on the
 GPU); without them the sky keeps the flat deck. The game: the graphics page's "Clouds" row
 and `Clouds=Off|Flat|Volumetric` in `[Video]` of the settings file (`game/settings.md`),
@@ -121,6 +123,11 @@ clear-weather sheet (the clear weather's own texture is the layer; stock's is em
 clear weather has no volume clouds). The transition wipe between types is the flat
 layer's (`wx_layer_raw`). In
 the sky pass the volume replaces the flat layer (the sun disc behind it).
+
+**Behind a closed deck** (`weather.wgsl` `wx_sky_behind_deck`, *our choice*): far away the
+deck fades into the air. Behind an overcast (the layer's mean opacity 0.6 → 0.95,
+`WX_CLOSED_DECK`) that shows the tables' `FogColor`, in the sky and in the sea's reflection,
+not the clear sky's blue; behind broken clouds the sky as it is.
 
 **Colour and level from the data** (`cl_shade`, `cl_reference`): the volume's clouds have
 the flat layer's colour there (the texture's own colour × the tables' `CloudsColor`,
