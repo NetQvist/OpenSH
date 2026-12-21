@@ -1,11 +1,12 @@
 //! Patrol-save of the escort rows (part of `asw/save.rs`): mode and mode clock, the
 //! contact hunted (target, datum, velocity, depth, fix time), the attack run and its
 //! phase, runs started, the last course and speed, partner, the lead, the hedgehog clock
-//! and salvos, star shells, any pending salvo, the alarm point and an alarm on its way, the
-//! radar tracks, the launchers (ammunition) with the K-guns' reloads, whether the ship has
-//! been damaged, the crew skill, the plan's clock, the night sweep's points and the boat its
-//! own sensors held at the last tick, whether a run is committed and a reacquiring escort
-//! draws off, the racks' stick of the run and whether it is its attack plan's listener.
+//! and salvos, star shells, any pending salvo, the alarm point, an alarm and an aircraft's
+//! passed-on contact on their way, the radar tracks, the launchers (ammunition) with the
+//! K-guns' reloads, whether the ship has been damaged, the crew skill, the plan's clock, the
+//! night sweep's points and the boat its own sensors held at the last tick, whether a run is
+//! committed and a reacquiring escort draws off, the racks' stick of the run and whether it
+//! is its attack plan's listener.
 //!
 //! Left out: the radar set and the eyes (`Escort::radar`, `Escort::eye`, from the data)
 //! and the spiral's last rudder (ordered again). The launchers load as saved, whatever the
@@ -88,6 +89,12 @@ mod tests {
         a.lead = true;
         a.alarm = Some(DVec3::X);
         a.queued_alarm = Some((Tick(400), DVec3::Z));
+        a.queued_contact = Some(super::super::share::PassedContact {
+            due: Tick(410),
+            boat: UnitId(4),
+            fix: DVec3::new(100.0, 0.0, -50.0),
+            velocity: DVec3::X,
+        });
         a.radar_tracks = vec![RadarTrack::default()];
         a.pending_salvo = Some((DVec3::new(1.0, 2.0, 3.0), Launcher::stock_thrower()));
         a.reloads = vec![Tick(0), Tick(77)];

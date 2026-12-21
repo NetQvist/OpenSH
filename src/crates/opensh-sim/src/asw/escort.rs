@@ -402,6 +402,8 @@ pub(crate) struct Escort {
     pub(crate) alarm: Option<DVec3>,
     /// An alarm on its way to this escort: when it arrives, and the datum.
     queued_alarm: Option<(Tick, DVec3)>,
+    /// A contact passed on to this aircraft, on its way until the passing unit's round.
+    queued_contact: Option<share::PassedContact>,
     phase: Phase,
     run: Option<Run>,
     attacks: u32,
@@ -473,6 +475,7 @@ impl Escort {
             since: Tick(0),
             alarm: None,
             queued_alarm: None,
+            queued_contact: None,
             phase: Phase::Approach,
             run: None,
             attacks: 0,
@@ -551,6 +554,7 @@ impl Escort {
     pub(crate) fn release(&mut self) {
         self.pending_salvo = None;
         self.queued_alarm = None;
+        self.queued_contact = None;
     }
 
     /// The hedgehog with a salvo left.
