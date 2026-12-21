@@ -13,6 +13,7 @@
 //! 2. wakes dormant units whose start delay ran out, and takes out the units whose route
 //!    ended that leave at its end (`DeleteOnLastWaypoint`);
 //! 3. completes objectives whose own goal is met (class destroyed, zone reached, tonnage);
+//!    an objective once complete or failed never changes again (`settle::settle`);
 //! 4. fires triggers (latched: once fired, they stay fired) and runs every event whose
 //!    triggers have all fired (once each, in file order), repeating 3-4 until nothing
 //!    changes, so an objective completed by an event can fire the triggers that wait for
@@ -63,10 +64,10 @@ pub const CMD_COMPLETE: i64 = 4;
 pub const CMD_SPAWN: i64 = 1;
 /// `Event` instance command bit: delete the unit or group (*Likely*; never in the data).
 pub const CMD_DELETE: i64 = 2;
-/// `Trigger` `ObjState` of a completed objective (every value in the data but one is 0,
-/// and the events waiting on it congratulate the player: *Likely*).
+/// `Trigger` `ObjState` of a completed objective (*reference*; every value in the data but
+/// one is 0, and the events waiting on it congratulate the player).
 pub const OBJ_STATE_COMPLETE: i64 = 0;
-/// `Trigger` `ObjState` of a failed objective (*guess*; never in the data).
+/// `Trigger` `ObjState` of a failed objective (*reference*; never in the data).
 pub const OBJ_STATE_FAILED: i64 = 1;
 /// `Trigger` `ObjState` left unset (*Likely*: the only -1 in the data, one GWX multiplayer
 /// mission, sits on a trigger whose objective name is the mission's title, not an
@@ -84,10 +85,12 @@ pub enum Importance {
     Primary,
     /// 1: optional.
     Secondary,
-    /// 2: hidden until an event shows it; optional (*ours*).
+    /// 2: a hidden primary: counts nothing until an event shows it, then a primary
+    /// (*reference*).
     Hidden,
-    /// 3: optional, shown once completed (*Likely*: the data's type-3 objectives are
-    /// completed by "show and complete" events).
+    /// 3: a hidden secondary (bonus): optional; an event shows it as a secondary
+    /// (*reference*), and completing it shows it too (*Likely*: the data's type-3 objectives
+    /// are completed by "show and complete" events).
     Bonus,
     /// Any other value (treated as secondary).
     Other(i64),
@@ -563,11 +566,14 @@ impl MissionScript {
         self.others_crew_start.get(i).copied()
     }
 
-    /// Units destroyed of a class (case-insensitive).
-    fn destroyed_of_class(&self, class_lower: &str) -> u32 {
+    /// Units destroyed of a class (case-insensitive) that a class count takes
+    /// ([`counts_for_class`]: no land units or uncounted types), whatever destroyed them
+    /// (A?: any cause, not only the player's kills).
+    fn destroyed_of_class(&self, state: &SimState, class_lower: &str) -> u32 {
         self.kills
             .iter()
             .filter(|k| k.class.eq_ignore_ascii_case(class_lower))
+            .filter(|k| counts_for_class(unit_type_of(state, k.unit)))
             .count() as u32
     }
 
@@ -592,6 +598,34 @@ struct Scan<'a> {
     unresolved: Vec<String>,
 }
 
+/// Unit types a class-destroyed count never takes (*reference*): the cfg `UnitType` codes
+/// 105 (environmental props: icebergs, buoys, a lightship), 203 (environmental
+/// "submarines": wrecks, dolphins, whales), 500 (mine field) and 501 (anti-submarine net);
+/// `notes/content/units/unit-folders.md`.
+pub const UNCOUNTED_UNIT_TYPES: [i32; 4] = [105, 203, 500, 501];
+
+/// Whether a destroyed unit of cfg `UnitType` `unit_type` (-1: none) counts for a
+/// class-destroyed objective or trigger: never a land unit (`land::is_land_type`) or one of
+/// [`UNCOUNTED_UNIT_TYPES`] (*reference*). Aircraft count (A?, *data*: the academy's flak
+/// course, stock and GWX, completes its objectives and fires its triggers by class-destroyed
+/// counts of fighter, torpedo-bomber and patrol-aircraft classes).
+pub fn counts_for_class(unit_type: i32) -> bool {
+    !super::land::is_land_type(i64::from(unit_type)) && !UNCOUNTED_UNIT_TYPES.contains(&unit_type)
+}
+
+/// The cfg `UnitType` of `unit`'s class (-1 when the class has none or the unit is unknown).
+fn unit_type_of(state: &SimState, unit: UnitId) -> i32 {
+    let Some(u) = state.units.get(unit.index()) else {
+        return -1;
+    };
+    match state.classes.get(u.class.0 as usize).map(|c| &c.params) {
+        Some(ClassParams::Ship(p)) => p.unit_type,
+        Some(ClassParams::Submarine(p)) => p.ship.unit_type,
+        Some(ClassParams::Aircraft(p)) => p.unit_type,
+        _ => -1,
+    }
+}
+
 /// Whether a kill counts for a tonnage of `kind`: ships and boats only.
 fn tonnage_counts(kind: TonnageType, k: &KillRecord) -> bool {
     if !matches!(k.kind, UnitKind::Ship | UnitKind::Submarine) {
@@ -602,6 +636,24 @@ fn tonnage_counts(kind: TonnageType, k: &KillRecord) -> bool {
         TonnageType::Merchant => k.category == ShipCategory::Merchant,
         TonnageType::Warship => {
             matches!(k.category, ShipCategory::Warship | ShipCategory::Submarine)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn class_counts_skip_land_units_and_the_uncounted_types() {
+        for t in [102, 4, 200, 300, 303, 304, -1] {
+            assert!(counts_for_class(t), "{t}");
+        }
+        for t in [306, 404, 406, 407] {
+            assert!(!counts_for_class(t), "land type {t}");
+        }
+        for t in UNCOUNTED_UNIT_TYPES {
+            assert!(!counts_for_class(t), "{t}");
         }
     }
 }

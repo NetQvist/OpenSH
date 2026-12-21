@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Sets objective `i` to `status` (complete or failed) while it is still open: an objective
+/// once complete or failed never changes again, by its own goal or by an event (the lock,
+/// *reference*).
 pub(super) fn settle(
     s: &mut MissionScript,
     i: usize,
@@ -43,7 +46,7 @@ pub(super) fn settle_objectives(
         }
         let done = match &s.objectives[i].kind {
             ObjectiveKind::DestroyClass { class, count } => {
-                i64::from(s.destroyed_of_class(class)) >= (*count).max(1)
+                i64::from(s.destroyed_of_class(state, class)) >= (*count).max(1)
             }
             ObjectiveKind::ReachZone { zone } => s
                 .zones
@@ -81,7 +84,7 @@ pub(super) fn fire_triggers(s: &mut MissionScript, state: &SimState) {
                 }
             }
             Condition::Unit(ids) => ids.iter().any(|u| s.dead.get(u.index()) == Some(&true)),
-            Condition::Class(class, count) => s.destroyed_of_class(class) >= *count,
+            Condition::Class(class, count) => s.destroyed_of_class(state, class) >= *count,
             Condition::Tonnage(tons, kind) => *tons > 0.0 && s.tonnage(*kind) >= *tons,
             Condition::Never => false,
         };
@@ -116,6 +119,8 @@ pub(super) fn run_events(
         match s.events[e].action.clone() {
             Action::Message { .. } => s.pending.push(e),
             Action::Objective(Some(i), command) => {
+                // Showing makes a hidden primary a primary and a hidden secondary a
+                // secondary (`Objective::counts_as_primary`), settled or not.
                 if command & CMD_SHOW != 0 && !s.objectives[i].shown {
                     s.objectives[i].shown = true;
                     emit(
@@ -130,7 +135,8 @@ pub(super) fn run_events(
                     );
                 }
                 // One event doing both: complete wins (twoteam/behaviour_spec_two_team.md
-                // 9.2d (A)); a settled objective ignores the second.
+                // 9.2d (A)); a settled objective ignores the second, and an objective
+                // already complete or failed ignores both (`settle`).
                 if command & CMD_COMPLETE != 0 {
                     settle(s, i, ObjectiveStatus::Complete, state.tick, events);
                 }
@@ -186,7 +192,8 @@ pub(super) fn deliver(s: &mut MissionScript, state: &SimState, events: &mut Vec<
         };
         if !listen {
             // Repeated messages wait until received; a non-repeating one that cannot be
-            // received at that moment is lost (twoteam/behaviour_spec_two_team.md 9.5 (A)).
+            // received at that moment counts as delivered (its event is done) but never
+            // reaches the player (twoteam/behaviour_spec_two_team.md 9.5 (A)).
             if *repeated {
                 waiting.push(e);
             } else {

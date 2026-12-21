@@ -80,6 +80,26 @@ fn class(name: &str) -> Result<UnitClass, DataError> {
             ship,
             ..SubmarineParams::default()
         }),
+        // An aircraft (class counts take it), a land unit's class and the uncounted types
+        // (an environmental prop, an environmental "submarine", a mine field, a net: class
+        // counts never take them).
+        "Plane" => ClassParams::Aircraft(opensh_sim::air::AircraftParams::stand_in_patrol()),
+        "Depot" | "Special" | "Mines" | "Net" => {
+            ship.unit_type = match name {
+                "Depot" => 404,
+                "Special" => 105,
+                "Mines" => 500,
+                _ => 501,
+            };
+            ClassParams::Ship(ship)
+        }
+        "Hunter" => {
+            ship.unit_type = 203;
+            ClassParams::Submarine(SubmarineParams {
+                ship,
+                ..SubmarineParams::default()
+            })
+        }
         _ => return Err(DataError::NotFound(name.to_string())),
     };
     Ok(UnitClass {
@@ -853,4 +873,206 @@ fn seated_boats_share_zones_kills_and_the_loss() {
     kill(&mut s.state, b);
     run(&mut s.state, 0.1);
     assert_eq!(script(&s.state).status, MissionStatus::BoatLost);
+}
+
+#[test]
+fn time_triggers_count_from_the_scripts_start() {
+    let mut s = load(
+        "[Trigger 1]\r\nTrigName=T\r\nType=1\r\nTime=0.5\r\n\
+         [Event 1]\r\nEventName=M\r\nType=0\r\nTriggersNo=1\r\nTrigger1=T\r\nMessage=Half a minute\r\nRepeatedUntilReceived=false\r\nCritical=false\r\n",
+    );
+    // The script starts at its first tick, whatever the clock reads then.
+    s.state.tick = Tick(5_000);
+    assert!(run(&mut s.state, 29.9).is_empty());
+    let ev = run(&mut s.state, 0.2);
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert_eq!(ev[0].tick, Tick(5_000 + 30 * 20));
+}
+
+#[test]
+fn a_mission_message_drops_time_compression_to_one() {
+    let mut s = load(
+        "[Trigger 1]\r\nTrigName=T\r\nType=1\r\nTime=0\r\n\
+         [Event 1]\r\nEventName=M\r\nType=0\r\nTriggersNo=1\r\nTrigger1=T\r\nMessage=Report in\r\nRepeatedUntilReceived=false\r\nCritical=false\r\n",
+    );
+    let mut events = Vec::new();
+    step(&mut s.state, &[], &mut events);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, SimEventKind::MissionMessage { .. }))
+    );
+    assert_eq!(opensh_sim::attention::limit(&events), Some(1));
+}
+
+#[test]
+fn a_message_not_repeated_counts_as_delivered_when_not_received() {
+    let mut s = load(
+        "[Trigger 1]\r\nTrigName=T\r\nType=1\r\nTime=0\r\n\
+         [Event 1]\r\nEventName=M\r\nType=0\r\nTriggersNo=1\r\nTrigger1=T\r\nMessage=Once only\r\nRepeatedUntilReceived=false\r\nCritical=false\r\n",
+    );
+    let p = s.state.player().unwrap();
+    s.state.bodies[p.index()].position.y = -60.0;
+    assert!(
+        step_with(&mut s.state, Vec::new()).is_empty(),
+        "deep: not received"
+    );
+    assert_eq!(
+        script(&s.state).events_run(),
+        vec!["M"],
+        "delivered all the same"
+    );
+    s.state.bodies[p.index()].position.y = 0.0;
+    assert!(run(&mut s.state, 2.0).is_empty(), "never sent again");
+    assert!(script(&s.state).messages.is_empty());
+}
+
+#[test]
+fn shown_hidden_objectives_become_primary_and_secondary() {
+    let mut s = load(
+        "[Objective 1]\r\nObjName=Hidden primary\r\nObj=0\r\nObjType=2\r\nRenownAwarded=0\r\nClassName=Escort\r\nNo=1\r\n\
+         [Objective 2]\r\nObjName=Hidden secondary\r\nObj=0\r\nObjType=3\r\nRenownAwarded=0\r\nClassName=Nothing\r\nNo=1\r\n\
+         [Trigger 1]\r\nTrigName=Later\r\nType=1\r\nTime=1\r\n\
+         [Event 1]\r\nEventName=Show1\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Later\r\nObj=Hidden primary\r\nCmd=1\r\n\
+         [Event 2]\r\nEventName=Show2\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Later\r\nObj=Hidden secondary\r\nCmd=1\r\n",
+    );
+    // Hidden, the primary counts nothing: its goal met, the mission is not accomplished.
+    kill_named(&mut s.state, "Escort#1");
+    run(&mut s.state, 1.0);
+    let sc = script(&s.state);
+    assert_eq!(sc.objectives[0].status, ObjectiveStatus::Complete);
+    assert!(!sc.objectives[0].counts_as_primary());
+    assert_eq!(sc.status, MissionStatus::InProgress);
+    // Shown: a primary (now the mission's only one, complete) and a secondary.
+    run(&mut s.state, 60.0);
+    let sc = script(&s.state);
+    assert!(sc.objectives.iter().all(|o| o.shown));
+    assert!(sc.objectives[0].counts_as_primary());
+    assert!(!sc.objectives[1].counts_as_primary());
+    assert_eq!(sc.objectives[1].status, ObjectiveStatus::Incomplete);
+    assert_eq!(sc.status, MissionStatus::Accomplished);
+    let d = Debriefing::of(&s.state, None).unwrap();
+    let listed: Vec<_> = d
+        .objectives
+        .iter()
+        .map(|o| (o.name.as_str(), o.primary))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![("Hidden primary", true), ("Hidden secondary", false)]
+    );
+}
+
+#[test]
+fn a_finished_objective_never_changes() {
+    let mut s = load(
+        "[Objective 1]\r\nObjName=Won\r\nObj=0\r\nObjType=1\r\nRenownAwarded=10\r\nClassName=Nothing\r\nNo=1\r\n\
+         [Objective 2]\r\nObjName=Lost\r\nObj=0\r\nObjType=1\r\nRenownAwarded=20\r\nClassName=Escort\r\nNo=1\r\n\
+         [Trigger 1]\r\nTrigName=Now\r\nType=1\r\nTime=0\r\n\
+         [Trigger 2]\r\nTrigName=Later\r\nType=1\r\nTime=1\r\n\
+         [Event 1]\r\nEventName=Win\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Now\r\nObj=Won\r\nCmd=4\r\n\
+         [Event 2]\r\nEventName=Lose\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Now\r\nObj=Lost\r\nCmd=2\r\n\
+         [Event 3]\r\nEventName=Unwin\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Later\r\nObj=Won\r\nCmd=2\r\n\
+         [Event 4]\r\nEventName=Unlose\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Later\r\nObj=Lost\r\nCmd=4\r\n",
+    );
+    let first = run(&mut s.state, 0.5);
+    let settled_at: Vec<_> = script(&s.state)
+        .objectives
+        .iter()
+        .map(|o| o.settled_at)
+        .collect();
+    // The failed objective's own goal is met later: it stays failed.
+    kill_named(&mut s.state, "Escort#1");
+    let later = run(&mut s.state, 61.0);
+    assert_eq!(script(&s.state).events_run().len(), 4, "every event ran");
+    let sc = script(&s.state);
+    assert_eq!(sc.objectives[0].status, ObjectiveStatus::Complete);
+    assert_eq!(sc.objectives[1].status, ObjectiveStatus::Failed);
+    let now: Vec<_> = sc.objectives.iter().map(|o| o.settled_at).collect();
+    assert_eq!(now, settled_at);
+    assert_eq!(sc.renown(), 10.0);
+    let changes = |ev: &[SimEvent]| {
+        ev.iter()
+            .filter(|e| matches!(e.kind, SimEventKind::ObjectiveChanged { .. }))
+            .count()
+    };
+    assert_eq!(changes(&first), 2);
+    assert_eq!(changes(&later), 0, "{later:?}");
+}
+
+#[test]
+fn completion_wins_when_one_event_completes_and_fails() {
+    let mut s = load(
+        "[Objective 1]\r\nObjName=Both\r\nObj=0\r\nObjType=0\r\nRenownAwarded=0\r\nClassName=Nothing\r\nNo=1\r\n\
+         [Trigger 1]\r\nTrigName=Now\r\nType=1\r\nTime=0\r\n\
+         [Event 1]\r\nEventName=Both\r\nType=1\r\nTriggersNo=1\r\nTrigger1=Now\r\nObj=Both\r\nCmd=6\r\n",
+    );
+    let ev = run(&mut s.state, 0.5);
+    let changes: Vec<_> = ev
+        .iter()
+        .filter_map(|e| match &e.kind {
+            SimEventKind::ObjectiveChanged { status, .. } => Some(*status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changes, vec![ObjectiveStatus::Complete]);
+    assert_eq!(script(&s.state).status, MissionStatus::Accomplished);
+}
+
+/// [`BASE`] with an aircraft and one unit of each kind a class count never takes, 5 km
+/// south.
+fn load_uncounted(extra: &str) -> Scenario {
+    let units = [
+        ("Plane#1", "Plane", 304),
+        ("Depot#1", "Depot", 102),
+        ("Special#1", "Special", 105),
+        ("Hunter#1", "Hunter", 203),
+        ("Mines#1", "Mines", 102),
+        ("Net#1", "Net", 102),
+    ];
+    let mut text = BASE.to_string();
+    for (i, (name, class, ty)) in units.iter().enumerate() {
+        text.push_str(&format!(
+            "[Unit {}]\r\nName={name}\r\nClass={class}\r\nType={ty}\r\nSide=1\r\nLong={}\r\nLat=-5000\r\nHeight={}\r\n",
+            10 + i,
+            i * 500,
+            if *class == "Plane" { 300 } else { 0 },
+        ));
+    }
+    let f = mis::parse(format!("{text}{extra}").as_bytes()).unwrap();
+    build_scenario(&f, 7, class, |_| None)
+}
+
+#[test]
+fn class_counts_skip_land_units_and_uncounted_types_but_take_aircraft() {
+    let skipped = ["Depot", "Special", "Hunter", "Mines", "Net"];
+    let mut extra = String::from(
+        "[Objective 1]\r\nObjName=Down a plane\r\nObj=0\r\nObjType=0\r\nRenownAwarded=0\r\nClassName=Plane\r\nNo=1\r\n\
+         [Objective 2]\r\nObjName=Sink a depot ship\r\nObj=0\r\nObjType=1\r\nRenownAwarded=0\r\nClassName=Depot\r\nNo=1\r\n",
+    );
+    for (i, c) in skipped.iter().enumerate() {
+        extra.push_str(&format!(
+            "[Trigger {}]\r\nTrigName={c}\r\nType=4\r\nClassName={c}\r\nNo=1\r\n",
+            i + 1
+        ));
+    }
+    extra.push_str("[Trigger 6]\r\nTrigName=Plane\r\nType=4\r\nClassName=Plane\r\nNo=1\r\n");
+    let mut s = load_uncounted(&extra);
+    for c in skipped {
+        kill_named(&mut s.state, &format!("{c}#1"));
+    }
+    run(&mut s.state, 0.5);
+    let sc = script(&s.state);
+    assert_eq!(sc.kills.len(), 5, "each death is still recorded");
+    assert!(sc.fired_triggers().is_empty(), "{:?}", sc.fired_triggers());
+    assert_eq!(sc.objectives[1].status, ObjectiveStatus::Incomplete);
+    // An aircraft counts (the flak course's objectives are aircraft classes), whatever
+    // brought it down.
+    kill_named(&mut s.state, "Plane#1");
+    run(&mut s.state, 0.5);
+    let sc = script(&s.state);
+    let fired: Vec<_> = sc.fired_triggers().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(fired, vec!["Plane"]);
+    assert_eq!(sc.objectives[0].status, ObjectiveStatus::Complete);
+    assert_eq!(sc.status, MissionStatus::Accomplished);
 }
