@@ -302,9 +302,10 @@ fn real_multiplayer_resync_brings_a_client_back_in_step() {
 }
 
 /// A generated battle at long range (25 km, no escorts, no air cover: nothing in reach to
-/// ask for attention) runs at the asked compression on two machines over loopback: the
-/// lockstep (the clients' acknowledgements, the host's lead window, the batches) costs at
-/// most a fifth of it, at ×64 and at ×256.
+/// ask for attention) runs at the asked compression on two machines over loopback, at ×64
+/// and at ×256: the host never drops below it and both stay in step with no mismatch or
+/// resync. The pace reached (game time over wall time) is printed only: tests never assert
+/// on wall-clock time (`instructions/test-speed.md`); alone it reached ×64.0 and ×252.0.
 #[test]
 #[ignore]
 fn real_multiplayer_runs_at_the_asked_compression() {
@@ -335,8 +336,8 @@ fn real_multiplayer_runs_at_the_asked_compression() {
         assert_eq!(run.lowest, compression, "nothing asked for attention");
         assert_eq!(h.full_hash, c.full_hash, "in step");
         assert!(
-            effective >= 0.8 * f64::from(compression),
-            "×{effective:.1} run of ×{compression}"
+            h.mismatches == 0 && c.mismatches == 0 && h.resyncs == 0 && c.resyncs == 0,
+            "no mismatch or resync"
         );
     }
 }

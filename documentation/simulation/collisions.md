@@ -146,10 +146,12 @@ Real-data tests (`tests/it/real_collision.rs`, ignored; all three sets):
   median 0.98 of the cfg length; the VIIC's carry her bow and stern torpedo rooms' zones.
 - `real_collision_bow_and_stern_rams_strike_different_zones`: a destroyer (`DDFletcher`)
   rams the stopped surfaced VIIC beam-on at 10 kt (5.1 m/s closing) 22 m forward of her
-  midships, then 22 m aft: the bow ram strikes the bow torpedo room and items in it, the
-  stern ram the after rooms (stern room and its neighbours); the figure stays under the
-  VIIC's hull bar (stock, the bow ram in the packs), so integrity left 1 / 1 stock, 1 / 0.91
-  OAE, 1 / 0.92 GWX.
+  midships, then 22 m aft, judged on the damage up to 1 s after the first contact (later the
+  escort, holding her course, swings the boat round and scrapes her flank midships): the bow
+  ram strikes the bow torpedo room and items in it (compartments 6 and 7 of 8; OAE 7), the
+  stern ram the after rooms (stern room and its neighbours: 0, 1 and 3; OAE 0, 1 and 2); the
+  figure stays under the VIIC's hull bar (stock, the bow ram in the packs), so integrity left
+  1 / 1 stock, 1 / 0.91 OAE, 1 / 0.92 GWX.
 - `real_collision_glancing_blow_against_beam_on`: the destroyer at 12 kt beam-on (6.2 m/s
   closing) costs the boat 0.46 of her integrity in stock, 0.23 in the packs; 12° off her
   course (1.3 m/s closing) the figure stays under the boat's hull bar: nothing.

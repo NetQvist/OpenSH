@@ -244,9 +244,9 @@ fn real_hazards_brest_fields_by_owner() {
 /// depth and with its keel at 30 m: the mean over many crossings at different places and
 /// scenario seeds, by the hit rule of the simulation (`opensh_sim::hazards::update` with
 /// the boat moved along the track). Expected: a VIIC leaving Brest surfaced crosses these
-/// fields almost every time, about 0.05 mines
-/// a crossing of `Minefield#23` and 0.08 of `#26`; at periscope depth about 1-1.5; at 30 m
-/// under them all; a small 1 km field at 1-3 m well under 0.1 a pass.
+/// fields almost every time, about 0.07 mines a crossing of `Minefield#23` and 0.10 of
+/// `#26`; at periscope depth about 0.7-0.9; at 30 m under them all; a small 1 km field at
+/// 1-3 m well under 0.1 a pass.
 #[test]
 #[ignore = "needs OPENSH_DATA_OAE"]
 fn real_hazards_brest_field_crossings() {
@@ -358,16 +358,20 @@ fn real_hazards_brest_field_crossings() {
     }
     let results = [
         // The mines lie across the mission's stated range, `HeightIntervalMax` to
-        // `HeightIntervalMin` (printed above; `hazards::field`): a surfaced boat (keel 4.6 m)
-        // passes over a band that starts below her keel; at 30 m her tower top (about 19 m)
-        // meets a band that reaches it. The ranges below were taken on a band centred on
-        // `HeightIntervalMin`; they are to be measured again on the stated range.
-        ("#23 surfaced", crossings(&f23, surfaced, 1500), 0.0..1e-9),
-        ("#26 surfaced", crossings(&f26, surfaced, 1500), 0.0..1e-9),
-        ("#23 periscope", crossings(&f23, periscope, 300), 0.2..0.5),
-        ("#26 periscope", crossings(&f26, periscope, 300), 0.25..0.6),
-        ("#23 at 30 m", crossings(&f23, deep, 200), 0.07..0.25),
-        ("#26 at 30 m", crossings(&f26, deep, 200), 0.07..0.25),
+        // `HeightIntervalMin` (printed above, 4-15 m for #23 and #26; `hazards::field`). A
+        // mine counts when its depth lies between keel and tower top, so each figure is
+        // about density x swept width x the share of the band the hull covers. Surfaced,
+        // the keel (4.80 m) reaches the shallowest 0.8 m of the band (7 %); at periscope
+        // depth (keel 12 m) the hull covers 8 of its 11 m; at 30 m the tower top (about
+        // 19.25 m) clears the band's 15 m bottom, so none. *our fit*: measured on OAE
+        // 0.072 / 0.099 surfaced, 0.690 / 0.937 at periscope depth, 0 at 30 m (#23 / #26),
+        // and 0.091 for #36 surfaced; ranges about +-35 % round them.
+        ("#23 surfaced", crossings(&f23, surfaced, 1500), 0.04..0.11),
+        ("#26 surfaced", crossings(&f26, surfaced, 1500), 0.06..0.15),
+        ("#23 periscope", crossings(&f23, periscope, 300), 0.5..0.9),
+        ("#26 periscope", crossings(&f26, periscope, 300), 0.7..1.2),
+        ("#23 at 30 m", crossings(&f23, deep, 200), 0.0..1e-9),
+        ("#26 at 30 m", crossings(&f26, deep, 200), 0.0..1e-9),
         // The data's beam and mine (9.1 m swept) against the observer's 7 m: 0.09.
         ("#36 surfaced", crossings(&f36, surfaced, 1500), 0.0..0.11),
     ];

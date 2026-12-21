@@ -71,10 +71,12 @@ boat cannot pick anyone up; our ships take lifeboats aboard in passing, below). 
   Allied (every boat is threatened now, so their owner no longer matters; test `real_hazards_brest_fields_by_owner`); the German
   fields of the harbour approach (`Side=2`) now act on Axis boats too. With the stated band (mines 4–15 m deep in `#23` and `#26`, 1–3 m
 in `#36`) and the arc read as 10 km wide, an OAE VIIC crossing it straight can set off a mine
-surfaced (`#23`, `#26`: the keel at 4.6 m reaches the shallowest mines), meets the most at
-periscope depth (the hull from 1.3 to 12 m, inside the band) and clears the band with its keel
-at 30 m (the tower top at about 19 m); Brest's small `Minefield#36` is met surfaced (9.1 m
-swept). The rates per crossing: test `real_hazards_brest_field_crossings`. No
+surfaced (`#23`, `#26`: the keel at 4.80 m reaches the shallowest 0.8 m of the band), meets the
+most at periscope depth (the hull from 1.3 to 12 m, inside the band) and clears the band with
+its keel at 30 m (the tower top at about 19.25 m); Brest's small `Minefield#36` is met surfaced
+(9.1 m swept). The rates per crossing (*our fit*, test `real_hazards_brest_field_crossings`):
+`#23` 0.07 surfaced, 0.69 at periscope depth, 0 at 30 m; `#26` 0.10, 0.94, 0; `#36` 0.09
+surfaced. No
   detection: no report, no sound contact, not on the map; the crew learns of a
   mine when it goes off.
 - *Nets*: the panels (87.4 m each, from `AntiSubNet.dat`) hang from the net's `Height`

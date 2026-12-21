@@ -1,6 +1,6 @@
 //! Real-data group `real_academy` (stock), the hunting escort's speeds: a convoy escort of the
 //! academy's convoy course that leaves the screen to hunt runs to the datum and searches it
-//! by its escort doctrine (Faithful: both at 15 kn with the sonar on; Hard: the run at flank
+//! by its escort doctrine (Faithful: both at 15 kn with the sonar looking; Hard: the run at flank
 //! speed, the search at its sonar's listening speed with stops to listen), hunts until
 //! satisfied and goes back to its station. The observer's report (2026-12-13): destroyers did
 //! not speed up to hunt.
@@ -52,7 +52,12 @@ struct Sample {
     ordered: f64,
     speed: f64,
     accel: f64,
+    /// She carries a sonar set; an enemy's looks in every mode.
     sonar: bool,
+    /// The player boat hears her pinging (`sensors::acoustic::ping_sounds`: only while her
+    /// sonar holds the boat or heard her above S, so none for a silent boat at 60 m far
+    /// from the datum).
+    pinging: bool,
     datum: f64,
     station: f64,
 }
@@ -180,7 +185,8 @@ fn hunt(minutes: u32, start: Start, doctrine: EscortDoctrine) -> Option<Hunt> {
             ordered: state.physics.helm(dd).ordered_speed.unwrap_or(f64::NAN),
             speed: body.speed,
             accel: body.speed - last_speed,
-            sonar: state.sensors.acoustic.sonar_active(dd),
+            sonar: state.sensors.acoustic.sonar_set(dd).is_some(),
+            pinging: state.sensors.acoustic.sonar_active(dd),
             datum,
             station,
         };
@@ -195,13 +201,13 @@ fn hunt(minutes: u32, start: Start, doctrine: EscortDoctrine) -> Option<Hunt> {
         }
         if k % 15 == 0 {
             println!(
-                "{:6.0} s {:11} ordered {:5.1} kn speed {:5.1} kn accel {:+.3} m/s² sonar {} datum {:6.0} m station {:6.0} m",
+                "{:6.0} s {:11} ordered {:5.1} kn speed {:5.1} kn accel {:+.3} m/s² pinging {} datum {:6.0} m station {:6.0} m",
                 s.t,
                 format!("{:?}", s.mode),
                 s.ordered / KNOT,
                 s.speed / KNOT,
                 s.accel,
-                s.sonar,
+                s.pinging,
                 s.datum,
                 s.station,
             );
@@ -287,8 +293,9 @@ fn read(h: &Hunt) -> Read {
 }
 
 /// The checks of either doctrine: it hunts until it has searched the datum, searches with
-/// the sonar on, goes back at speed when its station lay farther off after the hunt than it
-/// weaves (`convoys.md`, Station keeping) and is on station within 10 minutes of giving up.
+/// a sonar (it looks in every mode; it pings only where the pinging rule says), goes back
+/// at speed when its station lay farther off after the hunt than it weaves (`convoys.md`,
+/// Station keeping) and is on station within 10 minutes of giving up.
 fn check_common(h: &Hunt, r: &Read) {
     println!(
         "station up to {:.0} m off after giving up (weaves within {:.0} m)",
@@ -312,7 +319,7 @@ fn check_common(h: &Hunt, r: &Read) {
 
 /// Faithful escorts (the default): a convoy escort detached by a torpedo hit runs to the
 /// alarm's datum at 15 kn (or her top speed, if slower) and spirals there at it with the
-/// sonar on and no stops to listen (twoteam/ai_escorts_spec_two_team.md 3.5 (A)), keeps
+/// sonar looking and no stops to listen (twoteam/ai_escorts_spec_two_team.md 3.5 (A)), keeps
 /// hunting while it runs (no leash, no clock on the way), gives up within the search's
 /// 20 minutes counted from the alarm, and goes back to its station at speed.
 #[test]

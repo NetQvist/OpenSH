@@ -267,12 +267,29 @@ fn ram_at(vfs: &Vfs, along: f64) -> World {
     w
 }
 
+/// [`ram_at`] run only until the first contact and 1 s more: the ram's own blow. Later the
+/// escort, holding her course, pushes the boat round until her bow scrapes along the boat's
+/// flank, and those scrapes land midships whichever end was rammed.
+fn ram_blow(vfs: &Vfs, along: f64) -> World {
+    let mut w = world(vfs, ESCORT, 0.0, DVec3::new(along, 0.0, -120.0), PI, 10.0);
+    let mut t = 0.0;
+    while t < 40.0 && w.collisions().is_empty() {
+        w.run(0.05);
+        t += 0.05;
+    }
+    w.run(1.0);
+    w
+}
+
+/// The ram's own blow lands in the half of the boat it strikes (measured, of 8
+/// compartments: the bow ram damages 6 and 7 in stock and GWX, 7 in OAE; the stern ram 0, 1
+/// and 3 in stock and GWX, 0, 1 and 2 in OAE).
 #[test]
 #[ignore]
 fn real_collision_bow_and_stern_rams_strike_different_zones() {
     for (label, vfs) in data_sets() {
-        let bow = ram_at(&vfs, 22.0);
-        let stern = ram_at(&vfs, -22.0);
+        let bow = ram_blow(&vfs, 22.0);
+        let stern = ram_blow(&vfs, -22.0);
         let (b, s) = (bow.damaged(), stern.damaged());
         let n = bow.state.damage.compartment_views(bow.boat).len();
         println!(

@@ -184,8 +184,9 @@ step, N resyncs`) is the same on every machine of a battle in step.
   limit for a launch, as in single play) until both players ask for ×8 again; the battle's
   wall time stays within a quarter of what the compressions the host ran ask for. A
   disturbed client resyncs and ends in step. A generated battle at long range (no escorts,
-  no air cover: nothing asks for attention) runs at ×64 and ×256 at 80 % of the asked
-  compression or more (measured on loopback: ×63.9 and ×255.6).
+  no air cover: nothing asks for attention) runs at ×64 and ×256 without the host dropping
+  below the asked compression, in step with no mismatch or resync; the pace reached is printed,
+  not asserted, as it moves with the machine's load (alone on loopback: ×64.0 and ×252.0).
 - `tests/it/real_multiplayer_flow.rs` (ignored; stock data): the window's flow without a
   window. Two front ends on the data's pages, each with its `NetGame`, wired as
   `window/shell/net.rs` wires them (the pages' clicks give their `NetAction`s to the

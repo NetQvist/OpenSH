@@ -79,11 +79,15 @@ of 44 classes lost, OAE 56 % of 188, GWX 60 % of 163, nearly all by break (histo
 the ships hit once sank). Two hits apart on a C2-like hull break it (loss in 22 s, under
 water in about 80 s).
 
-One torpedo amidships breaks a stock C2 in two by the keel rule (`tests/it/real_breakup.rs`,
-`real_breakup_one_torpedo_breaks_a_c2`: loss 2.0 s after the hit, level 40 s later, deck
-under 98 s after the shot). A hit that does not break the keel keeps the slow flooding above;
-that path is open (to check in play). One torpedo on the keel boxes breaks
-(`real_breakup_merchant_sections`):
+One contact torpedo amidships on a stock C2 breaks her only by the flotation zones' roll
+(about 9 % at the seam; `tests/it/real_breakup.rs`,
+`real_breakup_one_torpedo_amidships_on_a_c2` for the observed attack,
+`real_breakup_contact_against_magnetic` for the odds): measured, the hit lands 0.7 m from
+midships with odds 0.09 against a draw of 0.10, so she is not broken and floods slowly, afloat
+180 s after the shot. Broken, she is lost within 4 s of the hit, the wreck lies level 40 s
+later and goes under 80–120 s after the shot. A hit that does not break the keel keeps the
+slow flooding above; that path is open (to check in play). One torpedo on the keel boxes
+breaks (`real_breakup_merchant_sections`):
 
 | Set | Merchant classes | With halves | With keel boxes | Broken amidships / at 0.4 L aft |
 |---|---:|---:|---:|---:|
