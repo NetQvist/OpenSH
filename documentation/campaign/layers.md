@@ -12,7 +12,7 @@
 | `SpawnGroup` | `key: GroupKey` (layer, template index, spawn attempt), name, category (sea/air/land), start time, reference position (`WorldPos`), course, speed, `MotionState`, units, remaining route (`Vec<MisWaypoint>`, placed, loop indices rebased), report settings. |
 | `SpawnUnit` | Class, type code and kind, origin, side at `t` (from `DefSide.cfg`, else the file's), escort/docked flags, position, heading, speed, crew rating, cargo, loadout, formation station. |
 | `SpawnGroup::to_mis_group()`, `to_mis_file(groups, header)` | The group(s) in the sim's mission types: the command unit carries the rest of the route, the others keep station (the mission loader's group rule). |
-| `Streamer::new(radius_m, seed)`, `update(&campaign, t, centre)`, `update_with(.., in_play)` | Groups entering the radius (placed) and keys of groups leaving 1.2 x the radius or ending; with `in_play`, groups in the game judged by their units' position ("Streaming"). `forget(key)` drops a group the game removed. |
+| `Streamer::new(radius_m, seed)`, `update(&campaign, t, centre)`, `update_with(.., in_play)` | Groups entering the radius (placed) and keys of groups leaving 1.2 x the radius or ending; with `in_play`, groups in the game judged by their units' position, a group the player holds never leaving ("Streaming"). `forget(key)` drops a group the game removed. `split_stays(centre, &in_play)` and `stragglers(&units, &rule)`: the units fallen out of their groups, streaming on their own. |
 | `AirCover::load(&vfs, &campaign)`, `AirPatrols::update(&cover, t, boat, side)` | Air bases and their squadrons; the air sessions that launch patrol aircraft at the boat (`AirLaunch::to_mis_group()`). See "Air patrols". |
 | `world::*` | Contact reports, intercept orders and packs, supply points and docking, land defence specs. See "The living world". |
 | `layers::parse_layer`, `roster::Roster` | The typed templates and the roster index, for tools. |
@@ -173,6 +173,45 @@ not vanish in sight when the campaign's reckoning moves on. Groups the game has 
 (land groups, aircraft) go by the campaign's dead reckoning; `forget` drops a group the
 game removed.
 
+**What the player holds never leaves.** A group with a living unit the player holds
+(`InPlay::held`: a contact of the boat's lookouts, radar, hydrophone or sonar, or a unit
+within the reach of her eyes, radar, hydrophone or sonar, `opensh_sim::sensors::sensor_ranges`;
+the game's `world::held_units`) stays in play wherever its centre is and whether or not the
+campaign still has it.
+
+**Stragglers.** Before each update the game splits off the units that have fallen out of
+their groups (`stragglers`, `StraggleRule`). A group's formation is its living units the
+sim keeps in it (not straggling, not scattered) that have not stopped (below
+`STOPPED_SPEED_MS`, 0.25 m/s, about half a knot, *ours*). While a group has a formation, a
+living unit falls out when the sim took it out of the formation, when it has stopped, or
+when it lies farther than `STRAGGLE_DISTANCE_M` (5 km, *ours*) from its station in the
+formation (so a wide escort screen does not count, but an escort hunting away from her
+station does), or, without a station, from the formation's centre (the median of its units'
+positions, east and north apart, so one unit far off does not move it); every wreck falls
+out where it sank. The sim itself takes a ship out of her convoy at her first damage, when
+she falls behind, or when she is too far from the leader (`simulation/convoys.md`), so a
+damaged or slowed ship is a straggler here too. A group with no formation (a scattered
+convoy, a group lying still) splits by the distance from its living units' centre alone; a
+group of wrecks only does not split; a group always keeps one living unit (the one nearest
+the centre). Both values are tunables (`stream.straggle_distance`, `stream.stopped_speed`).
+A unit split off streams as a group of its own by its own position, sailing on or lying
+stopped as the sim has it: it stays while it lies within the leave radius or the player
+holds it (`Streamer::split_stays`); once it has left, it comes back only with its campaign
+group, and that group enters without the units still in play as stragglers. So a crippled
+ship stopped beside the boat stays while her convoy streams out, and a straggler sunk later
+is her group's ship sunk. Splitting changes only how the units stream: the sim steers a
+straggler as before.
+
+**Damage carried over a despawn.** A damaged unit afloat that leaves play (its group, or
+itself as a straggler) keeps its damage with its campaign group (`world::CarriedDamage`, by
+the group and the unit's name; `world::UnitDamage`): a ship's hull's structural damage, the
+water in her compartments and her flooding state (holes, posture, the flotation zones'
+wreck, hole and water, so her machinery's damage too; `opensh_sim::damage::HullDamage`),
+and any unit's burn zones' damage and fires (`opensh_sim::fire::ZoneFires`). It takes them
+back when it comes into play again with its group, so leaving play repairs nothing. Sunk
+units stay sunk (`world::BoatAttacks::strip`). The patrol save carries the stragglers and
+the kept damage (`campaign.world`).
+
 A placement dead-reckons a group from its start, which for a route with chance loops walks
 every leg since the group put to sea (no cycle to fast-forward): months into the war,
 hundreds of legs a group. A patrol's streaming update asks for several areas at its time
@@ -195,7 +234,7 @@ the game makes the next update's placements on a worker and the update finds the
 3. During play: a `Streamer` updated every few game minutes; for `entered` groups the sim
    needs a function that adds a `MisGroup` to a running `SimState` (today
    `build_scenario` only builds a new state; `route_from` and the spawning loop in
-   `mission/mod.rs` would be shared). For `left` groups, despawn units that are far from
-   the player and unharmed.
+   `mission/mod.rs` would be shared). For `left` groups, despawn their units, keeping the
+   damage of the damaged ones ("Streaming").
 4. Optional: `report_pos` (contact reports by radio), `ordnance_in` (minefields and nets),
    cargo and loadout values.

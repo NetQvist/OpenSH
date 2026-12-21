@@ -348,3 +348,82 @@ fn the_plot_entry_counts_from_its_last_fix_while_it_stands() {
     assert_eq!(held.since_fix(7, 900.0), None, "decayed");
     assert_eq!(held.since_fix(8, 400.0), None);
 }
+
+/// The reports of the test layer's convoy, made 9 merchants and its escort, over a day with
+/// the units `sunk` (by their place in the group).
+fn reports_with_sunk(sunk: &[usize]) -> Vec<ContactReport> {
+    let layer = LAYER.replacen("No=5", "No=9", 1);
+    let file = parse_layer(layer.as_bytes(), Layer::Random).unwrap();
+    let c = Campaign::from_layers(vec![(Layer::Random, file)], Roster::default());
+    let boat = WorldPos::from_geo(GeoPos::new(1.0, 50.0, 0.0));
+    let mut r = ContactReports::new(1);
+    let mut t = CampaignTime::from_codes(19410101, 600).unwrap();
+    let mut all = Vec::new();
+    for _ in 0..48 {
+        let groups = c.spawns_in(t, &Area::World, 1);
+        let convoy = groups.iter().find(|g| g.name == "HX").unwrap();
+        assert_eq!(convoy.units.len(), 10);
+        let gone: Vec<(u64, String)> = sunk
+            .iter()
+            .map(|&k| (pack_key(convoy.key), convoy.units[k].name.clone()))
+            .collect();
+        let scan = r.scan(&groups, t, boat, 2, |g, n| {
+            gone.iter().any(|(k, name)| *k == g && name == n)
+        });
+        all.extend(scan.reports);
+        t = t.plus_minutes(30.0);
+    }
+    all
+}
+
+/// A report counts the living ships only; a group with every ship sunk is not reported.
+#[test]
+fn reports_count_only_the_living_ships() {
+    let intact = reports_with_sunk(&[]);
+    assert!(!intact.is_empty());
+    assert!(intact.iter().all(|r| r.ships == 10), "{intact:?}");
+    // Three of the ten sunk (the command ship among them): seven, a convoy of the medium
+    // size.
+    let hit = reports_with_sunk(&[0, 3, 9]);
+    assert_eq!(hit.len(), intact.len());
+    for r in &hit {
+        assert_eq!(
+            (r.ships, r.kind, r.size),
+            (7, ContactKind::Convoy, ContactSize::Medium)
+        );
+    }
+    // The merchants sunk, the escort left: a single warship.
+    let escort = reports_with_sunk(&(0..9).collect::<Vec<_>>());
+    assert!(escort.iter().all(|r| r.ships == 1 && r.warship));
+    // Every ship sunk: never reported again.
+    assert!(reports_with_sunk(&(0..10).collect::<Vec<_>>()).is_empty());
+}
+
+#[test]
+fn the_living_group_keeps_its_command_unit_or_passes_it_on() {
+    let c = campaign();
+    let t = CampaignTime::from_codes(19410102, 0).unwrap();
+    let g = c
+        .spawns_in(t, &Area::World, 1)
+        .into_iter()
+        .find(|g| g.name == "HX")
+        .unwrap();
+    assert!(matches!(
+        living(&g, |_| false),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let command = g.units[g.command].name.clone();
+    let other = g
+        .units
+        .iter()
+        .find(|u| u.name != command)
+        .unwrap()
+        .name
+        .clone();
+    let kept = living(&g, |n| n == other);
+    assert_eq!(kept.units.len(), g.units.len() - 1);
+    assert_eq!(kept.units[kept.command].name, command);
+    let passed = living(&g, |n| n == command);
+    assert_eq!(passed.command, 0);
+    assert!(passed.units.iter().all(|u| u.name != command));
+}

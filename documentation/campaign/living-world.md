@@ -10,14 +10,14 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 |------|-----|
 | Switches | `world::WorldRules`: the profile's per-set switches (below). |
 | Texts | `world::WorldTexts::load(vfs, lang)`: the menu string table's lines for reports, orders, packs and docking (`world::text_ids`; a line missing in a set falls back to ours). `fill(text, args)` fills its `%s`/`%d`/`%1.0f`. |
-| Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
+| Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`; `scan(&groups, t, boat, player_side, sunk)` over placed groups with the units sunk left out (`living`). |
 | Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
 | Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `end_page_base`, `DockKind` (`tanker`, `docks`, `refits`, `ends_patrol`), `ResupplyState` (`end_page_tanker` → `TankerOutcome`, `tanker_check`, `take_tanker`; the extra's refit: `beside`, `start_operation`, `operation_step`, `ask_beside`, `take_port`), `ResupplyRules` (`pack()`; the profile's `[RESUPPLY]` values), `TankerSupply` (`fuel_after`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
-| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
+| Game | `opensh::campaign::world::WorldRun` (one per patrol, saved under the patrol save's `campaign.world`): `update` every streaming step (air sessions, reports, the other boats' attacks, docking), `update_orders`, `land_entered` / `group_left`, `track_torpedoes` every tick, `ship_sunk`, `spawn_pack`, `player_report`, `port`; the groups in play unit by unit (`world::stragglers`: `held_units`, `in_play`, `split_stragglers`, `stream_stragglers`, `carry_out`, `entering`, `carry_in`; `campaign/layers.md`, "Streaming"), its stragglers and the damage of the units out of play saved with it; its messages go to the message log and the patrol's radio log, its open orders to the objectives. |
 
 **Air traffic.** The air sessions of "Air patrols" run in a patrol: before each update
 `WorldRun` sets the sessions' targets besides the boat (`air_targets`: the live ships and
@@ -63,7 +63,10 @@ other boats' sinkings (`BoatKillReports=false`: no data line).
 layer's report settings) are its radio reports: every `ReportPosMin` minutes, at the start of
 each slot, a report with that probability; a group first seen waits for its next slot.
 Groups of a hostile side of at least the data's `Single Contact Min Size` (1 in every set)
-are heard: single ships are reported too. The data's sizes name
+are heard: single ships are reported too. Sunk ships are never reported: a group's size and
+kind count its living ships only (the ships the player and the other boats sank,
+`BoatAttacks::is_gone`), a group with every ship sunk is not reported, and a sunk friendly
+boat reports nothing. The data's sizes name
 them (`world::ContactSizes`): a single contact `Ship` (4255), warships only (type codes
 0–16) a `Task Force` (4261), else `Small Convoy` / `Convoy` / `Large Convoy` (4256–4258)
 from the small, medium and large sizes. The reporter: a friendly
@@ -341,7 +344,9 @@ No set radios these sinkings (the profile's `BoatKillReports=false`
 for stock; no data line for the packs); with it on, the log gets "<boat>:
 Convoy attacked in grid <grid>. N ships sunk, T tons." (ours). The ships sunk stay gone: a convoy that streams
 into the bubble later comes without them (`BoatAttacks::strip`); ships the player sinks are
-recorded the same way, so a group that leaves and comes back no longer brings them back.
+recorded the same way, so a group that leaves and comes back no longer brings them back; its
+damaged ships come back with their damage, and those still in play as stragglers stay where
+they are (`campaign/layers.md`, "Streaming").
 `BoatAttacks::tally` is the patrol's table of the other boats' ships and tonnage. Groups in
 the bubble are left to the simulation, which runs the ships nobody can perceive at a lower
 detail: kinematically, and convoys as one group along their route

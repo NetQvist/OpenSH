@@ -45,6 +45,66 @@ impl Default for BurningOil {
     }
 }
 
+/// A unit's burn zones kept while it is out of play (with its hull's damage,
+/// [`crate::damage::HullDamage`]): the damage each zone holds, the fires burning (kind,
+/// intensity, fuel), the zones cooked off and the effects played.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ZoneFires {
+    damage: Vec<f64>,
+    fires: Vec<Option<Fire>>,
+    cooked: Vec<bool>,
+    effects_done: Vec<u32>,
+}
+
+impl ZoneFires {
+    /// Whether a fire burns in one of its zones.
+    pub fn burning(&self) -> bool {
+        self.fires.iter().any(Option::is_some)
+    }
+}
+
+impl super::FireState {
+    /// Unit `id`'s burn zones to keep while it is out of play: `None` when no zone holds
+    /// damage and nothing burns.
+    pub fn zone_fires(&self, id: UnitId) -> Option<ZoneFires> {
+        let r = self.rows.get(id.index())?;
+        let hit = r.damage.iter().any(|d| *d > 0.0) || r.fires.iter().any(Option::is_some);
+        hit.then(|| ZoneFires {
+            damage: r.damage.clone(),
+            fires: r.fires.clone(),
+            cooked: r.cooked.clone(),
+            effects_done: r.effects_done.clone(),
+        })
+    }
+
+    /// Gives unit `id`, spawned again, the burn zones it left play with
+    /// ([`Self::zone_fires`]) where it has the same zones; false (nothing changed)
+    /// otherwise.
+    pub fn carry_zone_fires(&mut self, id: UnitId, f: &ZoneFires) -> bool {
+        let Some(r) = self.rows.get_mut(id.index()) else {
+            return false;
+        };
+        let n = r.zones.len();
+        if [
+            f.damage.len(),
+            f.fires.len(),
+            f.cooked.len(),
+            f.effects_done.len(),
+        ]
+        .iter()
+        .any(|&k| k != n)
+        {
+            return false;
+        }
+        r.damage.clone_from(&f.damage);
+        r.fires.clone_from(&f.fires);
+        r.cooked.clone_from(&f.cooked);
+        r.effects_done.clone_from(&f.effects_done);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;

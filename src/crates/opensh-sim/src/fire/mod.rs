@@ -28,6 +28,7 @@ mod save;
 mod tick;
 
 pub(crate) use ignite::*;
+pub use save::ZoneFires;
 pub use tick::*;
 
 use std::collections::BTreeMap;

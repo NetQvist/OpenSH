@@ -18,7 +18,9 @@
 //! warship, a task force) within the important contacts' range, any other (ordinary ships,
 //! convoys) within the opportunity contacts' range (twoteam/behaviour_spec_two_team.md 4.6
 //! (D/A)); a boat's own report is heard within the opportunity range, a sighting beyond
-//! that comes relayed by headquarters.
+//! that comes relayed by headquarters. Sunk ships are not reported: a group's size and kind
+//! count its living ships only, and a group with every ship sunk is not reported again
+//! ([`ContactReports::scan`], [`living`]).
 //!
 //! **Who reports** (ours, the observer's "other U-boats sail the same ocean"): a U-boat of
 //! the player's side sailing in the reported group itself (the packs put German Type VIIC/41
@@ -28,6 +30,7 @@
 //! headquarters. U-tankers do not report. Stock's layers hold no German submarine, so its
 //! reports all come from headquarters (`documentation/campaign/README.md`).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use opensh_core::angle::compass_degrees;
@@ -585,6 +588,21 @@ pub fn warships_only(group: &SpawnGroup) -> bool {
     ships > 0 && warships >= ships
 }
 
+/// `group` without its units `sunk` (by name); the command passes to the first left when
+/// its own unit is sunk. Borrowed as it is when none is.
+pub fn living(group: &SpawnGroup, sunk: impl Fn(&str) -> bool) -> Cow<'_, SpawnGroup> {
+    if !group.units.iter().any(|u| sunk(&u.name)) {
+        return Cow::Borrowed(group);
+    }
+    let mut out = group.clone();
+    out.units.retain(|u| !sunk(&u.name));
+    let command = group.units.get(group.command).map(|u| u.name.as_str());
+    out.command = command
+        .and_then(|c| out.units.iter().position(|u| u.name == c))
+        .unwrap_or(0);
+    Cow::Owned(out)
+}
+
 /// The side of a group (its command unit's).
 fn side_of(group: &SpawnGroup) -> i64 {
     group.units.get(group.command).map_or(0, |u| u.side)
@@ -643,7 +661,7 @@ impl ContactReports {
     }
 
     /// Scans the campaign at `t` around the boat (`player_side` 1 Allies, 2 Axis): the
-    /// reports due and the friendly boats near.
+    /// reports due and the friendly boats near, with no ship sunk.
     pub fn update(
         &mut self,
         campaign: &Campaign,
@@ -653,18 +671,26 @@ impl ContactReports {
     ) -> ReportScan {
         let reach = self.contacts.reach_m();
         let groups = campaign.spawns_in(t, &Area::around(boat, reach), self.seed);
-        self.scan(&groups, t, WorldPos::from_geo(boat), player_side)
+        self.scan(&groups, t, WorldPos::from_geo(boat), player_side, |_, _| {
+            false
+        })
     }
 
-    /// [`Self::update`] over groups already placed at `t`, the boat at `boat`.
+    /// [`Self::update`] over groups already placed at `t`, the boat at `boat`, with
+    /// `sunk(group, unit name)` telling the units sunk (a group's [`pack_key`]): a report
+    /// counts only the living ships in its group's size and kind, a group with every ship
+    /// sunk is not reported (so a sunk single ship is never reported again), and a sunk
+    /// boat reports nothing.
     pub fn scan(
         &mut self,
         groups: &[SpawnGroup],
         t: CampaignTime,
         boat: WorldPos,
         player_side: i64,
+        sunk: impl Fn(u64, &str) -> bool,
     ) -> ReportScan {
-        let friends = friendly_boats(groups, player_side);
+        let mut friends = friendly_boats(groups, player_side);
+        friends.retain(|f| !sunk(f.group, &f.name));
         let mut seen = BTreeMap::new();
         let mut reports = Vec::new();
         for g in groups {
@@ -673,8 +699,13 @@ impl ContactReports {
                 || every <= 0
                 || percent <= 0
                 || !hostile(side_of(g), player_side)
-                || g.units.is_empty()
             {
+                continue;
+            }
+            let key = pack_key(g.key);
+            let living = living(g, |name| sunk(key, name));
+            let g = living.as_ref();
+            if g.units.is_empty() {
                 continue;
             }
             let (kind, size) = kind_of(g, &self.contacts.sizes);
@@ -682,7 +713,6 @@ impl ContactReports {
             if ships == 0 || ships < self.contacts.sizes.single {
                 continue;
             }
-            let key = pack_key(g.key);
             let slot = t.minutes_since(g.started).max(0) / every;
             let last = self.slots.get(&key).copied().unwrap_or(slot);
             seen.insert(key, slot);

@@ -74,6 +74,7 @@ use flooding::*;
 pub use hits::*;
 pub use loads::*;
 use row::*;
+pub use save::HullDamage;
 pub use shells::*;
 pub(crate) use sinking::*;
 

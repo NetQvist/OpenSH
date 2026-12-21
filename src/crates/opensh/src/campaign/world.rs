@@ -21,7 +21,10 @@
 //!   abstractly at each report scan; in the tactical bubble the friendly boats of the
 //!   streamed groups, and the pack boats brought in beside an ordered convoy, fire torpedoes
 //!   at merchants in reach ([`opensh_sim::weapons::fire`]); a ship one of their torpedoes
-//!   struck is that boat's kill, not the player's.
+//!   struck is that boat's kill, not the player's;
+//! - **the groups in play unit by unit** ([`stragglers`]): what the player holds never
+//!   leaves play, units fallen out of their group stream on their own, and a damaged unit
+//!   keeps its damage while out of play.
 //!
 //! Messages go to [`WorldRun::log`] (and a career patrol's radio log).
 
@@ -50,6 +53,9 @@ mod docking;
 mod orders_air;
 mod persist;
 mod reports;
+mod stragglers;
+
+pub use stragglers::{GroupsInPlay, Straggler, held_units, in_play, straggle_rule};
 
 /// Game seconds between two report scans (ours; the report slots are hours to days long).
 pub const REPORT_INTERVAL: f64 = 600.0;
@@ -332,6 +338,10 @@ pub struct WorldRun {
     world_rules: world::WorldRules,
     /// Class tonnage (unit cfg `Displacement`).
     tonnage: HashMap<String, f64>,
+    /// The units in play split off their groups ([`stragglers`]).
+    stragglers: Vec<Straggler>,
+    /// The damage of the units out of play ([`world::CarriedDamage`]).
+    carried: world::CarriedDamage,
     next_report: f64,
     seed: u64,
 }
@@ -420,6 +430,8 @@ impl WorldRun {
             end_tanker: None,
             world_rules: rules,
             tonnage: HashMap::new(),
+            stragglers: Vec::new(),
+            carried: world::CarriedDamage::default(),
             next_report: 0.0,
             seed,
         }
@@ -578,8 +590,9 @@ impl WorldRun {
     }
 
     /// One update at campaign time `t` with the boat at `centre`: air sessions, reports
-    /// and orders given, the other boats' attacks (`in_bubble`: the groups the simulation
-    /// runs, [`pack_key`]s), docking. Then call [`Self::update_orders`].
+    /// and orders given (never of a ship sunk), the other boats' attacks (`in_bubble`: the
+    /// groups the simulation runs, [`pack_key`]s; with the groups of the living stragglers
+    /// in play), docking. Then call [`Self::update_orders`].
     pub fn update(
         &mut self,
         state: &mut SimState,
@@ -630,7 +643,10 @@ impl WorldRun {
             self.next_report = now + REPORT_INTERVAL;
             let reach = self.reports.contacts.reach_m();
             let groups = campaign.spawns_in(t, &Area::around(centre, reach), self.seed);
-            let mut scan = self.reports.scan(&groups, t, boat, PLAYER_SIDE);
+            let attacks = &self.attacks;
+            let mut scan = self
+                .reports
+                .scan(&groups, t, boat, PLAYER_SIDE, |g, n| attacks.is_gone(g, n));
             // News of a contact the boat's own sensors held in the last 90 s is ignored.
             self.held.filter(&mut scan.reports, now);
             let c = self.reports.contacts;
@@ -655,7 +671,16 @@ impl WorldRun {
             // The entries stand from now on: later reports of them only refresh them.
             self.heard.extend(scan.reports.iter().cloned());
             self.friends = scan.friends;
-            self.abstract_attacks(vfs, catalog, &groups, t, in_bubble);
+            // A group with a living straggler in play is the simulation's too (a wreck's
+            // group is not: nothing of it is left to attack in play).
+            let mut bubble = in_bubble.clone();
+            bubble.extend(
+                self.stragglers
+                    .iter()
+                    .filter(|s| state.units[s.unit.index()].alive)
+                    .map(|s| pack_key(s.group)),
+            );
+            self.abstract_attacks(vfs, catalog, &groups, t, &bubble);
         }
         self.ai_fire(state);
         self.dock(state, campaign, vfs, t, centre);

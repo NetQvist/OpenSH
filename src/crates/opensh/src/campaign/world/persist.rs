@@ -2,7 +2,8 @@ use opensh_save::{SaveError, Value, load_into};
 
 use super::*;
 
-/// The world's patrol state in a patrol save (`crate::saves`, `campaign.world`). The air
+/// The world's patrol state in a patrol save (`crate::saves`, `campaign.world`), with the
+/// stragglers in play and the damage the units out of play keep. The air
 /// patrols, reports, orders, resupply and attacks load into the rebuilt world's in place
 /// (their rules, the sea and the cached contacts stay the rebuilt ones). Keys of older saves
 /// no longer read (a pending repeat request, `error_reply`) are ignored.
@@ -25,6 +26,8 @@ pub struct SavedWorld {
     log: Vec<(CampaignTime, String)>,
     stats: WorldStats,
     next_report: f64,
+    stragglers: Vec<Straggler>,
+    carried: world::CarriedDamage,
 }
 
 impl WorldRun {
@@ -48,6 +51,8 @@ impl WorldRun {
             log: self.log.clone(),
             stats: self.stats,
             next_report: self.next_report,
+            stragglers: self.stragglers.clone(),
+            carried: self.carried.clone(),
         }
     }
 
@@ -73,6 +78,8 @@ impl WorldRun {
         self.log = s.log;
         self.stats = s.stats;
         self.next_report = s.next_report;
+        self.stragglers = s.stragglers;
+        self.carried = s.carried;
         Ok(())
     }
 }

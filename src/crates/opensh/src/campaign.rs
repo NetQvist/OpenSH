@@ -530,31 +530,21 @@ impl PatrolStreamer {
         origin: WorldPos,
         centre: GeoPos,
     ) {
+        // Units fallen out of their groups stream on their own (`world::stragglers`).
+        let data = world::CampaignData {
+            campaign: &self.campaign,
+            vfs: &self.vfs,
+            catalog: &self.catalog,
+        };
+        self.world
+            .split_stragglers(state, data, t, &mut self.groups);
         // A group in play leaves by where the sim has its units (the living, else its
-        // wrecks), not by the campaign's dead reckoning (`documentation/campaign/layers.md`,
-        // "Streaming").
+        // wrecks), not by the campaign's dead reckoning, and never while the player holds
+        // one of them (`documentation/campaign/layers.md`, "Streaming").
+        let held = world::held_units(state);
         let groups = &self.groups;
         let in_play = |key: opensh_campaign::GroupKey| {
-            let ids = &groups.get(&key)?.1;
-            let mean = |alive: bool| {
-                let at: Vec<glam::DVec3> = ids
-                    .iter()
-                    .filter(|id| {
-                        let u = &state.units[id.index()];
-                        !u.removed && (u.alive || !alive)
-                    })
-                    .map(|id| state.bodies[id.index()].position)
-                    .collect();
-                (!at.is_empty()).then(|| at.iter().copied().sum::<glam::DVec3>() / at.len() as f64)
-            };
-            let (p, alive) = match mean(true) {
-                Some(p) => (p, true),
-                None => (mean(false)?, false),
-            };
-            Some(opensh_campaign::InPlay {
-                position: origin.offset(p).wrapped(),
-                alive,
-            })
+            world::in_play(state, origin, &groups.get(&key)?.1, &held)
         };
         let update = self
             .streamer
@@ -566,20 +556,26 @@ impl PatrolStreamer {
         }
         for key in &update.left {
             if let Some((name, ids)) = self.groups.remove(key).filter(|(_, ids)| !ids.is_empty()) {
+                self.world.carry_out(state, *key, &ids);
                 mission::remove_units(state, &ids);
                 self.stats.groups_left += 1;
                 self.stats.units_removed += ids.len();
                 tracing::info!(t = now, "campaign group left: {name} ({} units)", ids.len());
             }
         }
+        self.stats.units_removed +=
+            self.world
+                .stream_stragglers(state, &self.streamer, centre, &held);
         let entered: Vec<SpawnGroup> = update
             .entered
             .iter()
-            .map(|g| self.world.attacks.strip(g))
+            .map(|g| self.world.entering(g))
             .collect();
         for g in entered.iter().filter(|g| !g.units.is_empty()) {
             let (ids, report) =
                 mission::spawn_group(state, &self.vfs, &self.catalog, &g.to_mis_group(), date);
+            // A unit that left play damaged comes back so.
+            self.world.carry_in(state, g.key, &ids);
             self.stats.units_skipped += report.skipped();
             // Under way since it set out: the formation's zig-zag keeps the phase of its age
             // (`documentation/campaign/layers.md`, "Head start").

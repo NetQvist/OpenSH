@@ -48,6 +48,77 @@ impl Default for Sinking {
     }
 }
 
+/// A ship's hull damage kept while she is out of play (a campaign group that leaves the
+/// player's waters damaged and comes back later): her structural damage, the water in her
+/// compartments and her flooding state (holes, posture, flotation zones with their wreck,
+/// hole and water, so her machinery's damage too).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct HullDamage {
+    /// Structural damage as a share of her hull's hit points.
+    pub damage: f64,
+    /// Water in each compartment (m³).
+    pub flooded: Vec<f64>,
+    /// Her flooding state.
+    pub flood: Option<super::ship::Flood>,
+}
+
+impl super::DamageState {
+    /// Ship `id`'s hull damage to keep while she is out of play: `None` for a unit that is
+    /// no ship, for one going down and for an undamaged ship.
+    pub fn hull_damage(&self, id: crate::state::UnitId) -> Option<HullDamage> {
+        let row = self.rows.get(id.index())?;
+        let hull = row.hull.filter(|h| h.ship.is_some())?;
+        if row.sinking.is_some() {
+            return None;
+        }
+        let zones_hit = |f: &super::ship::Flood| {
+            !f.holes.is_empty()
+                || f.zones
+                    .iter()
+                    .any(|z| z.wreck > 0.0 || z.hole > 0.0 || z.fill > 0.0 || z.awaits())
+        };
+        let damaged = row.damage > 0.0
+            || row.flooded.iter().any(|w| *w > 0.0)
+            || row.flood.as_ref().is_some_and(zones_hit);
+        damaged.then(|| HullDamage {
+            damage: row.damage / hull.hit_points.max(1e-9),
+            flooded: row.flooded.clone(),
+            flood: row.flood.clone(),
+        })
+    }
+
+    /// Gives ship `id`, spawned again, the hull damage she left play with
+    /// ([`Self::hull_damage`]): the structural damage on her hit points (never her whole hit
+    /// points: she left afloat), and her water and flooding state where her compartments and
+    /// zones are the ones she left with (else the structure alone). False for a unit that is
+    /// no ship.
+    pub fn carry_hull_damage(&mut self, id: crate::state::UnitId, d: &HullDamage) -> bool {
+        let Some(row) = self.rows.get_mut(id.index()) else {
+            return false;
+        };
+        let Some(hull) = row.hull.filter(|h| h.ship.is_some()) else {
+            return false;
+        };
+        let share = if d.damage.is_finite() { d.damage } else { 0.0 };
+        row.damage = row
+            .damage
+            .max(share.clamp(0.0, 1.0) * hull.hit_points)
+            .min(hull.hit_points * (1.0 - 1e-9));
+        let same = |now: &super::ship::Flood, then: &super::ship::Flood| {
+            now.zones.len() == then.zones.len() && now.rate.len() == then.rate.len()
+        };
+        if d.flooded.len() == row.flooded.len()
+            && let (Some(now), Some(then)) = (row.flood.as_mut(), d.flood.as_ref())
+            && same(now, then)
+        {
+            row.flooded.clone_from(&d.flooded);
+            now.clone_from(then);
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::repair::{FloodLevel, SystemStatus};

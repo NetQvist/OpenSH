@@ -98,6 +98,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `hq.hull_trouble` | 0.5 | 0–1 | × | *guess* | the hull integrity below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] HullTrouble`, `../campaign/careers/requests-at-sea.md`, "Status report") |
 | `hq.fuel_trouble` | 0.25 | 0–1 | × | *guess* | the fuel share below which the same answer counts the boat in trouble (`[HQ REPLIES] FuelTrouble`) |
 | `map.degree_label_inset` | 12 | 0–200 | px | *guess* | how far in from the navigation chart's edge its degree labels stand (layout pixels) where a data set draws them and its profile gives no `[MAP] DegreeLabelInset` (`../game/map-inks-and-tools.md`, "The chart's inks by data set"; no set's profile gives the key, so this default is the packs' inset); the map reads the default when the profile is read, a run's override does not reach the map |
+| `stream.straggle_distance` | 5000 | 500–100000 | m | *ours* | a unit of a campaign group in play farther than this from its station in the formation (without one: from the formation's centre) is split into a group of its own that streams by its own position (`../campaign/layers.md`, "Streaming"; `opensh_campaign::STRAGGLE_DISTANCE_M` is the default) |
+| `stream.stopped_speed` | 0.25 | 0–5 | m/s | *ours* | a unit of a campaign group in play slower than this while its formation sails on has stopped and is split off the same way (`opensh_campaign::STOPPED_SPEED_MS` is the default) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.

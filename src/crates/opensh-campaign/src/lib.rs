@@ -42,5 +42,8 @@ pub use campaign::{CAMPAIGN_DIR, Campaign, CampaignError, CampaignReport, RADIUS
 pub use layers::{GroupCategory, Layer, UnitKind};
 pub use route::MotionState;
 pub use spawn::{ESCORT_SCREEN_M, GroupKey, SpawnGroup, SpawnUnit, formation, to_mis_file};
-pub use stream::{InPlay, LEAVE_FACTOR, StreamUpdate, Streamer};
+pub use stream::{
+    InPlay, LEAVE_FACTOR, STOPPED_SPEED_MS, STRAGGLE_DISTANCE_M, StraggleRule, StreamUpdate,
+    Streamer, UnitInPlay, stragglers,
+};
 pub use time::CampaignTime;

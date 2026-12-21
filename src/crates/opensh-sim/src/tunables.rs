@@ -183,6 +183,10 @@ tunables! {
     HqFuelTrouble = "hq.fuel_trouble", 0.25, 0.0, 1.0, "x", Guess;
     /// How far in from the navigation chart's edge its degree labels stand, where a data set draws them and its profile gives no `[MAP] DegreeLabelInset`.
     MapDegreeLabelInset = "map.degree_label_inset", 12.0, 0.0, 200.0, "px", Guess;
+    /// A unit of a campaign group in play farther than this from its station in the formation (without one: from the formation's centre) streams as a group of its own.
+    StreamStraggleDistance = "stream.straggle_distance", 5000.0, 500.0, 100_000.0, "m", Ours;
+    /// A unit of a campaign group in play slower than this while its formation sails on has stopped and streams as a group of its own.
+    StreamStoppedSpeed = "stream.stopped_speed", 0.25, 0.0, 5.0, "m/s", Ours;
 }
 
 impl Tunable {

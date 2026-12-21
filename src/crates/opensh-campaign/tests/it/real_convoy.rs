@@ -8,8 +8,10 @@ use std::time::Instant;
 
 use glam::DVec2;
 use opensh_campaign::{
-    Area, Campaign, CampaignTime, GroupCategory, Layer, SpawnGroup, to_mis_file,
+    Area, Campaign, CampaignTime, GroupCategory, Layer, SpawnGroup, StraggleRule, UnitInPlay,
+    stragglers, to_mis_file,
 };
+use opensh_core::coords::WorldPos;
 use opensh_sim::asw::EscortMode;
 use opensh_sim::data::UnitCatalog;
 use opensh_sim::mission::mis::{MisHeader, MisUnit};
@@ -297,5 +299,110 @@ fn real_convoy_slow_escorts_by_year() {
     });
     for out in outs {
         eprint!("{out}");
+    }
+}
+
+/// The ships of `state` (not the boat) as the streaming's straggler rule judges them, with
+/// their ids.
+fn ships_in_play(state: &SimState) -> (Vec<UnitId>, Vec<UnitInPlay>) {
+    use opensh_sim::convoy::MemberState;
+    state
+        .ids()
+        .filter(|&u| {
+            let i = &state.units[u.index()];
+            i.kind == UnitKind::Ship && !i.player && !i.removed
+        })
+        .map(|u| {
+            let b = &state.bodies[u.index()];
+            let unit = UnitInPlay {
+                position: WorldPos(b.position),
+                alive: state.units[u.index()].alive,
+                fallen_out: matches!(
+                    state.convoy.member_state(u),
+                    Some(MemberState::Straggling | MemberState::Scattered)
+                ),
+                speed: b.speed.abs(),
+                station: state.convoy.station_position(u).map(WorldPos),
+            };
+            (u, unit)
+        })
+        .unzip()
+}
+
+/// A convoy of the data formed in the simulation streams as one group: after ten minutes
+/// under way its merchants and its escort screen split nothing off; a merchant taken out
+/// of the formation (as at her first damage) then falls out alone
+/// (`documentation/campaign/layers.md`, "Streaming").
+#[test]
+#[ignore]
+fn real_convoy_formation_streams_as_one_group() {
+    use opensh_sim::state::ShipCategory;
+    let Some((_, vfs)) = data_sets().into_iter().find(|(label, _)| *label == "stock") else {
+        eprintln!("skipped: set OPENSH_DATA");
+        return;
+    };
+    let campaign = Campaign::load(&vfs).expect("campaign");
+    let catalog = UnitCatalog::build(&vfs);
+    let rule = StraggleRule::default();
+    for (year, month) in [(1940, 9), (1943, 5)] {
+        let (group, date) = find_convoy(&campaign, year, month).expect("a convoy");
+        let header = MisHeader {
+            year: (date / 10_000) as i32,
+            month: date / 100 % 100,
+            day: date % 100,
+            hour: 12,
+            ..MisHeader::default()
+        };
+        let mut file = to_mis_file(std::slice::from_ref(&group), header);
+        let p = group.position.to_mission();
+        // The boat 60 km off, out of the way.
+        file.units.push(MisUnit {
+            section: "Unit 1".into(),
+            name: "Boat".into(),
+            class: SLICE_PLAYER_CLASS.into(),
+            type_code: 200,
+            side: 2,
+            commander: true,
+            long: p[0] + 60_000.0,
+            lat: p[1],
+            crew_rating: 3,
+            ..MisUnit::default()
+        });
+        let mut scenario = mission::build_scenario(
+            &file,
+            1,
+            |n| catalog.load(&vfs, n),
+            |n| mission::submarine_fit(&vfs, n, year),
+        );
+        mission::finish_scenario(&vfs, &mut scenario.state, date, 3);
+        let state = &mut scenario.state;
+        let mut events = Vec::new();
+        for _ in 0..10 * 60 * 20 {
+            events.clear();
+            step(state, &[], &mut events);
+        }
+        let (ids, units) = ships_in_play(state);
+        assert!(units.len() >= 7, "{year}: {} ships", units.len());
+        let split = stragglers(&units, &rule);
+        assert!(
+            split.is_empty(),
+            "{year}: `{}` splits {split:?} of {} ships",
+            group.name,
+            units.len()
+        );
+        let merchant = (0..ids.len())
+            .find(|&k| {
+                state.class_of(ids[k]).category() == ShipCategory::Merchant
+                    && state.convoy.station_position(ids[k]).is_some()
+            })
+            .expect("a merchant on station");
+        assert!(opensh_sim::convoy::leave(state, ids[merchant], &mut events));
+        let (_, units) = ships_in_play(state);
+        assert_eq!(stragglers(&units, &rule), vec![merchant], "{year}");
+        eprintln!(
+            "{year}: `{}` {} ships stream as one; a merchant out of the formation falls out",
+            group.name,
+            units.len()
+        );
     }
 }

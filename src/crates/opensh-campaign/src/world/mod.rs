@@ -47,6 +47,7 @@ pub use resupply::{
     TankerSupply, WorldOrder, end_page_base, is_tanker, supply_points, tanker_supplies_type,
     world_order,
 };
+pub use save::{CarriedDamage, UnitDamage};
 
 /// The living world's per-set switches the data cannot express (the profile's
 /// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]`, `[HQ REPLIES]` and
