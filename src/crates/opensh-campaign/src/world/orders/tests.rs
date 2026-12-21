@@ -1,9 +1,8 @@
 use super::*;
 use opensh_formats::menu::StringTable;
 
-fn reliable() -> WorldOrders {
+fn open_sea_orders() -> WorldOrders {
     let mut o = WorldOrders::new(1);
-    o.rules = PackRules::reliable();
     // The pack gate reads the boat's sea area: here the open North Atlantic (80 %;
     // twoteam/behaviour_spec_two_team.md 4.14 (A)), the gate's own tests cover the rest.
     o.conditions.at = GeoPos::new(-30.0, 50.0, 0.0);
@@ -75,7 +74,7 @@ fn an_order_is_given_and_carried_out_without_a_pack_for_other_reporters() {
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let r = report(t0, 100.0, ContactKind::Convoy);
     let texts = pack_texts();
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     let ev = o.on_report(&r, boat, &texts);
     assert!(matches!(&ev[0], OrderEvent::Issued(s) if s.contains("convoy")));
     assert_eq!(
@@ -108,7 +107,7 @@ fn far_or_small_contacts_get_no_order_and_orders_lapse() {
     let t0 = CampaignTime::from_codes(19410601, 1200).unwrap();
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     assert!(
         o.on_report(&report(t0, 900.0, ContactKind::Convoy), boat, &texts)
             .is_empty()
@@ -138,11 +137,11 @@ fn switched_off_there_are_no_orders_or_pack_lines() {
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let r = report(t0, 100.0, ContactKind::Convoy);
     let texts = pack_texts();
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.intercept = false;
     assert!(o.on_report(&r, boat, &texts).is_empty());
     assert!(o.orders.is_empty());
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.packs = false;
     let ev = o.on_player_report(&r, boat, &texts);
     assert_eq!(ev.len(), 1, "{ev:?}");
@@ -155,7 +154,7 @@ fn a_pack_forms_whole_over_several_reports_and_takes_up_to_four_reserve_boats_la
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     // The opening report gives the order (and the opening roll, here forced to be won).
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 3);
@@ -212,7 +211,7 @@ fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
     // Marked to fail: at the number the "disbanded" family answers and no boat is placed.
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 2);
     o.episode.as_mut().unwrap().will_fail = true;
@@ -237,7 +236,7 @@ fn a_pack_marked_to_fail_places_nothing_and_a_called_off_one_ends() {
     assert!(c.episode_end.is_some());
     // A long gap makes a call-off nearly certain (80 points and more): the episode ends with
     // one of the call-off lines.
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 9);
     let late = report(t0.plus_minutes(13.0 * 60.0), 12.0, ContactKind::Convoy);
@@ -261,13 +260,13 @@ fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
     // A convoy estimated faster than 13 kt: nothing starts, no wait, ordinary answer.
     let mut fast = report(t0, 10.0, ContactKind::Convoy);
     fast.speed_kn = 14.0;
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     let ev = o.on_player_report(&fast, boat, &texts);
     assert!(pack_lines(&ev).is_empty() && !answered(&ev));
     assert!(o.episode.is_none() && o.episode_end.is_none());
     // A storm at the boat: the same.
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.conditions.wind = 20.0;
     let ev = o.on_player_report(&r, boat, &texts);
     assert!(!answered(&ev) && o.episode_end.is_none());
@@ -275,7 +274,7 @@ fn the_never_rules_start_nothing_and_a_failed_opening_starts_the_wait() {
     // three-day wait starts; a report inside it starts nothing.
     let early = CampaignTime::from_codes(19400101, 1200).unwrap();
     let r = report(early, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     let ev = o.on_player_report(&r, boat, &texts);
     assert!(answered(&ev));
     assert_eq!(o.episode_end, Some(early));
@@ -291,7 +290,7 @@ fn the_packs_line_is_chosen_at_the_report_and_reports_are_lost_deterministically
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.on_report(&r, boat, &texts);
     certain_episode(&mut o, t0, 5);
     // The line comes back with the report, for the game to hold until headquarters replies
@@ -309,27 +308,26 @@ fn the_packs_line_is_chosen_at_the_report_and_reports_are_lost_deterministically
     let ev = c.on_player_report(&r2, boat, &texts);
     assert_eq!(ev, vec![OrderEvent::Reply("Keep sending.".into())]);
     assert!(c.pending.is_empty());
-    // The player's reports may be lost (the packs only), deterministically.
-    let mut o = reliable();
-    o.rules.lost_share = 1.0;
-    assert!(o.report_lost(t0));
-    o.packs = false;
-    assert!(!o.report_lost(t0), "stock loses no reports");
-    let d = WorldOrders::new(3);
-    let lost: Vec<bool> = (0..200)
-        .map(|k| d.report_lost(t0.plus_minutes(f64::from(k))))
-        .collect();
-    let again: Vec<bool> = (0..200)
-        .map(|k| d.report_lost(t0.plus_minutes(f64::from(k))))
-        .collect();
-    assert_eq!(lost, again);
-    let n = lost.iter().filter(|&&l| l).count();
-    assert!((1..40).contains(&n), "{n} of 200 lost");
+    // The player's reports always arrive: each one sent at any time is taken up.
+    for k in 0..200 {
+        let mut o = open_sea_orders();
+        o.seed = k;
+        let r = report(
+            t0.plus_minutes(f64::from(k as u32)),
+            10.0,
+            ContactKind::Convoy,
+        );
+        let ev = o.on_player_report(&r, boat, &texts);
+        assert!(
+            ev.iter().any(|e| matches!(e, OrderEvent::Issued(_))),
+            "report {k}: {ev:?}"
+        );
+    }
 }
 
 #[test]
 fn the_reserve_list_is_not_saved_and_a_load_leaves_out_the_boats_a_pack_took() {
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.orders.push(InterceptOrder::default());
     o.orders[0].pack.boats.push(PackBoat {
         name: "Wolf6".into(),
@@ -337,7 +335,7 @@ fn the_reserve_list_is_not_saved_and_a_load_leaves_out_the_boats_a_pack_took() {
     });
     let saved = opensh_save::to_value(&o);
     // The rebuilt world lists its parked boats again; the load keeps that list.
-    let mut rebuilt = reliable();
+    let mut rebuilt = open_sea_orders();
     opensh_save::load_into(&mut rebuilt, &saved).unwrap();
     assert_eq!(rebuilt.reserve.len(), 6);
     rebuilt.drop_placed_from_reserve();
@@ -363,7 +361,7 @@ fn packs_gather_only_in_the_open_sea() {
     let sea = OpenSea::from_bits(bits);
     assert!(!sea.is_open(r.position, 150_000.0));
     assert!(sea.is_open(r.position, 30_000.0));
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.sea = sea;
     let ev = o.on_player_report(&r, boat, &texts);
     assert!(o.episode.is_none() && o.orders[0].pack.boats.is_empty());
@@ -376,7 +374,7 @@ fn with_no_reserve_boat_left_the_opening_roll_answers_attack_alone() {
     let boat = GeoPos::new(0.0, 50.0, 0.0);
     let texts = pack_texts();
     let r = report(t0, 10.0, ContactKind::Convoy);
-    let mut o = reliable();
+    let mut o = open_sea_orders();
     o.reserve.clear();
     o.on_report(&r, boat, &texts);
     let ev = o.on_player_report(&r, boat, &texts);

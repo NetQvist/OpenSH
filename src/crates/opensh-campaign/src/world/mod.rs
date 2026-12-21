@@ -38,8 +38,9 @@ pub use orders::{InterceptOrder, OpenSea, OrderEvent, Pack, PackRules, RadioLine
 pub use pack_gate::PackConditions;
 pub use reports::{
     ContactKind, ContactReport, ContactReports, ContactSize, ContactSizes, FriendlyBoat,
-    HELD_NEWS_IGNORED_S, HeldGroups, RadioContacts, ReportScan, Reporter, nearest_contact_line,
-    nearest_radio_contact, plot_holds, radio_decay_min, radio_plot,
+    HELD_NEWS_IGNORED_S, HeldGroups, PLAYER_REPORT_WINDOW_S, RadioContacts, ReportScan, Reporter,
+    nearest_contact_line, nearest_radio_contact, player_report_entry, player_reports, plot_holds,
+    radio_decay_min, radio_plot,
 };
 pub use resupply::{
     DockKind, DockRefusal, OperationStep, ResupplyRules, ResupplyState, SupplyPoint, TankerSupply,
@@ -47,7 +48,8 @@ pub use resupply::{
 };
 
 /// The living world's per-set switches the data cannot express (the profile's
-/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval` and `[RESUPPLY] PackTanker`; read by
+/// `[CAMPAIGN WORLD]`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and
+/// `[HQ REPLIES]`; read by
 /// the game, `opensh::profile::world_rules`). The defaults are stock's (the observer,
 /// 2026-12-14: no intercept orders, no wolfpack messages, no reports of other boats'
 /// sinkings, aircraft not grounded by fog, no pack U-tanker rules).
@@ -69,6 +71,9 @@ pub struct WorldRules {
     pub grounding_fog_level: Option<i64>,
     /// The packs' U-tanker rules ([`ResupplyRules::pack_tanker`]).
     pub pack_tanker: bool,
+    /// The packs' status-answer odds and trouble limits (the profile's `[HQ REPLIES]`,
+    /// [`crate::career::hq::HqReplyRules`]).
+    pub hq: crate::career::hq::HqReplyRules,
 }
 
 /// A group key packed into one number (layer, template index, instance): the form the
@@ -113,19 +118,24 @@ pub mod text_ids {
     /// A contact report heard: what, size, grid, course, speed (all sets; GWX words it
     /// its own way).
     pub const REPORT_RECEIVED: u32 = 816;
-    /// The player's contact report as sent: what, size, grid, course, speed (all sets): the player's
-    /// own report (the observer, 2026-12-14).
+    /// Headquarters' incoming contact report: what, size, grid, course, speed (all sets);
+    /// never the player's own report ([`PLAYER_REPORT`]).
     pub const REPORTED: u32 = 4195;
     /// Stock: headquarters' acknowledgement of the player's
     /// report (the observer, 2026-12-14); the packs reword it (logged and plotted, attack
     /// if possible).
     pub const REPORT_ACKNOWLEDGED: u32 = 4196;
-    /// A contact with its position (all sets).
+    /// The heading of the player's contact report ("Contact report", all sets).
+    pub const PLAYER_REPORT: u32 = 4200;
+    /// A contact with its position (all sets); in the player's contact report the date and
+    /// the boat, then her grid.
     pub const POSITION: u32 = 4201;
     /// A convoy sighted with estimated speed and course (`|` line breaks).
     pub const CONVOY_SIGHTED: u32 = 4202;
     /// A task force sighted (as 4202).
     pub const TASK_FORCE_SIGHTED: u32 = 4203;
+    /// The first month's name ("January"; the twelve in order, all sets).
+    pub const MONTHS: u32 = 691;
     /// A single contact's name (all sets).
     pub const SHIP: u32 = 4255;
     /// Size word: small convoy.

@@ -283,3 +283,68 @@ fn headquarters_lines_carry_the_sender_of_the_data() {
     assert_eq!(named.hq_line("Convoy sighted."), "Command: Convoy sighted.");
     assert_eq!(WorldTexts::default().hq_line("Hi."), "Hi.");
 }
+
+fn player_report(group: u64, ships: usize, warship: bool) -> ContactReport {
+    let sizes = ContactSizes::default();
+    let (kind, size) = sizes.classify(ships, if warship { ships } else { 0 });
+    ContactReport {
+        group,
+        ships,
+        kind,
+        size,
+        warship,
+        speed_kn: 7.9,
+        course_deg: 245.7,
+        ..ContactReport::default()
+    }
+}
+
+#[test]
+fn only_enemy_groups_fixed_in_the_last_five_minutes_are_named() {
+    let picked = player_reports([
+        (player_report(1, 12, false), true, Some(10.0)),
+        (player_report(2, 1, false), true, Some(10.0)),
+        (player_report(3, 5, true), true, Some(300.0)),
+        (player_report(4, 5, false), true, Some(301.0)),
+        (player_report(5, 5, false), false, Some(5.0)),
+        (player_report(6, 5, false), true, None),
+    ]);
+    let groups: Vec<u64> = picked.iter().map(|r| r.group).collect();
+    // The convoy and the task force; not the lone ship, the stale entry, the neutral
+    // group or a group the plot does not hold.
+    assert_eq!(groups, [1, 3]);
+}
+
+#[test]
+fn the_entry_holds_the_heading_the_place_and_one_line_per_contact() {
+    let texts = WorldTexts::from_table(StringTable::parse(
+        b"[STRINGS]\r\n691=January\r\n699=September\r\n4200=  Contact report\r\n\
+          4201=%s. Position %s\r\n\
+          4202=Convoy sighted.|Estimated speed %d knots.|Estimated course %d degrees.\r\n\
+          4203=Task Force sighted.|Estimated speed %d knots.|Estimated course %d degrees.\r\n",
+    ));
+    let t = CampaignTime::parse("1942-09-15T12:30").unwrap();
+    let entry = player_report_entry(
+        &texts,
+        t,
+        "U-99",
+        "AK6213",
+        &[player_report(1, 12, false), player_report(3, 5, true)],
+    );
+    assert_eq!(
+        entry,
+        "Contact report|September 15, 1942, U-99. Position AK6213|\
+         Convoy sighted. Estimated speed 7 knots. Estimated course 245 degrees.|\
+         Task Force sighted. Estimated speed 7 knots. Estimated course 245 degrees."
+    );
+}
+
+#[test]
+fn the_plot_entry_counts_from_its_last_fix_while_it_stands() {
+    let mut held = HeldGroups::default();
+    held.note(7, 100.0, false, 600.0);
+    held.note(7, 250.0, false, 600.0);
+    assert_eq!(held.since_fix(7, 400.0), Some(150.0));
+    assert_eq!(held.since_fix(7, 900.0), None, "decayed");
+    assert_eq!(held.since_fix(8, 400.0), None);
+}

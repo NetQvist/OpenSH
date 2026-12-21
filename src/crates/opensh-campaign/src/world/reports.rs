@@ -341,12 +341,6 @@ impl ContactReport {
         }
     }
 
-    /// The player's own contact report as sent (4195, all sets; the observer, 2026-12-14:
-    /// the player's message).
-    pub fn player_text(&self, texts: &WorldTexts) -> String {
-        self.fill_line(texts, texts.text(text_ids::REPORTED))
-    }
-
     /// The size word with the ship count (OpenSH's own form, [`text_ids::OWN_WHAT`]).
     fn what(&self, texts: &WorldTexts) -> String {
         fill(
@@ -377,6 +371,74 @@ impl ContactReport {
             ],
         )
     }
+}
+
+/// How long after its last sensor fix a contact on the boat's plot still goes into the
+/// player's contact report (seconds of game time, *reference*).
+pub const PLAYER_REPORT_WINDOW_S: f64 = 300.0;
+
+/// The contacts the player's contact report names, in the order given: of the `candidates`
+/// (a group in play as reported, whether it is hostile to the boat, and the seconds since
+/// the boat's own sensors last fixed its plot entry, `None` when the plot holds none,
+/// [`HeldGroups::since_fix`]) each enemy group of the small size or more (size class 1 and
+/// up: a convoy or a task force, [`ContactSizes`]) fixed within the last
+/// [`PLAYER_REPORT_WINDOW_S`] (*reference*). A lone ship is never named.
+pub fn player_reports(
+    candidates: impl IntoIterator<Item = (ContactReport, bool, Option<f64>)>,
+) -> Vec<ContactReport> {
+    candidates
+        .into_iter()
+        .filter(|(r, hostile, since)| {
+            *hostile
+                && r.size >= ContactSize::Small
+                && since.is_some_and(|s| (0.0..=PLAYER_REPORT_WINDOW_S).contains(&s))
+        })
+        .map(|(r, _, _)| r)
+        .collect()
+}
+
+/// The player's contact report as one log entry (`|` breaks its lines), in the data's
+/// words: "Contact report" (4200); the date (the month's name, 691–702, as the captain's
+/// log writes dates), the boat and her grid ("%s. Position %s", 4201); then one line per
+/// contact ([`player_reports`]): a task force (warships only) "Task Force sighted.
+/// Estimated speed %d knots. Estimated course %d degrees." (4203), anything else "Convoy
+/// sighted. ..." (4202), speed and course cut off to whole numbers (*reference*). The time
+/// is the log's own. Lines the set lacks are left out.
+pub fn player_report_entry(
+    texts: &WorldTexts,
+    t: CampaignTime,
+    boat: &str,
+    grid: &str,
+    contacts: &[ContactReport],
+) -> String {
+    let (year, month, day, _, _) = t.ymd_hm();
+    let date = format!(
+        "{} {day}, {year}",
+        texts.text(text_ids::MONTHS + month.clamp(1, 12) - 1)
+    );
+    let mut lines = vec![
+        texts.text(text_ids::PLAYER_REPORT),
+        fill(
+            &texts.text(text_ids::POSITION),
+            &[format!("{date}, {boat}"), grid.to_string()],
+        ),
+    ];
+    for c in contacts {
+        let id = if c.warship {
+            text_ids::TASK_FORCE_SIGHTED
+        } else {
+            text_ids::CONVOY_SIGHTED
+        };
+        lines.push(fill(
+            &texts.text(id).replace('|', " "),
+            &[
+                format!("{:.0}", c.speed_kn.max(0.0).trunc()),
+                format!("{:.0}", c.course_deg.rem_euclid(360.0).trunc()),
+            ],
+        ));
+    }
+    lines.retain(|l| !l.trim().is_empty());
+    lines.join("|")
 }
 
 /// The nearest radio contact still standing at `t` among the reports `heard`: stock's
@@ -743,6 +805,15 @@ impl HeldGroups {
         self.entries
             .get(&group)
             .is_some_and(|e| (0.0..=HELD_NEWS_IGNORED_S).contains(&(now - e.mark)))
+    }
+
+    /// Seconds from the last time a sensor held the entry of `group` to `now`, while the
+    /// entry stands on the plot (`None`: no entry, or it has decayed).
+    pub fn since_fix(&self, group: u64, now: f64) -> Option<f64> {
+        self.entries
+            .get(&group)
+            .filter(|e| (0.0..=e.decay).contains(&(now - e.last)))
+            .map(|e| now - e.last)
     }
 
     /// Drops the news of entries held lately from `reports` (they change nothing); forgets

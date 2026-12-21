@@ -1,8 +1,6 @@
 use super::*;
 
 impl PatrolStreamer {
-    /// The player's contact report: the group in play nearest the boat within the data's
-    /// long contact range, as headquarters would hear it from her.
     /// Stock's "Report contacts": the nearest radio contact heard, from the boat.
     pub(super) fn nearest_contact(&mut self, state: &SimState) {
         let Some(player) = state.player() else {
@@ -15,8 +13,11 @@ impl PatrolStreamer {
         self.world.nearest_contact(t, centre);
     }
 
+    /// The player's contact report: every enemy group in play of the small size or more
+    /// whose plot entry the boat's own sensors fixed in the last five minutes
+    /// (`world::player_reports`), nearest first.
     pub(super) fn contact_report(&mut self, state: &SimState) {
-        use opensh_campaign::world::Reporter;
+        use opensh_campaign::world::{Reporter, pack_key, player_reports};
         let Some(player) = state.player() else {
             return;
         };
@@ -24,40 +25,52 @@ impl PatrolStreamer {
         let me = state.bodies[player.index()].position;
         let centre = origin.offset(me).wrapped().to_geo();
         let t = self.time_at(state.tick.seconds());
-        let reach = self.world.orders.contacts.long_range_m;
-        let near = self
+        let now = state.tick.seconds();
+        let side = state.units[player.index()].side;
+        let sizes = self.world.orders.contacts.sizes;
+        let mut near: Vec<_> = self
             .groups
             .iter()
             .filter_map(|(key, (_, ids))| {
                 let mean = group_mean(state, ids)?;
                 let d = (mean - me).x.hypot((mean - me).z);
-                (d <= reach).then_some((*key, ids, d))
+                let hostile = ids.iter().any(|id| {
+                    let u = &state.units[id.index()];
+                    u.alive
+                        && u.kind == opensh_sim::state::UnitKind::Ship
+                        && opensh_sim::sensors::acoustic::hostile(side, u.side)
+                });
+                let report = group_report(
+                    state,
+                    *key,
+                    ids,
+                    t,
+                    Reporter::Boat("own boat".into()),
+                    &sizes,
+                )?;
+                let since = self.world.plot_since_fix(pack_key(*key), now);
+                Some((d, (report, hostile, since)))
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2));
-        let sizes = self.world.orders.contacts.sizes;
-        let mut report = near.and_then(|(key, ids, _)| {
-            group_report(
-                state,
-                key,
-                ids,
-                t,
-                Reporter::Boat("own boat".into()),
-                &sizes,
-            )
-        });
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut reports = player_reports(near.into_iter().map(|(_, c)| c));
         // With the packs' wolfpacks, a merchant group's report carries the target course and
         // speed the player entered in the targeting data, rounded to whole numbers (no crew
         // or range error); the true values play no part (twoteam/behaviour_spec_two_team.md
-        // 4.14 (A)). A warship group's lines and the sets without packs keep the group's own.
+        // 4.14 (A)). Only the nearest merchant group; a warship group's lines and the sets
+        // without packs keep the group's own.
         if self.world.orders.packs
-            && let (Some(r), Some(tdc)) = (report.as_mut(), state.tdc.get(player))
-            && !r.warship
+            && let (Some(r), Some(tdc)) = (
+                reports.iter_mut().find(|r| !r.warship),
+                state.tdc.get(player),
+            )
         {
             r.speed_kn = (tdc.target_speed * opensh_core::units::MS_TO_KNOTS).round();
             r.course_deg = tdc.target_course.to_degrees().rem_euclid(360.0).round() % 360.0;
         }
+        let boat = state.units[player.index()].name.clone();
         self.world
-            .player_report(t, centre, report.as_ref(), player_surfaced(state));
+            .player_report(t, centre, &boat, &reports, player_surfaced(state));
     }
 
     /// The AI boats' shadowing reports (`opensh_sim::ai::boats`): each names the group of

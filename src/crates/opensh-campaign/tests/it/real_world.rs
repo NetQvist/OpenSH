@@ -663,3 +663,73 @@ fn real_world_pack_rules() {
         assert!(!sea.is_open(at(-5.0, 47.5), r), "{label}: off Brest");
     }
 }
+
+/// Headquarters' status answer and the player's contact report resolve in every set's
+/// words: stock answers with its two lines and has none of the packs' graded ones; each pack
+/// has every graded line but the hull line (4834), whose answer is the fuel line; the
+/// contact report's heading, place line and sighting lines are in every set, and a report
+/// of a convoy and a task force makes one entry with a line for each.
+#[test]
+#[ignore]
+fn real_world_hq_answers_and_contact_report_form() {
+    use opensh_campaign::career::hq::{
+        HqReplyRules, PatrolStanding, STATUS_NO_TONNAGE, STATUS_WITH_TONNAGE, StatusAnswer,
+        status_answer, status_answer_kind,
+    };
+    use opensh_campaign::world::{
+        ContactKind, ContactReport, ContactSize, player_report_entry, text_ids,
+    };
+    for (label, vfs) in opensh_testkit::data_sets() {
+        let texts = WorldTexts::load(&vfs, "en");
+        assert!(texts.has(STATUS_NO_TONNAGE) && texts.has(STATUS_WITH_TONNAGE));
+        let graded = (4835..=4862).filter(|&i| i != 4834 && texts.has(i)).count();
+        assert!(!texts.has(4834), "{label}: the hull line");
+        if label == "stock" {
+            assert_eq!(graded, 0, "{label}: no graded answers");
+        } else {
+            assert_eq!(graded, 28, "{label}: every graded answer");
+            let rules = HqReplyRules::default();
+            let hull = PatrolStanding {
+                tonnage: 45_000.0,
+                hull: 0.1,
+                fuel: 1.0,
+            };
+            let k = (0..500)
+                .find(|&k| {
+                    status_answer_kind(&rules, (0.5, 0.25), hull, 1, k) == StatusAnswer::HullTrouble
+                })
+                .unwrap();
+            let line = status_answer(&texts, &rules, (0.5, 0.25), hull, 1, k).unwrap();
+            assert!(line.ends_with(&texts.get(4837).unwrap()), "{label}: {line}");
+        }
+        for id in [
+            text_ids::PLAYER_REPORT,
+            text_ids::POSITION,
+            text_ids::CONVOY_SIGHTED,
+            text_ids::TASK_FORCE_SIGHTED,
+            text_ids::MONTHS,
+        ] {
+            assert!(texts.has(id), "{label}: {id}");
+        }
+        let group = |warship: bool| ContactReport {
+            kind: if warship {
+                ContactKind::TaskForce
+            } else {
+                ContactKind::Convoy
+            },
+            size: ContactSize::Medium,
+            ships: 9,
+            warship,
+            speed_kn: 7.6,
+            course_deg: 245.4,
+            ..ContactReport::default()
+        };
+        let t = CampaignTime::parse("1942-09-15T12:30").unwrap();
+        let entry = player_report_entry(&texts, t, "U-99", "AK6213", &[group(false), group(true)]);
+        let lines: Vec<&str> = entry.split('|').collect();
+        println!("{label}: {lines:?}");
+        assert_eq!(lines.len(), 4, "{label}: {entry}");
+        assert!(lines[1].contains("U-99") && lines[1].contains("AK6213"));
+        assert!(lines[2].contains('7') && lines[2].contains("245"));
+    }
+}

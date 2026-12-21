@@ -291,6 +291,7 @@ impl PatrolStreamer {
             run.set_port(self.world.port(), self.world.port_foreign());
             run.set_reach(self.world.reach());
             run.set_reach(self.world.reach());
+            run.set_hq_rules(self.world.rules().hq);
             radio = run
                 .after_tick(state, self.start.time, &self.vfs, &self.catalog)
                 .iter()

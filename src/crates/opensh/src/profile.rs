@@ -225,8 +225,8 @@ pub fn report_rules(
 
 /// The living world's per-set switches (`opensh_campaign::world::WorldRules`): profile
 /// `[CAMPAIGN WORLD]` `InterceptOrders`, `Wolfpacks`, `BoatKillReports`,
-/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval` and `[RESUPPLY] PackTanker`
-/// (missing keys: stock's, off).
+/// `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY] PackTanker` and
+/// `[HQ REPLIES]` ([`hq_reply_rules`]) (missing keys: stock's, off).
 pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldRules {
     let flag = |section: &str, key: &str| {
         settings.get_bool(section, key).is_some_and(|r| {
@@ -254,7 +254,38 @@ pub fn world_rules(settings: &ProfileSettings) -> opensh_campaign::world::WorldR
                 r.value
             }),
         pack_tanker: flag("RESUPPLY", "PackTanker"),
+        hq: hq_reply_rules(settings),
     }
+}
+
+/// The packs' status-answer rules (`opensh_campaign::career::hq::HqReplyRules`): profile
+/// `[HQ REPLIES]` `AcknowledgementOneIn`, `SmallBandShare`, `HullTrouble`, `FuelTrouble`
+/// (missing or out-of-range keys keep the defaults; the limits then the tunables').
+pub fn hq_reply_rules(settings: &ProfileSettings) -> opensh_campaign::career::hq::HqReplyRules {
+    const HQ: &str = "HQ REPLIES";
+    let mut rules = opensh_campaign::career::hq::HqReplyRules::default();
+    if let Some(r) = settings
+        .get_i64(HQ, "AcknowledgementOneIn")
+        .filter(|r| r.value >= 1)
+    {
+        log_value("AcknowledgementOneIn", &r);
+        rules.acknowledgement_one_in = u32::try_from(r.value).unwrap_or(u32::MAX);
+    }
+    let share = |key: &str| {
+        settings
+            .get_f64(HQ, key)
+            .filter(|r| (0.0..=1.0).contains(&r.value))
+            .map(|r| {
+                log_value(key, &r);
+                r.value
+            })
+    };
+    if let Some(v) = share("SmallBandShare") {
+        rules.small_band_share = v;
+    }
+    rules.hull_trouble = share("HullTrouble");
+    rules.fuel_trouble = share("FuelTrouble");
+    rules
 }
 
 /// The layout pages a data set left at stock coordinates that OpenSH places on the stock

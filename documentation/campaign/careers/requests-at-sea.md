@@ -6,7 +6,7 @@ One mechanism for all three sets; each set offers what its data carries
 (`CareerSwitches::from_texts`, from the menu strings, *data*). The packs' patch settings file holds no
 switch for these (only `Val1`..`Val24`), so the strings decide:
 the grid-change answers 2920–2925 and the abandon lines 2905 / 4809 are in OAE and GWX, not
-stock; the tonnage replies 4838.. in the packs. The
+stock; the graded status answers 4835–4862 in the packs. The
 interface sends `PatrolRequest`s to the simulation thread with the orders (`BoardReader::request` → `SimControl::Patrol`: the radio man's menu and the dock prompt, `game/hud.md`); after the tick they arrive for, the
 game's `CareerRun::request` carries them out (`PatrolStreamer::after_tick`). The shares are *guesses* (`open-values.md`).
 The board (`PatrolBoard`, posted at least once per simulated second) holds the radio log as
@@ -54,23 +54,44 @@ a shared `Arc` slice, copied from the patrol's log only when a message arrived.
   (`living-world.md`, "Resupply"; any friendly base), `EndAtPort`
   ends the patrol there as at home: the record names the port, the next orders follow the
   career's base rules (the flotilla's base for the date).
-- **Headquarters' replies** (`hq::replies`, packs): as a sinking is counted, a line for a
-  new tonnage category of the patrol (20 000 … 100 000 t, 4838–4842), else for a single
-  sinking over 15 000 / 10 000 / 2 000 t (4843–4850, rolled), or "only sink hostile ships"
-  (4835) for a neutral or own-side ship (the grades are the lines' own comments, *data*;
-  when they come is ours). Stock has none of these lines.
+- **Headquarters' replies** (`hq::replies`): nothing is sent when a ship sinks. OpenSH's
+  own extra `hq_sinking_replies` (off in Faithful, on in OpenSH+; `simulation/fidelity.md`)
+  adds a line as each sinking is counted, in the packs: a new tonnage category of the patrol
+  (20 000 … 100 000 t, 4838–4842), else a single sinking over 15 000 / 10 000 / 2 000 t
+  (4843–4850, rolled), or "only sink hostile ships" (4835) for a neutral or own-side ship
+  (the grades are the lines' own comments, *data*; when they come is ours). Stock has none
+  of these lines.
 - **Status report** (`StatusReport`, all sets; the radio man's "Send patrol report" and
   the radio page's "Send Status Report"): sent surfaced with the radio aerial up ("Report
   sent!", 4811; submerged or the aerial down "Could not send report!", 4812: *ours*, as the
-  grid request; `simulation/fittings.md`). In every set headquarters answers
-  10 to 60 minutes later (`hq::StatusReplies`):
-  "Be more aggressive!" (4197) while the patrol has sunk no enemy tonnage, "Keep up the good
-  work!" (4198) with tonnage (the packs word both lines their own way, *data*); at most one
-  reply per two hours, a report inside that time (or while one waits) gets none; the pending
-  reply is saved with the patrol. In the packs headquarters also
-  answers at once (*ours*) by the tonnage of the whole patrol so far
-  (`hq::status_reply`): the line of its tonnage category (4838–4842), below
-  20 000 t a rolled acknowledgement (4851–4858, *ours*).
+  grid request; `simulation/fittings.md`). Headquarters answers it exactly once, late
+  (`hq::StatusReplies`, `hq::status_reply_delay`): from 10 minutes after the report a check
+  every 91 s of game time answers with 6 in 100, the first check at 60 minutes or later
+  always (*reference*; the checks' phase against the report is ours): the first possible
+  answer at about 10.6 minutes, half within about 27 minutes, about 1 in 8 at the hour. At
+  most one report per two hours is answered; a report inside that time (or while an answer
+  waits) gets none; the pending answer is saved with the patrol. The line is chosen when the
+  answer comes:
+  - Stock: "Be more aggressive!" (4197) while the patrol has sunk no enemy tonnage, "Keep
+    up the good work!" (4198) with tonnage.
+  - The packs (`hq::status_answer_kind`, one seeded decision; the odds *reference*): 1 in
+    16 "Error in transmission! Repeat last message!" (4836). In trouble (the hull integrity
+    below `[HQ REPLIES] HullTrouble` or the fuel below `FuelTrouble`, both 0.5 / 0.25,
+    *guess*: the tunables `hq.hull_trouble`, `hq.fuel_trouble`; a run's override wins over
+    the profile) half the time the trouble line: the hull's (4834, which neither pack has:
+    the fuel line stands in) before the fuel's ("Start return!", 4837). Then by the patrol's
+    tonnage (enemy ships add, neutral and own-side ships take theirs off, *ours*; the
+    tonnage class is 0 under 1 000 t, else 1 + whole 20 000 t steps, at most 6): with
+    tonnage, from class 2 (20 000 t) the class line (4838 + class − 2: 45 000 t gives 4839,
+    65 000 t 4840); else 1 in `AcknowledgementOneIn` a plain acknowledgement (4851–4858);
+    else from 15 000 t 4843–4844, from 10 000 t 4845–4846, from 5 000 t 4847–4850, under
+    2 000 t an acknowledgement, between 2 000 and 4 999 t 4847–4850 with `SmallBandShare`,
+    else an acknowledgement (OAE 8 and 3/4, GWX 4 and 1/2: the profile's `[HQ REPLIES]`).
+    Below zero: "Engage hostile shipping only" (4835). No tonnage: in trouble an
+    acknowledgement, else "results must improve" (4859–4862) with 1 in 2^(class + 1),
+    else an acknowledgement. Nothing is kept from one answer to the next: the tonnage is
+    always the whole patrol's. A line the set lacks altogether falls back to stock's
+    answer (*ours*).
 - **Weather report** (`WeatherReport`, all sets; the radio man's "Send weather report"):
   sent surfaced as the status report; in the packs headquarters acknowledges it with
   "Short-signal received. Expect next status- and weather- news in 24h." (4853,

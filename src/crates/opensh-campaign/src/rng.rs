@@ -47,9 +47,6 @@ pub(crate) enum Purpose {
     /// A pack episode's opening draws: how many reports it takes and whether it will fail to
     /// gather at the end (the episode's number is the identity).
     PackEpisode = 19,
-    /// Whether a headquarters pack message or the player's report is lost, and how late a
-    /// pack message comes.
-    PackRadio = 20,
     /// Whether a pack forms on a report inside the window's tapering ends.
     PackWindow = 21,
     /// Whether a pack is called off at a report (the episode and report numbers).

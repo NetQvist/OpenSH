@@ -47,7 +47,9 @@ file next to the settings file. From the data set:
   `[REPORTS]`, set at data opening), the living world's switches (`world_rules` →
   `opensh_campaign::world::WorldRules`: `[CAMPAIGN WORLD] InterceptOrders`, `Wolfpacks`,
   `BoatKillReports`, `GroundingFogLevel`, `[REPORTS] ContactReportInterval`, `[RESUPPLY]
-  PackTanker`; `campaign/living-world.md`) come from the same files
+  PackTanker`; `campaign/living-world.md`; and `[HQ REPLIES] AcknowledgementOneIn`,
+  `SmallBandShare`, `HullTrouble`, `FuelTrouble` → `opensh_campaign::career::hq::HqReplyRules`,
+  headquarters' status answer in the packs, `campaign/careers/requests-at-sea.md`) come from the same files
   (keys). Keys a
   profile lacks keep the stock defaults.
 

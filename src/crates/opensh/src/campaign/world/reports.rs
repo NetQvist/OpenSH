@@ -26,24 +26,34 @@ impl WorldRun {
             .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
     }
 
-    /// A player's contact report of `report` (`None`: nothing in sight to report), sent
-    /// only `surfaced` and, in a set with a least interval between contact reports (the
-    /// profile's), not sooner after the last one. The message goes out in the data's words
-    /// ("Contact Reported. ...", 4195, then "Report sent!", 4811); headquarters' order and
-    /// pack follow as for any report ([`WorldOrders::on_report`]). Headquarters answers the
-    /// reports sent since its last answer once, counted from the latest
-    /// (`hq::contact_reply_delay`, twoteam/behaviour_spec_two_team.md 4.15 (A), round 7: from
-    /// 10 minutes on, by six hours): in the packs with the pack's line chosen when the latest
-    /// report was sent (4.14 (A)), else, and always at the six-hour limit, with its
-    /// acknowledgement (4196). A lost report (the packs) is asked for again within
-    /// [`REPORT_REPLY_MIN`] and starts nothing. As a radio message it raises the enemy's air strike
-    /// probability, as a contact report the friendly side's, whose aircraft then search at
-    /// the reported ships (*data*: `AirStrike.cfg`; the observer, 2026-12-14).
+    /// Seconds since the boat's own sensors last fixed the plot entry of `group` (a
+    /// [`world::pack_key`]) at game second `now`, while it stands (`world::HeldGroups`):
+    /// what the player's contact report may name (`world::player_reports`).
+    pub fn plot_since_fix(&self, group: u64, now: f64) -> Option<f64> {
+        self.held.since_fix(group, now)
+    }
+
+    /// The player's contact report of `contacts` (`world::player_reports`, nearest first;
+    /// empty: nothing to report) from the boat `boat`, sent only `surfaced` and, in a set
+    /// with a least interval between contact reports (the profile's), not sooner after the
+    /// last one. It goes out as one log entry in the data's words
+    /// (`world::player_report_entry`: "Contact report", the date, the boat and her grid,
+    /// one line per contact), then "Report sent!" (4811); it always arrives. Headquarters'
+    /// order and pack follow for the nearest contact as for any report
+    /// ([`WorldOrders::on_player_report`]). Headquarters answers the reports sent since its
+    /// last answer once, counted from the latest (`hq::contact_reply_delay`,
+    /// twoteam/behaviour_spec_two_team.md 4.15 (A), round 7: from 10 minutes on, by six
+    /// hours): in the packs with the pack's line chosen when the latest report was sent (4.14
+    /// (A)), else, and always at the six-hour limit, with its acknowledgement (4196). As a
+    /// radio message it raises the enemy's air strike probability, as a contact report the
+    /// friendly side's, whose aircraft then search at the nearest reported ships (*data*:
+    /// `AirStrike.cfg`; the observer, 2026-12-14).
     pub fn player_report(
         &mut self,
         t: CampaignTime,
         centre: GeoPos,
-        report: Option<&world::ContactReport>,
+        boat: &str,
+        contacts: &[world::ContactReport],
         surfaced: bool,
     ) {
         let too_soon = self
@@ -53,26 +63,18 @@ impl WorldRun {
                 self.last_player_report
                     .is_some_and(|last| (t.minutes_since(last) as f64) < m)
             });
-        let Some(report) = report.filter(|_| surfaced && !too_soon) else {
+        let Some(report) = contacts.first().filter(|_| surfaced && !too_soon) else {
             let line = self.texts.text(world::text_ids::REPORT_FAILED);
             self.say(t, line);
             return;
         };
         self.patrols
             .radio_message_sent_at(&self.cover, PLAYER_SIDE, WorldPos::from_geo(centre));
-        let message = report.player_text(&self.texts);
-        self.say(t, message);
+        let grid = opensh_campaign::grid::GridSquare::name_at(centre, 4).unwrap_or_default();
+        let entry = world::player_report_entry(&self.texts, t, boat, &grid, contacts);
+        self.say(t, entry);
         let sent = self.texts.text(world::text_ids::REPORT_SENT);
         self.say(t, sent);
-        // The packs: a report may be lost; headquarters asks for it again (4836), and it
-        // does not count against the least interval.
-        if self.orders.report_lost(t) {
-            let (lo, hi) = REPORT_REPLY_MIN;
-            let k = (t.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.seed;
-            let share = (k >> 11) as f64 / (1u64 << 53) as f64;
-            self.error_reply = Some(t.plus_minutes(lo + share * (hi - lo)));
-            return;
-        }
         self.last_player_report = Some(t);
         self.patrols
             .contact_report_sent(&self.cover, PLAYER_SIDE, report.position, report.ships);

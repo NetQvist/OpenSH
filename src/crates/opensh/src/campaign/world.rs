@@ -64,11 +64,6 @@ const AI_TORPEDO_DEPTH: f64 = 3.0;
 /// A torpedo that ends this close to a ship struck it (m). *Guess*: half a long hull.
 const STRIKE_RADIUS_M: f64 = 120.0;
 
-/// Minutes until headquarters asks for a lost contact report again ("Error in
-/// transmission!", 4836; the packs' lost reports), least and most (rolled). *Ours*. The
-/// answer to a report that got through follows twoteam/behaviour_spec_two_team.md 4.15 (A)
-/// (`opensh_campaign::career::hq::contact_reply_delay`).
-pub const REPORT_REPLY_MIN: (f64, f64) = (1.0, 5.0);
 /// The boat must have been this far from where the patrol started before a home port
 /// offers to dock (map metres; *ours*: no dock prompt at the start in port).
 const LEFT_START_M: f64 = 5000.0;
@@ -318,7 +313,8 @@ pub struct WorldRun {
     /// The packs' line chosen when the latest report was sent (4.14 (A)), held until the
     /// answer; `None`: the acknowledgement.
     reply_text: Option<String>,
-    /// When headquarters asks for a lost report again ("Error in transmission!", 4836).
+    /// A repeat request ("Error in transmission!", 4836) a save of an earlier version still
+    /// holds; nothing sets it now (contact reports always arrive).
     error_reply: Option<CampaignTime>,
     /// Where the patrol started, and whether the boat has left it ([`LEFT_START_M`]).
     start_at: Option<WorldPos>,

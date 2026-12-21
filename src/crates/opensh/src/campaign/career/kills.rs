@@ -102,7 +102,13 @@ impl CareerRun {
                 kill.tonnage,
                 kill.renown(&self.data.rules) * self.data.rules.realism_scale(&self.career.realism)
             );
-            if self.switches.hq_replies {
+            // OpenSH's own extra `hq_sinking_replies` (off in Faithful): a line on each
+            // sinking; without it nothing is sent when a ship sinks.
+            if self.switches.hq_replies
+                && state
+                    .fidelity
+                    .on(opensh_sim::fidelity::Switch::HqSinkingReplies)
+            {
                 let before: f64 = self.tracker.kills.iter().map(|k| k.tonnage).sum();
                 let lines = opensh_campaign::career::hq::replies(
                     &self.texts,
@@ -121,15 +127,42 @@ impl CareerRun {
         }
     }
 
-    /// Headquarters' delayed answer to a status report, when due: "Keep up the good work!"
-    /// for a patrol with tonnage sunk, "Be more aggressive!" without.
-    fn status_reply_due(&mut self, t: CampaignTime) {
-        let tonnage = self
-            .tracker
-            .kills
-            .iter()
-            .any(|k| k.side == KillSide::Allied && k.tonnage > 0.0);
-        if let Some(line) = self.status_replies.due(t, tonnage, &self.texts) {
+    /// Headquarters' one answer to a status report, when due (`hq::StatusReplies`): in the
+    /// packs the line their table chooses by the patrol's tonnage, the hull and the fuel now
+    /// (`hq::status_answer`); in stock "Keep up the good work!" for a patrol with enemy
+    /// tonnage sunk, "Be more aggressive!" without.
+    fn status_reply_due(&mut self, t: CampaignTime, state: &SimState) {
+        use opensh_campaign::career::hq;
+        if !self.status_replies.take_due(t) {
+            return;
+        }
+        let line = if self.switches.hq_replies {
+            let player = state.player().filter(|p| state.units[p.index()].alive);
+            let standing = hq::PatrolStanding {
+                tonnage: hq::patrol_tonnage(self.tracker.kills.iter().map(|k| (k.side, k.tonnage))),
+                hull: player.map_or(1.0, |p| state.damage.integrity(p)),
+                fuel: player.map_or(1.0, |p| state.supplies.fuel(p)),
+            };
+            let rules = self.status_replies.rules;
+            let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
+            let n = self.status_replies.last.map_or(t.0, |l| l.0) as u64;
+            hq::status_answer(
+                &self.texts,
+                &rules,
+                rules.trouble_limits(&state.tunables),
+                standing,
+                seed,
+                n,
+            )
+        } else {
+            let tonnage = self
+                .tracker
+                .kills
+                .iter()
+                .any(|k| k.side == KillSide::Allied && k.tonnage > 0.0);
+            hq::stock_status_answer(&self.texts, tonnage)
+        };
+        if let Some(line) = line {
             self.radio(t, line);
             self.post();
         }
@@ -153,7 +186,7 @@ impl CareerRun {
         self.next_check = now + CHECK_INTERVAL;
         let t = start.plus_minutes(now / 60.0);
         self.count_kills(state, vfs, catalog, t);
-        self.status_reply_due(t);
+        self.status_reply_due(t, state);
         let player = state.player().filter(|p| state.units[p.index()].alive);
         let Some(player) = player else {
             if self.had_player {

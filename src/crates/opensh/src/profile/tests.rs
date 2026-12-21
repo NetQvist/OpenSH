@@ -78,6 +78,18 @@ fn tuning_from_the_built_in_profiles() {
     assert_eq!(g.contact_report_interval_min, Some(55.0));
     assert!(o.intercept_orders && o.wolfpacks && o.pack_tanker && !o.boat_kill_reports);
     assert!(g.intercept_orders && g.wolfpacks && g.pack_tanker && !g.boat_kill_reports);
+    // The packs' status-answer odds (`[HQ REPLIES]`) and the trouble limits.
+    let hq = |r: &opensh_campaign::world::WorldRules| {
+        let h = r.hq;
+        (
+            h.acknowledgement_one_in,
+            h.small_band_share,
+            h.hull_trouble,
+            h.fuel_trouble,
+        )
+    };
+    assert_eq!(hq(&o), (8, 0.75, Some(0.5), Some(0.25)));
+    assert_eq!(hq(&g), (4, 0.5, Some(0.5), Some(0.25)));
     assert_eq!(
         (o.grounding_fog_level, g.grounding_fog_level),
         (None, Some(2))

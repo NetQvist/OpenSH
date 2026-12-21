@@ -23,8 +23,7 @@
 //!   and no loss on the way; distance to the contact plays no part (twoteam/
 //!   answers_round5_misc.md B 4.14 (A)). A pack forms whole or fails whole.
 //! - the packs' other documented rules ([`PackRules`], numbers ours): packs gather only in
-//!   the open sea ([`OpenSea`]); headquarters' pack messages may come late or be lost, and
-//!   so may the player's report ("Error in transmission!", 4836).
+//!   the open sea ([`OpenSea`]). The player's contact reports always arrive.
 //!
 //! Stock has neither (the observer, 2026-12-14: no intercept orders, no wolfpack gathering,
 //! assembly or attack messages): the game switches them by the profile's
@@ -61,10 +60,6 @@ pub struct PackRules {
     /// From this wind at the boat (m/s) it is a storm: no episode opens and a pack ready to
     /// be placed waits (twoteam/behaviour_spec_two_team.md 4.14 (A)). *Guess*: Beaufort 7.
     pub storm_wind: f64,
-    /// Share of the player's contact reports that are lost ("messages may come late or be
-    /// lost", the documents). *Guess*. Headquarters' pack lines come with its reply to the
-    /// report (twoteam/behaviour_spec_two_team.md 4.15 (A), round 7), not late of their own.
-    pub lost_share: f64,
     /// Packs gather only on contacts with no land this close (map metres). *Guess*;
     /// documents: "only in the open Atlantic, not near land".
     pub open_sea_m: f64,
@@ -74,18 +69,7 @@ impl Default for PackRules {
     fn default() -> Self {
         PackRules {
             storm_wind: 13.9,
-            lost_share: 0.05,
             open_sea_m: 150_000.0,
-        }
-    }
-}
-
-impl PackRules {
-    /// No lost reports (tests).
-    pub fn reliable() -> Self {
-        PackRules {
-            lost_share: 0.0,
-            ..PackRules::default()
         }
     }
 }
@@ -390,15 +374,6 @@ impl WorldOrders {
         });
         out.sort_by_key(|(due, _)| *due);
         out.into_iter().map(|(_, s)| OrderEvent::Pack(s)).collect()
-    }
-
-    /// The player's contact report sent at `t` is lost on the way (the packs only:
-    /// [`PackRules::lost_share`]; headquarters asks to repeat it, 4836). Rolled from the
-    /// seed and the time: deterministic.
-    pub fn report_lost(&self, t: CampaignTime) -> bool {
-        self.packs
-            && Roll::new(self.seed, Purpose::PackRadio, &[u64::MAX, t.0 as u64]).unit(0)
-                < self.rules.lost_share
     }
 
     /// The player's own contact report came in: as [`Self::on_report`], and it takes part in

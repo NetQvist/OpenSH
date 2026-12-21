@@ -203,6 +203,8 @@ switches! {
     PackNightVisionCut = "pack_night_vision_cut", PackOption;
     /// Aircraft carry homing torpedoes from the data set's date.
     PackAirHomingTorpedoes = "pack_air_homing_torpedoes", PackOption;
+    /// Headquarters radios a line on each sinking: a new tonnage category of the patrol, a large single sinking, a wrong ship.
+    HqSinkingReplies = "hq_sinking_replies", Extra;
 }
 
 impl Switch {
@@ -407,6 +409,7 @@ mod tests {
             ("convoy_emergency_turns", Switch::ConvoyEmergencyTurns),
             ("convoy_scatter", Switch::ConvoyScatter),
             ("deck_work_enemy_watch", Switch::DeckWorkEnemyWatch),
+            ("hq_sinking_replies", Switch::HqSinkingReplies),
         ] {
             assert_eq!(name.parse::<Switch>(), Ok(switch));
             assert_eq!(switch.to_string(), name);

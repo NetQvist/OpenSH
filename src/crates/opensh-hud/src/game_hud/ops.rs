@@ -15,8 +15,8 @@ pub enum PatrolRequest {
     LeaveAtSea,
     /// Report the convoy in sight to headquarters (a pack may gather on it).
     ContactReport,
-    /// A status (patrol) report to headquarters: sent surfaced, answered in the packs by
-    /// the patrol's tonnage (`opensh_campaign::career::hq::status_reply`).
+    /// A status (patrol) report to headquarters: sent surfaced, answered once and late
+    /// (`opensh_campaign::career::hq::StatusReplies`).
     StatusReport,
     /// A weather report to headquarters (the radio man's "Send weather report"): sent
     /// surfaced, acknowledged in the packs (`opensh_campaign::career::hq::weather_reply`).

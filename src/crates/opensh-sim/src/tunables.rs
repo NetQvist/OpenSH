@@ -168,6 +168,10 @@ tunables! {
     AiRangingVolleys = "guns.ai_ranging_volleys", 40.0, 1.0, 400.0, "volleys", Guess;
     /// With the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating.
     AiElevationError = "guns.ai_elevation_error", 0.0015, 0.0, 0.05, "rad", Guess;
+    /// The hull integrity below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] HullTrouble`).
+    HqHullTrouble = "hq.hull_trouble", 0.5, 0.0, 1.0, "x", Guess;
+    /// The fuel share below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] FuelTrouble`).
+    HqFuelTrouble = "hq.fuel_trouble", 0.25, 0.0, 1.0, "x", Guess;
 }
 
 impl Tunable {

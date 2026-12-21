@@ -242,6 +242,7 @@
 90554=Convoys scatter
 90555=Night vision cut
 90556=Aircraft homing torpedoes
+90557=Headquarters replies to sinkings
 90570=The realistic vulnerability and sinking switches also scale the damage taken and the sinking time
 90571=Every depth-charge burst deafens the sonars and hydrophones near it for a while
 90572=The command room's crew efficiency scales diving and steering
@@ -259,6 +260,7 @@
 90584=A convoy scatters after repeated hits
 90585=At night the boat's lookouts see less by the data set's night factor (never the enemy's eyes)
 90586=Aircraft carry homing torpedoes from the data set's date
+90587=Headquarters radios a line on each sinking: a new tonnage category of the patrol, a large single sinking, a wrong ship
 ; Text HUD (90600-90649)
 90600=PAUSED
 90601=x%s (running x%s)

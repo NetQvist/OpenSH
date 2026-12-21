@@ -236,6 +236,7 @@
 90554=Geleitzüge zerstreuen sich
 90555=Nachtsicht eingeschränkt
 90556=Zielsuchende Flugzeugtorpedos
+90557=BdU antwortet auf Versenkungen
 90570=Die Realismus-Schalter für Verwundbarkeit und Sinken vergrößern auch den Schaden und die Sinkzeit
 90571=Jede Wasserbombe macht die Sonar- und Horchgeräte in ihrer Nähe eine Weile taub
 90572=Die Leistung der Besatzung in der Zentrale bestimmt Tauchen und Steuern
@@ -253,6 +254,7 @@
 90584=Ein Geleitzug zerstreut sich nach wiederholten Treffern
 90585=Nachts sehen die Ausgucke des Boots um den Nachtfaktor des Datensatzes weniger (nie die Augen des Feindes)
 90586=Flugzeuge tragen ab dem Datum des Datensatzes zielsuchende Torpedos
+90587=Der BdU funkt zu jeder Versenkung: eine neue Tonnagestufe der Feindfahrt, eine große einzelne Versenkung, ein falsches Schiff
 ; Text HUD (90600-90649)
 90600=PAUSE
 90601=x%s (läuft x%s)

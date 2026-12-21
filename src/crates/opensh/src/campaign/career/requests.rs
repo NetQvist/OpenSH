@@ -90,27 +90,10 @@ impl CareerRun {
                 } else {
                     let line = self.texts.text(REPORT_SENT);
                     self.radio(t, line);
-                    // The answer (4197 / 4198) comes 10-60 min later, one per two hours.
+                    // One answer, late (from 10 minutes, by the hour; one report answered
+                    // per two hours): `hq::StatusReplies`, chosen when due (`kills.rs`).
                     let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
                     self.status_replies.sent(t, seed);
-                    if self.switches.hq_replies {
-                        let tonnage: f64 = self
-                            .tracker
-                            .kills
-                            .iter()
-                            .filter(|k| k.side == KillSide::Allied)
-                            .map(|k| k.tonnage)
-                            .sum();
-                        let seed = self.career.seed ^ u64::from(self.tracker.orders.number);
-                        if let Some(l) = opensh_campaign::career::hq::status_reply(
-                            &self.texts,
-                            seed,
-                            t.0 as u64,
-                            tonnage,
-                        ) {
-                            self.radio(t, l);
-                        }
-                    }
                 }
             }
             PatrolRequest::WeatherReport => {
@@ -130,6 +113,12 @@ impl CareerRun {
             PatrolRequest::ContactReport | PatrolRequest::NearestContact => {}
         }
         self.post();
+    }
+
+    /// The data set's status-answer rules (`crate::profile::SetRules::world`, the profile's
+    /// `[HQ REPLIES]`): the game sets them on the run before each check.
+    pub fn set_hq_rules(&mut self, rules: opensh_campaign::career::hq::HqReplyRules) {
+        self.status_replies.rules = rules;
     }
 
     /// Headquarters' answer to a grid request, the new grid reached, abandoning the boat.

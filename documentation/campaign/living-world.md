@@ -11,7 +11,7 @@ the places, units and texts; the numbers marked *guess* are in `open-values.md`.
 | Switches | `world::WorldRules`: the profile's per-set switches (below). |
 | Texts | `world::WorldTexts::load(vfs, lang)`: the menu string table's lines for reports, orders, packs and docking (`world::text_ids`; a line missing in a set falls back to ours). `fill(text, args)` fills its `%s`/`%d`/`%1.0f`. |
 | Reports | `world::reports::ContactReports::new(seed)`, `update(&campaign, t, boat, player_side) -> ReportScan { reports, friends }`. |
-| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `report_lost(t)`, `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
+| Orders | `world::orders::WorldOrders::new(seed)`, `on_report(&report, boat, &texts)`, `on_player_report(&report, boat, &friends, &texts)` (the pack episode, `pack_episode`), `update(t, boat, group_at, &texts)` → `OrderEvent`s (due pack lines first); `rules: PackRules`, `sea: OpenSea`; `objectives()` for the patrol's objective list. |
 | Resupply | `world::resupply::supply_points(&groups, side, origin)`, `ResupplyState` (`beside`, `start_operation`, `operation_step`, `ask_beside`, `tanker_check`, `take_tanker`, `take_port`), `ResupplyRules` (`pack()`), `dock_prompt`. |
 | Land | `world::land::site_specs(&group, origin)` → `opensh_sim::land::LandSiteSpec`s with the layer's heading (`simulation/land-defences.md`, "Land defences"). |
 | Other boats | `world::attacks::BoatAttacks::new(seed)`, `scan(&groups, t, &friends, &pack, in_bubble, side, tonnage) -> Vec<BoatAttack>`, `strip(&group)`, `mark_gone`, `record`, `tally()`; `pack_at(&orders, t)`. |
@@ -151,16 +151,13 @@ and no boat lost on the way.
 
 **The packs' other wolfpack rules** (`world::PackRules`; the
 numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackEpisode` /
-`PackCallOff` / `PackRadio`, and saved with the orders):
+`PackCallOff`, and saved with the orders):
 - *Open sea*: see above (`open_sea_m`, read from the set's `Map1` relief,
   `world::OpenSea`, loaded only where the profile switches packs on).
-- *Lost reports*: a player's contact report is lost with 5 % (`lost_share`,
-  `WorldOrders::report_lost`): headquarters answers "Error in transmission! Repeat last
-  message!" (4836) 1–5 minutes later (`REPORT_REPLY_MIN`, ours), nothing follows, and it
-  does not count against the least interval between reports. Headquarters' pack lines are
-  not late or lost of their own: the pack's decision is taken when the report is sent (the
-  boats placed at once) and its line (`OrderEvent::Reply`) is held for headquarters' reply
-  to the report.
+- *Reports arrive*: the player's contact reports are never lost, and headquarters' pack
+  lines are not late or lost of their own: the pack's decision is taken when the report is
+  sent (the boats placed at once) and its line (`OrderEvent::Reply`) is held for
+  headquarters' reply to the report.
   `WorldOrders::pending` only delivers lines a save of an earlier version queued.
 - Dropped: the per-boat loss roll
   (5 / 25 / 40 %), the pack losing the convoy after 3 h, the 48 h wait, the half-lost
@@ -171,20 +168,28 @@ numbers are ours, `open-values.md`; deterministic from the seed, `Purpose::PackE
   grid.
 
 **The player's contact report** (`PatrolRequest::ContactReport`, the radio room's "Send
-contact report", 2906): the group in play nearest the boat within the long contact range is
-reported. The message goes out in the data's words, "Contact Reported. %s %s , %s , Course
-%s, Speed %d KTS!" (4195: the player's message), then "Report sent!"
-(4811). In the packs the order and pack rules follow (with the contact holder's replies and
-lost reports above); headquarters answers once for all reports sent since its last answer, counted from the latest
+contact report", 2906; all sets): it names every enemy group in play of the small size or
+more (size class 1 and up by the data's `Contacts.cfg` sizes: a convoy or a task force; a
+lone ship never) whose plot entry the boat's own sensors (lookouts, radar, hydrophone,
+sonar; `world::HeldGroups`) fixed in the last 300 s of game time (*reference*;
+`world::player_reports`, `PatrolStreamer::contact_report`), nearest first. It goes out as
+one log entry in the data's words (`world::player_report_entry`): "Contact report" (4200);
+the date (as the captain's log writes it), the boat and her grid ("%s. Position %s",
+4201); then one line per contact, a task force (warships only) "Task Force sighted.
+Estimated speed %d knots. Estimated course %d degrees." (4203), anything else "Convoy
+sighted. ..." (4202), speed and course cut off to whole numbers. "Contact Reported. ..."
+(4195) is headquarters' incoming report, never the player's. Then "Report sent!"
+(4811). The report always arrives. In the packs the order and pack rules follow for the
+nearest contact (with the contact holder's replies above); headquarters answers once for all reports sent since its last answer, counted from the latest
 (`hq::contact_reply_delay`):
 checked every 91 s of game time at every time compression, the first possible answer at 11
 whole minutes after the report (the eighth check, 728 s), with 3 in 100 per check (median
 about 45 minutes after the report, mean about 61), forced at the first check after six
 hours. In the packs the answer is the pack line chosen at the latest report; otherwise
-(stock, a single ship, a report that starts nothing) and always when forced it is "Contact
+(stock, a report that starts nothing) and always when forced it is "Contact
 report received. Good work!" (4196; the packs' own wording of 4196). It goes out only surfaced (open: to check in play) and not sooner than the profile's `[REPORTS] ContactReportInterval`
-after the last (profiles: stock 12 h, OAE and GWX 55 min); else, or with nothing in reach,
-"Could not send report!" (4812). Run: OAE,
+after the last (profiles: stock 12 h, OAE and GWX 55 min); else, or with no contact to
+name, "Could not send report!" (4812). Run: OAE,
 56 N 29 W, 1942-09-15 12:00: after 1 h "Type VIIC/41#35: Radio Report Received! Convoy (29
 ships), grid AK6213 ...", the order, "Good work! Maintain contact. Homing signals every
 hour. (Type VIIC/41#35, Type VIIC/41#43)", 4 min later "Pack has assembled ..."

@@ -91,6 +91,8 @@ are read from the data (`instructions/code-conventions.md`, Layering).
 | `guns.ai_ranging_start` | 10 | 1–50 | × | *guess* | with the extra `ai_gunnery_warmup`: the factor on an AI surface gun's laying errors at its first volley at a target (`guns.md`, "AI gunnery") |
 | `guns.ai_ranging_volleys` | 40 | 1–400 | volleys | *guess* | with the extra `ai_gunnery_warmup`: the volleys at one target after which those errors are settled |
 | `guns.ai_elevation_error` | 0.0015 | 0–0.05 | rad | *guess* | with the extra `ai_gunnery_warmup`: an AI gun's added elevation error (σ) for the default crew rating |
+| `hq.hull_trouble` | 0.5 | 0–1 | × | *guess* | the hull integrity below which headquarters' status answer counts the boat in trouble (the packs; a run's override wins over the profile's `[HQ REPLIES] HullTrouble`, `../campaign/careers/requests-at-sea.md`, "Status report") |
+| `hq.fuel_trouble` | 0.25 | 0–1 | × | *guess* | the fuel share below which the same answer counts the boat in trouble (`[HQ REPLIES] FuelTrouble`) |
 
 Adding a tunable: one line in the `tunables!` list (doc line, variant, key, default, bounds, unit,
 marker), the system reading `state.tunables.get(..)` instead of the constant, and a row here.
