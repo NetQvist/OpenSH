@@ -15,6 +15,7 @@ impl EffectsTracker {
         self.observe_trails(snap, now);
         self.bursts.retain(|b| !b.over(now));
         self.observe_zone_fx(snap, now);
+        self.observe_launchers(snap, now);
         // A hit no loss followed within the window no longer matters.
         self.hits
             .retain(|_, (t, _)| now >= *t && now - *t <= BREAK_BURST_WINDOW);

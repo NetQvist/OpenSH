@@ -173,6 +173,7 @@ impl EffectsTracker {
         self.build_fires(input, &mut out);
         self.build_bursts(input, &mut out);
         self.build_zone_fx(input, &mut out);
+        self.build_follow_ons(input, &mut out);
         out
     }
 

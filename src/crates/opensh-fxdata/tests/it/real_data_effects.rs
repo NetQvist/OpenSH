@@ -2,7 +2,8 @@
 //! group `real_data_effects`).
 
 use opensh_assets::AssetCache;
-use opensh_fxdata::data_effects::DataEffectSet;
+use opensh_assets::particle_gen;
+use opensh_fxdata::data_effects::{self, DataEffectSet, LaunchShape};
 
 /// Every set links its charges, shells and guns to effects of the particle library, and
 /// the effects keep their generators and textures.
@@ -130,4 +131,67 @@ fn real_data_effects_water_splash_rings_resolve() {
             assert_eq!(missing, 0, "{label} {n}: every bitmap has its texture");
         }
     });
+}
+
+/// The packs' effect launchers (OAE 12, GWX 9: on the fires, smoke, foam, burning oil and the
+/// crewmen's debris; stock none): every one nests its position in its direction and links a
+/// node of the particle or material library; every linked node but OAE's empty
+/// `#Fire_small2` has generators. The fires' launchers come with the ships' fire effects,
+/// GWX's burning oil's with its effect.
+#[test]
+#[ignore]
+fn real_data_effects_launchers_link_effects_that_load() {
+    let counts = opensh_testkit::par_sets(|label, vfs| {
+        let mut cache = AssetCache::new();
+        let all = data_effects::library_launchers(vfs, &mut cache);
+        let mut empty = Vec::new();
+        for l in &all {
+            let file = data_effects::effect_library(vfs, &mut cache, l.record.object);
+            let Some(file) = file else {
+                panic!("{label} {}: the link resolves in a library", l.node);
+            };
+            let scene = cache.scene(vfs, file).unwrap();
+            let linked = scene.name(l.record.object).unwrap_or("-").to_string();
+            let generators = particle_gen::effect(&scene, l.record.object).len();
+            println!(
+                "{label}: {} {} delay {} s -> {file} {linked} ({generators} generators)",
+                l.file, l.node, l.record.delay
+            );
+            if generators == 0 {
+                empty.push(linked);
+            }
+            assert_eq!(l.record.shape, LaunchShape::Nested, "{label} {}", l.node);
+            assert!(!l.record.guarded, "{label} {}", l.node);
+        }
+        assert!(
+            empty.iter().all(|n| n == "#Fire_small2"),
+            "{label}: linked effects without generators {empty:?}"
+        );
+        let set = DataEffectSet::load(vfs, &mut cache);
+        let fire = |id: Option<opensh_render::DataEffectId>| {
+            id.and_then(|i| set.launchers.get(&i)).map_or(0, Vec::len)
+        };
+        println!(
+            "{label}: {} launchers ({} linking an empty node); the big fire's {}, the small fire's {}, burning oil {:?}",
+            all.len(),
+            empty.len(),
+            fire(set.ship_fire.big),
+            fire(set.ship_fire.small),
+            set.burning_oil.map(|i| fire(Some(i)))
+        );
+        match label {
+            "stock" => {
+                assert!(all.is_empty() && set.launchers.is_empty(), "{label}");
+            }
+            "oae" | "gwx" => {
+                assert_eq!(all.len(), if label == "oae" { 12 } else { 9 }, "{label}");
+                assert!(fire(set.ship_fire.big) >= 3, "{label}: the big fire's");
+                assert!(fire(set.ship_fire.small) >= 3, "{label}: the small fire's");
+                assert_eq!(set.burning_oil.is_some(), label == "gwx", "{label}");
+            }
+            _ => {}
+        }
+        (label, all.len())
+    });
+    println!("effect launchers per set: {counts:?}");
 }

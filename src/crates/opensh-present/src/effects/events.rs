@@ -12,14 +12,18 @@ impl EffectsTracker {
         strength: f32,
     ) {
         self.count = self.count.wrapping_add(1);
+        let seed = self.count.wrapping_mul(0x9E37_79B9);
         self.bursts.push(Burst {
             kind,
             position,
             on_surface,
             start,
             strength,
-            seed: self.count.wrapping_mul(0x9E37_79B9),
+            seed,
         });
+        if let PointEffectKind::Data(effect) = kind {
+            self.start_launchers(effect, launchers::Owner::Effect(seed), start);
+        }
     }
 
     /// Starts the bursts of `events`.
@@ -44,6 +48,14 @@ impl EffectsTracker {
                         fx.end = t;
                     }
                 }
+            }
+            // A fire's data effect starts its launchers (the renderer draws the fire
+            // itself, from the snapshot's fire spots).
+            if let SimEventKind::FireStarted {
+                unit, zone, kind, ..
+            } = e.kind
+            {
+                self.start_fire_launchers(unit, zone, kind, t);
             }
             if let SimEventKind::CargoExplosionEffect {
                 position, effect, ..
@@ -201,6 +213,7 @@ impl EffectsTracker {
             }
         }
         self.count = self.count.wrapping_add(1);
+        let seed = self.count.wrapping_mul(0x9E37_79B9);
         self.zone_fx.push(ZoneFx {
             unit,
             zone,
@@ -209,7 +222,8 @@ impl EffectsTracker {
             offset: None,
             start: t,
             end: f64::INFINITY,
-            seed: self.count.wrapping_mul(0x9E37_79B9),
+            seed,
         });
+        self.start_launchers(effect, launchers::Owner::Effect(seed), t);
     }
 }

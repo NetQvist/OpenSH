@@ -16,11 +16,11 @@
 //! `set.apply(&mut renderer)`; the roles ([`WeaponEffects`]) go to the effects and combat
 //! trackers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use glam::Vec3;
-use opensh_assets::frame::UNIT_METRES;
+use opensh_assets::frame::{self, UNIT_METRES};
 use opensh_assets::particle_gen::{self, Blending, EffectGen, MATERIAL_LIBRARY, PARTICLE_LIBRARY};
 use opensh_assets::{AssetCache, TextureAsset};
 use opensh_core::color::srgb_u8_to_linear;
@@ -126,6 +126,12 @@ pub struct DataEffectSet {
     /// The damage zones' named effects (the `#name` of every non-fire `Effect<n>` line of
     /// `Zones.cfg` the particle library has), by library name.
     pub zone_effects: Vec<(String, DataEffectId)>,
+    /// The follow-on effects each registered effect launches ([`EffectLauncher`]; only
+    /// effects with any are listed).
+    pub launchers: BTreeMap<DataEffectId, Vec<EffectLauncher>>,
+    /// The particle library's burning oil ([`crate::sinking::BURNING_OIL`]), registered only
+    /// when it launches follow-on effects: the oil patches on the sea start its launchers.
+    pub burning_oil: Option<DataEffectId>,
 }
 
 /// The damage zones' effect file (`Effect<n>=#<name>, <percent>` lines).
@@ -231,6 +237,7 @@ impl DataEffectSet {
             set: Self::default(),
             by_node: HashMap::new(),
             textures: HashMap::new(),
+            queued: Vec::new(),
         };
         let Ok(library) = cache.scene(vfs, PARTICLE_LIBRARY) else {
             return b.set;
@@ -401,10 +408,13 @@ impl DataEffectSet {
             .map(|n| n.id)
             .and_then(|n| b.effect(cache, &library, n));
         // The ships' fires, their smoke coloured as the data draws it.
+        let mut copies = Vec::new();
         let mut fire = |name: &str| {
             let node = library.node_by_name(name)?.id;
             let id = b.effect(cache, &library, node)?;
-            Some(b.set.with_texture_colours(id, name))
+            let copy = b.set.with_texture_colours(id, name);
+            copies.push((id, copy));
+            Some(copy)
         };
         b.set.ship_fire = ShipFireEffects {
             small: fire(FIRE_SMALL),
@@ -432,6 +442,24 @@ impl DataEffectSet {
         b.set.roles.aircraft = crate::air_effects::read(vfs, &library, &mut |scene, node| {
             b.effect(cache, scene, node)
         });
+        // The burning oil's follow-on effects (the patches on the sea are OpenSH's own
+        // fires; only the data effect's launchers are wanted of it).
+        if let Some(node) = library
+            .node_by_name(crate::sinking::BURNING_OIL)
+            .map(|n| n.id)
+            && !launchers_of(&library, node).is_empty()
+        {
+            b.set.burning_oil = b.effect(cache, &library, node);
+        }
+        // The launchers' linked effects come last, so the effects above keep their place
+        // (and their textures' sprite slots) whatever the launchers link.
+        b.queued_launchers(cache);
+        // The ships' recoloured fires launch what the library's fires do.
+        for (id, copy) in copies {
+            if let Some(launchers) = b.set.launchers.get(&id).cloned() {
+                b.set.launchers.insert(copy, launchers);
+            }
+        }
         b.set
     }
 
@@ -519,12 +547,13 @@ impl DataEffectSet {
         renderer.set_slick_effect(self.slick);
         renderer.set_ship_fire_effects(self.ship_fire);
         tracing::info!(
-            "data effects: {} effects, {} textures; charges {:?}, {} shells, {} guns",
+            "data effects: {} effects, {} textures; charges {:?}, {} shells, {} guns, {} launchers",
             self.effects.len(),
             self.sprites.len(),
             self.roles.charges,
             self.roles.shells.len(),
-            self.roles.guns.len()
+            self.roles.guns.len(),
+            self.launchers.values().map(Vec::len).sum::<usize>()
         );
     }
 }
@@ -545,6 +574,211 @@ fn flak_links(links: &[(f32, ObjectId)]) -> Vec<(f32, ObjectId)> {
     out
 }
 
+/// Seconds a launcher waits when its record gives no delay (*reference*).
+pub const LAUNCH_DEFAULT_DELAY: f32 = 15.0;
+/// The longest delay (s) a launcher holds (*reference*: the record's range is 0 to 600 s).
+pub const LAUNCH_MAX_DELAY: f32 = 600.0;
+/// The engine frame's forward axis (towards the bow, −Z): a launch without a usable
+/// direction of its own points along it.
+pub const LAUNCH_FORWARD: Vec3 = Vec3::NEG_Z;
+
+/// How a launcher record lays out its place and aim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchShape {
+    /// `Position` and `Direction` are 12-byte vectors of their own.
+    Vectors,
+    /// `Direction` is no vector but a nested record (holding the `Position`; every pack
+    /// record is laid out so): the launch starts at the owner's origin along its forward
+    /// axis.
+    Nested,
+}
+
+/// An `EffectLauncher` record as the data writes it (`notes/formats/controllers/
+/// dat-effects.md`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LauncherRecord {
+    /// Seconds after its effect starts (`Delay`; [`LAUNCH_DEFAULT_DELAY`] without one,
+    /// held to 0..[`LAUNCH_MAX_DELAY`]).
+    pub delay: f32,
+    /// The layout ([`LaunchShape`]).
+    pub shape: LaunchShape,
+    /// Where the follow-on starts relative to the node carrying the launcher (engine frame,
+    /// metres; zero for [`LaunchShape::Nested`]).
+    pub position: Vec3,
+    /// Its aim (engine frame, unit length).
+    pub direction: Vec3,
+    /// True when the record's direction was zero or not finite and the forward axis was
+    /// taken instead.
+    pub guarded: bool,
+    /// The linked effect's node (`Object`).
+    pub object: ObjectId,
+}
+
+/// A follow-on effect of a registered effect: after `delay` seconds the effects tracker
+/// starts `effect` under the effect's owner (`documentation/rendering/effects/
+/// particles.md`, "Follow-on effects").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectLauncher {
+    /// Seconds after the effect starts.
+    pub delay: f32,
+    /// Where the follow-on starts relative to the effect's root (engine frame, metres): the
+    /// offset of the node carrying the launcher plus the record's position.
+    pub offset: Vec3,
+    /// Its aim (engine frame, unit length).
+    pub direction: Vec3,
+    /// The linked effect.
+    pub effect: DataEffectId,
+}
+
+/// A 12-byte vector value (three floats), if `v` is one.
+fn vector_value(v: &Value) -> Option<[f32; 3]> {
+    match v {
+        Value::Floats(f) if f.len() == 3 => Some([f[0], f[1], f[2]]),
+        Value::Raw(b) if b.len() == 12 => {
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            Some([f(0), f(4), f(8)])
+        }
+        _ => None,
+    }
+}
+
+/// Reads an `EffectLauncher` body. The layout is told by the size of `Direction`: a
+/// 12-byte vector is an aim of its own ([`LaunchShape::Vectors`], `Position` beside it),
+/// anything else ([`LaunchShape::Nested`]) launches at the origin along the forward axis.
+/// A zero or not finite aim falls back to the forward axis ([`LauncherRecord::guarded`]).
+/// `None` without a linked effect.
+pub fn read_launcher(tree: &PropertyTree) -> Option<LauncherRecord> {
+    let object = tree
+        .get("Object")
+        .and_then(Value::as_id)
+        .filter(|i| !i.is_none())?;
+    let delay = tree
+        .get("Delay")
+        .and_then(Value::as_f32)
+        .filter(|d| d.is_finite())
+        .unwrap_or(LAUNCH_DEFAULT_DELAY)
+        .clamp(0.0, LAUNCH_MAX_DELAY);
+    let aim = tree.get("Direction").and_then(vector_value);
+    let position = || {
+        tree.get("Position")
+            .and_then(vector_value)
+            .map(frame::point)
+            .filter(|p| p.is_finite())
+            .unwrap_or(Vec3::ZERO)
+    };
+    let (shape, position, direction) = match aim {
+        Some(d) => (LaunchShape::Vectors, position(), frame::direction(d)),
+        None if tree.get("Direction").is_some() => {
+            (LaunchShape::Nested, Vec3::ZERO, LAUNCH_FORWARD)
+        }
+        // No aim at all: guarded below.
+        None => (LaunchShape::Vectors, position(), Vec3::ZERO),
+    };
+    let guarded = !(direction.is_finite() && direction.length_squared() > 0.5);
+    Some(LauncherRecord {
+        delay,
+        shape,
+        position,
+        direction: if guarded { LAUNCH_FORWARD } else { direction },
+        guarded,
+        object,
+    })
+}
+
+/// The launcher records on the node `root` of `scene` and every node below it, with each
+/// carrying node's offset from `root` (engine frame, metres), depth first in file order
+/// (as `opensh_assets::particle_gen::effect` walks an effect). A guarded aim is logged
+/// once.
+pub fn launchers_of(
+    scene: &opensh_formats::scene::Scene,
+    root: ObjectId,
+) -> Vec<(Vec3, LauncherRecord)> {
+    static GUARD_LOGGED: std::sync::Once = std::sync::Once::new();
+    let mut out = Vec::new();
+    let mut todo = vec![(root, Vec3::ZERO)];
+    while let Some((id, offset)) = todo.pop() {
+        for c in scene.controllers_of(id) {
+            let Some(record) = tree_of(c, "EffectLauncher")
+                .as_ref()
+                .and_then(read_launcher)
+            else {
+                continue;
+            };
+            if record.guarded {
+                GUARD_LOGGED.call_once(|| {
+                    tracing::warn!(
+                        "effect launcher on {}: no usable direction; launched along the forward axis",
+                        scene.name(id).unwrap_or("?")
+                    );
+                });
+            }
+            out.push((offset, record));
+        }
+        let children: Vec<_> = scene
+            .children(id)
+            .map(|n| (n.id, offset + frame::point(n.translation)))
+            .collect();
+        todo.extend(children.into_iter().rev());
+    }
+    out
+}
+
+/// The particle or material library holding node `id`, if either does.
+fn library_scene(
+    vfs: &Vfs,
+    cache: &mut AssetCache,
+    id: ObjectId,
+) -> Option<Arc<opensh_formats::scene::Scene>> {
+    [PARTICLE_LIBRARY, MATERIAL_LIBRARY]
+        .into_iter()
+        .find_map(|file| {
+            let scene = cache.scene(vfs, file).ok()?;
+            scene.node(id).is_some().then_some(scene)
+        })
+}
+
+/// The library file (particle or material library) holding node `id`, if either does.
+pub fn effect_library(vfs: &Vfs, cache: &mut AssetCache, id: ObjectId) -> Option<&'static str> {
+    [PARTICLE_LIBRARY, MATERIAL_LIBRARY]
+        .into_iter()
+        .find(|file| {
+            cache
+                .scene(vfs, file)
+                .is_ok_and(|scene| scene.node(id).is_some())
+        })
+}
+
+/// An `EffectLauncher` of a library file: the file, the node carrying it and its record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryLauncher {
+    pub file: &'static str,
+    pub node: String,
+    pub record: LauncherRecord,
+}
+
+/// Every `EffectLauncher` of the particle and material libraries (diagnostics, tests).
+pub fn library_launchers(vfs: &Vfs, cache: &mut AssetCache) -> Vec<LibraryLauncher> {
+    let mut out = Vec::new();
+    for file in [PARTICLE_LIBRARY, MATERIAL_LIBRARY] {
+        let Ok(scene) = cache.scene(vfs, file) else {
+            continue;
+        };
+        for c in &scene.controllers {
+            if let Some(record) = tree_of(c, "EffectLauncher")
+                .as_ref()
+                .and_then(read_launcher)
+            {
+                out.push(LibraryLauncher {
+                    file,
+                    node: scene.name(c.target).unwrap_or("").to_string(),
+                    record,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The decoded body of `c` when it is of `class`.
 fn tree_of(c: &opensh_formats::scene::Controller, class: &str) -> Option<PropertyTree> {
     if c.class != class {
@@ -559,6 +793,9 @@ struct Builder<'a> {
     by_node: HashMap<ObjectId, Option<DataEffectId>>,
     /// Texture name → index in `set.sprites`.
     textures: HashMap<String, u16>,
+    /// Registered effects of the particle and material libraries whose launchers are still
+    /// to be read ([`Builder::queued_launchers`]).
+    queued: Vec<(ObjectId, DataEffectId)>,
 }
 
 impl Builder<'_> {
@@ -586,8 +823,69 @@ impl Builder<'_> {
             self.set.effects.push((name, effect));
             DataEffectId((self.set.effects.len() - 1) as u16)
         });
+        // Registered before its launchers' links are read: an effect launching itself (or a
+        // ring of them) links the one already registered.
         self.by_node.insert(node, id);
+        if let Some(id) = id {
+            if library_scene(self.vfs, cache, node).is_some() {
+                // A library effect: its launchers are read once everything else is.
+                self.queued.push((node, id));
+            } else {
+                self.launchers(cache, library, node, id);
+            }
+        }
         id
+    }
+
+    /// Reads the launchers of the queued library effects, registering their links (which
+    /// queue their own launchers in turn).
+    fn queued_launchers(&mut self, cache: &mut AssetCache) {
+        let mut next = 0;
+        while let Some(&(node, id)) = self.queued.get(next) {
+            next += 1;
+            if let Some(scene) = library_scene(self.vfs, cache, node) {
+                self.launchers(cache, &scene, node, id);
+            }
+        }
+    }
+
+    /// The launchers of the effect at `node` (registered as `id`), their linked effects
+    /// registered; a link the library does not draw is logged and dropped.
+    fn launchers(
+        &mut self,
+        cache: &mut AssetCache,
+        library: &opensh_formats::scene::Scene,
+        node: ObjectId,
+        id: DataEffectId,
+    ) {
+        let mut list = Vec::new();
+        for (offset, record) in launchers_of(library, node) {
+            // The link may sit in the other effect library (the packs' smoke trail of the
+            // burning oil is in the material library).
+            let effect = match library_scene(self.vfs, cache, record.object) {
+                Some(scene) => self.effect(cache, &scene, record.object),
+                None if library.node(record.object).is_some() => {
+                    self.effect(cache, library, record.object)
+                }
+                None => None,
+            };
+            let Some(effect) = effect else {
+                tracing::warn!(
+                    "effect {}: its launcher's linked effect draws nothing; not launched",
+                    library.name(node).unwrap_or("?")
+                );
+                continue;
+            };
+            list.push(EffectLauncher {
+                delay: record.delay,
+                offset: offset + record.position,
+                direction: record.direction,
+                effect,
+            });
+        }
+        if !list.is_empty() {
+            self.set.launchers.insert(id, list);
+        }
     }
 
     fn emitter(
@@ -809,6 +1107,112 @@ mod tests {
         assert_eq!(
             zone_effect_names(cfg),
             vec!["#Small_splinter_explosion", "#dc_bubbles"]
+        );
+    }
+
+    fn launcher_tree(props: Vec<(&str, Value)>) -> PropertyTree {
+        use opensh_formats::controllers::Property;
+        PropertyTree {
+            class: "EffectLauncher".into(),
+            properties: props
+                .into_iter()
+                .map(|(name, value)| Property {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_nested_direction_launches_at_the_origin_along_the_forward_axis() {
+        use opensh_formats::controllers::Property;
+        // The packs' layout: `Direction` holds the `Position`.
+        let nested = Value::Struct(vec![Property {
+            name: "Position".into(),
+            value: Value::Floats(vec![0.0, 0.0, 0.0]),
+        }]);
+        let r = read_launcher(&launcher_tree(vec![
+            ("Delay", Value::Float(20.0)),
+            ("Direction", nested),
+            ("Object", Value::Id(ObjectId(7))),
+        ]))
+        .unwrap();
+        assert_eq!(r.shape, LaunchShape::Nested);
+        assert_eq!(r.position, Vec3::ZERO);
+        assert_eq!(r.direction, LAUNCH_FORWARD);
+        assert!(!r.guarded);
+        assert_eq!(r.delay, 20.0);
+        assert_eq!(r.object, ObjectId(7));
+    }
+
+    #[test]
+    fn vector_directions_are_read_and_bad_ones_guarded() {
+        // Separate vectors (floats, or 12 raw bytes): the data's frame turned to the
+        // engine's, the position in metres.
+        let r = read_launcher(&launcher_tree(vec![
+            ("Position", Value::Floats(vec![0.1, 0.2, 0.3])),
+            ("Direction", Value::Floats(vec![0.0, 0.0, 2.0])),
+            ("Object", Value::Id(ObjectId(7))),
+        ]))
+        .unwrap();
+        assert_eq!(r.shape, LaunchShape::Vectors);
+        assert!((r.position - Vec3::new(1.0, 2.0, -3.0)).length() < 1e-5);
+        assert!((r.direction - Vec3::NEG_Z).length() < 1e-6);
+        assert!(!r.guarded);
+        // No delay: the default.
+        assert_eq!(r.delay, LAUNCH_DEFAULT_DELAY);
+        let raw = |v: [f32; 3]| Value::Raw(v.iter().flat_map(|f| f.to_le_bytes()).collect());
+        let up = read_launcher(&launcher_tree(vec![
+            ("Direction", raw([0.0, 1.0, 0.0])),
+            ("Object", Value::Id(ObjectId(7))),
+        ]))
+        .unwrap();
+        assert!((up.direction - Vec3::Y).length() < 1e-6 && !up.guarded);
+        // Zero, not finite or missing: the forward axis.
+        for d in [
+            Some(Value::Floats(vec![0.0, 0.0, 0.0])),
+            Some(raw([f32::NAN, 0.0, 1.0])),
+            None,
+        ] {
+            let mut props = vec![("Object", Value::Id(ObjectId(7)))];
+            if let Some(d) = d {
+                props.push(("Direction", d));
+            }
+            let r = read_launcher(&launcher_tree(props)).unwrap();
+            assert!(r.guarded);
+            assert_eq!(r.direction, LAUNCH_FORWARD);
+        }
+        // A place without an aim keeps its place.
+        let r = read_launcher(&launcher_tree(vec![
+            ("Position", Value::Floats(vec![0.1, 0.0, 0.0])),
+            ("Object", Value::Id(ObjectId(7))),
+        ]))
+        .unwrap();
+        assert!(r.guarded && (r.position - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn launcher_delays_are_held_to_their_range_and_need_a_link() {
+        let delay = |d: f32| {
+            read_launcher(&launcher_tree(vec![
+                ("Delay", Value::Float(d)),
+                ("Object", Value::Id(ObjectId(7))),
+            ]))
+            .unwrap()
+            .delay
+        };
+        assert_eq!(delay(900.0), LAUNCH_MAX_DELAY);
+        assert_eq!(delay(-1.0), 0.0);
+        assert_eq!(delay(f32::NAN), LAUNCH_DEFAULT_DELAY);
+        assert_eq!(
+            read_launcher(&launcher_tree(vec![("Object", Value::Id(ObjectId(0)))])),
+            None
+        );
+        assert_eq!(
+            read_launcher(&launcher_tree(vec![("Delay", Value::Float(1.0))])),
+            None
         );
     }
 }

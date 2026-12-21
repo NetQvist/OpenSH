@@ -20,6 +20,8 @@
 //!   simulation's fires); gunfire and aircraft are `crate::combat`.
 //! - Land sites under fire ([`site_fires`]): a damaged site smoulders, a destroyed one
 //!   burns for [`SITE_BURN`] and its column drifts off; its destruction bursts.
+//! - Follow-on effects ([`launchers`]): the data effects' launchers start their linked
+//!   effects under their owners after their delays.
 //!
 //! Everything is a function of simulation time (`time`), so a headless frame is
 //! deterministic and a window frame shows the interpolated moment.
@@ -47,6 +49,7 @@ mod build;
 mod cut;
 mod events;
 mod fires;
+mod launchers;
 mod observe;
 mod pierce;
 mod strips;
@@ -54,6 +57,7 @@ mod strips;
 mod tests;
 
 pub use fires::*;
+pub use launchers::{LAUNCH_DROP, MAX_FOLLOW_ONS};
 use pierce::*;
 pub use strips::*;
 
@@ -291,6 +295,9 @@ pub struct EffectsTracker {
     zone_fx: Vec<ZoneFx>,
     /// Zone effect names already reported as unknown.
     zone_unknown: HashSet<String>,
+    /// The data effects' launchers waiting and the follow-on effects they started
+    /// ([`launchers`]).
+    launch: launchers::Launchers,
 }
 
 /// A damage zone's named effect playing on a ship (`SimEventKind::ZoneEffect`): placed at
@@ -690,5 +697,6 @@ pub fn use_data_effects(
     effects.set_charge_effects(set.roles.charges);
     effects.set_zone_effects(set.zone_effects.clone());
     effects.set_torpedo_bubbles(set.roles.torpedoes.clone());
+    effects.set_effect_launchers(set.launchers.clone(), set.ship_fire, set.burning_oil);
     combat.set_data_effects(set.roles.clone(), set.durations());
 }
